@@ -687,6 +687,13 @@ no allowance of a second token from the CLI
 Lido's withdrawal queue is paused on Sepolia, so a request and a claim
 cannot be run there. One run of each, small amounts.
 
+**Moved to the divided policy.** [V] On 2026-11-28 the owner moved this
+mandate, with the same terms, to the policy deployed that day
+([`DEPLOYMENTS.md`](DEPLOYMENTS.md)), approved on the phone (the Android
+owner app 0.4.8, core 0.3.10): permission `0x72637031` removed and
+`0x72637032` installed, with each venue's allowance given again, in
+[`0xb841f315f7e346fb4bd2e554e005c5830788ec2b96692649d3d27b1ff9861c57`](https://sepolia.etherscan.io/tx/0xb841f315f7e346fb4bd2e554e005c5830788ec2b96692649d3d27b1ff9861c57).
+
 ## Never for an agent key
 
 Whatever the policy learns to read, these hand something over that no

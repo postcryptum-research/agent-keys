@@ -235,6 +235,15 @@ each chain ([`docs/DEPLOYMENTS.md`](../../docs/DEPLOYMENTS.md)).
   is named as superseded, and a mandate for it is refused, as for every
   superseded instance.
 
+[V] 0.4.8 with core 0.3.10 on a phone, 2026-11-28, updated in place over
+0.4.7 (`adb install -r`; the enrollments were kept). It approved four
+owner operations, each reviewed as the CLI's preview printed it: on Arc
+testnet the payments mandate moved to the divided policy with "One budget"
+in bold, the bridge mandate likewise, and a guardian for the bridge
+mandate in bold; on Sepolia the recipes mandate with its five venues, each
+decoder "verified in this build". The transactions are on
+[`docs/CIRCLE.md`](../../docs/CIRCLE.md) and [`docs/DAPPS.md`](../../docs/DAPPS.md).
+
 ### A chain whose gas token is not ether (versions 0.4.5 to 0.4.7)
 
 The build knows Arc testnet (chain 5042002), where the gas token is USDC,
