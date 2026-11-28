@@ -197,6 +197,10 @@ the owner and the key's biometric check before it signs.
 
 ## 3. Transport: QR, then the local network
 
+When a session does not get through, a code that does not scan or a phone
+that cannot reach the laptop: [`PHONE_SESSION.md`](PHONE_SESSION.md) and
+`scripts/phone-reach.sh`.
+
 ### 3.1 Why this shape
 
 - **No server, no cloud, no Bluetooth** (plan). The laptop serves one
