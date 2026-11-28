@@ -47,6 +47,12 @@ tx [`0x785332105fd8085d50e542ff9f677eba964399bbc0d71333ddd71fed03e669bb`](https:
   contract may hold, from 24,437
   ([`docs/ARCHITECTURE.md`](ARCHITECTURE.md#the-policy-on-chain-in-parts),
   [#251](https://github.com/postcryptum-research/agent-keys/issues/251)).
+  Run on it the same day: on Arc testnet one budget for USDC and a
+  guardian pausing CCTP's rules while payments went on
+  ([`docs/CIRCLE.md`](CIRCLE.md)); on Base Sepolia a Safe driven through
+  the Safe judge, and the judge paused and lifted by a guardian
+  ([`docs/CONTRACTS.md`](CONTRACTS.md#safeshapes)); the mandates of the
+  test accounts moved to it ([`docs/REDEPLOY.md`](REDEPLOY.md)).
 - Safes — `AgentPolicy` v3 lets the agent drive a Safe its account owns
   (Olas / Jinn service Safes) and still judges the Safe transaction's
   *inner* call, or every leg of a MultiSend batch, against the mandate

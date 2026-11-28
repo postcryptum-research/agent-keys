@@ -814,6 +814,35 @@ the slice reading's, 2026-11-28]. A judge that read a wallet transaction
 and its batch in one call would save about 3,000 more [V, measured by
 reading the batch twice, 2026-11-28]; not done.
 
+**On a chain** [V Base Sepolia, 2026-11-28; each receipt read afterwards].
+A Safe 1.3.0, `0x99Cf13c58e1338d3517c83ea3304DF81d31C6612`, owned 1-of-1
+by the account `0xae7b1a3f214d27C55129896CD92B742C311C8BC8`, without
+modules or a guard, created through the canonical factory
+[`0xc2f2dfc3d22522afb58c0f270af2f1de0f07f3341d43c95dc17eba2c42ea879f`](https://sepolia.basescan.org/tx/0xc2f2dfc3d22522afb58c0f270af2f1de0f07f3341d43c95dc17eba2c42ea879f).
+The account's owner key moved its mandate to one that also allows that
+Safe's `execTransaction`, and the CLI pinned this judge by its code hash
+(permission `0x61726335` removed, `0x61726336` installed):
+[`0xa40e4c596298284fe9f43b245451ab48f6ebb4592139e5fe4ed5176b2f7c8643`](https://sepolia.basescan.org/tx/0xa40e4c596298284fe9f43b245451ab48f6ebb4592139e5fe4ed5176b2f7c8643).
+The agent's operations were signed by its key, paid by the account and
+relayed by the CLI's own `handleOps`; a refusal below sent nothing.
+
+| Step | Result |
+|---|---|
+| The agent increments the demo counter through the Safe | [`0x3ba3a5c815e1ab6dca07279b664b320586eb71becb59534fc17848ccca2e0b29`](https://sepolia.basescan.org/tx/0x3ba3a5c815e1ab6dca07279b664b320586eb71becb59534fc17848ccca2e0b29): counter 3 to 4, Safe nonce 0 to 1 |
+| The agent calls the Safe's `addOwnerWithThreshold` through the Safe | refused in validation (`AA23`, Kernel's `PolicyFailed(0)`): the inner call is not on the allow-list |
+| The owner names a guardian for the mandate, the gas wallet `0x52370eE170c0E2767B32687166791973a0dE7966` | [`0x693dc7093be3c3e06b940b26c86e78d5d4cd8284bf7f3f5a46197afea27163b8`](https://sepolia.basescan.org/tx/0x693dc7093be3c3e06b940b26c86e78d5d4cd8284bf7f3f5a46197afea27163b8) |
+| The guardian pauses this judge in the mandate | [`0x1639ca3409d4387993eb53150ba363c67fc7446141d151ddbdbade72a5b88b56`](https://sepolia.basescan.org/tx/0x1639ca3409d4387993eb53150ba363c67fc7446141d151ddbdbade72a5b88b56) |
+| The agent increments the counter through the Safe | refused in validation (`PolicyFailed(0)`): the judge is paused |
+| The agent increments the counter as a plain call | [`0x317db7bca7d4773444125be41d152163ec8b7fd21ab8d8b8cef8303f76c0e6ab`](https://sepolia.basescan.org/tx/0x317db7bca7d4773444125be41d152163ec8b7fd21ab8d8b8cef8303f76c0e6ab): counter 5; the rest of the mandate runs |
+| The guardian lifts its pause | [`0x6b356bbf9f376bae72597cbd524e6b25d2ba196264758f027c40551d2643890b`](https://sepolia.basescan.org/tx/0x6b356bbf9f376bae72597cbd524e6b25d2ba196264758f027c40551d2643890b) |
+| The agent increments the counter through the Safe | [`0x84ab9ccc80ba580269c67076a758a93b916add54a1f9570dc91f8ecbb42ec8f2`](https://sepolia.basescan.org/tx/0x84ab9ccc80ba580269c67076a758a93b916add54a1f9570dc91f8ecbb42ec8f2): counter 6, Safe nonce 2 |
+
+Through a public bundler the CLI refused to sign: the bundler's
+`preVerificationGas` (334,758) was above the CLI's ceiling (200,000), as
+Base's figure carries the cost of the operation's data on L1;
+`bundlerPreVerificationFactor` in the config widens that ceiling
+([`AGENT_CONFIG.md`](AGENT_CONFIG.md)).
+
 ## PolicyInstall
 
 `contracts/src/policy/PolicyInstall.sol`. The install of a mandate, moved
