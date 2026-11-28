@@ -80,6 +80,8 @@ address. Each receipt was read afterwards.
 | While paused, the agent pays 0.1 USDC under the payments mandate | [`0x82bcc7ba9406f10c65b64a0ce29fceee255615772c4007f64cef3b9eea50e853`](https://explorer.testnet.arc.io/tx/0x82bcc7ba9406f10c65b64a0ce29fceee255615772c4007f64cef3b9eea50e853) |
 | The guardian lifts its pause | [`0xc3547fdde6aeca66ad926767b7a66d0b3f39845cfe6c14680984aadf82c422ae`](https://explorer.testnet.arc.io/tx/0xc3547fdde6aeca66ad926767b7a66d0b3f39845cfe6c14680984aadf82c422ae) |
 | The same transfer by CCTP goes through: 0.1 USDC burned for the account's own address on Base Sepolia, attested by Circle | [`0x68118e79e11c4aca855c2b5374923d004341eef379a794b87ef7b7cdec76c818`](https://explorer.testnet.arc.io/tx/0x68118e79e11c4aca855c2b5374923d004341eef379a794b87ef7b7cdec76c818) |
+| Its mint on Base Sepolia, delivered by our gas wallet as anyone may: 0.1 USDC at the account's own address there | [`0x3ea7e6d82d208bed22719a498bbf4cd49bd04e77f2e94af449f5da5fe240feea`](https://sepolia.basescan.org/tx/0x3ea7e6d82d208bed22719a498bbf4cd49bd04e77f2e94af449f5da5fe240feea) |
+| On Base Sepolia, the account's counterpart moves its own mandate (`0x61726330` removed, `0x61726335` installed), signed by its owner key there | [`0xfec5ac5e095aa90daa49c7ef3fef06088690c0c1713e42371af5d45d4a80df69`](https://sepolia.basescan.org/tx/0xfec5ac5e095aa90daa49c7ef3fef06088690c0c1713e42371af5d45d4a80df69) |
 
 Payments and the bridge are two mandates, as before: the phone does not let
 a venue charge a token whose payees a mandate lists. The pause therefore
