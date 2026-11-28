@@ -99,8 +99,8 @@ cost against the budget.
 so it is being divided (#251), step by step, each step measured. The goal:
 one policy at one address for good, and every part that may change, or be
 switched off, outside it. This section describes the division as it
-stands in the source; nothing of it is deployed yet, and the test networks
-keep the earlier, whole policy until it is
+stands in the source. The test networks run it since 2026-11-28, deployed
+from commit `0359e51a09c18f1e93902587fc8373c4350668da`
 ([`DEPLOYMENTS.md`](DEPLOYMENTS.md)). Contract by contract:
 [`CONTRACTS.md`](CONTRACTS.md).
 

@@ -26,12 +26,13 @@ are counted in it. As the token
 approvals and signed authorizations move the same balance. A mandate has a
 limit for each door and an owner sets both. The owner's phone names native
 amounts in USDC there and says on a mandate's review that the limits spend
-one balance. In the source, not yet deployed (#251), a mandate can make it
-one budget: it names that token as the native token's face
+one balance. On the policy deployed on 2026-11-28 (#251), a mandate can
+make it one budget: it names that token as the native token's face
 (`policy.nativeFace`), and what the token's limit charges counts against
 the native limits too, so the native budget bounds the value sent, the gas
 and the token's transfers, payments and orders together
-([`ARCHITECTURE.md`](ARCHITECTURE.md#one-budget-where-the-native-token-is-an-erc-20-too)).
+([`ARCHITECTURE.md`](ARCHITECTURE.md#one-budget-where-the-native-token-is-an-erc-20-too)). No
+mandate with a face has run on Arc yet.
 
 **A transfer by CCTP goes to the same address on the other chain.** That
 address is the account's there only if the account exists, or can be
@@ -71,9 +72,9 @@ read afterwards: every one succeeded.
 
 **Each product is a module of a mandate.** CCTP's rules and a venue's
 decoder are contracts of their own, which a mandate pins by address and
-code hash. In the source, the policy is divided so that it stays as it is
-when one is added ([#251](https://github.com/postcryptum-research/agent-keys/issues/251),
-not yet deployed, [`ARCHITECTURE.md`](ARCHITECTURE.md#the-policy-on-chain-in-parts)):
+code hash. The policy is divided so that it stays as it is when one is
+added ([#251](https://github.com/postcryptum-research/agent-keys/issues/251),
+deployed on 2026-11-28, [`ARCHITECTURE.md`](ARCHITECTURE.md#the-policy-on-chain-in-parts)):
 a product added later, Gateway or StableFX, is a new module that owners
 pin; only the mandates that use a module pay the gas of reading it; and a
 guardian the owner names can pause one module of a mandate, the bridge

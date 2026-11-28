@@ -212,6 +212,29 @@ gave root to a key nobody held. Two changes in the app, one on the laptop:
   <label>`, and `key check --phone <label>` at any time. The CLI accepts
   this app from version code 11.
 
+### The divided policy (version 0.4.8, core 0.3.10)
+
+The build knows the divided `AgentPolicy` (#251), deployed on 2026-11-28
+at `0xB9028D3f62B18c2673e7139D7beCa63Dbd5c9cdF` on Base Sepolia, Sepolia
+and Arc testnet, and its Safe judge `SafeShapes` at
+`0xd1c99a6756b691F606a7B97AEF4f1cc8A4d700Ad` with the code hash read from
+each chain ([`docs/DEPLOYMENTS.md`](../../docs/DEPLOYMENTS.md)).
+
+- A mandate that allows a Safe's `execTransaction` or `multiSend` pins the
+  judge: "Shape judge: SafeShapes (judge … verified in this build)". One
+  that allows them without a judge, or pins a judge or code the build does
+  not know, is refused.
+- Naming a mandate's guardian (`setGuardian`) is shown in bold, with what a
+  guardian may do: pause a shape judge or a venue of that mandate and lift
+  its own pauses, never the owner's. A pause names the module and the
+  permission; lifting one is shown in bold.
+- On Arc testnet a mandate may count USDC's ERC-20 face as native value:
+  "One budget". A face that is not the chain's gas token, or at other
+  decimals, is refused.
+- The instance it replaced, `0xdA16ba0d5C8aC6D5599A444c1e1e3bCD6c97c0C6`,
+  is named as superseded, and a mandate for it is refused, as for every
+  superseded instance.
+
 ### A chain whose gas token is not ether (versions 0.4.5 to 0.4.7)
 
 The build knows Arc testnet (chain 5042002), where the gas token is USDC,

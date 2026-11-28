@@ -12,8 +12,8 @@ versioned names. Each contract answers `VERSION()`: 0.1.0 for every
 contract in development, until the commit given to the first external
 audit or deployed first to a mainnet is tagged; from then on a change to a
 contract's bytecode raises it (house rule 9). The instances listed are as
-commit `e48b93e001f34f460bd4845d231b8e0ee5d26ad6` builds them, every contract at
-0.1.0, and Sepolia has them at the same addresses
+commit `0359e51a09c18f1e93902587fc8373c4350668da` builds them, every contract at
+0.1.0, and Sepolia and Arc testnet have them at the same addresses
 ([`docs/DEPLOYMENTS.md`](DEPLOYMENTS.md)).
 
 | Contract | What it is | Who calls it | Base Sepolia |
@@ -21,14 +21,14 @@ commit `e48b93e001f34f460bd4845d231b8e0ee5d26ad6` builds them, every contract at
 | `P256Validator` | the owner key, as the account's root | Kernel, from the account | `0x9b6f7A83e10F3360af6B34F672c0AC5295f72d63` |
 | `P256RecoveryValidator` | the recovery key, granted only `changeRootValidator` | Kernel, from the account | `0xb7a06e6c7B5cC9852578EF89f38d161C31218047` |
 | `P256Signer` | the agent key, as one Kernel permission | Kernel, from the account | `0xd88d25Ca3e042A28893781935756ee90Bc2d2769` |
-| `AgentPolicy` | the agent's mandate, as that permission's policy | Kernel, from the account; the account, for x402 and orders | `0xdA16ba0d5C8aC6D5599A444c1e1e3bCD6c97c0C6` |
+| `AgentPolicy` | the agent's mandate, as that permission's policy | Kernel, from the account; the account, for x402 and orders | `0xB9028D3f62B18c2673e7139D7beCa63Dbd5c9cdF` |
 | `P256Point` | the on-curve check (library) | the key modules, at install | none: compiled into them |
 | `SafeNonceAssert` | the replay guard of an agent's Safe transaction | the account, in a batch | `0x29f600cBcdC5221a63bD5c88F4a75E20c5CBe219` |
 | `IShapeJudge` | what a shape judge is to the policy (interface, #251) | the policy; `PolicyInstall` | none: an interface |
-| `SafeShapes` | the shape judge for Safes: where the calls inside a Safe transaction and a `multiSend` batch lie (#251) | the policy, in validation; `PolicyInstall`, at install | none yet: the instances above do not use it |
+| `SafeShapes` | the shape judge for Safes: where the calls inside a Safe transaction and a `multiSend` batch lie (#251) | the policy, in validation; `PolicyInstall`, at install | `0xd1c99a6756b691F606a7B97AEF4f1cc8A4d700Ad` |
 | `PolicyStorage` | the policy's storage, one layout (library) | the policy and its fixed parts | none: compiled into them |
 | `PolicyRules` | the keys and rules the policy's validation and its install share (library) | the policy and `PolicyInstall` | none: compiled into them |
-| `PolicyInstall` | the install of a mandate, as fixed code of the policy (#251) | the policy, by DELEGATECALL, in the owner's operation | none yet: created by the policy's constructor, at its CREATE address |
+| `PolicyInstall` | the install of a mandate, as fixed code of the policy (#251) | the policy, by DELEGATECALL, in the owner's operation | `0x4Ff335c1811c6cDfF6CA228f3C438175B2985218`: created by the policy's constructor, at its CREATE address |
 | `WhitelistPaymaster` | a gas sponsor with a budget per account | the EntryPoint; its owner | `0x657792557C1D40f2Da031FD7aB277078D2c0a4cb` |
 | `IVenueDecoder` | what a trading venue is to the policy (interface) | the policy; the owner's tools | none: an interface |
 | `CowSwapDecoder` | CoW Protocol's orders under that interface | the policy; the owner's tools | `0x42F62bF7134F5eF6d46d4BC07d806E77D1Df641a` |
@@ -696,15 +696,24 @@ which refuses the operation all the same [I].
   the CLI builds the plain form only; a hook needs those two, not a new
   policy.
 
-**Instances.** The current one, `0xdA16ba0d5C8aC6D5599A444c1e1e3bCD6c97c0C6`,
-is `agentPolicy` on both chains: built from commit
-`b11adb7cf2dcb2660b4c93c81c62f8945e246706`, with every rule of this
-section, periods, venues, a call a venue's decoder judged (#222) and the
-venue's spender as a place (#149) [V
+**Instances.** The current one, `0xB9028D3f62B18c2673e7139D7beCa63Dbd5c9cdF`,
+is `agentPolicy` on the three chains: the divided policy (#251), built
+from commit `0359e51a09c18f1e93902587fc8373c4350668da` and deployed on
+2026-11-28, with every rule of this section, its install in
+`PolicyInstall` at `0x4Ff335c1811c6cDfF6CA228f3C438175B2985218` [V
 `contracts/deployments/84532.json`, `contracts/deployments/11155111.json`,
-`docs/DEPLOYMENTS.md`]. The instances it replaced stay recorded, each with
-the commit named in `docs/DEPLOYMENTS.md`; master's source no longer builds
-them.
+`contracts/deployments/5042002.json`, `docs/DEPLOYMENTS.md`]. The
+instances it replaced stay recorded, each with the commit named in
+`docs/DEPLOYMENTS.md`.
+
+- On the three chains: `0xdA16ba0d5C8aC6D5599A444c1e1e3bCD6c97c0C6`
+  (`agentPolicyV13` on Base Sepolia, `agentPolicyV6` on Sepolia,
+  `agentPolicyV1` on Arc testnet), built from
+  `b11adb7cf2dcb2660b4c93c81c62f8945e246706`: the whole policy, with
+  periods, venues, a call a venue's decoder judged (#222) and the venue's
+  spender as a place (#149); no shape judges, no guardian, no one budget,
+  and gas past the native budget through a paymaster field naming the zero
+  address (#244).
 
 - Sepolia: `0x2511FF556aa1534676A34F9B715232917e04FE5e` (`agentPolicyV3` in
   `contracts/deployments/11155111.json`; before it, `agentPolicyV1` and

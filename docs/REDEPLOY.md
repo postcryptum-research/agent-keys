@@ -71,6 +71,18 @@ Sepolia (11155111). What is deployed where, with every earlier instance:
    `0x2d32ef7b1ea810ff4de1a24c441a6c5e336d81ec4bf9717d0d278efcffd56ea8`].
    Without an RPC to ask (a run with no `--rpc-url`), forge estimates as
    before. The addresses do not change: only the compilation decides them.
+   **The RPC must answer an estimate that large.** The divided policy
+   stores two contracts' code in one transaction and needs about 50 million
+   gas on Sepolia. On 2026-11-28 a public RPC that answers no estimate or
+   call past about 50 million gas left the script without the chain's
+   figure; it fell back to forge's 9,691,531 and the transaction ran out of
+   gas and reverted, creating nothing [V transaction
+   `0x977f903bb653ab13776d3e724525d790a6b3d656675bfdcab87b6e63bebb2c7f`].
+   Sent through an RPC whose estimate answered (50,251,322), it went out
+   with a limit of 65,326,718 and used 49,854,484 [V transaction
+   `0x28c2467102fa5e7a7f277a18e8cadceefd480e801069aacd4cf531cbe0d95b0d`].
+   Before a broadcast, check that the line "gas limit from the chain's
+   estimate" is printed for `AgentPolicy` in a run without `--broadcast`.
 
 ## The broadcast, per chain
 

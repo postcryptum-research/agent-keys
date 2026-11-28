@@ -387,8 +387,8 @@ VM made from a snapshot signed with the same key
 ERC-4337 EntryPoint v0.7, ZeroDev Kernel v3.3 and its factory, a P-256
 signature precompile (RIP-7212; on Ethereum mainnet EIP-7951), and the
 canonical CREATE2 deployer — plus this project's modules, deployed once per
-network. Today: Base Sepolia. Base mainnet has all the prerequisites; the
-modules are not deployed there yet.
+network. Today: Base Sepolia, Sepolia and Arc testnet. Base mainnet has
+all the prerequisites; the modules are not deployed there yet.
 
 ### What if one part of the policy has a bug, a venue's decoder or the Safe judge?
 
