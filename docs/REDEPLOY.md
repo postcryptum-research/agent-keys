@@ -311,9 +311,11 @@ both instances].
 | Base Sepolia | `0xae7b1a3f214d27C55129896CD92B742C311C8BC8` | `0x61726330` → `0x61726335` | its owner key there | `0xfec5ac5e095aa90daa49c7ef3fef06088690c0c1713e42371af5d45d4a80df69` |
 | Base Sepolia | `0xD62Dd4afD4e77cDFA6f8eaD1D2655745cF5af628` | `0x73653032` → `0x73653034` | its owner key | `0x4194b37a6d288cadceccb568baa50431703dd899456902d580474ae62c1e0c80` |
 
-- **A new permission id each time.** Kernel refuses to remove a permission
-  that is not installed (`PermissionDataLengthMismatch`), so a rotation
-  names the one the account holds now: read it before writing the config.
+- **`--old-id` must be the permission the account holds now.** Kernel
+  refuses to remove one that is not installed
+  (`PermissionDataLengthMismatch`): read it before writing the config. The
+  new permission may keep the old id (the run of 2026-11-26 did) or take a
+  new one (these did, to tell them apart in the records).
 - **On Arc the native limits had to grow with one budget.** A payment of
   the face counts against the native cap per operation, so a mandate whose
   cap was 0 refuses every payment once it names the face: the cap became
