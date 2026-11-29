@@ -21,7 +21,8 @@ scripts/phone-reach.sh --self-test          # the script's own check, on the lap
 
 It prints the laptop's address on the local network and the `--listen`
 value for owner commands, warns when a VPN routes all traffic through its
-tunnel, refuses an address the phone would refuse, serves one page on a
+tunnel, refuses an address the phone would refuse, wakes a sleeping
+Android phone and says which way a block runs (`--adb`), serves one page on a
 random port for two minutes, and says whether the phone came: `OK`, or
 `BLOCKED` with what to look at. It opens nothing else and sends nothing
 anywhere. Run it before an owner command when the phone, the network or
@@ -56,6 +57,10 @@ The CLI prints `waiting up to …s for the phone…` and ends with `no answer
 from the phone`; the Android app shows a dialog that the request did not
 get through. The phone cannot open a connection to the laptop.
 
+- **The phone awake.** [V 2026-11-28] With its screen off, an Android
+  phone on the laptop's Wi-Fi answered neither the laptop nor the check;
+  woken, it did. Unlock the phone before the code appears; `--adb` wakes
+  its screen by itself.
 - **The same network.** Both on the same Wi-Fi; the phone not on mobile
   data. A guest network often keeps its devices from reaching each other
   [I]. [V 2026-11-28] With the phone off Wi-Fi it could not reach the
@@ -67,7 +72,9 @@ get through. The phone cannot open a connection to the laptop.
   the phone could not reach it (a ping and a TCP connection from the phone
   timed out, while the laptop reached the phone); later that day it could,
   the tunnel still up, so what blocked it that time was not established.
-  `scripts/phone-reach.sh` tells which case you are in. With such a VPN up, the
+  [V 2026-11-28, later] With the phone awake, the laptop reached it and the
+  router answered it, while the phone could not reach the laptop: with
+  `--adb`, `scripts/phone-reach.sh` says which way is blocked. With such a VPN up, the
   address the CLI picks by itself can be the tunnel's [V `default_route_ip`
   in `phone.rs`]: the phone refuses it when it is not a private address,
   or cannot reach it when it is. Pass `--listen <the Wi-Fi address>:0`,
