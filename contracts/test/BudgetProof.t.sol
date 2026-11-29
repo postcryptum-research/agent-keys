@@ -233,16 +233,16 @@ contract BudgetProof {
         }
     }
 
-    /// Two token transfers of symbolic amounts in sequence: if both are
-    /// accepted, the cumulative spent is their sum, never over the budget, and
-    /// never wrapped past uint128.
+    /// Two token transfers of symbolic amounts in sequence, each accepted or
+    /// refused: the cumulative spent is exactly the sum of the accepted ones,
+    /// so a refused second operation leaves the first one's charge as it was,
+    /// never over the budget, and never wrapped past uint128.
     function check_tokenTransfer_twoOps(uint256 a1, uint256 a2) public {
         uint256 r1 = _validate(_single(token, 0, abi.encodeWithSelector(TRANSFER, PAYEE, a1)));
         uint256 r2 = _validate(_single(token, 0, abi.encodeWithSelector(TRANSFER, PAYEE, a2)));
-        if (r1 != 1 && r2 != 1) {
-            assert(_tokenSpent() == a1 + a2); // no overflow: 0.8 would have reverted
-            assert(_tokenSpent() <= A_BUDGET);
-        }
+        // an accepted amount is within the cap, so the sum cannot wrap
+        assert(_tokenSpent() == (r1 == 1 ? 0 : a1) + (r2 == 1 ? 0 : a2));
+        assert(_tokenSpent() <= A_BUDGET);
     }
 
     /// A single plain native transfer of a symbolic value: accepted only within
@@ -258,15 +258,14 @@ contract BudgetProof {
         }
     }
 
-    /// Two plain native transfers in sequence: the native spent is their sum
-    /// and never passes the budget.
+    /// Two plain native transfers in sequence, each accepted or refused: the
+    /// native spent is exactly the sum of the accepted ones and never passes
+    /// the budget.
     function check_nativeTransfer_twoOps(uint256 v1, uint256 v2) public {
         uint256 r1 = _validate(_single(PAYEE, v1, ""));
         uint256 r2 = _validate(_single(PAYEE, v2, ""));
-        if (r1 != 1 && r2 != 1) {
-            assert(_nativeSpent() == v1 + v2);
-            assert(_nativeSpent() <= BUDGET);
-        }
+        assert(_nativeSpent() == (r1 == 1 ? 0 : v1) + (r2 == 1 ? 0 : v2));
+        assert(_nativeSpent() <= BUDGET);
     }
 
     // --- the legs of one operation, summed ---

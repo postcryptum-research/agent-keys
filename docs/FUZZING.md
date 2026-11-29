@@ -884,7 +884,7 @@ bytecode needs.
 |---|---|
 | `check_tokenTransfer_oneOp` | a token `transfer` in one operation is accepted only within the token's cap per operation; the token's counter then equals the amount and stays within the budget; a refused one books nothing |
 | `check_nativeTransfer_oneOp` | the same for a plain native transfer and the native cap and budget |
-| `check_tokenTransfer_twoOps` | two token transfers in a row add up without wrapping and without passing the budget |
+| `check_tokenTransfer_twoOps` | two token transfers in a row, each accepted or refused: the counter is exactly the sum of the accepted ones, so a refused second operation leaves the first one's charge as it was; it never wraps and never passes the budget |
 | `check_nativeTransfer_twoOps` | the same for two native transfers |
 | `check_tokenBatch_twoLegs` | two token transfers in one account batch: the cap per operation holds for their sum, so splitting does not escape it |
 | `check_nativeBatch_twoLegs` | the same for two native transfers in one batch |
