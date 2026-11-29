@@ -57,16 +57,26 @@ The CLI prints `waiting up to …s for the phone…` and ends with `no answer
 from the phone`; the Android app shows a dialog that the request did not
 get through. The phone cannot open a connection to the laptop.
 
-- **The phone awake, and unlocked.** The most common cause in our runs.
-  [V 2026-11-28] With its screen off, an Android phone on the laptop's
-  Wi-Fi answered neither the laptop nor the check; woken, it did.
+- **The phone awake, and unlocked: for the check, not for a session.** In
+  a session the phone connects only after the owner has unlocked it and
+  scanned the code with the owner app in front, so a phone locked when the
+  code appears is no obstacle: the owner picks it up, unlocks it, scans
+  [V 2026-11-28: sessions went through with the phone woken and unlocked
+  only after the code appeared]. The app then has ten seconds to connect
+  [V `connectTimeout` in the Android app, `timeoutInterval` in
+  `mobile/ios/OwnerApp/Http.swift`], which covers the seconds a just-woken
+  phone's Wi-Fi takes. The check is different: with `--adb` it makes the
+  phone connect over USB while the phone may still be asleep or locked,
+  and Android keeps a dozing or locked phone's Wi-Fi saving power and its
+  local traffic held back. The most common cause of a failed check in our
+  runs: [V 2026-11-28] with its screen off, an Android phone on the
+  laptop's Wi-Fi answered neither the laptop nor the check; woken, it did.
   [V 2026-11-29] Woken over USB but left locked, it failed the check
   several times, the laptop reaching it and it not the laptop; unlocked
   with its screen on, it passed, twice, once with a VPN tunnelling the
-  laptop's traffic. Its Wi-Fi needs a few seconds after waking: `--adb`
-  wakes the screen, tries for about fifteen seconds, and says when the
-  phone is locked; with those retries it passed with the phone woken and
-  locked. Unlock the phone before the code appears.
+  laptop's traffic. `--adb` now wakes the screen, tries for about fifteen
+  seconds and says when the phone is locked; with those retries it passed
+  with the phone woken and still locked.
 - **The same network.** Both on the same Wi-Fi; the phone not on mobile
   data. A guest network often keeps its devices from reaching each other
   [I]. [V 2026-11-28] With the phone off Wi-Fi it could not reach the
