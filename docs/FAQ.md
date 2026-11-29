@@ -515,6 +515,19 @@ The factor widens what a bundler can take for that figure by exactly that
 much, so set the smallest value the chain's honest bundlers need. With a factor above 1 the CLI prints the ceiling it applies
 on every operation.
 
+On a chain whose base fee has fallen far under a bundler's fixed floor, the
+fee bound refuses an honest bundler too: on Sepolia on 2026-11-27 the node's
+`maxFeePerGas` was 50000032 wei and Pimlico asked 1155000003, about 23
+times as much ([#239](https://github.com/postcryptum-research/agent-keys/issues/239)).
+The refusal then names `bundlerFeeFloorWei`. Set in the agent config (wei
+per gas, at most 1000 gwei, no floor when absent), it lets a bundler's fees
+for the agent's operations go up to that figure where twice the node's
+`maxFeePerGas` is lower, and never lowers the node's bound. The mandate's
+budget caps what the agent's operations then pay; a sponsored operation is
+paid from the paymaster's deposit, which the budget does not bound. The
+owner's and the recovery key's operations keep the node's bound. Without a
+bundler the gas wallet is the other way on such a chain.
+
 With a bundler, no gas wallet is needed: leave `GAS_WALLET_KEYFILE` unset.
 It is only required to submit `handleOps` yourself and for the commands that
 send ETH from it (`account fund`, `paymaster deposit / sponsor / stake`);
