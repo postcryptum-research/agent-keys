@@ -4178,6 +4178,7 @@ fn safe_guarded() {
     assert_eq!(chain.counter(), before + U256::from(4));
     let shown = chain.ok(&["permission", "show", "--agent", &cfg]);
     assert!(shown.contains("PAUSE module") && shown.to_lowercase().contains(&judge.to_lowercase()), "{shown}");
+    assert!(shown.contains("(paused by the owner: the guardian cannot lift it)"), "who paused (#264): {shown}");
 
     // the owner names a guardian; the guardian's lift, from its own address,
     // leaves the owner's pause standing; the owner lifts it
@@ -4191,7 +4192,8 @@ fn safe_guarded() {
         paused: false,
     };
     chain.send_from(FACILITATOR, Some(&chain.addr("agentPolicy")), lift.abi_encode());
-    assert!(chain.ok(&["permission", "show", "--agent", &cfg]).contains("PAUSE module"), "the guardian does not lift the owner's pause");
+    let shown = chain.ok(&["permission", "show", "--agent", &cfg]);
+    assert!(shown.contains("PAUSE module") && shown.contains("paused by the owner"), "the guardian does not lift the owner's pause: {shown}");
     chain.ok(&["permission", "pause", "--agent", &cfg, "--module", &judge, "--lift"]);
     chain.ok(&["op", "send", "--agent", &cfg, "--target", &safe, "--data", &once, "--safe-nonce", "2"]);
     assert_eq!(chain.counter(), before + U256::from(5));
@@ -4203,6 +4205,8 @@ fn safe_guarded() {
     // owner's: the guardian cannot lift it, the owner can. The new config
     // writes the Safe's selector without `0x`, and its judge is pinned all the same
     chain.send_from(FACILITATOR, Some(&chain.addr("agentPolicy")), pauseCall { paused: true, ..lift }.abi_encode());
+    let shown = chain.ok(&["permission", "show", "--agent", &cfg]);
+    assert!(shown.contains("PAUSE module") && shown.contains("(paused by the guardian)"), "who paused (#264): {shown}");
     let rotated = chain.config(
         "safe2.json",
         &Cfg {
@@ -4216,6 +4220,7 @@ fn safe_guarded() {
     assert!(said.to_lowercase().contains(&format!("paused:         {}, carried over", judge.to_lowercase())), "{said}");
     let shown = chain.ok(&["permission", "show", "--agent", &rotated]);
     assert!(shown.contains(&format!("guardian        {FACILITATOR}")) && shown.contains("PAUSE module"), "{shown}");
+    assert!(shown.contains("paused by the owner"), "a pause carried over is the owner's: {shown}");
     let third = exec(&account, &counter, increment.clone(), 0);
     chain.fails(&["op", "send", "--agent", &rotated, "--target", &safe, "--data", &third, "--safe-nonce", "3"]);
     let on_new = pauseCall { paused: false, id: B256::right_padding_from(b"saf2"), ..lift };

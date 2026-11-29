@@ -280,15 +280,17 @@ account (#251, decision 2).
 
 Measured on the source, against the whole policy before the division [V
 `test_measure_validationGas_*`, `test_measure_installGas` in
-`contracts/test/AgentPermission.t.sol`, 2026-11-28]:
+`contracts/test/AgentPermission.t.sol`, 2026-11-28; the size and the two
+Safe rows again on 2026-11-29, with the judge's bounded call and the check
+of its answer (#263)]:
 
 | | Before | Now |
 |---|---|---|
-| `AgentPolicy` size | 24,437 bytes | 19,554 (`PolicyInstall` 12,409, `SafeShapes` 2,844) |
+| `AgentPolicy` size | 24,437 bytes | 20,525 (`PolicyInstall` 12,409, `SafeShapes` 2,844) |
 | validation: a plain call | 34,313 gas | 34,474 |
 | a token transfer | 41,946 | 42,107 |
-| a Safe transaction | 42,703 | 47,989 |
-| a Safe `multiSend` of two legs | 60,213 | 73,258 |
+| a Safe transaction | 42,703 | 50,086 |
+| a Safe `multiSend` of two legs | 60,213 | 78,386 |
 | an install of two entries and a token limit | 178,346 | 188,979 |
 
 What moved out of validation costs nothing there; what a judge reads costs
