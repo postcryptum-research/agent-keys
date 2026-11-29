@@ -694,6 +694,34 @@ owner app 0.4.8, core 0.3.10): permission `0x72637031` removed and
 `0x72637032` installed, with each venue's allowance given again, in
 [`0xb841f315f7e346fb4bd2e554e005c5830788ec2b96692649d3d27b1ff9861c57`](https://sepolia.etherscan.io/tx/0xb841f315f7e346fb4bd2e554e005c5830788ec2b96692649d3d27b1ff9861c57).
 
+**A venue's pause voids the orders registered before it (#259).** [V] The
+same day the owner added CoW Swap to that mandate (`0x72637032` removed,
+`0x72637033` installed: WETH for USDC, never below 20 USDC per 0.001 WETH,
+orders living at most 30 minutes) and named a guardian, both approved on
+the phone. The agent's operations were signed by its key, paid by the
+account and relayed by the CLI's own `handleOps`; the guardian's two
+transactions came from the guardian's address. The order asked 100 USDC
+for 0.0002 WETH, far above the market, so that it would stay unfilled and
+end by itself.
+
+| Step | Result |
+|---|---|
+| CoW Swap added to the mandate | [`0xf0768dc7b1c86efe84dd98fd2cb70fbe74c7f468dabca972e01ac86df4a6930f`](https://sepolia.etherscan.io/tx/0xf0768dc7b1c86efe84dd98fd2cb70fbe74c7f468dabca972e01ac86df4a6930f) |
+| A guardian named: `0x52370eE170c0E2767B32687166791973a0dE7966`, the project's gas wallet, for this run | [`0xe584def0386b18d4251726f54ba381319e29d74f4b90194e461fecb55c81ad7f`](https://sepolia.etherscan.io/tx/0xe584def0386b18d4251726f54ba381319e29d74f4b90194e461fecb55c81ad7f) |
+| The agent registers the order (digest `0x91644f67b416b0d3cb47a093a169be1e122d9c967d524c4b77ce7b229ac488a0`) | [`0x818fe1607ef5750eb59dc7cb0e4a9c782bc8212b54a62de02cc019e53fe66231`](https://sepolia.etherscan.io/tx/0x818fe1607ef5750eb59dc7cb0e4a9c782bc8212b54a62de02cc019e53fe66231) |
+| The account vouches for it: `isValidSignature` answers `0x1626ba7e`, what CoW checks before it settles | read |
+| The guardian pauses CoW Swap's decoder in the mandate | [`0x73fe11df0729c0e92ffcd77363be99290bc4603821336b9e76880bc4b9b32935`](https://sepolia.etherscan.io/tx/0x73fe11df0729c0e92ffcd77363be99290bc4603821336b9e76880bc4b9b32935) |
+| The account no longer vouches for the registered order: `isValidSignature` reverts with Kernel's `PolicyFailed(0)` | read |
+| The agent registers another order: refused in validation (`AA23`, `PolicyFailed(0)`); nothing sent | none |
+| The guardian lifts its pause | [`0x15fb05bc080c8a9038eb2fee76fe06ccf96e1f19fba0f2a20e0826aa7d35a44a`](https://sepolia.etherscan.io/tx/0x15fb05bc080c8a9038eb2fee76fe06ccf96e1f19fba0f2a20e0826aa7d35a44a) |
+| The account vouches for the first order again, inside its life | read |
+
+The gas wallet, which relayed the operations and sent the guardian's two
+transactions, sent only the five above in that window: the refused order
+sent nothing. The pause flag reads `true` from the pause's block to the
+block before the lift and `false` from the lift's block [V `paused` at
+each block].
+
 ## Never for an agent key
 
 Whatever the policy learns to read, these hand something over that no

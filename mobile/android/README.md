@@ -241,7 +241,8 @@ owner operations, each reviewed as the CLI's preview printed it: on Arc
 testnet the payments mandate moved to the divided policy with "One budget"
 in bold, the bridge mandate likewise, and a guardian for the bridge
 mandate in bold; on Sepolia the recipes mandate with its five venues, each
-decoder "verified in this build". The transactions are on
+decoder "verified in this build", then that mandate with CoW Swap added
+and a guardian for it. The transactions are on
 [`docs/CIRCLE.md`](../../docs/CIRCLE.md) and [`docs/DAPPS.md`](../../docs/DAPPS.md).
 
 ### A chain whose gas token is not ether (versions 0.4.5 to 0.4.7)
