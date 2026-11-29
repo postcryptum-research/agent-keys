@@ -971,13 +971,16 @@ The third proof rests on the prover treating the hash as free of collisions. `co
 | Proof | What holds, for any recipient word and any amount |
 |---|---|
 | `check_payee_listed` | a `transfer` of a token with a payee list is accepted only when the word naming the recipient is the listed payee's address, with nothing in the 96 bits above it (a token reads the low 160 bits, so a word with more in it would be judged as one address and pay another) |
+| `check_payee_highBits` | the listed payee's address with any bits above it is refused: the same rule, with the low 160 bits fixed to the payee |
 
 | Break | Proof that must fail |
 |---|---|
 | `payee-list-ignored`: the payee list not consulted | `check_payee_listed` |
-| `payee-high-bits-ignored`: the bits above the address not checked | `check_payee_listed` |
+| `payee-high-bits-ignored`: the bits above the address not checked | `check_payee_highBits` |
 
-`contracts/test/PayeeProofSamples.t.sol` runs the statement on sample values under `forge test` (the payee, another address, the payee with a bit above the address set, each within and over the cap), and holds that a transfer to the payee is accepted at all. With either break applied, both of its tests fail. The other paths that read the same word, `approve`, `increaseAllowance`, `transferFrom`'s recipient, a Safe's inner calls and a batch's legs, are held by tests (`test_payees_*` in `AgentPermission.t.sol`, `PayeeProbes.t.sol`), not by a proof; so is an x402 authorization's recipient. CI's `kontrol` workflow builds the three harnesses, proves all sixteen statements and runs all seventeen breaks.
+Why two proofs: with the guard on the high bits removed, `check_payee_listed` still passed in CI and in a fresh copy, while a concrete test caught the break. Without the guard the policy looks the payee up under the word with its high bits masked off, and the prover did not relate that key to the listed address's, so in its search no transfer was accepted and the assertion was never reached. `check_payee_highBits` fixes the low 160 bits to the payee, the key resolves, and the break shows. The general proof still holds the rule for the policy as it is: there, a word with high bits is refused before any lookup.
+
+`contracts/test/PayeeProofSamples.t.sol` runs both statements on sample values under `forge test` (the payee, another address, the payee with a bit above the address set, each within and over the cap), and holds that a transfer to the payee is accepted at all. With either break applied, both of its tests fail. The other paths that read the same word, `approve`, `increaseAllowance`, `transferFrom`'s recipient, a Safe's inner calls and a batch's legs, are held by tests (`test_payees_*` in `AgentPermission.t.sol`, `PayeeProbes.t.sol`), not by a proof; so is an x402 authorization's recipient. CI's `kontrol` workflow builds the three harnesses, proves all seventeen statements and runs all seventeen breaks.
 
 **What it does not prove** ([#130](https://github.com/postcryptum-research/agent-keys/issues/130)):
 - **Of a decoder's call, the target and the calldata.** The four proofs below hold its value, its price, that it is the registered call as far as its value goes, and that a registration alone is refused. That the hash also binds the venue and the calldata is a matter of fixed shapes and not of amounts: the tests hold it (`VenueCallPairing.t.sol`). Nothing is proven of any real decoder's judgment: the harness's decoder answers what it is told.

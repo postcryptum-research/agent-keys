@@ -100,4 +100,16 @@ contract PayeeProof {
         uint256 r = _validate(_transferOp(to, amount));
         if (r != 1) assert(to == uint256(uint160(PAYEE)));
     }
+
+    /// The listed payee's address with any bits above it, of any amount:
+    /// accepted only when there are none. The statement above covers this
+    /// case for the policy as it is; with the guard on the high bits removed
+    /// it still passed, because the prover could not relate the masked word
+    /// to the listed address, so no transfer was ever accepted in its search.
+    /// Fixing the low 160 bits to the payee lets that break show.
+    function check_payee_highBits(uint96 high, uint256 amount) public {
+        uint256 to = (uint256(high) << 160) | uint256(uint160(PAYEE));
+        uint256 r = _validate(_transferOp(to, amount));
+        if (r != 1) assert(high == 0);
+    }
 }

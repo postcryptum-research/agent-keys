@@ -55,7 +55,7 @@ BREAKS = [
     # where a token goes: a token's payee list
     ("payee-list-ignored", "PayeeProof.check_payee_listed", "_chargeToken",
      "if (t.payeesOnly) {", "if (false) {"),
-    ("payee-high-bits-ignored", "PayeeProof.check_payee_listed", "_chargeToken",
+    ("payee-high-bits-ignored", "PayeeProof.check_payee_highBits", "_chargeToken",
      "if (payee >> 160 != 0 || !_store()", "if (!_store()"),
 ]
 
