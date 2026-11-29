@@ -24,6 +24,18 @@ contract PayeeProofSamples is PayeeProof {
         }
     }
 
+    function test_samplesHighBits() public {
+        uint96[4] memory high = [uint96(0), 1, 1 << 95, type(uint96).max];
+        uint256[3] memory amount = [uint256(0), 100, 101];
+        for (uint256 i; i < high.length; i++) {
+            for (uint256 j; j < amount.length; j++) {
+                uint256 s = vm.snapshotState();
+                check_payee_highBits(high[i], amount[j]);
+                vm.revertToState(s);
+            }
+        }
+    }
+
     /// The listed payee is accepted within the cap; any other word is refused.
     function test_acceptedWhereItShould() public {
         uint256 payee = uint256(uint160(PAYEE));
