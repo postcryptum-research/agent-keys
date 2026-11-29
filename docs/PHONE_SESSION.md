@@ -62,10 +62,12 @@ get through. The phone cannot open a connection to the laptop.
   scanned the code with the owner app in front, so a phone locked when the
   code appears is no obstacle: the owner picks it up, unlocks it, scans
   [V 2026-11-28: sessions went through with the phone woken and unlocked
-  only after the code appeared]. The app then has ten seconds to connect
-  [V `connectTimeout` in the Android app, `timeoutInterval` in
-  `mobile/ios/OwnerApp/Http.swift`], which covers the seconds a just-woken
-  phone's Wi-Fi takes. The check is different: with `--adb` it makes the
+  only after the code appeared]. From 0.4.9 (#271) the apps try the fetch
+  again when it does not reach the laptop, every few seconds for 30
+  seconds, which covers a Wi-Fi still joining and a phone on mobile data
+  for a moment [V 2026-11-29: on an Android phone with its Wi-Fi switched
+  off at the scan and on four seconds after, the second try reached the
+  laptop]; 0.4.8 made one try of ten seconds. The check is different: with `--adb` it makes the
   phone connect over USB while the phone may still be asleep or locked,
   and Android keeps a dozing or locked phone's Wi-Fi saving power and its
   local traffic held back. The most common cause of a failed check in our
