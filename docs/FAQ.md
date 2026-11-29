@@ -294,10 +294,13 @@ Then the thief holds the chip, and the answer depends on which key is in it
 
 The phone cannot open a connection to the laptop: they are not on the same
 network, or a VPN on either side, a firewall or a guest network stands in
-between. `scripts/phone-reach.sh` checks it in two minutes and prints the
-address to give owner commands (`--listen <address>:0`); with an Android
-phone on USB, `--adb` checks it from the phone itself. A code that does not
-scan, and the rest: [`PHONE_SESSION.md`](PHONE_SESSION.md).
+between. A phone locked when the code appears is no obstacle: it connects
+after it is unlocked and has scanned. `scripts/phone-reach.sh` checks the
+connection in two minutes and prints the address to give owner commands
+(`--listen <address>:0`); with an Android phone on USB, `--adb` checks it
+from the phone itself (keep that phone unlocked: a locked one holds its
+traffic back). A code that does not scan, and the rest:
+[`PHONE_SESSION.md`](PHONE_SESSION.md).
 
 ### How do I move the owner key to a new device?
 
