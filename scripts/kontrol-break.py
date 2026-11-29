@@ -38,6 +38,8 @@ BREAKS = [
      "moved += legMoved;", "moved = legMoved;"),
     ("call-value-counted", "BudgetProof.check_faithful_batch", "_judge",
      "return (true, value);", "return (true, 0);"),
+    ("token-amount-booked-short", "BudgetProof.check_faithful_single", "_chargeToken",
+     "uint256 spent = _tokenSpent(m, token, t) + amount;", "uint256 spent = _tokenSpent(m, token, t) + amount / 2;"),
     ("allowance-left-open", "BudgetProof.check_allowance_mustBeWithdrawn", "checkUserOpPolicy",
      "if (_tload(_thisOperation(OPEN_ALLOWANCES)) != 0)", "if (false)"),
     # a call a venue's decoder judged (#225)
