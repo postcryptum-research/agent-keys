@@ -179,6 +179,12 @@ each chain ([`docs/DEPLOYMENTS.md`](../../docs/DEPLOYMENTS.md)).
   is named as superseded, and a mandate for it is refused, as for every
   superseded instance.
 
+[V] 0.4.8 with core 0.3.10 on an iPhone, 2026-11-29, installed in place
+over the earlier build (`install-phone.sh`): the enrollments file is the
+one from before, and the app's first line read "owner-core 0.3.10 loaded;
+key tier on this device: secure-enclave". It signed nothing on a test
+network that day: its enrollments are for the local test chain.
+
 ## A chain whose gas token is not ether (version 0.4.7)
 
 The core this app is built on knows Arc testnet (chain 5042002), where the
