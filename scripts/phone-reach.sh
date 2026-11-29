@@ -70,8 +70,8 @@ if ! phone_accepts "$ip"; then
 fi
 tun=$(full_tunnel)
 if [ -n "$tun" ]; then
-    echo "WARNING: a VPN routes all traffic through $tun. Many drop connections from the local network:"
-    echo "         if the check below fails, allow local network access in the VPN or disconnect it for the session."
+    echo "NOTE: a VPN routes all traffic through $tun. Some drop connections from the local network:"
+    echo "      if the check below fails with the phone unlocked, allow local network access in the VPN or disconnect it."
 fi
 
 token=$(python3 -I -c 'import secrets; print(secrets.token_hex(3))')
@@ -122,22 +122,29 @@ except urllib.error.HTTPError as e:
         [ -x "$adb" ] || { echo "FAIL: adb not found (set ANDROID_HOME, or use the browser check without --adb)"; exit 1; }
         n=$("$adb" devices | grep -c 'device$' || true)
         [ "$n" = 1 ] || { echo "FAIL: $n Android phones with USB debugging are attached; attach exactly one"; exit 1; }
-        # A dozing Android drops local traffic both ways: wake the screen first
+        # A dozing or locked Android keeps its Wi-Fi saving power and drops
+        # local traffic: wake the screen, and try for a while
         if "$adb" shell dumpsys power 2>/dev/null | grep -q 'mWakefulness=\(Asleep\|Dozing\)'; then
-            echo "the phone was asleep: waking its screen (a sleeping phone drops local traffic)"
+            echo "the phone was asleep: waking its screen (unlock it: a locked phone may still drop local traffic)"
             "$adb" shell input keyevent KEYCODE_WAKEUP >/dev/null 2>&1 || true
             sleep 4
         fi
         phone=$("$adb" shell ip -4 addr show wlan0 2>/dev/null | awk '/inet /{sub("/.*","",$2); print $2; exit}' || true)
         echo "the phone's Wi-Fi: ${phone:-none (Wi-Fi off or not joined)}"
-        "$adb" shell "printf 'GET /$token HTTP/1.0\r\n\r\n' | toybox nc -w 5 $ip $port" >/dev/null 2>&1 || true
-        sleep 0.5
-        # Which way is blocked: this computer reaching the phone tells a dropped inbound connection from no link at all
+        for _ in 1 2 3 4; do
+            "$adb" shell "printf 'GET /$token HTTP/1.0\r\n\r\n' | toybox nc -w 5 $ip $port" >/dev/null 2>&1 || true
+            sleep 0.5
+            [ -s "$dir/came" ] && break
+            sleep 3
+        done
+        # Which way is blocked: this computer reaching the phone tells a one-way block from no link at all
         if [ ! -s "$dir/came" ] && [ -n "$phone" ]; then
+            locked=$("$adb" shell dumpsys window 2>/dev/null | grep -cE 'mDreamingLockscreen=true|isStatusBarKeyguard=true|mShowingLockscreen=true' || true)
+            [ "${locked:-0}" != 0 ] && echo "the phone is locked: unlock it and keep its screen on, then run this again"
             if ping -c 2 "$phone" >/dev/null 2>&1; then
-                echo "this computer reaches the phone, the phone does not reach this computer: something on this computer drops connections coming in"
+                echo "this computer reaches the phone, the phone does not reach this computer: a locked or sleeping phone, or something on this computer that drops connections coming in"
             else
-                echo "neither side reaches the other: not the same network, or the network keeps its devices apart"
+                echo "neither side reaches the other: a sleeping phone, not the same network, or a network that keeps its devices apart"
             fi
         fi
         ;;
@@ -155,6 +162,7 @@ if [ "$mode" != self ]; then
         echo "OK: the phone at $(head -1 "$dir/came") reached this computer at $ip."
     else
         echo "BLOCKED: no phone reached $ip. Check, in this order (docs/PHONE_SESSION.md):"
+        echo "  - the phone is unlocked, with its screen on;"
         echo "  - the phone is on the same Wi-Fi as this computer (not a guest network, not mobile data);"
         [ -n "$tun" ] && echo "  - the VPN on this computer ($tun) allows the local network, or is off;"
         echo "  - no VPN on the phone; the firewall of this computer lets the connection in."

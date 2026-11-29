@@ -66,24 +66,32 @@ phone would refuse outright (one that is not private or link-local, as a
 VPN's tunnel can be) is refused by the CLI before it draws the code, with
 the `--listen` to give instead [V `session_host_refusal` in `phone.rs`].
 
-- **The phone awake.** [V 2026-11-28] With its screen off, an Android
-  phone on the laptop's Wi-Fi answered neither the laptop nor the check;
-  woken, it did. Unlock the phone before the code appears; `--adb` wakes
-  its screen by itself.
+- **The phone awake, and unlocked.** The most common cause in our runs.
+  [V 2026-11-28] With its screen off, an Android phone on the laptop's
+  Wi-Fi answered neither the laptop nor the check; woken, it did.
+  [V 2026-11-29] Woken over USB but left locked, it failed the check
+  several times, the laptop reaching it and it not the laptop; unlocked
+  with its screen on, it passed, twice, once with a VPN tunnelling the
+  laptop's traffic. Its Wi-Fi needs a few seconds after waking: `--adb`
+  wakes the screen, tries for about fifteen seconds, and says when the
+  phone is locked; with those retries it passed with the phone woken and
+  locked. Unlock the phone before the code appears.
 - **The same network.** Both on the same Wi-Fi; the phone not on mobile
   data. A guest network often keeps its devices from reaching each other
   [I]. [V 2026-11-28] With the phone off Wi-Fi it could not reach the
   laptop.
 - **A VPN on the laptop that routes everything** may drop connections
   from the local network unless its local-network access is allowed [I];
-  allow it, or disconnect the VPN for the session. [V 2026-11-28] Once,
-  with the phone on the laptop's Wi-Fi and such a VPN up on the laptop,
-  the phone could not reach it (a ping and a TCP connection from the phone
-  timed out, while the laptop reached the phone); later that day it could,
-  the tunnel still up, so what blocked it that time was not established.
-  [V 2026-11-28, later] With the phone awake, the laptop reached it and the
-  router answered it, while the phone could not reach the laptop: with
-  `--adb`, `scripts/phone-reach.sh` says which way is blocked. With such a VPN up, the
+  allow it, or disconnect the VPN for the session. In our runs it was not
+  the cause: [V 2026-11-28, 2026-11-29] with such a VPN up, the one-way
+  failures (the laptop reaching the phone, not the phone the laptop)
+  came and went with the phone's state, and the check passed with the
+  tunnel up once the phone was unlocked; with the packet filter the VPN
+  loads switched off (`sudo pfctl -d`), a locked phone still failed. The
+  rules such a VPN loads can be read with `sudo pfctl -s Anchors` and
+  `sudo pfctl -a <anchor> -sr`.
+  With `--adb`, `scripts/phone-reach.sh` says which way a block runs.
+  With such a VPN up, the
   address the CLI picks by itself can be the tunnel's [V `default_route_ip`
   in `phone.rs`]: the phone refuses it when it is not a private address,
   or cannot reach it when it is. Pass `--listen <the Wi-Fi address>:0`,
