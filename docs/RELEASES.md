@@ -21,6 +21,10 @@ them; nothing is ever published there.
 The name `agent-keys` is refused to everyone on npm and on PyPI, as too similar to an existing project,
 `agentkeys` (an unrelated API key manager); our npm packages live under `@agent-keys`.
 
+PyPI has no scopes: a Python package of ours will be named `agent-keys-<what>` (`agent-keys-mcp`,
+`agent-keys-langchain`), importable as `agent_keys`; the module name is not registered on PyPI. The prefix
+cannot be reserved there, so the README of each such package names the official ones.
+
 ## Versions
 
 The crates and the agent skills carry one version, the agent-keys release's: the tags of house rule 9
