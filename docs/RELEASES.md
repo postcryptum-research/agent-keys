@@ -13,6 +13,7 @@ else using these names is not ours.
 | crates.io | `agent-signer` | the command line (`signer/crates/agent-signer`) |
 | npm | `agent-signer`, `hw-signer` | pointers only (`packaging/npm/`): they install nothing and say where the real tool comes from |
 | npm | `@agent-keys` | the scope for our npm packages (an MCP server, framework adapters) |
+| PyPI | `agent-keys`, `agent-signer`, `hw-signer` | pointers only (`packaging/pypi/`): importing from them raises `ImportError`; the commands print where the real tool comes from |
 
 The npm scopes `@agent-signer` and `@hw-signer` are held empty, so that no one else can publish under
 them; nothing is ever published there.
@@ -52,3 +53,7 @@ that would no longer package fails there.
 2. **npm.** Create the organisations `agent-keys`, `agent-signer` and `hw-signer` on npmjs.com (free for
    public packages). Then, logged in with two-factor authentication, in each folder under
    `packaging/npm/`: `npm publish --access public` (done for `agent-signer` and `hw-signer` on 2026-12-01).
+3. **PyPI.** With a PyPI account (two-factor authentication) and an API token whose scope is the whole
+   account (a new project cannot be named in a token before it exists), in each folder under
+   `packaging/pypi/`: `uv build`, then `uv publish --token <token>`. Revoke the token afterwards, and add a
+   second owner to each project.
