@@ -10,12 +10,11 @@ No network, no async, no hardware backends: it builds for
 `aarch64-linux-android`, `armv7-linux-androideabi` and `aarch64-apple-ios`
 as well as for the laptop.
 
-**Licence: not decided.** The licence of the mobile owner apps and of this
-crate is a separate study, to be done before P5 and before any of the apps'
-code is published (`docs/MOBILE_OWNER_PLAN.md`, decision 3). Until then this
-crate has no `license` field and `publish = false`. Code moved here from
-`agent-signer` (`kernel.rs`) was Apache-2.0 there and stays Apache-2.0,
-whatever the study decides for the rest of the crate.
+**Licence: Apache-2.0** ([`../LICENSE`](../LICENSE), [`../NOTICE`](../NOTICE)), as for the
+signer and both owner apps (`docs/MOBILE_OWNER_PLAN.md`, decision 3, decided
+2026-12-01 on the licence study's option A). On crates.io this crate is
+published as `agent-keys`, through `scripts/publish-crates.sh`
+([`docs/RELEASES.md`](../../docs/RELEASES.md)).
 
 What the phone knows by itself is in `src/facts.rs` (design §6.7): the
 canonical `contracts/deployments/84532.json`, embedded with `include_str!`

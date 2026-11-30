@@ -461,11 +461,12 @@ and `key evict --phone` points at the screen.
    The spec goes to the auditor session (`security-audit-playbook-13`) for
    review, as the earlier design docs did, before P0 starts.
 3. **Licence.** Existing code: MIT, with Apache-2.0 for `signer/`
-   (README, #4). **The mobile owner apps and `owner-core`: not decided.**
-   That is a separate study (app-store distribution terms, the
-   dependencies' licences, the native apps), to be done before P5 and
-   before any code of the apps is published. Draft:
-   [`MOBILE_LICENSE_STUDY.md`](MOBILE_LICENSE_STUDY.md).
+   (README, #4). **The mobile owner apps and `owner-core`: Apache-2.0,
+   decided 2026-12-01** on the study's option A
+   ([`MOBILE_LICENSE_STUDY.md`](MOBILE_LICENSE_STUDY.md) §5): the same
+   licence as the signer, `mobile/LICENSE` and `mobile/NOTICE`. The
+   study's other steps before P5 (third-party notices in both apps, the
+   uniffi bindings question) stay open there.
 4. **Design decisions (2026-10-28):** D1–D9 and the v1/v2 split of
    [`MOBILE_OWNER_DESIGN.md`](MOBILE_OWNER_DESIGN.md) §12:
    - confirmed as proposed: D1 (the local network for v1, an air-gapped

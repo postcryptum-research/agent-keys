@@ -1,5 +1,8 @@
 # Licensing the mobile owner apps and `owner-core` — study
 
+**Decided 2026-12-01: option A, Apache-2.0** for `owner-core` and both
+apps (§5).
+
 *Draft, 2026-10-29. The separate study that decision 3 of
 [`MOBILE_OWNER_PLAN.md`](MOBILE_OWNER_PLAN.md) requires before P5 and
 before any code of the apps is published. It is the owner's decision;
@@ -122,9 +125,9 @@ accept and that leaves the Apache-2.0 core and CLI untouched.
 - [x] Pick ZXing (or another Apache-2.0 scanner) for Android; avoid ML
       Kit. Done: `zxing-android-embedded` 4.3.0 and `zxing` `core` 3.5.4
       (§3).
-- [ ] Add the `license` field to `mobile/owner-core/Cargo.toml` and the
+- [x] Add the `license` field to `mobile/owner-core/Cargo.toml` and the
       `LICENSE` and `NOTICE` files under `mobile/`, and remove the
-      "not decided" note from its README.
+      "not decided" note from its README (2026-12-01).
 - [ ] Add third-party notices to both apps (the stores and Apache-2.0 §4
       both expect them): a generated `NOTICE` for Rust crates
       (`cargo-about` or `cargo-deny`) and the Gradle licence report on
