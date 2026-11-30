@@ -13,13 +13,13 @@ else using these names is not ours.
 | crates.io | `agent-signer` | the command line (`signer/crates/agent-signer`) |
 | npm | `agent-signer`, `hw-signer` | pointers only (`packaging/npm/`): they install nothing and say where the real tool comes from |
 | npm | `@agent-keys` | the scope for our npm packages (an MCP server, framework adapters) |
-| PyPI | `agent-keys`, `agent-signer`, `hw-signer` | pointers only (`packaging/pypi/`): importing from them raises `ImportError`; the commands print where the real tool comes from |
+| PyPI | `agent-signer`, `hw-signer` | pointers only (`packaging/pypi/`): importing from them raises `ImportError`; the commands print where the real tool comes from |
 
 The npm scopes `@agent-signer` and `@hw-signer` are held empty, so that no one else can publish under
 them; nothing is ever published there.
 
-The unscoped npm name `agent-keys` is refused by npm to everyone, as too similar to an existing package,
-`agentkeys`, which is an unrelated project (an API key manager); our npm packages live under `@agent-keys`.
+The name `agent-keys` is refused to everyone on npm and on PyPI, as too similar to an existing project,
+`agentkeys` (an unrelated API key manager); our npm packages live under `@agent-keys`.
 
 ## Versions
 
@@ -55,5 +55,5 @@ that would no longer package fails there.
    `packaging/npm/`: `npm publish --access public` (done for `agent-signer` and `hw-signer` on 2026-12-01).
 3. **PyPI.** With a PyPI account (two-factor authentication) and an API token whose scope is the whole
    account (a new project cannot be named in a token before it exists), in each folder under
-   `packaging/pypi/`: `uv build`, then `uv publish --token <token>`. Revoke the token afterwards, and add a
-   second owner to each project.
+   `packaging/pypi/`: `uv build`, then `uv publish --token <token>` (done for `agent-signer` and `hw-signer`
+   on 2026-12-01). Revoke the token afterwards, and add a second owner to each project.
