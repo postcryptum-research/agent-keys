@@ -6,6 +6,8 @@
 #   scripts/publish-crates.sh --publish   upload (after `cargo login`; the owner's step)
 #   VERSION=0.1.0-pre.2 scripts/publish-crates.sh
 #   CARGO="cargo +1.95.0" scripts/publish-crates.sh   a pinned toolchain (Cargo 1.90 or newer)
+#   scripts/publish-crates.sh --publish --exclude hw-signer   further arguments go to cargo publish
+#     (after an upload that stopped partway: skip what is already published)
 #
 # What the copies change, and why:
 # - one version for the three, the release's;
@@ -17,6 +19,7 @@
 set -euo pipefail
 VERSION="${VERSION:-0.1.0-pre.1}"
 MODE="${1:-}"
+[ $# -gt 0 ] && shift
 root="$(git rev-parse --show-toplevel)"
 rev="$(git -C "$root" rev-parse HEAD)"
 if [ -n "$(git -C "$root" status --porcelain -- signer mobile/owner-core contracts/deployments packaging/crates)" ]; then
@@ -106,7 +109,7 @@ PY
 
 cd "$ws"
 if [ "$MODE" = "--publish" ]; then
-  ${CARGO:-cargo} publish --workspace --allow-dirty
+  ${CARGO:-cargo} publish --workspace --allow-dirty "$@"
 else
-  ${CARGO:-cargo} publish --workspace --allow-dirty --dry-run
+  ${CARGO:-cargo} publish --workspace --allow-dirty --dry-run "$@"
 fi
