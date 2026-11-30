@@ -47,7 +47,8 @@ that would no longer package fails there.
 1. **Crates.** `cargo login` with a crates.io token, then from a clean checkout of the commit to publish:
    `scripts/publish-crates.sh` (the check), then `scripts/publish-crates.sh --publish`. A version can be
    yanked but never deleted. Then make the crates owned by a team of the organisation, not by one person:
-   `cargo owner --add github:postcryptum-research:<team> hw-signer agent-keys agent-signer`.
+   `for c in hw-signer agent-keys agent-signer; do cargo owner --add github:postcryptum-research:devs "$c"; done`
+   (`cargo owner` takes one crate at a time). Published as `0.1.0-pre.1` on 2026-12-01.
 2. **npm.** Create the organisations `agent-keys`, `agent-signer` and `hw-signer` on npmjs.com (free for
    public packages). Then, logged in with two-factor authentication, in each folder under
    `packaging/npm/`: `npm publish --access public` (done for `agent-signer` and `hw-signer` on 2026-12-01).
