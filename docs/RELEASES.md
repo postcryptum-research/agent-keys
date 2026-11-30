@@ -11,11 +11,14 @@ else using these names is not ours.
 | crates.io | `hw-signer` | P-256 signing with a key held in hardware (`signer/crates/hw-signer`) |
 | crates.io | `agent-keys` | the core shared by the CLI and the owner apps (`mobile/owner-core`, published under this name) |
 | crates.io | `agent-signer` | the command line (`signer/crates/agent-signer`) |
-| npm | `agent-keys`, `agent-signer`, `hw-signer` | pointers only (`packaging/npm/`): they install nothing and say where the real tool comes from |
-| npm | `@agent-keys` | the scope for future packages (an MCP server, framework adapters) |
+| npm | `agent-signer`, `hw-signer` | pointers only (`packaging/npm/`): they install nothing and say where the real tool comes from |
+| npm | `@agent-keys` | the scope for our npm packages (an MCP server, framework adapters) |
 
 The npm scopes `@agent-signer` and `@hw-signer` are held empty, so that no one else can publish under
 them; nothing is ever published there.
+
+The unscoped npm name `agent-keys` is refused by npm to everyone, as too similar to an existing package,
+`agentkeys`, which is an unrelated project (an API key manager); our npm packages live under `@agent-keys`.
 
 ## Versions
 
@@ -47,4 +50,4 @@ that would no longer package fails there.
    `cargo owner --add github:postcryptum-research:<team> hw-signer agent-keys agent-signer`.
 2. **npm.** Create the organisations `agent-keys`, `agent-signer` and `hw-signer` on npmjs.com (free for
    public packages). Then, logged in with two-factor authentication, in each folder under
-   `packaging/npm/`: `npm publish --access public`.
+   `packaging/npm/`: `npm publish --access public` (done for `agent-signer` and `hw-signer` on 2026-12-01).
