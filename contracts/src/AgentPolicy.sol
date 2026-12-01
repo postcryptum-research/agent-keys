@@ -19,7 +19,17 @@ import {LibERC7579} from "kernel/lib/solady/src/accounts/LibERC7579.sol";
 
 import {SafeNonceAssert} from "./SafeNonceAssert.sol";
 import {IShapeJudge, SHAPE_BATCH, SHAPE_WALLET} from "./judges/IShapeJudge.sol";
-import {Config, NativeFacePin, Pending, PolicyStorage, ShapePin, TokenLimit, VenuePin} from "./policy/PolicyStorage.sol";
+import {
+    Config,
+    NativeFacePin,
+    PAUSED_BY_GUARDIAN,
+    PAUSED_BY_OWNER,
+    Pending,
+    PolicyStorage,
+    ShapePin,
+    TokenLimit,
+    VenuePin
+} from "./policy/PolicyStorage.sol";
 import {PolicyInstall} from "./policy/PolicyInstall.sol";
 import {
     AUTHORIZE_OPERATOR,
@@ -908,6 +918,21 @@ contract AgentPolicy is IPolicy {
         ] != 0;
     }
 
+    /// @notice Who paused a module of a permission's mandate (#264): the
+    /// owner, through the account, the mandate's guardian, or both. The
+    /// guardian's lift clears its own pause only; the owner's clears both.
+    /// @param account The account.
+    /// @param id The permission id.
+    /// @param module The shape judge or venue decoder.
+    /// @return byOwner True while the owner's pause holds.
+    /// @return byGuardian True while the guardian's pause holds.
+    function pauseFlags(address account, bytes32 id, address module) external view returns (bool byOwner, bool byGuardian) {
+        uint8 flags = _store().modulePaused[keccak256(
+            abi.encode(PolicyRules.mandate(id, _store().configs[id][account].epoch), module)
+        )][account];
+        return (flags & PAUSED_BY_OWNER != 0, flags & PAUSED_BY_GUARDIAN != 0);
+    }
+
     /// @notice Executed after validation registered the order: only leaves
     /// a record for wallets. An order's charge is not given back: whether a
     /// venue filled an order cannot be read from the venue for good (CoW's
@@ -1758,9 +1783,21 @@ contract AgentPolicy is IPolicy {
         return (true, moved);
     }
 
-    /// @dev Asks the shape judge the mandate pinned for the call's selector.
-    /// Its code is the code the owner pinned at install: code at an address
-    /// cannot change after (EIP-6780).
+    /// The most gas a shape judge gets to read one call (#263), so that it
+    /// cannot spend the operation's whole verification gas. Measured for
+    /// `SafeShapes` on 2026-11-29: a `multiSend` of 64 legs takes 233,344
+    /// gas to read and one of 128 legs 673,864, its answer growing in memory;
+    /// 300,000 admits 64 legs. A batch of that size would pass no ordinary
+    /// verification gas limit anyway; the decoders' `JUDGE_GAS` would refuse
+    /// one of about 40.
+    uint256 internal constant SHAPE_GAS = 300_000;
+
+    /// @dev Asks the shape judge the mandate pinned for the call's selector,
+    /// as a venue's decoder is asked (#263): by `STATICCALL` with a gas
+    /// bound, the answer taken only in its exact form, and any failure the
+    /// judge's no, never a revert of validation. Its code is the code the
+    /// owner pinned at install: code at an address cannot change after
+    /// (EIP-6780).
     /// @param m The mandate key.
     /// @param data The call's calldata, selector included.
     /// @return ok True if a judge is pinned and reads the call.
@@ -1770,7 +1807,43 @@ contract AgentPolicy is IPolicy {
         ShapePin memory pin = _store().shapes[keccak256(abi.encode(m, selector))][msg.sender];
         // no judge, or one the mandate's guardian paused: refused
         if (pin.judge == address(0) || pin.paused != 0) return (false, calls);
-        return IShapeJudge(pin.judge).read(selector, data);
+        (bool answered, bytes memory answer) =
+            pin.judge.staticcall{gas: SHAPE_GAS}(abi.encodeCall(IShapeJudge.read, (selector, data)));
+        if (!answered) return (false, calls);
+        return _readAnswer(answer, data.length);
+    }
+
+    /// @dev A judge's answer, `(bool ok, Inner[] calls)`, in its exact
+    /// canonical encoding only: `ok` 0 or 1, the array at offset 0x40, its
+    /// length, five words for each call and nothing after; each target an
+    /// address, each `delegate` 0 or 1, each call's data inside the bytes it
+    /// was read from. Anything else, and a judge's own no, is `(false, [])`.
+    /// @param answer The bytes the judge returned.
+    /// @param dataLength The length of the calldata it read.
+    /// @return ok True for a well-formed yes.
+    /// @return calls The calls inside it.
+    function _readAnswer(bytes memory answer, uint256 dataLength)
+        internal
+        pure
+        returns (bool ok, IShapeJudge.Inner[] memory calls)
+    {
+        if (answer.length < 96) return (false, calls);
+        (uint256 flag, uint256 offset, uint256 n) = abi.decode(answer, (uint256, uint256, uint256));
+        // the count is bounded by the length before it is multiplied: nothing overflows
+        if (flag != 1 || offset != 64 || n > (answer.length - 96) / 160 || answer.length != 96 + n * 160) {
+            return (false, calls);
+        }
+        (, uint256[5][] memory words) = abi.decode(answer, (uint256, uint256[5][]));
+        calls = new IShapeJudge.Inner[](n);
+        for (uint256 i; i < n; i++) {
+            uint256[5] memory w = words[i];
+            // [to, value, start, end, delegate]
+            if (w[0] >> 160 != 0 || w[2] > w[3] || w[3] > dataLength || w[4] > 1) {
+                return (false, new IShapeJudge.Inner[](0));
+            }
+            calls[i] = IShapeJudge.Inner(address(uint160(w[0])), w[1], w[2], w[3], w[4] == 1);
+        }
+        return (true, calls);
     }
 
     /// @dev `0x00000000` stands for "no calldata": a plain value transfer.

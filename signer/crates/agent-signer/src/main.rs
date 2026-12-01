@@ -84,6 +84,11 @@ struct PhoneSessionArgs {
     /// TPMSIGN_PHONE_QR_FILE.
     #[arg(long)]
     phone_qr_file: Option<PathBuf>,
+    /// Phone owner: draw the QR for a terminal with a light background (the
+    /// default suits a dark one, and inverted many scanners do not read it).
+    /// Also TPMSIGN_QR_LIGHT=1.
+    #[arg(long)]
+    qr_light: bool,
 }
 
 impl PhoneSessionArgs {
@@ -92,6 +97,7 @@ impl PhoneSessionArgs {
             listen: self.listen,
             timeout: std::time::Duration::from_secs(self.phone_timeout),
             qr_file: self.phone_qr_file.clone().or_else(|| std::env::var_os("TPMSIGN_PHONE_QR_FILE").map(PathBuf::from)),
+            qr_light: self.qr_light || std::env::var("TPMSIGN_QR_LIGHT").is_ok_and(|v| !v.is_empty() && v != "0"),
         });
     }
 }
@@ -732,6 +738,13 @@ enum AccountCmd {
     },
     /// Print the exact `initialize` calldata and ERC-4337 initCode (debugging).
     InitData {
+        #[command(flatten)]
+        agent: AgentArgs,
+    },
+    /// Create the account with a plain call of the factory, from the gas
+    /// wallet. For an account made from the owner's key alone (`ownerKeyOnly`):
+    /// the owner then installs the first mandate (`permission add`).
+    Create {
         #[command(flatten)]
         agent: AgentArgs,
     },
@@ -1534,6 +1547,11 @@ async fn run() -> Result<()> {
                 let tx = s.fund(amount).await?;
                 println!("funded {} with {amount} wei: tx {tx}", s.account);
             }
+            AccountCmd::Create { agent } => {
+                let s = session(&agent).await?;
+                let tx = s.create().await?;
+                println!("created {}: tx {tx}", s.account);
+            }
             AccountCmd::InitData { agent } => {
                 let s = session(&agent).await?;
                 println!("account:  {}", s.account);
@@ -1747,7 +1765,10 @@ async fn run() -> Result<()> {
             PermissionCmd::Show { agent } => session(&agent).await?.permission_show().await?,
             PermissionCmd::Add { agent, sponsored, dry_run } => {
                 let s = session(&agent).await?;
-                if !s.pinned {
+                // An unpinned config derives the account from its mandate, which
+                // then is not the account's: pin it first. An account made from
+                // the owner's key alone is derived from that key only.
+                if !s.pinned && !s.cfg.owner_key_only() {
                     bail!("pin the deployed account in the config (\"account\": \"0x…\") before adding a permission");
                 }
                 if dry_run {
@@ -1789,7 +1810,10 @@ async fn run() -> Result<()> {
             PermissionCmd::Rotate { agent, old_id, old_config, sponsored, dry_run } => {
                 let old = old_config.as_deref().map(AgentConfig::load).transpose()?.map(|c| c.0);
                 let s = session(&agent).await?;
-                if !s.pinned {
+                // An unpinned config derives the account from its mandate, which
+                // then is not the account's: pin it first. An account made from
+                // the owner's key alone is derived from that key only.
+                if !s.pinned && !s.cfg.owner_key_only() {
                     bail!("pin the deployed account in the config (\"account\": \"0x…\") before rotating");
                 }
                 if dry_run {

@@ -38,6 +38,8 @@ BREAKS = [
      "moved += legMoved;", "moved = legMoved;"),
     ("call-value-counted", "BudgetProof.check_faithful_batch", "_judge",
      "return (true, value);", "return (true, 0);"),
+    ("token-amount-booked-short", "BudgetProof.check_faithful_single", "_chargeToken",
+     "uint256 spent = _tokenSpent(m, token, t) + amount;", "uint256 spent = _tokenSpent(m, token, t) + amount / 2;"),
     ("allowance-left-open", "BudgetProof.check_allowance_mustBeWithdrawn", "checkUserOpPolicy",
      "if (_tload(_thisOperation(OPEN_ALLOWANCES)) != 0)", "if (false)"),
     # a call a venue's decoder judged (#225)
@@ -50,6 +52,11 @@ BREAKS = [
      "if (uint256(VenueCalls.bound(target, VenueCalls.digest(value, data))) != _tload(slot))", "if (false)"),
     ("venue-call-registration-alone", "VenueCallProof.check_venueCall_aRegistrationAlone", "checkUserOpPolicy",
      "if (_tload(_thisOperation(EXPECTED_CALL)) != 0)", "if (false)"),
+    # where a token goes: a token's payee list
+    ("payee-list-ignored", "PayeeProof.check_payee_listed", "_chargeToken",
+     "if (t.payeesOnly) {", "if (false) {"),
+    ("payee-high-bits-ignored", "PayeeProof.check_payee_highBits", "_chargeToken",
+     "if (payee >> 160 != 0 || !_store()", "if (!_store()"),
 ]
 
 

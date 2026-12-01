@@ -81,8 +81,12 @@ Sepolia (11155111). What is deployed where, with every earlier instance:
    Sent through an RPC whose estimate answered (50,251,322), it went out
    with a limit of 65,326,718 and used 49,854,484 [V transaction
    `0x28c2467102fa5e7a7f277a18e8cadceefd480e801069aacd4cf531cbe0d95b0d`].
-   Before a broadcast, check that the line "gas limit from the chain's
-   estimate" is printed for `AgentPolicy` in a run without `--broadcast`.
+   Since then the script refuses to broadcast a deployment for which the
+   chain gave no estimate, naming it (`gasLimitFor` in
+   `contracts/script/Deploy.s.sol`; the test
+   `test_aBroadcastWithoutTheChainsEstimateIsRefused`); a run without
+   `--broadcast` still lets forge size it, and prints "gas limit from the
+   chain's estimate" beside each deployment that has one.
 
 ## The broadcast, per chain
 

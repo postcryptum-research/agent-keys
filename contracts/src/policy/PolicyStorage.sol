@@ -112,6 +112,11 @@ struct Pending {
     address token;
 }
 
+// Who paused a module (#251, decision 2): the account (the owner) and the
+// mandate's guardian. Shared by the policy's view and its install code.
+uint8 constant PAUSED_BY_OWNER = 1;
+uint8 constant PAUSED_BY_GUARDIAN = 2;
+
 /// What a mandate keeps of a shape judge, per (mandate, selector, account):
 /// one slot. A zero `judge` means no judge reads the selector.
 struct ShapePin {

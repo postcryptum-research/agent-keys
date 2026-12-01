@@ -17,7 +17,8 @@ P-256 against the enrolled `(Qx, Qy)`. The bundler signs the outer transaction
 with its own secp256k1 key — the chip never touches that curve.
 
 What made this viable now: the RIP-7212 precompile brings on-chain P-256
-verification from ~300k gas (pure Solidity) to ~3.4k. It is live on Base,
+verification from ~300k gas (pure Solidity) to 3,450 (6,900 at
+EIP-7951's price). It is live on Base,
 Optimism and other OP-Stack chains, Polygon, zkSync, Scroll and Linea, and
 reaches mainnet via EIP-7951 (Osaka).
 
@@ -280,15 +281,17 @@ account (#251, decision 2).
 
 Measured on the source, against the whole policy before the division [V
 `test_measure_validationGas_*`, `test_measure_installGas` in
-`contracts/test/AgentPermission.t.sol`, 2026-11-28]:
+`contracts/test/AgentPermission.t.sol`, 2026-11-28; the size and the two
+Safe rows again on 2026-11-29, with the judge's bounded call and the check
+of its answer (#263)]:
 
 | | Before | Now |
 |---|---|---|
-| `AgentPolicy` size | 24,437 bytes | 19,554 (`PolicyInstall` 12,409, `SafeShapes` 2,844) |
+| `AgentPolicy` size | 24,437 bytes | 20,525 (`PolicyInstall` 12,409, `SafeShapes` 2,844) |
 | validation: a plain call | 34,313 gas | 34,474 |
 | a token transfer | 41,946 | 42,107 |
-| a Safe transaction | 42,703 | 47,989 |
-| a Safe `multiSend` of two legs | 60,213 | 73,258 |
+| a Safe transaction | 42,703 | 50,086 |
+| a Safe `multiSend` of two legs | 60,213 | 78,386 |
 | an install of two entries and a token limit | 178,346 | 188,979 |
 
 What moved out of validation costs nothing there; what a judge reads costs
@@ -542,10 +545,12 @@ Lessons that cost real debugging time:
     `0xc8117420694a9c17d3c91a14df3ce70f00298d2bc0fcd38f55997c1bfc75db4b`.
   - *3.4 done (2026-10-20): gas benchmark* — `docs/BENCHMARK.md`,
     `contracts/test/GasBenchmark.t.sol`. P-256 verification via RIP-7212
-    costs the same as `ecrecover` (7,433 vs 7,402 gas), so hardware keys
-    carry no gas penalty; the full agent path (real EntryPoint, Kernel,
+    costs the same as `ecrecover` (7,433 vs 7,402 gas) at RIP-7212's
+    price; at EIP-7951's (Ethereum since Osaka, and forge from 1.8) it is
+    10,883, so hardware keys carry a small penalty there; the full agent path (real EntryPoint, Kernel,
     policy + signer, paymaster) added about 77k gas per operation at that
-    date, about 79k with the policy deployed on 2026-11-21; large payloads
+    date, about 79k with the policy deployed on 2026-11-21, about 89k (at
+    EIP-7951's price) with the one deployed on 2026-11-28; large payloads
     are dominated by data cost, as the paper found.
   - *3.5 done (2026-10-20): bundler RPC as a drop-in.* `--bundler <url>` or
     `BUNDLER_URL` routes an operation through an ERC-4337 bundler: the

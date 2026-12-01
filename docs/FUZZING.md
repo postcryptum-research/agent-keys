@@ -884,7 +884,7 @@ bytecode needs.
 |---|---|
 | `check_tokenTransfer_oneOp` | a token `transfer` in one operation is accepted only within the token's cap per operation; the token's counter then equals the amount and stays within the budget; a refused one books nothing |
 | `check_nativeTransfer_oneOp` | the same for a plain native transfer and the native cap and budget |
-| `check_tokenTransfer_twoOps` | two token transfers in a row add up without wrapping and without passing the budget |
+| `check_tokenTransfer_twoOps` | two token transfers in a row, each accepted or refused: the counter is exactly the sum of the accepted ones, so a refused second operation leaves the first one's charge as it was; it never wraps and never passes the budget |
 | `check_nativeTransfer_twoOps` | the same for two native transfers |
 | `check_tokenBatch_twoLegs` | two token transfers in one account batch: the cap per operation holds for their sum, so splitting does not escape it |
 | `check_nativeBatch_twoLegs` | the same for two native transfers in one batch |
@@ -911,6 +911,7 @@ bytecode needs.
 | `safe-inner-value`: a Safe transaction's inner value not counted | `check_safe_innerValue` |
 | `multisend-legs-summed`: a multiSend's value is its last leg's | `check_safe_multiSend_twoLegs` |
 | `call-value-counted`: a call's value not counted | `check_faithful_batch` |
+| `token-amount-booked-short`: half of a transfer's amount booked | `check_faithful_single` |
 | `allowance-left-open`: an allowance left open at the end of the operation accepted | `check_allowance_mustBeWithdrawn` |
 
 What breaking them one at a time found: with the budgets set at first (a token cap of 100 and a token budget of 250, a native cap of 1 ether and a native budget of 5 ether), two operations could never reach the budget. A broken budget check could not show. The run below caught the token budget's break only because the cap was broken with it. The budgets are now 150 and 1.5 ether, reachable within two operations.
@@ -965,8 +966,25 @@ The third proof rests on the prover treating the hash as free of collisions. `co
 
 **The run of 2026-11-26**, on a workstation of 24 cores with the pinned image, on the policy of #228: the four proofs pass, none vacuous, in 13 min 2 s with the build and four workers; each of the four breaks makes its proof fail with a failing node. CI's `kontrol` workflow now builds both harnesses, proves all fifteen statements and runs all fourteen breaks.
 
+**Where a token goes.** The proofs above bound how much leaves, not where it goes. `contracts/test/PayeeProof.t.sol` states the payee list's rule, under a mandate with one token whose limit lists one payee:
+
+| Proof | What holds, for any recipient word and any amount |
+|---|---|
+| `check_payee_listed` | a `transfer` of a token with a payee list is accepted only when the word naming the recipient is the listed payee's address, with nothing in the 96 bits above it (a token reads the low 160 bits, so a word with more in it would be judged as one address and pay another) |
+| `check_payee_highBits` | the listed payee's address with any bits above it is refused: the same rule, with the low 160 bits fixed to the payee |
+
+| Break | Proof that must fail |
+|---|---|
+| `payee-list-ignored`: the payee list not consulted | `check_payee_listed` |
+| `payee-high-bits-ignored`: the bits above the address not checked | `check_payee_highBits` |
+
+Why two proofs: with the guard on the high bits removed, `check_payee_listed` still passed in CI and in a fresh copy, while a concrete test caught the break. Without the guard the policy looks the payee up under the word with its high bits masked off, and the prover did not relate that key to the listed address's, so in its search no transfer was accepted and the assertion was never reached. `check_payee_highBits` fixes the low 160 bits to the payee, the key resolves, and the break shows. The general proof still holds the rule for the policy as it is: there, a word with high bits is refused before any lookup.
+
+`contracts/test/PayeeProofSamples.t.sol` runs both statements on sample values under `forge test` (the payee, another address, the payee with a bit above the address set, each within and over the cap), and holds that a transfer to the payee is accepted at all. With either break applied, both of its tests fail. The other paths that read the same word, `approve`, `increaseAllowance`, `transferFrom`'s recipient, a Safe's inner calls and a batch's legs, are held by tests (`test_payees_*` in `AgentPermission.t.sol`, `PayeeProbes.t.sol`), not by a proof; so is an x402 authorization's recipient. CI's `kontrol` workflow builds the three harnesses, proves all seventeen statements and runs all seventeen breaks.
+
 **What it does not prove** ([#130](https://github.com/postcryptum-research/agent-keys/issues/130)):
 - **Of a decoder's call, the target and the calldata.** The four proofs below hold its value, its price, that it is the registered call as far as its value goes, and that a registration alone is refused. That the hash also binds the venue and the calldata is a matter of fixed shapes and not of amounts: the tests hold it (`VenueCallPairing.t.sol`). Nothing is proven of any real decoder's judgment: the harness's decoder answers what it is told.
+- **Where value goes, beyond a token transfer's payee.** One proof holds a token transfer's recipient to the payee list. That `approve`, `transferFrom`, a Safe's inner calls, a batch's legs and an x402 authorization are held to it is tested, not proven. Native value has no payee list, so where it goes is held only by the allow-list of targets.
 - **Any number of legs.** The batch, Safe and multiSend proofs fix the number of legs at two. A loop over a length the caller chooses stays with the fuzzing above.
 - **Any encoding.** The shapes are well-formed encodings with symbolic amounts. Symbolic offsets, short or trailing bytes stay with the parsers' tests and the fuzzing.
 - **Faithfulness inside a Safe.** The faithfulness proofs execute the account's single and batch paths. A Safe executing its transaction is not modelled; the differential tests are the evidence there, and that evidence missed #190: a Safe transaction with a nonzero `safeTxGas` does not revert when its inner call fails, so a call the policy judged could go unmade, a withdrawal of an allowance among them. The fuzzing and this harness built Safe transactions with `safeTxGas` and `baseGas` at 0 and varied only `gasPrice`. The policy refuses both words other than 0 since #191. Since #193 the differential in `PolicyFuzz.t.sol` draws each of the three words other than 0 now and then (1, or any word) and requires the refusal, not only that the source and the recorded instance agree. This harness still builds them at 0, and neither runs a Safe's execution. A unit test does: `test_safe_aFailingInnerCallFailsTheOperation` (`AgentPermission.t.sol`) sends #190's operation with all three words at 0 through the EntryPoint, Kernel's batch, a Safe and the token. Validation accepts it, the withdrawal reverts at execution, the Safe reverts with it, and the operation's execution fails: no allowance stands and the Safe's nonce does not move. With the rule on `safeTxGas` removed and the withdrawal given a `safeTxGas` of 1, that test fails [V 2026-11-25]. That is one shape of Safe transaction run, not a proof over all of them.

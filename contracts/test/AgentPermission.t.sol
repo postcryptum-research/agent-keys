@@ -362,6 +362,37 @@ contract SilencedJudge is IShapeJudge {
     }
 }
 
+/// A judge that answers what the test tells it (#263): the honest judge's
+/// answer, given bytes, a revert, or a loop that burns all its gas.
+contract RawJudge is IShapeJudge {
+    SafeShapes internal immutable honest = new SafeShapes();
+    uint8 public mode; // 0 honest, 1 the given bytes, 2 revert, 3 burn
+    bytes internal given;
+
+    function set(uint8 m, bytes calldata answer) external {
+        (mode, given) = (m, answer);
+    }
+
+    function shapes() external view returns (bytes4[] memory, uint8[] memory) {
+        return honest.shapes();
+    }
+
+    function read(bytes4 selector, bytes calldata data) external view returns (bool, Inner[] memory) {
+        if (mode == 1) {
+            bytes memory a = given;
+            assembly ("memory-safe") {
+                return(add(a, 32), mload(a))
+            }
+        }
+        require(mode != 2, "no");
+        if (mode == 3) {
+            uint256 x;
+            while (gasleft() > 0) x++;
+        }
+        return honest.read(selector, data);
+    }
+}
+
 contract FarJudge is IShapeJudge {
     bool internal immutable batchOnly;
 
@@ -1364,6 +1395,120 @@ contract AgentPermissionTest is Test {
         vm.prank(keeper);
         policy.pause(acct, id, judge, false);
         assertFalse(policy.paused(acct, id, judge), "lifted by the guardian");
+    }
+
+    /// A judge's answer is read only in its exact form (#263): each way of
+    /// bending the honest answer is a refusal, and validation never reverts.
+    function test_judge_aMalformedAnswerIsARefusal() public {
+        Safe safe = _withSafe();
+        RawJudge judge = new RawJudge();
+        _installShaped(safe, _pin(address(judge)));
+        bytes memory inc = abi.encodeWithSelector(Counter.increment.selector);
+        bytes memory exec = _safeExec(safe, address(counter), 0, inc, Enum.Operation.Call, 0);
+        bytes memory viaSafe = _agentViaSafe(safe, exec).callData;
+        (bool yes, IShapeJudge.Inner[] memory calls) = shapesJudge.read(Safe.execTransaction.selector, exec);
+        bytes memory honest = abi.encode(yes, calls);
+        assertEq(honest.length, 96 + 160, "one call, five words");
+        // the honest answer, returned as raw bytes, is taken
+        judge.set(1, honest);
+        assertTrue(_verdictOf(SHAPED_ID, viaSafe) != 1, "the honest answer");
+        // words bent one at a time: 0 ok, 1 offset, 2 count, 3 to, 5 start, 6 end, 7 delegate
+        uint256[2][7] memory bends = [
+            [uint256(0), uint256(2)], // ok neither 0 nor 1
+            [uint256(1), uint256(0x60)], // the array somewhere else
+            [uint256(2), uint256(2)], // more calls than the bytes hold
+            [uint256(3), (uint256(1) << 160) | uint256(uint160(address(counter)))], // a target wider than an address
+            [uint256(6), exec.length + 1], // data past the call it was read from
+            [uint256(5), uint256(1000)], // data that starts after it ends
+            [uint256(7), uint256(2)] // delegate neither 0 nor 1
+        ];
+        for (uint256 i; i < bends.length; i++) {
+            bytes memory bent = bytes.concat(honest);
+            uint256 at = bends[i][0];
+            uint256 v = bends[i][1];
+            assembly ("memory-safe") {
+                mstore(add(add(bent, 32), mul(at, 32)), v)
+            }
+            judge.set(1, bent);
+            assertEq(_verdictOf(SHAPED_ID, viaSafe), 1, "a bent answer");
+        }
+        // a word too many, a byte too few, nothing at all
+        judge.set(1, bytes.concat(honest, bytes32(0)));
+        assertEq(_verdictOf(SHAPED_ID, viaSafe), 1, "trailing bytes");
+        judge.set(1, this.cut(honest, honest.length - 1));
+        assertEq(_verdictOf(SHAPED_ID, viaSafe), 1, "cut short");
+        judge.set(1, "");
+        assertEq(_verdictOf(SHAPED_ID, viaSafe), 1, "empty");
+        // the judge's own no, well formed
+        judge.set(1, abi.encode(false, calls));
+        assertEq(_verdictOf(SHAPED_ID, viaSafe), 1, "its no");
+    }
+
+    /// A judge that reverts, or burns all the gas it is given, is a refusal:
+    /// the call is bounded (`SHAPE_GAS`), and validation goes on to refuse.
+    function test_judge_aRevertOrABurnIsARefusal() public {
+        Safe safe = _withSafe();
+        RawJudge judge = new RawJudge();
+        _installShaped(safe, _pin(address(judge)));
+        bytes memory inc = abi.encodeWithSelector(Counter.increment.selector);
+        bytes memory viaSafe = _agentViaSafe(safe, _safeExec(safe, address(counter), 0, inc, Enum.Operation.Call, 0)).callData;
+        assertTrue(_verdictOf(SHAPED_ID, viaSafe) != 1, "the honest judge");
+        judge.set(2, "");
+        assertEq(_verdictOf(SHAPED_ID, viaSafe), 1, "a revert");
+        judge.set(3, "");
+        uint256 before = gasleft();
+        assertEq(_verdictOf(SHAPED_ID, viaSafe), 1, "a burn");
+        assertLt(before - gasleft(), 600_000, "the burn is bounded");
+    }
+
+    /// The bound admits a large batch: 64 legs through the Safe judge,
+    /// each leg judged by the policy, pass validation.
+    function test_judge_aBatchOf64LegsIsReadWithinTheBound() public {
+        Safe safe = _withSafe();
+        bytes memory inc = abi.encodeWithSelector(Counter.increment.selector);
+        bytes memory txs;
+        for (uint256 i; i < 64; i++) {
+            txs = bytes.concat(txs, _legOf(0, address(counter), 0, inc));
+        }
+        bytes memory viaSafe = _agentViaSafe(safe, _batch(safe, address(multiSend), txs, Enum.Operation.DelegateCall)).callData;
+        assertTrue(_verdictOf(SAFE_ID, viaSafe) != 1, "64 legs");
+    }
+
+    /// Who paused is readable (#264): the owner, the guardian, both; the
+    /// guardian's lift leaves the owner's pause, the owner's clears both.
+    function test_guardian_whoPausedIsReadable() public {
+        _withSafe();
+        bytes32 id = bytes32(PermissionId.unwrap(SAFE_ID));
+        address keeper = makeAddr("guardian");
+        address judge = address(shapesJudge);
+        vm.prank(acct);
+        policy.setGuardian(id, keeper);
+        (bool byOwner, bool byGuardian) = policy.pauseFlags(acct, id, judge);
+        assertTrue(!byOwner && !byGuardian, "none");
+        vm.prank(keeper);
+        policy.pause(acct, id, judge, true);
+        (byOwner, byGuardian) = policy.pauseFlags(acct, id, judge);
+        assertTrue(!byOwner && byGuardian, "the guardian");
+        vm.prank(acct);
+        policy.pause(acct, id, judge, true);
+        (byOwner, byGuardian) = policy.pauseFlags(acct, id, judge);
+        assertTrue(byOwner && byGuardian, "both");
+        vm.prank(keeper);
+        policy.pause(acct, id, judge, false);
+        (byOwner, byGuardian) = policy.pauseFlags(acct, id, judge);
+        assertTrue(byOwner && !byGuardian, "the owner's stands");
+        assertTrue(policy.paused(acct, id, judge), "still paused");
+        vm.prank(keeper);
+        policy.pause(acct, id, judge, true);
+        vm.prank(acct);
+        policy.pause(acct, id, judge, false);
+        (byOwner, byGuardian) = policy.pauseFlags(acct, id, judge);
+        assertTrue(!byOwner && !byGuardian, "the owner's lift clears both");
+    }
+
+    /// The first `n` bytes of `b`.
+    function cut(bytes calldata b, uint256 n) external pure returns (bytes memory) {
+        return b[:n];
     }
 
     /// A judge that stops answering `shapes()` after install is paused all

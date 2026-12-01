@@ -197,6 +197,10 @@ the owner and the key's biometric check before it signs.
 
 ## 3. Transport: QR, then the local network
 
+When a session does not get through, a code that does not scan or a phone
+that cannot reach the laptop: [`PHONE_SESSION.md`](PHONE_SESSION.md) and
+`scripts/phone-reach.sh`.
+
 ### 3.1 Why this shape
 
 - **No server, no cloud, no Bluetooth** (plan). The laptop serves one
@@ -1052,7 +1056,7 @@ hold (I). A stop is preferred to a wrong screen.
 | `key show --phone <label>` | prints the configured public key and fingerprint, and what the enrollment recorded: attestation, revocation, boot state (no session) |
 | `key evict --phone <label>` | refuses: a phone's key is deleted on the phone (§5.4), and says to look at `owner status` first |
 | `owner status` | also prints the root key's fingerprint, which is what the owner compares with the phone's screen before deleting a key there |
-| every owner command | unchanged syntax; with a phone owner they open a session. New flags `--listen`, `--phone-timeout` |
+| every owner command | unchanged syntax; with a phone owner they open a session. New flags `--listen`, `--phone-timeout`, `--qr-light` (the code drawn for a light terminal background; also `TPMSIGN_QR_LIGHT=1`, [`PHONE_SESSION.md`](PHONE_SESSION.md)) |
 
 ### 8.3 Signing path (`chain.rs`)
 
