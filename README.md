@@ -119,7 +119,7 @@ cargo test -p agent-signer --features insecure-software-keys --test anvil_cli
 cd ../contracts && forge test --evm-version osaka
 ```
 
-An older Foundry runs plain `forge test`: the config enables the precompile there with `odyssey = true`.
+Foundry 1.8 or later: the P-256 precompile the tests need comes with the Osaka rules.
 
 Linux with a TPM, the `vector` command and the other platforms:
 [`docs/GETTING_STARTED.md`](docs/GETTING_STARTED.md#quick-start).
@@ -141,7 +141,7 @@ More, including a stolen device: [`docs/HOW_IT_WORKS.md`](docs/HOW_IT_WORKS.md).
 
 > [!WARNING]
 > **No external audit yet.** The reviews so far are internal, not a professional third-party audit
-> ([`docs/FAQ.md`](docs/FAQ.md#is-it-audited)). agent-keys runs on a test network, Base Sepolia, and holds no
+> ([`docs/FAQ.md`](docs/FAQ.md#is-it-audited)). agent-keys runs on test networks (Base Sepolia, Sepolia, Arc testnet) and holds no
 > real funds. A third-party audit comes before any mainnet funds; until then, use it at your own risk.
 
 What runs today, phase by phase and backend by backend, with the transactions:
@@ -163,9 +163,15 @@ costs — P-256 through RIP-7212 is as cheap as `ecrecover`, and the whole
 agent path adds about 79k gas per operation.
 Each contract, who calls it, what it keeps and what it refuses:
 [`docs/CONTRACTS.md`](docs/CONTRACTS.md).
-What an agent can do at well-known protocols with a mandate as it is — Aave
-on Base, Compound, Lido and others — which calls to allow and which never:
+What an agent can do at well-known protocols under a mandate — Aave on
+Ethereum, Base and four more networks, Compound, Morpho, Lido and other
+staking, vaults, Curve, Circle's bridge and Base's — which calls to allow,
+which need a rule for their arguments, and which never:
 [`docs/DAPPS.md`](docs/DAPPS.md).
+Circle's products under a mandate — USDC, EURC, CCTP, gas in USDC through
+Circle's paymaster, its x402 facilitator — what is in use, with its
+transactions, and what could be added:
+[`docs/CIRCLE.md`](docs/CIRCLE.md).
 A trading agent end to end — an account created by the agent, its owner key
 moved to a phone, a trading mandate approved there, and an order filled on
 CoW Swap — step by step, with every transaction:

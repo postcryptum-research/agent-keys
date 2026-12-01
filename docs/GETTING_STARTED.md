@@ -12,9 +12,7 @@ cd ../../signer
 # modules, a Safe, a paymaster, a fake bundler and an x402 server (software
 # keys, so only in this test-only build)
 cargo test -p agent-signer --features insecure-software-keys --test anvil_cli
-cd ../contracts && forge test      # RIP-7212 enabled locally via odyssey = true
-# forge 1.8+ dropped `odyssey`; there the precompile comes with the Osaka
-# EVM: forge test --evm-version osaka
+cd ../contracts && forge test --evm-version osaka   # forge 1.8 or later: the P-256 precompile comes with Osaka
 ```
 
 Linux with a TPM 2.0:
@@ -45,7 +43,9 @@ YubiKey: `--features yubikey`, [`docs/YUBIKEY.md`](YUBIKEY.md).
 Secrets stay outside the repository: a `.env` with `BASE_SEPOLIA_RPC_URL`,
 and `BUNDLER_URL` and/or `GAS_WALLET_KEYFILE` (a file holding the hex key of
 a small funded EOA that submits `handleOps` itself and pays for funding
-commands; not needed when a bundler delivers the operations). The account itself is described
+commands; not needed when a bundler delivers the operations), and, to pay
+the agent's gas in a token through another party's paymaster,
+`GAS_TOKEN_PAYMASTER` ([`FAQ.md`](FAQ.md)). The account itself is described
 by `signer/agent.base-sepolia.json`: two TPM handles, a permission id and the
 agent's mandate. Module addresses come from `contracts/deployments/84532.json`
 (`forge script script/Deploy.s.sol` writes it; CREATE2 with salt 0, so they
@@ -64,8 +64,12 @@ $B op send --agent $A --env-file $E --target 0x... --data 0x...   # anything the
 ```
 
 `account fund` simulates `createAccount` first and refuses to send ETH to an
-address that could never be deployed. Operations outside the mandate are
-rejected during simulation, before any gas is spent.
+address that could never be deployed. It reports the transfer as done only
+when the chain says it ran: a transaction that was included and reverted is
+an error that names it, and so it is for `paymaster deposit`, `sponsor` and
+`stake` [V `anvil_cli.rs`
+`a_transaction_included_and_reverted_is_not_reported_as_done`]. Operations
+outside the mandate are rejected during simulation, before any gas is spent.
 
 For programs driving the CLI, `op send --json` prints one JSON line
 (`account`, `userOpHash`, `nonce`, `tx`, `block`, `gasUsed`) and keeps progress

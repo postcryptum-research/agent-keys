@@ -18,7 +18,7 @@ budget, one past it), with a share of damaged ones.
 | `testFuzz_model_decisionsAndCounters` | a second, plain statement of the rules (the model in the test) and the policy decide every operation alike, 40 in a row per seed, and count alike; no counter passes its limit |
 | `testFuzz_model_arbitraryCallDataIsRefused` | bytes that are no `execute` call are never let through |
 | `testFuzz_model_arbitraryExecuteBodyStaysWithinLimits` | an `execute` with arbitrary bytes behind it moves no counter past one operation's limits |
-| `testFuzz_differential_sourceAgainstTheDeployedInstance` | the policy in the source and the runtime code deployed to Base Sepolia on 2026-11-26 agree on every decision, every returned validation word and every view, 40 operations per seed, across uninstall and reinstall; here the operations also go through a Safe, MultiSend batches and x402 registrations. Between operations the account asks for a registered authorization back (`x402Reclaim`), as registered or with one field changed, after time has moved or the token has come to say the nonce was used: both answer alike, and as the rule says on its own (only what is registered, past its `validBefore` and not settled comes back, once, and the token's counter falls by exactly its value) |
+| `testFuzz_differential_sourceAgainstTheDeployedInstance` | the policy in the source and the runtime code deployed to Base Sepolia on 2026-11-27 agree on every decision, every returned validation word and every view, 40 operations per seed, across uninstall and reinstall; here the operations also go through a Safe, MultiSend batches and x402 registrations. Between operations the account asks for a registered authorization back (`x402Reclaim`), as registered or with one field changed, after time has moved or the token has come to say the nonce was used: both answer alike, and as the rule says on its own (only what is registered, past its `validBefore` and not settled comes back, once, and the token's counter falls by exactly its value) |
 | `testFuzz_differential_mandatesFromTheSeed` | both install or both refuse a mandate built from the seed (it draws from everything install must refuse), and what is then readable of it is the same |
 | `testFuzz_differential_arbitraryCallData`, `…arbitraryInstallData` | the same answer from both for arbitrary bytes |
 
@@ -27,8 +27,8 @@ instance differed only in where they kept their state
 ([#83](https://github.com/postcryptum-research/agent-keys/issues/83)): any
 difference in behaviour was a bug in one of them, and 10,000 runs found
 none. The vector in `contracts/test/vectors/` is now the runtime code of
-the `AgentPolicy` deployed on 2026-11-26 from commit
-`e48b93e001f34f460bd4845d231b8e0ee5d26ad6`, read from Base Sepolia, so both
+the `AgentPolicy` deployed on 2026-11-27 from commit
+`b11adb7cf2dcb2660b4c93c81c62f8945e246706`, read from Base Sepolia, so both
 sides are the same code: the tests hold what is deployed to the source, and
 guard the next change to it. Approvals are drawn with any amount and every
 mandate goes to both, since the instance has the source's rules (no
@@ -363,8 +363,9 @@ comparison of its call with the decoder's `swapCall` before sending
 was not broken on purpose: no test has a decoder that builds other bytes.
 
 **What it does not cover.** The stand-in router models one function. The
-fork run is of one pool on one test network at one block. No swap was sent
-to a chain, and no chain has the decoder or this policy yet.
+fork run is of one pool on one test network at one block. On a chain, one
+swap: on Sepolia on 2026-11-27, through the decoder and the policy deployed
+that day ([`DAPPS.md`](DAPPS.md#on-a-chain-the-runs-on-sepolia-of-2026-11-27)).
 
 ## Contracts: calls with a rule for each argument
 
@@ -388,6 +389,17 @@ through the policy to the pool, a supply for somebody else, a withdrawal to
 somebody else and a borrow are refused, and two tests show on the pool's
 own code why the rules are what they are (the pool credits whoever the
 caller names; it takes a supply from its caller only).
+
+**Against Aave's pools on five more networks.** The same four tests run on
+forks of Ethereum, BNB Chain, Sepolia, Arbitrum and Base, each against
+that chain's pool (`PoolOnEthereumTest`, `PoolOnBnbTest`,
+`PoolOnSepoliaTest`, `PoolOnArbitrumTest`, `PoolOnBaseTest`; the pools'
+addresses are in [`docs/DAPPS.md`](DAPPS.md)). Run on 2026-11-27: 24 of 24
+pass over the six pools. The first run on Sepolia failed two tests with
+the pool's test USDC: that reserve is above its supply cap, and the pool
+refuses a supply of it from anyone; the test uses the pool's test WETH
+there. One asset and two functions on each network, at one block of a
+fork; nothing was sent to a chain.
 
 ```sh
 cd contracts
@@ -455,6 +467,175 @@ that a rule list is the right one for a function is the owner's reading of
 that protocol, and each recipe in `docs/DAPPS.md` is held by a test of its
 own or marked `[I]`. The fork run is of one asset on one test network. No
 call was sent to a chain.
+
+## Contracts: the Seaport bid decoder
+
+`contracts/test/SeaportBidDecoder.t.sol` holds `SeaportBidDecoder` on its
+own, and `contracts/test/SeaportTrading.t.sol` under the policy, with a
+Kernel account and a mandate of two venues
+([#80](https://github.com/postcryptum-research/agent-keys/issues/80)).
+
+| Test | What must hold |
+|---|---|
+| `test_theRecordedOrder` | an order hash the deployed Seaport gave, and its domain separator on Base Sepolia: the stand-in hashes as Seaport does, and the decoder's digest is the one Seaport will ask for |
+| `testFuzz_theDigestIsSeaports` | for any price, fee, id, zone, zone word, salt, counter and end: the digest is Seaport's, the most sold is the price, the end and the earliest registration are the order's |
+| `test_everyFieldIsInTheDigest` | twelve fields changed one at a time: each changes the digest |
+| one test for each rule of `judge` | the rule's refusal, with its boundary where it has one (fees equal to the price pass, a wei more does not; eight things asked for pass, nine do not) |
+| `test_checkConfig_aCollectionSaysItIsOne` | a token, a contract that answers no, an answer of two words or of one byte, and a failed call whose data reads like a yes are no collection |
+| `test_theJudgmentAtTheLimits_isInsideTheGasBound` | sixteen pairs and eight things asked for: under half of the gas the policy gives a decoder |
+| `test_seaport_*` (nine) | under the policy: a bid is charged when registered, vouched for, filled once for its price; it ends; the refusals; one budget with CoW Swap; the owner cancels at Seaport; a validated order; Seaport and its conduit are no targets |
+
+**Seaport is a stand-in, and Seaport itself.** The stand-in is written
+from Seaport's source and models the one way of filling a bid that the
+tests use. `SeaportRealTest` runs the nine tests under the policy against
+Seaport's own code on a fork of Base Sepolia, and ten more: the other ways
+Seaport has of filling an order (the basic route with a tip, the advanced
+route with another recipient and with criteria, matching), a part of a
+bid, a zone that agrees and one that refuses, and what Seaport does with
+four kinds of order the decoder refuses.
+
+```sh
+cd contracts
+forge test --evm-version osaka --match-path test/SeaportBidDecoder.t.sol
+forge test --evm-version osaka --match-contract SeaportTradingTest --match-test test_seaport
+FORK_BASE_SEPOLIA_RPC_URL=<an RPC of Base Sepolia> \
+    forge test --evm-version osaka --match-contract SeaportRealTest --match-test 'test_seaport|test_real'
+```
+
+Run on 2026-11-27: 29, 9 and 19 pass. Without the variable the fork tests
+are skipped, so CI runs the first two.
+
+**That it bites.** 67 breaks of the decoder, one at a time (a rule
+removed, a boundary moved by one, a field left out of the hash, an answer
+replaced): each fails a test. The first run left one unfound, a failed
+call to a collection whose data reads like a yes; its test was added.
+
+**What it does not cover.** The stand-in models one way of filling;
+the others are held only by the fork run. Bulk signatures, ERC-1155 items
+and contract orders are refused by the decoder and not exercised at
+Seaport. The conduit's owner and its channels are a chain's state, not
+read here. No order was posted to a marketplace, and nothing was sent to
+a chain.
+
+## Contracts: recipes against the protocols' own code
+
+`contracts/test/ProtocolRecipes.t.sol` runs four recipes of
+[`docs/DAPPS.md`](DAPPS.md) on forks: what an owner puts on a mandate so
+that an agent can use a protocol, and nothing else of it.
+
+| Recipe | Chain forked | What the tests hold |
+|---|---|---|
+| Compound v3, by the allow-list | Base Sepolia | supply and withdraw are the account's; `supplyTo`, `withdrawTo`, `allow`, an amount over the cap and an allowance left open are refused; the market credits its caller, and refuses a borrow without collateral |
+| Lido `submit`, by the allow-list | Ethereum | the stETH is the account's, the referral receives nothing; over the native cap, and the stETH's `transfer` and `approve`, are refused |
+| An ERC-4626 vault (sDAI), by rules | Ethereum | deposit, redeem and withdraw for the account; for somebody else, `mint` and the share token's own functions are refused; the vault credits whoever is named |
+| Circle's CCTP, by rules | Base Sepolia | a burn for the account's own address on the set chain is made and charged; another recipient, chain, fee, caller or form is refused; the messenger burns for whoever is named, and takes from its caller only |
+
+Run on 2026-11-26: 12 tests pass. Without `FORK_BASE_SEPOLIA_RPC_URL` and
+`FORK_ETHEREUM_RPC_URL` they are skipped, so CI runs none of them.
+
+**That it bites.** Seven loosenings, one at a time, and each fails a test:
+the bridge's recipient, chain and fee left open; the vault's receiver on a
+deposit and on a redeem; `supplyTo` in the place of `supply` on Compound's
+list; the stETH's `transfer` on Lido's list.
+
+**What it does not cover.** One market, one vault and one direction of the
+bridge, each at one block of a fork. The protocols are upgradeable or
+governed: what a function does with its arguments can change, and a
+mandate's rules do not follow it. Nothing was sent to a chain.
+
+### Fourteen more recipes, on a fork of Ethereum
+
+`contracts/test/MoreRecipes.t.sol` runs the recipes of
+[`docs/DAPPS.md`](DAPPS.md) that had been written down from a reading of
+the protocols' sources and had no test.
+
+| Recipe | What the tests hold |
+|---|---|
+| Lido's wrapper, by the allow-list | ether sent to wstETH is staked and wrapped for the account; `unwrap` and `wrap` act on it; the wstETH's `transfer` and `approve`, the stETH's `transfer`, an allowance left open and more ether than the cap are refused; the wrapper credits its caller |
+| ether.fi, by the allow-list | `deposit()` credits eETH to the account, weETH's `wrap` and `unwrap` act on it; over the native cap and the eETH's `transfer` are refused |
+| Rocket Pool, by the allow-list | `deposit()` mints rETH to the account, `burn` pays it ether; over the native cap and the rETH's `transfer` are refused |
+| EigenLayer, by the allow-list | `depositIntoStrategy` credits the strategy's shares to the account; `delegateTo` is refused |
+| Sky's staking rewards, by the allow-list | `stake`, `withdraw`, `getReward` and `exit` act on the account, and where the farm's period is running a payout is required; over the cap is refused; the farm credits its caller |
+| Curve's 3pool, by the allow-list | an exchange, liquidity added and removed, each to the account; a least received of nothing is accepted, and the token's budget stops the fourth trade |
+| Compound v3's rewards, by the allow-list | `claim` pays the account, also when a stranger calls; `claimTo` is refused by the mandate, and by the rewards contract from a stranger |
+| Aave V3's `repayWithATokens`, by the allow-list | the account's debt falls by what its aTokens pay; a borrow is refused |
+| Morpho Blue, by rules | a supply for the account and a withdrawal to it in the pinned market; another beneficiary, another market, callback data, over the cap, `setAuthorization` and `borrow` are refused; Morpho credits whoever is named |
+| Two ERC-4626 vaults (a MetaMorpho vault, sUSDS), by rules | a deposit and a redeem for the account; for somebody else and to somebody else are refused |
+| Lido's withdrawal queue, by rules | a request owned by the account, charged in stETH; another owner and two amounts in one call are refused; the queue gives the request to whoever is named |
+| The Base bridge on Ethereum, by rules | a token locked for the account's own address on Base, charged; another recipient, another token on the other side, more gas, extra data and over the cap are refused |
+| Aave V3's `repay`, by rules | the account's own debt repaid, charged; somebody else's debt, over the cap and a borrow are refused |
+| Compound v3's `supplyTo` and `withdrawTo`, by rules | a supply for the account and a withdrawal to it; for somebody else and to somebody else are refused |
+
+One more test holds a limit of the mandate itself: a function of a token's
+own (Lido's `submit` on stETH) and a limit for that token are not installed
+together.
+
+Run on 2026-11-27: 25 tests in 16 test contracts pass. Without
+`FORK_ETHEREUM_RPC_URL` they are skipped, so CI runs none of them.
+
+**That it bites.** Nineteen loosenings, one at a time, and each fails the
+refusal it aims at. By rules, with a word left to the agent: Morpho's
+beneficiary, its market's loan-to-value and the receiver of a withdrawal; a
+vault's receiver on a deposit and on a redeem; the owner of Lido's request;
+the bridge's recipient, its token on the other side and its gas bound;
+whose debt Aave's `repay` pays; Compound's beneficiary and receiver. By the
+allow-list, with one more entry or a wei more: the stETH's and the eETH's
+`transfer`; EigenLayer's `delegateTo`; Compound's `claimTo`; Aave's
+`borrow`; a wei more on Sky's cap; a wei more on Curve's budget. Two
+further loosenings cannot be made at all: with the `transfer` of wstETH or
+of rETH on the list, the policy does not install the mandate, as a transfer
+is listed only for a token with a limit.
+
+**What it does not cover.** One pool, market, vault, farm or strategy of
+each protocol, at one block of a fork. Compound paid no rewards on the
+markets read on that day, so the amount earned in its claim test is a
+stand-in for the market's answer (`vm.mockCall`); the payment is the
+rewards contract's own. Claiming a finalized withdrawal from Lido's queue,
+the far side of the Base bridge, and a payout at a Sky farm whose period
+has ended were not run. Rocket Pool's deposit pool is read from its storage
+contract at the fork's block and changes with its upgrades. The protocols
+are upgradeable or governed, as above. Nothing was sent to a chain.
+
+### Further recipes: two-step withdrawals, a position, more pools and vaults
+
+`contracts/test/FurtherRecipes.t.sol`, on a fork of Ethereum.
+
+| Recipe | What the tests hold |
+|---|---|
+| Lido's claim, by the allow-list | after the finalization the agent claims the account's request and the ether is the account's; `claimWithdrawalsTo` is refused; before the finalization the claim is accepted by the mandate and pays nothing; the queue refuses a stranger's claim and pays the owner |
+| EigenLayer's withdrawal, by the allow-list | the agent queues the account's shares and, after the delay, completes the withdrawal: the stETH is back in the account; before the delay nothing is paid; `delegateTo` is refused; the field that names a withdrawer is ignored, and nobody else completes the withdrawal |
+| ether.fi's withdrawal: the request by rules, the claim by the allow-list | a request owned by the account, charged in eETH; a request for somebody else and one over the cap are refused, and the pool gives the request to whoever is named; after the finalization the agent claims and the ether is the account's; the request's `transferFrom` and a request by the allow-list are refused; a claim by anybody pays the request's owner |
+| A Curve crypto pool (tricrypto2), by the allow-list | WETH for USDT, to the account; the form with a flag for native ether is refused |
+| A Curve stableswap-ng pool, by the allow-list | USDC for PYUSD, to the account; the form with a receiver is refused, and the pool pays whoever that form names |
+| A Uniswap v3 position, by rules | `mint` for the account in the set pool and range, the first token charged and the second within its bound; all of it taken out and collected to the account; a position for somebody else, another token, fee or range, more than a bound or the cap, a collection to somebody else, `increaseLiquidity` and the position's own `transferFrom` and `approve` are refused; the manager adds a caller's tokens to anybody's position |
+| Three more vaults (Yearn v3, Aave's wrapped aToken, staked USDe), by rules | a deposit and a redeem for the account; for somebody else and to somebody else are refused |
+
+Run on 2026-11-27: 17 tests in 9 test contracts pass. Without
+`FORK_ETHEREUM_RPC_URL` they are skipped, so CI runs none of them.
+
+**That it bites.** Thirteen loosenings, one at a time, and each fails the
+refusal it aims at while the recipe's other tests pass. By rules, with a
+word left to the agent or a unit more: the position's recipient, its second
+token, its fee and its lower tick; a wei more of the second token's bound
+and a unit more of the first token's cap; the recipient of a collection;
+the recipient of ether.fi's request. By the allow-list, with one more
+entry: Lido's `claimWithdrawalsTo`; EigenLayer's `delegateTo`; the crypto
+pool's form with a flag for native ether; the ng pool's form with a
+receiver; ether.fi's request beside its claim. The three vaults run the
+rules whose loosenings are counted above.
+
+**What it does not cover.** Lido's finalization is made in the test in
+Lido's name, for every open request and with no discount; a finalization
+at a discount, and Lido's bunker mode, were not run. ether.fi's is made
+in the name of its admin contract. EigenLayer's delay is
+passed by moving the fork's block number, and that one step runs under
+Cancun's rules, because forge 1.8.5 stalls after such a move under Osaka's;
+there the account's P-256 check goes through the verifier contract on the
+chain in place of the precompile. A slashed or delegated staker's
+withdrawal was not run. At Uniswap: one pool, one range across all prices,
+and no fees earned between the mint and the collection. Staked USDe with a
+cooldown set was not run. Aave's reward claims stay untested: no emission
+was live on the pool's reserves that day. Nothing was sent to a chain.
 
 ## Rust
 

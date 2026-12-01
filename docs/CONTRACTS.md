@@ -20,17 +20,18 @@ commit `e48b93e001f34f460bd4845d231b8e0ee5d26ad6` builds them, every contract at
 | `P256Validator` | the owner key, as the account's root | Kernel, from the account | `0x9b6f7A83e10F3360af6B34F672c0AC5295f72d63` |
 | `P256RecoveryValidator` | the recovery key, granted only `changeRootValidator` | Kernel, from the account | `0xb7a06e6c7B5cC9852578EF89f38d161C31218047` |
 | `P256Signer` | the agent key, as one Kernel permission | Kernel, from the account | `0xd88d25Ca3e042A28893781935756ee90Bc2d2769` |
-| `AgentPolicy` | the agent's mandate, as that permission's policy | Kernel, from the account; the account, for x402 and orders | `0x530DD3C000b3939294072409834c4c4dd160BCd9` |
+| `AgentPolicy` | the agent's mandate, as that permission's policy | Kernel, from the account; the account, for x402 and orders | `0xdA16ba0d5C8aC6D5599A444c1e1e3bCD6c97c0C6` |
 | `P256Point` | the on-curve check (library) | the key modules, at install | none: compiled into them |
 | `SafeNonceAssert` | the replay guard of an agent's Safe transaction | the account, in a batch | `0x29f600cBcdC5221a63bD5c88F4a75E20c5CBe219` |
 | `WhitelistPaymaster` | a gas sponsor with a budget per account | the EntryPoint; its owner | `0x657792557C1D40f2Da031FD7aB277078D2c0a4cb` |
 | `IVenueDecoder` | what a trading venue is to the policy (interface) | the policy; the owner's tools | none: an interface |
 | `CowSwapDecoder` | CoW Protocol's orders under that interface | the policy; the owner's tools | `0x42F62bF7134F5eF6d46d4BC07d806E77D1Df641a` |
 | `VenuePairs` | the listed pairs and their lowest prices (library) | the 1inch and swap decoders | none: compiled into them |
-| `OneInchLimitOrderDecoder` | plain 1inch limit orders under that interface | the policy; the owner's tools | not deployed yet |
+| `OneInchLimitOrderDecoder` | plain 1inch limit orders under that interface | the policy; the owner's tools | `0xAD754dA240f27dCe0cF79F6d323e56d5C29D08E6` |
 | `VenueCalls` | how a call is named between a decoder and the policy (library) | the policy; the swap decoder | none: compiled into them |
-| `SwapRouter02Decoder` | a swap at Uniswap's SwapRouter02, as a call the account makes | the policy; the owner's tools | not deployed yet |
-| `CallRulesDecoder` | calls at one contract, each argument word held to a rule | the policy; the owner's tools | not deployed yet; one per contract it speaks for |
+| `SwapRouter02Decoder` | a swap at Uniswap's SwapRouter02, as a call the account makes | the policy; the owner's tools | `0xB29a80662d989c1C0E73dB824cD82d5890e795bC` |
+| `CallRulesDecoder` | calls at one contract, each argument word held to a rule | the policy; the owner's tools | one per contract it speaks for: `0x14b82e2cBF35926B6221d008e5A89DB1BD5D4887` for Aave V3's pool, `0xC5135aC6A911B692173F2626dD57ff1D80d16F62` for CCTP's messenger |
+| `SeaportBidDecoder` | a bid for one NFT at Seaport 1.6 under that interface | the policy; the owner's tools | `0x713165a6157a4B2952A775A9D1C9948D9a703128` |
 | `DemoCounter` | a demo target | anyone; the agent in demos | `0x29da894F3E456CAC92b3EC76710524E74411E99f` |
 
 The addresses are the file's current entries [V `contracts/deployments/84532.json`].
@@ -610,10 +611,11 @@ which refuses the operation all the same [I].
   the CLI builds the plain form only; a hook needs those two, not a new
   policy.
 
-**Instances.** The current one, `0x530DD3C000b3939294072409834c4c4dd160BCd9`,
+**Instances.** The current one, `0xdA16ba0d5C8aC6D5599A444c1e1e3bCD6c97c0C6`,
 is `agentPolicy` on both chains: built from commit
-`e48b93e001f34f460bd4845d231b8e0ee5d26ad6`, with every rule of this
-section, periods, venues and the venue's spender as a place (#149) [V
+`b11adb7cf2dcb2660b4c93c81c62f8945e246706`, with every rule of this
+section, periods, venues, a call a venue's decoder judged (#222) and the
+venue's spender as a place (#149) [V
 `contracts/deployments/84532.json`, `contracts/deployments/11155111.json`,
 `docs/DEPLOYMENTS.md`]. The instances it replaced stay recorded, each with
 the commit named in `docs/DEPLOYMENTS.md`; master's source no longer builds
@@ -847,9 +849,13 @@ change when a second venue arrives.
 plain order of 1inch's Limit Order Protocol v4, which is part of 1inch's
 router, AggregationRouterV6, at `0x111111125421cA6dc452d289314280a0f8842A65`
 [V source]. The CLI places such orders (`"kind": "1inch"` in a config's
-`venues`, `order sell`), and the phone's core reads the venue's terms; no
-chain has the decoder yet, so no phone build names it
-([`docs/AGENT_CONFIG.md`](AGENT_CONFIG.md)).
+`venues`, `order sell`), and the phone's core reads the venue's terms. It
+is deployed on Sepolia and Base Sepolia since 2026-11-27, and the phone's
+core names it there by address and code
+([`docs/DEPLOYMENTS.md`](DEPLOYMENTS.md),
+[`docs/AGENT_CONFIG.md`](AGENT_CONFIG.md)). An order was registered
+through it on Sepolia on 2026-11-27, and the account vouched for it there;
+it was sent to no order book and not filled ([`docs/DAPPS.md`](DAPPS.md#on-a-chain-the-runs-on-sepolia-of-2026-11-27)).
 
 **State.** None: no storage, no upgrade path, no `delegatecall`, no
 `selfdestruct`. The router's address and its EIP-712 domain separator are
@@ -950,8 +956,11 @@ call: a swap of an exact amount through one Uniswap v3 pool, at Uniswap's
 SwapRouter02 (`exactInputSingle`, selector `0x04e45aaf`) [V source]. It
 judges a call, not an order. The CLI swaps there (`"kind": "uniswap"` in a
 config's `venues`, `order swap`), and the phone's core reads the venue's
-terms; no chain has the decoder yet, so no phone build names it
-([`docs/AGENT_CONFIG.md`](AGENT_CONFIG.md)).
+terms. It is deployed on Sepolia and Base Sepolia since 2026-11-27, and the
+phone's core names it there by address and code
+([`docs/DEPLOYMENTS.md`](DEPLOYMENTS.md),
+[`docs/AGENT_CONFIG.md`](AGENT_CONFIG.md)). The first swap through it on
+a chain was made on Sepolia on 2026-11-27 ([`docs/DAPPS.md`](DAPPS.md#on-a-chain-the-runs-on-sepolia-of-2026-11-27)).
 
 **State.** None: no storage, no upgrade path, no `delegatecall`, no
 `selfdestruct`. The router's address is kept as two immutables (`venue`,
@@ -1032,9 +1041,13 @@ call, not an order. One decoder is deployed for each contract it speaks for
 (`contracts/script/DeployCallRules.s.sol`): the policy admits a decoder's
 call at the decoder's own venue and nowhere else. The CLI calls there
 (`"kind": "rules"` in a config's `venues`, `order call`), and the phone's
-core shows each function with the rule for every argument; no chain has
-such a decoder yet, so no phone build names one
-([`docs/AGENT_CONFIG.md`](AGENT_CONFIG.md)).
+core shows each function with the rule for every argument. Two are
+deployed on Sepolia and on Base Sepolia since 2026-11-27, one for Aave
+V3's pool and one for CCTP's messenger, and the phone's core names them
+there by address and code ([`docs/DEPLOYMENTS.md`](DEPLOYMENTS.md),
+[`docs/AGENT_CONFIG.md`](AGENT_CONFIG.md)). Both were used on Sepolia on
+2026-11-27: a supply and a withdrawal at Aave, a transfer by CCTP
+([`docs/DAPPS.md`](DAPPS.md#on-a-chain-the-runs-on-sepolia-of-2026-11-27)).
 
 **State.** None. The venue and the spender (the contract the account
 approves there; the venue itself where it pulls tokens itself) are
@@ -1096,6 +1109,122 @@ goes with the call. A config at both limits is judged in 70,135 gas of the
 **Other functions.** `untouched` is always false. `checkConfig(config)`
 returns true or reverts `InvalidConfig`: the rules above for every function
 whether or not it is called, and code at each charged token.
+
+## SeaportBidDecoder
+
+`contracts/src/venues/SeaportBidDecoder.sol`. `IVenueDecoder` for a bid at
+Seaport 1.6 (`0x0000000000000068F116a894984e2DB1123eB395`, the same
+address on every chain it is on): the account offers an amount of an
+ERC-20 token for one ERC-721 item of a collection the owner listed [V
+source]. It judges an order: the account vouches for it when Seaport asks
+(ERC-1271), as for a CoW or a 1inch order. The contract and its tests are
+here; the CLI and the phone do not place or show such bids yet. The
+decoder is deployed on Sepolia and Base Sepolia since 2026-11-27
+([`docs/DEPLOYMENTS.md`](DEPLOYMENTS.md)), and the phone refuses a mandate
+that names it: its core knows it as a name and not as a venue.
+
+**State.** None: no storage, no upgrade path, no `delegatecall`, no
+`selfdestruct`. Immutables: `venue` (Seaport), `conduitKey` (the conduit an
+order must name; zero is Seaport itself), `spender` (that conduit, or
+Seaport: the address the owner's allowance is given to) and
+`domainSeparator`.
+
+**The constructor asks Seaport three things** [V source;
+`test_aSeparatorOfAnotherChain_orAnotherAddress`,
+`test_aKeyWithoutAConduit`, `test_aSeaportThatHashesOtherwise`]:
+
+- its domain separator (`information()`), which must be the one of the
+  name `Seaport`, Seaport's own version, this chain and Seaport's address,
+  or `NotSeaportsDomain`;
+- the conduit behind the key, from Seaport's conduit controller, or
+  `NoSuchConduit`;
+- its hash of a probe order with a different value in every field
+  (`getOrderHash`), which must be the hash built here, or
+  `NotSeaportsHash`: the decoder writes the hash from Seaport's type
+  strings, and cannot be deployed for a Seaport that hashes otherwise.
+
+**The config** is `abi.encode(Config{maxLife, pairs})`. A pair is
+`VenuePairs.Pair`: `sellToken` the token paid, `buyToken` the collection,
+and its price reads "at least `minBuy` items for each `perSell` of the
+token", so one item costs at most `perSell / minBuy`. **The order** is
+`abi.encode` of Seaport's order components, as Seaport lays them out.
+
+**`judge` allows an order only if** [V source; one test for each in
+`SeaportBidDecoder.t.sol`]:
+
+| Rule | Refused with |
+|---|---|
+| the account is the offerer | `NotTheAccountsOrder` |
+| one thing is offered: an amount of an ERC-20 token, not zero, without an id | `NotABid` |
+| every amount is the same at the order's start and at its end | `AmountChangesWithTime` |
+| one to eight things are asked for | `NotTheConsiderationOfABid` |
+| the first is one ERC-721 item to the account: a named item, or one by criteria | `NotAnItemForTheAccount` |
+| every other is an amount of the offered token (a fee), and together they are no more than the offered amount | `NotAFeeInTheOfferedToken`, `FeesAboveTheOffer` |
+| the order is filled whole: Seaport's type 0, or type 2 (which its zone may refuse) | `NotFilledWhole` |
+| it has an end that fits 48 bits | `NeverEnds` |
+| its conduit key is the decoder's | `NotThisConduit` |
+| the token and the collection are a listed pair, and the price is no more than the pair's | `VenuePairs.PairNotListed`, `BelowTheLowestPrice` |
+
+It answers: the offered token, the offered amount as the most the order
+can take, the order's end, the end less `maxLife` as the earliest time it
+may be registered, and Seaport's EIP-712 digest of the order. The zone, its
+word, the salt, the start, the counter and the item's id or criteria are
+the agent's to choose: each is in the digest, and none changes what the
+account pays or receives.
+
+**What the rules rest on in Seaport** [V the source of seaport-core
+v1.6.6, read on 2026-11-27; each also run against Seaport's own code on a
+fork of Base Sepolia, `SeaportRealTest`]:
+
+- Whichever of Seaport's ways an order is filled, the offered amount leaves
+  the offerer and no more. The standard routes send it whole to the filler,
+  who pays the fees; the basic route pays the fees, and what the filler
+  adds, out of it; matching splits it
+  [V `test_real_everyWayOfFillingTakesThePriceAndGivesTheItem`,
+  `test_real_feesComeOutOfThePriceInTheBasicRoute`].
+- What the order asks for goes to the recipient the order names, in full,
+  or the fill reverts. With criteria the filler picks the item
+  [V `test_real_aBidForAnyItemOfTheCollection`].
+- A part of a "full" order is refused, and it fills once
+  [V `test_real_aPartOfABidIsRefused`].
+- With unequal start and end amounts Seaport takes what the moment says
+  [V `test_real_anOfferThatRisesTakesMoreLater`].
+- A zone can make a fill revert and can cancel the order; it changes
+  nothing of what moves [V `test_real_aZoneCanOnlyRefuse`].
+- The order's conduit key says whose allowance is spent
+  [V `test_real_theKeySaysWhichAllowanceIsSpent`].
+- The digest is of the components with the offerer's counter at the time of
+  the fill: a bid carries the current counter, or it is dead.
+
+**What the decoder cannot hold:**
+
+- **Seaport keeps a signature it has checked.** Anyone may have an order
+  the account vouches for validated at Seaport (`validate`); from then on
+  Seaport fills it without asking the account, until the order's end.
+  Removing the mandate does not stop such an order. Cancelling at Seaport
+  (`cancel`, or `incrementCounter` for every order of the account) does,
+  and so does taking the allowance back, which the owner's tools do when a
+  mandate is removed. What a validated order can take is still its own
+  price, once, before its end [V
+  `test_seaport_aValidatedOrderIsNotAskedAgain`,
+  `test_seaport_theOwnerCancelsAtSeaport`].
+- **The allowance to a conduit** is an allowance to whoever the conduit's
+  owner opens it to: an open channel can move any token approved to the
+  conduit [V source, `Conduit.execute`]. It is bounded by what the owner
+  approved: one budget.
+- **Seaport does not check what a token is.** It moves an ERC-721 item and
+  an ERC-20 amount by the same call: with a token listed as a collection,
+  "the item 5" is five units of it [V
+  `test_real_aTokenListedAsACollectionIsPaidInItsUnits`]. The collections
+  are the owner's list, and `checkConfig` asks each whether it is an
+  ERC-721.
+
+**Other functions.** `untouched(account, order)` is true when Seaport's
+record of the order shows no fill and no cancellation; Seaport keeps that
+record for good. `checkConfig(config)` returns true or reverts
+`InvalidConfig`: a lifetime, one to sixteen pairs, none twice, a price for
+each, code at each token, and at each collection a contract that answers
+ERC-165 that it is an ERC-721 (one word, true).
 
 ## DemoCounter
 
