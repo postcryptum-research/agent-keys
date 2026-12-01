@@ -610,9 +610,11 @@ as Base, add the L1 data fee, which grows with the operation's size). On Base,
 at ~0.01 gwei, a simple agent call is about 1.5 × 10⁻⁶ ETH of L2 gas — a
 fraction of a cent; on a network with 10 gwei it would be a thousand times
 more. A call
-authorized by a P-256 signature costs the same as one authorized by
-`ecrecover` (7,433 against 7,402 gas for the whole call); the overhead is
-the smart-account machinery, about 79k gas per operation over a bare call.
+authorized by a P-256 signature costs about what one authorized by
+`ecrecover` does where the precompile has RIP-7212's price (7,433 against
+7,402 gas for the whole call), and half again as much at Ethereum's
+EIP-7951 price (10,883); the overhead is the smart-account machinery, about
+89k gas per operation over a bare call (86k at RIP-7212's price).
 
 **Time**, from "the agent decides" to "the call is on-chain": signing takes
 milliseconds in a TPM, about 2 seconds on the TROPIC01 devkit, about 1 second

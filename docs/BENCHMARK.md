@@ -20,22 +20,33 @@ validation path and a real paymaster.
 
 `forge test --evm-version osaka --match-contract GasBenchmark -vv` → `contracts/benchmarks/gas.json`
 
+Forge from 1.8 prices the P-256 precompile as EIP-7951 does: 6,900 gas,
+Ethereum's price since Osaka. RIP-7212 set 3,450, and on a chain that
+charges that, both P-256 columns are 3,450 lower. [V: the two
+specifications; against the run of 2026-11-24, the p256 column moved by
+exactly 3,450 at every payload size and the address-only and k1 columns did
+not move]
+
 | payload | address-only | k1 signature | p256 signature | p256 agent + paymaster |
 |---:|---:|---:|---:|---:|
-| 10 B | 3,443 | 7,402 | 7,433 | 86,016 |
-| 100 B | 4,258 | 8,264 | 8,269 | 87,011 |
-| 1 kB | 11,826 | 16,090 | 16,095 | 96,198 |
-| 10 kB | 88,868 | 96,074 | 96,435 | 189,963 |
-| 100 kB | 956,236 | 1,026,826 | 1,064,773 | 1,298,019 |
+| 10 B | 3,443 | 7,402 | 10,883 | 92,465 |
+| 100 B | 4,258 | 8,264 | 11,719 | 93,460 |
+| 1 kB | 11,826 | 16,090 | 19,545 | 102,647 |
+| 10 kB | 88,868 | 96,074 | 99,885 | 196,412 |
+| 100 kB | 956,236 | 1,026,826 | 1,068,223 | 1,304,468 |
 
-The agent column is the 2026-11-24 measurement (`gas.json`) of the policy
-in the source, which is not deployed on Base Sepolia: it holds a budget per period and
-orders through a venue's decoder
+The agent column is the 2026-11-29 measurement (`gas.json`) of the policy
+deployed on 2026-11-28 (source `0359e51`), at EIP-7951's price; at
+RIP-7212's it is 89,015 at 10 B. The source of 2026-11-24 measured 86,016
+at 10 B at RIP-7212's price, so the changes since, the division of the
+policy ([#251](https://github.com/postcryptum-research/agent-keys/issues/251)) among them, cost about 3,000 gas per operation [I: the
+difference, with one P-256 check per operation]. That source already held
+a budget per period and orders through a venue's decoder
 ([#80](https://github.com/postcryptum-research/agent-keys/issues/80)), and
 a mandate that uses neither pays 2,793 gas per operation: 2,532 for the
 notes they keep for each operation and 261 for the check that the target
 is no venue of the account (measured warm; the first call to a target in
-a transaction reads a cold slot, 2,100 more on chain). The instance deployed on 2026-11-21 measured
+a transaction reads a cold slot, 2,100 more on chain). The figures that follow are all at RIP-7212's price. The instance deployed on 2026-11-21 measured
 83,223 at 10 B. That instance is one step after the one of 2026-11-20: its
 storage is laid out so that every slot validation touches belongs to the
 account under ERC-7562 ([#83](https://github.com/postcryptum-research/agent-keys/issues/83)),
@@ -56,35 +67,37 @@ byte): about 22.8k for the 10-byte calls, as `gas.json` records it
 so it is an upper estimate, and it is the same for all four methods: the
 agent path's outer transaction also carries the UserOperation envelope,
 which is not measured here. With the estimate added, the 10-byte rows are
-roughly 26k / 30k / 30k / 105k — the same shape as the paper's
+roughly 26k / 30k / 34k / 115k (26k / 30k / 30k / 112k at RIP-7212's price) — the same shape as the paper's
 29,158 / 35,723 / 42,603 / 92,158.
 
 ## What the numbers say
 
-**A hardware key costs nothing extra.** P-256 verification through RIP-7212
-is 7,433 gas against 7,402 for `ecrecover` — 31 gas apart. In the paper the
+**A hardware key costs little extra.** Where the precompile has RIP-7212's
+price, P-256 verification is 7,433 gas against 7,402 for `ecrecover`, 31
+gas apart; at EIP-7951's price, Ethereum's since Osaka, it is 10,883, 3,481
+more. In the paper the
 P-256 path cost 6,880 gas more than secp256k1 (and 13,445 more than
 address-only); that gap was the cost of verifying P-256 without the
-precompile. On chains with RIP-7212 (Base, OP-Stack, Polygon, zkSync, Scroll,
-Linea; mainnet via EIP-7951) the curve the secure elements speak is as cheap
-as the one Ethereum was built on.
+precompile. On chains with the precompile (Base, OP-Stack, Polygon, zkSync, Scroll,
+Linea; Ethereum via EIP-7951) the curve the secure elements speak costs, at
+either price, at most half again as much as the one Ethereum was built on.
 
-**The agent account costs about 79k gas per operation on top of a bare
-call.** That buys: EntryPoint accounting and nonce management, Kernel's
+**The agent account costs about 89k gas per operation on top of a bare
+call** (86k at RIP-7212's price). That buys: EntryPoint accounting and nonce management, Kernel's
 validation routing, the policy check (allow-list, value cap, budget, expiry,
 all read from storage), the P-256 signature check, paymaster validation and
 settlement, and the account calling the target. The paper measured +63k for
-secp256k1 AA with a mock EntryPoint and no policy; +16k for a real EntryPoint
+secp256k1 AA with a mock EntryPoint and no policy; +23k at RIP-7212's price for a real EntryPoint
 and a policy module is the price of the containment this project is about.
 
 **Large payloads are the data's cost, not the authorization's.** At 10 kB
 the authorization overhead is already a minority of the bill for the
-signature methods (about 7k of 96k execution gas); for the agent path it is
-about half of the execution gas (97k of 186k) and a minority only once the
+signature methods (7k to 11k of 96k to 100k execution gas); for the agent path it is
+about half of the execution gas (108k of 196k) and a minority only once the
 transaction's calldata cost is counted; at 100 kB the
-agent path pays 338k more than address-only because the real EntryPoint
+agent path pays 348k more than address-only because the real EntryPoint
 hashes and copies the operation's calldata (the paper's mock did not), while
-the signature methods pay 70–110k more for the same reason. The paper's
+the signature methods pay 70–112k more for the same reason. The paper's
 conclusion stands and is sharper with a real EntryPoint: log compact
 readings or commitments on-chain and keep large objects off-chain.
 
@@ -113,4 +126,4 @@ cat benchmarks/gas.json
 
 The benchmark deploys the real EntryPoint v0.7 bytecode, Kernel v3.3, the
 three modules and the paymaster locally; `--evm-version osaka` provides the
-P-256 precompile (RIP-7212).
+P-256 precompile, at EIP-7951's price.
