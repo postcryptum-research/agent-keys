@@ -46,6 +46,14 @@ sol! {
         function allowance(address owner, address spender) external view returns (uint256);
     }
 
+    /// A paymaster that takes a token from the account for its gas (Circle
+    /// Paymaster): the token, and the gas its `postOp` charges on top.
+    #[sol(rpc)]
+    interface ITokenPaymaster {
+        function token() external view returns (address);
+        function additionalGasCharge() external view returns (uint256);
+    }
+
     #[sol(rpc)]
     interface IKernelFactory {
         function createAccount(bytes calldata data, bytes32 salt) external payable returns (address);
@@ -124,13 +132,21 @@ sol! {
         function payeeAllowed(address account, bytes32 id, address token, address payee) external view returns (bool);
     }
 
-    /// A venue's decoder (`CowSwapDecoder`).
+    /// A venue's decoder (`CowSwapDecoder`, `OneInchLimitOrderDecoder`,
+    /// `SwapRouter02Decoder`). `domainSeparator` is of the two that judge
+    /// orders, `swapCall` of the one that judges a swap.
     #[sol(rpc)]
     interface IVenueDecoder {
         function venue() external view returns (address);
         function spender() external view returns (address);
         function domainSeparator() external view returns (bytes32);
         function untouched(address account, bytes calldata order) external view returns (bool);
+        function checkConfig(bytes calldata config) external view returns (bool);
+        function swapCall(address account, bytes calldata order) external view returns (bytes memory);
+        function judge(address account, bytes calldata config, bytes calldata order)
+            external
+            view
+            returns (address sellToken, uint256 mostSold, uint48 notBefore, uint48 validTo, bytes32 digest);
     }
 
     /// AgentPolicy's trading side (issue #80).
@@ -162,6 +178,22 @@ sol! {
         function DOMAIN_SEPARATOR() external view returns (bytes32);
         function authorizationState(address authorizer, bytes32 nonce) external view returns (bool);
         function balanceOf(address account) external view returns (uint256);
+    }
+
+    /// AgentPolicy's guardian (#251, decision 2): named by the owner for a
+    /// mandate, it may pause one of the mandate's modules. An AgentPolicy
+    /// from before the division reverts.
+    #[sol(rpc)]
+    interface IAgentPolicyGuardian {
+        function setGuardian(bytes32 id, address guardian) external;
+        function pause(address account, bytes32 id, address module, bool paused) external;
+        function guardian(address account, bytes32 id) external view returns (address);
+        function paused(address account, bytes32 id, address module) external view returns (bool);
+        function pauseFlags(address account, bytes32 id, address module) external view returns (bool byOwner, bool byGuardian);
+        function nativeFace(address account, bytes32 id) external view returns (address token, uint8 decimals);
+        error NotTheGuardian();
+        error NotAModule();
+        error NotInitialized(address smartAccount);
     }
 
     /// AgentPolicy's x402 entry points.

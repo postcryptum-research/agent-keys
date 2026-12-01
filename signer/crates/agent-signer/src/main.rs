@@ -58,7 +58,7 @@ struct AgentArgs {
     /// Agent account config (keys, mandate, deployments).
     #[arg(long)]
     agent: PathBuf,
-    /// Optional .env with BASE_SEPOLIA_RPC_URL, GAS_WALLET_KEYFILE and BUNDLER_URL.
+    /// Optional .env with BASE_SEPOLIA_RPC_URL, GAS_WALLET_KEYFILE, BUNDLER_URL and GAS_TOKEN_PAYMASTER.
     #[arg(long)]
     env_file: Option<PathBuf>,
     /// Deliver operations through this ERC-4337 bundler RPC instead of our
@@ -84,6 +84,11 @@ struct PhoneSessionArgs {
     /// TPMSIGN_PHONE_QR_FILE.
     #[arg(long)]
     phone_qr_file: Option<PathBuf>,
+    /// Phone owner: draw the QR for a terminal with a light background (the
+    /// default suits a dark one, and inverted many scanners do not read it).
+    /// Also TPMSIGN_QR_LIGHT=1.
+    #[arg(long)]
+    qr_light: bool,
 }
 
 impl PhoneSessionArgs {
@@ -92,6 +97,7 @@ impl PhoneSessionArgs {
             listen: self.listen,
             timeout: std::time::Duration::from_secs(self.phone_timeout),
             qr_file: self.phone_qr_file.clone().or_else(|| std::env::var_os("TPMSIGN_PHONE_QR_FILE").map(PathBuf::from)),
+            qr_light: self.qr_light || std::env::var("TPMSIGN_QR_LIGHT").is_ok_and(|v| !v.is_empty() && v != "0"),
         });
     }
 }
@@ -198,6 +204,52 @@ enum OrderCmd {
         #[arg(long)]
         sponsored: bool,
     },
+    /// Swap at a router under the mandate (a venue of kind `uniswap`): one
+    /// operation that registers the swap and makes it. What is bought comes
+    /// to the account; it reverts if the pool pays less than --buy-amount.
+    Swap {
+        #[command(flatten)]
+        agent: AgentArgs,
+        /// The venue's decoder, when the config has several venues.
+        #[arg(long)]
+        venue: Option<Address>,
+        /// The token sold and the token bought.
+        #[arg(long)]
+        sell: Address,
+        #[arg(long)]
+        buy: Address,
+        /// Base units sold, exactly.
+        #[arg(long)]
+        sell_amount: String,
+        /// The least base units to receive for it: no lower than the
+        /// mandate's lowest price, and as close to the market as the agent
+        /// dares, since a pool pays what it pays down to this.
+        #[arg(long)]
+        buy_amount: String,
+        /// The fee tier of the pool to swap in, in hundredths of a basis
+        /// point: 500 is 0.05%, 3000 is 0.3%, 10000 is 1%.
+        #[arg(long, default_value_t = 3000)]
+        fee: u32,
+        /// Let the paymaster pay the gas.
+        #[arg(long)]
+        sponsored: bool,
+    },
+    /// Make a call at a venue of rules (kind `rules`): one operation that
+    /// registers the call and makes it at the venue's contract. The venue's
+    /// decoder holds every argument to the owner's rule for it.
+    Call {
+        #[command(flatten)]
+        agent: AgentArgs,
+        /// The venue's decoder, when the config has several venues.
+        #[arg(long)]
+        venue: Option<Address>,
+        /// The call's calldata, 0x hex: the selector and the arguments.
+        #[arg(long)]
+        data: Bytes,
+        /// Let the paymaster pay the gas.
+        #[arg(long)]
+        sponsored: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -274,9 +326,48 @@ enum PermissionCmd {
         #[arg(long)]
         sponsored: bool,
     },
+    /// Name the guardian of a permission's mandate, or remove it with
+    /// `--guardian none` (root operation signed by the owner key). The
+    /// guardian may pause a shape judge or a venue of that mandate and lift
+    /// the pause; it cannot widen the mandate (#251). `permission rotate`
+    /// carries it over to the new permission; `permission add` starts with
+    /// none.
+    Guardian {
+        #[command(flatten)]
+        agent: AgentArgs,
+        /// 4-byte hex permission id; the config's when left out.
+        #[arg(long)]
+        id: Option<String>,
+        /// The guardian's address, or `none`.
+        #[arg(long)]
+        guardian: String,
+        #[arg(long)]
+        sponsored: bool,
+    },
+    /// Pause one module of a permission's mandate, a shape judge or a venue
+    /// decoder, or lift the pause with `--lift` (root operation signed by the
+    /// owner key). While paused the policy refuses its calls and the rest of
+    /// the mandate runs. The guardian sends the same call from its own
+    /// address (`docs/AGENT_CONFIG.md`).
+    Pause {
+        #[command(flatten)]
+        agent: AgentArgs,
+        /// 4-byte hex permission id; the config's when left out.
+        #[arg(long)]
+        id: Option<String>,
+        /// The shape judge or venue decoder.
+        #[arg(long)]
+        module: Address,
+        /// Lift the pause instead.
+        #[arg(long)]
+        lift: bool,
+        #[arg(long)]
+        sponsored: bool,
+    },
     /// Replace permission `old_id` with the one the config describes — new
     /// agent key and/or mandate — in one root operation. Pin `account` in
-    /// the config first.
+    /// the config first. A guardian of the old permission is named for the
+    /// new one in the same operation (#251).
     Rotate {
         #[command(flatten)]
         agent: AgentArgs,
@@ -650,6 +741,13 @@ enum AccountCmd {
         #[command(flatten)]
         agent: AgentArgs,
     },
+    /// Create the account with a plain call of the factory, from the gas
+    /// wallet. For an account made from the owner's key alone (`ownerKeyOnly`):
+    /// the owner then installs the first mandate (`permission add`).
+    Create {
+        #[command(flatten)]
+        agent: AgentArgs,
+    },
 }
 
 #[derive(Subcommand)]
@@ -686,6 +784,36 @@ enum OpCmd {
         /// (AgentPolicy admits Safe transactions only this way).
         #[arg(long)]
         safe_nonce: Option<String>,
+    },
+    /// Several calls as one operation: the mandate judges every one of
+    /// them, and they execute together or not at all. This is how the agent
+    /// uses a protocol that pulls tokens: the allowance, the call, and the
+    /// allowance taken back, in one operation (`--allow`), since the mandate
+    /// accepts an approval only with its withdrawal in the same operation.
+    Batch {
+        #[command(flatten)]
+        agent: AgentArgs,
+        /// One call, `<target>:<wei>:<0x calldata>`; repeat it for each call, in order.
+        #[arg(long = "call")]
+        calls: Vec<String>,
+        /// An allowance for the length of the operation,
+        /// `<token>:<spender>:<amount>` in the token's smallest units: the
+        /// batch begins with `approve(spender, amount)` and ends with
+        /// `approve(spender, 0)`. Repeatable.
+        #[arg(long = "allow")]
+        allowances: Vec<String>,
+        /// Sign with the owner key on the root path instead of the agent permission.
+        #[arg(long)]
+        root: bool,
+        /// Let the paymaster pay instead of the account.
+        #[arg(long)]
+        sponsored: bool,
+        /// Print the result as one JSON object on stdout.
+        #[arg(long)]
+        json: bool,
+        /// Use this EntryPoint nonce instead of the next free one (see `op send --nonce`).
+        #[arg(long)]
+        nonce: Option<String>,
     },
 }
 
@@ -1419,6 +1547,11 @@ async fn run() -> Result<()> {
                 let tx = s.fund(amount).await?;
                 println!("funded {} with {amount} wei: tx {tx}", s.account);
             }
+            AccountCmd::Create { agent } => {
+                let s = session(&agent).await?;
+                let tx = s.create().await?;
+                println!("created {}: tx {tx}", s.account);
+            }
             AccountCmd::InitData { agent } => {
                 let s = session(&agent).await?;
                 println!("account:  {}", s.account);
@@ -1450,6 +1583,26 @@ async fn run() -> Result<()> {
                     ),
                     None => s.send_op(target, value, data, root, sponsored, nonce).await?,
                 };
+                if json {
+                    let out = serde_json::json!({
+                        "account": s.account.to_string(),
+                        "userOpHash": inc.user_op_hash.to_string(),
+                        "nonce": format!("{:#x}", inc.nonce),
+                        "tx": inc.tx.to_string(),
+                        "block": inc.block,
+                        "gasUsed": inc.gas_used,
+                    });
+                    println!("{out}");
+                } else {
+                    println!("included: tx {} (block {}, {} gas)", inc.tx, inc.block, inc.gas_used);
+                }
+            }
+            OpCmd::Batch { agent, calls, allowances, root, sponsored, json, nonce } => {
+                let s = session(&agent).await?;
+                let nonce = nonce.map(|n| n.parse::<U256>()).transpose().context("--nonce")?;
+                let batch = chain::batch_calls(&calls, &allowances)?;
+                eprintln!("batch:          {} call(s) in one operation", batch.len());
+                let inc = s.send_batch(batch, root, sponsored, nonce).await?;
                 if json {
                     let out = serde_json::json!({
                         "account": s.account.to_string(),
@@ -1612,7 +1765,10 @@ async fn run() -> Result<()> {
             PermissionCmd::Show { agent } => session(&agent).await?.permission_show().await?,
             PermissionCmd::Add { agent, sponsored, dry_run } => {
                 let s = session(&agent).await?;
-                if !s.pinned {
+                // An unpinned config derives the account from its mandate, which
+                // then is not the account's: pin it first. An account made from
+                // the owner's key alone is derived from that key only.
+                if !s.pinned && !s.cfg.owner_key_only() {
                     bail!("pin the deployed account in the config (\"account\": \"0x…\") before adding a permission");
                 }
                 if dry_run {
@@ -1636,10 +1792,28 @@ async fn run() -> Result<()> {
                 let inc = s.renew_venue_allowances(sponsored).await?;
                 println!("venue allowances set to one budget: tx {} (block {}, {} gas)", inc.tx, inc.block, inc.gas_used);
             }
+            PermissionCmd::Guardian { agent, id, guardian, sponsored } => {
+                let s = session(&agent).await?;
+                let perm = match id { Some(id) => parse_permission_id(&id)?, None => s.cfg.permission_id()? };
+                let who = if guardian == "none" { Address::ZERO } else { guardian.parse().context("--guardian: an address or `none`")? };
+                let inc = s.set_guardian(perm, who, sponsored).await?;
+                let named = if who.is_zero() { "none".to_string() } else { who.to_string() };
+                println!("guardian of {perm}: {named}: tx {} (block {}, {} gas)", inc.tx, inc.block, inc.gas_used);
+            }
+            PermissionCmd::Pause { agent, id, module, lift, sponsored } => {
+                let s = session(&agent).await?;
+                let perm = match id { Some(id) => parse_permission_id(&id)?, None => s.cfg.permission_id()? };
+                let inc = s.pause_module(perm, module, !lift, sponsored).await?;
+                let done = if lift { "pause lifted" } else { "paused" };
+                println!("{module} in {perm}: {done}: tx {} (block {}, {} gas)", inc.tx, inc.block, inc.gas_used);
+            }
             PermissionCmd::Rotate { agent, old_id, old_config, sponsored, dry_run } => {
                 let old = old_config.as_deref().map(AgentConfig::load).transpose()?.map(|c| c.0);
                 let s = session(&agent).await?;
-                if !s.pinned {
+                // An unpinned config derives the account from its mandate, which
+                // then is not the account's: pin it first. An account made from
+                // the owner's key alone is derived from that key only.
+                if !s.pinned && !s.cfg.owner_key_only() {
                     bail!("pin the deployed account in the config (\"account\": \"0x…\") before rotating");
                 }
                 if dry_run {
@@ -1720,6 +1894,24 @@ async fn run() -> Result<()> {
                 eprintln!("not sent to any order book: the order is live once one has it");
                 eprintln!("charged to the token's budget now, filled or not: an order's charge is not given back, it returns when the budget period turns");
                 println!("{}", placed.json());
+            }
+            OrderCmd::Swap { agent, venue, sell, buy, sell_amount, buy_amount, fee, sponsored } => {
+                let s = session(&agent).await?;
+                let sell_amount = sell_amount.parse::<U256>().context("--sell-amount")?;
+                let buy_amount = buy_amount.parse::<U256>().context("--buy-amount")?;
+                let swapped = s.order_swap(venue, sell, buy, sell_amount, buy_amount, fee, sponsored).await?;
+                eprintln!("swapped:        tx {} (block {})", swapped.tx, swapped.block);
+                eprintln!("charged to the token's budget: the amount sold; the charge returns when the budget period turns");
+                println!("{}", swapped.json());
+            }
+            OrderCmd::Call { agent, venue, data, sponsored } => {
+                let s = session(&agent).await?;
+                let called = s.order_call(venue, data, sponsored).await?;
+                eprintln!("called:         tx {} (block {})", called.tx, called.block);
+                if !called.charged.is_zero() {
+                    eprintln!("charged to the token's budget: {} of {}; the charge returns when the budget period turns", called.charged, called.token);
+                }
+                println!("{}", called.json());
             }
         },
         Cmd::Demo { agent, sponsored } => {

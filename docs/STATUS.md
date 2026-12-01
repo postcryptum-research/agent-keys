@@ -38,6 +38,24 @@ tx [`0x785332105fd8085d50e542ff9f677eba964399bbc0d71333ddd71fed03e669bb`](https:
   and a root operation
   (tx [`0x547e4fa8caf1b5725f9043ece7df13f3e713c98107f1b1726ac24139674da40c`](https://sepolia.basescan.org/tx/0x547e4fa8caf1b5725f9043ece7df13f3e713c98107f1b1726ac24139674da40c)),
   and its signature is one of the test vectors.
+- The policy in parts — deployed on Base Sepolia, Sepolia and Arc testnet
+  on 2026-11-28 from commit `0359e51a09c18f1e93902587fc8373c4350668da`, a
+  stack of pull requests not yet merged ([`docs/DEPLOYMENTS.md`](DEPLOYMENTS.md)):
+  `AgentPolicy` divided into a fixed policy, its install code, and judges
+  each mandate pins (the Safe judge, the venue decoders), with a guardian
+  per mandate who may pause one of them; 19,554 of the 24,576 bytes a
+  contract may hold as deployed (20,525 in the source since #263 and #264),
+  from 24,437
+  ([`docs/ARCHITECTURE.md`](ARCHITECTURE.md#the-policy-on-chain-in-parts),
+  [#251](https://github.com/postcryptum-research/agent-keys/issues/251)).
+  Run on it the same day: on Arc testnet one budget for USDC and a
+  guardian pausing CCTP's rules while payments went on
+  ([`docs/CIRCLE.md`](CIRCLE.md)); on Base Sepolia a Safe driven through
+  the Safe judge, and the judge paused and lifted by a guardian
+  ([`docs/CONTRACTS.md`](CONTRACTS.md#safeshapes)); on Sepolia a guardian's
+  pause of CoW Swap voiding an order the agent had registered
+  ([`docs/DAPPS.md`](DAPPS.md)); the mandates of the
+  test accounts moved to it ([`docs/REDEPLOY.md`](REDEPLOY.md)).
 - Safes — `AgentPolicy` v3 lets the agent drive a Safe its account owns
   (Olas / Jinn service Safes) and still judges the Safe transaction's
   *inner* call, or every leg of a MultiSend batch, against the mandate
@@ -55,6 +73,35 @@ tx [`0x785332105fd8085d50e542ff9f677eba964399bbc0d71333ddd71fed03e669bb`](https:
   (settlement tx [`0xc7cc5d07e3156edde4cb85ac264544f508f931e4f1fdaf1eb0811622a3f98fa0`](https://sepolia.etherscan.io/tx/0xc7cc5d07e3156edde4cb85ac264544f508f931e4f1fdaf1eb0811622a3f98fa0));
   the whole run, step by step:
   [`docs/TRADING_WALKTHROUGH.md`](TRADING_WALKTHROUGH.md).
+- Protocols — an agent supplies to Aave V3 and withdraws from it under a
+  mandate with a token limit and the pool's two compact calls, shown against
+  the pool's own code on a fork of Base Sepolia; a swap at Uniswap's
+  router within the owner's pairs and lowest prices, as a call a venue's
+  decoder judged, shown against the router's own code on the same fork,
+  deployed on both test networks and made once on Sepolia; a pool's
+  functions that name a beneficiary, each
+  argument held to a rule the owner wrote, shown against Aave's pools on
+  Ethereum, BNB Chain, Arbitrum, Base, Sepolia and Base Sepolia, each on a
+  fork (the pools of Ethereum, BNB Chain and Sepolia have no other
+  functions to supply by), and run on Sepolia itself with a transfer by
+  Circle's CCTP, a 1inch order and a CoW order under the new policy, all
+  under one mandate approved on a phone; a bid for an NFT at Seaport within the owner's collections and
+  highest prices, in the contracts and their tests only, shown against
+  Seaport's own code on the same fork; recipes for Compound, Lido, Morpho,
+  ether.fi, Rocket Pool, EigenLayer, Curve, Sky, ERC-4626 vaults and the
+  Base bridge, each shown against the protocol's own code on a fork and
+  not sent to a chain; which calls of these and others can go on a
+  mandate, and which never:
+  [`docs/DAPPS.md`](DAPPS.md).
+- A chain whose gas token is USDC, and Circle's products — the same
+  contracts on Arc testnet; an account created there by the agent's own
+  operation through a public bundler, paying its gas in USDC; payments in
+  USDC, EURC and cirBTC to listed payees under a mandate approved on a
+  phone; a CCTP transfer out of Arc, burned and minted; an x402 payment
+  verified and settled by Circle's hosted facilitator; and, on Base
+  Sepolia, an agent's operation whose gas was paid in USDC through
+  Circle's paymaster. Each with its transaction:
+  [`docs/CIRCLE.md`](CIRCLE.md).
 - Existing agent frameworks on top — Coinbase AgentKit, a Claude Code /
   OpenClaw skill, Jinn, Olas and ElizaOS, each run on Base Sepolia; the
   ElizaOS agent also pays for APIs with x402

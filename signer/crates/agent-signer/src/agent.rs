@@ -32,6 +32,12 @@ pub struct Deployments {
     /// The chain's CoW Swap decoder, where CoW Protocol runs.
     #[serde(default)]
     pub cow_swap_decoder: Option<Address>,
+    /// The chain's decoder of plain 1inch limit orders, where 1inch's router is.
+    #[serde(default)]
+    pub one_inch_limit_order_decoder: Option<Address>,
+    /// The chain's decoder of swaps at Uniswap's SwapRouter02, where that router is.
+    #[serde(default)]
+    pub swap_router02_decoder: Option<Address>,
     /// Present once `Deploy.s.sol` has deployed the paymaster for this chain.
     #[serde(default)]
     pub whitelist_paymaster: Option<Address>,
@@ -40,6 +46,10 @@ pub struct Deployments {
     /// The SafeNonceAssert AgentPolicy pairs every Safe transaction with.
     #[serde(default)]
     pub safe_nonce_assert: Option<Address>,
+    /// The shape judge that reads a Safe's transactions and batches (#251):
+    /// a mandate with either on its allow-list pins it.
+    #[serde(default)]
+    pub safe_shapes: Option<Address>,
     /// The P256Validator instance that holds a cold recovery key.
     #[serde(default)]
     pub p256_recovery_validator: Option<Address>,
@@ -225,6 +235,20 @@ pub struct PolicyConfig {
     /// else. Needs an `AgentPolicy` that knows them.
     #[serde(default)]
     pub token_ids: Vec<TokenIdEntry>,
+    /// The ERC-20 that moves the native balance, where there is one (Arc's
+    /// USDC, #251): what its token limit charges counts against the native
+    /// limits too, one budget for both. Must be one of `tokens`. Needs an
+    /// `AgentPolicy` that takes it.
+    #[serde(default)]
+    pub native_face: Option<NativeFaceEntry>,
+}
+
+/// The native token's ERC-20 face: the token and its decimals.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NativeFaceEntry {
+    pub token: Address,
+    pub decimals: u8,
 }
 
 /// A limit for one id of an ERC-6909 contract. An id has no payee list and
@@ -248,23 +272,85 @@ pub struct TokenIdEntry {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct VenueEntry {
     pub kind: VenueKind,
-    /// The venue's decoder (`CowSwapDecoder`), as deployed.
+    /// The venue's decoder (`CowSwapDecoder`, `OneInchLimitOrderDecoder`,
+    /// `SwapRouter02Decoder`), as deployed.
     pub decoder: Address,
     /// The decoder's code hash. Absent, the CLI pins what the chain has
     /// there now; present, the chain must agree.
     #[serde(default)]
     pub code_hash: Option<alloy::primitives::B256>,
-    /// The only `appData` an order may carry.
-    pub app_data: alloy::primitives::B256,
-    /// The longest an order may live, seconds.
+    /// CoW Swap: the only `appData` an order may carry. No other kind has one.
+    #[serde(default)]
+    pub app_data: Option<alloy::primitives::B256>,
+    /// The longest an order may live, seconds. A venue of swaps or of rules
+    /// has none: a call is made at once.
+    #[serde(default)]
     pub max_life: u32,
+    /// The pairs the agent may trade, with their lowest prices. A venue of
+    /// rules has none.
+    #[serde(default)]
     pub pairs: Vec<PairEntry>,
+    /// `rules` only: the functions the agent may call at the venue, each
+    /// with a rule for every argument word.
+    #[serde(default)]
+    pub functions: Vec<FunctionEntry>,
+}
+
+/// A function the agent may call at a venue of rules, and the rule for each
+/// of its argument words, in order: the call has exactly this many.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FunctionEntry {
+    pub selector: alloy::primitives::FixedBytes<4>,
+    pub words: Vec<WordEntry>,
+}
+
+/// The rule for one argument word: `"account"`, `"any"`, `{"is": value}`,
+/// `{"atMost": bound}` or `{"charged": token}`. A value or a bound is a
+/// decimal number or `0x` hex (an address is its own hex).
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub enum WordEntry {
+    /// The word is the account's address: a beneficiary held to the account.
+    Account,
+    /// The word is the agent's to choose.
+    Any,
+    /// The word is exactly this value.
+    Is(String),
+    /// The word, as an unsigned number, is at most this bound.
+    AtMost(String),
+    /// The word is an amount, charged in this token.
+    Charged(Address),
 }
 
 #[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum VenueKind {
+    /// CoW Protocol's orders (`CowSwapDecoder`).
     Cowswap,
+    /// A plain order of 1inch's Limit Order Protocol (`OneInchLimitOrderDecoder`).
+    #[serde(rename = "1inch")]
+    OneInch,
+    /// A swap the account makes itself at Uniswap's SwapRouter02
+    /// (`SwapRouter02Decoder`): a call, not an order.
+    Uniswap,
+    /// Calls the account makes itself at one contract, each argument word
+    /// held to a rule (`CallRulesDecoder`). One decoder a contract: the
+    /// deployments file names none, and the config states its `codeHash`.
+    Rules,
+}
+
+impl VenueKind {
+    /// The deployments key of this kind's decoder.
+    pub fn deployments_key(self) -> &'static str {
+        match self {
+            VenueKind::Cowswap => "cowSwapDecoder",
+            VenueKind::OneInch => "oneInchLimitOrderDecoder",
+            VenueKind::Uniswap => "swapRouter02Decoder",
+            // one decoder a contract: no key names them
+            VenueKind::Rules => "no key: a decoder of rules is named by its `codeHash`",
+        }
+    }
 }
 
 /// A pair the agent may trade one way, and its lowest price: never less
@@ -295,7 +381,83 @@ impl VenueEntry {
                 ))
             })
             .collect::<Result<Vec<_>>>()?;
-        Ok(owner_core::kernel::cow_config(self.app_data, self.max_life, &pairs))
+        if self.kind != VenueKind::Rules && !self.functions.is_empty() {
+            anyhow::bail!("the venue {} names `functions`: only a venue of kind `rules` has them", self.decoder);
+        }
+        match (self.kind, self.app_data) {
+            (VenueKind::Rules, None) if self.max_life == 0 && self.pairs.is_empty() => {
+                Ok(owner_core::kernel::call_rules_config(&self.ruled_functions()?))
+            }
+            (VenueKind::Rules, _) => {
+                anyhow::bail!("the venue of rules {} names `pairs`, a `maxLife` or an `appData`: it has `functions` and none of those", self.decoder)
+            }
+            (VenueKind::Cowswap | VenueKind::OneInch, _) if self.max_life == 0 => {
+                anyhow::bail!("the venue {} names no `maxLife`: the longest an order may live, in seconds", self.decoder)
+            }
+            (VenueKind::Uniswap, None) if self.max_life == 0 => Ok(owner_core::kernel::swap_config(&pairs)),
+            (VenueKind::Uniswap, _) => {
+                anyhow::bail!("the swap venue {} names a `maxLife` or an `appData`: a swap is made at once and has neither", self.decoder)
+            }
+            (VenueKind::Cowswap, Some(app_data)) => Ok(owner_core::kernel::cow_config(app_data, self.max_life, &pairs)),
+            (VenueKind::Cowswap, None) => anyhow::bail!("the CoW Swap venue {} names no `appData`: the one `appData` its orders carry", self.decoder),
+            (VenueKind::OneInch, None) => Ok(owner_core::kernel::one_inch_config(self.max_life, &pairs)),
+            (VenueKind::OneInch, Some(_)) => anyhow::bail!("the 1inch venue {} names an `appData`: a 1inch order has none", self.decoder),
+        }
+    }
+
+    /// The decoder the deployments file names for this kind of venue, if any.
+    pub fn listed(&self, dep: &Deployments) -> Option<Address> {
+        match self.kind {
+            VenueKind::Cowswap => dep.cow_swap_decoder,
+            VenueKind::OneInch => dep.one_inch_limit_order_decoder,
+            VenueKind::Uniswap => dep.swap_router02_decoder,
+            VenueKind::Rules => None,
+        }
+    }
+
+    /// The functions of a venue of rules, as the decoder's config names them.
+    fn ruled_functions(&self) -> Result<Vec<owner_core::kernel::RuledFunction>> {
+        use owner_core::kernel::WordRule;
+        let number = |s: &str, what: &str| s.parse::<U256>().with_context(|| format!("venues.functions.words.{what}: `{s}` is not a decimal number or 0x hex"));
+        self.functions
+            .iter()
+            .map(|f| {
+                let words = f
+                    .words
+                    .iter()
+                    .map(|w| {
+                        Ok(match w {
+                            WordEntry::Account => WordRule::IsAccount,
+                            WordEntry::Any => WordRule::Any,
+                            WordEntry::Is(v) => WordRule::IsValue(number(v, "is")?),
+                            WordEntry::AtMost(v) => WordRule::AtMost(number(v, "atMost")?),
+                            WordEntry::Charged(token) => WordRule::Charged(*token),
+                        })
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                Ok((f.selector, words))
+            })
+            .collect()
+    }
+
+    /// The tokens the venue takes from the account, each once: what its
+    /// pairs sell, or what its functions charge. The owner's allowance to
+    /// the venue's spender is of these.
+    pub fn sold_tokens(&self) -> Vec<Address> {
+        let mut tokens: Vec<Address> = self.pairs.iter().map(|p| p.sell_token).collect();
+        for f in &self.functions {
+            tokens.extend(f.words.iter().filter_map(|w| match w {
+                WordEntry::Charged(token) => Some(*token),
+                _ => None,
+            }));
+        }
+        let mut once = Vec::with_capacity(tokens.len());
+        for t in tokens {
+            if !once.contains(&t) {
+                once.push(t);
+            }
+        }
+        once
     }
 }
 
@@ -378,8 +540,25 @@ pub struct AgentConfig {
     /// [`AgentConfig::pre_verification_factor`].
     #[serde(default)]
     pub bundler_pre_verification_factor: Option<u64>,
+    /// The fee, in wei per gas, a bundler may ask for the agent's operations
+    /// even where twice the node's `maxFeePerGas` is lower: for a chain whose
+    /// base fee has fallen far under a bundler's fixed floor (#239). Absent
+    /// is no floor; see [`AgentConfig::bundler_fee_floor`].
+    #[serde(default)]
+    pub bundler_fee_floor_wei: Option<u64>,
+    /// `true`: the account is created from the owner's key alone, and its
+    /// first mandate is the owner's first root operation (#251, decision 3).
+    /// Its address then depends on the owner's key and the deployed contracts
+    /// only, whatever its mandates. Absent or `false`: the account is created
+    /// with this config's mandate already in it, as before, so that a config
+    /// written earlier still derives the same address.
+    pub owner_key_only: Option<bool>,
     pub policy: PolicyConfig,
 }
+
+/// The largest `bundlerFeeFloorWei` the CLI takes: 1000 gwei, far above any
+/// floor seen, so that a figure written in the wrong unit is refused.
+pub const MAX_BUNDLER_FEE_FLOOR_WEI: u64 = 1_000_000_000_000;
 
 /// The largest `bundlerPreVerificationFactor` the CLI takes. With it a
 /// bundler may be paid up to this many times the ordinary ceiling for an
@@ -392,6 +571,7 @@ impl AgentConfig {
         let cfg: Self = serde_json::from_slice(&bytes).context("parsing agent config")?;
         cfg.check_listed_once()?;
         cfg.pre_verification_factor()?;
+        cfg.bundler_fee_floor()?;
         let base = path.parent().map(Path::to_path_buf).unwrap_or_default();
         Ok((cfg, base))
     }
@@ -431,6 +611,19 @@ impl AgentConfig {
         }
     }
 
+    /// `bundlerFeeFloorWei`, 0 when the file does not set it. Refused at 0,
+    /// which would allow nothing, and above [`MAX_BUNDLER_FEE_FLOOR_WEI`].
+    pub fn bundler_fee_floor(&self) -> Result<u128> {
+        match self.bundler_fee_floor_wei {
+            None => Ok(0),
+            Some(f) if (1..=MAX_BUNDLER_FEE_FLOOR_WEI).contains(&f) => Ok(u128::from(f)),
+            Some(f) => anyhow::bail!(
+                "bundlerFeeFloorWei is {f}: it is a whole number of wei per gas from 1 to {MAX_BUNDLER_FEE_FLOOR_WEI} \
+                 (1000 gwei) (docs/AGENT_CONFIG.md)"
+            ),
+        }
+    }
+
     pub fn load_deployments(&self, base: &Path) -> Result<Deployments> {
         let path = base.join(&self.deployments);
         let bytes = std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
@@ -449,6 +642,11 @@ impl AgentConfig {
     }
 
     /// Hex number (`0x0`, `0x1`, …), right-aligned into 32 bytes.
+    /// Whether the account is created from the owner's key alone (`ownerKeyOnly`).
+    pub fn owner_key_only(&self) -> bool {
+        self.owner_key_only.unwrap_or(false)
+    }
+
     pub fn salt(&self) -> Result<B256> {
         match &self.salt {
             None => Ok(B256::ZERO),
@@ -479,6 +677,17 @@ impl AgentConfig {
             })
             .collect::<Result<Vec<_>>>()?;
         Ok(owner_core::kernel::Trading { period: self.policy.period, venues, ids: self.token_ids()? })
+    }
+
+    /// Whether the mandate lists a Safe transaction or a batch, which the
+    /// policy admits only with the shape judge that reads it pinned (#251).
+    pub fn allows_safe(&self) -> bool {
+        self.policy.allow.iter().any(|e| {
+            // with or without `0x`, as the allow-list itself is read
+            let s = e.selector.to_ascii_lowercase();
+            let s = s.trim_start_matches("0x");
+            s == "6a761202" || s == "8d80ff0a"
+        })
     }
 
     /// The limits per token id as the policy takes them: `(contract, id,
@@ -923,6 +1132,135 @@ mod payee_tests {
             }
             Err(e) => panic!("the venue of this test does not parse: {e}"),
         }
+    }
+
+    /// A venue's terms are encoded for its kind's decoder: CoW Swap's with the
+    /// one `appData`, 1inch's without any, a swap venue's without a lifetime
+    /// either. The other way round is refused, and so is a kind the CLI does
+    /// not know.
+    #[test]
+    fn a_venues_terms_are_encoded_for_its_kind() {
+        let pair = serde_json::json!({"sellToken": "0x00000000000000000000000000000000000000a1", "buyToken": "0x00000000000000000000000000000000000000b2", "minBuy": "3", "perSell": "1"});
+        let venue = |kind: &str, app_data: bool| {
+            let mut v = serde_json::json!({"kind": kind, "decoder": "0x00000000000000000000000000000000000000c0", "maxLife": 600, "pairs": [pair.clone()]});
+            if app_data {
+                v["appData"] = serde_json::json!("0x0000000000000000000000000000000000000000000000000000000000000000");
+            }
+            serde_json::from_value::<VenueEntry>(v)
+        };
+        let pairs = [(
+            "0x00000000000000000000000000000000000000a1".parse().unwrap(),
+            "0x00000000000000000000000000000000000000b2".parse().unwrap(),
+            U256::from(3u8),
+            U256::from(1u8),
+        )];
+        let cow = venue("cowswap", true).unwrap();
+        assert_eq!(cow.kind.deployments_key(), "cowSwapDecoder");
+        assert_eq!(cow.config().unwrap(), owner_core::kernel::cow_config(alloy::primitives::B256::ZERO, 600, &pairs));
+        let limit = venue("1inch", false).unwrap();
+        assert_eq!(limit.kind.deployments_key(), "oneInchLimitOrderDecoder");
+        assert_eq!(limit.config().unwrap(), owner_core::kernel::one_inch_config(600, &pairs));
+        // the two encodings are not each other's
+        assert_ne!(cow.config().unwrap(), limit.config().unwrap());
+        let refused = venue("cowswap", false).unwrap().config().unwrap_err().to_string();
+        assert!(refused.contains("names no `appData`"), "{refused}");
+        let refused = venue("1inch", true).unwrap().config().unwrap_err().to_string();
+        assert!(refused.contains("a 1inch order has none"), "{refused}");
+        assert!(venue("uniswapx", false).is_err());
+
+        // a venue of swaps: the pairs alone
+        let swaps = |max_life: Option<u32>, app_data: bool| {
+            let mut v = serde_json::json!({"kind": "uniswap", "decoder": "0x00000000000000000000000000000000000000c0", "pairs": [pair.clone()]});
+            if let Some(l) = max_life {
+                v["maxLife"] = serde_json::json!(l);
+            }
+            if app_data {
+                v["appData"] = serde_json::json!("0x0000000000000000000000000000000000000000000000000000000000000000");
+            }
+            serde_json::from_value::<VenueEntry>(v).unwrap()
+        };
+        let swap = swaps(None, false);
+        assert_eq!(swap.kind.deployments_key(), "swapRouter02Decoder");
+        assert_eq!(swap.config().unwrap(), owner_core::kernel::swap_config(&pairs));
+        assert_ne!(swap.config().unwrap(), limit.config().unwrap());
+        assert_eq!(swaps(Some(0), false).config().unwrap(), swap.config().unwrap());
+        for (max_life, app_data) in [(Some(600), false), (None, true), (Some(600), true)] {
+            let refused = swaps(max_life, app_data).config().unwrap_err().to_string();
+            assert!(refused.contains("a swap is made at once and has neither"), "{refused}");
+        }
+        // a venue of orders without a lifetime, left out or zero
+        for kind in ["cowswap", "1inch"] {
+            for max_life in [None, Some(0u32)] {
+                let mut v = serde_json::json!({"kind": kind, "decoder": "0x00000000000000000000000000000000000000c0", "pairs": [pair.clone()]});
+                if let Some(l) = max_life {
+                    v["maxLife"] = serde_json::json!(l);
+                }
+                if kind == "cowswap" {
+                    v["appData"] = serde_json::json!("0x0000000000000000000000000000000000000000000000000000000000000000");
+                }
+                let refused = serde_json::from_value::<VenueEntry>(v).unwrap().config().unwrap_err().to_string();
+                assert!(refused.contains("names no `maxLife`"), "{kind} {max_life:?}: {refused}");
+            }
+        }
+    }
+
+    /// A venue of rules: its functions and the rule for each argument word,
+    /// encoded as the decoder reads them; and what such a venue may not name.
+    #[test]
+    fn a_venue_of_rules_is_its_functions() {
+        use owner_core::kernel::WordRule;
+        let token = "0x00000000000000000000000000000000000000a1";
+        let venue = |change: &dyn Fn(&mut serde_json::Value)| {
+            let mut v = serde_json::json!({
+                "kind": "rules", "decoder": "0x00000000000000000000000000000000000000c0",
+                "functions": [
+                    {"selector": "0x617ba037", "words": [{"is": token}, {"charged": token}, "account", {"is": "0"}]},
+                    {"selector": "0x69328dec", "words": [{"is": token}, "any", "account"]},
+                    {"selector": "0x01020304", "words": [{"atMost": "100"}, {"is": "0x10"}]},
+                    {"selector": "0x4e71d92d", "words": []},
+                ],
+            });
+            change(&mut v);
+            serde_json::from_value::<VenueEntry>(v)
+        };
+        let v = venue(&|_| {}).unwrap();
+        let asset: Address = token.parse().unwrap();
+        let value = U256::from_be_slice(asset.as_slice());
+        let expected = owner_core::kernel::call_rules_config(&[
+            (FixedBytes::from([0x61, 0x7b, 0xa0, 0x37]), vec![WordRule::IsValue(value), WordRule::Charged(asset), WordRule::IsAccount, WordRule::IsValue(U256::ZERO)]),
+            (FixedBytes::from([0x69, 0x32, 0x8d, 0xec]), vec![WordRule::IsValue(value), WordRule::Any, WordRule::IsAccount]),
+            (FixedBytes::from([1, 2, 3, 4]), vec![WordRule::AtMost(U256::from(100u8)), WordRule::IsValue(U256::from(16u8))]),
+            (FixedBytes::from([0x4e, 0x71, 0xd9, 0x2d]), vec![]),
+        ]);
+        assert_eq!(v.config().unwrap(), expected);
+        // what the owner's allowance to the venue's spender is of: each charged token, once
+        assert_eq!(v.sold_tokens(), vec![asset]);
+        // a venue of rules has no pairs, no lifetime and no appData
+        let pair = serde_json::json!({"sellToken": token, "buyToken": "0x00000000000000000000000000000000000000b2", "minBuy": "3", "perSell": "1"});
+        for change in [
+            &(|v: &mut serde_json::Value| v["pairs"] = serde_json::json!([pair.clone()])) as &dyn Fn(&mut serde_json::Value),
+            &|v: &mut serde_json::Value| v["maxLife"] = serde_json::json!(600),
+            &|v: &mut serde_json::Value| v["appData"] = serde_json::json!(format!("0x{}", "00".repeat(32))),
+        ] {
+            let refused = venue(change).unwrap().config().unwrap_err().to_string();
+            assert!(refused.contains("it has `functions` and none of those"), "{refused}");
+        }
+        // a value that is no number; a rule the CLI does not know; a selector of another length
+        let refused = venue(&|v| v["functions"][0]["words"][0] = serde_json::json!({"is": "usdc"})).unwrap().config().unwrap_err();
+        assert!(format!("{refused:#}").contains("is not a decimal number or 0x hex"), "{refused:#}");
+        assert!(venue(&|v| v["functions"][0]["words"][0] = serde_json::json!("anybody")).is_err());
+        assert!(venue(&|v| v["functions"][0]["words"][0] = serde_json::json!({"is": "1", "atMost": "2"})).is_err());
+        assert!(venue(&|v| v["functions"][0]["selector"] = serde_json::json!("0x617ba0")).is_err());
+        // the other kinds have no functions
+        let with_functions = serde_json::json!({
+            "kind": "uniswap", "decoder": "0x00000000000000000000000000000000000000c0", "pairs": [pair.clone()],
+            "functions": [{"selector": "0x617ba037", "words": []}],
+        });
+        let refused = serde_json::from_value::<VenueEntry>(with_functions).unwrap().config().unwrap_err().to_string();
+        assert!(refused.contains("only a venue of kind `rules` has them"), "{refused}");
+        // and a venue of pairs sells what its pairs sell
+        let swaps = serde_json::json!({"kind": "uniswap", "decoder": "0x00000000000000000000000000000000000000c0", "pairs": [pair.clone(), pair]});
+        assert_eq!(serde_json::from_value::<VenueEntry>(swaps).unwrap().sold_tokens(), vec![asset]);
     }
 
     #[test]

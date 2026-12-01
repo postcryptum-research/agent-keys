@@ -26,6 +26,10 @@ jobs:
       # code, passing. scripts/test-fixtures.py --write brings them up.
       - name: the test fixtures are this build
         run: python3 scripts/test-fixtures.py
+      # The check owners run before a phone session (docs/PHONE_SESSION.md):
+      # its page answers on this machine's local address, a wrong path does not.
+      - name: the phone reach check, on Linux
+        run: scripts/phone-reach.sh --self-test
 
   # House rules 3 and 9: a pull request may change comments in contracts/src
   # freely; a contract whose bytecode differs from the merge base must carry
@@ -91,6 +95,10 @@ jobs:
       - name: agent-signer, the regular build
         working-directory: signer
         run: cargo test --locked -p agent-signer
+      # The three crates as crates.io would build them (docs/RELEASES.md):
+      # packaged and verified together, nothing uploaded.
+      - name: the crates package for crates.io
+        run: CARGO="cargo +$CLIPPY_TOOLCHAIN" scripts/publish-crates.sh
 
   # The CLI on the two platforms the `rust` job does not build. Each has a
   # hardware backend that compiles nowhere else, and Windows gives a
@@ -136,6 +144,10 @@ jobs:
           fi
           echo "$out"
           echo "$out" | grep -q 'no-such-key.json'
+      - name: the phone reach check, on macOS
+        if: matrix.os == 'macos-latest'
+        working-directory: .
+        run: scripts/phone-reach.sh --self-test
 
   # A short run of every Rust fuzz target from its seeds (docs/FUZZING.md):
   # enough to see that the targets build and that no seed or near neighbour

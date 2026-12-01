@@ -290,6 +290,18 @@ Then the thief holds the chip, and the answer depends on which key is in it
 - **The recovery file with its passphrase:** root at once. Recovery has no
   delay today.
 
+### The phone scanned the code, and the laptop waits for nothing
+
+The phone cannot open a connection to the laptop: they are not on the same
+network, or a VPN on either side, a firewall or a guest network stands in
+between. A phone locked when the code appears is no obstacle: it connects
+after it is unlocked and has scanned. `scripts/phone-reach.sh` checks the
+connection in two minutes and prints the address to give owner commands
+(`--listen <address>:0`); with an Android phone on USB, `--adb` checks it
+from the phone itself (keep that phone unlocked: a locked one holds its
+traffic back). A code that does not scan, and the rest:
+[`PHONE_SESSION.md`](PHONE_SESSION.md).
+
 ### How do I move the owner key to a new device?
 
 One command, signed by the current owner key (or by the recovery key after
@@ -387,20 +399,51 @@ VM made from a snapshot signed with the same key
 ERC-4337 EntryPoint v0.7, ZeroDev Kernel v3.3 and its factory, a P-256
 signature precompile (RIP-7212; on Ethereum mainnet EIP-7951), and the
 canonical CREATE2 deployer — plus this project's modules, deployed once per
-network. Today: Base Sepolia. Base mainnet has all the prerequisites; the
-modules are not deployed there yet.
+network. Today: Base Sepolia, Sepolia and Arc testnet. Base mainnet has
+all the prerequisites; the modules are not deployed there yet.
+
+### What if one part of the policy has a bug, a venue's decoder or the Safe judge?
+
+In the source (not yet on the test networks, [`DEPLOYMENTS.md`](DEPLOYMENTS.md)),
+the policy is divided into a fixed part and parts each mandate pins: the
+decoder of each venue, and the judge that reads a Safe transaction
+([#251](https://github.com/postcryptum-research/agent-keys/issues/251)). A
+faulty part can be switched off without switching off the policy, and so
+without stopping every agent:
+
+- **The guardian pauses it.** The owner may name a guardian for a mandate
+  (`agent-signer permission guardian`). The guardian, or the owner, pauses
+  one part of that mandate (`permission pause`): the policy refuses the
+  agent's calls through it, and the rest of the mandate runs. The guardian
+  can lift its own pause and do nothing else: it never lifts the owner's,
+  widens no mandate and moves no funds. A venue's pause reaches the orders
+  the agent registered there before it: the account vouches for none of
+  them while the pause holds, so the venue cannot settle them.
+- **The owner rotates it out.** A new mandate without the part, or with a
+  fixed one, replaces the old in one operation (`permission rotate`), which
+  keeps the guardian and the pauses of the parts it keeps.
+- **The phone refuses it.** A phone build that no longer lists a part
+  refuses every mandate that pins it.
+
+There is no switch for every account at once: the rules of ERC-4337
+(ERC-7562) let the policy read only the account's own storage while it
+checks an operation, so a pause is set per mandate
+([`ARCHITECTURE.md`](ARCHITECTURE.md#switching-a-module-off)).
 
 ### Who deploys the contracts — every user, or the project once?
 
 The project, once per chain, for everyone. The modules — `P256Validator`,
-`P256Signer`, `AgentPolicy`, `SafeNonceAssert`, `P256RecoveryValidator` —
+`P256Signer`, `AgentPolicy`, `SafeNonceAssert`, `P256RecoveryValidator`,
+and the venue decoders and the Safe judge (`SafeShapes`) a mandate pins —
 are shared singletons: no owner, no admin functions, all state keyed by the
 calling account, so one deployment serves every user and no user can touch
 another's. They go through the canonical CREATE2 deployer
 (`0x4e59b44847b379578588920cA78FbF26c0B4956C`) with salt 0, so their
 addresses depend only on their bytecode — the same on every chain, whoever
 deploys them; anyone may run `contracts/script/Deploy.s.sol`, and the first
-run makes them available to all.
+run makes them available to all. In the source, `AgentPolicy` creates its
+install code, `PolicyInstall`, in its constructor, at the policy's own
+CREATE address: same policy, same `PolicyInstall`, on every chain (#251).
 
 What each user gets is their **account**: a Kernel proxy created by ZeroDev's
 factory, automatically, by the user's first operation (it carries the
@@ -484,10 +527,61 @@ The factor widens what a bundler can take for that figure by exactly that
 much, so set the smallest value the chain's honest bundlers need. With a factor above 1 the CLI prints the ceiling it applies
 on every operation.
 
+On a chain whose base fee has fallen far under a bundler's fixed floor, the
+fee bound refuses an honest bundler too: on Sepolia on 2026-11-27 the node's
+`maxFeePerGas` was 50000032 wei and Pimlico asked 1155000003, about 23
+times as much ([#239](https://github.com/postcryptum-research/agent-keys/issues/239)).
+The refusal then names `bundlerFeeFloorWei`. Set in the agent config (wei
+per gas, at most 1000 gwei, no floor when absent), it lets a bundler's fees
+for the agent's operations go up to that figure where twice the node's
+`maxFeePerGas` is lower, and never lowers the node's bound. The mandate's
+budget caps what the agent's operations then pay; a sponsored operation is
+paid from the paymaster's deposit, which the budget does not bound. The
+owner's and the recovery key's operations keep the node's bound. Without a
+bundler the gas wallet is the other way on such a chain.
+
 With a bundler, no gas wallet is needed: leave `GAS_WALLET_KEYFILE` unset.
 It is only required to submit `handleOps` yourself and for the commands that
 send ETH from it (`account fund`, `paymaster deposit / sponsor / stake`);
 those say so when it is missing.
+
+**Gas in a token, through another party's paymaster.** With
+`GAS_TOKEN_PAYMASTER=<address>` in the environment (or the `--env-file`),
+the agent's operations go with that paymaster, which takes a token from the
+account for the gas: Circle Paymaster takes USDC so, on the chains where gas
+is not USDC. Three things hold it:
+
+- The paymaster takes the token through an allowance, and the CLI sends no
+  permit with the operation: the agent's key cannot sign one. So the owner
+  gives the allowance first, in an owner operation (an `approve` of the
+  token to the paymaster), and that allowance is all the paymaster can take.
+  Without it the CLI refuses before signing.
+- The mandate's native budget does not count this gas: the policy counts
+  what the account pays in the native token. The owner's allowance to the
+  paymaster is the bound on what an agent can spend on gas this way.
+- It is for the agent's operations only. An owner's operation is not sent
+  through it: the phone accepts no paymaster it does not know.
+
+[V] Run on a local fork of Base Sepolia on 2026-11-27 against Circle
+Paymaster for EntryPoint v0.7
+(`0x31BE08D380A21fc740883c0BC434FcFc88740b58`; its source tries a permit
+only when one is sent, then takes the token by `transferFrom`). After the
+owner's `approve` of 5 USDC, an agent's operation under a mandate whose
+native budget was zero was included: 0.006368 USDC left the account for
+gas and its ETH did not change. Each operation takes its maximum cost out
+of the allowance and gets the unused part back as tokens, so the allowance
+falls faster than the balance: by 0.02746 USDC for that operation. With
+the allowance at zero the CLI refused before signing.
+
+[V] On Base Sepolia itself, the same day: after the owner's approval of
+5 USDC to the paymaster
+(`0x9a9a97137d7322590db081e1437880f9019757a7cabf4de27b6973a537fd7f60`), an
+agent's operation delivered by a bundler paid 0.006296 USDC for its gas and
+no ETH: `0x3d7ba1d1bbe8d28f836bd7836ce84ebab457075f6a2704e19faf3193576cae70`.
+The allowance fell by 0.0139 USDC. A bundler's own figure for the
+paymaster's `postOp` gas was under the paymaster's floor and the first try
+was refused for it; the CLI now keeps its own figure where the bundler's is
+lower.
 
 If you run your own sponsor with these commands, the gas wallet is the
 paymaster's owner: its plain key file then controls the paymaster's deposit
@@ -529,9 +623,11 @@ as Base, add the L1 data fee, which grows with the operation's size). On Base,
 at ~0.01 gwei, a simple agent call is about 1.5 × 10⁻⁶ ETH of L2 gas — a
 fraction of a cent; on a network with 10 gwei it would be a thousand times
 more. A call
-authorized by a P-256 signature costs the same as one authorized by
-`ecrecover` (7,433 against 7,402 gas for the whole call); the overhead is
-the smart-account machinery, about 79k gas per operation over a bare call.
+authorized by a P-256 signature costs about what one authorized by
+`ecrecover` does where the precompile has RIP-7212's price (7,433 against
+7,402 gas for the whole call), and half again as much at Ethereum's
+EIP-7951 price (10,883); the overhead is the smart-account machinery, about
+89k gas per operation over a bare call (86k at RIP-7212's price).
 
 **Time**, from "the agent decides" to "the call is on-chain": signing takes
 milliseconds in a TPM, about 2 seconds on the TROPIC01 devkit, about 1 second
@@ -552,6 +648,12 @@ An internal review on 2026-10-20 by a separate AI session found eight
 issues: six fixed in code, one fixed in its code part (where the owner key
 lives stays the deployer's choice), one documented; the fixes were
 re-checked ([`AUDIT-2026-10-20.md`](AUDIT-2026-10-20.md)).
+
+Two internal audits of a named commit followed: on 2026-11-24 (1 High, 1
+Medium, 5 Low and eight notes, all resolved) and on 2026-11-28 (2 High, 1
+Medium, 1 Low, filed as #244 to #247, their fixes in review). The reports,
+each finding with its issue and its pull request:
+[`../audits/`](../audits/README.md).
 
 As of 2026-11-19 the internal review covers the whole codebase as code
 ([`audit/REVIEW-SCOPE-2026-11-19.md`](audit/REVIEW-SCOPE-2026-11-19.md)):

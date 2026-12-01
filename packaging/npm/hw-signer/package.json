@@ -1,0 +1,11 @@
+{
+  "name": "hw-signer",
+  "version": "0.0.1",
+  "description": "Not an npm package: hw-signer (P-256 signing with a key held in hardware) is a Rust crate of agent-keys. This only says where to get it.",
+  "license": "MIT",
+  "homepage": "https://github.com/postcryptum-research/agent-keys",
+  "repository": { "type": "git", "url": "git+https://github.com/postcryptum-research/agent-keys.git", "directory": "packaging/npm/hw-signer" },
+  "main": "index.js",
+  "files": ["index.js", "README.md"],
+  "keywords": ["agent-keys", "p256", "tpm", "secure-enclave", "hardware-wallet"]
+}

@@ -18,7 +18,7 @@ budget, one past it), with a share of damaged ones.
 | `testFuzz_model_decisionsAndCounters` | a second, plain statement of the rules (the model in the test) and the policy decide every operation alike, 40 in a row per seed, and count alike; no counter passes its limit |
 | `testFuzz_model_arbitraryCallDataIsRefused` | bytes that are no `execute` call are never let through |
 | `testFuzz_model_arbitraryExecuteBodyStaysWithinLimits` | an `execute` with arbitrary bytes behind it moves no counter past one operation's limits |
-| `testFuzz_differential_sourceAgainstTheDeployedInstance` | the policy in the source and the runtime code deployed to Base Sepolia on 2026-11-26 agree on every decision, every returned validation word and every view, 40 operations per seed, across uninstall and reinstall; here the operations also go through a Safe, MultiSend batches and x402 registrations. Between operations the account asks for a registered authorization back (`x402Reclaim`), as registered or with one field changed, after time has moved or the token has come to say the nonce was used: both answer alike, and as the rule says on its own (only what is registered, past its `validBefore` and not settled comes back, once, and the token's counter falls by exactly its value) |
+| `testFuzz_differential_sourceAgainstTheDeployedInstance` | the policy in the source and the runtime code deployed to Base Sepolia on 2026-11-27 agree on every decision, every returned validation word and every view, 40 operations per seed, across uninstall and reinstall; here the operations also go through a Safe, MultiSend batches and x402 registrations. Between operations the account asks for a registered authorization back (`x402Reclaim`), as registered or with one field changed, after time has moved or the token has come to say the nonce was used: both answer alike, and as the rule says on its own (only what is registered, past its `validBefore` and not settled comes back, once, and the token's counter falls by exactly its value) |
 | `testFuzz_differential_mandatesFromTheSeed` | both install or both refuse a mandate built from the seed (it draws from everything install must refuse), and what is then readable of it is the same |
 | `testFuzz_differential_arbitraryCallData`, `…arbitraryInstallData` | the same answer from both for arbitrary bytes |
 
@@ -27,8 +27,8 @@ instance differed only in where they kept their state
 ([#83](https://github.com/postcryptum-research/agent-keys/issues/83)): any
 difference in behaviour was a bug in one of them, and 10,000 runs found
 none. The vector in `contracts/test/vectors/` is now the runtime code of
-the `AgentPolicy` deployed on 2026-11-26 from commit
-`e48b93e001f34f460bd4845d231b8e0ee5d26ad6`, read from Base Sepolia, so both
+the `AgentPolicy` deployed on 2026-11-27 from commit
+`b11adb7cf2dcb2660b4c93c81c62f8945e246706`, read from Base Sepolia, so both
 sides are the same code: the tests hold what is deployed to the source, and
 guard the next change to it. Approvals are drawn with any amount and every
 mandate goes to both, since the instance has the source's rules (no
@@ -142,6 +142,500 @@ the decoder is the real one, the settlement is not. The mandate's own
 window (`validAfter`, `validUntil`) is wide open here and is held by the
 earlier tests. The Safe paths and x402 are not mixed in: x402 under a
 period is held by examples in `Trading.t.sol`, not by the model.
+
+## Contracts: the 1inch decoder
+
+`contracts/test/OneInchLimitOrderDecoder.t.sol` holds
+`OneInchLimitOrderDecoder` on its own, and
+`contracts/test/OneInchTrading.t.sol` under the policy, with a Kernel
+account and a mandate of two venues
+([#80](https://github.com/postcryptum-research/agent-keys/issues/80)).
+
+| Test | What must hold |
+|---|---|
+| `testFuzz_judge_acceptedMeansEveryRuleHolds` | for any eight words: an accepted order has the account as maker and receiver, a listed pair at its price, the one-fill flag and no other, an expiration; the sum and the window are as stated; the digest is the router's hash of the same words |
+| `testFuzz_judge_theLowestPriceAgainstAReference` | the 512-bit price comparison against plain arithmetic, for amounts and prices below 2^128 |
+
+**The router is a stand-in, and the router itself.** The stand-in is
+written from the router's verified source. `OneInchRealRouterTest` runs
+every test of `OneInchTradingTest` with the router's own code, read from a
+chain when the test runs and placed at the router's address, and adds what
+the router does with the orders the decoder refuses:
+
+```sh
+cd contracts
+ONEINCH_RPC_URL=<an RPC of Ethereum, Base, Sepolia or Base Sepolia> \
+  forge test --evm-version osaka --match-contract OneInchRealRouterTest
+```
+
+Run on 2026-11-26 with the code from Ethereum, Base, Sepolia and Base
+Sepolia: 19 tests pass on each. Without the variable they are skipped, so
+CI runs the stand-in only.
+
+**That it bites.** Thirty-eight rules were broken in the source one at a
+time, and each is found by a test:
+
+- **who and where to:** the maker, the maker's word clean, the receiver,
+  the receiver's word clean, both token words clean, the buy token's alone;
+- **the traits:** filled whole; the other bits as a whole, and four let
+  through one at a time (the extension flag, the call after the fill,
+  several fills, the lowest series bit); an expiration, and its place in
+  the word one bit off;
+- **the amounts and the price:** something to sell, 128 bits, the pair and
+  the price as a whole, the comparison the wrong way and off by one, a pair
+  listed twice, a pair without a price;
+- **the answer:** the most sold, the sold token, the order's end, the
+  lifetime dropped and off by one, the digest's type hash, exactly eight
+  words;
+- **the constructor:** the domain's fields, its chain and its contract, and
+  the router's hash of the probe order;
+- **`untouched` and `checkConfig`:** the nonce's bit and the nonce's place,
+  a lifetime, code at the buy token, a pair twice, at most sixteen pairs.
+
+**What the first run of the breaks found in the tests.** Five went
+unnoticed, and all five were faults of the tests:
+
+- the constructor's test stopped at its first expected revert and passed:
+  forge ends a test where an expected revert of a direct `new` stands, and
+  the four cases after it never ran. Each deployment is now a call of its
+  own (`build`). No other test in the repository has an expected revert
+  right before a `new`;
+- the price one unit below was tested with a price per 1,000,000 units,
+  where one unit of the product is not one unit of the price;
+- seventeen pairs were refused for a reason other than their number.
+
+**The phone reads the venue's terms as the decoder does.**
+`the_phone_reads_a_one_inch_config_as_the_decoder_does`, among the CLI's
+local-chain tests, puts 400 configs from a seed, well-formed and damaged,
+to the phone's reader (`one_inch_terms`) and to the decoder on a local
+chain: 167 are accepted by both, 30 by the decoder only, 203 by
+neither. For each one both accept, an order at a pair's lowest price passes
+with the token, the amount and the lifetime the phone read, one unit under
+it does not, and a pair the phone did not read is not traded. The phone
+may refuse more than the decoder; it never reads other terms. One
+difference is by design: the decoder's `checkConfig` asks for code at every
+token, which a phone cannot see, so the CLI asks the chain before a mandate
+is made (`one_inch_orders_under_a_mandate` holds that it does).
+
+```sh
+cd signer
+cargo test -p agent-signer --features insecure-software-keys --test anvil_cli one_inch -- --nocapture
+```
+
+**What it does not cover.** The stand-in models a plain order only. The
+real router's code runs without its chain's state: no pause, no other
+maker's bits. No order was sent to a chain.
+
+## Contracts: a call a decoder judged, and the swap decoder
+
+`contracts/test/VenueCallPairing.t.sol` holds what the policy keeps by
+itself when a decoder judges a call instead of an order
+([#80](https://github.com/postcryptum-research/agent-keys/issues/80)): the
+decoder there judges nothing and answers what the test tells it to, so
+every rule tested is the policy's. `contracts/test/SwapRouter02.t.sol`
+holds `SwapRouter02Decoder` on its own, under the policy with a stand-in
+router, and against Uniswap's router as deployed.
+
+| Test | What must hold |
+|---|---|
+| `test_call_theJudgedCallIsMadeAndNoOther` | a venue's contract is refused by itself; registered and made in two legs it passes, as often as it is made; neither hash of the call is vouched for |
+| `test_call_theLegAfterTheRegistrationMustBeThatCall` | another function, another value, another contract, one more byte, or a leg in between: refused |
+| `test_call_aRegistrationWithoutItsCallIsRefused` | alone, as the last leg, as the only leg, or two registrations in a row: refused; each registration with its call passes |
+| `test_call_onlyAtTheDecodersOwnVenue` | not the account, the policy, an allow-listed contract, an unpinned contract, another venue's contract or the decoder's own spender |
+| `test_call_whatNoDecoderOpens`, `test_call_aDecoderDoesNotOpenAContractWithIdLimits` | Permit2, a token with a limit and a contract with id limits stay closed even to a decoder pinned with one of them as its venue |
+| `test_call_chargedAsTheDecoderSays`, `test_call_aTokenWithAPayeeListIsNotCharged`, `test_call_itsNativeValueCounts` | what a call is charged: the decoder's price against the token's cap and budget, never a token with a payee list, and the call's native value like any leg's |
+| `test_call_anAnswerWithAnEndIsAnOrder`, `test_call_anOrderEndingAtZeroIsNotACall` | an order stays an order: recorded, vouched for, taking no leg along; an order that ends at second zero is refused |
+| `test_call_aDecodersNotBeforeHolds` | a decoder's "not before" holds for a call as for an order: the operation is refused earlier and passes at that time |
+| `test_swap_*` (7) | a swap under a mandate of two venues: made and charged, no other call of the router, the decoder's refusals, the cap and the shared budget, a reverting swap still charged, the router off every allow-list, the decoder's code pinned |
+| `test_decoder_*` (9) | the decoder alone: the call it builds, word for word; the recipient; the lowest price at its boundary; five clean words; a broken config; `checkConfig`; the constructor |
+
+**Against Uniswap's router.** `SwapRouter02ForkTest` runs on a fork of Base
+Sepolia with the router `0x94cC0AaC535CCDB3C01d6787D6413C739ae12bc4` and
+the pool `0x46880b404CD35c165EDdefF7421019F8dD25F4Ad` (wrapped ether and
+the test dollar, 0.3%): the agent's swap goes through the policy to the
+router, and three tests show on the router's own code what the decoder's
+rules keep out (an amount of zero, a recipient of `address(2)`, a
+stranger's call against the account's allowance).
+
+```sh
+cd contracts
+FORK_BASE_SEPOLIA_RPC_URL=<a Base Sepolia RPC> \
+  forge test --evm-version osaka --match-contract SwapRouter02ForkTest
+```
+
+Run on 2026-11-26: 5 tests pass. Without the variable they are skipped, so
+CI runs the stand-in only.
+
+**That it bites.** Twenty-four parts of the policy's rule and twenty-five
+of the decoder's were broken in the source one at a time, and each is found
+by a test:
+
+- **the pairing:** the check where validation ends; the leg after a
+  registration judged as the registered call; the hash compared; the hash
+  bound to the leg's target, with the place, the value and the calldata in
+  it; the registration binding the decoder's venue (and not its spender);
+  the expectation cleared by its call; the expectation set at all;
+- **what stays closed:** Permit2, a token with a limit, a contract with id
+  limits, each alone;
+- **the charge:** the call's native value; a priced call held to the cap
+  per operation, to the budget, charged at all, and never in a token with a
+  payee list; a call not recorded as an order;
+- **an order stays an order:** it sells something, it ends with its
+  period, it is recorded; an answer with an end is an order and one
+  without is a call;
+- **the decoder:** five words; something sold; the pair and the price as a
+  whole, the pair the wrong way round, the price of the wrong amounts; the
+  amount charged, in full, in the sold token; a call and not an order; no
+  native value; in the router call, the recipient (two ways), the order of
+  the tokens, the fee tier, the amount sold, the least bought, the price
+  limit and the selector; code at the router; the venue and the spender;
+  `untouched`; `checkConfig`'s list and its code checks.
+
+**What the first runs of the breaks found.** Six went unnoticed:
+
+- three were faults of the tests. No test had a contract with id limits
+  as a decoder's venue. The test decoder's spender was its venue, so a
+  policy that bound the spender passed. Every swap in the decoder's tests
+  used one fee tier, so a decoder that wrote that tier in passed;
+- one was a fault of the rule as first written: the next leg was read
+  without asking whether the batch had one, and a read past the end comes
+  back as a call to nobody, which a registration could name. The rule no
+  longer reads ahead: the leg after a registration is judged when the loop
+  reaches it, and a registration that is the last leg is refused where
+  validation ends;
+- one was a condition that did nothing (a call exempted from a check it
+  always passes); it was removed;
+- one is no fault: with "a priced call needs a limited token" dropped, the
+  cap per operation of a token without a limit is zero and refuses the
+  same calls.
+
+A seventh was found later by reading the change and not by a break: the
+policy did not read a decoder's "not before" for a call, only for an order.
+The two call decoders answer zero, so nothing passed that should not have;
+a decoder with a time rule would have had it ignored. The test for it was
+written first and failed; the policy now sets the operation's earliest time
+before it branches on call or order.
+
+**The budget's proofs on the changed policy.** The eleven proofs of the
+budget were run again on this policy on 2026-11-26, and each of the ten
+breaks (`scripts/kontrol-break.py`) with them: all eleven pass and every
+break fails its proof (the record is under "Beyond fuzzing" below). The
+rule for a decoder's call has four proofs of its own since
+[#225](https://github.com/postcryptum-research/agent-keys/issues/225),
+listed there too.
+
+**The CLI swaps, and the phone reads the venue's terms as the decoder
+does.** Two of the CLI's local-chain tests run the policy and the decoder
+built from these sources, with the stand-in router:
+
+- `swaps_under_a_mandate`: the owner installs a mandate with a venue of
+  swaps and the router's allowance; `order swap` registers the swap and
+  makes it in one operation; under the lowest price, the pair the other way,
+  over the cap and past the budget go nowhere; a swap the pool would not
+  honour is found when the calls are run before sending, and nothing is
+  charged; the router's call without its registration is refused.
+- `the_phone_reads_a_swap_config_as_the_decoder_does`: 400 configs from a
+  seed, well-formed and damaged, are put to the phone's reader
+  (`swap_terms`) and to the decoder: 187 are accepted by both, 30 by the
+  decoder only, 183 by neither. For each one both accept, a swap at a
+  pair's lowest price passes with the token and the amount the phone read,
+  one unit under it does not, a pair the phone did not read is not swapped,
+  and the hash the decoder answers with is the hash of the router call the
+  CLI builds (`SwapOrder::call`), which is also the decoder's `swapCall`
+  byte for byte.
+
+```sh
+cd signer
+cargo test -p agent-signer --features insecure-software-keys --test anvil_cli swap -- --nocapture
+```
+
+One swap's bytes are recorded on both sides: the decoder's test
+(`test_decoder_theRecordedSwap`) and the core's (`a_swap_is_the_decoders`)
+hold the config, the five words, the router call and its hash to the same
+constants, which were computed with `cast`.
+
+Eleven parts of the Rust side were broken one at a time (the recipient, the
+price limit, the selector and the value in the call and its hash; the fee
+tier's width; the config's shape; the reader's canonical-bytes rule, its
+pair rules and which reader a swap venue gets; a swap's own rows; the
+refusal's words), and each is found by the core's tests. The CLI's
+comparison of its call with the decoder's `swapCall` before sending
+was not broken on purpose: no test has a decoder that builds other bytes.
+
+**What it does not cover.** The stand-in router models one function. The
+fork run is of one pool on one test network at one block. On a chain, one
+swap: on Sepolia on 2026-11-27, through the decoder and the policy deployed
+that day ([`DAPPS.md`](DAPPS.md#on-a-chain-the-runs-on-sepolia-of-2026-11-27)).
+
+## Contracts: calls with a rule for each argument
+
+`contracts/test/CallRules.t.sol` holds `CallRulesDecoder` on its own, under
+the policy with a stand-in pool, and against Aave V3's pool as deployed
+([#80](https://github.com/postcryptum-research/agent-keys/issues/80)).
+
+| Test | What must hold |
+|---|---|
+| `testFuzz_rules_acceptedMeansEveryRuleHolds` | for any four words of a supply: the call passes exactly when its three fixed words are what the rules say, and it is then charged the fourth |
+| `test_rules_eachWordIsHeldToItsRule` | each kind of rule at its boundary: the account as a whole word, a set value, a bound at and over it, a free word |
+| `test_rules_theCallIsItsFunctionsShape` | a listed selector, and exactly as many words as its rules: a word or a byte more or less is refused |
+| `test_rules_aBrokenConfigAllowsNothing`, `test_rules_checkConfig` | a function twice, an unknown kind, a value where none belongs, two charged words, a charge in no token, nine functions, seventeen words |
+| `test_rules_aConfigAtTheLimitsIsJudgedWithinTheGasBound` | 8 functions of 16 words, the last one called: 70,135 gas, of the 150,000 the policy gives a decoder |
+| `test_poolRules_*` (5) | under a mandate: a supply for the account is made and charged, a withdrawal to it is not charged; for somebody else each is refused, at the registration and at the pairing; an unlisted function, another asset, native value; the cap and the shared budget; the pool off every allow-list |
+
+**Against Aave's pool.** `PoolForkTest` runs on a fork of Base Sepolia with
+the pool `0x8bAB6d1b75f19e9eD9fCe8b9BD338844fF79aE27`, by the pool's
+functions that name a beneficiary: the agent's supply and withdrawal go
+through the policy to the pool, a supply for somebody else, a withdrawal to
+somebody else and a borrow are refused, and two tests show on the pool's
+own code why the rules are what they are (the pool credits whoever the
+caller names; it takes a supply from its caller only).
+
+**Against Aave's pools on five more networks.** The same four tests run on
+forks of Ethereum, BNB Chain, Sepolia, Arbitrum and Base, each against
+that chain's pool (`PoolOnEthereumTest`, `PoolOnBnbTest`,
+`PoolOnSepoliaTest`, `PoolOnArbitrumTest`, `PoolOnBaseTest`; the pools'
+addresses are in [`docs/DAPPS.md`](DAPPS.md)). Run on 2026-11-27: 24 of 24
+pass over the six pools. The first run on Sepolia failed two tests with
+the pool's test USDC: that reserve is above its supply cap, and the pool
+refuses a supply of it from anyone; the test uses the pool's test WETH
+there. One asset and two functions on each network, at one block of a
+fork; nothing was sent to a chain.
+
+```sh
+cd contracts
+FORK_BASE_SEPOLIA_RPC_URL=<a Base Sepolia RPC> \
+  forge test --evm-version osaka --match-contract PoolForkTest
+```
+
+Run on 2026-11-26: 4 tests pass. Without the variable they are skipped.
+
+**That it bites.** Thirty-seven parts of the decoder were broken in the
+source one at a time, and each is found by a test, on the first run:
+
+- **the call's shape:** a selector; found by its selector; listed; not
+  listed twice; not longer and not shorter than its rules;
+- **each kind:** the account's word, as a whole word; a set value; a bound,
+  and that it is inclusive; a free word;
+- **the charge:** one charged word, in a token, which is an address; the
+  amount is the word; the token is the rule's;
+- **the answer:** a call and not an order; no native value;
+- **a broken config in `judge`:** the limits of functions and words, a value
+  where none belongs (two kinds), an unknown kind;
+- **`checkConfig`:** each of its conditions, the code at the charged token
+  among them;
+- **the constructor and the rest:** code at the venue and at the spender,
+  which is which, `untouched`.
+
+**The CLI calls, and the phone reads the rules as the decoder does.** Two
+of the CLI's local-chain tests run the policy and the decoder built from
+these sources, with the stand-in pool:
+
+- `calls_with_rules_under_a_mandate`: the owner installs a mandate with a
+  venue of rules and the pool's allowance; `order call` registers a call
+  and makes it in one operation; a supply for the account is made and
+  charged, a withdrawal to it is charged nothing; the same for somebody
+  else, an unlisted function, a referral code, a word more, over the cap
+  and past the budget go nowhere; the pool's call without its registration
+  is refused.
+- `the_phone_reads_a_rules_config_as_the_decoder_does`: 400 configs from a
+  seed, well-formed and damaged, are put to the phone's reader
+  (`rules_terms`) and to the decoder: 134 are accepted by both, 19 by the
+  decoder only, 247 by neither. For each one both accept, a call built to
+  pass every rule the phone read passes, with the token and the amount the
+  phone read as charged; the same call with one held word changed, a word
+  more or a word less does not; a function the phone did not read is not
+  called.
+
+```sh
+cd signer
+cargo test -p agent-signer --features insecure-software-keys --test anvil_cli rules -- --nocapture
+```
+
+One config's bytes and one call's hash are recorded on both sides
+(`test_rules_theRecordedConfig`, `a_rules_config_is_the_decoders`), from
+constants computed with `cast`.
+
+Twenty-six parts of the Rust side were broken one at a time (the kinds'
+numbers and the config's shape; each rule of the phone's reader; that a
+charged token is one the mandate limits, without a payee list, and tied to
+the venue's allowance; a free word in bold and as a warning; how a word is
+shown; which reader a venue of rules gets; what the allowance row says it
+is for), and each is found by the core's tests.
+
+**What it does not cover.** The decoder reads words and not the protocol:
+that a rule list is the right one for a function is the owner's reading of
+that protocol, and each recipe in `docs/DAPPS.md` is held by a test of its
+own or marked `[I]`. The fork run is of one asset on one test network. No
+call was sent to a chain.
+
+## Contracts: the Seaport bid decoder
+
+`contracts/test/SeaportBidDecoder.t.sol` holds `SeaportBidDecoder` on its
+own, and `contracts/test/SeaportTrading.t.sol` under the policy, with a
+Kernel account and a mandate of two venues
+([#80](https://github.com/postcryptum-research/agent-keys/issues/80)).
+
+| Test | What must hold |
+|---|---|
+| `test_theRecordedOrder` | an order hash the deployed Seaport gave, and its domain separator on Base Sepolia: the stand-in hashes as Seaport does, and the decoder's digest is the one Seaport will ask for |
+| `testFuzz_theDigestIsSeaports` | for any price, fee, id, zone, zone word, salt, counter and end: the digest is Seaport's, the most sold is the price, the end and the earliest registration are the order's |
+| `test_everyFieldIsInTheDigest` | twelve fields changed one at a time: each changes the digest |
+| one test for each rule of `judge` | the rule's refusal, with its boundary where it has one (fees equal to the price pass, a wei more does not; eight things asked for pass, nine do not) |
+| `test_checkConfig_aCollectionSaysItIsOne` | a token, a contract that answers no, an answer of two words or of one byte, and a failed call whose data reads like a yes are no collection |
+| `test_theJudgmentAtTheLimits_isInsideTheGasBound` | sixteen pairs and eight things asked for: under half of the gas the policy gives a decoder |
+| `test_seaport_*` (nine) | under the policy: a bid is charged when registered, vouched for, filled once for its price; it ends; the refusals; one budget with CoW Swap; the owner cancels at Seaport; a validated order; Seaport and its conduit are no targets |
+
+**Seaport is a stand-in, and Seaport itself.** The stand-in is written
+from Seaport's source and models the one way of filling a bid that the
+tests use. `SeaportRealTest` runs the nine tests under the policy against
+Seaport's own code on a fork of Base Sepolia, and ten more: the other ways
+Seaport has of filling an order (the basic route with a tip, the advanced
+route with another recipient and with criteria, matching), a part of a
+bid, a zone that agrees and one that refuses, and what Seaport does with
+four kinds of order the decoder refuses.
+
+```sh
+cd contracts
+forge test --evm-version osaka --match-path test/SeaportBidDecoder.t.sol
+forge test --evm-version osaka --match-contract SeaportTradingTest --match-test test_seaport
+FORK_BASE_SEPOLIA_RPC_URL=<an RPC of Base Sepolia> \
+    forge test --evm-version osaka --match-contract SeaportRealTest --match-test 'test_seaport|test_real'
+```
+
+Run on 2026-11-27: 29, 9 and 19 pass. Without the variable the fork tests
+are skipped, so CI runs the first two.
+
+**That it bites.** 67 breaks of the decoder, one at a time (a rule
+removed, a boundary moved by one, a field left out of the hash, an answer
+replaced): each fails a test. The first run left one unfound, a failed
+call to a collection whose data reads like a yes; its test was added.
+
+**What it does not cover.** The stand-in models one way of filling;
+the others are held only by the fork run. Bulk signatures, ERC-1155 items
+and contract orders are refused by the decoder and not exercised at
+Seaport. The conduit's owner and its channels are a chain's state, not
+read here. No order was posted to a marketplace, and nothing was sent to
+a chain.
+
+## Contracts: recipes against the protocols' own code
+
+`contracts/test/ProtocolRecipes.t.sol` runs four recipes of
+[`docs/DAPPS.md`](DAPPS.md) on forks: what an owner puts on a mandate so
+that an agent can use a protocol, and nothing else of it.
+
+| Recipe | Chain forked | What the tests hold |
+|---|---|---|
+| Compound v3, by the allow-list | Base Sepolia | supply and withdraw are the account's; `supplyTo`, `withdrawTo`, `allow`, an amount over the cap and an allowance left open are refused; the market credits its caller, and refuses a borrow without collateral |
+| Lido `submit`, by the allow-list | Ethereum | the stETH is the account's, the referral receives nothing; over the native cap, and the stETH's `transfer` and `approve`, are refused |
+| An ERC-4626 vault (sDAI), by rules | Ethereum | deposit, redeem and withdraw for the account; for somebody else, `mint` and the share token's own functions are refused; the vault credits whoever is named |
+| Circle's CCTP, by rules | Base Sepolia | a burn for the account's own address on the set chain is made and charged; another recipient, chain, fee, caller or form is refused; the messenger burns for whoever is named, and takes from its caller only |
+
+Run on 2026-11-26: 12 tests pass. Without `FORK_BASE_SEPOLIA_RPC_URL` and
+`FORK_ETHEREUM_RPC_URL` they are skipped, so CI runs none of them.
+
+**That it bites.** Seven loosenings, one at a time, and each fails a test:
+the bridge's recipient, chain and fee left open; the vault's receiver on a
+deposit and on a redeem; `supplyTo` in the place of `supply` on Compound's
+list; the stETH's `transfer` on Lido's list.
+
+**What it does not cover.** One market, one vault and one direction of the
+bridge, each at one block of a fork. The protocols are upgradeable or
+governed: what a function does with its arguments can change, and a
+mandate's rules do not follow it. Nothing was sent to a chain.
+
+### Fourteen more recipes, on a fork of Ethereum
+
+`contracts/test/MoreRecipes.t.sol` runs the recipes of
+[`docs/DAPPS.md`](DAPPS.md) that had been written down from a reading of
+the protocols' sources and had no test.
+
+| Recipe | What the tests hold |
+|---|---|
+| Lido's wrapper, by the allow-list | ether sent to wstETH is staked and wrapped for the account; `unwrap` and `wrap` act on it; the wstETH's `transfer` and `approve`, the stETH's `transfer`, an allowance left open and more ether than the cap are refused; the wrapper credits its caller |
+| ether.fi, by the allow-list | `deposit()` credits eETH to the account, weETH's `wrap` and `unwrap` act on it; over the native cap and the eETH's `transfer` are refused |
+| Rocket Pool, by the allow-list | `deposit()` mints rETH to the account, `burn` pays it ether; over the native cap and the rETH's `transfer` are refused |
+| EigenLayer, by the allow-list | `depositIntoStrategy` credits the strategy's shares to the account; `delegateTo` is refused |
+| Sky's staking rewards, by the allow-list | `stake`, `withdraw`, `getReward` and `exit` act on the account, and where the farm's period is running a payout is required; over the cap is refused; the farm credits its caller |
+| Curve's 3pool, by the allow-list | an exchange, liquidity added and removed, each to the account; a least received of nothing is accepted, and the token's budget stops the fourth trade |
+| Compound v3's rewards, by the allow-list | `claim` pays the account, also when a stranger calls; `claimTo` is refused by the mandate, and by the rewards contract from a stranger |
+| Aave V3's `repayWithATokens`, by the allow-list | the account's debt falls by what its aTokens pay; a borrow is refused |
+| Morpho Blue, by rules | a supply for the account and a withdrawal to it in the pinned market; another beneficiary, another market, callback data, over the cap, `setAuthorization` and `borrow` are refused; Morpho credits whoever is named |
+| Two ERC-4626 vaults (a MetaMorpho vault, sUSDS), by rules | a deposit and a redeem for the account; for somebody else and to somebody else are refused |
+| Lido's withdrawal queue, by rules | a request owned by the account, charged in stETH; another owner and two amounts in one call are refused; the queue gives the request to whoever is named |
+| The Base bridge on Ethereum, by rules | a token locked for the account's own address on Base, charged; another recipient, another token on the other side, more gas, extra data and over the cap are refused |
+| Aave V3's `repay`, by rules | the account's own debt repaid, charged; somebody else's debt, over the cap and a borrow are refused |
+| Compound v3's `supplyTo` and `withdrawTo`, by rules | a supply for the account and a withdrawal to it; for somebody else and to somebody else are refused |
+
+One more test holds a limit of the mandate itself: a function of a token's
+own (Lido's `submit` on stETH) and a limit for that token are not installed
+together.
+
+Run on 2026-11-27: 25 tests in 16 test contracts pass. Without
+`FORK_ETHEREUM_RPC_URL` they are skipped, so CI runs none of them.
+
+**That it bites.** Nineteen loosenings, one at a time, and each fails the
+refusal it aims at. By rules, with a word left to the agent: Morpho's
+beneficiary, its market's loan-to-value and the receiver of a withdrawal; a
+vault's receiver on a deposit and on a redeem; the owner of Lido's request;
+the bridge's recipient, its token on the other side and its gas bound;
+whose debt Aave's `repay` pays; Compound's beneficiary and receiver. By the
+allow-list, with one more entry or a wei more: the stETH's and the eETH's
+`transfer`; EigenLayer's `delegateTo`; Compound's `claimTo`; Aave's
+`borrow`; a wei more on Sky's cap; a wei more on Curve's budget. Two
+further loosenings cannot be made at all: with the `transfer` of wstETH or
+of rETH on the list, the policy does not install the mandate, as a transfer
+is listed only for a token with a limit.
+
+**What it does not cover.** One pool, market, vault, farm or strategy of
+each protocol, at one block of a fork. Compound paid no rewards on the
+markets read on that day, so the amount earned in its claim test is a
+stand-in for the market's answer (`vm.mockCall`); the payment is the
+rewards contract's own. Claiming a finalized withdrawal from Lido's queue,
+the far side of the Base bridge, and a payout at a Sky farm whose period
+has ended were not run. Rocket Pool's deposit pool is read from its storage
+contract at the fork's block and changes with its upgrades. The protocols
+are upgradeable or governed, as above. Nothing was sent to a chain.
+
+### Further recipes: two-step withdrawals, a position, more pools and vaults
+
+`contracts/test/FurtherRecipes.t.sol`, on a fork of Ethereum.
+
+| Recipe | What the tests hold |
+|---|---|
+| Lido's claim, by the allow-list | after the finalization the agent claims the account's request and the ether is the account's; `claimWithdrawalsTo` is refused; before the finalization the claim is accepted by the mandate and pays nothing; the queue refuses a stranger's claim and pays the owner |
+| EigenLayer's withdrawal, by the allow-list | the agent queues the account's shares and, after the delay, completes the withdrawal: the stETH is back in the account; before the delay nothing is paid; `delegateTo` is refused; the field that names a withdrawer is ignored, and nobody else completes the withdrawal |
+| ether.fi's withdrawal: the request by rules, the claim by the allow-list | a request owned by the account, charged in eETH; a request for somebody else and one over the cap are refused, and the pool gives the request to whoever is named; after the finalization the agent claims and the ether is the account's; the request's `transferFrom` and a request by the allow-list are refused; a claim by anybody pays the request's owner |
+| A Curve crypto pool (tricrypto2), by the allow-list | WETH for USDT, to the account; the form with a flag for native ether is refused |
+| A Curve stableswap-ng pool, by the allow-list | USDC for PYUSD, to the account; the form with a receiver is refused, and the pool pays whoever that form names |
+| A Uniswap v3 position, by rules | `mint` for the account in the set pool and range, the first token charged and the second within its bound; all of it taken out and collected to the account; a position for somebody else, another token, fee or range, more than a bound or the cap, a collection to somebody else, `increaseLiquidity` and the position's own `transferFrom` and `approve` are refused; the manager adds a caller's tokens to anybody's position |
+| Three more vaults (Yearn v3, Aave's wrapped aToken, staked USDe), by rules | a deposit and a redeem for the account; for somebody else and to somebody else are refused |
+
+Run on 2026-11-27: 17 tests in 9 test contracts pass. Without
+`FORK_ETHEREUM_RPC_URL` they are skipped, so CI runs none of them.
+
+**That it bites.** Thirteen loosenings, one at a time, and each fails the
+refusal it aims at while the recipe's other tests pass. By rules, with a
+word left to the agent or a unit more: the position's recipient, its second
+token, its fee and its lower tick; a wei more of the second token's bound
+and a unit more of the first token's cap; the recipient of a collection;
+the recipient of ether.fi's request. By the allow-list, with one more
+entry: Lido's `claimWithdrawalsTo`; EigenLayer's `delegateTo`; the crypto
+pool's form with a flag for native ether; the ng pool's form with a
+receiver; ether.fi's request beside its claim. The three vaults run the
+rules whose loosenings are counted above.
+
+**What it does not cover.** Lido's finalization is made in the test in
+Lido's name, for every open request and with no discount; a finalization
+at a discount, and Lido's bunker mode, were not run. ether.fi's is made
+in the name of its admin contract. EigenLayer's delay is
+passed by moving the fork's block number, and that one step runs under
+Cancun's rules, because forge 1.8.5 stalls after such a move under Osaka's;
+there the account's P-256 check goes through the verifier contract on the
+chain in place of the precompile. A slashed or delegated staker's
+withdrawal was not run. At Uniswap: one pool, one range across all prices,
+and no fees earned between the mint and the collection. Staked USDe with a
+cooldown set was not run. Aave's reward claims stay untested: no emission
+was live on the pool's reserves that day. Nothing was sent to a chain.
 
 ## Rust
 
@@ -297,10 +791,20 @@ same bytes; Kernel's `installValidations` is not run here.
   payee list (`tokenLimit`); every probed payee reachable exactly when
   the review says so (`payeeAllowed`); the budget period (`period`); for
   each probed id whether it is limited and its two limits (`tokenLimit`
-  under `idAsset`). The generator reaches all four forms of the install
-  data: a normal run of 400 has 17 mandates shown and installed in the
-  ten-word form and 12 in the eleven-word one [V the run of 2026-11-25];
-  a venue it does not reach, since the local chain has none. The policy
+  under `idAsset`). The generator reaches five of the six forms of the install
+  data (the fourteen-word form, with the native token's ERC-20 face, the
+  review refuses on the local chain, whose gas token is ether and has no
+  face; its install is held by `test_face_*` and the CLI's
+  `the_native_face_counts_as_native_value`): a normal run of 400 has 62 mandates shown and installed, 8 of them
+  in the ten-word form, 10 in the eleven-word one and 5 in the
+  twelve-word one, and a run of 2,000 has 32 in the twelve-word form [V
+  the runs of 2026-11-28]; a venue it does not reach, since the local
+  chain has none. The twelve-word form comes from a seed of its own, one
+  mandate in six: a Safe's transaction, perhaps its batch, and the shape
+  judge mostly as pinned, now and then the form without a judge, a judge
+  the build does not know, other code, the judge twice, or a shorter form
+  that lists the Safe all the same. The phone's check of a judge against
+  its build, broken once (any judge read as the known one), is caught. The policy
   reads the eleven-word form's last word and its array by hand, so one
   such mandate in six is damaged there: the word replaced by another
   array's offset, or the count of limits one more or one less.
@@ -380,7 +884,7 @@ bytecode needs.
 |---|---|
 | `check_tokenTransfer_oneOp` | a token `transfer` in one operation is accepted only within the token's cap per operation; the token's counter then equals the amount and stays within the budget; a refused one books nothing |
 | `check_nativeTransfer_oneOp` | the same for a plain native transfer and the native cap and budget |
-| `check_tokenTransfer_twoOps` | two token transfers in a row add up without wrapping and without passing the budget |
+| `check_tokenTransfer_twoOps` | two token transfers in a row, each accepted or refused: the counter is exactly the sum of the accepted ones, so a refused second operation leaves the first one's charge as it was; it never wraps and never passes the budget |
 | `check_nativeTransfer_twoOps` | the same for two native transfers |
 | `check_tokenBatch_twoLegs` | two token transfers in one account batch: the cap per operation holds for their sum, so splitting does not escape it |
 | `check_nativeBatch_twoLegs` | the same for two native transfers in one batch |
@@ -407,6 +911,7 @@ bytecode needs.
 | `safe-inner-value`: a Safe transaction's inner value not counted | `check_safe_innerValue` |
 | `multisend-legs-summed`: a multiSend's value is its last leg's | `check_safe_multiSend_twoLegs` |
 | `call-value-counted`: a call's value not counted | `check_faithful_batch` |
+| `token-amount-booked-short`: half of a transfer's amount booked | `check_faithful_single` |
 | `allowance-left-open`: an allowance left open at the end of the operation accepted | `check_allowance_mustBeWithdrawn` |
 
 What breaking them one at a time found: with the budgets set at first (a token cap of 100 and a token budget of 250, a native cap of 1 ether and a native budget of 5 ether), two operations could never reach the budget. A broken budget check could not show. The run below caught the token budget's break only because the cap was broken with it. The budgets are now 150 and 1.5 ether, reachable within two operations.
@@ -439,8 +944,47 @@ What breaking them one at a time found: with the budgets set at first (a token c
 
 - **Breaks:** each of the ten made its proof fail, in a job of its own of 9 to 16 min, beside the proofs.
 - **The policy deployed since 2026-11-26** adds the batch rule of #206. Kontrol ran on it in that pull request's checks ([run 45702180453](https://github.com/postcryptum-research/agent-keys/actions/runs/45702180453)): the eleven proofs passed and each of the ten breaks failed its proof.
+- **The policy that admits a decoder's call** (#80, the section "a call a decoder judged" above): run on 2026-11-26 on a workstation of 24 cores with the same image. The eleven proofs passed, none vacuous, in 17 min 41 s with the build and eight workers; each of the ten breaks made its proof fail. The source proved differs from the committed one in sixteen comment lines, and comments are not in the bytecode (`bytecode_hash = "none"`).
+
+**A call a venue's decoder judged** ([#225](https://github.com/postcryptum-research/agent-keys/issues/225)). `contracts/test/VenueCallProof.t.sol` states the rule of #222 with symbolic amounts, under a mandate with one venue whose decoder answers what its order says:
+
+| Proof | What holds, for any amounts |
+|---|---|
+| `check_venueCall_valueCounted` | the native value of a call a decoder judged is accepted only within the cap per operation and booked exactly; a refusal books nothing |
+| `check_venueCall_priced` | the price a decoder puts on a call is accepted only within the token's cap per operation and booked exactly |
+| `check_venueCall_onlyThatCall` | the leg after a registration made with another value than the one registered is refused |
+| `check_venueCall_aRegistrationAlone` | a registration without its call is refused, as the only leg of a batch and as a single call, whatever it registers, and books nothing |
+
+| Break | Proof that must fail |
+|---|---|
+| `venue-call-value-counted`: the judged call's value not counted | `check_venueCall_valueCounted` |
+| `venue-call-price-capped`: the token's cap off by one for a registration | `check_venueCall_priced` |
+| `venue-call-is-the-registered-one`: the leg's hash not compared | `check_venueCall_onlyThatCall` |
+| `venue-call-registration-alone`: the check where validation ends removed | `check_venueCall_aRegistrationAlone` |
+
+The third proof rests on the prover treating the hash as free of collisions. `contracts/test/VenueCallProofSamples.t.sol` runs the four statements on sample values under `forge test`, and holds that the cases they are about are accepted at all.
+
+**The run of 2026-11-26**, on a workstation of 24 cores with the pinned image, on the policy of #228: the four proofs pass, none vacuous, in 13 min 2 s with the build and four workers; each of the four breaks makes its proof fail with a failing node. CI's `kontrol` workflow now builds both harnesses, proves all fifteen statements and runs all fourteen breaks.
+
+**Where a token goes.** The proofs above bound how much leaves, not where it goes. `contracts/test/PayeeProof.t.sol` states the payee list's rule, under a mandate with one token whose limit lists one payee:
+
+| Proof | What holds, for any recipient word and any amount |
+|---|---|
+| `check_payee_listed` | a `transfer` of a token with a payee list is accepted only when the word naming the recipient is the listed payee's address, with nothing in the 96 bits above it (a token reads the low 160 bits, so a word with more in it would be judged as one address and pay another) |
+| `check_payee_highBits` | the listed payee's address with any bits above it is refused: the same rule, with the low 160 bits fixed to the payee |
+
+| Break | Proof that must fail |
+|---|---|
+| `payee-list-ignored`: the payee list not consulted | `check_payee_listed` |
+| `payee-high-bits-ignored`: the bits above the address not checked | `check_payee_highBits` |
+
+Why two proofs: with the guard on the high bits removed, `check_payee_listed` still passed in CI and in a fresh copy, while a concrete test caught the break. Without the guard the policy looks the payee up under the word with its high bits masked off, and the prover did not relate that key to the listed address's, so in its search no transfer was accepted and the assertion was never reached. `check_payee_highBits` fixes the low 160 bits to the payee, the key resolves, and the break shows. The general proof still holds the rule for the policy as it is: there, a word with high bits is refused before any lookup.
+
+`contracts/test/PayeeProofSamples.t.sol` runs both statements on sample values under `forge test` (the payee, another address, the payee with a bit above the address set, each within and over the cap), and holds that a transfer to the payee is accepted at all. With either break applied, both of its tests fail. The other paths that read the same word, `approve`, `increaseAllowance`, `transferFrom`'s recipient, a Safe's inner calls and a batch's legs, are held by tests (`test_payees_*` in `AgentPermission.t.sol`, `PayeeProbes.t.sol`), not by a proof; so is an x402 authorization's recipient. CI's `kontrol` workflow builds the three harnesses, proves all seventeen statements and runs all seventeen breaks.
 
 **What it does not prove** ([#130](https://github.com/postcryptum-research/agent-keys/issues/130)):
+- **Of a decoder's call, the target and the calldata.** The four proofs below hold its value, its price, that it is the registered call as far as its value goes, and that a registration alone is refused. That the hash also binds the venue and the calldata is a matter of fixed shapes and not of amounts: the tests hold it (`VenueCallPairing.t.sol`). Nothing is proven of any real decoder's judgment: the harness's decoder answers what it is told.
+- **Where value goes, beyond a token transfer's payee.** One proof holds a token transfer's recipient to the payee list. That `approve`, `transferFrom`, a Safe's inner calls, a batch's legs and an x402 authorization are held to it is tested, not proven. Native value has no payee list, so where it goes is held only by the allow-list of targets.
 - **Any number of legs.** The batch, Safe and multiSend proofs fix the number of legs at two. A loop over a length the caller chooses stays with the fuzzing above.
 - **Any encoding.** The shapes are well-formed encodings with symbolic amounts. Symbolic offsets, short or trailing bytes stay with the parsers' tests and the fuzzing.
 - **Faithfulness inside a Safe.** The faithfulness proofs execute the account's single and batch paths. A Safe executing its transaction is not modelled; the differential tests are the evidence there, and that evidence missed #190: a Safe transaction with a nonzero `safeTxGas` does not revert when its inner call fails, so a call the policy judged could go unmade, a withdrawal of an allowance among them. The fuzzing and this harness built Safe transactions with `safeTxGas` and `baseGas` at 0 and varied only `gasPrice`. The policy refuses both words other than 0 since #191. Since #193 the differential in `PolicyFuzz.t.sol` draws each of the three words other than 0 now and then (1, or any word) and requires the refusal, not only that the source and the recorded instance agree. This harness still builds them at 0, and neither runs a Safe's execution. A unit test does: `test_safe_aFailingInnerCallFailsTheOperation` (`AgentPermission.t.sol`) sends #190's operation with all three words at 0 through the EntryPoint, Kernel's batch, a Safe and the token. Validation accepts it, the withdrawal reverts at execution, the Safe reverts with it, and the operation's execution fails: no allowance stands and the Safe's nonce does not move. With the rule on `safeTxGas` removed and the withdrawal given a `safeTxGas` of 1, that test fails [V 2026-11-25]. That is one shape of Safe transaction run, not a proof over all of them.
