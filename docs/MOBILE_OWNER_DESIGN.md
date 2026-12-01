@@ -824,7 +824,11 @@ are not decoded and fall under the rule below. An external call the core cannot 
   what that token's limit charges … counts against the two limits above as
   well" in place of the note on two doors. Anything else is refused, and so
   is a face whose words are malformed (owner-core
-  `the_native_face_is_one_budget_where_the_build_knows_it`). With a judge
+  `the_native_face_is_one_budget_where_the_build_knows_it`). Where the
+  mandate has a payee list for that token, both notes, "One budget" and
+  "One balance", add what the list does not hold: the gas, paid from the
+  same balance to whoever bundles the operation, within the native budget
+  (#283, item 4; owner-core `tests/native_balance.rs`). With a judge
   pinned, the allow rows of a Safe transaction and of a batch say that the
   calls inside are read by the judge, and that a batch runs only inside a
   Safe transaction.

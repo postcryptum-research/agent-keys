@@ -39,8 +39,10 @@ the token's door: the recipient of a transfer, the spender of an approval,
 the payee of an authorization. Gas goes by the native door, in the same
 USDC, to whoever bundles the operation, up to the native budget. One budget
 bounds the sum of the two doors; it does not change who can be paid. The
-phone's review says that the limits spend one balance and does not yet say
-that a payee list covers transfers only (#283).
+phone's review says so where a mandate has a payee list for that token: its
+note on the one balance adds that the list holds transfers, approvals and
+x402 payments only, and not the gas paid to whoever bundles (#283; in the
+phone builds made from this change on).
 
 **A transfer by CCTP goes to the same address on the other chain.** An
 account has the same address on every chain where the contracts are at the
