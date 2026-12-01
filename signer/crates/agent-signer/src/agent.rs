@@ -540,6 +540,12 @@ pub struct AgentConfig {
     /// [`AgentConfig::pre_verification_factor`].
     #[serde(default)]
     pub bundler_pre_verification_factor: Option<u64>,
+    /// The fee, in wei per gas, a bundler may ask for the agent's operations
+    /// even where twice the node's `maxFeePerGas` is lower: for a chain whose
+    /// base fee has fallen far under a bundler's fixed floor (#239). Absent
+    /// is no floor; see [`AgentConfig::bundler_fee_floor`].
+    #[serde(default)]
+    pub bundler_fee_floor_wei: Option<u64>,
     /// `true`: the account is created from the owner's key alone, and its
     /// first mandate is the owner's first root operation (#251, decision 3).
     /// Its address then depends on the owner's key and the deployed contracts
@@ -549,6 +555,10 @@ pub struct AgentConfig {
     pub owner_key_only: Option<bool>,
     pub policy: PolicyConfig,
 }
+
+/// The largest `bundlerFeeFloorWei` the CLI takes: 1000 gwei, far above any
+/// floor seen, so that a figure written in the wrong unit is refused.
+pub const MAX_BUNDLER_FEE_FLOOR_WEI: u64 = 1_000_000_000_000;
 
 /// The largest `bundlerPreVerificationFactor` the CLI takes. With it a
 /// bundler may be paid up to this many times the ordinary ceiling for an
@@ -561,6 +571,7 @@ impl AgentConfig {
         let cfg: Self = serde_json::from_slice(&bytes).context("parsing agent config")?;
         cfg.check_listed_once()?;
         cfg.pre_verification_factor()?;
+        cfg.bundler_fee_floor()?;
         let base = path.parent().map(Path::to_path_buf).unwrap_or_default();
         Ok((cfg, base))
     }
@@ -596,6 +607,19 @@ impl AgentConfig {
             Some(f) => anyhow::bail!(
                 "bundlerPreVerificationFactor is {f}: it is a whole number from 1 to {MAX_PRE_VERIFICATION_FACTOR} \
                  (docs/AGENT_CONFIG.md)"
+            ),
+        }
+    }
+
+    /// `bundlerFeeFloorWei`, 0 when the file does not set it. Refused at 0,
+    /// which would allow nothing, and above [`MAX_BUNDLER_FEE_FLOOR_WEI`].
+    pub fn bundler_fee_floor(&self) -> Result<u128> {
+        match self.bundler_fee_floor_wei {
+            None => Ok(0),
+            Some(f) if (1..=MAX_BUNDLER_FEE_FLOOR_WEI).contains(&f) => Ok(u128::from(f)),
+            Some(f) => anyhow::bail!(
+                "bundlerFeeFloorWei is {f}: it is a whole number of wei per gas from 1 to {MAX_BUNDLER_FEE_FLOOR_WEI} \
+                 (1000 gwei) (docs/AGENT_CONFIG.md)"
             ),
         }
     }

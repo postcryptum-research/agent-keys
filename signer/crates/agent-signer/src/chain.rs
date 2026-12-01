@@ -356,7 +356,7 @@ impl Session {
         let bundler = match &env.bundler_url {
             Some(url) => {
                 let rpc = ProviderBuilder::new().connect(url).await.context("connecting to the bundler")?.erased();
-                let bundler = Bundler::new(rpc, dep.entry_point, cfg.pre_verification_factor()?);
+                let bundler = Bundler::new(rpc, dep.entry_point, cfg.pre_verification_factor()?, cfg.bundler_fee_floor()?);
                 bundler.check_entry_point().await?;
                 Some(bundler)
             }
@@ -1959,20 +1959,28 @@ impl Session {
         // Gas prices: the bundler's own when it publishes them (it enforces a
         // floor at submission that the node's estimate can fall under),
         // otherwise the node's. The node's maxFeePerGas bounds the bundler's
-        // fees, here and when it names a higher floor below.
+        // fees, here and when it names a higher floor below; for the agent's
+        // operations the config's bundlerFeeFloorWei may lift that bound (#239).
         let bundler_price = match &self.bundler {
             Some(b) => b.gas_price().await,
             None => None,
         };
         let fees = self.provider.estimate_eip1559_fees().await?;
-        let fee_ceiling = fees.max_fee_per_gas.saturating_mul(crate::bundler::FACTOR);
-        const NODE_FEE: &str = "the node's maxFeePerGas";
+        let node_max_fee = fees.max_fee_per_gas;
+        let fee_floor = match &self.bundler {
+            Some(b) => b.fee_floor_for(sign_as == SignAs::Agent),
+            None => 0,
+        };
         let (max_priority_fee, max_fee) = match bundler_price {
             Some(p) => {
                 eprintln!("gas prices:     from the bundler");
+                if fee_floor > node_max_fee.saturating_mul(crate::bundler::FACTOR) {
+                    // said on every operation: the config lifted what a bundler may ask here
+                    eprintln!("bundler:        fees are taken up to {fee_floor} wei (bundlerFeeFloorWei in the agent config)");
+                }
                 (
-                    crate::bundler::bounded("maxPriorityFeePerGas", p.max_priority_fee_per_gas, fee_ceiling, NODE_FEE)?,
-                    crate::bundler::bounded("maxFeePerGas", p.max_fee_per_gas, fee_ceiling, NODE_FEE)?,
+                    crate::bundler::bounded_fee("maxPriorityFeePerGas", p.max_priority_fee_per_gas, node_max_fee, fee_floor)?,
+                    crate::bundler::bounded_fee("maxFeePerGas", p.max_fee_per_gas, node_max_fee, fee_floor)?,
                 )
             }
             None => (fees.max_priority_fee_per_gas, fees.max_fee_per_gas),
@@ -2082,11 +2090,11 @@ impl Session {
                     Some(floor) => {
                         let (priority, max_fee) = crate::bundler::split_gas(op.gasFees);
                         let bump = floor.saturating_sub(priority);
-                        let max_fee = crate::bundler::bounded(
+                        let max_fee = crate::bundler::bounded_fee(
                             "maxFeePerGas after its fee floor",
                             U256::from(max_fee.saturating_add(bump)),
-                            fee_ceiling,
-                            NODE_FEE,
+                            node_max_fee,
+                            fee_floor,
                         )?;
                         op.gasFees = kernel::pack_gas(floor, max_fee);
                         eprintln!("bundler wants maxPriorityFeePerGas ≥ {floor} wei: repricing and signing once more");
@@ -2432,6 +2440,21 @@ mod tests {
                     "policy": {{"allow": [], "maxValuePerOp": "0", "budget": "0", "validUntil": 1}}}}"#
             );
             assert!(serde_json::from_str::<AgentConfig>(&text).is_err(), "{not_a_number}");
+        }
+    }
+
+    #[test]
+    fn the_bundler_fee_floor_is_a_whole_number_of_wei_up_to_1000_gwei() {
+        use crate::agent::MAX_BUNDLER_FEE_FLOOR_WEI as MAX;
+        let owner = r#"{"tpm": "0x81010010"}"#;
+        assert_eq!(config(owner, "").bundler_fee_floor().unwrap(), 0);
+        for ok in [1, 2_000_000_000, MAX] {
+            let cfg = config(owner, &format!(r#""bundlerFeeFloorWei": {ok},"#));
+            assert_eq!(cfg.bundler_fee_floor().unwrap(), u128::from(ok));
+        }
+        for bad in [0, MAX + 1, u64::MAX] {
+            let refused = config(owner, &format!(r#""bundlerFeeFloorWei": {bad},"#)).bundler_fee_floor().unwrap_err();
+            assert!(refused.to_string().contains(&format!("is {bad}: it is a whole number of wei per gas from 1 to {MAX}")), "{refused}");
         }
     }
 
