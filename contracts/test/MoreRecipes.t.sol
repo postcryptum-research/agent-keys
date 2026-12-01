@@ -329,6 +329,40 @@ contract SkyRewardsRecipeTest is AllowListOnEthereum {
     }
 }
 
+/// Sky's farm that paid SKY for USDS, whose period has ended: the same
+/// calls go through and pay nothing.
+contract SkyEndedFarmRecipeTest is AllowListOnEthereum {
+    address internal constant FARM = 0x0650CAF159C5A49f711e8169D4336ECB9b950275;
+    address internal constant USDS = 0xdC035D45d973E3EC169d2276DDab16f1e407384F;
+    /// SKY, the token this farm paid.
+    address internal constant REWARD = 0x56072C95FAA701256059aa122697B133aDEd9279;
+
+    function _mandate() internal override {
+        _limit(USDS, 100 ether, 300 ether);
+        _allow(FARM, 0xa694fc3a); // stake(uint256)
+        _allow(FARM, 0x3d18b912); // getReward()
+        _allow(FARM, 0xe9fad8ee); // exit()
+    }
+
+    function test_recipe_skyEndedFarm_theCallsGoThroughAndPayNothing() public {
+        if (!_onEthereum()) return;
+        (, bytes memory ends) = FARM.staticcall(abi.encodeWithSignature("periodFinish()"));
+        assertLe(abi.decode(ends, (uint256)), block.timestamp, "the farm's period has ended");
+        (, bytes memory paid) = FARM.staticcall(abi.encodeWithSignature("rewardsToken()"));
+        assertEq(abi.decode(paid, (address)), REWARD);
+        deal(USDS, acct, 1_000 ether);
+        _doPulling(USDS, FARM, 100 ether, FARM, abi.encodeWithSelector(bytes4(0xa694fc3a), 100 ether));
+        assertEq(_bal(FARM, acct), 100 ether, "the stake is the account's");
+        vm.warp(block.timestamp + 10 minutes);
+        _do(FARM, 0, abi.encodeWithSelector(bytes4(0x3d18b912)));
+        assertEq(_bal(REWARD, acct), 0, "nothing is paid");
+        _do(FARM, 0, abi.encodeWithSelector(bytes4(0xe9fad8ee)));
+        assertEq(_bal(FARM, acct), 0);
+        assertEq(_bal(USDS, acct), 1_000 ether, "everything is back");
+        assertEq(_bal(REWARD, acct), 0);
+    }
+}
+
 /// Curve's 3pool: `exchange`, `add_liquidity` and `remove_liquidity` pay
 /// their caller. The least received is the agent's own argument: nothing
 /// holds a price, the token's budget bounds what a bad trade can lose.
@@ -753,6 +787,9 @@ abstract contract VaultByRules is RulesOnEthereum {
         // for somebody else, and to somebody else
         _expectRefused(_call(abi.encodeWithSelector(DEPOSIT, 10 * unit, other)));
         _expectRefused(_call(abi.encodeWithSelector(REDEEM, shares, other, acct)));
+        // with an owner other than the account
+        _expectRefused(_call(abi.encodeWithSelector(REDEEM, shares, acct, other)));
+        _expectRefused(_call(abi.encodeWithSelector(WITHDRAW, unit, acct, other)));
         // all of it back to the account
         _send(_call(abi.encodeWithSelector(REDEEM, shares, acct, acct)));
         assertEq(_bal(vault, acct), 0);

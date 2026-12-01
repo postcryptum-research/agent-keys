@@ -487,7 +487,11 @@ Plan for **the user paying** — that always works. The variants:
    its token limits (`approve` is counted), so this needs the owner's own
    standing approval to the paymaster; an owner who gives one should keep
    it small, since it bounds what gas can cost the account beside the
-   mandate. `WhitelistPaymaster` takes nothing from the account.
+   mandate. That bound is the whole allowance, not what honest gas would
+   cost: the agent sets the operation's fee and may bundle its own
+   operations, so the allowance can leave the account as the bundler's
+   refund in a few operations (below). `WhitelistPaymaster` takes nothing
+   from the account.
 
 How the operation reaches the chain (next question) is a separate choice.
 
@@ -545,7 +549,14 @@ is not USDC. Three things hold it:
   Without it the CLI refuses before signing.
 - The mandate's native budget does not count this gas: the policy counts
   what the account pays in the native token. The owner's allowance to the
-  paymaster is the bound on what an agent can spend on gas this way.
+  paymaster is the bound on what an agent can spend on gas this way, and
+  an agent can spend all of it: it signs the operation's gas limits and
+  fee (the CLI's bounds hold only the CLI, not a host that signs past it),
+  and it may bundle its own operations, so that the paymaster pays it the
+  gas and takes the tokens for it from the account. Each operation takes
+  up to its maximum cost out of the allowance, so a few operations at a
+  high fee can empty it [I: from the paymaster's terms and ERC-4337's
+  payment; not run]. Give a small allowance and top it up.
 - It is for the agent's operations only. An owner's operation is not sent
   through it: the phone accepts no paymaster it does not know.
 
@@ -569,6 +580,11 @@ The allowance fell by 0.0139 USDC. A bundler's own figure for the
 paymaster's `postOp` gas was under the paymaster's floor and the first try
 was refused for it; the CLI now keeps its own figure where the bundler's is
 lower.
+
+These two runs are the record of the CLI's token-paymaster path: the terms
+it reads, its refusal at a zero allowance and its use for the agent's
+operations only have no automated test yet
+([#291](https://github.com/postcryptum-research/agent-keys/issues/291)).
 
 If you run your own sponsor with these commands, the gas wallet is the
 paymaster's owner: its plain key file then controls the paymaster's deposit
