@@ -84,6 +84,11 @@ struct PhoneSessionArgs {
     /// TPMSIGN_PHONE_QR_FILE.
     #[arg(long)]
     phone_qr_file: Option<PathBuf>,
+    /// Phone owner: draw the QR for a terminal with a light background (the
+    /// default suits a dark one, and inverted many scanners do not read it).
+    /// Also TPMSIGN_QR_LIGHT=1.
+    #[arg(long)]
+    qr_light: bool,
 }
 
 impl PhoneSessionArgs {
@@ -92,6 +97,7 @@ impl PhoneSessionArgs {
             listen: self.listen,
             timeout: std::time::Duration::from_secs(self.phone_timeout),
             qr_file: self.phone_qr_file.clone().or_else(|| std::env::var_os("TPMSIGN_PHONE_QR_FILE").map(PathBuf::from)),
+            qr_light: self.qr_light || std::env::var("TPMSIGN_QR_LIGHT").is_ok_and(|v| !v.is_empty() && v != "0"),
         });
     }
 }

@@ -38,8 +38,13 @@ the VPN has changed: a command otherwise waits its whole timeout
 - **The code is drawn for a dark background.** Its light squares are the
   block characters and its dark squares are spaces [V `render_qr` in
   `signer/crates/agent-signer/src/phone.rs`]. On a light background it
-  comes out inverted, which many scanners do not read [I]. Use a dark
-  profile (in macOS Terminal, Settings → Profiles). [V 2026-11-28] In one
+  comes out inverted, which many scanners do not read [I]. On a light
+  background add `--qr-light` to the owner command, or set
+  `TPMSIGN_QR_LIGHT=1` once: the code is then drawn with its dark squares
+  as the blocks [V `render_qr`, the test
+  `the_light_qr_is_the_dark_one_inverted`]; the CLI says so under each code
+  it draws for a dark background. Or use a dark profile (in macOS
+  Terminal, Settings → Profiles). [V 2026-11-28] In one
   terminal app's window the code looked broken, rows seemingly missing; in
   another it scanned.
 - **The rows must touch.** A line spacing above 1, a font that is not
@@ -54,8 +59,12 @@ the VPN has changed: a command otherwise waits its whole timeout
 ## The phone scanned, and the laptop waits
 
 The CLI prints `waiting up to …s for the phone…` and ends with `no answer
-from the phone`; the Android app shows a dialog that the request did not
-get through. The phone cannot open a connection to the laptop.
+from the phone within …s: check that the phone reaches this computer at
+<address>`; the Android app shows a dialog that the request did not get
+through. The phone cannot open a connection to the laptop. An address the
+phone would refuse outright (one that is not private or link-local, as a
+VPN's tunnel can be) is refused by the CLI before it draws the code, with
+the `--listen` to give instead [V `session_host_refusal` in `phone.rs`].
 
 - **The phone awake, and unlocked: for the check, not for a session.** In
   a session the phone connects only after the owner has unlocked it and
