@@ -1967,16 +1967,23 @@ impl Session {
         };
         let fees = self.provider.estimate_eip1559_fees().await?;
         let node_max_fee = fees.max_fee_per_gas;
+        // Not under a paymaster, sponsored or paid in a token: there its
+        // deposit pays, which the mandate's budget does not bound, so the
+        // node's bound holds (#275's review)
+        let paid_by_paymaster = sponsored || token_paymaster.is_some();
         let fee_floor = match &self.bundler {
-            Some(b) => b.fee_floor_for(sign_as == SignAs::Agent),
+            Some(b) => b.fee_floor_for(sign_as == SignAs::Agent && !paid_by_paymaster),
             None => 0,
         };
+        // the config lifted what a bundler may ask here: said on every operation that takes it
+        let floor_lifts = fee_floor > node_max_fee.saturating_mul(crate::bundler::FACTOR);
+        let mut floor_said = false;
         let (max_priority_fee, max_fee) = match bundler_price {
             Some(p) => {
                 eprintln!("gas prices:     from the bundler");
-                if fee_floor > node_max_fee.saturating_mul(crate::bundler::FACTOR) {
-                    // said on every operation: the config lifted what a bundler may ask here
+                if floor_lifts {
                     eprintln!("bundler:        fees are taken up to {fee_floor} wei (bundlerFeeFloorWei in the agent config)");
+                    floor_said = true;
                 }
                 (
                     crate::bundler::bounded_fee("maxPriorityFeePerGas", p.max_priority_fee_per_gas, node_max_fee, fee_floor)?,
@@ -2097,6 +2104,9 @@ impl Session {
                             fee_floor,
                         )?;
                         op.gasFees = kernel::pack_gas(floor, max_fee);
+                        if floor_lifts && !floor_said {
+                            eprintln!("bundler:        fees are taken up to {fee_floor} wei (bundlerFeeFloorWei in the agent config)");
+                        }
                         eprintln!("bundler wants maxPriorityFeePerGas ≥ {floor} wei: repricing and signing once more");
                         if signer.needs_request() {
                             eprintln!("the owner will see a second QR: the same operation with the higher fee, a new userOpHash");
