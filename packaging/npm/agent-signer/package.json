@@ -1,0 +1,11 @@
+{
+  "name": "agent-signer",
+  "version": "0.0.1",
+  "description": "Not an npm package: agent-keys (an AI agent's key held in hardware, limited on chain) is a Rust program. This only says where to get it.",
+  "license": "MIT",
+  "homepage": "https://github.com/postcryptum-research/agent-keys",
+  "repository": { "type": "git", "url": "git+https://github.com/postcryptum-research/agent-keys.git", "directory": "packaging/npm/agent-signer" },
+  "bin": { "agent-signer": "cli.js" },
+  "files": ["cli.js", "README.md"],
+  "keywords": ["agent-keys", "ai-agents", "erc-4337", "hardware-wallet", "tpm"]
+}

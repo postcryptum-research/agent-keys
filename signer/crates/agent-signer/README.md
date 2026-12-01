@@ -1,0 +1,18 @@
+# agent-signer
+
+The command line of [agent-keys](https://github.com/postcryptum-research/agent-keys): an AI agent signs
+its on-chain actions with a key held in hardware, and its ERC-4337 smart account (Kernel v3.3) holds it to
+the owner's mandate, checked on chain in every operation.
+
+```sh
+cargo install agent-signer --version 0.1.0-pre.1 --features tpm            # Linux, TPM 2.0 (needs libtss2-dev)
+cargo install agent-signer --version 0.1.0-pre.1 --features secure-enclave # macOS
+cargo install agent-signer --version 0.1.0-pre.1 --features windows-tpm    # Windows
+```
+
+`--version` is needed while every published version is a pre-release, which `cargo install` does not pick
+by itself.
+
+The setup, the commands and the mandate's rules are in the repository's README and `docs/`.
+
+**Status: pre-release, test networks only, not externally audited.** Licence: Apache-2.0.
