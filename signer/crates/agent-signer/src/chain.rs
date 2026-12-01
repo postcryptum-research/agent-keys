@@ -1902,7 +1902,9 @@ impl Session {
             _ => None,
         };
         if !deployed && !sponsored && token_paymaster.is_none() && self.provider.get_balance(self.account).await?.is_zero() {
-            bail!("account {} holds no ETH to pay for its deployment; run `account fund` first", self.account);
+            // the chain's gas token: ETH, or Arc's USDC
+            let gas = owner_core::facts::for_chain(self.dep.chain_id).native_symbol().to_string();
+            bail!("account {} holds no {gas} to pay for its deployment; run `account fund` first", self.account);
         }
         // v0.7 layout: paymaster(20) ‖ verificationGasLimit(16) ‖ postOpGasLimit(16) ‖ data
         let paymaster_and_data = if sponsored {

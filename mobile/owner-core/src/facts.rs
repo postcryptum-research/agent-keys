@@ -285,8 +285,9 @@ const VENUES: &[(u64, VenueKind, Address, &str, B256, Address, Address, &str, &s
         "CCTP messenger",
         "callRulesCctpMessenger",
     ),
-    // Sepolia, two more decoders of rules from the same commit (dry run of
-    // 2026-11-27; the code hash is the build's with the venue filled in)
+    // Sepolia, two more decoders of rules from the same commit, deployed on
+    // 2026-11-27 (docs/DEPLOYMENTS.md records the transactions; the code
+    // hash is the build's with the venue filled in)
     (
         11155111,
         VenueKind::CallRules,

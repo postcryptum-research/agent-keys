@@ -1229,6 +1229,18 @@ pub fn mandate_terms(init: &[u8], place: &MandatePlace, name: &dyn Fn(Address) -
     })
 }
 
+/// Where the chain's gas token has a payee list in the mandate (#283, item
+/// 4): the list holds what the token's limit meters, and not the gas, which
+/// the same balance pays to whoever bundles the operation, within the native
+/// budget. Empty where the token has no list.
+fn gas_beyond_payees(payees: &[(Address, Vec<Address>)], token: Address) -> &'static str {
+    if payees.iter().any(|p| p.0 == token) {
+        ". The payee list for that token holds its transfers, approvals and x402 payments only: the gas is paid from the same balance to whoever bundles the operation, within the native budget above, and no payee list holds that"
+    } else {
+        ""
+    }
+}
+
 /// The fourteen-word form split into the twelve-word encoding and the face:
 /// the face's two words taken out after the twelfth head word, and each offset
 /// of a dynamic parameter 64 bytes back. `None` where the words are not in
@@ -1363,8 +1375,9 @@ fn permission_rows(b: &mut Builder<'_>, s: usize, vdata: &[u8], acct: &EnrolledA
                 s,
                 "One budget",
                 format!(
-                    "{native} is this chain's gas token and also the token {}: what that token's limit charges (transfers, approvals, x402 payments, orders) counts against the two limits above as well, with the value sent and the gas, so the budget above bounds all of it together",
-                    n.token.to_checksum(None)
+                    "{native} is this chain's gas token and also the token {}: what that token's limit charges (transfers, approvals, x402 payments, orders) counts against the two limits above as well, with the value sent and the gas, so the budget above bounds all of it together{}",
+                    n.token.to_checksum(None),
+                    gas_beyond_payees(&payees, n.token)
                 ),
             );
         } else if let Some(n) = b.facts.native.clone() {
@@ -1373,8 +1386,9 @@ fn permission_rows(b: &mut Builder<'_>, s: usize, vdata: &[u8], acct: &EnrolledA
                 s,
                 "One balance",
                 format!(
-                    "{native} is this chain's gas token and also the token {}: the two limits above hold what is sent as value and what is paid for gas, that token's own limit holds its transfers and approvals, and all of them spend the same balance",
-                    n.token.to_checksum(None)
+                    "{native} is this chain's gas token and also the token {}: the two limits above hold what is sent as value and what is paid for gas, that token's own limit holds its transfers and approvals, and all of them spend the same balance{}",
+                    n.token.to_checksum(None),
+                    gas_beyond_payees(&payees, n.token)
                 ),
             );
         }

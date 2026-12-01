@@ -4929,6 +4929,21 @@ fn the_phone_reads_a_mandate_as_the_policy_installs_it() {
     assert!(both * 7 >= cases && neither * 5 >= cases && chain_only * 100 >= cases, "the generator has drifted: {both} / {chain_only} / {neither}");
 }
 
+/// #283: an account that cannot pay for its deployment is told so in the
+/// chain's gas token (ETH here; USDC on Arc, from owner-core's facts), before
+/// anything is signed.
+#[test]
+fn an_unfunded_account_is_told_what_it_lacks() {
+    let chain = chain_or_skip!("unfunded");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let cfg = chain.config("agent.json", &base_cfg(&owner, &agent, &counter, far_future(&chain)));
+    let before = chain.rpc("eth_blockNumber", json!([]));
+    let refused = chain.fails(&["demo", "--agent", &cfg]);
+    assert!(refused.contains("holds no ETH to pay for its deployment; run `account fund` first"), "{refused}");
+    assert_eq!(chain.rpc("eth_blockNumber", json!([])), before, "nothing was sent");
+}
+
 /// An account created from the owner's key alone (`ownerKeyOnly`, #251
 /// decision 3): its address does not depend on the mandate; the agent is
 /// refused, with the owner's two steps named, until the account exists and
