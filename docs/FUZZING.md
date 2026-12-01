@@ -146,7 +146,15 @@ the half that sees a reinstall is the `validUntil` check. The Kontrol
 proofs `check_carried_token` and `check_carried_native` state the same
 property with symbolic counts (the proof section below); their breaks,
 run as `forge` fuzz tests of the two statements on 2026-12-01, each failed
-its own statement and left the other passing [V].
+its own statement and left the other passing [V]. Under Kontrol (the
+pinned image, on a workstation, 2026-12-01) both proofs pass, and with its
+break applied each fails at its assertion, with the counterexamples
+`carried = 150` (token) and `carried = 1` (native) [V]. A first form of the
+harness created the stand-in predecessor with the symbolic counts as
+constructor arguments; KEVM then ended the creation with
+`EVMC_BAD_JUMP_DESTINATION` on every path, so both proofs and both breaks
+failed without saying anything of the carry. The stand-in is now created
+without arguments and given its counts by a call.
 
 **Not covered here:** the enable mode of Kernel, where an install runs in
 validation; the trace of an install that carries counts under ERC-7562 is
