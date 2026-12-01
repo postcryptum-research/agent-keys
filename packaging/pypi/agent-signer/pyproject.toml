@@ -1,0 +1,20 @@
+[build-system]
+requires = ["uv_build>=0.11,<0.12"]
+build-backend = "uv_build"
+
+[project]
+name = "agent-signer"
+version = "0.0.1"
+description = "Not a Python package: agent-keys gives an AI agent a signing key held in hardware, limited on chain by its owner; its command line, agent-signer, is a Rust program. This only says where to get it."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.8"
+keywords = ["agent-keys", "ai-agents", "erc-4337", "hardware-wallet", "tpm"]
+
+[project.urls]
+Homepage = "https://github.com/postcryptum-research/agent-keys"
+Repository = "https://github.com/postcryptum-research/agent-keys"
+
+[project.scripts]
+agent-signer = "agent_signer:main"
+

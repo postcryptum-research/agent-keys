@@ -95,6 +95,10 @@ jobs:
       - name: agent-signer, the regular build
         working-directory: signer
         run: cargo test --locked -p agent-signer
+      # The three crates as crates.io would build them (docs/RELEASES.md):
+      # packaged and verified together, nothing uploaded.
+      - name: the crates package for crates.io
+        run: CARGO="cargo +$CLIPPY_TOOLCHAIN" scripts/publish-crates.sh
 
   # The CLI on the two platforms the `rust` job does not build. Each has a
   # hardware backend that compiles nowhere else, and Windows gives a

@@ -1,0 +1,6 @@
+agent-keys mobile owner apps and owner-core
+Copyright 2026 77ph and the agent-keys contributors
+
+Licensed under the Apache License, Version 2.0 (see LICENSE in this
+directory). Third-party crates, libraries and packages used by the apps and
+by owner-core keep their own licenses.
