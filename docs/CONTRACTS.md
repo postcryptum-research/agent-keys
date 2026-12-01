@@ -500,7 +500,8 @@ which refuses the operation all the same [I].
   able to pull. Allowances the owner grants (a venue's spender, say) are
   not the agent's and are not counted. A call a venue's decoder judged may
   not grant at all (`approve`, `increaseAllowance`, `setApprovalForAll`,
-  `setOperator`, an ERC-6909 `approve`): it carries no withdrawal (#282;
+  `setOperator`, an ERC-6909 `approve`, ERC-777's `authorizeOperator`): it
+  carries no withdrawal (#282;
   `test_poolRules_neverAnAllowanceOrAnOperatorGrant`)
   (`test_allowances_noneOutlivesTheOperation`,
   `test_allowances_theHolderWithdrawsWhatItGranted`; the fuzzing model
@@ -812,7 +813,11 @@ EIP-3541): its holder could point it at other code at any time (#285;
 cannot change after (EIP-6780), so the code hash is checked at install and
 not at every operation; the one exception, a contract created, pinned and
 destroyed within one transaction, needs a SELFDESTRUCT in the code the
-owner reviewed.
+owner reviewed. What a code hash cannot show: a judge that is a proxy, or
+that reads its answer from storage someone can write, keeps its hash while
+its judgment changes; so does a venue's decoder, whose hash is checked at
+every use. "Verified in this build" on the owner's screen means the code,
+not what that code reads.
 
 **What the policy trusts.** It bounds the positions a judge answers to its
 own calldata, and takes the judge's word on each call's target, value and

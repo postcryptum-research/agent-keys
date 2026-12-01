@@ -606,20 +606,21 @@ contract CallRulesTradingTest is TradingTest {
         _world();
         pool = new PoolStandIn();
         rules = new CallRulesDecoder(address(pool), address(pool));
-        // approve, increaseAllowance, setApprovalForAll, setOperator, ERC-6909 approve; and a plain call
-        bytes4[5] memory grants = [bytes4(0x095ea7b3), 0x39509351, 0xa22cb465, 0x558a7297, 0x426a8493];
-        CallRulesDecoder.Function[] memory fs = new CallRulesDecoder.Function[](6);
-        for (uint256 i; i < 5; i++) fs[i] = _any(grants[i], i == 4 ? 3 : 2);
-        fs[5] = _any(PoolStandIn.claim.selector, 0);
+        // approve, increaseAllowance, setApprovalForAll, setOperator, ERC-6909 approve, ERC-777
+        // authorizeOperator; and a plain call
+        bytes4[6] memory grants = [bytes4(0x095ea7b3), 0x39509351, 0xa22cb465, 0x558a7297, 0x426a8493, 0x959b8c3f];
+        CallRulesDecoder.Function[] memory fs = new CallRulesDecoder.Function[](7);
+        for (uint256 i; i < 6; i++) fs[i] = _any(grants[i], i == 4 ? 3 : (i == 5 ? 1 : 2));
+        fs[6] = _any(PoolStandIn.claim.selector, 0);
         bytes memory config = abi.encode(CallRulesDecoder.Config(fs));
         _withConfig(rules, config);
         address spender = makeAddr("spender");
         // the plain call passes: the control
         _send(_batch(_legsWith(config, address(pool), abi.encodeWithSelector(PoolStandIn.claim.selector))));
-        for (uint256 i; i < 5; i++) {
+        for (uint256 i; i < 6; i++) {
             bytes memory grant = i == 4
                 ? abi.encodeWithSelector(grants[i], spender, uint256(1), uint256(1))
-                : abi.encodeWithSelector(grants[i], spender, uint256(1));
+                : (i == 5 ? abi.encodeWithSelector(grants[i], spender) : abi.encodeWithSelector(grants[i], spender, uint256(1)));
             _expectRefused(_batch(_legsWith(config, address(pool), grant)));
         }
     }

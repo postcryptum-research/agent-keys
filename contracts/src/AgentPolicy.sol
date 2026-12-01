@@ -1516,7 +1516,7 @@ contract AgentPolicy is IPolicy {
             bytes4 s = bytes4(data[0:4]);
             if (
                 s == ERC20_APPROVE || s == ERC20_INCREASE_ALLOWANCE || s == SET_APPROVAL_FOR_ALL || s == SET_OPERATOR
-                    || s == ERC6909_APPROVE
+                    || s == ERC6909_APPROVE || s == AUTHORIZE_OPERATOR
             ) return false;
         }
         _tstore(slot, 0);
