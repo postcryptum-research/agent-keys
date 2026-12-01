@@ -14,11 +14,15 @@ about that rule.
 A break is a text replacement inside one function, found by its signature,
 so that comments added around the code do not move it. The replacement must
 match exactly once in that function; anything else is an error, not a pass.
+A break of the install code names its file, beside AgentPolicy.sol
+(`policy/PolicyInstall.sol`); the others are in AgentPolicy.sol.
 """
+import os
 import re
 import sys
 
-# name, the proof that must fail, the function, the code, the broken code
+# name, the proof that must fail, the function, the code, the broken code,
+# and the file when it is not AgentPolicy.sol
 BREAKS = [
     ("token-cap", "BudgetProof.check_tokenTransfer_oneOp", "_chargeToken",
      "_movedThisOperation(token, amount) > t.maxPerOp", "_movedThisOperation(token, amount) > t.maxPerOp + 1"),
@@ -59,6 +63,11 @@ BREAKS = [
      "if (t.payeesOnly) {", "if (false) {"),
     ("payee-high-bits-ignored", "PayeeProof.check_payee_highBits", "_chargeToken",
      "if (payee >> 160 != 0 || !_store()", "if (!_store()"),
+    # the counts a new installation carries over from an ended one (#287)
+    ("carried-token-count-ignored", "BudgetProof.check_carried_token", "_carryToken",
+     "t.spent = spent < t.budget ? spent : t.budget;", "t.spent = 0;", "policy/PolicyInstall.sol"),
+    ("carried-native-count-ignored", "BudgetProof.check_carried_native", "_carryOver",
+     "c.spent = before.spent < c.budget ? before.spent : c.budget;", "c.spent = 0;", "policy/PolicyInstall.sol"),
 ]
 
 
@@ -81,7 +90,9 @@ def main():
     match = [b for b in BREAKS if b[0] == name]
     if not match:
         sys.exit(f"no break named {name}")
-    _, proof, function, code, broken = match[0]
+    _, proof, function, code, broken = match[0][:5]
+    if len(match[0]) > 5:
+        path = os.path.join(os.path.dirname(path), match[0][5])
     source = open(path).read()
     start, end = function_body(source, function)
     body = source[start:end]

@@ -35,10 +35,10 @@ env:
 jobs:
   prove:
     runs-on: ubuntu-latest
-    # The seventeen proofs, three workers: `kontrol prove` took from 47 min
-    # 47 s to 103 min 36 s in three runs (46274693981, 46274713675,
-    # 46630945656), the job up to 108 min 47 s. A timeout fails the job,
-    # never passes it.
+    # The proofs, three workers: with seventeen, `kontrol prove` took from
+    # 47 min 47 s to 103 min 36 s in three runs (46274693981, 46274713675,
+    # 46630945656), the job up to 108 min 47 s; two more since (#287). A
+    # timeout fails the job, never passes it.
     timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
@@ -160,7 +160,7 @@ jobs:
           cp contracts/test/BudgetProof.t.sol contracts/test/VenueCallProof.t.sol contracts/test/PayeeProof.t.sol contracts/test/ShapedMandate.sol "$dir/test/"
           proof="$(python3 scripts/kontrol-break.py "$BREAK" "$dir/src/AgentPolicy.sol")"
           [[ "$proof" =~ ^[A-Za-z]+Proof\.check_[A-Za-z0-9_]+$ ]] || { echo "not a proof name: $proof"; exit 1; }
-          git diff --no-index contracts/src/AgentPolicy.sol "$dir/src/AgentPolicy.sol" || true
+          git diff --no-index contracts/src "$dir/src" || true
           echo "proof=$proof" >> "$GITHUB_OUTPUT"
           chmod -R a+rwX "$dir"
       - name: ${{ steps.copy.outputs.proof }} must fail

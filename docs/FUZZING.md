@@ -99,6 +99,73 @@ from validation, all eight fail [V 2026-12-01].
 - A generator finds what it can reach. These reach the limits by aiming at
   them; a rule nobody aimed at may go unvisited.
 
+### Carried counts at a rotation (#287)
+
+`contracts/test/CarryOver.t.sol` drives the eighteen-word install form at
+the policy's own interface, as the model above does: a predecessor
+installed, spent in a period and uninstalled, and a new installation that
+names it, on another policy or on the same one under the same id.
+Nineteen tests:
+
+- **What is carried:** the native, token and id counts and the window they
+  count for, to the wei of the remainder, and a later window starts every
+  budget afresh as without a carry; one budget over the mandate's life
+  carries too; a count above the new budget is cut to it, the native one
+  and a token's and an id's alike.
+- **What is not:** under another period every count starts afresh; under
+  another native face the native count does, and the token and id counts
+  go on.
+- **Refusals:** a predecessor still installed; an installation that is not
+  the id's last, or whose id is installed again; another account's
+  installation; a predecessor that is not the pinned code, or has none; a
+  predecessor's address or epoch word out of its width; an answer that is
+  not a policy's: one word, six words (which `abi.decode` alone would take),
+  a revert, and a revert whose data has an answer's length. The views
+  answer for ended installations only.
+- **The property**, whatever a predecessor answers:
+  `testFuzz_aCarryNeverAcceptsWhatAPlainInstallRefuses` gives two accounts
+  the same mandate, one plainly and one with a predecessor answering the
+  fuzzed counts and windows, under the same period or another, then eight
+  operations of the three kinds about the limits. The plain account is
+  given the operations the carrying one accepted, so their histories stay
+  the same, and must accept each.
+
+**Each rule broken alone** (house rule 2), by hand on 2026-12-01, and the
+tests that failed (the last three rows are the review's of #296, which no
+test caught before its three tests) [V `forge test --match-contract CarryOverTest` with each
+break applied to a copy, then the sources restored]:
+
+| Break | Tests that fail |
+|---|---|
+| the predecessor's answer ignored (no carry written) | six, among them `test_carriesTheCountsToAnotherPolicy` (`0 != 600000000000000000`) |
+| the new id asked in place of the predecessor's | nine, among them `test_readsThePredecessorsIdNotTheNewOne` (`200000000000000000 != 600000000000000000`: the new id's own ended installation was read) |
+| `spentBefore` without its "not installed again" check | `test_refusesAnInstallationThatIsNotTheLast` |
+| `spentBefore` without its epoch check | three, among them `test_refusesAnInstallationThatIsNotTheLast` and `test_refusesAnotherAccountsInstallation` |
+| a token's or an id's carried count not cut to the new budget | `test_cutsTokenAndIdCountsToTheNewBudgets` (`60000000 != 50000000`) |
+| `_ask` without its length check | `test_refusesAnAnswerLongerThanAsked` |
+| `_ask` without its check of the call's success | `test_refusesARevertThatHasAnAnswersLength` |
+
+The last two are the two halves of "the predecessor has ended". Naming
+the epoch now in force is refused by the epoch check alone, so
+`test_refusesAPredecessorStillInstalled` passes with either half removed;
+the half that sees a reinstall is the `validUntil` check. The Kontrol
+proofs `check_carried_token` and `check_carried_native` state the same
+property with symbolic counts (the proof section below); their breaks,
+run as `forge` fuzz tests of the two statements on 2026-12-01, each failed
+its own statement and left the other passing [V]. Under Kontrol (the
+pinned image, on a workstation, 2026-12-01) both proofs pass, and with its
+break applied each fails at its assertion, with the counterexamples
+`carried = 150` (token) and `carried = 1` (native) [V]. A first form of the
+harness created the stand-in predecessor with the symbolic counts as
+constructor arguments; KEVM then ended the creation with
+`EVMC_BAD_JUMP_DESTINATION` on every path, so both proofs and both breaks
+failed without saying anything of the carry. The stand-in is now created
+without arguments and given its counts by a call.
+
+**Not covered here:** the enable mode of Kernel, where an install runs in
+validation; the trace of an install that carries counts under ERC-7562 is
+in the local-chain tests ([`scripts/erc7562`](../scripts/erc7562/README.md)).
+
 ## Contracts: trading
 
 `contracts/test/TradingFuzz.t.sol`, for the budget per period and the
@@ -958,6 +1025,8 @@ bytecode needs.
 | `check_faithful_single` | value-faithfulness: an accepted token transfer, executed as Kernel v3.3 executes it, delivers exactly what was booked |
 | `check_faithful_batch` | the same for a batch of a token transfer and a native transfer |
 | `check_allowance_mustBeWithdrawn` | no standing allowances: an `approve` of a limited token is accepted alone only if it grants nothing; with `approve(spender, 0)` later in the same batch it is accepted within the cap per operation and booked as a transfer is |
+| `check_carried_token` | carried counts (#287): the mandate installed again in the eighteen-word form, with a predecessor answering a symbolic token count, starts from that count cut to the budget; a token `transfer` is then accepted only within the cap and what the carried count left of the budget, and booked on top of it; a refused one books nothing |
+| `check_carried_native` | the same for a symbolic native count and a plain native transfer |
 
 [V] (`contracts/test/BudgetProof.t.sol`, `contracts/lib/kernel/src/Kernel.sol:330-332`, `contracts/lib/account-abstraction/contracts/core/EntryPoint.sol:571-573`):
 - Kernel's `execute` is `ExecLib.execute(mode, data)` behind its access check. The harness's account runs exactly that on the `callData` the policy judged, so the faithfulness proofs execute what was validated.
@@ -978,6 +1047,8 @@ bytecode needs.
 | `call-value-counted`: a call's value not counted | `check_faithful_batch` |
 | `token-amount-booked-short`: half of a transfer's amount booked | `check_faithful_single` |
 | `allowance-left-open`: an allowance left open at the end of the operation accepted | `check_allowance_mustBeWithdrawn` |
+| `carried-token-count-ignored`: the install writes 0 for a token's carried count (in `PolicyInstall.sol`) | `check_carried_token` |
+| `carried-native-count-ignored`: the install writes 0 for the carried native count (in `PolicyInstall.sol`) | `check_carried_native` |
 
 Three of these fail their proof with a real counterexample, but not at the assertion the row names [V the failing nodes in the job logs of [run 46274713675](https://github.com/postcryptum-research/agent-keys/actions/runs/46274713675)]. With `batch-legs-summed` and `multisend-legs-summed` the failing node is an arithmetic overflow in the harness's own `v1 + v2`: the broken policy accepts a second leg of 1 ether with a first leg so large that the sum reaches 2^256. With `call-value-counted` it is an `assert` on a model that sends 10 ether and 1 wei, more than the harness's account holds, so the executed call fails and `assert(ok)` is the one that fails [I from the model; Kontrol's output does not name the line].
 
@@ -1049,7 +1120,7 @@ Why two proofs: with the guard on the high bits removed, `check_payee_listed` st
 
 **The witness of 2026-12-01.** The same holds of `check_payee_listed` on the policy as it is. `contracts/test/PayeeWitness.t.sol` has two proofs that each assert that no transfer is accepted. With the recipient word symbolic, the witness passes: the prover reaches no accepted transfer, although one exists. With the recipient fixed to the listed payee, it fails with a counterexample (`amount = 0`): the transfer is accepted. In the proof's graph (`kontrol show`), both branches, on whether the word has bits above the address, end refused. So `check_payee_listed` catches a payee list that is not consulted at all (its break removes the lookup and the guard together) and no more; what is proven is `check_payee_highBits`, and that another address is refused and the payee accepted rests on the tests below. CI's `payee-witness` job requires both outcomes, and fails if the first ever changes.
 
-`contracts/test/PayeeProofSamples.t.sol` runs both statements on sample values under `forge test` (the payee, another address, the payee with a bit above the address set, each within and over the cap), and holds that a transfer to the payee is accepted at all. With either break applied, all three of its tests fail [V 2026-12-01, each break applied by `scripts/kontrol-break.py` to a copy of the policy]. The other paths that read the same word, `approve`, `increaseAllowance`, `transferFrom`'s recipient, a Safe's inner calls and a batch's legs, are held by tests (`test_payees_*` in `AgentPermission.t.sol`, `PayeeProbes.t.sol`), not by a proof; so is an x402 authorization's recipient. CI's `kontrol` workflow builds the three harnesses, proves all seventeen statements, runs all seventeen breaks and checks the two payee witnesses.
+`contracts/test/PayeeProofSamples.t.sol` runs both statements on sample values under `forge test` (the payee, another address, the payee with a bit above the address set, each within and over the cap), and holds that a transfer to the payee is accepted at all. With either break applied, all three of its tests fail [V 2026-12-01, each break applied by `scripts/kontrol-break.py` to a copy of the policy]. The other paths that read the same word, `approve`, `increaseAllowance`, `transferFrom`'s recipient, a Safe's inner calls and a batch's legs, are held by tests (`test_payees_*` in `AgentPermission.t.sol`, `PayeeProbes.t.sol`), not by a proof; so is an x402 authorization's recipient. CI's `kontrol` workflow builds the three harnesses, proves all nineteen statements (seventeen before the two of #287), runs all nineteen breaks and checks the two payee witnesses.
 
 **The run of the seventeen proofs on 2026-11-29** ([run 46274713675](https://github.com/postcryptum-research/agent-keys/actions/runs/46274713675), GitHub's `ubuntu-latest`, the pinned image): all seventeen passed, and each of the seventeen breaks failed its proof with a failing node, in a job of its own of 10 to 30 min. `kontrol build` took 3 min 58 s and `kontrol prove` with three workers 103 min 36 s; the same seventeen took 47 min 47 s in another run that day ([run 46274693981](https://github.com/postcryptum-research/agent-keys/actions/runs/46274693981)). The run covers the policy of commit `67e3760753f531b079ccb16f651ee3755c8e221b` (the head of #277, merged for the run into its base as `92d04f71554d9e90b22ede3495dc29625902b143`), which is the policy deployed on 2026-11-28 from `0359e51a09c18f1e93902587fc8373c4350668da` but for comments [V `git diff` of `contracts/src` between the two]. Master's policy has changed since: #270, merged on 2026-12-01, asks the shape judge with a gas bound and makes who paused a module readable (#263, #264). The seventeen ran on that policy on 2026-12-01, in the checks of #288 ([run 46630945656](https://github.com/postcryptum-research/agent-keys/actions/runs/46630945656), master `9f2ca869b4f94bcabbdcb120c6e2e7c75e008714` with #288 merged in as `6ff3837440566a5a522303ed659fe7336d3bd700`): all seventeen passed, `kontrol prove` taking 61 min 38 s, and each of the seventeen breaks failed its proof. The workflow runs again on master every Monday, and on each pull request that changes the policy.
 

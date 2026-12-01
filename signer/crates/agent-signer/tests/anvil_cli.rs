@@ -4491,6 +4491,185 @@ fn the_native_face_counts_as_native_value() {
     assert!(refused.contains("must be one of policy.tokens"), "{refused}");
 }
 
+/// What the enable-mode test of #287 declares: the eighteen-word install
+/// form as one struct (its `abi.encode` is an offset word and then the
+/// parameters), and the views it reads.
+mod carry_287 {
+    alloy::sol! {
+        struct TokenCap { address token; uint128 maxPerOp; uint128 budget; bytes32 domainSeparator; }
+        struct TokenPayees { address token; address[] payees; }
+        struct Venue { address decoder; bytes32 codeHash; bytes32 configHash; }
+        struct IdCap { address token; uint256 id; uint128 maxPerOp; uint128 budget; }
+        struct ShapeJudge { address judge; bytes32 codeHash; }
+        struct NativeFace { address token; uint8 decimals; }
+        struct Predecessor { address policy; bytes32 codeHash; bytes32 id; uint32 epoch; }
+        struct Carrying {
+            address[] targets; bytes4[] selectors; uint128 maxValuePerOp; uint128 budget; uint48 validUntil;
+            TokenCap[] tokens; uint48 validAfter; TokenPayees[] payees; uint32 period; Venue[] venues;
+            IdCap[] ids; ShapeJudge[] shapes; NativeFace face; Predecessor carry;
+        }
+        function currentNonce() external view returns (uint32);
+        function validationConfig(bytes21 vId) external view returns (uint32 nonce, address hook);
+        function getNonce(address sender, uint192 key) external view returns (uint256);
+        function configs(address account, bytes32 id)
+            external view returns (uint48 validUntil, uint32 epoch, uint128 maxValuePerOp, uint128 budget, uint128 spent, uint48 validAfter);
+        function spentBefore(address account, bytes32 id, uint32 epoch)
+            external view returns (uint32 seconds_, uint128 spent, uint48 seen, address face, uint8 shift);
+        struct TokenLimit { uint128 maxPerOp; uint128 budget; uint128 spent; bool set; bool payeesOnly; bytes32 domainSeparator; }
+        function tokenLimit(address account, bytes32 id, address token) external view returns (TokenLimit limit);
+    }
+}
+
+/// #287: the install that carries spent amounts over, in validation. Kernel's
+/// enable mode installs a permission inside the validation of the operation
+/// that first uses it, so there the install, and its questions to the
+/// predecessor, meet the rules of ERC-7562. The account's first permission
+/// spends (its first operation's gas counts against the native budget, and a
+/// token transfer against the token's), the owner revokes it, and an agent
+/// operation in enable mode installs a second
+/// one naming the first as its predecessor, signed for by the root key, and
+/// runs under it. The operation is included, and the new permission starts
+/// from the old one's count. With `ERC7562_TRACER` set, its validation is
+/// traced and gated as every operation of this suite is
+/// (`scripts/erc7562/check-run.mjs`). Neither the CLI nor the phone sends
+/// an operation in enable mode; this test builds it by hand.
+#[test]
+fn an_enable_mode_install_carries_the_spent_amounts() {
+    use alloy::primitives::{keccak256, FixedBytes};
+    use carry_287::*;
+    use p256::ecdsa::signature::hazmat::PrehashSigner;
+    let chain = chain_or_skip!("carry-enable");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let deployed = chain.send_from(FACILITATOR, None, hex::decode(chain.code["mockUsdcInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap());
+    let usdc = deployed["contractAddress"].as_str().unwrap().to_string();
+    let cfg = chain.config(
+        "agent.json",
+        &Cfg {
+            permission: "0x6f6c6431",
+            allow: vec![(counter.clone(), INCREMENT), (usdc.clone(), "0xa9059cbb")],
+            tokens: json!([{"token": usdc, "maxPerOp": "100000000", "budget": "1000000000", "payees": "anyone"}]),
+            ..base_cfg(&owner, &agent, &counter, until)
+        },
+    );
+    let account: Address = chain.deploy(&cfg).parse().unwrap();
+    chain.send_from(FACILITATOR, Some(&usdc), mintCall { to: account, amount: U256::from(10_000_000u64) }.abi_encode());
+    let transfer = Bytes::from(transferCall { to: PAYEE.parse().unwrap(), amount: U256::from(2_500_000u64) }.abi_encode()).to_string();
+    chain.ok(&["op", "send", "--agent", &cfg, "--target", &usdc, "--data", &transfer]);
+    chain.ok(&["permission", "revoke", "--agent", &cfg, "--id", "0x6f6c6431"]);
+    let policy = chain.addr("agentPolicy");
+    let (old_id, new_id) = (FixedBytes::<4>::from([0x6f, 0x6c, 0x64, 0x31]), FixedBytes::<4>::from([0x6e, 0x65, 0x77, 0x31]));
+    let old32 = B256::right_padding_from(old_id.as_slice());
+    let new32 = B256::right_padding_from(new_id.as_slice());
+    let ended = spentBeforeCall::abi_decode_returns(&chain.call(&policy, spentBeforeCall { account, id: old32, epoch: 0 }.abi_encode())).unwrap();
+    assert!(ended.spent > 0, "the first operation's gas is counted");
+
+    // The new permission: the old mandate again (one budget over its life, as
+    // the CLI writes it), in the eighteen-word form naming the old installation
+    let code = chain.rpc("eth_getCode", json!([policy, "latest"]));
+    let code_hash = keccak256(hex::decode(code.as_str().unwrap().trim_start_matches("0x")).unwrap());
+    let mandate = Carrying {
+        targets: vec![counter.parse().unwrap(), usdc.parse().unwrap()],
+        selectors: vec![FixedBytes::from_slice(&hex::decode(&INCREMENT[2..]).unwrap()), FixedBytes::from([0xa9, 0x05, 0x9c, 0xbb])],
+        maxValuePerOp: 1000,
+        budget: 1_000_000_000_000_000_000,
+        validUntil: alloy::primitives::aliases::U48::from(until),
+        tokens: vec![TokenCap { token: usdc.parse().unwrap(), maxPerOp: 100_000_000, budget: 1_000_000_000, domainSeparator: B256::ZERO }],
+        validAfter: alloy::primitives::aliases::U48::ZERO,
+        payees: vec![],
+        period: 0,
+        venues: vec![],
+        ids: vec![],
+        shapes: vec![],
+        face: NativeFace { token: Address::ZERO, decimals: 0 },
+        carry: Predecessor { policy: policy.parse().unwrap(), codeHash: code_hash, id: old32, epoch: 0 },
+    };
+    let params = mandate.abi_encode()[32..].to_vec();
+    assert_eq!(U256::from_be_slice(&params[..32]), U256::from(18 * 32), "the eighteen-word form");
+    let agent_key = (B256::from_slice(&hex::decode(&agent.x[2..]).unwrap()), B256::from_slice(&hex::decode(&agent.y[2..]).unwrap())).abi_encode();
+    let flag = FixedBytes::<2>::ZERO;
+    let signer: Address = chain.addr("p256Signer").parse().unwrap();
+    let validator_data: Bytes = vec![
+        Bytes::from((flag, policy.parse::<Address>().unwrap(), Bytes::from(params)).abi_encode_packed()),
+        Bytes::from((flag, signer, Bytes::from(agent_key)).abi_encode_packed()),
+    ]
+    .abi_encode()
+    .into();
+    let selector_data = Bytes::from(hex::decode("e9ae5c53").unwrap()); // execute(bytes32,bytes)
+
+    // The root key's word for it: Kernel's EIP-712 `Enable` in the account's domain
+    let vid = owner_core::kernel::permission_vid(new_id);
+    let addr = account.to_string();
+    let current = currentNonceCall::abi_decode_returns(&chain.call(&addr, currentNonceCall {}.abi_encode())).unwrap();
+    let stored = validationConfigCall::abi_decode_returns(&chain.call(&addr, validationConfigCall { vId: vid }.abi_encode())).unwrap().nonce;
+    let nonce = if stored == current { current + 1 } else { current };
+    let hook = Address::with_last_byte(1);
+    let enable_typehash = B256::from_slice(&hex::decode("b17ab1224aca0d4255ef8161acaf2ac121b8faa32a4b2258c912cc5f8308c505").unwrap());
+    let struct_hash = keccak256(
+        (enable_typehash, vid, nonce, hook, keccak256(&validator_data), keccak256(Bytes::new()), keccak256(&selector_data)).abi_encode(),
+    );
+    let domain = keccak256(
+        (
+            keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)"),
+            keccak256("Kernel"),
+            keccak256("0.3.3"),
+            U256::from(31337u64),
+            account,
+        )
+            .abi_encode(),
+    );
+    let digest = keccak256([&[0x19u8, 0x01][..], domain.as_slice(), struct_hash.as_slice()].concat());
+    let sign = |k: &Key, h: &B256| -> Vec<u8> {
+        let mut scalar = [0u8; 32];
+        scalar.copy_from_slice(&hex::decode(&k.scalar[2..]).unwrap());
+        let s: p256::ecdsa::Signature = SigningKey::from_bytes(&scalar.into()).unwrap().sign_prehash(&h.0).unwrap();
+        let (r, s) = s.normalize_s().split_bytes();
+        [r.as_slice(), s.as_slice()].concat()
+    };
+    let enable_sig = sign(&owner, &digest);
+
+    // The operation: enable mode (first byte of the nonce key), the new permission's path
+    let entry_point = chain.addr("entryPoint");
+    let mut key = owner_core::kernel::permission_nonce_key(new_id);
+    key |= alloy::primitives::aliases::U192::from(1u8) << 184;
+    let op_nonce = getNonceCall::abi_decode_returns(&chain.call(&entry_point, getNonceCall { sender: account, key }.abi_encode())).unwrap();
+    let call_data = owner_core::kernel::execute_calldata(counter.parse().unwrap(), U256::ZERO, &hex::decode(&INCREMENT[2..]).unwrap());
+    let unsigned = owner_core::user_op::PackedUserOp {
+        sender: account,
+        nonce: op_nonce,
+        init_code: Bytes::new(),
+        call_data: call_data.clone(),
+        account_gas_limits: owner_core::kernel::pack_gas(3_000_000, 300_000),
+        pre_verification_gas: U256::from(100_000u64),
+        // no fees: nothing is charged to the budget, so the count after is the carried one
+        gas_fees: B256::ZERO,
+        paymaster_and_data: Bytes::new(),
+    };
+    let hash = owner_core::user_op::user_op_hash(&unsigned, entry_point.parse().unwrap(), 31337);
+    let user_op_sig: Bytes = [&[0xffu8][..], &sign(&agent, &hash)].concat().into();
+    let enable = (validator_data, Bytes::new(), selector_data, Bytes::from(enable_sig), user_op_sig).abi_encode_params();
+    let op = PackedUserOperation {
+        sender: account,
+        nonce: op_nonce,
+        initCode: Bytes::new(),
+        callData: call_data,
+        accountGasLimits: unsigned.account_gas_limits,
+        preVerificationGas: unsigned.pre_verification_gas,
+        gasFees: B256::ZERO,
+        paymasterAndData: Bytes::new(),
+        signature: [hook.as_slice(), &enable].concat().into(),
+    };
+    let before = chain.counter();
+    chain.send_from(FACILITATOR, Some(&entry_point), handleOpsCall { ops: vec![op], beneficiary: FACILITATOR.parse().unwrap() }.abi_encode());
+    assert_eq!(chain.counter(), before + U256::from(1), "the operation ran under the permission it installed");
+    let now = configsCall::abi_decode_returns(&chain.call(&policy, configsCall { account, id: new32 }.abi_encode())).unwrap();
+    assert!(now.validUntil > alloy::primitives::aliases::U48::ZERO, "the new permission is installed");
+    assert_eq!(now.spent, ended.spent, "the new permission starts from the old one's count");
+    let limit = tokenLimitCall::abi_decode_returns(&chain.call(&policy, tokenLimitCall { account, id: new32, token: usdc.parse().unwrap() }.abi_encode())).unwrap();
+    assert_eq!(limit.spent, 2_500_000, "and from the old one's count of the token");
+}
+
 /// #251: the shape judge is pinned only where the policy takes judges, and a
 /// judge the deployments file does not name refuses only what would install
 /// the mandate. A pinned account's other commands run: an account set up on a

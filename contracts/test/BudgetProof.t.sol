@@ -47,7 +47,11 @@ import {Vm} from "forge-std/Vm.sol";
 ///   (`Kernel.execute` is `ExecLib.execute(mode, data)` behind its access
 ///   check), and what reaches the payee is exactly what was booked;
 /// - no standing allowances: an approval is accepted only with its withdrawal
-///   in the same operation, within the cap, and booked as a transfer is.
+///   in the same operation, within the cap, and booked as a transfer is;
+/// - carried counts (#287): the mandate installed again with a predecessor
+///   whose answer is symbolic starts from that answer cut to the budget, and
+///   a token or native transfer is then accepted only within the cap and what
+///   the carried count left of the budget, and booked on top of it.
 ///
 /// `.github/workflows/kontrol.yml` also breaks each rule alone, in a copy of
 /// the policy, and requires its proof to fail. Timings are in
@@ -78,6 +82,10 @@ contract Acct {
         p.onInstall(d);
     }
 
+    function uninstall(AgentPolicy p, bytes32 id) external {
+        p.onUninstall(abi.encodePacked(id));
+    }
+
     function validate(AgentPolicy p, bytes32 id, PackedUserOperation calldata op) external returns (uint256) {
         return p.checkUserOpPolicy(id, op);
     }
@@ -101,12 +109,39 @@ contract Recorder {
     }
 }
 
+/// A predecessor whose answers are the proof's symbolic counts (#287): one
+/// budget over the mandate's life, as the harness's mandate has, and no native
+/// face. Created without constructor arguments and given its counts by a
+/// call: arguments appended to the creation code would make that code
+/// symbolic, and KEVM cannot find the jump destinations of symbolic code
+/// (`EVMC_BAD_JUMP_DESTINATION` during the creation). Kept in storage, so
+/// that its code, and the code hash the install pins, stay concrete.
+contract Answering {
+    uint128 internal native;
+    uint128 internal tokenCount;
+
+    function set(uint128 native_, uint128 tokenCount_) external {
+        (native, tokenCount) = (native_, tokenCount_);
+    }
+
+    function spentBefore(address, bytes32, uint32) external view returns (uint32, uint128, uint48, address, uint8) {
+        return (0, native, 0, address(0), 0);
+    }
+
+    function tokenSpentBefore(address, bytes32, uint32, address) external view returns (uint128, uint48) {
+        return (tokenCount, 0);
+    }
+}
+
 contract BudgetProof {
     Vm internal constant vm = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
 
     AgentPolicy internal policy;
     Acct internal acct;
     address internal token;
+    // the mandate's parameters before the judge is pinned, and the judge
+    bytes internal mandate;
+    address internal judge;
 
     // the address the policy is built with for its Safe nonce assertion; the harness only names it
     address internal constant NONCE_ASSERT = address(0xA55E);
@@ -144,13 +179,25 @@ contract BudgetProof {
         (targets[4], selectors[4]) = (token, APPROVE);
         AgentPolicy.TokenCap[] memory tokens = new AgentPolicy.TokenCap[](1);
         tokens[0] = AgentPolicy.TokenCap(token, A_MAX, A_BUDGET, bytes32(0));
-        bytes memory data = abi.encodePacked(
-            ID,
-            ShapedMandate.shaped(
-                abi.encode(targets, selectors, MAX_VALUE, BUDGET, UNTIL, tokens, uint48(0)), address(new SafeShapes())
+        mandate = abi.encode(targets, selectors, MAX_VALUE, BUDGET, UNTIL, tokens, uint48(0));
+        judge = address(new SafeShapes());
+        acct.install(policy, abi.encodePacked(ID, ShapedMandate.shaped(mandate, judge)));
+    }
+
+    /// The same mandate installed again under the same id, starting from a
+    /// predecessor's answers (#287).
+    function _installCarrying(uint128 native, uint128 tokenCount) internal {
+        Answering answering = new Answering();
+        answering.set(native, tokenCount);
+        address predecessor = address(answering);
+        acct.uninstall(policy, ID);
+        acct.install(
+            policy,
+            abi.encodePacked(
+                ID,
+                ShapedMandate.carrying(mandate, judge, AgentPolicy.Predecessor(predecessor, predecessor.codehash, ID, 0))
             )
         );
-        acct.install(policy, data);
     }
 
     // --- building one fixed-shape operation, symbolic leaves only ---
@@ -376,5 +423,41 @@ contract BudgetProof {
         assert(ok);
         assert(Recorder(token).received(PAYEE) == _tokenSpent());
         assert(PAYEE.balance - before == _nativeSpent());
+    }
+
+    // --- carried counts (#287) ---
+
+    /// The mandate installed again with a predecessor answering a symbolic
+    /// token count: the install starts from it cut to the budget, a transfer
+    /// of a symbolic amount is accepted only within the cap and within what
+    /// the carried count left of the budget, and booked on top of it; refused,
+    /// it books nothing.
+    function check_carried_token(uint128 carried, uint256 amount) public {
+        _installCarrying(0, carried);
+        uint256 start = carried < A_BUDGET ? carried : A_BUDGET;
+        assert(_tokenSpent() == start);
+        uint256 r = _validate(_single(token, 0, abi.encodeWithSelector(TRANSFER, PAYEE, amount)));
+        if (r == 1) {
+            assert(_tokenSpent() == start);
+        } else {
+            assert(amount <= A_MAX);
+            assert(_tokenSpent() == start + amount);
+            assert(_tokenSpent() <= A_BUDGET);
+        }
+    }
+
+    /// The same for a symbolic native count and a plain native transfer.
+    function check_carried_native(uint128 carried, uint256 value) public {
+        _installCarrying(carried, 0);
+        uint256 start = carried < BUDGET ? carried : BUDGET;
+        assert(_nativeSpent() == start);
+        uint256 r = _validate(_single(PAYEE, value, ""));
+        if (r == 1) {
+            assert(_nativeSpent() == start);
+        } else {
+            assert(value <= MAX_VALUE);
+            assert(_nativeSpent() == start + value);
+            assert(_nativeSpent() <= BUDGET);
+        }
     }
 }

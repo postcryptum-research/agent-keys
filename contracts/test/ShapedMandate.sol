@@ -42,6 +42,50 @@ library ShapedMandate {
         );
     }
 
+    /// The eighteen-word form's parameters, as one struct: `abi.encode` of
+    /// it is an offset word and then the parameters' own encoding.
+    struct Carrying {
+        address[] targets;
+        bytes4[] selectors;
+        uint128 maxValuePerOp;
+        uint128 budget;
+        uint48 validUntil;
+        AgentPolicy.TokenCap[] tokens;
+        uint48 validAfter;
+        AgentPolicy.TokenPayees[] payees;
+        uint32 period;
+        AgentPolicy.Venue[] venues;
+        AgentPolicy.IdCap[] ids;
+        AgentPolicy.ShapeJudge[] shapes;
+        AgentPolicy.NativeFace face;
+        AgentPolicy.Predecessor carry;
+    }
+
+    /// @dev `params` in the seven- or eight-word form, re-encoded in the
+    /// eighteen-word form (#287): `judge` pinned as in `shaped`, no period, no
+    /// native face, and `carry` the installation whose spent amounts it
+    /// starts from.
+    function carrying(bytes memory params, address judge, AgentPolicy.Predecessor memory carry)
+        internal
+        view
+        returns (bytes memory encoded)
+    {
+        Head memory h = _head(params);
+        Carrying memory c;
+        (c.targets, c.selectors, c.maxValuePerOp, c.budget) = (h.targets, h.selectors, h.maxValuePerOp, h.budget);
+        (c.validUntil, c.tokens, c.validAfter, c.payees) = (h.validUntil, h.tokens, h.validAfter, h.payees);
+        c.shapes = new AgentPolicy.ShapeJudge[](1);
+        c.shapes[0] = AgentPolicy.ShapeJudge(judge, judge.codehash);
+        c.carry = carry;
+        encoded = abi.encode(c);
+        // drop the struct's own offset word
+        assembly ("memory-safe") {
+            let len := sub(mload(encoded), 32)
+            encoded := add(encoded, 32)
+            mstore(encoded, len)
+        }
+    }
+
     function _head(bytes memory params) private pure returns (Head memory h) {
         uint256 first;
         assembly ("memory-safe") {
