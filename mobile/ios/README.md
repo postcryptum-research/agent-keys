@@ -156,6 +156,25 @@ Still open on a phone: the 7-day expiry of a free account's profile and
 what a rebuild after it keeps, a key after a change of the enrolled
 biometrics, Touch ID, and everything about distribution.
 
+## Fetching the request again (version 0.4.9)
+
+A fetch of the request from the laptop that does not reach it (no
+connection, a network still joining, the first use of the local network
+held by its permission prompt) is tried again: each try may wait 5
+seconds, with a pause of one second, for 30 seconds from the first; an
+answer from the laptop, whatever it is, is final, and the laptop serves
+the request to every fetch that carries the session's token. 0.4.8 made
+one try of 10 seconds. On an iPhone the retry itself has not been made to
+happen yet; the same change on Android was tested with the phone's Wi-Fi
+switched off and back on (`mobile/android/README.md`).
+
+[V] 0.4.9 with core 0.3.10 on an iPhone, 2026-11-29, installed in place
+over 0.4.8 (`install-phone.sh`; the enrollments file is the one from
+before), its first line "owner-core 0.3.10 loaded; key tier on this
+device: secure-enclave". Before it, the simulator's whole loop
+(`run-simulator.sh`) passed with the change: a signature, the laptop's
+confirmation replaced on the way, and a failed session shown as one.
+
 ## The divided policy (version 0.4.8, core 0.3.10)
 
 The build knows the divided `AgentPolicy` (#251), deployed on 2026-11-28

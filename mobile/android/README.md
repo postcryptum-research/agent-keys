@@ -212,6 +212,27 @@ gave root to a key nobody held. Two changes in the app, one on the laptop:
   <label>`, and `key check --phone <label>` at any time. The CLI accepts
   this app from version code 11.
 
+### Fetching the request again (version 0.4.9)
+
+A fetch of the request from the laptop that does not reach it is tried
+again: each try may take 3 seconds to connect, with a pause of one second,
+for 30 seconds from the first; an answer from the laptop, whatever it is,
+is final, and the laptop serves the request to every fetch that carries
+the session's token. While it waits the app says "the laptop did not
+answer yet (…); trying again". It covers a phone whose Wi-Fi is still
+joining when the code is scanned, and a phone that falls back to mobile
+data for a moment. 0.4.8 made one try of 10 seconds and then showed the
+failure dialog.
+
+[V] 0.4.9 on a phone, 2026-11-29, updated in place over 0.4.8 (the
+enrollments kept). With its Wi-Fi switched off over USB before the code
+was scanned and back on four seconds after, the app's first try, over
+mobile data, failed ("SocketTimeoutException; trying again"), the next one
+reached the laptop, the review showed, and the refusal reached the laptop
+("the phone refused: user"); nothing was signed. A first build, with tries
+of 10 seconds and a window of 20, gave up: its second try, still over
+mobile data, outlasted the window.
+
 ### The divided policy (version 0.4.8, core 0.3.10)
 
 The build knows the divided `AgentPolicy` (#251), deployed on 2026-11-28
