@@ -323,6 +323,10 @@ canonical encodings only [V source].
   the guardian of the permission's current mandate, or zero for none;
   reverts `NotInitialized` if the id has no mandate. Emits
   `GuardianSet(account, id, guardian)`. `guardian(account, id)` reads it.
+- `pauseFlags(account, id, module)` (#264): who paused a module, as two
+  booleans, the owner's and the guardian's
+  (`test_guardian_whoPausedIsReadable`); `paused` answers whether either
+  is set. `permission show` says which.
 - `pause(account, id, module, paused)`: from the mandate's guardian or the
   account, pauses one module of the mandate, a shape judge (each of its
   pins, found from the selectors recorded at install, without calling the
@@ -472,10 +476,11 @@ which refuses the operation all the same [I].
   payee list and no x402: the agent picks the receiver and the spender.
   An id's limit is kept as a token's, under a key made of the contract
   and the id (the low 160 bits of a tagged hash; `idAsset`). The
-  contract's runtime size is 19,554 bytes of the 24,576 a
+  contract's runtime size is 20,525 bytes of the 24,576 a
   contract may have, with the calls through a decoder (below) in it, the
   reading of Safe transactions in the `SafeShapes` judge and the install in
-  `PolicyInstall` [V `forge build --sizes`, 2026-11-28]: the next change
+  `PolicyInstall` [V `forge inspect AgentPolicy deployedBytecode`,
+  2026-11-29; 19,554 before #263 and #264, the size deployed]: the next change
   has 5,022 bytes
   ([#224](https://github.com/postcryptum-research/agent-keys/issues/224)).
   An approval is charged like a transfer; what the spender later pulls is
@@ -766,7 +771,21 @@ most, none of them a selector the policy owns (no data, the token
 functions it meters, its own entry points), and the judge's selectors are
 recorded so that `pause` never calls it. Install
 pins each selector to it, once per mandate, and writes each such
-allow-list entry with its kind. A Safe transaction or a batch without its
+allow-list entry with its kind.
+
+**Asked as a decoder is asked** (#263). Validation calls the pinned judge
+by `STATICCALL` with at most `SHAPE_GAS` (300,000 gas), and takes its
+answer only in its exact encoding: `ok` 0 or 1, the array at offset 0x40,
+five words for each call and nothing after, each target an address, each
+`delegate` 0 or 1, each call's data inside the bytes it was read from. A
+revert, a judge that burns its gas, and any other answer are its no, a
+refusal; validation never reverts on a judge
+(`test_judge_aMalformedAnswerIsARefusal`,
+`test_judge_aRevertOrABurnIsARefusal`). The bound is measured for this
+judge: a `multiSend` of 64 legs takes 233,344 gas to read and one of 128
+legs 673,864, its answer growing in memory; 300,000 admits 64
+(`test_judge_aBatchOf64LegsIsReadWithinTheBound`), where the decoders'
+150,000 would refuse a batch of about 40. A Safe transaction or a batch without its
 judge is refused at install
 (`test_shapes_aSafeTransactionOrABatchWithoutItsJudgeIsRefused`); one
 written into storage as a plain entry is refused at validation
@@ -802,9 +821,10 @@ DELEGATECALL leg, a cut leg and an empty batch are refused
 
 **What it costs** [V `test_measure_validationGas_*` in
 `contracts/test/AgentPermission.t.sol`, 2026-11-28], against the policy
-before the division: validation of a Safe transaction costs 5,286 gas more
-(47,989), and of a Safe `multiSend` of two legs 13,045 more (73,258): for
-each judge read, the read of its pin, a cold static call, the copy of the
+before the division: validation of a Safe transaction costs 7,383 gas more
+(50,086), and of a Safe `multiSend` of two legs 18,173 more (78,386): for
+each judge read, the read of its pin, a cold static call, the check of its
+answer (2,097 and 5,128 of those, #263, measured 2026-11-29), the copy of the
 calldata into it and the judge's own reading. A plain call and a token
 transfer cost 161 more, 150 of it the check for a native face. The judge reads each word
 with one calldata load, which costs about half of reading it through a
@@ -865,8 +885,9 @@ directly it writes its own storage, which installs no mandate anyone reads
 (`test_install_theInstallCodeWritesThePolicysStorageOnlyThroughThePolicy`).
 
 **What it costs** [V `test_measure_installGas`, `forge build --sizes`,
-2026-11-28], against the policy before the division: `AgentPolicy` is
-4,883 bytes smaller (19,554 of 24,437); `PolicyInstall` is 12,409, with its
+2026-11-28; the size again 2026-11-29], against the policy before the
+division: `AgentPolicy` is 3,912 bytes smaller (20,525 of 24,437; 19,554
+before #263 and #264); `PolicyInstall` is 12,409, with its
 own copy of the shared rules. An install of two entries and a token limit
 costs 10,633 gas more (188,979): one cold DELEGATECALL, the data encoded
 for it, and each entry's kind. What validation costs, by shape, is in the

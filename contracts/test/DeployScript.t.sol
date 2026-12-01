@@ -106,6 +106,21 @@ contract DeployScriptTest is Test {
         assertEq(script.chainGas(address(this), hex"00"), 0);
     }
 
+    /// @dev A broadcast goes only with the chain's own figure: without it the
+    /// deployment is refused, by name; a run that only simulates goes on and
+    /// lets forge size it, as before.
+    function test_aBroadcastWithoutTheChainsEstimateIsRefused() public {
+        assertEq(script.gasLimitFor("AgentPolicy", 65326718, true), 65326718);
+        assertEq(script.gasLimitFor("AgentPolicy", 65326718, false), 65326718);
+        assertEq(script.gasLimitFor("AgentPolicy", 0, false), 0);
+        vm.expectRevert(
+            bytes(
+                "AgentPolicy: the chain gave no gas estimate, and forge's own figure can run out on a chain that prices state creation higher; send through an RPC that answers eth_estimateGas for this deployment (docs/REDEPLOY.md)"
+            )
+        );
+        script.gasLimitFor("AgentPolicy", 0, true);
+    }
+
     /// @dev Against the file as it stands for Base Sepolia.
     function test_theRecordedFileGivesTheExpectedNames() public view {
         string[] memory keys = vm.parseJsonKeys(vm.readFile("deployments/84532.json"), "$");

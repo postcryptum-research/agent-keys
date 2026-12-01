@@ -23,7 +23,11 @@ a venue's orders registered before it (#259), and one budget where the
 native token is an ERC-20 too (#261)
 ([`ARCHITECTURE.md`](ARCHITECTURE.md#the-policy-on-chain-in-parts)). The
 earlier instances are the whole policy: they read a Safe transaction
-themselves and have no guardian.
+themselves and have no guardian. **The source has gone on since:** the
+judge asked with a gas bound and its answer checked (#263), and a view of
+who paused a module (#264). The instances deployed on 2026-11-28 lack
+both until the next redeploy; `permission show` then says only that a
+module is paused, not by whom.
 
 **The earlier `AgentPolicy` instances were built before the fix of #244.**
 They count no gas for an operation whose paymaster field names the zero

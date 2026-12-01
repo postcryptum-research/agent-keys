@@ -2,6 +2,7 @@
 pragma solidity ^0.8.38;
 
 import {Script, console} from "forge-std/Script.sol";
+import {VmSafe} from "forge-std/Vm.sol";
 
 import {P256Validator} from "../src/P256Validator.sol";
 import {P256RecoveryValidator} from "../src/P256RecoveryValidator.sol";
@@ -357,12 +358,30 @@ contract Deploy is Script {
         // a limit by simulating under the compiled `evm_version`, and on a
         // chain that prices state creation higher (EIP-8037, Glamsterdam:
         // Sepolia since 2026-10-06) that limit runs out while the code is
-        // stored. With no RPC to ask, forge estimates as before.
-        uint256 limit = chainGas(msg.sender, data);
+        // stored. With no RPC to ask, forge estimates as before; but a
+        // broadcast without the chain's figure is refused (gasLimitFor).
+        uint256 limit = gasLimitFor(name, chainGas(msg.sender, data), vm.isContext(VmSafe.ForgeContext.ScriptBroadcast));
         (bool ok, bytes memory ret) = limit == 0 ? CREATE2_DEPLOYER.call(data) : CREATE2_DEPLOYER.call{gas: limit}(data);
         require(ok && ret.length == 20 && address(bytes20(ret)) == addr, "create2 failed");
         console.log(name, "deployed at", addr);
         if (limit != 0) console.log("  gas limit from the chain's estimate:", limit);
+    }
+
+    /// @dev The gas limit to send a deployment with: the chain's estimate.
+    /// Without one (0), a run that only simulates lets forge size it, and a
+    /// broadcast is refused: forge's own figure ignores the chain's price of
+    /// state creation, and on Sepolia on 2026-11-28 a deployment sent with it
+    /// ran out of gas (docs/REDEPLOY.md). An RPC that answers no estimate past
+    /// its own cap, or a deployment that would revert, give 0 alike.
+    function gasLimitFor(string memory name, uint256 estimate, bool broadcasting) public pure returns (uint256) {
+        require(
+            estimate != 0 || !broadcasting,
+            string.concat(
+                name,
+                ": the chain gave no gas estimate, and forge's own figure can run out on a chain that prices state creation higher; send through an RPC that answers eth_estimateGas for this deployment (docs/REDEPLOY.md)"
+            )
+        );
+        return estimate;
     }
 
     /// @dev The chain's `eth_estimateGas` for a call, 30% added (forge's own

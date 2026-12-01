@@ -1273,7 +1273,14 @@ impl Session {
                 modules.extend(self.dep.safe_shapes.filter(|_| self.cfg.allows_safe()));
                 for module in modules {
                     if guard.paused(self.account, id32, module).call().await? {
-                        println!("PAUSE module          {module}: the policy refuses its calls until the pause is lifted");
+                        // who paused it (#264); a policy from before the view answers nothing
+                        let by = match answer(guard.pauseFlags(self.account, id32, module).call().await)? {
+                            Some(f) if f.byOwner && f.byGuardian => " (paused by the owner and the guardian)",
+                            Some(f) if f.byOwner => " (paused by the owner: the guardian cannot lift it)",
+                            Some(f) if f.byGuardian => " (paused by the guardian)",
+                            _ => "",
+                        };
+                        println!("PAUSE module          {module}: the policy refuses its calls until the pause is lifted{by}");
                     }
                 }
             }

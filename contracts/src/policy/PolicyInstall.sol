@@ -3,7 +3,9 @@ pragma solidity ^0.8.38;
 
 import {AgentPolicy} from "../AgentPolicy.sol";
 import {IVenueDecoder} from "../venues/IVenueDecoder.sol";
-import {Config, NativeFacePin, PolicyStorage, ShapePin, TokenLimit, VenuePin} from "./PolicyStorage.sol";
+import {
+    Config, NativeFacePin, PAUSED_BY_GUARDIAN, PAUSED_BY_OWNER, PolicyStorage, ShapePin, TokenLimit, VenuePin
+} from "./PolicyStorage.sol";
 import {IShapeJudge, SHAPE_BATCH, SHAPE_WALLET} from "../judges/IShapeJudge.sol";
 import {
     AUTHORIZE_OPERATOR,
@@ -45,10 +47,6 @@ contract PolicyInstall {
     /// @dev The version of this contract's code (semantic versioning), raised with
     /// any change to its bytecode. A release tag names the versions it carries.
     string public constant VERSION = "0.1.0";
-
-    /// @dev Who paused a module: the account (the owner) and the mandate's guardian.
-    uint8 internal constant PAUSED_BY_OWNER = 1;
-    uint8 internal constant PAUSED_BY_GUARDIAN = 2;
 
     // The errors and the event of `AgentPolicy` that an install raises, with
     // the same signatures, so that the policy's callers see them as its own.
