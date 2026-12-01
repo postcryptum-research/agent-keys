@@ -73,7 +73,7 @@ refused under both.
 ## Integrating into Jinn: the patch series (first version)
 
 [`patches/`](patches/) is a first version of `ADAPTATION.md` §5 Phase 1, as
-twenty commits on `Jinn-Network/mono` `next` at `151a464aa` (2026-10-21):
+twenty-one commits on `Jinn-Network/mono` `next` at `151a464aa` (2026-10-21):
 
 | Patch | What |
 |---|---|
@@ -86,8 +86,8 @@ twenty commits on `Jinn-Network/mono` `next` at `151a464aa` (2026-10-21):
 | `0007-feat-operator-CLI-verbs-on-a-Kernel-owned-Safe…` | `ADAPTATION.md` §5 item 7: one-shot CLI verbs (`jinn tasks submit`, `jinn solver-plugins publish / revoke / block / feedback`) use the Kernel when `config.signer` is set — a `KernelSafeBroadcaster` on the daemon's own venue state (cross-process lock, shared ledger), no keystore decrypted |
 | `0008-feat-operator-the-keystore-agent-EOA-as-a-pure-attes…` | `ADAPTATION.md` §5 item 10 (§4 option 2): the keystore agent EOA keeps signing Jinn's off-chain documents but must hold no on-chain authority — the daemon refuses to boot while it still owns the Safe or the agent NFT — and the Kernel publishes it as the agent's `jinn.attestationKey` |
 | `0009-feat-operator-jinn-signer-migrate-one-step-handover…` | `jinn signer-migrate`: hands a bootstrapped operator over to the Kernel in one idempotent command; `--dry-run` shows the plan from the chain. Its steps and their order are as patches 0010 and 0011 leave them (below) |
-| `0010-fix-operator-a-Safe-module-is-authority-too…` | a Safe module is authority too: the "no authority" check of patch 0008 and the migration read the Safe's modules. While the agent EOA is an enabled module the daemon refuses to boot and the migration hands nothing over; every other enabled module is listed for the operator's review; + `test/hermetic/signer-migrate-refusals.test.ts` on Safe 1.3.0's own bytecode (the internal audit of 2026-11-28, finding AK-2026-11-28-02, #245) |
-| `0011-fix-operator-the-Safe-s-standing-grant-is-the-owner-…` | the Safe's standing approval on the IdentityRegistry is the owner's root operation: the migration reads it (`owner-approved-safe`) and never sends it with the agent's permission; the Kernel's agent key signs, under its mandate, before the Safe changes hands; the loop's bytecode fixture carries the current contracts (the internal audit of 2026-11-28, finding AK-2026-11-28-03, #246) |
+| `0010-fix-operator-a-Safe-module-is-authority-too…` | a Safe module is authority too: the "no authority" check of patch 0008 and the migration read the Safe's modules. While the agent EOA is an enabled module the daemon refuses to boot and the migration hands nothing over; every other enabled module is listed for the operator's review; + `test/hermetic/signer-migrate-refusals.test.ts` on Safe 1.3.0's own bytecode (the internal audit of 2026-11-27 ([`audits/audit2`](../../audits/audit2/README.md)), finding AK-2026-11-27-02, #245) |
+| `0011-fix-operator-the-Safe-s-standing-grant-is-the-owner-…` | the Safe's standing approval on the IdentityRegistry is the owner's root operation: the migration reads it (`owner-approved-safe`) and never sends it with the agent's permission; the Kernel's agent key signs, under its mandate, before the Safe changes hands; the loop's bytecode fixture carries the current contracts (the internal audit of 2026-11-27, finding AK-2026-11-27-03, #246) |
 | `0012-fix-operator-the-boot-check-reads-every-Safe-signer-…` | the daemon's boot check reads every Safe `jinn signer-migrate` hands over: the fleet identity Safe as well as the service Safe (the EOA as an owner, as a module, as the owner of the agent NFT), from one list that the migration and the boot share (`migrationTargets`) (#250) |
 | `0013-fix-operator-a-Safe-s-guard-and-fallback-handler-are…` | each such Safe's guard and fallback handler are read from Safe 1.3.0's storage slots, at boot and in the migration's first step: a guard that is not also one of the Safe's modules, or a fallback handler other than Safe's `CompatibilityFallbackHandler` 1.3.0, refuses the boot and the handover; stOLAS's guard, a module of the service Safe, is reviewed as one (#250) |
 | `0014-docs-operator-the-skill-page-lists-jinn-signer-migra…` | the operator's skill page, which `yarn skill:generate` makes from the CLI's verbs and `yarn skill:check` holds to them, lists `jinn signer-migrate`: the verb came with patch 0009 and the page did not have it (#250) |
@@ -97,6 +97,16 @@ twenty commits on `Jinn-Network/mono` `next` at `151a464aa` (2026-10-21):
 | `0018-fix-operator-the-owner-s-command-carries-sponsored-o…` | the owner's printed command carries `--sponsored` only when the paymaster's per-operation cap and the account's remaining budget both cover the operation's maximum cost, sized as agent-signer sizes it; otherwise it says why it was left out (#250, B3) |
 | `0019-fix-operator-signer-migrate-s-JSON-output-is-schemaV…` | the migration's JSON output is `schemaVersion: 2` (the changes from 1 below) (#250, B4) |
 | `0020-fix-operator-half-an-ERC-8004-identity-is-refused-no…` | an agent id without an IdentityRegistry, or the reverse, is refused at boot and in the migration instead of being taken as no identity (#250) |
+| `0021-fix-operator-a-Safe-s-one-owner-is-the-EOA-before-th…` | a Safe is handed over only while its one owner is the agent EOA (the Kernel on a re-run), in `preflight`, so before any Safe changes hands and again right before its own handover; after the handover and at boot each Safe's one owner must be the Kernel, the fleet identity Safe's as well; an empty agent id or IdentityRegistry in the fleet state is none, never agent id 0 (#284) |
+
+The patch texts keep the numbers of their day. The second internal
+audit's findings were first numbered AK-2026-11-28-01 to -04; the audit is
+now dated by UTC, 2026-11-27, and its findings with it
+([`audits/audit2`](../../audits/audit2/README.md)). Where patches 0010 to
+0013, and the lines of later patches that quote them, cite
+AK-2026-11-28-02 and AK-2026-11-28-03, read AK-2026-11-27-02 and
+AK-2026-11-27-03. AK-2026-11-28-01, from patch 0015 on, is the re-audit's
+finding ([`audits/audit3`](../../audits/audit3/README.md)).
 
 Apply and enable:
 
@@ -155,18 +165,35 @@ Migrated: agent EOA 0x7471bE25Ec54354c8D70491Ae10bd86705fAD030 -> Kernel <Kernel
 ```
 
 (shape of the output; the remarks in brackets below the first step are added
-here. The unit tests assert the steps and their order.) A 1/1 Safe is
-required. A separate fleet identity Safe is migrated in the same run. Every
-Safe is checked before the first one changes hands (patch 0016): its owners
-and threshold, modules, guard and fallback handler, the owner's grant, the
-mandate, the agent NFT where there is an identity and the agent proof where
-there is none. So a refusal on the second Safe comes while both are still
-the EOA's, and it names the Safe ("the fleet identity Safe <address>, read
-before any Safe changes hands: ..."). Each Safe is checked again right
-before its own handover. A Safe whose fleet state has an agent id and no
-IdentityRegistry, or the reverse, is refused, at boot as well, rather than
-taken as a Safe without an identity (patch 0020): run the bootstrap again,
-which records the two together.
+here. The unit tests assert the steps and their order.) A separate fleet
+identity Safe is migrated in the same run. Every Safe is checked before the
+first one changes hands (patch 0016): its owners and threshold, modules,
+guard and fallback handler, the owner's grant, the mandate, the agent NFT
+where there is an identity and the agent proof where there is none. So a
+refusal on the second Safe comes while both are still the EOA's, and it
+names the Safe ("the fleet identity Safe <address>, read before any Safe
+changes hands: ..."). Each Safe is checked again right before its own
+handover. A Safe whose fleet state has an agent id and no IdentityRegistry,
+or the reverse, is refused, at boot as well, rather than taken as a Safe
+without an identity (patch 0020): run the bootstrap again, which records the
+two together. An empty agent id or registry in the fleet state is no value,
+as the daemon reads it elsewhere, and never agent id 0 (patch 0021).
+
+**The Safe's owners** (read first, patch 0021). `swapOwner` replaces the
+agent EOA with the Kernel and leaves every other owner, and each other owner
+signs the Safe's transactions outside the Kernel's mandate, past
+`AgentPolicy` and `SafeNonceAssert`. So the migration hands over a Safe only
+while `getOwners()` is exactly `[agent EOA]`, or `[Kernel]` on a re-run that
+finds it handed over, with threshold 1; any other list is refused, in a dry
+run too, before any Safe changes hands and again right before its own
+handover, and nothing changes hands: remove the other owners with a
+transaction of the Safe by its current owner (`removeOwner`) and re-run.
+After the swap (`eoa-has-no-authority`) and at every boot, each Safe's
+owners must be exactly `[Kernel]`, the fleet identity Safe's as well, for
+which the daemon builds no broadcaster that would check it otherwise; with
+one owner the threshold can only be 1. An owner besides the Kernel is then
+the owner's to remove, with a root operation (`removeOwner` from the
+Kernel, signed with the owner key).
 
 **The owner's step** (`owner-approved-safe`). The Safe writes the agent's
 ERC-8004 records only with the Kernel's standing approval, and a grant that
@@ -306,10 +333,28 @@ refuses (patch 0013); that error names what it found and that the owner
 clears it with a root operation, a transaction of the Safe from the Kernel
 signed with the owner key, since the mandate refuses the Safe's own
 administration. It warns about every other module and says which one is
-the guard. The threshold is the migration's check (a 1/1 Safe) and is not
-read at boot. It also refuses while the agent's mandate lets the agent
-withdraw the owner's grant to a Safe with an identity (patch 0017), and
-while the fleet state gives a Safe half an identity (patch 0020).
+the guard. It refuses while a Safe's owners are not exactly `[Kernel]`
+(patch 0021; the threshold is not read, and with one owner it can only be
+1). It also refuses while the agent's mandate lets the agent withdraw the
+owner's grant to a Safe with an identity (patch 0017), and while the fleet
+state gives a Safe half an identity (patch 0020).
+
+**What the checks do not read.** While the agent EOA was a Safe's only
+owner it could do anything the Safe can, a delegatecall included, and some
+of what it could leave behind is outside every list these checks read: the
+Safe's singleton changed to other code; an owner or a module written into
+the Safe's mappings without being linked into the lists that `getOwners()`
+and `getModulesPaginated` walk; ERC-20 allowances given from the Safe. None
+of these is read by the migration or at boot [I: by reasoning from Safe
+1.3.0's storage layout, not demonstrated]. So "no on-chain authority" for
+the EOA means none that these checks can see. Reading the singleton slot
+and comparing it with Safe's own singletons would close the first; it is
+not done here (#284). Other enabled modules are reported, not refused
+(#250), so a module planted next to stOLAS's three reads the same as they
+do; the last step refuses the EOA as a module but does not compare the
+other modules with those read before the swap; and patch 0017 reads the
+installed mandate under the agent config's permission id only, not under
+another permission the Kernel may have (#284).
 
 **The migration's JSON output** (`jinn signer-migrate --json`) is
 `{ schemaVersion, dryRun, kernel, agentEoa, safes: [{ label, safe, steps:
@@ -513,6 +558,41 @@ Verified:
   sponsorship check is tested against a mocked `sponsorships`, and its
   sizing against agent-signer's own operation), an operation sized by a
   bundler, and the loop with a hardware key.
+- patch 0021 (2026-12-01), on the monorepo with the twenty-one patches
+  applied (`git am` of 0001 to 0021 onto a fresh `151a464aa` applies
+  cleanly and gives the tree `63ea0d7510681c4b0f82375d16217962a7e6a9fb`,
+  the one the tests ran on), an `agent-signer` built with software keys
+  from this repository's commit
+  `39cdae5b92913dd82d44e7b0747b66609cd566e3`, the one patches 0015 to 0020
+  came with (`contracts/src` unchanged since the loop fixture's
+  `54f1619cb244fbcab924b8bc2f9bd9b098e641d7`; throwaway keys made for the
+  run) and the anvil of the Foundry named above:
+  - **the full loop with the Kernel owner passes**: the staked service
+    Safe's owners are exactly the EOA before the handover and exactly the
+    Kernel after it, and the last step reads them so; the boot check, given
+    the Kernel, refuses the fleet identity Safe while the EOA owns it.
+    Jinn's baseline `full-loop.test.ts` passes after it (34.4 s and 33.3 s);
+  - `test/hermetic/signer-migrate-refusals.test.ts` (8 pass, 1 new), on Safe
+    1.3.0's own bytecode: a Safe with a second owner, added with
+    `addOwnerWithThreshold`, is refused in a dry run and in a run, and
+    nothing changes hands; after a swap done by hand that owner alone pays
+    out of the Safe with `execTransaction`, and the check and a re-run
+    refuse the Safe;
+  - the operator's unit tests of `test/signer/` (6 files, 72 pass, 4 of them
+    new); the operator's whole unit suite (`yarn test`: 8388 pass, 33
+    skipped, no failure); `yarn typecheck` and `tsc --noEmit` (no error);
+    Jinn's test typecheck gate (`typecheck:test`: no regression); the three
+    lint scripts of Jinn's CI for the operator; `yarn skill:check` (passes:
+    the verb's help changed, its name and summary did not);
+  - each rule was broken once on purpose and a test caught it: the
+    migration's one-owner check (3 unit tests and the hermetic test failed),
+    the boot check's owner besides the Kernel (2 and 1), the Safe the Kernel
+    does not own (1 unit test), the empty agent id (1), the check after the
+    swap (1).
+
+  Not run: the daemon's boot itself (the tests call the check it runs on
+  each Safe, and the typecheck covers the wiring), the CLI verb as a
+  command, and the loop with a hardware key.
 
 **The loop's bytecode fixture.**
 `operator/test/_support/fixtures/tpm-sign-aa-code.json` holds the
@@ -607,8 +687,11 @@ service Safe or the agent NFT, or is an enabled module of that Safe (patch
 `jinn.attestationKey = <EOA>` under the agent's ERC-8004 identity (once;
 `readAttestationKey` reads it back for a verifier). Its compromise forges
 attestations — a reputational risk — but moves no funds and no rights;
-those sit behind the hardware key and the mandate. Verified in the Anvil
-loop: the check refuses before the Safe / NFT move and passes after, and
+those sit behind the hardware key and the mandate. That holds within what
+the checks read: what the EOA could have planted while it was the Safe's
+only owner is not among it (above, "What the checks do not read").
+Verified in the Anvil loop: the check refuses before the Safe / NFT move
+and passes after, and
 the binding is published through agent-signer once, then left alone. The
 stronger form — P-256 as a second `signature.algo` in Jinn's documents,
 signed by a separate hardware key — changes Jinn's verifiers and is a

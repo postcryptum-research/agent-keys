@@ -1,0 +1,580 @@
+From cae6da4a9ece07cf4d263b27242fc9d896555ed7 Mon Sep 17 00:00:00 2001
+From: agent-keys <noreply@agent-keys.invalid>
+Date: Tue, 1 Dec 2026 11:56:42 +0000
+Subject: [PATCH] fix(operator): a Safe's one owner is the EOA before the
+ handover and the Kernel after it
+
+The migration's precondition was threshold 1 and the agent EOA or the Kernel among the owners;
+the boot check read isOwner(agentEoa) only. A Safe with owners [agent EOA, X] and threshold 1
+passed both: swapOwner left [Kernel, X], and X alone signs any execTransaction, outside the
+Kernel's mandate and past SafeNonceAssert. The fleet identity Safe had no check at boot that the
+Kernel owns it at all: the daemon builds no broadcaster on it. Issue #284 in the agent-keys
+repository, item 1.
+
+- signer/migrate.ts: preflight refuses a Safe whose owners are not exactly [agent EOA], or
+  [Kernel] on a re-run that finds it handed over, before any Safe changes hands and again right
+  before its own handover, in a dry run too; nothing is sent. migrationTargets takes an empty
+  agent id or IdentityRegistry from the fleet state as none, as the daemon reads it elsewhere
+  (`agentId && identityRegistryAddress`), never as agent id 0 (#284, item 3). The header names
+  what the checks do not read: what the EOA could have planted while it was the only owner.
+- signer/attestation.ts: assertAgentEoaHasNoAuthority takes the Kernel and reads getOwners():
+  the EOA as an owner is refused as before; otherwise a Safe whose owners are not exactly
+  [Kernel] is refused, by name, with the owner's root operation that clears it (removeOwner), or
+  as a Safe the Kernel does not own. The migration's last step and the daemon's boot run it for
+  every Safe the migration hands over, the fleet identity Safe included. With one owner the
+  Safe's threshold can only be 1.
+- main.ts: the boot check passes the Kernel (config.signer.account).
+- cli/commands/signer-migrate.ts: the help says that each Safe must have one owner.
+- tests: unit (an owner besides the EOA or the Kernel, in either order, refused in a run and a
+  dry run with nothing sent; an owner added during the run refused by the last step after the
+  swap, and the re-run refuses before sending; a second owner on the fleet identity Safe refused
+  while the service Safe is the EOA's; the boot check refuses an owner besides the Kernel and a
+  Safe the Kernel does not own; an empty agent id is none). Hermetic, on Safe 1.3.0's own
+  bytecode: a Safe with a second owner is refused and nothing changes hands; swapped by hand,
+  that owner alone pays out of the Safe, and the check and a re-run refuse it. The full loop
+  passes the Kernel to its checks. Each rule was broken once on purpose and a test caught it.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ operator/src/cli/commands/signer-migrate.ts   |  5 ++
+ operator/src/main.ts                          |  3 +-
+ operator/src/signer/attestation.ts            | 43 ++++++++++++----
+ operator/src/signer/migrate.ts                | 39 ++++++++++----
+ .../hermetic/full-loop-kernel-owner.test.ts   |  4 +-
+ .../hermetic/signer-migrate-refusals.test.ts  | 44 +++++++++++++++-
+ operator/test/signer/attestation.test.ts      | 51 +++++++++++++------
+ operator/test/signer/migrate.test.ts          | 47 ++++++++++++++++-
+ 8 files changed, 193 insertions(+), 43 deletions(-)
+
+diff --git a/operator/src/cli/commands/signer-migrate.ts b/operator/src/cli/commands/signer-migrate.ts
+index eee4a7afc..bf4d7506c 100644
+--- a/operator/src/cli/commands/signer-migrate.ts
++++ b/operator/src/cli/commands/signer-migrate.ts
+@@ -172,6 +172,11 @@ from the EntryPoint (the Kernel's, successful, under the agent permission)
+ and refuses without it. With an identity, the attestation key above is the
+ Kernel's proof and no --agent-proof is needed.
+ 
++Each Safe must have one owner, the agent EOA (the Kernel once handed over),
++and threshold 1. swapOwner replaces the EOA and leaves every other owner, who
++would go on signing the Safe's transactions outside the Kernel's mandate: a
++Safe with another owner is refused, and nothing changes hands.
++
+ The Safe's modules are read first: a module runs any call from the Safe
+ without an owner signing, and the handover does not remove it. While the
+ agent EOA is an enabled module the command refuses; every other enabled
+diff --git a/operator/src/main.ts b/operator/src/main.ts
+index fd13d3711..f357bf52d 100644
+--- a/operator/src/main.ts
++++ b/operator/src/main.ts
+@@ -1465,9 +1465,10 @@ export async function main(): Promise<DaemonStartupInfo | SetupHaltedInfo | void
+       { safeAddress, agentId, identityRegistry: identityRegistryAddress },
+       await earningStore.load(NETWORK_CHAIN),
+     );
++    // Each is the Kernel's alone (the fleet identity Safe too, which has no broadcaster to check it).
+     for (const target of agentSafes) {
+       const { otherSafeModules, guard } = await assertAgentEoaHasNoAuthority({
+-        publicClient: agentClients.publicClient, agentEoa: agentEoaAddress,
++        publicClient: agentClients.publicClient, agentEoa: agentEoaAddress, kernel: config.signer.account as `0x${string}`,
+         safeAddress: target.safeAddress, safeName: `${target.label} Safe`,
+         ...(target.identityRegistry !== undefined && target.agentId !== undefined
+           ? { identityRegistry: target.identityRegistry, agentId: target.agentId }
+diff --git a/operator/src/signer/attestation.ts b/operator/src/signer/attestation.ts
+index 15ba16e13..ab571741c 100644
+--- a/operator/src/signer/attestation.ts
++++ b/operator/src/signer/attestation.ts
+@@ -14,8 +14,9 @@
+ //     hands over (the service Safe, and the fleet identity Safe when it is another) or the agent
+ //     NFT (an unfinished migration), or is an enabled module of such a Safe: a module runs any
+ //     call from the Safe with no owner's signature, and `swapOwner` does not remove it. It also
+-//     refuses a guard that is not one of the Safe's modules, and a fallback handler other than
+-//     Safe's own (`readSafeGuardAndHandler`);
++//     refuses such a Safe while its owners are not exactly the Kernel (another owner signs the
++//     Safe's transactions outside the Kernel's mandate), a guard that is not one of the Safe's
++//     modules, and a fallback handler other than Safe's own (`readSafeGuardAndHandler`);
+ //   - `ensureAttestationKeyBinding` has the Kernel publish, under the agent's ERC-8004 identity,
+ //     which address signs its documents (`jinn.attestationKey`), so a verifier can bind a
+ //     document signer to the agent on-chain.
+@@ -29,7 +30,7 @@ export const ATTESTATION_KEY_METADATA = 'jinn.attestationKey';
+ 
+ const SENTINEL_MODULES = '0x0000000000000000000000000000000000000001' as Address;
+ const SAFE_ABI = parseAbi([
+-  'function isOwner(address owner) view returns (bool)',
++  'function getOwners() view returns (address[])',
+   'function isModuleEnabled(address module) view returns (bool)',
+   'function getModulesPaginated(address start, uint256 pageSize) view returns (address[] array, address next)',
+   'function VERSION() view returns (string)',
+@@ -149,14 +150,17 @@ export async function readSafeGuardAndHandler(input: {
+ 
+ /**
+  * Refuse while the agent EOA still has on-chain authority over the Safe (as an owner or as an
+- * enabled module) or over the agent NFT, and while the Safe has a guard or a fallback handler
+- * this setup refuses (`readSafeGuardAndHandler`). Resolves with the Safe's other enabled modules
+- * and its guard: each module has a module's full power over the Safe, so the caller shows them
+- * for the operator's review, and the guard, when there is one, is one of them.
++ * enabled module) or over the agent NFT, while the Safe's owners are not exactly the Kernel, and
++ * while the Safe has a guard or a fallback handler this setup refuses (`readSafeGuardAndHandler`).
++ * Resolves with the Safe's other enabled modules and its guard: each module has a module's full
++ * power over the Safe, so the caller shows them for the operator's review, and the guard, when
++ * there is one, is one of them.
+  */
+ export async function assertAgentEoaHasNoAuthority(input: {
+   readonly publicClient: Reader & Pick<PublicClient, 'getStorageAt'>;
+   readonly agentEoa: Address;
++  /** The Kernel account: once the Safe is handed over, its one owner. */
++  readonly kernel: Address;
+   readonly safeAddress: Address;
+   /** What the errors call the Safe: `service Safe` (the default) or `fleet identity Safe`. */
+   readonly safeName?: string;
+@@ -164,11 +168,13 @@ export async function assertAgentEoaHasNoAuthority(input: {
+   readonly agentId?: bigint;
+ }): Promise<{ readonly otherSafeModules: readonly Address[]; readonly guard: Address }> {
+   const safeName = input.safeName ?? 'service Safe';
++  const kernel = getAddress(input.kernel);
+   const problems: string[] = [];
+-  const safeOwner = await input.publicClient.readContract({
+-    address: input.safeAddress, abi: SAFE_ABI, functionName: 'isOwner', args: [input.agentEoa],
+-  });
+-  if (safeOwner) problems.push(`it is still an owner of the ${safeName} ${input.safeAddress} (swapOwner it out)`);
++  const owners = (await input.publicClient.readContract({
++    address: input.safeAddress, abi: SAFE_ABI, functionName: 'getOwners',
++  })).map((owner) => getAddress(owner));
++  const eoaOwns = owners.includes(getAddress(input.agentEoa));
++  if (eoaOwns) problems.push(`it is still an owner of the ${safeName} ${input.safeAddress} (swapOwner it out)`);
+   const modules = await readSafeModuleAuthority(input);
+   if (modules.agentEoaIsModule) {
+     problems.push(
+@@ -192,6 +198,21 @@ export async function assertAgentEoaHasNoAuthority(input: {
+       + `Kernel account owns the agent, but ${problems.join('; ')}`,
+     );
+   }
++  // The Kernel alone: any other owner signs the Safe's transactions outside the Kernel's mandate
++  // and past SafeNonceAssert. With one owner the Safe's threshold is 1.
++  if (!eoaOwns && !owners.includes(kernel)) {
++    refusals.push(
++      `signer: the Kernel ${kernel} is not an owner of the ${safeName} ${input.safeAddress} (its owners: ${owners.join(', ')}): `
++      + 'every Safe jinn signer-migrate hands over is the Kernel\'s alone',
++    );
++  } else if (!eoaOwns && owners.length > 1) {
++    refusals.push(
++      `signer: the ${safeName} ${input.safeAddress} has owners besides the Kernel ${kernel}: `
++      + `${owners.filter((owner) => owner !== kernel).join(', ')}. Each signs the Safe's transactions outside the Kernel's `
++      + 'mandate. The owner removes each with a root operation (Safe.removeOwner(prevOwner, owner, 1), a transaction of '
++      + 'the Safe from the Kernel, signed with the owner key on the root path: agent-signer op send --root)',
++    );
++  }
+   if (safe.problems.length > 0) {
+     refusals.push(
+       `signer: the ${safeName} ${input.safeAddress} ${safe.problems.join('; ')}. The owner clears it with a root `
+diff --git a/operator/src/signer/migrate.ts b/operator/src/signer/migrate.ts
+index f584cf244..44b93656d 100644
+--- a/operator/src/signer/migrate.ts
++++ b/operator/src/signer/migrate.ts
+@@ -41,16 +41,23 @@
+ //   6. safe-owner             the agent EOA swaps itself out of the Safe for the Kernel
+ //                             (Safe.execTransaction(swapOwner) with a pre-validated signature);
+ //   7. eoa-has-no-authority   final check: the EOA owns neither the Safe nor the NFT and is not
+-//                             a module of the Safe, and the Safe's guard and handler still pass.
++//                             a module of the Safe, the Safe's one owner is the Kernel, and the
++//                             Safe's guard and handler still pass.
+ //
+ // Steps 0-5 precede the swap on purpose: the Safe is never handed to an address that cannot
+ // operate it. Without an ERC-8004 identity steps 1, 4 and 5 do not apply, and step 3 is the
+ // proof that the Kernel signs.
+ //
+-// Steps 0-3, with the Safe's owners and threshold and the agent NFT's owner, only read the chain
+-// and refuse (`preflight`). With two Safes, `migrateTargets` runs them for both before the first
+-// changes hands, so a refusal on the second comes while the first is still the EOA's; each Safe's
+-// migration runs them again right before its own handover.
++// Steps 0-3, with the Safe's owners (exactly the EOA, or the Kernel on a re-run) and threshold and
++// the agent NFT's owner, only read the chain and refuse (`preflight`). With two Safes,
++// `migrateTargets` runs them for both before the first changes hands, so a refusal on the second
++// comes while the first is still the EOA's; each Safe's migration runs them again right before
++// its own handover.
++//
++// Not read: what the EOA could have planted while it was the Safe's only owner, by a
++// delegatecall of the Safe (a changed singleton, an owner or a module written into the Safe's
++// mappings without being linked into its lists), or by its transactions (ERC-20 allowances from
++// the Safe).
+ import { readFileSync } from 'node:fs';
+ import { dirname, resolve } from 'node:path';
+ 
+@@ -445,7 +452,8 @@ export interface MigrationTarget {
+  *
+  * A Safe's identity is its agent id and its IdentityRegistry together, or neither: with one of
+  * the two missing it is refused, not taken as a Safe without an identity, which would skip the
+- * owner's grant, the agent NFT and the attestation key.
++ * owner's grant, the agent NFT and the attestation key. An empty string is no value, as the
++ * daemon reads the fleet state (`agentId && identityRegistryAddress`), and never agent id 0.
+  */
+ export function migrationTargets(
+   service: { readonly safeAddress: string; readonly agentId: string | null; readonly identityRegistry: string | null },
+@@ -455,7 +463,8 @@ export function migrationTargets(
+     readonly fleet_identity_registry?: string | null;
+   },
+ ): readonly MigrationTarget[] {
+-  const target = (label: MigrationTarget['label'], safe: string, agentId: string | null, registry: string | null): MigrationTarget => {
++  const target = (label: MigrationTarget['label'], safe: string, givenAgentId: string | null, givenRegistry: string | null): MigrationTarget => {
++    const [agentId, registry] = [givenAgentId || null, givenRegistry || null];
+     if ((agentId === null) !== (registry === null)) {
+       throw new Error(
+         `the fleet state gives the ${label} Safe ${getAddress(safe)} ${agentId === null
+@@ -526,12 +535,22 @@ async function preflight(input: MigrationInput): Promise<Preflight> {
+     : undefined;
+   const steps: MigrationStep[] = [];
+ 
+-  // Preconditions: a 1/1 Safe owned by the EOA (or already by the Kernel).
++  // Preconditions: a 1/1 Safe whose one owner is the EOA (or already the Kernel).
+   const owners = (await pc.readContract({ address: safe, abi: SAFE_ABI, functionName: 'getOwners' })).map((o) => getAddress(o));
+   const threshold = await pc.readContract({ address: safe, abi: SAFE_ABI, functionName: 'getThreshold' });
+   if (!owners.includes(eoa) && !owners.includes(kernel)) {
+     throw new Error(`the Safe ${safe} is owned by neither the agent EOA ${eoa} nor the Kernel ${kernel}: ${owners.join(', ')}`);
+   }
++  // swapOwner replaces the EOA and leaves every other owner, who would go on signing the Safe's
++  // transactions outside the Kernel's mandate.
++  if (owners.length !== 1) {
++    throw new Error(
++      `the Safe ${safe} has ${owners.length} owners (${owners.join(', ')}): this migration hands over a Safe whose one owner is `
++      + `the agent EOA ${eoa} (the Kernel ${kernel} once handed over), since swapOwner leaves every other owner, and each signs `
++      + 'the Safe\'s transactions outside the Kernel\'s mandate. Nothing was changed. Remove the others first '
++      + '(Safe.removeOwner(prevOwner, owner, 1), a transaction of the Safe by its current owner), then re-run',
++    );
++  }
+   if (threshold !== 1n) throw new Error(`the Safe ${safe} has threshold ${threshold}; this migration handles 1/1 Safes only`);
+ 
+   // 0. Who else holds the Safe: its modules. Read before anything changes hands, in a dry run too.
+@@ -696,10 +715,10 @@ export async function migrateToKernelOwner(input: MigrationInput): Promise<reado
+     steps.push({ step: 'safe-owner', status: 'done', txHash });
+   }
+ 
+-  // 7. Nothing left with the EOA but document signing.
++  // 7. Nothing left with the EOA but document signing, and the Kernel the Safe's one owner.
+   if (!input.dryRun) {
+     await assertAgentEoaHasNoAuthority({
+-      publicClient: pc, agentEoa: eoa, safeAddress: safe,
++      publicClient: pc, agentEoa: eoa, kernel, safeAddress: safe,
+       ...(identity === undefined ? {} : { identityRegistry: identity.registry, agentId: identity.agentId }),
+     });
+     steps.push({ step: 'eoa-has-no-authority', status: 'checked' });
+diff --git a/operator/test/hermetic/full-loop-kernel-owner.test.ts b/operator/test/hermetic/full-loop-kernel-owner.test.ts
+index 9840145de..0710ba7da 100644
+--- a/operator/test/hermetic/full-loop-kernel-owner.test.ts
++++ b/operator/test/hermetic/full-loop-kernel-owner.test.ts
+@@ -208,7 +208,7 @@ describeMaybe('hermetic daemon solution loop, Safe owned by a hardware-signed Ke
+         // ── The operator changes hands: `jinn signer-migrate` (src/signer/migrate.ts) ──────
+         // Before the migration the daemon refuses a signer: the EOA still owns the Safe.
+         await expect(assertAgentEoaHasNoAuthority({
+-          publicClient: fixture.publicClient, agentEoa: operator.agentAddress, safeAddress: operator.safeAddress,
++          publicClient: fixture.publicClient, agentEoa: operator.agentAddress, kernel, safeAddress: operator.safeAddress,
+         })).rejects.toThrow(/still an owner of the service Safe/);
+         const minted = await fixture.publicClient.getLogs({
+           address: IDENTITY_REGISTRY, event: IDENTITY_ABI[0], args: { to: operator.agentAddress }, fromBlock: 0n,
+@@ -256,7 +256,7 @@ describeMaybe('hermetic daemon solution loop, Safe owned by a hardware-signed Ke
+         await expect(readSafeGuardAndHandler({ publicClient: fixture.publicClient, safeAddress: operator.fleetSafeAddress! }))
+           .resolves.toEqual({ guard: zeroAddress, fallbackHandler: EIP155_HANDLER_1_3_0, problems: [] });
+         await expect(assertAgentEoaHasNoAuthority({
+-          publicClient: fixture.publicClient, agentEoa: operator.agentAddress, safeAddress: operator.fleetSafeAddress!, safeName: 'fleet identity Safe',
++          publicClient: fixture.publicClient, agentEoa: operator.agentAddress, kernel, safeAddress: operator.fleetSafeAddress!, safeName: 'fleet identity Safe',
+         })).rejects.toThrow(`still an owner of the fleet identity Safe ${operator.fleetSafeAddress}`);
+         // The Safe's standing approval on the IdentityRegistry is the owner's to give: without
+         // it the migration changes nothing and names the owner's command.
+diff --git a/operator/test/hermetic/signer-migrate-refusals.test.ts b/operator/test/hermetic/signer-migrate-refusals.test.ts
+index 50e6586c7..b939dcabe 100644
+--- a/operator/test/hermetic/signer-migrate-refusals.test.ts
++++ b/operator/test/hermetic/signer-migrate-refusals.test.ts
+@@ -11,6 +11,9 @@
+  *   - the migration refuses while the agent EOA is an enabled module, and nothing changes hands;
+  *   - after a swap done by hand the former owner still moves value out of the Safe, and neither
+  *     the check nor a re-run of the migration reports that Safe as handed over;
++ *   - a Safe with an owner besides the agent EOA is refused, and nothing changes hands: swapOwner
++ *     leaves that owner, which then still moves value out of the Safe alone, and the check and a
++ *     re-run refuse the Safe so handed over;
+  *   - every other module is listed for review, across pages (Safe 1.3.0 returns the following
+  *     page's first module as `next`);
+  *   - a guard, read from the Safe's guard slot, is refused unless it is also an enabled module (as
+@@ -85,6 +88,7 @@ const SAFE_ABI = parseAbi([
+   'function isOwner(address owner) view returns (bool)',
+   'function isModuleEnabled(address module) view returns (bool)',
+   'function enableModule(address module)',
++  'function addOwnerWithThreshold(address owner, uint256 _threshold)',
+   'function setGuard(address guard)',
+   'function swapOwner(address prevOwner, address oldOwner, address newOwner)',
+   'function execTransaction(address to, uint256 value, bytes data, uint8 operation, uint256 safeTxGas, uint256 baseGas, uint256 gasPrice, address gasToken, address refundReceiver, bytes signatures) payable returns (bool)',
+@@ -215,11 +219,47 @@ describeMaybe('signer-migrate on a real Safe: what it refuses before anything ch
+     }));
+     expect(await publicClient.getBalance({ address: payee })).toBe(parseEther('0.25'));
+ 
+-    await expect(assertAgentEoaHasNoAuthority({ publicClient, agentEoa: eoa, safeAddress: safe }))
++    await expect(assertAgentEoaHasNoAuthority({ publicClient, agentEoa: eoa, kernel, safeAddress: safe }))
+       .rejects.toThrow(/still an enabled module of the service Safe/);
+     await expect(migrateToKernelOwner(migration(safe))).rejects.toThrow(/is an enabled module of the Safe/);
+   });
+ 
++  // #284: swapOwner replaces the EOA and leaves every other owner.
++  it('refuses a Safe with an owner besides the agent EOA, and nothing changes hands; swapped by hand, that owner alone still moves value out of the Safe', async () => {
++    const safe = await newSafe();
++    const other = privateKeyToAccount(generatePrivateKey());
++    await safeAdmin(safe, encodeFunctionData({ abi: SAFE_ABI, functionName: 'addOwnerWithThreshold', args: [other.address, 1n] }));
++    // The Safe lists the newest owner first.
++    expect(await ownersOf(safe)).toEqual([other.address, eoa]);
++
++    const sentBefore = await publicClient.getTransactionCount({ address: eoa });
++    for (const dryRun of [true, false]) {
++      await expect(migrateToKernelOwner({ ...migration(safe), dryRun }))
++        .rejects.toThrow(`the Safe ${safe} has 2 owners (${other.address}, ${eoa}): this migration hands over a Safe whose one owner is the agent EOA`);
++    }
++    expect(await ownersOf(safe)).toEqual([other.address, eoa]);
++    expect(await publicClient.getTransactionCount({ address: eoa })).toBe(sentBefore);
++    expect(kernelSend).not.toHaveBeenCalled();
++
++    // What the refusal keeps from happening: the swap leaves the other owner, which signs alone.
++    await safeAdmin(safe, encodeFunctionData({ abi: SAFE_ABI, functionName: 'swapOwner', args: [other.address, eoa, kernel] }));
++    expect(await ownersOf(safe)).toEqual([other.address, kernel]);
++    await anvil.setBalance(safe, parseEther('1'));
++    await anvil.setBalance(other.address, parseEther('1'));
++    const payee = fresh();
++    const otherWallet = createWalletClient({ account: other, chain: base, transport: http(anvil.rpcUrl) });
++    const signature = `0x${other.address.slice(2).toLowerCase().padStart(64, '0')}${'0'.repeat(64)}01` as Hex;
++    await mined(await otherWallet.writeContract({
++      account: other, chain: base, address: safe, abi: SAFE_ABI, functionName: 'execTransaction',
++      args: [payee, parseEther('0.25'), '0x', 0, 0n, 0n, 0n, zeroAddress, zeroAddress, signature],
++    }));
++    expect(await publicClient.getBalance({ address: payee })).toBe(parseEther('0.25'));
++
++    await expect(assertAgentEoaHasNoAuthority({ publicClient, agentEoa: eoa, kernel, safeAddress: safe }))
++      .rejects.toThrow(`the service Safe ${safe} has owners besides the Kernel ${kernel}: ${other.address}`);
++    await expect(migrateToKernelOwner(migration(safe))).rejects.toThrow(`the Safe ${safe} has 2 owners (${other.address}, ${kernel})`);
++  });
++
+   it('lists every other module of the Safe for review, across pages', async () => {
+     const safe = await newSafe();
+     const enabled = [fresh(), fresh(), fresh()];
+@@ -254,7 +294,7 @@ describeMaybe('signer-migrate on a real Safe: what it refuses before anything ch
+     expect(kernelSend).not.toHaveBeenCalled();
+     // After a swap done by hand the boot check refuses it as well, and names the owner's way out.
+     await safeAdmin(safe, encodeFunctionData({ abi: SAFE_ABI, functionName: 'swapOwner', args: [SENTINEL, eoa, kernel] }));
+-    await expect(assertAgentEoaHasNoAuthority({ publicClient, agentEoa: eoa, safeAddress: safe }))
++    await expect(assertAgentEoaHasNoAuthority({ publicClient, agentEoa: eoa, kernel, safeAddress: safe }))
+       .rejects.toThrow(/the service Safe .* has guard .*The owner clears it with a root operation/);
+ 
+     // As stOLAS sets its guard: an enabled module as well. The migration passes it and names it.
+diff --git a/operator/test/signer/attestation.test.ts b/operator/test/signer/attestation.test.ts
+index ce52327b7..184ea59f4 100644
+--- a/operator/test/signer/attestation.test.ts
++++ b/operator/test/signer/attestation.test.ts
+@@ -1,6 +1,7 @@
+ // Off-chain signing under a Kernel owner: the keystore agent EOA may only attest (no Safe, as an
+-// owner or as a module, and no agent NFT), the Safe carries no guard and no fallback handler this
+-// setup did not choose, and the Kernel publishes the EOA as the agent's attestation key, once.
++// owner or as a module, and no agent NFT), the Kernel is the Safe's one owner, the Safe carries
++// no guard and no fallback handler this setup did not choose, and the Kernel publishes the EOA as
++// the agent's attestation key, once.
+ import { describe, expect, it, vi } from 'vitest';
+ import { decodeFunctionData, getAddress, parseAbi, type Address, type Hex } from 'viem';
+ 
+@@ -45,14 +46,15 @@ const CANONICAL_HANDLER = '0xf48f2B2d2a534e402487b3ee7C18c33Aec0Fe5e4' as Addres
+ const EIP155_HANDLER = '0x017062a1dE2FE6b99BE3d9d37841FeD19F573804' as Address;
+ const OTHER = getAddress(`0x${'0'.repeat(38)}b1`);
+ 
++/** `safeOwner`: the EOA owns the Safe, else the Kernel does; `owners`, given, are the Safe's owners instead. */
+ function chain(state: {
+   safeOwner: boolean; nftOwner: Address; metadata: Hex; modules?: readonly Address[]; safeVersion?: '1.3.0' | '1.4.1';
+-  guard?: Address; handler?: Address; version?: string;
++  guard?: Address; handler?: Address; version?: string; owners?: readonly Address[];
+ }) {
+   const word = (address: Address | undefined) => (address === undefined ? undefined : `0x${address.slice(2).toLowerCase().padStart(64, '0')}`);
+   return {
+     async readContract(args: { functionName: string; args: readonly unknown[] }) {
+-      if (args.functionName === 'isOwner') return state.safeOwner && args.args[0] === EOA;
++      if (args.functionName === 'getOwners') return state.owners ?? (state.safeOwner ? [EOA] : [KERNEL]);
+       if (args.functionName === 'isModuleEnabled') return (state.modules ?? []).includes(args.args[0] as Address);
+       if (args.functionName === 'getModulesPaginated') {
+         return modulesPage(state.safeVersion ?? '1.3.0', state.modules ?? [], args.args[0] as Address, args.args[1] as bigint);
+@@ -80,32 +82,51 @@ describe('assertAgentEoaHasNoAuthority', () => {
+ 
+   it('refuses while the EOA still owns the Safe or the agent NFT', async () => {
+     await expect(assertAgentEoaHasNoAuthority({
+-      publicClient: chain({ safeOwner: true, nftOwner: KERNEL, metadata: '0x' }) as never, agentEoa: EOA, safeAddress: SAFE, ...identity,
++      publicClient: chain({ safeOwner: true, nftOwner: KERNEL, metadata: '0x' }) as never, agentEoa: EOA, kernel: KERNEL, safeAddress: SAFE, ...identity,
+     })).rejects.toThrow(/still an owner of the service Safe/);
+     await expect(assertAgentEoaHasNoAuthority({
+-      publicClient: chain({ safeOwner: false, nftOwner: EOA, metadata: '0x' }) as never, agentEoa: EOA, safeAddress: SAFE, ...identity,
++      publicClient: chain({ safeOwner: false, nftOwner: EOA, metadata: '0x' }) as never, agentEoa: EOA, kernel: KERNEL, safeAddress: SAFE, ...identity,
+     })).rejects.toThrow(/still owns agent NFT 7/);
+   });
+ 
+   it('passes once the Kernel owns both', async () => {
+     await expect(assertAgentEoaHasNoAuthority({
+-      publicClient: chain({ safeOwner: false, nftOwner: KERNEL, metadata: '0x' }) as never, agentEoa: EOA, safeAddress: SAFE, ...identity,
++      publicClient: chain({ safeOwner: false, nftOwner: KERNEL, metadata: '0x' }) as never, agentEoa: EOA, kernel: KERNEL, safeAddress: SAFE, ...identity,
+     })).resolves.toEqual({ otherSafeModules: [], guard: ZERO });
+   });
+ 
++  // #284: an owner besides the Kernel signs the Safe's transactions outside its mandate, and the
++  // fleet identity Safe has no broadcaster that checks the Kernel owns it.
++  it('refuses a Safe whose owners are not exactly the Kernel: another owner beside it, or no Kernel at all', async () => {
++    const refusal = (owners: Address[]) => assertAgentEoaHasNoAuthority({
++      publicClient: chain({ safeOwner: false, nftOwner: KERNEL, metadata: '0x', owners }) as never,
++      agentEoa: EOA, kernel: KERNEL, safeAddress: SAFE, safeName: 'fleet identity Safe', ...identity,
++    }).then(() => undefined, (e: Error) => e.message);
++    for (const owners of [[KERNEL, OTHER], [OTHER, KERNEL]]) {
++      const besides = await refusal(owners);
++      expect(besides).toContain(`the fleet identity Safe ${SAFE} has owners besides the Kernel ${KERNEL}: ${OTHER}. Each signs the Safe's transactions outside the Kernel's mandate`);
++      expect(besides).toContain('Safe.removeOwner(prevOwner, owner, 1)');
++    }
++    expect(await refusal([OTHER])).toContain(`the Kernel ${KERNEL} is not an owner of the fleet identity Safe ${SAFE} (its owners: ${OTHER})`);
++    // The EOA as an owner is refused as such, whoever else owns the Safe.
++    const withEoa = await refusal([EOA, KERNEL]);
++    expect(withEoa).toContain(`still an owner of the fleet identity Safe ${SAFE}`);
++    expect(withEoa).not.toContain('besides the Kernel');
++  });
++
+   // A module is not an owner and swapOwner does not remove it: the former owner would still run
+   // any call from the Safe (the internal audit of 2026-11-28, finding AK-2026-11-28-02).
+   it('refuses while the EOA is an enabled module of the Safe, though it owns neither the Safe nor the NFT', async () => {
+     await expect(assertAgentEoaHasNoAuthority({
+       publicClient: chain({ safeOwner: false, nftOwner: KERNEL, metadata: '0x', modules: [MODULES[0]!, EOA] }) as never,
+-      agentEoa: EOA, safeAddress: SAFE, ...identity,
++      agentEoa: EOA, kernel: KERNEL, safeAddress: SAFE, ...identity,
+     })).rejects.toThrow(/still an enabled module of the service Safe/);
+   });
+ 
+   // The boot check reads the fleet identity Safe as well, which the migration also hands over.
+   it('names the Safe it reads: the fleet identity Safe is refused as such', async () => {
+     const read = (state: Parameters<typeof chain>[0]) => assertAgentEoaHasNoAuthority({
+-      publicClient: chain(state) as never, agentEoa: EOA, safeAddress: SAFE, safeName: 'fleet identity Safe', ...identity,
++      publicClient: chain(state) as never, agentEoa: EOA, kernel: KERNEL, safeAddress: SAFE, safeName: 'fleet identity Safe', ...identity,
+     });
+     await expect(read({ safeOwner: true, nftOwner: KERNEL, metadata: '0x' }))
+       .rejects.toThrow(`still an owner of the fleet identity Safe ${SAFE}`);
+@@ -116,7 +137,7 @@ describe('assertAgentEoaHasNoAuthority', () => {
+   it('passes with other modules enabled, and names each of them', async () => {
+     await expect(assertAgentEoaHasNoAuthority({
+       publicClient: chain({ safeOwner: false, nftOwner: KERNEL, metadata: '0x', modules: MODULES }) as never,
+-      agentEoa: EOA, safeAddress: SAFE, ...identity,
++      agentEoa: EOA, kernel: KERNEL, safeAddress: SAFE, ...identity,
+     })).resolves.toEqual({ otherSafeModules: MODULES, guard: ZERO });
+   });
+ 
+@@ -124,7 +145,7 @@ describe('assertAgentEoaHasNoAuthority', () => {
+   it('refuses a guard that is not one of the Safe\'s modules: the owner clears it with a root operation', async () => {
+     const refusal = await assertAgentEoaHasNoAuthority({
+       publicClient: chain({ safeOwner: false, nftOwner: KERNEL, metadata: '0x', modules: MODULES, guard: OTHER }) as never,
+-      agentEoa: EOA, safeAddress: SAFE, safeName: 'fleet identity Safe', ...identity,
++      agentEoa: EOA, kernel: KERNEL, safeAddress: SAFE, safeName: 'fleet identity Safe', ...identity,
+     }).then(() => undefined, (e: Error) => e.message);
+     expect(refusal).toContain(`the fleet identity Safe ${SAFE} has guard ${OTHER}: a guard can veto every transaction of the Safe`);
+     expect(refusal).toContain(`setGuard(${ZERO})`);
+@@ -135,7 +156,7 @@ describe('assertAgentEoaHasNoAuthority', () => {
+   it('takes a guard that is an enabled module of the Safe as that module, for review', async () => {
+     await expect(assertAgentEoaHasNoAuthority({
+       publicClient: chain({ safeOwner: false, nftOwner: KERNEL, metadata: '0x', modules: MODULES, guard: MODULES[2] }) as never,
+-      agentEoa: EOA, safeAddress: SAFE, ...identity,
++      agentEoa: EOA, kernel: KERNEL, safeAddress: SAFE, ...identity,
+     })).resolves.toEqual({ otherSafeModules: MODULES, guard: MODULES[2] });
+   });
+ 
+@@ -143,14 +164,14 @@ describe('assertAgentEoaHasNoAuthority', () => {
+   it('passes no fallback handler and either deployment of Safe\'s CompatibilityFallbackHandler 1.3.0', async () => {
+     for (const handler of [undefined, ZERO, CANONICAL_HANDLER, EIP155_HANDLER]) {
+       await expect(assertAgentEoaHasNoAuthority({
+-        publicClient: chain({ safeOwner: false, nftOwner: KERNEL, metadata: '0x', handler }) as never, agentEoa: EOA, safeAddress: SAFE, ...identity,
++        publicClient: chain({ safeOwner: false, nftOwner: KERNEL, metadata: '0x', handler }) as never, agentEoa: EOA, kernel: KERNEL, safeAddress: SAFE, ...identity,
+       })).resolves.toEqual({ otherSafeModules: [], guard: ZERO });
+     }
+   });
+ 
+   it('refuses any other fallback handler, and a handler of a Safe version it has no record of', async () => {
+     const refusal = (state: Partial<Parameters<typeof chain>[0]>) => assertAgentEoaHasNoAuthority({
+-      publicClient: chain({ safeOwner: false, nftOwner: KERNEL, metadata: '0x', ...state }) as never, agentEoa: EOA, safeAddress: SAFE, ...identity,
++      publicClient: chain({ safeOwner: false, nftOwner: KERNEL, metadata: '0x', ...state }) as never, agentEoa: EOA, kernel: KERNEL, safeAddress: SAFE, ...identity,
+     }).then(() => undefined, (e: Error) => e.message);
+     const other = await refusal({ handler: OTHER });
+     expect(other).toContain(
+@@ -166,7 +187,7 @@ describe('assertAgentEoaHasNoAuthority', () => {
+   it('names every refusal at once: the EOA\'s authority and the Safe\'s guard and handler', async () => {
+     const refusal = await assertAgentEoaHasNoAuthority({
+       publicClient: chain({ safeOwner: true, nftOwner: KERNEL, metadata: '0x', guard: OTHER, handler: OTHER }) as never,
+-      agentEoa: EOA, safeAddress: SAFE, ...identity,
++      agentEoa: EOA, kernel: KERNEL, safeAddress: SAFE, ...identity,
+     }).then(() => undefined, (e: Error) => e.message);
+     expect(refusal).toContain('still an owner of the service Safe');
+     expect(refusal).toContain(`has guard ${OTHER}`);
+diff --git a/operator/test/signer/migrate.test.ts b/operator/test/signer/migrate.test.ts
+index 2c36859c2..e84dd242f 100644
+--- a/operator/test/signer/migrate.test.ts
++++ b/operator/test/signer/migrate.test.ts
+@@ -124,8 +124,10 @@ function setup(chain: {
+     const call = decodeFunctionData({ abi: CALLS, data: tx.data });
+     sent.push(`eoa:${call.functionName}${tx.to === FLEET_SAFE ? '(fleet)' : ''}`);
+     if (call.functionName === 'transferFrom') state.identity!.nftOwner = KERNEL;
+-    if (call.functionName === 'execTransaction' && tx.to === FLEET_SAFE) fleetState.owners = [KERNEL];
+-    else if (call.functionName === 'execTransaction') state.owners = [KERNEL];
++    // swapOwner(EOA -> Kernel): every other owner stays.
++    const swapped = (owners: Address[]) => owners.map((owner) => (owner === EOA ? KERNEL : owner));
++    if (call.functionName === 'execTransaction' && tx.to === FLEET_SAFE) fleetState.owners = swapped(fleetState.owners);
++    else if (call.functionName === 'execTransaction') state.owners = swapped(state.owners);
+     return TX;
+   });
+   const kernelSend = vi.fn(async (tx: { to: Address; data: Hex }) => {
+@@ -169,6 +171,36 @@ describe('migrateToKernelOwner', () => {
+       .rejects.toThrow(/owned by neither/);
+   });
+ 
++  // #284: swapOwner replaces the EOA and leaves every other owner, who signs the Safe's
++  // transactions outside the Kernel's mandate.
++  it('hands nothing over while the Safe has an owner besides the EOA (or, on a re-run, the Kernel), in a dry run too', async () => {
++    for (const owners of [[EOA, MODULE_A], [MODULE_A, EOA], [KERNEL, MODULE_A], [EOA, KERNEL]]) {
++      for (const dryRun of [false, true]) {
++        const { input, sent, state } = setup({ kernelCode: '0x6001', admits: true, owners, userOps: [agentOp()] });
++        const message = await migrateToKernelOwner({ ...input, dryRun, agentProof: PROOF }).then(() => undefined, (e: Error) => e.message);
++        expect(message).toContain(`the Safe ${SAFE} has 2 owners (${owners.join(', ')}): this migration hands over a Safe whose one owner is the agent EOA ${EOA}`);
++        expect(message).toContain('Nothing was changed. Remove the others first (Safe.removeOwner(prevOwner, owner, 1)');
++        expect(sent).toEqual([]);
++        expect(state.owners).toEqual(owners);
++      }
++    }
++  });
++
++  it('after the handover the Kernel has to be the Safe\'s one owner: an owner added during the run is refused', async () => {
++    const { input, sent, state, kernelSend } = setup({
++      kernelCode: '0x6001', admits: true, identity: { approved: true, nftOwner: EOA, metadata: '0x' },
++    });
++    // While the Kernel signs the attestation key, someone with the EOA's key adds an owner.
++    kernelSend.mockImplementationOnce(async () => { state.owners = [EOA, MODULE_A]; return TX; });
++    await expect(migrateToKernelOwner(input))
++      .rejects.toThrow(`the service Safe ${SAFE} has owners besides the Kernel ${KERNEL}: ${MODULE_A}`);
++    expect(sent).toEqual(['eoa:transferFrom', 'eoa:execTransaction']);
++    expect(state.owners).toEqual([KERNEL, MODULE_A]);
++    // A re-run refuses before anything is sent.
++    await expect(migrateToKernelOwner(input)).rejects.toThrow(`the Safe ${SAFE} has 2 owners (${KERNEL}, ${MODULE_A})`);
++    expect(sent).toHaveLength(2);
++  });
++
+   // The internal audit of 2026-11-28, finding AK-2026-11-28-02: swapOwner does not remove a module.
+   it('hands nothing over while the agent EOA is an enabled module of the Safe, in a dry run too', async () => {
+     for (const dryRun of [false, true]) {
+@@ -369,6 +401,7 @@ describe('migrateTargets: every Safe is checked before the first changes hands',
+       [{ modules: [EOA] }, 'is an enabled module of the Safe'],
+       [{ threshold: 2n }, 'has threshold 2'],
+       [{ owners: [POLICY] }, 'is owned by neither'],
++      [{ owners: [EOA, MODULE_A] }, `has 2 owners (${EOA}, ${MODULE_A})`],
+     ];
+     for (const [fleet, refusal] of cases) {
+       const { input, sent, state } = setup({ kernelCode: '0x6001', admits: true, userOps: [agentOp()], fleet });
+@@ -564,6 +597,16 @@ describe('migrationTargets', () => {
+       .toThrow('Run the bootstrap again (jinn bootstrap), which records the two together');
+   });
+ 
++  // #284: an empty agent id passed the `!== null` test and became agent id 0.
++  it('takes an empty agent id or IdentityRegistry as none, never as agent id 0', () => {
++    expect(migrationTargets({ safeAddress: SAFE, agentId: '', identityRegistry: '' }, { fleet_safe_address: FLEET_SAFE, fleet_agent_id: '' }))
++      .toEqual([{ label: 'service', safeAddress: SAFE }, { label: 'fleet identity', safeAddress: FLEET_SAFE }]);
++    expect(() => migrationTargets({ safeAddress: SAFE, agentId: '', identityRegistry: REGISTRY }, {}))
++      .toThrow(`the fleet state gives the service Safe ${SAFE} an IdentityRegistry (${REGISTRY}) and no agent id`);
++    expect(() => migrationTargets(service, { fleet_safe_address: FLEET_SAFE, fleet_agent_id: '', fleet_identity_registry: REGISTRY }))
++      .toThrow(`the fleet state gives the fleet identity Safe ${FLEET_SAFE} an IdentityRegistry (${REGISTRY}) and no agent id`);
++  });
++
+   it('and so does the migration given half an identity: nothing is sent', async () => {
+     for (const half of [{ identityRegistry: REGISTRY }, { agentId: AGENT_ID }]) {
+       const { input, sent } = setup({ kernelCode: '0x6001', admits: true, userOps: [agentOp()] });
