@@ -1465,9 +1465,14 @@ fork of Base Sepolia, `SeaportRealTest`]:
   Seaport fills it without asking the account, until the order's end.
   Removing the mandate does not stop such an order. Cancelling at Seaport
   (`cancel`, or `incrementCounter` for every order of the account) does,
-  and so does taking the allowance back, which the owner's tools do when a
-  mandate is removed. What a validated order can take is still its own
-  price, once, before its end [V
+  and so does taking the allowance back. The CLI has no Seaport venue kind
+  yet, and `permission revoke` takes back only the allowances of venues
+  whose terms a config holds, so until it has one the owner does this by
+  hand: a root operation (`op send --root --target <token> --data
+  <approve(spender, 0)>`) for each token a listed pair pays, where the
+  spender is the decoder's `spender()` (the conduit of its `conduitKey`, or
+  Seaport itself when the key is zero). What a validated order can take is
+  still its own price, once, before its end [V
   `test_seaport_aValidatedOrderIsNotAskedAgain`,
   `test_seaport_theOwnerCancelsAtSeaport`].
 - **The allowance to a conduit** is an allowance to whoever the conduit's
@@ -1479,7 +1484,19 @@ fork of Base Sepolia, `SeaportRealTest`]:
   "the item 5" is five units of it [V
   `test_real_aTokenListedAsACollectionIsPaidInItsUnits`]. The collections
   are the owner's list, and `checkConfig` asks each whether it is an
-  ERC-721.
+  ERC-721; but nothing calls `checkConfig` for this venue today: not
+  `judge`, not the policy's install, and no path of the CLI or the phone,
+  which do not know the venue yet. A mandate built by hand with a token
+  listed as a collection pays the price for "the item N" as N units of
+  it. Until the CLI and the phone ask `checkConfig` when they learn the
+  venue, that check is the owner's, before installing the terms [I: read
+  from the source; the CLI's and the phone's venue kinds name no Seaport].
+- **Fees are the agent's to write.** Up to seven further recipients, any
+  addresses, with any amounts that together stay within the offered amount
+  (the table above): a fee may be the whole price, paid to anyone. That is
+  no loss beyond the price, which the account pays once for the item; but
+  "a marketplace's or a creator's fee" is not something the decoder
+  holds.
 
 **Other functions.** `untouched(account, order)` is true when Seaport's
 record of the order shows no fill and no cancellation; Seaport keeps that

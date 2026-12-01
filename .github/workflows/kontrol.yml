@@ -19,6 +19,7 @@ on:
       - contracts/test/BudgetProof.t.sol
       - contracts/test/VenueCallProof.t.sol
       - contracts/test/PayeeProof.t.sol
+      - contracts/test/PayeeWitness.t.sol
       - contracts/test/ShapedMandate.sol
       - scripts/kontrol-break.py
       - contracts/foundry.toml
@@ -61,10 +62,52 @@ jobs:
             "$KONTROL_IMAGE" \
             bash -c 'kontrol version && time kontrol build && time kontrol prove --match-test "BudgetProof.check_" --match-test "VenueCallProof.check_" --match-test "PayeeProof.check_" --workers 3' \
             2>&1 | tee "$RUNNER_TEMP/prove.log"
-          # a proof none of whose paths reach its end proves nothing
+          # a proof none of whose paths reach its end proves nothing. With
+          # several workers Kontrol prints no node counts per proof, so this
+          # seldom fires: a proof's break, and for the payee proofs the
+          # witness job below, are the evidence that it is not vacuous.
           if grep -Eq '(^|[^0-9])[1-9][0-9]* vacuous' "$RUNNER_TEMP/prove.log"; then
             echo "a proof is vacuous"; exit 1
           fi
+
+  # Does the payee proof reach an accepted transfer? Each witness asserts that
+  # none is accepted (contracts/test/PayeeWitness.t.sol). Found on 2026-12-01
+  # and required here: with the recipient symbolic the witness passes (the
+  # prover reaches no accepted transfer, so check_payee_listed catches only a
+  # list that is not consulted); with the recipient fixed to the listed payee
+  # it fails with a counterexample (the transfer is accepted).
+  payee-witness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: The policy and the payee harness
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/proof"
+          mkdir -p "$dir/test"
+          cp -R contracts/src contracts/lib contracts/foundry.toml "$dir/"
+          cp contracts/test/BudgetProof.t.sol contracts/test/ShapedMandate.sol contracts/test/PayeeProof.t.sol contracts/test/PayeeWitness.t.sol "$dir/test/"
+          chmod -R a+rwX "$dir"
+      - name: The witnesses
+        run: |
+          # the prove is expected to exit non-zero: one witness fails
+          set +e -uo pipefail
+          docker run --rm \
+            -e KPROFILE_TELEMETRY_DISABLED=true \
+            -v "$RUNNER_TEMP/proof:/home/user/workspace" -w /home/user/workspace \
+            "$KONTROL_IMAGE" \
+            bash -c 'kontrol build && kontrol prove --match-test PayeeWitness.check_witness_symbolicRecipient --match-test PayeeWitness.check_witness_listedRecipient --workers 2' \
+            > "$RUNNER_TEMP/witness.log" 2>&1
+          cat "$RUNNER_TEMP/witness.log"
+          grep -A1 "PROOF PASSED" "$RUNNER_TEMP/witness.log" | grep -q "check_witness_symbolicRecipient" \
+            || { echo "the symbolic witness no longer passes: check_payee_listed may now reach accepted transfers; update docs/FUZZING.md and this job"; exit 1; }
+          grep -q "PROOF FAILED.*check_witness_listedRecipient" "$RUNNER_TEMP/witness.log" \
+            && grep -Eq '(^|[^0-9])[1-9][0-9]* failing' "$RUNNER_TEMP/witness.log" \
+            || { echo "a transfer to the listed payee was not shown accepted"; exit 1; }
 
   # The names of the breaks, from the script that makes them
   breaks:

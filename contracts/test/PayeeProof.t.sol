@@ -10,15 +10,24 @@ import {Vm} from "forge-std/Vm.sol";
 import {Acct, Recorder} from "./BudgetProof.t.sol";
 
 /// Where a token goes: on a token with a payee list, a transfer is accepted
-/// only to a listed payee, proven with Kontrol like the budget's
+/// only to a listed payee, stated for Kontrol like the budget's proofs
 /// (`BudgetProof.t.sol`, whose header says how to run them; this file goes
 /// into `test/` beside that one).
 ///
-/// What is proven, for every recipient word and every amount: a `transfer`
+/// The statement, for every recipient word and every amount: a `transfer`
 /// of a token whose limit has a payee list is accepted only when the word
 /// that names the recipient is a listed payee's address, with nothing in its
 /// 96 bits above the address (a token reads the low 160 bits, so a word with
 /// more in it would be judged as one address and pay another).
+///
+/// What the two proofs show. `check_payee_highBits` proves, for every amount
+/// and every value of the 96 bits above the address, that the listed payee's
+/// address with any of those bits set is refused. `check_payee_listed` passes,
+/// but over refused paths only: with the recipient symbolic, the prover
+/// reaches no accepted transfer (`PayeeWitness.t.sol` shows it), so it catches
+/// a payee list that is not consulted at all and no more. That a transfer to
+/// another address is refused, and to the payee accepted, rests on the tests
+/// (`PayeeProofSamples.t.sol`, `test_payees_*`, `PayeeProbes.t.sol`).
 ///
 /// SCOPE. One payee is listed and the call is a single `transfer`. The
 /// policy reads the same word for `approve`, `increaseAllowance` and the
@@ -96,7 +105,9 @@ contract PayeeProof {
     // --- the proof ---
 
     /// A transfer to any recipient word, of any amount: accepted only when
-    /// the word is the listed payee's address and nothing more.
+    /// the word is the listed payee's address and nothing more. The prover
+    /// reaches no accepted transfer here (`PayeeWitness.t.sol`): this proof
+    /// catches a list that is not consulted, not a wrong lookup.
     function check_payee_listed(uint256 to, uint256 amount) public {
         uint256 r = _validate(_transferOp(to, amount));
         if (r != 1) assert(to == uint256(uint160(PAYEE)));

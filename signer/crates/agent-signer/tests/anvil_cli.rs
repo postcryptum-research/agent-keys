@@ -3803,6 +3803,14 @@ enum FakeBundler {
     Overpriced,
     /// Hostile: names a fee floor of 10^27 wei when it refuses.
     OverpricedFloor,
+    /// Honest, on a chain under its floor (issue #239): publishes a fee ten
+    /// times the chain's own, as Pimlico's fixed floor on Sepolia was about
+    /// 23 times the node's.
+    FixedFloor,
+    /// Honest, on a chain under its floor, and publishing no prices: names
+    /// its floor, fifty times the fee sent, only when it refuses the first
+    /// submission; accepts the repriced resend.
+    HighFeeFloor,
     /// Broken (issue #150): a gas limit wider than 128 bits.
     Oversized,
     /// Broken: includes the operation, then reports its gas used wider than
@@ -3859,10 +3867,18 @@ fn fake_bundler_with(chain_url: String, entry_point: String, mode: FakeBundler) 
                     };
                     let priority = base / 4 + 1;
                     match mode {
-                        FakeBundler::FeeFloor | FakeBundler::OverpricedFloor => {
+                        FakeBundler::FeeFloor | FakeBundler::OverpricedFloor | FakeBundler::HighFeeFloor => {
                             Err("unsupported method pimlico_getUserOperationGasPrice".into())
                         }
                         FakeBundler::Overpriced => Ok(json!({"standard": tier(10u128.pow(27), 10u128.pow(27))})),
+                        FakeBundler::FixedFloor => {
+                            let tip = rpc("eth_maxPriorityFeePerGas", json!([]))["result"]
+                                .as_str()
+                                .and_then(|s| u128::from_str_radix(s.trim_start_matches("0x"), 16).ok())
+                                .unwrap_or(1_000_000_000);
+                            let fee = (2 * base + tip) * 10;
+                            Ok(json!({"standard": tier(fee, fee)}))
+                        }
                         _ => Ok(json!({
                             "slow": tier(priority, base + priority),
                             "standard": tier(priority, base * 3 / 2 + priority),
@@ -3892,7 +3908,8 @@ fn fake_bundler_with(chain_url: String, entry_point: String, mode: FakeBundler) 
                     }
                 }
                 "eth_sendUserOperation"
-                    if matches!(mode, FakeBundler::FeeFloor | FakeBundler::OverpricedFloor) && !refused_once =>
+                    if matches!(mode, FakeBundler::FeeFloor | FakeBundler::OverpricedFloor | FakeBundler::HighFeeFloor)
+                        && !refused_once =>
                 {
                     refused_once = true;
                     let current = req["params"][0]["maxPriorityFeePerGas"]
@@ -3902,7 +3919,11 @@ fn fake_bundler_with(chain_url: String, entry_point: String, mode: FakeBundler) 
                     Err(format!(
                         "error code -32602: maxPriorityFeePerGas must be at least {} (current maxPriorityFeePerGas: {current}) - \
                          use pimlico_getUserOperationGasPrice to get the current gas price",
-                        if mode == FakeBundler::FeeFloor { current + 1 } else { 10u128.pow(27) }
+                        match mode {
+                            FakeBundler::FeeFloor => current + 1,
+                            FakeBundler::HighFeeFloor => current * 50 + 1,
+                            _ => 10u128.pow(27),
+                        }
                     ))
                 }
                 "eth_sendUserOperation" => {
@@ -4117,6 +4138,41 @@ fn sponsored_and_bundled() {
     // the owner delists the account: no more sponsorship
     chain.ok(&["paymaster", "sponsor", "--agent", &cfg, "--revoke"]);
     chain.fails(&["demo", "--agent", &cfg, "--sponsored"]);
+
+    // An honest bundler whose fixed floor is far above the chain's fee (issue
+    // #239): refused by default, the refusal naming the config field; taken
+    // for the agent's operations once bundlerFeeFloorWei allows that fee.
+    let fixed = fake_bundler_with(chain.url.clone(), chain.addr("entryPoint"), FakeBundler::FixedFloor);
+    let said = chain.fails(&["demo", "--agent", &cfg, "--bundler", &fixed]);
+    assert!(said.contains("times the node's maxFeePerGas: refusing to sign it") && said.contains("bundlerFeeFloorWei"), "{said}");
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&cfg).unwrap()).unwrap();
+    v["bundlerFeeFloorWei"] = json!(1_000_000_000_000u64);
+    let floored = cfg.replace("agent.json", "agent-fee-floor.json");
+    std::fs::write(&floored, serde_json::to_string_pretty(&v).unwrap()).unwrap();
+    chain.ok(&["account", "fund", "--agent", &floored, "--wei", "100000000000000000"]);
+    let at = chain.counter();
+    let taken = chain.ok(&["demo", "--agent", &floored, "--bundler", &fixed]);
+    assert!(taken.contains("bundlerFeeFloorWei in the agent config") && taken.contains("bundler accepted"), "{taken}");
+    assert_eq!(chain.counter(), at + U256::from(1));
+    // A bundler that publishes no prices and names its high floor only when it
+    // refuses: without the floor the repriced fee is refused; with it the
+    // operation is repriced up to the floor, and the lifted bound is said there
+    // too (#275's review)
+    let named = fake_bundler_with(chain.url.clone(), chain.addr("entryPoint"), FakeBundler::HighFeeFloor);
+    let said = chain.fails(&["demo", "--agent", &cfg, "--bundler", &named]);
+    assert!(said.contains("the bundler's maxFeePerGas after its fee floor") && said.contains("refusing to sign it"), "{said}");
+    let named = fake_bundler_with(chain.url.clone(), chain.addr("entryPoint"), FakeBundler::HighFeeFloor);
+    let repriced = chain.ok(&["demo", "--agent", &floored, "--bundler", &named]);
+    assert!(repriced.contains("bundlerFeeFloorWei in the agent config"), "{repriced}");
+    assert!(repriced.contains("repricing and signing once more") && repriced.contains("bundler accepted"), "{repriced}");
+    assert_eq!(chain.counter(), at + U256::from(2));
+    // Sponsored by a paymaster: its deposit pays, which the budget does not
+    // bound, so the floor does not apply and the node's bound holds
+    chain.ok(&["paymaster", "sponsor", "--agent", &cfg, "--budget", "100000000000000000", "--max-per-op", "10000000000000000"]);
+    let said = chain.fails(&["demo", "--agent", &floored, "--sponsored", "--bundler", &fixed]);
+    assert!(said.contains("times the node's maxFeePerGas: refusing to sign it"), "{said}");
+    assert!(!said.contains("fees are taken up to"), "{said}");
+    assert_eq!(chain.counter(), at + U256::from(2));
 }
 
 // ---------------------------------------------------------------- Safe
