@@ -14,6 +14,13 @@ them too. For an account set up between 2026-11-25 and 2026-11-27 that is
 `AgentPolicy` alone: its permissions are on the instance that the one of
 2026-11-27 replaced.
 
+**The `AgentPolicy` instances on this page were built before the fix of
+#244.** They count no gas for an operation whose paymaster field names the
+zero address, and the account pays it past its native budget
+([`audits/audit2`](../audits/audit2/README.md), finding
+AK-2026-11-28-01). The source refuses such a field; the test networks
+carry that after their next redeploy.
+
 The record itself is `contracts/deployments/<chainId>.json`: the CLI reads
 it, the phone's build embeds them, and
 `contracts/test/DeploymentsRecord.t.sol` fails when an address in it is
@@ -46,9 +53,10 @@ missing from this page.
   that change were built from commits whose files said `^0.8.24`, with the
   same compiler; each is recorded with its commit, below.
 - **The current instances are built from one commit.** Every contract
-  carries `string public constant VERSION`. Until the first audited release
-  every contract stays at 0.1.0 and a fix is carried by a redeploy, not by
-  a version change (house rule 9, `CLAUDE.md`). The current instances on
+  carries `string public constant VERSION`. In development, until the
+  first external audit or mainnet deployment, every contract stays at 0.1.0
+  and a fix is carried by the next redeploy, not by a version change (house
+  rule 9, `CLAUDE.md`). The current instances on
   both chains are what commit
   `b11adb7cf2dcb2660b4c93c81c62f8945e246706` builds, every contract at `VERSION`
   0.1.0. `AgentPolicy` and the venue decoders that are new with it
