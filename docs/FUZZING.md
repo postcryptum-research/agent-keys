@@ -104,13 +104,14 @@ from validation, all eight fail [V 2026-12-01].
 `contracts/test/CarryOver.t.sol` drives the eighteen-word install form at
 the policy's own interface, as the model above does: a predecessor
 installed, spent in a period and uninstalled, and a new installation that
-names it, on another policy or on the same one under the same id. Sixteen
-tests:
+names it, on another policy or on the same one under the same id.
+Nineteen tests:
 
 - **What is carried:** the native, token and id counts and the window they
   count for, to the wei of the remainder, and a later window starts every
   budget afresh as without a carry; one budget over the mandate's life
-  carries too; a count above the new budget is cut to it.
+  carries too; a count above the new budget is cut to it, the native one
+  and a token's and an id's alike.
 - **What is not:** under another period every count starts afresh; under
   another native face the native count does, and the token and id counts
   go on.
@@ -118,8 +119,9 @@ tests:
   the id's last, or whose id is installed again; another account's
   installation; a predecessor that is not the pinned code, or has none; a
   predecessor's address or epoch word out of its width; an answer that is
-  not a policy's (one word, or a revert). The views answer for ended
-  installations only.
+  not a policy's: one word, six words (which `abi.decode` alone would take),
+  a revert, and a revert whose data has an answer's length. The views
+  answer for ended installations only.
 - **The property**, whatever a predecessor answers:
   `testFuzz_aCarryNeverAcceptsWhatAPlainInstallRefuses` gives two accounts
   the same mandate, one plainly and one with a predecessor answering the
@@ -129,7 +131,8 @@ tests:
   the same, and must accept each.
 
 **Each rule broken alone** (house rule 2), by hand on 2026-12-01, and the
-tests that failed [V `forge test --match-contract CarryOverTest` with each
+tests that failed (the last three rows are the review's of #296, which no
+test caught before its three tests) [V `forge test --match-contract CarryOverTest` with each
 break applied to a copy, then the sources restored]:
 
 | Break | Tests that fail |
@@ -138,6 +141,9 @@ break applied to a copy, then the sources restored]:
 | the new id asked in place of the predecessor's | nine, among them `test_readsThePredecessorsIdNotTheNewOne` (`200000000000000000 != 600000000000000000`: the new id's own ended installation was read) |
 | `spentBefore` without its "not installed again" check | `test_refusesAnInstallationThatIsNotTheLast` |
 | `spentBefore` without its epoch check | three, among them `test_refusesAnInstallationThatIsNotTheLast` and `test_refusesAnotherAccountsInstallation` |
+| a token's or an id's carried count not cut to the new budget | `test_cutsTokenAndIdCountsToTheNewBudgets` (`60000000 != 50000000`) |
+| `_ask` without its length check | `test_refusesAnAnswerLongerThanAsked` |
+| `_ask` without its check of the call's success | `test_refusesARevertThatHasAnAnswersLength` |
 
 The last two are the two halves of "the predecessor has ended". Naming
 the epoch now in force is refused by the epoch check alone, so

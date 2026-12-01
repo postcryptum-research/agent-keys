@@ -499,6 +499,11 @@ contract PolicyInstall {
     /// `spentBefore` gives only for an installation that has ended and is the
     /// id's last. Any other answer refuses the install: the owner asked for
     /// the carry, and starting from zero instead would refill the budgets.
+    /// One exception is not a refusal: under another budget period nothing
+    /// is carried and the counts start from zero (`_carryOver`), since a count
+    /// is of a window. The phone's review says so, and cannot refuse it, since
+    /// it does not read the predecessor's period: a refusal here would put on
+    /// its screen a mandate that does not install.
     /// @param params The mandate's parameters, after the permission id.
     /// @return before The predecessor; a zero `policy` for the other forms.
     function _predecessor(bytes calldata params) internal view returns (Carried memory before) {

@@ -52,6 +52,26 @@ contract RevertingPredecessor {
     }
 }
 
+/// A predecessor whose answer is six words, one more than a policy's five:
+/// `abi.decode` alone would take it.
+contract LongPredecessor {
+    fallback() external {
+        assembly {
+            return(0, 192)
+        }
+    }
+}
+
+/// A predecessor that reverts with five words of data, the length of a
+/// policy's answer: only the call's failure tells it from one.
+contract RevertingWithAnAnswer {
+    fallback() external {
+        assembly {
+            revert(0, 160)
+        }
+    }
+}
+
 /// A rotation that carries the spent amounts over (#287): the new
 /// installation names an ended one, on another policy or on the same, and
 /// starts from its counts. The policy is driven at its own interface, as in
@@ -345,6 +365,21 @@ contract CarryOverTest is Test {
         assertFalse(_accepts(account, second, NEW, _native(W, 1)));
     }
 
+    /// The token's and the id's counts are cut to their new budgets as the
+    /// native one is: 60 tokens and 6 of the id against budgets of 50 and 5.
+    function test_cutsTokenAndIdCountsToTheNewBudgets() public {
+        _spendAndEnd(DAY);
+        Mandate18 memory m = _mandate(DAY, BUDGET);
+        m.tokens[0].budget = 50e6;
+        m.ids[0].budget = 5;
+        _install(second, NEW, _carrying(m, address(first), OLD, 0));
+        (, uint128 tokens, uint128 ids) = _spent(second, NEW);
+        assertEq(tokens, 50e6);
+        assertEq(ids, 5);
+        assertFalse(_accepts(account, second, NEW, _token(W, 1)));
+        assertFalse(_accepts(account, second, NEW, _id(W, 1)));
+    }
+
     // --- what is not carried ---
 
     /// Another period length: a count is of a window, so every count starts
@@ -446,6 +481,23 @@ contract CarryOverTest is Test {
         m.carry = AgentPolicy.Predecessor(short, short.codehash, OLD, 0);
         assertFalse(_installs(second, NEW, _as18(m)));
         address reverting = address(new RevertingPredecessor());
+        m.carry = AgentPolicy.Predecessor(reverting, reverting.codehash, OLD, 0);
+        assertFalse(_installs(second, NEW, _as18(m)));
+    }
+
+    /// An answer longer than asked is refused, though `abi.decode` would read
+    /// its first five words.
+    function test_refusesAnAnswerLongerThanAsked() public {
+        Mandate18 memory m = _mandate(DAY, BUDGET);
+        address long = address(new LongPredecessor());
+        m.carry = AgentPolicy.Predecessor(long, long.codehash, OLD, 0);
+        assertFalse(_installs(second, NEW, _as18(m)));
+    }
+
+    /// A revert is refused even when its data has an answer's length.
+    function test_refusesARevertThatHasAnAnswersLength() public {
+        Mandate18 memory m = _mandate(DAY, BUDGET);
+        address reverting = address(new RevertingWithAnAnswer());
         m.carry = AgentPolicy.Predecessor(reverting, reverting.codehash, OLD, 0);
         assertFalse(_installs(second, NEW, _as18(m)));
     }
