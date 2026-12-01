@@ -1560,8 +1560,11 @@ impl Session {
     /// The ended installation a rotation's new permission continues (#287):
     /// the old permission's, where its policy answers for an ended
     /// installation's counts and the policy the new one goes to takes the
-    /// form that names it. Otherwise the reason, which the rotation prints;
-    /// the new permission then starts from zero.
+    /// form that names it, and the budgets renew alike (under another period
+    /// the policy carries nothing, so the plain form is sent). Otherwise the
+    /// reason, which the rotation prints; the new permission then starts from
+    /// zero. A failure to ask is an error that stops the rotation: read as
+    /// "no such view", it would start the new permission from zero.
     async fn predecessor(&self, old: PermissionId, wanted: bool) -> Result<std::result::Result<kernel::Carry, String>> {
         use crate::abi::IAgentPolicyCarry::IAgentPolicyCarryErrors as E;
         if !wanted {
@@ -1578,18 +1581,31 @@ impl Session {
         let Some(config) = answer(before.configs(self.account, old32).call().await)? else {
             return Ok(Err(format!("the policy {policy} of {old} does not answer `configs`")));
         };
-        match before.spentBefore(self.account, old32, config.epoch).call().await {
-            Err(e) if ended(&e) => {}
-            _ => return Ok(Err(format!("the policy {policy} of {old} predates #287: it answers for no ended installation"))),
+        // Only `NotEnded` says the policy answers; another revert, or no data,
+        // is a policy from before #287; a failure to ask is an error (`answer`)
+        let asked = before.spentBefore(self.account, old32, config.epoch).call().await;
+        if !matches!(&asked, Err(e) if ended(e)) {
+            answer(asked)?;
+            return Ok(Err(format!("the policy {policy} of {old} predates #287: it answers for no ended installation")));
         }
         let after = crate::abi::IAgentPolicyCarry::new(self.dep.agent_policy, self.provider.clone());
-        match after.spentBefore(Address::ZERO, B256::ZERO, 0).call().await {
-            Err(e) if ended(&e) => {}
-            _ => {
+        let asked = after.spentBefore(Address::ZERO, B256::ZERO, 0).call().await;
+        if !matches!(&asked, Err(e) if ended(e)) {
+            answer(asked)?;
+            return Ok(Err(format!(
+                "the AgentPolicy at {} (deployments.agentPolicy) predates #287: it takes no install that carries them",
+                self.dep.agent_policy
+            )));
+        }
+        // A count is of a window: under another period the policy carries
+        // nothing, and the form that names the predecessor would do nothing
+        let trading = crate::abi::IAgentPolicyTrading::new(policy, self.provider.clone());
+        if let Some(p) = answer(trading.period(self.account, old32).call().await)? {
+            if p.seconds_ != self.trading.period {
                 return Ok(Err(format!(
-                    "the AgentPolicy at {} (deployments.agentPolicy) predates #287: it takes no install that carries them",
-                    self.dep.agent_policy
-                )))
+                    "the budgets renew otherwise than before ({} s, now {} s), and the policy carries a count only within its window",
+                    p.seconds_, self.trading.period
+                )));
             }
         }
         let code = self.provider.get_code_at(policy).await?;
@@ -1804,13 +1820,6 @@ impl Session {
         let permission_data = match self.predecessor(old, carry).await? {
             Ok(c) => {
                 eprintln!("spent amounts:  carried over from {old} (its installation {} on {}) to {new}", c.epoch, c.policy);
-                let trading = crate::abi::IAgentPolicyTrading::new(c.policy, self.provider.clone());
-                let old32 = B256::right_padding_from(old.as_slice());
-                if let Some(p) = answer(trading.period(self.account, old32).call().await)? {
-                    if p.seconds_ != self.trading.period {
-                        eprintln!("                the budgets renew otherwise than before: the policy carries nothing, and every budget starts from zero");
-                    }
-                }
                 account_material(&self.cfg, &self.dep, &self.token_domains, &self.trading, &self.shapes, Some(&c))?.0
             }
             Err(why) => {

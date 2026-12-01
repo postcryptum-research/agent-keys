@@ -238,8 +238,11 @@ names for the new one. The instances deployed on 2026-11-28 do not, so on
 them the new permission starts from zero, as before, and the line says why.
 The policy carries a count only under the same budget period, and the
 native count only with the same native face; where the period changes,
-the line says that every budget starts from zero. `--no-carry` starts the
-new permission from zero on purpose.
+the rotation sends the plain form and the line says that every budget
+starts from zero. A failure to ask the node (a dropped connection, a rate
+limit) stops the rotation, before anything is signed, rather than start
+the new permission from zero. `--no-carry` starts the new permission from
+zero on purpose, and asks nothing.
 
 ## Which commands read what, and what they change
 
