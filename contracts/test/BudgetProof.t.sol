@@ -33,9 +33,12 @@ import {Vm} from "forge-std/Vm.sol";
 ///
 /// What is proven, each for every value of its symbolic amounts (#124, #130):
 ///
-/// - the accounting of a token `transfer` and of a plain native transfer, in
-///   one operation and in two operations in a row: accepted only within the
-///   cap per operation, booked exactly, never past the budget, never wrapped;
+/// - the accounting of a token `transfer` and of a plain native transfer: in
+///   one operation, accepted only within the cap per operation, booked
+///   exactly and within the budget; in two operations in a row, the counter
+///   is exactly the sum of the accepted amounts, never wrapped and never past
+///   the budget (that the second accepted amount is within the cap is not
+///   asserted there; the one-operation proofs hold the cap);
 /// - the same summed over the legs of one operation, with the number of legs
 ///   fixed at two: an account batch (ERC-7579 `CALLTYPE_BATCH`), a Safe
 ///   transaction's inner value, and a Safe's delegatecalled multiSend;
