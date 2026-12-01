@@ -9,8 +9,9 @@
 //! `preVerificationGas` and the fees are what pays it: a hostile bundler
 //! would turn the account's gas budget into its own revenue (issue #148). So
 //! its estimate is taken only up to [`FACTOR`] times the CLI's own, its fees
-//! only up to [`FACTOR`] times the node's `maxFeePerGas`, and anything beyond
-//! is refused before the hardware signs.
+//! only up to [`FACTOR`] times the node's `maxFeePerGas` (or the config's
+//! `bundlerFeeFloorWei` for the agent's operations, [`fee_ceiling`]), and
+//! anything beyond is refused before the hardware signs.
 //!
 //! The RPC carries the operation *unpacked*: `initCode` as `factory` +
 //! `factoryData`, `accountGasLimits` as two limits, `paymasterAndData` as
@@ -65,6 +66,49 @@ pub const FACTOR: u128 = 2;
 /// for 128 bits is above any ceiling: a refusal, never a panic (issue #150).
 pub fn bounded(name: &str, theirs: U256, ceiling: u128, of: &str) -> Result<u128> {
     bounded_by(name, theirs, ceiling, FACTOR, of)
+}
+
+/// The most a bundler's fee may be: [`FACTOR`] times the node's
+/// `maxFeePerGas`, or `floor` where that is higher. `floor` is the config's
+/// `bundlerFeeFloorWei` for an operation the agent signs under its mandate and
+/// 0 for every other ([`floor_for`]): where a chain's base fee has fallen far
+/// under a bundler's fixed floor, the relative bound alone refuses an honest
+/// bundler (issue #239). The mandate's budget still caps what a bundler takes
+/// from the agent's operations.
+pub fn fee_ceiling(node_max_fee: u128, floor: u128) -> u128 {
+    // saturating: a ceiling from the node's own figure, and the largest value is a right bound (rule 10)
+    node_max_fee.saturating_mul(FACTOR).max(floor)
+}
+
+/// `bundlerFeeFloorWei` for an operation the agent signs under its mandate,
+/// 0 for the owner's and the recovery key's, which no mandate bounds
+/// ([`factor_for`]'s rule).
+pub fn floor_for(under_mandate: bool, configured: u128) -> u128 {
+    if under_mandate {
+        configured
+    } else {
+        0
+    }
+}
+
+/// A bundler's fee `theirs` if it is within [`fee_ceiling`], refused
+/// otherwise. The refusal names the bound that applied; where that was the
+/// node's, it names the config field for a chain whose fee is under the
+/// bundler's own floor. Wider than 128 bits is a refusal, never a panic.
+pub fn bounded_fee(name: &str, theirs: U256, node_max_fee: u128, floor: u128) -> Result<u128> {
+    let relative = node_max_fee.saturating_mul(FACTOR);
+    match u128::try_from(theirs) {
+        Ok(v) if v <= fee_ceiling(node_max_fee, floor) => Ok(v),
+        _ if floor > relative => bail!(
+            "the bundler's {name} {theirs} is above {floor}, bundlerFeeFloorWei in the agent config: refusing to sign it \
+             (docs/AGENT_CONFIG.md)"
+        ),
+        _ => bail!(
+            "the bundler's {name} {theirs} is above {relative}, {FACTOR} times the node's maxFeePerGas: refusing to sign it. \
+             Where the chain's fee is far under the bundler's own floor, bundlerFeeFloorWei in the agent config lets the \
+             agent's operations pay up to a fee it names (docs/FAQ.md, \"Do I need a bundler or a gas wallet?\")"
+        ),
+    }
 }
 
 /// [`bounded`] with the multiple its refusal names: `times` is what
@@ -262,11 +306,19 @@ pub struct Bundler {
     entry_point: Address,
     /// The config's `bundlerPreVerificationFactor`, 1 by default.
     pre_verification_factor: u128,
+    /// The config's `bundlerFeeFloorWei`, 0 by default.
+    fee_floor: u128,
 }
 
 impl Bundler {
-    pub fn new(rpc: DynProvider, entry_point: Address, pre_verification_factor: u128) -> Self {
-        Self { rpc, entry_point, pre_verification_factor }
+    pub fn new(rpc: DynProvider, entry_point: Address, pre_verification_factor: u128, fee_floor: u128) -> Self {
+        Self { rpc, entry_point, pre_verification_factor, fee_floor }
+    }
+
+    /// The fee floor for an operation: the config's for the agent's under its
+    /// mandate, 0 for every other ([`floor_for`]).
+    pub fn fee_floor_for(&self, under_mandate: bool) -> u128 {
+        floor_for(under_mandate, self.fee_floor)
     }
 
     /// Refuse early if the bundler does not serve our EntryPoint.
@@ -526,6 +578,31 @@ mod tests {
         assert_eq!(fee(U256::from(7_350_000u64)).unwrap(), 7_350_000); // Pimlico's on Base Sepolia
         assert!(fee(U256::from(22_000_001u64)).is_err());
         assert!(fee(wide).is_err());
+    }
+
+    /// Issue #239: on Sepolia the node's maxFeePerGas was 50000032 wei while
+    /// Pimlico asked 1155000003. The node's bound refuses it and names the
+    /// config field; a floor above the ask takes it; the floor never lowers
+    /// the node's bound, and a value too wide is refused, not a panic.
+    #[test]
+    fn a_fee_floor_takes_an_honest_bundler_on_a_chain_under_its_floor() {
+        let (node, asked) = (50_000_032u128, U256::from(1_155_000_003u64));
+        let refused = bounded_fee("maxFeePerGas", asked, node, 0).unwrap_err().to_string();
+        assert!(refused.contains("is above 100000064, 2 times the node's maxFeePerGas: refusing to sign it"), "{refused}");
+        assert!(refused.contains("bundlerFeeFloorWei"), "{refused}");
+        assert_eq!(bounded_fee("maxFeePerGas", asked, node, 2_000_000_000).unwrap(), 1_155_000_003);
+        let over = bounded_fee("maxFeePerGas", U256::from(2_000_000_001u64), node, 2_000_000_000).unwrap_err().to_string();
+        assert!(over.contains("is above 2000000000, bundlerFeeFloorWei in the agent config: refusing to sign it"), "{over}");
+        // a floor under the node's bound changes nothing
+        assert_eq!(fee_ceiling(11_000_000, 1), 22_000_000);
+        assert_eq!(bounded_fee("maxFeePerGas", U256::from(22_000_000u64), 11_000_000, 1).unwrap(), 22_000_000);
+        assert!(bounded_fee("maxFeePerGas", U256::from(22_000_001u64), 11_000_000, 1).is_err());
+        for wide in [U256::from(1u8) << 128, U256::MAX] {
+            assert!(bounded_fee("maxFeePerGas", wide, node, 2_000_000_000).is_err());
+        }
+        // only the agent's operations get the floor
+        assert_eq!(floor_for(true, 2_000_000_000), 2_000_000_000);
+        assert_eq!(floor_for(false, 2_000_000_000), 0);
     }
 
     #[test]
