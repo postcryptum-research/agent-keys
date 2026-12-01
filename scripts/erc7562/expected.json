@@ -39,5 +39,9 @@
   "10-cli-sponsored": {
     "asItIs": "REFUSED: account accesses un-deployed contract address 0x0000000000000000000000000000000000000100 with opcode STATICCALL",
     "precompileAllowed": "PASSES"
+  },
+  "11-enable-mode-carry": {
+    "asItIs": "REFUSED: account accesses un-deployed contract address 0x0000000000000000000000000000000000000100 with opcode STATICCALL",
+    "precompileAllowed": "PASSES"
   }
 }

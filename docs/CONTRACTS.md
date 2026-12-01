@@ -274,13 +274,14 @@ data would sit in slots a rule-enforcing bundler refuses (#83) [V source;
 `test_senderStorage_theEarlierLayoutWouldNotPass`]. Uninstalling moves the
 epoch on, so nothing of an earlier installation is found again, and a
 reinstall starts from empty lists and zero counters [V
-`test_probe2_reinstallForgetsTheEarlierLimitsAndEntries`]. What an
+`test_probe2_reinstallForgetsTheEarlierLimitsAndEntries`], unless it names
+the ended installation it continues (the eighteen-word form below, #287). What an
 operation has moved of each token, and its notes (its period, its orders'
 window, the call a decoder judged in the leg before), are kept in
 transient storage, in the account's slots too [V source;
 `test_senderStorage_transientTotalsAreInTheAccountsSlots`].
 
-**Install data.** `bytes32(id) ‖ abi.encode(...)` in one of six forms,
+**Install data.** `bytes32(id) ‖ abi.encode(...)` in one of seven forms,
 told apart by the first word, the offset of `targets`; a mandate is
 encoded in the shortest form that holds it [V source]:
 
@@ -292,12 +293,13 @@ encoded in the shortest form that holds it [V source]:
 | eleven | the ten (`period` may be 0 when there are no venues), then `IdCap[] ids`, not empty | limits per id of an ERC-6909 contract (#186) |
 | twelve | the eleven (`ids` may be empty), then `ShapeJudge[] shapes`, not empty | a Safe transaction or a batch on the allow-list: each needs the shape judge that reads it (#251) |
 | fourteen | the twelve (`shapes` may be empty), then `NativeFace face` inline: an ERC-20 that moves the native balance, one of the mandate's limited tokens, and its decimals (at most 18) | on a chain whose gas token is also an ERC-20 (Arc's USDC): what that token's limit charges counts against the native limits too, one budget (#251) |
+| eighteen | the fourteen (`face` may be `(0, 0)`: none), then `Predecessor carry` inline: an ended installation of this account, `(policy, codeHash, id, epoch)` | a rotation that keeps the spent amounts: the new installation starts from the predecessor's counts instead of zero (#287, below) |
 
 `TokenCap` is `(token, maxPerOp, budget, domainSeparator)`, the token's
 EIP-712 domain separator non-zero to allow x402 payments in it;
 `TokenPayees` is `(token, payees)`; `Venue` is `(decoder, codeHash,
 configHash)`; `IdCap` is `(token, id, maxPerOp, budget)`; `ShapeJudge`
-is `(judge, codeHash)`; `NativeFace` is `(token, decimals)`, two words inline. A first word that is none of the six is refused. The
+is `(judge, codeHash)`; `NativeFace` is `(token, decimals)`, two words inline; `Predecessor` is `(policy, codeHash, id, epoch)`, four words inline. A first word that is none of the seven is refused. The
 contract decodes as loosely as `abi.decode` does; that the owner sees
 exactly what is installed rests on the reviewing app, which accepts
 canonical encodings only [V source].
@@ -312,6 +314,58 @@ canonical encodings only [V source].
   code that does it is `PolicyInstall` (below), which the policy runs by
   DELEGATECALL on its own storage; the errors and the event are the
   policy's, with the same signatures.
+- **Carrying the counts over** (#287). Without it a rotation, to a new
+  policy or to the same one, gives the agent a full budget again within the
+  period, since a new installation counts from zero; an owner who rotates
+  to tighten a mandate would refill it. In the eighteen-word form the
+  install names the ended installation it continues, and starts from its
+  counts:
+  - The predecessor must have code, the code the owner pinned
+    (`EXTCODEHASH`), and be asked by STATICCALL within 100,000 gas each
+    time; an answer of another length, or a revert, refuses the install,
+    since a fresh start instead would refill the budgets.
+  - It must have ended: the named epoch is one below the id's epoch now,
+    and the id is not installed again. So the order of a rotation stays
+    uninstall first, then install, in one batch, and an installation still
+    in force can never be continued: its remainder cannot be spent there as
+    well as here (`test_refusesAPredecessorStillInstalled`,
+    `test_refusesAnInstallationThatIsNotTheLast`).
+  - The counts read are the installing account's own: the views are keyed
+    by the caller, so another account naming this one's installation finds
+    nothing and is refused (`test_refusesAnotherAccountsInstallation`).
+  - What is carried: under the same `period` only, since a count is of a
+    window, the native count and the window it counts for (with the same
+    native face only, since it holds the face's charges), and the count of
+    each token and each id the new mandate limits, with its window. Each
+    count is cut to the new budget. Limits, allow-list, payee lists, venues,
+    judges and guardian are not carried: they are what the owner signs
+    anew. Registered x402 authorizations and orders are not carried either;
+    what they charged is in the counts.
+  - Whatever the predecessor answers, the new installation accepts no
+    operation the same mandate installed plainly would refuse: a count
+    above zero, or a later window, only refuses more
+    (`testFuzz_aCarryNeverAcceptsWhatAPlainInstallRefuses`, and the two
+    Kontrol proofs `check_carried_token` and `check_carried_native`,
+    [`FUZZING.md`](FUZZING.md)).
+  - The two views a successor asks, on the predecessor:
+    `spentBefore(account, id, epoch)` gives the ended installation's
+    native count, `(period, spent, seen, face, shift)`, for the id's last
+    installation only, while the id is not installed again, since those
+    counters stay in the id's `Config` until its next install; and
+    `tokenSpentBefore(account, id, epoch, token)` gives a token's or an
+    id's `(spent, seen)` (an id as `idAsset(token, id)` names it), for any
+    ended installation. Both revert `NotEnded` otherwise. Instances
+    deployed before have neither view, so a carry is from the next
+    deployment on ([`DEPLOYMENTS.md`](DEPLOYMENTS.md)).
+  - Same policy, same id: the id's `Config` holds the old counts until this
+    install writes it, so the predecessor is asked before anything is
+    written (`test_carriesTheCountsOnTheSamePolicyAndId`).
+  - In Kernel's enable mode the install runs in the validation of the
+    operation that first uses the permission. The questions to the
+    predecessor are STATICCALLs reading its slots of the same account, and
+    such an operation gets the verdicts of an ordinary one under ERC-7562
+    (trace 11 of [`scripts/erc7562`](../scripts/erc7562/README.md), from
+    `an_enable_mode_install_carries_the_spent_amounts`, gated in CI).
 - `nativeFace(account, id)`: the native token's ERC-20 face the current
   mandate names, `(token, decimals)`, or zero. Where one is named,
   `checkUserOpPolicy` adds what the mandate's limit of that token charged

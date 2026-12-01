@@ -4,7 +4,8 @@ What a bundler that enforces the ERC-7562 validation rules makes of an agent
 operation, and a way to ask again after a change. Everything here is from runs
 on Base Sepolia and on a local fork of it on 2026-11-20 (UTC); traces 7 and 8
 are from 2026-11-21, after the policy's storage was changed (#87); traces 9
-and 10 are from a run of the CI job below on 2026-11-24.
+and 10 are from a run of the CI job below on 2026-11-24; trace 11 is from a
+local run of the same test suite on 2026-12-01.
 
 ## The result in two tables
 
@@ -48,6 +49,7 @@ traces in `traces/`:
 | 8 the same instance, an `x402Authorize` under a token limit | storage passes: 11 slots of the policy, all the sender's; stops at the P-256 precompile |
 | 9 the CLI's first operation of an account, sponsored: a factory and a paymaster | refused: the factory unstaked reads its own slot `0xc971c53e8faacbe9398308973b81e1992106aec7dde936e40d53f88839fe60a4`; passes with the factory staked, the paymaster not |
 | 10 the same account's next operation, sponsored: a paymaster | stops at the P-256 precompile; passes with it allowed, the paymaster unstaked |
+| 11 an operation in Kernel's enable mode that installs a permission carrying the spent amounts of an ended one over (#287), and runs under it | stops at the P-256 precompile; passes with it allowed |
 
 The exact messages are in `expected.json`, each trace twice: the checker as it
 is, and with the P-256 precompile allowed (below); trace 9 a third time, with
@@ -55,6 +57,19 @@ that and its factory staked. The checker's message says "read from" also
 where the slot is written; the branch it comes from is the one for written
 slots.
 
+- **Trace 11** is the operation of the test
+  `an_enable_mode_install_carries_the_spent_amounts`
+  (`signer/crates/agent-signer/tests/anvil_cli.rs`), written by its run with
+  the tracer set, as CI runs it, and copied unchanged. In Kernel's enable
+  mode the permission is installed inside the operation's validation, so the
+  install meets the rules there: its writes to the policy's and the signer's
+  slots of the account, and its two questions to the predecessor
+  (`spentBefore` and `tokenSpentBefore`, by STATICCALL, reading the
+  predecessor's slots of the same account; the predecessor is the same
+  policy here). It gets the verdicts of an ordinary operation under a
+  permission. Neither the CLI nor the phone sends an operation in enable
+  mode; the test builds it by hand, and CI gates it on every run with the
+  rest.
 - **Traces 9 and 10** come from CI and not from the bundler:
   `bundled-0007-0.json` and `bundled-0008-0.json` of the `erc7562-traces`
   artifact of the `cli-and-erc7562` job (below), run 45485209513 on master
@@ -100,7 +115,7 @@ slots.
 ```sh
 cd scripts/erc7562
 npm install          # the checker comes with the bundler's package, pinned in package.json
-npm run check        # the ten recorded traces against expected.json, then test.mjs; exit 1 on a difference
+npm run check        # the eleven recorded traces against expected.json, then test.mjs; exit 1 on a difference
 node check-traces.mjs my-trace.json     # the verdicts for a trace of your own
 ```
 

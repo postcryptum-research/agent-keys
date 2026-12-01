@@ -28,9 +28,13 @@ judge asked with a gas bound and its answer checked (#263), a view of
 who paused a module (#264), and the guards of #282 and #285 (a decoder's
 call never an allowance, the EntryPoint never a venue, a charged token
 limited whatever the amount, a paymaster field naming the account refused,
-a delegated judge refused at install). The instances deployed on
+a delegated judge refused at install), and the carry of spent amounts at
+a rotation (#287: the eighteen-word install form and the views
+`spentBefore` and `tokenSpentBefore`). The instances deployed on
 2026-11-28 lack these until the next redeploy; `permission show` then says only that a
-module is paused, not by whom.
+module is paused, not by whom. Having no views to ask, those instances
+cannot be a predecessor either: a rotation off one of them starts its
+counts from zero, as before, and no count is carried in part.
 
 **The earlier `AgentPolicy` instances were built before the fix of #244.**
 They count no gas for an operation whose paymaster field names the zero

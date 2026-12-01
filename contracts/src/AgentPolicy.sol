@@ -169,6 +169,22 @@ contract AgentPolicy is IPolicy {
         uint8 decimals;
     }
 
+    /// The eighteen-word form's last four words (#287): the ended
+    /// installation the new one continues. The new one starts from its spent
+    /// amounts, so that a rotation does not refill the budgets within a
+    /// period. Install data; nothing of it is kept.
+    struct Predecessor {
+        // The policy the installation was on; it must have code
+        address policy;
+        // Its code hash (`EXTCODEHASH`) as the owner reviewed it
+        bytes32 codeHash;
+        // The permission id it was installed under
+        bytes32 id;
+        // Its epoch: the id's epoch while it was installed, one below the
+        // id's epoch now, and the id not installed again since
+        uint32 epoch;
+    }
+
     /// Install-time pin of one shape judge (`IShapeJudge`, issue #251), in the
     /// twelve-word form. The judge's code names the selectors it reads and
     /// their roles; each selector has one judge per mandate.
@@ -248,6 +264,10 @@ contract AgentPolicy is IPolicy {
     /// @dev The install data is malformed, or breaks a rule of the mandate's
     /// form (`onInstall`, `_installPayees`, `_installTrading`).
     error InvalidConfig();
+    /// @dev `spentBefore`, `tokenSpentBefore`: the installation asked about
+    /// has not ended, or `spentBefore` was asked about one that is not the
+    /// id's last (#287).
+    error NotEnded();
     /// @dev An allow-list entry the agent must never have (the account, its
     /// EntryPoint, this policy outside x402 and orders, Permit2, a place of
     /// one of the account's venues: its own contract, its decoder, its
@@ -441,6 +461,50 @@ contract AgentPolicy is IPolicy {
     function period(address account, bytes32 id) external view returns (uint32 seconds_, uint48 seen) {
         Config storage c = _store().configs[id][account];
         return (c.period, c.periodSeen);
+    }
+
+    /// @notice What an ended installation of a permission spent in native
+    /// value, for a successor's install to start from (#287). An
+    /// installation's native counters stay in the id's `Config` until the
+    /// id's next install, so this answers for the id's last installation
+    /// only, while the id is not installed again, and reverts otherwise.
+    /// @param account The account.
+    /// @param id The permission id.
+    /// @param epoch The installation: the id's epoch while it was installed.
+    /// @return seconds_ Its budgets' window in seconds; 0 for one budget over its life.
+    /// @return spent What it charged to its native budget, in the window `seen` names under a period.
+    /// @return seen The window `spent` counts for, plus one; 0 before the first.
+    /// @return face Its native token's ERC-20 face; zero for none.
+    /// @return shift 18 minus the face's decimals; 0 for none.
+    function spentBefore(address account, bytes32 id, uint32 epoch)
+        external
+        view
+        returns (uint32 seconds_, uint128 spent, uint48 seen, address face, uint8 shift)
+    {
+        Config storage c = _store().configs[id][account];
+        // ended, and the id's last installation: uninstalled once since, not installed again
+        if (c.validUntil != 0 || uint256(epoch) + 1 != c.epoch) revert NotEnded();
+        NativeFacePin memory pin = _store().nativeFaces[PolicyRules.mandate(id, epoch)][account];
+        return (c.period, c.spent, c.periodSeen, pin.token, pin.shift);
+    }
+
+    /// @notice What a token, or an ERC-6909 id as `idAsset` names it, spent
+    /// under an ended installation of a permission (#287). A token's counters
+    /// are kept per installation, so any ended one is answered for.
+    /// @param account The account.
+    /// @param id The permission id.
+    /// @param epoch The installation: below the id's epoch now.
+    /// @param token The token, or the id's `idAsset`.
+    /// @return spent What it charged to the token's budget, in the window `seen` names under a period.
+    /// @return seen The window `spent` counts for, plus one; 0 without a period or before the first.
+    function tokenSpentBefore(address account, bytes32 id, uint32 epoch, address token)
+        external
+        view
+        returns (uint128 spent, uint48 seen)
+    {
+        if (epoch >= _store().configs[id][account].epoch) revert NotEnded();
+        bytes32 m = PolicyRules.mandate(id, epoch);
+        return (PolicyRules.token(account, m, token).spent, _store().tokenPeriod[keccak256(abi.encode(m, token))][account]);
     }
 
     /// @notice Whether `place` is, or ever was, a venue's own contract, its
