@@ -17,7 +17,8 @@ P-256 against the enrolled `(Qx, Qy)`. The bundler signs the outer transaction
 with its own secp256k1 key — the chip never touches that curve.
 
 What made this viable now: the RIP-7212 precompile brings on-chain P-256
-verification from ~300k gas (pure Solidity) to ~3.4k. It is live on Base,
+verification from ~300k gas (pure Solidity) to 3,450 (6,900 at
+EIP-7951's price). It is live on Base,
 Optimism and other OP-Stack chains, Polygon, zkSync, Scroll and Linea, and
 reaches mainnet via EIP-7951 (Osaka).
 
@@ -92,6 +93,230 @@ device need not hold the native token: a paymaster sponsors eligible
 operations, following the reference design. An account may also pay its own
 gas (`account fund`); the policy then counts each operation's maximum gas
 cost against the budget.
+
+## The policy on chain, in parts
+
+`AgentPolicy` grew past what one contract may hold (24,576 bytes; #224),
+so it is being divided (#251), step by step, each step measured. The goal:
+one policy at one address for good, and every part that may change, or be
+switched off, outside it. This section describes the division as it
+stands in the source. The test networks run it since 2026-11-28, deployed
+from commit `0359e51a09c18f1e93902587fc8373c4350668da`
+([`DEPLOYMENTS.md`](DEPLOYMENTS.md)). Contract by contract:
+[`CONTRACTS.md`](CONTRACTS.md).
+
+### The parts and who calls them
+
+```mermaid
+flowchart LR
+    EP["EntryPoint v0.7"] -->|"validateUserOp"| K["Kernel v3.3 account"]
+    K -->|"checkUserOpPolicy<br/>checkSignaturePolicy<br/>(validation)"| AP["AgentPolicy<br/>the fixed address"]
+    K -->|"onInstall / onUninstall<br/>(the owner's operation)"| AP
+    AP -->|"DELEGATECALL<br/>install only"| PI["PolicyInstall<br/>created by AgentPolicy"]
+    AP -. "STATICCALL read()<br/>the pin of the mandate" .-> SJ["shape judges<br/>SafeShapes"]
+    AP -. "STATICCALL judge()<br/>the pin of the mandate" .-> VD["venue decoders<br/>CoW, 1inch, SwapRouter02,<br/>Seaport, call rules"]
+    PI -. "shapes(), at install" .-> SJ
+    AP --- ST[("PolicyStorage<br/>one layout")]
+    PI --- ST
+    G["the mandate's guardian<br/>named by the owner"] -->|"pause(account, id, module)"| AP
+```
+
+| Part | What it is | Called | Changes how |
+|---|---|---|---|
+| `AgentPolicy` | the policy Kernel knows: validation, the ERC-1271 answer, x402 and orders, the ERC-20 and ERC-6909 rules, the native budget, periods, the per-operation sums | by the account | a new policy at a new address, which every owner rotates to; the part kept small and stable for that reason |
+| `PolicyInstall` | the install of a mandate: its five forms, the judges' pins, the allow-list and its kinds, the limits; naming a guardian and pausing a module | by `AgentPolicy`, by DELEGATECALL, in the owner's or the guardian's call | with the policy, which creates it in its constructor |
+| `PolicyStorage`, `PolicyRules` | one storage layout, and the keys and rules both of the above apply; libraries, compiled into both | — | with them |
+| shape judges (`IShapeJudge`; `SafeShapes`) | where the calls inside a wallet transaction or a batch lie | by `AgentPolicy`, static call, in validation | a new judge is a new contract; a mandate pins it; the policy does not change |
+| venue decoders (`IVenueDecoder`) | what an order or a call at a venue costs and its digest | by `AgentPolicy`, static call, in validation | the same |
+
+No part is reached through an address in storage that someone could
+change: the policy's own parts are fixed in its code, and every judge is
+pinned by the owner in the mandate, by address and code hash.
+
+### Validation of one operation
+
+```mermaid
+sequenceDiagram
+    participant EP as EntryPoint
+    participant K as Kernel
+    participant AP as AgentPolicy
+    participant J as the mandate's shape judge
+    EP->>K: validateUserOp(op)
+    K->>AP: checkUserOpPolicy(id, op)
+    AP->>AP: installed, the window, the period, who pays gas
+    loop each call of the account's batch
+        AP->>AP: the call's allow-list entry: its kind
+        alt kind 1: a plain call
+            AP->>AP: the target's rules: ERC-20 or ERC-6909 limits, payees
+        else kind 2: a wallet transaction, only right after its guard
+            AP->>J: read(execTransaction, data)
+            J-->>AP: the inner call, as positions in the calldata
+            AP->>AP: the inner call judged as the wallet makes it
+            opt a DELEGATECALL into a batch of kind 3
+                AP->>J: read(multiSend, inner data)
+                J-->>AP: the legs
+                AP->>AP: each leg judged, as the wallet makes it
+            end
+        else kind 3 alone, or not on the list
+            AP->>AP: refused
+        end
+    end
+    AP->>AP: the native budget, no allowance left open
+    AP-->>K: the window, or a failure
+```
+
+A judge answers positions, and the policy slices its own calldata at
+them, only within it, and judges what it slices. The judge also names each
+call's target, value and kind (a call or a DELEGATECALL), and those the
+policy takes from it as they are: what the policy judges is what the wallet
+runs as far as the judge reads the wallet honestly. That trust is part of
+the mandate, which is why the owner pins the judge by address and code
+hash, and why `SafeShapes` is held to the Safe's own decoding by tests. A
+judge reads no storage. One that reverts makes the operation's validation
+revert, a refusal for the mandate that pinned it and no other. A wallet
+transaction is paired with the Safe's nonce guard (`SafeNonceAssert`); a
+judge for another kind of wallet would need a guard of its own, which is
+not built.
+
+### Install of a mandate
+
+```mermaid
+sequenceDiagram
+    participant O as the owner: phone or owner key
+    participant K as Kernel
+    participant AP as AgentPolicy
+    participant PI as PolicyInstall
+    participant J as each pinned shape judge
+    O->>K: a root operation: installValidations
+    K->>AP: onInstall(id ‖ mandate)
+    AP->>PI: DELEGATECALL onInstall
+    PI->>J: shapes(), its code hash checked against the pin
+    J-->>PI: the selectors it reads, each with its role
+    PI->>PI: each selector pinned to one judge, never one the policy owns (no data, the token functions it meters, its own entry points), eight at most; the judge's selectors recorded for pause
+    PI->>PI: the allow-list with each entry's kind; a Safe transaction or a batch without its judge refused
+    PI->>PI: token limits, payee lists, period and venues, id limits
+    PI-->>AP: all of it written in AgentPolicy's storage
+```
+
+The owner's phone reads the same mandate before signing and refuses what
+the policy would refuse: it names each judge as verified in its build, by
+address and code hash, and refuses one it does not know
+([`MOBILE_OWNER_DESIGN.md`](MOBILE_OWNER_DESIGN.md)).
+
+### Switching a module off
+
+```mermaid
+sequenceDiagram
+    participant O as the owner, through the account
+    participant G as the mandate's guardian
+    participant AP as AgentPolicy
+    participant PI as PolicyInstall
+    O->>AP: setGuardian(id, guardian), in the install's operation or later
+    AP->>PI: DELEGATECALL: the guardian kept for this mandate
+    G->>AP: pause(account, id, module, true)
+    AP->>PI: DELEGATECALL: the guardian or the account only
+    PI->>PI: the caller's bit set for this mandate (the owner's or the guardian's): a shape judge's in each pin recorded at install, a venue decoder's beside its pin; the module itself is not called
+    Note over AP: validation: a paused module's calls are refused, the rest of the mandate runs
+    G->>AP: pause(account, id, module, false): clears the guardian's bit only
+    O->>AP: pause(account, id, module, false): clears both
+```
+
+The guardian can stop a module of one mandate of one account and lift its
+own stops, and nothing more: it never lifts what the owner paused, it widens
+nothing, and the owner removes it with `setGuardian(id, 0)`. A pause holds
+two bits, the owner's and the guardian's, and validation refuses while
+either is set. `pause` finds a judge's pins from the selectors recorded at
+install and does not call the judge, so a judge cannot keep itself from
+being paused. A pause of a venue reaches its orders registered before it,
+too: an order's record names its venue by a tag (the low 80 bits of the venue's
+pause key with the lowest bit set, 79 bits of entropy, in the record's
+first slot), and the account vouches for no
+order whose venue is paused, so the venue cannot settle it until the pause
+is lifted. The flag is in the account's slots, so validation may
+read it (a shape judge's flag shares its pin's slot and costs nothing; a
+venue decoder's costs one slot on venue operations). There is no flag for
+everyone at once: validation may not read one, and so a module is stopped
+for each account that pinned it ([#251](https://github.com/postcryptum-research/agent-keys/issues/251),
+decision 2). A new installation of the id starts with no guardian and
+nothing paused. Two other levers stay: the owner rotates the module out of
+the mandate, and a phone build that no longer lists a module refuses every
+mandate that pins it.
+
+The owner's side: `permission guardian` and `permission pause` in the CLI
+send both calls from the account, each tried from the account before the
+owner signs; `permission rotate` names the old permission's guardian for
+the new one in the same operation, and pauses there each module the old
+mandate had paused and the new one pins, as the owner's pause, so a
+rotation keeps both; `permission show` names the guardian and what is paused
+([`AGENT_CONFIG.md`](AGENT_CONFIG.md)). The owner's phone reads both calls
+on a policy its build knows to have them, and shows a guardian named or
+removed, a pause lifted, and a pause for another account's mandate as rows
+that stand out; it refuses a guardian call placed before a change of the
+account's validators in the same operation, which would apply to the
+mandate the operation replaces; on any other policy both stay calls it
+cannot read
+([`MOBILE_OWNER_DESIGN.md`](MOBILE_OWNER_DESIGN.md)).
+
+### Storage, and what validation may read
+
+```mermaid
+flowchart TB
+    L["PolicyStorage.Layout at slot 0"] --> C["configs[id][account]"]
+    L --> A["allowed[keccak(m, target, selector)][account] = kind"]
+    L --> S["shapes[keccak(m, selector)][account] = judge, role, who paused"]
+    L --> GD["guardians[keccak(m)][account], modulePaused[keccak(m, module)][account], judgeSelectors[keccak(m, judge)][account]"]
+    L --> T["tokens, payees, venues, x402 records ... [key][account]"]
+    A --> R["slot = keccak(account ‖ keccak(key ‖ place))<br/>the account innermost:<br/>storage ERC-7562 lets validation use"]
+```
+
+In validation a contract the account calls may touch only storage
+associated with the account (ERC-7562: `keccak(account ‖ x) + n`). So
+every value sits under a key with the account innermost, and nothing the
+policy reads in validation is global: no implementation slot, no module
+registry, no pause flag. That is why the division pins judges in each
+mandate rather than in a registry, and why a module is switched off per
+account (#251, decision 2).
+
+### What it costs
+
+Measured on the source, against the whole policy before the division [V
+`test_measure_validationGas_*`, `test_measure_installGas` in
+`contracts/test/AgentPermission.t.sol`, 2026-11-28; the size and the two
+Safe rows again on 2026-11-29, with the judge's bounded call and the check
+of its answer (#263)]:
+
+| | Before | Now |
+|---|---|---|
+| `AgentPolicy` size | 24,437 bytes | 20,525 (`PolicyInstall` 12,409, `SafeShapes` 2,844) |
+| validation: a plain call | 34,313 gas | 34,474 |
+| a token transfer | 41,946 | 42,107 |
+| a Safe transaction | 42,703 | 50,086 |
+| a Safe `multiSend` of two legs | 60,213 | 78,386 |
+| an install of two entries and a token limit | 178,346 | 188,979 |
+
+What moved out of validation costs nothing there; what a judge reads costs
+a slot, a cold call and the copy of the calldata, paid only by the
+mandates that use it. Every operation pays about 150 gas for the check of
+whether its mandate names the native token's ERC-20 face (the next
+section); one that names it pays a slot more.
+
+### One budget where the native token is an ERC-20 too
+
+On Arc, USDC is the gas token (18 decimals) and the ERC-20 at
+`0x3600000000000000000000000000000000000000` (6 decimals): two doors to one
+balance. A mandate may name that ERC-20 as the native token's face, in the
+fourteen-word install form, by token and decimals. What the mandate's limit
+of that token charges in an operation (transfers, approvals, x402 payments,
+orders) then counts against the native cap per operation and the native
+budget too, scaled to 18 decimals, with the value sent and the gas: one
+budget bounds all of it. Validation adds the token's total for the
+operation once, at its end, from the sum the token limit already keeps, so
+no path that charges the token is missed. Naming a face only adds a limit:
+the policy takes any of the mandate's limited tokens, and the owner's
+phone takes only the face its build knows for the chain, at its decimals.
+An x402 payment that is reclaimed gives its charge back to the token's
+budget, not to the native one. The steps, and what was measured at each, are on
+#251.
 
 ## The signer trait
 
@@ -320,10 +545,12 @@ Lessons that cost real debugging time:
     `0xc8117420694a9c17d3c91a14df3ce70f00298d2bc0fcd38f55997c1bfc75db4b`.
   - *3.4 done (2026-10-20): gas benchmark* — `docs/BENCHMARK.md`,
     `contracts/test/GasBenchmark.t.sol`. P-256 verification via RIP-7212
-    costs the same as `ecrecover` (7,433 vs 7,402 gas), so hardware keys
-    carry no gas penalty; the full agent path (real EntryPoint, Kernel,
+    costs the same as `ecrecover` (7,433 vs 7,402 gas) at RIP-7212's
+    price; at EIP-7951's (Ethereum since Osaka, and forge from 1.8) it is
+    10,883, so hardware keys carry a small penalty there; the full agent path (real EntryPoint, Kernel,
     policy + signer, paymaster) added about 77k gas per operation at that
-    date, about 79k with the policy deployed on 2026-11-21; large payloads
+    date, about 79k with the policy deployed on 2026-11-21, about 89k (at
+    EIP-7951's price) with the one deployed on 2026-11-28; large payloads
     are dominated by data cost, as the paper found.
   - *3.5 done (2026-10-20): bundler RPC as a drop-in.* `--bundler <url>` or
     `BUNDLER_URL` routes an operation through an ERC-4337 bundler: the

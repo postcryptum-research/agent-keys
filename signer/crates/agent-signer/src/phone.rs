@@ -36,6 +36,8 @@ pub struct PhoneOptions {
     pub listen: Option<SocketAddr>,
     pub timeout: Duration,
     pub qr_file: Option<PathBuf>,
+    /// Draw the QR for a light terminal background (docs/PHONE_SESSION.md).
+    pub qr_light: bool,
 }
 
 static OPTIONS: OnceLock<PhoneOptions> = OnceLock::new();
@@ -45,7 +47,7 @@ pub fn configure(opts: PhoneOptions) {
 }
 
 pub fn options() -> PhoneOptions {
-    OPTIONS.get().cloned().unwrap_or(PhoneOptions { listen: None, timeout: Duration::from_secs(120), qr_file: None })
+    OPTIONS.get().cloned().unwrap_or(PhoneOptions { listen: None, timeout: Duration::from_secs(120), qr_file: None, qr_light: false })
 }
 
 /// The enrolled phone key: signs operations, never bare digests.
@@ -429,6 +431,10 @@ fn lan_session<T>(
     let server = tiny_http::Server::http(bind).map_err(|e| SessionError::Backend(format!("LAN session on {bind}: {e}")))?;
     let local = server.server_addr().to_ip().ok_or_else(|| SessionError::Backend("no socket address".into()))?;
     let host = if local.ip().is_unspecified() { default_route_ip().ok_or_else(no_network)? } else { local.ip() };
+    // The phone would refuse it after the scan: say so now, not after the timeout
+    if let Some(why) = session_host_refusal(host) {
+        return Err(SessionError::Backend(why));
+    }
     let url = match host {
         IpAddr::V4(ip) => format!("http://{ip}:{}/s/{token}", local.port()),
         IpAddr::V6(ip) => format!("http://[{ip}]:{}/s/{token}", local.port()),
@@ -438,7 +444,10 @@ fn lan_session<T>(
 
     eprintln!();
     eprintln!("{headline}");
-    eprintln!("{}", render_qr(&uri).map_err(|e| SessionError::Backend(e.to_string()))?);
+    eprintln!("{}", render_qr(&uri, opts.qr_light).map_err(|e| SessionError::Backend(e.to_string()))?);
+    if !opts.qr_light {
+        eprintln!("(drawn for a dark terminal background; on a light one add --qr-light)");
+    }
     // the secret is in the QR, not in text: a terminal log or a pasted transcript travels further than a screen
     eprintln!("{}", uri.replace(&secret, "<in the QR only>"));
     eprintln!("waiting up to {}s for the phone…", opts.timeout.as_secs());
@@ -466,7 +475,7 @@ fn lan_session<T>(
     let mut reading = 0u32;
     loop {
         let Some(left) = remaining() else {
-            return Err(SessionError::Backend(format!("no answer from the phone within {}s", opts.timeout.as_secs())));
+            return Err(SessionError::Backend(no_answer(opts.timeout, host)));
         };
         let (req, mac, body) = match bodies.try_recv() {
             Ok(answer) => {
@@ -604,15 +613,35 @@ fn default_route_ip() -> Option<IpAddr> {
     (!ip.is_loopback() && !ip.is_unspecified()).then_some(ip)
 }
 
-fn render_qr(uri: &str) -> Result<String, SignerError> {
+/// Why the phone would refuse a session on `host`, or `None`: it accepts a
+/// private or link-local address only (`is_local_host`, which also keeps
+/// loopback for the laptop's own tests). A VPN that tunnels everything can
+/// make the default route's address the tunnel's.
+fn session_host_refusal(host: IpAddr) -> Option<String> {
+    (!owner_core::request::is_local_host(&host.to_string())).then(|| {
+        format!(
+            "{host} is not a local network address (a VPN's tunnel?), and the phone refuses a session there: \
+             pass --listen <this computer's Wi-Fi or Ethernet address>:0; scripts/phone-reach.sh prints it (docs/PHONE_SESSION.md)"
+        )
+    })
+}
+
+/// The end of a session the phone never answered, with where to look.
+fn no_answer(timeout: Duration, host: IpAddr) -> String {
+    format!(
+        "no answer from the phone within {}s: check that the phone reaches this computer at {host} \
+         (scripts/phone-reach.sh; a VPN or a sleeping phone are the usual causes, docs/PHONE_SESSION.md)",
+        timeout.as_secs()
+    )
+}
+
+/// The QR in half blocks. By default its light squares are the blocks, for a
+/// dark terminal background; `light` draws its dark squares as the blocks.
+fn render_qr(uri: &str, light: bool) -> Result<String, SignerError> {
     use qrcode::render::unicode;
     let code = qrcode::QrCode::new(uri.as_bytes()).map_err(|e| SignerError::Backend(format!("QR: {e}")))?;
-    Ok(code
-        .render::<unicode::Dense1x2>()
-        .dark_color(unicode::Dense1x2::Light)
-        .light_color(unicode::Dense1x2::Dark)
-        .quiet_zone(true)
-        .build())
+    let (dark, bright) = if light { (unicode::Dense1x2::Dark, unicode::Dense1x2::Light) } else { (unicode::Dense1x2::Light, unicode::Dense1x2::Dark) };
+    Ok(code.render::<unicode::Dense1x2>().dark_color(dark).light_color(bright).quiet_zone(true).build())
 }
 
 fn eq_ct(a: &[u8], b: &[u8]) -> bool {
@@ -625,6 +654,54 @@ fn eq_ct(a: &[u8], b: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The light drawing is the dark one with every square swapped: blocks
+    /// for spaces and upper halves for lower ones. The last line holds half
+    /// a row of quiet zone over the terminal's own background, which stays
+    /// unpainted in both.
+    #[test]
+    fn the_light_qr_is_the_dark_one_inverted() {
+        let uri = "tpmsign:1?u=http://192.168.1.2:4000/s/abc&h=xyz&k=secret";
+        let dark = render_qr(uri, false).unwrap();
+        let light = render_qr(uri, true).unwrap();
+        assert_ne!(dark, light);
+        let swap = |c: char| match c {
+            '█' => ' ',
+            ' ' => '█',
+            '▀' => '▄',
+            '▄' => '▀',
+            other => other,
+        };
+        let (dark, light): (Vec<&str>, Vec<&str>) = (dark.lines().collect(), light.lines().collect());
+        assert_eq!(dark.len(), light.len());
+        let (dark_last, dark_code) = dark.split_last().unwrap();
+        let (light_last, light_code) = light.split_last().unwrap();
+        for (d, l) in dark_code.iter().zip(light_code) {
+            assert_eq!(d.chars().map(swap).collect::<String>(), *l);
+        }
+        // the quiet zone's last half row: light squares over nothing
+        assert!(dark_last.chars().all(|c| c == '▀') && light_last.chars().all(|c| c == ' '), "{dark_last:?} {light_last:?}");
+    }
+
+    /// An address the phone refuses is refused here, before the code is shown;
+    /// the phone's own rule decides, loopback kept for the laptop's tests.
+    #[test]
+    fn an_address_the_phone_refuses_is_refused_before_the_code() {
+        for refused in ["100.64.1.2", "8.8.8.8", "203.0.113.5"] {
+            let why = session_host_refusal(refused.parse().unwrap()).expect(refused);
+            assert!(why.contains("--listen") && why.contains("phone-reach.sh"), "{why}");
+        }
+        for taken in ["192.168.1.2", "10.0.0.7", "172.16.4.1", "169.254.3.3", "127.0.0.1", "fe80::1"] {
+            assert_eq!(session_host_refusal(taken.parse().unwrap()), None, "{taken}");
+        }
+    }
+
+    #[test]
+    fn a_session_the_phone_never_answered_says_where_to_look() {
+        let m = no_answer(Duration::from_secs(120), "192.168.1.2".parse().unwrap());
+        assert!(m.starts_with("no answer from the phone within 120s"), "{m}");
+        assert!(m.contains("192.168.1.2") && m.contains("scripts/phone-reach.sh") && m.contains("PHONE_SESSION.md"), "{m}");
+    }
 
     #[test]
     fn a_phone_key_never_signs_a_bare_digest() {

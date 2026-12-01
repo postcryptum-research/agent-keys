@@ -38,6 +38,24 @@ tx [`0x785332105fd8085d50e542ff9f677eba964399bbc0d71333ddd71fed03e669bb`](https:
   and a root operation
   (tx [`0x547e4fa8caf1b5725f9043ece7df13f3e713c98107f1b1726ac24139674da40c`](https://sepolia.basescan.org/tx/0x547e4fa8caf1b5725f9043ece7df13f3e713c98107f1b1726ac24139674da40c)),
   and its signature is one of the test vectors.
+- The policy in parts — deployed on Base Sepolia, Sepolia and Arc testnet
+  on 2026-11-28 from commit `0359e51a09c18f1e93902587fc8373c4350668da`, a
+  stack of pull requests not yet merged ([`docs/DEPLOYMENTS.md`](DEPLOYMENTS.md)):
+  `AgentPolicy` divided into a fixed policy, its install code, and judges
+  each mandate pins (the Safe judge, the venue decoders), with a guardian
+  per mandate who may pause one of them; 19,554 of the 24,576 bytes a
+  contract may hold as deployed (20,525 in the source since #263 and #264),
+  from 24,437
+  ([`docs/ARCHITECTURE.md`](ARCHITECTURE.md#the-policy-on-chain-in-parts),
+  [#251](https://github.com/postcryptum-research/agent-keys/issues/251)).
+  Run on it the same day: on Arc testnet one budget for USDC and a
+  guardian pausing CCTP's rules while payments went on
+  ([`docs/CIRCLE.md`](CIRCLE.md)); on Base Sepolia a Safe driven through
+  the Safe judge, and the judge paused and lifted by a guardian
+  ([`docs/CONTRACTS.md`](CONTRACTS.md#safeshapes)); on Sepolia a guardian's
+  pause of CoW Swap voiding an order the agent had registered
+  ([`docs/DAPPS.md`](DAPPS.md)); the mandates of the
+  test accounts moved to it ([`docs/REDEPLOY.md`](REDEPLOY.md)).
 - Safes — `AgentPolicy` v3 lets the agent drive a Safe its account owns
   (Olas / Jinn service Safes) and still judges the Safe transaction's
   *inner* call, or every leg of a MultiSend batch, against the mandate

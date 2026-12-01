@@ -46,6 +46,10 @@ pub struct Deployments {
     /// The SafeNonceAssert AgentPolicy pairs every Safe transaction with.
     #[serde(default)]
     pub safe_nonce_assert: Option<Address>,
+    /// The shape judge that reads a Safe's transactions and batches (#251):
+    /// a mandate with either on its allow-list pins it.
+    #[serde(default)]
+    pub safe_shapes: Option<Address>,
     /// The P256Validator instance that holds a cold recovery key.
     #[serde(default)]
     pub p256_recovery_validator: Option<Address>,
@@ -231,6 +235,20 @@ pub struct PolicyConfig {
     /// else. Needs an `AgentPolicy` that knows them.
     #[serde(default)]
     pub token_ids: Vec<TokenIdEntry>,
+    /// The ERC-20 that moves the native balance, where there is one (Arc's
+    /// USDC, #251): what its token limit charges counts against the native
+    /// limits too, one budget for both. Must be one of `tokens`. Needs an
+    /// `AgentPolicy` that takes it.
+    #[serde(default)]
+    pub native_face: Option<NativeFaceEntry>,
+}
+
+/// The native token's ERC-20 face: the token and its decimals.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NativeFaceEntry {
+    pub token: Address,
+    pub decimals: u8,
 }
 
 /// A limit for one id of an ERC-6909 contract. An id has no payee list and
@@ -522,6 +540,13 @@ pub struct AgentConfig {
     /// [`AgentConfig::pre_verification_factor`].
     #[serde(default)]
     pub bundler_pre_verification_factor: Option<u64>,
+    /// `true`: the account is created from the owner's key alone, and its
+    /// first mandate is the owner's first root operation (#251, decision 3).
+    /// Its address then depends on the owner's key and the deployed contracts
+    /// only, whatever its mandates. Absent or `false`: the account is created
+    /// with this config's mandate already in it, as before, so that a config
+    /// written earlier still derives the same address.
+    pub owner_key_only: Option<bool>,
     pub policy: PolicyConfig,
 }
 
@@ -593,6 +618,11 @@ impl AgentConfig {
     }
 
     /// Hex number (`0x0`, `0x1`, …), right-aligned into 32 bytes.
+    /// Whether the account is created from the owner's key alone (`ownerKeyOnly`).
+    pub fn owner_key_only(&self) -> bool {
+        self.owner_key_only.unwrap_or(false)
+    }
+
     pub fn salt(&self) -> Result<B256> {
         match &self.salt {
             None => Ok(B256::ZERO),
@@ -623,6 +653,17 @@ impl AgentConfig {
             })
             .collect::<Result<Vec<_>>>()?;
         Ok(owner_core::kernel::Trading { period: self.policy.period, venues, ids: self.token_ids()? })
+    }
+
+    /// Whether the mandate lists a Safe transaction or a batch, which the
+    /// policy admits only with the shape judge that reads it pinned (#251).
+    pub fn allows_safe(&self) -> bool {
+        self.policy.allow.iter().any(|e| {
+            // with or without `0x`, as the allow-list itself is read
+            let s = e.selector.to_ascii_lowercase();
+            let s = s.trim_start_matches("0x");
+            s == "6a761202" || s == "8d80ff0a"
+        })
     }
 
     /// The limits per token id as the policy takes them: `(contract, id,

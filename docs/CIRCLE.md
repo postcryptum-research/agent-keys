@@ -26,13 +26,20 @@ are counted in it. As the token
 approvals and signed authorizations move the same balance. A mandate has a
 limit for each door and an owner sets both. The owner's phone names native
 amounts in USDC there and says on a mandate's review that the limits spend
-one balance.
+one balance. On the policy deployed on 2026-11-28 (#251), a mandate can
+make it one budget: it names that token as the native token's face
+(`policy.nativeFace`), and what the token's limit charges counts against
+the native limits too, so the native budget bounds the value sent, the gas
+and the token's transfers, payments and orders together
+([`ARCHITECTURE.md`](ARCHITECTURE.md#one-budget-where-the-native-token-is-an-erc-20-too)). Run on
+Arc testnet on 2026-11-28 (below).
 
 **A transfer by CCTP goes to the same address on the other chain.** That
 address is the account's there only if the account exists, or can be
 created, at it. An account has the same address on every chain where the
 contracts are at the same addresses and it is created from the same keys
-and first mandate [V: the first Arc account has the address
+and first mandate, or from the same owner key alone with `ownerKeyOnly`
+([`AGENT_CONFIG.md`](AGENT_CONFIG.md)) [V: the first Arc account has the address
 `0xae7b1a3f214d27C55129896CD92B742C311C8BC8` on Arc testnet and on Base
 Sepolia, where it was created on 2026-11-27].
 
@@ -54,6 +61,36 @@ The agent's operations went through a public bundler, the account paying
 its gas in USDC; no gas wallet of ours was in their path. Each receipt was
 read afterwards: every one succeeded.
 
+## The divided policy on Arc testnet, 2026-11-28
+
+[V] The same account, after the policy divided into modules was deployed
+that day ([`DEPLOYMENTS.md`](DEPLOYMENTS.md)). The owner approved each
+step on the phone (the Android owner app 0.4.8, core 0.3.10); the agent's
+operations went through a public bundler, the account paying its gas in
+USDC; the guardian's two transactions were sent from the guardian's own
+address. Each receipt was read afterwards.
+
+| Step | Transaction |
+|---|---|
+| The payments mandate moves to the divided policy (permission `0x61726331` removed, `0x61726333` installed) with one budget: USDC `0x3600000000000000000000000000000000000000` as the native token's face, 1 USDC an operation and 7 USDC a day for value, payments and gas together. The phone's review showed "One budget" in bold | [`0x4b9c840065559d1158a50de27051ad03f0c68fcad8516b9a4b3598e1c0f72d21`](https://explorer.testnet.arc.io/tx/0x4b9c840065559d1158a50de27051ad03f0c68fcad8516b9a4b3598e1c0f72d21) |
+| The agent pays 0.5 USDC to the listed payee under it. The mandate's native spending then reads 0.871 USDC: the payment with the operation's most gas | [`0xb3901eb365c55676d49e3f783562c9843f64d4140262823f37191427171f98a0`](https://explorer.testnet.arc.io/tx/0xb3901eb365c55676d49e3f783562c9843f64d4140262823f37191427171f98a0) |
+| The bridge mandate moves too (`0x61726332` removed, `0x61726334` installed): CCTP's rules, with one budget | [`0xcaa56dc2331c33f11a267f6c21ff6beb3a3adbe5e8e8cc988717649c388ee04f`](https://explorer.testnet.arc.io/tx/0xcaa56dc2331c33f11a267f6c21ff6beb3a3adbe5e8e8cc988717649c388ee04f) |
+| The owner names a guardian for the bridge mandate: `0x52370eE170c0E2767B32687166791973a0dE7966`, the project's gas wallet, for this run | [`0xcff4c6ff86accfdf87111fe0e8f651740f40ab7d9e1d15ab6f9aabce7ba8d15b`](https://explorer.testnet.arc.io/tx/0xcff4c6ff86accfdf87111fe0e8f651740f40ab7d9e1d15ab6f9aabce7ba8d15b) |
+| The guardian pauses CCTP's rules decoder `0xC5135aC6A911B692173F2626dD57ff1D80d16F62` in that mandate | [`0x2bdad751b2e329a73453badf596e340835700f654d2edb3d81fcb4ba6296ad47`](https://explorer.testnet.arc.io/tx/0x2bdad751b2e329a73453badf596e340835700f654d2edb3d81fcb4ba6296ad47) |
+| While paused, the agent's 0.1 USDC transfer by CCTP is refused in validation: the bundler's simulation answered `AA23` with Kernel's `PolicyFailed(0)`, the policy's refusal. Nothing was sent | none |
+| While paused, the agent pays 0.1 USDC under the payments mandate | [`0x82bcc7ba9406f10c65b64a0ce29fceee255615772c4007f64cef3b9eea50e853`](https://explorer.testnet.arc.io/tx/0x82bcc7ba9406f10c65b64a0ce29fceee255615772c4007f64cef3b9eea50e853) |
+| The guardian lifts its pause | [`0xc3547fdde6aeca66ad926767b7a66d0b3f39845cfe6c14680984aadf82c422ae`](https://explorer.testnet.arc.io/tx/0xc3547fdde6aeca66ad926767b7a66d0b3f39845cfe6c14680984aadf82c422ae) |
+| The same transfer by CCTP goes through: 0.1 USDC burned for the account's own address on Base Sepolia, attested by Circle | [`0x68118e79e11c4aca855c2b5374923d004341eef379a794b87ef7b7cdec76c818`](https://explorer.testnet.arc.io/tx/0x68118e79e11c4aca855c2b5374923d004341eef379a794b87ef7b7cdec76c818) |
+| Its mint on Base Sepolia, delivered by our gas wallet as anyone may: 0.1 USDC at the account's own address there | [`0x3ea7e6d82d208bed22719a498bbf4cd49bd04e77f2e94af449f5da5fe240feea`](https://sepolia.basescan.org/tx/0x3ea7e6d82d208bed22719a498bbf4cd49bd04e77f2e94af449f5da5fe240feea) |
+| On Base Sepolia, the account's counterpart moves its own mandate (`0x61726330` removed, `0x61726335` installed), signed by its owner key there | [`0xfec5ac5e095aa90daa49c7ef3fef06088690c0c1713e42371af5d45d4a80df69`](https://sepolia.basescan.org/tx/0xfec5ac5e095aa90daa49c7ef3fef06088690c0c1713e42371af5d45d4a80df69) |
+
+Payments and the bridge are two mandates, as before: the phone does not let
+a venue charge a token whose payees a mandate lists. The pause therefore
+stopped one mandate's module while the other mandate went on; a mandate
+with a venue and other calls of its own keeps those calls while its venue
+is paused [V `test_guardian_pausesAModuleAndTheRestRuns` in
+`contracts/test/AgentPermission.t.sol`].
+
 ## Could be added
 
 | Product | How it would fit | What it takes |
@@ -63,6 +100,16 @@ read afterwards: every one succeeded.
 | **USYC** | its Teller has `deposit(assets, receiver)` and `redeem(shares, receiver, account)`: the rules already shown for ERC-4626 vaults ([`DAPPS.md`](DAPPS.md)) | the issuer's permission for the account's address, on the test network too [V: a deposit simulated from the Arc account on 2026-11-27 reverts with `NotPermissioned`]. The fund is for qualified investors outside the United States |
 | **StableFX** | USDC against EURC on Arc: a venue with a decoder of its own, like an order book's | admission: it is a permissioned platform for vetted institutions. Nothing can be run before that |
 | **App Kits** | Circle's SDKs over CCTP and Gateway drive a signer | an adapter that lets them drive an agent-keys account |
+
+**Each product is a module of a mandate.** CCTP's rules and a venue's
+decoder are contracts of their own, which a mandate pins by address and
+code hash. The policy is divided so that it stays as it is when one is
+added ([#251](https://github.com/postcryptum-research/agent-keys/issues/251),
+deployed on 2026-11-28, [`ARCHITECTURE.md`](ARCHITECTURE.md#the-policy-on-chain-in-parts)):
+a product added later, Gateway or StableFX, is a new module that owners
+pin; only the mandates that use a module pay the gas of reading it; and a
+guardian the owner names can pause one module of a mandate, CCTP's rules
+say, while the rest goes on [V run on Arc testnet on 2026-11-28, below].
 
 Not in scope: Circle's wallets (this project is another way to hold an
 agent's key: in the device's own chip, with the limits on the chain),

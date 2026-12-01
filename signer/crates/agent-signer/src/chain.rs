@@ -149,20 +149,25 @@ pub fn account_material(
     dep: &Deployments,
     domains: &std::collections::HashMap<Address, B256>,
     trading: &kernel::Trading,
+    shapes: &[(Address, B256)],
 ) -> Result<(Bytes, Option<Bytes>)> {
     let agent_key = match &cfg.agent_public_key {
         Some(pk) => pk.parse()?,
         None => open_signer(&cfg.agent, Role::Agent)?.public_key()?,
     };
     let perm = cfg.permission_id()?;
-    let permission_data = kernel::permission_data_with_trading(
+    let face = cfg.policy.native_face.map(|f| (f.token, f.decimals));
+    let permission_data = kernel::permission_data_faced(
         dep.agent_policy,
         &cfg.policy_params(domains)?,
         trading,
+        shapes,
+        face,
         dep.p256_signer,
         &agent_key,
     );
     let init_data = match &cfg.owner_public_key {
+        Some(pk) if cfg.owner_key_only() => Some(kernel::init_data_owner_key_only(dep.p256_validator, &pk.parse()?)),
         Some(pk) => Some(kernel::init_data(dep.p256_validator, &pk.parse()?, perm, permission_data.clone())),
         None => None,
     };
@@ -217,6 +222,10 @@ pub struct Session {
     pub token_domains: std::collections::HashMap<Address, B256>,
     /// What the chain says of the config's venue decoders.
     pub venues: std::collections::HashMap<Address, VenueOnChain>,
+    /// Why the config's Safe transaction or batch has no shape judge to pin,
+    /// on a policy that takes judges (#251): the operations that install the
+    /// mandate are refused for it, the others run.
+    install_refusal: Option<String>,
 }
 
 /// A venue decoder as read from the chain when the session opens.
@@ -285,6 +294,45 @@ pub fn key_text(key: &hw_signer::PublicKey, indent: &str) -> String {
         hex::encode(key.x),
         hex::encode(key.y)
     )
+}
+
+/// The ERC-20 face of the native token where a chain has one (#251): Arc
+/// testnet's USDC, the native balance's ERC-20 at 6 decimals. The local test
+/// chain (31337) takes any of a mandate's tokens, for tests.
+pub fn known_native_face(chain_id: u64) -> Option<(Address, u8)> {
+    match chain_id {
+        5042002 => Some((alloy::primitives::address!("3600000000000000000000000000000000000000"), 6)),
+        _ => None,
+    }
+}
+
+/// A configured native face checked against the chain's own, as the owner's
+/// phone checks it: another token or other decimals would add a limit the
+/// owner does not mean.
+pub fn native_face_for_chain(chain_id: u64, face: (Address, u8)) -> Result<()> {
+    match (known_native_face(chain_id), chain_id) {
+        (Some(known), _) if known != face => {
+            bail!("policy.nativeFace on chain {chain_id} is {} with {} decimals, the native token's ERC-20 there", known.0, known.1)
+        }
+        (Some(_), _) | (None, 31337) => Ok(()),
+        (None, chain) => bail!("chain {chain}'s native token has no ERC-20 face this CLI knows: leave policy.nativeFace out"),
+    }
+}
+
+/// A view's answer: `Some` when the contract answers, `None` when it does not
+/// have the view (the call reverts, or no data comes back). A failure to ask
+/// (the connection, the node) is an error, never `None`.
+fn answer<T>(result: std::result::Result<T, alloy::contract::Error>) -> Result<Option<T>> {
+    match result {
+        Ok(v) => Ok(Some(v)),
+        Err(alloy::contract::Error::ZeroData(..)) => Ok(None),
+        Err(alloy::contract::Error::TransportError(e))
+            if e.as_error_resp().is_some_and(|r| r.code == 3 || r.message.contains("revert")) =>
+        {
+            Ok(None)
+        }
+        Err(e) => Err(e.into()),
+    }
 }
 
 impl Session {
@@ -414,7 +462,51 @@ impl Session {
                 );
             }
         }
-        let (permission_data, init_data) = account_material(&cfg, &dep, &token_domains, &trading)?;
+        // A Safe transaction or a batch on the allow-list needs the shape judge
+        // that reads it, on a policy that takes judges (#251): the one the
+        // deployments file names, at the code the chain holds now, which can no
+        // longer change (EIP-6780). A policy from before the division has no
+        // guardian, and installs such a mandate without a judge.
+        let mut judge_missing = None;
+        let mut install_refusal = None;
+        let mut shapes = vec![];
+        if cfg.allows_safe() {
+            let guard = crate::abi::IAgentPolicyGuardian::new(dep.agent_policy, provider.clone());
+            if answer(guard.guardian(Address::ZERO, B256::ZERO).call().await)?.is_some() {
+                match dep.safe_shapes {
+                    None => judge_missing = Some("the deployments file names no safeShapes".to_string()),
+                    Some(judge) => {
+                        let code = provider.get_code_at(judge).await?;
+                        if code.is_empty() {
+                            judge_missing = Some(format!("the shape judge {judge} (deployments.safeShapes) has no code on this chain"));
+                        } else {
+                            shapes.push((judge, alloy::primitives::keccak256(&code)));
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(why) = judge_missing {
+            install_refusal = Some(format!(
+                "the config allows a Safe transaction or a batch, and {why}: the policy installs such a mandate only with the shape judge that reads it"
+            ));
+        }
+        // The native token's ERC-20 face (#251): one of the mandate's limited
+        // tokens, on a policy that takes one; otherwise what would install it is refused
+        if let Some(face) = cfg.policy.native_face {
+            if !cfg.policy.tokens.iter().any(|t| t.token == face.token) || face.decimals > 18 {
+                bail!("policy.nativeFace {} must be one of policy.tokens, of at most 18 decimals", face.token);
+            }
+            native_face_for_chain(dep.chain_id, (face.token, face.decimals))?;
+            let view = crate::abi::IAgentPolicyGuardian::new(dep.agent_policy, provider.clone());
+            if answer(view.nativeFace(Address::ZERO, B256::ZERO).call().await)?.is_none() {
+                install_refusal = Some(format!(
+                    "the config names the native token's ERC-20 face (policy.nativeFace), and the AgentPolicy at {} (deployments.agentPolicy) does not take one",
+                    dep.agent_policy
+                ));
+            }
+        }
+        let (permission_data, init_data) = account_material(&cfg, &dep, &token_domains, &trading, &shapes)?;
 
         let (account, pinned) = match cfg.account {
             Some(pinned) => {
@@ -427,6 +519,10 @@ impl Session {
                 let Some(init_data) = &init_data else {
                     bail!("the config neither pins `account` nor gives `ownerPublicKey`: cannot derive the account");
                 };
+                // the account's address follows from its first mandate
+                if let Some(why) = &install_refusal {
+                    bail!("{why}");
+                }
                 let factory = IKernelFactory::new(dep.kernel_factory, provider.clone());
                 (factory.getAddress(init_data.clone(), cfg.salt()?).call().await?, false)
             }
@@ -446,7 +542,17 @@ impl Session {
             pinned,
             token_domains,
             venues,
+            install_refusal,
         })
+    }
+
+    /// Refuses an operation that installs the config's mandate when its Safe
+    /// transaction or batch has no judge to pin.
+    fn judge_for_install(&self) -> Result<()> {
+        match &self.install_refusal {
+            Some(why) => bail!("{why}"),
+            None => Ok(()),
+        }
     }
 
     /// Kernel `initialize` data for this account (needs `ownerPublicKey`).
@@ -592,6 +698,39 @@ impl Session {
             eprintln!("factory:        the staker {staker} holds no stake at the EntryPoint now: a bundler that enforces ERC-7562 will refuse this first operation");
         }
         Ok(kernel::init_code_staked(staker, self.dep.kernel_factory, data, salt))
+    }
+
+    /// For an account created from the owner's key alone (`ownerKeyOnly`):
+    /// refuses until it exists, and names the two owner steps that come first.
+    async fn require_created(&self) -> Result<()> {
+        if self.cfg.owner_key_only() && !self.is_deployed().await? {
+            bail!(
+                "the account {} does not exist yet, and it is created from the owner's key alone (ownerKeyOnly): \
+                 create it (`account create`), then the owner installs the first mandate (`permission add`)",
+                self.account
+            );
+        }
+        Ok(())
+    }
+
+    /// Create the account the config describes with a plain call of Kernel's
+    /// factory, from the gas wallet. Anyone may make this call: the address
+    /// commits to the init data, so it creates nothing but what the config
+    /// describes. For an account made from the owner's key alone
+    /// (`ownerKeyOnly`) the owner then installs the first mandate (`permission
+    /// add`), from the phone too, which signs for existing accounts only.
+    pub async fn create(&self) -> Result<B256> {
+        self.require_gas_wallet("account create")?;
+        if self.is_deployed().await? {
+            bail!("the account {} exists already", self.account);
+        }
+        let factory = IKernelFactory::new(self.dep.kernel_factory, self.provider.clone());
+        let create = factory.createAccount(self.init_data()?.clone(), self.cfg.salt()?);
+        let simulated = create.call().await.context("createAccount simulation reverted: the account cannot be created")?;
+        if simulated != self.account {
+            bail!("the account-creation simulation returned {simulated}, expected {}", self.account);
+        }
+        done("account create", &create.send().await?.get_receipt().await?)
     }
 
     /// Send ETH from the gas wallet to the (possibly counterfactual) account.
@@ -1120,6 +1259,31 @@ impl Session {
                     );
                 }
             }
+            // the guardian and what is paused (#251); a policy from before them answers nothing
+            let guard = crate::abi::IAgentPolicyGuardian::new(policy, self.provider.clone());
+            if let Some(face) = answer(guard.nativeFace(self.account, id32).call().await)? {
+                let chain = (!face.token.is_zero()).then_some((face.token, face.decimals));
+                let config = self.cfg.policy.native_face.map(|f| (f.token, f.decimals));
+                let text = |f: Option<(Address, u8)>| f.map_or("none".to_string(), |(t, d)| format!("{t} ({d} decimals)"));
+                println!("{}nativeFace      chain {} / config {}", mark(chain == config), text(chain), text(config));
+            }
+            if let Ok(g) = guard.guardian(self.account, id32).call().await {
+                println!("      guardian        {}", if g.is_zero() { "none".to_string() } else { g.to_string() });
+                let mut modules: Vec<Address> = self.cfg.policy.venues.iter().map(|v| v.decoder).collect();
+                modules.extend(self.dep.safe_shapes.filter(|_| self.cfg.allows_safe()));
+                for module in modules {
+                    if guard.paused(self.account, id32, module).call().await? {
+                        // who paused it (#264); a policy from before the view answers nothing
+                        let by = match answer(guard.pauseFlags(self.account, id32, module).call().await)? {
+                            Some(f) if f.byOwner && f.byGuardian => " (paused by the owner and the guardian)",
+                            Some(f) if f.byOwner => " (paused by the owner: the guardian cannot lift it)",
+                            Some(f) if f.byGuardian => " (paused by the guardian)",
+                            _ => "",
+                        };
+                        println!("PAUSE module          {module}: the policy refuses its calls until the pause is lifted{by}");
+                    }
+                }
+            }
         }
         println!("(entries allowed on chain but absent from the config are not listed: the chain keeps no list of them)");
         Ok(())
@@ -1323,9 +1487,75 @@ impl Session {
             .timestamp)
     }
 
+    /// Root operation signed by the owner key: name the guardian of the
+    /// permission's current mandate, or none with zero (#251, decision 2).
+    /// The guardian may pause a module of that mandate and lift the pause.
+    pub async fn set_guardian(&self, perm: PermissionId, guardian: Address, sponsored: bool) -> Result<Included> {
+        let policy = self.policy_of(perm).await?;
+        let id32 = B256::right_padding_from(perm.as_slice());
+        let guard = crate::abi::IAgentPolicyGuardian::new(policy, self.provider.clone());
+        let call = guard.setGuardian(id32, guardian);
+        let data = call.calldata().clone();
+        self.try_from_account(policy, call.from(self.account).call().await.map(|_| ()))?;
+        self.send_raw(kernel::execute_calldata(policy, U256::ZERO, &data), true, sponsored).await
+    }
+
+    /// Root operation signed by the owner key: pause one module of the
+    /// permission's current mandate, a shape judge or a venue decoder, or
+    /// lift the pause. The guardian sends the same call from its own address.
+    pub async fn pause_module(&self, perm: PermissionId, module: Address, paused: bool, sponsored: bool) -> Result<Included> {
+        let policy = self.policy_of(perm).await?;
+        let id32 = B256::right_padding_from(perm.as_slice());
+        let guard = crate::abi::IAgentPolicyGuardian::new(policy, self.provider.clone());
+        let call = guard.pause(self.account, id32, module, paused);
+        let data = call.calldata().clone();
+        self.try_from_account(policy, call.from(self.account).call().await.map(|_| ()))?;
+        self.send_raw(kernel::execute_calldata(policy, U256::ZERO, &data), true, sponsored).await
+    }
+
+    /// The guardian of a permission's current mandate: none where the
+    /// permission is not installed, its policy has no guardians, or none is
+    /// named. A failure to ask is an error, never "none".
+    pub async fn guardian_of(&self, perm: PermissionId) -> Result<Option<Address>> {
+        let Some(policy) = self.policy_if_installed(perm).await? else { return Ok(None) };
+        let id32 = B256::right_padding_from(perm.as_slice());
+        let g = answer(crate::abi::IAgentPolicyGuardian::new(policy, self.provider.clone()).guardian(self.account, id32).call().await)?;
+        Ok(g.filter(|g| !g.is_zero()))
+    }
+
+    /// The policy a permission of this account is installed with.
+    async fn policy_of(&self, perm: PermissionId) -> Result<Address> {
+        match self.policy_if_installed(perm).await? {
+            Some(policy) => Ok(policy),
+            None => bail!("permission {perm} is not installed on {}", self.account),
+        }
+    }
+
+    /// The policy a permission of this account is installed with, if it is.
+    async fn policy_if_installed(&self, perm: PermissionId) -> Result<Option<Address>> {
+        let pc = IKernel::new(self.account, self.provider.clone()).permissionConfig(perm).call().await?;
+        Ok(pc.policyData.first().filter(|d| d.len() >= 22).map(|d| Address::from_slice(&d[2..22])))
+    }
+
+    /// The call tried from the account before the owner signs: what the
+    /// policy refuses is said here, not after an operation that fails.
+    fn try_from_account(&self, policy: Address, tried: Result<(), alloy::contract::Error>) -> Result<()> {
+        use crate::abi::IAgentPolicyGuardian::IAgentPolicyGuardianErrors as E;
+        let Err(e) = tried else { return Ok(()) };
+        match e.as_decoded_interface_error::<E>() {
+            Some(E::NotTheGuardian(_)) => bail!("the policy refuses it: only the mandate's guardian or the account may pause"),
+            Some(E::NotAModule(_)) => bail!("the policy refuses it: the module is none of the mandate's shape judges or venue decoders"),
+            Some(E::NotInitialized(_)) => bail!("the policy refuses it: the permission has no mandate installed"),
+            None => Err(e).with_context(|| {
+                format!("the policy {policy} refuses the call as sent from the account: a policy from before the guardian (#251) has none")
+            }),
+        }
+    }
+
     /// Root operation signed by the owner key: replace permission `old` with
     /// the one the config describes (new agent key and/or mandate) in a
-    /// single batch — uninstall, install, grant `execute`.
+    /// single batch — uninstall, install, grant `execute` — with the old
+    /// permission's guardian and pauses carried over.
     pub async fn rotate_permission(&self, old: PermissionId, old_cfg: Option<&AgentConfig>, sponsored: bool) -> Result<Included> {
         let call_data = self.rotate_calldata(old, old_cfg).await?;
         self.send_raw(call_data, true, sponsored).await
@@ -1494,7 +1724,9 @@ impl Session {
     }
 
     pub async fn add_calldata(&self) -> Result<Bytes> {
+        self.require_created().await?;
         self.check_mandate_targets()?;
+        self.judge_for_install()?;
         let new = self.cfg.permission_id()?;
         let kernel_account = IKernel::new(self.account, self.provider.clone());
         if kernel_account.validationConfig(kernel::permission_vid(new)).call().await?.hook != Address::ZERO {
@@ -1511,6 +1743,7 @@ impl Session {
 
     pub async fn rotate_calldata(&self, old: PermissionId, old_cfg: Option<&AgentConfig>) -> Result<Bytes> {
         self.check_mandate_targets()?;
+        self.judge_for_install()?;
         // what the permission being replaced leaves behind and the new one does not take over
         let stale = self.stale_allowances(old, old_cfg, &self.venue_legs()?, true).await?;
         let new = self.cfg.permission_id()?;
@@ -1520,6 +1753,43 @@ impl Session {
             (self.account, U256::ZERO, kernel::install_permission_calldata(new, self.permission_data.clone(), nonce)),
             (self.account, U256::ZERO, kernel::grant_execute_calldata(new)),
         ];
+        // The old permission's guardian, and its pauses of the modules the new
+        // mandate pins too, go on with the new one (#251): read before the old
+        // one is removed, set once the new one is installed. A pause carried
+        // over is the owner's: the account sets it
+        let guardian = self.guardian_of(old).await?;
+        let mut modules: Vec<Address> = self.cfg.policy.venues.iter().map(|v| v.decoder).collect();
+        modules.extend(self.dep.safe_shapes.filter(|_| self.cfg.allows_safe()));
+        let mut paused = Vec::new();
+        if let Some(old_policy) = self.policy_if_installed(old).await? {
+            let before = crate::abi::IAgentPolicyGuardian::new(old_policy, self.provider.clone());
+            let old32 = B256::right_padding_from(old.as_slice());
+            for module in modules {
+                if answer(before.paused(self.account, old32, module).call().await)? == Some(true) {
+                    paused.push(module);
+                }
+            }
+        }
+        if guardian.is_some() || !paused.is_empty() {
+            let policy = self.dep.agent_policy;
+            let guard = crate::abi::IAgentPolicyGuardian::new(policy, self.provider.clone());
+            let id32 = B256::right_padding_from(new.as_slice());
+            if answer(guard.guardian(self.account, id32).call().await)?.is_none() {
+                bail!(
+                    "permission {old} has a guardian or a paused module, and the policy {policy} the new permission is \
+                     installed with has neither: remove the guardian and lift the pauses first \
+                     (`permission guardian --id {old} --guardian none`, `permission pause --id {old} --lift`) to rotate without them"
+                );
+            }
+            if let Some(g) = guardian {
+                eprintln!("guardian:       {g}, carried over from {old} to {new}");
+                calls.push((policy, U256::ZERO, guard.setGuardian(id32, g).calldata().clone()));
+            }
+            for module in paused {
+                eprintln!("paused:         {module}, carried over from {old} to {new} as the owner's pause");
+                calls.push((policy, U256::ZERO, guard.pause(self.account, id32, module, true).calldata().clone()));
+            }
+        }
         calls.extend(stale);
         calls.extend(self.venue_allowances(false)?);
         Ok(kernel::execute_batch_calldata(calls))
@@ -1652,6 +1922,12 @@ impl Session {
             Bytes::new()
         };
         let init_code = if deployed {
+            Bytes::new()
+        } else if self.cfg.owner_key_only() {
+            // Created from the owner's key alone, it is created first, by
+            // `account create`: an operation that also creates it could not
+            // be estimated, since its calls go to the account itself
+            self.require_created().await?;
             Bytes::new()
         } else {
             // the first operation installs the mandate: same rule as `permission add`
@@ -1976,6 +2252,20 @@ where
 mod tests {
     use super::*;
 
+    /// #251: a native face only as the chain's own (Arc testnet's USDC at 6
+    /// decimals); none on a chain without one; any on the local test chain.
+    #[test]
+    fn a_native_face_is_the_chains_own() {
+        let usdc = alloy::primitives::address!("3600000000000000000000000000000000000000");
+        assert!(native_face_for_chain(5042002, (usdc, 6)).is_ok());
+        let other = native_face_for_chain(5042002, (Address::repeat_byte(1), 6)).unwrap_err().to_string();
+        assert!(other.contains("is 0x3600000000000000000000000000000000000000 with 6 decimals"), "{other}");
+        assert!(native_face_for_chain(5042002, (usdc, 18)).is_err());
+        let base = native_face_for_chain(84532, (usdc, 6)).unwrap_err().to_string();
+        assert!(base.contains("has no ERC-20 face"), "{base}");
+        assert!(native_face_for_chain(31337, (Address::repeat_byte(1), 6)).is_ok());
+    }
+
     /// `op batch`: each allowance opens the batch and is taken back at its
     /// end, in the reverse order; the calls run between, as given.
     #[test]
@@ -2154,14 +2444,14 @@ mod tests {
         let owner = r#"{"software": "0x0000000000000000000000000000000000000000000000000000000000000001"}"#;
         let cfg = config(owner, &format!(r#""ownerPublicKey": {{"x": "{X}", "y": "{Y}"}},"#));
         let none = std::collections::HashMap::new();
-        let (_, init_data) = account_material(&cfg, &dep, &none, &kernel::Trading::default()).unwrap();
+        let (_, init_data) = account_material(&cfg, &dep, &none, &kernel::Trading::default(), &[]).unwrap();
         assert!(init_data.is_some(), "the owner's public key from the config derives initData");
         assert_eq!(open_signer(&cfg.owner, Role::Owner).is_err(), !cfg!(feature = "insecure-software-keys"));
 
         // without the owner's public key there is simply no initData — not a
         // fallback to opening the owner's key
         let cfg = config(owner, "");
-        let (_, init_data) = account_material(&cfg, &dep, &none, &kernel::Trading::default()).unwrap();
+        let (_, init_data) = account_material(&cfg, &dep, &none, &kernel::Trading::default(), &[]).unwrap();
         assert!(init_data.is_none());
     }
 

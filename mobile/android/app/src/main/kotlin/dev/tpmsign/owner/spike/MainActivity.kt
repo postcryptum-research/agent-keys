@@ -38,6 +38,7 @@ import android.text.Spanned
 import android.text.style.StyleSpan
 import android.view.ViewTreeObserver
 import android.os.Bundle
+import android.os.SystemClock
 import androidx.appcompat.app.AlertDialog
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyInfo
@@ -77,7 +78,7 @@ class MainActivity : AppCompatActivity() {
         const val ALIAS = "tpmsign-p0-owner"
         /** One key per enrolled account (§5.1): alias by chain and account. */
         fun aliasFor(chainId: String, account: String) = "tpmsign-owner-$chainId-${account.lowercase()}"
-        const val APP_VERSION = "0.4.7"
+        const val APP_VERSION = "0.4.9"
         /** Added to a failed request to the laptop's session, a plain HTTP request on the local network. */
         const val UNREACHABLE = "\n\nThe phone could not reach the laptop's session. Both must be on the same local network; a VPN on the phone can stand in the way."
         const val PREFS = "enrollments"
@@ -87,6 +88,15 @@ class MainActivity : AppCompatActivity() {
         val P256_N = BigInteger("FFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551", 16)
         val P256_HALF_N: BigInteger = P256_N.shiftRight(1)
         const val MAX_REQUEST_BYTES = 64 * 1024
+        /**
+         * A fetch of the request: how long one try may take to connect (the laptop on the local network answers
+         * in milliseconds), how long tries go on after the first, and the pause between them. Short tries made
+         * often, so that each takes the network the phone has by then: with its Wi-Fi off, a phone tries over
+         * mobile data, and one try of ten seconds there outlasted the Wi-Fi coming back (2026-11-29).
+         */
+        const val GET_CONNECT_MS = 3_000
+        const val GET_RETRY_WINDOW_MS = 30_000L
+        const val GET_RETRY_PAUSE_MS = 1_000L
     }
 
     private lateinit var out: TextView
@@ -671,15 +681,32 @@ class MainActivity : AppCompatActivity() {
         return sb.chunked(5).joinToString("-")
     }
 
-    /** The request is a few KiB; anything past 64 KiB is not ours. */
+    /**
+     * The request is a few KiB; anything past 64 KiB is not ours. A try that does not reach the
+     * laptop (the Wi-Fi of a phone just woken still joining, a network not ready) is made again,
+     * for GET_RETRY_WINDOW_MS from the first; an answer from the laptop, whatever it is, is final.
+     * The laptop serves the request to every fetch that carries the session's token, so a try made
+     * again changes nothing there (docs/PHONE_SESSION.md).
+     */
     private fun httpGet(url: String): ByteArray {
-        val c = (URL(url).openConnection() as HttpURLConnection).apply { connectTimeout = 10000; readTimeout = 10000; useCaches = false }
-        try {
-            require(c.responseCode == 200) { "HTTP ${c.responseCode}" }
-            val body = c.inputStream.readNBytes(MAX_REQUEST_BYTES + 1)
-            require(body.size <= MAX_REQUEST_BYTES) { "the request exceeds ${MAX_REQUEST_BYTES / 1024} KiB; refusing" }
-            return body
-        } finally { c.disconnect() }
+        val started = SystemClock.elapsedRealtime()
+        while (true) {
+            val c = (URL(url).openConnection() as HttpURLConnection).apply { connectTimeout = GET_CONNECT_MS; readTimeout = 10000; useCaches = false }
+            try {
+                val code = try {
+                    c.responseCode
+                } catch (e: java.io.IOException) {
+                    if (SystemClock.elapsedRealtime() - started >= GET_RETRY_WINDOW_MS) throw e
+                    runOnUiThread { say("the laptop did not answer yet (${e.javaClass.simpleName}); trying again") }
+                    Thread.sleep(GET_RETRY_PAUSE_MS)
+                    continue
+                }
+                require(code == 200) { "HTTP $code" }
+                val body = c.inputStream.readNBytes(MAX_REQUEST_BYTES + 1)
+                require(body.size <= MAX_REQUEST_BYTES) { "the request exceeds ${MAX_REQUEST_BYTES / 1024} KiB; refusing" }
+                return body
+            } finally { c.disconnect() }
+        }
     }
 
     /**

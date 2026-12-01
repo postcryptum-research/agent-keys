@@ -3,6 +3,8 @@ pragma solidity ^0.8.38;
 
 import {Test} from "forge-std/Test.sol";
 import {Deploy} from "../script/Deploy.s.sol";
+import {AgentPolicy} from "../src/AgentPolicy.sol";
+import {SafeNonceAssert} from "../src/SafeNonceAssert.sol";
 
 /// @dev How the deploy script names a superseded instance when a redeploy
 /// replaces it (`REDEPLOY=true`, house rule 9): `<name>V<n>`, one above the
@@ -30,6 +32,18 @@ contract DeployScriptTest is Test {
             (v,,) = script.versionOf(not_[i]);
             assertFalse(v, not_[i]);
         }
+    }
+
+    /// The install code is recorded for a policy that has one, and not for a
+    /// recorded policy from before the division (#251), whose `INSTALL` reverts.
+    function test_theInstallCodeIsReadOnlyFromAPolicyThatHasIt() public {
+        address nonceAssert = address(new SafeNonceAssert());
+        AgentPolicy policy = new AgentPolicy(nonceAssert);
+        assertEq(script.installOf(address(policy)), policy.INSTALL());
+        assertTrue(policy.INSTALL() != address(0));
+        // code without `INSTALL`, as an earlier, whole policy is
+        assertEq(script.installOf(nonceAssert), address(0));
+        assertEq(script.installOf(makeAddr("nothing here")), address(0));
     }
 
     /// The bid decoder is deployed where Seaport is, with the conduit its orders name.
@@ -92,10 +106,26 @@ contract DeployScriptTest is Test {
         assertEq(script.chainGas(address(this), hex"00"), 0);
     }
 
+    /// @dev A broadcast goes only with the chain's own figure: without it the
+    /// deployment is refused, by name; a run that only simulates goes on and
+    /// lets forge size it, as before.
+    function test_aBroadcastWithoutTheChainsEstimateIsRefused() public {
+        assertEq(script.gasLimitFor("AgentPolicy", 65326718, true), 65326718);
+        assertEq(script.gasLimitFor("AgentPolicy", 65326718, false), 65326718);
+        assertEq(script.gasLimitFor("AgentPolicy", 0, false), 0);
+        vm.expectRevert(
+            bytes(
+                "AgentPolicy: the chain gave no gas estimate, and forge's own figure can run out on a chain that prices state creation higher; send through an RPC that answers eth_estimateGas for this deployment (docs/REDEPLOY.md)"
+            )
+        );
+        script.gasLimitFor("AgentPolicy", 0, true);
+    }
+
     /// @dev Against the file as it stands for Base Sepolia.
     function test_theRecordedFileGivesTheExpectedNames() public view {
         string[] memory keys = vm.parseJsonKeys(vm.readFile("deployments/84532.json"), "$");
-        assertEq(script.nextVersionKey(keys, "agentPolicy"), "agentPolicyV13");
+        assertEq(script.nextVersionKey(keys, "agentPolicy"), "agentPolicyV14");
+        assertEq(script.nextVersionKey(keys, "safeShapes"), "safeShapesV1");
         assertEq(script.nextVersionKey(keys, "p256Signer"), "p256SignerV3");
         assertEq(script.nextVersionKey(keys, "demoCounter"), "demoCounterV2");
         assertEq(script.nextVersionKey(keys, "cowSwapDecoder"), "cowSwapDecoderV1");

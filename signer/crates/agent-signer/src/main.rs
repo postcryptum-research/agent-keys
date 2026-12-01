@@ -84,6 +84,11 @@ struct PhoneSessionArgs {
     /// TPMSIGN_PHONE_QR_FILE.
     #[arg(long)]
     phone_qr_file: Option<PathBuf>,
+    /// Phone owner: draw the QR for a terminal with a light background (the
+    /// default suits a dark one, and inverted many scanners do not read it).
+    /// Also TPMSIGN_QR_LIGHT=1.
+    #[arg(long)]
+    qr_light: bool,
 }
 
 impl PhoneSessionArgs {
@@ -92,6 +97,7 @@ impl PhoneSessionArgs {
             listen: self.listen,
             timeout: std::time::Duration::from_secs(self.phone_timeout),
             qr_file: self.phone_qr_file.clone().or_else(|| std::env::var_os("TPMSIGN_PHONE_QR_FILE").map(PathBuf::from)),
+            qr_light: self.qr_light || std::env::var("TPMSIGN_QR_LIGHT").is_ok_and(|v| !v.is_empty() && v != "0"),
         });
     }
 }
@@ -320,9 +326,48 @@ enum PermissionCmd {
         #[arg(long)]
         sponsored: bool,
     },
+    /// Name the guardian of a permission's mandate, or remove it with
+    /// `--guardian none` (root operation signed by the owner key). The
+    /// guardian may pause a shape judge or a venue of that mandate and lift
+    /// the pause; it cannot widen the mandate (#251). `permission rotate`
+    /// carries it over to the new permission; `permission add` starts with
+    /// none.
+    Guardian {
+        #[command(flatten)]
+        agent: AgentArgs,
+        /// 4-byte hex permission id; the config's when left out.
+        #[arg(long)]
+        id: Option<String>,
+        /// The guardian's address, or `none`.
+        #[arg(long)]
+        guardian: String,
+        #[arg(long)]
+        sponsored: bool,
+    },
+    /// Pause one module of a permission's mandate, a shape judge or a venue
+    /// decoder, or lift the pause with `--lift` (root operation signed by the
+    /// owner key). While paused the policy refuses its calls and the rest of
+    /// the mandate runs. The guardian sends the same call from its own
+    /// address (`docs/AGENT_CONFIG.md`).
+    Pause {
+        #[command(flatten)]
+        agent: AgentArgs,
+        /// 4-byte hex permission id; the config's when left out.
+        #[arg(long)]
+        id: Option<String>,
+        /// The shape judge or venue decoder.
+        #[arg(long)]
+        module: Address,
+        /// Lift the pause instead.
+        #[arg(long)]
+        lift: bool,
+        #[arg(long)]
+        sponsored: bool,
+    },
     /// Replace permission `old_id` with the one the config describes — new
     /// agent key and/or mandate — in one root operation. Pin `account` in
-    /// the config first.
+    /// the config first. A guardian of the old permission is named for the
+    /// new one in the same operation (#251).
     Rotate {
         #[command(flatten)]
         agent: AgentArgs,
@@ -693,6 +738,13 @@ enum AccountCmd {
     },
     /// Print the exact `initialize` calldata and ERC-4337 initCode (debugging).
     InitData {
+        #[command(flatten)]
+        agent: AgentArgs,
+    },
+    /// Create the account with a plain call of the factory, from the gas
+    /// wallet. For an account made from the owner's key alone (`ownerKeyOnly`):
+    /// the owner then installs the first mandate (`permission add`).
+    Create {
         #[command(flatten)]
         agent: AgentArgs,
     },
@@ -1495,6 +1547,11 @@ async fn run() -> Result<()> {
                 let tx = s.fund(amount).await?;
                 println!("funded {} with {amount} wei: tx {tx}", s.account);
             }
+            AccountCmd::Create { agent } => {
+                let s = session(&agent).await?;
+                let tx = s.create().await?;
+                println!("created {}: tx {tx}", s.account);
+            }
             AccountCmd::InitData { agent } => {
                 let s = session(&agent).await?;
                 println!("account:  {}", s.account);
@@ -1708,7 +1765,10 @@ async fn run() -> Result<()> {
             PermissionCmd::Show { agent } => session(&agent).await?.permission_show().await?,
             PermissionCmd::Add { agent, sponsored, dry_run } => {
                 let s = session(&agent).await?;
-                if !s.pinned {
+                // An unpinned config derives the account from its mandate, which
+                // then is not the account's: pin it first. An account made from
+                // the owner's key alone is derived from that key only.
+                if !s.pinned && !s.cfg.owner_key_only() {
                     bail!("pin the deployed account in the config (\"account\": \"0x…\") before adding a permission");
                 }
                 if dry_run {
@@ -1732,10 +1792,28 @@ async fn run() -> Result<()> {
                 let inc = s.renew_venue_allowances(sponsored).await?;
                 println!("venue allowances set to one budget: tx {} (block {}, {} gas)", inc.tx, inc.block, inc.gas_used);
             }
+            PermissionCmd::Guardian { agent, id, guardian, sponsored } => {
+                let s = session(&agent).await?;
+                let perm = match id { Some(id) => parse_permission_id(&id)?, None => s.cfg.permission_id()? };
+                let who = if guardian == "none" { Address::ZERO } else { guardian.parse().context("--guardian: an address or `none`")? };
+                let inc = s.set_guardian(perm, who, sponsored).await?;
+                let named = if who.is_zero() { "none".to_string() } else { who.to_string() };
+                println!("guardian of {perm}: {named}: tx {} (block {}, {} gas)", inc.tx, inc.block, inc.gas_used);
+            }
+            PermissionCmd::Pause { agent, id, module, lift, sponsored } => {
+                let s = session(&agent).await?;
+                let perm = match id { Some(id) => parse_permission_id(&id)?, None => s.cfg.permission_id()? };
+                let inc = s.pause_module(perm, module, !lift, sponsored).await?;
+                let done = if lift { "pause lifted" } else { "paused" };
+                println!("{module} in {perm}: {done}: tx {} (block {}, {} gas)", inc.tx, inc.block, inc.gas_used);
+            }
             PermissionCmd::Rotate { agent, old_id, old_config, sponsored, dry_run } => {
                 let old = old_config.as_deref().map(AgentConfig::load).transpose()?.map(|c| c.0);
                 let s = session(&agent).await?;
-                if !s.pinned {
+                // An unpinned config derives the account from its mandate, which
+                // then is not the account's: pin it first. An account made from
+                // the owner's key alone is derived from that key only.
+                if !s.pinned && !s.cfg.owner_key_only() {
                     bail!("pin the deployed account in the config (\"account\": \"0x…\") before rotating");
                 }
                 if dry_run {

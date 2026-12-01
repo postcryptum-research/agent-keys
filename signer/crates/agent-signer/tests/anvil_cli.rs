@@ -69,7 +69,9 @@ sol! {
     function getOwners() external view returns (address[]);
     function nonce() external view returns (uint256);
     function multiSend(bytes transactions) external payable;
+    function pause(address account, bytes32 id, address module, bool paused) external;
     function mint(address to, uint256 amount) external;
+    function transfer(address to, uint256 amount) external returns (bool);
     function balanceOf(address account) external view returns (uint256);
     function transferWithAuthorization(
         address from, address to, uint256 value, uint256 validAfter, uint256 validBefore, bytes32 nonce, bytes signature
@@ -316,6 +318,7 @@ impl Chain {
             "p256Validator": self.addr("p256Validator"), "p256RecoveryValidator": self.addr("p256RecoveryValidator"),
             "p256Signer": self.addr("p256Signer"), "agentPolicy": self.addr("agentPolicy"),
             "safeNonceAssert": self.addr("safeNonceAssert"), "demoCounter": self.addr("demoCounter"),
+            "safeShapes": self.addr("safeShapes"),
         });
         std::fs::write(self.dir.join("deployments.json"), deployments.to_string()).unwrap();
         self.stake_the_factory_staker();
@@ -2042,6 +2045,20 @@ fn phone_owner_real_device() {
 /// settles through USDC's transferWithAuthorization (as a facilitator would)
 /// when `settle` is on, otherwise refuses. It allows `max_timeout` seconds.
 fn x402_server(chain_url: String, usdc: String, amount: u64, settle: Arc<AtomicBool>, max_timeout: u64) -> String {
+    x402_server_with(chain_url, usdc, amount, settle, max_timeout, Vec::new(), true)
+}
+
+/// [`x402_server`] that lists the offers `before` ahead of its own, and its
+/// own (`exact`, USDC's EIP-3009 domain) only when `standard`.
+fn x402_server_with(
+    chain_url: String,
+    usdc: String,
+    amount: u64,
+    settle: Arc<AtomicBool>,
+    max_timeout: u64,
+    before: Vec<Value>,
+    standard: bool,
+) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/quote", listener.local_addr().unwrap());
     let resource = url.clone();
@@ -2061,12 +2078,12 @@ fn x402_server(chain_url: String, usdc: String, amount: u64, settle: Arc<AtomicB
                     }
                 }
             }
-            let required = json!({
-                "x402Version": 2,
-                "resource": {"url": resource},
-                "accepts": [{"scheme": "exact", "network": "eip155:31337", "amount": amount.to_string(), "asset": usdc,
-                             "payTo": PAYEE, "maxTimeoutSeconds": max_timeout, "extra": {"name": "USDC", "version": "2"}}],
-            });
+            let mut accepts = before.clone();
+            if standard {
+                accepts.push(json!({"scheme": "exact", "network": "eip155:31337", "amount": amount.to_string(), "asset": usdc,
+                                    "payTo": PAYEE, "maxTimeoutSeconds": max_timeout, "extra": {"name": "USDC", "version": "2"}}));
+            }
+            let required = json!({"x402Version": 2, "resource": {"url": resource}, "accepts": accepts});
             let refuse = |s: &mut TcpStream| {
                 let h = B64.encode(required.to_string());
                 write!(s, "HTTP/1.1 402 Payment Required\r\nPAYMENT-REQUIRED: {h}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
@@ -2177,6 +2194,39 @@ fn x402_pay_and_reclaim() {
     let valid_until: u64 = paid.split("valid until ").nth(1).and_then(|r| r.split_whitespace().next()).unwrap().parse().unwrap();
     assert!(valid_until <= local_now + 3600, "{paid}");
     assert_eq!(payee_balance(), U256::from(500_000));
+
+    // Offers the account cannot pay are passed over before anything is signed: Circle
+    // Gateway's batched settlement (a plain key's signature only), another signing domain
+    // than the token's, another transfer method than EIP-3009. The payable one is paid.
+    // (An hour of validity: the chain's clock is 300 s ahead of this machine's by now.)
+    let offer = |extra: Value| {
+        json!({"scheme": "exact", "network": "eip155:31337", "amount": "250000", "asset": usdc, "payTo": PAYEE,
+               "maxTimeoutSeconds": 3600, "extra": extra})
+    };
+    let batched = offer(json!({"name": "GatewayWalletBatched", "version": "1",
+                               "verifyingContract": "0x0077777d7EBA4688BDeF3E311b846F25870A19B9"}));
+    let other_domain = offer(json!({"name": "USD Coin", "version": "2"}));
+    let permit2 = offer(json!({"name": "USDC", "version": "2", "assetTransferMethod": "permit2"}));
+    let mixed = x402_server_with(chain.url.clone(), usdc.clone(), 250_000, settle.clone(), 3600,
+                                 vec![batched.clone(), other_domain.clone(), permit2.clone()], true);
+    let paid = chain.ok(&["x402", "fetch", "--agent", &cfg, &mixed]);
+    assert!(paid.contains("paid content"), "{paid}");
+    assert!(paid.contains("passed over an option: Circle Gateway's batched settlement (GatewayWalletBatched)"), "{paid}");
+    assert!(paid.contains(r#"passed over an option: its signing domain (name "USD Coin", version "2") is not the token's"#), "{paid}");
+    assert!(paid.contains("passed over an option: transfer method permit2"), "{paid}");
+    assert_eq!(payee_balance(), U256::from(750_000));
+    // with nothing payable: refused, nothing registered, nothing booked
+    let spent_before = chain.ok(&["permission", "show", "--agent", &cfg]);
+    assert!(spent_before.contains("(spent 750000)"), "{spent_before}");
+    let only_batched = x402_server_with(chain.url.clone(), usdc.clone(), 250_000, settle.clone(), 3600, vec![batched], false);
+    let refused = chain.fails(&["x402", "fetch", "--agent", &cfg, &only_batched]);
+    assert!(refused.contains("no payment option this account can pay; nothing was registered or signed"), "{refused}");
+    assert!(refused.contains("option 0: Circle Gateway's batched settlement"), "{refused}");
+    let only_permit2 = x402_server_with(chain.url.clone(), usdc.clone(), 250_000, settle.clone(), 3600, vec![permit2], false);
+    let refused = chain.fails(&["x402", "fetch", "--agent", &cfg, &only_permit2]);
+    assert!(refused.contains("option 0: transfer method permit2; this account pays by EIP-3009 only"), "{refused}");
+    assert!(chain.ok(&["permission", "show", "--agent", &cfg]).contains("(spent 750000)"));
+    assert_eq!(payee_balance(), U256::from(750_000));
 }
 
 // ---------------------------------------------------------------- trading
@@ -4161,6 +4211,178 @@ fn safe_guarded() {
     chain.ok(&["op", "send", "--agent", &cfg, "--target", &safe, "--data", &batch, "--safe-nonce", "1"]);
     assert_eq!(chain.counter(), before + U256::from(3));
     assert_eq!(U256::from_be_slice(&chain.call(&safe, nonceCall {}.abi_encode())), U256::from(2));
+
+    // #251, decision 2: the owner pauses the mandate's Safe judge. The agent's
+    // Safe transactions are refused, its plain calls run, `permission show`
+    // says what is paused
+    let judge = chain.addr("safeShapes");
+    let not_a_module = chain.fails(&["permission", "pause", "--agent", &cfg, "--module", &counter]);
+    assert!(not_a_module.contains("none of the mandate's"), "{not_a_module}");
+    chain.ok(&["permission", "pause", "--agent", &cfg, "--module", &judge]);
+    chain.fails(&["op", "send", "--agent", &cfg, "--target", &safe, "--data", &once, "--safe-nonce", "2"]);
+    assert_eq!(chain.counter(), before + U256::from(3));
+    chain.ok(&["op", "send", "--agent", &cfg, "--target", &counter, "--data", INCREMENT]);
+    assert_eq!(chain.counter(), before + U256::from(4));
+    let shown = chain.ok(&["permission", "show", "--agent", &cfg]);
+    assert!(shown.contains("PAUSE module") && shown.to_lowercase().contains(&judge.to_lowercase()), "{shown}");
+    assert!(shown.contains("(paused by the owner: the guardian cannot lift it)"), "who paused (#264): {shown}");
+
+    // the owner names a guardian; the guardian's lift, from its own address,
+    // leaves the owner's pause standing; the owner lifts it
+    chain.ok(&["permission", "guardian", "--agent", &cfg, "--guardian", FACILITATOR]);
+    let shown = chain.ok(&["permission", "show", "--agent", &cfg]);
+    assert!(shown.contains(&format!("guardian        {FACILITATOR}")), "{shown}");
+    let lift = pauseCall {
+        account: account.parse().unwrap(),
+        id: B256::right_padding_from(b"saf1"),
+        module: judge.parse().unwrap(),
+        paused: false,
+    };
+    chain.send_from(FACILITATOR, Some(&chain.addr("agentPolicy")), lift.abi_encode());
+    let shown = chain.ok(&["permission", "show", "--agent", &cfg]);
+    assert!(shown.contains("PAUSE module") && shown.contains("paused by the owner"), "the guardian does not lift the owner's pause: {shown}");
+    chain.ok(&["permission", "pause", "--agent", &cfg, "--module", &judge, "--lift"]);
+    chain.ok(&["op", "send", "--agent", &cfg, "--target", &safe, "--data", &once, "--safe-nonce", "2"]);
+    assert_eq!(chain.counter(), before + U256::from(5));
+    assert!(!chain.ok(&["permission", "show", "--agent", &cfg]).contains("PAUSE module"));
+
+    // A rotation carries the guardian over to the new permission, in the same
+    // operation, and a pause of a module the new mandate pins: the guardian
+    // pauses the judge, the owner rotates. The pause carried over is the
+    // owner's: the guardian cannot lift it, the owner can. The new config
+    // writes the Safe's selector without `0x`, and its judge is pinned all the same
+    chain.send_from(FACILITATOR, Some(&chain.addr("agentPolicy")), pauseCall { paused: true, ..lift }.abi_encode());
+    let shown = chain.ok(&["permission", "show", "--agent", &cfg]);
+    assert!(shown.contains("PAUSE module") && shown.contains("(paused by the guardian)"), "who paused (#264): {shown}");
+    let rotated = chain.config(
+        "safe2.json",
+        &Cfg {
+            permission: "0x73616632", account: Some(account.clone()),
+            allow: vec![(safe.clone(), "6a761202"), (counter.clone(), INCREMENT), (multisend.clone(), MULTISEND)],
+            ..base_cfg(&owner, &agent, &counter, until)
+        },
+    );
+    let said = chain.ok(&["permission", "rotate", "--agent", &rotated, "--old-id", "0x73616631"]);
+    assert!(said.contains(&format!("guardian:       {FACILITATOR}, carried over")), "{said}");
+    assert!(said.to_lowercase().contains(&format!("paused:         {}, carried over", judge.to_lowercase())), "{said}");
+    let shown = chain.ok(&["permission", "show", "--agent", &rotated]);
+    assert!(shown.contains(&format!("guardian        {FACILITATOR}")) && shown.contains("PAUSE module"), "{shown}");
+    assert!(shown.contains("paused by the owner"), "a pause carried over is the owner's: {shown}");
+    let third = exec(&account, &counter, increment.clone(), 0);
+    chain.fails(&["op", "send", "--agent", &rotated, "--target", &safe, "--data", &third, "--safe-nonce", "3"]);
+    let on_new = pauseCall { paused: false, id: B256::right_padding_from(b"saf2"), ..lift };
+    chain.send_from(FACILITATOR, Some(&chain.addr("agentPolicy")), on_new.abi_encode());
+    assert!(chain.ok(&["permission", "show", "--agent", &rotated]).contains("PAUSE module"), "the guardian does not lift the owner's pause");
+    chain.ok(&["permission", "pause", "--agent", &rotated, "--module", &judge, "--lift"]);
+    chain.ok(&["op", "send", "--agent", &rotated, "--target", &safe, "--data", &third, "--safe-nonce", "3"]);
+    assert_eq!(chain.counter(), before + U256::from(6));
+}
+
+/// #251, Arc: a mandate that names the native token's ERC-20 face counts
+/// what that token's limit charges against the native limits too. On the
+/// local chain a mock USDC stands in for the face (the policy takes any of
+/// the mandate's limited tokens: naming one only adds a limit). Installed with
+/// `permission add`; `permission show` names it; a transfer at the cap per
+/// operation passes and one unit more is refused, which the account's first
+/// permission, without a face, lets through.
+#[test]
+fn the_native_face_counts_as_native_value() {
+    let chain = chain_or_skip!("native-face");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let deployed = chain.send_from(FACILITATOR, None, hex::decode(chain.code["mockUsdcInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap());
+    let usdc = deployed["contractAddress"].as_str().unwrap().to_string();
+    let with_usdc = |name: &str, permission: &'static str, account: Option<String>| {
+        chain.config(
+            name,
+            &Cfg {
+                permission, account,
+                allow: vec![(counter.clone(), INCREMENT), (usdc.clone(), "0xa9059cbb")],
+                tokens: json!([{"token": usdc, "maxPerOp": "100000000", "budget": "1000000000", "payees": "anyone"}]),
+                ..base_cfg(&owner, &agent, &counter, until)
+            },
+        )
+    };
+    let account = chain.deploy(&with_usdc("agent.json", "0x66616331", None));
+    let plain = with_usdc("plain.json", "0x66616331", Some(account.clone()));
+    chain.send_from(FACILITATOR, Some(&usdc), mintCall { to: account.parse().unwrap(), amount: U256::from(10_000_000u64) }.abi_encode());
+    // the same mandate with the face named, and a cap per operation of 0.1 in native units
+    let faced = with_usdc("faced.json", "0x66616332", Some(account.clone()));
+    let mut c: Value = serde_json::from_str(&std::fs::read_to_string(&faced).unwrap()).unwrap();
+    c["policy"]["nativeFace"] = json!({"token": usdc, "decimals": 6});
+    c["policy"]["maxValuePerOp"] = json!("100000000000000000");
+    std::fs::write(&faced, c.to_string()).unwrap();
+    chain.ok(&["permission", "add", "--agent", &faced]);
+    let shown = chain.ok(&["permission", "show", "--agent", &faced]);
+    assert!(shown.to_lowercase().contains(&format!("nativeface      chain {} (6 decimals)", usdc.to_lowercase())), "{shown}");
+    let transfer = |amount: u64| Bytes::from(transferCall { to: PAYEE.parse().unwrap(), amount: U256::from(amount) }.abi_encode()).to_string();
+    // 100000 units of 6 decimals: 0.1 in native units, the cap exactly
+    chain.ok(&["op", "send", "--agent", &faced, "--target", &usdc, "--data", &transfer(100_000)]);
+    chain.fails(&["op", "send", "--agent", &faced, "--target", &usdc, "--data", &transfer(100_001)]);
+    // the first permission, without a face: the token's own limit only
+    chain.ok(&["op", "send", "--agent", &plain, "--target", &usdc, "--data", &transfer(100_001)]);
+    // a face that is none of the mandate's tokens: refused before anything
+    let mut odd: Value = serde_json::from_str(&std::fs::read_to_string(&faced).unwrap()).unwrap();
+    odd["policy"]["nativeFace"] = json!({"token": counter, "decimals": 6});
+    std::fs::write(&faced, odd.to_string()).unwrap();
+    let refused = chain.fails(&["permission", "show", "--agent", &faced]);
+    assert!(refused.contains("must be one of policy.tokens"), "{refused}");
+}
+
+/// #251: the shape judge is pinned only where the policy takes judges, and a
+/// judge the deployments file does not name refuses only what would install
+/// the mandate. A pinned account's other commands run: an account set up on a
+/// policy from before the division keeps working.
+#[test]
+fn the_judge_is_pinned_only_where_the_policy_takes_it() {
+    let chain = chain_or_skip!("judge-pin");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    let safe = Address::repeat_byte(0x5a).to_string();
+    let with_safe = |name: &str, pinned: bool, edit: &dyn Fn(&mut Value)| -> String {
+        let cfg = chain.config(
+            name,
+            &Cfg {
+                permission: "0x6a756431", account: pinned.then(|| account.clone()),
+                allow: vec![(safe.clone(), SAFE_EXEC), (counter.clone(), INCREMENT)],
+                ..base_cfg(&owner, &agent, &counter, until)
+            },
+        );
+        let mut deployments: Value = serde_json::from_str(&std::fs::read_to_string(chain.dir.join("deployments.json")).unwrap()).unwrap();
+        edit(&mut deployments);
+        let file = chain.dir.join(format!("deployments-{name}"));
+        std::fs::write(&file, deployments.to_string()).unwrap();
+        let mut c: Value = serde_json::from_str(&std::fs::read_to_string(&cfg).unwrap()).unwrap();
+        c["deployments"] = json!(file);
+        std::fs::write(&cfg, c.to_string()).unwrap();
+        cfg
+    };
+    // a policy that takes judges, a deployments file that names none: the
+    // pinned account's status and mandate read, its install is refused
+    let no_judge = with_safe("no-judge.json", true, &|d| {
+        d.as_object_mut().unwrap().remove("safeShapes");
+    });
+    chain.ok(&["account", "status", "--agent", &no_judge]);
+    chain.ok(&["permission", "show", "--agent", &no_judge]);
+    let refused = chain.fails(&["permission", "add", "--agent", &no_judge, "--dry-run"]);
+    assert!(refused.contains("names no safeShapes"), "{refused}");
+    // an account not yet created: its address follows from the mandate, refused at once
+    let unpinned = with_safe("no-judge-new.json", false, &|d| {
+        d.as_object_mut().unwrap().remove("safeShapes");
+    });
+    let refused = chain.fails(&["account", "status", "--agent", &unpinned]);
+    assert!(refused.contains("names no safeShapes"), "{refused}");
+    // a policy without guardians (the counter's code stands in for one from
+    // before the division): no judge is wanted, and the session opens
+    let older = with_safe("older.json", false, &|d| {
+        let stand_in = d["demoCounter"].clone();
+        d["agentPolicy"] = stand_in;
+        d.as_object_mut().unwrap().remove("safeShapes");
+    });
+    chain.ok(&["account", "status", "--agent", &older]);
 }
 
 // ---------------------------------------------------------------- the phone's review against the policy's install
@@ -4278,9 +4500,16 @@ fn the_phone_reads_a_mandate_as_the_policy_installs_it() {
     let cases: u64 = std::env::var("MANDATE_DIFFERENTIAL_CASES").ok().and_then(|v| v.parse().ok()).unwrap_or(400);
     let mut rng = Seeded(0x6d61_6e64_6174_65); // "mandate"
     let mut ids_rng = Seeded(0x6964_6361_7073); // "idcaps"
+    // the twelve-word form (#251), from a seed of its own: a Safe transaction
+    // and perhaps a batch, with the shape judge, mostly well pinned
+    let mut shapes_rng = Seeded(0x7368_6170_6573); // "shapes"
+    let judge: Address = chain.addr("safeShapes").parse().unwrap();
+    let judge_code = hex::decode(chain.rpc("eth_getCode", json!([judge.to_string(), "latest"])).as_str().unwrap().trim_start_matches("0x")).unwrap();
+    let judge_hash = alloy::primitives::keccak256(&judge_code);
+    let (safe_exec, multi_send) = (alloy::primitives::FixedBytes::<4>::from([0x6a, 0x76, 0x12, 0x02]), alloy::primitives::FixedBytes::<4>::from([0x8d, 0x80, 0xff, 0x0a]));
     let (mut both, mut chain_only, mut neither) = (0u64, 0u64, 0u64);
-    // of those shown and installed: in the ten-word form, and in the eleven-word one
-    let (mut with_period, mut with_ids) = (0u64, 0u64);
+    // of those shown and installed: in the ten-, eleven- and twelve-word forms
+    let (mut with_period, mut with_ids, mut with_shapes) = (0u64, 0u64, 0u64);
 
     for case in 0..cases {
         // ---- a mandate from the seed
@@ -4402,6 +4631,25 @@ fn the_phone_reads_a_mandate_as_the_policy_installs_it() {
             _ => U256::ZERO,
         };
         let (max_value, budget) = (amount(&mut rng), amount(&mut rng));
+        // One mandate in six: a Safe's transaction, perhaps its batch, and the
+        // twelve-word form with a judge; now and then the form without one, a
+        // judge nobody knows, other code, the judge twice, or a shorter form
+        let mut shapes: Option<Vec<(Address, B256)>> = None;
+        if shapes_rng.one_in(6) {
+            let rng = &mut shapes_rng;
+            allow.push((Address::repeat_byte(0x5a), safe_exec));
+            if rng.one_in(2) {
+                allow.push((Address::repeat_byte(0x5b), multi_send));
+            }
+            shapes = match rng.below(10) {
+                0 => Some(vec![]),
+                1 => Some(vec![(Address::repeat_byte(0xe1), judge_hash)]),
+                2 => Some(vec![(judge, B256::repeat_byte(0xe2))]),
+                3 => Some(vec![(judge, judge_hash), (judge, judge_hash)]),
+                4 => None,
+                _ => Some(vec![(judge, judge_hash)]),
+            };
+        }
         let (ts, mut ss): (Vec<Address>, Vec<alloy::primitives::FixedBytes<4>>) = allow.iter().cloned().unzip();
         if rng.one_in(25) {
             ss.pop(); // a function short of the targets
@@ -4409,7 +4657,10 @@ fn the_phone_reads_a_mandate_as_the_policy_installs_it() {
         let seven = (ts, ss, max_value, budget, until, caps.clone(), after);
         // The eleven-word form when there are limits per id (seldom without any, or
         // the limits dropped into a shorter form); the ten-word form one time in five
-        let mut init = if !ids.is_empty() && !rng.one_in(12) || rng.one_in(80) {
+        let mut init = if let Some(sh) = &shapes {
+            let (a, b, c, d, e, f, g) = seven;
+            (a, b, c, d, e, f, g, lists.clone(), period, venues.clone(), ids.clone(), sh.clone()).abi_encode_params()
+        } else if !ids.is_empty() && !rng.one_in(12) || rng.one_in(80) {
             let (a, b, c, d, e, f, g) = seven;
             (a, b, c, d, e, f, g, lists.clone(), period, venues.clone(), ids.clone()).abi_encode_params()
         } else if rng.one_in(5) {
@@ -4485,7 +4736,16 @@ fn the_phone_reads_a_mandate_as_the_policy_installs_it() {
         let bytes = request::SignRequest::new(&op, entry, 31337, NOW + 120, None, Default::default(), None).to_bytes();
         let review = open_request_with_build_facts(&bytes, &request::commitment(&bytes), NOW, &[EnrolledAccount::new(31337, entry, acct)]);
         let shown = !matches!(review.verdict, Verdict::Refuse(_));
-        let place = MandatePlace { account: acct, entry_point: entry, policy, payees_enforced: true, trading_enforced: true, ids_enforced: true };
+        let place = MandatePlace {
+            account: acct,
+            entry_point: entry,
+            policy,
+            payees_enforced: true,
+            trading_enforced: true,
+            ids_enforced: true,
+            shapes_enforced: true,
+            face_enforced: true,
+        };
         let terms = mandate_terms(&init, &place, &|a| a.to_string());
         // the review signs nothing whose mandate it could not read
         assert!(!shown || terms.is_ok(), "case {case}: signed without terms: {:?}", review.verdict);
@@ -4528,6 +4788,7 @@ fn the_phone_reads_a_mandate_as_the_policy_installs_it() {
                 match init[31] {
                     0x40 => with_period += 1,
                     0x60 => with_ids += 1,
+                    0x80 => with_shapes += 1,
                     _ => {}
                 }
                 let c = configsCall::abi_decode_returns(&chain.call(&chain.addr("agentPolicy"), configsCall { account: acct, id }.abi_encode())).unwrap();
@@ -4604,8 +4865,71 @@ fn the_phone_reads_a_mandate_as_the_policy_installs_it() {
         }
     }
     eprintln!(
-        "mandates: {cases}; shown and installed {both} ({with_period} with a period, {with_ids} with limits per id), installed and not shown {chain_only}, neither {neither}"
+        "mandates: {cases}; shown and installed {both} ({with_period} with a period, {with_ids} with limits per id, {with_shapes} with a shape judge), installed and not shown {chain_only}, neither {neither}"
     );
+    // the twelve-word form is shown and installed too, once there are cases enough
+    assert!(cases < 200 || with_shapes > 0, "no mandate with a shape judge was shown and installed");
     // the generator reaches each side's yes and no, and the one-way difference between them
     assert!(both * 7 >= cases && neither * 5 >= cases && chain_only * 100 >= cases, "the generator has drifted: {both} / {chain_only} / {neither}");
+}
+
+/// An account created from the owner's key alone (`ownerKeyOnly`, #251
+/// decision 3): its address does not depend on the mandate; the agent is
+/// refused, with the owner's two steps named, until the account exists and
+/// has a mandate; `account create` and `permission add` give it one. The
+/// owner's `permission add` before `account create` is refused too.
+#[test]
+fn owner_key_only_account() {
+    let chain = chain_or_skip!("ownerkeyonly");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let with = |name: &str, permission: &str, allow: Vec<(String, &'static str)>, salt: &str, owner_key_only: bool| {
+        let path = chain.config(name, &Cfg {
+            owner: &owner, agent: &agent, permission, allow, account: None, recovery: None, valid_after: 0,
+            valid_until: until, tokens: Value::Null,
+        });
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        v["salt"] = json!(salt);
+        if owner_key_only {
+            v["ownerKeyOnly"] = json!(true);
+        }
+        std::fs::write(&path, serde_json::to_string_pretty(&v).unwrap()).unwrap();
+        path
+    };
+    let account_of = |cfg: &str| {
+        let init = chain.ok(&["account", "init-data", "--agent", cfg]);
+        init.lines().find_map(|l| l.strip_prefix("account:")).unwrap().trim().to_string()
+    };
+    let one = with("one.json", "0x6f6b6f31", vec![(counter.clone(), INCREMENT)], "0x0", true);
+    let other = with("other.json", "0x6f6b6f32", vec![(counter.clone(), INCREMENT), (counter.clone(), "0x00000000")], "0x0", true);
+    let old_form = with("old.json", "0x6f6b6f31", vec![(counter.clone(), INCREMENT)], "0x0", false);
+    // the address follows from the owner's key, not from the mandate
+    let account = account_of(&one);
+    assert_eq!(account_of(&other), account, "another first mandate, the same account");
+    assert_ne!(account_of(&old_form), account, "the form with the mandate in it is another account");
+
+    // the agent before the account exists: refused, and told what comes first
+    chain.ok(&["account", "fund", "--agent", &one, "--wei", "1000000000000000000"]);
+    let refused = chain.fails(&["demo", "--agent", &one]);
+    assert!(refused.contains("account create") && refused.contains("permission add"), "{refused}");
+    // created, the account has the owner's key and no mandate: the agent is still refused
+    chain.ok(&["account", "create", "--agent", &one]);
+    assert!(chain.rpc("eth_getCode", json!([account, "latest"])).as_str().unwrap().len() > 2, "no code at {account}");
+    assert!(chain.fails(&["account", "create", "--agent", &one]).contains("exists already"));
+    let before = chain.counter();
+    chain.fails(&["demo", "--agent", &one]);
+    assert_eq!(chain.counter(), before);
+    // the owner installs the first mandate; then the agent acts under it
+    chain.ok(&["permission", "add", "--agent", &one]);
+    chain.ok(&["demo", "--agent", &one]);
+    assert_eq!(chain.counter(), before + U256::from(1));
+
+    // the owner, too, waits for the account: `permission add` first is refused, and names the step
+    let fresh = with("fresh.json", "0x6f6b6f33", vec![(counter.clone(), INCREMENT)], "0x1", true);
+    let second = account_of(&fresh);
+    assert_ne!(second, account);
+    let refused = chain.fails(&["permission", "add", "--agent", &fresh]);
+    assert!(refused.contains("account create"), "{refused}");
+    assert_eq!(chain.rpc("eth_getCode", json!([second, "latest"])).as_str().unwrap(), "0x", "nothing created");
 }

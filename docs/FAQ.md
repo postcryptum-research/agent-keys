@@ -290,6 +290,18 @@ Then the thief holds the chip, and the answer depends on which key is in it
 - **The recovery file with its passphrase:** root at once. Recovery has no
   delay today.
 
+### The phone scanned the code, and the laptop waits for nothing
+
+The phone cannot open a connection to the laptop: they are not on the same
+network, or a VPN on either side, a firewall or a guest network stands in
+between. A phone locked when the code appears is no obstacle: it connects
+after it is unlocked and has scanned. `scripts/phone-reach.sh` checks the
+connection in two minutes and prints the address to give owner commands
+(`--listen <address>:0`); with an Android phone on USB, `--adb` checks it
+from the phone itself (keep that phone unlocked: a locked one holds its
+traffic back). A code that does not scan, and the rest:
+[`PHONE_SESSION.md`](PHONE_SESSION.md).
+
 ### How do I move the owner key to a new device?
 
 One command, signed by the current owner key (or by the recovery key after
@@ -387,20 +399,51 @@ VM made from a snapshot signed with the same key
 ERC-4337 EntryPoint v0.7, ZeroDev Kernel v3.3 and its factory, a P-256
 signature precompile (RIP-7212; on Ethereum mainnet EIP-7951), and the
 canonical CREATE2 deployer — plus this project's modules, deployed once per
-network. Today: Base Sepolia. Base mainnet has all the prerequisites; the
-modules are not deployed there yet.
+network. Today: Base Sepolia, Sepolia and Arc testnet. Base mainnet has
+all the prerequisites; the modules are not deployed there yet.
+
+### What if one part of the policy has a bug, a venue's decoder or the Safe judge?
+
+In the source (not yet on the test networks, [`DEPLOYMENTS.md`](DEPLOYMENTS.md)),
+the policy is divided into a fixed part and parts each mandate pins: the
+decoder of each venue, and the judge that reads a Safe transaction
+([#251](https://github.com/postcryptum-research/agent-keys/issues/251)). A
+faulty part can be switched off without switching off the policy, and so
+without stopping every agent:
+
+- **The guardian pauses it.** The owner may name a guardian for a mandate
+  (`agent-signer permission guardian`). The guardian, or the owner, pauses
+  one part of that mandate (`permission pause`): the policy refuses the
+  agent's calls through it, and the rest of the mandate runs. The guardian
+  can lift its own pause and do nothing else: it never lifts the owner's,
+  widens no mandate and moves no funds. A venue's pause reaches the orders
+  the agent registered there before it: the account vouches for none of
+  them while the pause holds, so the venue cannot settle them.
+- **The owner rotates it out.** A new mandate without the part, or with a
+  fixed one, replaces the old in one operation (`permission rotate`), which
+  keeps the guardian and the pauses of the parts it keeps.
+- **The phone refuses it.** A phone build that no longer lists a part
+  refuses every mandate that pins it.
+
+There is no switch for every account at once: the rules of ERC-4337
+(ERC-7562) let the policy read only the account's own storage while it
+checks an operation, so a pause is set per mandate
+([`ARCHITECTURE.md`](ARCHITECTURE.md#switching-a-module-off)).
 
 ### Who deploys the contracts — every user, or the project once?
 
 The project, once per chain, for everyone. The modules — `P256Validator`,
-`P256Signer`, `AgentPolicy`, `SafeNonceAssert`, `P256RecoveryValidator` —
+`P256Signer`, `AgentPolicy`, `SafeNonceAssert`, `P256RecoveryValidator`,
+and the venue decoders and the Safe judge (`SafeShapes`) a mandate pins —
 are shared singletons: no owner, no admin functions, all state keyed by the
 calling account, so one deployment serves every user and no user can touch
 another's. They go through the canonical CREATE2 deployer
 (`0x4e59b44847b379578588920cA78FbF26c0B4956C`) with salt 0, so their
 addresses depend only on their bytecode — the same on every chain, whoever
 deploys them; anyone may run `contracts/script/Deploy.s.sol`, and the first
-run makes them available to all.
+run makes them available to all. In the source, `AgentPolicy` creates its
+install code, `PolicyInstall`, in its constructor, at the policy's own
+CREATE address: same policy, same `PolicyInstall`, on every chain (#251).
 
 What each user gets is their **account**: a Kernel proxy created by ZeroDev's
 factory, automatically, by the user's first operation (it carries the
@@ -567,9 +610,11 @@ as Base, add the L1 data fee, which grows with the operation's size). On Base,
 at ~0.01 gwei, a simple agent call is about 1.5 × 10⁻⁶ ETH of L2 gas — a
 fraction of a cent; on a network with 10 gwei it would be a thousand times
 more. A call
-authorized by a P-256 signature costs the same as one authorized by
-`ecrecover` (7,433 against 7,402 gas for the whole call); the overhead is
-the smart-account machinery, about 79k gas per operation over a bare call.
+authorized by a P-256 signature costs about what one authorized by
+`ecrecover` does where the precompile has RIP-7212's price (7,433 against
+7,402 gas for the whole call), and half again as much at Ethereum's
+EIP-7951 price (10,883); the overhead is the smart-account machinery, about
+89k gas per operation over a bare call (86k at RIP-7212's price).
 
 **Time**, from "the agent decides" to "the call is on-chain": signing takes
 milliseconds in a TPM, about 2 seconds on the TROPIC01 devkit, about 1 second

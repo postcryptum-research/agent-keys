@@ -2,11 +2,13 @@
 pragma solidity ^0.8.38;
 
 import {Script, console} from "forge-std/Script.sol";
+import {VmSafe} from "forge-std/Vm.sol";
 
 import {P256Validator} from "../src/P256Validator.sol";
 import {P256RecoveryValidator} from "../src/P256RecoveryValidator.sol";
 import {P256Signer} from "../src/P256Signer.sol";
 import {AgentPolicy} from "../src/AgentPolicy.sol";
+import {SafeShapes} from "../src/judges/SafeShapes.sol";
 import {SafeNonceAssert} from "../src/SafeNonceAssert.sol";
 import {CowSwapDecoder} from "../src/venues/CowSwapDecoder.sol";
 import {OneInchLimitOrderDecoder} from "../src/venues/OneInchLimitOrderDecoder.sol";
@@ -118,6 +120,7 @@ contract Deploy is Script {
         address signer = _reuseOrDeploy(recorded, "p256Signer", "P256Signer", type(P256Signer).creationCode);
         address nonceAssert =
             _reuseOrDeploy(recorded, "safeNonceAssert", "SafeNonceAssert", type(SafeNonceAssert).creationCode);
+        safeShapes = _reuseOrDeploy(recorded, "safeShapes", "SafeShapes", type(SafeShapes).creationCode);
         address policy = _reuseOrDeploy(
             recorded,
             "agentPolicy",
@@ -186,7 +189,12 @@ contract Deploy is Script {
         _supersede(json, recorded, "p256RecoveryValidator", recoveryValidator);
         _supersede(json, recorded, "p256Signer", signer);
         _supersede(json, recorded, "safeNonceAssert", nonceAssert);
+        _supersede(json, recorded, "safeShapes", safeShapes);
         _supersede(json, recorded, "agentPolicy", policy);
+        // the policy's install code, which its constructor creates (#251); a
+        // recorded policy from before the division has none
+        policyInstall = installOf(policy);
+        if (policyInstall != address(0)) _supersede(json, recorded, "policyInstall", policyInstall);
         _supersede(json, recorded, "whitelistPaymaster", paymaster);
         _supersede(json, recorded, "demoCounter", counter);
         if (decoders[0] != address(0)) _supersede(json, recorded, "cowSwapDecoder", decoders[0]);
@@ -206,7 +214,9 @@ contract Deploy is Script {
         vm.serializeAddress(json, "p256RecoveryValidator", recoveryValidator);
         vm.serializeAddress(json, "p256Signer", signer);
         vm.serializeAddress(json, "agentPolicy", policy);
+        if (policyInstall != address(0)) vm.serializeAddress(json, "policyInstall", policyInstall);
         vm.serializeAddress(json, "safeNonceAssert", nonceAssert);
+        vm.serializeAddress(json, "safeShapes", safeShapes);
         vm.serializeAddress(json, "whitelistPaymaster", paymaster);
         vm.serializeAddress(json, "paymasterOwner", sponsor);
         if (decoders[0] != address(0)) vm.serializeAddress(json, "cowSwapDecoder", decoders[0]);
@@ -220,6 +230,21 @@ contract Deploy is Script {
 
     /// @dev True when this run deploys from the build rather than reusing what is recorded.
     bool internal redeploy;
+    /// The SafeShapes judge of this run, which a mandate pins (#251), and the
+    /// policy's install code. Fields and not locals: `run` has no stack slot left.
+    address internal safeShapes;
+    address internal policyInstall;
+
+    /// @dev The install code a policy created in its constructor (#251), or
+    /// zero for a policy from before the division, which has none.
+    /// @param policy The AgentPolicy.
+    /// @return The policy's `INSTALL`, or zero.
+    function installOf(address policy) public view returns (address) {
+        // a low-level call: one to an address without code reverts past a `try`
+        (bool ok, bytes memory answer) = policy.staticcall(abi.encodeWithSignature("INSTALL()"));
+        if (!ok || answer.length != 32) return address(0);
+        return abi.decode(answer, (address));
+    }
 
     /// @dev Keeps every superseded version the file records (`<name>V<n>`):
     /// live permissions and accounts installed with them keep pointing there
@@ -333,12 +358,30 @@ contract Deploy is Script {
         // a limit by simulating under the compiled `evm_version`, and on a
         // chain that prices state creation higher (EIP-8037, Glamsterdam:
         // Sepolia since 2026-10-06) that limit runs out while the code is
-        // stored. With no RPC to ask, forge estimates as before.
-        uint256 limit = chainGas(msg.sender, data);
+        // stored. With no RPC to ask, forge estimates as before; but a
+        // broadcast without the chain's figure is refused (gasLimitFor).
+        uint256 limit = gasLimitFor(name, chainGas(msg.sender, data), vm.isContext(VmSafe.ForgeContext.ScriptBroadcast));
         (bool ok, bytes memory ret) = limit == 0 ? CREATE2_DEPLOYER.call(data) : CREATE2_DEPLOYER.call{gas: limit}(data);
         require(ok && ret.length == 20 && address(bytes20(ret)) == addr, "create2 failed");
         console.log(name, "deployed at", addr);
         if (limit != 0) console.log("  gas limit from the chain's estimate:", limit);
+    }
+
+    /// @dev The gas limit to send a deployment with: the chain's estimate.
+    /// Without one (0), a run that only simulates lets forge size it, and a
+    /// broadcast is refused: forge's own figure ignores the chain's price of
+    /// state creation, and on Sepolia on 2026-11-28 a deployment sent with it
+    /// ran out of gas (docs/REDEPLOY.md). An RPC that answers no estimate past
+    /// its own cap, or a deployment that would revert, give 0 alike.
+    function gasLimitFor(string memory name, uint256 estimate, bool broadcasting) public pure returns (uint256) {
+        require(
+            estimate != 0 || !broadcasting,
+            string.concat(
+                name,
+                ": the chain gave no gas estimate, and forge's own figure can run out on a chain that prices state creation higher; send through an RPC that answers eth_estimateGas for this deployment (docs/REDEPLOY.md)"
+            )
+        );
+        return estimate;
     }
 
     /// @dev The chain's `eth_estimateGas` for a call, 30% added (forge's own

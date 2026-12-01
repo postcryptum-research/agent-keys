@@ -20,18 +20,40 @@ enum Http {
     static let maxRequestBytes = 64 * 1024
     private static let session = URLSession(configuration: .ephemeral)
 
-    /// The request is a few KiB; anything past 64 KiB is not ours.
+    /// A fetch of the request: how long one try may wait (the laptop on the local network answers in
+    /// milliseconds), how long tries go on after the first, and the pause between them. Short tries made
+    /// often, so that each takes the network the phone has by then (2026-11-29: one try of ten seconds
+    /// over mobile data outlasted a phone's Wi-Fi coming back).
+    static let tryTimeout: TimeInterval = 5
+    static let retryWindow: TimeInterval = 30
+    static let retryPause: UInt64 = 1_000_000_000
+
+    /// The errors of a try that did not reach the laptop: the network of a phone just woken, or held
+    /// by the first use of the local network, whose permission prompt it waits behind.
+    static let unreached: Set<URLError.Code> = [.cannotConnectToHost, .networkConnectionLost, .notConnectedToInternet, .timedOut, .cannotFindHost, .dnsLookupFailed]
+
+    /// The request is a few KiB; anything past 64 KiB is not ours. A try that does not reach the
+    /// laptop is made again, for `retryWindow` from the first; an answer from the laptop, whatever
+    /// it is, is final. The laptop serves the request to every fetch that carries the session's
+    /// token, so a try made again changes nothing there (docs/PHONE_SESSION.md).
     static func get(_ url: String) async throws -> Data {
         guard let url = URL(string: url) else { throw Failure("the session URL is not a URL") }
-        let (stream, response) = try await session.bytes(for: URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10))
-        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard code == 200 else { throw Failure("HTTP \(code)") }
-        var body = Data()
-        for try await byte in stream {
-            body.append(byte)
-            if body.count > maxRequestBytes { throw Failure("the request exceeds \(maxRequestBytes / 1024) KiB; refusing") }
+        let started = Date()
+        while true {
+            do {
+                let (stream, response) = try await session.bytes(for: URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: tryTimeout))
+                let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+                guard code == 200 else { throw Failure("HTTP \(code)") }
+                var body = Data()
+                for try await byte in stream {
+                    body.append(byte)
+                    if body.count > maxRequestBytes { throw Failure("the request exceeds \(maxRequestBytes / 1024) KiB; refusing") }
+                }
+                return body
+            } catch let e as URLError where unreached.contains(e.code) && Date().timeIntervalSince(started) < retryWindow {
+                try await Task.sleep(nanoseconds: retryPause)
+            }
         }
-        return body
     }
 
     /// Every answer of a session carries the MAC of the QR's secret, so the laptop knows it comes
