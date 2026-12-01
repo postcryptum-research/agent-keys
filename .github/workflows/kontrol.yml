@@ -3,9 +3,9 @@ name: kontrol
 # decoder's call of contracts/test/VenueCallProof.t.sol and the payee list's of
 # contracts/test/PayeeProof.t.sol under Kontrol (KEVM), issues #130 and #225, and each rule of the policy broken alone to see its
 # proof fail.
-# It takes about half an hour, so it does not run on every pull request: by
-# hand, once a week, and on a pull request that changes the policy, the
-# harness, the breaks, the compiler settings or this file.
+# It takes one to two hours, so it does not run on every pull request: by
+# hand, once a week (on master), and on a pull request that changes the
+# policy, the harness, the breaks, the compiler settings or this file.
 on:
   workflow_dispatch:
   schedule:
@@ -35,8 +35,11 @@ env:
 jobs:
   prove:
     runs-on: ubuntu-latest
-    # eleven proofs took 34 to 55 minutes here with three workers; four more are in the run since #225
-    timeout-minutes: 150
+    # The seventeen proofs, three workers: `kontrol prove` took from 47 min
+    # 47 s to 103 min 36 s in three runs (46274693981, 46274713675,
+    # 46630945656), the job up to 108 min 47 s. A timeout fails the job,
+    # never passes it.
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
         with:
@@ -62,13 +65,17 @@ jobs:
             "$KONTROL_IMAGE" \
             bash -c 'kontrol version && time kontrol build && time kontrol prove --match-test "BudgetProof.check_" --match-test "VenueCallProof.check_" --match-test "PayeeProof.check_" --workers 3' \
             2>&1 | tee "$RUNNER_TEMP/prove.log"
-          # a proof none of whose paths reach its end proves nothing. With
-          # several workers Kontrol prints no node counts per proof, so this
-          # seldom fires: a proof's break, and for the payee proofs the
-          # witness job below, are the evidence that it is not vacuous.
-          if grep -Eq '(^|[^0-9])[1-9][0-9]* vacuous' "$RUNNER_TEMP/prove.log"; then
-            echo "a proof is vacuous"; exit 1
-          fi
+          # Every proof of the three harnesses ran and passed: Kontrol's
+          # summary line, "Finished 17/17 completed. 17 passed. 0 failed."
+          # in run 46274713675, against the number of `check_` functions.
+          # With several workers Kontrol prints no node counts per proof, so
+          # this job cannot tell a vacuous proof (none of whose paths reach
+          # its end) from a proof: the breaks below, each of which must fail
+          # its proof with a failing node, and for the payee proofs the
+          # witness job, hold that.
+          n="$(cat contracts/test/BudgetProof.t.sol contracts/test/VenueCallProof.t.sol contracts/test/PayeeProof.t.sol | grep -cE '^[[:space:]]*function check_')"
+          grep -q "Finished $n/$n completed\. $n passed\. 0 failed\." "$RUNNER_TEMP/prove.log" \
+            || { echo "not all $n proofs ran and passed"; exit 1; }
 
   # Does the payee proof reach an accepted transfer? Each witness asserts that
   # none is accepted (contracts/test/PayeeWitness.t.sol). Found on 2026-12-01
@@ -103,6 +110,10 @@ jobs:
             bash -c 'kontrol build && kontrol prove --match-test PayeeWitness.check_witness_symbolicRecipient --match-test PayeeWitness.check_witness_listedRecipient --workers 2' \
             > "$RUNNER_TEMP/witness.log" 2>&1
           cat "$RUNNER_TEMP/witness.log"
+          # Kontrol's output is read by its wording: "PROOF PASSED" with the
+          # name on that line or the next (long lines wrap), "PROOF FAILED"
+          # and the name on one line. An image whose wording differs fails
+          # this job, the safe direction.
           grep -A1 "PROOF PASSED" "$RUNNER_TEMP/witness.log" | grep -q "check_witness_symbolicRecipient" \
             || { echo "the symbolic witness no longer passes: check_payee_listed may now reach accepted transfers; update docs/FUZZING.md and this job"; exit 1; }
           grep -q "PROOF FAILED.*check_witness_listedRecipient" "$RUNNER_TEMP/witness.log" \

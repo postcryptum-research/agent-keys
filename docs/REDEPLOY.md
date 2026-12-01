@@ -201,7 +201,7 @@ deployed.
   deployments file keeps as superseded.
 - **The policy's differential vector.** `testFuzz_differential_*` in
   `contracts/test/PolicyFuzz.t.sol` compare the source with the runtime code
-  in `contracts/test/vectors/agent-policy-<chainId>-<address, 8 digits>.hex`:
+  in `contracts/test/vectors/agent-policy-<chainId>-<address, in full>.hex`:
   that file becomes the new `AgentPolicy`'s code from the chain
   (`cast code <address> | tr -d '\n'`), `setUp` reads it, and
   `NONCE_ASSERT` there becomes the new `SafeNonceAssert`, which the
