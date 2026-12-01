@@ -92,8 +92,10 @@ library PolicyRules {
     /// @dev A venue decoder of a mandate as an order's record names it: the
     /// low 80 bits of its pause key with the lowest bit set, so never 0: 79
     /// bits of entropy (#251). Two tags that met would
-    /// make a pause of one venue refuse the other's orders too, never let one
-    /// through.
+    /// make a pause of one venue refuse the other's orders too; and since
+    /// `pause` writes the tag's flags from the module it pauses or lifts,
+    /// lifting one would also clear the other's pause at the signature check.
+    /// The owner chooses both venues (#285).
     /// @param m The mandate key.
     /// @param decoder The decoder.
     /// @return The tag.

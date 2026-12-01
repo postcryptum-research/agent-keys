@@ -561,6 +561,95 @@ contract CallRulesTradingTest is TradingTest {
         (targets[2], selectors[2]) = (address(pool), PoolRules.SUPPLY);
         _refusedInstall(_paramsFor(targets, selectors, DAY, v));
     }
+
+    // --- what a decoder's word does not open (#282) ---
+
+    /// A function of the rules: `selector` with `n` words, each `ANY`.
+    function _any(bytes4 selector, uint256 n) internal pure returns (CallRulesDecoder.Function memory f) {
+        f.selector = selector;
+        f.words = new CallRulesDecoder.Word[](n);
+        for (uint256 i; i < n; i++) f.words[i] = PoolRules.word(4, 0);
+    }
+
+    /// Installs `rules_` (at the pool) with `config` as the mandate's one venue.
+    function _withConfig(CallRulesDecoder rules_, bytes memory config) internal {
+        AgentPolicy.Venue[] memory v = new AgentPolicy.Venue[](1);
+        v[0] = AgentPolicy.Venue(address(rules_), address(rules_).codehash, keccak256(config));
+        _install(TRD_ID, _params(DAY, v));
+    }
+
+    /// The registration of `call` under `config`, and `call` at `at`.
+    function _legsWith(bytes memory config, address at, bytes memory call) internal view returns (Execution[] memory legs) {
+        legs = new Execution[](2);
+        legs[0] = Execution(address(policy), 0, abi.encodeCall(AgentPolicy.orderRegister, (address(rules), config, call)));
+        legs[1] = Execution(at, 0, call);
+    }
+
+    /// The account's EntryPoint is never a venue, as it is never a target: its
+    /// deposit's `withdrawTo` would be a decoder's call, past the native budget.
+    function test_poolRules_theEntryPointIsNeverAVenue() public {
+        _world();
+        CallRulesDecoder atEntryPoint = new CallRulesDecoder(address(entryPoint), address(entryPoint));
+        CallRulesDecoder.Function[] memory fs = new CallRulesDecoder.Function[](1);
+        fs[0] = _any(bytes4(keccak256("withdrawTo(address,uint256)")), 2);
+        AgentPolicy.Venue[] memory v = new AgentPolicy.Venue[](1);
+        v[0] = AgentPolicy.Venue(
+            address(atEntryPoint), address(atEntryPoint).codehash, keccak256(abi.encode(CallRulesDecoder.Config(fs)))
+        );
+        _refusedInstall(_params(DAY, v));
+    }
+
+    /// A decoder's word never admits an allowance or an operator grant: on
+    /// the allow-list such a call must be withdrawn in the same operation,
+    /// and a judged call carries no withdrawal.
+    function test_poolRules_neverAnAllowanceOrAnOperatorGrant() public {
+        _world();
+        pool = new PoolStandIn();
+        rules = new CallRulesDecoder(address(pool), address(pool));
+        // approve, increaseAllowance, setApprovalForAll, setOperator, ERC-6909 approve, ERC-777
+        // authorizeOperator; and a plain call
+        bytes4[6] memory grants = [bytes4(0x095ea7b3), 0x39509351, 0xa22cb465, 0x558a7297, 0x426a8493, 0x959b8c3f];
+        CallRulesDecoder.Function[] memory fs = new CallRulesDecoder.Function[](7);
+        for (uint256 i; i < 6; i++) fs[i] = _any(grants[i], i == 4 ? 3 : (i == 5 ? 1 : 2));
+        fs[6] = _any(PoolStandIn.claim.selector, 0);
+        bytes memory config = abi.encode(CallRulesDecoder.Config(fs));
+        _withConfig(rules, config);
+        address spender = makeAddr("spender");
+        // the plain call passes: the control
+        _send(_batch(_legsWith(config, address(pool), abi.encodeWithSelector(PoolStandIn.claim.selector))));
+        for (uint256 i; i < 6; i++) {
+            bytes memory grant = i == 4
+                ? abi.encodeWithSelector(grants[i], spender, uint256(1), uint256(1))
+                : (i == 5 ? abi.encodeWithSelector(grants[i], spender) : abi.encodeWithSelector(grants[i], spender, uint256(1)));
+            _expectRefused(_batch(_legsWith(config, address(pool), grant)));
+        }
+    }
+
+    /// A charged word of zero still names a token with a limit and no payee
+    /// list. At a contract where an amount of zero means "all the caller
+    /// holds", the charge would otherwise be nothing.
+    function test_poolRules_aZeroChargeNamesALimitedTokenOnly() public {
+        _world();
+        pool = new PoolStandIn();
+        rules = new CallRulesDecoder(address(pool), address(pool));
+        CallRulesDecoder.Function[] memory fs = new CallRulesDecoder.Function[](2);
+        // supply charged in a token the mandate does not limit
+        fs[0] = PoolRules.supply(address(weth));
+        // withdraw charged in the limited dollar token
+        fs[1].selector = PoolRules.WITHDRAW;
+        fs[1].words = new CallRulesDecoder.Word[](3);
+        fs[1].words[0] = PoolRules.word(1, uint256(uint160(address(usd))));
+        fs[1].words[1] = PoolRules.word(3, uint256(uint160(address(usd))));
+        fs[1].words[2] = PoolRules.word(0, 0);
+        bytes memory config = abi.encode(CallRulesDecoder.Config(fs));
+        _withConfig(rules, config);
+        bytes memory unlimited = abi.encodeWithSelector(PoolRules.SUPPLY, address(weth), uint256(0), acct, uint256(0));
+        _expectRefused(_batch(_legsWith(config, address(pool), unlimited)));
+        // zero, charged in a token with a limit: passes, the control
+        bytes memory limited = abi.encodeWithSelector(PoolRules.WITHDRAW, address(usd), uint256(0), acct);
+        _send(_batch(_legsWith(config, address(pool), limited)));
+        assertEq(_usdSpent(), 0);
+    }
 }
 
 /// The same against Aave V3's pool on Base Sepolia, by the pool's functions

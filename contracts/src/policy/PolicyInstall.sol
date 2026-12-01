@@ -253,6 +253,10 @@ contract PolicyInstall {
             bytes32 codeHash = bytes32(params[offset + 64 + 64 * i:offset + 96 + 64 * i]);
             address judge = address(uint160(judgeWord));
             if (judgeWord >> 160 != 0 || judge.code.length == 0 || judge.codehash != codeHash) revert InvalidConfig();
+            // nor a delegation designator (EIP-7702): its holder can point it at
+            // other code at any time, and validation reads the judge without
+            // checking its code again (#285)
+            if (_isDelegation(judge)) revert InvalidConfig();
             // a judge that is the account or this policy would close the account's own paths
             if (judge == msg.sender || judge == address(this)) revert InvalidConfig();
             (bytes4[] memory selectors, uint8[] memory roles) = IShapeJudge(judge).shapes();
@@ -409,6 +413,8 @@ contract PolicyInstall {
         // The eleven- and twelve-word forms may have neither: they are there for
         // the id limits and the shape judges.
         if (period_ == 0 && (head == HEAD_WITH_TRADING || venues.length != 0)) revert InvalidConfig();
+        // the account's EntryPoint, as install read it for the targets (onInstall refused an account without one)
+        address entryPoint = venues.length == 0 ? address(0) : _entryPointOf(msg.sender);
         for (uint256 i; i < venues.length; i++) {
             // Each decoder once, with a config, and with the code the owner pinned
             address decoder = venues[i].decoder;
@@ -428,15 +434,32 @@ contract PolicyInstall {
                 }
             }
             // a venue that is the account or this policy would close the account's own paths
+            // nor the account's EntryPoint, which is never a target either:
+            // its deposit's `withdrawTo` would be a decoder's call (#282)
             if (
                 place == msg.sender || place == address(this) || decoder == address(this) || spender == msg.sender
-                    || spender == address(this)
+                    || spender == address(this) || place == entryPoint || spender == entryPoint
             ) revert InvalidConfig();
             // Out of the agent's reach under every mandate of the account, for good
             PolicyStorage.store().venuePlaces[place][msg.sender] = true;
             PolicyStorage.store().venuePlaces[decoder][msg.sender] = true;
             PolicyStorage.store().venuePlaces[spender][msg.sender] = true;
         }
+    }
+
+    /// @dev True if `target`'s code begins with `0xef`: since EIP-3541 no
+    /// contract can be deployed so, and an EIP-7702 delegation designator
+    /// (`0xef0100` and an address) does: code its holder can replace.
+    /// @param target The address.
+    /// @return True if the code is a designator.
+    function _isDelegation(address target) internal view returns (bool) {
+        bytes1 first;
+        assembly ("memory-safe") {
+            let p := mload(0x40)
+            extcodecopy(target, p, 0, 1)
+            first := mload(p)
+        }
+        return first == 0xef;
     }
 
     /// @dev The account's EntryPoint, read from Kernel at install so that

@@ -1143,6 +1143,23 @@ contract AgentPermissionTest is Test {
 
     /// The control of the refusals above: a judge of eight selectors, none
     /// of them the policy's, installs.
+    /// A judge whose code is a delegation designator (EIP-7702) is refused
+    /// at install: its holder can point it at other code at any time, and
+    /// validation reads the judge without checking its code again (#285).
+    /// Here it delegates to the real judge, so everything else about it
+    /// passes: the designator alone is the reason.
+    function test_shapes_aDelegatedJudgeIsRefused() public {
+        Safe safe = _withSafe();
+        address delegated = makeAddr("delegated judge");
+        vm.etch(delegated, abi.encodePacked(hex"ef0100", address(shapesJudge)));
+        AgentPolicy.ShapeJudge[] memory shapes = new AgentPolicy.ShapeJudge[](1);
+        shapes[0] = AgentPolicy.ShapeJudge(delegated, delegated.codehash);
+        vm.expectRevert(AgentPolicy.InvalidConfig.selector);
+        this.installShapedFor(safe, shapes);
+        // the judge itself installs: the control
+        this.installShapedFor(safe, _pin(address(shapesJudge)));
+    }
+
     function test_shapes_aJudgeOfEightSelectorsInstalls() public {
         Safe safe = _withSafe();
         bytes4[] memory eight = new bytes4[](8);
@@ -2701,6 +2718,23 @@ contract AgentPermissionTest is Test {
         assertEq(_spent(AGENT_ID), 0);
     }
 
+    /// A field whose paymaster is the account itself: the EntryPoint would
+    /// ask the account to pay as a paymaster, which the policy counts
+    /// nowhere. Kernel v3.3 does not answer `validatePaymasterUserOp`, so
+    /// such an operation fails at the EntryPoint today; the policy does not
+    /// rest on that (#282).
+    function test_gas_aPaymasterFieldThatNamesTheAccountIsRefused() public {
+        bytes[2] memory fields = [
+            abi.encodePacked(acct, uint128(100_000), uint128(100_000)),
+            abi.encodePacked(acct, uint128(0), uint128(0), bytes32(uint256(1)))
+        ];
+        for (uint256 i; i < fields.length; i++) {
+            assertEq(_policyVerdict(_incrementCall(), fields[i]), 1, "the account as its own paymaster");
+        }
+        // another paymaster's field: passes, the control
+        assertTrue(_policyVerdict(_incrementCall(), abi.encodePacked(address(0xbeef), uint128(1), uint128(1))) != 1);
+    }
+
     /// For any paymaster field. An operation the policy passes has an empty
     /// field, and then its gas is counted for the account; or it names a
     /// paymaster as the EntryPoint unpacks one (52 bytes or more, an address
@@ -2715,7 +2749,8 @@ contract AgentPermissionTest is Test {
                 paymaster := shr(96, mload(add(field, 32)))
             }
         }
-        bool namesAPaymaster = field.length >= 52 && paymaster != address(0);
+        // the account itself is no paymaster here either (#282)
+        bool namesAPaymaster = field.length >= 52 && paymaster != address(0) && paymaster != acct;
         uint256 verdict = _policyVerdict(_incrementCall(), field);
         if (field.length == 0) {
             assertTrue(verdict != 1, "an empty field passes");
