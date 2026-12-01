@@ -668,6 +668,42 @@ was live on the pool's reserves that day. Nothing was sent to a chain.
 
 ## Rust
 
+### Gas in a token, through another party's paymaster (#291)
+
+`a_token_paymaster_takes_the_gas_in_its_token`, in the CLI's local-chain
+suite, runs the CLI's token-paymaster path (`GAS_TOKEN_PAYMASTER`) against
+a stand-in, `contracts/test/TokenPaymasterStandIn.t.sol`: a token that is
+also its own paymaster and takes the operation's most cost in validation,
+from the account's slots only, so that its operations pass the suite's
+ERC-7562 gate unstaked (it returns no context). The test holds:
+- the refusal before signing at a zero allowance, naming the paymaster and
+  the token, with no block mined;
+- the owner's operation (`op send --root`) and a sponsored one going
+  without it;
+- an agent's operation going with it, with the line that names the token
+  and the allowance left, and `paymasterAndData` carrying the paymaster,
+  200,000 gas for its validation and 35,000 for `postOp` (its
+  `additionalGasCharge` of 20,000 and the CLI's margin of 15,000);
+- what moves then: the token leaves within the allowance, and the
+  allowance falls by what was taken, while the account's ether and the
+  mandate's native budget stay as they were.
+
+Each assertion was broken once on 2026-12-01 (UTC), and the test failed each time [V]:
+
+| Break | Where | The assertion that failed |
+|---|---|---|
+| the CLI's `postOp` margin set to 0 | `chain.rs` | the `postOp` gas: 20000, not 35000 |
+| the refusal at a zero allowance removed | `chain.rs` | the refusal: the CLI went on with "0 left" |
+| the paymaster used for every path, not the agent's only | `chain.rs` | the owner's operation, sent with it and refused for the allowance |
+| the policy counts the gas even when a paymaster pays | `AgentPolicy.sol`, fixtures rebuilt | the native budget: 10612338301700000, not 9624690494400000 |
+| the stand-in takes the token without spending the allowance | the stand-in, fixtures rebuilt | the allowance left: 10000000, not 8590416 |
+
+Its four operations get the gate's verdicts with the P-256 precompile
+allowed; the two through the stand-in pass unstaked [V `check-run.mjs
+--gate` on the test's traces, 2026-12-01].
+
+### Fuzzing
+
 Coverage-guided fuzzing with `cargo-fuzz` (libFuzzer, a nightly toolchain)
 of the code that reads bytes it has no reason to trust. The targets are in
 `mobile/owner-core/fuzz/`, a package of its own; the seeds they start from

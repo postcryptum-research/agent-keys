@@ -378,7 +378,8 @@ impl Chain {
         }
         cmd.env_remove("BASE_SEPOLIA_RPC_URL")
             .env_remove("BUNDLER_URL")
-            .env_remove("GAS_WALLET_KEYFILE");
+            .env_remove("GAS_WALLET_KEYFILE")
+            .env_remove("GAS_TOKEN_PAYMASTER");
         cmd
     }
 
@@ -4065,6 +4066,110 @@ fn a_transaction_included_and_reverted_is_not_reported_as_done() {
         assert!(said.contains("was included") && said.contains("reverted"), "{args:?}: {said}");
     }
     assert!(balance(&paymaster).is_zero(), "nothing arrived at the paymaster");
+}
+
+/// What the token-paymaster test of #291 calls on its stand-in and the EntryPoint.
+mod token_paymaster_291 {
+    alloy::sol! {
+        function approve(address spender, uint256 amount) external returns (bool);
+        function allowance(address owner, address spender) external view returns (uint256);
+        function taken(address account) external view returns (uint256);
+        function depositTo(address account) external payable;
+        function configs(address account, bytes32 id)
+            external view returns (uint48 validUntil, uint32 epoch, uint128 maxValuePerOp, uint128 budget, uint128 spent, uint48 validAfter);
+    }
+}
+
+/// #291: gas in a token, through another party's paymaster
+/// (`GAS_TOKEN_PAYMASTER`), against a stand-in that takes its token from the
+/// account for gas within the owner's allowance
+/// (`contracts/test/TokenPaymasterStandIn.t.sol`). The CLI refuses before
+/// signing while the owner has given no allowance, naming the paymaster and
+/// the token; the owner's operation and a sponsored one go without it; an
+/// agent's operation goes with it, with the terms it read (the token, the
+/// allowance left, `postOp` gas of the paymaster's `additionalGasCharge` and
+/// the CLI's margin), and then the token leaves the account within the
+/// allowance while its ether and the mandate's native budget stay as they were.
+#[test]
+fn a_token_paymaster_takes_the_gas_in_its_token() {
+    use token_paymaster_291::*;
+    let chain = chain_or_skip!("token-paymaster");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let account: Address = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until))).parse().unwrap();
+    let cfg = chain.config("pinned.json", &Cfg { account: Some(account.to_string()), ..base_cfg(&owner, &agent, &counter, until) });
+    let id = B256::right_padding_from(&hex::decode(&base_cfg(&owner, &agent, &counter, until).permission[2..]).unwrap());
+
+    // the stand-in, its deposit at the EntryPoint, and tokens for the account
+    let code = hex::decode(chain.code["tokenPaymasterStandInInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap();
+    let pm: Address = chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().parse().unwrap();
+    let entry_point = chain.addr("entryPoint");
+    let deposit = json!([{"from": FACILITATOR, "to": entry_point, "value": "0xde0b6b3a7640000",
+        "data": Bytes::from(depositToCall { account: pm }.abi_encode()).to_string()}]);
+    let hash = chain.rpc("eth_sendTransaction", deposit);
+    let started = Instant::now();
+    while chain.rpc("eth_getTransactionReceipt", json!([hash])).is_null() {
+        assert!(started.elapsed() < Duration::from_secs(10), "the deposit was not mined");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    chain.send_from(FACILITATOR, Some(&pm.to_string()), mintCall { to: account, amount: U256::from(100_000_000u64) }.abi_encode());
+    let with_pm = |args: &[&str]| {
+        let out = chain.command(args).env("GAS_TOKEN_PAYMASTER", pm.to_string()).output().unwrap();
+        (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+    };
+    let read = |data: Vec<u8>, to: &str| U256::from_be_slice(&chain.call(to, data));
+    let taken = || read(takenCall { account }.abi_encode(), &pm.to_string());
+    let tokens = || read(balanceOfCall { account }.abi_encode(), &pm.to_string());
+    let block = || chain.rpc("eth_blockNumber", json!([]));
+
+    // no allowance: refused before anything is signed or sent
+    let before = block();
+    let (ok, said) = with_pm(&["demo", "--agent", &cfg]);
+    assert!(!ok, "{said}");
+    assert!(said.contains(&format!("the paymaster {pm} takes the token {pm} from the account for gas, through an allowance")), "{said}");
+    assert_eq!(block(), before, "nothing was sent");
+
+    // the owner's allowance, in an owner operation: never through the paymaster
+    let approve = Bytes::from(approveCall { spender: pm, amount: U256::from(10_000_000u64) }.abi_encode()).to_string();
+    let (ok, said) = with_pm(&["op", "send", "--root", "--agent", &cfg, "--target", &pm.to_string(), "--data", &approve]);
+    assert!(ok, "{said}");
+    assert!(said.contains("gas paid by:    the account\n") && !said.contains("gas in a token"), "{said}");
+    assert_eq!(taken(), U256::ZERO);
+
+    // an agent's operation: the token pays for the gas, within the allowance
+    let ether = chain.rpc("eth_getBalance", json!([account, "latest"]));
+    let spent = |c: &Chain| configsCall::abi_decode_returns(&c.call(&chain.addr("agentPolicy"), configsCall { account, id }.abi_encode())).unwrap().spent;
+    let (spent_before, tokens_before, count) = (spent(&chain), tokens(), chain.counter());
+    let (ok, said) = with_pm(&["demo", "--agent", &cfg]);
+    assert!(ok, "{said}");
+    assert!(said.contains(&format!("gas in a token: the paymaster {pm} takes {pm} from the account, inside the owner's allowance (10000000 left)")), "{said}");
+    assert!(said.contains("gas paid by:    the account, in a token through a paymaster"), "{said}");
+    assert_eq!(chain.counter(), count + U256::from(1));
+    // the terms the operation carried: the paymaster, its validation gas, and postOp gas of 20,000 and the margin of 15,000
+    let tx = &chain.rpc("eth_getBlockByNumber", json!(["latest", true]))["transactions"][0];
+    let input = hex::decode(tx["input"].as_str().unwrap().trim_start_matches("0x")).unwrap();
+    let sent = handleOpsCall::abi_decode(&input).unwrap();
+    let pmd = &sent.ops[0].paymasterAndData;
+    assert_eq!(&pmd[..20], pm.as_slice());
+    assert_eq!(u128::from_be_bytes(pmd[20..36].try_into().unwrap()), 200_000);
+    assert_eq!(u128::from_be_bytes(pmd[36..52].try_into().unwrap()), 35_000);
+    // what moved: the token, within the allowance; not the ether, not the native budget
+    let took = taken();
+    assert!(took > U256::ZERO && took <= U256::from(10_000_000u64), "{took}");
+    assert_eq!(tokens_before - tokens(), took);
+    assert_eq!(read(allowanceCall { owner: account, spender: pm }.abi_encode(), &pm.to_string()), U256::from(10_000_000u64) - took);
+    assert_eq!(chain.rpc("eth_getBalance", json!([account, "latest"])), ether, "the account's ether did not move");
+    assert_eq!(spent(&chain), spent_before, "the mandate's native budget does not count gas paid in a token");
+
+    // a sponsored operation: the sponsoring paymaster, not the token one
+    chain.with_paymaster();
+    chain.ok(&["paymaster", "deposit", "--agent", &cfg, "--wei", "1000000000000000000"]);
+    chain.ok(&["paymaster", "sponsor", "--agent", &cfg, "--budget", "100000000000000000", "--max-per-op", "10000000000000000"]);
+    let (ok, said) = with_pm(&["demo", "--agent", &cfg, "--sponsored"]);
+    assert!(ok, "{said}");
+    assert!(said.contains("gas paid by:    paymaster") && !said.contains("gas in a token"), "{said}");
+    assert_eq!(taken(), took, "the token paymaster took nothing more");
 }
 
 /// An account with no ETH at all: deployed and run on the paymaster's
