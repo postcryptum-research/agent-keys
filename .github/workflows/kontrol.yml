@@ -35,9 +35,10 @@ env:
 jobs:
   prove:
     runs-on: ubuntu-latest
-    # The seventeen proofs, three workers: `kontrol prove` took 47 min 47 s
-    # and 103 min 36 s in two runs of 2026-11-29 (46274693981, 46274713675),
-    # the job up to 108 min 47 s. A timeout fails the job, never passes it.
+    # The seventeen proofs, three workers: `kontrol prove` took from 47 min
+    # 47 s to 103 min 36 s in three runs (46274693981, 46274713675,
+    # 46630945656), the job up to 108 min 47 s. A timeout fails the job,
+    # never passes it.
     timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
