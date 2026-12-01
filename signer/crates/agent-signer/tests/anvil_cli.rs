@@ -2042,6 +2042,20 @@ fn phone_owner_real_device() {
 /// settles through USDC's transferWithAuthorization (as a facilitator would)
 /// when `settle` is on, otherwise refuses. It allows `max_timeout` seconds.
 fn x402_server(chain_url: String, usdc: String, amount: u64, settle: Arc<AtomicBool>, max_timeout: u64) -> String {
+    x402_server_with(chain_url, usdc, amount, settle, max_timeout, Vec::new(), true)
+}
+
+/// [`x402_server`] that lists the offers `before` ahead of its own, and its
+/// own (`exact`, USDC's EIP-3009 domain) only when `standard`.
+fn x402_server_with(
+    chain_url: String,
+    usdc: String,
+    amount: u64,
+    settle: Arc<AtomicBool>,
+    max_timeout: u64,
+    before: Vec<Value>,
+    standard: bool,
+) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/quote", listener.local_addr().unwrap());
     let resource = url.clone();
@@ -2061,12 +2075,12 @@ fn x402_server(chain_url: String, usdc: String, amount: u64, settle: Arc<AtomicB
                     }
                 }
             }
-            let required = json!({
-                "x402Version": 2,
-                "resource": {"url": resource},
-                "accepts": [{"scheme": "exact", "network": "eip155:31337", "amount": amount.to_string(), "asset": usdc,
-                             "payTo": PAYEE, "maxTimeoutSeconds": max_timeout, "extra": {"name": "USDC", "version": "2"}}],
-            });
+            let mut accepts = before.clone();
+            if standard {
+                accepts.push(json!({"scheme": "exact", "network": "eip155:31337", "amount": amount.to_string(), "asset": usdc,
+                                    "payTo": PAYEE, "maxTimeoutSeconds": max_timeout, "extra": {"name": "USDC", "version": "2"}}));
+            }
+            let required = json!({"x402Version": 2, "resource": {"url": resource}, "accepts": accepts});
             let refuse = |s: &mut TcpStream| {
                 let h = B64.encode(required.to_string());
                 write!(s, "HTTP/1.1 402 Payment Required\r\nPAYMENT-REQUIRED: {h}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
@@ -2177,6 +2191,39 @@ fn x402_pay_and_reclaim() {
     let valid_until: u64 = paid.split("valid until ").nth(1).and_then(|r| r.split_whitespace().next()).unwrap().parse().unwrap();
     assert!(valid_until <= local_now + 3600, "{paid}");
     assert_eq!(payee_balance(), U256::from(500_000));
+
+    // Offers the account cannot pay are passed over before anything is signed: Circle
+    // Gateway's batched settlement (a plain key's signature only), another signing domain
+    // than the token's, another transfer method than EIP-3009. The payable one is paid.
+    // (An hour of validity: the chain's clock is 300 s ahead of this machine's by now.)
+    let offer = |extra: Value| {
+        json!({"scheme": "exact", "network": "eip155:31337", "amount": "250000", "asset": usdc, "payTo": PAYEE,
+               "maxTimeoutSeconds": 3600, "extra": extra})
+    };
+    let batched = offer(json!({"name": "GatewayWalletBatched", "version": "1",
+                               "verifyingContract": "0x0077777d7EBA4688BDeF3E311b846F25870A19B9"}));
+    let other_domain = offer(json!({"name": "USD Coin", "version": "2"}));
+    let permit2 = offer(json!({"name": "USDC", "version": "2", "assetTransferMethod": "permit2"}));
+    let mixed = x402_server_with(chain.url.clone(), usdc.clone(), 250_000, settle.clone(), 3600,
+                                 vec![batched.clone(), other_domain.clone(), permit2.clone()], true);
+    let paid = chain.ok(&["x402", "fetch", "--agent", &cfg, &mixed]);
+    assert!(paid.contains("paid content"), "{paid}");
+    assert!(paid.contains("passed over an option: Circle Gateway's batched settlement (GatewayWalletBatched)"), "{paid}");
+    assert!(paid.contains(r#"passed over an option: its signing domain (name "USD Coin", version "2") is not the token's"#), "{paid}");
+    assert!(paid.contains("passed over an option: transfer method permit2"), "{paid}");
+    assert_eq!(payee_balance(), U256::from(750_000));
+    // with nothing payable: refused, nothing registered, nothing booked
+    let spent_before = chain.ok(&["permission", "show", "--agent", &cfg]);
+    assert!(spent_before.contains("(spent 750000)"), "{spent_before}");
+    let only_batched = x402_server_with(chain.url.clone(), usdc.clone(), 250_000, settle.clone(), 3600, vec![batched], false);
+    let refused = chain.fails(&["x402", "fetch", "--agent", &cfg, &only_batched]);
+    assert!(refused.contains("no payment option this account can pay; nothing was registered or signed"), "{refused}");
+    assert!(refused.contains("option 0: Circle Gateway's batched settlement"), "{refused}");
+    let only_permit2 = x402_server_with(chain.url.clone(), usdc.clone(), 250_000, settle.clone(), 3600, vec![permit2], false);
+    let refused = chain.fails(&["x402", "fetch", "--agent", &cfg, &only_permit2]);
+    assert!(refused.contains("option 0: transfer method permit2; this account pays by EIP-3009 only"), "{refused}");
+    assert!(chain.ok(&["permission", "show", "--agent", &cfg]).contains("(spent 750000)"));
+    assert_eq!(payee_balance(), U256::from(750_000));
 }
 
 // ---------------------------------------------------------------- trading
