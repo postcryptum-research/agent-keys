@@ -150,6 +150,12 @@ const ID_POLICIES: &[Address] = &[PREVIOUS_POLICY, CURRENT_POLICY];
 const SHAPE_POLICIES: &[Address] = &[CURRENT_POLICY];
 const GUARDIAN_POLICIES: &[Address] = &[CURRENT_POLICY];
 const FACE_POLICIES: &[Address] = &[CURRENT_POLICY];
+/// The instances that take the eighteen-word form and answer for an ended
+/// installation's counts (#287): none deployed yet. The next redeploy adds
+/// its instance here; until then a mandate that continues an installation
+/// is refused on these chains, and the CLI sends none (the deployed policy
+/// has no `spentBefore`).
+const CARRY_POLICIES: &[Address] = &[];
 
 /// The venues this build knows, each by its decoder's address and code. CoW Swap:
 /// the decoder built from `contracts/src/venues/CowSwapDecoder.sol` at
@@ -442,6 +448,9 @@ fn from_deployments(json: &str, chain_id: u64, canonical: bool) -> Facts {
                 if FACE_POLICIES.contains(&addr) {
                     f.face_policy_modules.push(addr);
                 }
+                if CARRY_POLICIES.contains(&addr) {
+                    f.carry_policy_modules.push(addr);
+                }
                 // The local test chain runs this build's contracts at these addresses
                 // (the CLI's fixtures, held to the build by scripts/test-fixtures.py):
                 // the policy there holds everything the current source does.
@@ -453,6 +462,7 @@ fn from_deployments(json: &str, chain_id: u64, canonical: bool) -> Facts {
                         &mut f.shape_policy_modules,
                         &mut f.guardian_policy_modules,
                         &mut f.face_policy_modules,
+                        &mut f.carry_policy_modules,
                     ] {
                         if !list.contains(&addr) {
                             list.push(addr);
@@ -824,6 +834,8 @@ mod tests {
             ] {
                 assert_eq!(list, &vec![policy], "{chain}");
             }
+            // no deployed instance answers for an ended installation yet (#287)
+            assert!(f.carry_policy_modules.is_empty(), "{chain}");
             assert_eq!(f.names[&judge], "SafeShapes", "{chain}");
             let j = &f.shape_judges[&judge];
             assert_eq!(j.code_hash, b256!("45e87025657cb7ad918ab843712b72632308a29f59c4853a0f9881b8622bef08"), "{chain}");

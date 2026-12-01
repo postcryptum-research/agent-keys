@@ -4492,6 +4492,30 @@ fn an_enable_mode_install_carries_the_spent_amounts() {
     .abi_encode()
     .into();
     let selector_data = Bytes::from(hex::decode("e9ae5c53").unwrap()); // execute(bytes32,bytes)
+    // owner-core's encoder, which the CLI and the phone use, writes the same bytes
+    let shared = owner_core::kernel::permission_data_carrying(
+        policy.parse().unwrap(),
+        &owner_core::kernel::PolicyParams {
+            targets: mandate.targets.clone(),
+            selectors: mandate.selectors.clone(),
+            max_value_per_op: mandate.maxValuePerOp,
+            budget: mandate.budget,
+            valid_until: until,
+            tokens: vec![(usdc.parse().unwrap(), 100_000_000, 1_000_000_000, B256::ZERO)],
+            valid_after: 0,
+            payees: vec![],
+        },
+        &owner_core::kernel::Trading::default(),
+        &[],
+        None,
+        &owner_core::kernel::Carry { policy: policy.parse().unwrap(), code_hash, id: old32, epoch: 0 },
+        signer,
+        &hw_signer::PublicKey {
+            x: hex::decode(&agent.x[2..]).unwrap().try_into().unwrap(),
+            y: hex::decode(&agent.y[2..]).unwrap().try_into().unwrap(),
+        },
+    );
+    assert_eq!(shared, validator_data, "owner-core encodes the eighteen-word form as the policy reads it");
 
     // The root key's word for it: Kernel's EIP-712 `Enable` in the account's domain
     let vid = owner_core::kernel::permission_vid(new_id);
@@ -4563,6 +4587,60 @@ fn an_enable_mode_install_carries_the_spent_amounts() {
     assert_eq!(now.spent, ended.spent, "the new permission starts from the old one's count");
     let limit = tokenLimitCall::abi_decode_returns(&chain.call(&policy, tokenLimitCall { account, id: new32, token: usdc.parse().unwrap() }.abi_encode())).unwrap();
     assert_eq!(limit.spent, 2_500_000, "and from the old one's count of the token");
+}
+
+/// #287 through the CLI: `permission rotate` starts the new permission from
+/// what the old one spent, native and token alike, and says so; with
+/// `--no-carry` the new one starts from zero, as every rotation did before.
+#[test]
+fn a_rotation_carries_the_spent_amounts() {
+    use carry_287::*;
+    let chain = chain_or_skip!("carry-rotate");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let deployed = chain.send_from(FACILITATOR, None, hex::decode(chain.code["mockUsdcInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap());
+    let usdc = deployed["contractAddress"].as_str().unwrap().to_string();
+    let mandate = |name: &str, permission: &'static str, account: Option<String>| {
+        chain.config(
+            name,
+            &Cfg {
+                permission,
+                account,
+                allow: vec![(counter.clone(), INCREMENT), (usdc.clone(), "0xa9059cbb")],
+                tokens: json!([{"token": usdc, "maxPerOp": "100000000", "budget": "1000000000", "payees": "anyone"}]),
+                ..base_cfg(&owner, &agent, &counter, until)
+            },
+        )
+    };
+    let account: Address = chain.deploy(&mandate("old.json", "0x6f6c6431", None)).parse().unwrap();
+    let old = mandate("old-pinned.json", "0x6f6c6431", Some(account.to_string()));
+    chain.send_from(FACILITATOR, Some(&usdc), mintCall { to: account, amount: U256::from(10_000_000u64) }.abi_encode());
+    let transfer = Bytes::from(transferCall { to: PAYEE.parse().unwrap(), amount: U256::from(2_500_000u64) }.abi_encode()).to_string();
+    chain.ok(&["op", "send", "--agent", &old, "--target", &usdc, "--data", &transfer]);
+    let policy = chain.addr("agentPolicy");
+    let spent = |id: [u8; 4]| {
+        let id = B256::right_padding_from(&id);
+        let native = configsCall::abi_decode_returns(&chain.call(&policy, configsCall { account, id }.abi_encode())).unwrap().spent;
+        let token = tokenLimitCall::abi_decode_returns(&chain.call(&policy, tokenLimitCall { account, id, token: usdc.parse().unwrap() }.abi_encode()))
+            .unwrap()
+            .spent;
+        (native, token)
+    };
+    let before = spent([0x6f, 0x6c, 0x64, 0x31]);
+    assert!(before.0 > 0 && before.1 == 2_500_000, "{before:?}");
+
+    let new = mandate("new.json", "0x6e657731", Some(account.to_string()));
+    let said = chain.ok(&["permission", "rotate", "--agent", &new, "--old-id", "0x6f6c6431"]);
+    assert!(said.contains(&format!("spent amounts:  carried over from 0x6f6c6431 (its installation 0 on {policy}) to 0x6e657731")), "{said}");
+    assert_eq!(spent([0x6e, 0x65, 0x77, 0x31]), before, "the new permission starts from the old one's counts");
+    // the remainder of the token's budget only: 997.5 tokens of 1,000, so a transfer of 100 still runs
+    chain.ok(&["op", "send", "--agent", &new, "--target", &usdc, "--data", &transfer]);
+
+    let fresh = mandate("fresh.json", "0x66726531", Some(account.to_string()));
+    let said = chain.ok(&["permission", "rotate", "--agent", &fresh, "--old-id", "0x6e657731", "--no-carry"]);
+    assert!(said.contains("spent amounts:  0x66726531 starts from zero: --no-carry"), "{said}");
+    assert_eq!(spent([0x66, 0x72, 0x65, 0x31]), (0, 0), "--no-carry: from zero");
 }
 
 /// #251: the shape judge is pinned only where the policy takes judges, and a
@@ -4980,6 +5058,7 @@ fn the_phone_reads_a_mandate_as_the_policy_installs_it() {
             ids_enforced: true,
             shapes_enforced: true,
             face_enforced: true,
+            carry_enforced: true,
         };
         let terms = mandate_terms(&init, &place, &|a| a.to_string());
         // the review signs nothing whose mandate it could not read

@@ -150,6 +150,7 @@ pub fn account_material(
     domains: &std::collections::HashMap<Address, B256>,
     trading: &kernel::Trading,
     shapes: &[(Address, B256)],
+    carry: Option<&kernel::Carry>,
 ) -> Result<(Bytes, Option<Bytes>)> {
     let agent_key = match &cfg.agent_public_key {
         Some(pk) => pk.parse()?,
@@ -157,15 +158,12 @@ pub fn account_material(
     };
     let perm = cfg.permission_id()?;
     let face = cfg.policy.native_face.map(|f| (f.token, f.decimals));
-    let permission_data = kernel::permission_data_faced(
-        dep.agent_policy,
-        &cfg.policy_params(domains)?,
-        trading,
-        shapes,
-        face,
-        dep.p256_signer,
-        &agent_key,
-    );
+    let params = cfg.policy_params(domains)?;
+    let permission_data = match carry {
+        // a rotation that continues the old permission's spent amounts (#287)
+        Some(c) => kernel::permission_data_carrying(dep.agent_policy, &params, trading, shapes, face, c, dep.p256_signer, &agent_key),
+        None => kernel::permission_data_faced(dep.agent_policy, &params, trading, shapes, face, dep.p256_signer, &agent_key),
+    };
     let init_data = match &cfg.owner_public_key {
         Some(pk) if cfg.owner_key_only() => Some(kernel::init_data_owner_key_only(dep.p256_validator, &pk.parse()?)),
         Some(pk) => Some(kernel::init_data(dep.p256_validator, &pk.parse()?, perm, permission_data.clone())),
@@ -226,6 +224,11 @@ pub struct Session {
     /// on a policy that takes judges (#251): the operations that install the
     /// mandate are refused for it, the others run.
     install_refusal: Option<String>,
+    /// What `permission_data` was built from beyond the config: the period,
+    /// venues and id limits, and the shape judges pinned. A rotation that
+    /// carries the spent amounts over builds it again with them (#287).
+    trading: kernel::Trading,
+    shapes: Vec<(Address, B256)>,
 }
 
 /// A venue decoder as read from the chain when the session opens.
@@ -506,7 +509,7 @@ impl Session {
                 ));
             }
         }
-        let (permission_data, init_data) = account_material(&cfg, &dep, &token_domains, &trading, &shapes)?;
+        let (permission_data, init_data) = account_material(&cfg, &dep, &token_domains, &trading, &shapes, None)?;
 
         let (account, pinned) = match cfg.account {
             Some(pinned) => {
@@ -543,6 +546,8 @@ impl Session {
             token_domains,
             venues,
             install_refusal,
+            trading,
+            shapes,
         })
     }
 
@@ -1552,12 +1557,57 @@ impl Session {
         }
     }
 
+    /// The ended installation a rotation's new permission continues (#287):
+    /// the old permission's, where its policy answers for an ended
+    /// installation's counts and the policy the new one goes to takes the
+    /// form that names it. Otherwise the reason, which the rotation prints;
+    /// the new permission then starts from zero.
+    async fn predecessor(&self, old: PermissionId, wanted: bool) -> Result<std::result::Result<kernel::Carry, String>> {
+        use crate::abi::IAgentPolicyCarry::IAgentPolicyCarryErrors as E;
+        if !wanted {
+            return Ok(Err("--no-carry".into()));
+        }
+        let Some(policy) = self.policy_if_installed(old).await? else {
+            return Ok(Err(format!("{old} has no policy installed")));
+        };
+        // A policy that answers for ended installations says of one still in
+        // force that it has not ended; one from before #287 has no such view
+        let ended = |e: &alloy::contract::Error| matches!(e.as_decoded_interface_error::<E>(), Some(E::NotEnded(_)));
+        let before = crate::abi::IAgentPolicyCarry::new(policy, self.provider.clone());
+        let old32 = B256::right_padding_from(old.as_slice());
+        let Some(config) = answer(before.configs(self.account, old32).call().await)? else {
+            return Ok(Err(format!("the policy {policy} of {old} does not answer `configs`")));
+        };
+        match before.spentBefore(self.account, old32, config.epoch).call().await {
+            Err(e) if ended(&e) => {}
+            _ => return Ok(Err(format!("the policy {policy} of {old} predates #287: it answers for no ended installation"))),
+        }
+        let after = crate::abi::IAgentPolicyCarry::new(self.dep.agent_policy, self.provider.clone());
+        match after.spentBefore(Address::ZERO, B256::ZERO, 0).call().await {
+            Err(e) if ended(&e) => {}
+            _ => {
+                return Ok(Err(format!(
+                    "the AgentPolicy at {} (deployments.agentPolicy) predates #287: it takes no install that carries them",
+                    self.dep.agent_policy
+                )))
+            }
+        }
+        let code = self.provider.get_code_at(policy).await?;
+        Ok(Ok(kernel::Carry { policy, code_hash: alloy::primitives::keccak256(&code), id: old32, epoch: config.epoch }))
+    }
+
     /// Root operation signed by the owner key: replace permission `old` with
     /// the one the config describes (new agent key and/or mandate) in a
     /// single batch — uninstall, install, grant `execute` — with the old
     /// permission's guardian and pauses carried over.
-    pub async fn rotate_permission(&self, old: PermissionId, old_cfg: Option<&AgentConfig>, sponsored: bool) -> Result<Included> {
-        let call_data = self.rotate_calldata(old, old_cfg).await?;
+    pub async fn rotate_permission(
+        &self,
+        old: PermissionId,
+        old_cfg: Option<&AgentConfig>,
+        carry: bool,
+        sponsored: bool,
+    ) -> Result<Included> {
+        let call_data = self.rotate_calldata(old, old_cfg, carry).await?;
         self.send_raw(call_data, true, sponsored).await
     }
 
@@ -1741,16 +1791,36 @@ impl Session {
         Ok(kernel::execute_batch_calldata(calls))
     }
 
-    pub async fn rotate_calldata(&self, old: PermissionId, old_cfg: Option<&AgentConfig>) -> Result<Bytes> {
+    pub async fn rotate_calldata(&self, old: PermissionId, old_cfg: Option<&AgentConfig>, carry: bool) -> Result<Bytes> {
         self.check_mandate_targets()?;
         self.judge_for_install()?;
         // what the permission being replaced leaves behind and the new one does not take over
         let stale = self.stale_allowances(old, old_cfg, &self.venue_legs()?, true).await?;
         let new = self.cfg.permission_id()?;
         let nonce = self.install_nonce(new).await?;
+        // The new permission starts from what the old one spent (#287), where
+        // the old one's policy answers for an ended installation: the old one
+        // ends in this batch, uninstalled before the install reads it
+        let permission_data = match self.predecessor(old, carry).await? {
+            Ok(c) => {
+                eprintln!("spent amounts:  carried over from {old} (its installation {} on {}) to {new}", c.epoch, c.policy);
+                let trading = crate::abi::IAgentPolicyTrading::new(c.policy, self.provider.clone());
+                let old32 = B256::right_padding_from(old.as_slice());
+                if let Some(p) = answer(trading.period(self.account, old32).call().await)? {
+                    if p.seconds_ != self.trading.period {
+                        eprintln!("                the budgets renew otherwise than before: the policy carries nothing, and every budget starts from zero");
+                    }
+                }
+                account_material(&self.cfg, &self.dep, &self.token_domains, &self.trading, &self.shapes, Some(&c))?.0
+            }
+            Err(why) => {
+                eprintln!("spent amounts:  {new} starts from zero: {why}");
+                self.permission_data.clone()
+            }
+        };
         let mut calls = vec![
             (self.account, U256::ZERO, kernel::uninstall_permission_calldata(old)),
-            (self.account, U256::ZERO, kernel::install_permission_calldata(new, self.permission_data.clone(), nonce)),
+            (self.account, U256::ZERO, kernel::install_permission_calldata(new, permission_data, nonce)),
             (self.account, U256::ZERO, kernel::grant_execute_calldata(new)),
         ];
         // The old permission's guardian, and its pauses of the modules the new
@@ -2477,14 +2547,14 @@ mod tests {
         let owner = r#"{"software": "0x0000000000000000000000000000000000000000000000000000000000000001"}"#;
         let cfg = config(owner, &format!(r#""ownerPublicKey": {{"x": "{X}", "y": "{Y}"}},"#));
         let none = std::collections::HashMap::new();
-        let (_, init_data) = account_material(&cfg, &dep, &none, &kernel::Trading::default(), &[]).unwrap();
+        let (_, init_data) = account_material(&cfg, &dep, &none, &kernel::Trading::default(), &[], None).unwrap();
         assert!(init_data.is_some(), "the owner's public key from the config derives initData");
         assert_eq!(open_signer(&cfg.owner, Role::Owner).is_err(), !cfg!(feature = "insecure-software-keys"));
 
         // without the owner's public key there is simply no initData — not a
         // fallback to opening the owner's key
         let cfg = config(owner, "");
-        let (_, init_data) = account_material(&cfg, &dep, &none, &kernel::Trading::default(), &[]).unwrap();
+        let (_, init_data) = account_material(&cfg, &dep, &none, &kernel::Trading::default(), &[], None).unwrap();
         assert!(init_data.is_none());
     }
 

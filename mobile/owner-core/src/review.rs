@@ -122,6 +122,10 @@ pub struct Facts {
     /// The policy modules that take the native token's ERC-20 face (#251):
     /// on them a mandate may count that token's movements as native value.
     pub face_policy_modules: Vec<Address>,
+    /// The policy modules that take the eighteen-word form and answer for an
+    /// ended installation's counts (#287): a mandate installed on one may
+    /// continue an installation on one.
+    pub carry_policy_modules: Vec<Address>,
 }
 
 /// A shape judge the build knows (#251): its code, and the selectors it
@@ -860,8 +864,12 @@ pub struct MandateTerms {
     /// in the other forms.
     pub shapes: Vec<(Address, B256)>,
     /// In the fourteen-word form (#251): the native token's ERC-20 face,
-    /// `(token, decimals)`, one of the mandate's limited tokens.
+    /// `(token, decimals)`, one of the mandate's limited tokens; in the
+    /// eighteen-word form, possibly none.
     pub native_face: Option<(Address, u8)>,
+    /// In the eighteen-word form (#287): the ended installation whose counts
+    /// the new one starts from.
+    pub carry: Option<crate::kernel::Carry>,
 }
 
 /// Where a mandate is being installed: what `mandate_terms` needs to refuse
@@ -883,6 +891,8 @@ pub struct MandatePlace {
     pub shapes_enforced: bool,
     /// That module is known to take the native token's ERC-20 face (#251).
     pub face_enforced: bool,
+    /// That module is known to take the eighteen-word form (#287).
+    pub carry_enforced: bool,
 }
 
 /// Reads `init`, a policy entry's bytes behind `flag ‖ module`, or says why
@@ -940,30 +950,46 @@ pub fn mandate_terms(init: &[u8], place: &MandatePlace, name: &dyn Fn(Address) -
         Ids,
         Shapes,
     );
-    // Six forms, told apart as the policy tells them: by the first head word,
-    // the offset of `targets` behind seven, eight, ten, eleven, twelve or fourteen head words.
+    // Seven forms, told apart as the policy tells them: by the first head word,
+    // the offset of `targets` behind seven, eight, ten, eleven, twelve, fourteen or eighteen head words.
     let head = init.get(..32).map(U256::from_be_slice).ok_or("policy parameters shorter than a word; refused")?;
     let mut trading: Option<(u32, Venues)> = None;
     let mut ids: Ids = Vec::new();
     let mut shapes: Shapes = Vec::new();
     let mut native_face: Option<(Address, u8)> = None;
-    let (targets, selectors, max_value, budget, until, tokens, after, payees) = if head == U256::from(14 * 32) {
-        // the twelve-word form with the face's two words after its head: read
-        // as that form (the ABI decoders take twelve parameters at most)
-        let (twelve, face) = without_face(init).ok_or("policy parameters in the form for the native face, malformed; refused")?;
+    let mut carry: Option<crate::kernel::Carry> = None;
+    let (targets, selectors, max_value, budget, until, tokens, after, payees) = if head == U256::from(14 * 32)
+        || head == U256::from(18 * 32)
+    {
+        // the twelve-word form with the face's two words after its head and,
+        // in the eighteen-word form, the predecessor's four after them (#287):
+        // read as that form (the ABI decoders take twelve parameters at most)
+        let (twelve, face) = if head == U256::from(14 * 32) {
+            let (twelve, face) = without_face(init).ok_or("policy parameters in the form for the native face, malformed; refused")?;
+            (twelve, Some(face))
+        } else {
+            let (twelve, face, predecessor) = without_carry(init)
+                .ok_or("policy parameters in the form that continues an ended installation, malformed; refused")?;
+            // an earlier policy refuses these parameters at install
+            if !place.carry_enforced {
+                return Err("this mandate continues an ended installation's spent amounts, and the policy module it goes to is not known to take that form; refused".into());
+            }
+            carry = Some(predecessor);
+            (twelve, face)
+        };
         let d = PolicyInitShapes::abi_decode_params_validate(&twelve).map_err(|e| format!("policy parameters: {e}"))?;
         if d.abi_encode_params() != twelve {
             return Err("policy parameters are not canonical; refused".into());
         }
-        let d = (d.0, d.1, d.2, d.3, d.4, d.5, d.6, d.7, d.8, d.9, d.10, d.11, face);
-        // an earlier policy refuses these parameters at install
-        if !place.face_enforced {
-            return Err("this mandate names the native token's ERC-20 face, and the policy module it goes to is not known to take one; refused".into());
-        }
-        // the face: a token with a limit in this mandate, of at most 18 decimals
-        let (face, decimals) = d.12;
-        if face.is_zero() || decimals > 18 || !d.5.iter().any(|t| t.0 == face) {
-            return Err("the native token's ERC-20 face this mandate names is not one of its limited tokens of at most 18 decimals, and the policy does not install it; refused".into());
+        if let Some((face, decimals)) = face {
+            // an earlier policy refuses these parameters at install
+            if !place.face_enforced {
+                return Err("this mandate names the native token's ERC-20 face, and the policy module it goes to is not known to take one; refused".into());
+            }
+            // the face: a token with a limit in this mandate, of at most 18 decimals
+            if face.is_zero() || decimals > 18 || !d.5.iter().any(|t| t.0 == face) {
+                return Err("the native token's ERC-20 face this mandate names is not one of its limited tokens of at most 18 decimals, and the policy does not install it; refused".into());
+            }
         }
         if !d.11.is_empty() && !place.shapes_enforced {
             return Err("this mandate pins shape judges, and the policy module it goes to is not known to take them; refused".into());
@@ -985,7 +1011,7 @@ pub fn mandate_terms(init: &[u8], place: &MandatePlace, name: &dyn Fn(Address) -
         }
         ids = d.10;
         shapes = d.11;
-        native_face = Some(d.12);
+        native_face = face;
         (d.0, d.1, d.2, d.3, d.4, d.5, d.6, d.7)
     } else if head == U256::from(12 * 32) {
         let d = PolicyInitShapes::abi_decode_params_validate(init).map_err(|e| format!("policy parameters: {e}"))?;
@@ -1226,6 +1252,7 @@ pub fn mandate_terms(init: &[u8], place: &MandatePlace, name: &dyn Fn(Address) -
         ids,
         shapes,
         native_face,
+        carry,
     })
 }
 
@@ -1252,6 +1279,52 @@ fn without_face(init: &[u8]) -> Option<(Vec<u8>, (Address, u8))> {
     }
     twelve.extend_from_slice(&init[448..]);
     Some((twelve, face))
+}
+
+/// What `without_carry` gives: the twelve-word encoding, the face, the predecessor.
+type CarrySplit = (Vec<u8>, Option<(Address, u8)>, crate::kernel::Carry);
+
+/// The eighteen-word form split into the twelve-word encoding, the face and
+/// the predecessor (#287): their six words taken out after the twelfth head
+/// word, and each offset of a dynamic parameter 192 bytes back. The face is
+/// `None` where both its words are zero. `None` where the words are not in
+/// that shape: an address word with high bits, the decimals past a byte, the
+/// epoch past 32 bits, an offset that does not point past the head.
+fn without_carry(init: &[u8]) -> Option<CarrySplit> {
+    if init.len() < 576 {
+        return None;
+    }
+    let decimals = U256::from_be_slice(&init[416..448]);
+    let epoch = U256::from_be_slice(&init[544..576]);
+    if init[384..396] != [0u8; 12] || decimals > U256::from(u8::MAX) || init[448..460] != [0u8; 12] || epoch > U256::from(u32::MAX) {
+        return None;
+    }
+    let face = (Address::from_slice(&init[396..416]), u8::try_from(decimals).ok()?);
+    let face = (!face.0.is_zero() || face.1 != 0).then_some(face);
+    let predecessor = crate::kernel::Carry {
+        policy: Address::from_slice(&init[460..480]),
+        code_hash: B256::from_slice(&init[480..512]),
+        id: B256::from_slice(&init[512..544]),
+        epoch: u32::try_from(epoch).ok()?,
+    };
+    let mut twelve = Vec::with_capacity(init.len().checked_sub(192)?);
+    for (i, word) in init[..384].chunks(32).enumerate() {
+        let w = U256::from_be_slice(word);
+        let w = if crate::kernel::TWELVE_OFFSETS.contains(&i) { w.checked_sub(U256::from(192))? } else { w };
+        twelve.extend_from_slice(&w.to_be_bytes::<32>());
+    }
+    twelve.extend_from_slice(&init[576..]);
+    Some((twelve, face, predecessor))
+}
+
+/// A permission id as the policy keys it: the Kernel id of four bytes,
+/// right-padded, shown as those four; any other value whole.
+fn permission_id_text(id: B256) -> String {
+    if id[4..] == [0u8; 28] {
+        format!("0x{}", hex(&id[..4]))
+    } else {
+        format!("{id}")
+    }
 }
 
 /// Kernel's `PermissionEnableDataFormat` as `permission_data` builds it:
@@ -1311,6 +1384,7 @@ fn permission_rows(b: &mut Builder<'_>, s: usize, vdata: &[u8], acct: &EnrolledA
                 ids_enforced: b.facts.id_policy_modules.contains(&module),
                 shapes_enforced: b.facts.shape_policy_modules.contains(&module),
                 face_enforced: b.facts.face_policy_modules.contains(&module),
+                carry_enforced: b.facts.carry_policy_modules.contains(&module),
             };
             let b = &*b;
             mandate_terms(&p[22..], &place, &|a| b.name(a))?
@@ -1327,6 +1401,7 @@ fn permission_rows(b: &mut Builder<'_>, s: usize, vdata: &[u8], acct: &EnrolledA
             ids,
             shapes,
             native_face,
+            carry,
         } = terms;
         let (targets, selectors): (Vec<Address>, Vec<FixedBytes<4>>) = allow.into_iter().unzip();
         for (t, sel) in targets.iter().zip(&selectors) {
@@ -1375,6 +1450,27 @@ fn permission_rows(b: &mut Builder<'_>, s: usize, vdata: &[u8], acct: &EnrolledA
                 format!(
                     "{native} is this chain's gas token and also the token {}: the two limits above hold what is sent as value and what is paid for gas, that token's own limit holds its transfers and approvals, and all of them spend the same balance",
                     n.token.to_checksum(None)
+                ),
+            );
+        }
+        if let Some(c) = carry {
+            // Only a policy this build knows to answer for an ended
+            // installation's counts: the install asks it for them, and an
+            // answer can only refuse more, but the screen names where it came from
+            if !b.facts.carry_policy_modules.contains(&c.policy) {
+                return Err(format!(
+                    "this mandate continues an installation on {}, which this build does not know as a policy that answers for its spent amounts; refused",
+                    c.policy.to_checksum(None)
+                ));
+            }
+            b.row(
+                s,
+                "Continues",
+                format!(
+                    "permission {} on {}, its installation {}, which must have ended (uninstalled before this install, as a rotation does): this mandate starts from what that one spent, the native budget and each token and token id limited here, where the budgets renew alike (and for the native budget, where the native token's ERC-20 face is the same); otherwise from zero. Each count is cut to its budget here",
+                    permission_id_text(c.id),
+                    b.name(c.policy),
+                    c.epoch
                 ),
             );
         }
@@ -2256,6 +2352,7 @@ mod tests {
             shape_judges: BTreeMap::new(),
             guardian_policy_modules: vec![],
             face_policy_modules: vec![],
+            carry_policy_modules: vec![],
         }
     }
 
@@ -2557,7 +2654,7 @@ mod tests {
         no(open_trading(&capped, &seven, vec![], &f), "a token limit and limits per token id");
 
         // What only raw bytes can say: the form without a limit, and a limit wider than 128 bits
-        let place = MandatePlace { account: ACCOUNT, entry_point: ENTRY, policy: POLICY, payees_enforced: true, trading_enforced: true, ids_enforced: true, shapes_enforced: false, face_enforced: false };
+        let place = MandatePlace { account: ACCOUNT, entry_point: ENTRY, policy: POLICY, payees_enforced: true, trading_enforced: true, ids_enforced: true, shapes_enforced: false, face_enforced: false, carry_enforced: false };
         type Init = (
             Vec<Address>,
             Vec<FixedBytes<4>>,
@@ -4431,7 +4528,7 @@ mod tests {
     /// two sides together over mandates from a seed.
     #[test]
     fn a_mandate_the_policy_would_not_install_is_not_shown() {
-        let place = MandatePlace { account: ACCOUNT, entry_point: ENTRY, policy: POLICY, payees_enforced: true, trading_enforced: false, ids_enforced: false, shapes_enforced: false, face_enforced: false };
+        let place = MandatePlace { account: ACCOUNT, entry_point: ENTRY, policy: POLICY, payees_enforced: true, trading_enforced: false, ids_enforced: false, shapes_enforced: false, face_enforced: false, carry_enforced: false };
         let token = address!("a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1");
         let transfer = FixedBytes::from([0xa9, 0x05, 0x9c, 0xbb]);
         type Init = (Vec<Address>, Vec<FixedBytes<4>>, U256, U256, U256, Vec<(Address, U256, U256, B256)>, U256);
