@@ -55,6 +55,26 @@ Two were missed by the first form of the generator (a budget off by one,
 the payee list for x402), which is why it now aims at a budget's last unit
 and gives the listed token an x402 domain.
 
+**Held by tests, not by the fuzz**
+([#285](https://github.com/postcryptum-research/agent-keys/issues/285)).
+`contracts/test/JudgeRules.t.sol` holds four rules of the shape judges
+that no test held, two of them with a judge that answers what `SafeShapes`
+never does: a call with the batch role is reached by a wallet's DELEGATECALL
+only; a batch's leg is never a DELEGATECALL; the leg after a nonce
+assertion is a wallet transaction; a judge is neither the account nor the
+policy. Each rule was removed from the source alone on 2026-12-01, and its
+test failed and no other (the last rule has two, the account and the
+policy) [V]. `contracts/test/NativeFaceCoverage.t.sol`
+holds the native face (#261) on the paths a review tried: value and a face
+transfer in one batch, two transfers, an approval and its withdrawal, x402,
+a Safe's transfer, a Safe's batch with value, and the budget across
+operations with a reclaim, which returns the face's budget only. Each books
+the amount once at the native cap and has one unit of the face more
+refused. A last test records that the face's decimals are the owner's word:
+a six-decimal token named with 18 counts 10^12 times too little against the
+native limits, while its own limit holds. With the face's charge removed
+from validation, all eight fail [V 2026-12-01].
+
 **What they do not cover.**
 
 - The model covers the account's own calls and batches; Safe, MultiSend and
