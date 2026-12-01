@@ -594,10 +594,25 @@ paymaster's `postOp` gas was under the paymaster's floor and the first try
 was refused for it; the CLI now keeps its own figure where the bundler's is
 lower.
 
-These two runs are the record of the CLI's token-paymaster path: the terms
-it reads, its refusal at a zero allowance and its use for the agent's
-operations only have no automated test yet
-([#291](https://github.com/postcryptum-research/agent-keys/issues/291)).
+These two runs are the record of the path against Circle's paymaster. The
+CLI's side of it is also held by a test of the local-chain suite,
+`a_token_paymaster_takes_the_gas_in_its_token`
+([#291](https://github.com/postcryptum-research/agent-keys/issues/291)), on
+every pull request, against a stand-in paymaster
+(`contracts/test/TokenPaymasterStandIn.t.sol`):
+- the terms it reads: the token, the allowance left, and `postOp` gas of the
+  paymaster's `additionalGasCharge` plus the CLI's margin;
+- the refusal at a zero allowance, before anything is signed or sent;
+- the agent's operations only: an owner's operation and a sponsored one go
+  without it;
+- what moves: the token, within the allowance, and neither the account's
+  ether nor the mandate's native budget.
+
+The stand-in takes the operation's most cost in validation and gives
+nothing back, where Circle's takes it in `postOp` and returns the unused
+part: an unstaked paymaster may return no context, and the suite's gate
+holds every operation to the rules of ERC-7562 unstaked
+([`FUZZING.md`](FUZZING.md)).
 
 If you run your own sponsor with these commands, the gas wallet is the
 paymaster's owner: its plain key file then controls the paymaster's deposit
