@@ -111,13 +111,16 @@ contract Recorder {
 
 /// A predecessor whose answers are the proof's symbolic counts (#287): one
 /// budget over the mandate's life, as the harness's mandate has, and no native
-/// face. Kept in storage, not in immutables, so that its code, and the code
-/// hash the install pins, stay concrete.
+/// face. Created without constructor arguments and given its counts by a
+/// call: arguments appended to the creation code would make that code
+/// symbolic, and KEVM cannot find the jump destinations of symbolic code
+/// (`EVMC_BAD_JUMP_DESTINATION` during the creation). Kept in storage, so
+/// that its code, and the code hash the install pins, stay concrete.
 contract Answering {
     uint128 internal native;
     uint128 internal tokenCount;
 
-    constructor(uint128 native_, uint128 tokenCount_) {
+    function set(uint128 native_, uint128 tokenCount_) external {
         (native, tokenCount) = (native_, tokenCount_);
     }
 
@@ -184,7 +187,9 @@ contract BudgetProof {
     /// The same mandate installed again under the same id, starting from a
     /// predecessor's answers (#287).
     function _installCarrying(uint128 native, uint128 tokenCount) internal {
-        address predecessor = address(new Answering(native, tokenCount));
+        Answering answering = new Answering();
+        answering.set(native, tokenCount);
+        address predecessor = address(answering);
         acct.uninstall(policy, ID);
         acct.install(
             policy,
