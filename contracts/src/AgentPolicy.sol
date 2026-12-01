@@ -176,8 +176,9 @@ contract AgentPolicy is IPolicy {
         // The judge; it must have code
         address judge;
         // Its code hash (`EXTCODEHASH`) as the owner reviewed it; install checks
-        // the code against it, and code at an address cannot change after
-        // (EIP-6780)
+        // the code against it and refuses a delegation designator (EIP-7702),
+        // whose holder can point it elsewhere at any time; other code at an
+        // address cannot change after (EIP-6780) (#285)
         bytes32 codeHash;
     }
 
@@ -629,7 +630,11 @@ contract AgentPolicy is IPolicy {
             assembly ("memory-safe") {
                 paymaster := shr(96, calldataload(paymasterField.offset))
             }
-            if (paymasterField.length < 52 || paymaster == 0) return SIG_VALIDATION_FAILED_UINT;
+            // nor one that names the account itself: the EntryPoint would ask
+            // the account to pay as a paymaster, which nothing here counts (#282)
+            if (paymasterField.length < 52 || paymaster == 0 || paymaster == uint256(uint160(msg.sender))) {
+                return SIG_VALIDATION_FAILED_UINT;
+            }
         }
         // The native budget; `spent` stays within it, so the cast cuts nothing
         uint256 spent = c.spent + charged;
@@ -1014,6 +1019,13 @@ contract AgentPolicy is IPolicy {
             // charge: what it takes through an allowance the agent gives in the
             // same operation is charged there
             if (!call) return false;
+            // A token it names is still one with a limit and without a payee
+            // list, as for a charge above zero: at a contract where an amount of
+            // zero means "all the caller holds", the charge would be nothing (#282)
+            if (j.token != address(0)) {
+                TokenLimit storage named = PolicyRules.token(msg.sender, m, j.token);
+                if (!named.set || named.payeesOnly) return false;
+            }
         } else {
             // Under a period, the order ends with the period it is charged in; a call is over at once
             if (!_endsWithThePeriod(uint256(j.validTo) + 1)) return false; // fillable up to and at `validTo`
@@ -1497,6 +1509,16 @@ contract AgentPolicy is IPolicy {
         // names one as its venue: a decoder's word does not open what the
         // mandate counts itself
         if (target == PERMIT2 || PolicyRules.token(msg.sender, m, target).set || PolicyRules.hasIds(m, target)) return false;
+        // Never an allowance or an operator grant: on the allow-list such a
+        // call must be withdrawn in the same operation, and a decoder's word
+        // carries no withdrawal (#282)
+        if (data.length >= 4) {
+            bytes4 s = bytes4(data[0:4]);
+            if (
+                s == ERC20_APPROVE || s == ERC20_INCREASE_ALLOWANCE || s == SET_APPROVAL_FOR_ALL || s == SET_OPERATOR
+                    || s == ERC6909_APPROVE
+            ) return false;
+        }
         _tstore(slot, 0);
         return true;
     }
@@ -1796,8 +1818,9 @@ contract AgentPolicy is IPolicy {
     /// as a venue's decoder is asked (#263): by `STATICCALL` with a gas
     /// bound, the answer taken only in its exact form, and any failure the
     /// judge's no, never a revert of validation. Its code is the code the
-    /// owner pinned at install: code at an address cannot change after
-    /// (EIP-6780).
+    /// owner pinned at install: install refuses a delegation designator
+    /// (EIP-7702), and other code at an address cannot change after
+    /// (EIP-6780) (#285).
     /// @param m The mandate key.
     /// @param data The call's calldata, selector included.
     /// @return ok True if a judge is pinned and reads the call.

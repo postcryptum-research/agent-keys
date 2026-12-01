@@ -387,7 +387,11 @@ canonical encodings only [V source].
   and the immutable `NONCE_ASSERT`, the `SafeNonceAssert` address it was
   deployed with.
 
-**Events and errors.** `AgentPolicySet` at install; `X402Authorized` and
+**Events and errors.** `PolicyInstall`, called directly instead of through
+the policy, writes only its own storage, which the policy never reads, but
+can emit `AgentPolicySet`, `GuardianSet` and `ModulePaused` from its own
+address: an indexer filters these events by the policy's address (#285).
+`AgentPolicySet` at install; `X402Authorized` and
 `OrderRegistered`, records for wallets emitted in execution under
 `msg.sender`, so an account can only emit them for itself; `X402Reclaimed`.
 Errors: `InvalidConfig`, `ForbiddenTarget(target, selector)` (selector 0
@@ -433,7 +437,9 @@ which refuses the operation all the same [I].
   bytes, or the zero address) is refused, because the EntryPoint would
   take that operation's prefund from the account with nothing counted
   (#244; `test_gas_aPaymasterFieldThatNamesNoPaymasterIsRefused`,
-  `test_gas_aPaymasterFieldShorterThanItsFixedPartIsRefused`).
+  `test_gas_aPaymasterFieldShorterThanItsFixedPartIsRefused`). So is a
+  field that names the account itself, which the EntryPoint would ask to
+  pay as a paymaster (#282; `test_gas_aPaymasterFieldThatNamesTheAccountIsRefused`).
 - *Tokens.* `transfer`, `transferFrom`, `approve` and `increaseAllowance`
   of a token need a limit. Their amounts, summed over the operation's
   calls with x402 registrations and orders, are at most the token's
@@ -492,7 +498,11 @@ which refuses the operation all the same [I].
   transaction. An operation that ends with one open is refused. So nothing
   the agent granted outlives the operation, and a revoke leaves no spender
   able to pull. Allowances the owner grants (a venue's spender, say) are
-  not the agent's and are not counted (`test_allowances_noneOutlivesTheOperation`,
+  not the agent's and are not counted. A call a venue's decoder judged may
+  not grant at all (`approve`, `increaseAllowance`, `setApprovalForAll`,
+  `setOperator`, an ERC-6909 `approve`): it carries no withdrawal (#282;
+  `test_poolRules_neverAnAllowanceOrAnOperatorGrant`)
+  (`test_allowances_noneOutlivesTheOperation`,
   `test_allowances_theHolderWithdrawsWhatItGranted`; the fuzzing model
   holds it too). [V source, tests] The same holds for an operator grant,
   `setApprovalForAll(operator, true)` of ERC-721 and ERC-1155: it must be
@@ -633,7 +643,10 @@ which refuses the operation all the same [I].
   sold tokens (CoW: the vault relayer)
   (`test_trading_theVenueIsNoTargetUnderAnyMandate`,
   `test_trading_theVenuesSpenderIsNoTargetUnderAnyMandate`). One path
-  leads to a venue's own contract: a call its decoder judged, above.
+  leads to a venue's own contract: a call its decoder judged, above. The
+  account's EntryPoint may be neither a venue nor its spender, as it may
+  not be a target: its deposit's `withdrawTo` would be a decoder's call
+  (#282; `test_poolRules_theEntryPointIsNeverAVenue`).
 - *Forbidden targets.* The account itself (Kernel's `grantAccess`,
   `installValidations`, `changeRootValidator`, `execute`: the mandate
   would widen or replace itself), its EntryPoint (read from the account at
@@ -792,10 +805,14 @@ written into storage as a plain entry is refused at validation
 (`test_shapes_aSafeTransactionAsAPlainEntryIsRefusedAtValidation`). The
 policy knows no judge of its own: each mandate reads its Safe transactions
 with the judge it pinned (`test_shapes_eachMandateUsesTheJudgeItPinned`).
-Code at an address with code cannot change after (EIP-6780), so the code
-hash is checked at install and not at every operation; the one exception,
-a contract created, pinned and destroyed within one transaction, needs a
-SELFDESTRUCT in the code the owner reviewed.
+Install refuses a judge whose code is an EIP-7702 delegation designator
+(code beginning with `0xef`, which no contract can be deployed with since
+EIP-3541): its holder could point it at other code at any time (#285;
+`test_shapes_aDelegatedJudgeIsRefused`). Other code at an address with code
+cannot change after (EIP-6780), so the code hash is checked at install and
+not at every operation; the one exception, a contract created, pinned and
+destroyed within one transaction, needs a SELFDESTRUCT in the code the
+owner reviewed.
 
 **What the policy trusts.** It bounds the positions a judge answers to its
 own calldata, and takes the judge's word on each call's target, value and
@@ -1009,7 +1026,9 @@ zero: an order, recorded and vouched for until then. Zero: a call the
 account makes in the next leg of the same operation, at `venue()`; `digest`
 is then `VenueCalls.digest(value, calldata)`, `notBefore` is zero or the
 earliest time the call may be made, and `mostSold` may be zero when the
-call takes nothing the decoder prices [V
+call takes nothing the decoder prices; a token the decoder names must then
+still have a limit and no payee list (#282;
+`test_poolRules_aZeroChargeNamesALimitedTokenOnly`) [V
 `contracts/src/AgentPolicy.sol` `_registerOrder`, `_judgeVenueCall`]. The
 interface's own text describes orders: the file is not changed, so that the
 source of the deployed `CowSwapDecoder` stays as it is.
@@ -1305,7 +1324,7 @@ and a value:
 | `IS_ACCOUNT` (0) | the account's address, as a whole word | zero |
 | `IS_VALUE` (1) | exactly `value` | the value |
 | `AT_MOST` (2) | at most `value`, as an unsigned number | the bound |
-| `CHARGED` (3) | an amount; it is charged in the token `value` names | the token |
+| `CHARGED` (3) | an amount; it is charged in the token `value` names. Zero is not refused, but the token must have a limit and no payee list whatever the amount (#282) | the token |
 | `ANY` (4) | anything: the agent's choice | zero |
 
 Every word has a rule: a word left to the agent is written down as `ANY`,

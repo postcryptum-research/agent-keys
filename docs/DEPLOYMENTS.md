@@ -24,9 +24,12 @@ native token is an ERC-20 too (#261)
 ([`ARCHITECTURE.md`](ARCHITECTURE.md#the-policy-on-chain-in-parts)). The
 earlier instances are the whole policy: they read a Safe transaction
 themselves and have no guardian. **The source has gone on since:** the
-judge asked with a gas bound and its answer checked (#263), and a view of
-who paused a module (#264). The instances deployed on 2026-11-28 lack
-both until the next redeploy; `permission show` then says only that a
+judge asked with a gas bound and its answer checked (#263), a view of
+who paused a module (#264), and the guards of #282 and #285 (a decoder's
+call never an allowance, the EntryPoint never a venue, a charged token
+limited whatever the amount, a paymaster field naming the account refused,
+a delegated judge refused at install). The instances deployed on
+2026-11-28 lack these until the next redeploy; `permission show` then says only that a
 module is paused, not by whom.
 
 **The earlier `AgentPolicy` instances were built before the fix of #244.**
