@@ -2650,8 +2650,8 @@ contract AgentPermissionTest is Test {
     /// field only, so such an operation ran uncounted: with a large
     /// `preVerificationGas` the account paid more than its whole native
     /// budget to the beneficiary that the caller of `handleOps` named, and
-    /// `spent` stayed 0 (#244, the internal audit of 2026-11-28, finding
-    /// AK-2026-11-28-01). Refused now, with nothing paid.
+    /// `spent` stayed 0 (#244, the internal audit of 2026-11-27, finding
+    /// AK-2026-11-27-01). Refused now, with nothing paid.
     function test_gas_aPaymasterFieldThatNamesNoPaymasterIsRefused() public {
         address payable beneficiary = payable(makeAddr("beneficiary"));
         // the account can pay it: a refusal below is the policy's, not a lack of funds
@@ -3752,7 +3752,7 @@ contract AgentPermissionTest is Test {
         assertEq(token.balanceOf(PAYEE_2), 1 ether);
     }
 
-    // --- `transferFrom` and its source (#247: the internal audit of 2026-11-28, finding AK-2026-11-28-04) ---
+    // --- `transferFrom` and its source (#247: the internal audit of 2026-11-27, finding AK-2026-11-27-04) ---
 
     PermissionId internal constant PULL_ID = PermissionId.wrap(0x70756c6c); // "pull"
 

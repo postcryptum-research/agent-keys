@@ -666,10 +666,11 @@ lives stays the deployer's choice), one documented; the fixes were
 re-checked ([`AUDIT-2026-10-20.md`](AUDIT-2026-10-20.md)).
 
 Two internal audits of a named commit followed: on 2026-11-24 (1 High, 1
-Medium, 5 Low and eight notes, all resolved) and on 2026-11-28 (2 High, 1
-Medium, 1 Low, filed as #244 to #247, their fixes in review). The reports,
-each finding with its issue and its pull request:
-[`../audits/`](../audits/README.md).
+Medium, 5 Low and eight notes, all resolved) and on 2026-11-27 (2 High, 1
+Medium, 1 Low, filed as #244 to #247: three fixed, one accepted and
+documented). A re-audit on 2026-11-28 found one Medium, in the Jinn example
+(#262), its fix in review. The reports, each finding with its issue and its
+pull request: [`../audits/`](../audits/README.md).
 
 As of 2026-11-19 the internal review covers the whole codebase as code
 ([`audit/REVIEW-SCOPE-2026-11-19.md`](audit/REVIEW-SCOPE-2026-11-19.md)):
