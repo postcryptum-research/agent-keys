@@ -52,7 +52,9 @@ BREAKS = [
      "if (uint256(VenueCalls.bound(target, VenueCalls.digest(value, data))) != _tload(slot))", "if (false)"),
     ("venue-call-registration-alone", "VenueCallProof.check_venueCall_aRegistrationAlone", "checkUserOpPolicy",
      "if (_tload(_thisOperation(EXPECTED_CALL)) != 0)", "if (false)"),
-    # where a token goes: a token's payee list
+    # where a token goes: a token's payee list. payee-list-ignored removes the
+    # lookup and the guard together; it is the only break check_payee_listed
+    # catches, since that proof reaches no accepted transfer (PayeeWitness.t.sol)
     ("payee-list-ignored", "PayeeProof.check_payee_listed", "_chargeToken",
      "if (t.payeesOnly) {", "if (false) {"),
     ("payee-high-bits-ignored", "PayeeProof.check_payee_highBits", "_chargeToken",
