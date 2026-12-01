@@ -26,22 +26,33 @@ if [ -n "$(git -C "$root" status --porcelain -- signer mobile/owner-core contrac
   echo "uncommitted changes under signer/, mobile/owner-core, contracts/deployments or packaging/crates: commit them first" >&2
   exit 1
 fi
+# The deployment files owner-core embeds: every one facts.rs names, and
+# build.rs must check the same set (so a new chain needs no edit here).
+ids_facts="$(git -C "$root" show HEAD:mobile/owner-core/src/facts.rs \
+  | grep -oE 'include_str!\("\.\./\.\./\.\./contracts/deployments/[0-9]+\.json"\)' | grep -oE '[0-9]+' | sort -u)"
+ids_build="$(git -C "$root" show HEAD:mobile/owner-core/build.rs \
+  | grep -oE '"\.\./\.\./contracts/deployments/[0-9]+\.json"' | grep -oE '[0-9]+' | sort -u)"
+if [ -z "$ids_facts" ] || [ "$ids_facts" != "$ids_build" ]; then
+  echo "facts.rs embeds deployments [$(echo $ids_facts)] but build.rs checks [$(echo $ids_build)]" >&2
+  exit 1
+fi
+deployments="$(for id in $ids_facts; do printf 'contracts/deployments/%s.json ' "$id"; done)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-git -C "$root" archive HEAD signer mobile/owner-core packaging/crates \
-  contracts/deployments/84532.json contracts/deployments/11155111.json | tar -x -C "$work"
+# shellcheck disable=SC2086 # one path per chain id
+git -C "$root" archive HEAD signer mobile/owner-core packaging/crates $deployments | tar -x -C "$work"
 ws="$work/publish"
 mkdir -p "$ws"
 mv "$work/signer/crates/hw-signer" "$work/signer/crates/agent-signer" "$ws/"
 mv "$work/mobile/owner-core" "$ws/agent-keys"
 mkdir -p "$ws/agent-keys/deployments"
-cp "$work/contracts/deployments/84532.json" "$work/contracts/deployments/11155111.json" "$ws/agent-keys/deployments/"
+cp "$work"/contracts/deployments/*.json "$ws/agent-keys/deployments/"
 cp "$work/packaging/crates/agent-keys/README.md" "$ws/agent-keys/README.md"
 cp "$work/signer/Cargo.toml" "$work/signer/Cargo.lock" "$work/signer/clippy.toml" "$ws/"
 
-python3 - "$ws" "$VERSION" "$rev" <<'PY'
+python3 - "$ws" "$VERSION" "$rev" $ids_facts <<'PY'
 import re, sys
-ws, version, rev = sys.argv[1:]
+ws, version, rev, *ids = sys.argv[1:]
 
 def edit(path, pairs):
     p = f"{ws}/{path}"
@@ -88,11 +99,10 @@ edit("agent-keys/Cargo.toml",
       (r'^# A standalone package.*\n(#.*\n)*\[workspace\]\n?', '')])
 open(f"{ws}/agent-keys/Cargo.toml", "a").write(source)
 edit("agent-keys/src/facts.rs",
-     [(r'include_str!\("\.\./\.\./\.\./contracts/deployments/84532\.json"\)', 'include_str!("../deployments/84532.json")'),
-      (r'include_str!\("\.\./\.\./\.\./contracts/deployments/11155111\.json"\)', 'include_str!("../deployments/11155111.json")')])
+     [(rf'include_str!\("\.\./\.\./\.\./contracts/deployments/{i}\.json"\)', f'include_str!("../deployments/{i}.json")')
+      for i in ids])
 edit("agent-keys/build.rs",
-     [(r'"\.\./\.\./contracts/deployments/84532\.json"', '"deployments/84532.json"'),
-      (r'"\.\./\.\./contracts/deployments/11155111\.json"', '"deployments/11155111.json"')])
+     [(rf'"\.\./\.\./contracts/deployments/{i}\.json"', f'"deployments/{i}.json"') for i in ids])
 
 # agent-signer: the two crates above by version; no TROPIC01 feature
 edit("agent-signer/Cargo.toml",
