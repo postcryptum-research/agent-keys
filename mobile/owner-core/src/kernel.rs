@@ -177,6 +177,63 @@ pub fn cow_config(app_data: B256, max_life: u32, pairs: &[(Address, Address, U25
     (app_data, max_life, pairs.to_vec()).abi_encode().into()
 }
 
+/// A 1inch limit-order venue's config, as `OneInchLimitOrderDecoder` reads
+/// it: `abi.encode((uint32 maxLife, (address sellToken, address buyToken,
+/// uint256 minBuy, uint256 perSell)[] pairs))`.
+pub fn one_inch_config(max_life: u32, pairs: &[(Address, Address, U256, U256)]) -> Bytes {
+    (max_life, pairs.to_vec()).abi_encode().into()
+}
+
+/// A swap venue's config, as `SwapRouter02Decoder` reads it:
+/// `abi.encode(((address sellToken, address buyToken, uint256 minBuy,
+/// uint256 perSell)[] pairs))`: a struct of one list.
+pub fn swap_config(pairs: &[(Address, Address, U256, U256)]) -> Bytes {
+    (pairs.to_vec(),).abi_encode().into()
+}
+
+/// The rule for one argument word of a call, as `CallRulesDecoder` reads it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WordRule {
+    /// The word is the address of the account that makes the call.
+    IsAccount,
+    /// The word is exactly this value.
+    IsValue(U256),
+    /// The word, as an unsigned number, is at most this bound.
+    AtMost(U256),
+    /// The word is an amount, charged in this token.
+    Charged(Address),
+    /// The word is the agent's to choose.
+    Any,
+}
+
+impl WordRule {
+    /// The decoder's `(kind, value)` for the rule. The kind is a `uint8`
+    /// there, one word like any other: a number here.
+    pub fn encode(&self) -> (U256, U256) {
+        let (kind, value) = match self {
+            WordRule::IsAccount => (0u8, U256::ZERO),
+            WordRule::IsValue(v) => (1, *v),
+            WordRule::AtMost(v) => (2, *v),
+            WordRule::Charged(token) => (3, U256::from_be_slice(token.as_slice())),
+            WordRule::Any => (4, U256::ZERO),
+        };
+        (U256::from(kind), value)
+    }
+}
+
+/// A function the agent may call at a venue of rules: its selector and the
+/// rule for each of its argument words, in order.
+pub type RuledFunction = (FixedBytes<4>, Vec<WordRule>);
+
+/// A venue of rules' config, as `CallRulesDecoder` reads it:
+/// `abi.encode(((bytes4 selector, (uint8 kind, uint256 value)[] words)[]
+/// functions))`: a struct of one list.
+pub fn call_rules_config(functions: &[RuledFunction]) -> Bytes {
+    let raw: Vec<(FixedBytes<4>, Vec<(U256, U256)>)> =
+        functions.iter().map(|(selector, words)| (*selector, words.iter().map(WordRule::encode).collect())).collect();
+    (raw,).abi_encode().into()
+}
+
 /// Kernel's `PermissionEnableDataFormat`: `abi.encode(bytes[] entries)` where
 /// each entry is `flag(2) ‖ module(20) ‖ initData`; policies first, signer last.
 /// The numeric policy fields are encoded as full words, which is byte-identical
@@ -486,6 +543,142 @@ pub fn cow_domain_separator(chain_id: u64, settlement: Address) -> B256 {
     )
 }
 
+/// A plain order of 1inch's Limit Order Protocol v4 as
+/// `OneInchLimitOrderDecoder` takes it: the eight words of the router's
+/// order, the proceeds to the maker, filled whole and once, with an
+/// expiration and no other trait.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OneInchOrder {
+    /// Any number: with no extension the router gives it no meaning.
+    pub salt: U256,
+    /// The account.
+    pub maker: Address,
+    pub maker_asset: Address,
+    pub taker_asset: Address,
+    pub making_amount: U256,
+    pub taking_amount: U256,
+    /// The last second the order can be filled; forty bits, never zero.
+    pub expiration: u64,
+    /// The order's place among the maker's one-fill bits; forty bits.
+    pub nonce: u64,
+}
+
+impl OneInchOrder {
+    /// The order's `makerTraits`: bit 255 (no partial fills), the expiration
+    /// in bits 80 to 119, the nonce in bits 120 to 159, and nothing else.
+    /// `None` if the expiration is zero (the router reads it as "never") or
+    /// either number is wider than forty bits.
+    pub fn traits(&self) -> Option<U256> {
+        let (expiration, nonce) = (self.expiration.to_be_bytes(), self.nonce.to_be_bytes());
+        if self.expiration == 0 || expiration[..3] != [0u8; 3] || nonce[..3] != [0u8; 3] {
+            return None;
+        }
+        // big-endian: bit 255 is the first byte's top bit; bits 120-159 are
+        // bytes 12 to 16, bits 80-119 bytes 17 to 21
+        let mut word = [0u8; 32];
+        word[0] = 0x80;
+        word[12..17].copy_from_slice(&nonce[3..]);
+        word[17..22].copy_from_slice(&expiration[3..]);
+        Some(U256::from_be_bytes(word))
+    }
+
+    /// `abi.encode` of the router's order: eight words.
+    pub fn encode(&self) -> Option<Bytes> {
+        Some(
+            (
+                self.salt,
+                self.maker,
+                Address::ZERO, // receiver: the maker
+                self.maker_asset,
+                self.taker_asset,
+                self.making_amount,
+                self.taking_amount,
+                self.traits()?,
+            )
+                .abi_encode()
+                .into(),
+        )
+    }
+
+    /// The EIP-712 digest the router asks the maker to vouch for.
+    pub fn digest(&self, domain_separator: B256) -> Option<B256> {
+        use alloy_primitives::keccak256;
+        let type_hash = keccak256(
+            "Order(uint256 salt,address maker,address receiver,address makerAsset,address takerAsset,uint256 makingAmount,uint256 takingAmount,uint256 makerTraits)",
+        );
+        let struct_hash = keccak256([type_hash.as_slice(), &self.encode()?].concat());
+        Some(keccak256([&[0x19u8, 0x01][..], domain_separator.as_slice(), struct_hash.as_slice()].concat()))
+    }
+}
+
+/// The EIP-712 domain separator of 1inch's router (AggregationRouterV6) on a chain.
+pub fn one_inch_domain_separator(chain_id: u64, router: Address) -> B256 {
+    use alloy_primitives::keccak256;
+    keccak256(
+        (
+            keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)"),
+            keccak256("1inch Aggregation Router"),
+            keccak256("6"),
+            U256::from(chain_id),
+            router,
+        )
+            .abi_encode(),
+    )
+}
+
+/// A swap of an exact amount through one Uniswap v3 pool, as
+/// `SwapRouter02Decoder` takes it: what the agent names. The decoder writes
+/// the rest of the router call itself: the bought token to the account, no
+/// native value, no price limit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SwapOrder {
+    pub token_in: Address,
+    pub token_out: Address,
+    /// The pool's fee tier; twenty-four bits.
+    pub fee: u32,
+    /// The exact amount sold; never zero (to the router that is its own balance).
+    pub amount_in: U256,
+    /// The least amount bought.
+    pub amount_out_minimum: U256,
+}
+
+impl SwapOrder {
+    /// The widest fee tier the router's `uint24` holds.
+    const MAX_FEE: u32 = 0x00ff_ffff;
+
+    /// `abi.encode(Swap)`: the five words the decoder is handed. `None` if
+    /// the fee tier is wider than twenty-four bits.
+    pub fn encode(&self) -> Option<Bytes> {
+        if self.fee > Self::MAX_FEE {
+            return None;
+        }
+        Some((self.token_in, self.token_out, U256::from(self.fee), self.amount_in, self.amount_out_minimum).abi_encode().into())
+    }
+
+    /// The router call the decoder builds for `account`
+    /// (`SwapRouter02Decoder.swapCall`): `exactInputSingle((tokenIn,
+    /// tokenOut, fee, recipient, amountIn, amountOutMinimum,
+    /// sqrtPriceLimitX96))` with the account as recipient and no price limit.
+    /// The account sends exactly these bytes to the router, with no value,
+    /// in the leg after the swap's registration.
+    pub fn call(&self, account: Address) -> Option<Bytes> {
+        if self.fee > Self::MAX_FEE {
+            return None;
+        }
+        let args = (self.token_in, self.token_out, U256::from(self.fee), account, self.amount_in, self.amount_out_minimum, U256::ZERO)
+            .abi_encode();
+        Some([&[0x04u8, 0xe4, 0x5a, 0xaf][..], &args].concat().into())
+    }
+
+    /// The call's hash, as the decoder answers the policy with
+    /// (`VenueCalls.digest(0, call)`): `keccak256(abi.encode(uint256 value,
+    /// keccak256(calldata)))` with no value.
+    pub fn digest(&self, account: Address) -> Option<B256> {
+        use alloy_primitives::keccak256;
+        Some(keccak256((U256::ZERO, keccak256(self.call(account)?)).abi_encode()))
+    }
+}
+
 /// `AgentPolicy.orderRegister(decoder, config, order)`.
 pub fn order_register_calldata(decoder: Address, config: &[u8], order: &[u8]) -> Bytes {
     let args = (decoder, Bytes::copy_from_slice(config), Bytes::copy_from_slice(order)).abi_encode_params();
@@ -599,6 +792,51 @@ mod tests {
         );
     }
 
+    /// The 1inch order's digest against the router's own: `hashOrder` of the
+    /// router at 0x111111125421cA6dc452d289314280a0f8842A65 was asked for
+    /// this order on four chains (2026-11-26, `eth_call`), the same order
+    /// `OneInchLimitOrderDecoder.t.sol` holds the decoder to.
+    #[test]
+    fn one_inch_order_digest_is_the_routers() {
+        let router = address!("111111125421cA6dc452d289314280a0f8842A65");
+        let order = OneInchOrder {
+            salt: U256::from(42u64),
+            maker: A,
+            maker_asset: address!("A0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"),
+            taker_asset: address!("C02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2"),
+            making_amount: U256::from(1_000_000_000u64),
+            taking_amount: U256::from(250_000_000_000_000_000u64),
+            expiration: 1_900_000_000,
+            nonce: 7,
+        };
+        assert_eq!(order.encode().unwrap().len(), 8 * 32);
+        // no partial fills, the expiration and the nonce, and no other bit
+        assert_eq!(
+            order.traits().unwrap(),
+            "57896044618658097711785492504343953926644299225749833698634550595112927232000".parse::<U256>().unwrap()
+        );
+        for (chain, given) in [
+            (1u64, b256!("0a6c594bc65692afed072afc8ffbcbac664384f0d521624b63f396edfcbbb48d")),
+            (8453, b256!("fbcef6ee1646af7a95c2d774d1f7e7168b46dc7a79e5e58e1c310c91ef8b961f")),
+            (11155111, b256!("a776b6c7b9c9e0a40a83221072e354a444b8fd94c6dcf5f4ec56c2e764c9e598")),
+            (84532, b256!("a64c698dddd4f1ece332d81be16df5c432a378ed04f9eff991f366cb23fb96cf")),
+        ] {
+            assert_eq!(order.digest(one_inch_domain_separator(chain, router)), Some(given), "chain {chain}");
+        }
+        // mainnet's separator, as the decoder's test has it
+        assert_eq!(
+            one_inch_domain_separator(1, router),
+            b256!("d999e213f11c7bfa3e796c3409e316f25e02aa3e25e5c207a92e381c7d22b6de")
+        );
+        // an order that never expires, or a number wider than forty bits, is no order
+        assert_eq!(OneInchOrder { expiration: 0, ..order.clone() }.encode(), None);
+        assert_eq!(OneInchOrder { expiration: 1 << 40, ..order.clone() }.traits(), None);
+        assert_eq!(OneInchOrder { nonce: 1 << 40, ..order.clone() }.digest(B256::ZERO), None);
+        // the widest of both fit, and stay in their own bits
+        let widest = OneInchOrder { expiration: (1 << 40) - 1, nonce: (1 << 40) - 1, ..order }.traits().unwrap();
+        assert_eq!(widest, (U256::from(1u8) << 255) | (((U256::from(1u8) << 80) - U256::from(1u8)) << 80));
+    }
+
     #[test]
     fn the_period_travels_in_the_policys_part_of_the_signature() {
         let sig = Signature { r: [0xaa; 32], s: [0xbb; 32] };
@@ -664,4 +902,63 @@ mod tests {
         assert_eq!(b.len(), 1 + 4 + 1 + 64);
         assert_eq!(&b[..6], &[0x02, 1, 2, 3, 4, 0xff]);
     }
+    /// A swap as `SwapRouter02Decoder` reads and builds it: the config, the
+    /// five words, the router call and the call's hash, against the bytes
+    /// the decoder's own test records
+    /// (`contracts/test/SwapRouter02.t.sol`, `test_decoder_theRecordedSwap`).
+    #[test]
+    fn a_swap_is_the_decoders() {
+        use alloy_primitives::hex;
+        let account = address!("1111111111111111111111111111111111111111");
+        let (sell, buy) = (address!("A0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"), address!("C02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2"));
+        let (sold, least) = (U256::from(1_000_000_000u64), U256::from(250_000_000_000_000_000u64));
+        assert_eq!(
+            swap_config(&[(sell, buy, least, sold)]).as_ref(),
+            hex!("000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000001000000000000000000000000a0b86991c6218b36c1d19d4a2e9eb0ce3606eb48000000000000000000000000c02aaa39b223fe8d0a0e5c4f27ead9083c756cc200000000000000000000000000000000000000000000000003782dace9d90000000000000000000000000000000000000000000000000000000000003b9aca00")
+        );
+        let swap = SwapOrder { token_in: sell, token_out: buy, fee: 500, amount_in: sold, amount_out_minimum: least };
+        assert_eq!(
+            swap.encode().unwrap().as_ref(),
+            hex!("000000000000000000000000a0b86991c6218b36c1d19d4a2e9eb0ce3606eb48000000000000000000000000c02aaa39b223fe8d0a0e5c4f27ead9083c756cc200000000000000000000000000000000000000000000000000000000000001f4000000000000000000000000000000000000000000000000000000003b9aca0000000000000000000000000000000000000000000000000003782dace9d90000")
+        );
+        assert_eq!(
+            swap.call(account).unwrap().as_ref(),
+            hex!("04e45aaf000000000000000000000000a0b86991c6218b36c1d19d4a2e9eb0ce3606eb48000000000000000000000000c02aaa39b223fe8d0a0e5c4f27ead9083c756cc200000000000000000000000000000000000000000000000000000000000001f40000000000000000000000001111111111111111111111111111111111111111000000000000000000000000000000000000000000000000000000003b9aca0000000000000000000000000000000000000000000000000003782dace9d900000000000000000000000000000000000000000000000000000000000000000000")
+        );
+        assert_eq!(swap.digest(account).unwrap(), b256!("b870325779145b133ddd23f0edfe40ef291a53b1b456ddae332f89a8489be208"));
+        // another account, another call; a fee tier wider than the router's 24 bits is no swap
+        assert_ne!(swap.digest(address!("2222222222222222222222222222222222222222")), swap.digest(account));
+        let wide = SwapOrder { fee: 0x0100_0000, ..swap.clone() };
+        assert!(wide.encode().is_none() && wide.call(account).is_none() && wide.digest(account).is_none());
+        assert!(SwapOrder { fee: 0x00ff_ffff, ..swap }.encode().is_some());
+    }
+
+    /// A venue of rules' config as `CallRulesDecoder` reads it, and the hash
+    /// of a call there, against the bytes the decoder's own test records
+    /// (`contracts/test/CallRules.t.sol`, `test_rules_theRecordedConfig`):
+    /// Aave's `supply` and `withdraw`, for one asset and the account.
+    #[test]
+    fn a_rules_config_is_the_decoders() {
+        use alloy_primitives::{hex, keccak256};
+        let asset = address!("A0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48");
+        let value = U256::from_be_slice(asset.as_slice());
+        let functions = [
+            (FixedBytes::from([0x61, 0x7b, 0xa0, 0x37]), vec![WordRule::IsValue(value), WordRule::Charged(asset), WordRule::IsAccount, WordRule::IsValue(U256::ZERO)]),
+            (FixedBytes::from([0x69, 0x32, 0x8d, 0xec]), vec![WordRule::IsValue(value), WordRule::Any, WordRule::IsAccount]),
+        ];
+        assert_eq!(
+            call_rules_config(&functions).as_ref(),
+            hex!("000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000004000000000000000000000000000000000000000000000000000000000000001a0617ba03700000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000004000000000000000000000000000000000000000000000000000000000000000040000000000000000000000000000000000000000000000000000000000000001000000000000000000000000a0b86991c6218b36c1d19d4a2e9eb0ce3606eb480000000000000000000000000000000000000000000000000000000000000003000000000000000000000000a0b86991c6218b36c1d19d4a2e9eb0ce3606eb48000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000000069328dec00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000004000000000000000000000000000000000000000000000000000000000000000030000000000000000000000000000000000000000000000000000000000000001000000000000000000000000a0b86991c6218b36c1d19d4a2e9eb0ce3606eb480000000000000000000000000000000000000000000000000000000000000004000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000")
+        );
+        // the call's hash is of no value and the calldata as it is sent
+        let call = hex!("617ba037000000000000000000000000a0b86991c6218b36c1d19d4a2e9eb0ce3606eb480000000000000000000000000000000000000000000000000000000005f5e10000000000000000000000000011111111111111111111111111111111111111110000000000000000000000000000000000000000000000000000000000000000");
+        assert_eq!(keccak256((U256::ZERO, keccak256(call)).abi_encode()), b256!("607f2975b8dddb42774a6aedddf7168667808e32e98f70f542b9c8ff6405d295"));
+        // the five kinds, as the decoder numbers them
+        let kinds: Vec<U256> = [WordRule::IsAccount, WordRule::IsValue(U256::from(7u8)), WordRule::AtMost(U256::from(7u8)), WordRule::Charged(asset), WordRule::Any]
+            .iter()
+            .map(|r| r.encode().0)
+            .collect();
+        assert_eq!(kinds, (0u8..5).map(U256::from).collect::<Vec<_>>());
+    }
+
 }

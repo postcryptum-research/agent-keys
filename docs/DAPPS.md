@@ -14,8 +14,9 @@ advice to put money behind an unaudited policy.
 
 The mandate allows calls by `(contract, function)` and does not read their
 arguments, with three exceptions: a token with a limit (its `transfer`,
-`approve` and their kin are counted), native value, and orders registered
-at a trading venue ([`AGENT_CONFIG.md`](AGENT_CONFIG.md)).
+`approve` and their kin are counted), native value, and what a trading
+venue's decoder judged: an order, or a call
+([`AGENT_CONFIG.md`](AGENT_CONFIG.md)).
 
 So for a function of some protocol the question is one:
 
@@ -25,8 +26,10 @@ So for a function of some protocol the question is one:
   operation, or the value sent, and credits or pays the caller. It can go
   on a mandate as it is.
 - **No:** it has a `receiver`, `to`, `onBehalfOf`, `owner` or `recipient`
-  argument, and an agent could name another address. It stays off until the
-  policy can hold that argument to the account (the next step of #80).
+  argument, and an agent could name another address. It goes through a
+  venue's decoder that holds that argument to the account: the policy
+  admits a call a decoder judged. The swap and the calls with a rule for
+  each argument, below, are such decoders.
 
 ## How an agent uses a protocol that pulls tokens
 
@@ -128,21 +131,127 @@ withdrawal means "everything".
 **Not on a chain yet:** the test runs on a fork. A live run on Base Sepolia
 follows.
 
-## Not yet: needs an argument held to the account
+## A swap at Uniswap's router: built, not on a chain yet
+
+A swap names a recipient, so it cannot go on an allow-list. It goes through
+a venue instead, like an order: the mandate names a decoder with the
+owner's pairs and their lowest prices, and the decoder
+(`SwapRouter02Decoder`) judges a call instead of an order
+([`CONTRACTS.md`](CONTRACTS.md#swaprouter02decoder)).
+
+- **What the agent names:** the two tokens, the pool's fee tier, the
+  amount sold and the least bought. Nothing else.
+- **What is written in:** the bought token goes to the account; no native
+  value; no price limit.
+- **Two calls in one operation:** the swap's registration at the policy,
+  then the router call the decoder built, byte for byte. Any other call at
+  the router, or the same call with another recipient or for less, is
+  refused.
+- **The owner approves the router once,** as for CoW's relayer. The router
+  takes tokens from its own caller only, and the agent reaches it through
+  the decoder alone.
+- **What is charged:** the amount sold, to the sold token's `maxPerOp` and
+  budget, when the swap is registered. A swap that reverts (the market
+  moved under the least bought) is still charged; with a `period` the
+  budget renews.
+
+[V `contracts/test/SwapRouter02.t.sol`: under a mandate with a stand-in
+router, and `SwapRouter02ForkTest` on a fork of Base Sepolia on 2026-11-26
+against Uniswap's router `0x94cC0AaC535CCDB3C01d6787D6413C739ae12bc4` and
+the pool `0x46880b404CD35c165EDdefF7421019F8dD25F4Ad`: wrapped ether sold
+for the test dollar, to the account, charged; another recipient, the
+router's `multicall` around the same swap, an amount of zero, more than the
+cap and a price under the owner's lowest are each refused.]
+
+```sh
+cd contracts
+FORK_BASE_SEPOLIA_RPC_URL=<a Base Sepolia RPC> \
+    forge test --evm-version osaka --match-contract SwapRouter02ForkTest
+```
+
+The CLI makes the swap, and the phone's core shows the venue's terms to the
+owner [V `swaps_under_a_mandate` and
+`the_phone_reads_a_swap_config_as_the_decoder_does` in the CLI's local-chain
+tests, with a stand-in router]:
+
+```sh
+agent-signer order swap --agent agent.json \
+    --sell <token> --buy <token> --sell-amount <units> --buy-amount <least units> --fee 3000
+```
+
+In the config the venue is `{"kind": "uniswap", "decoder": …, "pairs": […]}`
+([`AGENT_CONFIG.md`](AGENT_CONFIG.md)).
+
+**Not on a chain yet.** No network has this decoder, or the policy that
+admits a decoder's call, so no phone build names the venue. One pool and an
+exact amount sold only: paths through several pools, exact-output swaps and
+the router's v2 functions are not allowed.
+
+## With a rule for each argument: built, not on a chain yet
 
 These are the same protocols' other functions, and whole families of
-protocols, whose calls name a beneficiary. One rule kind would open them: a
-word of the call pinned to the account, or to a value the owner sets. That
-rule, with a decoder for swaps, is the next step of #80.
+protocols, whose calls name a beneficiary. `CallRulesDecoder` holds each
+argument word of a call to a rule the owner wrote: the word is the account,
+or a value the owner set, or at most a bound, or an amount that is charged,
+or the agent's to choose ([`CONTRACTS.md`](CONTRACTS.md#callrulesdecoder)).
+One decoder is deployed for each contract; the mandate names it as a venue
+with its rules, and a call is two legs of one operation, like a swap.
+
+**Aave's functions that name a beneficiary, verified.** `supply(asset,
+amount, onBehalfOf, referralCode)` with the asset set, the amount charged,
+`onBehalfOf` the account and no referral; `withdraw(asset, amount, to)`
+with the asset set and `to` the account
+[V `contracts/test/CallRules.t.sol` `PoolForkTest`, on a fork of Base
+Sepolia on 2026-11-26 against the pool
+`0x8bAB6d1b75f19e9eD9fCe8b9BD338844fF79aE27`: the agent supplies and the
+aTokens are the account's; a supply for somebody else, a withdrawal to
+somebody else, a borrow and an amount over the cap are refused]. These are
+the forms Ethereum, BNB Chain and Sepolia have, where the compact forms
+above do not exist.
+
+```sh
+cd contracts
+FORK_BASE_SEPOLIA_RPC_URL=<a Base Sepolia RPC> \
+    forge test --evm-version osaka --match-contract PoolForkTest
+```
+
+**The others are recipes to be written and tested,** each `[I]` until its
+test exists. The table says which rule opens what:
 
 | Opens with | What |
 |---|---|
 | One word = the account | Aave `supply`, `withdraw`, `repay` and its ETH gateway on Ethereum, BNB Chain and Sepolia; every ERC-4626 vault's `deposit` and `mint` (MetaMorpho, sDAI, sUSDS, Yearn, sUSDe, Aave's stata tokens); Lido and ether.fi withdrawal requests; Compound's `supplyTo` and `withdrawTo`; Uniswap v3 `collect` |
 | Two words = the account | every ERC-4626 vault's `withdraw` and `redeem` |
 | Words = values the owner sets | Morpho (the market: markets are permissionless, so the market itself is pinned); Circle's CCTP (the destination chain and recipient); the Base bridge's `bridgeETHTo` and `bridgeERC20To`; Uniswap v3 `mint` |
-| A decoder of its own | swaps at a router (Uniswap's `SwapRouter02` first); Seaport orders; GMX orders; Uniswap v4; Balancer; Pendle |
+| A decoder of its own | other swaps at a router (several pools, exact output, v2 pools, other routers); Seaport orders; GMX orders; Uniswap v4; Balancer; Pendle |
 
-Until then none of these is safe on a mandate. A pull-side function
+The CLI makes such calls, and the phone's core shows the owner each
+function with the rule for every argument [V
+`calls_with_rules_under_a_mandate` and
+`the_phone_reads_a_rules_config_as_the_decoder_does` in the CLI's
+local-chain tests, with a stand-in pool]. Aave's supply for one asset and
+the account only, in a config's `venues`:
+
+```json
+{"kind": "rules", "decoder": "<the decoder for the pool>", "codeHash": "<its code hash>",
+ "functions": [
+   {"selector": "0x617ba037", "words": [{"is": "<asset>"}, {"charged": "<asset>"}, "account", {"is": "0"}]},
+   {"selector": "0x69328dec", "words": [{"is": "<asset>"}, "any", "account"]}]}
+```
+
+```sh
+agent-signer order call --agent agent.json --data <calldata of the supply>
+```
+
+The owner's screen then reads, for the supply: the first argument exactly
+the asset, the second an amount charged to the asset's budget, the third
+this account, the fourth exactly 0; and for the withdrawal's amount, in
+bold, "anything — the agent picks it", with a warning.
+
+**Not on a chain yet.** No network has such a decoder, so no phone build
+names one.
+
+Without its rules none of these is safe on a mandate. A pull-side function
 (`supply`, `deposit`) left unpinned loses at most what the token's budget
 charged, but it turns the budget into a payment to anyone, past the payee
 list. A release-side function (`withdraw`, `redeem`, `claim` with a

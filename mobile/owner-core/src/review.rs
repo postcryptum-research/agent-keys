@@ -111,12 +111,54 @@ pub struct Facts {
     pub venues: BTreeMap<Address, Venue>,
 }
 
+/// The decoders this build can read. Each has its own config encoding, read
+/// by its own function below, and its own rows on the owner's screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VenueKind {
+    /// `CowSwapDecoder`: CoW Protocol's orders, settled by its solvers.
+    CowSwap,
+    /// `OneInchLimitOrderDecoder`: a plain order of 1inch's Limit Order
+    /// Protocol, filled at 1inch's router by whoever holds it.
+    OneInchLimitOrder,
+    /// `SwapRouter02Decoder`: a swap the account makes itself, at once, at
+    /// Uniswap's SwapRouter02. A call, not an order: nothing is left to be
+    /// filled later.
+    SwapRouter02,
+    /// `CallRulesDecoder`: calls the account makes itself at one contract,
+    /// each argument word held to a rule the owner wrote.
+    CallRules,
+}
+
+impl VenueKind {
+    /// What the agent does at this kind of venue, for the row that says what
+    /// the owner's allowance to the venue's spender is for.
+    fn noun(self) -> &'static str {
+        match self {
+            VenueKind::CowSwap | VenueKind::OneInchLimitOrder => "orders",
+            VenueKind::SwapRouter02 => "swaps",
+            VenueKind::CallRules => "calls",
+        }
+    }
+
+    /// What an agent could do at the venue's own contract, past the decoder:
+    /// why a mandate that names that contract as a target is refused.
+    fn past_its_terms(self) -> &'static str {
+        match self {
+            VenueKind::CowSwap | VenueKind::OneInchLimitOrder => "where it could sign any order",
+            VenueKind::SwapRouter02 => "where it could swap at any price and send what it buys to anyone",
+            VenueKind::CallRules => "where it could make any call, past the rule for each argument",
+        }
+    }
+}
+
 /// A trading venue's decoder the build knows (§6.7, issue #80): its code is
 /// a fact of the build, like its address, and so are the venue's own
 /// contract and the address that takes the tokens.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Venue {
     pub name: String,
+    /// Which decoder this is: how its config is read and what its orders are.
+    pub kind: VenueKind,
     /// `extcodehash` of the decoder as deployed.
     pub code_hash: B256,
     /// The venue's own contract (CoW: the settlement).
@@ -223,7 +265,7 @@ struct Builder<'a> {
     warnings: Vec<String>,
     /// What the mandates installed in this operation sell at a venue:
     /// `(token, the venue's spender, the token's budget, the venue's name)`.
-    sold: Vec<(Address, Address, U256, String)>,
+    sold: Vec<(Address, Address, U256, String, &'static str)>,
     /// Every ERC-20 `approve` of this operation: `(token, spender, amount)`.
     approvals: Vec<(Address, Address, U256)>,
 }
@@ -389,7 +431,7 @@ fn open_with(
     // one budget at most. A laptop that put another spender there would get a
     // budget of the token outright.
     for (token, who, amount) in &b.approvals {
-        let venues: Vec<&(Address, Address, U256, String)> = b.sold.iter().filter(|v| v.0 == *token).collect();
+        let venues: Vec<&(Address, Address, U256, String, &'static str)> = b.sold.iter().filter(|v| v.0 == *token).collect();
         if venues.is_empty() {
             continue;
         }
@@ -1144,7 +1186,7 @@ fn permission_rows(b: &mut Builder<'_>, s: usize, vdata: &[u8], acct: &EnrolledA
         // signed past the decoder, and the spender holds the owner's allowance.
         for t in &targets {
             if let Some((_, v)) = b.facts.venues.iter().find(|(d, v)| *d == t || v.place == *t) {
-                return Err(format!("this mandate lets the agent call {}'s own contract, where it could sign any order; refused", v.name));
+                return Err(format!("this mandate lets the agent call {}'s own contract, {}; refused", v.name, v.kind.past_its_terms()));
             }
             if let Some(v) = b.facts.venues.values().find(|v| v.spender == *t) {
                 return Err(format!("this mandate lets the agent call {}'s spender, which holds this account's allowance for orders there; refused", v.name));
@@ -1214,7 +1256,193 @@ pub fn cow_terms(config: &[u8]) -> Result<CowTerms, String> {
     if (app_data, max_life, pairs.clone()).abi_encode() != config {
         return Err("is not canonical".into());
     }
-    if pairs.is_empty() || pairs.len() > 16 || max_life == 0 {
+    check_pairs(Some(max_life), &pairs)?;
+    Ok(CowTerms { app_data, max_life, pairs })
+}
+
+/// The terms of a `OneInchLimitOrderDecoder` config.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OneInchTerms {
+    pub max_life: u32,
+    /// `(sellToken, buyToken, minBuy, perSell)`.
+    pub pairs: Vec<(Address, Address, U256, U256)>,
+}
+
+/// Reads a `OneInchLimitOrderDecoder` config, or says what is wrong with it,
+/// under the same rule as `cow_terms`: only bytes that are the one canonical
+/// encoding of what it returns, and only a config the decoder's own
+/// `checkConfig` allows as far as bytes can show (it also asks for code at
+/// each token, which the phone cannot see: the laptop asks the chain).
+pub fn one_inch_terms(config: &[u8]) -> Result<OneInchTerms, String> {
+    type Config = (u32, Vec<(Address, Address, U256, U256)>);
+    let (max_life, pairs) = Config::abi_decode_validate(config).map_err(|e| format!("does not decode: {e}"))?;
+    if (max_life, pairs.clone()).abi_encode() != config {
+        return Err("is not canonical".into());
+    }
+    check_pairs(Some(max_life), &pairs)?;
+    Ok(OneInchTerms { max_life, pairs })
+}
+
+/// The terms of a `SwapRouter02Decoder` config: the pairs alone. A swap is
+/// made at once, so there is no lifetime to bound.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SwapTerms {
+    /// `(sellToken, buyToken, minBuy, perSell)`.
+    pub pairs: Vec<(Address, Address, U256, U256)>,
+}
+
+/// Reads a `SwapRouter02Decoder` config, or says what is wrong with it,
+/// under the same rule as `cow_terms`: only bytes that are the one canonical
+/// encoding of what it returns, and only a config the decoder's own
+/// `checkConfig` allows as far as bytes can show (it also asks for code at
+/// each token, which the phone cannot see: the laptop asks the chain).
+pub fn swap_terms(config: &[u8]) -> Result<SwapTerms, String> {
+    type Config = (Vec<(Address, Address, U256, U256)>,);
+    let (pairs,) = Config::abi_decode_validate(config).map_err(|e| format!("does not decode: {e}"))?;
+    if (pairs.clone(),).abi_encode() != config {
+        return Err("is not canonical".into());
+    }
+    check_pairs(None, &pairs)?;
+    Ok(SwapTerms { pairs })
+}
+
+/// The terms of a `CallRulesDecoder` config: the functions the agent may
+/// call at the venue, and the rule for each argument word of each.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RulesTerms {
+    pub functions: Vec<crate::kernel::RuledFunction>,
+}
+
+/// Reads a `CallRulesDecoder` config, or says what is wrong with it, under
+/// the same rule as `cow_terms`: only bytes that are the one canonical
+/// encoding of what it returns, and only a config the decoder's own
+/// `checkConfig` allows as far as bytes can show (it also asks for code at
+/// each charged token, which the phone cannot see: the laptop asks the
+/// chain).
+pub fn rules_terms(config: &[u8]) -> Result<RulesTerms, String> {
+    use crate::kernel::WordRule;
+    type Config = (Vec<(FixedBytes<4>, Vec<(U256, U256)>)>,);
+    let (raw,) = Config::abi_decode_validate(config).map_err(|e| format!("does not decode: {e}"))?;
+    if (raw.clone(),).abi_encode() != config {
+        return Err("is not canonical".into());
+    }
+    if raw.is_empty() || raw.len() > 8 {
+        return Err("has no function, or too many".into());
+    }
+    let mut functions = Vec::with_capacity(raw.len());
+    for (j, (selector, words)) in raw.iter().enumerate() {
+        if raw[..j].iter().any(|f| f.0 == *selector) {
+            return Err("lists a function twice".into());
+        }
+        if words.len() > 16 {
+            return Err("has a function with too many argument words".into());
+        }
+        let mut rules = Vec::with_capacity(words.len());
+        let mut charged = false;
+        for (kind, value) in words {
+            // the kind is a `uint8` to the decoder: a word above four is a kind it does not know
+            let kind = u8::try_from(*kind).unwrap_or(u8::MAX);
+            rules.push(match (kind, value.is_zero()) {
+                (0, true) => WordRule::IsAccount,
+                (1, _) => WordRule::IsValue(*value),
+                (2, _) => WordRule::AtMost(*value),
+                // one charged word, in a token: an address, and not the zero one
+                (3, false) if !charged && value.bit_len() <= 160 => {
+                    charged = true;
+                    WordRule::Charged(Address::from_word(B256::from(*value)))
+                }
+                (4, true) => WordRule::Any,
+                _ => return Err("has a rule this build does not read, a value where none belongs, or two charged words".into()),
+            });
+        }
+        functions.push((*selector, rules));
+    }
+    Ok(RulesTerms { functions })
+}
+
+/// A value word as the owner reads it: a small number in decimal, an
+/// address in full with the build's name for it, anything wider as the
+/// whole word.
+fn word_shown(b: &Builder<'_>, v: U256) -> String {
+    if v.bit_len() <= 64 {
+        v.to_string()
+    } else if v.bit_len() <= 160 {
+        b.name(Address::from_word(B256::from(v)))
+    } else {
+        format!("{:#066x}", v)
+    }
+}
+
+/// The rows of a venue of rules (`CallRulesDecoder`): each function the
+/// agent may call there, and every argument word with its rule. A word the
+/// agent may choose is shown in bold and counted as a warning. A charged
+/// word's token is one the mandate limits and lists no payees for, as at
+/// every venue: the policy charges no other.
+fn rules_rows(
+    b: &mut Builder<'_>,
+    s: usize,
+    venue: &Venue,
+    decoder: &Address,
+    terms: &RulesTerms,
+    capped: &[(Address, U256)],
+    listed: &[Address],
+) -> Result<(), String> {
+    use crate::kernel::WordRule;
+    b.row(s, "Calls at", format!("{} (decoder {} verified in this build)", venue.name, decoder.to_checksum(None)));
+    b.row(s, "A call is", "made by the account itself, at once: only the functions below, with every argument as stated, and no native value");
+    let (mut charges, mut free) = (false, false);
+    for (selector, words) in &terms.functions {
+        let arguments = match words.len() {
+            0 => "no arguments".to_string(),
+            1 => "1 argument".to_string(),
+            n => format!("{n} arguments"),
+        };
+        b.row(s, "May call", format!("{} with {arguments}", selector_name(selector.0)));
+        for (i, rule) in words.iter().enumerate() {
+            let label = format!("Argument {}", i.saturating_add(1));
+            match rule {
+                WordRule::IsAccount => b.row(s, label, "this account"),
+                WordRule::IsValue(v) => {
+                    let shown = word_shown(b, *v);
+                    b.row(s, label, format!("exactly {shown}"));
+                }
+                WordRule::AtMost(v) => b.row(s, label, format!("at most {v}")),
+                WordRule::Charged(token) => {
+                    let Some((_, budget)) = capped.iter().find(|c| c.0 == *token) else {
+                        return Err(format!("the config for {} charges a token this mandate does not limit; refused", venue.name));
+                    };
+                    if listed.contains(token) {
+                        return Err(format!(
+                            "the config for {} charges a token whose payees this mandate lists; what is charged goes to the venue; refused",
+                            venue.name
+                        ));
+                    }
+                    b.sold.push((*token, venue.spender, *budget, venue.name.clone(), venue.kind.noun()));
+                    charges = true;
+                    let token = b.name(*token);
+                    b.row(s, label, format!("an amount of {token}, charged to its budget"));
+                }
+                WordRule::Any => {
+                    free = true;
+                    b.bold(s, label, "anything — the agent picks it");
+                }
+            }
+        }
+    }
+    if free {
+        b.warnings.push(format!("the agent picks some arguments of its calls at {}", venue.name));
+    }
+    if charges {
+        b.row(s, "A call is charged", "to the budget when it is sent, whether it goes through or not; the charge is not given back, it returns when budgets renew");
+        b.row(s, "Tokens are taken by", b.name(venue.spender));
+    }
+    Ok(())
+}
+
+/// What every decoder's `checkConfig` asks of the pairs, and of the orders'
+/// lifetime where the venue has orders (`None` for a venue of calls).
+fn check_pairs(max_life: Option<u32>, pairs: &[(Address, Address, U256, U256)]) -> Result<(), String> {
+    if pairs.is_empty() || pairs.len() > 16 || max_life == Some(0) {
         return Err("has no pair, too many, or no order lifetime".into());
     }
     for (j, (sell, buy, min_buy, per_sell)) in pairs.iter().enumerate() {
@@ -1225,7 +1453,7 @@ pub fn cow_terms(config: &[u8]) -> Result<CowTerms, String> {
             return Err("lists a pair twice".into());
         }
     }
-    Ok(CowTerms { app_data, max_life, pairs })
+    Ok(())
 }
 
 /// The venues of a trading mandate (issue #80), in the order of what can
@@ -1252,13 +1480,31 @@ fn venue_rows(
             return Err("a trading venue twice in one mandate; refused".into());
         }
         if targets.iter().any(|t| *t == venue.place || *t == *decoder) {
-            return Err(format!("this mandate lets the agent call {}'s own contract, where it could sign any order; refused", venue.name));
+            return Err(format!("this mandate lets the agent call {}'s own contract, {}; refused", venue.name, venue.kind.past_its_terms()));
         }
         let Some(config) = b.venue_configs.iter().find(|c| alloy_primitives::keccak256(c) == *config_hash) else {
             return Err(format!("the laptop did not send the config this mandate pins for {}; refused", venue.name));
         };
-        let CowTerms { app_data, max_life, pairs } =
-            cow_terms(config).map_err(|e| format!("the config for {} {e}; refused", venue.name))?;
+        // each kind's config in its own encoding; `app_data` is CoW's alone
+        let refused = |e: String| format!("the config for {} {e}; refused", venue.name);
+        let (app_data, max_life, pairs) = match venue.kind {
+            VenueKind::CowSwap => {
+                let CowTerms { app_data, max_life, pairs } = cow_terms(config).map_err(refused)?;
+                (Some(app_data), Some(max_life), pairs)
+            }
+            VenueKind::OneInchLimitOrder => {
+                let OneInchTerms { max_life, pairs } = one_inch_terms(config).map_err(refused)?;
+                (None, Some(max_life), pairs)
+            }
+            // a swap is made at once: no lifetime
+            VenueKind::SwapRouter02 => (None, None, swap_terms(config).map_err(refused)?.pairs),
+            // no pairs and no prices: functions and their arguments, in rows of their own
+            VenueKind::CallRules => {
+                let terms = rules_terms(config).map_err(refused)?;
+                rules_rows(b, s, &venue, decoder, &terms, capped, listed)?;
+                continue;
+            }
+        };
         b.row(s, "Trading on", format!("{} (decoder {} verified in this build)", venue.name, decoder.to_checksum(None)));
         b.row(s, "Proceeds go to", "this account only");
         for (sell, buy, min_buy, per_sell) in pairs.iter() {
@@ -1267,7 +1513,7 @@ fn venue_rows(
             let Some((_, budget)) = capped.iter().find(|c| c.0 == *sell) else {
                 return Err(format!("the config for {} sells a token this mandate does not limit; refused", venue.name));
             };
-            b.sold.push((*sell, venue.spender, *budget, venue.name.clone()));
+            b.sold.push((*sell, venue.spender, *budget, venue.name.clone(), venue.kind.noun()));
             if listed.contains(sell) {
                 return Err(format!("the config for {} sells a token whose payees this mandate lists; what is sold goes to whoever fills the order; refused", venue.name));
             }
@@ -1286,17 +1532,31 @@ fn venue_rows(
             "Price",
             "not below the lowest price above; above it the agent picks. At worst it sells all its budgets allow at the lowest price",
         );
-        b.row(
-            s,
-            "Orders live",
-            if max_life % 60 == 0 { format!("at most {} minutes", max_life / 60) } else { format!("at most {max_life} seconds") },
-        );
-        b.row(s, "An order is charged", "to the budget when it is registered, filled or not; the charge is not given back, it returns when budgets renew");
-        if app_data.is_zero() {
-            b.row(s, "Order data", "none (appData is zero)");
-        } else {
-            b.bold(s, "Order data", format!("appData {app_data} — this build does not know what it stands for"));
-            b.warnings.push(format!("the orders at {} carry appData this build cannot read", venue.name));
+        match max_life {
+            Some(max_life) => {
+                b.row(
+                    s,
+                    "Orders live",
+                    if max_life % 60 == 0 { format!("at most {} minutes", max_life / 60) } else { format!("at most {max_life} seconds") },
+                );
+                b.row(s, "An order is charged", "to the budget when it is registered, filled or not; the charge is not given back, it returns when budgets renew");
+            }
+            None => {
+                b.row(s, "A swap is", "made by the account itself, at once, through one pool of the pair that the agent picks; the agent calls nothing else there");
+                b.row(s, "A swap is charged", "to the budget when it is sent, whether it goes through or not; the charge is not given back, it returns when budgets renew");
+            }
+        }
+        match app_data {
+            Some(app_data) if app_data.is_zero() => b.row(s, "Order data", "none (appData is zero)"),
+            Some(app_data) => {
+                b.bold(s, "Order data", format!("appData {app_data} — this build does not know what it stands for"));
+                b.warnings.push(format!("the orders at {} carry appData this build cannot read", venue.name));
+            }
+            None => {}
+        }
+        if venue.kind == VenueKind::OneInchLimitOrder {
+            b.row(s, "An order is", "filled whole, once, or not at all; it carries no extension and calls nothing");
+            b.row(s, "Filled by", "anyone who holds the order: at the lowest price above at worst");
         }
         b.row(s, "Tokens are taken by", b.name(venue.spender));
     }
@@ -1365,7 +1625,7 @@ fn external_call(
                     let text = if raw.is_zero() {
                         format!("{} — taken back", b.name(who))
                     } else {
-                        format!("{} may take {amount} for orders at {}: at most one budget of this token", b.name(who), v.3)
+                        format!("{} may take {amount} for {} at {}: at most one budget of this token", b.name(who), v.4, v.3)
                     };
                     b.row(s, "Allowance to the venue", text)
                 }
@@ -1666,7 +1926,10 @@ mod tests {
         f.names.insert(USD, "USDC".into());
         f.names.insert(WETH, "WETH".into());
         f.names.insert(RELAYER, "CoW Swap vault relayer".into());
-        f.venues.insert(DECODER, Venue { name: "CoW Swap".into(), code_hash: DECODER_CODE, place: SETTLEMENT, spender: RELAYER });
+        f.venues.insert(
+            DECODER,
+            Venue { name: "CoW Swap".into(), kind: VenueKind::CowSwap, code_hash: DECODER_CODE, place: SETTLEMENT, spender: RELAYER },
+        );
         f
     }
 
@@ -1868,6 +2131,473 @@ mod tests {
         ]));
         o.gas_fees = kernel::pack_gas(1, 1);
         assert!(!open(&o).text().contains("Operator grant"));
+    }
+
+    const LIMIT_DECODER: Address = address!("d00000000000000000000000000000000000000d");
+    const ROUTER: Address = address!("e00000000000000000000000000000000000000e");
+    const LIMIT_CODE: B256 = B256::repeat_byte(0xd0);
+
+    /// The trading facts with a second venue: 1inch limit orders, whose
+    /// router is the venue's contract and the spender at once.
+    fn two_venue_facts() -> Facts {
+        let mut f = trading_facts();
+        f.names.insert(ROUTER, "1inch router".into());
+        f.venues.insert(
+            LIMIT_DECODER,
+            Venue { name: "1inch".into(), kind: VenueKind::OneInchLimitOrder, code_hash: LIMIT_CODE, place: ROUTER, spender: ROUTER },
+        );
+        f
+    }
+
+    /// At least 0.0002 WETH for each USDC, orders of 30 minutes at most: the CoW terms, at 1inch.
+    fn limit() -> Bytes {
+        kernel::one_inch_config(1800, &[(USD, WETH, U256::from(200_000_000_000_000u64), U256::from(1_000_000))])
+    }
+
+    fn limit_venue(config: &Bytes) -> kernel::Trading {
+        kernel::Trading { period: 86_400, venues: vec![(LIMIT_DECODER, LIMIT_CODE, alloy_primitives::keccak256(config))], ids: vec![] }
+    }
+
+    /// A mandate that trades by 1inch limit orders (issue #80): the same
+    /// terms as at CoW Swap, and what is this venue's own. Its config is
+    /// read by its own reader: another venue's bytes under it are refused.
+    #[test]
+    fn a_one_inch_mandate_is_shown_in_what_it_allows() {
+        let f = two_venue_facts();
+        let r = open_trading(&trading_params(), &limit_venue(&limit()), vec![limit()], &f);
+        let t = r.text();
+        assert_eq!(r.verdict, Verdict::Sign, "{t}");
+        assert!(t.contains(&format!("Trading on: 1inch (decoder {} verified in this build)", LIMIT_DECODER.to_checksum(None))), "{t}");
+        assert!(t.contains("Proceeds go to: this account only"), "{t}");
+        assert!(t.contains("never for less than 0.0002 WETH per 1 USDC"), "{t}");
+        assert!(t.contains("Orders live: at most 30 minutes"), "{t}");
+        assert!(t.contains("An order is charged: to the budget when it is registered, filled or not"), "{t}");
+        assert!(t.contains("An order is: filled whole, once, or not at all; it carries no extension and calls nothing"), "{t}");
+        assert!(t.contains("Filled by: anyone who holds the order: at the lowest price above at worst"), "{t}");
+        assert!(t.contains(&format!("Tokens are taken by: {} — 1inch router (verified in this build)", ROUTER.to_checksum(None))), "{t}");
+        // CoW's row about an order's data is CoW's alone
+        assert!(!t.contains("Order data"), "{t}");
+
+        // both venues in one mandate, each read in its own encoding
+        let both = kernel::Trading {
+            period: 86_400,
+            venues: vec![
+                (DECODER, DECODER_CODE, alloy_primitives::keccak256(cow())),
+                (LIMIT_DECODER, LIMIT_CODE, alloy_primitives::keccak256(limit())),
+            ],
+            ids: vec![],
+        };
+        let r = open_trading(&trading_params(), &both, vec![cow(), limit()], &f);
+        let t = r.text();
+        assert_eq!(r.verdict, Verdict::Sign, "{t}");
+        assert!(t.contains("Trading on: CoW Swap") && t.contains("Trading on: 1inch"), "{t}");
+        assert_eq!(t.matches("Order data: none").count(), 1, "{t}");
+        assert_eq!(t.matches("Filled by: anyone who holds the order").count(), 1, "{t}");
+
+        // CoW's config under the 1inch decoder, and the other way round: neither reads
+        for (trading, sent) in [(limit_venue(&cow()), cow()), (one_venue(&limit()), limit())] {
+            let r = open_trading(&trading_params(), &trading, vec![sent], &f);
+            assert!(matches!(r.verdict, Verdict::Refuse(ref m) if m.contains("the config for")), "{}", r.text());
+        }
+        // the router among the mandate's targets: the agent could sign any order there
+        let mut reaches = trading_params();
+        reaches.targets.push(ROUTER);
+        reaches.selectors.push(FixedBytes::from([0xb6, 0x8f, 0xb0, 0x20]));
+        let r = open_trading(&reaches, &limit_venue(&limit()), vec![limit()], &f);
+        assert!(matches!(r.verdict, Verdict::Refuse(ref m) if m.contains("1inch's own contract")), "{}", r.text());
+        // a build that does not know the decoder
+        let r = open_trading(&trading_params(), &limit_venue(&limit()), vec![limit()], &trading_facts());
+        assert!(matches!(r.verdict, Verdict::Refuse(ref m) if m.contains("not one this build knows")), "{}", r.text());
+    }
+
+    const SWAP_DECODER: Address = address!("5a0000000000000000000000000000000000005a");
+    const SWAP_ROUTER: Address = address!("5b0000000000000000000000000000000000005b");
+    const SWAP_CODE: B256 = B256::repeat_byte(0x5a);
+
+    /// The facts with a third venue: swaps at Uniswap's router, which is the
+    /// venue's contract and the spender at once.
+    fn three_venue_facts() -> Facts {
+        let mut f = two_venue_facts();
+        f.names.insert(SWAP_ROUTER, "Uniswap router".into());
+        f.venues.insert(
+            SWAP_DECODER,
+            Venue { name: "Uniswap".into(), kind: VenueKind::SwapRouter02, code_hash: SWAP_CODE, place: SWAP_ROUTER, spender: SWAP_ROUTER },
+        );
+        f
+    }
+
+    /// At least 0.0002 WETH for each USDC: the CoW terms, for a swap. No lifetime.
+    fn swaps() -> Bytes {
+        kernel::swap_config(&[(USD, WETH, U256::from(200_000_000_000_000u64), U256::from(1_000_000))])
+    }
+
+    fn swap_venue(config: &Bytes) -> kernel::Trading {
+        kernel::Trading { period: 86_400, venues: vec![(SWAP_DECODER, SWAP_CODE, alloy_primitives::keccak256(config))], ids: vec![] }
+    }
+
+    /// A mandate that swaps at Uniswap's router (issue #80): the pairs and
+    /// their lowest prices as at the other venues, and what is a swap's own:
+    /// made at once, no lifetime, charged when sent.
+    #[test]
+    fn a_swap_mandate_is_shown_in_what_it_allows() {
+        let f = three_venue_facts();
+        let r = open_trading(&trading_params(), &swap_venue(&swaps()), vec![swaps()], &f);
+        let t = r.text();
+        assert_eq!(r.verdict, Verdict::Sign, "{t}");
+        assert!(t.contains(&format!("Trading on: Uniswap (decoder {} verified in this build)", SWAP_DECODER.to_checksum(None))), "{t}");
+        assert!(t.contains("Proceeds go to: this account only"), "{t}");
+        assert!(t.contains("never for less than 0.0002 WETH per 1 USDC"), "{t}");
+        assert!(t.contains("Price: not below the lowest price above"), "{t}");
+        assert!(t.contains("A swap is: made by the account itself, at once, through one pool of the pair that the agent picks"), "{t}");
+        assert!(t.contains("A swap is charged: to the budget when it is sent, whether it goes through or not"), "{t}");
+        assert!(t.contains(&format!("Tokens are taken by: {} — Uniswap router (verified in this build)", SWAP_ROUTER.to_checksum(None))), "{t}");
+        // what belongs to orders is not said of a swap
+        for of_orders in ["Orders live", "An order is charged", "An order is:", "Filled by", "Order data"] {
+            assert!(!t.contains(of_orders), "{of_orders}: {t}");
+        }
+
+        // the three venues in one mandate, each read in its own encoding
+        let all = kernel::Trading {
+            period: 86_400,
+            venues: vec![
+                (DECODER, DECODER_CODE, alloy_primitives::keccak256(cow())),
+                (LIMIT_DECODER, LIMIT_CODE, alloy_primitives::keccak256(limit())),
+                (SWAP_DECODER, SWAP_CODE, alloy_primitives::keccak256(swaps())),
+            ],
+            ids: vec![],
+        };
+        let r = open_trading(&trading_params(), &all, vec![cow(), limit(), swaps()], &f);
+        let t = r.text();
+        assert_eq!(r.verdict, Verdict::Sign, "{t}");
+        assert!(t.contains("Trading on: CoW Swap") && t.contains("Trading on: 1inch") && t.contains("Trading on: Uniswap"), "{t}");
+        assert_eq!(t.matches("Orders live").count(), 2, "{t}");
+        assert_eq!(t.matches("A swap is charged").count(), 1, "{t}");
+
+        // another venue's config under the swap decoder, and a swap config under another's: none reads
+        for (trading, sent) in [
+            (swap_venue(&cow()), cow()),
+            (swap_venue(&limit()), limit()),
+            (limit_venue(&swaps()), swaps()),
+            (one_venue(&swaps()), swaps()),
+        ] {
+            let r = open_trading(&trading_params(), &trading, vec![sent], &f);
+            assert!(matches!(r.verdict, Verdict::Refuse(ref m) if m.contains("the config for")), "{}", r.text());
+        }
+        // the router among the mandate's targets: the agent could swap past the owner's terms there
+        let mut reaches = trading_params();
+        reaches.targets.push(SWAP_ROUTER);
+        reaches.selectors.push(FixedBytes::from([0x04, 0xe4, 0x5a, 0xaf]));
+        let r = open_trading(&reaches, &swap_venue(&swaps()), vec![swaps()], &f);
+        assert!(
+            matches!(r.verdict, Verdict::Refuse(ref m) if m.contains("Uniswap's own contract, where it could swap at any price")),
+            "{:?} {}",
+            r.verdict,
+            r.text()
+        );
+        // a build that does not know the decoder
+        let r = open_trading(&trading_params(), &swap_venue(&swaps()), vec![swaps()], &two_venue_facts());
+        assert!(matches!(r.verdict, Verdict::Refuse(ref m) if m.contains("not one this build knows")), "{}", r.text());
+    }
+
+    const POOL_DECODER: Address = address!("9a0000000000000000000000000000000000009a");
+    const POOL: Address = address!("9b0000000000000000000000000000000000009b");
+    const POOL_CODE: B256 = B256::repeat_byte(0x9a);
+    const SUPPLY: [u8; 4] = [0x61, 0x7b, 0xa0, 0x37];
+    const WITHDRAW: [u8; 4] = [0x69, 0x32, 0x8d, 0xec];
+
+    /// The facts with a fourth venue: calls at a lending pool, which is the
+    /// venue's contract and the spender at once.
+    fn four_venue_facts() -> Facts {
+        let mut f = three_venue_facts();
+        f.names.insert(POOL, "Aave V3 pool".into());
+        f.venues.insert(
+            POOL_DECODER,
+            Venue { name: "Aave V3 pool".into(), kind: VenueKind::CallRules, code_hash: POOL_CODE, place: POOL, spender: POOL },
+        );
+        f
+    }
+
+    fn word(a: Address) -> U256 {
+        U256::from_be_slice(a.as_slice())
+    }
+
+    /// A supply of the dollar token for the account, charged, with no
+    /// referral; and nothing else.
+    fn supply_only() -> Bytes {
+        use kernel::WordRule::*;
+        kernel::call_rules_config(&[(FixedBytes::from(SUPPLY), vec![IsValue(word(USD)), Charged(USD), IsAccount, IsValue(U256::ZERO)])])
+    }
+
+    /// The supply, and a withdrawal of the dollar token to the account, of any amount.
+    fn pool_rules() -> Bytes {
+        use kernel::WordRule::*;
+        kernel::call_rules_config(&[
+            (FixedBytes::from(SUPPLY), vec![IsValue(word(USD)), Charged(USD), IsAccount, IsValue(U256::ZERO)]),
+            (FixedBytes::from(WITHDRAW), vec![IsValue(word(USD)), Any, IsAccount]),
+        ])
+    }
+
+    fn rules_venue(config: &Bytes) -> kernel::Trading {
+        kernel::Trading { period: 86_400, venues: vec![(POOL_DECODER, POOL_CODE, alloy_primitives::keccak256(config))], ids: vec![] }
+    }
+
+    /// A mandate with a venue of rules (issue #80): every function the agent
+    /// may call there, and every argument with its rule. An argument the
+    /// agent may choose is in bold and makes the verdict one with warnings.
+    #[test]
+    fn a_rules_mandate_is_shown_function_by_function() {
+        let f = four_venue_facts();
+        let usd = format!("{} — USDC (verified in this build)", USD.to_checksum(None));
+        // every argument held: nothing for the agent to pick, no warning
+        let r = open_trading(&trading_params(), &rules_venue(&supply_only()), vec![supply_only()], &f);
+        let t = r.text();
+        assert_eq!(r.verdict, Verdict::Sign, "{t}");
+        assert!(t.contains(&format!("Calls at: Aave V3 pool (decoder {} verified in this build)", POOL_DECODER.to_checksum(None))), "{t}");
+        assert!(t.contains("A call is: made by the account itself, at once: only the functions below, with every argument as stated, and no native value"), "{t}");
+        assert!(t.contains("May call: 0x617ba037 with 4 arguments"), "{t}");
+        assert!(t.contains(&format!("Argument 1: exactly {usd}")), "{t}");
+        assert!(t.contains(&format!("Argument 2: an amount of {usd}, charged to its budget")), "{t}");
+        assert!(t.contains("Argument 3: this account"), "{t}");
+        assert!(t.contains("Argument 4: exactly 0"), "{t}");
+        assert!(t.contains("A call is charged: to the budget when it is sent, whether it goes through or not"), "{t}");
+        assert!(t.contains(&format!("Tokens are taken by: {} — Aave V3 pool (verified in this build)", POOL.to_checksum(None))), "{t}");
+        // what belongs to pairs and orders is not said of calls
+        for of_trading in ["Trading on", "May sell", "Price:", "Proceeds go to", "Orders live", "An order is charged", "A swap is"] {
+            assert!(!t.contains(of_trading), "{of_trading}: {t}");
+        }
+
+        // with a withdrawal of any amount: the free argument is in bold, and the verdict warns of it
+        let r = open_trading(&trading_params(), &rules_venue(&pool_rules()), vec![pool_rules()], &f);
+        let t = r.text();
+        assert!(
+            matches!(r.verdict, Verdict::SignWithWarnings(ref w) if w.iter().any(|w| w == "the agent picks some arguments of its calls at Aave V3 pool")),
+            "{:?} {t}",
+            r.verdict
+        );
+        assert!(t.contains("May call: 0x69328dec with 3 arguments"), "{t}");
+        assert!(t.contains("! Argument 2: anything — the agent picks it"), "{t}");
+        assert_eq!(t.matches("this account").count(), 2, "{t}");
+
+        // each way a word is shown, and a function without arguments
+        use kernel::WordRule::*;
+        let wide = U256::from_be_bytes([0xab; 32]);
+        let shapes = kernel::call_rules_config(&[
+            (FixedBytes::from([1, 2, 3, 4]), vec![]),
+            (FixedBytes::from([5, 6, 7, 8]), vec![AtMost(U256::from(100u8)), IsValue(wide), IsValue(word(POOL)), IsValue(U256::from(u64::MAX))]),
+            (FixedBytes::from([9, 9, 9, 9]), vec![IsAccount]),
+        ]);
+        let r = open_trading(&trading_params(), &rules_venue(&shapes), vec![shapes.clone()], &f);
+        let t = r.text();
+        assert_eq!(r.verdict, Verdict::Sign, "{t}");
+        assert!(t.contains("May call: 0x01020304 with no arguments"), "{t}");
+        assert!(t.contains("May call: 0x09090909 with 1 argument\n"), "{t}");
+        assert!(t.contains("Argument 1: at most 100"), "{t}");
+        assert!(t.contains(&format!("Argument 2: exactly 0x{}", "ab".repeat(32))), "{t}");
+        assert!(t.contains(&format!("Argument 3: exactly {} — Aave V3 pool (verified in this build)", POOL.to_checksum(None))), "{t}");
+        assert!(t.contains(&format!("Argument 4: exactly {}", u64::MAX)), "{t}");
+        // nothing is charged there: no charge row, no spender row
+        assert!(!t.contains("A call is charged") && !t.contains("Tokens are taken by"), "{t}");
+
+        // a charge in a token the mandate does not limit, and in one whose payees it lists
+        let in_weth = kernel::call_rules_config(&[(FixedBytes::from(SUPPLY), vec![IsValue(word(WETH)), Charged(WETH), IsAccount, IsValue(U256::ZERO)])]);
+        let r = open_trading(&trading_params(), &rules_venue(&in_weth), vec![in_weth.clone()], &f);
+        assert!(matches!(r.verdict, Verdict::Refuse(ref m) if m.contains("charges a token this mandate does not limit")), "{}", r.text());
+        let mut with_payees = trading_params();
+        with_payees.payees = vec![(USD, vec![Address::repeat_byte(0x77)])];
+        let r = open_trading(&with_payees, &rules_venue(&supply_only()), vec![supply_only()], &f);
+        assert!(matches!(r.verdict, Verdict::Refuse(ref m) if m.contains("charges a token whose payees this mandate lists")), "{}", r.text());
+
+        // another venue's config under the rules decoder, and a rules config under another's: none reads
+        for (trading, sent) in [
+            (rules_venue(&cow()), cow()),
+            (rules_venue(&swaps()), swaps()),
+            (swap_venue(&pool_rules()), pool_rules()),
+            (one_venue(&pool_rules()), pool_rules()),
+        ] {
+            let r = open_trading(&trading_params(), &trading, vec![sent], &f);
+            assert!(matches!(r.verdict, Verdict::Refuse(ref m) if m.contains("the config for")), "{}", r.text());
+        }
+        // the pool among the mandate's targets: the agent could call it past the rules
+        let mut reaches = trading_params();
+        reaches.targets.push(POOL);
+        reaches.selectors.push(FixedBytes::from(SUPPLY));
+        let r = open_trading(&reaches, &rules_venue(&supply_only()), vec![supply_only()], &f);
+        assert!(
+            matches!(r.verdict, Verdict::Refuse(ref m) if m.contains("Aave V3 pool's own contract, where it could make any call, past the rule for each argument")),
+            "{:?}",
+            r.verdict
+        );
+        // a build that does not know the decoder
+        let r = open_trading(&trading_params(), &rules_venue(&supply_only()), vec![supply_only()], &three_venue_facts());
+        assert!(matches!(r.verdict, Verdict::Refuse(ref m) if m.contains("not one this build knows")), "{}", r.text());
+    }
+
+    /// The owner's allowance that goes with a mandate of calls or of swaps is
+    /// held to the mandate like an order venue's: only to the venue's
+    /// spender, one budget at most, and named for what it is for.
+    #[test]
+    fn the_allowance_of_a_venue_of_calls_or_swaps_goes_to_its_spender() {
+        let (p, f) = (trading_params(), four_venue_facts());
+        let show = |trading: &kernel::Trading, config: &Bytes, spender: Address, amount: u64| {
+            let perm = FixedBytes::from([0x74, 0x72, 0x61, 0x64]);
+            let pdata = kernel::permission_data_with_trading(POLICY, &p, trading, SIGNER, &key(2));
+            let mut approve = SELECTOR_ERC20_APPROVE.to_vec();
+            approve.extend_from_slice(&[0u8; 12]);
+            approve.extend_from_slice(spender.as_slice());
+            approve.extend_from_slice(&U256::from(amount).to_be_bytes::<32>());
+            let mut o = op(kernel::execute_batch_calldata(vec![
+                (ACCOUNT, U256::ZERO, kernel::install_permission_calldata(perm, pdata, 1)),
+                (ACCOUNT, U256::ZERO, kernel::grant_execute_calldata(perm)),
+                (USD, U256::ZERO, approve.into()),
+            ]));
+            o.gas_fees = kernel::pack_gas(1, 1);
+            let bytes = SignRequest::new(&o, ENTRY, 31337, NOW + 120, None, BTreeMap::new(), None)
+                .with_venue_configs(vec![config.clone()])
+                .to_bytes();
+            open_request(&bytes, &commitment(&bytes), NOW, &enrolled(), &f)
+        };
+        // a venue of rules that charges the dollar token: the pool takes it
+        let r = show(&rules_venue(&supply_only()), &supply_only(), POOL, 1_000_000_000);
+        let t = r.text();
+        assert_eq!(r.verdict, Verdict::Sign, "{t}");
+        assert!(t.contains("Aave V3 pool (verified in this build) may take 1000 USDC for calls at Aave V3 pool: at most one budget"), "{t}");
+        assert!(!t.contains("ERC-20 approve"), "{t}");
+        // to anyone else, or more than a budget: refused
+        let r = show(&rules_venue(&supply_only()), &supply_only(), SWAP_ROUTER, 1);
+        assert!(matches!(r.verdict, Verdict::Refuse(ref m) if m.contains("not the venue's spender")), "{:?}", r.verdict);
+        let r = show(&rules_venue(&supply_only()), &supply_only(), POOL, 1_000_000_001);
+        assert!(matches!(r.verdict, Verdict::Refuse(ref m) if m.contains("more than the token's budget")), "{:?}", r.verdict);
+        // a venue of swaps: the router takes it, for swaps
+        let r = show(&swap_venue(&swaps()), &swaps(), SWAP_ROUTER, 1_000_000_000);
+        let t = r.text();
+        assert_eq!(r.verdict, Verdict::Sign, "{t}");
+        assert!(t.contains("Uniswap router (verified in this build) may take 1000 USDC for swaps at Uniswap: at most one budget"), "{t}");
+        let r = show(&swap_venue(&swaps()), &swaps(), POOL, 1);
+        assert!(matches!(r.verdict, Verdict::Refuse(ref m) if m.contains("not the venue's spender")), "{:?}", r.verdict);
+        // a function that charges nothing asks for no allowance: an approval beside it is the bold row, as for any token
+        use kernel::WordRule::*;
+        let free = kernel::call_rules_config(&[(FixedBytes::from(WITHDRAW), vec![IsValue(word(USD)), AtMost(U256::from(5u8)), IsAccount])]);
+        let r = show(&rules_venue(&free), &free, POOL, 7);
+        assert!(r.text().contains("ERC-20 approve"), "{}", r.text());
+    }
+
+    /// `rules_terms` reads what `CallRulesDecoder.checkConfig` allows, in its
+    /// one canonical encoding, and nothing else.
+    #[test]
+    fn rules_terms_are_read_canonically_or_not_at_all() {
+        use alloy_sol_types::SolValue;
+        use kernel::WordRule::*;
+        let supply = (FixedBytes::from(SUPPLY), vec![IsValue(word(USD)), Charged(USD), IsAccount, IsValue(U256::ZERO)]);
+        let good = kernel::call_rules_config(std::slice::from_ref(&supply));
+        assert_eq!(rules_terms(&good), Ok(RulesTerms { functions: vec![supply.clone()] }));
+        // the decoder's own encoding, written by hand: a kind and a value for each word
+        let raw = |functions: Vec<(FixedBytes<4>, Vec<(U256, U256)>)>| (functions,).abi_encode();
+        let by_hand = raw(vec![(
+            FixedBytes::from(SUPPLY),
+            vec![(U256::from(1u8), word(USD)), (U256::from(3u8), word(USD)), (U256::ZERO, U256::ZERO), (U256::from(1u8), U256::ZERO)],
+        )]);
+        assert_eq!(by_hand, good.to_vec());
+        // no function, nine functions; eight pass
+        assert!(rules_terms(&kernel::call_rules_config(&[])).is_err());
+        let many: Vec<kernel::RuledFunction> = (0u8..9).map(|i| (FixedBytes::from([i, 0, 0, 1]), vec![])).collect();
+        assert!(rules_terms(&kernel::call_rules_config(&many)).is_err());
+        assert!(rules_terms(&kernel::call_rules_config(&many[..8])).is_ok());
+        // a function twice
+        assert!(rules_terms(&kernel::call_rules_config(&[supply.clone(), supply.clone()])).is_err());
+        // seventeen words; sixteen pass
+        assert!(rules_terms(&kernel::call_rules_config(&[(FixedBytes::from(SUPPLY), vec![Any; 17])])).is_err());
+        assert!(rules_terms(&kernel::call_rules_config(&[(FixedBytes::from(SUPPLY), vec![Any; 16])])).is_ok());
+        // two charged words
+        assert!(rules_terms(&kernel::call_rules_config(&[(FixedBytes::from(SUPPLY), vec![Charged(USD), Charged(USD)])])).is_err());
+        // what only the raw bytes can say: a kind the decoder does not know, a value where
+        // none belongs, a charge in no token and in a word wider than an address
+        let one = |kind: u64, value: U256| raw(vec![(FixedBytes::from(SUPPLY), vec![(U256::from(kind), value)])]);
+        for (kind, value) in [
+            (5, U256::ZERO),
+            (255, U256::ZERO),
+            (256, U256::ZERO),
+            (0, U256::from(1u8)),
+            (4, U256::from(1u8)),
+            (3, U256::ZERO),
+            (3, word(USD) | (U256::from(1u8) << 160usize)),
+        ] {
+            assert!(rules_terms(&one(kind, value)).is_err(), "kind {kind}, value {value}");
+        }
+        // the same words within the rules read
+        for (kind, value) in [(0, U256::ZERO), (1, U256::MAX), (2, U256::MAX), (3, word(USD)), (4, U256::ZERO)] {
+            assert!(rules_terms(&one(kind, value)).is_ok(), "kind {kind}, value {value}");
+        }
+        // bytes after the config, a byte less, and the other venues' encodings
+        assert!(rules_terms(&[good.as_ref(), &[0u8; 32][..]].concat()).is_err());
+        assert!(rules_terms(&good[..good.len().saturating_sub(1)]).is_err());
+        let pair = (USD, WETH, U256::from(3u8), U256::from(1u8));
+        assert!(rules_terms(&kernel::swap_config(&[pair])).is_err());
+        assert!(rules_terms(&kernel::one_inch_config(1800, &[pair])).is_err());
+        assert!(swap_terms(&good).is_err() && one_inch_terms(&good).is_err() && cow_terms(&good).is_err());
+    }
+
+    /// `swap_terms` reads what `SwapRouter02Decoder.checkConfig` allows, in
+    /// its one canonical encoding, and nothing else.
+    #[test]
+    fn swap_terms_are_read_canonically_or_not_at_all() {
+        let pair = (USD, WETH, U256::from(3u8), U256::from(1u8));
+        let good = kernel::swap_config(&[pair]);
+        assert_eq!(swap_terms(&good), Ok(SwapTerms { pairs: vec![pair] }));
+        // no pair, too many pairs
+        assert!(swap_terms(&kernel::swap_config(&[])).is_err());
+        let many: Vec<_> = (0u8..17).map(|i| (USD, Address::repeat_byte(i.saturating_add(1)), U256::from(1u8), U256::from(1u8))).collect();
+        assert!(swap_terms(&kernel::swap_config(&many)).is_err());
+        assert!(swap_terms(&kernel::swap_config(&many[..16])).is_ok());
+        // a pair without two tokens, without a price, or twice
+        for bad in [
+            (Address::ZERO, WETH, U256::from(1u8), U256::from(1u8)),
+            (USD, Address::ZERO, U256::from(1u8), U256::from(1u8)),
+            (USD, USD, U256::from(1u8), U256::from(1u8)),
+            (USD, WETH, U256::ZERO, U256::from(1u8)),
+            (USD, WETH, U256::from(1u8), U256::ZERO),
+        ] {
+            assert!(swap_terms(&kernel::swap_config(&[bad])).is_err(), "{bad:?}");
+        }
+        assert!(swap_terms(&kernel::swap_config(&[pair, pair])).is_err());
+        // both ways is two pairs
+        assert!(swap_terms(&kernel::swap_config(&[pair, (WETH, USD, U256::from(1u8), U256::from(3u8))])).is_ok());
+        // bytes after the config, a byte less, and the other venues' encodings of the same terms
+        assert!(swap_terms(&[good.as_ref(), &[0u8; 32][..]].concat()).is_err());
+        assert!(swap_terms(&good[..good.len().saturating_sub(1)]).is_err());
+        assert!(swap_terms(&kernel::one_inch_config(1800, &[pair])).is_err());
+        assert!(swap_terms(&kernel::cow_config(B256::ZERO, 1800, &[pair])).is_err());
+        assert!(one_inch_terms(&good).is_err() && cow_terms(&good).is_err());
+    }
+
+    /// `one_inch_terms` reads what `OneInchLimitOrderDecoder.checkConfig`
+    /// allows, in its one canonical encoding, and nothing else.
+    #[test]
+    fn one_inch_terms_are_read_canonically_or_not_at_all() {
+        let pair = (USD, WETH, U256::from(3u8), U256::from(1u8));
+        let good = kernel::one_inch_config(1800, &[pair]);
+        assert_eq!(one_inch_terms(&good), Ok(OneInchTerms { max_life: 1800, pairs: vec![pair] }));
+        // no lifetime, no pair, too many pairs
+        assert!(one_inch_terms(&kernel::one_inch_config(0, &[pair])).is_err());
+        assert!(one_inch_terms(&kernel::one_inch_config(1800, &[])).is_err());
+        let many: Vec<_> = (0u8..17).map(|i| (USD, Address::repeat_byte(i.saturating_add(1)), U256::from(1u8), U256::from(1u8))).collect();
+        assert!(one_inch_terms(&kernel::one_inch_config(1800, &many)).is_err());
+        assert!(one_inch_terms(&kernel::one_inch_config(1800, &many[..16])).is_ok());
+        // a pair without two tokens, without a price, or twice
+        for bad in [
+            (Address::ZERO, WETH, U256::from(1u8), U256::from(1u8)),
+            (USD, Address::ZERO, U256::from(1u8), U256::from(1u8)),
+            (USD, USD, U256::from(1u8), U256::from(1u8)),
+            (USD, WETH, U256::ZERO, U256::from(1u8)),
+            (USD, WETH, U256::from(1u8), U256::ZERO),
+        ] {
+            assert!(one_inch_terms(&kernel::one_inch_config(1800, &[bad])).is_err(), "{bad:?}");
+        }
+        assert!(one_inch_terms(&kernel::one_inch_config(1800, &[pair, pair])).is_err());
+        // bytes after the config, a byte less, and CoW's encoding of the same terms
+        assert!(one_inch_terms(&[good.as_ref(), &[0u8; 32][..]].concat()).is_err());
+        assert!(one_inch_terms(&good[..good.len().saturating_sub(1)]).is_err());
+        assert!(one_inch_terms(&kernel::cow_config(B256::ZERO, 1800, &[pair])).is_err());
+        assert!(cow_terms(&good).is_err());
     }
 
     #[test]

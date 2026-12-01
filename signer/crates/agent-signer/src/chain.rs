@@ -17,7 +17,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use crate::abi::{
     IDemoCounter, IEntryPoint, IKernel, IKernelFactory, IP256ValidatorView, ISafeNonceAssert, IWhitelistPaymaster,
 };
-use crate::agent::{open_signer, parse32, AgentConfig, Deployments, KeySpec, Role};
+use crate::agent::{open_signer, parse32, AgentConfig, Deployments, KeySpec, Role, VenueKind};
 use crate::bundler::Bundler;
 use crate::kernel::{self, PermissionId};
 
@@ -209,7 +209,8 @@ pub struct VenueOnChain {
     pub place: Address,
     /// Who takes the sell token (CoW: the vault relayer).
     pub spender: Address,
-    /// The EIP-712 domain the venue's orders are signed in.
+    /// The EIP-712 domain the venue's orders are signed in; zero for a
+    /// venue of swaps, which signs nothing.
     pub domain: B256,
 }
 
@@ -336,13 +337,26 @@ impl Session {
                 // budget to whatever spender that code names: a decoder the
                 // deployments file does not list is taken only with its code
                 // hash stated, so that somebody has looked at it.
-                None if dep.cow_swap_decoder != Some(v.decoder) => bail!(
-                    "the venue decoder {} is not the one the deployments file names for this chain (cowSwapDecoder): state its `codeHash` in the config ({code_hash} is at that address now) once you have checked that code",
-                    v.decoder
+                None if v.listed(&dep) != Some(v.decoder) => bail!(
+                    "the venue decoder {} is not the one the deployments file names for this chain ({}): state its `codeHash` in the config ({code_hash} is at that address now) once you have checked that code",
+                    v.decoder,
+                    v.kind.deployments_key()
                 ),
                 None => {}
             }
             let d = crate::abi::IVenueDecoder::new(v.decoder, provider.clone());
+            // The decoder's own word on the owner's terms, before any mandate
+            // is made from them. For 1inch it also asks for code at every
+            // token: the router takes a transfer at an address without code
+            // for done, so an order that buys such a "token" gives the sold
+            // amount away.
+            if let Err(e) = d.checkConfig(v.config()?).call().await {
+                let what = match v.kind {
+                    VenueKind::Rules => "no function or more than eight, a function twice, more than sixteen words, a rule it does not know, two charged words, or a charged token address without code",
+                    VenueKind::Cowswap | VenueKind::OneInch | VenueKind::Uniswap => "a pair without two tokens or a price, a pair twice, no order lifetime, or a token address without code",
+                };
+                bail!("the venue decoder {} refuses this config's terms for it (`checkConfig`): {what} ({e})", v.decoder);
+            }
             let ctx = |what: &str| format!("reading {what}() of the venue decoder {}", v.decoder);
             venues.insert(
                 v.decoder,
@@ -350,7 +364,11 @@ impl Session {
                     code_hash,
                     place: d.venue().call().await.with_context(|| ctx("venue"))?,
                     spender: d.spender().call().await.with_context(|| ctx("spender"))?,
-                    domain: d.domainSeparator().call().await.with_context(|| ctx("domainSeparator"))?,
+                    // a venue of swaps signs nothing: it has no domain
+                    domain: match v.kind {
+                        VenueKind::Uniswap | VenueKind::Rules => B256::ZERO,
+                        VenueKind::Cowswap | VenueKind::OneInch => d.domainSeparator().call().await.with_context(|| ctx("domainSeparator"))?,
+                    },
                 },
             );
         }
@@ -1354,6 +1372,8 @@ impl Session {
         known.extend(old.iter().flat_map(|c| c.policy.venues.iter()));
         let mut decoders: Vec<Address> = known.iter().map(|v| v.decoder).collect();
         decoders.extend(self.dep.cow_swap_decoder);
+        decoders.extend(self.dep.one_inch_limit_order_decoder);
+        decoders.extend(self.dep.swap_router02_decoder);
         decoders.sort();
         decoders.dedup();
         let mut calls = Vec::new();
@@ -1383,7 +1403,7 @@ impl Session {
                 // and the owner is told what could not be looked at.
                 let mut tokens: Vec<Address> = self.cfg.policy.tokens.iter().map(|t| t.token).collect();
                 tokens.extend(old.iter().flat_map(|c| c.policy.tokens.iter().map(|t| t.token)));
-                tokens.extend(known.iter().flat_map(|v| v.pairs.iter().map(|p| p.sell_token)));
+                tokens.extend(known.iter().flat_map(|v| v.sold_tokens()));
                 tokens.sort();
                 tokens.dedup();
                 for token in &tokens {
@@ -1406,11 +1426,11 @@ impl Session {
                     pin.configHash
                 );
             };
-            for pair in &terms.pairs {
-                if taken(&calls, pair.sell_token) {
+            for token in terms.sold_tokens() {
+                if taken(&calls, token) {
                     continue;
                 }
-                calls.push(approve_call(pair.sell_token, spender, U256::ZERO));
+                calls.push(approve_call(token, spender, U256::ZERO));
             }
         }
         Ok(calls)
@@ -1422,14 +1442,14 @@ impl Session {
         let p = &self.cfg.policy;
         for v in &p.venues {
             let spender = self.venues.get(&v.decoder).context("venue not read from the chain")?.spender;
-            for pair in &v.pairs {
-                if legs.iter().any(|l| l.0 == pair.sell_token && l.1 == spender) {
+            for token in v.sold_tokens() {
+                if legs.iter().any(|l| l.0 == token && l.1 == spender) {
                     continue;
                 }
-                let budget = self.cfg.token_budget(pair.sell_token)?.with_context(|| {
-                    format!("the venue sells {}, and `tokens` gives it no limit: the policy registers no order for it", pair.sell_token)
+                let budget = self.cfg.token_budget(token)?.with_context(|| {
+                    format!("the venue sells or charges {token}, and `tokens` gives it no limit: the policy registers nothing for it")
                 })?;
-                legs.push((pair.sell_token, spender, budget));
+                legs.push((token, spender, budget));
             }
         }
         Ok(legs)
@@ -2113,6 +2133,7 @@ mod tests {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let names = [
             "agentPolicy", "p256Validator", "p256RecoveryValidator", "p256Signer", "safeNonceAssert", "whitelistPaymaster", "demoCounter", "cowSwapDecoder",
+            "oneInchLimitOrderDecoder",
         ];
         let mut checked = 0;
         for name in ["agent.base-sepolia.json", "agent.enclave.base-sepolia.json", "agent.tropic01.base-sepolia.json", "agent.window-demo.base-sepolia.json", "agent.x402.base-sepolia.json"] {

@@ -124,13 +124,21 @@ sol! {
         function payeeAllowed(address account, bytes32 id, address token, address payee) external view returns (bool);
     }
 
-    /// A venue's decoder (`CowSwapDecoder`).
+    /// A venue's decoder (`CowSwapDecoder`, `OneInchLimitOrderDecoder`,
+    /// `SwapRouter02Decoder`). `domainSeparator` is of the two that judge
+    /// orders, `swapCall` of the one that judges a swap.
     #[sol(rpc)]
     interface IVenueDecoder {
         function venue() external view returns (address);
         function spender() external view returns (address);
         function domainSeparator() external view returns (bytes32);
         function untouched(address account, bytes calldata order) external view returns (bool);
+        function checkConfig(bytes calldata config) external view returns (bool);
+        function swapCall(address account, bytes calldata order) external view returns (bytes memory);
+        function judge(address account, bytes calldata config, bytes calldata order)
+            external
+            view
+            returns (address sellToken, uint256 mostSold, uint48 notBefore, uint48 validTo, bytes32 digest);
     }
 
     /// AgentPolicy's trading side (issue #80).
