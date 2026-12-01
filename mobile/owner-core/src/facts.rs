@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use alloy_primitives::{address, b256, Address, B256};
 
-use crate::review::{Facts, Native, Token, Venue, VenueKind};
+use crate::review::{Facts, Native, ShapeJudge, Token, Venue, VenueKind};
 
 /// `contracts/deployments/84532.json`, the canonical file. Variants such as
 /// `84532.enclave.json` (a developer's test paymaster) are never embedded.
@@ -91,13 +91,19 @@ pub fn default_gas_cap_wei(chain_id: u64) -> u128 {
     }
 }
 
-/// The current `AgentPolicy`, the same address on both chains: built from
-/// commit `b11adb7cf2dcb2660b4c93c81c62f8945e246706`, with every feature of
-/// the source (payee lists, x402, a budget per period, venues, limits per
-/// ERC-6909 id), and the first with a call a venue's decoder judged (a swap
-/// at a router, a call held to a rule for each argument): the kinds of venue
-/// that judge calls are known to this build only together with it.
-const CURRENT_POLICY: Address = address!("dA16ba0d5C8aC6D5599A444c1e1e3bCD6c97c0C6");
+/// The current `AgentPolicy`, the same address on the three chains: the
+/// divided policy (#251) built from commit
+/// `0359e51a09c18f1e93902587fc8373c4350668da` and deployed on 2026-11-28,
+/// with every feature of the source: payee lists, x402, a budget per period,
+/// venues and calls a venue's decoder judges, limits per ERC-6909 id, shape
+/// judges, a guardian per mandate, and the native token's ERC-20 face.
+const CURRENT_POLICY: Address = address!("B9028D3f62B18c2673e7139D7beCa63Dbd5c9cdF");
+
+/// The instance the current one replaced on Base Sepolia and Sepolia, built
+/// from commit `b11adb7cf2dcb2660b4c93c81c62f8945e246706`: payee lists, x402,
+/// a budget per period, venues, limits per ERC-6909 id; no shape judges, no
+/// guardian, no face.
+const PREVIOUS_POLICY: Address = address!("dA16ba0d5C8aC6D5599A444c1e1e3bCD6c97c0C6");
 
 /// The tokens of `TOKENS` that wrap their chain's native currency: the review
 /// reads `deposit()` and `withdraw(uint256)` there only (issue #213).
@@ -111,25 +117,39 @@ const WRAPPED_NATIVE: &[(u64, Address)] = &[(11155111, address!("fFf9976782d46CC
 /// review refuses to show payees for any module that is not here. The
 /// instance deployed to Base Sepolia on 2026-11-20 was the first; the one of
 /// 2026-11-21 (the storage layout of issue #83) followed it there, and on
-/// Sepolia the second of 2026-11-24. The current instance is the third on
-/// the list, and the anvil harness runs Base Sepolia's deployed code and
+/// Sepolia the second of 2026-11-24, then the instance of 2026-11-27 and the
+/// current one; the anvil harness runs Base Sepolia's deployed code and
 /// follows this list too.
-const PAYEE_POLICIES: &[Address] =
-    &[address!("12b7E79974CC4F4181a40Aa11f9d3170018ae0E2"), address!("2511FF556aa1534676A34F9B715232917e04FE5e"), CURRENT_POLICY];
+const PAYEE_POLICIES: &[Address] = &[
+    address!("12b7E79974CC4F4181a40Aa11f9d3170018ae0E2"),
+    address!("2511FF556aa1534676A34F9B715232917e04FE5e"),
+    PREVIOUS_POLICY,
+    CURRENT_POLICY,
+];
 
 /// `AgentPolicy` instances that hold a budget per period and venues (issue
 /// #80), with a registration held to its period and no refund for an order:
-/// Sepolia's second instance of 2026-11-24, and the current one on both
-/// chains. The two before it on Sepolia are not listed: the one of
+/// Sepolia's second instance of 2026-11-24, the instance of 2026-11-27 and the
+/// current one. The two before it on Sepolia are not listed: the one of
 /// 2026-11-21 let a registration outlive its period, and the first of
 /// 2026-11-24 refunded an order on the venue's word that it was unfilled,
 /// which a filled order's record can be made to say.
-const TRADING_POLICIES: &[Address] = &[address!("2511FF556aa1534676A34F9B715232917e04FE5e"), CURRENT_POLICY];
+const TRADING_POLICIES: &[Address] = &[address!("2511FF556aa1534676A34F9B715232917e04FE5e"), PREVIOUS_POLICY, CURRENT_POLICY];
 
 /// `AgentPolicy` instances that hold limits per id of an ERC-6909 contract
-/// (issue #186): the current one, on both chains, is the first. Without its
-/// entry here the review refuses a mandate with id limits on it.
-const ID_POLICIES: &[Address] = &[CURRENT_POLICY];
+/// (issue #186): the instance of 2026-11-27 was the first, the current one
+/// holds them too. Without its entry here the review refuses a mandate with
+/// id limits on it.
+const ID_POLICIES: &[Address] = &[PREVIOUS_POLICY, CURRENT_POLICY];
+
+/// `AgentPolicy` instances that take shape judges, have a guardian per
+/// mandate and take the native token's ERC-20 face (#251): the divided
+/// policy, current on the three chains, is the first. The review shows a face
+/// only where it is the chain's own (`NATIVE`), so the face's entry holds on
+/// every chain.
+const SHAPE_POLICIES: &[Address] = &[CURRENT_POLICY];
+const GUARDIAN_POLICIES: &[Address] = &[CURRENT_POLICY];
+const FACE_POLICIES: &[Address] = &[CURRENT_POLICY];
 
 /// The venues this build knows, each by its decoder's address and code. CoW Swap:
 /// the decoder built from `contracts/src/venues/CowSwapDecoder.sol` at
@@ -323,6 +343,43 @@ pub fn chains() -> Vec<u64> {
     chains
 }
 
+/// What `SafeShapes` reads, as its `shapes()` answers: `execTransaction` as
+/// a wallet transaction (2) and `multiSend` as a batch (3).
+const SAFE_SHAPES_READS: [([u8; 4], u8); 2] = [([0x6a, 0x76, 0x12, 0x02], 2), ([0x8d, 0x80, 0xff, 0x0a], 3)];
+
+/// The shape judges a build knows (#251), as the venue decoders: the chain,
+/// the judge, its code hash as read from that chain, and the deployments
+/// key that names it. `SafeShapes` from commit
+/// `0359e51a09c18f1e93902587fc8373c4350668da`, at the same address and with
+/// the same code on the three chains (it has no immutables): the hash is the
+/// keccak hash of the code read from each on 2026-11-28.
+const SHAPE_JUDGES: &[(u64, Address, B256, &str)] = &[
+    (84532, SAFE_SHAPES, SAFE_SHAPES_CODE_HASH, "safeShapes"),
+    (11155111, SAFE_SHAPES, SAFE_SHAPES_CODE_HASH, "safeShapes"),
+    (5042002, SAFE_SHAPES, SAFE_SHAPES_CODE_HASH, "safeShapes"),
+];
+const SAFE_SHAPES: Address = address!("d1c99a6756b691F606a7B97AEF4f1cc8A4d700Ad");
+const SAFE_SHAPES_CODE_HASH: B256 = b256!("45e87025657cb7ad918ab843712b72632308a29f59c4853a0f9881b8622bef08");
+
+/// Development builds: the local test chain's Safe judge, at the address and
+/// with the code of the CLI's fixtures, which `scripts/test-fixtures.py`
+/// holds to the build, so that its code hash follows every change of it.
+#[cfg(feature = "test-chains")]
+fn local_safe_shapes(f: &mut Facts) {
+    const CHAIN_CODE: &str = include_str!("../../../signer/crates/agent-signer/tests/fixtures/chain-code.json");
+    let Ok(fixture) = serde_json::from_str::<serde_json::Value>(CHAIN_CODE) else { return };
+    let judge = &fixture["contracts"]["safeShapes"];
+    let address = judge["address"].as_str().and_then(|a| a.parse::<Address>().ok());
+    let code = judge["code"].as_str().and_then(|c| alloy_primitives::hex::decode(c).ok());
+    if let (Some(address), Some(code)) = (address, code) {
+        f.names.insert(address, "SafeShapes".to_string());
+        f.shape_judges.insert(
+            address,
+            ShapeJudge { name: "SafeShapes".to_string(), code_hash: alloy_primitives::keccak256(&code), reads: SAFE_SHAPES_READS.to_vec() },
+        );
+    }
+}
+
 /// The facts for `chain_id`; empty for a chain the build does not know, where
 /// the review then names nothing and refuses what it cannot classify.
 pub fn for_chain(chain_id: u64) -> Facts {
@@ -336,7 +393,11 @@ pub fn for_chain(chain_id: u64) -> Facts {
         // contracts are the same facts there; its paymaster and its tokens
         // are deployed afresh by each test and are not.
         #[cfg(feature = "test-chains")]
-        31337 => from_deployments(BASE_SEPOLIA, chain_id, false),
+        31337 => {
+            let mut f = from_deployments(BASE_SEPOLIA, chain_id, false);
+            local_safe_shapes(&mut f);
+            f
+        }
         _ => Facts::default(),
     }
 }
@@ -372,11 +433,27 @@ fn from_deployments(json: &str, chain_id: u64, canonical: bool) -> Facts {
                 if ID_POLICIES.contains(&addr) {
                     f.id_policy_modules.push(addr);
                 }
+                if SHAPE_POLICIES.contains(&addr) {
+                    f.shape_policy_modules.push(addr);
+                }
+                if GUARDIAN_POLICIES.contains(&addr) {
+                    f.guardian_policy_modules.push(addr);
+                }
+                if FACE_POLICIES.contains(&addr) {
+                    f.face_policy_modules.push(addr);
+                }
                 // The local test chain runs this build's contracts at these addresses
                 // (the CLI's fixtures, held to the build by scripts/test-fixtures.py):
                 // the policy there holds everything the current source does.
                 if chain_id == 31337 {
-                    for list in [&mut f.payee_policy_modules, &mut f.trading_policy_modules, &mut f.id_policy_modules] {
+                    for list in [
+                        &mut f.payee_policy_modules,
+                        &mut f.trading_policy_modules,
+                        &mut f.id_policy_modules,
+                        &mut f.shape_policy_modules,
+                        &mut f.guardian_policy_modules,
+                        &mut f.face_policy_modules,
+                    ] {
                         if !list.contains(&addr) {
                             list.push(addr);
                         }
@@ -404,6 +481,17 @@ fn from_deployments(json: &str, chain_id: u64, canonical: bool) -> Facts {
             f.venues.insert(
                 *decoder,
                 Venue { name: name.to_string(), kind: *kind, code_hash: *code_hash, place: *place, spender: *spender },
+            );
+        }
+        // a shape judge likewise, where the deployments file names it
+        for (_, judge, code_hash, key) in SHAPE_JUDGES.iter().filter(|j| j.0 == chain_id) {
+            if map.get(*key).and_then(|v| v.as_str()).and_then(|s| s.parse::<Address>().ok()) != Some(*judge) {
+                continue;
+            }
+            f.names.insert(*judge, "SafeShapes".to_string());
+            f.shape_judges.insert(
+                *judge,
+                ShapeJudge { name: "SafeShapes".to_string(), code_hash: *code_hash, reads: SAFE_SHAPES_READS.to_vec() },
             );
         }
         for (_, token, symbol, decimals, domain) in TOKENS.iter().filter(|t| t.0 == chain_id) {
@@ -435,6 +523,9 @@ const CONTRACTS: &[(&str, &str, bool)] = &[
     ("cowSwapDecoder", "CoW Swap order decoder", true),
     ("oneInchLimitOrderDecoder", "1inch limit order decoder", true),
     ("swapRouter02Decoder", "Uniswap swap decoder", true),
+    ("safeShapes", "SafeShapes", true),
+    // the policy's install code: the policy runs it by DELEGATECALL, nobody calls it
+    ("policyInstall", "AgentPolicy install code", true),
     // deployed, and not a venue this build reads: a mandate that names it is refused
     ("seaportBidDecoder", "Seaport bid decoder", true),
     // a decoder of rules is one per contract, each under a key of its own
@@ -492,6 +583,24 @@ mod tests {
     /// The table cannot lag the file silently: every key is either named or
     /// listed as not a fact, so a new kind of contract fails here until it
     /// is reviewed.
+    /// #251: the local test chain knows its Safe judge at the fixture's
+    /// address, with the code hash of the fixture's code, so that a Safe
+    /// mandate pinning it is read there. The public test networks know the
+    /// deployed one from `SHAPE_JUDGES` (tested above).
+    #[cfg(feature = "test-chains")]
+    #[test]
+    fn the_local_chain_knows_its_safe_judge() {
+        let fixture: serde_json::Value =
+            serde_json::from_str(include_str!("../../../signer/crates/agent-signer/tests/fixtures/chain-code.json")).unwrap();
+        let address: Address = fixture["contracts"]["safeShapes"]["address"].as_str().unwrap().parse().unwrap();
+        let code = alloy_primitives::hex::decode(fixture["contracts"]["safeShapes"]["code"].as_str().unwrap()).unwrap();
+        let local = for_chain(31337);
+        let judge = &local.shape_judges[&address];
+        assert_eq!(judge.code_hash, alloy_primitives::keccak256(&code));
+        assert_eq!(judge.reads, SAFE_SHAPES_READS.to_vec());
+        assert_eq!(local.shape_judges.len(), 1);
+    }
+
     #[test]
     fn every_key_of_the_embedded_file_is_accounted_for() {
         for (file, chain) in [(BASE_SEPOLIA, 84532), (SEPOLIA, 11155111), (ARC_TESTNET, 5042002)] {
@@ -508,13 +617,13 @@ mod tests {
     }
 
     /// Sepolia: the current policy, CoW's venue and the two tokens of the
-    /// first orders. The three earlier policy instances there are named as
+    /// first orders. The earlier policy instances there are named as
     /// superseded and read no mandate, and so is the first decoder.
     #[test]
     fn sepolia() {
         let f = for_chain(11155111);
         assert!(chains().contains(&11155111));
-        let policy = address!("dA16ba0d5C8aC6D5599A444c1e1e3bCD6c97c0C6");
+        let policy = address!("B9028D3f62B18c2673e7139D7beCa63Dbd5c9cdF");
         assert_eq!(f.names[&policy], "AgentPolicy");
         assert_eq!((&f.policy_modules, &f.payee_policy_modules, &f.trading_policy_modules), (&vec![policy], &vec![policy], &vec![policy]));
         let first = address!("5Cfa68d42e4245c9Ba71e6103D4E2D99F3E40b42");
@@ -685,6 +794,49 @@ mod tests {
             crate::review::EnrolledAccount::new(5042002, Address::ZERO, Address::ZERO).gas_cap_wei,
             3_000_000_000_000_000_000
         );
+    }
+
+    /// The divided policy of 2026-11-28 (#251) on the three chains: the same
+    /// address, the one module the review reads, and the first that takes
+    /// shape judges, a guardian and the native face; `SafeShapes` known with
+    /// the code hash read from each chain; the install code named and never a
+    /// module; the instance it replaced named as superseded and read by
+    /// nothing.
+    #[test]
+    fn the_divided_policy_and_its_judge_are_known_on_the_three_chains() {
+        let policy = address!("B9028D3f62B18c2673e7139D7beCa63Dbd5c9cdF");
+        let install = address!("4Ff335c1811c6cDfF6CA228f3C438175B2985218");
+        let judge = address!("d1c99a6756b691F606a7B97AEF4f1cc8A4d700Ad");
+        let replaced = address!("dA16ba0d5C8aC6D5599A444c1e1e3bCD6c97c0C6");
+        for (chain, replaced_name) in
+            [(84532, "AgentPolicy v13 (superseded)"), (11155111, "AgentPolicy v6 (superseded)"), (5042002, "AgentPolicy v1 (superseded)")]
+        {
+            let f = for_chain(chain);
+            assert_eq!(f.names[&policy], "AgentPolicy", "{chain}");
+            for list in [
+                &f.policy_modules,
+                &f.payee_policy_modules,
+                &f.trading_policy_modules,
+                &f.id_policy_modules,
+                &f.shape_policy_modules,
+                &f.guardian_policy_modules,
+                &f.face_policy_modules,
+            ] {
+                assert_eq!(list, &vec![policy], "{chain}");
+            }
+            assert_eq!(f.names[&judge], "SafeShapes", "{chain}");
+            let j = &f.shape_judges[&judge];
+            assert_eq!(j.code_hash, b256!("45e87025657cb7ad918ab843712b72632308a29f59c4853a0f9881b8622bef08"), "{chain}");
+            assert_eq!(j.reads, SAFE_SHAPES_READS.to_vec(), "{chain}");
+            assert_eq!(f.shape_judges.len(), 1, "{chain}");
+            assert_eq!(f.names[&install], "AgentPolicy install code", "{chain}");
+            assert_eq!(f.names[&replaced], replaced_name, "{chain}");
+        }
+        // a judge the deployments file does not name at that address is not known
+        let mut other = BTreeMap::new();
+        other.insert("safeShapes".to_string(), serde_json::json!("0x0000000000000000000000000000000000000001"));
+        let f = from_deployments(&serde_json::to_string(&other).unwrap(), 84532, true);
+        assert!(f.shape_judges.is_empty());
     }
 
     /// Sepolia's two decoders of rules of 2026-11-27 for a live run of two
@@ -878,7 +1030,7 @@ mod tests {
     #[test]
     fn base_sepolia() {
         let f = for_chain(84532);
-        let policy = address!("dA16ba0d5C8aC6D5599A444c1e1e3bCD6c97c0C6");
+        let policy = address!("B9028D3f62B18c2673e7139D7beCa63Dbd5c9cdF");
         let signer = address!("d88d25Ca3e042A28893781935756ee90Bc2d2769");
         assert_eq!(f.names[&policy], "AgentPolicy");
         assert_eq!((&f.policy_modules, &f.signer_modules), (&vec![policy], &vec![signer]), "the current policy and signer only, each in its slot");
@@ -915,6 +1067,12 @@ mod tests {
         assert_eq!(f.names[&v12], "AgentPolicy v12 (superseded)");
         for list in [&f.policy_modules, &f.payee_policy_modules, &f.trading_policy_modules, &f.id_policy_modules] {
             assert!(!list.contains(&v12));
+        }
+        // the instance of b11adb7, replaced by the divided policy: named, and read by nothing
+        let v13 = address!("dA16ba0d5C8aC6D5599A444c1e1e3bCD6c97c0C6");
+        assert_eq!(f.names[&v13], "AgentPolicy v13 (superseded)");
+        for list in [&f.policy_modules, &f.payee_policy_modules, &f.trading_policy_modules, &f.id_policy_modules] {
+            assert!(!list.contains(&v13));
         }
         assert_eq!(f.payee_policy_modules, vec![policy]);
         assert_eq!(f.names[&address!("68544284bfDbbd6bDB9F6A1D80D05C387015daA9")], "P256Signer v1 (superseded)");

@@ -46,6 +46,10 @@ pub struct Deployments {
     /// The SafeNonceAssert AgentPolicy pairs every Safe transaction with.
     #[serde(default)]
     pub safe_nonce_assert: Option<Address>,
+    /// The shape judge that reads a Safe's transactions and batches (#251):
+    /// a mandate with either on its allow-list pins it.
+    #[serde(default)]
+    pub safe_shapes: Option<Address>,
     /// The P256Validator instance that holds a cold recovery key.
     #[serde(default)]
     pub p256_recovery_validator: Option<Address>,
@@ -231,6 +235,20 @@ pub struct PolicyConfig {
     /// else. Needs an `AgentPolicy` that knows them.
     #[serde(default)]
     pub token_ids: Vec<TokenIdEntry>,
+    /// The ERC-20 that moves the native balance, where there is one (Arc's
+    /// USDC, #251): what its token limit charges counts against the native
+    /// limits too, one budget for both. Must be one of `tokens`. Needs an
+    /// `AgentPolicy` that takes it.
+    #[serde(default)]
+    pub native_face: Option<NativeFaceEntry>,
+}
+
+/// The native token's ERC-20 face: the token and its decimals.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NativeFaceEntry {
+    pub token: Address,
+    pub decimals: u8,
 }
 
 /// A limit for one id of an ERC-6909 contract. An id has no payee list and
@@ -635,6 +653,17 @@ impl AgentConfig {
             })
             .collect::<Result<Vec<_>>>()?;
         Ok(owner_core::kernel::Trading { period: self.policy.period, venues, ids: self.token_ids()? })
+    }
+
+    /// Whether the mandate lists a Safe transaction or a batch, which the
+    /// policy admits only with the shape judge that reads it pinned (#251).
+    pub fn allows_safe(&self) -> bool {
+        self.policy.allow.iter().any(|e| {
+            // with or without `0x`, as the allow-list itself is read
+            let s = e.selector.to_ascii_lowercase();
+            let s = s.trim_start_matches("0x");
+            s == "6a761202" || s == "8d80ff0a"
+        })
     }
 
     /// The limits per token id as the policy takes them: `(contract, id,

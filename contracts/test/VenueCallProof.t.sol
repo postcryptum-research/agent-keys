@@ -67,7 +67,8 @@ contract VenueCallProof {
     address internal place;
     Answers internal decoder;
 
-    address internal constant NONCE_ASSERT = 0xC14AbFF54D40f4DAf665391E0B7079bd53EB8279;
+    // the address the policy is built with for its Safe nonce assertion; the harness only names it
+    address internal constant NONCE_ASSERT = address(0xA55E);
     bytes32 internal constant ID = bytes32(bytes4(0x76656e75));
     bytes internal constant CONFIG = "the owner's config";
     bytes internal constant CALL = hex"18178358";

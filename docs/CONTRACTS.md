@@ -12,8 +12,8 @@ versioned names. Each contract answers `VERSION()`: 0.1.0 for every
 contract in development, until the commit given to the first external
 audit or deployed first to a mainnet is tagged; from then on a change to a
 contract's bytecode raises it (house rule 9). The instances listed are as
-commit `e48b93e001f34f460bd4845d231b8e0ee5d26ad6` builds them, every contract at
-0.1.0, and Sepolia has them at the same addresses
+commit `0359e51a09c18f1e93902587fc8373c4350668da` builds them, every contract at
+0.1.0, and Sepolia and Arc testnet have them at the same addresses
 ([`docs/DEPLOYMENTS.md`](DEPLOYMENTS.md)).
 
 | Contract | What it is | Who calls it | Base Sepolia |
@@ -21,9 +21,14 @@ commit `e48b93e001f34f460bd4845d231b8e0ee5d26ad6` builds them, every contract at
 | `P256Validator` | the owner key, as the account's root | Kernel, from the account | `0x9b6f7A83e10F3360af6B34F672c0AC5295f72d63` |
 | `P256RecoveryValidator` | the recovery key, granted only `changeRootValidator` | Kernel, from the account | `0xb7a06e6c7B5cC9852578EF89f38d161C31218047` |
 | `P256Signer` | the agent key, as one Kernel permission | Kernel, from the account | `0xd88d25Ca3e042A28893781935756ee90Bc2d2769` |
-| `AgentPolicy` | the agent's mandate, as that permission's policy | Kernel, from the account; the account, for x402 and orders | `0xdA16ba0d5C8aC6D5599A444c1e1e3bCD6c97c0C6` |
+| `AgentPolicy` | the agent's mandate, as that permission's policy | Kernel, from the account; the account, for x402 and orders | `0xB9028D3f62B18c2673e7139D7beCa63Dbd5c9cdF` |
 | `P256Point` | the on-curve check (library) | the key modules, at install | none: compiled into them |
 | `SafeNonceAssert` | the replay guard of an agent's Safe transaction | the account, in a batch | `0x29f600cBcdC5221a63bD5c88F4a75E20c5CBe219` |
+| `IShapeJudge` | what a shape judge is to the policy (interface, #251) | the policy; `PolicyInstall` | none: an interface |
+| `SafeShapes` | the shape judge for Safes: where the calls inside a Safe transaction and a `multiSend` batch lie (#251) | the policy, in validation; `PolicyInstall`, at install | `0xd1c99a6756b691F606a7B97AEF4f1cc8A4d700Ad` |
+| `PolicyStorage` | the policy's storage, one layout (library) | the policy and its fixed parts | none: compiled into them |
+| `PolicyRules` | the keys and rules the policy's validation and its install share (library) | the policy and `PolicyInstall` | none: compiled into them |
+| `PolicyInstall` | the install of a mandate, as fixed code of the policy (#251) | the policy, by DELEGATECALL, in the owner's operation | `0x4Ff335c1811c6cDfF6CA228f3C438175B2985218`: created by the policy's constructor, at its CREATE address |
 | `WhitelistPaymaster` | a gas sponsor with a budget per account | the EntryPoint; its owner | `0x657792557C1D40f2Da031FD7aB277078D2c0a4cb` |
 | `IVenueDecoder` | what a trading venue is to the policy (interface) | the policy; the owner's tools | none: an interface |
 | `CowSwapDecoder` | CoW Protocol's orders under that interface | the policy; the owner's tools | `0x42F62bF7134F5eF6d46d4BC07d806E77D1Df641a` |
@@ -224,27 +229,44 @@ source].
   `x402Reclaim`, by the agent (with `(agentPolicy, x402Reclaim)` on its
   allow-list) or the owner [V source; `docs/AGENT_CONFIG.md`].
 
-**State per account.** [V source; the slots from `forge inspect AgentPolicy
-storageLayout`]
+**State per account.** [V source: `PolicyStorage.Layout`]
 
-- `_configs[id][account]`: a permission's `Config`, in three slots:
+- `configs[id][account]`: a permission's `Config`, in three slots:
   (`validUntil`, 0 meaning not installed; `epoch`; `maxValuePerOp`),
   (`budget`; `spent`), (`validAfter`; `period`; `periodSeen`).
 - `usedIds[account]`: how many of the account's permissions have a mandate
   here.
 - Keyed by the mandate, `m = keccak256(id, epoch)`, one installation of a
-  permission: the allow-list `_allowed[keccak256(m, target, selector)]`;
-  the token limits `_tokens[keccak256(m, token)]` (`TokenLimit`, three
-  slots); the payee lists `_payees[keccak256(m, token, payee)]`; the
-  registered x402 authorizations and orders `_x402[keccak256(m, digest)]`
+  permission: the allow-list `allowed[keccak256(m, target, selector)]`,
+  whose value is the call's kind (0 not allowed, 1 a plain call, 2 a
+  wallet transaction and 3 a batch, read by the mandate's shape judge for
+  the selector, #251); the shape judges `shapes[keccak256(m, selector)]`
+  (`ShapePin`: the judge, its role and who paused it, one slot); the
+  selectors each judge was pinned for, packed in one word
+  (`judgeSelectors[keccak256(m, judge)]`); the native token's ERC-20
+  face `nativeFaces[m]` (`NativeFacePin`: the token and 18 minus its
+  decimals, one slot), with the flag `Config.nativeFace`, which validation
+  reads in a slot it reads already; the guardian
+  `guardians[keccak256(m)]` and who paused a module
+  `modulePaused[keccak256(m, module)]`, read in validation for a venue
+  decoder, and the same per venue tag `venueTagPaused[venueTag(m,
+  decoder)]`, read by `checkSignaturePolicy` for an order (#251, decision 2);
+  the token limits `tokens[keccak256(m, token)]` (`TokenLimit`, three
+  slots); the payee lists `payees[keccak256(m, token, payee)]`; the
+  registered x402 authorizations and orders `x402[keccak256(m, digest)]`
   (`Pending`, two slots) and the window each was charged in,
-  `_chargedIn[keccak256(m, digest)]`; the window each token's count is in,
-  `_tokenPeriod[keccak256(m, token)]`; the venues
-  `_venues[keccak256(m, decoder)]` (`VenuePin`, two slots).
-- `_venuePlaces[place][account]`: every venue's own contract, decoder and
+  `chargedIn[keccak256(m, digest)]`; the window each token's count is in,
+  `tokenPeriod[keccak256(m, token)]`; the venues
+  `venues[keccak256(m, decoder)]` (`VenuePin`, two slots).
+- `venuePlaces[place][account]`: every venue's own contract, decoder and
   spender the account has pinned in any mandate; never cleared.
 
-In every mapping the account is the innermost key, so each slot is
+These mappings are the members of one layout, `PolicyStorage.Layout`
+(`contracts/src/policy/PolicyStorage.sol`), so that the fixed code the
+policy reaches by DELEGATECALL (#251) reads and writes the same storage
+without inheritance. The layout sits at slot 0, and each mapping keeps the
+slot it had as a state variable. In every mapping the account is the
+innermost key, so each slot is
 `keccak256(account ‖ x) + n` with `n` at most 2: storage ERC-7562 lets the
 account's validation read and write. With the account outermost the same
 data would sit in slots a rule-enforcing bundler refuses (#83) [V source;
@@ -258,7 +280,7 @@ window, the call a decoder judged in the leg before), are kept in
 transient storage, in the account's slots too [V source;
 `test_senderStorage_transientTotalsAreInTheAccountsSlots`].
 
-**Install data.** `bytes32(id) ‖ abi.encode(...)` in one of four forms,
+**Install data.** `bytes32(id) ‖ abi.encode(...)` in one of six forms,
 told apart by the first word, the offset of `targets`; a mandate is
 encoded in the shortest form that holds it [V source]:
 
@@ -268,12 +290,14 @@ encoded in the shortest form that holds it [V source]:
 | eight | the seven, then `TokenPayees[] payees`, not empty | payee lists |
 | ten | the eight (`payees` may be empty), then `uint32 period, Venue[] venues` | a budget per period, with venues or without |
 | eleven | the ten (`period` may be 0 when there are no venues), then `IdCap[] ids`, not empty | limits per id of an ERC-6909 contract (#186) |
+| twelve | the eleven (`ids` may be empty), then `ShapeJudge[] shapes`, not empty | a Safe transaction or a batch on the allow-list: each needs the shape judge that reads it (#251) |
+| fourteen | the twelve (`shapes` may be empty), then `NativeFace face` inline: an ERC-20 that moves the native balance, one of the mandate's limited tokens, and its decimals (at most 18) | on a chain whose gas token is also an ERC-20 (Arc's USDC): what that token's limit charges counts against the native limits too, one budget (#251) |
 
 `TokenCap` is `(token, maxPerOp, budget, domainSeparator)`, the token's
 EIP-712 domain separator non-zero to allow x402 payments in it;
 `TokenPayees` is `(token, payees)`; `Venue` is `(decoder, codeHash,
-configHash)`; `IdCap` is `(token, id, maxPerOp, budget)`. A first word
-that is none of the four is refused. The
+configHash)`; `IdCap` is `(token, id, maxPerOp, budget)`; `ShapeJudge`
+is `(judge, codeHash)`; `NativeFace` is `(token, decimals)`, two words inline. A first word that is none of the six is refused. The
 contract decodes as loosely as `abi.decode` does; that the owner sees
 exactly what is installed rests on the reviewing app, which accepts
 canonical encodings only [V source].
@@ -284,7 +308,45 @@ canonical encodings only [V source].
   the id has one for the account, `UnknownEntryPoint` if the account does
   not answer `entrypoint()`, `ForbiddenTarget` for an entry no agent may
   have, `InvalidConfig` for malformed data or a broken rule. Emits
-  `AgentPolicySet(account, id, validUntil, maxValuePerOp, budget)`.
+  `AgentPolicySet(account, id, validUntil, maxValuePerOp, budget)`. The
+  code that does it is `PolicyInstall` (below), which the policy runs by
+  DELEGATECALL on its own storage; the errors and the event are the
+  policy's, with the same signatures.
+- `nativeFace(account, id)`: the native token's ERC-20 face the current
+  mandate names, `(token, decimals)`, or zero. Where one is named,
+  `checkUserOpPolicy` adds what the mandate's limit of that token charged
+  in the operation, scaled to 18 decimals, to the native value: it counts
+  against `maxValuePerOp` and the native budget with the value sent and the
+  gas (`test_face_*`). A reclaimed x402 payment returns its charge to the
+  token's budget only.
+- `setGuardian(id, guardian)`: from the account (the owner's step), names
+  the guardian of the permission's current mandate, or zero for none;
+  reverts `NotInitialized` if the id has no mandate. Emits
+  `GuardianSet(account, id, guardian)`. `guardian(account, id)` reads it.
+- `pause(account, id, module, paused)`: from the mandate's guardian or the
+  account, pauses one module of the mandate, a shape judge (each of its
+  pins, found from the selectors recorded at install, without calling the
+  judge) or a venue decoder, or lifts the pause. A pause holds the caller's
+  bit, the owner's or the guardian's: the owner's lift clears both, the
+  guardian's its own only, so the guardian never lifts what the owner
+  paused (`test_guardian_neverLiftsTheOwnersPause`). While either bit is
+  set, validation refuses the module's calls and the rest of the mandate
+  runs. A venue's pause reaches its orders registered before it: the
+  record of an order (`Pending.venueTag`) names its venue by tag, the pause
+  writes the tag's flags (`venueTagPaused`), and `checkSignaturePolicy`
+  vouches for no order whose venue is paused, until the pause is lifted
+  (`test_order_aPauseReachesTheOrdersRegisteredBeforeIt`). The tag is the
+  low 80 bits of the venue's pause key with the lowest bit set (79 bits of
+  entropy); two tags that met would refuse each other's orders, never admit
+  one. Reverts
+  `NotTheGuardian` for anyone else, `NotAModule` for an address that is
+  none of the mandate's modules. Emits `ModulePaused(account, id, module,
+  paused)` (#251, decision 2; `test_guardian_*`,
+  `test_order_aPausedVenueIsRefusedUntilThePauseIsLifted`). Both run in
+  `PolicyInstall`, by DELEGATECALL. `paused(account, id, module)` reads
+  whether a module of the mandate is paused. The CLI's `permission
+  guardian` and `permission pause` send them from the account; the owner's
+  phone reads both ([`AGENT_CONFIG.md`](AGENT_CONFIG.md)).
 - `onUninstall(bytes32(id) ‖ …)`: sets `validUntil` and `validAfter` to 0,
   moves the epoch on, decrements `usedIds`; reverts `NotInitialized` if
   the id has no mandate. The venue places stay.
@@ -311,7 +373,9 @@ canonical encodings only [V source].
   `tokenLimit(account, id, token)`, `idAsset(token, tokenId)` (the key an
   ERC-6909 id's limit is read under: `tokenLimit(account, id,
   idAsset(token, tokenId))`), `payeeAllowed(account, id, token,
-  payee)`, `x402Pending(account, id, digest)`, `venue(account, id,
+  payee)`, `x402Pending(account, id, digest)` (four words since #259:
+  `value`, `validBefore`, `venueTag`, `token`; a reader of the first word
+  only, as the CLI is, is unaffected), `venue(account, id,
   decoder)`, `venuePlace(account, place)`, `usedIds(account)`,
   `isModuleType(t)` (true only for `MODULE_TYPE_POLICY`) and
   `isInitialized(account)`; the constants `SAFE_EXEC_TRANSACTION`,
@@ -408,9 +472,11 @@ which refuses the operation all the same [I].
   payee list and no x402: the agent picks the receiver and the spender.
   An id's limit is kept as a token's, under a key made of the contract
   and the id (the low 160 bits of a tagged hash; `idAsset`). The
-  contract's runtime size is 24,437 bytes of the 24,576 a
-  contract may have, with the calls through a decoder (below) in it
-  [V `forge build --sizes`, 2026-11-27]: the next change has 139 bytes
+  contract's runtime size is 19,554 bytes of the 24,576 a
+  contract may have, with the calls through a decoder (below) in it, the
+  reading of Safe transactions in the `SafeShapes` judge and the install in
+  `PolicyInstall` [V `forge build --sizes`, 2026-11-28]: the next change
+  has 5,022 bytes
   ([#224](https://github.com/postcryptum-research/agent-keys/issues/224)).
   An approval is charged like a transfer; what the spender later pulls is
   not seen.
@@ -615,6 +681,10 @@ which refuses the operation all the same [I].
   `test_safe_refusesDelegatecallRefundsAndNesting`,
   `test_trading_aVenuePlaceIsNoLongerASafesBatcher`,
   `test_batch_everyLegIsJudged`).
+  The Safe transaction and the batch are read by the `SafeShapes` judge
+  (below), which says where the calls inside them lie; the policy slices
+  its own calldata at those positions, only within it, and judges each
+  call itself (`test_safe_aJudgesPositionsOutsideTheCalldataAreRefused`).
 - *A permission with an execution hook.* Kernel requires such a
   permission's `callData` to be `executeUserOp`'s selector followed by the
   `execute(...)` call, and runs that call as it is (`Kernel.sol:264-271`,
@@ -626,15 +696,24 @@ which refuses the operation all the same [I].
   the CLI builds the plain form only; a hook needs those two, not a new
   policy.
 
-**Instances.** The current one, `0xdA16ba0d5C8aC6D5599A444c1e1e3bCD6c97c0C6`,
-is `agentPolicy` on both chains: built from commit
-`b11adb7cf2dcb2660b4c93c81c62f8945e246706`, with every rule of this
-section, periods, venues, a call a venue's decoder judged (#222) and the
-venue's spender as a place (#149) [V
+**Instances.** The current one, `0xB9028D3f62B18c2673e7139D7beCa63Dbd5c9cdF`,
+is `agentPolicy` on the three chains: the divided policy (#251), built
+from commit `0359e51a09c18f1e93902587fc8373c4350668da` and deployed on
+2026-11-28, with every rule of this section, its install in
+`PolicyInstall` at `0x4Ff335c1811c6cDfF6CA228f3C438175B2985218` [V
 `contracts/deployments/84532.json`, `contracts/deployments/11155111.json`,
-`docs/DEPLOYMENTS.md`]. The instances it replaced stay recorded, each with
-the commit named in `docs/DEPLOYMENTS.md`; master's source no longer builds
-them.
+`contracts/deployments/5042002.json`, `docs/DEPLOYMENTS.md`]. The
+instances it replaced stay recorded, each with the commit named in
+`docs/DEPLOYMENTS.md`.
+
+- On the three chains: `0xdA16ba0d5C8aC6D5599A444c1e1e3bCD6c97c0C6`
+  (`agentPolicyV13` on Base Sepolia, `agentPolicyV6` on Sepolia,
+  `agentPolicyV1` on Arc testnet), built from
+  `b11adb7cf2dcb2660b4c93c81c62f8945e246706`: the whole policy, with
+  periods, venues, a call a venue's decoder judged (#222) and the venue's
+  spender as a place (#149); no shape judges, no guardian, no one budget,
+  and gas past the native budget through a paymaster field naming the zero
+  address (#244).
 
 - Sepolia: `0x2511FF556aa1534676A34F9B715232917e04FE5e` (`agentPolicyV3` in
   `contracts/deployments/11155111.json`; before it, `agentPolicyV1` and
@@ -665,6 +744,134 @@ the check accepts them, while the modules read `x == 0` as "no key", so such
 a key would install and then verify nothing [V source; b's Legendre symbol
 modulo p computed as 1]. A key made in a chip is one of them with a chance
 of about 2^-255 [I].
+
+## SafeShapes
+
+`contracts/src/judges/SafeShapes.sol`. The shape judge for Safes, the first
+of the division of `AgentPolicy` (#251), and the interface it implements,
+`IShapeJudge` (`contracts/src/judges/IShapeJudge.sol`): a contract without
+state that reads a
+`Safe.execTransaction` call and a `multiSend` batch and says where the
+calls inside them lie, as positions in the bytes it was given. It reads
+the words the Safe and `MultiSendCallOnly` read, the way they read them:
+the head words of `execTransaction`, which must ask for no refund
+(`safeTxGas`, `baseGas` and `gasPrice` 0) and carry whole address words;
+and the packed legs of a batch, CALL legs only, at least one.
+
+**Pinned per mandate.** A mandate with a Safe transaction or a batch on
+its allow-list pins the judge in the twelve-word form, by address and code
+hash. Its `shapes()` answers the selectors it reads and their roles:
+`execTransaction` as a wallet transaction, `multiSend` as a batch: eight at
+most, none of them a selector the policy owns (no data, the token
+functions it meters, its own entry points), and the judge's selectors are
+recorded so that `pause` never calls it. Install
+pins each selector to it, once per mandate, and writes each such
+allow-list entry with its kind. A Safe transaction or a batch without its
+judge is refused at install
+(`test_shapes_aSafeTransactionOrABatchWithoutItsJudgeIsRefused`); one
+written into storage as a plain entry is refused at validation
+(`test_shapes_aSafeTransactionAsAPlainEntryIsRefusedAtValidation`). The
+policy knows no judge of its own: each mandate reads its Safe transactions
+with the judge it pinned (`test_shapes_eachMandateUsesTheJudgeItPinned`).
+Code at an address with code cannot change after (EIP-6780), so the code
+hash is checked at install and not at every operation; the one exception,
+a contract created, pinned and destroyed within one transaction, needs a
+SELFDESTRUCT in the code the owner reviewed.
+
+**What the policy trusts.** It bounds the positions a judge answers to its
+own calldata, and takes the judge's word on each call's target, value and
+kind: a judge is trusted as the owner pins it. A judge that reverts makes
+validation revert, a refusal for the mandate that pinned it. A wallet
+transaction is paired with the Safe's nonce guard (`SafeNonceAssert`); a
+judge for another kind of wallet would need a guard of its own, which is
+not built.
+
+**Who calls it, and when.** `AgentPolicy`, with a static call to
+`read(selector, data)`, in the validation phase; `PolicyInstall`, with
+`shapes()`, at install. It reads no storage and no clock (ERC-7562), and it
+does not revert on what it is given: what it cannot read is answered
+`ok == false` (`testFuzz_theJudgeDoesNotRevert`).
+
+**What it holds.** That its positions slice out exactly the inner call and
+the legs Solidity's decoder reads from any well-formed encoding
+(`testFuzz_aSafeTransactionIsReadAsTheSafeDecodesIt`,
+`testFuzz_aBatchIsReadLegByLeg`), and that a refund, a gas figure for the
+Safe's own call, a dirty address word, data outside the calldata, a
+DELEGATECALL leg, a cut leg and an empty batch are refused
+(`contracts/test/SafeShapes.t.sol`).
+
+**What it costs** [V `test_measure_validationGas_*` in
+`contracts/test/AgentPermission.t.sol`, 2026-11-28], against the policy
+before the division: validation of a Safe transaction costs 5,286 gas more
+(47,989), and of a Safe `multiSend` of two legs 13,045 more (73,258): for
+each judge read, the read of its pin, a cold static call, the copy of the
+calldata into it and the judge's own reading. A plain call and a token
+transfer cost 161 more, 150 of it the check for a native face. The judge reads each word
+with one calldata load, which costs about half of reading it through a
+calldata slice: the batch's legs cost about 2,300 gas each to read, from
+4,350 [V `testFuzz_theWordReadsAnswerAsTheSlicesDid` holds the answers to
+the slice reading's, 2026-11-28]. A judge that read a wallet transaction
+and its batch in one call would save about 3,000 more [V, measured by
+reading the batch twice, 2026-11-28]; not done.
+
+**On a chain** [V Base Sepolia, 2026-11-28; each receipt read afterwards].
+A Safe 1.3.0, `0x99Cf13c58e1338d3517c83ea3304DF81d31C6612`, owned 1-of-1
+by the account `0xae7b1a3f214d27C55129896CD92B742C311C8BC8`, without
+modules or a guard, created through the canonical factory
+[`0xc2f2dfc3d22522afb58c0f270af2f1de0f07f3341d43c95dc17eba2c42ea879f`](https://sepolia.basescan.org/tx/0xc2f2dfc3d22522afb58c0f270af2f1de0f07f3341d43c95dc17eba2c42ea879f).
+The account's owner key moved its mandate to one that also allows that
+Safe's `execTransaction`, and the CLI pinned this judge by its code hash
+(permission `0x61726335` removed, `0x61726336` installed):
+[`0xa40e4c596298284fe9f43b245451ab48f6ebb4592139e5fe4ed5176b2f7c8643`](https://sepolia.basescan.org/tx/0xa40e4c596298284fe9f43b245451ab48f6ebb4592139e5fe4ed5176b2f7c8643).
+The agent's operations were signed by its key, paid by the account and
+relayed by the CLI's own `handleOps`; a refusal below sent nothing.
+
+| Step | Result |
+|---|---|
+| The agent increments the demo counter through the Safe | [`0x3ba3a5c815e1ab6dca07279b664b320586eb71becb59534fc17848ccca2e0b29`](https://sepolia.basescan.org/tx/0x3ba3a5c815e1ab6dca07279b664b320586eb71becb59534fc17848ccca2e0b29): counter 3 to 4, Safe nonce 0 to 1 |
+| The agent calls the Safe's `addOwnerWithThreshold` through the Safe | refused in validation (`AA23`, Kernel's `PolicyFailed(0)`): the inner call is not on the allow-list |
+| The owner names a guardian for the mandate, the gas wallet `0x52370eE170c0E2767B32687166791973a0dE7966` | [`0x693dc7093be3c3e06b940b26c86e78d5d4cd8284bf7f3f5a46197afea27163b8`](https://sepolia.basescan.org/tx/0x693dc7093be3c3e06b940b26c86e78d5d4cd8284bf7f3f5a46197afea27163b8) |
+| The guardian pauses this judge in the mandate | [`0x1639ca3409d4387993eb53150ba363c67fc7446141d151ddbdbade72a5b88b56`](https://sepolia.basescan.org/tx/0x1639ca3409d4387993eb53150ba363c67fc7446141d151ddbdbade72a5b88b56) |
+| The agent increments the counter through the Safe | refused in validation (`PolicyFailed(0)`): the judge is paused |
+| The agent increments the counter as a plain call | [`0x317db7bca7d4773444125be41d152163ec8b7fd21ab8d8b8cef8303f76c0e6ab`](https://sepolia.basescan.org/tx/0x317db7bca7d4773444125be41d152163ec8b7fd21ab8d8b8cef8303f76c0e6ab): counter 5; the rest of the mandate runs |
+| The guardian lifts its pause | [`0x6b356bbf9f376bae72597cbd524e6b25d2ba196264758f027c40551d2643890b`](https://sepolia.basescan.org/tx/0x6b356bbf9f376bae72597cbd524e6b25d2ba196264758f027c40551d2643890b) |
+| The agent increments the counter through the Safe | [`0x84ab9ccc80ba580269c67076a758a93b916add54a1f9570dc91f8ecbb42ec8f2`](https://sepolia.basescan.org/tx/0x84ab9ccc80ba580269c67076a758a93b916add54a1f9570dc91f8ecbb42ec8f2): counter 6, Safe nonce 2 |
+
+Through a public bundler the CLI refused to sign: the bundler's
+`preVerificationGas` (334,758) was above the CLI's ceiling (200,000), as
+Base's figure carries the cost of the operation's data on L1;
+`bundlerPreVerificationFactor` in the config widens that ceiling
+([`AGENT_CONFIG.md`](AGENT_CONFIG.md)).
+
+## PolicyInstall
+
+`contracts/src/policy/PolicyInstall.sol`. The install of a mandate, moved
+out of `AgentPolicy` (#251): the decoding of the five forms of install
+data, the shape judges and their selectors, the allow-list with each
+entry's kind and its forbidden targets, the token limits, the payee lists,
+the period and venues, the id limits, and the rules that tie them
+together. Its code is what `AgentPolicy`'s was, reading the mandate's
+keys through `PolicyRules` and its storage through `PolicyStorage`.
+
+**Who calls it, and when.** `AgentPolicy`, from `onInstall`, and from `setGuardian` and `pause` (#251, decision 2), by
+DELEGATECALL: in the execution phase of the owner's operation, or in the
+validation of an account's first operation, whose `initCode` installs its
+first mandate through a staked factory; there it touches only the account's
+slots of the policy and calls code by STATICCALL alone. The account stays the caller and
+the policy's storage is what it writes. The policy creates it in its
+constructor and holds its address as `INSTALL`, so the two are always a
+pair; its address is the policy's CREATE address with nonce 1. Called
+directly it writes its own storage, which installs no mandate anyone reads
+(`test_install_theInstallCodeWritesThePolicysStorageOnlyThroughThePolicy`).
+
+**What it costs** [V `test_measure_installGas`, `forge build --sizes`,
+2026-11-28], against the policy before the division: `AgentPolicy` is
+4,883 bytes smaller (19,554 of 24,437); `PolicyInstall` is 12,409, with its
+own copy of the shared rules. An install of two entries and a token limit
+costs 10,633 gas more (188,979): one cold DELEGATECALL, the data encoded
+for it, and each entry's kind. What validation costs, by shape, is in the
+section on `SafeShapes` and in
+[`ARCHITECTURE.md`](ARCHITECTURE.md#what-it-costs).
 
 ## SafeNonceAssert
 

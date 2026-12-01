@@ -71,6 +71,18 @@ Sepolia (11155111). What is deployed where, with every earlier instance:
    `0x2d32ef7b1ea810ff4de1a24c441a6c5e336d81ec4bf9717d0d278efcffd56ea8`].
    Without an RPC to ask (a run with no `--rpc-url`), forge estimates as
    before. The addresses do not change: only the compilation decides them.
+   **The RPC must answer an estimate that large.** The divided policy
+   stores two contracts' code in one transaction and needs about 50 million
+   gas on Sepolia. On 2026-11-28 a public RPC that answers no estimate or
+   call past about 50 million gas left the script without the chain's
+   figure; it fell back to forge's 9,691,531 and the transaction ran out of
+   gas and reverted, creating nothing [V transaction
+   `0x977f903bb653ab13776d3e724525d790a6b3d656675bfdcab87b6e63bebb2c7f`].
+   Sent through an RPC whose estimate answered (50,251,322), it went out
+   with a limit of 65,326,718 and used 49,854,484 [V transaction
+   `0x28c2467102fa5e7a7f277a18e8cadceefd480e801069aacd4cf531cbe0d95b0d`].
+   Before a broadcast, check that the line "gas limit from the chain's
+   estimate" is printed for `AgentPolicy` in a run without `--broadcast`.
 
 ## The broadcast, per chain
 
@@ -276,6 +288,43 @@ transaction succeeded [V the receipts, and the reads named with each step].
 
 Not run here: a root held by a phone (`--to-phone`), and `--old-config` for
 a permission with venue terms.
+
+### Moving permissions to the divided policy (2026-11-28)
+
+After the redeploy of that day only `AgentPolicy` was new, so each account
+needed one step: `permission rotate`, which removes the permission on the
+old instance, installs the new one, and, where the mandate has venues,
+gives each venue's allowance again (`--old-config` names the config the
+old permission was installed from). The CLI was built from
+`7d90989ec964cffe17e10427d93e0dee5a6b2e02` (#265). Each batch was
+simulated first as the EntryPoint runs it; each step is one operation
+signed by the account's owner key, delivered through the CLI's own
+`handleOps`; every transaction succeeded, and the new mandate and the
+removal of the old one were read afterwards [V the receipts; `configs` on
+both instances].
+
+| Chain | Account | Permission | Signed | Transaction |
+|---|---|---|---|---|
+| Arc testnet | `0xae7b1a3f214d27C55129896CD92B742C311C8BC8` | `0x61726331` → `0x61726333`, payments, with one budget | the phone | `0x4b9c840065559d1158a50de27051ad03f0c68fcad8516b9a4b3598e1c0f72d21` |
+| Arc testnet | the same | `0x61726332` → `0x61726334`, CCTP's rules, `--old-config` | the phone | `0xcaa56dc2331c33f11a267f6c21ff6beb3a3adbe5e8e8cc988717649c388ee04f` |
+| Sepolia | `0xeAb60Ce78Af6e62E268dfF4af9186b7C61c2bcEd` | `0x72637031` → `0x72637032`, five venues, `--old-config` | the phone | `0xb841f315f7e346fb4bd2e554e005c5830788ec2b96692649d3d27b1ff9861c57` |
+| Base Sepolia | `0xae7b1a3f214d27C55129896CD92B742C311C8BC8` | `0x61726330` → `0x61726335` | its owner key there | `0xfec5ac5e095aa90daa49c7ef3fef06088690c0c1713e42371af5d45d4a80df69` |
+| Base Sepolia | `0xD62Dd4afD4e77cDFA6f8eaD1D2655745cF5af628` | `0x73653032` → `0x73653034` | its owner key | `0x4194b37a6d288cadceccb568baa50431703dd899456902d580474ae62c1e0c80` |
+
+- **`--old-id` must be the permission the account holds now.** Kernel
+  refuses to remove one that is not installed
+  (`PermissionDataLengthMismatch`): read it before writing the config. The
+  new permission may keep the old id (the run of 2026-11-26 did) or take a
+  new one (these did, to tell them apart in the records).
+- **On Arc the native limits had to grow with one budget.** A payment of
+  the face counts against the native cap per operation, so a mandate whose
+  cap was 0 refuses every payment once it names the face: the cap became
+  1 USDC (the token's cap) and the budget 7 USDC (gas and payments).
+- Not moved on that day: the main account on Base Sepolia,
+  `0xEdB645B14e2f952C5784e34949b58F0826fBc9E9`, whose root is still on the
+  validator of 2026-10-20 and whose permissions are on the instance of
+  2026-11-21. Its owner key is not one this run held; its owner moves it
+  with the steps above.
 
 ## What stays
 

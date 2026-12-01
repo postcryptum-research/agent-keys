@@ -3,6 +3,8 @@ pragma solidity ^0.8.38;
 
 import {Test} from "forge-std/Test.sol";
 import {Deploy} from "../script/Deploy.s.sol";
+import {AgentPolicy} from "../src/AgentPolicy.sol";
+import {SafeNonceAssert} from "../src/SafeNonceAssert.sol";
 
 /// @dev How the deploy script names a superseded instance when a redeploy
 /// replaces it (`REDEPLOY=true`, house rule 9): `<name>V<n>`, one above the
@@ -30,6 +32,18 @@ contract DeployScriptTest is Test {
             (v,,) = script.versionOf(not_[i]);
             assertFalse(v, not_[i]);
         }
+    }
+
+    /// The install code is recorded for a policy that has one, and not for a
+    /// recorded policy from before the division (#251), whose `INSTALL` reverts.
+    function test_theInstallCodeIsReadOnlyFromAPolicyThatHasIt() public {
+        address nonceAssert = address(new SafeNonceAssert());
+        AgentPolicy policy = new AgentPolicy(nonceAssert);
+        assertEq(script.installOf(address(policy)), policy.INSTALL());
+        assertTrue(policy.INSTALL() != address(0));
+        // code without `INSTALL`, as an earlier, whole policy is
+        assertEq(script.installOf(nonceAssert), address(0));
+        assertEq(script.installOf(makeAddr("nothing here")), address(0));
     }
 
     /// The bid decoder is deployed where Seaport is, with the conduit its orders name.
@@ -95,7 +109,8 @@ contract DeployScriptTest is Test {
     /// @dev Against the file as it stands for Base Sepolia.
     function test_theRecordedFileGivesTheExpectedNames() public view {
         string[] memory keys = vm.parseJsonKeys(vm.readFile("deployments/84532.json"), "$");
-        assertEq(script.nextVersionKey(keys, "agentPolicy"), "agentPolicyV13");
+        assertEq(script.nextVersionKey(keys, "agentPolicy"), "agentPolicyV14");
+        assertEq(script.nextVersionKey(keys, "safeShapes"), "safeShapesV1");
         assertEq(script.nextVersionKey(keys, "p256Signer"), "p256SignerV3");
         assertEq(script.nextVersionKey(keys, "demoCounter"), "demoCounterV2");
         assertEq(script.nextVersionKey(keys, "cowSwapDecoder"), "cowSwapDecoderV1");
