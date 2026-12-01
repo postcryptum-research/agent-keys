@@ -81,6 +81,65 @@ fn header_json(resp: &reqwest::Response, name: &str) -> Result<Option<Value>> {
     Ok(Some(serde_json::from_slice(&raw).with_context(|| format!("{name}: not JSON"))?))
 }
 
+/// Why the agent account cannot pay an x402 offer, or `None` when it can. The
+/// account pays one way only: an EIP-3009 `TransferWithAuthorization` of a
+/// token this mandate pays x402 in, signed under that token's own EIP-712
+/// domain and vouched for through ERC-1271. An offer that wants anything else
+/// would have the mandate register and book an authorization the server
+/// cannot use, so it is passed over before anything is signed:
+/// - another scheme or network;
+/// - a token the mandate does not pay x402 in;
+/// - another transfer method than EIP-3009 (`extra.assetTransferMethod`);
+/// - another signing domain than the token's: `extra.name` and
+///   `extra.version`, when the offer states them, must give the token's
+///   `DOMAIN_SEPARATOR`. Circle Gateway's batched settlement
+///   (`GatewayWalletBatched`, its Nanopayments) is such a domain, and takes
+///   signatures of a plain key only, not a smart account's.
+fn offer_refusal(offer: &Value, network: &str, chain_id: u64, token_domains: &std::collections::HashMap<Address, B256>) -> Option<String> {
+    if offer.get("scheme").and_then(Value::as_str) != Some("exact") {
+        return Some("not the `exact` scheme".into());
+    }
+    if offer.get("network").and_then(Value::as_str) != Some(network) {
+        return Some(format!("not on {network}"));
+    }
+    let Some(token) = offer.get("asset").and_then(Value::as_str).and_then(|s| s.parse::<Address>().ok()) else {
+        return Some("no token address".into());
+    };
+    let Some(domain) = token_domains.get(&token) else {
+        return Some(format!("{token} is not a token this mandate pays x402 in"));
+    };
+    let extra = offer.get("extra");
+    if let Some(method) = extra.and_then(|e| e.get("assetTransferMethod")).and_then(Value::as_str) {
+        if method != "eip3009" {
+            return Some(format!("transfer method {method}; this account pays by EIP-3009 only"));
+        }
+    }
+    let name = extra.and_then(|e| e.get("name")).and_then(Value::as_str);
+    let version = extra.and_then(|e| e.get("version")).and_then(Value::as_str);
+    if name == Some("GatewayWalletBatched") {
+        return Some("Circle Gateway's batched settlement (GatewayWalletBatched), which takes a plain key's signature, not a smart account's".into());
+    }
+    if let (Some(name), Some(version)) = (name, version) {
+        if eip712_domain(name, version, chain_id, token) != *domain {
+            return Some(format!("its signing domain (name {name:?}, version {version:?}) is not the token's"));
+        }
+    }
+    None
+}
+
+/// The EIP-712 domain separator of `name`, `version`, `chain_id` and
+/// `verifying_contract`, as EIP-3009 tokens define it.
+fn eip712_domain(name: &str, version: &str, chain_id: u64, verifying_contract: Address) -> B256 {
+    use alloy::primitives::keccak256;
+    let mut encoded = Vec::with_capacity(160);
+    encoded.extend_from_slice(keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)").as_slice());
+    encoded.extend_from_slice(keccak256(name.as_bytes()).as_slice());
+    encoded.extend_from_slice(keccak256(version.as_bytes()).as_slice());
+    encoded.extend_from_slice(&U256::from(chain_id).to_be_bytes::<32>());
+    encoded.extend_from_slice(B256::left_padding_from(verifying_contract.as_slice()).as_slice());
+    keccak256(&encoded)
+}
+
 fn str_field<'a>(v: &'a Value, key: &str) -> Result<&'a str> {
     v.get(key).and_then(Value::as_str).with_context(|| format!("payment requirement without `{key}`"))
 }
@@ -116,20 +175,16 @@ impl Session {
         }
         let network = format!("eip155:{}", self.dep.chain_id);
         let accepts = required.get("accepts").and_then(Value::as_array).context("402 without `accepts`")?;
-        let accepted = accepts
-            .iter()
-            .find(|a| {
-                a.get("scheme").and_then(Value::as_str) == Some("exact")
-                    && a.get("network").and_then(Value::as_str) == Some(network.as_str())
-                    && a.get("asset")
-                        .and_then(Value::as_str)
-                        .and_then(|s| s.parse::<Address>().ok())
-                        .is_some_and(|t| self.token_domains.contains_key(&t))
-            })
-            .with_context(|| {
-                format!("no `exact` payment option on {network} in a token this mandate pays x402 in; offered: {accepts:?}")
-            })?
-            .clone();
+        let refusals: Vec<Option<String>> =
+            accepts.iter().map(|a| offer_refusal(a, &network, self.dep.chain_id, &self.token_domains)).collect();
+        let Some(accepted) = accepts.iter().zip(&refusals).find(|(_, why)| why.is_none()).map(|(a, _)| a.clone()) else {
+            let reasons: Vec<String> =
+                refusals.iter().flatten().enumerate().map(|(i, why)| format!("option {i}: {why}")).collect();
+            bail!("no payment option this account can pay; nothing was registered or signed ({})", reasons.join("; "));
+        };
+        for why in refusals.iter().flatten() {
+            eprintln!("x402:           passed over an option: {why}");
+        }
 
         let token: Address = str_field(&accepted, "asset")?.parse()?;
         let to: Address = str_field(&accepted, "payTo")?.parse()?;

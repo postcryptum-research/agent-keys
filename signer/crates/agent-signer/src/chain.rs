@@ -17,7 +17,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use crate::abi::{
     IDemoCounter, IEntryPoint, IKernel, IKernelFactory, IP256ValidatorView, ISafeNonceAssert, IWhitelistPaymaster,
 };
-use crate::agent::{open_signer, parse32, AgentConfig, Deployments, KeySpec, Role};
+use crate::agent::{open_signer, parse32, AgentConfig, Deployments, KeySpec, Role, VenueKind};
 use crate::bundler::Bundler;
 use crate::kernel::{self, PermissionId};
 
@@ -88,6 +88,13 @@ pub fn venue_target(venues: &std::collections::HashMap<Address, VenueOnChain>, t
 /// the end and the hardware signs only once, over the final gas fields.
 const PLACEHOLDER_SIGNATURE: hw_signer::Signature = hw_signer::Signature { r: [0x11; 32], s: [0x22; 32] };
 
+/// The verification gas sent with a token paymaster: its price read and the
+/// token's `transferFrom` (Circle's guide uses the same figure).
+const TOKEN_PAYMASTER_VERIFICATION_GAS: u128 = 200_000;
+/// Added to a token paymaster's own `additionalGasCharge` for its `postOp`.
+const TOKEN_PAYMASTER_POST_OP_MARGIN: u128 = 15_000;
+
+
 /// Secrets come from the environment (optionally a `.env` file), never from
 /// the agent config: `BASE_SEPOLIA_RPC_URL` (or `RPC_URL`) and, optionally,
 /// `GAS_WALLET_KEYFILE`, a file holding the hex key of a small hot wallet that
@@ -99,6 +106,10 @@ pub struct Env {
     /// `BUNDLER_URL`: when set (or overridden by `--bundler`), operations go
     /// through an ERC-4337 bundler instead of our own `handleOps`.
     pub bundler_url: Option<String>,
+    /// `GAS_TOKEN_PAYMASTER`: another party's paymaster that takes a token
+    /// from the account for its gas, through an allowance the owner gave it
+    /// (Circle Paymaster). When set, the agent's operations go with it.
+    pub token_paymaster: Option<Address>,
 }
 
 impl Env {
@@ -120,7 +131,11 @@ impl Env {
         if gas_key.is_none() && bundler_url.is_none() {
             bail!("set BUNDLER_URL (operations go through a bundler) or GAS_WALLET_KEYFILE (submit them ourselves)");
         }
-        Ok(Self { rpc_url, gas_key, bundler_url })
+        let token_paymaster = match std::env::var("GAS_TOKEN_PAYMASTER") {
+            Ok(a) => Some(a.trim().parse::<Address>().with_context(|| format!("GAS_TOKEN_PAYMASTER {a:?} is not an address"))?),
+            Err(_) => None,
+        };
+        Ok(Self { rpc_url, gas_key, bundler_url, token_paymaster })
     }
 }
 
@@ -134,20 +149,25 @@ pub fn account_material(
     dep: &Deployments,
     domains: &std::collections::HashMap<Address, B256>,
     trading: &kernel::Trading,
+    shapes: &[(Address, B256)],
 ) -> Result<(Bytes, Option<Bytes>)> {
     let agent_key = match &cfg.agent_public_key {
         Some(pk) => pk.parse()?,
         None => open_signer(&cfg.agent, Role::Agent)?.public_key()?,
     };
     let perm = cfg.permission_id()?;
-    let permission_data = kernel::permission_data_with_trading(
+    let face = cfg.policy.native_face.map(|f| (f.token, f.decimals));
+    let permission_data = kernel::permission_data_faced(
         dep.agent_policy,
         &cfg.policy_params(domains)?,
         trading,
+        shapes,
+        face,
         dep.p256_signer,
         &agent_key,
     );
     let init_data = match &cfg.owner_public_key {
+        Some(pk) if cfg.owner_key_only() => Some(kernel::init_data_owner_key_only(dep.p256_validator, &pk.parse()?)),
         Some(pk) => Some(kernel::init_data(dep.p256_validator, &pk.parse()?, perm, permission_data.clone())),
         None => None,
     };
@@ -183,6 +203,9 @@ pub struct Session {
     pub gas_wallet: Option<Address>,
     /// Set when operations are delivered through a bundler RPC.
     pub bundler: Option<Bundler>,
+    /// A paymaster that takes a token from the account for the gas of the
+    /// agent's operations (`GAS_TOKEN_PAYMASTER`).
+    pub token_paymaster: Option<Address>,
     pub cfg: AgentConfig,
     pub dep: Deployments,
     /// Kernel `initialize` data, known only when the config carries the
@@ -199,6 +222,10 @@ pub struct Session {
     pub token_domains: std::collections::HashMap<Address, B256>,
     /// What the chain says of the config's venue decoders.
     pub venues: std::collections::HashMap<Address, VenueOnChain>,
+    /// Why the config's Safe transaction or batch has no shape judge to pin,
+    /// on a policy that takes judges (#251): the operations that install the
+    /// mandate are refused for it, the others run.
+    install_refusal: Option<String>,
 }
 
 /// A venue decoder as read from the chain when the session opens.
@@ -209,8 +236,52 @@ pub struct VenueOnChain {
     pub place: Address,
     /// Who takes the sell token (CoW: the vault relayer).
     pub spender: Address,
-    /// The EIP-712 domain the venue's orders are signed in.
+    /// The EIP-712 domain the venue's orders are signed in; zero for a
+    /// venue of swaps, which signs nothing.
     pub domain: B256,
+}
+
+/// The calls of `op batch`, in the order they execute. Each `--allow
+/// <token>:<spender>:<amount>` opens the batch with `approve(spender,
+/// amount)` and closes it with `approve(spender, 0)`, the allowances closed
+/// in the reverse of the order they were opened in; the `--call
+/// <target>:<wei>:<calldata>` entries run between them, as given.
+pub fn batch_calls(calls: &[String], allowances: &[String]) -> Result<Vec<(Address, U256, Bytes)>> {
+    const APPROVE: [u8; 4] = [0x09, 0x5e, 0xa7, 0xb3];
+    let three = |entry: &str, what: &str| -> Result<(String, String, String)> {
+        let parts: Vec<&str> = entry.split(':').collect();
+        match parts.as_slice() {
+            [a, b, c] => Ok((a.trim().to_string(), b.trim().to_string(), c.trim().to_string())),
+            _ => bail!("`{entry}` is not {what}"),
+        }
+    };
+    let approve = |spender: Address, amount: U256| -> Bytes {
+        let mut data = APPROVE.to_vec();
+        data.extend_from_slice(B256::left_padding_from(spender.as_slice()).as_slice());
+        data.extend_from_slice(&amount.to_be_bytes::<32>());
+        data.into()
+    };
+    let mut opened = Vec::new();
+    for entry in allowances {
+        let (token, spender, amount) = three(entry, "<token>:<spender>:<amount>")?;
+        let token: Address = token.parse().with_context(|| format!("the token of --allow {entry}"))?;
+        let spender: Address = spender.parse().with_context(|| format!("the spender of --allow {entry}"))?;
+        let amount: U256 = amount.parse().with_context(|| format!("the amount of --allow {entry}"))?;
+        if amount.is_zero() {
+            bail!("--allow {entry}: an allowance of zero opens nothing");
+        }
+        opened.push((token, spender, amount));
+    }
+    let mut batch: Vec<(Address, U256, Bytes)> = opened.iter().map(|(token, spender, amount)| (*token, U256::ZERO, approve(*spender, *amount))).collect();
+    for entry in calls {
+        let (target, wei, data) = three(entry, "<target>:<wei>:<0x calldata>")?;
+        let target: Address = target.parse().with_context(|| format!("the target of --call {entry}"))?;
+        let wei: U256 = wei.parse().with_context(|| format!("the wei of --call {entry}"))?;
+        let data = hex::decode(data.trim_start_matches("0x")).with_context(|| format!("the calldata of --call {entry}"))?;
+        batch.push((target, wei, data.into()));
+    }
+    batch.extend(opened.iter().rev().map(|(token, spender, _)| (*token, U256::ZERO, approve(*spender, U256::ZERO))));
+    Ok(batch)
 }
 
 /// A public key as every command shows it: the fingerprint, then `x` and
@@ -223,6 +294,45 @@ pub fn key_text(key: &hw_signer::PublicKey, indent: &str) -> String {
         hex::encode(key.x),
         hex::encode(key.y)
     )
+}
+
+/// The ERC-20 face of the native token where a chain has one (#251): Arc
+/// testnet's USDC, the native balance's ERC-20 at 6 decimals. The local test
+/// chain (31337) takes any of a mandate's tokens, for tests.
+pub fn known_native_face(chain_id: u64) -> Option<(Address, u8)> {
+    match chain_id {
+        5042002 => Some((alloy::primitives::address!("3600000000000000000000000000000000000000"), 6)),
+        _ => None,
+    }
+}
+
+/// A configured native face checked against the chain's own, as the owner's
+/// phone checks it: another token or other decimals would add a limit the
+/// owner does not mean.
+pub fn native_face_for_chain(chain_id: u64, face: (Address, u8)) -> Result<()> {
+    match (known_native_face(chain_id), chain_id) {
+        (Some(known), _) if known != face => {
+            bail!("policy.nativeFace on chain {chain_id} is {} with {} decimals, the native token's ERC-20 there", known.0, known.1)
+        }
+        (Some(_), _) | (None, 31337) => Ok(()),
+        (None, chain) => bail!("chain {chain}'s native token has no ERC-20 face this CLI knows: leave policy.nativeFace out"),
+    }
+}
+
+/// A view's answer: `Some` when the contract answers, `None` when it does not
+/// have the view (the call reverts, or no data comes back). A failure to ask
+/// (the connection, the node) is an error, never `None`.
+fn answer<T>(result: std::result::Result<T, alloy::contract::Error>) -> Result<Option<T>> {
+    match result {
+        Ok(v) => Ok(Some(v)),
+        Err(alloy::contract::Error::ZeroData(..)) => Ok(None),
+        Err(alloy::contract::Error::TransportError(e))
+            if e.as_error_resp().is_some_and(|r| r.code == 3 || r.message.contains("revert")) =>
+        {
+            Ok(None)
+        }
+        Err(e) => Err(e.into()),
+    }
 }
 
 impl Session {
@@ -293,13 +403,26 @@ impl Session {
                 // budget to whatever spender that code names: a decoder the
                 // deployments file does not list is taken only with its code
                 // hash stated, so that somebody has looked at it.
-                None if dep.cow_swap_decoder != Some(v.decoder) => bail!(
-                    "the venue decoder {} is not the one the deployments file names for this chain (cowSwapDecoder): state its `codeHash` in the config ({code_hash} is at that address now) once you have checked that code",
-                    v.decoder
+                None if v.listed(&dep) != Some(v.decoder) => bail!(
+                    "the venue decoder {} is not the one the deployments file names for this chain ({}): state its `codeHash` in the config ({code_hash} is at that address now) once you have checked that code",
+                    v.decoder,
+                    v.kind.deployments_key()
                 ),
                 None => {}
             }
             let d = crate::abi::IVenueDecoder::new(v.decoder, provider.clone());
+            // The decoder's own word on the owner's terms, before any mandate
+            // is made from them. For 1inch it also asks for code at every
+            // token: the router takes a transfer at an address without code
+            // for done, so an order that buys such a "token" gives the sold
+            // amount away.
+            if let Err(e) = d.checkConfig(v.config()?).call().await {
+                let what = match v.kind {
+                    VenueKind::Rules => "no function or more than eight, a function twice, more than sixteen words, a rule it does not know, two charged words, or a charged token address without code",
+                    VenueKind::Cowswap | VenueKind::OneInch | VenueKind::Uniswap => "a pair without two tokens or a price, a pair twice, no order lifetime, or a token address without code",
+                };
+                bail!("the venue decoder {} refuses this config's terms for it (`checkConfig`): {what} ({e})", v.decoder);
+            }
             let ctx = |what: &str| format!("reading {what}() of the venue decoder {}", v.decoder);
             venues.insert(
                 v.decoder,
@@ -307,7 +430,11 @@ impl Session {
                     code_hash,
                     place: d.venue().call().await.with_context(|| ctx("venue"))?,
                     spender: d.spender().call().await.with_context(|| ctx("spender"))?,
-                    domain: d.domainSeparator().call().await.with_context(|| ctx("domainSeparator"))?,
+                    // a venue of swaps signs nothing: it has no domain
+                    domain: match v.kind {
+                        VenueKind::Uniswap | VenueKind::Rules => B256::ZERO,
+                        VenueKind::Cowswap | VenueKind::OneInch => d.domainSeparator().call().await.with_context(|| ctx("domainSeparator"))?,
+                    },
                 },
             );
         }
@@ -335,7 +462,51 @@ impl Session {
                 );
             }
         }
-        let (permission_data, init_data) = account_material(&cfg, &dep, &token_domains, &trading)?;
+        // A Safe transaction or a batch on the allow-list needs the shape judge
+        // that reads it, on a policy that takes judges (#251): the one the
+        // deployments file names, at the code the chain holds now, which can no
+        // longer change (EIP-6780). A policy from before the division has no
+        // guardian, and installs such a mandate without a judge.
+        let mut judge_missing = None;
+        let mut install_refusal = None;
+        let mut shapes = vec![];
+        if cfg.allows_safe() {
+            let guard = crate::abi::IAgentPolicyGuardian::new(dep.agent_policy, provider.clone());
+            if answer(guard.guardian(Address::ZERO, B256::ZERO).call().await)?.is_some() {
+                match dep.safe_shapes {
+                    None => judge_missing = Some("the deployments file names no safeShapes".to_string()),
+                    Some(judge) => {
+                        let code = provider.get_code_at(judge).await?;
+                        if code.is_empty() {
+                            judge_missing = Some(format!("the shape judge {judge} (deployments.safeShapes) has no code on this chain"));
+                        } else {
+                            shapes.push((judge, alloy::primitives::keccak256(&code)));
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(why) = judge_missing {
+            install_refusal = Some(format!(
+                "the config allows a Safe transaction or a batch, and {why}: the policy installs such a mandate only with the shape judge that reads it"
+            ));
+        }
+        // The native token's ERC-20 face (#251): one of the mandate's limited
+        // tokens, on a policy that takes one; otherwise what would install it is refused
+        if let Some(face) = cfg.policy.native_face {
+            if !cfg.policy.tokens.iter().any(|t| t.token == face.token) || face.decimals > 18 {
+                bail!("policy.nativeFace {} must be one of policy.tokens, of at most 18 decimals", face.token);
+            }
+            native_face_for_chain(dep.chain_id, (face.token, face.decimals))?;
+            let view = crate::abi::IAgentPolicyGuardian::new(dep.agent_policy, provider.clone());
+            if answer(view.nativeFace(Address::ZERO, B256::ZERO).call().await)?.is_none() {
+                install_refusal = Some(format!(
+                    "the config names the native token's ERC-20 face (policy.nativeFace), and the AgentPolicy at {} (deployments.agentPolicy) does not take one",
+                    dep.agent_policy
+                ));
+            }
+        }
+        let (permission_data, init_data) = account_material(&cfg, &dep, &token_domains, &trading, &shapes)?;
 
         let (account, pinned) = match cfg.account {
             Some(pinned) => {
@@ -348,12 +519,40 @@ impl Session {
                 let Some(init_data) = &init_data else {
                     bail!("the config neither pins `account` nor gives `ownerPublicKey`: cannot derive the account");
                 };
+                // the account's address follows from its first mandate
+                if let Some(why) = &install_refusal {
+                    bail!("{why}");
+                }
                 let factory = IKernelFactory::new(dep.kernel_factory, provider.clone());
                 (factory.getAddress(init_data.clone(), cfg.salt()?).call().await?, false)
             }
         };
 
-        Ok(Self { provider, gas_wallet, bundler, cfg, dep, init_data, permission_data, account, pinned, token_domains, venues })
+        let token_paymaster = env.token_paymaster;
+        Ok(Self {
+            provider,
+            gas_wallet,
+            bundler,
+            token_paymaster,
+            cfg,
+            dep,
+            init_data,
+            permission_data,
+            account,
+            pinned,
+            token_domains,
+            venues,
+            install_refusal,
+        })
+    }
+
+    /// Refuses an operation that installs the config's mandate when its Safe
+    /// transaction or batch has no judge to pin.
+    fn judge_for_install(&self) -> Result<()> {
+        match &self.install_refusal {
+            Some(why) => bail!("{why}"),
+            None => Ok(()),
+        }
     }
 
     /// Kernel `initialize` data for this account (needs `ownerPublicKey`).
@@ -419,8 +618,7 @@ impl Session {
     pub async fn paymaster_deposit(&self, amount: U256) -> Result<B256> {
         self.require_gas_wallet("paymaster deposit")?;
         let paymaster = IWhitelistPaymaster::new(self.paymaster()?, self.provider.clone());
-        let receipt = paymaster.deposit().value(amount).send().await?.get_receipt().await?;
-        Ok(receipt.transaction_hash)
+        done("paymaster deposit", &paymaster.deposit().value(amount).send().await?.get_receipt().await?)
     }
 
     /// List (or delist) this account for sponsorship. Only the paymaster's
@@ -428,8 +626,7 @@ impl Session {
     pub async fn sponsor(&self, budget: u128, max_per_op: u128) -> Result<B256> {
         self.require_gas_wallet("paymaster sponsor")?;
         let paymaster = IWhitelistPaymaster::new(self.paymaster()?, self.provider.clone());
-        let receipt = paymaster.setSponsored(self.account, budget, max_per_op).send().await?.get_receipt().await?;
-        Ok(receipt.transaction_hash)
+        done("paymaster sponsor", &paymaster.setSponsored(self.account, budget, max_per_op).send().await?.get_receipt().await?)
     }
 
     /// Stake the paymaster in the EntryPoint so public bundlers relay its
@@ -437,8 +634,7 @@ impl Session {
     pub async fn paymaster_stake(&self, amount: U256, unstake_delay_sec: u32) -> Result<B256> {
         self.require_gas_wallet("paymaster stake")?;
         let paymaster = IWhitelistPaymaster::new(self.paymaster()?, self.provider.clone());
-        let receipt = paymaster.addStake(unstake_delay_sec).value(amount).send().await?.get_receipt().await?;
-        Ok(receipt.transaction_hash)
+        done("paymaster stake", &paymaster.addStake(unstake_delay_sec).value(amount).send().await?.get_receipt().await?)
     }
 
     pub async fn counter(&self) -> Result<U256> {
@@ -504,6 +700,39 @@ impl Session {
         Ok(kernel::init_code_staked(staker, self.dep.kernel_factory, data, salt))
     }
 
+    /// For an account created from the owner's key alone (`ownerKeyOnly`):
+    /// refuses until it exists, and names the two owner steps that come first.
+    async fn require_created(&self) -> Result<()> {
+        if self.cfg.owner_key_only() && !self.is_deployed().await? {
+            bail!(
+                "the account {} does not exist yet, and it is created from the owner's key alone (ownerKeyOnly): \
+                 create it (`account create`), then the owner installs the first mandate (`permission add`)",
+                self.account
+            );
+        }
+        Ok(())
+    }
+
+    /// Create the account the config describes with a plain call of Kernel's
+    /// factory, from the gas wallet. Anyone may make this call: the address
+    /// commits to the init data, so it creates nothing but what the config
+    /// describes. For an account made from the owner's key alone
+    /// (`ownerKeyOnly`) the owner then installs the first mandate (`permission
+    /// add`), from the phone too, which signs for existing accounts only.
+    pub async fn create(&self) -> Result<B256> {
+        self.require_gas_wallet("account create")?;
+        if self.is_deployed().await? {
+            bail!("the account {} exists already", self.account);
+        }
+        let factory = IKernelFactory::new(self.dep.kernel_factory, self.provider.clone());
+        let create = factory.createAccount(self.init_data()?.clone(), self.cfg.salt()?);
+        let simulated = create.call().await.context("createAccount simulation reverted: the account cannot be created")?;
+        if simulated != self.account {
+            bail!("the account-creation simulation returned {simulated}, expected {}", self.account);
+        }
+        done("account create", &create.send().await?.get_receipt().await?)
+    }
+
     /// Send ETH from the gas wallet to the (possibly counterfactual) account.
     /// Before funding an undeployed address, simulate `createAccount` with
     /// our init data: ETH sent to an address that can never be deployed is
@@ -529,8 +758,7 @@ impl Session {
             }
         }
         let tx = TransactionRequest::default().with_to(self.account).with_value(amount);
-        let receipt = self.provider.send_transaction(tx).await?.get_receipt().await?;
-        Ok(receipt.transaction_hash)
+        done("account fund", &self.provider.send_transaction(tx).await?.get_receipt().await?)
     }
 
     /// Build, sign in hardware, and submit one `execute(single)` operation.
@@ -549,6 +777,21 @@ impl Session {
         pinned: Option<U256>,
     ) -> Result<Included> {
         self.send_raw_at(kernel::execute_calldata(target, value, &data), SignAs::from_root(as_root), sponsored, pinned).await
+    }
+
+    /// Several calls as one `execute(batch)` operation: the mandate judges
+    /// each, and they execute together or not at all.
+    pub async fn send_batch(
+        &self,
+        calls: Vec<(Address, U256, Bytes)>,
+        as_root: bool,
+        sponsored: bool,
+        pinned: Option<U256>,
+    ) -> Result<Included> {
+        if calls.is_empty() {
+            bail!("a batch needs at least one call (--call or --allow)");
+        }
+        self.send_raw_at(kernel::execute_batch_calldata(calls), SignAs::from_root(as_root), sponsored, pinned).await
     }
 
     /// A Safe transaction (`execTransaction` calldata for `safe`) as the only
@@ -1016,6 +1259,31 @@ impl Session {
                     );
                 }
             }
+            // the guardian and what is paused (#251); a policy from before them answers nothing
+            let guard = crate::abi::IAgentPolicyGuardian::new(policy, self.provider.clone());
+            if let Some(face) = answer(guard.nativeFace(self.account, id32).call().await)? {
+                let chain = (!face.token.is_zero()).then_some((face.token, face.decimals));
+                let config = self.cfg.policy.native_face.map(|f| (f.token, f.decimals));
+                let text = |f: Option<(Address, u8)>| f.map_or("none".to_string(), |(t, d)| format!("{t} ({d} decimals)"));
+                println!("{}nativeFace      chain {} / config {}", mark(chain == config), text(chain), text(config));
+            }
+            if let Ok(g) = guard.guardian(self.account, id32).call().await {
+                println!("      guardian        {}", if g.is_zero() { "none".to_string() } else { g.to_string() });
+                let mut modules: Vec<Address> = self.cfg.policy.venues.iter().map(|v| v.decoder).collect();
+                modules.extend(self.dep.safe_shapes.filter(|_| self.cfg.allows_safe()));
+                for module in modules {
+                    if guard.paused(self.account, id32, module).call().await? {
+                        // who paused it (#264); a policy from before the view answers nothing
+                        let by = match answer(guard.pauseFlags(self.account, id32, module).call().await)? {
+                            Some(f) if f.byOwner && f.byGuardian => " (paused by the owner and the guardian)",
+                            Some(f) if f.byOwner => " (paused by the owner: the guardian cannot lift it)",
+                            Some(f) if f.byGuardian => " (paused by the guardian)",
+                            _ => "",
+                        };
+                        println!("PAUSE module          {module}: the policy refuses its calls until the pause is lifted{by}");
+                    }
+                }
+            }
         }
         println!("(entries allowed on chain but absent from the config are not listed: the chain keeps no list of them)");
         Ok(())
@@ -1219,9 +1487,75 @@ impl Session {
             .timestamp)
     }
 
+    /// Root operation signed by the owner key: name the guardian of the
+    /// permission's current mandate, or none with zero (#251, decision 2).
+    /// The guardian may pause a module of that mandate and lift the pause.
+    pub async fn set_guardian(&self, perm: PermissionId, guardian: Address, sponsored: bool) -> Result<Included> {
+        let policy = self.policy_of(perm).await?;
+        let id32 = B256::right_padding_from(perm.as_slice());
+        let guard = crate::abi::IAgentPolicyGuardian::new(policy, self.provider.clone());
+        let call = guard.setGuardian(id32, guardian);
+        let data = call.calldata().clone();
+        self.try_from_account(policy, call.from(self.account).call().await.map(|_| ()))?;
+        self.send_raw(kernel::execute_calldata(policy, U256::ZERO, &data), true, sponsored).await
+    }
+
+    /// Root operation signed by the owner key: pause one module of the
+    /// permission's current mandate, a shape judge or a venue decoder, or
+    /// lift the pause. The guardian sends the same call from its own address.
+    pub async fn pause_module(&self, perm: PermissionId, module: Address, paused: bool, sponsored: bool) -> Result<Included> {
+        let policy = self.policy_of(perm).await?;
+        let id32 = B256::right_padding_from(perm.as_slice());
+        let guard = crate::abi::IAgentPolicyGuardian::new(policy, self.provider.clone());
+        let call = guard.pause(self.account, id32, module, paused);
+        let data = call.calldata().clone();
+        self.try_from_account(policy, call.from(self.account).call().await.map(|_| ()))?;
+        self.send_raw(kernel::execute_calldata(policy, U256::ZERO, &data), true, sponsored).await
+    }
+
+    /// The guardian of a permission's current mandate: none where the
+    /// permission is not installed, its policy has no guardians, or none is
+    /// named. A failure to ask is an error, never "none".
+    pub async fn guardian_of(&self, perm: PermissionId) -> Result<Option<Address>> {
+        let Some(policy) = self.policy_if_installed(perm).await? else { return Ok(None) };
+        let id32 = B256::right_padding_from(perm.as_slice());
+        let g = answer(crate::abi::IAgentPolicyGuardian::new(policy, self.provider.clone()).guardian(self.account, id32).call().await)?;
+        Ok(g.filter(|g| !g.is_zero()))
+    }
+
+    /// The policy a permission of this account is installed with.
+    async fn policy_of(&self, perm: PermissionId) -> Result<Address> {
+        match self.policy_if_installed(perm).await? {
+            Some(policy) => Ok(policy),
+            None => bail!("permission {perm} is not installed on {}", self.account),
+        }
+    }
+
+    /// The policy a permission of this account is installed with, if it is.
+    async fn policy_if_installed(&self, perm: PermissionId) -> Result<Option<Address>> {
+        let pc = IKernel::new(self.account, self.provider.clone()).permissionConfig(perm).call().await?;
+        Ok(pc.policyData.first().filter(|d| d.len() >= 22).map(|d| Address::from_slice(&d[2..22])))
+    }
+
+    /// The call tried from the account before the owner signs: what the
+    /// policy refuses is said here, not after an operation that fails.
+    fn try_from_account(&self, policy: Address, tried: Result<(), alloy::contract::Error>) -> Result<()> {
+        use crate::abi::IAgentPolicyGuardian::IAgentPolicyGuardianErrors as E;
+        let Err(e) = tried else { return Ok(()) };
+        match e.as_decoded_interface_error::<E>() {
+            Some(E::NotTheGuardian(_)) => bail!("the policy refuses it: only the mandate's guardian or the account may pause"),
+            Some(E::NotAModule(_)) => bail!("the policy refuses it: the module is none of the mandate's shape judges or venue decoders"),
+            Some(E::NotInitialized(_)) => bail!("the policy refuses it: the permission has no mandate installed"),
+            None => Err(e).with_context(|| {
+                format!("the policy {policy} refuses the call as sent from the account: a policy from before the guardian (#251) has none")
+            }),
+        }
+    }
+
     /// Root operation signed by the owner key: replace permission `old` with
     /// the one the config describes (new agent key and/or mandate) in a
-    /// single batch — uninstall, install, grant `execute`.
+    /// single batch — uninstall, install, grant `execute` — with the old
+    /// permission's guardian and pauses carried over.
     pub async fn rotate_permission(&self, old: PermissionId, old_cfg: Option<&AgentConfig>, sponsored: bool) -> Result<Included> {
         let call_data = self.rotate_calldata(old, old_cfg).await?;
         self.send_raw(call_data, true, sponsored).await
@@ -1296,6 +1630,8 @@ impl Session {
         known.extend(old.iter().flat_map(|c| c.policy.venues.iter()));
         let mut decoders: Vec<Address> = known.iter().map(|v| v.decoder).collect();
         decoders.extend(self.dep.cow_swap_decoder);
+        decoders.extend(self.dep.one_inch_limit_order_decoder);
+        decoders.extend(self.dep.swap_router02_decoder);
         decoders.sort();
         decoders.dedup();
         let mut calls = Vec::new();
@@ -1325,7 +1661,7 @@ impl Session {
                 // and the owner is told what could not be looked at.
                 let mut tokens: Vec<Address> = self.cfg.policy.tokens.iter().map(|t| t.token).collect();
                 tokens.extend(old.iter().flat_map(|c| c.policy.tokens.iter().map(|t| t.token)));
-                tokens.extend(known.iter().flat_map(|v| v.pairs.iter().map(|p| p.sell_token)));
+                tokens.extend(known.iter().flat_map(|v| v.sold_tokens()));
                 tokens.sort();
                 tokens.dedup();
                 for token in &tokens {
@@ -1348,11 +1684,11 @@ impl Session {
                     pin.configHash
                 );
             };
-            for pair in &terms.pairs {
-                if taken(&calls, pair.sell_token) {
+            for token in terms.sold_tokens() {
+                if taken(&calls, token) {
                     continue;
                 }
-                calls.push(approve_call(pair.sell_token, spender, U256::ZERO));
+                calls.push(approve_call(token, spender, U256::ZERO));
             }
         }
         Ok(calls)
@@ -1364,14 +1700,14 @@ impl Session {
         let p = &self.cfg.policy;
         for v in &p.venues {
             let spender = self.venues.get(&v.decoder).context("venue not read from the chain")?.spender;
-            for pair in &v.pairs {
-                if legs.iter().any(|l| l.0 == pair.sell_token && l.1 == spender) {
+            for token in v.sold_tokens() {
+                if legs.iter().any(|l| l.0 == token && l.1 == spender) {
                     continue;
                 }
-                let budget = self.cfg.token_budget(pair.sell_token)?.with_context(|| {
-                    format!("the venue sells {}, and `tokens` gives it no limit: the policy registers no order for it", pair.sell_token)
+                let budget = self.cfg.token_budget(token)?.with_context(|| {
+                    format!("the venue sells or charges {token}, and `tokens` gives it no limit: the policy registers nothing for it")
                 })?;
-                legs.push((pair.sell_token, spender, budget));
+                legs.push((token, spender, budget));
             }
         }
         Ok(legs)
@@ -1388,7 +1724,9 @@ impl Session {
     }
 
     pub async fn add_calldata(&self) -> Result<Bytes> {
+        self.require_created().await?;
         self.check_mandate_targets()?;
+        self.judge_for_install()?;
         let new = self.cfg.permission_id()?;
         let kernel_account = IKernel::new(self.account, self.provider.clone());
         if kernel_account.validationConfig(kernel::permission_vid(new)).call().await?.hook != Address::ZERO {
@@ -1405,6 +1743,7 @@ impl Session {
 
     pub async fn rotate_calldata(&self, old: PermissionId, old_cfg: Option<&AgentConfig>) -> Result<Bytes> {
         self.check_mandate_targets()?;
+        self.judge_for_install()?;
         // what the permission being replaced leaves behind and the new one does not take over
         let stale = self.stale_allowances(old, old_cfg, &self.venue_legs()?, true).await?;
         let new = self.cfg.permission_id()?;
@@ -1414,6 +1753,43 @@ impl Session {
             (self.account, U256::ZERO, kernel::install_permission_calldata(new, self.permission_data.clone(), nonce)),
             (self.account, U256::ZERO, kernel::grant_execute_calldata(new)),
         ];
+        // The old permission's guardian, and its pauses of the modules the new
+        // mandate pins too, go on with the new one (#251): read before the old
+        // one is removed, set once the new one is installed. A pause carried
+        // over is the owner's: the account sets it
+        let guardian = self.guardian_of(old).await?;
+        let mut modules: Vec<Address> = self.cfg.policy.venues.iter().map(|v| v.decoder).collect();
+        modules.extend(self.dep.safe_shapes.filter(|_| self.cfg.allows_safe()));
+        let mut paused = Vec::new();
+        if let Some(old_policy) = self.policy_if_installed(old).await? {
+            let before = crate::abi::IAgentPolicyGuardian::new(old_policy, self.provider.clone());
+            let old32 = B256::right_padding_from(old.as_slice());
+            for module in modules {
+                if answer(before.paused(self.account, old32, module).call().await)? == Some(true) {
+                    paused.push(module);
+                }
+            }
+        }
+        if guardian.is_some() || !paused.is_empty() {
+            let policy = self.dep.agent_policy;
+            let guard = crate::abi::IAgentPolicyGuardian::new(policy, self.provider.clone());
+            let id32 = B256::right_padding_from(new.as_slice());
+            if answer(guard.guardian(self.account, id32).call().await)?.is_none() {
+                bail!(
+                    "permission {old} has a guardian or a paused module, and the policy {policy} the new permission is \
+                     installed with has neither: remove the guardian and lift the pauses first \
+                     (`permission guardian --id {old} --guardian none`, `permission pause --id {old} --lift`) to rotate without them"
+                );
+            }
+            if let Some(g) = guardian {
+                eprintln!("guardian:       {g}, carried over from {old} to {new}");
+                calls.push((policy, U256::ZERO, guard.setGuardian(id32, g).calldata().clone()));
+            }
+            for module in paused {
+                eprintln!("paused:         {module}, carried over from {old} to {new} as the owner's pause");
+                calls.push((policy, U256::ZERO, guard.pause(self.account, id32, module, true).calldata().clone()));
+            }
+        }
         calls.extend(stale);
         calls.extend(self.venue_allowances(false)?);
         Ok(kernel::execute_batch_calldata(calls))
@@ -1480,6 +1856,20 @@ impl Session {
         Ok(if stored == current { current.checked_add(1).context("the account's validation nonce is at its largest")? } else { current })
     }
 
+    /// What a token paymaster asks of an operation: its token, the allowance
+    /// the account gave it, and the `postOp` gas limit to send. The paymaster
+    /// refuses a limit under its own `additionalGasCharge`; the margin on top
+    /// is for the refund it sends back.
+    async fn token_paymaster_terms(&self, paymaster: Address) -> Result<(Address, U256, u128)> {
+        let pm = crate::abi::ITokenPaymaster::new(paymaster, self.provider.clone());
+        let token = pm.token().call().await.with_context(|| format!("{paymaster} does not answer token(): not a token paymaster"))?;
+        let charge = pm.additionalGasCharge().call().await.with_context(|| format!("reading additionalGasCharge() of {paymaster}"))?;
+        let charge = u128::try_from(charge).map_err(|_| anyhow::anyhow!("the paymaster's additionalGasCharge does not fit 128 bits"))?;
+        let post_op_gas = charge.checked_add(TOKEN_PAYMASTER_POST_OP_MARGIN).context("the paymaster's postOp gas limit")?;
+        let allowance = crate::abi::IERC20Allowance::new(token, self.provider.clone()).allowance(self.account, paymaster).call().await?;
+        Ok((token, allowance, post_op_gas))
+    }
+
     /// Sign `call_data` in hardware and submit it through `handleOps`. The
     /// first operation carries `initCode` and deploys the account. With
     /// `sponsored`, the whitelist paymaster pays instead of the account.
@@ -1502,20 +1892,42 @@ impl Session {
         };
         let ep = IEntryPoint::new(self.dep.entry_point, self.provider.clone());
         let deployed = self.is_deployed().await?;
-        if !deployed && !sponsored && self.provider.get_balance(self.account).await?.is_zero() {
+        // Gas in a token: another party's paymaster takes it from the account
+        // through an allowance the owner gave it. The agent's operations only:
+        // the owner's phone accepts no paymaster it does not know. Nothing but
+        // the two limits goes with it: no permit, which the agent's key cannot
+        // sign, so the owner's allowance is all the paymaster can take.
+        let token_paymaster = match (sponsored, sign_as) {
+            (false, SignAs::Agent) => self.token_paymaster,
+            _ => None,
+        };
+        if !deployed && !sponsored && token_paymaster.is_none() && self.provider.get_balance(self.account).await?.is_zero() {
             bail!("account {} holds no ETH to pay for its deployment; run `account fund` first", self.account);
         }
         // v0.7 layout: paymaster(20) ‖ verificationGasLimit(16) ‖ postOpGasLimit(16) ‖ data
         let paymaster_and_data = if sponsored {
-            let mut b = Vec::with_capacity(52);
-            b.extend_from_slice(self.paymaster()?.as_slice());
-            b.extend_from_slice(&100_000u128.to_be_bytes());
-            b.extend_from_slice(&0u128.to_be_bytes());
-            Bytes::from(b)
+            crate::bundler::paymaster_and_data(self.paymaster()?, 100_000, 0)
+        } else if let Some(pm) = token_paymaster {
+            let (token, allowance, post_op_gas) = self.token_paymaster_terms(pm).await?;
+            if allowance.is_zero() {
+                bail!(
+                    "the paymaster {pm} takes the token {token} from the account for gas, through an allowance, and the \
+                     owner has given it none: an owner operation that approves that token to it comes first \
+                     (`op send --root --target {token}` with an `approve`)"
+                );
+            }
+            eprintln!("gas in a token: the paymaster {pm} takes {token} from the account, inside the owner's allowance ({allowance} left)");
+            crate::bundler::paymaster_and_data(pm, TOKEN_PAYMASTER_VERIFICATION_GAS, post_op_gas)
         } else {
             Bytes::new()
         };
         let init_code = if deployed {
+            Bytes::new()
+        } else if self.cfg.owner_key_only() {
+            // Created from the owner's key alone, it is created first, by
+            // `account create`: an operation that also creates it could not
+            // be estimated, since its calls go to the account itself
+            self.require_created().await?;
             Bytes::new()
         } else {
             // the first operation installs the mandate: same rule as `permission add`
@@ -1650,7 +2062,14 @@ impl Session {
                 SignAs::RecoveryAsRoot => "root (recovery key)",
             }
         );
-        eprintln!("gas paid by:    {}", if sponsored { "paymaster" } else { "the account" });
+        eprintln!(
+            "gas paid by:    {}",
+            match (sponsored, token_paymaster) {
+                (true, _) => "paymaster",
+                (false, Some(_)) => "the account, in a token through a paymaster",
+                (false, None) => "the account",
+            }
+        );
 
         if let Some(bundler) = &self.bundler {
             eprintln!("userOpHash:     {user_op_hash}");
@@ -1833,6 +2252,67 @@ where
 mod tests {
     use super::*;
 
+    /// #251: a native face only as the chain's own (Arc testnet's USDC at 6
+    /// decimals); none on a chain without one; any on the local test chain.
+    #[test]
+    fn a_native_face_is_the_chains_own() {
+        let usdc = alloy::primitives::address!("3600000000000000000000000000000000000000");
+        assert!(native_face_for_chain(5042002, (usdc, 6)).is_ok());
+        let other = native_face_for_chain(5042002, (Address::repeat_byte(1), 6)).unwrap_err().to_string();
+        assert!(other.contains("is 0x3600000000000000000000000000000000000000 with 6 decimals"), "{other}");
+        assert!(native_face_for_chain(5042002, (usdc, 18)).is_err());
+        let base = native_face_for_chain(84532, (usdc, 6)).unwrap_err().to_string();
+        assert!(base.contains("has no ERC-20 face"), "{base}");
+        assert!(native_face_for_chain(31337, (Address::repeat_byte(1), 6)).is_ok());
+    }
+
+    /// `op batch`: each allowance opens the batch and is taken back at its
+    /// end, in the reverse order; the calls run between, as given.
+    #[test]
+    fn a_batchs_allowances_wrap_its_calls() {
+        let (token, other) = ("0x00000000000000000000000000000000000000a1", "0x00000000000000000000000000000000000000a2");
+        let (pool, vault) = ("0x00000000000000000000000000000000000000b1", "0x00000000000000000000000000000000000000b2");
+        let approve = |spender: &str, amount: u64| -> Bytes {
+            let mut data = vec![0x09, 0x5e, 0xa7, 0xb3];
+            data.extend_from_slice(B256::left_padding_from(spender.parse::<Address>().unwrap().as_slice()).as_slice());
+            data.extend_from_slice(&U256::from(amount).to_be_bytes::<32>());
+            data.into()
+        };
+        let batch = batch_calls(
+            &[format!("{pool}:0:0xf7a73840"), format!("{vault}:7:0x")],
+            &[format!("{token}:{pool}:100"), format!("{other}:{vault}:5")],
+        )
+        .unwrap();
+        let at = |a: &str| a.parse::<Address>().unwrap();
+        assert_eq!(
+            batch,
+            vec![
+                (at(token), U256::ZERO, approve(pool, 100)),
+                (at(other), U256::ZERO, approve(vault, 5)),
+                (at(pool), U256::ZERO, Bytes::from(vec![0xf7, 0xa7, 0x38, 0x40])),
+                (at(vault), U256::from(7u8), Bytes::new()),
+                (at(other), U256::ZERO, approve(vault, 0)),
+                (at(token), U256::ZERO, approve(pool, 0)),
+            ]
+        );
+        // calls alone, and an allowance alone (opened and closed, nothing between)
+        assert_eq!(batch_calls(&[format!("{pool}:0:0x")], &[]).unwrap().len(), 1);
+        assert_eq!(batch_calls(&[], &[format!("{token}:{pool}:1")]).unwrap().len(), 2);
+        // what is not three parts, not an address, not a number, not hex; an allowance of zero
+        for (calls, allowances) in [
+            (vec![format!("{pool}:0x")], vec![]),
+            (vec![format!("{pool}:0:0x:1")], vec![]),
+            (vec!["0x12:0:0x".to_string()], vec![]),
+            (vec![format!("{pool}:much:0x")], vec![]),
+            (vec![format!("{pool}:0:0xzz")], vec![]),
+            (vec![], vec![format!("{token}:{pool}")]),
+            (vec![], vec![format!("{token}:{pool}:0")]),
+            (vec![], vec![format!("{token}:nobody:1")]),
+        ] {
+            assert!(batch_calls(&calls, &allowances).is_err(), "{calls:?} {allowances:?}");
+        }
+    }
+
     /// A read made right after an operation is asked again while it refuses:
     /// the answer that stands is returned as soon as it comes, a refusal that
     /// stays is returned after the last try, and an answer that stands at
@@ -1964,14 +2444,14 @@ mod tests {
         let owner = r#"{"software": "0x0000000000000000000000000000000000000000000000000000000000000001"}"#;
         let cfg = config(owner, &format!(r#""ownerPublicKey": {{"x": "{X}", "y": "{Y}"}},"#));
         let none = std::collections::HashMap::new();
-        let (_, init_data) = account_material(&cfg, &dep, &none, &kernel::Trading::default()).unwrap();
+        let (_, init_data) = account_material(&cfg, &dep, &none, &kernel::Trading::default(), &[]).unwrap();
         assert!(init_data.is_some(), "the owner's public key from the config derives initData");
         assert_eq!(open_signer(&cfg.owner, Role::Owner).is_err(), !cfg!(feature = "insecure-software-keys"));
 
         // without the owner's public key there is simply no initData — not a
         // fallback to opening the owner's key
         let cfg = config(owner, "");
-        let (_, init_data) = account_material(&cfg, &dep, &none, &kernel::Trading::default()).unwrap();
+        let (_, init_data) = account_material(&cfg, &dep, &none, &kernel::Trading::default(), &[]).unwrap();
         assert!(init_data.is_none());
     }
 
@@ -2008,6 +2488,7 @@ mod tests {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let names = [
             "agentPolicy", "p256Validator", "p256RecoveryValidator", "p256Signer", "safeNonceAssert", "whitelistPaymaster", "demoCounter", "cowSwapDecoder",
+            "oneInchLimitOrderDecoder",
         ];
         let mut checked = 0;
         for name in ["agent.base-sepolia.json", "agent.enclave.base-sepolia.json", "agent.tropic01.base-sepolia.json", "agent.window-demo.base-sepolia.json", "agent.x402.base-sepolia.json"] {
@@ -2159,6 +2640,22 @@ mod forbidden_target_tests {
         assert!(venue_target(&venues, relayer).unwrap().contains("holds the owner's allowance"));
         assert!(venue_target(&venues, at(0xc0)).is_none());
     }
+}
+
+/// The hash of a transaction that did what it was sent for, or the refusal:
+/// a receipt says the transaction was included, not that it ran. One that
+/// was included and reverted changed nothing but the gas wallet's balance
+/// (its gas estimate passed and its execution did not: a gas rule the node's
+/// estimate does not follow, a state that changed in between).
+fn done(what: &str, receipt: &alloy::rpc::types::TransactionReceipt) -> Result<B256> {
+    if !receipt.status() {
+        bail!(
+            "{what}: transaction {} was included{} and reverted: nothing was done, and its gas is spent",
+            receipt.transaction_hash,
+            receipt.block_number.map(|n| format!(" in block {n}")).unwrap_or_default()
+        );
+    }
+    Ok(receipt.transaction_hash)
 }
 
 /// `gas` with a margin, as tenths: 13 gives 130%. Refused, not wrapped, when

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.24;
+pragma solidity ^0.8.38;
 
 import {AgentPolicy} from "../src/AgentPolicy.sol";
+import {ShapedMandate} from "./ShapedMandate.sol";
+import {SafeShapes} from "../src/judges/SafeShapes.sol";
 import {Kernel} from "kernel/src/Kernel.sol";
 import {PackedUserOperation} from "kernel/src/interfaces/PackedUserOperation.sol";
 import {ExecLib} from "kernel/src/utils/ExecLib.sol";
@@ -103,7 +105,8 @@ contract BudgetProof {
     Acct internal acct;
     address internal token;
 
-    address internal constant NONCE_ASSERT = 0xC14AbFF54D40f4DAf665391E0B7079bd53EB8279;
+    // the address the policy is built with for its Safe nonce assertion; the harness only names it
+    address internal constant NONCE_ASSERT = address(0xA55E);
     bytes32 internal constant ID = bytes32(bytes4(0x66757a7a));
     address internal constant PAYEE = address(0x1001);
     address internal constant SAFE = address(0x5AFE);
@@ -139,7 +142,10 @@ contract BudgetProof {
         AgentPolicy.TokenCap[] memory tokens = new AgentPolicy.TokenCap[](1);
         tokens[0] = AgentPolicy.TokenCap(token, A_MAX, A_BUDGET, bytes32(0));
         bytes memory data = abi.encodePacked(
-            ID, abi.encode(targets, selectors, MAX_VALUE, BUDGET, UNTIL, tokens, uint48(0))
+            ID,
+            ShapedMandate.shaped(
+                abi.encode(targets, selectors, MAX_VALUE, BUDGET, UNTIL, tokens, uint48(0)), address(new SafeShapes())
+            )
         );
         acct.install(policy, data);
     }
@@ -228,16 +234,16 @@ contract BudgetProof {
         }
     }
 
-    /// Two token transfers of symbolic amounts in sequence: if both are
-    /// accepted, the cumulative spent is their sum, never over the budget, and
-    /// never wrapped past uint128.
+    /// Two token transfers of symbolic amounts in sequence, each accepted or
+    /// refused: the cumulative spent is exactly the sum of the accepted ones,
+    /// so a refused second operation leaves the first one's charge as it was,
+    /// never over the budget, and never wrapped past uint128.
     function check_tokenTransfer_twoOps(uint256 a1, uint256 a2) public {
         uint256 r1 = _validate(_single(token, 0, abi.encodeWithSelector(TRANSFER, PAYEE, a1)));
         uint256 r2 = _validate(_single(token, 0, abi.encodeWithSelector(TRANSFER, PAYEE, a2)));
-        if (r1 != 1 && r2 != 1) {
-            assert(_tokenSpent() == a1 + a2); // no overflow: 0.8 would have reverted
-            assert(_tokenSpent() <= A_BUDGET);
-        }
+        // an accepted amount is within the cap, so the sum cannot wrap
+        assert(_tokenSpent() == (r1 == 1 ? 0 : a1) + (r2 == 1 ? 0 : a2));
+        assert(_tokenSpent() <= A_BUDGET);
     }
 
     /// A single plain native transfer of a symbolic value: accepted only within
@@ -253,15 +259,14 @@ contract BudgetProof {
         }
     }
 
-    /// Two plain native transfers in sequence: the native spent is their sum
-    /// and never passes the budget.
+    /// Two plain native transfers in sequence, each accepted or refused: the
+    /// native spent is exactly the sum of the accepted ones and never passes
+    /// the budget.
     function check_nativeTransfer_twoOps(uint256 v1, uint256 v2) public {
         uint256 r1 = _validate(_single(PAYEE, v1, ""));
         uint256 r2 = _validate(_single(PAYEE, v2, ""));
-        if (r1 != 1 && r2 != 1) {
-            assert(_nativeSpent() == v1 + v2);
-            assert(_nativeSpent() <= BUDGET);
-        }
+        assert(_nativeSpent() == (r1 == 1 ? 0 : v1) + (r2 == 1 ? 0 : v2));
+        assert(_nativeSpent() <= BUDGET);
     }
 
     // --- the legs of one operation, summed ---

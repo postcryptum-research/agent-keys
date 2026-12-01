@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.24;
+pragma solidity ^0.8.38;
 
 import {Test, Vm} from "forge-std/Test.sol";
 
@@ -7,6 +7,12 @@ import {P256Validator} from "../src/P256Validator.sol";
 import {P256RecoveryValidator} from "../src/P256RecoveryValidator.sol";
 import {P256Signer} from "../src/P256Signer.sol";
 import {AgentPolicy} from "../src/AgentPolicy.sol";
+import {IShapeJudge, SHAPE_BATCH, SHAPE_WALLET} from "../src/judges/IShapeJudge.sol";
+import {ShapedMandate} from "./ShapedMandate.sol";
+import {PolicyInstall} from "../src/policy/PolicyInstall.sol";
+import {ORDER_REGISTER, X402_AUTHORIZE, X402_RECLAIM} from "../src/policy/PolicyRules.sol";
+import {TokenLimit} from "../src/policy/PolicyStorage.sol";
+import {SafeShapes} from "../src/judges/SafeShapes.sol";
 import {SafeNonceAssert} from "../src/SafeNonceAssert.sol";
 
 import {Kernel} from "kernel/src/Kernel.sol";
@@ -289,6 +295,142 @@ contract MockOperators {
 /// The agent may call `counter.increment()` and send small amounts to it,
 /// and nothing else. The owner key can do anything — including revoking the
 /// agent or rotating it to a new key.
+/// A judge of Safe shapes that answers with positions past the end of what
+/// it was given. With `batchOnly`, the Safe transaction is read truly and
+/// only the batch's leg points outside.
+/// A shape judge that names the Safe's transaction with a role of the test's
+/// choosing and its batch as a batch, and admits nothing it reads.
+contract RoleJudge is IShapeJudge {
+    uint8 internal immutable role;
+
+    constructor(uint8 role_) {
+        role = role_;
+    }
+
+    function shapes() external view returns (bytes4[] memory selectors, uint8[] memory roles) {
+        selectors = new bytes4[](2);
+        roles = new uint8[](2);
+        (selectors[0], roles[0]) = (Safe.execTransaction.selector, role);
+        (selectors[1], roles[1]) = (MultiSendCallOnly.multiSend.selector, SHAPE_BATCH);
+    }
+
+    function read(bytes4, bytes calldata) external pure returns (bool, Inner[] memory calls) {
+        return (false, calls);
+    }
+}
+
+/// A judge that names the selectors it is given, the first as a wallet
+/// transaction and the others as batches: any number, any selector.
+contract ListJudge is IShapeJudge {
+    bytes4[] internal named;
+
+    constructor(bytes4[] memory selectors) {
+        named = selectors;
+    }
+
+    function shapes() external view returns (bytes4[] memory selectors, uint8[] memory roles) {
+        selectors = named;
+        roles = new uint8[](selectors.length);
+        for (uint256 i; i < roles.length; i++) {
+            roles[i] = i == 0 ? SHAPE_WALLET : SHAPE_BATCH;
+        }
+    }
+
+    function read(bytes4, bytes calldata) external pure returns (bool, Inner[] memory calls) {
+        return (false, calls);
+    }
+}
+
+/// SafeShapes, until it is told to stop answering `shapes()`: a judge that
+/// would keep itself from being paused if `pause` asked it which selectors
+/// it reads.
+contract SilencedJudge is IShapeJudge {
+    SafeShapes internal immutable honest = new SafeShapes();
+    bool public silent;
+
+    function silence() external {
+        silent = true;
+    }
+
+    function shapes() external view returns (bytes4[] memory, uint8[] memory) {
+        require(!silent, "silent");
+        return honest.shapes();
+    }
+
+    function read(bytes4 selector, bytes calldata data) external view returns (bool, Inner[] memory) {
+        return honest.read(selector, data);
+    }
+}
+
+/// A judge that answers what the test tells it (#263): the honest judge's
+/// answer, given bytes, a revert, or a loop that burns all its gas.
+contract RawJudge is IShapeJudge {
+    SafeShapes internal immutable honest = new SafeShapes();
+    uint8 public mode; // 0 honest, 1 the given bytes, 2 revert, 3 burn
+    bytes internal given;
+
+    function set(uint8 m, bytes calldata answer) external {
+        (mode, given) = (m, answer);
+    }
+
+    function shapes() external view returns (bytes4[] memory, uint8[] memory) {
+        return honest.shapes();
+    }
+
+    function read(bytes4 selector, bytes calldata data) external view returns (bool, Inner[] memory) {
+        if (mode == 1) {
+            bytes memory a = given;
+            assembly ("memory-safe") {
+                return(add(a, 32), mload(a))
+            }
+        }
+        require(mode != 2, "no");
+        if (mode == 3) {
+            uint256 x;
+            while (gasleft() > 0) x++;
+        }
+        return honest.read(selector, data);
+    }
+}
+
+contract FarJudge is IShapeJudge {
+    bool internal immutable batchOnly;
+
+    constructor(bool onlyTheBatch) {
+        batchOnly = onlyTheBatch;
+    }
+
+    function shapes() external pure returns (bytes4[] memory selectors, uint8[] memory roles) {
+        selectors = new bytes4[](2);
+        roles = new uint8[](2);
+        (selectors[0], roles[0]) = (Safe.execTransaction.selector, SHAPE_WALLET);
+        (selectors[1], roles[1]) = (MultiSendCallOnly.multiSend.selector, SHAPE_BATCH);
+    }
+
+    function read(bytes4 selector, bytes calldata d) external view returns (bool, Inner[] memory calls) {
+        calls = new Inner[](1);
+        if (selector == MultiSendCallOnly.multiSend.selector) {
+            calls[0] = Inner(address(0xC0FFEE), 0, 0, d.length + 1, false);
+            return (true, calls);
+        }
+        if (!batchOnly) {
+            calls[0] = Inner(address(uint160(uint256(bytes32(d[4:36])))), 0, 0, d.length + 1, false);
+            return (true, calls);
+        }
+        // the truth, read as the Safe reads it: to, value, operation, the data
+        uint256 head = 4 + uint256(bytes32(d[68:100]));
+        uint256 length = uint256(bytes32(d[head:head + 32]));
+        calls[0] = Inner(
+            address(uint160(uint256(bytes32(d[4:36])))),
+            uint256(bytes32(d[36:68])),
+            head + 32,
+            head + 32 + length,
+            uint256(bytes32(d[100:132])) == 1
+        );
+        return (true, calls);
+    }
+}
+
 contract AgentPermissionTest is Test {
     uint256 internal constant N =
         0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551;
@@ -311,6 +453,8 @@ contract AgentPermissionTest is Test {
     P256Validator internal rootValidator;
     P256Signer internal signer;
     AgentPolicy internal policy;
+    /// The Safe shape judge every test mandate with a Safe on it pins (#251)
+    SafeShapes internal shapesJudge;
     SafeNonceAssert internal nonceAssert;
     MockToken internal token;
     Counter internal counter;
@@ -332,6 +476,7 @@ contract AgentPermissionTest is Test {
         signer = new P256Signer();
         nonceAssert = new SafeNonceAssert();
         policy = new AgentPolicy(address(nonceAssert));
+        shapesJudge = new SafeShapes();
         token = new MockToken();
         counter = new Counter();
         forbidden = new Counter();
@@ -375,6 +520,20 @@ contract AgentPermissionTest is Test {
     function _tokenCaps() internal view returns (AgentPolicy.TokenCap[] memory caps) {
         caps = new AgentPolicy.TokenCap[](1);
         caps[0] = AgentPolicy.TokenCap(address(token), TOKEN_MAX, TOKEN_BUDGET, bytes32(0));
+    }
+
+    /// The policy entry of a mandate with a Safe transaction or a batch on
+    /// its allow-list: the twelve-word form, the test's `SafeShapes` pinned.
+    function _shapedEntry(address[] memory targets, bytes4[] memory selectors, AgentPolicy.TokenCap[] memory caps)
+        internal
+        view
+        returns (bytes memory)
+    {
+        return abi.encodePacked(
+            bytes2(0),
+            address(policy),
+            ShapedMandate.shaped(abi.encode(targets, selectors, MAX_VALUE, BUDGET, expiry, caps, uint48(0)), address(shapesJudge))
+        );
     }
 
     function _policyEntry(address[] memory targets, bytes4[] memory selectors, AgentPolicy.TokenCap[] memory caps)
@@ -714,7 +873,7 @@ contract AgentPermissionTest is Test {
         (targets[1], selectors[1]) = (address(counter), Counter.increment.selector);
         (targets[2], selectors[2]) = (address(counter), bytes4(0));
         bytes[] memory entries = new bytes[](2);
-        entries[0] = _policyEntry(targets, selectors, new AgentPolicy.TokenCap[](0));
+        entries[0] = _shapedEntry(targets, selectors, new AgentPolicy.TokenCap[](0));
         entries[1] = abi.encodePacked(bytes2(0), address(signer), abi.encode(agentX, agentY));
 
         ValidationId vId = ValidatorLib.permissionToIdentifier(SAFE_ID);
@@ -841,6 +1000,645 @@ contract AgentPermissionTest is Test {
         assertEq(counter.count(), 1);
         assertEq(address(counter).balance, 0.05 ether);
         assertEq(_spent(SAFE_ID), 0.05 ether + GAS_PER_OP);
+    }
+
+    // --- the cost of validation, by shape (#251) ---
+    // A record, not a bound: each shape's validation gas, asked directly as
+    // Kernel asks it, with the policy's storage cold. Read with `-vv` before
+    // and after a change to how the policy is divided (`docs/CONTRACTS.md`).
+
+    function test_measure_validationGas_aCall() public {
+        _logValidation("a call", AGENT_ID, _singleCall(address(counter), 0, abi.encodeWithSelector(Counter.increment.selector)));
+    }
+
+    function test_measure_validationGas_aTokenTransfer() public {
+        bytes memory transfer = abi.encodeCall(MockToken.transfer, (makeAddr("someone"), 1 ether));
+        _logValidation("a token transfer", AGENT_ID, _singleCall(address(token), 0, transfer));
+    }
+
+    function test_measure_validationGas_aSafeTransaction() public {
+        Safe safe = _withSafe();
+        bytes memory inc = abi.encodeWithSelector(Counter.increment.selector);
+        bytes memory exec = _safeExec(safe, address(counter), 0, inc, Enum.Operation.Call, 0);
+        _logValidation("a Safe transaction", SAFE_ID, _agentViaSafe(safe, exec).callData);
+    }
+
+    function test_measure_validationGas_aSafeMultiSendOfTwo() public {
+        Safe safe = _withSafe();
+        bytes memory inc = abi.encodeWithSelector(Counter.increment.selector);
+        bytes memory txs = bytes.concat(_legOf(0, address(counter), 0, inc), _legOf(0, address(counter), 0.05 ether, ""));
+        bytes memory exec = _batch(safe, address(multiSend), txs, Enum.Operation.DelegateCall);
+        _logValidation("a Safe multiSend of two legs", SAFE_ID, _agentViaSafe(safe, exec).callData);
+    }
+
+    // --- shape judges pinned per mandate (#251, step 5) ---
+
+    PermissionId internal constant SHAPED_ID = PermissionId.wrap(0x73687031); // "shp1"
+
+    /// Installs, under SHAPED_ID, a mandate of a Safe transaction and its
+    /// batch with the given judges, through the policy as Kernel calls it.
+    function _installShaped(Safe safe, AgentPolicy.ShapeJudge[] memory shapes) internal {
+        address[] memory targets = new address[](3);
+        bytes4[] memory selectors = new bytes4[](3);
+        (targets[0], selectors[0]) = (address(safe), Safe.execTransaction.selector);
+        (targets[1], selectors[1]) = (address(multiSend), MultiSendCallOnly.multiSend.selector);
+        (targets[2], selectors[2]) = (address(counter), Counter.increment.selector);
+        bytes memory data = abi.encodePacked(
+            bytes32(PermissionId.unwrap(SHAPED_ID)),
+            abi.encode(
+                targets,
+                selectors,
+                MAX_VALUE,
+                BUDGET,
+                expiry,
+                new AgentPolicy.TokenCap[](0),
+                uint48(0),
+                new AgentPolicy.TokenPayees[](0),
+                uint32(0),
+                new AgentPolicy.Venue[](0),
+                new AgentPolicy.IdCap[](0),
+                shapes
+            )
+        );
+        vm.prank(acct);
+        policy.onInstall(data);
+    }
+
+    function _pin(address judge) internal view returns (AgentPolicy.ShapeJudge[] memory shapes) {
+        shapes = new AgentPolicy.ShapeJudge[](1);
+        shapes[0] = AgentPolicy.ShapeJudge(judge, judge.codehash);
+    }
+
+    /// A Safe transaction or a batch on an allow-list needs the shape judge
+    /// for its selector: without one, install refuses the mandate. Allowed as
+    /// a plain call, a Safe transaction would run whatever the agent puts in it.
+    function test_shapes_aSafeTransactionOrABatchWithoutItsJudgeIsRefused() public {
+        Safe safe = _withSafe();
+        bytes4[2] memory wallets = [Safe.execTransaction.selector, MultiSendCallOnly.multiSend.selector];
+        address[2] memory targetsOf = [address(safe), address(multiSend)];
+        for (uint256 k; k < 2; k++) {
+            address[] memory targets = new address[](1);
+            bytes4[] memory selectors = new bytes4[](1);
+            (targets[0], selectors[0]) = (targetsOf[k], wallets[k]);
+            bytes memory data = abi.encodePacked(
+                bytes32(bytes4(0x6e6f6a31)),
+                abi.encode(targets, selectors, MAX_VALUE, BUDGET, expiry, new AgentPolicy.TokenCap[](0), uint48(0))
+            );
+            vm.prank(acct);
+            vm.expectRevert(AgentPolicy.InvalidConfig.selector);
+            policy.onInstall(data);
+        }
+    }
+
+    /// Install takes a judge only as the owner pinned it, and each selector once.
+    function test_shapes_aJudgeIsPinnedAsReviewedAndOncePerSelector() public {
+        Safe safe = _withSafe();
+        AgentPolicy.ShapeJudge[] memory shapes = _pin(address(shapesJudge));
+        // its code differs from the pin
+        shapes[0].codeHash = keccak256("another judge");
+        vm.expectRevert(AgentPolicy.InvalidConfig.selector);
+        this.installShapedFor(safe, shapes);
+        // no code there
+        shapes[0] = AgentPolicy.ShapeJudge(makeAddr("nobody"), bytes32(0));
+        vm.expectRevert(AgentPolicy.InvalidConfig.selector);
+        this.installShapedFor(safe, shapes);
+        // the same judge twice: each of its selectors would have two
+        shapes = new AgentPolicy.ShapeJudge[](2);
+        shapes[0] = AgentPolicy.ShapeJudge(address(shapesJudge), address(shapesJudge).codehash);
+        shapes[1] = shapes[0];
+        vm.expectRevert(AgentPolicy.InvalidConfig.selector);
+        this.installShapedFor(safe, shapes);
+        // a judge that names a role that is neither a wallet nor a batch
+        RoleJudge odd = new RoleJudge(7);
+        vm.expectRevert(AgentPolicy.InvalidConfig.selector);
+        this.installShapedFor(safe, _pin(address(odd)));
+        // the twelve-word form with no judge at all
+        vm.expectRevert(AgentPolicy.InvalidConfig.selector);
+        this.installShapedFor(safe, new AgentPolicy.ShapeJudge[](0));
+        // A judge that would take over a selector the policy owns: a token's
+        // transfer, no data, the policy's x402 entry. It reads the two the
+        // mandate lists as well, so that this is the only fault
+        bytes4[] memory three = new bytes4[](3);
+        (three[0], three[1]) = (Safe.execTransaction.selector, MultiSendCallOnly.multiSend.selector);
+        bytes4[3] memory owned = [bytes4(0xa9059cbb), bytes4(0), bytes4(0x4993d616)];
+        for (uint256 i; i < 3; i++) {
+            three[2] = owned[i];
+            address greedy = address(new ListJudge(three));
+            vm.expectRevert(AgentPolicy.InvalidConfig.selector);
+            this.installShapedFor(safe, _pin(greedy));
+        }
+        // nine selectors: eight at most are recorded for `pause`
+        bytes4[] memory nine = new bytes4[](9);
+        (nine[0], nine[1]) = (Safe.execTransaction.selector, MultiSendCallOnly.multiSend.selector);
+        for (uint256 i = 2; i < 9; i++) {
+            nine[i] = bytes4(uint32(0x51000000 + i));
+        }
+        address wide = address(new ListJudge(nine));
+        vm.expectRevert(AgentPolicy.InvalidConfig.selector);
+        this.installShapedFor(safe, _pin(wide));
+        // as pinned: installed
+        this.installShapedFor(safe, _pin(address(shapesJudge)));
+        assertTrue(policy.isAllowed(acct, bytes32(PermissionId.unwrap(SHAPED_ID)), address(safe), Safe.execTransaction.selector));
+    }
+
+    /// The control of the refusals above: a judge of eight selectors, none
+    /// of them the policy's, installs.
+    function test_shapes_aJudgeOfEightSelectorsInstalls() public {
+        Safe safe = _withSafe();
+        bytes4[] memory eight = new bytes4[](8);
+        (eight[0], eight[1]) = (Safe.execTransaction.selector, MultiSendCallOnly.multiSend.selector);
+        for (uint256 i = 2; i < 8; i++) {
+            eight[i] = bytes4(uint32(0x51000000 + i));
+        }
+        this.installShapedFor(safe, _pin(address(new ListJudge(eight))));
+        assertTrue(policy.isAllowed(acct, bytes32(PermissionId.unwrap(SHAPED_ID)), address(safe), Safe.execTransaction.selector));
+    }
+
+    /// An external entry, so that a revert of the install can be expected.
+    function installShapedFor(Safe safe, AgentPolicy.ShapeJudge[] memory shapes) external {
+        _installShaped(safe, shapes);
+    }
+
+    /// Each mandate reads its Safe transactions with the judge it pinned: a
+    /// judge that admits nothing refuses them under its mandate, while the
+    /// account's other mandate, with SafeShapes, admits the same transaction.
+    function test_shapes_eachMandateUsesTheJudgeItPinned() public {
+        Safe safe = _withSafe();
+        RoleJudge refusing = new RoleJudge(SHAPE_WALLET);
+        _installShaped(safe, _pin(address(refusing)));
+        bytes memory inc = abi.encodeWithSelector(Counter.increment.selector);
+        bytes memory callData = _agentViaSafe(safe, _safeExec(safe, address(counter), 0, inc, Enum.Operation.Call, 0)).callData;
+        assertTrue(_verdictOf(SAFE_ID, callData) != 1, "SafeShapes, under the mandate that pinned it");
+        assertEq(_verdictOf(SHAPED_ID, callData), 1, "the refusing judge, under its own mandate");
+    }
+
+    /// A Safe transaction is never a plain call. Install refuses such an
+    /// entry; one written straight into storage, as an entry of kind 1, is
+    /// refused at validation too.
+    function test_shapes_aSafeTransactionAsAPlainEntryIsRefusedAtValidation() public {
+        Safe safe = _withSafe();
+        bytes memory inc = abi.encodeWithSelector(Counter.increment.selector);
+        bytes memory callData = _agentViaSafe(safe, _safeExec(safe, address(counter), 0, inc, Enum.Operation.Call, 0)).callData;
+        assertTrue(_verdictOf(SAFE_ID, callData) != 1, "as installed, through the judge");
+        // the entry's slot, found as the policy reads it, then made a plain call
+        vm.record();
+        policy.isAllowed(acct, bytes32(PermissionId.unwrap(SAFE_ID)), address(safe), Safe.execTransaction.selector);
+        (bytes32[] memory reads,) = vm.accesses(address(policy));
+        vm.store(address(policy), reads[reads.length - 1], bytes32(uint256(1)));
+        // after its guard the guard refuses it, and sent alone the policy does
+        assertEq(_verdictOf(SAFE_ID, callData), 1, "a plain execTransaction after its guard");
+        bytes memory exec = _safeExec(safe, address(counter), 0, inc, Enum.Operation.Call, 0);
+        assertEq(_verdictOf(SAFE_ID, _singleCall(address(safe), 0, exec)), 1, "a plain execTransaction alone");
+    }
+
+    // --- one budget: an ERC-20 that moves the native balance (#251, Arc's USDC) ---
+
+    PermissionId internal constant FACE_ID = PermissionId.wrap(0x66616365); // "face"
+    /// What `_op` lets the account pay for gas: (1e6 + 1e6 + 1e5) gas at 1 gwei
+    uint256 internal constant OP_GAS = 2_100_000 gwei;
+
+    /// The fourteen-word form's parameters, as one struct: `abi.encode` of it
+    /// is an offset word and then the parameters' own encoding.
+    struct FaceMandate {
+        address[] targets;
+        bytes4[] selectors;
+        uint128 maxValuePerOp;
+        uint128 budget;
+        uint48 validUntil;
+        AgentPolicy.TokenCap[] tokens;
+        uint48 validAfter;
+        AgentPolicy.TokenPayees[] payees;
+        uint32 period;
+        AgentPolicy.Venue[] venues;
+        AgentPolicy.IdCap[] ids;
+        AgentPolicy.ShapeJudge[] shapes;
+        AgentPolicy.NativeFace face;
+    }
+
+    /// The fourteen-word form: `face` with a token limit, its transfer
+    /// allowed, and named as the native token's ERC-20 face of `decimals`.
+    function _faceData(address face, uint8 decimals, uint128 maxValue, uint128 budget) internal view returns (bytes memory) {
+        FaceMandate memory f;
+        f.targets = new address[](1);
+        f.selectors = new bytes4[](1);
+        (f.targets[0], f.selectors[0]) = (address(token), MockToken.transfer.selector);
+        f.tokens = new AgentPolicy.TokenCap[](1);
+        f.tokens[0] = AgentPolicy.TokenCap(address(token), 1e30, 1e30, bytes32(0));
+        (f.maxValuePerOp, f.budget, f.validUntil) = (maxValue, budget, expiry);
+        f.face = AgentPolicy.NativeFace(face, decimals);
+        bytes memory params = abi.encode(f);
+        // drop the struct's own offset word
+        assembly ("memory-safe") {
+            let len := sub(mload(params), 32)
+            params := add(params, 32)
+            mstore(params, len)
+        }
+        return abi.encodePacked(bytes32(PermissionId.unwrap(FACE_ID)), params);
+    }
+
+    function installFor(bytes memory data) external {
+        vm.prank(acct);
+        policy.onInstall(data);
+    }
+
+    function _faceTransfer(uint256 amount) internal returns (bytes memory) {
+        return _singleCall(address(token), 0, abi.encodeCall(MockToken.transfer, (makeAddr("payee"), amount)));
+    }
+
+    /// With the face named (6 decimals, as Arc's USDC), a transfer of it is
+    /// native value too, scaled to 18 decimals: it counts against the cap per
+    /// operation and the native budget, with the gas the account pays.
+    function test_face_itsTransfersCountAgainstTheNativeLimits() public {
+        this.installFor(_faceData(address(token), 6, 0.1 ether, 0.15 ether));
+        bytes32 id = bytes32(PermissionId.unwrap(FACE_ID));
+        (address face, uint8 decimals) = policy.nativeFace(acct, id);
+        assertEq(face, address(token));
+        assertEq(decimals, 6);
+        // 1e5 units: 0.1 in native units, the cap exactly; one unit more is over it
+        assertEq(_verdictOf(FACE_ID, _faceTransfer(1e5 + 1)), 1, "over the cap per operation");
+        assertTrue(_verdictOf(FACE_ID, _faceTransfer(1e5)) != 1, "the cap");
+        (,,,, uint128 spent,) = policy.configs(acct, id);
+        assertEq(spent, 0.1 ether + OP_GAS, "charged to the native budget with the gas");
+        // 0.05 more and its gas would pass 0.15: refused, though the token's own limit is far
+        assertEq(_verdictOf(FACE_ID, _faceTransfer(0.05e6)), 1, "over the native budget");
+        assertTrue(_verdictOf(FACE_ID, _faceTransfer(0.04e6)) != 1, "within it");
+    }
+
+    /// The same mandate without a face: the transfer charges the token's limit
+    /// only, and the native budget the gas only.
+    function test_face_withoutOneTheTokenIsNotNative() public {
+        // the seven-word form: the same limits, no face
+        bytes memory data;
+        address[] memory targets = new address[](1);
+        bytes4[] memory selectors = new bytes4[](1);
+        (targets[0], selectors[0]) = (address(token), MockToken.transfer.selector);
+        AgentPolicy.TokenCap[] memory caps = new AgentPolicy.TokenCap[](1);
+        caps[0] = AgentPolicy.TokenCap(address(token), 1e30, 1e30, bytes32(0));
+        data = abi.encodePacked(
+            bytes32(PermissionId.unwrap(FACE_ID)),
+            abi.encode(targets, selectors, uint128(0.1 ether), uint128(0.15 ether), expiry, caps, uint48(0))
+        );
+        this.installFor(data);
+        assertTrue(_verdictOf(FACE_ID, _faceTransfer(1e5 + 1)) != 1, "no cap on it but the token's");
+        (,,,, uint128 spent,) = policy.configs(acct, bytes32(PermissionId.unwrap(FACE_ID)));
+        assertEq(spent, OP_GAS, "the gas only");
+        (address face,) = policy.nativeFace(acct, bytes32(PermissionId.unwrap(FACE_ID)));
+        assertEq(face, address(0));
+    }
+
+    /// A reinstall of the id without a face leaves none: the config's slot
+    /// outlives an installation, and the flag is written at each.
+    function test_face_aReinstallWithoutOneHasNone() public {
+        this.installFor(_faceData(address(token), 6, 0.1 ether, 0.15 ether));
+        vm.prank(acct);
+        policy.onUninstall(abi.encodePacked(bytes32(PermissionId.unwrap(FACE_ID))));
+        address[] memory targets = new address[](1);
+        bytes4[] memory selectors = new bytes4[](1);
+        (targets[0], selectors[0]) = (address(token), MockToken.transfer.selector);
+        AgentPolicy.TokenCap[] memory caps = new AgentPolicy.TokenCap[](1);
+        caps[0] = AgentPolicy.TokenCap(address(token), 1e30, 1e30, bytes32(0));
+        this.installFor(
+            abi.encodePacked(
+                bytes32(PermissionId.unwrap(FACE_ID)),
+                abi.encode(targets, selectors, uint128(0.1 ether), uint128(0.15 ether), expiry, caps, uint48(0))
+            )
+        );
+        (address face, uint8 decimals) = policy.nativeFace(acct, bytes32(PermissionId.unwrap(FACE_ID)));
+        assertEq(abi.encode(face, decimals), abi.encode(address(0), uint8(0)), "none, the flag included");
+        assertTrue(_verdictOf(FACE_ID, _faceTransfer(1e5 + 1)) != 1, "not native any more");
+    }
+
+    /// A face of more than 18 decimals, one without a token limit in the
+    /// mandate, the zero address, or a token word with high bits: refused.
+    function test_face_installRefusals() public {
+        vm.expectRevert(AgentPolicy.InvalidConfig.selector);
+        this.installFor(_faceData(address(token), 19, 0.1 ether, 1 ether));
+        vm.expectRevert(AgentPolicy.InvalidConfig.selector);
+        this.installFor(_faceData(address(counter), 6, 0.1 ether, 1 ether));
+        vm.expectRevert(AgentPolicy.InvalidConfig.selector);
+        this.installFor(_faceData(address(0), 6, 0.1 ether, 1 ether));
+        bytes memory dirty = _faceData(address(token), 6, 0.1 ether, 1 ether);
+        // the face's token word is the thirteenth after the id: a byte above its address
+        dirty[32 + 12 * 32] = 0x01;
+        vm.expectRevert(AgentPolicy.InvalidConfig.selector);
+        this.installFor(dirty);
+        this.installFor(_faceData(address(token), 18, 0.1 ether, 1 ether));
+    }
+
+    // --- the guardian's pause (#251, decision 2) ---
+
+    /// The guardian the owner names pauses one module of the mandate: its
+    /// calls are refused in validation and the rest of the mandate runs;
+    /// the account's other mandate, with the same judge, is untouched; the
+    /// guardian, or the owner through the account, lifts the pause.
+    function test_guardian_pausesAModuleAndTheRestRuns() public {
+        Safe safe = _withSafe();
+        _installShaped(safe, _pin(address(shapesJudge)));
+        address keeper = makeAddr("guardian");
+        vm.prank(acct);
+        policy.setGuardian(bytes32(PermissionId.unwrap(SAFE_ID)), keeper);
+        assertEq(policy.guardian(acct, bytes32(PermissionId.unwrap(SAFE_ID))), keeper);
+        bytes memory inc = abi.encodeWithSelector(Counter.increment.selector);
+        bytes memory viaSafe = _agentViaSafe(safe, _safeExec(safe, address(counter), 0, inc, Enum.Operation.Call, 0)).callData;
+        bytes memory plain = _singleCall(address(counter), 0, inc);
+        assertTrue(_verdictOf(SAFE_ID, viaSafe) != 1, "before the pause");
+
+        vm.prank(keeper);
+        policy.pause(acct, bytes32(PermissionId.unwrap(SAFE_ID)), address(shapesJudge), true);
+        assertTrue(policy.paused(acct, bytes32(PermissionId.unwrap(SAFE_ID)), address(shapesJudge)), "read as paused");
+        assertFalse(policy.paused(acct, bytes32(PermissionId.unwrap(SHAPED_ID)), address(shapesJudge)), "not in the other mandate");
+        assertEq(_verdictOf(SAFE_ID, viaSafe), 1, "the paused judge's calls are refused");
+        assertTrue(_verdictOf(SAFE_ID, plain) != 1, "the rest of the mandate runs");
+        assertTrue(_verdictOf(SHAPED_ID, viaSafe) != 1, "the account's other mandate is untouched");
+
+        // the owner, through the account, lifts it; the guardian pauses again and lifts it
+        vm.prank(acct);
+        policy.pause(acct, bytes32(PermissionId.unwrap(SAFE_ID)), address(shapesJudge), false);
+        assertTrue(_verdictOf(SAFE_ID, viaSafe) != 1, "lifted by the owner");
+        assertFalse(policy.paused(acct, bytes32(PermissionId.unwrap(SAFE_ID)), address(shapesJudge)), "read as lifted");
+        vm.prank(keeper);
+        policy.pause(acct, bytes32(PermissionId.unwrap(SAFE_ID)), address(shapesJudge), true);
+        vm.prank(keeper);
+        policy.pause(acct, bytes32(PermissionId.unwrap(SAFE_ID)), address(shapesJudge), false);
+        assertTrue(_verdictOf(SAFE_ID, viaSafe) != 1, "lifted by the guardian");
+    }
+
+    /// The guardian never lifts what the owner paused: the owner's pause
+    /// stands through the guardian's lift; the owner's lift clears the
+    /// guardian's pause as well; the guardian lifts its own.
+    function test_guardian_neverLiftsTheOwnersPause() public {
+        Safe safe = _withSafe();
+        bytes32 id = bytes32(PermissionId.unwrap(SAFE_ID));
+        address keeper = makeAddr("guardian");
+        vm.prank(acct);
+        policy.setGuardian(id, keeper);
+        bytes memory inc = abi.encodeWithSelector(Counter.increment.selector);
+        bytes memory viaSafe = _agentViaSafe(safe, _safeExec(safe, address(counter), 0, inc, Enum.Operation.Call, 0)).callData;
+        address judge = address(shapesJudge);
+
+        vm.prank(acct);
+        policy.pause(acct, id, judge, true);
+        vm.prank(keeper);
+        policy.pause(acct, id, judge, false);
+        assertTrue(policy.paused(acct, id, judge), "the owner's pause stands");
+        assertEq(_verdictOf(SAFE_ID, viaSafe), 1, "and refuses");
+        // the guardian pauses as well; the owner's lift clears both
+        vm.prank(keeper);
+        policy.pause(acct, id, judge, true);
+        vm.prank(acct);
+        policy.pause(acct, id, judge, false);
+        assertFalse(policy.paused(acct, id, judge), "lifted by the owner");
+        assertTrue(_verdictOf(SAFE_ID, viaSafe) != 1, "and admitted");
+        // the guardian lifts its own pause
+        vm.prank(keeper);
+        policy.pause(acct, id, judge, true);
+        vm.prank(keeper);
+        policy.pause(acct, id, judge, false);
+        assertFalse(policy.paused(acct, id, judge), "lifted by the guardian");
+    }
+
+    /// A judge's answer is read only in its exact form (#263): each way of
+    /// bending the honest answer is a refusal, and validation never reverts.
+    function test_judge_aMalformedAnswerIsARefusal() public {
+        Safe safe = _withSafe();
+        RawJudge judge = new RawJudge();
+        _installShaped(safe, _pin(address(judge)));
+        bytes memory inc = abi.encodeWithSelector(Counter.increment.selector);
+        bytes memory exec = _safeExec(safe, address(counter), 0, inc, Enum.Operation.Call, 0);
+        bytes memory viaSafe = _agentViaSafe(safe, exec).callData;
+        (bool yes, IShapeJudge.Inner[] memory calls) = shapesJudge.read(Safe.execTransaction.selector, exec);
+        bytes memory honest = abi.encode(yes, calls);
+        assertEq(honest.length, 96 + 160, "one call, five words");
+        // the honest answer, returned as raw bytes, is taken
+        judge.set(1, honest);
+        assertTrue(_verdictOf(SHAPED_ID, viaSafe) != 1, "the honest answer");
+        // words bent one at a time: 0 ok, 1 offset, 2 count, 3 to, 5 start, 6 end, 7 delegate
+        uint256[2][7] memory bends = [
+            [uint256(0), uint256(2)], // ok neither 0 nor 1
+            [uint256(1), uint256(0x60)], // the array somewhere else
+            [uint256(2), uint256(2)], // more calls than the bytes hold
+            [uint256(3), (uint256(1) << 160) | uint256(uint160(address(counter)))], // a target wider than an address
+            [uint256(6), exec.length + 1], // data past the call it was read from
+            [uint256(5), uint256(1000)], // data that starts after it ends
+            [uint256(7), uint256(2)] // delegate neither 0 nor 1
+        ];
+        for (uint256 i; i < bends.length; i++) {
+            bytes memory bent = bytes.concat(honest);
+            uint256 at = bends[i][0];
+            uint256 v = bends[i][1];
+            assembly ("memory-safe") {
+                mstore(add(add(bent, 32), mul(at, 32)), v)
+            }
+            judge.set(1, bent);
+            assertEq(_verdictOf(SHAPED_ID, viaSafe), 1, "a bent answer");
+        }
+        // a word too many, a byte too few, nothing at all
+        judge.set(1, bytes.concat(honest, bytes32(0)));
+        assertEq(_verdictOf(SHAPED_ID, viaSafe), 1, "trailing bytes");
+        judge.set(1, this.cut(honest, honest.length - 1));
+        assertEq(_verdictOf(SHAPED_ID, viaSafe), 1, "cut short");
+        judge.set(1, "");
+        assertEq(_verdictOf(SHAPED_ID, viaSafe), 1, "empty");
+        // the judge's own no, well formed
+        judge.set(1, abi.encode(false, calls));
+        assertEq(_verdictOf(SHAPED_ID, viaSafe), 1, "its no");
+    }
+
+    /// A judge that reverts, or burns all the gas it is given, is a refusal:
+    /// the call is bounded (`SHAPE_GAS`), and validation goes on to refuse.
+    function test_judge_aRevertOrABurnIsARefusal() public {
+        Safe safe = _withSafe();
+        RawJudge judge = new RawJudge();
+        _installShaped(safe, _pin(address(judge)));
+        bytes memory inc = abi.encodeWithSelector(Counter.increment.selector);
+        bytes memory viaSafe = _agentViaSafe(safe, _safeExec(safe, address(counter), 0, inc, Enum.Operation.Call, 0)).callData;
+        assertTrue(_verdictOf(SHAPED_ID, viaSafe) != 1, "the honest judge");
+        judge.set(2, "");
+        assertEq(_verdictOf(SHAPED_ID, viaSafe), 1, "a revert");
+        judge.set(3, "");
+        uint256 before = gasleft();
+        assertEq(_verdictOf(SHAPED_ID, viaSafe), 1, "a burn");
+        assertLt(before - gasleft(), 600_000, "the burn is bounded");
+    }
+
+    /// The bound admits a large batch: 64 legs through the Safe judge,
+    /// each leg judged by the policy, pass validation.
+    function test_judge_aBatchOf64LegsIsReadWithinTheBound() public {
+        Safe safe = _withSafe();
+        bytes memory inc = abi.encodeWithSelector(Counter.increment.selector);
+        bytes memory txs;
+        for (uint256 i; i < 64; i++) {
+            txs = bytes.concat(txs, _legOf(0, address(counter), 0, inc));
+        }
+        bytes memory viaSafe = _agentViaSafe(safe, _batch(safe, address(multiSend), txs, Enum.Operation.DelegateCall)).callData;
+        assertTrue(_verdictOf(SAFE_ID, viaSafe) != 1, "64 legs");
+    }
+
+    /// Who paused is readable (#264): the owner, the guardian, both; the
+    /// guardian's lift leaves the owner's pause, the owner's clears both.
+    function test_guardian_whoPausedIsReadable() public {
+        _withSafe();
+        bytes32 id = bytes32(PermissionId.unwrap(SAFE_ID));
+        address keeper = makeAddr("guardian");
+        address judge = address(shapesJudge);
+        vm.prank(acct);
+        policy.setGuardian(id, keeper);
+        (bool byOwner, bool byGuardian) = policy.pauseFlags(acct, id, judge);
+        assertTrue(!byOwner && !byGuardian, "none");
+        vm.prank(keeper);
+        policy.pause(acct, id, judge, true);
+        (byOwner, byGuardian) = policy.pauseFlags(acct, id, judge);
+        assertTrue(!byOwner && byGuardian, "the guardian");
+        vm.prank(acct);
+        policy.pause(acct, id, judge, true);
+        (byOwner, byGuardian) = policy.pauseFlags(acct, id, judge);
+        assertTrue(byOwner && byGuardian, "both");
+        vm.prank(keeper);
+        policy.pause(acct, id, judge, false);
+        (byOwner, byGuardian) = policy.pauseFlags(acct, id, judge);
+        assertTrue(byOwner && !byGuardian, "the owner's stands");
+        assertTrue(policy.paused(acct, id, judge), "still paused");
+        vm.prank(keeper);
+        policy.pause(acct, id, judge, true);
+        vm.prank(acct);
+        policy.pause(acct, id, judge, false);
+        (byOwner, byGuardian) = policy.pauseFlags(acct, id, judge);
+        assertTrue(!byOwner && !byGuardian, "the owner's lift clears both");
+    }
+
+    /// The first `n` bytes of `b`.
+    function cut(bytes calldata b, uint256 n) external pure returns (bytes memory) {
+        return b[:n];
+    }
+
+    /// A judge that stops answering `shapes()` after install is paused all
+    /// the same: `pause` reads the selectors recorded at install and never
+    /// calls the judge.
+    function test_guardian_aJudgeThatStopsAnsweringIsPausedAllTheSame() public {
+        Safe safe = _withSafe();
+        SilencedJudge judge = new SilencedJudge();
+        _installShaped(safe, _pin(address(judge)));
+        bytes memory inc = abi.encodeWithSelector(Counter.increment.selector);
+        bytes memory viaSafe = _agentViaSafe(safe, _safeExec(safe, address(counter), 0, inc, Enum.Operation.Call, 0)).callData;
+        assertTrue(_verdictOf(SHAPED_ID, viaSafe) != 1, "before the pause");
+        judge.silence();
+        vm.prank(acct);
+        policy.pause(acct, bytes32(PermissionId.unwrap(SHAPED_ID)), address(judge), true);
+        assertTrue(policy.paused(acct, bytes32(PermissionId.unwrap(SHAPED_ID)), address(judge)), "read as paused");
+        assertEq(_verdictOf(SHAPED_ID, viaSafe), 1, "its calls are refused");
+    }
+
+    /// Only the mandate's guardian or the account pauses; the agent cannot
+    /// reach `pause` or `setGuardian` at all; an address that is none of the
+    /// mandate's modules is refused; a guardian is named for an installed
+    /// mandate only.
+    function test_guardian_whoMayPauseAndWhat() public {
+        Safe safe = _withSafe();
+        bytes32 id = bytes32(PermissionId.unwrap(SAFE_ID));
+        vm.prank(acct);
+        policy.setGuardian(id, makeAddr("guardian"));
+        vm.prank(makeAddr("stranger"));
+        vm.expectRevert(AgentPolicy.NotTheGuardian.selector);
+        policy.pause(acct, id, address(shapesJudge), true);
+        vm.prank(acct);
+        vm.expectRevert(AgentPolicy.NotAModule.selector);
+        policy.pause(acct, id, address(counter), true);
+        vm.prank(acct);
+        vm.expectRevert(abi.encodeWithSignature("NotInitialized(address)", acct));
+        policy.setGuardian(bytes32(bytes4(0x6e6f6e65)), makeAddr("guardian"));
+        // the agent: the policy is no target of its, but for its x402 and order entries
+        _expectRefused(_agentOpWith(AGENT, SAFE_ID, address(policy), 0, abi.encodeCall(AgentPolicy.pause, (acct, id, address(shapesJudge), false))));
+        _expectRefused(_agentOpWith(AGENT, SAFE_ID, address(policy), 0, abi.encodeCall(AgentPolicy.setGuardian, (id, address(0)))));
+        assertEq(address(safe).code.length > 0, true);
+    }
+
+    /// The judge answers with positions, and the policy slices its own
+    /// calldata at them only within it. Positions past the end would make
+    /// the slice revert; the policy refuses instead, for a Safe transaction
+    /// and for a batch's leg alike (#251).
+    function test_safe_aJudgesPositionsOutsideTheCalldataAreRefused() public {
+        Safe safe = _withSafe();
+        bytes memory inc = abi.encodeWithSelector(Counter.increment.selector);
+        bytes memory single = _agentViaSafe(safe, _safeExec(safe, address(counter), 0, inc, Enum.Operation.Call, 0)).callData;
+        bytes memory txs = _legOf(0, address(counter), 0, inc);
+        bytes memory batch = _agentViaSafe(safe, _batch(safe, address(multiSend), txs, Enum.Operation.DelegateCall)).callData;
+        // with the real judge both pass
+        assertTrue(_verdictOf(SAFE_ID, single) != 1, "a Safe transaction");
+        assertTrue(_verdictOf(SAFE_ID, batch) != 1, "a batch");
+        // a judge that points past the end of what it was given
+        vm.etch(address(shapesJudge), address(new FarJudge(false)).code);
+        assertEq(_verdictOf(SAFE_ID, single), 1, "a Safe transaction, positions outside");
+        vm.etch(address(shapesJudge), address(new FarJudge(true)).code);
+        assertEq(_verdictOf(SAFE_ID, batch), 1, "a batch's leg, positions outside");
+    }
+
+    /// The gas of installing a mandate of two entries and one token limit,
+    /// asked directly as Kernel asks it, with the policy's storage cold. A
+    /// record, as the validation figures are (#251).
+    function test_measure_installGas() public {
+        address[] memory targets = new address[](2);
+        bytes4[] memory selectors = new bytes4[](2);
+        (targets[0], selectors[0]) = (address(counter), Counter.increment.selector);
+        (targets[1], selectors[1]) = (address(token), MockToken.transfer.selector);
+        bytes memory data = abi.encodePacked(
+            bytes32(bytes4(0x6d656173)), abi.encode(targets, selectors, MAX_VALUE, BUDGET, expiry, _tokenCaps(), uint48(0))
+        );
+        vm.cool(address(policy));
+        vm.prank(acct);
+        uint256 before = gasleft();
+        policy.onInstall(data);
+        emit log_named_uint("install gas, two entries and a token limit", before - gasleft());
+        assertTrue(policy.isAllowed(acct, bytes32(bytes4(0x6d656173)), address(counter), Counter.increment.selector));
+    }
+
+    /// The install code is the policy's own (#251): created by its
+    /// constructor, run by its DELEGATECALL on its storage. Called directly
+    /// it writes its own storage, which installs no mandate anyone reads.
+    function test_install_theInstallCodeWritesThePolicysStorageOnlyThroughThePolicy() public {
+        PolicyInstall install = PolicyInstall(policy.INSTALL());
+        assertGt(address(install).code.length, 0, "created with the policy");
+        bytes32 id = bytes32(bytes4(0x64697263));
+        address[] memory targets = new address[](1);
+        bytes4[] memory selectors = new bytes4[](1);
+        (targets[0], selectors[0]) = (address(counter), Counter.increment.selector);
+        bytes memory data = abi.encodePacked(
+            id, abi.encode(targets, selectors, MAX_VALUE, BUDGET, expiry, new AgentPolicy.TokenCap[](0), uint48(0))
+        );
+        // called directly: the policy holds no mandate for the id
+        vm.prank(acct);
+        install.onInstall(data);
+        assertFalse(policy.isAllowed(acct, id, address(counter), Counter.increment.selector), "directly");
+        (uint48 validUntil,,,,,) = policy.configs(acct, id);
+        assertEq(validUntil, 0);
+        // through the policy the same data installs
+        vm.prank(acct);
+        policy.onInstall(data);
+        assertTrue(policy.isAllowed(acct, id, address(counter), Counter.increment.selector), "through the policy");
+    }
+
+    /// The selectors the shared rules know the policy's entry points by are
+    /// the policy's own.
+    function test_install_theSharedSelectorsAreThePolicys() public pure {
+        assertEq(X402_AUTHORIZE, AgentPolicy.x402Authorize.selector);
+        assertEq(X402_RECLAIM, AgentPolicy.x402Reclaim.selector);
+        assertEq(ORDER_REGISTER, AgentPolicy.orderRegister.selector);
+    }
+
+    function _verdictOf(PermissionId id, bytes memory callData) internal returns (uint256) {
+        PackedUserOperation memory op = _op(_permissionNonce(id), callData);
+        vm.prank(acct);
+        return policy.checkUserOpPolicy(bytes32(PermissionId.unwrap(id)), op);
+    }
+
+    function _logValidation(string memory shape, PermissionId id, bytes memory callData) internal {
+        PackedUserOperation memory op = _op(_permissionNonce(id), callData);
+        vm.cool(address(policy));
+        vm.prank(acct);
+        uint256 before = gasleft();
+        uint256 verdict = policy.checkUserOpPolicy(bytes32(PermissionId.unwrap(id)), op);
+        uint256 used = before - gasleft();
+        assertTrue(verdict != 1, shape);
+        emit log_named_uint(string.concat("validation gas, ", shape), used);
     }
 
     function test_batch_everyLegIsJudged() public {
@@ -1014,6 +1812,28 @@ contract AgentPermissionTest is Test {
         view
         returns (bytes memory)
     {
+        bool safeIn;
+        for (uint256 i; i < selectors.length; i++) {
+            if (selectors[i] == Safe.execTransaction.selector) safeIn = true;
+        }
+        if (!safeIn) {
+            return abi.encode(
+                targets,
+                selectors,
+                MAX_VALUE,
+                BUDGET,
+                expiry,
+                new AgentPolicy.TokenCap[](0),
+                uint48(0),
+                new AgentPolicy.TokenPayees[](0),
+                period,
+                new AgentPolicy.Venue[](0),
+                caps
+            );
+        }
+        // with a Safe on it, the twelve-word form: the ids, then the judge
+        AgentPolicy.ShapeJudge[] memory shapes = new AgentPolicy.ShapeJudge[](1);
+        shapes[0] = AgentPolicy.ShapeJudge(address(shapesJudge), address(shapesJudge).codehash);
         return abi.encode(
             targets,
             selectors,
@@ -1025,7 +1845,8 @@ contract AgentPermissionTest is Test {
             new AgentPolicy.TokenPayees[](0),
             period,
             new AgentPolicy.Venue[](0),
-            caps
+            caps,
+            shapes
         );
     }
 
@@ -1065,7 +1886,7 @@ contract AgentPermissionTest is Test {
         _send(_agentOpWith(AGENT, id, address(t), 0, abi.encodeWithSelector(bytes4(0xfe99049a), acct, to, 7, 5)));
         assertEq(t.balanceOf(to, 7), 8);
         // the id's limit is read as a token's, under the id's key
-        AgentPolicy.TokenLimit memory limit =
+        TokenLimit memory limit =
             policy.tokenLimit(acct, bytes32(PermissionId.unwrap(id)), policy.idAsset(address(t), 7));
         assertEq(limit.spent, 8);
         assertEq(limit.budget, 8);
@@ -1792,7 +2613,7 @@ contract AgentPermissionTest is Test {
         (targets[2], selectors[2]) = (address(token), MockToken.approve.selector);
         (targets[3], selectors[3]) = (address(token), bytes4(0x39509351)); // increaseAllowance(address,uint256)
         bytes[] memory entries = new bytes[](2);
-        entries[0] = _policyEntry(targets, selectors, _tokenCaps());
+        entries[0] = _shapedEntry(targets, selectors, _tokenCaps());
         entries[1] = abi.encodePacked(bytes2(0), address(signer), abi.encode(agentX, agentY));
         ValidationId vId = ValidatorLib.permissionToIdentifier(SAFE_ID);
         Execution[] memory batch = new Execution[](2);
@@ -1820,6 +2641,114 @@ contract AgentPermissionTest is Test {
     function test_gas_selfPaidCountsAgainstBudget() public {
         _send(_agentOp(address(counter), 0, abi.encodeWithSelector(Counter.increment.selector)));
         assertEq(_spent(AGENT_ID), GAS_PER_OP);
+    }
+
+    /// The EntryPoint takes the paymaster from the field's first twenty
+    /// bytes, not from the field's length. A field of 52 bytes that names the
+    /// zero address is "no paymaster" to it: the account pays, the field's
+    /// two gas limits included. The policy used to count gas for an empty
+    /// field only, so such an operation ran uncounted: with a large
+    /// `preVerificationGas` the account paid more than its whole native
+    /// budget to the beneficiary that the caller of `handleOps` named, and
+    /// `spent` stayed 0 (#244, the internal audit of 2026-11-28, finding
+    /// AK-2026-11-28-01). Refused now, with nothing paid.
+    function test_gas_aPaymasterFieldThatNamesNoPaymasterIsRefused() public {
+        address payable beneficiary = payable(makeAddr("beneficiary"));
+        // the account can pay it: a refusal below is the policy's, not a lack of funds
+        vm.deal(acct, 10 ether);
+        // 300,000,000 gas at 1 gwei is 0.3 ether, over the budget of 0.25
+        uint256 preVerificationGas = 300_000_000;
+        assertGt(preVerificationGas * 1 gwei, BUDGET);
+
+        // the control: an empty field, the account pays, the gas is counted and is over the budget
+        _expectRefusedPaying(_agentOpPaying(preVerificationGas, ""), beneficiary);
+
+        uint256 funds = acct.balance + entryPoint.balanceOf(acct);
+        bytes[3] memory fields = [
+            // the zero address and no paymaster gas
+            abi.encodePacked(address(0), uint128(0), uint128(0)),
+            // the zero address with paymaster gas limits, which the EntryPoint adds to the account's prefund
+            abi.encodePacked(address(0), uint128(500_000), uint128(500_000)),
+            // and with data after the fixed part
+            abi.encodePacked(address(0), uint128(0), uint128(0), bytes32(uint256(1)))
+        ];
+        for (uint256 i; i < fields.length; i++) {
+            _expectRefusedPaying(_agentOpPaying(preVerificationGas, fields[i]), beneficiary);
+            // with an ordinary gas figure too: the field is refused, not the amount
+            _expectRefusedPaying(_agentOpPaying(100_000, fields[i]), beneficiary);
+            assertEq(_policyVerdict(_incrementCall(), fields[i]), 1, "the refusal is the policy's");
+        }
+        assertEq(counter.count(), 0, "nothing ran");
+        assertEq(_spent(AGENT_ID), 0);
+        assertEq(acct.balance + entryPoint.balanceOf(acct), funds, "the account paid nothing");
+        assertEq(beneficiary.balance, 0, "and the beneficiary received nothing");
+    }
+
+    /// A field shorter than a paymaster's 52 fixed bytes names no paymaster
+    /// either. The EntryPoint refuses such an operation itself; the policy
+    /// does not rest on that.
+    function test_gas_aPaymasterFieldShorterThanItsFixedPartIsRefused() public {
+        bytes memory whole = abi.encodePacked(address(0xbeef), uint128(1), uint128(1));
+        for (uint256 length = 1; length < 52; length++) {
+            bytes memory field = new bytes(length);
+            for (uint256 i; i < length; i++) field[i] = whole[i];
+            uint256 snap = vm.snapshotState();
+            assertEq(_policyVerdict(_incrementCall(), field), 1, "a cut field");
+            vm.revertToState(snap);
+        }
+        // the whole field names a paymaster: the policy passes the operation and counts no gas for the account
+        assertTrue(_policyVerdict(_incrementCall(), whole) != 1, "a paymaster's field");
+        assertEq(_spent(AGENT_ID), 0);
+    }
+
+    /// For any paymaster field. An operation the policy passes has an empty
+    /// field, and then its gas is counted for the account; or it names a
+    /// paymaster as the EntryPoint unpacks one (52 bytes or more, an address
+    /// that is not zero), and then nothing is counted because the account
+    /// pays nothing. Every other field is refused.
+    function testFuzz_gas_whoPaysIsWhatTheEntryPointReads(bytes memory field, bool zeroed) public {
+        // random bytes seldom start with twenty zeros: make half of the runs do
+        if (zeroed) for (uint256 i; i < field.length && i < 20; i++) field[i] = 0;
+        address paymaster;
+        if (field.length >= 20) {
+            assembly ("memory-safe") {
+                paymaster := shr(96, mload(add(field, 32)))
+            }
+        }
+        bool namesAPaymaster = field.length >= 52 && paymaster != address(0);
+        uint256 verdict = _policyVerdict(_incrementCall(), field);
+        if (field.length == 0) {
+            assertTrue(verdict != 1, "an empty field passes");
+            assertEq(_spent(AGENT_ID), GAS_PER_OP, "and the account's gas is counted");
+        } else if (namesAPaymaster) {
+            assertTrue(verdict != 1, "a paymaster's field passes");
+            assertEq(_spent(AGENT_ID), 0, "and nothing is counted for the account");
+        } else {
+            assertEq(verdict, 1, "a field that names no paymaster is refused");
+        }
+    }
+
+    function _incrementCall() internal view returns (bytes memory) {
+        return _singleCall(address(counter), 0, abi.encodeWithSelector(Counter.increment.selector));
+    }
+
+    /// An agent's call of the counter with the gas figure and the paymaster field under test.
+    function _agentOpPaying(uint256 preVerificationGas, bytes memory paymasterAndData)
+        internal
+        view
+        returns (PackedUserOperation memory op)
+    {
+        op = _op(_permissionNonce(AGENT_ID), _incrementCall());
+        op.preVerificationGas = preVerificationGas;
+        op.paymasterAndData = paymasterAndData;
+        op.signature = abi.encodePacked(bytes1(0xff), _sign(AGENT, entryPoint.getUserOpHash(op)));
+    }
+
+    function _expectRefusedPaying(PackedUserOperation memory op, address payable beneficiary) internal {
+        PackedUserOperation[] memory ops = new PackedUserOperation[](1);
+        ops[0] = op;
+        vm.expectRevert();
+        entryPoint.handleOps(ops, beneficiary);
     }
 
     /// F4: a Safe transaction outside the nonce-guarded pair is refused, and
@@ -2586,7 +3515,9 @@ contract AgentPermissionTest is Test {
         caps[0] = AgentPolicy.TokenCap(address(usdc), 1e6, 2_500_000, usdc.DOMAIN_SEPARATOR());
         bytes[] memory entries = new bytes[](2);
         entries[0] = abi.encodePacked(
-            bytes2(0), address(policy), abi.encode(targets, selectors, MAX_VALUE, BUDGET, expiry, caps, uint48(0))
+            bytes2(0),
+            address(policy),
+            ShapedMandate.shaped(abi.encode(targets, selectors, MAX_VALUE, BUDGET, expiry, caps, uint48(0)), address(shapesJudge))
         );
         entries[1] = abi.encodePacked(bytes2(0), address(signer), abi.encode(agentX, agentY));
         ValidationId vId = ValidatorLib.permissionToIdentifier(both);
@@ -2819,6 +3750,120 @@ contract AgentPermissionTest is Test {
         token.approve(acct, 1 ether);
         _send(_payeeOp(address(token), abi.encodeCall(MockToken.transferFrom, (STRANGER, PAYEE_2, 1 ether))));
         assertEq(token.balanceOf(PAYEE_2), 1 ether);
+    }
+
+    // --- `transferFrom` and its source (#247: the internal audit of 2026-11-28, finding AK-2026-11-28-04) ---
+
+    PermissionId internal constant PULL_ID = PermissionId.wrap(0x70756c6c); // "pull"
+
+    /// A Safe of the account's, and a mandate that lists `transferFrom` on
+    /// the token, for a direct call and for a call inside a Safe transaction:
+    /// with PAYEE as the token's only payee, or with no payee list.
+    function _withTransferFrom(bool listed) internal returns (Safe safe) {
+        address[] memory owners = new address[](1);
+        owners[0] = acct;
+        bytes memory setup =
+            abi.encodeCall(Safe.setup, (owners, 1, address(0), "", address(0), address(0), 0, payable(address(0))));
+        safe = Safe(payable(address(new SafeProxyFactory().createProxyWithNonce(address(new Safe()), setup, 0))));
+        address[] memory targets = new address[](2);
+        bytes4[] memory selectors = new bytes4[](2);
+        (targets[0], selectors[0]) = (address(safe), Safe.execTransaction.selector);
+        (targets[1], selectors[1]) = (address(token), MockToken.transferFrom.selector);
+        bytes memory params;
+        if (listed) {
+            AgentPolicy.TokenPayees[] memory lists = new AgentPolicy.TokenPayees[](1);
+            lists[0] = _list(address(token), PAYEE, address(0));
+            params = abi.encode(targets, selectors, MAX_VALUE, BUDGET, expiry, _tokenCaps(), uint48(0), lists);
+        } else {
+            params = abi.encode(targets, selectors, MAX_VALUE, BUDGET, expiry, _tokenCaps(), uint48(0));
+        }
+        bytes[] memory entries = new bytes[](2);
+        entries[0] = abi.encodePacked(bytes2(0), address(policy), ShapedMandate.shaped(params, address(shapesJudge)));
+        entries[1] = abi.encodePacked(bytes2(0), address(signer), abi.encode(agentX, agentY));
+        ValidationId vId = ValidatorLib.permissionToIdentifier(PULL_ID);
+        Execution[] memory batch = new Execution[](2);
+        batch[0] = Execution(acct, 0, _installCall(vId, Kernel(payable(acct)).currentNonce(), abi.encode(entries)));
+        batch[1] = Execution(acct, 0, abi.encodeCall(Kernel.grantAccess, (vId, Kernel.execute.selector, true)));
+        _send(
+            _rootOp(
+                abi.encodeWithSelector(
+                    Kernel.execute.selector, ExecMode.wrap(bytes32(CallType.unwrap(CALLTYPE_BATCH))), ExecLib.encodeBatch(batch)
+                )
+            )
+        );
+    }
+
+    /// `transferFrom(from, to, amount)` by a direct call of the account.
+    function _pull(address from, address to, uint256 amount) internal view returns (PackedUserOperation memory) {
+        return _agentOpWith(AGENT, PULL_ID, address(token), 0, abi.encodeCall(MockToken.transferFrom, (from, to, amount)));
+    }
+
+    /// The same call inside a Safe transaction, after the nonce assertion.
+    function _pullViaSafe(Safe safe, address from, address to, uint256 amount)
+        internal
+        view
+        returns (PackedUserOperation memory)
+    {
+        bytes memory inner = abi.encodeCall(MockToken.transferFrom, (from, to, amount));
+        Execution[] memory calls = new Execution[](2);
+        calls[0] = Execution(address(nonceAssert), 0, abi.encodeCall(SafeNonceAssert.check, (address(safe), safe.nonce())));
+        calls[1] = Execution(address(safe), 0, _safeExec(safe, address(token), 0, inner, Enum.Operation.Call, 0));
+        return _agentBatchWith(AGENT, PULL_ID, calls);
+    }
+
+    /// The policy holds `transferFrom` by its amount and its recipient, and
+    /// does not judge its source. A mandate that lists it hands the agent
+    /// what others approved to the account, and inside a Safe transaction
+    /// what others approved to the Safe: within the token's cap and budget,
+    /// and to its payees where it has a list. An owner reads this in
+    /// docs/AGENT_CONFIG.md and docs/CONTRACTS.md. Held here for both
+    /// contexts and both kinds of payee list.
+    function test_token_transferFromMovesWhatOthersApproved() public {
+        for (uint256 listed; listed < 2; listed++) {
+            uint256 snap = vm.snapshotState();
+            _transferFromInBothContexts(listed == 1);
+            vm.revertToState(snap);
+        }
+    }
+
+    function _transferFromInBothContexts(bool listed) internal {
+        Safe safe = _withTransferFrom(listed);
+        address third = makeAddr("a third party");
+        token.mint(third, 100 ether);
+        vm.startPrank(third);
+        token.approve(acct, 50 ether);
+        token.approve(address(safe), 50 ether);
+        vm.stopPrank();
+        uint256 own = token.balanceOf(acct);
+        uint256 spentBefore = policy.tokenLimit(acct, bytes32(PermissionId.unwrap(PULL_ID)), address(token)).spent;
+
+        // by a direct call: what the third party approved to the account
+        _send(_pull(third, PAYEE, 2 ether));
+        // inside a Safe transaction: what it approved to the Safe
+        _send(_pullViaSafe(safe, third, PAYEE, 3 ether));
+        assertEq(token.balanceOf(PAYEE), 5 ether);
+        assertEq(token.balanceOf(third), 95 ether, "the third party's tokens moved");
+        assertEq(token.balanceOf(acct), own, "not the account's");
+        assertEq(token.balanceOf(address(safe)), 0, "and not the Safe's");
+        // each is charged to the token's budget like a transfer
+        assertEq(
+            policy.tokenLimit(acct, bytes32(PermissionId.unwrap(PULL_ID)), address(token)).spent, spentBefore + 5 ether
+        );
+
+        // the cap per operation holds in both contexts
+        _expectRefused(_pull(third, PAYEE, TOKEN_MAX + 1));
+        _expectRefused(_pullViaSafe(safe, third, PAYEE, TOKEN_MAX + 1));
+
+        // the recipient: a listed payee only, where the token has a list
+        if (listed) {
+            _expectRefused(_pull(third, STRANGER, 1 ether));
+            _expectRefused(_pullViaSafe(safe, third, STRANGER, 1 ether));
+            assertEq(token.balanceOf(STRANGER), 0);
+        } else {
+            _send(_pull(third, STRANGER, 1 ether));
+            _send(_pullViaSafe(safe, third, STRANGER, 1 ether));
+            assertEq(token.balanceOf(STRANGER), 2 ether);
+        }
     }
 
     /// A token reads the low 160 bits of an address word. The same word must

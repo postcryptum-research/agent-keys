@@ -119,7 +119,7 @@ cargo test -p agent-signer --features insecure-software-keys --test anvil_cli
 cd ../contracts && forge test --evm-version osaka
 ```
 
-An older Foundry runs plain `forge test`: the config enables the precompile there with `odyssey = true`.
+Foundry 1.8 or later: the P-256 precompile the tests need comes with the Osaka rules.
 
 Linux with a TPM, the `vector` command and the other platforms:
 [`docs/GETTING_STARTED.md`](docs/GETTING_STARTED.md#quick-start).
@@ -141,7 +141,7 @@ More, including a stolen device: [`docs/HOW_IT_WORKS.md`](docs/HOW_IT_WORKS.md).
 
 > [!WARNING]
 > **No external audit yet.** The reviews so far are internal, not a professional third-party audit
-> ([`docs/FAQ.md`](docs/FAQ.md#is-it-audited)). agent-keys runs on a test network, Base Sepolia, and holds no
+> ([`docs/FAQ.md`](docs/FAQ.md#is-it-audited)). agent-keys runs on test networks (Base Sepolia, Sepolia, Arc testnet) and holds no
 > real funds. A third-party audit comes before any mainnet funds; until then, use it at your own risk.
 
 What runs today, phase by phase and backend by backend, with the transactions:
@@ -150,6 +150,8 @@ Where the contracts are deployed, chain by chain, with every earlier instance:
 [`docs/DEPLOYMENTS.md`](docs/DEPLOYMENTS.md). How a redeploy is done and
 recorded: [`docs/REDEPLOY.md`](docs/REDEPLOY.md). The third-party code it
 builds on, with versions and audits: [`docs/THIRD_PARTIES.md`](docs/THIRD_PARTIES.md).
+The internal audits of this repository, with what became of each finding:
+[`audits/`](audits/README.md).
 
 ## Docs
 
@@ -159,10 +161,20 @@ laptop with $100, a Mac with a scheduled $100k budget) and common questions;
 and how it maps to what the contracts enforce.
 See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the design and
 [`docs/BENCHMARK.md`](docs/BENCHMARK.md) for what each authorization method
-costs — P-256 through RIP-7212 is as cheap as `ecrecover`, and the whole
-agent path adds about 79k gas per operation.
+costs — P-256 through the precompile costs about what `ecrecover` does at
+RIP-7212's price and half again as much at Ethereum's (EIP-7951), and the
+whole agent path adds about 86k to 89k gas per operation.
 Each contract, who calls it, what it keeps and what it refuses:
 [`docs/CONTRACTS.md`](docs/CONTRACTS.md).
+What an agent can do at well-known protocols under a mandate — Aave on
+Ethereum, Base and four more networks, Compound, Morpho, Lido and other
+staking, vaults, Curve, Circle's bridge and Base's — which calls to allow,
+which need a rule for their arguments, and which never:
+[`docs/DAPPS.md`](docs/DAPPS.md).
+Circle's products under a mandate — USDC, EURC, CCTP, gas in USDC through
+Circle's paymaster, its x402 facilitator — what is in use, with its
+transactions, and what could be added:
+[`docs/CIRCLE.md`](docs/CIRCLE.md).
 A trading agent end to end — an account created by the agent, its owner key
 moved to a phone, a trading mandate approved there, and an order filled on
 CoW Swap — step by step, with every transaction:

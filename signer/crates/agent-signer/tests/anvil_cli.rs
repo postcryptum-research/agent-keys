@@ -69,7 +69,9 @@ sol! {
     function getOwners() external view returns (address[]);
     function nonce() external view returns (uint256);
     function multiSend(bytes transactions) external payable;
+    function pause(address account, bytes32 id, address module, bool paused) external;
     function mint(address to, uint256 amount) external;
+    function transfer(address to, uint256 amount) external returns (bool);
     function balanceOf(address account) external view returns (uint256);
     function transferWithAuthorization(
         address from, address to, uint256 value, uint256 validAfter, uint256 validBefore, bytes32 nonce, bytes signature
@@ -316,6 +318,7 @@ impl Chain {
             "p256Validator": self.addr("p256Validator"), "p256RecoveryValidator": self.addr("p256RecoveryValidator"),
             "p256Signer": self.addr("p256Signer"), "agentPolicy": self.addr("agentPolicy"),
             "safeNonceAssert": self.addr("safeNonceAssert"), "demoCounter": self.addr("demoCounter"),
+            "safeShapes": self.addr("safeShapes"),
         });
         std::fs::write(self.dir.join("deployments.json"), deployments.to_string()).unwrap();
         self.stake_the_factory_staker();
@@ -2042,6 +2045,20 @@ fn phone_owner_real_device() {
 /// settles through USDC's transferWithAuthorization (as a facilitator would)
 /// when `settle` is on, otherwise refuses. It allows `max_timeout` seconds.
 fn x402_server(chain_url: String, usdc: String, amount: u64, settle: Arc<AtomicBool>, max_timeout: u64) -> String {
+    x402_server_with(chain_url, usdc, amount, settle, max_timeout, Vec::new(), true)
+}
+
+/// [`x402_server`] that lists the offers `before` ahead of its own, and its
+/// own (`exact`, USDC's EIP-3009 domain) only when `standard`.
+fn x402_server_with(
+    chain_url: String,
+    usdc: String,
+    amount: u64,
+    settle: Arc<AtomicBool>,
+    max_timeout: u64,
+    before: Vec<Value>,
+    standard: bool,
+) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/quote", listener.local_addr().unwrap());
     let resource = url.clone();
@@ -2061,12 +2078,12 @@ fn x402_server(chain_url: String, usdc: String, amount: u64, settle: Arc<AtomicB
                     }
                 }
             }
-            let required = json!({
-                "x402Version": 2,
-                "resource": {"url": resource},
-                "accepts": [{"scheme": "exact", "network": "eip155:31337", "amount": amount.to_string(), "asset": usdc,
-                             "payTo": PAYEE, "maxTimeoutSeconds": max_timeout, "extra": {"name": "USDC", "version": "2"}}],
-            });
+            let mut accepts = before.clone();
+            if standard {
+                accepts.push(json!({"scheme": "exact", "network": "eip155:31337", "amount": amount.to_string(), "asset": usdc,
+                                    "payTo": PAYEE, "maxTimeoutSeconds": max_timeout, "extra": {"name": "USDC", "version": "2"}}));
+            }
+            let required = json!({"x402Version": 2, "resource": {"url": resource}, "accepts": accepts});
             let refuse = |s: &mut TcpStream| {
                 let h = B64.encode(required.to_string());
                 write!(s, "HTTP/1.1 402 Payment Required\r\nPAYMENT-REQUIRED: {h}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
@@ -2177,6 +2194,39 @@ fn x402_pay_and_reclaim() {
     let valid_until: u64 = paid.split("valid until ").nth(1).and_then(|r| r.split_whitespace().next()).unwrap().parse().unwrap();
     assert!(valid_until <= local_now + 3600, "{paid}");
     assert_eq!(payee_balance(), U256::from(500_000));
+
+    // Offers the account cannot pay are passed over before anything is signed: Circle
+    // Gateway's batched settlement (a plain key's signature only), another signing domain
+    // than the token's, another transfer method than EIP-3009. The payable one is paid.
+    // (An hour of validity: the chain's clock is 300 s ahead of this machine's by now.)
+    let offer = |extra: Value| {
+        json!({"scheme": "exact", "network": "eip155:31337", "amount": "250000", "asset": usdc, "payTo": PAYEE,
+               "maxTimeoutSeconds": 3600, "extra": extra})
+    };
+    let batched = offer(json!({"name": "GatewayWalletBatched", "version": "1",
+                               "verifyingContract": "0x0077777d7EBA4688BDeF3E311b846F25870A19B9"}));
+    let other_domain = offer(json!({"name": "USD Coin", "version": "2"}));
+    let permit2 = offer(json!({"name": "USDC", "version": "2", "assetTransferMethod": "permit2"}));
+    let mixed = x402_server_with(chain.url.clone(), usdc.clone(), 250_000, settle.clone(), 3600,
+                                 vec![batched.clone(), other_domain.clone(), permit2.clone()], true);
+    let paid = chain.ok(&["x402", "fetch", "--agent", &cfg, &mixed]);
+    assert!(paid.contains("paid content"), "{paid}");
+    assert!(paid.contains("passed over an option: Circle Gateway's batched settlement (GatewayWalletBatched)"), "{paid}");
+    assert!(paid.contains(r#"passed over an option: its signing domain (name "USD Coin", version "2") is not the token's"#), "{paid}");
+    assert!(paid.contains("passed over an option: transfer method permit2"), "{paid}");
+    assert_eq!(payee_balance(), U256::from(750_000));
+    // with nothing payable: refused, nothing registered, nothing booked
+    let spent_before = chain.ok(&["permission", "show", "--agent", &cfg]);
+    assert!(spent_before.contains("(spent 750000)"), "{spent_before}");
+    let only_batched = x402_server_with(chain.url.clone(), usdc.clone(), 250_000, settle.clone(), 3600, vec![batched], false);
+    let refused = chain.fails(&["x402", "fetch", "--agent", &cfg, &only_batched]);
+    assert!(refused.contains("no payment option this account can pay; nothing was registered or signed"), "{refused}");
+    assert!(refused.contains("option 0: Circle Gateway's batched settlement"), "{refused}");
+    let only_permit2 = x402_server_with(chain.url.clone(), usdc.clone(), 250_000, settle.clone(), 3600, vec![permit2], false);
+    let refused = chain.fails(&["x402", "fetch", "--agent", &cfg, &only_permit2]);
+    assert!(refused.contains("option 0: transfer method permit2; this account pays by EIP-3009 only"), "{refused}");
+    assert!(chain.ok(&["permission", "show", "--agent", &cfg]).contains("(spent 750000)"));
+    assert_eq!(payee_balance(), U256::from(750_000));
 }
 
 // ---------------------------------------------------------------- trading
@@ -2453,6 +2503,688 @@ fn trading_orders_under_a_mandate() {
     assert!(allowance().is_zero());
 }
 
+mod one_inch_abi {
+    alloy::sol! {
+        struct LimitOrder {
+            uint256 salt;
+            uint256 maker;
+            uint256 receiver;
+            uint256 makerAsset;
+            uint256 takerAsset;
+            uint256 makingAmount;
+            uint256 takingAmount;
+            uint256 makerTraits;
+        }
+        function fillContractOrder(LimitOrder order, bytes signature, uint256 amount, uint256 takerTraits) external;
+        function approve(address spender, uint256 amount) external returns (bool);
+    }
+}
+
+/// A mandate that trades by plain 1inch limit orders, end to end (issue
+/// #80), on the policy and the decoder built from this repository's sources
+/// and a stand-in for 1inch's router, written from the router's verified
+/// source: the decoder's own check stops a config that buys a "token"
+/// without code; the owner installs the mandate with the router's
+/// allowance; the agent registers and signs an order, each with a nonce of
+/// its own; a taker fills it at the router on the account's word, once; an
+/// order outside the terms goes nowhere; revoking takes the allowance back.
+#[test]
+fn one_inch_orders_under_a_mandate() {
+    let chain = chain_or_skip!("one-inch");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let policy = chain.addr("agentPolicy");
+    let until = far_future(&chain);
+    let fixture: Value = serde_json::from_str(
+        &std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/trading-code.json")).unwrap(),
+    )
+    .unwrap();
+    let deploy = |name: &str, args: Vec<u8>| {
+        let mut code = hex::decode(fixture[name].as_str().unwrap().trim_start_matches("0x")).unwrap();
+        code.extend(args);
+        chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string()
+    };
+    let word = |a: &str| a.parse::<Address>().unwrap().abi_encode();
+
+    // the policy of this source in the place of the deployed one
+    let built = deploy("agentPolicyInitCode", word(&chain.addr("safeNonceAssert")));
+    let code = chain.rpc("eth_getCode", json!([built, "latest"]));
+    chain.rpc("anvil_setCode", json!([policy, code]));
+
+    let (usd, weth) = (deploy("mockTokenInitCode", vec![]), deploy("mockTokenInitCode", vec![]));
+    let router = deploy("routerStandInInitCode", vec![]);
+    let decoder = deploy("oneInchLimitOrderDecoderInitCode", word(&router));
+    let decoder_code = chain.rpc("eth_getCode", json!([decoder, "latest"]));
+    let decoder_hash = alloy::primitives::keccak256(hex::decode(decoder_code.as_str().unwrap().trim_start_matches("0x")).unwrap());
+
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    const PERIOD: u64 = 30 * 86_400;
+    // the trading mandate: 200 a time, 300 a period, never under 0.0002 WETH for a USD
+    let mandate = |name: &str, change: &dyn Fn(&mut Value)| {
+        let path = chain.config(
+            name,
+            &Cfg {
+                permission: "0x6c696d31",
+                allow: vec![(counter.clone(), INCREMENT), (policy.clone(), ORDER_REGISTER)],
+                account: Some(account.clone()),
+                tokens: json!([{"token": usd, "maxPerOp": "200000000", "budget": "300000000", "payees": "anyone"}]),
+                ..base_cfg(&owner, &agent, &counter, until)
+            },
+        );
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        v["policy"]["period"] = json!(PERIOD);
+        v["policy"]["venues"] = json!([{
+            "kind": "1inch", "decoder": decoder, "codeHash": decoder_hash.to_string(), "maxLife": 1800,
+            "pairs": [{"sellToken": usd, "buyToken": weth, "minBuy": "200000000000000", "perSell": "1000000"}],
+        }]);
+        change(&mut v);
+        std::fs::write(&path, v.to_string()).unwrap();
+        path
+    };
+    let cfg = mandate("limit.json", &|_| {});
+
+    // the terms are put to the decoder itself before a mandate is made of them:
+    // a pair that buys an address without code would give the sold amount away
+    let codeless = mandate("codeless.json", &|v| v["policy"]["venues"][0]["pairs"][0]["buyToken"] = json!("0x00000000000000000000000000000000000c0de5"));
+    let why = chain.fails(&["permission", "show", "--agent", &codeless]);
+    assert!(why.contains("refuses this config's terms") && why.contains("without code"), "{why}");
+    // a 1inch order has no appData; and CoW Swap's has one
+    let with_app_data = mandate("app-data.json", &|v| v["policy"]["venues"][0]["appData"] = json!(format!("0x{}", "00".repeat(32))));
+    let why = chain.fails(&["permission", "show", "--agent", &with_app_data]);
+    assert!(why.contains("a 1inch order has none"), "{why}");
+
+    let acct: Address = account.parse().unwrap();
+    let balance = |token: &str, who: Address| U256::from_be_slice(&chain.call(token, balanceOfCall { account: who }.abi_encode()));
+    let allowance = || {
+        let call = trading_abi::allowanceCall { owner: acct, spender: router.parse().unwrap() };
+        U256::from_be_slice(&chain.call(&usd, call.abi_encode()))
+    };
+    // the account holds what it sells; the taker holds what it pays with, and lets the router take it
+    let taker: Address = FACILITATOR.parse().unwrap();
+    chain.send_from(FACILITATOR, Some(&usd), mintCall { to: acct, amount: U256::from(10_000_000_000u64) }.abi_encode());
+    chain.send_from(FACILITATOR, Some(&weth), mintCall { to: taker, amount: U256::from(10u64).pow(U256::from(18)) }.abi_encode());
+    chain.send_from(FACILITATOR, Some(&weth), one_inch_abi::approveCall { spender: router.parse().unwrap(), amount: U256::MAX }.abi_encode());
+
+    let sell = |amount: &str, least: &str| -> Vec<String> {
+        ["order", "sell", "--agent", &cfg, "--sell", &usd, "--buy", &weth, "--sell-amount", amount, "--buy-amount", least]
+            .iter()
+            .map(|s| s.to_string())
+            .collect()
+    };
+    let run = |args: &[String]| chain.cli(&args.iter().map(String::as_str).collect::<Vec<_>>());
+    let placed = |args: &[String]| -> Value {
+        let out = run(args);
+        let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(out.status.success(), "order sell failed:\n{stderr}\n{stdout}");
+        serde_json::from_str(stdout.lines().find(|l| l.starts_with('{')).unwrap_or_else(|| panic!("no order in: {stdout}"))).unwrap()
+    };
+    let refused = |args: &[String]| -> String {
+        let out = run(args);
+        assert!(!out.status.success(), "the order was expected to be refused");
+        format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
+    };
+    // the taker's fill at the router: the eight words as the CLI printed them, the whole making amount
+    let fill = |o: &Value| -> Vec<u8> {
+        let d = &o["data"];
+        let num = |k: &str| d[k].as_str().unwrap().parse::<U256>().unwrap();
+        let addr = |k: &str| U256::from_be_slice(d[k].as_str().unwrap().parse::<Address>().unwrap().as_slice());
+        one_inch_abi::fillContractOrderCall {
+            order: one_inch_abi::LimitOrder {
+                salt: num("salt"),
+                maker: addr("maker"),
+                receiver: addr("receiver"),
+                makerAsset: addr("makerAsset"),
+                takerAsset: addr("takerAsset"),
+                makingAmount: num("makingAmount"),
+                takingAmount: num("takingAmount"),
+                makerTraits: num("makerTraits"),
+            },
+            signature: o["signature"].as_str().unwrap().parse().unwrap(),
+            amount: num("makingAmount"),
+            takerTraits: U256::from(1u8) << 255usize,
+        }
+        .abi_encode()
+    };
+    let would_fill = |o: &Value| -> bool {
+        let body = json!({"jsonrpc": "2.0", "id": 1, "method": "eth_call", "params": [{"from": FACILITATOR, "to": router, "data": Bytes::from(fill(o)).to_string()}, "latest"]});
+        let v: Value = serde_json::from_str(&http_post(&chain.url, &body.to_string())).unwrap();
+        v.get("error").is_none()
+    };
+
+    // before the owner installs the mandate there is no allowance, and the CLI says so
+    assert!(allowance().is_zero());
+    let early = refused(&sell("150000000", "37500000000000000"));
+    assert!(early.contains("the owner gives the allowance with the mandate"), "{early}");
+
+    // the owner's one operation: the old permission out, the trading one in, the router's allowance given
+    chain.ok(&["permission", "rotate", "--agent", &cfg, "--old-id", "0x74657331"]);
+    assert_eq!(allowance(), U256::from(300_000_000u64));
+    let shown = chain.ok(&["permission", "show", "--agent", &cfg]);
+    assert!(shown.contains("ok period") && shown.contains("ok venue") && !shown.contains("DIFF"), "{shown}");
+
+    // this venue takes orders, not swaps
+    let why = chain.fails(&["order", "swap", "--agent", &cfg, "--sell", &usd, "--buy", &weth, "--sell-amount", "1000000", "--buy-amount", "200000000000000"]);
+    assert!(why.contains("takes orders, not swaps"), "{why}");
+
+    // an order within the terms: registered, signed, in the form 1inch's order book takes
+    let o = placed(&sell("150000000", "37500000000000000"));
+    assert_eq!(o["data"]["extension"], "0x");
+    assert_eq!(o["data"]["receiver"], Address::ZERO.to_string());
+    assert_eq!(o["data"]["maker"].as_str().unwrap().to_lowercase(), account.to_lowercase());
+    // its traits: no partial fills, an expiration, a nonce, and no other bit
+    let traits: U256 = o["data"]["makerTraits"].as_str().unwrap().parse().unwrap();
+    let top: U256 = traits >> 255usize;
+    assert_eq!(top, U256::from(1u8));
+    let forty = U256::from((1u64 << 40) - 1);
+    let middle: U256 = (traits >> 160usize) & ((U256::from(1u8) << 95usize) - U256::from(1u8));
+    assert!(middle.is_zero(), "{traits}");
+    let expiration: U256 = (traits >> 80usize) & forty;
+    assert_eq!(expiration, U256::from(o["expiration"].as_u64().unwrap()));
+    // the eight words the decoder judged are the ones printed
+    assert_eq!(o["order"].as_str().unwrap().len(), 2 + 2 * 8 * 32);
+    assert!(chain.ok(&["permission", "show", "--agent", &cfg]).contains("(spent 150000000)"));
+
+    // a taker fills it at the router: the router asks the account, and the account vouches
+    assert!(would_fill(&o));
+    chain.send_from(FACILITATOR, Some(&router), fill(&o));
+    assert_eq!(balance(&usd, acct), U256::from(10_000_000_000u64 - 150_000_000));
+    assert_eq!(balance(&weth, acct), U256::from(37_500_000_000_000_000u64));
+    assert_eq!(balance(&usd, taker), U256::from(150_000_000u64));
+    // once: the router's bit for the order's nonce is set
+    assert!(!would_fill(&o));
+
+    // the same terms again are another order: a salt and a nonce of its own
+    let second = placed(&sell("150000000", "37500000000000000"));
+    assert_ne!(second["orderHash"], o["orderHash"]);
+    assert_ne!(second["data"]["makerTraits"], o["data"]["makerTraits"]);
+    assert!(would_fill(&second));
+    // with another order's signature the router gets a no from the account
+    let mut forged = second.clone();
+    forged["data"]["takingAmount"] = json!("1");
+    assert!(!would_fill(&forged));
+
+    // outside the terms: under the lowest price (stopped before any operation),
+    // over the cap for one order, over the period's budget (refused by the policy)
+    let cheap = refused(&sell("150000000", "29999999999999999"));
+    assert!(cheap.contains("below the mandate's lowest price"), "{cheap}");
+    refused(&sell("200000001", "50000000000000000"));
+    refused(&sell("1000000", "250000000000000"));
+    assert!(chain.ok(&["permission", "show", "--agent", &cfg]).contains("(spent 300000000)"));
+
+    // past its end the account no longer vouches, and the router no longer fills
+    chain.advance(1801);
+    assert!(!would_fill(&second));
+
+    // revoking takes the router's allowance back with the mandate
+    assert_eq!(allowance(), U256::from(150_000_000u64));
+    chain.ok(&["permission", "revoke", "--agent", &cfg, "--id", "0x6c696d31"]);
+    assert!(allowance().is_zero());
+    chain.fails(&["demo", "--agent", &cfg]);
+}
+
+mod pull_abi {
+    alloy::sol! {
+        function pull(address token, address from, address to, uint256 amount) external;
+        function approve(address spender, uint256 amount) external returns (bool);
+    }
+}
+
+/// `op batch`: several calls as one operation of the agent, and the shape a
+/// protocol that pulls tokens needs (`--allow`): the allowance, the call that
+/// uses it, the allowance taken back. The spender here is a contract that
+/// pulls what it is told to, as a lending pool pulls a supply. The mandate
+/// judges every call: one refused call refuses them all, and an allowance
+/// that would be left standing is refused.
+#[test]
+fn a_batch_gives_an_allowance_for_one_operation() {
+    let chain = chain_or_skip!("batch");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let fixture: Value = serde_json::from_str(
+        &std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/trading-code.json")).unwrap(),
+    )
+    .unwrap();
+    let deploy = |name: &str| {
+        let code = hex::decode(fixture[name].as_str().unwrap().trim_start_matches("0x")).unwrap();
+        chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string()
+    };
+    let (token, pool) = (deploy("mockTokenInitCode"), deploy("relayerInitCode"));
+    let sink: Address = "0x00000000000000000000000000000000000051c0".parse().unwrap();
+
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    let acct: Address = account.parse().unwrap();
+    // the mandate: the token within 100 a time and 250 in all, the pool's `pull`, the counter
+    const PULL: &str = "0xdc772e94";
+    assert_eq!(hex::encode(pull_abi::pullCall::SELECTOR), PULL.trim_start_matches("0x"));
+    let cfg = chain.config(
+        "pool.json",
+        &Cfg {
+            permission: "0x706f6f6c",
+            // the token's `approve` is named like any other call; the limit below is what bounds it
+            allow: vec![(counter.clone(), INCREMENT), (pool.clone(), PULL), (token.clone(), "0x095ea7b3")],
+            account: Some(account.clone()),
+            tokens: json!([{"token": token, "maxPerOp": "100", "budget": "250", "payees": "anyone"}]),
+            ..base_cfg(&owner, &agent, &counter, until)
+        },
+    );
+    chain.ok(&["permission", "rotate", "--agent", &cfg, "--old-id", "0x74657331"]);
+    chain.send_from(FACILITATOR, Some(&token), mintCall { to: acct, amount: U256::from(1_000u64) }.abi_encode());
+    let balance = |who: Address| U256::from_be_slice(&chain.call(&token, balanceOfCall { account: who }.abi_encode()));
+    let allowance = || {
+        let call = trading_abi::allowanceCall { owner: acct, spender: pool.parse().unwrap() };
+        U256::from_be_slice(&chain.call(&token, call.abi_encode()))
+    };
+    let pull = |amount: u64| {
+        let data = pull_abi::pullCall { token: token.parse().unwrap(), from: acct, to: sink, amount: U256::from(amount) }.abi_encode();
+        format!("{pool}:0:0x{}", hex::encode(data))
+    };
+    let allow = |amount: u64| format!("{token}:{pool}:{amount}");
+
+    // the allowance, the pull, the allowance back: one operation, and the counter with it
+    let before = chain.counter();
+    let out = chain.ok(&["op", "batch", "--agent", &cfg, "--allow", &allow(100), "--call", &pull(100), "--call", &format!("{counter}:0:{INCREMENT}")]);
+    assert!(out.contains("4 call(s) in one operation") && out.contains("included: tx"), "{out}");
+    assert_eq!(balance(sink), U256::from(100u64));
+    assert_eq!(balance(acct), U256::from(900u64));
+    assert!(allowance().is_zero(), "no allowance stands after the operation");
+    assert_eq!(chain.counter(), before + U256::from(1));
+    assert!(chain.ok(&["permission", "show", "--agent", &cfg]).contains("(spent 100)"));
+
+    // the pool takes less than it was allowed: the rest of the allowance is gone all the same
+    chain.ok(&["op", "batch", "--agent", &cfg, "--allow", &allow(100), "--call", &pull(60)]);
+    assert_eq!(balance(sink), U256::from(160u64));
+    assert!(allowance().is_zero());
+    // charged is what was allowed, not what was taken
+    assert!(chain.ok(&["permission", "show", "--agent", &cfg]).contains("(spent 200)"));
+
+    // an allowance left standing: the approval and the pull as plain calls, with no withdrawal
+    let approve = |amount: u64| {
+        let data = pull_abi::approveCall { spender: pool.parse().unwrap(), amount: U256::from(amount) }.abi_encode();
+        format!("{token}:0:0x{}", hex::encode(data))
+    };
+    chain.fails(&["op", "batch", "--agent", &cfg, "--call", &approve(10), "--call", &pull(10)]);
+    // over the cap per operation; over what is left of the budget
+    chain.fails(&["op", "batch", "--agent", &cfg, "--allow", &allow(101), "--call", &pull(1)]);
+    chain.fails(&["op", "batch", "--agent", &cfg, "--allow", &allow(51), "--call", &pull(1)]);
+    // one call outside the mandate refuses the whole operation: nothing of it happens
+    let before = chain.counter();
+    chain.fails(&["op", "batch", "--agent", &cfg, "--call", &format!("{counter}:0:{INCREMENT}"), "--call", &format!("{pool}:0:0xdeadbeef")]);
+    assert_eq!(chain.counter(), before);
+    // the pull without an allowance passes the mandate and fails at the token: nothing moves
+    chain.fails(&["op", "batch", "--agent", &cfg, "--call", &pull(1)]);
+    assert_eq!(balance(sink), U256::from(160u64));
+    assert!(allowance().is_zero());
+    // an entry that is not three parts is refused before anything is signed
+    let why = chain.fails(&["op", "batch", "--agent", &cfg, "--call", &format!("{pool}:0x")]);
+    assert!(why.contains("is not <target>:<wei>:<0x calldata>"), "{why}");
+    let why = chain.fails(&["op", "batch", "--agent", &cfg]);
+    assert!(why.contains("at least one call"), "{why}");
+}
+
+mod swap_abi {
+    alloy::sol! {
+        function setPrice(uint256 n, uint256 d) external;
+    }
+}
+
+/// A mandate that swaps at a router, end to end (issue #80), on the policy
+/// and the decoder built from this repository's sources and a stand-in for
+/// Uniswap's SwapRouter02 with the router's three habits the decoder's rules
+/// are about. The owner installs the mandate with the router's allowance;
+/// `order swap` registers the swap and makes it in one operation, and what
+/// is bought comes to the account; a swap outside the terms goes nowhere; a
+/// swap the pool would not honour is found before anything is sent; revoking
+/// ends the mandate.
+#[test]
+fn swaps_under_a_mandate() {
+    let chain = chain_or_skip!("swap");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let policy = chain.addr("agentPolicy");
+    let until = far_future(&chain);
+    let fixture: Value = serde_json::from_str(
+        &std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/trading-code.json")).unwrap(),
+    )
+    .unwrap();
+    let deploy = |name: &str, args: Vec<u8>| {
+        let mut code = hex::decode(fixture[name].as_str().unwrap().trim_start_matches("0x")).unwrap();
+        code.extend(args);
+        chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string()
+    };
+    let word = |a: &str| a.parse::<Address>().unwrap().abi_encode();
+
+    // the policy of this source in the place of the deployed one
+    let built = deploy("agentPolicyInitCode", word(&chain.addr("safeNonceAssert")));
+    let code = chain.rpc("eth_getCode", json!([built, "latest"]));
+    chain.rpc("anvil_setCode", json!([policy, code]));
+
+    let (usd, weth) = (deploy("mockTokenInitCode", vec![]), deploy("mockTokenInitCode", vec![]));
+    let router = deploy("swapRouterStandInInitCode", vec![]);
+    let decoder = deploy("swapRouter02DecoderInitCode", word(&router));
+    let decoder_code = chain.rpc("eth_getCode", json!([decoder, "latest"]));
+    let decoder_hash = alloy::primitives::keccak256(hex::decode(decoder_code.as_str().unwrap().trim_start_matches("0x")).unwrap());
+
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    const PERIOD: u64 = 30 * 86_400;
+    // the trading mandate: 200 a time, 300 a period, never under 0.0002 WETH for a USD
+    let mandate = |name: &str, change: &dyn Fn(&mut Value)| {
+        let path = chain.config(
+            name,
+            &Cfg {
+                permission: "0x73776170",
+                allow: vec![(counter.clone(), INCREMENT), (policy.clone(), ORDER_REGISTER)],
+                account: Some(account.clone()),
+                tokens: json!([{"token": usd, "maxPerOp": "200000000", "budget": "300000000", "payees": "anyone"}]),
+                ..base_cfg(&owner, &agent, &counter, until)
+            },
+        );
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        v["policy"]["period"] = json!(PERIOD);
+        v["policy"]["venues"] = json!([{
+            "kind": "uniswap", "decoder": decoder, "codeHash": decoder_hash.to_string(),
+            "pairs": [{"sellToken": usd, "buyToken": weth, "minBuy": "200000000000000", "perSell": "1000000"}],
+        }]);
+        change(&mut v);
+        std::fs::write(&path, v.to_string()).unwrap();
+        path
+    };
+    let cfg = mandate("swap.json", &|_| {});
+
+    // the terms are put to the decoder itself before a mandate is made of them
+    let codeless = mandate("codeless.json", &|v| v["policy"]["venues"][0]["pairs"][0]["buyToken"] = json!("0x00000000000000000000000000000000000c0de5"));
+    let why = chain.fails(&["permission", "show", "--agent", &codeless]);
+    assert!(why.contains("refuses this config's terms") && why.contains("without code"), "{why}");
+    // a swap is made at once: a lifetime for it is refused
+    let with_life = mandate("life.json", &|v| v["policy"]["venues"][0]["maxLife"] = json!(600));
+    let why = chain.fails(&["permission", "show", "--agent", &with_life]);
+    assert!(why.contains("a swap is made at once and has neither"), "{why}");
+
+    let acct: Address = account.parse().unwrap();
+    let balance = |token: &str, who: Address| U256::from_be_slice(&chain.call(token, balanceOfCall { account: who }.abi_encode()));
+    let allowance = || {
+        let call = trading_abi::allowanceCall { owner: acct, spender: router.parse().unwrap() };
+        U256::from_be_slice(&chain.call(&usd, call.abi_encode()))
+    };
+    // the account holds what it sells; the stand-in router holds what it pays with
+    chain.send_from(FACILITATOR, Some(&usd), mintCall { to: acct, amount: U256::from(10_000_000_000u64) }.abi_encode());
+    chain.send_from(FACILITATOR, Some(&weth), mintCall { to: router.parse().unwrap(), amount: U256::from(10u64).pow(U256::from(18)) }.abi_encode());
+
+    let swap = |amount: &str, least: &str| -> Vec<String> {
+        ["order", "swap", "--agent", &cfg, "--sell", &usd, "--buy", &weth, "--sell-amount", amount, "--buy-amount", least, "--fee", "500"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect()
+    };
+    let run = |args: &[String]| chain.cli(&args.iter().map(String::as_str).collect::<Vec<_>>());
+    let swapped = |args: &[String]| -> Value {
+        let out = run(args);
+        let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(out.status.success(), "order swap failed:\n{stderr}\n{stdout}");
+        serde_json::from_str(stdout.lines().find(|l| l.starts_with('{')).unwrap_or_else(|| panic!("no swap in: {stdout}"))).unwrap()
+    };
+    let refused = |args: &[String]| -> String {
+        let out = run(args);
+        assert!(!out.status.success(), "the swap was expected to be refused");
+        format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
+    };
+    let spent = |n: u64| chain.ok(&["permission", "show", "--agent", &cfg]).contains(&format!("(spent {n})"));
+
+    // before the owner installs the mandate there is no allowance, and the CLI says so
+    assert!(allowance().is_zero());
+    let early = refused(&swap("150000000", "30000000000000000"));
+    assert!(early.contains("the owner gives the allowance with the mandate"), "{early}");
+
+    // the owner's one operation: the old permission out, the trading one in, the router's allowance given
+    chain.ok(&["permission", "rotate", "--agent", &cfg, "--old-id", "0x74657331"]);
+    assert_eq!(allowance(), U256::from(300_000_000u64));
+    let shown = chain.ok(&["permission", "show", "--agent", &cfg]);
+    assert!(shown.contains("ok period") && shown.contains("ok venue") && !shown.contains("DIFF"), "{shown}");
+
+    // a swap within the terms, at the owner's lowest price: one operation, and the
+    // pool's price is what is paid (0.0003 WETH for a USD at the stand-in)
+    let s = swapped(&swap("150000000", "30000000000000000"));
+    assert_eq!(s["sold"], "150000000");
+    assert_eq!(s["bought"], "45000000000000000");
+    assert_eq!(s["leastBought"], "30000000000000000");
+    assert_eq!(s["router"].as_str().unwrap().to_lowercase(), router.to_lowercase());
+    assert_eq!(balance(&usd, acct), U256::from(10_000_000_000u64 - 150_000_000));
+    assert_eq!(balance(&weth, acct), U256::from(45_000_000_000_000_000u64));
+    // charged, and out of the owner's allowance
+    assert!(spent(150_000_000));
+    assert_eq!(allowance(), U256::from(150_000_000u64));
+
+    // this venue takes swaps, not orders
+    let why = chain.fails(&["order", "sell", "--agent", &cfg, "--sell", &usd, "--buy", &weth, "--sell-amount", "1000000", "--buy-amount", "200000000000000"]);
+    assert!(why.contains("takes swaps, not orders"), "{why}");
+    // the router is no target of the agent's by itself: its call without the registration is refused
+    chain.fails(&["op", "batch", "--agent", &cfg, "--call", &format!("{router}:0:0x04e45aaf")]);
+
+    // outside the terms: under the lowest price and a pair the other way (stopped
+    // before any operation), over the cap for one operation (refused by the policy)
+    let cheap = refused(&swap("150000000", "29999999999999999"));
+    assert!(cheap.contains("below the mandate's lowest price"), "{cheap}");
+    let back = chain.fails(&["order", "swap", "--agent", &cfg, "--sell", &weth, "--buy", &usd, "--sell-amount", "1000", "--buy-amount", "1"]);
+    assert!(back.contains("is not a pair of this mandate"), "{back}");
+    refused(&swap("200000001", "40000000200000000"));
+    assert!(spent(150_000_000));
+    assert_eq!(balance(&weth, acct), U256::from(45_000_000_000_000_000u64));
+
+    // the pool pays less than the swap asks for: the CLI runs the operation's calls
+    // before it sends anything, the router's own check fails there, and nothing is
+    // sent or charged
+    chain.send_from(FACILITATOR, Some(&router), swap_abi::setPriceCall { n: U256::from(250_000_000u64), d: U256::from(1u8) }.abi_encode());
+    let short = refused(&swap("50000000", "15000000000000000"));
+    assert!(short.contains("Too little received"), "{short}");
+    assert_eq!(balance(&usd, acct), U256::from(10_000_000_000u64 - 150_000_000));
+    assert_eq!(balance(&weth, acct), U256::from(45_000_000_000_000_000u64));
+    assert_eq!(allowance(), U256::from(150_000_000u64));
+    assert!(spent(150_000_000), "{short}");
+
+    // the rest of the period's budget, at the pool's new price, and not a unit more
+    let s = swapped(&swap("150000000", "30000000000000000"));
+    assert_eq!(s["bought"], "37500000000000000");
+    assert!(spent(300_000_000));
+    refused(&swap("1000000", "200000000000000"));
+
+    // revoking leaves no allowance to the router (the budget's worth was given, and all of it was swapped)
+    assert!(allowance().is_zero());
+    assert_eq!(balance(&weth, acct), U256::from(82_500_000_000_000_000u64));
+    chain.ok(&["permission", "revoke", "--agent", &cfg, "--id", "0x73776170"]);
+    assert!(allowance().is_zero());
+    chain.fails(&["demo", "--agent", &cfg]);
+}
+
+mod pool_abi {
+    alloy::sol! {
+        function supply(address asset, uint256 amount, address onBehalfOf, uint16 referralCode) external;
+        function withdraw(address asset, uint256 amount, address to) external returns (uint256);
+        function borrow(address asset, uint256 amount) external;
+        function credit(address asset, address who) external view returns (uint256);
+    }
+}
+
+/// A mandate with a venue of rules, end to end (issue #80), on the policy
+/// and the decoder built from this repository's sources and a stand-in for a
+/// lending pool whose two functions name a beneficiary, as Aave's do. The
+/// owner installs the mandate with the pool's allowance; `order call`
+/// registers a call and makes it in one operation; a supply for the account
+/// is made and charged, a withdrawal to it is not charged; the same for
+/// somebody else, a function the owner did not list and an amount past the
+/// limits go nowhere; revoking takes the allowance back.
+#[test]
+fn calls_with_rules_under_a_mandate() {
+    let chain = chain_or_skip!("rules");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let policy = chain.addr("agentPolicy");
+    let until = far_future(&chain);
+    let fixture: Value = serde_json::from_str(
+        &std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/trading-code.json")).unwrap(),
+    )
+    .unwrap();
+    let deploy = |name: &str, args: Vec<u8>| {
+        let mut code = hex::decode(fixture[name].as_str().unwrap().trim_start_matches("0x")).unwrap();
+        code.extend(args);
+        chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string()
+    };
+    let word = |a: &str| a.parse::<Address>().unwrap().abi_encode();
+
+    // the policy of this source in the place of the deployed one
+    let built = deploy("agentPolicyInitCode", word(&chain.addr("safeNonceAssert")));
+    let code = chain.rpc("eth_getCode", json!([built, "latest"]));
+    chain.rpc("anvil_setCode", json!([policy, code]));
+
+    let usd = deploy("mockTokenInitCode", vec![]);
+    let pool = deploy("poolStandInInitCode", vec![]);
+    // one decoder for the one contract: the pool is the venue and the spender
+    let decoder = deploy("callRulesDecoderInitCode", [word(&pool), word(&pool)].concat());
+    let decoder_code = chain.rpc("eth_getCode", json!([decoder, "latest"]));
+    let decoder_hash = alloy::primitives::keccak256(hex::decode(decoder_code.as_str().unwrap().trim_start_matches("0x")).unwrap());
+
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    const PERIOD: u64 = 30 * 86_400;
+    // the mandate: 200 a time, 300 a period; a supply of the token for the account, charged,
+    // and a withdrawal of it to the account
+    let mandate = |name: &str, change: &dyn Fn(&mut Value)| {
+        let path = chain.config(
+            name,
+            &Cfg {
+                permission: "0x72756c65",
+                allow: vec![(counter.clone(), INCREMENT), (policy.clone(), ORDER_REGISTER)],
+                account: Some(account.clone()),
+                tokens: json!([{"token": usd, "maxPerOp": "200000000", "budget": "300000000", "payees": "anyone"}]),
+                ..base_cfg(&owner, &agent, &counter, until)
+            },
+        );
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        v["policy"]["period"] = json!(PERIOD);
+        v["policy"]["venues"] = json!([{
+            "kind": "rules", "decoder": decoder, "codeHash": decoder_hash.to_string(),
+            "functions": [
+                {"selector": "0x617ba037", "words": [{"is": usd}, {"charged": usd}, "account", {"is": "0"}]},
+                {"selector": "0x69328dec", "words": [{"is": usd}, "any", "account"]},
+            ],
+        }]);
+        change(&mut v);
+        std::fs::write(&path, v.to_string()).unwrap();
+        path
+    };
+    let cfg = mandate("rules.json", &|_| {});
+
+    // the terms are put to the decoder itself before a mandate is made of them:
+    // a function listed twice is no list of rules
+    let twice = mandate("twice.json", &|v| {
+        let f = v["policy"]["venues"][0]["functions"][0].clone();
+        v["policy"]["venues"][0]["functions"].as_array_mut().unwrap().push(f);
+    });
+    let why = chain.fails(&["permission", "show", "--agent", &twice]);
+    assert!(why.contains("refuses this config's terms") && why.contains("a function twice"), "{why}");
+    // a venue of rules has no pairs
+    let with_pairs = mandate("pairs.json", &|v| {
+        v["policy"]["venues"][0]["pairs"] = json!([{"sellToken": usd, "buyToken": counter, "minBuy": "1", "perSell": "1"}]);
+    });
+    let why = chain.fails(&["permission", "show", "--agent", &with_pairs]);
+    assert!(why.contains("it has `functions` and none of those"), "{why}");
+    // such a decoder is one per contract: the deployments file names none, so its code hash is stated
+    let unpinned = mandate("unpinned.json", &|v| {
+        v["policy"]["venues"][0].as_object_mut().unwrap().remove("codeHash");
+    });
+    let why = chain.fails(&["permission", "show", "--agent", &unpinned]);
+    assert!(why.contains("state its `codeHash`"), "{why}");
+
+    let acct: Address = account.parse().unwrap();
+    let (usd_a, pool_a): (Address, Address) = (usd.parse().unwrap(), pool.parse().unwrap());
+    let balance = |who: Address| U256::from_be_slice(&chain.call(&usd, balanceOfCall { account: who }.abi_encode()));
+    let credit = |who: Address| U256::from_be_slice(&chain.call(&pool, pool_abi::creditCall { asset: usd_a, who }.abi_encode()));
+    let allowance = || U256::from_be_slice(&chain.call(&usd, trading_abi::allowanceCall { owner: acct, spender: pool_a }.abi_encode()));
+    chain.send_from(FACILITATOR, Some(&usd), mintCall { to: acct, amount: U256::from(10_000_000_000u64) }.abi_encode());
+
+    let other: Address = "0x00000000000000000000000000000000000051c0".parse().unwrap();
+    let supply = |amount: u64, to: Address| {
+        Bytes::from(pool_abi::supplyCall { asset: usd_a, amount: U256::from(amount), onBehalfOf: to, referralCode: 0 }.abi_encode()).to_string()
+    };
+    let withdraw = |amount: u64, to: Address| Bytes::from(pool_abi::withdrawCall { asset: usd_a, amount: U256::from(amount), to }.abi_encode()).to_string();
+    let call = |data: &str| -> Vec<String> { ["order", "call", "--agent", &cfg, "--data", data].iter().map(|s| s.to_string()).collect() };
+    let run = |args: &[String]| chain.cli(&args.iter().map(String::as_str).collect::<Vec<_>>());
+    let called = |args: &[String]| -> Value {
+        let out = run(args);
+        let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(out.status.success(), "order call failed:\n{stderr}\n{stdout}");
+        serde_json::from_str(stdout.lines().find(|l| l.starts_with('{')).unwrap_or_else(|| panic!("no call in: {stdout}"))).unwrap()
+    };
+    let refused = |args: &[String]| -> String {
+        let out = run(args);
+        assert!(!out.status.success(), "the call was expected to be refused");
+        format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
+    };
+    let spent = |n: u64| chain.ok(&["permission", "show", "--agent", &cfg]).contains(&format!("(spent {n})"));
+
+    // before the owner installs the mandate there is no allowance, and the CLI says so
+    assert!(allowance().is_zero());
+    let early = refused(&call(&supply(150_000_000, acct)));
+    assert!(early.contains("the owner gives the allowance with the mandate"), "{early}");
+
+    // the owner's one operation: the old permission out, this one in, the pool's allowance given
+    chain.ok(&["permission", "rotate", "--agent", &cfg, "--old-id", "0x74657331"]);
+    assert_eq!(allowance(), U256::from(300_000_000u64));
+    let shown = chain.ok(&["permission", "show", "--agent", &cfg]);
+    assert!(shown.contains("ok period") && shown.contains("ok venue") && !shown.contains("DIFF"), "{shown}");
+
+    // a supply for the account: one operation, credited to the account, charged
+    let c = called(&call(&supply(150_000_000, acct)));
+    assert_eq!(c["charged"], "150000000");
+    assert_eq!(c["chargedToken"].as_str().unwrap().to_lowercase(), usd.to_lowercase());
+    assert_eq!(c["venue"].as_str().unwrap().to_lowercase(), pool.to_lowercase());
+    assert_eq!(credit(acct), U256::from(150_000_000u64));
+    assert_eq!(balance(acct), U256::from(10_000_000_000u64 - 150_000_000));
+    assert!(spent(150_000_000));
+    assert_eq!(allowance(), U256::from(150_000_000u64));
+
+    // a withdrawal to the account: made, and charged nothing
+    let c = called(&call(&withdraw(50_000_000, acct)));
+    assert_eq!(c["charged"], "0");
+    assert_eq!(credit(acct), U256::from(100_000_000u64));
+    assert_eq!(balance(acct), U256::from(10_000_000_000u64 - 100_000_000));
+    assert!(spent(150_000_000));
+
+    // for somebody else, each of the two: the rules refuse, before any operation
+    let why = refused(&call(&supply(1_000_000, other)));
+    assert!(why.contains("refuse this call"), "{why}");
+    let why = refused(&call(&withdraw(1_000_000, other)));
+    assert!(why.contains("refuse this call"), "{why}");
+    // a function the owner did not list; a supply with a referral code; a word more
+    let borrow = Bytes::from(pool_abi::borrowCall { asset: usd_a, amount: U256::from(1u8) }.abi_encode()).to_string();
+    assert!(refused(&call(&borrow)).contains("refuse this call"));
+    let referred = Bytes::from(pool_abi::supplyCall { asset: usd_a, amount: U256::from(1u8), onBehalfOf: acct, referralCode: 7 }.abi_encode()).to_string();
+    assert!(refused(&call(&referred)).contains("refuse this call"));
+    assert!(refused(&call(&format!("{}{}", supply(1, acct), "00".repeat(32)))).contains("refuse this call"));
+    // this venue takes calls, not orders and not swaps
+    let why = chain.fails(&["order", "sell", "--agent", &cfg, "--sell", &usd, "--buy", &counter, "--sell-amount", "1", "--buy-amount", "1"]);
+    assert!(why.contains("takes calls, not orders"), "{why}");
+    let why = chain.fails(&["order", "swap", "--agent", &cfg, "--sell", &usd, "--buy", &counter, "--sell-amount", "1", "--buy-amount", "1"]);
+    assert!(why.contains("takes calls, not swaps"), "{why}");
+    // the pool is no target of the agent's by itself: its call without the registration is refused
+    chain.fails(&["op", "batch", "--agent", &cfg, "--call", &format!("{pool}:0:{}", supply(1_000_000, acct))]);
+
+    // past the limits: over the cap for one operation, then the rest of the budget and not a unit more
+    refused(&call(&supply(200_000_001, acct)));
+    assert!(spent(150_000_000));
+    called(&call(&supply(150_000_000, acct)));
+    assert!(spent(300_000_000));
+    refused(&call(&supply(1, acct)));
+    // a withdrawal still passes: it is charged nothing
+    called(&call(&withdraw(250_000_000, acct)));
+    assert!(credit(acct).is_zero());
+    assert!(credit(other).is_zero() && balance(other).is_zero());
+
+    // revoking takes the pool's allowance back with the mandate
+    assert!(allowance().is_zero());
+    chain.ok(&["permission", "revoke", "--agent", &cfg, "--id", "0x72756c65"]);
+    assert!(allowance().is_zero());
+    chain.fails(&["demo", "--agent", &cfg]);
+}
+
 /// What the phone reads from a venue's config and what the decoder on chain
 /// enforces from the same bytes are held together (the auditor's point on
 /// issue #80): for configs from a seed, well-formed and damaged, every one
@@ -2570,6 +3302,433 @@ fn the_phone_reads_a_venue_config_as_the_decoder_does() {
     // the generator reaches all three kinds
     assert!(both >= 150 && chain_only >= 5 && neither >= 50, "accepted by both {both}, by the decoder only {chain_only}, by neither {neither}");
     eprintln!("configs: {both} accepted by both, {chain_only} by the decoder only, {neither} by neither");
+}
+
+/// The same for the 1inch decoder: what the phone reads from its config
+/// (`one_inch_terms`) and what `OneInchLimitOrderDecoder` enforces from the
+/// same bytes. One difference is by design and is held here too: the
+/// decoder's `checkConfig` asks for code at every token, which a phone
+/// cannot see, so the laptop asks the chain before a mandate is made
+/// (`one_inch_orders_under_a_mandate`).
+#[test]
+fn the_phone_reads_a_one_inch_config_as_the_decoder_does() {
+    use owner_core::kernel as k;
+    use owner_core::review::one_inch_terms;
+    let chain = chain_or_skip!("one-inch-config");
+    let fixture: Value = serde_json::from_str(
+        &std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/trading-code.json")).unwrap(),
+    )
+    .unwrap();
+    let deploy = |name: &str, args: Vec<u8>| {
+        let mut code = hex::decode(fixture[name].as_str().unwrap().trim_start_matches("0x")).unwrap();
+        code.extend(args);
+        chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string()
+    };
+    let router = deploy("routerStandInInitCode", vec![]);
+    let decoder = deploy("oneInchLimitOrderDecoderInitCode", router.parse::<Address>().unwrap().abi_encode());
+    // a call that may revert: the returned bytes, or nothing
+    let ask = |signature: &str, args: Vec<u8>| -> Option<Vec<u8>> {
+        let mut data = alloy::primitives::keccak256(signature)[..4].to_vec();
+        data.extend(args);
+        let body = json!({"jsonrpc": "2.0", "id": 1, "method": "eth_call", "params": [{"to": decoder, "data": Bytes::from(data).to_string()}, "latest"]});
+        let v: Value = serde_json::from_str(&http_post(&chain.url, &body.to_string())).unwrap();
+        v.get("result").and_then(|r| r.as_str()).map(|r| hex::decode(r.trim_start_matches("0x")).unwrap())
+    };
+    let account: Address = "0x00000000000000000000000000000000000Acc01".to_lowercase().parse().unwrap();
+    // five tokens with code, as `checkConfig` asks, and one address without
+    let tokens: Vec<Address> = (1u8..=5).map(Address::repeat_byte).collect();
+    for token in &tokens {
+        chain.rpc("anvil_setCode", json!([token.to_string(), "0x00"]));
+    }
+    let codeless = Address::repeat_byte(0xcc);
+
+    let mut rng: u64 = 0x2545_f491_4f6c_dd1d;
+    let mut next = move |n: u64| {
+        rng ^= rng << 13;
+        rng ^= rng >> 7;
+        rng ^= rng << 17;
+        rng % n
+    };
+    let (mut both, mut chain_only, mut neither) = (0, 0, 0);
+    for _ in 0..400 {
+        // a config: mostly within the rules, with a share of what the rules refuse
+        let count = if next(12) == 0 { 0 } else { 1 + next(3) };
+        let pairs: Vec<(Address, Address, U256, U256)> = (0..count)
+            .map(|i| {
+                let sell = if next(25) == 0 { Address::ZERO } else { tokens[i as usize] };
+                let buy = if next(25) == 0 { sell } else { tokens[(i + 1 + next(2)) as usize] };
+                let amount = |n: u64| if n % 30 == 0 { U256::ZERO } else { U256::from(1 + n % 1_000_000) };
+                (sell, buy, amount(next(u64::MAX)), amount(next(u64::MAX)))
+            })
+            .collect();
+        let life = if next(15) == 0 { 0 } else { 1 + next(86_400) as u32 };
+        let mut config = k::one_inch_config(life, &pairs).to_vec();
+        // and damaged bytes: one changed, the end cut, a word added
+        match next(8) {
+            0 => {
+                let at = next(config.len() as u64) as usize;
+                config[at] ^= 1 << next(8);
+            }
+            1 => config.truncate(config.len() - 1 - next(40) as usize % config.len()),
+            2 => config.extend([0u8; 32]),
+            _ => {}
+        }
+
+        let phone = one_inch_terms(&config);
+        let on_chain = ask("checkConfig(bytes)", (Bytes::from(config.clone()),).abi_encode_params()).is_some();
+        let Ok(terms) = phone else {
+            if on_chain { chain_only += 1 } else { neither += 1 }
+            continue;
+        };
+        // a changed byte can turn a token into an address without code: that is the one
+        // thing the decoder refuses and the phone cannot see
+        let all_have_code = terms.pairs.iter().all(|p| tokens.contains(&p.0) && tokens.contains(&p.1));
+        assert_eq!(on_chain, all_have_code, "the phone and the decoder differ on more than a token's code: 0x{}", hex::encode(&config));
+        if !on_chain {
+            neither += 1;
+            continue;
+        }
+        both += 1;
+
+        let expiration = 1_900_000_000u64;
+        let judge = |sell: Address, buy: Address, making: U256, taking: U256| {
+            let order = k::OneInchOrder { salt: U256::from(7u8), maker: account, maker_asset: sell, taker_asset: buy, making_amount: making, taking_amount: taking, expiration, nonce: 3 };
+            ask("judge(address,bytes,bytes)", (account, Bytes::from(config.clone()), order.encode().unwrap()).abi_encode_params())
+        };
+        for (sell, buy, min_buy, per_sell) in &terms.pairs {
+            // a multiple of the price's two terms is exactly at the price; the terms
+            // themselves when a multiple does not fit a word
+            let times = U256::from(1 + next(1000));
+            let (sold, least) = match (per_sell.checked_mul(times), min_buy.checked_mul(times)) {
+                (Some(sold), Some(least)) => (sold, least),
+                _ => (*per_sell, *min_buy),
+            };
+            // An order's amounts stay within 128 bits, the range the router's own
+            // arithmetic is written for. A price whose terms are wider (a damaged byte
+            // makes one) is a price no order can be made at: nothing passes.
+            if sold > U256::from(u128::MAX) || least > U256::from(u128::MAX) {
+                assert!(judge(*sell, *buy, sold, least).is_none(), "an order with an amount beyond 128 bits passes: 0x{}", hex::encode(&config));
+                continue;
+            }
+            let answer = judge(*sell, *buy, sold, least).unwrap_or_else(|| panic!("an order at the lowest price the phone read is refused: 0x{}", hex::encode(&config)));
+            assert_eq!(answer.len(), 160);
+            assert_eq!(Address::from_slice(&answer[12..32]), *sell, "the token charged");
+            assert_eq!(U256::from_be_slice(&answer[32..64]), sold, "the amount charged");
+            assert_eq!(U256::from_be_slice(&answer[64..96]), U256::from(expiration - u64::from(terms.max_life)), "the lifetime");
+            assert_eq!(U256::from_be_slice(&answer[96..128]), U256::from(expiration));
+            assert!(judge(*sell, *buy, sold, least - U256::from(1)).is_none(), "an order under the lowest price the phone read passes: 0x{}", hex::encode(&config));
+        }
+        // a pair the phone did not read is not traded, at any price
+        for sell in &tokens {
+            for buy in &tokens {
+                if !terms.pairs.iter().any(|p| p.0 == *sell && p.1 == *buy) {
+                    assert!(judge(*sell, *buy, U256::from(1), U256::from(u128::MAX)).is_none(), "a pair the phone did not read is traded: 0x{}", hex::encode(&config));
+                }
+            }
+        }
+    }
+    // the generator reaches all three kinds
+    assert!(both >= 150 && chain_only >= 5 && neither >= 50, "accepted by both {both}, by the decoder only {chain_only}, by neither {neither}");
+    eprintln!("configs: {both} accepted by both, {chain_only} by the decoder only, {neither} by neither");
+
+    // The difference by design: terms that buy an address without code. The phone reads
+    // them, since bytes cannot show code; the decoder's `checkConfig` refuses them.
+    let buys_nothing = k::one_inch_config(1800, &[(tokens[0], codeless, U256::from(1u8), U256::from(1u8))]);
+    assert!(one_inch_terms(&buys_nothing).is_ok());
+    assert!(ask("checkConfig(bytes)", (buys_nothing.clone(),).abi_encode_params()).is_none());
+}
+
+/// The same for the swap decoder: what the phone reads from its config
+/// (`swap_terms`) and what `SwapRouter02Decoder` enforces from the same
+/// bytes. And the call: for every swap the decoder allows, the hash it
+/// answers with is the hash of the router call this side builds
+/// (`SwapOrder::call`), so the leg the CLI sends is the one the policy
+/// expects. The decoder's `checkConfig` asks for code at every token, which
+/// a phone cannot see: the laptop asks the chain (`swaps_under_a_mandate`).
+#[test]
+fn the_phone_reads_a_swap_config_as_the_decoder_does() {
+    use owner_core::kernel as k;
+    use owner_core::review::swap_terms;
+    let chain = chain_or_skip!("swap-config");
+    let fixture: Value = serde_json::from_str(
+        &std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/trading-code.json")).unwrap(),
+    )
+    .unwrap();
+    let deploy = |name: &str, args: Vec<u8>| {
+        let mut code = hex::decode(fixture[name].as_str().unwrap().trim_start_matches("0x")).unwrap();
+        code.extend(args);
+        chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string()
+    };
+    let router = deploy("swapRouterStandInInitCode", vec![]);
+    let decoder = deploy("swapRouter02DecoderInitCode", router.parse::<Address>().unwrap().abi_encode());
+    // a call that may revert: the returned bytes, or nothing
+    let ask = |signature: &str, args: Vec<u8>| -> Option<Vec<u8>> {
+        let mut data = alloy::primitives::keccak256(signature)[..4].to_vec();
+        data.extend(args);
+        let body = json!({"jsonrpc": "2.0", "id": 1, "method": "eth_call", "params": [{"to": decoder, "data": Bytes::from(data).to_string()}, "latest"]});
+        let v: Value = serde_json::from_str(&http_post(&chain.url, &body.to_string())).unwrap();
+        v.get("result").and_then(|r| r.as_str()).map(|r| hex::decode(r.trim_start_matches("0x")).unwrap())
+    };
+    let account: Address = "0x00000000000000000000000000000000000Acc01".to_lowercase().parse().unwrap();
+    // five tokens with code, as `checkConfig` asks, and one address without
+    let tokens: Vec<Address> = (1u8..=5).map(Address::repeat_byte).collect();
+    for token in &tokens {
+        chain.rpc("anvil_setCode", json!([token.to_string(), "0x00"]));
+    }
+    let codeless = Address::repeat_byte(0xcc);
+
+    let mut rng: u64 = 0x9e37_79b9_7f4a_7c15;
+    let mut next = move |n: u64| {
+        rng ^= rng << 13;
+        rng ^= rng >> 7;
+        rng ^= rng << 17;
+        rng % n
+    };
+    let (mut both, mut chain_only, mut neither) = (0, 0, 0);
+    for _ in 0..400 {
+        // a config: mostly within the rules, with a share of what the rules refuse
+        let count = if next(12) == 0 { 0 } else { 1 + next(3) };
+        let pairs: Vec<(Address, Address, U256, U256)> = (0..count)
+            .map(|i| {
+                let sell = if next(25) == 0 { Address::ZERO } else { tokens[i as usize] };
+                let buy = if next(25) == 0 { sell } else { tokens[(i + 1 + next(2)) as usize] };
+                let amount = |n: u64| if n % 30 == 0 { U256::ZERO } else { U256::from(1 + n % 1_000_000) };
+                (sell, buy, amount(next(u64::MAX)), amount(next(u64::MAX)))
+            })
+            .collect();
+        let mut config = k::swap_config(&pairs).to_vec();
+        // and damaged bytes: one changed, the end cut, a word added
+        match next(8) {
+            0 => {
+                let at = next(config.len() as u64) as usize;
+                config[at] ^= 1 << next(8);
+            }
+            1 => config.truncate(config.len() - 1 - next(40) as usize % config.len()),
+            2 => config.extend([0u8; 32]),
+            _ => {}
+        }
+
+        let phone = swap_terms(&config);
+        let on_chain = ask("checkConfig(bytes)", (Bytes::from(config.clone()),).abi_encode_params()).is_some();
+        let Ok(terms) = phone else {
+            if on_chain { chain_only += 1 } else { neither += 1 }
+            continue;
+        };
+        // a changed byte can turn a token into an address without code: that is the one
+        // thing the decoder refuses and the phone cannot see
+        let all_have_code = terms.pairs.iter().all(|p| tokens.contains(&p.0) && tokens.contains(&p.1));
+        assert_eq!(on_chain, all_have_code, "the phone and the decoder differ on more than a token's code: 0x{}", hex::encode(&config));
+        if !on_chain {
+            neither += 1;
+            continue;
+        }
+        both += 1;
+
+        let fee = [100u32, 500, 3000, 10_000][next(4) as usize];
+        let swap = |sell: Address, buy: Address, sold: U256, least: U256| k::SwapOrder { token_in: sell, token_out: buy, fee, amount_in: sold, amount_out_minimum: least };
+        let judge = |o: &k::SwapOrder| ask("judge(address,bytes,bytes)", (account, Bytes::from(config.clone()), o.encode().unwrap()).abi_encode_params());
+        for (sell, buy, min_buy, per_sell) in &terms.pairs {
+            // a multiple of the price's two terms is exactly at the price; the terms
+            // themselves when a multiple does not fit a word
+            let times = U256::from(1 + next(1000));
+            let (sold, least) = match (per_sell.checked_mul(times), min_buy.checked_mul(times)) {
+                (Some(sold), Some(least)) => (sold, least),
+                _ => (*per_sell, *min_buy),
+            };
+            let o = swap(*sell, *buy, sold, least);
+            let answer = judge(&o).unwrap_or_else(|| panic!("a swap at the lowest price the phone read is refused: 0x{}", hex::encode(&config)));
+            assert_eq!(answer.len(), 160);
+            assert_eq!(Address::from_slice(&answer[12..32]), *sell, "the token charged");
+            assert_eq!(U256::from_be_slice(&answer[32..64]), sold, "the amount charged");
+            // no beginning and no end: a call, made in the leg after its registration
+            assert!(answer[64..128].iter().all(|b| *b == 0), "a swap is a call, not an order");
+            // the hash the policy will hold the next leg to is the hash of the call built here
+            assert_eq!(&answer[128..160], o.digest(account).unwrap().as_slice(), "the call's hash");
+            let theirs = ask("swapCall(address,bytes)", (account, o.encode().unwrap()).abi_encode_params()).unwrap();
+            assert_eq!(<Bytes as SolValue>::abi_decode(&theirs).unwrap(), o.call(account).unwrap(), "the call");
+            assert!(judge(&swap(*sell, *buy, sold, least - U256::from(1))).is_none(), "a swap under the lowest price the phone read passes: 0x{}", hex::encode(&config));
+            assert!(judge(&swap(*sell, *buy, U256::ZERO, least)).is_none(), "a swap of the router's own balance passes");
+        }
+        // a pair the phone did not read is not swapped, at any price
+        for sell in &tokens {
+            for buy in &tokens {
+                if !terms.pairs.iter().any(|p| p.0 == *sell && p.1 == *buy) {
+                    assert!(judge(&swap(*sell, *buy, U256::from(1), U256::MAX)).is_none(), "a pair the phone did not read is swapped: 0x{}", hex::encode(&config));
+                }
+            }
+        }
+    }
+    // the generator reaches all three kinds
+    assert!(both >= 150 && chain_only >= 5 && neither >= 50, "accepted by both {both}, by the decoder only {chain_only}, by neither {neither}");
+    eprintln!("configs: {both} accepted by both, {chain_only} by the decoder only, {neither} by neither");
+
+    // The difference by design: terms that buy an address without code. The phone reads
+    // them, since bytes cannot show code; the decoder's `checkConfig` refuses them.
+    let buys_nothing = k::swap_config(&[(tokens[0], codeless, U256::from(1u8), U256::from(1u8))]);
+    assert!(swap_terms(&buys_nothing).is_ok());
+    assert!(ask("checkConfig(bytes)", (buys_nothing.clone(),).abi_encode_params()).is_none());
+}
+
+/// The same for the decoder of rules: what the phone reads from its config
+/// (`rules_terms`) and what `CallRulesDecoder` enforces from the same bytes.
+/// For every config both accept, a call built to pass each function's rules
+/// passes, with the token and the amount the phone read as charged, and the
+/// same call with one held word changed does not. The decoder's
+/// `checkConfig` asks for code at every charged token, which a phone cannot
+/// see: the laptop asks the chain (`calls_with_rules_under_a_mandate`).
+#[test]
+fn the_phone_reads_a_rules_config_as_the_decoder_does() {
+    use owner_core::kernel::{self as k, WordRule};
+    use owner_core::review::rules_terms;
+    let chain = chain_or_skip!("rules-config");
+    let fixture: Value = serde_json::from_str(
+        &std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/trading-code.json")).unwrap(),
+    )
+    .unwrap();
+    let deploy = |name: &str, args: Vec<u8>| {
+        let mut code = hex::decode(fixture[name].as_str().unwrap().trim_start_matches("0x")).unwrap();
+        code.extend(args);
+        chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string()
+    };
+    let pool = deploy("poolStandInInitCode", vec![]);
+    let pool_word = pool.parse::<Address>().unwrap().abi_encode();
+    let decoder = deploy("callRulesDecoderInitCode", [pool_word.clone(), pool_word].concat());
+    // a call that may revert: the returned bytes, or nothing
+    let ask = |signature: &str, args: Vec<u8>| -> Option<Vec<u8>> {
+        let mut data = alloy::primitives::keccak256(signature)[..4].to_vec();
+        data.extend(args);
+        let body = json!({"jsonrpc": "2.0", "id": 1, "method": "eth_call", "params": [{"to": decoder, "data": Bytes::from(data).to_string()}, "latest"]});
+        let v: Value = serde_json::from_str(&http_post(&chain.url, &body.to_string())).unwrap();
+        v.get("result").and_then(|r| r.as_str()).map(|r| hex::decode(r.trim_start_matches("0x")).unwrap())
+    };
+    let account: Address = "0x00000000000000000000000000000000000Acc01".to_lowercase().parse().unwrap();
+    // three tokens with code, as `checkConfig` asks of a charged token, and one address without
+    let tokens: Vec<Address> = (1u8..=3).map(Address::repeat_byte).collect();
+    for token in &tokens {
+        chain.rpc("anvil_setCode", json!([token.to_string(), "0x00"]));
+    }
+    let codeless = Address::repeat_byte(0xcc);
+
+    let mut rng: u64 = 0xd1b5_4a32_d192_ed03;
+    let mut next = move |n: u64| {
+        rng ^= rng << 13;
+        rng ^= rng >> 7;
+        rng ^= rng << 17;
+        rng % n
+    };
+    let (mut both, mut chain_only, mut neither) = (0, 0, 0);
+    for _ in 0..400 {
+        // a config: mostly within the rules, with a share of what the rules refuse
+        let count = match next(20) {
+            0 => 0,
+            1 => 9,
+            n => 1 + n % 3,
+        };
+        let functions: Vec<(alloy::primitives::FixedBytes<4>, Vec<(U256, U256)>)> = (0..count)
+            .map(|i| {
+                // now and then the selector of the function before it: a function twice
+                let selector = if i > 0 && next(25) == 0 { [0xf0, 0, 0, (i - 1) as u8] } else { [0xf0, 0, 0, i as u8] };
+                let words = if next(30) == 0 { 17 } else { next(6) };
+                let rules = (0..words)
+                    .map(|_| match next(40) {
+                        0 => (U256::from(5u8), U256::ZERO),               // a kind the decoder does not know
+                        1 => (U256::ZERO, U256::from(1u8)),               // a value where none belongs
+                        2 => (U256::from(3u8), U256::ZERO),               // a charge in no token
+                        n if n % 5 == 0 => (U256::ZERO, U256::ZERO),
+                        n if n % 5 == 1 => (U256::from(1u8), U256::from(next(u64::MAX))),
+                        n if n % 5 == 2 => (U256::from(2u8), U256::from(next(1_000_000))),
+                        n if n % 5 == 3 => (U256::from(3u8), U256::from_be_slice(tokens[(n % 3) as usize].as_slice())),
+                        _ => (U256::from(4u8), U256::ZERO),
+                    })
+                    .collect();
+                (alloy::primitives::FixedBytes::from(selector), rules)
+            })
+            .collect();
+        let mut config = (functions,).abi_encode();
+        // and damaged bytes: one changed, the end cut, a word added
+        match next(8) {
+            0 => {
+                let at = next(config.len() as u64) as usize;
+                config[at] ^= 1 << next(8);
+            }
+            1 => config.truncate(config.len() - 1 - next(40) as usize % config.len()),
+            2 => config.extend([0u8; 32]),
+            _ => {}
+        }
+
+        let phone = rules_terms(&config);
+        let on_chain = ask("checkConfig(bytes)", (Bytes::from(config.clone()),).abi_encode_params()).is_some();
+        let Ok(terms) = phone else {
+            if on_chain { chain_only += 1 } else { neither += 1 }
+            continue;
+        };
+        // a changed byte can turn a charged token into an address without code: that is the
+        // one thing the decoder refuses and the phone cannot see
+        let charged_have_code = terms.functions.iter().flat_map(|f| f.1.iter()).all(|r| !matches!(r, WordRule::Charged(t) if !tokens.contains(t)));
+        assert_eq!(on_chain, charged_have_code, "the phone and the decoder differ on more than a token's code: 0x{}", hex::encode(&config));
+        if !on_chain {
+            neither += 1;
+            continue;
+        }
+        both += 1;
+
+        let judge = |call: &[u8]| ask("judge(address,bytes,bytes)", (account, Bytes::from(config.clone()), Bytes::copy_from_slice(call)).abi_encode_params());
+        for (selector, rules) in &terms.functions {
+            // a call that passes every rule the phone read
+            let amount = U256::from(1 + next(1_000_000));
+            let words: Vec<U256> = rules
+                .iter()
+                .map(|r| match r {
+                    WordRule::IsAccount => U256::from_be_slice(account.as_slice()),
+                    WordRule::IsValue(v) => *v,
+                    WordRule::AtMost(bound) => *bound,
+                    WordRule::Charged(_) => amount,
+                    WordRule::Any => U256::from(next(u64::MAX)),
+                })
+                .collect();
+            let call = |words: &[U256]| [selector.as_slice(), &words.iter().flat_map(|w| w.to_be_bytes::<32>()).collect::<Vec<u8>>()].concat();
+            let answer = judge(&call(&words)).unwrap_or_else(|| panic!("a call within the rules the phone read is refused: 0x{}", hex::encode(&config)));
+            assert_eq!(answer.len(), 160);
+            // what is charged is what the phone read as charged
+            let charged = rules.iter().find_map(|r| match r {
+                WordRule::Charged(t) => Some(*t),
+                _ => None,
+            });
+            assert_eq!(Address::from_slice(&answer[12..32]), charged.unwrap_or(Address::ZERO), "the token charged");
+            assert_eq!(U256::from_be_slice(&answer[32..64]), if charged.is_some() { amount } else { U256::ZERO }, "the amount charged");
+            assert!(answer[64..128].iter().all(|b| *b == 0), "a call, not an order");
+            let hash = alloy::primitives::keccak256((U256::ZERO, alloy::primitives::keccak256(call(&words))).abi_encode());
+            assert_eq!(&answer[128..160], hash.as_slice(), "the call's hash");
+            // each held word, changed alone, is refused
+            for (i, r) in rules.iter().enumerate() {
+                let mut other = words.clone();
+                match r {
+                    WordRule::IsAccount | WordRule::IsValue(_) => other[i] ^= U256::from(1u8),
+                    WordRule::AtMost(bound) if *bound != U256::MAX => other[i] = *bound + U256::from(1u8),
+                    _ => continue,
+                }
+                assert!(judge(&call(&other)).is_none(), "a call that breaks the rule of word {i} passes: 0x{}", hex::encode(&config));
+            }
+            // a word more, and a word less where there is one
+            let mut longer = words.clone();
+            longer.push(U256::ZERO);
+            assert!(judge(&call(&longer)).is_none(), "a call longer than its rules passes");
+            if !words.is_empty() {
+                assert!(judge(&call(&words[..words.len() - 1])).is_none(), "a call shorter than its rules passes");
+            }
+        }
+        // a function the phone did not read is not called
+        assert!(judge(&[0xee, 0xee, 0xee, 0xee]).is_none(), "a function the phone did not read is called: 0x{}", hex::encode(&config));
+    }
+    // the generator reaches all three kinds
+    assert!(both >= 100 && chain_only >= 5 && neither >= 50, "accepted by both {both}, by the decoder only {chain_only}, by neither {neither}");
+    eprintln!("configs: {both} accepted by both, {chain_only} by the decoder only, {neither} by neither");
+
+    // The difference by design: a charge in an address without code. The phone reads it,
+    // since bytes cannot show code; the decoder's `checkConfig` refuses it.
+    let charges_nothing = k::call_rules_config(&[(alloy::primitives::FixedBytes::from([1, 2, 3, 4]), vec![WordRule::Charged(codeless)])]);
+    assert!(rules_terms(&charges_nothing).is_ok());
+    assert!(ask("checkConfig(bytes)", (charges_nothing.clone(),).abi_encode_params()).is_none());
 }
 
 /// An account is created through ZeroDev's staked FactoryStaker when the
@@ -2845,6 +4004,48 @@ impl Chain {
     }
 }
 
+/// A transaction can be included and still have done nothing: its gas
+/// estimate passed and its execution reverted. (Seen on a fork of a chain
+/// whose gas rules the node's estimate did not follow: a transfer that
+/// creates an account was sent with the gas of a plain one.) The four
+/// commands that send a transaction from the gas wallet say so, and do not
+/// report it as done.
+///
+/// The stand-in for such a destination is code that reverts whenever a gas
+/// price is paid: a node estimates at no price, and the transaction pays one.
+#[test]
+fn a_transaction_included_and_reverted_is_not_reported_as_done() {
+    // GASPRICE ISZERO PUSH1 08 JUMPI PUSH0 PUSH0 REVERT JUMPDEST STOP
+    const REVERTS_WHEN_PAID: &str = "0x3a156008575f5ffd5b00";
+    let chain = chain_or_skip!("reverted");
+    let (owner, agent) = (key(1), key(2));
+    let paymaster = chain.with_paymaster();
+    let cfg = chain.config("agent.json", &base_cfg(&owner, &agent, &chain.addr("demoCounter"), far_future(&chain)));
+    let init = chain.ok(&["account", "init-data", "--agent", &cfg]);
+    let account = init.lines().find_map(|l| l.strip_prefix("account:")).unwrap().trim().to_string();
+    let balance = |who: &str| U256::from_str_radix(chain.rpc("eth_getBalance", json!([who, "latest"])).as_str().unwrap().trim_start_matches("0x"), 16).unwrap();
+
+    // the stand-in does what it is here for: an estimate passes, the transaction reverts
+    chain.rpc("anvil_setCode", json!([account, REVERTS_WHEN_PAID]));
+    let estimate = chain.rpc("eth_estimateGas", json!([{"from": FACILITATOR, "to": account, "value": "0x1"}]));
+    assert!(estimate.as_str().is_some(), "no estimate: {estimate}");
+
+    let said = chain.fails(&["account", "fund", "--agent", &cfg, "--wei", "1000"]);
+    assert!(said.contains("was included") && said.contains("reverted") && !said.contains("funded"), "{said}");
+    assert!(balance(&account).is_zero(), "nothing arrived");
+
+    chain.rpc("anvil_setCode", json!([paymaster, REVERTS_WHEN_PAID]));
+    for args in [
+        &["paymaster", "deposit", "--agent", &cfg, "--wei", "1000"][..],
+        &["paymaster", "stake", "--agent", &cfg, "--wei", "1000"][..],
+        &["paymaster", "sponsor", "--agent", &cfg, "--budget", "1000", "--max-per-op", "10"][..],
+    ] {
+        let said = chain.fails(args);
+        assert!(said.contains("was included") && said.contains("reverted"), "{args:?}: {said}");
+    }
+    assert!(balance(&paymaster).is_zero(), "nothing arrived at the paymaster");
+}
+
 /// An account with no ETH at all: deployed and run on the paymaster's
 /// deposit; then operations delivered through an ERC-4337 bundler, sponsored
 /// and not.
@@ -3010,6 +4211,178 @@ fn safe_guarded() {
     chain.ok(&["op", "send", "--agent", &cfg, "--target", &safe, "--data", &batch, "--safe-nonce", "1"]);
     assert_eq!(chain.counter(), before + U256::from(3));
     assert_eq!(U256::from_be_slice(&chain.call(&safe, nonceCall {}.abi_encode())), U256::from(2));
+
+    // #251, decision 2: the owner pauses the mandate's Safe judge. The agent's
+    // Safe transactions are refused, its plain calls run, `permission show`
+    // says what is paused
+    let judge = chain.addr("safeShapes");
+    let not_a_module = chain.fails(&["permission", "pause", "--agent", &cfg, "--module", &counter]);
+    assert!(not_a_module.contains("none of the mandate's"), "{not_a_module}");
+    chain.ok(&["permission", "pause", "--agent", &cfg, "--module", &judge]);
+    chain.fails(&["op", "send", "--agent", &cfg, "--target", &safe, "--data", &once, "--safe-nonce", "2"]);
+    assert_eq!(chain.counter(), before + U256::from(3));
+    chain.ok(&["op", "send", "--agent", &cfg, "--target", &counter, "--data", INCREMENT]);
+    assert_eq!(chain.counter(), before + U256::from(4));
+    let shown = chain.ok(&["permission", "show", "--agent", &cfg]);
+    assert!(shown.contains("PAUSE module") && shown.to_lowercase().contains(&judge.to_lowercase()), "{shown}");
+    assert!(shown.contains("(paused by the owner: the guardian cannot lift it)"), "who paused (#264): {shown}");
+
+    // the owner names a guardian; the guardian's lift, from its own address,
+    // leaves the owner's pause standing; the owner lifts it
+    chain.ok(&["permission", "guardian", "--agent", &cfg, "--guardian", FACILITATOR]);
+    let shown = chain.ok(&["permission", "show", "--agent", &cfg]);
+    assert!(shown.contains(&format!("guardian        {FACILITATOR}")), "{shown}");
+    let lift = pauseCall {
+        account: account.parse().unwrap(),
+        id: B256::right_padding_from(b"saf1"),
+        module: judge.parse().unwrap(),
+        paused: false,
+    };
+    chain.send_from(FACILITATOR, Some(&chain.addr("agentPolicy")), lift.abi_encode());
+    let shown = chain.ok(&["permission", "show", "--agent", &cfg]);
+    assert!(shown.contains("PAUSE module") && shown.contains("paused by the owner"), "the guardian does not lift the owner's pause: {shown}");
+    chain.ok(&["permission", "pause", "--agent", &cfg, "--module", &judge, "--lift"]);
+    chain.ok(&["op", "send", "--agent", &cfg, "--target", &safe, "--data", &once, "--safe-nonce", "2"]);
+    assert_eq!(chain.counter(), before + U256::from(5));
+    assert!(!chain.ok(&["permission", "show", "--agent", &cfg]).contains("PAUSE module"));
+
+    // A rotation carries the guardian over to the new permission, in the same
+    // operation, and a pause of a module the new mandate pins: the guardian
+    // pauses the judge, the owner rotates. The pause carried over is the
+    // owner's: the guardian cannot lift it, the owner can. The new config
+    // writes the Safe's selector without `0x`, and its judge is pinned all the same
+    chain.send_from(FACILITATOR, Some(&chain.addr("agentPolicy")), pauseCall { paused: true, ..lift }.abi_encode());
+    let shown = chain.ok(&["permission", "show", "--agent", &cfg]);
+    assert!(shown.contains("PAUSE module") && shown.contains("(paused by the guardian)"), "who paused (#264): {shown}");
+    let rotated = chain.config(
+        "safe2.json",
+        &Cfg {
+            permission: "0x73616632", account: Some(account.clone()),
+            allow: vec![(safe.clone(), "6a761202"), (counter.clone(), INCREMENT), (multisend.clone(), MULTISEND)],
+            ..base_cfg(&owner, &agent, &counter, until)
+        },
+    );
+    let said = chain.ok(&["permission", "rotate", "--agent", &rotated, "--old-id", "0x73616631"]);
+    assert!(said.contains(&format!("guardian:       {FACILITATOR}, carried over")), "{said}");
+    assert!(said.to_lowercase().contains(&format!("paused:         {}, carried over", judge.to_lowercase())), "{said}");
+    let shown = chain.ok(&["permission", "show", "--agent", &rotated]);
+    assert!(shown.contains(&format!("guardian        {FACILITATOR}")) && shown.contains("PAUSE module"), "{shown}");
+    assert!(shown.contains("paused by the owner"), "a pause carried over is the owner's: {shown}");
+    let third = exec(&account, &counter, increment.clone(), 0);
+    chain.fails(&["op", "send", "--agent", &rotated, "--target", &safe, "--data", &third, "--safe-nonce", "3"]);
+    let on_new = pauseCall { paused: false, id: B256::right_padding_from(b"saf2"), ..lift };
+    chain.send_from(FACILITATOR, Some(&chain.addr("agentPolicy")), on_new.abi_encode());
+    assert!(chain.ok(&["permission", "show", "--agent", &rotated]).contains("PAUSE module"), "the guardian does not lift the owner's pause");
+    chain.ok(&["permission", "pause", "--agent", &rotated, "--module", &judge, "--lift"]);
+    chain.ok(&["op", "send", "--agent", &rotated, "--target", &safe, "--data", &third, "--safe-nonce", "3"]);
+    assert_eq!(chain.counter(), before + U256::from(6));
+}
+
+/// #251, Arc: a mandate that names the native token's ERC-20 face counts
+/// what that token's limit charges against the native limits too. On the
+/// local chain a mock USDC stands in for the face (the policy takes any of
+/// the mandate's limited tokens: naming one only adds a limit). Installed with
+/// `permission add`; `permission show` names it; a transfer at the cap per
+/// operation passes and one unit more is refused, which the account's first
+/// permission, without a face, lets through.
+#[test]
+fn the_native_face_counts_as_native_value() {
+    let chain = chain_or_skip!("native-face");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let deployed = chain.send_from(FACILITATOR, None, hex::decode(chain.code["mockUsdcInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap());
+    let usdc = deployed["contractAddress"].as_str().unwrap().to_string();
+    let with_usdc = |name: &str, permission: &'static str, account: Option<String>| {
+        chain.config(
+            name,
+            &Cfg {
+                permission, account,
+                allow: vec![(counter.clone(), INCREMENT), (usdc.clone(), "0xa9059cbb")],
+                tokens: json!([{"token": usdc, "maxPerOp": "100000000", "budget": "1000000000", "payees": "anyone"}]),
+                ..base_cfg(&owner, &agent, &counter, until)
+            },
+        )
+    };
+    let account = chain.deploy(&with_usdc("agent.json", "0x66616331", None));
+    let plain = with_usdc("plain.json", "0x66616331", Some(account.clone()));
+    chain.send_from(FACILITATOR, Some(&usdc), mintCall { to: account.parse().unwrap(), amount: U256::from(10_000_000u64) }.abi_encode());
+    // the same mandate with the face named, and a cap per operation of 0.1 in native units
+    let faced = with_usdc("faced.json", "0x66616332", Some(account.clone()));
+    let mut c: Value = serde_json::from_str(&std::fs::read_to_string(&faced).unwrap()).unwrap();
+    c["policy"]["nativeFace"] = json!({"token": usdc, "decimals": 6});
+    c["policy"]["maxValuePerOp"] = json!("100000000000000000");
+    std::fs::write(&faced, c.to_string()).unwrap();
+    chain.ok(&["permission", "add", "--agent", &faced]);
+    let shown = chain.ok(&["permission", "show", "--agent", &faced]);
+    assert!(shown.to_lowercase().contains(&format!("nativeface      chain {} (6 decimals)", usdc.to_lowercase())), "{shown}");
+    let transfer = |amount: u64| Bytes::from(transferCall { to: PAYEE.parse().unwrap(), amount: U256::from(amount) }.abi_encode()).to_string();
+    // 100000 units of 6 decimals: 0.1 in native units, the cap exactly
+    chain.ok(&["op", "send", "--agent", &faced, "--target", &usdc, "--data", &transfer(100_000)]);
+    chain.fails(&["op", "send", "--agent", &faced, "--target", &usdc, "--data", &transfer(100_001)]);
+    // the first permission, without a face: the token's own limit only
+    chain.ok(&["op", "send", "--agent", &plain, "--target", &usdc, "--data", &transfer(100_001)]);
+    // a face that is none of the mandate's tokens: refused before anything
+    let mut odd: Value = serde_json::from_str(&std::fs::read_to_string(&faced).unwrap()).unwrap();
+    odd["policy"]["nativeFace"] = json!({"token": counter, "decimals": 6});
+    std::fs::write(&faced, odd.to_string()).unwrap();
+    let refused = chain.fails(&["permission", "show", "--agent", &faced]);
+    assert!(refused.contains("must be one of policy.tokens"), "{refused}");
+}
+
+/// #251: the shape judge is pinned only where the policy takes judges, and a
+/// judge the deployments file does not name refuses only what would install
+/// the mandate. A pinned account's other commands run: an account set up on a
+/// policy from before the division keeps working.
+#[test]
+fn the_judge_is_pinned_only_where_the_policy_takes_it() {
+    let chain = chain_or_skip!("judge-pin");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    let safe = Address::repeat_byte(0x5a).to_string();
+    let with_safe = |name: &str, pinned: bool, edit: &dyn Fn(&mut Value)| -> String {
+        let cfg = chain.config(
+            name,
+            &Cfg {
+                permission: "0x6a756431", account: pinned.then(|| account.clone()),
+                allow: vec![(safe.clone(), SAFE_EXEC), (counter.clone(), INCREMENT)],
+                ..base_cfg(&owner, &agent, &counter, until)
+            },
+        );
+        let mut deployments: Value = serde_json::from_str(&std::fs::read_to_string(chain.dir.join("deployments.json")).unwrap()).unwrap();
+        edit(&mut deployments);
+        let file = chain.dir.join(format!("deployments-{name}"));
+        std::fs::write(&file, deployments.to_string()).unwrap();
+        let mut c: Value = serde_json::from_str(&std::fs::read_to_string(&cfg).unwrap()).unwrap();
+        c["deployments"] = json!(file);
+        std::fs::write(&cfg, c.to_string()).unwrap();
+        cfg
+    };
+    // a policy that takes judges, a deployments file that names none: the
+    // pinned account's status and mandate read, its install is refused
+    let no_judge = with_safe("no-judge.json", true, &|d| {
+        d.as_object_mut().unwrap().remove("safeShapes");
+    });
+    chain.ok(&["account", "status", "--agent", &no_judge]);
+    chain.ok(&["permission", "show", "--agent", &no_judge]);
+    let refused = chain.fails(&["permission", "add", "--agent", &no_judge, "--dry-run"]);
+    assert!(refused.contains("names no safeShapes"), "{refused}");
+    // an account not yet created: its address follows from the mandate, refused at once
+    let unpinned = with_safe("no-judge-new.json", false, &|d| {
+        d.as_object_mut().unwrap().remove("safeShapes");
+    });
+    let refused = chain.fails(&["account", "status", "--agent", &unpinned]);
+    assert!(refused.contains("names no safeShapes"), "{refused}");
+    // a policy without guardians (the counter's code stands in for one from
+    // before the division): no judge is wanted, and the session opens
+    let older = with_safe("older.json", false, &|d| {
+        let stand_in = d["demoCounter"].clone();
+        d["agentPolicy"] = stand_in;
+        d.as_object_mut().unwrap().remove("safeShapes");
+    });
+    chain.ok(&["account", "status", "--agent", &older]);
 }
 
 // ---------------------------------------------------------------- the phone's review against the policy's install
@@ -3127,9 +4500,16 @@ fn the_phone_reads_a_mandate_as_the_policy_installs_it() {
     let cases: u64 = std::env::var("MANDATE_DIFFERENTIAL_CASES").ok().and_then(|v| v.parse().ok()).unwrap_or(400);
     let mut rng = Seeded(0x6d61_6e64_6174_65); // "mandate"
     let mut ids_rng = Seeded(0x6964_6361_7073); // "idcaps"
+    // the twelve-word form (#251), from a seed of its own: a Safe transaction
+    // and perhaps a batch, with the shape judge, mostly well pinned
+    let mut shapes_rng = Seeded(0x7368_6170_6573); // "shapes"
+    let judge: Address = chain.addr("safeShapes").parse().unwrap();
+    let judge_code = hex::decode(chain.rpc("eth_getCode", json!([judge.to_string(), "latest"])).as_str().unwrap().trim_start_matches("0x")).unwrap();
+    let judge_hash = alloy::primitives::keccak256(&judge_code);
+    let (safe_exec, multi_send) = (alloy::primitives::FixedBytes::<4>::from([0x6a, 0x76, 0x12, 0x02]), alloy::primitives::FixedBytes::<4>::from([0x8d, 0x80, 0xff, 0x0a]));
     let (mut both, mut chain_only, mut neither) = (0u64, 0u64, 0u64);
-    // of those shown and installed: in the ten-word form, and in the eleven-word one
-    let (mut with_period, mut with_ids) = (0u64, 0u64);
+    // of those shown and installed: in the ten-, eleven- and twelve-word forms
+    let (mut with_period, mut with_ids, mut with_shapes) = (0u64, 0u64, 0u64);
 
     for case in 0..cases {
         // ---- a mandate from the seed
@@ -3251,6 +4631,25 @@ fn the_phone_reads_a_mandate_as_the_policy_installs_it() {
             _ => U256::ZERO,
         };
         let (max_value, budget) = (amount(&mut rng), amount(&mut rng));
+        // One mandate in six: a Safe's transaction, perhaps its batch, and the
+        // twelve-word form with a judge; now and then the form without one, a
+        // judge nobody knows, other code, the judge twice, or a shorter form
+        let mut shapes: Option<Vec<(Address, B256)>> = None;
+        if shapes_rng.one_in(6) {
+            let rng = &mut shapes_rng;
+            allow.push((Address::repeat_byte(0x5a), safe_exec));
+            if rng.one_in(2) {
+                allow.push((Address::repeat_byte(0x5b), multi_send));
+            }
+            shapes = match rng.below(10) {
+                0 => Some(vec![]),
+                1 => Some(vec![(Address::repeat_byte(0xe1), judge_hash)]),
+                2 => Some(vec![(judge, B256::repeat_byte(0xe2))]),
+                3 => Some(vec![(judge, judge_hash), (judge, judge_hash)]),
+                4 => None,
+                _ => Some(vec![(judge, judge_hash)]),
+            };
+        }
         let (ts, mut ss): (Vec<Address>, Vec<alloy::primitives::FixedBytes<4>>) = allow.iter().cloned().unzip();
         if rng.one_in(25) {
             ss.pop(); // a function short of the targets
@@ -3258,7 +4657,10 @@ fn the_phone_reads_a_mandate_as_the_policy_installs_it() {
         let seven = (ts, ss, max_value, budget, until, caps.clone(), after);
         // The eleven-word form when there are limits per id (seldom without any, or
         // the limits dropped into a shorter form); the ten-word form one time in five
-        let mut init = if !ids.is_empty() && !rng.one_in(12) || rng.one_in(80) {
+        let mut init = if let Some(sh) = &shapes {
+            let (a, b, c, d, e, f, g) = seven;
+            (a, b, c, d, e, f, g, lists.clone(), period, venues.clone(), ids.clone(), sh.clone()).abi_encode_params()
+        } else if !ids.is_empty() && !rng.one_in(12) || rng.one_in(80) {
             let (a, b, c, d, e, f, g) = seven;
             (a, b, c, d, e, f, g, lists.clone(), period, venues.clone(), ids.clone()).abi_encode_params()
         } else if rng.one_in(5) {
@@ -3334,7 +4736,16 @@ fn the_phone_reads_a_mandate_as_the_policy_installs_it() {
         let bytes = request::SignRequest::new(&op, entry, 31337, NOW + 120, None, Default::default(), None).to_bytes();
         let review = open_request_with_build_facts(&bytes, &request::commitment(&bytes), NOW, &[EnrolledAccount::new(31337, entry, acct)]);
         let shown = !matches!(review.verdict, Verdict::Refuse(_));
-        let place = MandatePlace { account: acct, entry_point: entry, policy, payees_enforced: true, trading_enforced: true, ids_enforced: true };
+        let place = MandatePlace {
+            account: acct,
+            entry_point: entry,
+            policy,
+            payees_enforced: true,
+            trading_enforced: true,
+            ids_enforced: true,
+            shapes_enforced: true,
+            face_enforced: true,
+        };
         let terms = mandate_terms(&init, &place, &|a| a.to_string());
         // the review signs nothing whose mandate it could not read
         assert!(!shown || terms.is_ok(), "case {case}: signed without terms: {:?}", review.verdict);
@@ -3377,6 +4788,7 @@ fn the_phone_reads_a_mandate_as_the_policy_installs_it() {
                 match init[31] {
                     0x40 => with_period += 1,
                     0x60 => with_ids += 1,
+                    0x80 => with_shapes += 1,
                     _ => {}
                 }
                 let c = configsCall::abi_decode_returns(&chain.call(&chain.addr("agentPolicy"), configsCall { account: acct, id }.abi_encode())).unwrap();
@@ -3453,8 +4865,71 @@ fn the_phone_reads_a_mandate_as_the_policy_installs_it() {
         }
     }
     eprintln!(
-        "mandates: {cases}; shown and installed {both} ({with_period} with a period, {with_ids} with limits per id), installed and not shown {chain_only}, neither {neither}"
+        "mandates: {cases}; shown and installed {both} ({with_period} with a period, {with_ids} with limits per id, {with_shapes} with a shape judge), installed and not shown {chain_only}, neither {neither}"
     );
+    // the twelve-word form is shown and installed too, once there are cases enough
+    assert!(cases < 200 || with_shapes > 0, "no mandate with a shape judge was shown and installed");
     // the generator reaches each side's yes and no, and the one-way difference between them
     assert!(both * 7 >= cases && neither * 5 >= cases && chain_only * 100 >= cases, "the generator has drifted: {both} / {chain_only} / {neither}");
+}
+
+/// An account created from the owner's key alone (`ownerKeyOnly`, #251
+/// decision 3): its address does not depend on the mandate; the agent is
+/// refused, with the owner's two steps named, until the account exists and
+/// has a mandate; `account create` and `permission add` give it one. The
+/// owner's `permission add` before `account create` is refused too.
+#[test]
+fn owner_key_only_account() {
+    let chain = chain_or_skip!("ownerkeyonly");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let with = |name: &str, permission: &str, allow: Vec<(String, &'static str)>, salt: &str, owner_key_only: bool| {
+        let path = chain.config(name, &Cfg {
+            owner: &owner, agent: &agent, permission, allow, account: None, recovery: None, valid_after: 0,
+            valid_until: until, tokens: Value::Null,
+        });
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        v["salt"] = json!(salt);
+        if owner_key_only {
+            v["ownerKeyOnly"] = json!(true);
+        }
+        std::fs::write(&path, serde_json::to_string_pretty(&v).unwrap()).unwrap();
+        path
+    };
+    let account_of = |cfg: &str| {
+        let init = chain.ok(&["account", "init-data", "--agent", cfg]);
+        init.lines().find_map(|l| l.strip_prefix("account:")).unwrap().trim().to_string()
+    };
+    let one = with("one.json", "0x6f6b6f31", vec![(counter.clone(), INCREMENT)], "0x0", true);
+    let other = with("other.json", "0x6f6b6f32", vec![(counter.clone(), INCREMENT), (counter.clone(), "0x00000000")], "0x0", true);
+    let old_form = with("old.json", "0x6f6b6f31", vec![(counter.clone(), INCREMENT)], "0x0", false);
+    // the address follows from the owner's key, not from the mandate
+    let account = account_of(&one);
+    assert_eq!(account_of(&other), account, "another first mandate, the same account");
+    assert_ne!(account_of(&old_form), account, "the form with the mandate in it is another account");
+
+    // the agent before the account exists: refused, and told what comes first
+    chain.ok(&["account", "fund", "--agent", &one, "--wei", "1000000000000000000"]);
+    let refused = chain.fails(&["demo", "--agent", &one]);
+    assert!(refused.contains("account create") && refused.contains("permission add"), "{refused}");
+    // created, the account has the owner's key and no mandate: the agent is still refused
+    chain.ok(&["account", "create", "--agent", &one]);
+    assert!(chain.rpc("eth_getCode", json!([account, "latest"])).as_str().unwrap().len() > 2, "no code at {account}");
+    assert!(chain.fails(&["account", "create", "--agent", &one]).contains("exists already"));
+    let before = chain.counter();
+    chain.fails(&["demo", "--agent", &one]);
+    assert_eq!(chain.counter(), before);
+    // the owner installs the first mandate; then the agent acts under it
+    chain.ok(&["permission", "add", "--agent", &one]);
+    chain.ok(&["demo", "--agent", &one]);
+    assert_eq!(chain.counter(), before + U256::from(1));
+
+    // the owner, too, waits for the account: `permission add` first is refused, and names the step
+    let fresh = with("fresh.json", "0x6f6b6f33", vec![(counter.clone(), INCREMENT)], "0x1", true);
+    let second = account_of(&fresh);
+    assert_ne!(second, account);
+    let refused = chain.fails(&["permission", "add", "--agent", &fresh]);
+    assert!(refused.contains("account create"), "{refused}");
+    assert_eq!(chain.rpc("eth_getCode", json!([second, "latest"])).as_str().unwrap(), "0x", "nothing created");
 }

@@ -59,7 +59,7 @@ impl EnrolledAccount {
             entry_point,
             account,
             validator: None,
-            gas_cap_wei: DEFAULT_GAS_CAP_WEI,
+            gas_cap_wei: crate::facts::default_gas_cap_wei(chain_id),
             expert_mode: false,
             pins: BTreeMap::new(),
         }
@@ -109,6 +109,98 @@ pub struct Facts {
     pub wrapped_native: Vec<Address>,
     /// The venue decoders this build can read, by address.
     pub venues: BTreeMap<Address, Venue>,
+    /// The chain's gas token where it is not ether. `None`: ether.
+    pub native: Option<Native>,
+    /// The policy modules that take shape judges (#251): on their allow-lists
+    /// a Safe transaction or a batch needs the judge for its selector.
+    pub shape_policy_modules: Vec<Address>,
+    /// The shape judges this build knows, by address.
+    pub shape_judges: BTreeMap<Address, ShapeJudge>,
+    /// The policy modules with a guardian per mandate (#251, decision 2):
+    /// their `setGuardian` and `pause`, sent by the account, are read.
+    pub guardian_policy_modules: Vec<Address>,
+    /// The policy modules that take the native token's ERC-20 face (#251):
+    /// on them a mandate may count that token's movements as native value.
+    pub face_policy_modules: Vec<Address>,
+}
+
+/// A shape judge the build knows (#251): its code, and the selectors it
+/// reads with their roles, facts of the build like its address.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShapeJudge {
+    pub name: String,
+    /// `extcodehash` of the judge as deployed.
+    pub code_hash: B256,
+    /// What its code reads: `(selector, role)`, the role 2 for a wallet
+    /// transaction and 3 for a batch, as `IShapeJudge.shapes()` answers.
+    pub reads: Vec<([u8; 4], u8)>,
+}
+
+/// `Safe.execTransaction(...)` and `MultiSendCallOnly.multiSend(bytes)`: on a
+/// policy that takes shape judges, never a plain call.
+const SELECTOR_SAFE_EXEC: [u8; 4] = [0x6a, 0x76, 0x12, 0x02];
+const SELECTOR_MULTI_SEND: [u8; 4] = [0x8d, 0x80, 0xff, 0x0a];
+
+/// `AgentPolicy.setGuardian(bytes32,address)` and
+/// `pause(address,bytes32,address,bool)` (#251, decision 2).
+const SELECTOR_SET_GUARDIAN: [u8; 4] = [0xd3, 0x67, 0x4b, 0x18];
+const SELECTOR_PAUSE: [u8; 4] = [0x55, 0xd1, 0xf0, 0x5f];
+
+/// A gas token that is not ether: the symbol of the native balance (18
+/// decimals: value sent and gas are counted in it), and the ERC-20 that
+/// moves the same balance.
+#[derive(Clone, Debug)]
+pub struct Native {
+    pub symbol: String,
+    pub token: Address,
+}
+
+impl Facts {
+    /// What a native amount is counted in on this chain: `ETH`, or the
+    /// chain's own gas token.
+    pub fn native_symbol(&self) -> &str {
+        self.native.as_ref().map_or("ETH", |n| n.symbol.as_str())
+    }
+}
+
+/// The decoders this build can read. Each has its own config encoding, read
+/// by its own function below, and its own rows on the owner's screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VenueKind {
+    /// `CowSwapDecoder`: CoW Protocol's orders, settled by its solvers.
+    CowSwap,
+    /// `OneInchLimitOrderDecoder`: a plain order of 1inch's Limit Order
+    /// Protocol, filled at 1inch's router by whoever holds it.
+    OneInchLimitOrder,
+    /// `SwapRouter02Decoder`: a swap the account makes itself, at once, at
+    /// Uniswap's SwapRouter02. A call, not an order: nothing is left to be
+    /// filled later.
+    SwapRouter02,
+    /// `CallRulesDecoder`: calls the account makes itself at one contract,
+    /// each argument word held to a rule the owner wrote.
+    CallRules,
+}
+
+impl VenueKind {
+    /// What the agent does at this kind of venue, for the row that says what
+    /// the owner's allowance to the venue's spender is for.
+    fn noun(self) -> &'static str {
+        match self {
+            VenueKind::CowSwap | VenueKind::OneInchLimitOrder => "orders",
+            VenueKind::SwapRouter02 => "swaps",
+            VenueKind::CallRules => "calls",
+        }
+    }
+
+    /// What an agent could do at the venue's own contract, past the decoder:
+    /// why a mandate that names that contract as a target is refused.
+    fn past_its_terms(self) -> &'static str {
+        match self {
+            VenueKind::CowSwap | VenueKind::OneInchLimitOrder => "where it could sign any order",
+            VenueKind::SwapRouter02 => "where it could swap at any price and send what it buys to anyone",
+            VenueKind::CallRules => "where it could make any call, past the rule for each argument",
+        }
+    }
 }
 
 /// A trading venue's decoder the build knows (§6.7, issue #80): its code is
@@ -117,6 +209,8 @@ pub struct Facts {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Venue {
     pub name: String,
+    /// Which decoder this is: how its config is read and what its orders are.
+    pub kind: VenueKind,
     /// `extcodehash` of the decoder as deployed.
     pub code_hash: B256,
     /// The venue's own contract (CoW: the settlement).
@@ -223,7 +317,7 @@ struct Builder<'a> {
     warnings: Vec<String>,
     /// What the mandates installed in this operation sell at a venue:
     /// `(token, the venue's spender, the token's budget, the venue's name)`.
-    sold: Vec<(Address, Address, U256, String)>,
+    sold: Vec<(Address, Address, U256, String, &'static str)>,
     /// Every ERC-20 `approve` of this operation: `(token, spender, amount)`.
     approvals: Vec<(Address, Address, U256)>,
 }
@@ -366,7 +460,21 @@ fn open_with(
         Err(why) => return Review::refused(c, b.sections, why),
     };
     let installed_keys = keys_installed_in(&calls, op.sender);
+    // A guardian call applies to the mandate installed when it runs: one
+    // before a change of the account's validators could name a guardian for,
+    // or pause, a mandate the same operation then replaces (#251)
+    let mut guardian_called = false;
     for (i, (target, value, data)) in calls.iter().enumerate() {
+        if *target == op.sender && guardian_called {
+            return Review::refused(
+                c,
+                b.sections,
+                "a call to the policy's guardian functions before a change of the account's validators in the same operation; refused: it would apply to the mandate the operation replaces",
+            );
+        }
+        guardian_called |= b.facts.guardian_policy_modules.contains(target)
+            && data.len() >= 4
+            && (data[..4] == SELECTOR_SET_GUARDIAN || data[..4] == SELECTOR_PAUSE);
         let title = if calls.len() == 1 { "Call".to_string() } else { format!("Call {} of {}", i.saturating_add(1), calls.len()) };
         let s = b.section(title);
         let outcome = if *target == op.sender {
@@ -389,11 +497,16 @@ fn open_with(
     // one budget at most. A laptop that put another spender there would get a
     // budget of the token outright.
     for (token, who, amount) in &b.approvals {
-        let venues: Vec<&(Address, Address, U256, String)> = b.sold.iter().filter(|v| v.0 == *token).collect();
+        let venues: Vec<&(Address, Address, U256, String, &'static str)> = b.sold.iter().filter(|v| v.0 == *token).collect();
         if venues.is_empty() {
             continue;
         }
         let Some(v) = venues.iter().find(|v| v.1 == *who) else {
+            // An allowance of zero grants nothing: it takes back what the spender of a venue that
+            // leaves the mandate held, and the laptop sends it with the mandate that follows.
+            if amount.is_zero() {
+                continue;
+            }
             let why = format!(
                 "this operation installs a mandate that sells {} at {}, and gives an allowance of that token to {}, which is not the venue's spender; refused",
                 b.name(*token),
@@ -442,13 +555,14 @@ fn open_with(
     let Some(max_cost) = max_cost else {
         return Review::refused(c, b.sections, "the operation's gas limits and fee cap give a maximum cost beyond 2^256 wei; refused");
     };
-    b.row(s, "Maximum gas cost", format!("{} ETH", format_ether(max_cost)));
+    let native = b.facts.native_symbol().to_string();
+    b.row(s, "Maximum gas cost", format!("{} {native}", format_ether(max_cost)));
     if op.paymaster_and_data.is_empty() && max_cost > U256::from(acct.gas_cap_wei) {
         return Review::refused(
             c,
             b.sections,
             format!(
-                "the maximum gas cost {} ETH exceeds this enrollment's cap of {} ETH",
+                "the maximum gas cost {} {native} exceeds this enrollment's cap of {} {native}",
                 format_ether(max_cost),
                 format_ether(U256::from(acct.gas_cap_wei))
             ),
@@ -716,6 +830,9 @@ fn self_call(
     }
 }
 
+/// A mandate's venues: `(decoder, code hash, hash of the venue's terms)`.
+pub type VenueTerms = Vec<(Address, B256, B256)>;
+
 /// A mandate as the review reads it from a policy's install parameters:
 /// what the owner is shown, and so what `AgentPolicy` has to enforce from
 /// the same bytes (held together by the differential test
@@ -733,10 +850,18 @@ pub struct MandateTerms {
     pub payees: Vec<(Address, Vec<Address>)>,
     /// In the ten-word form: the budget period in seconds, never zero, and
     /// the venues as `(decoder, code hash, hash of the venue's terms)`.
-    pub trading: Option<(u32, Vec<(Address, B256, B256)>)>,
+    pub trading: Option<(u32, VenueTerms)>,
     /// In the eleven-word form: `(ERC-6909 contract, token id, maxPerOp,
-    /// budget)`, at least one. Empty in the other forms.
+    /// budget)`, at least one; in the twelve-word form, possibly none. Empty
+    /// in the other forms.
     pub ids: Vec<(Address, U256, U256, U256)>,
+    /// In the twelve-word form (#251): the shape judges, `(judge, code
+    /// hash)`, at least one; in the fourteen-word form, possibly none. Empty
+    /// in the other forms.
+    pub shapes: Vec<(Address, B256)>,
+    /// In the fourteen-word form (#251): the native token's ERC-20 face,
+    /// `(token, decimals)`, one of the mandate's limited tokens.
+    pub native_face: Option<(Address, u8)>,
 }
 
 /// Where a mandate is being installed: what `mandate_terms` needs to refuse
@@ -753,15 +878,21 @@ pub struct MandatePlace {
     pub trading_enforced: bool,
     /// That module is known to hold limits per id of an ERC-6909 contract.
     pub ids_enforced: bool,
+    /// That module is known to take shape judges (#251): a Safe transaction
+    /// or a batch on its allow-list needs one.
+    pub shapes_enforced: bool,
+    /// That module is known to take the native token's ERC-20 face (#251).
+    pub face_enforced: bool,
 }
 
 /// Reads `init`, a policy entry's bytes behind `flag ‖ module`, or says why
 /// the mandate is refused. `name` names an address in a refusal.
 ///
-/// It refuses everything `AgentPolicy.onInstall` refuses, so that a mandate
-/// the owner is shown is one that installs: an install that fails on chain
-/// grants nothing, but the owner would have signed for a screen that did
-/// not come true.
+/// With `shape_rows`, which checks the shape judges against the build's
+/// facts (known, at the code pinned, once each), it refuses everything
+/// `AgentPolicy.onInstall` refuses, so that a mandate the owner is shown is
+/// one that installs: an install that fails on chain grants nothing, but the
+/// owner would have signed for a screen that did not come true.
 pub fn mandate_terms(init: &[u8], place: &MandatePlace, name: &dyn Fn(Address) -> String) -> Result<MandateTerms, String> {
     let payees_enforced = place.payees_enforced;
     type PolicyInit = (Vec<Address>, Vec<FixedBytes<4>>, U256, U256, U256, Vec<(Address, U256, U256, B256)>, U256);
@@ -794,12 +925,100 @@ pub fn mandate_terms(init: &[u8], place: &MandatePlace, name: &dyn Fn(Address) -
         Venues,
         Ids,
     );
-    // Four forms, told apart as the policy tells them: by the first head
-    // word, the offset of `targets` behind seven, eight, ten or eleven head words.
+    type Shapes = Vec<(Address, B256)>;
+    type PolicyInitShapes = (
+        Vec<Address>,
+        Vec<FixedBytes<4>>,
+        U256,
+        U256,
+        U256,
+        Vec<(Address, U256, U256, B256)>,
+        U256,
+        Vec<(Address, Vec<Address>)>,
+        u32,
+        Venues,
+        Ids,
+        Shapes,
+    );
+    // Six forms, told apart as the policy tells them: by the first head word,
+    // the offset of `targets` behind seven, eight, ten, eleven, twelve or fourteen head words.
     let head = init.get(..32).map(U256::from_be_slice).ok_or("policy parameters shorter than a word; refused")?;
     let mut trading: Option<(u32, Venues)> = None;
     let mut ids: Ids = Vec::new();
-    let (targets, selectors, max_value, budget, until, tokens, after, payees) = if head == U256::from(11 * 32) {
+    let mut shapes: Shapes = Vec::new();
+    let mut native_face: Option<(Address, u8)> = None;
+    let (targets, selectors, max_value, budget, until, tokens, after, payees) = if head == U256::from(14 * 32) {
+        // the twelve-word form with the face's two words after its head: read
+        // as that form (the ABI decoders take twelve parameters at most)
+        let (twelve, face) = without_face(init).ok_or("policy parameters in the form for the native face, malformed; refused")?;
+        let d = PolicyInitShapes::abi_decode_params_validate(&twelve).map_err(|e| format!("policy parameters: {e}"))?;
+        if d.abi_encode_params() != twelve {
+            return Err("policy parameters are not canonical; refused".into());
+        }
+        let d = (d.0, d.1, d.2, d.3, d.4, d.5, d.6, d.7, d.8, d.9, d.10, d.11, face);
+        // an earlier policy refuses these parameters at install
+        if !place.face_enforced {
+            return Err("this mandate names the native token's ERC-20 face, and the policy module it goes to is not known to take one; refused".into());
+        }
+        // the face: a token with a limit in this mandate, of at most 18 decimals
+        let (face, decimals) = d.12;
+        if face.is_zero() || decimals > 18 || !d.5.iter().any(|t| t.0 == face) {
+            return Err("the native token's ERC-20 face this mandate names is not one of its limited tokens of at most 18 decimals, and the policy does not install it; refused".into());
+        }
+        if !d.11.is_empty() && !place.shapes_enforced {
+            return Err("this mandate pins shape judges, and the policy module it goes to is not known to take them; refused".into());
+        }
+        if !d.10.is_empty() && !place.ids_enforced {
+            return Err("this mandate carries limits per token id, and the policy module it goes to is not known to enforce them; refused".into());
+        }
+        if (d.8 != 0 || !d.9.is_empty()) && !place.trading_enforced {
+            return Err("this mandate carries a budget period or trading venues, and the policy module it goes to is not known to enforce them; refused".into());
+        }
+        if d.8 == 0 && !d.9.is_empty() {
+            return Err("this mandate names trading venues and no budget period: an order's charge would never come back, and the policy does not install it; refused".into());
+        }
+        if !d.7.is_empty() && !payees_enforced {
+            return Err("this mandate carries payee lists, and the policy module it goes to is not known to enforce them; refused".into());
+        }
+        if d.8 != 0 {
+            trading = Some((d.8, d.9));
+        }
+        ids = d.10;
+        shapes = d.11;
+        native_face = Some(d.12);
+        (d.0, d.1, d.2, d.3, d.4, d.5, d.6, d.7)
+    } else if head == U256::from(12 * 32) {
+        let d = PolicyInitShapes::abi_decode_params_validate(init).map_err(|e| format!("policy parameters: {e}"))?;
+        if d.abi_encode_params() != init {
+            return Err("policy parameters are not canonical; refused".into());
+        }
+        // an earlier policy refuses these parameters at install
+        if !place.shapes_enforced {
+            return Err("this mandate pins shape judges, and the policy module it goes to is not known to take them; refused".into());
+        }
+        // the form exists to carry a judge
+        if d.11.is_empty() {
+            return Err("policy parameters in the form for shape judges without one; refused".into());
+        }
+        if !d.10.is_empty() && !place.ids_enforced {
+            return Err("this mandate carries limits per token id, and the policy module it goes to is not known to enforce them; refused".into());
+        }
+        if (d.8 != 0 || !d.9.is_empty()) && !place.trading_enforced {
+            return Err("this mandate carries a budget period or trading venues, and the policy module it goes to is not known to enforce them; refused".into());
+        }
+        if d.8 == 0 && !d.9.is_empty() {
+            return Err("this mandate names trading venues and no budget period: an order's charge would never come back, and the policy does not install it; refused".into());
+        }
+        if !d.7.is_empty() && !payees_enforced {
+            return Err("this mandate carries payee lists, and the policy module it goes to is not known to enforce them; refused".into());
+        }
+        if d.8 != 0 {
+            trading = Some((d.8, d.9));
+        }
+        ids = d.10;
+        shapes = d.11;
+        (d.0, d.1, d.2, d.3, d.4, d.5, d.6, d.7)
+    } else if head == U256::from(11 * 32) {
         let d = PolicyInitIds::abi_decode_params_validate(init).map_err(|e| format!("policy parameters: {e}"))?;
         if d.abi_encode_params() != init {
             return Err("policy parameters are not canonical; refused".into());
@@ -990,7 +1209,49 @@ pub fn mandate_terms(init: &[u8], place: &MandatePlace, name: &dyn Fn(Address) -
             return Err("this mandate lets the agent call the policy outside its x402 and order entries; refused".into());
         }
     }
-    Ok(MandateTerms { allow: targets.into_iter().zip(selectors).collect(), max_value, budget, valid_until: until, valid_after: after, tokens, payees, trading, ids })
+    // On a policy that takes shape judges, a Safe transaction or a batch is
+    // never a plain call: without a judge the policy refuses the mandate
+    if place.shapes_enforced && shapes.is_empty() && selectors.iter().any(|s| s.0 == SELECTOR_SAFE_EXEC || s.0 == SELECTOR_MULTI_SEND) {
+        return Err("this mandate lists a Safe transaction or a batch without the shape judge that reads it, and the policy does not install it; refused".into());
+    }
+    Ok(MandateTerms {
+        allow: targets.into_iter().zip(selectors).collect(),
+        max_value,
+        budget,
+        valid_until: until,
+        valid_after: after,
+        tokens,
+        payees,
+        trading,
+        ids,
+        shapes,
+        native_face,
+    })
+}
+
+/// The fourteen-word form split into the twelve-word encoding and the face:
+/// the face's two words taken out after the twelfth head word, and each offset
+/// of a dynamic parameter 64 bytes back. `None` where the words are not in
+/// that shape: the address word with high bits, the decimals past a byte, an
+/// offset that does not point past the head.
+fn without_face(init: &[u8]) -> Option<(Vec<u8>, (Address, u8))> {
+    if init.len() < 448 {
+        return None;
+    }
+    // the address word's twelve high bytes empty, the decimals within a byte
+    let decimals = U256::from_be_slice(&init[416..448]);
+    if init[384..396] != [0u8; 12] || decimals > U256::from(u8::MAX) {
+        return None;
+    }
+    let face = (Address::from_slice(&init[396..416]), u8::try_from(decimals).ok()?);
+    let mut twelve = Vec::with_capacity(init.len().checked_sub(64)?);
+    for (i, word) in init[..384].chunks(32).enumerate() {
+        let w = U256::from_be_slice(word);
+        let w = if crate::kernel::TWELVE_OFFSETS.contains(&i) { w.checked_sub(U256::from(64))? } else { w };
+        twelve.extend_from_slice(&w.to_be_bytes::<32>());
+    }
+    twelve.extend_from_slice(&init[448..]);
+    Some((twelve, face))
 }
 
 /// Kernel's `PermissionEnableDataFormat` as `permission_data` builds it:
@@ -1048,20 +1309,75 @@ fn permission_rows(b: &mut Builder<'_>, s: usize, vdata: &[u8], acct: &EnrolledA
                 payees_enforced: b.facts.payee_policy_modules.contains(&module),
                 trading_enforced: b.facts.trading_policy_modules.contains(&module),
                 ids_enforced: b.facts.id_policy_modules.contains(&module),
+                shapes_enforced: b.facts.shape_policy_modules.contains(&module),
+                face_enforced: b.facts.face_policy_modules.contains(&module),
             };
             let b = &*b;
             mandate_terms(&p[22..], &place, &|a| b.name(a))?
         };
-        let MandateTerms { allow, max_value, budget, valid_until: until, valid_after: after, tokens, payees, trading, ids } = terms;
+        let MandateTerms {
+            allow,
+            max_value,
+            budget,
+            valid_until: until,
+            valid_after: after,
+            tokens,
+            payees,
+            trading,
+            ids,
+            shapes,
+            native_face,
+        } = terms;
         let (targets, selectors): (Vec<Address>, Vec<FixedBytes<4>>) = allow.into_iter().unzip();
         for (t, sel) in targets.iter().zip(&selectors) {
-            b.row(s, "Allow", format!("{} · {}", b.name(*t), selector_name(sel.0)));
+            // with a judge, a batch is never the agent's own call, and a Safe
+            // transaction is judged by the calls inside it: the row says so
+            let how = match (shapes.is_empty(), sel.0) {
+                (false, SELECTOR_MULTI_SEND) => " (only inside a Safe transaction, each leg read by its judge and held to this mandate)",
+                (false, SELECTOR_SAFE_EXEC) => " (each call inside read by its judge and held to this mandate)",
+                _ => "",
+            };
+            b.row(s, "Allow", format!("{} · {}{how}", b.name(*t), selector_name(sel.0)));
             if let Some(what) = operator_grant(sel.0) {
                 b.bold(s, "Operator grant", format!("{} · {what}", b.name(*t)));
             }
         }
-        b.row(s, "Max value per operation", format!("{} ETH", format_ether(max_value)));
-        b.row(s, "Budget", format!("{} ETH", format_ether(budget)));
+        shape_rows(b, s, &shapes, &selectors)?;
+        let native = b.facts.native_symbol().to_string();
+        b.row(s, "Max value per operation", format!("{} {native}", format_ether(max_value)));
+        b.row(s, "Budget", format!("{} {native}", format_ether(budget)));
+        if let Some((face, decimals)) = native_face {
+            // One budget: the face's movements count against the native limits.
+            // Only the token this build knows as the chain's native face, at its
+            // decimals: any other would add a limit the owner does not mean
+            let Some(n) = b.facts.native.clone().filter(|n| n.token == face) else {
+                return Err(format!(
+                    "this mandate counts {} as the native token's ERC-20 face, and this build knows no such face on this chain or another one; refused",
+                    face.to_checksum(None)
+                ));
+            };
+            if b.facts.tokens.get(&face).is_some_and(|t| t.decimals != decimals) {
+                return Err(format!("this mandate scales the native token's ERC-20 face from {decimals} decimals, which is not what this build knows; refused"));
+            }
+            b.bold(
+                s,
+                "One budget",
+                format!(
+                    "{native} is this chain's gas token and also the token {}: what that token's limit charges (transfers, approvals, x402 payments, orders) counts against the two limits above as well, with the value sent and the gas, so the budget above bounds all of it together",
+                    n.token.to_checksum(None)
+                ),
+            );
+        } else if let Some(n) = b.facts.native.clone() {
+            // one balance behind two doors: the owner sees that each limit holds its own door only
+            b.bold(
+                s,
+                "One balance",
+                format!(
+                    "{native} is this chain's gas token and also the token {}: the two limits above hold what is sent as value and what is paid for gas, that token's own limit holds its transfers and approvals, and all of them spend the same balance",
+                    n.token.to_checksum(None)
+                ),
+            );
+        }
         if let Some((period, _)) = &trading {
             b.row(s, "Budgets renew", period_text(*period));
         }
@@ -1144,7 +1460,7 @@ fn permission_rows(b: &mut Builder<'_>, s: usize, vdata: &[u8], acct: &EnrolledA
         // signed past the decoder, and the spender holds the owner's allowance.
         for t in &targets {
             if let Some((_, v)) = b.facts.venues.iter().find(|(d, v)| *d == t || v.place == *t) {
-                return Err(format!("this mandate lets the agent call {}'s own contract, where it could sign any order; refused", v.name));
+                return Err(format!("this mandate lets the agent call {}'s own contract, {}; refused", v.name, v.kind.past_its_terms()));
             }
             if let Some(v) = b.facts.venues.values().find(|v| v.spender == *t) {
                 return Err(format!("this mandate lets the agent call {}'s spender, which holds this account's allowance for orders there; refused", v.name));
@@ -1214,7 +1530,193 @@ pub fn cow_terms(config: &[u8]) -> Result<CowTerms, String> {
     if (app_data, max_life, pairs.clone()).abi_encode() != config {
         return Err("is not canonical".into());
     }
-    if pairs.is_empty() || pairs.len() > 16 || max_life == 0 {
+    check_pairs(Some(max_life), &pairs)?;
+    Ok(CowTerms { app_data, max_life, pairs })
+}
+
+/// The terms of a `OneInchLimitOrderDecoder` config.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OneInchTerms {
+    pub max_life: u32,
+    /// `(sellToken, buyToken, minBuy, perSell)`.
+    pub pairs: Vec<(Address, Address, U256, U256)>,
+}
+
+/// Reads a `OneInchLimitOrderDecoder` config, or says what is wrong with it,
+/// under the same rule as `cow_terms`: only bytes that are the one canonical
+/// encoding of what it returns, and only a config the decoder's own
+/// `checkConfig` allows as far as bytes can show (it also asks for code at
+/// each token, which the phone cannot see: the laptop asks the chain).
+pub fn one_inch_terms(config: &[u8]) -> Result<OneInchTerms, String> {
+    type Config = (u32, Vec<(Address, Address, U256, U256)>);
+    let (max_life, pairs) = Config::abi_decode_validate(config).map_err(|e| format!("does not decode: {e}"))?;
+    if (max_life, pairs.clone()).abi_encode() != config {
+        return Err("is not canonical".into());
+    }
+    check_pairs(Some(max_life), &pairs)?;
+    Ok(OneInchTerms { max_life, pairs })
+}
+
+/// The terms of a `SwapRouter02Decoder` config: the pairs alone. A swap is
+/// made at once, so there is no lifetime to bound.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SwapTerms {
+    /// `(sellToken, buyToken, minBuy, perSell)`.
+    pub pairs: Vec<(Address, Address, U256, U256)>,
+}
+
+/// Reads a `SwapRouter02Decoder` config, or says what is wrong with it,
+/// under the same rule as `cow_terms`: only bytes that are the one canonical
+/// encoding of what it returns, and only a config the decoder's own
+/// `checkConfig` allows as far as bytes can show (it also asks for code at
+/// each token, which the phone cannot see: the laptop asks the chain).
+pub fn swap_terms(config: &[u8]) -> Result<SwapTerms, String> {
+    type Config = (Vec<(Address, Address, U256, U256)>,);
+    let (pairs,) = Config::abi_decode_validate(config).map_err(|e| format!("does not decode: {e}"))?;
+    if (pairs.clone(),).abi_encode() != config {
+        return Err("is not canonical".into());
+    }
+    check_pairs(None, &pairs)?;
+    Ok(SwapTerms { pairs })
+}
+
+/// The terms of a `CallRulesDecoder` config: the functions the agent may
+/// call at the venue, and the rule for each argument word of each.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RulesTerms {
+    pub functions: Vec<crate::kernel::RuledFunction>,
+}
+
+/// Reads a `CallRulesDecoder` config, or says what is wrong with it, under
+/// the same rule as `cow_terms`: only bytes that are the one canonical
+/// encoding of what it returns, and only a config the decoder's own
+/// `checkConfig` allows as far as bytes can show (it also asks for code at
+/// each charged token, which the phone cannot see: the laptop asks the
+/// chain).
+pub fn rules_terms(config: &[u8]) -> Result<RulesTerms, String> {
+    use crate::kernel::WordRule;
+    type Config = (Vec<(FixedBytes<4>, Vec<(U256, U256)>)>,);
+    let (raw,) = Config::abi_decode_validate(config).map_err(|e| format!("does not decode: {e}"))?;
+    if (raw.clone(),).abi_encode() != config {
+        return Err("is not canonical".into());
+    }
+    if raw.is_empty() || raw.len() > 8 {
+        return Err("has no function, or too many".into());
+    }
+    let mut functions = Vec::with_capacity(raw.len());
+    for (j, (selector, words)) in raw.iter().enumerate() {
+        if raw[..j].iter().any(|f| f.0 == *selector) {
+            return Err("lists a function twice".into());
+        }
+        if words.len() > 16 {
+            return Err("has a function with too many argument words".into());
+        }
+        let mut rules = Vec::with_capacity(words.len());
+        let mut charged = false;
+        for (kind, value) in words {
+            // the kind is a `uint8` to the decoder: a word above four is a kind it does not know
+            let kind = u8::try_from(*kind).unwrap_or(u8::MAX);
+            rules.push(match (kind, value.is_zero()) {
+                (0, true) => WordRule::IsAccount,
+                (1, _) => WordRule::IsValue(*value),
+                (2, _) => WordRule::AtMost(*value),
+                // one charged word, in a token: an address, and not the zero one
+                (3, false) if !charged && value.bit_len() <= 160 => {
+                    charged = true;
+                    WordRule::Charged(Address::from_word(B256::from(*value)))
+                }
+                (4, true) => WordRule::Any,
+                _ => return Err("has a rule this build does not read, a value where none belongs, or two charged words".into()),
+            });
+        }
+        functions.push((*selector, rules));
+    }
+    Ok(RulesTerms { functions })
+}
+
+/// A value word as the owner reads it: a small number in decimal, an
+/// address in full with the build's name for it, anything wider as the
+/// whole word.
+fn word_shown(b: &Builder<'_>, v: U256) -> String {
+    if v.bit_len() <= 64 {
+        v.to_string()
+    } else if v.bit_len() <= 160 {
+        b.name(Address::from_word(B256::from(v)))
+    } else {
+        format!("{:#066x}", v)
+    }
+}
+
+/// The rows of a venue of rules (`CallRulesDecoder`): each function the
+/// agent may call there, and every argument word with its rule. A word the
+/// agent may choose is shown in bold and counted as a warning. A charged
+/// word's token is one the mandate limits and lists no payees for, as at
+/// every venue: the policy charges no other.
+fn rules_rows(
+    b: &mut Builder<'_>,
+    s: usize,
+    venue: &Venue,
+    decoder: &Address,
+    terms: &RulesTerms,
+    capped: &[(Address, U256)],
+    listed: &[Address],
+) -> Result<(), String> {
+    use crate::kernel::WordRule;
+    b.row(s, "Calls at", format!("{} (decoder {} verified in this build)", venue.name, decoder.to_checksum(None)));
+    b.row(s, "A call is", "made by the account itself, at once: only the functions below, with every argument as stated, and no native value");
+    let (mut charges, mut free) = (false, false);
+    for (selector, words) in &terms.functions {
+        let arguments = match words.len() {
+            0 => "no arguments".to_string(),
+            1 => "1 argument".to_string(),
+            n => format!("{n} arguments"),
+        };
+        b.row(s, "May call", format!("{} with {arguments}", selector_name(selector.0)));
+        for (i, rule) in words.iter().enumerate() {
+            let label = format!("Argument {}", i.saturating_add(1));
+            match rule {
+                WordRule::IsAccount => b.row(s, label, "this account"),
+                WordRule::IsValue(v) => {
+                    let shown = word_shown(b, *v);
+                    b.row(s, label, format!("exactly {shown}"));
+                }
+                WordRule::AtMost(v) => b.row(s, label, format!("at most {v}")),
+                WordRule::Charged(token) => {
+                    let Some((_, budget)) = capped.iter().find(|c| c.0 == *token) else {
+                        return Err(format!("the config for {} charges a token this mandate does not limit; refused", venue.name));
+                    };
+                    if listed.contains(token) {
+                        return Err(format!(
+                            "the config for {} charges a token whose payees this mandate lists; what is charged goes to the venue; refused",
+                            venue.name
+                        ));
+                    }
+                    b.sold.push((*token, venue.spender, *budget, venue.name.clone(), venue.kind.noun()));
+                    charges = true;
+                    let token = b.name(*token);
+                    b.row(s, label, format!("an amount of {token}, charged to its budget"));
+                }
+                WordRule::Any => {
+                    free = true;
+                    b.bold(s, label, "anything — the agent picks it");
+                }
+            }
+        }
+    }
+    if free {
+        b.warnings.push(format!("the agent picks some arguments of its calls at {}", venue.name));
+    }
+    if charges {
+        b.row(s, "A call is charged", "to the budget when it is sent, whether it goes through or not; the charge is not given back, it returns when budgets renew");
+        b.row(s, "Tokens are taken by", b.name(venue.spender));
+    }
+    Ok(())
+}
+
+/// What every decoder's `checkConfig` asks of the pairs, and of the orders'
+/// lifetime where the venue has orders (`None` for a venue of calls).
+fn check_pairs(max_life: Option<u32>, pairs: &[(Address, Address, U256, U256)]) -> Result<(), String> {
+    if pairs.is_empty() || pairs.len() > 16 || max_life == Some(0) {
         return Err("has no pair, too many, or no order lifetime".into());
     }
     for (j, (sell, buy, min_buy, per_sell)) in pairs.iter().enumerate() {
@@ -1225,7 +1727,34 @@ pub fn cow_terms(config: &[u8]) -> Result<CowTerms, String> {
             return Err("lists a pair twice".into());
         }
     }
-    Ok(CowTerms { app_data, max_life, pairs })
+    Ok(())
+}
+
+/// The shape judges a mandate pins (#251): each one this build knows, with
+/// the code it knows, once; and every Safe transaction or batch on the
+/// allow-list read by one of them in the role the policy will give it.
+fn shape_rows(b: &mut Builder<'_>, s: usize, shapes: &[(Address, B256)], selectors: &[FixedBytes<4>]) -> Result<(), String> {
+    let mut reads: Vec<([u8; 4], u8)> = Vec::new();
+    for (i, (judge, code_hash)) in shapes.iter().enumerate() {
+        let Some(known) = b.facts.shape_judges.get(judge).cloned() else {
+            return Err(format!("the shape judge {} is not one this build knows; refused", judge.to_checksum(None)));
+        };
+        if known.code_hash != *code_hash {
+            return Err(format!("the mandate pins other code for {} than this build knows; refused", known.name));
+        }
+        if shapes[..i].iter().any(|v| v.0 == *judge) || known.reads.iter().any(|r| reads.iter().any(|seen| seen.0 == r.0)) {
+            return Err("a shape judge twice, or two judges for one selector, in one mandate; refused".into());
+        }
+        reads.extend(known.reads.iter().copied());
+        let what = known.reads.iter().map(|(sel, role)| format!("{} as a {}", selector_name(*sel), if *role == 2 { "wallet transaction" } else { "batch" })).collect::<Vec<_>>().join(", ");
+        b.row(s, "Shape judge", format!("{} (judge {} verified in this build): reads {what}", known.name, judge.to_checksum(None)));
+    }
+    for sel in selectors {
+        if (sel.0 == SELECTOR_SAFE_EXEC || sel.0 == SELECTOR_MULTI_SEND) && !shapes.is_empty() && !reads.iter().any(|r| r.0 == sel.0) {
+            return Err(format!("this mandate lists {} without a shape judge that reads it, and the policy does not install it; refused", selector_name(sel.0)));
+        }
+    }
+    Ok(())
 }
 
 /// The venues of a trading mandate (issue #80), in the order of what can
@@ -1252,13 +1781,31 @@ fn venue_rows(
             return Err("a trading venue twice in one mandate; refused".into());
         }
         if targets.iter().any(|t| *t == venue.place || *t == *decoder) {
-            return Err(format!("this mandate lets the agent call {}'s own contract, where it could sign any order; refused", venue.name));
+            return Err(format!("this mandate lets the agent call {}'s own contract, {}; refused", venue.name, venue.kind.past_its_terms()));
         }
         let Some(config) = b.venue_configs.iter().find(|c| alloy_primitives::keccak256(c) == *config_hash) else {
             return Err(format!("the laptop did not send the config this mandate pins for {}; refused", venue.name));
         };
-        let CowTerms { app_data, max_life, pairs } =
-            cow_terms(config).map_err(|e| format!("the config for {} {e}; refused", venue.name))?;
+        // each kind's config in its own encoding; `app_data` is CoW's alone
+        let refused = |e: String| format!("the config for {} {e}; refused", venue.name);
+        let (app_data, max_life, pairs) = match venue.kind {
+            VenueKind::CowSwap => {
+                let CowTerms { app_data, max_life, pairs } = cow_terms(config).map_err(refused)?;
+                (Some(app_data), Some(max_life), pairs)
+            }
+            VenueKind::OneInchLimitOrder => {
+                let OneInchTerms { max_life, pairs } = one_inch_terms(config).map_err(refused)?;
+                (None, Some(max_life), pairs)
+            }
+            // a swap is made at once: no lifetime
+            VenueKind::SwapRouter02 => (None, None, swap_terms(config).map_err(refused)?.pairs),
+            // no pairs and no prices: functions and their arguments, in rows of their own
+            VenueKind::CallRules => {
+                let terms = rules_terms(config).map_err(refused)?;
+                rules_rows(b, s, &venue, decoder, &terms, capped, listed)?;
+                continue;
+            }
+        };
         b.row(s, "Trading on", format!("{} (decoder {} verified in this build)", venue.name, decoder.to_checksum(None)));
         b.row(s, "Proceeds go to", "this account only");
         for (sell, buy, min_buy, per_sell) in pairs.iter() {
@@ -1267,7 +1814,7 @@ fn venue_rows(
             let Some((_, budget)) = capped.iter().find(|c| c.0 == *sell) else {
                 return Err(format!("the config for {} sells a token this mandate does not limit; refused", venue.name));
             };
-            b.sold.push((*sell, venue.spender, *budget, venue.name.clone()));
+            b.sold.push((*sell, venue.spender, *budget, venue.name.clone(), venue.kind.noun()));
             if listed.contains(sell) {
                 return Err(format!("the config for {} sells a token whose payees this mandate lists; what is sold goes to whoever fills the order; refused", venue.name));
             }
@@ -1286,17 +1833,31 @@ fn venue_rows(
             "Price",
             "not below the lowest price above; above it the agent picks. At worst it sells all its budgets allow at the lowest price",
         );
-        b.row(
-            s,
-            "Orders live",
-            if max_life % 60 == 0 { format!("at most {} minutes", max_life / 60) } else { format!("at most {max_life} seconds") },
-        );
-        b.row(s, "An order is charged", "to the budget when it is registered, filled or not; the charge is not given back, it returns when budgets renew");
-        if app_data.is_zero() {
-            b.row(s, "Order data", "none (appData is zero)");
-        } else {
-            b.bold(s, "Order data", format!("appData {app_data} — this build does not know what it stands for"));
-            b.warnings.push(format!("the orders at {} carry appData this build cannot read", venue.name));
+        match max_life {
+            Some(max_life) => {
+                b.row(
+                    s,
+                    "Orders live",
+                    if max_life % 60 == 0 { format!("at most {} minutes", max_life / 60) } else { format!("at most {max_life} seconds") },
+                );
+                b.row(s, "An order is charged", "to the budget when it is registered, filled or not; the charge is not given back, it returns when budgets renew");
+            }
+            None => {
+                b.row(s, "A swap is", "made by the account itself, at once, through one pool of the pair that the agent picks; the agent calls nothing else there");
+                b.row(s, "A swap is charged", "to the budget when it is sent, whether it goes through or not; the charge is not given back, it returns when budgets renew");
+            }
+        }
+        match app_data {
+            Some(app_data) if app_data.is_zero() => b.row(s, "Order data", "none (appData is zero)"),
+            Some(app_data) => {
+                b.bold(s, "Order data", format!("appData {app_data} — this build does not know what it stands for"));
+                b.warnings.push(format!("the orders at {} carry appData this build cannot read", venue.name));
+            }
+            None => {}
+        }
+        if venue.kind == VenueKind::OneInchLimitOrder {
+            b.row(s, "An order is", "filled whole, once, or not at all; it carries no extension and calls nothing");
+            b.row(s, "Filled by", "anyone who holds the order: at the lowest price above at worst");
         }
         b.row(s, "Tokens are taken by", b.name(venue.spender));
     }
@@ -1320,9 +1881,9 @@ fn external_call(
     if !value.is_zero() {
         // value to a contract the build knows is a parameter; to anything else it is a payment
         if b.facts.names.contains_key(&target) {
-            b.row(s, "Send", format!("{} ETH", format_ether(value)));
+            b.row(s, "Send", format!("{} {}", format_ether(value), b.facts.native_symbol()));
         } else {
-            b.bold(s, "Send", format!("{} ETH to an address this build does not know", format_ether(value)));
+            b.bold(s, "Send", format!("{} {} to an address this build does not know", format_ether(value), b.facts.native_symbol()));
         }
     }
     if data.is_empty() {
@@ -1365,7 +1926,7 @@ fn external_call(
                     let text = if raw.is_zero() {
                         format!("{} — taken back", b.name(who))
                     } else {
-                        format!("{} may take {amount} for orders at {}: at most one budget of this token", b.name(who), v.3)
+                        format!("{} may take {amount} for {} at {}: at most one budget of this token", b.name(who), v.4, v.3)
                     };
                     b.row(s, "Allowance to the venue", text)
                 }
@@ -1374,6 +1935,10 @@ fn external_call(
             }
         }
         return Ok(());
+    }
+    // The guardian of a mandate, on a policy that has one (#251)
+    if b.facts.guardian_policy_modules.contains(&target) && (selector == SELECTOR_SET_GUARDIAN || selector == SELECTOR_PAUSE) {
+        return guardian_call(b, s, selector, value, data, acct);
     }
     // Wrapped ether, on the token the build knows as such and nowhere else
     // (#213): `deposit()` wraps the value sent with it, `withdraw(uint256)`
@@ -1385,7 +1950,7 @@ fn external_call(
             if value.is_zero() {
                 b.row(s, "Wrap", format!("nothing: deposit() with no value sent, the account's {symbol} does not change"));
             } else {
-                b.row(s, "Wrap", format!("{} ETH into {symbol}, kept by this account", format_ether(value)));
+                b.row(s, "Wrap", format!("{} {} into {symbol}, kept by this account", format_ether(value), b.facts.native_symbol()));
             }
             return Ok(());
         }
@@ -1394,7 +1959,7 @@ fn external_call(
                 return Err(format!("a withdraw of {symbol} that also sends value; refused"));
             }
             let amount = b.token_amount(target, U256::from_be_slice(&data[4..36]));
-            b.row(s, "Unwrap", format!("{amount} into ETH, kept by this account"));
+            b.row(s, "Unwrap", format!("{amount} into {}, kept by this account", b.facts.native_symbol()));
             return Ok(());
         }
     }
@@ -1411,6 +1976,72 @@ fn external_call(
         format!("function 0x{}, {} bytes — this calls an unknown contract that can move everything this account holds", hex(&selector), data.len()),
     );
     b.warnings.push("an unknown external call, allowed by expert mode".into());
+    Ok(())
+}
+
+/// `setGuardian(id, guardian)` and `pause(account, id, module, paused)` of a
+/// policy with a guardian per mandate (#251, decision 2), sent by the
+/// account: the owner names a mandate's guardian, or pauses one of its
+/// modules, or lifts the pause. The canonical encoding only.
+fn guardian_call(
+    b: &mut Builder<'_>,
+    s: usize,
+    selector: [u8; 4],
+    value: U256,
+    data: &[u8],
+    acct: &EnrolledAccount,
+) -> Result<(), String> {
+    if !value.is_zero() {
+        return Err("a call to the policy's guardian functions that also sends value; refused".into());
+    }
+    let words: Vec<&[u8]> = data[4..].chunks(32).collect();
+    let address = |w: &[u8]| (w[..12] == [0u8; 12]).then(|| Address::from_slice(&w[12..]));
+    // a permission id is four bytes at the head of its word
+    let permission = |w: &[u8]| (w[4..] == [0u8; 28]).then(|| hex(&w[..4]));
+    let refused = || Err::<(), String>("a call to the policy's guardian functions not in its canonical encoding; refused".into());
+    if selector == SELECTOR_SET_GUARDIAN {
+        if data.len() != 4 + 64 {
+            return refused();
+        }
+        let (Some(id), Some(guardian)) = (permission(words[0]), address(words[1])) else { return refused() };
+        // removing the brake stands out as much as naming who holds it
+        if guardian.is_zero() {
+            b.bold(s, "Guardian", format!("none for permission 0x{id}: a guardian named before can no longer pause its modules"));
+        } else {
+            b.bold(
+                s,
+                "Guardian",
+                format!(
+                    "{} for permission 0x{id}: it may pause a shape judge or a venue of this mandate, which stops the agent's use of it, and lift its own pauses, never the owner's; it cannot widen the mandate or move funds",
+                    b.name(guardian)
+                ),
+            );
+        }
+        return Ok(());
+    }
+    if data.len() != 4 + 128 {
+        return refused();
+    }
+    let (Some(account), Some(id), Some(module)) = (address(words[0]), permission(words[1]), address(words[2])) else { return refused() };
+    let pause = match (words[3][..31] == [0u8; 31], words[3][31]) {
+        (true, 1) => true,
+        (true, 0) => false,
+        _ => return refused(),
+    };
+    let what = if pause { "the policy refuses its calls until the pause is lifted; the rest of the mandate runs" } else { "its calls are allowed again" };
+    let label = if pause { "Pause" } else { "Lift pause" };
+    if account == acct.account {
+        // a lift lets the agent use the module again: it stands out
+        let text = format!("{} in permission 0x{id}: {what}", b.name(module));
+        if pause {
+            b.row(s, label, text);
+        } else {
+            b.bold(s, label, text);
+        }
+    } else {
+        // the account as the guardian another account's owner named
+        b.bold(s, format!("{label}, as guardian"), format!("{} in permission 0x{id} of the account {}: {what}", b.name(module), account.to_checksum(None)));
+    }
     Ok(())
 }
 
@@ -1500,6 +2131,11 @@ fn selector_name(sel: [u8; 4]) -> String {
         [0x95, 0x9b, 0x8c, 0x3f] => Some("authorizeOperator"),
         [0x55, 0x8a, 0x72, 0x97] => Some("setOperator"),
         [0x27, 0xdd, 0xae, 0x76] => Some("orderRegister"),
+        SELECTOR_SAFE_EXEC => Some("execTransaction"),
+        SELECTOR_MULTI_SEND => Some("multiSend"),
+        // the policy's two calls for x402: a payment registered, an unused one given back
+        [0x49, 0x93, 0xd6, 0x16] => Some("x402Authorize"),
+        [0xf3, 0xea, 0x18, 0x3e] => Some("x402Reclaim"),
         [0, 0, 0, 0] => Some("plain value transfer"),
         _ => None,
     };
@@ -1615,6 +2251,11 @@ mod tests {
             id_policy_modules: vec![POLICY],
             wrapped_native: vec![],
             venues: BTreeMap::new(),
+            native: None,
+            shape_policy_modules: vec![],
+            shape_judges: BTreeMap::new(),
+            guardian_policy_modules: vec![],
+            face_policy_modules: vec![],
         }
     }
 
@@ -1666,7 +2307,10 @@ mod tests {
         f.names.insert(USD, "USDC".into());
         f.names.insert(WETH, "WETH".into());
         f.names.insert(RELAYER, "CoW Swap vault relayer".into());
-        f.venues.insert(DECODER, Venue { name: "CoW Swap".into(), code_hash: DECODER_CODE, place: SETTLEMENT, spender: RELAYER });
+        f.venues.insert(
+            DECODER,
+            Venue { name: "CoW Swap".into(), kind: VenueKind::CowSwap, code_hash: DECODER_CODE, place: SETTLEMENT, spender: RELAYER },
+        );
         f
     }
 
@@ -1700,6 +2344,148 @@ mod tests {
         o.gas_fees = kernel::pack_gas(1, 1);
         let bytes = SignRequest::new(&o, ENTRY, 31337, NOW + 120, None, BTreeMap::new(), None).with_venue_configs(sent).to_bytes();
         open_request(&bytes, &commitment(&bytes), NOW, &enrolled(), f)
+    }
+
+    /// #251: a mandate with shape judges pinned, opened as `open_trading` opens one.
+    fn open_shaped(params: &kernel::PolicyParams, shapes: &[(Address, B256)], f: &Facts) -> Review {
+        let perm = FixedBytes::from([0x73, 0x68, 0x70, 0x31]);
+        let pdata = kernel::permission_data_shaped(POLICY, params, &kernel::Trading::default(), shapes, SIGNER, &key(2));
+        let mut o = op(kernel::execute_batch_calldata(vec![
+            (ACCOUNT, U256::ZERO, kernel::install_permission_calldata(perm, pdata, 1)),
+            (ACCOUNT, U256::ZERO, kernel::grant_execute_calldata(perm)),
+        ]));
+        o.gas_fees = kernel::pack_gas(1, 1);
+        let bytes = SignRequest::new(&o, ENTRY, 31337, NOW + 120, None, BTreeMap::new(), None).to_bytes();
+        open_request(&bytes, &commitment(&bytes), NOW, &enrolled(), f)
+    }
+
+    fn open_faced(params: &kernel::PolicyParams, face: Option<(Address, u8)>, f: &Facts) -> Review {
+        let perm = FixedBytes::from([0x66, 0x61, 0x63, 0x65]);
+        let pdata = kernel::permission_data_faced(POLICY, params, &kernel::Trading::default(), &[], face, SIGNER, &key(2));
+        open_install(perm, pdata, f)
+    }
+
+    fn open_install(perm: FixedBytes<4>, pdata: Bytes, f: &Facts) -> Review {
+        let mut o = op(kernel::execute_batch_calldata(vec![
+            (ACCOUNT, U256::ZERO, kernel::install_permission_calldata(perm, pdata, 1)),
+            (ACCOUNT, U256::ZERO, kernel::grant_execute_calldata(perm)),
+        ]));
+        o.gas_fees = kernel::pack_gas(1, 1);
+        let bytes = SignRequest::new(&o, ENTRY, 31337, NOW + 120, None, BTreeMap::new(), None).to_bytes();
+        open_request(&bytes, &commitment(&bytes), NOW, &enrolled(), f)
+    }
+
+    /// #251, Arc: where USDC is the native token and an ERC-20 over one
+    /// balance, a mandate may name that ERC-20 as the native face, and its
+    /// limit's charges count against the native limits too: one budget, shown
+    /// as such in place of the note on two doors. The face must be the one
+    /// this build knows for the chain, at its decimals, one of the mandate's
+    /// limited tokens, on a policy that takes a face; anything else is
+    /// refused, as is a face whose two words are malformed.
+    #[test]
+    fn the_native_face_is_one_budget_where_the_build_knows_it() {
+        let mut arc = trading_facts();
+        arc.native = Some(Native { symbol: "USDC".into(), token: USD });
+        arc.face_policy_modules.push(POLICY);
+        let mk = |targets: Vec<Address>, selector: [u8; 4], tokens: Vec<(Address, u128, u128, B256)>| kernel::PolicyParams {
+            selectors: vec![FixedBytes::from(selector); targets.len()],
+            targets,
+            max_value_per_op: 10u128.pow(17),
+            budget: 10u128.pow(18),
+            valid_until: NOW + 30 * 86_400,
+            tokens,
+            valid_after: 0,
+            payees: vec![],
+        };
+        let params = mk(vec![USD], SELECTOR_ERC20_TRANSFER, vec![(USD, 1_000_000, 10_000_000, B256::ZERO)]);
+        let refused = |r: &Review, why: &str| assert!(matches!(&r.verdict, Verdict::Refuse(m) if m.contains(why)), "{why}: {:?}", r.verdict);
+
+        let r = open_faced(&params, Some((USD, 6)), &arc);
+        assert!(!matches!(r.verdict, Verdict::Refuse(_)), "{:?}", r.verdict);
+        let t = r.text();
+        assert!(t.contains("! One budget: USDC is this chain's gas token and also the token"), "{t}");
+        assert!(!t.contains("One balance"), "{t}");
+        // without the face: the note on two doors, as before
+        assert!(open_faced(&params, None, &arc).text().contains("! One balance:"));
+
+        // other decimals than the build knows; another token; a chain without a face
+        refused(&open_faced(&params, Some((USD, 18)), &arc), "from 18 decimals");
+        let weth_params = mk(vec![USD, WETH], SELECTOR_ERC20_TRANSFER, vec![(USD, 1_000_000, 10_000_000, B256::ZERO), (WETH, 1, 1, B256::ZERO)]);
+        refused(&open_faced(&weth_params, Some((WETH, 18)), &arc), "knows no such face");
+        let mut ether_chain = arc.clone();
+        ether_chain.native = None;
+        refused(&open_faced(&params, Some((USD, 6)), &ether_chain), "knows no such face");
+        // a policy not known to take a face; a face that is not a limited token
+        let mut older = arc.clone();
+        older.face_policy_modules.clear();
+        refused(&open_faced(&params, Some((USD, 6)), &older), "not known to take one");
+        let unlimited = mk(vec![COUNTER], SELECTOR_INCREMENT, vec![]);
+        refused(&open_faced(&unlimited, Some((USD, 6)), &arc), "not one of its limited tokens");
+        // the face's words malformed: high bits on the address, decimals past a byte
+        let pdata = kernel::permission_data_faced(POLICY, &params, &kernel::Trading::default(), &[], Some((USD, 6)), SIGNER, &key(2));
+        let entries = Vec::<Bytes>::abi_decode(&pdata).unwrap();
+        for (at, byte) in [(22 + 384, 1u8), (22 + 416 + 30, 1u8)] {
+            let mut policy_entry = entries[0].to_vec();
+            policy_entry[at] = byte;
+            let damaged: Bytes = vec![Bytes::from(policy_entry), entries[1].clone()].abi_encode().into();
+            refused(&open_install(FixedBytes::from([0x66, 0x61, 0x63, 0x65]), damaged, &arc), "malformed");
+        }
+    }
+
+    /// #251: on a policy that takes shape judges, a Safe transaction or a
+    /// batch on the allow-list needs the judge that reads it. The screen
+    /// names each judge as verified in this build; an unknown judge, other
+    /// code, a policy that does not take judges and a batch no pinned judge
+    /// reads are each refused, as the policy refuses them at install.
+    #[test]
+    fn shape_judges_are_verified_and_a_safe_needs_one() {
+        const SAFE: Address = Address::new([0x5a; 20]);
+        const BATCH: Address = Address::new([0x5b; 20]);
+        const JUDGE: Address = Address::new([0x5c; 20]);
+        const JUDGE_CODE: B256 = B256::new([0x5d; 32]);
+        let judge = |reads: Vec<([u8; 4], u8)>| ShapeJudge { name: "SafeShapes".into(), code_hash: JUDGE_CODE, reads };
+        let mut f = facts();
+        f.shape_policy_modules.push(POLICY);
+        f.shape_judges.insert(JUDGE, judge(vec![(SELECTOR_SAFE_EXEC, 2), (SELECTOR_MULTI_SEND, 3)]));
+        let params = kernel::PolicyParams {
+            targets: vec![SAFE, BATCH],
+            selectors: vec![FixedBytes::from(SELECTOR_SAFE_EXEC), FixedBytes::from(SELECTOR_MULTI_SEND)],
+            max_value_per_op: 0,
+            budget: 10u128.pow(16),
+            valid_until: NOW + 30 * 86_400,
+            tokens: vec![],
+            valid_after: 0,
+            payees: vec![],
+        };
+        let refused = |r: &Review, why: &str| assert!(matches!(&r.verdict, Verdict::Refuse(m) if m.contains(why)), "{:?}", r.verdict);
+
+        // without a judge: refused, as install refuses it
+        refused(&open_shaped(&params, &[], &f), "without the shape judge");
+        // the judge as this build knows it: shown, and named
+        let r = open_shaped(&params, &[(JUDGE, JUDGE_CODE)], &f);
+        assert!(!matches!(r.verdict, Verdict::Refuse(_)), "{:?}", r.verdict);
+        let t = r.text();
+        assert!(t.contains(&format!("Shape judge: SafeShapes (judge {} verified in this build)", JUDGE.to_checksum(None))), "{t}");
+        assert!(t.contains("as a wallet transaction") && t.contains("as a batch"), "{t}");
+        assert!(t.contains("multiSend (0x8d80ff0a) (only inside a Safe transaction, each leg read by its judge"), "{t}");
+        assert!(t.contains("(each call inside read by its judge and held to this mandate)"), "{t}");
+        // the same judge twice, or two judges for one selector
+        refused(&open_shaped(&params, &[(JUDGE, JUDGE_CODE), (JUDGE, JUDGE_CODE)], &f), "a shape judge twice");
+        const OTHER: Address = Address::new([0x5f; 20]);
+        let mut two = f.clone();
+        two.shape_judges.insert(OTHER, judge(vec![(SELECTOR_SAFE_EXEC, 2)]));
+        refused(&open_shaped(&params, &[(JUDGE, JUDGE_CODE), (OTHER, JUDGE_CODE)], &two), "two judges for one selector");
+        // a judge this build does not know, or other code at it
+        refused(&open_shaped(&params, &[(Address::with_last_byte(0x77), JUDGE_CODE)], &f), "not one this build knows");
+        refused(&open_shaped(&params, &[(JUDGE, B256::new([0x5e; 32]))], &f), "other code");
+        // a policy module not known to take judges
+        let mut older = f.clone();
+        older.shape_policy_modules.clear();
+        refused(&open_shaped(&params, &[(JUDGE, JUDGE_CODE)], &older), "not known to take them");
+        // a judge that reads the Safe's transaction only, while the batch is listed too
+        let mut half = f.clone();
+        half.shape_judges.insert(JUDGE, judge(vec![(SELECTOR_SAFE_EXEC, 2)]));
+        refused(&open_shaped(&params, &[(JUDGE, JUDGE_CODE)], &half), "without a shape judge that reads it");
     }
 
     fn one_venue(config: &Bytes) -> kernel::Trading {
@@ -1771,7 +2557,7 @@ mod tests {
         no(open_trading(&capped, &seven, vec![], &f), "a token limit and limits per token id");
 
         // What only raw bytes can say: the form without a limit, and a limit wider than 128 bits
-        let place = MandatePlace { account: ACCOUNT, entry_point: ENTRY, policy: POLICY, payees_enforced: true, trading_enforced: true, ids_enforced: true };
+        let place = MandatePlace { account: ACCOUNT, entry_point: ENTRY, policy: POLICY, payees_enforced: true, trading_enforced: true, ids_enforced: true, shapes_enforced: false, face_enforced: false };
         type Init = (
             Vec<Address>,
             Vec<FixedBytes<4>>,
@@ -1868,6 +2654,479 @@ mod tests {
         ]));
         o.gas_fees = kernel::pack_gas(1, 1);
         assert!(!open(&o).text().contains("Operator grant"));
+    }
+
+    const LIMIT_DECODER: Address = address!("d00000000000000000000000000000000000000d");
+    const ROUTER: Address = address!("e00000000000000000000000000000000000000e");
+    const LIMIT_CODE: B256 = B256::repeat_byte(0xd0);
+
+    /// The trading facts with a second venue: 1inch limit orders, whose
+    /// router is the venue's contract and the spender at once.
+    fn two_venue_facts() -> Facts {
+        let mut f = trading_facts();
+        f.names.insert(ROUTER, "1inch router".into());
+        f.venues.insert(
+            LIMIT_DECODER,
+            Venue { name: "1inch".into(), kind: VenueKind::OneInchLimitOrder, code_hash: LIMIT_CODE, place: ROUTER, spender: ROUTER },
+        );
+        f
+    }
+
+    /// At least 0.0002 WETH for each USDC, orders of 30 minutes at most: the CoW terms, at 1inch.
+    fn limit() -> Bytes {
+        kernel::one_inch_config(1800, &[(USD, WETH, U256::from(200_000_000_000_000u64), U256::from(1_000_000))])
+    }
+
+    fn limit_venue(config: &Bytes) -> kernel::Trading {
+        kernel::Trading { period: 86_400, venues: vec![(LIMIT_DECODER, LIMIT_CODE, alloy_primitives::keccak256(config))], ids: vec![] }
+    }
+
+    /// A mandate that trades by 1inch limit orders (issue #80): the same
+    /// terms as at CoW Swap, and what is this venue's own. Its config is
+    /// read by its own reader: another venue's bytes under it are refused.
+    #[test]
+    fn a_one_inch_mandate_is_shown_in_what_it_allows() {
+        let f = two_venue_facts();
+        let r = open_trading(&trading_params(), &limit_venue(&limit()), vec![limit()], &f);
+        let t = r.text();
+        assert_eq!(r.verdict, Verdict::Sign, "{t}");
+        assert!(t.contains(&format!("Trading on: 1inch (decoder {} verified in this build)", LIMIT_DECODER.to_checksum(None))), "{t}");
+        assert!(t.contains("Proceeds go to: this account only"), "{t}");
+        assert!(t.contains("never for less than 0.0002 WETH per 1 USDC"), "{t}");
+        assert!(t.contains("Orders live: at most 30 minutes"), "{t}");
+        assert!(t.contains("An order is charged: to the budget when it is registered, filled or not"), "{t}");
+        assert!(t.contains("An order is: filled whole, once, or not at all; it carries no extension and calls nothing"), "{t}");
+        assert!(t.contains("Filled by: anyone who holds the order: at the lowest price above at worst"), "{t}");
+        assert!(t.contains(&format!("Tokens are taken by: {} — 1inch router (verified in this build)", ROUTER.to_checksum(None))), "{t}");
+        // CoW's row about an order's data is CoW's alone
+        assert!(!t.contains("Order data"), "{t}");
+
+        // both venues in one mandate, each read in its own encoding
+        let both = kernel::Trading {
+            period: 86_400,
+            venues: vec![
+                (DECODER, DECODER_CODE, alloy_primitives::keccak256(cow())),
+                (LIMIT_DECODER, LIMIT_CODE, alloy_primitives::keccak256(limit())),
+            ],
+            ids: vec![],
+        };
+        let r = open_trading(&trading_params(), &both, vec![cow(), limit()], &f);
+        let t = r.text();
+        assert_eq!(r.verdict, Verdict::Sign, "{t}");
+        assert!(t.contains("Trading on: CoW Swap") && t.contains("Trading on: 1inch"), "{t}");
+        assert_eq!(t.matches("Order data: none").count(), 1, "{t}");
+        assert_eq!(t.matches("Filled by: anyone who holds the order").count(), 1, "{t}");
+
+        // CoW's config under the 1inch decoder, and the other way round: neither reads
+        for (trading, sent) in [(limit_venue(&cow()), cow()), (one_venue(&limit()), limit())] {
+            let r = open_trading(&trading_params(), &trading, vec![sent], &f);
+            assert!(matches!(r.verdict, Verdict::Refuse(ref m) if m.contains("the config for")), "{}", r.text());
+        }
+        // the router among the mandate's targets: the agent could sign any order there
+        let mut reaches = trading_params();
+        reaches.targets.push(ROUTER);
+        reaches.selectors.push(FixedBytes::from([0xb6, 0x8f, 0xb0, 0x20]));
+        let r = open_trading(&reaches, &limit_venue(&limit()), vec![limit()], &f);
+        assert!(matches!(r.verdict, Verdict::Refuse(ref m) if m.contains("1inch's own contract")), "{}", r.text());
+        // a build that does not know the decoder
+        let r = open_trading(&trading_params(), &limit_venue(&limit()), vec![limit()], &trading_facts());
+        assert!(matches!(r.verdict, Verdict::Refuse(ref m) if m.contains("not one this build knows")), "{}", r.text());
+    }
+
+    const SWAP_DECODER: Address = address!("5a0000000000000000000000000000000000005a");
+    const SWAP_ROUTER: Address = address!("5b0000000000000000000000000000000000005b");
+    const SWAP_CODE: B256 = B256::repeat_byte(0x5a);
+
+    /// The facts with a third venue: swaps at Uniswap's router, which is the
+    /// venue's contract and the spender at once.
+    fn three_venue_facts() -> Facts {
+        let mut f = two_venue_facts();
+        f.names.insert(SWAP_ROUTER, "Uniswap router".into());
+        f.venues.insert(
+            SWAP_DECODER,
+            Venue { name: "Uniswap".into(), kind: VenueKind::SwapRouter02, code_hash: SWAP_CODE, place: SWAP_ROUTER, spender: SWAP_ROUTER },
+        );
+        f
+    }
+
+    /// At least 0.0002 WETH for each USDC: the CoW terms, for a swap. No lifetime.
+    fn swaps() -> Bytes {
+        kernel::swap_config(&[(USD, WETH, U256::from(200_000_000_000_000u64), U256::from(1_000_000))])
+    }
+
+    fn swap_venue(config: &Bytes) -> kernel::Trading {
+        kernel::Trading { period: 86_400, venues: vec![(SWAP_DECODER, SWAP_CODE, alloy_primitives::keccak256(config))], ids: vec![] }
+    }
+
+    /// A mandate that swaps at Uniswap's router (issue #80): the pairs and
+    /// their lowest prices as at the other venues, and what is a swap's own:
+    /// made at once, no lifetime, charged when sent.
+    #[test]
+    fn a_swap_mandate_is_shown_in_what_it_allows() {
+        let f = three_venue_facts();
+        let r = open_trading(&trading_params(), &swap_venue(&swaps()), vec![swaps()], &f);
+        let t = r.text();
+        assert_eq!(r.verdict, Verdict::Sign, "{t}");
+        assert!(t.contains(&format!("Trading on: Uniswap (decoder {} verified in this build)", SWAP_DECODER.to_checksum(None))), "{t}");
+        assert!(t.contains("Proceeds go to: this account only"), "{t}");
+        assert!(t.contains("never for less than 0.0002 WETH per 1 USDC"), "{t}");
+        assert!(t.contains("Price: not below the lowest price above"), "{t}");
+        assert!(t.contains("A swap is: made by the account itself, at once, through one pool of the pair that the agent picks"), "{t}");
+        assert!(t.contains("A swap is charged: to the budget when it is sent, whether it goes through or not"), "{t}");
+        assert!(t.contains(&format!("Tokens are taken by: {} — Uniswap router (verified in this build)", SWAP_ROUTER.to_checksum(None))), "{t}");
+        // what belongs to orders is not said of a swap
+        for of_orders in ["Orders live", "An order is charged", "An order is:", "Filled by", "Order data"] {
+            assert!(!t.contains(of_orders), "{of_orders}: {t}");
+        }
+
+        // the three venues in one mandate, each read in its own encoding
+        let all = kernel::Trading {
+            period: 86_400,
+            venues: vec![
+                (DECODER, DECODER_CODE, alloy_primitives::keccak256(cow())),
+                (LIMIT_DECODER, LIMIT_CODE, alloy_primitives::keccak256(limit())),
+                (SWAP_DECODER, SWAP_CODE, alloy_primitives::keccak256(swaps())),
+            ],
+            ids: vec![],
+        };
+        let r = open_trading(&trading_params(), &all, vec![cow(), limit(), swaps()], &f);
+        let t = r.text();
+        assert_eq!(r.verdict, Verdict::Sign, "{t}");
+        assert!(t.contains("Trading on: CoW Swap") && t.contains("Trading on: 1inch") && t.contains("Trading on: Uniswap"), "{t}");
+        assert_eq!(t.matches("Orders live").count(), 2, "{t}");
+        assert_eq!(t.matches("A swap is charged").count(), 1, "{t}");
+
+        // another venue's config under the swap decoder, and a swap config under another's: none reads
+        for (trading, sent) in [
+            (swap_venue(&cow()), cow()),
+            (swap_venue(&limit()), limit()),
+            (limit_venue(&swaps()), swaps()),
+            (one_venue(&swaps()), swaps()),
+        ] {
+            let r = open_trading(&trading_params(), &trading, vec![sent], &f);
+            assert!(matches!(r.verdict, Verdict::Refuse(ref m) if m.contains("the config for")), "{}", r.text());
+        }
+        // the router among the mandate's targets: the agent could swap past the owner's terms there
+        let mut reaches = trading_params();
+        reaches.targets.push(SWAP_ROUTER);
+        reaches.selectors.push(FixedBytes::from([0x04, 0xe4, 0x5a, 0xaf]));
+        let r = open_trading(&reaches, &swap_venue(&swaps()), vec![swaps()], &f);
+        assert!(
+            matches!(r.verdict, Verdict::Refuse(ref m) if m.contains("Uniswap's own contract, where it could swap at any price")),
+            "{:?} {}",
+            r.verdict,
+            r.text()
+        );
+        // a build that does not know the decoder
+        let r = open_trading(&trading_params(), &swap_venue(&swaps()), vec![swaps()], &two_venue_facts());
+        assert!(matches!(r.verdict, Verdict::Refuse(ref m) if m.contains("not one this build knows")), "{}", r.text());
+    }
+
+    const POOL_DECODER: Address = address!("9a0000000000000000000000000000000000009a");
+    const POOL: Address = address!("9b0000000000000000000000000000000000009b");
+    const POOL_CODE: B256 = B256::repeat_byte(0x9a);
+    const SUPPLY: [u8; 4] = [0x61, 0x7b, 0xa0, 0x37];
+    const WITHDRAW: [u8; 4] = [0x69, 0x32, 0x8d, 0xec];
+
+    /// The facts with a fourth venue: calls at a lending pool, which is the
+    /// venue's contract and the spender at once.
+    fn four_venue_facts() -> Facts {
+        let mut f = three_venue_facts();
+        f.names.insert(POOL, "Aave V3 pool".into());
+        f.venues.insert(
+            POOL_DECODER,
+            Venue { name: "Aave V3 pool".into(), kind: VenueKind::CallRules, code_hash: POOL_CODE, place: POOL, spender: POOL },
+        );
+        f
+    }
+
+    fn word(a: Address) -> U256 {
+        U256::from_be_slice(a.as_slice())
+    }
+
+    /// A supply of the dollar token for the account, charged, with no
+    /// referral; and nothing else.
+    fn supply_only() -> Bytes {
+        use kernel::WordRule::*;
+        kernel::call_rules_config(&[(FixedBytes::from(SUPPLY), vec![IsValue(word(USD)), Charged(USD), IsAccount, IsValue(U256::ZERO)])])
+    }
+
+    /// The supply, and a withdrawal of the dollar token to the account, of any amount.
+    fn pool_rules() -> Bytes {
+        use kernel::WordRule::*;
+        kernel::call_rules_config(&[
+            (FixedBytes::from(SUPPLY), vec![IsValue(word(USD)), Charged(USD), IsAccount, IsValue(U256::ZERO)]),
+            (FixedBytes::from(WITHDRAW), vec![IsValue(word(USD)), Any, IsAccount]),
+        ])
+    }
+
+    fn rules_venue(config: &Bytes) -> kernel::Trading {
+        kernel::Trading { period: 86_400, venues: vec![(POOL_DECODER, POOL_CODE, alloy_primitives::keccak256(config))], ids: vec![] }
+    }
+
+    /// A mandate with a venue of rules (issue #80): every function the agent
+    /// may call there, and every argument with its rule. An argument the
+    /// agent may choose is in bold and makes the verdict one with warnings.
+    #[test]
+    fn a_rules_mandate_is_shown_function_by_function() {
+        let f = four_venue_facts();
+        let usd = format!("{} — USDC (verified in this build)", USD.to_checksum(None));
+        // every argument held: nothing for the agent to pick, no warning
+        let r = open_trading(&trading_params(), &rules_venue(&supply_only()), vec![supply_only()], &f);
+        let t = r.text();
+        assert_eq!(r.verdict, Verdict::Sign, "{t}");
+        assert!(t.contains(&format!("Calls at: Aave V3 pool (decoder {} verified in this build)", POOL_DECODER.to_checksum(None))), "{t}");
+        assert!(t.contains("A call is: made by the account itself, at once: only the functions below, with every argument as stated, and no native value"), "{t}");
+        assert!(t.contains("May call: 0x617ba037 with 4 arguments"), "{t}");
+        assert!(t.contains(&format!("Argument 1: exactly {usd}")), "{t}");
+        assert!(t.contains(&format!("Argument 2: an amount of {usd}, charged to its budget")), "{t}");
+        assert!(t.contains("Argument 3: this account"), "{t}");
+        assert!(t.contains("Argument 4: exactly 0"), "{t}");
+        assert!(t.contains("A call is charged: to the budget when it is sent, whether it goes through or not"), "{t}");
+        assert!(t.contains(&format!("Tokens are taken by: {} — Aave V3 pool (verified in this build)", POOL.to_checksum(None))), "{t}");
+        // what belongs to pairs and orders is not said of calls
+        for of_trading in ["Trading on", "May sell", "Price:", "Proceeds go to", "Orders live", "An order is charged", "A swap is"] {
+            assert!(!t.contains(of_trading), "{of_trading}: {t}");
+        }
+
+        // with a withdrawal of any amount: the free argument is in bold, and the verdict warns of it
+        let r = open_trading(&trading_params(), &rules_venue(&pool_rules()), vec![pool_rules()], &f);
+        let t = r.text();
+        assert!(
+            matches!(r.verdict, Verdict::SignWithWarnings(ref w) if w.iter().any(|w| w == "the agent picks some arguments of its calls at Aave V3 pool")),
+            "{:?} {t}",
+            r.verdict
+        );
+        assert!(t.contains("May call: 0x69328dec with 3 arguments"), "{t}");
+        assert!(t.contains("! Argument 2: anything — the agent picks it"), "{t}");
+        assert_eq!(t.matches("this account").count(), 2, "{t}");
+
+        // each way a word is shown, and a function without arguments
+        use kernel::WordRule::*;
+        let wide = U256::from_be_bytes([0xab; 32]);
+        let shapes = kernel::call_rules_config(&[
+            (FixedBytes::from([1, 2, 3, 4]), vec![]),
+            (FixedBytes::from([5, 6, 7, 8]), vec![AtMost(U256::from(100u8)), IsValue(wide), IsValue(word(POOL)), IsValue(U256::from(u64::MAX))]),
+            (FixedBytes::from([9, 9, 9, 9]), vec![IsAccount]),
+        ]);
+        let r = open_trading(&trading_params(), &rules_venue(&shapes), vec![shapes.clone()], &f);
+        let t = r.text();
+        assert_eq!(r.verdict, Verdict::Sign, "{t}");
+        assert!(t.contains("May call: 0x01020304 with no arguments"), "{t}");
+        assert!(t.contains("May call: 0x09090909 with 1 argument\n"), "{t}");
+        assert!(t.contains("Argument 1: at most 100"), "{t}");
+        assert!(t.contains(&format!("Argument 2: exactly 0x{}", "ab".repeat(32))), "{t}");
+        assert!(t.contains(&format!("Argument 3: exactly {} — Aave V3 pool (verified in this build)", POOL.to_checksum(None))), "{t}");
+        assert!(t.contains(&format!("Argument 4: exactly {}", u64::MAX)), "{t}");
+        // nothing is charged there: no charge row, no spender row
+        assert!(!t.contains("A call is charged") && !t.contains("Tokens are taken by"), "{t}");
+
+        // a charge in a token the mandate does not limit, and in one whose payees it lists
+        let in_weth = kernel::call_rules_config(&[(FixedBytes::from(SUPPLY), vec![IsValue(word(WETH)), Charged(WETH), IsAccount, IsValue(U256::ZERO)])]);
+        let r = open_trading(&trading_params(), &rules_venue(&in_weth), vec![in_weth.clone()], &f);
+        assert!(matches!(r.verdict, Verdict::Refuse(ref m) if m.contains("charges a token this mandate does not limit")), "{}", r.text());
+        let mut with_payees = trading_params();
+        with_payees.payees = vec![(USD, vec![Address::repeat_byte(0x77)])];
+        let r = open_trading(&with_payees, &rules_venue(&supply_only()), vec![supply_only()], &f);
+        assert!(matches!(r.verdict, Verdict::Refuse(ref m) if m.contains("charges a token whose payees this mandate lists")), "{}", r.text());
+
+        // another venue's config under the rules decoder, and a rules config under another's: none reads
+        for (trading, sent) in [
+            (rules_venue(&cow()), cow()),
+            (rules_venue(&swaps()), swaps()),
+            (swap_venue(&pool_rules()), pool_rules()),
+            (one_venue(&pool_rules()), pool_rules()),
+        ] {
+            let r = open_trading(&trading_params(), &trading, vec![sent], &f);
+            assert!(matches!(r.verdict, Verdict::Refuse(ref m) if m.contains("the config for")), "{}", r.text());
+        }
+        // the pool among the mandate's targets: the agent could call it past the rules
+        let mut reaches = trading_params();
+        reaches.targets.push(POOL);
+        reaches.selectors.push(FixedBytes::from(SUPPLY));
+        let r = open_trading(&reaches, &rules_venue(&supply_only()), vec![supply_only()], &f);
+        assert!(
+            matches!(r.verdict, Verdict::Refuse(ref m) if m.contains("Aave V3 pool's own contract, where it could make any call, past the rule for each argument")),
+            "{:?}",
+            r.verdict
+        );
+        // a build that does not know the decoder
+        let r = open_trading(&trading_params(), &rules_venue(&supply_only()), vec![supply_only()], &three_venue_facts());
+        assert!(matches!(r.verdict, Verdict::Refuse(ref m) if m.contains("not one this build knows")), "{}", r.text());
+    }
+
+    /// The owner's allowance that goes with a mandate of calls or of swaps is
+    /// held to the mandate like an order venue's: only to the venue's
+    /// spender, one budget at most, and named for what it is for.
+    #[test]
+    fn the_allowance_of_a_venue_of_calls_or_swaps_goes_to_its_spender() {
+        let (p, f) = (trading_params(), four_venue_facts());
+        let show = |trading: &kernel::Trading, config: &Bytes, spender: Address, amount: u64| {
+            let perm = FixedBytes::from([0x74, 0x72, 0x61, 0x64]);
+            let pdata = kernel::permission_data_with_trading(POLICY, &p, trading, SIGNER, &key(2));
+            let mut approve = SELECTOR_ERC20_APPROVE.to_vec();
+            approve.extend_from_slice(&[0u8; 12]);
+            approve.extend_from_slice(spender.as_slice());
+            approve.extend_from_slice(&U256::from(amount).to_be_bytes::<32>());
+            let mut o = op(kernel::execute_batch_calldata(vec![
+                (ACCOUNT, U256::ZERO, kernel::install_permission_calldata(perm, pdata, 1)),
+                (ACCOUNT, U256::ZERO, kernel::grant_execute_calldata(perm)),
+                (USD, U256::ZERO, approve.into()),
+            ]));
+            o.gas_fees = kernel::pack_gas(1, 1);
+            let bytes = SignRequest::new(&o, ENTRY, 31337, NOW + 120, None, BTreeMap::new(), None)
+                .with_venue_configs(vec![config.clone()])
+                .to_bytes();
+            open_request(&bytes, &commitment(&bytes), NOW, &enrolled(), &f)
+        };
+        // a venue of rules that charges the dollar token: the pool takes it
+        let r = show(&rules_venue(&supply_only()), &supply_only(), POOL, 1_000_000_000);
+        let t = r.text();
+        assert_eq!(r.verdict, Verdict::Sign, "{t}");
+        assert!(t.contains("Aave V3 pool (verified in this build) may take 1000 USDC for calls at Aave V3 pool: at most one budget"), "{t}");
+        assert!(!t.contains("ERC-20 approve"), "{t}");
+        // to anyone else, or more than a budget: refused
+        let r = show(&rules_venue(&supply_only()), &supply_only(), SWAP_ROUTER, 1);
+        assert!(matches!(r.verdict, Verdict::Refuse(ref m) if m.contains("not the venue's spender")), "{:?}", r.verdict);
+        let r = show(&rules_venue(&supply_only()), &supply_only(), POOL, 1_000_000_001);
+        assert!(matches!(r.verdict, Verdict::Refuse(ref m) if m.contains("more than the token's budget")), "{:?}", r.verdict);
+        // an allowance of zero to anyone else grants nothing. It is how the allowance of a venue that leaves the
+        // mandate is taken back, in the operation that installs the next one
+        let r = show(&rules_venue(&supply_only()), &supply_only(), SWAP_ROUTER, 0);
+        let t = r.text();
+        assert_eq!(r.verdict, Verdict::Sign, "{t}");
+        assert!(t.contains("may spend 0 USDC of this token"), "{t}");
+        // a venue of swaps: the router takes it, for swaps
+        let r = show(&swap_venue(&swaps()), &swaps(), SWAP_ROUTER, 1_000_000_000);
+        let t = r.text();
+        assert_eq!(r.verdict, Verdict::Sign, "{t}");
+        assert!(t.contains("Uniswap router (verified in this build) may take 1000 USDC for swaps at Uniswap: at most one budget"), "{t}");
+        let r = show(&swap_venue(&swaps()), &swaps(), POOL, 1);
+        assert!(matches!(r.verdict, Verdict::Refuse(ref m) if m.contains("not the venue's spender")), "{:?}", r.verdict);
+        // a function that charges nothing asks for no allowance: an approval beside it is the bold row, as for any token
+        use kernel::WordRule::*;
+        let free = kernel::call_rules_config(&[(FixedBytes::from(WITHDRAW), vec![IsValue(word(USD)), AtMost(U256::from(5u8)), IsAccount])]);
+        let r = show(&rules_venue(&free), &free, POOL, 7);
+        assert!(r.text().contains("ERC-20 approve"), "{}", r.text());
+    }
+
+    /// `rules_terms` reads what `CallRulesDecoder.checkConfig` allows, in its
+    /// one canonical encoding, and nothing else.
+    #[test]
+    fn rules_terms_are_read_canonically_or_not_at_all() {
+        use alloy_sol_types::SolValue;
+        use kernel::WordRule::*;
+        let supply = (FixedBytes::from(SUPPLY), vec![IsValue(word(USD)), Charged(USD), IsAccount, IsValue(U256::ZERO)]);
+        let good = kernel::call_rules_config(std::slice::from_ref(&supply));
+        assert_eq!(rules_terms(&good), Ok(RulesTerms { functions: vec![supply.clone()] }));
+        // the decoder's own encoding, written by hand: a kind and a value for each word
+        let raw = |functions: Vec<(FixedBytes<4>, Vec<(U256, U256)>)>| (functions,).abi_encode();
+        let by_hand = raw(vec![(
+            FixedBytes::from(SUPPLY),
+            vec![(U256::from(1u8), word(USD)), (U256::from(3u8), word(USD)), (U256::ZERO, U256::ZERO), (U256::from(1u8), U256::ZERO)],
+        )]);
+        assert_eq!(by_hand, good.to_vec());
+        // no function, nine functions; eight pass
+        assert!(rules_terms(&kernel::call_rules_config(&[])).is_err());
+        let many: Vec<kernel::RuledFunction> = (0u8..9).map(|i| (FixedBytes::from([i, 0, 0, 1]), vec![])).collect();
+        assert!(rules_terms(&kernel::call_rules_config(&many)).is_err());
+        assert!(rules_terms(&kernel::call_rules_config(&many[..8])).is_ok());
+        // a function twice
+        assert!(rules_terms(&kernel::call_rules_config(&[supply.clone(), supply.clone()])).is_err());
+        // seventeen words; sixteen pass
+        assert!(rules_terms(&kernel::call_rules_config(&[(FixedBytes::from(SUPPLY), vec![Any; 17])])).is_err());
+        assert!(rules_terms(&kernel::call_rules_config(&[(FixedBytes::from(SUPPLY), vec![Any; 16])])).is_ok());
+        // two charged words
+        assert!(rules_terms(&kernel::call_rules_config(&[(FixedBytes::from(SUPPLY), vec![Charged(USD), Charged(USD)])])).is_err());
+        // what only the raw bytes can say: a kind the decoder does not know, a value where
+        // none belongs, a charge in no token and in a word wider than an address
+        let one = |kind: u64, value: U256| raw(vec![(FixedBytes::from(SUPPLY), vec![(U256::from(kind), value)])]);
+        for (kind, value) in [
+            (5, U256::ZERO),
+            (255, U256::ZERO),
+            (256, U256::ZERO),
+            (0, U256::from(1u8)),
+            (4, U256::from(1u8)),
+            (3, U256::ZERO),
+            (3, word(USD) | (U256::from(1u8) << 160usize)),
+        ] {
+            assert!(rules_terms(&one(kind, value)).is_err(), "kind {kind}, value {value}");
+        }
+        // the same words within the rules read
+        for (kind, value) in [(0, U256::ZERO), (1, U256::MAX), (2, U256::MAX), (3, word(USD)), (4, U256::ZERO)] {
+            assert!(rules_terms(&one(kind, value)).is_ok(), "kind {kind}, value {value}");
+        }
+        // bytes after the config, a byte less, and the other venues' encodings
+        assert!(rules_terms(&[good.as_ref(), &[0u8; 32][..]].concat()).is_err());
+        assert!(rules_terms(&good[..good.len().saturating_sub(1)]).is_err());
+        let pair = (USD, WETH, U256::from(3u8), U256::from(1u8));
+        assert!(rules_terms(&kernel::swap_config(&[pair])).is_err());
+        assert!(rules_terms(&kernel::one_inch_config(1800, &[pair])).is_err());
+        assert!(swap_terms(&good).is_err() && one_inch_terms(&good).is_err() && cow_terms(&good).is_err());
+    }
+
+    /// `swap_terms` reads what `SwapRouter02Decoder.checkConfig` allows, in
+    /// its one canonical encoding, and nothing else.
+    #[test]
+    fn swap_terms_are_read_canonically_or_not_at_all() {
+        let pair = (USD, WETH, U256::from(3u8), U256::from(1u8));
+        let good = kernel::swap_config(&[pair]);
+        assert_eq!(swap_terms(&good), Ok(SwapTerms { pairs: vec![pair] }));
+        // no pair, too many pairs
+        assert!(swap_terms(&kernel::swap_config(&[])).is_err());
+        let many: Vec<_> = (0u8..17).map(|i| (USD, Address::repeat_byte(i.saturating_add(1)), U256::from(1u8), U256::from(1u8))).collect();
+        assert!(swap_terms(&kernel::swap_config(&many)).is_err());
+        assert!(swap_terms(&kernel::swap_config(&many[..16])).is_ok());
+        // a pair without two tokens, without a price, or twice
+        for bad in [
+            (Address::ZERO, WETH, U256::from(1u8), U256::from(1u8)),
+            (USD, Address::ZERO, U256::from(1u8), U256::from(1u8)),
+            (USD, USD, U256::from(1u8), U256::from(1u8)),
+            (USD, WETH, U256::ZERO, U256::from(1u8)),
+            (USD, WETH, U256::from(1u8), U256::ZERO),
+        ] {
+            assert!(swap_terms(&kernel::swap_config(&[bad])).is_err(), "{bad:?}");
+        }
+        assert!(swap_terms(&kernel::swap_config(&[pair, pair])).is_err());
+        // both ways is two pairs
+        assert!(swap_terms(&kernel::swap_config(&[pair, (WETH, USD, U256::from(1u8), U256::from(3u8))])).is_ok());
+        // bytes after the config, a byte less, and the other venues' encodings of the same terms
+        assert!(swap_terms(&[good.as_ref(), &[0u8; 32][..]].concat()).is_err());
+        assert!(swap_terms(&good[..good.len().saturating_sub(1)]).is_err());
+        assert!(swap_terms(&kernel::one_inch_config(1800, &[pair])).is_err());
+        assert!(swap_terms(&kernel::cow_config(B256::ZERO, 1800, &[pair])).is_err());
+        assert!(one_inch_terms(&good).is_err() && cow_terms(&good).is_err());
+    }
+
+    /// `one_inch_terms` reads what `OneInchLimitOrderDecoder.checkConfig`
+    /// allows, in its one canonical encoding, and nothing else.
+    #[test]
+    fn one_inch_terms_are_read_canonically_or_not_at_all() {
+        let pair = (USD, WETH, U256::from(3u8), U256::from(1u8));
+        let good = kernel::one_inch_config(1800, &[pair]);
+        assert_eq!(one_inch_terms(&good), Ok(OneInchTerms { max_life: 1800, pairs: vec![pair] }));
+        // no lifetime, no pair, too many pairs
+        assert!(one_inch_terms(&kernel::one_inch_config(0, &[pair])).is_err());
+        assert!(one_inch_terms(&kernel::one_inch_config(1800, &[])).is_err());
+        let many: Vec<_> = (0u8..17).map(|i| (USD, Address::repeat_byte(i.saturating_add(1)), U256::from(1u8), U256::from(1u8))).collect();
+        assert!(one_inch_terms(&kernel::one_inch_config(1800, &many)).is_err());
+        assert!(one_inch_terms(&kernel::one_inch_config(1800, &many[..16])).is_ok());
+        // a pair without two tokens, without a price, or twice
+        for bad in [
+            (Address::ZERO, WETH, U256::from(1u8), U256::from(1u8)),
+            (USD, Address::ZERO, U256::from(1u8), U256::from(1u8)),
+            (USD, USD, U256::from(1u8), U256::from(1u8)),
+            (USD, WETH, U256::ZERO, U256::from(1u8)),
+            (USD, WETH, U256::from(1u8), U256::ZERO),
+        ] {
+            assert!(one_inch_terms(&kernel::one_inch_config(1800, &[bad])).is_err(), "{bad:?}");
+        }
+        assert!(one_inch_terms(&kernel::one_inch_config(1800, &[pair, pair])).is_err());
+        // bytes after the config, a byte less, and CoW's encoding of the same terms
+        assert!(one_inch_terms(&[good.as_ref(), &[0u8; 32][..]].concat()).is_err());
+        assert!(one_inch_terms(&good[..good.len().saturating_sub(1)]).is_err());
+        assert!(one_inch_terms(&kernel::cow_config(B256::ZERO, 1800, &[pair])).is_err());
+        assert!(cow_terms(&good).is_err());
     }
 
     #[test]
@@ -2147,6 +3406,90 @@ mod tests {
         pm.extend_from_slice(&[0u8; 32]);
         other.paymaster_and_data = pm.into();
         assert!(matches!(open(&other).verdict, Verdict::Refuse(ref m) if m.contains("paymaster")));
+    }
+
+    /// The policy's own calls an allow-list may hold are named, not shown as bare selectors: a
+    /// mandate with x402 payments lists two of them (seen as `0x4993d616` and `0xf3ea183e` on an
+    /// owner's screen on 2026-11-27). The names are the ones the review checks them by.
+    #[test]
+    fn the_policys_x402_calls_are_named() {
+        let sel = |signature: &str| -> [u8; 4] { alloy_primitives::keccak256(signature)[..4].try_into().unwrap() };
+        assert_eq!(
+            selector_name(sel("x402Authorize(address,address,address,uint256,uint256,uint256,bytes32)")),
+            "x402Authorize (0x4993d616)"
+        );
+        assert_eq!(
+            selector_name(sel("x402Reclaim(bytes32,address,address,uint256,uint256,uint256,bytes32)")),
+            "x402Reclaim (0xf3ea183e)"
+        );
+        assert_eq!(selector_name(sel("orderRegister(address,bytes,bytes)")), "orderRegister (0x27ddae76)");
+    }
+
+    /// A chain whose gas token is not ether (Arc testnet: USDC). Every
+    /// native amount on the screen is named in that token, and a mandate's
+    /// review says that its native limits and the token's own limit spend
+    /// one balance. On a chain of ether neither changes.
+    #[test]
+    fn a_chain_with_its_own_gas_token_is_named_in_it() {
+        let usdc = address!("3600000000000000000000000000000000000000");
+        let with_usdc = |mut f: Facts| {
+            f.native = Some(Native {
+                symbol: "USDC".into(),
+                token: usdc,
+            });
+            f
+        };
+        // an operation over the cap: its cost and the cap are in the chain's token
+        let (bytes, c) = request(&op(kernel::execute_calldata(
+            COUNTER,
+            U256::ZERO,
+            &SELECTOR_INCREMENT,
+        )));
+        let r = open_request(&bytes, &c, NOW, &enrolled(), &with_usdc(facts()));
+        assert!(
+            matches!(r.verdict, Verdict::Refuse(ref m) if m.contains("0.0102 USDC exceeds this enrollment's cap of 0.005 USDC")),
+            "{:?}",
+            r.verdict
+        );
+        assert!(
+            r.text().contains("Maximum gas cost: 0.0102 USDC"),
+            "{}",
+            r.text()
+        );
+        assert!(!r.text().contains("ETH"), "{}", r.text());
+        // the same operation where the gas token is ether
+        let r = open_request(&bytes, &c, NOW, &enrolled(), &facts());
+        assert!(
+            matches!(r.verdict, Verdict::Refuse(ref m) if m.contains("0.0102 ETH exceeds this enrollment's cap of 0.005 ETH"))
+        );
+
+        // a mandate: its two native limits in the token, and the note on the one balance
+        let plain = kernel::Trading {
+            period: 3_600,
+            venues: vec![],
+            ids: vec![],
+        };
+        let r = open_trading(
+            &trading_params(),
+            &plain,
+            vec![],
+            &with_usdc(trading_facts()),
+        );
+        assert_eq!(r.verdict, Verdict::Sign, "{}", r.text());
+        let t = r.text();
+        assert!(t.contains("Max value per operation: 0 USDC"), "{t}");
+        assert!(t.contains("Budget: 0.01 USDC"), "{t}");
+        assert!(
+            t.contains("One balance: USDC is this chain's gas token and also the token 0x3600000000000000000000000000000000000000"),
+            "{t}"
+        );
+        assert!(!t.contains(" ETH"), "{t}");
+        let r = open_trading(&trading_params(), &plain, vec![], &trading_facts());
+        assert!(
+            r.text().contains("Budget: 0.01 ETH") && !r.text().contains("One balance"),
+            "{}",
+            r.text()
+        );
     }
 
     /// Gas limits and fees are the laptop's numbers, up to 2^128 - 1 each
@@ -2458,6 +3801,89 @@ mod tests {
         for data in [[&deposit[..], &[0u8; 32][..]].concat(), withdraw(two_finney)[..35].to_vec(), [&withdraw(two_finney)[..], &[0u8][..]].concat()] {
             assert!(matches!(ask(&wraps, WETH, 0, &data).verdict, Verdict::Refuse(ref m) if m.contains("cannot decode")), "{data:02x?}");
         }
+    }
+
+    /// #251, decision 2: on a policy the build knows to have a guardian per
+    /// mandate, the account's `setGuardian` and `pause` are read, each in its
+    /// canonical encoding only; a guardian named and a pause for another
+    /// account stand out. On any other policy they stay calls the phone
+    /// cannot decode.
+    #[test]
+    fn the_guardian_and_its_pause_are_read_on_a_policy_that_has_them() {
+        let mut f = facts();
+        f.guardian_policy_modules = vec![POLICY];
+        let ask = |facts: &Facts, value: u64, data: &[u8]| {
+            let mut o = op(kernel::execute_calldata(POLICY, U256::from(value), data));
+            o.gas_fees = kernel::pack_gas(1, 1);
+            let (bytes, c) = request(&o);
+            open_request(&bytes, &c, NOW, &enrolled(), facts)
+        };
+        let id = |p: [u8; 4]| B256::right_padding_from(&p);
+        let word = |a: Address| B256::left_padding_from(a.as_slice());
+        let guardian = Address::repeat_byte(0x9a);
+        let set = |id: B256, g: B256| [&SELECTOR_SET_GUARDIAN[..], &id[..], &g[..]].concat();
+        let pause = |acct: Address, id: B256, module: Address, flag: u8| {
+            let mut f = [0u8; 32];
+            f[31] = flag;
+            [&SELECTOR_PAUSE[..], &word(acct)[..], &id[..], &word(module)[..], &f[..]].concat()
+        };
+        let perm = id(*b"trad");
+
+        let r = ask(&f, 0, &set(perm, word(guardian)));
+        assert_eq!(r.verdict, Verdict::Sign, "{}", r.text());
+        assert!(r.text().contains(&format!("! Guardian: {} for permission 0x74726164: it may pause", guardian.to_checksum(None))), "{}", r.text());
+        let r = ask(&f, 0, &set(perm, B256::ZERO));
+        assert_eq!(r.verdict, Verdict::Sign, "{}", r.text());
+        assert!(r.text().contains("! Guardian: none for permission 0x74726164"), "{}", r.text());
+
+        let r = ask(&f, 0, &pause(ACCOUNT, perm, COUNTER, 1));
+        assert_eq!(r.verdict, Verdict::Sign, "{}", r.text());
+        assert!(r.text().contains("Pause: 0x") && r.text().contains("in permission 0x74726164: the policy refuses its calls"), "{}", r.text());
+        let r = ask(&f, 0, &pause(ACCOUNT, perm, COUNTER, 0));
+        assert!(r.text().contains("! Lift pause: 0x") && r.text().contains("its calls are allowed again"), "{}", r.text());
+        assert!(!ask(&f, 0, &pause(ACCOUNT, perm, COUNTER, 1)).text().contains("! Pause:"), "a pause is a plain row");
+        let other = Address::repeat_byte(0x77);
+        let r = ask(&f, 0, &pause(other, perm, COUNTER, 1));
+        assert!(r.text().contains(&format!("! Pause, as guardian: ")) && r.text().contains(&other.to_checksum(None)), "{}", r.text());
+
+        // value sent with it, or another encoding: refused
+        assert!(matches!(ask(&f, 1, &set(perm, word(guardian))).verdict, Verdict::Refuse(ref m) if m.contains("also sends value")));
+        let mut dirty_id = perm;
+        dirty_id.0[31] = 1;
+        let mut dirty_address = word(guardian);
+        dirty_address.0[0] = 1;
+        for data in [
+            set(dirty_id, word(guardian)),
+            set(perm, dirty_address),
+            set(perm, word(guardian))[..67].to_vec(),
+            [&set(perm, word(guardian))[..], &[0u8][..]].concat(),
+            pause(ACCOUNT, perm, COUNTER, 2),
+            pause(ACCOUNT, dirty_id, COUNTER, 1),
+            pause(ACCOUNT, perm, COUNTER, 1)[..131].to_vec(),
+        ] {
+            assert!(matches!(ask(&f, 0, &data).verdict, Verdict::Refuse(ref m) if m.contains("canonical")), "{data:02x?}");
+        }
+        // a policy the build does not know to have a guardian: not decoded
+        for data in [set(perm, word(guardian)), pause(ACCOUNT, perm, COUNTER, 1)] {
+            assert!(matches!(ask(&facts(), 0, &data).verdict, Verdict::Refuse(ref m) if m.contains("cannot decode")), "{data:02x?}");
+        }
+
+        // In one operation, a guardian call before a change of the account's
+        // validators would apply to the mandate the operation replaces:
+        // refused. After it, as the CLI's rotation sends it: read
+        let batch = |calls: Vec<(Address, U256, Bytes)>| {
+            let mut o = op(kernel::execute_batch_calldata(calls));
+            o.gas_fees = kernel::pack_gas(1, 1);
+            let (bytes, c) = request(&o);
+            open_request(&bytes, &c, NOW, &enrolled(), &f)
+        };
+        let id4 = kernel::PermissionId::from(*b"trad");
+        let uninstall = (ACCOUNT, U256::ZERO, kernel::uninstall_permission_calldata(id4));
+        let name = (POLICY, U256::ZERO, Bytes::from(set(perm, word(guardian))));
+        let r = batch(vec![name.clone(), uninstall.clone()]);
+        assert!(matches!(&r.verdict, Verdict::Refuse(m) if m.contains("before a change of the account's validators")), "{:?}", r.verdict);
+        let r = batch(vec![uninstall, name]);
+        assert!(!matches!(&r.verdict, Verdict::Refuse(m) if m.contains("before a change")), "{:?}", r.verdict);
     }
 
     #[test]
@@ -2814,7 +4240,9 @@ mod tests {
         let f = crate::facts::for_chain(11155111);
         let policy = f.trading_policy_modules[0];
         let signer = f.signer_modules[0];
-        let (decoder, venue) = f.venues.iter().next().map(|(d, v)| (*d, v.clone())).unwrap();
+        // CoW Swap's venue among those the build knows there
+        let decoder = address!("42F62bF7134F5eF6d46d4BC07d806E77D1Df641a");
+        let venue = f.venues[&decoder].clone();
         let usdc = address!("1c7D4B196Cb0C7B01d743Fbc6116a902379C7238");
         let weth = address!("fFf9976782d46CC05630D1f6eBAb18b2324d6B14");
         // never under 0.0002 WETH for a USDC, orders of 30 minutes at most
@@ -2875,13 +4303,135 @@ mod tests {
         refused(show(84532, base.trading_policy_modules[0], venue.code_hash), "pins other code");
     }
 
+    /// The venues deployed on 2026-11-27, on Base Sepolia, under the current
+    /// policy of 2026-11-28: a mandate with a swap venue at Uniswap's router,
+    /// with 1inch's limit orders, or with rules for Aave's pool or for CCTP's
+    /// messenger is shown from the build's facts and can be signed; with
+    /// another code for the decoder it is refused, and so it is on the policy
+    /// instance this one replaced, which the build no longer reads.
+    #[test]
+    fn the_venues_deployed_with_the_current_policy_are_read_from_the_build_facts() {
+        let f = crate::facts::for_chain(84532);
+        let policy = f.trading_policy_modules[0];
+        assert_eq!(policy, address!("B9028D3f62B18c2673e7139D7beCa63Dbd5c9cdF"));
+        let signer = f.signer_modules[0];
+        let usdc = address!("036CbD53842c5426634e7929541eC2318f3dCF7e");
+        let weth = address!("4200000000000000000000000000000000000006");
+        let price = [(usdc, weth, U256::from(200_000_000_000_000u64), U256::from(1_000_000))];
+        // Aave's supply for one asset and the account only, and its withdrawal to the account
+        let pool_rules = kernel::call_rules_config(&[
+            (
+                FixedBytes::from([0x61, 0x7b, 0xa0, 0x37]),
+                vec![
+                    kernel::WordRule::IsValue(U256::from_be_slice(usdc.as_slice())),
+                    kernel::WordRule::Charged(usdc),
+                    kernel::WordRule::IsAccount,
+                    kernel::WordRule::IsValue(U256::ZERO),
+                ],
+            ),
+            (
+                FixedBytes::from([0x69, 0x32, 0x8d, 0xec]),
+                vec![kernel::WordRule::IsValue(U256::from_be_slice(usdc.as_slice())), kernel::WordRule::Any, kernel::WordRule::IsAccount],
+            ),
+        ]);
+        // CCTP's `depositForBurn`: to the account's own address on the domain 0, no fee, standard finality
+        let bridge_rules = kernel::call_rules_config(&[(
+            FixedBytes::from([0x8e, 0x02, 0x50, 0xee]),
+            vec![
+                kernel::WordRule::Charged(usdc),
+                kernel::WordRule::IsValue(U256::ZERO),
+                kernel::WordRule::IsAccount,
+                kernel::WordRule::IsValue(U256::from_be_slice(usdc.as_slice())),
+                kernel::WordRule::IsValue(U256::ZERO),
+                kernel::WordRule::AtMost(U256::ZERO),
+                kernel::WordRule::IsValue(U256::from(2000)),
+            ],
+        )]);
+        let show = |policy: Address, decoder: Address, code_hash: B256, config: &Bytes| {
+            let venue = &f.venues[&decoder];
+            let params = kernel::PolicyParams {
+                targets: vec![policy],
+                selectors: vec![FixedBytes::from([0x27, 0xdd, 0xae, 0x76])],
+                max_value_per_op: 0,
+                budget: 10u128.pow(16),
+                valid_until: NOW + 30 * 86_400,
+                tokens: vec![(usdc, 20_000_000, 50_000_000, B256::ZERO)],
+                valid_after: 0,
+                payees: vec![],
+            };
+            let trading = kernel::Trading { period: 86_400, venues: vec![(decoder, code_hash, alloy_primitives::keccak256(config))], ids: vec![] };
+            let perm = FixedBytes::from([0x74, 0x72, 0x64, 0x31]);
+            let pdata = kernel::permission_data_with_trading(policy, &params, &trading, signer, &key(2));
+            let mut approve = SELECTOR_ERC20_APPROVE.to_vec();
+            approve.extend_from_slice(&[0u8; 12]);
+            approve.extend_from_slice(venue.spender.as_slice());
+            approve.extend_from_slice(&U256::from(50_000_000u64).to_be_bytes::<32>());
+            let mut o = op(kernel::execute_batch_calldata(vec![
+                (ACCOUNT, U256::ZERO, kernel::install_permission_calldata(perm, pdata, 1)),
+                (ACCOUNT, U256::ZERO, kernel::grant_execute_calldata(perm)),
+                (usdc, U256::ZERO, approve.into()),
+            ]));
+            o.gas_fees = kernel::pack_gas(1, 1);
+            let bytes = SignRequest::new(&o, ENTRY, 84532, NOW + 120, None, BTreeMap::new(), None)
+                .with_venue_configs(vec![config.clone()])
+                .to_bytes();
+            open_request_with_build_facts(&bytes, &commitment(&bytes), NOW, &[EnrolledAccount::new(84532, ENTRY, ACCOUNT)])
+        };
+        let cases: [(Address, Bytes, &str, &[&str]); 4] = [
+            (
+                address!("B29a80662d989c1C0E73dB824cD82d5890e795bC"),
+                kernel::swap_config(&price),
+                "Uniswap",
+                &["A swap is: made by the account itself, at once", "0x94cC0AaC535CCDB3C01d6787D6413C739ae12bc4 — Uniswap router (verified in this build)"],
+            ),
+            (
+                address!("AD754dA240f27dCe0cF79F6d323e56d5C29D08E6"),
+                kernel::one_inch_config(1800, &price),
+                "1inch",
+                &["Orders live: at most 30 minutes", "0x111111125421cA6dc452d289314280a0f8842A65 — 1inch router (verified in this build)"],
+            ),
+            (
+                address!("14b82e2cBF35926B6221d008e5A89DB1BD5D4887"),
+                pool_rules,
+                "Aave V3 pool",
+                &["0x8bAB6d1b75f19e9eD9fCe8b9BD338844fF79aE27 — Aave V3 pool (verified in this build)", "0x617ba037", "0x69328dec"],
+            ),
+            (
+                address!("C5135aC6A911B692173F2626dD57ff1D80d16F62"),
+                bridge_rules,
+                "CCTP messenger",
+                &["0x8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA — CCTP messenger (verified in this build)", "0x8e0250ee"],
+            ),
+        ];
+        // the instance the current policy replaced: a name, and no module the build reads
+        let replaced = address!("dA16ba0d5C8aC6D5599A444c1e1e3bCD6c97c0C6");
+        for (decoder, config, name, needed) in cases {
+            let code = f.venues[&decoder].code_hash;
+            let r = show(policy, decoder, code, &config);
+            let t = r.text();
+            assert!(matches!(r.verdict, Verdict::Sign | Verdict::SignWithWarnings(_)), "{name}: {:?}\n{t}", r.verdict);
+            // a venue of rules is "Calls at", the others "Trading on"
+            let said = if f.venues[&decoder].kind == VenueKind::CallRules { "Calls at" } else { "Trading on" };
+            assert!(t.contains(&format!("{said}: {name} (decoder {} verified in this build)", decoder.to_checksum(None))), "{name}\n{t}");
+            for line in needed {
+                assert!(t.contains(line), "{name}: {line}\n{t}");
+            }
+            let other = show(policy, decoder, B256::repeat_byte(7), &config);
+            assert!(matches!(&other.verdict, Verdict::Refuse(m) if m.contains("pins other code")), "{name}: {:?}", other.verdict);
+            assert!(matches!(show(replaced, decoder, code, &config).verdict, Verdict::Refuse(_)), "{name}: on the replaced policy");
+        }
+        // Seaport's bid decoder is deployed there and is no venue of this build: a mandate that names it is refused
+        let seaport = address!("713165a6157a4B2952A775A9D1C9948D9a703128");
+        assert!(!f.venues.contains_key(&seaport));
+    }
+
     /// What `AgentPolicy.onInstall` refuses, the review refuses first: a
     /// mandate the owner is shown is one that installs. One case for each
     /// rule; the differential test of the CLI's local-chain tests holds the
     /// two sides together over mandates from a seed.
     #[test]
     fn a_mandate_the_policy_would_not_install_is_not_shown() {
-        let place = MandatePlace { account: ACCOUNT, entry_point: ENTRY, policy: POLICY, payees_enforced: true, trading_enforced: false, ids_enforced: false };
+        let place = MandatePlace { account: ACCOUNT, entry_point: ENTRY, policy: POLICY, payees_enforced: true, trading_enforced: false, ids_enforced: false, shapes_enforced: false, face_enforced: false };
         let token = address!("a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1");
         let transfer = FixedBytes::from([0xa9, 0x05, 0x9c, 0xbb]);
         type Init = (Vec<Address>, Vec<FixedBytes<4>>, U256, U256, U256, Vec<(Address, U256, U256, B256)>, U256);

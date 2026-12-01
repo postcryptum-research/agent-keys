@@ -9,10 +9,11 @@ account's validation touch, `keccak256(account ‖ x) + n` (rule 4 in
 are those of Base Sepolia (chain 84532), from
 `contracts/deployments/84532.json`, which keeps earlier instances under
 versioned names. Each contract answers `VERSION()`: 0.1.0 for every
-contract until the first audited release, when a change to a contract's
-bytecode starts raising it (house rule 9). The instances listed are as
-commit `e48b93e001f34f460bd4845d231b8e0ee5d26ad6` builds them, every contract at
-0.1.0, and Sepolia has them at the same addresses
+contract in development, until the commit given to the first external
+audit or deployed first to a mainnet is tagged; from then on a change to a
+contract's bytecode raises it (house rule 9). The instances listed are as
+commit `0359e51a09c18f1e93902587fc8373c4350668da` builds them, every contract at
+0.1.0, and Sepolia and Arc testnet have them at the same addresses
 ([`docs/DEPLOYMENTS.md`](DEPLOYMENTS.md)).
 
 | Contract | What it is | Who calls it | Base Sepolia |
@@ -20,12 +21,23 @@ commit `e48b93e001f34f460bd4845d231b8e0ee5d26ad6` builds them, every contract at
 | `P256Validator` | the owner key, as the account's root | Kernel, from the account | `0x9b6f7A83e10F3360af6B34F672c0AC5295f72d63` |
 | `P256RecoveryValidator` | the recovery key, granted only `changeRootValidator` | Kernel, from the account | `0xb7a06e6c7B5cC9852578EF89f38d161C31218047` |
 | `P256Signer` | the agent key, as one Kernel permission | Kernel, from the account | `0xd88d25Ca3e042A28893781935756ee90Bc2d2769` |
-| `AgentPolicy` | the agent's mandate, as that permission's policy | Kernel, from the account; the account, for x402 and orders | `0x530DD3C000b3939294072409834c4c4dd160BCd9` |
+| `AgentPolicy` | the agent's mandate, as that permission's policy | Kernel, from the account; the account, for x402 and orders | `0xB9028D3f62B18c2673e7139D7beCa63Dbd5c9cdF` |
 | `P256Point` | the on-curve check (library) | the key modules, at install | none: compiled into them |
 | `SafeNonceAssert` | the replay guard of an agent's Safe transaction | the account, in a batch | `0x29f600cBcdC5221a63bD5c88F4a75E20c5CBe219` |
+| `IShapeJudge` | what a shape judge is to the policy (interface, #251) | the policy; `PolicyInstall` | none: an interface |
+| `SafeShapes` | the shape judge for Safes: where the calls inside a Safe transaction and a `multiSend` batch lie (#251) | the policy, in validation; `PolicyInstall`, at install | `0xd1c99a6756b691F606a7B97AEF4f1cc8A4d700Ad` |
+| `PolicyStorage` | the policy's storage, one layout (library) | the policy and its fixed parts | none: compiled into them |
+| `PolicyRules` | the keys and rules the policy's validation and its install share (library) | the policy and `PolicyInstall` | none: compiled into them |
+| `PolicyInstall` | the install of a mandate, as fixed code of the policy (#251) | the policy, by DELEGATECALL, in the owner's operation | `0x4Ff335c1811c6cDfF6CA228f3C438175B2985218`: created by the policy's constructor, at its CREATE address |
 | `WhitelistPaymaster` | a gas sponsor with a budget per account | the EntryPoint; its owner | `0x657792557C1D40f2Da031FD7aB277078D2c0a4cb` |
 | `IVenueDecoder` | what a trading venue is to the policy (interface) | the policy; the owner's tools | none: an interface |
 | `CowSwapDecoder` | CoW Protocol's orders under that interface | the policy; the owner's tools | `0x42F62bF7134F5eF6d46d4BC07d806E77D1Df641a` |
+| `VenuePairs` | the listed pairs and their lowest prices (library) | the 1inch and swap decoders | none: compiled into them |
+| `OneInchLimitOrderDecoder` | plain 1inch limit orders under that interface | the policy; the owner's tools | `0xAD754dA240f27dCe0cF79F6d323e56d5C29D08E6` |
+| `VenueCalls` | how a call is named between a decoder and the policy (library) | the policy; the swap decoder | none: compiled into them |
+| `SwapRouter02Decoder` | a swap at Uniswap's SwapRouter02, as a call the account makes | the policy; the owner's tools | `0xB29a80662d989c1C0E73dB824cD82d5890e795bC` |
+| `CallRulesDecoder` | calls at one contract, each argument word held to a rule | the policy; the owner's tools | one per contract it speaks for: `0x14b82e2cBF35926B6221d008e5A89DB1BD5D4887` for Aave V3's pool, `0xC5135aC6A911B692173F2626dD57ff1D80d16F62` for CCTP's messenger |
+| `SeaportBidDecoder` | a bid for one NFT at Seaport 1.6 under that interface | the policy; the owner's tools | `0x713165a6157a4B2952A775A9D1C9948D9a703128` |
 | `DemoCounter` | a demo target | anyone; the agent in demos | `0x29da894F3E456CAC92b3EC76710524E74411E99f` |
 
 The addresses are the file's current entries [V `contracts/deployments/84532.json`].
@@ -217,27 +229,44 @@ source].
   `x402Reclaim`, by the agent (with `(agentPolicy, x402Reclaim)` on its
   allow-list) or the owner [V source; `docs/AGENT_CONFIG.md`].
 
-**State per account.** [V source; the slots from `forge inspect AgentPolicy
-storageLayout`]
+**State per account.** [V source: `PolicyStorage.Layout`]
 
-- `_configs[id][account]`: a permission's `Config`, in three slots:
+- `configs[id][account]`: a permission's `Config`, in three slots:
   (`validUntil`, 0 meaning not installed; `epoch`; `maxValuePerOp`),
   (`budget`; `spent`), (`validAfter`; `period`; `periodSeen`).
 - `usedIds[account]`: how many of the account's permissions have a mandate
   here.
 - Keyed by the mandate, `m = keccak256(id, epoch)`, one installation of a
-  permission: the allow-list `_allowed[keccak256(m, target, selector)]`;
-  the token limits `_tokens[keccak256(m, token)]` (`TokenLimit`, three
-  slots); the payee lists `_payees[keccak256(m, token, payee)]`; the
-  registered x402 authorizations and orders `_x402[keccak256(m, digest)]`
+  permission: the allow-list `allowed[keccak256(m, target, selector)]`,
+  whose value is the call's kind (0 not allowed, 1 a plain call, 2 a
+  wallet transaction and 3 a batch, read by the mandate's shape judge for
+  the selector, #251); the shape judges `shapes[keccak256(m, selector)]`
+  (`ShapePin`: the judge, its role and who paused it, one slot); the
+  selectors each judge was pinned for, packed in one word
+  (`judgeSelectors[keccak256(m, judge)]`); the native token's ERC-20
+  face `nativeFaces[m]` (`NativeFacePin`: the token and 18 minus its
+  decimals, one slot), with the flag `Config.nativeFace`, which validation
+  reads in a slot it reads already; the guardian
+  `guardians[keccak256(m)]` and who paused a module
+  `modulePaused[keccak256(m, module)]`, read in validation for a venue
+  decoder, and the same per venue tag `venueTagPaused[venueTag(m,
+  decoder)]`, read by `checkSignaturePolicy` for an order (#251, decision 2);
+  the token limits `tokens[keccak256(m, token)]` (`TokenLimit`, three
+  slots); the payee lists `payees[keccak256(m, token, payee)]`; the
+  registered x402 authorizations and orders `x402[keccak256(m, digest)]`
   (`Pending`, two slots) and the window each was charged in,
-  `_chargedIn[keccak256(m, digest)]`; the window each token's count is in,
-  `_tokenPeriod[keccak256(m, token)]`; the venues
-  `_venues[keccak256(m, decoder)]` (`VenuePin`, two slots).
-- `_venuePlaces[place][account]`: every venue's own contract, decoder and
+  `chargedIn[keccak256(m, digest)]`; the window each token's count is in,
+  `tokenPeriod[keccak256(m, token)]`; the venues
+  `venues[keccak256(m, decoder)]` (`VenuePin`, two slots).
+- `venuePlaces[place][account]`: every venue's own contract, decoder and
   spender the account has pinned in any mandate; never cleared.
 
-In every mapping the account is the innermost key, so each slot is
+These mappings are the members of one layout, `PolicyStorage.Layout`
+(`contracts/src/policy/PolicyStorage.sol`), so that the fixed code the
+policy reaches by DELEGATECALL (#251) reads and writes the same storage
+without inheritance. The layout sits at slot 0, and each mapping keeps the
+slot it had as a state variable. In every mapping the account is the
+innermost key, so each slot is
 `keccak256(account ‖ x) + n` with `n` at most 2: storage ERC-7562 lets the
 account's validation read and write. With the account outermost the same
 data would sit in slots a rule-enforcing bundler refuses (#83) [V source;
@@ -247,10 +276,11 @@ epoch on, so nothing of an earlier installation is found again, and a
 reinstall starts from empty lists and zero counters [V
 `test_probe2_reinstallForgetsTheEarlierLimitsAndEntries`]. What an
 operation has moved of each token, and its notes (its period, its orders'
-window), are kept in transient storage, in the account's slots too [V
-source; `test_senderStorage_transientTotalsAreInTheAccountsSlots`].
+window, the call a decoder judged in the leg before), are kept in
+transient storage, in the account's slots too [V source;
+`test_senderStorage_transientTotalsAreInTheAccountsSlots`].
 
-**Install data.** `bytes32(id) ‖ abi.encode(...)` in one of four forms,
+**Install data.** `bytes32(id) ‖ abi.encode(...)` in one of six forms,
 told apart by the first word, the offset of `targets`; a mandate is
 encoded in the shortest form that holds it [V source]:
 
@@ -260,12 +290,14 @@ encoded in the shortest form that holds it [V source]:
 | eight | the seven, then `TokenPayees[] payees`, not empty | payee lists |
 | ten | the eight (`payees` may be empty), then `uint32 period, Venue[] venues` | a budget per period, with venues or without |
 | eleven | the ten (`period` may be 0 when there are no venues), then `IdCap[] ids`, not empty | limits per id of an ERC-6909 contract (#186) |
+| twelve | the eleven (`ids` may be empty), then `ShapeJudge[] shapes`, not empty | a Safe transaction or a batch on the allow-list: each needs the shape judge that reads it (#251) |
+| fourteen | the twelve (`shapes` may be empty), then `NativeFace face` inline: an ERC-20 that moves the native balance, one of the mandate's limited tokens, and its decimals (at most 18) | on a chain whose gas token is also an ERC-20 (Arc's USDC): what that token's limit charges counts against the native limits too, one budget (#251) |
 
 `TokenCap` is `(token, maxPerOp, budget, domainSeparator)`, the token's
 EIP-712 domain separator non-zero to allow x402 payments in it;
 `TokenPayees` is `(token, payees)`; `Venue` is `(decoder, codeHash,
-configHash)`; `IdCap` is `(token, id, maxPerOp, budget)`. A first word
-that is none of the four is refused. The
+configHash)`; `IdCap` is `(token, id, maxPerOp, budget)`; `ShapeJudge`
+is `(judge, codeHash)`; `NativeFace` is `(token, decimals)`, two words inline. A first word that is none of the six is refused. The
 contract decodes as loosely as `abi.decode` does; that the owner sees
 exactly what is installed rests on the reviewing app, which accepts
 canonical encodings only [V source].
@@ -276,7 +308,49 @@ canonical encodings only [V source].
   the id has one for the account, `UnknownEntryPoint` if the account does
   not answer `entrypoint()`, `ForbiddenTarget` for an entry no agent may
   have, `InvalidConfig` for malformed data or a broken rule. Emits
-  `AgentPolicySet(account, id, validUntil, maxValuePerOp, budget)`.
+  `AgentPolicySet(account, id, validUntil, maxValuePerOp, budget)`. The
+  code that does it is `PolicyInstall` (below), which the policy runs by
+  DELEGATECALL on its own storage; the errors and the event are the
+  policy's, with the same signatures.
+- `nativeFace(account, id)`: the native token's ERC-20 face the current
+  mandate names, `(token, decimals)`, or zero. Where one is named,
+  `checkUserOpPolicy` adds what the mandate's limit of that token charged
+  in the operation, scaled to 18 decimals, to the native value: it counts
+  against `maxValuePerOp` and the native budget with the value sent and the
+  gas (`test_face_*`). A reclaimed x402 payment returns its charge to the
+  token's budget only.
+- `setGuardian(id, guardian)`: from the account (the owner's step), names
+  the guardian of the permission's current mandate, or zero for none;
+  reverts `NotInitialized` if the id has no mandate. Emits
+  `GuardianSet(account, id, guardian)`. `guardian(account, id)` reads it.
+- `pauseFlags(account, id, module)` (#264): who paused a module, as two
+  booleans, the owner's and the guardian's
+  (`test_guardian_whoPausedIsReadable`); `paused` answers whether either
+  is set. `permission show` says which.
+- `pause(account, id, module, paused)`: from the mandate's guardian or the
+  account, pauses one module of the mandate, a shape judge (each of its
+  pins, found from the selectors recorded at install, without calling the
+  judge) or a venue decoder, or lifts the pause. A pause holds the caller's
+  bit, the owner's or the guardian's: the owner's lift clears both, the
+  guardian's its own only, so the guardian never lifts what the owner
+  paused (`test_guardian_neverLiftsTheOwnersPause`). While either bit is
+  set, validation refuses the module's calls and the rest of the mandate
+  runs. A venue's pause reaches its orders registered before it: the
+  record of an order (`Pending.venueTag`) names its venue by tag, the pause
+  writes the tag's flags (`venueTagPaused`), and `checkSignaturePolicy`
+  vouches for no order whose venue is paused, until the pause is lifted
+  (`test_order_aPauseReachesTheOrdersRegisteredBeforeIt`). The tag is the
+  low 80 bits of the venue's pause key with the lowest bit set (79 bits of
+  entropy); two tags that met would refuse each other's orders, never admit
+  one. Reverts
+  `NotTheGuardian` for anyone else, `NotAModule` for an address that is
+  none of the mandate's modules. Emits `ModulePaused(account, id, module,
+  paused)` (#251, decision 2; `test_guardian_*`,
+  `test_order_aPausedVenueIsRefusedUntilThePauseIsLifted`). Both run in
+  `PolicyInstall`, by DELEGATECALL. `paused(account, id, module)` reads
+  whether a module of the mandate is paused. The CLI's `permission
+  guardian` and `permission pause` send them from the account; the owner's
+  phone reads both ([`AGENT_CONFIG.md`](AGENT_CONFIG.md)).
 - `onUninstall(bytes32(id) ‖ …)`: sets `validUntil` and `validAfter` to 0,
   moves the epoch on, decrements `usedIds`; reverts `NotInitialized` if
   the id has no mandate. The venue places stay.
@@ -296,13 +370,16 @@ canonical encodings only [V source].
   `X402NotRegistered` (not registered, or for another token),
   `X402StillLive` (before `validBefore`) or `X402Settled` (the token
   reports the nonce used or cancelled). Emits `X402Reclaimed`.
-- `orderRegister(decoder, config, order)`: emits `OrderRegistered`.
+- `orderRegister(decoder, config, order)`: emits `OrderRegistered`, for
+  an order and for a call a decoder judged alike.
 - Views: `configs(account, id)` (the first six fields of `Config`),
   `period(account, id)`, `isAllowed(account, id, target, selector)`,
   `tokenLimit(account, id, token)`, `idAsset(token, tokenId)` (the key an
   ERC-6909 id's limit is read under: `tokenLimit(account, id,
   idAsset(token, tokenId))`), `payeeAllowed(account, id, token,
-  payee)`, `x402Pending(account, id, digest)`, `venue(account, id,
+  payee)`, `x402Pending(account, id, digest)` (four words since #259:
+  `value`, `validBefore`, `venueTag`, `token`; a reader of the first word
+  only, as the CLI is, is unaffected), `venue(account, id,
   decoder)`, `venuePlace(account, place)`, `usedIds(account)`,
   `isModuleType(t)` (true only for `MODULE_TYPE_POLICY`) and
   `isInitialized(account)`; the constants `SAFE_EXEC_TRANSACTION`,
@@ -349,7 +426,14 @@ which refuses the operation all the same [I].
   legs included, is at most `maxValuePerOp`, and is charged to `budget`
   together with the gas the account pays for itself (the EntryPoint's
   prefund, when there is no paymaster) (`test_agent_valueCapAndBudget`,
-  `test_gas_selfPaidCountsAgainstBudget`).
+  `test_gas_selfPaidCountsAgainstBudget`). Who pays is read as the
+  EntryPoint reads it, by the address in the paymaster field and not by
+  the field's length: an empty field means the account, and its gas is
+  counted; a field that names no paymaster (shorter than its 52 fixed
+  bytes, or the zero address) is refused, because the EntryPoint would
+  take that operation's prefund from the account with nothing counted
+  (#244; `test_gas_aPaymasterFieldThatNamesNoPaymasterIsRefused`,
+  `test_gas_aPaymasterFieldShorterThanItsFixedPartIsRefused`).
 - *Tokens.* `transfer`, `transferFrom`, `approve` and `increaseAllowance`
   of a token need a limit. Their amounts, summed over the operation's
   calls with x402 registrations and orders, are at most the token's
@@ -362,6 +446,13 @@ which refuses the operation all the same [I].
   the four go to a token with a limit only: such an entry on any other
   target would be refused at every operation, so install refuses the
   mandate (#175, `test_probe2_installRefusesAMeteredFunctionWithoutALimit`).
+  `transferFrom(from, to, amount)` is held by its amount and its recipient;
+  its source is not judged. A mandate that lists it lets the agent move
+  what others approved to the account, and inside a Safe transaction what
+  others approved to the Safe, within the token's limits and to its payees
+  (#247; `test_token_transferFromMovesWhatOthersApproved`). ERC-6909's
+  `transferFrom(sender, receiver, id, amount)` is held the same way: by
+  the id's limits, not by its sender.
   ERC-721's `approve(to, tokenId)` and `transferFrom` carry the ERC-20
   selectors, so on an NFT contract they are metered functions and need a
   limit, which an NFT contract does not meaningfully have: they cannot be
@@ -385,8 +476,13 @@ which refuses the operation all the same [I].
   payee list and no x402: the agent picks the receiver and the spender.
   An id's limit is kept as a token's, under a key made of the contract
   and the id (the low 160 bits of a tagged hash; `idAsset`). The
-  contract's runtime size is 23,678 bytes of the 24,576 a
-  contract may have [V `forge build --sizes`, 2026-11-25].
+  contract's runtime size is 20,525 bytes of the 24,576 a
+  contract may have, with the calls through a decoder (below) in it, the
+  reading of Safe transactions in the `SafeShapes` judge and the install in
+  `PolicyInstall` [V `forge inspect AgentPolicy deployedBytecode`,
+  2026-11-29; 19,554 before #263 and #264, the size deployed]: the next change
+  has 5,022 bytes
+  ([#224](https://github.com/postcryptum-research/agent-keys/issues/224)).
   An approval is charged like a transfer; what the spender later pulls is
   not seen.
 - *No standing allowances.* An allowance the agent grants (`approve` or
@@ -480,6 +576,40 @@ which refuses the operation all the same [I].
   `test_order_decoderAnswersAreHeldToTheirForm`,
   `test_order_onlyALimitedTokenWithoutAPayeeList`,
   `test_order_notRegisteredEarlierThanItsLifetime`).
+- *Calls through a venue's decoder.* A decoder that answers `judge` with
+  a `validTo` of zero has judged a call the account makes now, not an
+  order a venue fills later; its `digest` is then the hash of that call's
+  value and calldata ([`VenueCalls`](#venuecalls)). The policy binds that
+  hash to the decoder's own venue (`venue()`, as the pinned code gives
+  it) and keeps it for the length of the operation. The next leg of the
+  account's batch must then be exactly that call, at that venue, or the
+  operation is refused; a registration that is the batch's last leg, or
+  that is not in a batch, is refused where validation ends. So:
+  - a decoder speaks for its own venue's contract only: not the account,
+    not this policy, not a contract on the allow-list, not another venue's
+    contract, not its own spender
+    (`test_call_onlyAtTheDecodersOwnVenue`);
+  - even where an owner pinned a decoder that names one as its venue, a
+    call is never admitted at Permit2, at a token with a limit or at an
+    ERC-6909 contract with id limits: what the mandate counts itself is
+    reached by its own rules only (`test_call_whatNoDecoderOpens`,
+    `test_call_aDecoderDoesNotOpenAContractWithIdLimits`);
+  - the call's native value counts against the cap per operation and the
+    budget like any leg's (`test_call_itsNativeValueCounts`);
+  - when the decoder prices the call (`mostSold` not zero), that amount
+    is charged like an order's: the token must have a limit and no payee
+    list, and the cap per operation and the budget hold
+    (`test_call_chargedAsTheDecoderSays`,
+    `test_call_aTokenWithAPayeeListIsNotCharged`);
+  - nothing is recorded and nothing is vouched for: a call registers as
+    often as it is made (`test_call_theJudgedCallIsMadeAndNoOther`);
+  - the decoder's `notBefore` holds as for an order: the operation is not
+    valid earlier (`test_call_aDecodersNotBeforeHolds`).
+  A call that reverts when the operation runs was still charged at
+  validation, as a transfer is; the period returns it. An order that ends
+  at second zero is taken for a call that no leg can be, and is refused
+  (`test_call_anOrderEndingAtZeroIsNotACall`). The rule is held by
+  `contracts/test/VenueCallPairing.t.sol`.
 - *Budget per period.* With `period` set, every budget, native and per
   token, counts in windows of `period` seconds from the Unix epoch.
   Validation reads no clock, so the operation names its window in six
@@ -502,7 +632,8 @@ which refuses the operation all the same [I].
   `setPreSignature`), and the spender holds the owner's allowance of the
   sold tokens (CoW: the vault relayer)
   (`test_trading_theVenueIsNoTargetUnderAnyMandate`,
-  `test_trading_theVenuesSpenderIsNoTargetUnderAnyMandate`).
+  `test_trading_theVenuesSpenderIsNoTargetUnderAnyMandate`). One path
+  leads to a venue's own contract: a call its decoder judged, above.
 - *Forbidden targets.* The account itself (Kernel's `grantAccess`,
   `installValidations`, `changeRootValidator`, `execute`: the mandate
   would widen or replace itself), its EntryPoint (read from the account at
@@ -555,6 +686,10 @@ which refuses the operation all the same [I].
   `test_safe_refusesDelegatecallRefundsAndNesting`,
   `test_trading_aVenuePlaceIsNoLongerASafesBatcher`,
   `test_batch_everyLegIsJudged`).
+  The Safe transaction and the batch are read by the `SafeShapes` judge
+  (below), which says where the calls inside them lie; the policy slices
+  its own calldata at those positions, only within it, and judges each
+  call itself (`test_safe_aJudgesPositionsOutsideTheCalldataAreRefused`).
 - *A permission with an execution hook.* Kernel requires such a
   permission's `callData` to be `executeUserOp`'s selector followed by the
   `execute(...)` call, and runs that call as it is (`Kernel.sol:264-271`,
@@ -566,14 +701,24 @@ which refuses the operation all the same [I].
   the CLI builds the plain form only; a hook needs those two, not a new
   policy.
 
-**Instances.** The current one, `0x530DD3C000b3939294072409834c4c4dd160BCd9`,
-is `agentPolicy` on both chains: built from commit
-`e48b93e001f34f460bd4845d231b8e0ee5d26ad6`, with every rule of this
-section, periods, venues and the venue's spender as a place (#149) [V
+**Instances.** The current one, `0xB9028D3f62B18c2673e7139D7beCa63Dbd5c9cdF`,
+is `agentPolicy` on the three chains: the divided policy (#251), built
+from commit `0359e51a09c18f1e93902587fc8373c4350668da` and deployed on
+2026-11-28, with every rule of this section, its install in
+`PolicyInstall` at `0x4Ff335c1811c6cDfF6CA228f3C438175B2985218` [V
 `contracts/deployments/84532.json`, `contracts/deployments/11155111.json`,
-`docs/DEPLOYMENTS.md`]. The instances it replaced stay recorded, each with
-the commit named in `docs/DEPLOYMENTS.md`; master's source no longer builds
-them.
+`contracts/deployments/5042002.json`, `docs/DEPLOYMENTS.md`]. The
+instances it replaced stay recorded, each with the commit named in
+`docs/DEPLOYMENTS.md`.
+
+- On the three chains: `0xdA16ba0d5C8aC6D5599A444c1e1e3bCD6c97c0C6`
+  (`agentPolicyV13` on Base Sepolia, `agentPolicyV6` on Sepolia,
+  `agentPolicyV1` on Arc testnet), built from
+  `b11adb7cf2dcb2660b4c93c81c62f8945e246706`: the whole policy, with
+  periods, venues, a call a venue's decoder judged (#222) and the venue's
+  spender as a place (#149); no shape judges, no guardian, no one budget,
+  and gas past the native budget through a paymaster field naming the zero
+  address (#244).
 
 - Sepolia: `0x2511FF556aa1534676A34F9B715232917e04FE5e` (`agentPolicyV3` in
   `contracts/deployments/11155111.json`; before it, `agentPolicyV1` and
@@ -604,6 +749,150 @@ the check accepts them, while the modules read `x == 0` as "no key", so such
 a key would install and then verify nothing [V source; b's Legendre symbol
 modulo p computed as 1]. A key made in a chip is one of them with a chance
 of about 2^-255 [I].
+
+## SafeShapes
+
+`contracts/src/judges/SafeShapes.sol`. The shape judge for Safes, the first
+of the division of `AgentPolicy` (#251), and the interface it implements,
+`IShapeJudge` (`contracts/src/judges/IShapeJudge.sol`): a contract without
+state that reads a
+`Safe.execTransaction` call and a `multiSend` batch and says where the
+calls inside them lie, as positions in the bytes it was given. It reads
+the words the Safe and `MultiSendCallOnly` read, the way they read them:
+the head words of `execTransaction`, which must ask for no refund
+(`safeTxGas`, `baseGas` and `gasPrice` 0) and carry whole address words;
+and the packed legs of a batch, CALL legs only, at least one.
+
+**Pinned per mandate.** A mandate with a Safe transaction or a batch on
+its allow-list pins the judge in the twelve-word form, by address and code
+hash. Its `shapes()` answers the selectors it reads and their roles:
+`execTransaction` as a wallet transaction, `multiSend` as a batch: eight at
+most, none of them a selector the policy owns (no data, the token
+functions it meters, its own entry points), and the judge's selectors are
+recorded so that `pause` never calls it. Install
+pins each selector to it, once per mandate, and writes each such
+allow-list entry with its kind.
+
+**Asked as a decoder is asked** (#263). Validation calls the pinned judge
+by `STATICCALL` with at most `SHAPE_GAS` (300,000 gas), and takes its
+answer only in its exact encoding: `ok` 0 or 1, the array at offset 0x40,
+five words for each call and nothing after, each target an address, each
+`delegate` 0 or 1, each call's data inside the bytes it was read from. A
+revert, a judge that burns its gas, and any other answer are its no, a
+refusal; validation never reverts on a judge
+(`test_judge_aMalformedAnswerIsARefusal`,
+`test_judge_aRevertOrABurnIsARefusal`). The bound is measured for this
+judge: a `multiSend` of 64 legs takes 233,344 gas to read and one of 128
+legs 673,864, its answer growing in memory; 300,000 admits 64
+(`test_judge_aBatchOf64LegsIsReadWithinTheBound`), where the decoders'
+150,000 would refuse a batch of about 40. A Safe transaction or a batch without its
+judge is refused at install
+(`test_shapes_aSafeTransactionOrABatchWithoutItsJudgeIsRefused`); one
+written into storage as a plain entry is refused at validation
+(`test_shapes_aSafeTransactionAsAPlainEntryIsRefusedAtValidation`). The
+policy knows no judge of its own: each mandate reads its Safe transactions
+with the judge it pinned (`test_shapes_eachMandateUsesTheJudgeItPinned`).
+Code at an address with code cannot change after (EIP-6780), so the code
+hash is checked at install and not at every operation; the one exception,
+a contract created, pinned and destroyed within one transaction, needs a
+SELFDESTRUCT in the code the owner reviewed.
+
+**What the policy trusts.** It bounds the positions a judge answers to its
+own calldata, and takes the judge's word on each call's target, value and
+kind: a judge is trusted as the owner pins it. A judge that reverts makes
+validation revert, a refusal for the mandate that pinned it. A wallet
+transaction is paired with the Safe's nonce guard (`SafeNonceAssert`); a
+judge for another kind of wallet would need a guard of its own, which is
+not built.
+
+**Who calls it, and when.** `AgentPolicy`, with a static call to
+`read(selector, data)`, in the validation phase; `PolicyInstall`, with
+`shapes()`, at install. It reads no storage and no clock (ERC-7562), and it
+does not revert on what it is given: what it cannot read is answered
+`ok == false` (`testFuzz_theJudgeDoesNotRevert`).
+
+**What it holds.** That its positions slice out exactly the inner call and
+the legs Solidity's decoder reads from any well-formed encoding
+(`testFuzz_aSafeTransactionIsReadAsTheSafeDecodesIt`,
+`testFuzz_aBatchIsReadLegByLeg`), and that a refund, a gas figure for the
+Safe's own call, a dirty address word, data outside the calldata, a
+DELEGATECALL leg, a cut leg and an empty batch are refused
+(`contracts/test/SafeShapes.t.sol`).
+
+**What it costs** [V `test_measure_validationGas_*` in
+`contracts/test/AgentPermission.t.sol`, 2026-11-28], against the policy
+before the division: validation of a Safe transaction costs 7,383 gas more
+(50,086), and of a Safe `multiSend` of two legs 18,173 more (78,386): for
+each judge read, the read of its pin, a cold static call, the check of its
+answer (2,097 and 5,128 of those, #263, measured 2026-11-29), the copy of the
+calldata into it and the judge's own reading. A plain call and a token
+transfer cost 161 more, 150 of it the check for a native face. The judge reads each word
+with one calldata load, which costs about half of reading it through a
+calldata slice: the batch's legs cost about 2,300 gas each to read, from
+4,350 [V `testFuzz_theWordReadsAnswerAsTheSlicesDid` holds the answers to
+the slice reading's, 2026-11-28]. A judge that read a wallet transaction
+and its batch in one call would save about 3,000 more [V, measured by
+reading the batch twice, 2026-11-28]; not done.
+
+**On a chain** [V Base Sepolia, 2026-11-28; each receipt read afterwards].
+A Safe 1.3.0, `0x99Cf13c58e1338d3517c83ea3304DF81d31C6612`, owned 1-of-1
+by the account `0xae7b1a3f214d27C55129896CD92B742C311C8BC8`, without
+modules or a guard, created through the canonical factory
+[`0xc2f2dfc3d22522afb58c0f270af2f1de0f07f3341d43c95dc17eba2c42ea879f`](https://sepolia.basescan.org/tx/0xc2f2dfc3d22522afb58c0f270af2f1de0f07f3341d43c95dc17eba2c42ea879f).
+The account's owner key moved its mandate to one that also allows that
+Safe's `execTransaction`, and the CLI pinned this judge by its code hash
+(permission `0x61726335` removed, `0x61726336` installed):
+[`0xa40e4c596298284fe9f43b245451ab48f6ebb4592139e5fe4ed5176b2f7c8643`](https://sepolia.basescan.org/tx/0xa40e4c596298284fe9f43b245451ab48f6ebb4592139e5fe4ed5176b2f7c8643).
+The agent's operations were signed by its key, paid by the account and
+relayed by the CLI's own `handleOps`; a refusal below sent nothing.
+
+| Step | Result |
+|---|---|
+| The agent increments the demo counter through the Safe | [`0x3ba3a5c815e1ab6dca07279b664b320586eb71becb59534fc17848ccca2e0b29`](https://sepolia.basescan.org/tx/0x3ba3a5c815e1ab6dca07279b664b320586eb71becb59534fc17848ccca2e0b29): counter 3 to 4, Safe nonce 0 to 1 |
+| The agent calls the Safe's `addOwnerWithThreshold` through the Safe | refused in validation (`AA23`, Kernel's `PolicyFailed(0)`): the inner call is not on the allow-list |
+| The owner names a guardian for the mandate, the gas wallet `0x52370eE170c0E2767B32687166791973a0dE7966` | [`0x693dc7093be3c3e06b940b26c86e78d5d4cd8284bf7f3f5a46197afea27163b8`](https://sepolia.basescan.org/tx/0x693dc7093be3c3e06b940b26c86e78d5d4cd8284bf7f3f5a46197afea27163b8) |
+| The guardian pauses this judge in the mandate | [`0x1639ca3409d4387993eb53150ba363c67fc7446141d151ddbdbade72a5b88b56`](https://sepolia.basescan.org/tx/0x1639ca3409d4387993eb53150ba363c67fc7446141d151ddbdbade72a5b88b56) |
+| The agent increments the counter through the Safe | refused in validation (`PolicyFailed(0)`): the judge is paused |
+| The agent increments the counter as a plain call | [`0x317db7bca7d4773444125be41d152163ec8b7fd21ab8d8b8cef8303f76c0e6ab`](https://sepolia.basescan.org/tx/0x317db7bca7d4773444125be41d152163ec8b7fd21ab8d8b8cef8303f76c0e6ab): counter 5; the rest of the mandate runs |
+| The guardian lifts its pause | [`0x6b356bbf9f376bae72597cbd524e6b25d2ba196264758f027c40551d2643890b`](https://sepolia.basescan.org/tx/0x6b356bbf9f376bae72597cbd524e6b25d2ba196264758f027c40551d2643890b) |
+| The agent increments the counter through the Safe | [`0x84ab9ccc80ba580269c67076a758a93b916add54a1f9570dc91f8ecbb42ec8f2`](https://sepolia.basescan.org/tx/0x84ab9ccc80ba580269c67076a758a93b916add54a1f9570dc91f8ecbb42ec8f2): counter 6, Safe nonce 2 |
+
+Through a public bundler the CLI refused to sign: the bundler's
+`preVerificationGas` (334,758) was above the CLI's ceiling (200,000), as
+Base's figure carries the cost of the operation's data on L1;
+`bundlerPreVerificationFactor` in the config widens that ceiling
+([`AGENT_CONFIG.md`](AGENT_CONFIG.md)).
+
+## PolicyInstall
+
+`contracts/src/policy/PolicyInstall.sol`. The install of a mandate, moved
+out of `AgentPolicy` (#251): the decoding of the five forms of install
+data, the shape judges and their selectors, the allow-list with each
+entry's kind and its forbidden targets, the token limits, the payee lists,
+the period and venues, the id limits, and the rules that tie them
+together. Its code is what `AgentPolicy`'s was, reading the mandate's
+keys through `PolicyRules` and its storage through `PolicyStorage`.
+
+**Who calls it, and when.** `AgentPolicy`, from `onInstall`, and from `setGuardian` and `pause` (#251, decision 2), by
+DELEGATECALL: in the execution phase of the owner's operation, or in the
+validation of an account's first operation, whose `initCode` installs its
+first mandate through a staked factory; there it touches only the account's
+slots of the policy and calls code by STATICCALL alone. The account stays the caller and
+the policy's storage is what it writes. The policy creates it in its
+constructor and holds its address as `INSTALL`, so the two are always a
+pair; its address is the policy's CREATE address with nonce 1. Called
+directly it writes its own storage, which installs no mandate anyone reads
+(`test_install_theInstallCodeWritesThePolicysStorageOnlyThroughThePolicy`).
+
+**What it costs** [V `test_measure_installGas`, `forge build --sizes`,
+2026-11-28; the size again 2026-11-29], against the policy before the
+division: `AgentPolicy` is 3,912 bytes smaller (20,525 of 24,437; 19,554
+before #263 and #264); `PolicyInstall` is 12,409, with its
+own copy of the shared rules. An install of two entries and a token limit
+costs 10,633 gas more (188,979): one cold DELEGATECALL, the data encoded
+for it, and each entry's kind. What validation costs, by shape, is in the
+section on `SafeShapes` and in
+[`ARCHITECTURE.md`](ARCHITECTURE.md#what-it-costs).
 
 ## SafeNonceAssert
 
@@ -715,6 +1004,16 @@ and `spender()` when a mandate that trades at the venue is installed [V
   mandate may not name it as a target, since through it the allowance
   would move (issue #149).
 
+**An order, or a call.** A decoder says which it judged by `validTo`. Not
+zero: an order, recorded and vouched for until then. Zero: a call the
+account makes in the next leg of the same operation, at `venue()`; `digest`
+is then `VenueCalls.digest(value, calldata)`, `notBefore` is zero or the
+earliest time the call may be made, and `mostSold` may be zero when the
+call takes nothing the decoder prices [V
+`contracts/src/AgentPolicy.sol` `_registerOrder`, `_judgeVenueCall`]. The
+interface's own text describes orders: the file is not changed, so that the
+source of the deployed `CowSwapDecoder` stays as it is.
+
 ## CowSwapDecoder
 
 `contracts/src/venues/CowSwapDecoder.sol`. `IVenueDecoder` for CoW
@@ -768,6 +1067,407 @@ domain separator it keeps names the chain [V
 `contracts/deployments/84532.json`, `docs/DEPLOYMENTS.md`]. Sepolia's
 earlier decoder is `cowSwapDecoderV1` in
 `contracts/deployments/11155111.json`.
+
+## VenuePairs
+
+`contracts/src/venues/VenuePairs.sol`. A library of internal functions: the
+pairs an owner lets an agent trade, each one way with a lowest price, and
+the two checks every decoder makes of them [V source]. The rules are those
+of `CowSwapDecoder`, which keeps its own copy: its deployed code does not
+change when a second venue arrives.
+
+- `check(pairs, sellToken, buyToken, sellAmount, buyAmount)` reverts unless
+  the pair is listed exactly once (`PairNotListed`, `PairListedTwice`), with
+  two different tokens and a price, and
+  `buyAmount · perSell ≥ sellAmount · minBuy` in 512 bits
+  (`BelowTheLowestPrice`). A list of more than `MAX_PAIRS` = 16 allows
+  nothing (`InvalidConfig`). It does not rest on `checkList`.
+- `checkList(pairs)` reverts `InvalidConfig` unless the list has one to
+  `MAX_PAIRS` pairs, non-zero and distinct tokens, a price in both terms and
+  no pair twice.
+
+## OneInchLimitOrderDecoder
+
+`contracts/src/venues/OneInchLimitOrderDecoder.sol`. `IVenueDecoder` for a
+plain order of 1inch's Limit Order Protocol v4, which is part of 1inch's
+router, AggregationRouterV6, at `0x111111125421cA6dc452d289314280a0f8842A65`
+[V source]. The CLI places such orders (`"kind": "1inch"` in a config's
+`venues`, `order sell`), and the phone's core reads the venue's terms. It
+is deployed on Sepolia and Base Sepolia since 2026-11-27, and the phone's
+core names it there by address and code
+([`docs/DEPLOYMENTS.md`](DEPLOYMENTS.md),
+[`docs/AGENT_CONFIG.md`](AGENT_CONFIG.md)). An order was registered
+through it on Sepolia on 2026-11-27, and the account vouched for it there;
+it was sent to no order book and not filled ([`docs/DAPPS.md`](DAPPS.md#on-a-chain-the-runs-on-sepolia-of-2026-11-27)).
+
+**State.** None: no storage, no upgrade path, no `delegatecall`, no
+`selfdestruct`. The router's address and its EIP-712 domain separator are
+kept as immutables (`venue`, `spender`, `domainSeparator`). The router
+pulls the sold token itself, so it is both the venue's contract and the
+spender [V source].
+
+**The constructor asks the router twice** [V source;
+`test_constructor_refusesARouterItDoesNotHashLike`]:
+
+- `eip712Domain()`: the domain must have a name, a version, this chain and
+  this router, and no other field (`NotTheRoutersDomain`). The separator is
+  built from the name and version the router gives.
+- `hashOrder(probe)`: the router's own hash of an order with a different
+  number in every word must be the one built here (`NotTheRoutersHash`). A
+  decoder cannot be deployed for a router that hashes otherwise.
+
+**Config.** `abi.encode(Config)`: `maxLife` (the most seconds between
+registering an order and its expiration) and up to 16 pairs (`VenuePairs`).
+
+**Rules of `judge`**, each with what it rests on in the router [V source;
+V `contracts/test/OneInchTrading.t.sol` `OneInchRealRouterTest`, run against
+the router's code from Ethereum, Base, Sepolia and Base Sepolia]:
+
+| Rule | Error | Why |
+|---|---|---|
+| The order is exactly eight ABI words, read as numbers | `NotAnOrder` | the router hashes the eight words as the taker hands them over |
+| The maker's word is the account's address, with nothing above it | `NotTheAccountsOrder` | the router reads an address from a word's low 160 bits and hashes the whole word: a word with high bits is the same maker under another hash (`test_real_aDirtyMakerWordIsTheSameMakerUnderAnotherHash`) |
+| `receiver` is zero or the maker's word | `ProceedsLeaveTheAccount` | the router pays the receiver, and reads zero as the maker |
+| Both token words are addresses | `NotAnAddress` | the pair is compared by address |
+| No partial fills (bit 255 of `makerTraits`) | `PartiallyFillable` | of an order filled in parts the router asks the maker on the first fill only (`test_real_anOrderFilledInPartsIsAskedOnce`); an order filled whole fills once, by a bit per maker and nonce |
+| Bits 160 to 254 of `makerTraits` are zero: no extension, no call before or after the fill, no Permit2, no unwrapping, no epoch, no several fills | `NotAPlainOrder` | without the extension flag the router refuses any extension, so no amount getter, predicate or transfer suffix runs; the two call flags would still call the maker itself (`test_real_theInteractionFlagsCallTheMaker`) |
+| The expiration (bits 80 to 119) is not zero | `NeverExpires` | zero is "never" to the router (`test_real_anOrderWithoutAnExpirationNeverEnds`) |
+| `makingAmount` is not zero; both amounts fit 128 bits | `NothingToSell`, `AmountTooLarge` | the range the router's own arithmetic is written for |
+| The pair is listed, at no less than its lowest price | `VenuePairs` errors | as at every venue |
+
+The agent picks the salt, the nonce (bits 120 to 159) and the one taker
+allowed (bits 0 to 79) freely. It returns `mostSold = makingAmount` (the
+router adds no fee to a plain order), `validTo` = the expiration,
+`notBefore = expiration − maxLife` (zero if the expiration is not above
+`maxLife`) and the EIP-712 digest of the eight words under the router's
+domain. The digest is held to forge's EIP-712, and to the router's own
+`hashOrder` on four chains [V `test_digest_agreesWithAnIndependentEip712`,
+`test_digest_isTheOneTheRouterGave`].
+
+**Other functions.**
+
+- `untouched(account, order)` reads the order's one-fill bit at the router
+  (`bitInvalidatorForOrder`). The bit belongs to the maker and the nonce:
+  another order of the account with the same nonce sets it too, and a fill
+  and a cancellation set it alike [V `test_untouched_readsTheOrdersBit`,
+  `test_oneInch_ordersOfOneNonceFillOnce`].
+- `checkConfig(config)` (a view) returns true or reverts `InvalidConfig`: a
+  non-zero `maxLife`, a list `VenuePairs.checkList` accepts, and code at
+  every token's address. The router takes a transfer at an address without
+  code for done, so an order that buys such a "token" gives the sold amount
+  away (`test_real_aTokenWithoutCodeIsTakenForPaid`). `judge` cannot ask
+  for code inside validation; the owner's tools ask here before the mandate
+  is made.
+
+**What the owner accepts with this venue.**
+
+- **The allowance is to the whole router.** Its other functions pull from
+  their own caller only; the agent cannot call the router, which is a
+  venue's place [V `test_oneInch_theRouterIsNotATarget`,
+  `test_oneInch_theOwnerCancelsAtTheRouter`]. The router's code was read
+  for the order path, not audited by us [I].
+- **The router's owner can pause fills** [V source: `_fill` is
+  `whenNotPaused`]. A paused router fills nothing; the charge of a
+  registered order stays until the budget renews.
+- **Who fills a plain order.** Any taker that has the order and its
+  signature can fill it at the router. 1inch's own order book builds orders
+  with a fee extension, which this decoder refuses; whether it lists a plain
+  order was not tested [I]. Until a decoder reads that extension, a plain
+  order is filled by a taker the agent's operator hands it to.
+
+## VenueCalls
+
+`contracts/src/venues/VenueCalls.sol`. A library of two internal functions:
+how a call the account is to make is named between a decoder and the policy
+[V source].
+
+- `digest(value, data)` is `keccak256(abi.encode(value, keccak256(data)))`:
+  what a decoder answers with for a call. The target is not in it: a
+  decoder does not name one.
+- `bound(place, callDigest)` is `keccak256(abi.encode(place, callDigest))`:
+  what the policy keeps, with `place` the decoder's `venue()`, and compares
+  with the same hash of the leg after the registration.
+
+Both are hashes of two words, so neither is an EIP-712 digest (66 bytes) nor
+any venue's order; the policy keeps the bound hash in transient storage for
+one operation and vouches for it to nobody.
+
+## SwapRouter02Decoder
+
+`contracts/src/venues/SwapRouter02Decoder.sol`. `IVenueDecoder` for one
+call: a swap of an exact amount through one Uniswap v3 pool, at Uniswap's
+SwapRouter02 (`exactInputSingle`, selector `0x04e45aaf`) [V source]. It
+judges a call, not an order. The CLI swaps there (`"kind": "uniswap"` in a
+config's `venues`, `order swap`), and the phone's core reads the venue's
+terms. It is deployed on Sepolia and Base Sepolia since 2026-11-27, and the
+phone's core names it there by address and code
+([`docs/DEPLOYMENTS.md`](DEPLOYMENTS.md),
+[`docs/AGENT_CONFIG.md`](AGENT_CONFIG.md)). The first swap through it on
+a chain was made on Sepolia on 2026-11-27 ([`docs/DAPPS.md`](DAPPS.md#on-a-chain-the-runs-on-sepolia-of-2026-11-27)).
+
+**State.** None: no storage, no upgrade path, no `delegatecall`, no
+`selfdestruct`. The router's address is kept as two immutables (`venue`,
+`spender`): the router takes the sold token from its caller itself. The
+constructor asks only for code at the router's address (`NotARouter`).
+
+**Config.** `abi.encode(Config)`: up to 16 pairs (`VenuePairs`), each one
+way with a lowest price.
+
+**What the agent names, and what it does not.** The decoder's "order" is
+`abi.encode(Swap)`, exactly five words: `tokenIn`, `tokenOut`, `fee` (the
+pool's fee tier), `amountIn`, `amountOutMinimum`. From them the decoder
+builds the router call itself (`swapCall(account, order)` returns it), with
+the rest written in: the recipient is the account, the price limit is zero,
+and the call's hash is of no native value. The agent's leg must be those
+bytes, or the policy refuses the operation.
+
+**Rules of `judge`**, each with what it rests on in the router [V source;
+V `contracts/test/SwapRouter02.t.sol` `SwapRouter02ForkTest`, run against
+the router `0x94cC0AaC535CCDB3C01d6787D6413C739ae12bc4` and the pool
+`0x46880b404CD35c165EDdefF7421019F8dD25F4Ad` on a fork of Base Sepolia,
+2026-11-26]:
+
+| Rule | Error | Why |
+|---|---|---|
+| The swap is exactly five ABI words, each as wide as its type | `NotASwap`, or the decoding reverts | the call is built from the values judged, and nothing rides along |
+| `amountIn` is not zero | `NothingToSell` | zero means "what the router holds" to the router: whoever calls first swaps it for themselves (`test_real_anAmountOfZeroIsTheRoutersBalance`) |
+| The pair is listed, at no less than its lowest price | `VenuePairs` errors | the router then requires the pool to pay at least `amountOutMinimum`, or the swap reverts |
+| The recipient is the account (written in) | none | `address(1)` and `address(2)` mean the caller and the router to the router, and what the router holds anyone sweeps (`test_real_aRecipientOfTwoLeavesTheOutputToAnyone`) |
+| No price limit (written in) | none | the check of the least bought is then of the whole swap |
+| No native value (written in) | none | value sent to the router is spent as wrapped ether, and what is left anyone refunds to themselves |
+
+It returns `sellToken = tokenIn`, `mostSold = amountIn`, `notBefore` and
+`validTo` zero, and `VenueCalls.digest(0, the call)`.
+
+**What the owner accepts with this venue.**
+
+- **A standing allowance to the router,** given by the owner like the one
+  to CoW's relayer. The router takes the sold token from its own caller
+  only, so nobody else's call can spend the account's allowance
+  (`test_real_theRouterTakesFromItsCallerOnly`), and the account's calls
+  reach the router through this decoder alone: each is charged the amount
+  sold, against the token's cap per operation and its budget
+  (`test_swap_heldToTheCapAndTheBudget`). The router's other functions
+  (`multicall`, the sweeps and unwraps, `pull`, the position-manager calls,
+  the permits) are not this call, so the agent cannot reach them
+  (`test_swap_theRouterTakesNoOtherCall`,
+  `test_fork_theRouterTakesNoOtherCall`). The router's code was read for
+  this path, not audited by us [I].
+- **A swap that reverts is still charged.** The charge is made when the
+  swap is registered, in validation; if the market moved under the least
+  bought, the operation runs, the swap reverts, nothing moves, and the
+  budget is shorter by the amount until the period turns
+  (`test_swap_aSwapThatRevertsIsStillCharged`).
+- **The pool is the agent's choice among the pair's pools.** The fee tier
+  names it. Whatever pool it is, the account receives at least
+  `amountOutMinimum` of the bought token or the swap reverts; the lowest
+  price is the owner's, not the pool's.
+- **One pool, exact input only.** Paths through several pools, exact-output
+  swaps and the v2 functions are other functions of the router, not
+  allowed here.
+
+**Other functions.**
+
+- `swapCall(account, order)`: the calldata the account must send to the
+  router, with no value, in the leg after the registration.
+- `untouched(account, order)`: always false. Nothing of a swap is left to
+  be filled later, and the policy keeps no record of it to give back.
+- `checkConfig(config)` (a view) returns true or reverts `InvalidConfig`: a
+  list `VenuePairs.checkList` accepts, and code at every token's address.
+
+## CallRulesDecoder
+
+`contracts/src/venues/CallRulesDecoder.sol`. `IVenueDecoder` for calls at
+one contract, its `venue`: the owner lists the functions the agent may call
+there and, for each, a rule for every argument word [V source]. It judges a
+call, not an order. One decoder is deployed for each contract it speaks for
+(`contracts/script/DeployCallRules.s.sol`): the policy admits a decoder's
+call at the decoder's own venue and nowhere else. The CLI calls there
+(`"kind": "rules"` in a config's `venues`, `order call`), and the phone's
+core shows each function with the rule for every argument. Two are
+deployed on Sepolia and on Base Sepolia since 2026-11-27, one for Aave
+V3's pool and one for CCTP's messenger, and the phone's core names them
+there by address and code ([`docs/DEPLOYMENTS.md`](DEPLOYMENTS.md),
+[`docs/AGENT_CONFIG.md`](AGENT_CONFIG.md)). Both were used on Sepolia on
+2026-11-27: a supply and a withdrawal at Aave, a transfer by CCTP
+([`docs/DAPPS.md`](DAPPS.md#on-a-chain-the-runs-on-sepolia-of-2026-11-27)).
+
+**State.** None. The venue and the spender (the contract the account
+approves there; the venue itself where it pulls tokens itself) are
+immutables; the constructor asks for code at both (`NotAContract`).
+
+**Config.** `abi.encode(Config)`: one to 8 functions, each a selector and a
+rule for each of its argument words, in order, at most 16. A rule is a kind
+and a value:
+
+| Kind | The word must be | `value` |
+|---|---|---|
+| `IS_ACCOUNT` (0) | the account's address, as a whole word | zero |
+| `IS_VALUE` (1) | exactly `value` | the value |
+| `AT_MOST` (2) | at most `value`, as an unsigned number | the bound |
+| `CHARGED` (3) | an amount; it is charged in the token `value` names | the token |
+| `ANY` (4) | anything: the agent's choice | zero |
+
+Every word has a rule: a word left to the agent is written down as `ANY`,
+so the owner's screen can show it as such. At most one word is charged.
+
+**Rules of `judge`** [V source; V `contracts/test/CallRules.t.sol`, and
+`PoolForkTest` there against Aave V3's pool
+`0x8bAB6d1b75f19e9eD9fCe8b9BD338844fF79aE27` on a fork of Base Sepolia,
+2026-11-26]. The "order" it is handed is the call's calldata.
+
+| Rule | Error |
+|---|---|
+| The call has a selector | `NotACall` |
+| Its function is listed, once | `FunctionNotListed`, `FunctionListedTwice` |
+| It is exactly as long as its function's rules: the selector and one word a rule | `NotTheFunctionsLength` |
+| Every word passes its rule | `WordRefused(index)` |
+| The config holds: at most 8 functions and 16 words, known kinds, a value only where its kind reads one, one charged word in a token | `InvalidConfig` |
+
+It returns the charged word's token and amount as `sellToken` and
+`mostSold` (zero where the function charges nothing), `notBefore` and
+`validTo` zero, and `VenueCalls.digest(0, the calldata)`: no native value
+goes with the call. A config at both limits is judged in 70,135 gas of the
+150,000 the policy gives a decoder
+[V `test_rules_aConfigAtTheLimitsIsJudgedWithinTheGasBound`].
+
+**What it does not know, and the owner has to.**
+
+- **What the contract does with the words.** The decoder reads 32-byte
+  words. Which word is a beneficiary, and what a value means to the
+  protocol, is what the owner writes the rules from.
+- **Dynamic arguments.** A `bytes` or an array has an offset and a length
+  among the words. Held to the values of the one encoding meant (an empty
+  `bytes` is its offset and a zero length), the call has that shape and no
+  other; left as `ANY`, they are the agent's.
+- **The charge is the word, as the contract will read it.** A contract that
+  takes more than the word says, or takes from a balance it already holds,
+  is outside what a word can bound.
+- **A standing allowance to the spender,** where a function is charged
+  here: it must be one only the account's own calls can spend. Aave's pool
+  takes a supply from its caller only
+  [V `test_real_thePoolTakesFromItsCallerOnly`].
+- **A call that reverts is still charged,** as at every venue of calls.
+
+**Other functions.** `untouched` is always false. `checkConfig(config)`
+returns true or reverts `InvalidConfig`: the rules above for every function
+whether or not it is called, and code at each charged token.
+
+## SeaportBidDecoder
+
+`contracts/src/venues/SeaportBidDecoder.sol`. `IVenueDecoder` for a bid at
+Seaport 1.6 (`0x0000000000000068F116a894984e2DB1123eB395`, the same
+address on every chain it is on): the account offers an amount of an
+ERC-20 token for one ERC-721 item of a collection the owner listed [V
+source]. It judges an order: the account vouches for it when Seaport asks
+(ERC-1271), as for a CoW or a 1inch order. The contract and its tests are
+here; the CLI and the phone do not place or show such bids yet. The
+decoder is deployed on Sepolia and Base Sepolia since 2026-11-27
+([`docs/DEPLOYMENTS.md`](DEPLOYMENTS.md)), and the phone refuses a mandate
+that names it: its core knows it as a name and not as a venue.
+
+**State.** None: no storage, no upgrade path, no `delegatecall`, no
+`selfdestruct`. Immutables: `venue` (Seaport), `conduitKey` (the conduit an
+order must name; zero is Seaport itself), `spender` (that conduit, or
+Seaport: the address the owner's allowance is given to) and
+`domainSeparator`.
+
+**The constructor asks Seaport three things** [V source;
+`test_aSeparatorOfAnotherChain_orAnotherAddress`,
+`test_aKeyWithoutAConduit`, `test_aSeaportThatHashesOtherwise`]:
+
+- its domain separator (`information()`), which must be the one of the
+  name `Seaport`, Seaport's own version, this chain and Seaport's address,
+  or `NotSeaportsDomain`;
+- the conduit behind the key, from Seaport's conduit controller, or
+  `NoSuchConduit`;
+- its hash of a probe order with a different value in every field
+  (`getOrderHash`), which must be the hash built here, or
+  `NotSeaportsHash`: the decoder writes the hash from Seaport's type
+  strings, and cannot be deployed for a Seaport that hashes otherwise.
+
+**The config** is `abi.encode(Config{maxLife, pairs})`. A pair is
+`VenuePairs.Pair`: `sellToken` the token paid, `buyToken` the collection,
+and its price reads "at least `minBuy` items for each `perSell` of the
+token", so one item costs at most `perSell / minBuy`. **The order** is
+`abi.encode` of Seaport's order components, as Seaport lays them out.
+
+**`judge` allows an order only if** [V source; one test for each in
+`SeaportBidDecoder.t.sol`]:
+
+| Rule | Refused with |
+|---|---|
+| the account is the offerer | `NotTheAccountsOrder` |
+| one thing is offered: an amount of an ERC-20 token, not zero, without an id | `NotABid` |
+| every amount is the same at the order's start and at its end | `AmountChangesWithTime` |
+| one to eight things are asked for | `NotTheConsiderationOfABid` |
+| the first is one ERC-721 item to the account: a named item, or one by criteria | `NotAnItemForTheAccount` |
+| every other is an amount of the offered token (a fee), and together they are no more than the offered amount | `NotAFeeInTheOfferedToken`, `FeesAboveTheOffer` |
+| the order is filled whole: Seaport's type 0, or type 2 (which its zone may refuse) | `NotFilledWhole` |
+| it has an end that fits 48 bits | `NeverEnds` |
+| its conduit key is the decoder's | `NotThisConduit` |
+| the token and the collection are a listed pair, and the price is no more than the pair's | `VenuePairs.PairNotListed`, `BelowTheLowestPrice` |
+
+It answers: the offered token, the offered amount as the most the order
+can take, the order's end, the end less `maxLife` as the earliest time it
+may be registered, and Seaport's EIP-712 digest of the order. The zone, its
+word, the salt, the start, the counter and the item's id or criteria are
+the agent's to choose: each is in the digest, and none changes what the
+account pays or receives.
+
+**What the rules rest on in Seaport** [V the source of seaport-core
+v1.6.6, read on 2026-11-27; each also run against Seaport's own code on a
+fork of Base Sepolia, `SeaportRealTest`]:
+
+- Whichever of Seaport's ways an order is filled, the offered amount leaves
+  the offerer and no more. The standard routes send it whole to the filler,
+  who pays the fees; the basic route pays the fees, and what the filler
+  adds, out of it; matching splits it
+  [V `test_real_everyWayOfFillingTakesThePriceAndGivesTheItem`,
+  `test_real_feesComeOutOfThePriceInTheBasicRoute`].
+- What the order asks for goes to the recipient the order names, in full,
+  or the fill reverts. With criteria the filler picks the item
+  [V `test_real_aBidForAnyItemOfTheCollection`].
+- A part of a "full" order is refused, and it fills once
+  [V `test_real_aPartOfABidIsRefused`].
+- With unequal start and end amounts Seaport takes what the moment says
+  [V `test_real_anOfferThatRisesTakesMoreLater`].
+- A zone can make a fill revert and can cancel the order; it changes
+  nothing of what moves [V `test_real_aZoneCanOnlyRefuse`].
+- The order's conduit key says whose allowance is spent
+  [V `test_real_theKeySaysWhichAllowanceIsSpent`].
+- The digest is of the components with the offerer's counter at the time of
+  the fill: a bid carries the current counter, or it is dead.
+
+**What the decoder cannot hold:**
+
+- **Seaport keeps a signature it has checked.** Anyone may have an order
+  the account vouches for validated at Seaport (`validate`); from then on
+  Seaport fills it without asking the account, until the order's end.
+  Removing the mandate does not stop such an order. Cancelling at Seaport
+  (`cancel`, or `incrementCounter` for every order of the account) does,
+  and so does taking the allowance back, which the owner's tools do when a
+  mandate is removed. What a validated order can take is still its own
+  price, once, before its end [V
+  `test_seaport_aValidatedOrderIsNotAskedAgain`,
+  `test_seaport_theOwnerCancelsAtSeaport`].
+- **The allowance to a conduit** is an allowance to whoever the conduit's
+  owner opens it to: an open channel can move any token approved to the
+  conduit [V source, `Conduit.execute`]. It is bounded by what the owner
+  approved: one budget.
+- **Seaport does not check what a token is.** It moves an ERC-721 item and
+  an ERC-20 amount by the same call: with a token listed as a collection,
+  "the item 5" is five units of it [V
+  `test_real_aTokenListedAsACollectionIsPaidInItsUnits`]. The collections
+  are the owner's list, and `checkConfig` asks each whether it is an
+  ERC-721.
+
+**Other functions.** `untouched(account, order)` is true when Seaport's
+record of the order shows no fill and no cancellation; Seaport keeps that
+record for good. `checkConfig(config)` returns true or reverts
+`InvalidConfig`: a lifetime, one to sixteen pairs, none twice, a price for
+each, code at each token, and at each collection a contract that answers
+ERC-165 that it is an ERC-721 (one word, true).
 
 ## DemoCounter
 

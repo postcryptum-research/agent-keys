@@ -1,20 +1,26 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.24;
+pragma solidity ^0.8.38;
 
 import {Script, console} from "forge-std/Script.sol";
+import {VmSafe} from "forge-std/Vm.sol";
 
 import {P256Validator} from "../src/P256Validator.sol";
 import {P256RecoveryValidator} from "../src/P256RecoveryValidator.sol";
 import {P256Signer} from "../src/P256Signer.sol";
 import {AgentPolicy} from "../src/AgentPolicy.sol";
+import {SafeShapes} from "../src/judges/SafeShapes.sol";
 import {SafeNonceAssert} from "../src/SafeNonceAssert.sol";
 import {CowSwapDecoder} from "../src/venues/CowSwapDecoder.sol";
+import {OneInchLimitOrderDecoder} from "../src/venues/OneInchLimitOrderDecoder.sol";
+import {SwapRouter02Decoder} from "../src/venues/SwapRouter02Decoder.sol";
+import {SeaportBidDecoder, ISeaport, IConduitController} from "../src/venues/SeaportBidDecoder.sol";
 import {WhitelistPaymaster} from "../src/WhitelistPaymaster.sol";
 import {DemoCounter} from "../src/demo/DemoCounter.sol";
 import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
 
-/// Deploys the modules, the demo target and, where CoW Protocol runs, its
-/// order decoder deterministically through
+/// Deploys the modules, the demo target and, where a venue runs, its
+/// decoder (CoW Protocol, 1inch, Uniswap's SwapRouter02, Seaport)
+/// deterministically through
 /// the canonical CREATE2 deployer (salt 0), so addresses match on every
 /// chain. Kernel v3.3 itself is ZeroDev's canonical deployment. Re-running
 /// is a no-op for anything already deployed.
@@ -50,6 +56,43 @@ contract Deploy is Script {
     // chain CoW runs on. The decoder is deployed only where it has code.
     address internal constant COW_SETTLEMENT = 0x9008D19f58AAbD9eD0D60971565AA8510560ab41;
 
+    // 1inch's router (AggregationRouterV6, which carries Limit Order Protocol
+    // v4), the same address on every chain it is on. The decoder is deployed
+    // only where it has code, and its constructor reverts unless that code
+    // hashes an order as the decoder does.
+    address internal constant ONE_INCH_ROUTER = 0x111111125421cA6dc452d289314280a0f8842A65;
+
+    // Seaport 1.6, the same address on every chain it is on, and the key of
+    // the conduit OpenSea's orders move their tokens through. The decoder is
+    // deployed only where Seaport has code and its conduit controller knows
+    // that key; its constructor reverts unless Seaport hashes an order as
+    // the decoder does.
+    address internal constant SEAPORT = 0x0000000000000068F116a894984e2DB1123eB395;
+    bytes32 internal constant SEAPORT_CONDUIT_KEY = 0x0000007b02230091a7ed01230072f7006a004d60a8d4e71d599b8104250f0000;
+
+    /// @dev Whether Seaport and the conduit of `SEAPORT_CONDUIT_KEY` are on this chain.
+    /// @return True where a bid decoder can be deployed.
+    function seaportIsHere() public view returns (bool) {
+        if (SEAPORT.code.length == 0) return false;
+        (,, address controller) = ISeaport(SEAPORT).information();
+        if (controller.code.length == 0) return false;
+        (, bool exists) = IConduitController(controller).getConduit(SEAPORT_CONDUIT_KEY);
+        return exists;
+    }
+
+    /// @dev Uniswap's SwapRouter02, whose address differs from chain to chain
+    /// (Uniswap's deployment pages; code of the same length and a `factory()`
+    /// and a `positionManager()` at each, read on 2026-11-26).
+    /// @return The router on this chain, or zero where this script names none.
+    function swapRouter02() public view returns (address) {
+        if (block.chainid == 1 || block.chainid == 42161) return 0x68b3465833fb72A70ecDF485E0e4C7bD8665Fc45;
+        if (block.chainid == 8453) return 0x2626664c2603336E57B271c5C0b26F421741e481;
+        if (block.chainid == 56) return 0xB971eF87ede563556b2ED4b1C0b0019111Dd85d2;
+        if (block.chainid == 11155111) return 0x3bFA4769FB09eefC5a80d6E87c3B9C650f7Ae48E;
+        if (block.chainid == 84532) return 0x94cC0AaC535CCDB3C01d6787D6413C739ae12bc4;
+        return address(0);
+    }
+
     // The compiler settings this script is built with, as foundry.toml sets
     // them, recorded in the deployments file so that the code of an instance
     // can be rebuilt and compared (issue #123). `DeploymentsRecord.t.sol`
@@ -77,8 +120,12 @@ contract Deploy is Script {
         address signer = _reuseOrDeploy(recorded, "p256Signer", "P256Signer", type(P256Signer).creationCode);
         address nonceAssert =
             _reuseOrDeploy(recorded, "safeNonceAssert", "SafeNonceAssert", type(SafeNonceAssert).creationCode);
+        safeShapes = _reuseOrDeploy(recorded, "safeShapes", "SafeShapes", type(SafeShapes).creationCode);
         address policy = _reuseOrDeploy(
-            recorded, "agentPolicy", "AgentPolicy", abi.encodePacked(type(AgentPolicy).creationCode, abi.encode(nonceAssert))
+            recorded,
+            "agentPolicy",
+            "AgentPolicy",
+            abi.encodePacked(type(AgentPolicy).creationCode, abi.encode(nonceAssert))
         );
         address counter = _reuseOrDeploy(recorded, "demoCounter", "DemoCounter", type(DemoCounter).creationCode);
         // The paymaster is owned by whoever runs this script (the sponsor);
@@ -92,13 +139,45 @@ contract Deploy is Script {
         );
         // The decoder reads the settlement's domain separator and spender when
         // it is created, so on each chain it is that chain's venue and no other.
-        address cowDecoder;
+        // The venues' decoders, CoW Swap's, 1inch's, the swap router's and Seaport's: zero where the venue is not on this chain
+        address[4] memory decoders;
         if (COW_SETTLEMENT.code.length > 0) {
-            cowDecoder = _reuseOrDeploy(
+            decoders[0] = _reuseOrDeploy(
                 recorded,
                 "cowSwapDecoder",
                 "CowSwapDecoder",
                 abi.encodePacked(type(CowSwapDecoder).creationCode, abi.encode(COW_SETTLEMENT))
+            );
+        }
+        // The decoder reads the router's EIP-712 domain when it is created, so
+        // on each chain it is that chain's router and no other.
+        if (ONE_INCH_ROUTER.code.length > 0) {
+            decoders[1] = _reuseOrDeploy(
+                recorded,
+                "oneInchLimitOrderDecoder",
+                "OneInchLimitOrderDecoder",
+                abi.encodePacked(type(OneInchLimitOrderDecoder).creationCode, abi.encode(ONE_INCH_ROUTER))
+            );
+        }
+        // A swap at Uniswap's SwapRouter02: the router is the decoder's venue, so
+        // on each chain it is that chain's router and no other.
+        if (swapRouter02().code.length > 0) {
+            decoders[2] = _reuseOrDeploy(
+                recorded,
+                "swapRouter02Decoder",
+                "SwapRouter02Decoder",
+                abi.encodePacked(type(SwapRouter02Decoder).creationCode, abi.encode(swapRouter02()))
+            );
+        }
+        // A bid at Seaport, through the conduit of `SEAPORT_CONDUIT_KEY`: the
+        // decoder reads Seaport's domain separator and the conduit when it is
+        // created, so on each chain it is that chain's.
+        if (seaportIsHere()) {
+            decoders[3] = _reuseOrDeploy(
+                recorded,
+                "seaportBidDecoder",
+                "SeaportBidDecoder",
+                abi.encodePacked(type(SeaportBidDecoder).creationCode, abi.encode(SEAPORT, SEAPORT_CONDUIT_KEY))
             );
         }
         vm.stopBroadcast();
@@ -110,10 +189,18 @@ contract Deploy is Script {
         _supersede(json, recorded, "p256RecoveryValidator", recoveryValidator);
         _supersede(json, recorded, "p256Signer", signer);
         _supersede(json, recorded, "safeNonceAssert", nonceAssert);
+        _supersede(json, recorded, "safeShapes", safeShapes);
         _supersede(json, recorded, "agentPolicy", policy);
+        // the policy's install code, which its constructor creates (#251); a
+        // recorded policy from before the division has none
+        policyInstall = installOf(policy);
+        if (policyInstall != address(0)) _supersede(json, recorded, "policyInstall", policyInstall);
         _supersede(json, recorded, "whitelistPaymaster", paymaster);
         _supersede(json, recorded, "demoCounter", counter);
-        if (cowDecoder != address(0)) _supersede(json, recorded, "cowSwapDecoder", cowDecoder);
+        if (decoders[0] != address(0)) _supersede(json, recorded, "cowSwapDecoder", decoders[0]);
+        if (decoders[1] != address(0)) _supersede(json, recorded, "oneInchLimitOrderDecoder", decoders[1]);
+        if (decoders[2] != address(0)) _supersede(json, recorded, "swapRouter02Decoder", decoders[2]);
+        if (decoders[3] != address(0)) _supersede(json, recorded, "seaportBidDecoder", decoders[3]);
         vm.serializeUint(json, "chainId", block.chainid);
         vm.serializeString(json, "solc", SOLC);
         vm.serializeString(json, "evmVersion", EVM_VERSION);
@@ -127,10 +214,15 @@ contract Deploy is Script {
         vm.serializeAddress(json, "p256RecoveryValidator", recoveryValidator);
         vm.serializeAddress(json, "p256Signer", signer);
         vm.serializeAddress(json, "agentPolicy", policy);
+        if (policyInstall != address(0)) vm.serializeAddress(json, "policyInstall", policyInstall);
         vm.serializeAddress(json, "safeNonceAssert", nonceAssert);
+        vm.serializeAddress(json, "safeShapes", safeShapes);
         vm.serializeAddress(json, "whitelistPaymaster", paymaster);
         vm.serializeAddress(json, "paymasterOwner", sponsor);
-        if (cowDecoder != address(0)) vm.serializeAddress(json, "cowSwapDecoder", cowDecoder);
+        if (decoders[0] != address(0)) vm.serializeAddress(json, "cowSwapDecoder", decoders[0]);
+        if (decoders[1] != address(0)) vm.serializeAddress(json, "oneInchLimitOrderDecoder", decoders[1]);
+        if (decoders[2] != address(0)) vm.serializeAddress(json, "swapRouter02Decoder", decoders[2]);
+        if (decoders[3] != address(0)) vm.serializeAddress(json, "seaportBidDecoder", decoders[3]);
         string memory out = vm.serializeAddress(json, "demoCounter", counter);
         vm.writeJson(out, path);
         console.log("wrote", path);
@@ -138,10 +230,27 @@ contract Deploy is Script {
 
     /// @dev True when this run deploys from the build rather than reusing what is recorded.
     bool internal redeploy;
+    /// The SafeShapes judge of this run, which a mandate pins (#251), and the
+    /// policy's install code. Fields and not locals: `run` has no stack slot left.
+    address internal safeShapes;
+    address internal policyInstall;
+
+    /// @dev The install code a policy created in its constructor (#251), or
+    /// zero for a policy from before the division, which has none.
+    /// @param policy The AgentPolicy.
+    /// @return The policy's `INSTALL`, or zero.
+    function installOf(address policy) public view returns (address) {
+        // a low-level call: one to an address without code reverts past a `try`
+        (bool ok, bytes memory answer) = policy.staticcall(abi.encodeWithSignature("INSTALL()"));
+        if (!ok || answer.length != 32) return address(0);
+        return abi.decode(answer, (address));
+    }
 
     /// @dev Keeps every superseded version the file records (`<name>V<n>`):
     /// live permissions and accounts installed with them keep pointing there
-    /// until the owner moves them.
+    /// until the owner moves them. And every decoder of rules (`callRules…`):
+    /// there is one a contract, deployed by `DeployCallRules.s.sol` and
+    /// recorded under a key of its own, which this script does not deploy.
     /// @param json The serialization key of the file being written.
     /// @param recorded The file as it was, or "".
     function _keepSuperseded(string memory json, string memory recorded) internal {
@@ -149,7 +258,9 @@ contract Deploy is Script {
         string[] memory keys = vm.parseJsonKeys(recorded, "$");
         for (uint256 i; i < keys.length; i++) {
             (bool versioned,,) = versionOf(keys[i]);
-            if (versioned) vm.serializeAddress(json, keys[i], vm.parseJsonAddress(recorded, string.concat(".", keys[i])));
+            if (versioned || isRulesKey(keys[i])) {
+                vm.serializeAddress(json, keys[i], vm.parseJsonAddress(recorded, string.concat(".", keys[i])));
+            }
         }
     }
 
@@ -183,6 +294,20 @@ contract Deploy is Script {
         return string.concat(name, "V", vm.toString(highest + 1));
     }
 
+    /// @dev Whether `key` records a decoder of rules: `callRules` and a name
+    /// after it (`callRulesAaveV3Pool`).
+    /// @param key A key of the deployments file.
+    /// @return True for `callRules<Name>`.
+    function isRulesKey(string memory key) public pure returns (bool) {
+        bytes memory k = bytes(key);
+        bytes memory prefix = bytes("callRules");
+        if (k.length <= prefix.length) return false;
+        for (uint256 i; i < prefix.length; i++) {
+            if (k[i] != prefix[i]) return false;
+        }
+        return true;
+    }
+
     /// @dev Whether `key` is a superseded version, `<name>V<n>`: a name of at
     /// least one letter, then `V`, then a number without a leading zero.
     /// @param key A key of the deployments file.
@@ -196,9 +321,13 @@ contract Deploy is Script {
         while (i > 0 && k[i - 1] >= "0" && k[i - 1] <= "9") i--;
         // At least one digit, no leading zero, a `V` before them and a name before that
         if (i == k.length || k[i] == "0" || i < 2 || k[i - 1] != "V") return (false, "", 0);
-        for (uint256 j = i; j < k.length; j++) n = n * 10 + uint8(k[j]) - 48;
+        for (uint256 j = i; j < k.length; j++) {
+            n = n * 10 + uint8(k[j]) - 48;
+        }
         bytes memory b = new bytes(i - 1);
-        for (uint256 j; j + 1 < i; j++) b[j] = k[j];
+        for (uint256 j; j + 1 < i; j++) {
+            b[j] = k[j];
+        }
         return (true, string(b), n);
     }
 
@@ -229,20 +358,43 @@ contract Deploy is Script {
         // a limit by simulating under the compiled `evm_version`, and on a
         // chain that prices state creation higher (EIP-8037, Glamsterdam:
         // Sepolia since 2026-10-06) that limit runs out while the code is
-        // stored. With no RPC to ask, forge estimates as before.
-        uint256 limit = chainGas(msg.sender, data);
-        (bool ok, bytes memory ret) =
-            limit == 0 ? CREATE2_DEPLOYER.call(data) : CREATE2_DEPLOYER.call{gas: limit}(data);
+        // stored. With no RPC to ask, forge estimates as before; but a
+        // broadcast without the chain's figure is refused (gasLimitFor).
+        uint256 limit = gasLimitFor(name, chainGas(msg.sender, data), vm.isContext(VmSafe.ForgeContext.ScriptBroadcast));
+        (bool ok, bytes memory ret) = limit == 0 ? CREATE2_DEPLOYER.call(data) : CREATE2_DEPLOYER.call{gas: limit}(data);
         require(ok && ret.length == 20 && address(bytes20(ret)) == addr, "create2 failed");
         console.log(name, "deployed at", addr);
         if (limit != 0) console.log("  gas limit from the chain's estimate:", limit);
+    }
+
+    /// @dev The gas limit to send a deployment with: the chain's estimate.
+    /// Without one (0), a run that only simulates lets forge size it, and a
+    /// broadcast is refused: forge's own figure ignores the chain's price of
+    /// state creation, and on Sepolia on 2026-11-28 a deployment sent with it
+    /// ran out of gas (docs/REDEPLOY.md). An RPC that answers no estimate past
+    /// its own cap, or a deployment that would revert, give 0 alike.
+    function gasLimitFor(string memory name, uint256 estimate, bool broadcasting) public pure returns (uint256) {
+        require(
+            estimate != 0 || !broadcasting,
+            string.concat(
+                name,
+                ": the chain gave no gas estimate, and forge's own figure can run out on a chain that prices state creation higher; send through an RPC that answers eth_estimateGas for this deployment (docs/REDEPLOY.md)"
+            )
+        );
+        return estimate;
     }
 
     /// @dev The chain's `eth_estimateGas` for a call, 30% added (forge's own
     /// default margin); 0 when there is no RPC or it gives no estimate.
     function chainGas(address from, bytes memory data) public returns (uint256) {
         string memory params = string.concat(
-            '[{"from":"', vm.toString(from), '","to":"', vm.toString(CREATE2_DEPLOYER), '","data":"', vm.toString(data), '"}]'
+            '[{"from":"',
+            vm.toString(from),
+            '","to":"',
+            vm.toString(CREATE2_DEPLOYER),
+            '","data":"',
+            vm.toString(data),
+            '"}]'
         );
         try vm.rpc("eth_estimateGas", params) returns (bytes memory r) {
             return withMargin(quantity(r));
