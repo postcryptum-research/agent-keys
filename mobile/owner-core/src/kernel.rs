@@ -312,13 +312,7 @@ pub fn permission_data_faced(
     // what they were before lists existed. The policy tells the two forms
     // apart by the first head word.
     let policy_init = if let Some(face) = face {
-        let (a, b, c, d, e, f, g) = seven;
-        let ids: Vec<_> =
-            trading.ids.iter().map(|&(token, id, max, budget)| (token, id, U256::from(max), U256::from(budget))).collect();
-        let twelve =
-            (a, b, c, d, e, f, g, params.payees.clone(), trading.period, trading.venues.clone(), ids, shapes.to_vec())
-                .abi_encode_params();
-        with_face(&twelve, face)
+        with_words(&twelve_form(params, trading, shapes), &face_words(Some(face)))
     } else if !shapes.is_empty() {
         let (a, b, c, d, e, f, g) = seven;
         let ids: Vec<_> =
@@ -339,6 +333,43 @@ pub fn permission_data_faced(
         let (a, b, c, d, e, f, g) = seven;
         (a, b, c, d, e, f, g, params.payees.clone()).abi_encode_params()
     };
+    permission_entries(policy, policy_init, signer, agent_key)
+}
+
+/// The ended installation a new one continues (#287), the eighteen-word
+/// form's last four words: the policy it was on, the code hash the owner
+/// pins for it, its permission id as the policy keys it (the Kernel id,
+/// right-padded to 32 bytes) and its epoch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Carry {
+    pub policy: Address,
+    pub code_hash: B256,
+    pub id: B256,
+    pub epoch: u32,
+}
+
+/// The same, continuing an ended installation (#287): the eighteen-word
+/// form, the twelve (judges and limits per id possibly none), the face's two
+/// words (zero for none), then the predecessor's four. The policy starts
+/// the new installation from the predecessor's counts.
+#[allow(clippy::too_many_arguments)]
+pub fn permission_data_carrying(
+    policy: Address,
+    params: &PolicyParams,
+    trading: &Trading,
+    shapes: &[(Address, B256)],
+    face: Option<(Address, u8)>,
+    carry: &Carry,
+    signer: Address,
+    agent_key: &PublicKey,
+) -> Bytes {
+    let mut words = face_words(face).to_vec();
+    words.extend([B256::left_padding_from(carry.policy.as_slice()), carry.code_hash, carry.id, B256::from(U256::from(carry.epoch))]);
+    permission_entries(policy, with_words(&twelve_form(params, trading, shapes), &words), signer, agent_key)
+}
+
+/// Kernel's `PermissionEnableDataFormat`: the policy entry, then the signer's.
+fn permission_entries(policy: Address, policy_init: Vec<u8>, signer: Address, agent_key: &PublicKey) -> Bytes {
     let flag = FixedBytes::<2>::ZERO;
     let entries: Vec<Bytes> = vec![
         (flag, policy, Bytes::from(policy_init)).abi_encode_packed().into(),
@@ -347,23 +378,55 @@ pub fn permission_data_faced(
     entries.abi_encode().into()
 }
 
+/// The twelve-word encoding of a mandate's parameters.
+fn twelve_form(params: &PolicyParams, trading: &Trading, shapes: &[(Address, B256)]) -> Vec<u8> {
+    let tokens: Vec<_> =
+        params.tokens.iter().map(|&(token, max, budget, domain)| (token, U256::from(max), U256::from(budget), domain)).collect();
+    let ids: Vec<_> = trading.ids.iter().map(|&(token, id, max, budget)| (token, id, U256::from(max), U256::from(budget))).collect();
+    (
+        params.targets.clone(),
+        params.selectors.clone(),
+        U256::from(params.max_value_per_op),
+        U256::from(params.budget),
+        U256::from(params.valid_until),
+        tokens,
+        U256::from(params.valid_after),
+        params.payees.clone(),
+        trading.period,
+        trading.venues.clone(),
+        ids,
+        shapes.to_vec(),
+    )
+        .abi_encode_params()
+}
+
+/// The native face's two words: `(token, decimals)`, both zero for none.
+fn face_words(face: Option<(Address, u8)>) -> [B256; 2] {
+    let (token, decimals) = face.unwrap_or((Address::ZERO, 0));
+    [B256::left_padding_from(token.as_slice()), B256::from(U256::from(decimals))]
+}
+
 /// The head words of the twelve-word form that are offsets of dynamic
 /// parameters: targets, selectors, tokens, payees, venues, ids, shapes.
 pub(crate) const TWELVE_OFFSETS: [usize; 7] = [0, 1, 5, 7, 9, 10, 11];
 
-/// The fourteen-word form from the twelve-word encoding: the face's two
-/// words after the twelfth head word, and each offset of a dynamic parameter
-/// 64 bytes further on. (The ABI encoders this crate uses take twelve
-/// parameters at most.)
-fn with_face(twelve: &[u8], face: (Address, u8)) -> Vec<u8> {
-    let mut out = Vec::with_capacity(twelve.len().saturating_add(64));
+/// A longer form from the twelve-word encoding: `words` after the twelfth
+/// head word (the face's two for the fourteen-word form, and the
+/// predecessor's four after them for the eighteen-word one), and each offset
+/// of a dynamic parameter that many words further on. (The ABI encoders this
+/// crate uses take twelve parameters at most.)
+fn with_words(twelve: &[u8], words: &[B256]) -> Vec<u8> {
+    let extra = words.len().checked_mul(32).expect("a few words");
+    let shift = U256::from(extra);
+    let mut out = Vec::with_capacity(twelve.len().saturating_add(extra));
     for (i, word) in twelve[..384].chunks(32).enumerate() {
         let w = U256::from_be_slice(word);
-        let w = if TWELVE_OFFSETS.contains(&i) { w.checked_add(U256::from(64)).expect("an offset within the encoding") } else { w };
+        let w = if TWELVE_OFFSETS.contains(&i) { w.checked_add(shift).expect("an offset within the encoding") } else { w };
         out.extend_from_slice(&w.to_be_bytes::<32>());
     }
-    out.extend_from_slice(&B256::left_padding_from(face.0.as_slice()).0);
-    out.extend_from_slice(&U256::from(face.1).to_be_bytes::<32>());
+    for w in words {
+        out.extend_from_slice(w.as_slice());
+    }
     out.extend_from_slice(&twelve[384..]);
     out
 }

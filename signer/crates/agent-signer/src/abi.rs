@@ -196,6 +196,22 @@ sol! {
         error NotInitialized(address smartAccount);
     }
 
+    /// What a successor's install asks of an ended installation (#287), and
+    /// what a rotation reads to name it. An AgentPolicy from before #287 has
+    /// no `spentBefore`, and so cannot be a predecessor.
+    #[sol(rpc)]
+    interface IAgentPolicyCarry {
+        function configs(address account, bytes32 id)
+            external
+            view
+            returns (uint48 validUntil, uint32 epoch, uint128 maxValuePerOp, uint128 budget, uint128 spent, uint48 validAfter);
+        function spentBefore(address account, bytes32 id, uint32 epoch)
+            external
+            view
+            returns (uint32 seconds_, uint128 spent, uint48 seen, address face, uint8 shift);
+        error NotEnded();
+    }
+
     /// AgentPolicy's x402 entry points.
     interface IAgentPolicyX402 {
         function x402Authorize(

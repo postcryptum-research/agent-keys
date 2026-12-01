@@ -357,6 +357,11 @@ canonical encodings only [V source].
     ended installation. Both revert `NotEnded` otherwise. Instances
     deployed before have neither view, so a carry is from the next
     deployment on ([`DEPLOYMENTS.md`](DEPLOYMENTS.md)).
+  - `permission rotate` writes the form by default where both policies
+    answer, with the old permission's epoch now in force (it ends in the
+    same batch); `--no-carry` starts from zero. The phone's review shows
+    the predecessor ([`AGENT_CONFIG.md`](AGENT_CONFIG.md),
+    [`MOBILE_OWNER_DESIGN.md`](MOBILE_OWNER_DESIGN.md)).
   - Same policy, same id: the id's `Config` holds the old counts until this
     install writes it, so the predecessor is asked before anything is
     written (`test_carriesTheCountsOnTheSamePolicyAndId`).

@@ -378,6 +378,11 @@ enum PermissionCmd {
         /// mandate does not take over are taken back in the same operation.
         #[arg(long)]
         old_config: Option<PathBuf>,
+        /// Start the new permission's budgets from zero. By default it
+        /// starts from what the old one spent, where both policies take
+        /// that (#287): a rotation does not refill a budget within its period.
+        #[arg(long)]
+        no_carry: bool,
         #[arg(long)]
         sponsored: bool,
         /// Print the batch calldata instead of sending it.
@@ -1807,7 +1812,7 @@ async fn run() -> Result<()> {
                 let done = if lift { "pause lifted" } else { "paused" };
                 println!("{module} in {perm}: {done}: tx {} (block {}, {} gas)", inc.tx, inc.block, inc.gas_used);
             }
-            PermissionCmd::Rotate { agent, old_id, old_config, sponsored, dry_run } => {
+            PermissionCmd::Rotate { agent, old_id, old_config, no_carry, sponsored, dry_run } => {
                 let old = old_config.as_deref().map(AgentConfig::load).transpose()?.map(|c| c.0);
                 let s = session(&agent).await?;
                 // An unpinned config derives the account from its mandate, which
@@ -1818,10 +1823,10 @@ async fn run() -> Result<()> {
                 }
                 if dry_run {
                     println!("account:  {}", s.account);
-                    println!("callData: {}", s.rotate_calldata(parse_permission_id(&old_id)?, old.as_ref()).await?);
+                    println!("callData: {}", s.rotate_calldata(parse_permission_id(&old_id)?, old.as_ref(), !no_carry).await?);
                     return Ok(());
                 }
-                let inc = s.rotate_permission(parse_permission_id(&old_id)?, old.as_ref(), sponsored).await?;
+                let inc = s.rotate_permission(parse_permission_id(&old_id)?, old.as_ref(), !no_carry, sponsored).await?;
                 println!(
                     "rotated {old_id} -> {}: tx {} (block {}, {} gas)",
                     s.cfg.permission_id, inc.tx, inc.block, inc.gas_used

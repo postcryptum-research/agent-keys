@@ -832,6 +832,22 @@ are not decoded and fall under the rule below. An external call the core cannot 
   pinned, the allow rows of a Safe transaction and of a batch say that the
   calls inside are read by the judge, and that a batch runs only inside a
   Safe transaction.
+- **A mandate that continues an ended installation (#287).** A rotation
+  writes the new mandate in the eighteen-word form: the fourteen (the face
+  possibly none), then the predecessor, `(policy, codeHash, id, epoch)`,
+  whose spent amounts the new installation starts from. The review reads
+  the form as the policy installs it, and refuses it on a policy module not
+  known to take it, for a predecessor its build does not know as a policy
+  that answers for an ended installation's counts, and for a word out of
+  its width (owner-core `tests/carry.rs`). It shows "Continues: permission
+  `<id>` on `<policy>`, its installation `<n>`, which must have ended …:
+  this mandate starts from what that one spent …; otherwise from zero.
+  Each count is cut to its budget here." A carried count can only refuse
+  more than a fresh start, so the row is not emphasised. The policies a
+  build knows to take the form are a table in `facts.rs`
+  (`CARRY_POLICIES`): empty until the next redeploy, so on the public test
+  networks the review refuses the form, and the CLI sends none there. A
+  development build knows the local test chain's policy.
 - **The guardian (#251, decision 2).** On a policy the build knows to have
   a guardian per mandate, a root operation's `setGuardian(id, guardian)`
   and `pause(account, id, module, paused)` to it are read, in their

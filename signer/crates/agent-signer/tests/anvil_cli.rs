@@ -4597,6 +4597,30 @@ fn an_enable_mode_install_carries_the_spent_amounts() {
     .abi_encode()
     .into();
     let selector_data = Bytes::from(hex::decode("e9ae5c53").unwrap()); // execute(bytes32,bytes)
+    // owner-core's encoder, which the CLI and the phone use, writes the same bytes
+    let shared = owner_core::kernel::permission_data_carrying(
+        policy.parse().unwrap(),
+        &owner_core::kernel::PolicyParams {
+            targets: mandate.targets.clone(),
+            selectors: mandate.selectors.clone(),
+            max_value_per_op: mandate.maxValuePerOp,
+            budget: mandate.budget,
+            valid_until: until,
+            tokens: vec![(usdc.parse().unwrap(), 100_000_000, 1_000_000_000, B256::ZERO)],
+            valid_after: 0,
+            payees: vec![],
+        },
+        &owner_core::kernel::Trading::default(),
+        &[],
+        None,
+        &owner_core::kernel::Carry { policy: policy.parse().unwrap(), code_hash, id: old32, epoch: 0 },
+        signer,
+        &hw_signer::PublicKey {
+            x: hex::decode(&agent.x[2..]).unwrap().try_into().unwrap(),
+            y: hex::decode(&agent.y[2..]).unwrap().try_into().unwrap(),
+        },
+    );
+    assert_eq!(shared, validator_data, "owner-core encodes the eighteen-word form as the policy reads it");
 
     // The root key's word for it: Kernel's EIP-712 `Enable` in the account's domain
     let vid = owner_core::kernel::permission_vid(new_id);
@@ -4668,6 +4692,163 @@ fn an_enable_mode_install_carries_the_spent_amounts() {
     assert_eq!(now.spent, ended.spent, "the new permission starts from the old one's count");
     let limit = tokenLimitCall::abi_decode_returns(&chain.call(&policy, tokenLimitCall { account, id: new32, token: usdc.parse().unwrap() }.abi_encode())).unwrap();
     assert_eq!(limit.spent, 2_500_000, "and from the old one's count of the token");
+}
+
+/// #287 through the CLI: `permission rotate` starts the new permission from
+/// what the old one spent, native and token alike, and says so; with
+/// `--no-carry` the new one starts from zero, as every rotation did before.
+#[test]
+fn a_rotation_carries_the_spent_amounts() {
+    use carry_287::*;
+    let chain = chain_or_skip!("carry-rotate");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let deployed = chain.send_from(FACILITATOR, None, hex::decode(chain.code["mockUsdcInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap());
+    let usdc = deployed["contractAddress"].as_str().unwrap().to_string();
+    let mandate = |name: &str, permission: &'static str, account: Option<String>| {
+        chain.config(
+            name,
+            &Cfg {
+                permission,
+                account,
+                allow: vec![(counter.clone(), INCREMENT), (usdc.clone(), "0xa9059cbb")],
+                tokens: json!([{"token": usdc, "maxPerOp": "100000000", "budget": "1000000000", "payees": "anyone"}]),
+                ..base_cfg(&owner, &agent, &counter, until)
+            },
+        )
+    };
+    let account: Address = chain.deploy(&mandate("old.json", "0x6f6c6431", None)).parse().unwrap();
+    let old = mandate("old-pinned.json", "0x6f6c6431", Some(account.to_string()));
+    chain.send_from(FACILITATOR, Some(&usdc), mintCall { to: account, amount: U256::from(10_000_000u64) }.abi_encode());
+    let transfer = Bytes::from(transferCall { to: PAYEE.parse().unwrap(), amount: U256::from(2_500_000u64) }.abi_encode()).to_string();
+    chain.ok(&["op", "send", "--agent", &old, "--target", &usdc, "--data", &transfer]);
+    let policy = chain.addr("agentPolicy");
+    let spent = |id: [u8; 4]| {
+        let id = B256::right_padding_from(&id);
+        let native = configsCall::abi_decode_returns(&chain.call(&policy, configsCall { account, id }.abi_encode())).unwrap().spent;
+        let token = tokenLimitCall::abi_decode_returns(&chain.call(&policy, tokenLimitCall { account, id, token: usdc.parse().unwrap() }.abi_encode()))
+            .unwrap()
+            .spent;
+        (native, token)
+    };
+    let before = spent([0x6f, 0x6c, 0x64, 0x31]);
+    assert!(before.0 > 0 && before.1 == 2_500_000, "{before:?}");
+
+    let new = mandate("new.json", "0x6e657731", Some(account.to_string()));
+    let said = chain.ok(&["permission", "rotate", "--agent", &new, "--old-id", "0x6f6c6431"]);
+    assert!(said.contains(&format!("spent amounts:  carried over from 0x6f6c6431 (its installation 0 on {policy}) to 0x6e657731")), "{said}");
+    assert_eq!(spent([0x6e, 0x65, 0x77, 0x31]), before, "the new permission starts from the old one's counts");
+    // the remainder of the token's budget only: 997.5 tokens of 1,000, so a transfer of 100 still runs
+    chain.ok(&["op", "send", "--agent", &new, "--target", &usdc, "--data", &transfer]);
+
+    let fresh = mandate("fresh.json", "0x66726531", Some(account.to_string()));
+    let said = chain.ok(&["permission", "rotate", "--agent", &fresh, "--old-id", "0x6e657731", "--no-carry"]);
+    assert!(said.contains("spent amounts:  0x66726531 starts from zero: --no-carry"), "{said}");
+    assert_eq!(spent([0x66, 0x72, 0x65, 0x31]), (0, 0), "--no-carry: from zero");
+
+    // another budget period: the policy would carry nothing, so the plain form goes, and one line says why
+    let daily = mandate("daily.json", "0x64617931", Some(account.to_string()));
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&daily).unwrap()).unwrap();
+    v["policy"]["period"] = json!(86400);
+    std::fs::write(&daily, v.to_string()).unwrap();
+    chain.ok(&["op", "send", "--agent", &fresh, "--target", &usdc, "--data", &transfer]);
+    let said = chain.ok(&["permission", "rotate", "--agent", &daily, "--old-id", "0x66726531"]);
+    assert!(
+        said.contains("spent amounts:  0x64617931 starts from zero: the budgets renew otherwise than before (0 s, now 86400 s)"),
+        "{said}"
+    );
+    assert!(!said.contains("carried over"), "{said}");
+    assert_eq!(spent([0x64, 0x61, 0x79, 0x31]), (0, 0), "another period: from zero");
+}
+
+/// A node in front of `chain_url` that fails every request whose body
+/// carries `selector` (an HTTP 503, as a rate limit or a dropped connection
+/// comes to the client) and passes every other on.
+fn failing_proxy(chain_url: String, selector: &'static str) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut len = 0usize;
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                    break;
+                }
+                if let Some((k, v)) = line.split_once(':') {
+                    if k.trim().eq_ignore_ascii_case("content-length") {
+                        len = v.trim().parse().unwrap_or(0);
+                    }
+                }
+            }
+            let mut body = vec![0u8; len];
+            if reader.read_exact(&mut body).is_err() {
+                continue;
+            }
+            let body = String::from_utf8_lossy(&body).to_string();
+            let reply = if body.contains(selector) {
+                "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string()
+            } else {
+                let answer = http_post(&chain_url, &body);
+                format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}", answer.len())
+            };
+            let _ = stream.write_all(reply.as_bytes());
+        }
+    });
+    url
+}
+
+/// #297, the review's point: a failure to ask the predecessor stops the
+/// rotation. A node that fails the one call `spentBefore` would otherwise
+/// read as a policy from before #287, and the new permission would start
+/// from zero, by a network fault, at the default setting. The rotation is
+/// refused and nothing is sent; with `--no-carry`, which asks nothing, it
+/// goes on and starts from zero.
+#[test]
+fn a_failure_to_ask_the_predecessor_stops_the_rotation() {
+    use carry_287::*;
+    let chain = chain_or_skip!("carry-fault");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let account: Address =
+        chain.deploy(&chain.config("old.json", &Cfg { permission: "0x6f6c6431", ..base_cfg(&owner, &agent, &counter, until) })).parse().unwrap();
+    let new = chain.config("new.json", &Cfg { permission: "0x6e657731", account: Some(account.to_string()), ..base_cfg(&owner, &agent, &counter, until) });
+    // the CLI through a node that fails `spentBefore(address,bytes32,uint32)` only
+    let proxy = failing_proxy(chain.url.clone(), "8f39649f");
+    let env = chain.dir.join("proxy.env");
+    std::fs::write(&env, format!("RPC_URL={proxy}\nGAS_WALLET_KEYFILE={}\n", chain.dir.join("gas.key").display())).unwrap();
+    let run = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_agent-signer"))
+            .args(args)
+            .args(["--env-file", env.to_str().unwrap()])
+            .env_remove("BASE_SEPOLIA_RPC_URL")
+            .env_remove("BUNDLER_URL")
+            .env_remove("GAS_WALLET_KEYFILE")
+            .env_remove("GAS_TOKEN_PAYMASTER")
+            .output()
+            .unwrap();
+        (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+    };
+    let block = || chain.rpc("eth_blockNumber", json!([]));
+    let before = block();
+    let (ok, said) = run(&["permission", "rotate", "--agent", &new, "--old-id", "0x6f6c6431"]);
+    assert!(!ok, "{said}");
+    assert!(!said.contains("starts from zero") && !said.contains("predates"), "{said}");
+    assert_eq!(block(), before, "nothing was sent");
+    let installed = |id: [u8; 4]| {
+        let id = B256::right_padding_from(&id);
+        configsCall::abi_decode_returns(&chain.call(&chain.addr("agentPolicy"), configsCall { account, id }.abi_encode())).unwrap()
+    };
+    assert!(installed([0x6f, 0x6c, 0x64, 0x31]).validUntil > alloy::primitives::aliases::U48::ZERO, "the old permission stays");
+    // the owner who goes on regardless: nothing is asked, and the count starts from zero
+    let (ok, said) = run(&["permission", "rotate", "--agent", &new, "--old-id", "0x6f6c6431", "--no-carry"]);
+    assert!(ok, "{said}");
+    assert!(said.contains("spent amounts:  0x6e657731 starts from zero: --no-carry"), "{said}");
+    assert_eq!(installed([0x6e, 0x65, 0x77, 0x31]).spent, 0);
 }
 
 /// #251: the shape judge is pinned only where the policy takes judges, and a
@@ -5085,6 +5266,7 @@ fn the_phone_reads_a_mandate_as_the_policy_installs_it() {
             ids_enforced: true,
             shapes_enforced: true,
             face_enforced: true,
+            carry_enforced: true,
         };
         let terms = mandate_terms(&init, &place, &|a| a.to_string());
         // the review signs nothing whose mandate it could not read
