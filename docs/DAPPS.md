@@ -153,7 +153,10 @@ calls: the allowance, the call, the allowance taken back.]
   on the account, and a payout of SPK reached it; the farm credits its
   caller. A farm pays in periods its project renews: the farm that paid SKY
   (`0x0650CAF159C5A49f711e8169D4336ECB9b950275`) had ended its period on
-  that day, and there the same calls go through and pay nothing.
+  that day, and there the same calls go through and pay nothing [V
+  `SkyEndedFarmRecipeTest`, on a fork of Ethereum on 2026-12-01: the
+  period ended on 2026-01-26 14:00:35 UTC; a stake, a claim and an exit go
+  through, everything staked comes back, and no SKY is paid].
 - **Curve's 3pool** (`0xbEbc44782C7dB0a1A60Cb6fe97d0b483032FF1C7`): an
   exchange of DAI for USDC, liquidity added and removed, each to the
   account.
@@ -176,12 +179,16 @@ FORK_ETHEREUM_RPC_URL=<an Ethereum RPC> \
 ### Withdrawals in two steps, and two more kinds of Curve pool, verified on Ethereum
 
 [V `contracts/test/FurtherRecipes.t.sol`, run on a fork of Ethereum on
-2026-11-27.]
+2026-11-27; run again on 2026-12-01 with the claims of several requests at
+once, and with the stranger's claim at ether.fi and the withdrawer field
+at EigenLayer each held to the one outcome stated here.]
 
 - **Lido's claim.** After Lido finalizes a request,
   `claimWithdrawal(uint256)` and `claimWithdrawals(uint256[],uint256[])`
   pay its ether to the request's owner, who has to be the caller: the
-  agent claims the account's request and the ether is the account's.
+  agent claims the account's request and the ether is the account's (two
+  requests in one `claimWithdrawals`, with the hints the queue's own
+  `findCheckpointHints` gives).
   `claimWithdrawalsTo` names a recipient and is refused. A stranger's claim
   of the account's request is refused by the queue. Before the
   finalization the mandate accepts the claim and the queue refuses it: the
@@ -196,8 +203,9 @@ FORK_ETHEREUM_RPC_URL=<an Ethereum RPC> \
   listed and is refused.
 - **ether.fi's claim.** After ether.fi finalizes a request (an NFT at
   `0x7d5706f6ef3F89B3951E23e557CDFBC3239D4E2c`), `claimWithdraw(uint256)`
-  pays its ether to the request's owner: the agent claims the account's
-  request and the ether is the account's. Whoever makes the claim, the
+  pays its ether to the request's owner, and `batchClaimWithdraw(uint256[])`
+  does so for several (two in the test): the agent claims the account's
+  requests and the ether is the account's. Whoever makes the claim, the
   owner is paid: a stranger's claim of the account's request goes through
   and pays the account. The request's own `transferFrom`, and a new
   request by the allow-list, are refused. The finalization is ether.fi's
@@ -341,8 +349,8 @@ code of each pool's implementation on 2026-11-27 (the selectors
 | Network | Aave V3's pool | Compact forms: the allow-list alone | Forms with a beneficiary: rules |
 |---|---|---|---|
 | Ethereum | `0x87870Bca3F3fD6335C3F4ce8392D69350B4fA4E2` | not in the pool | **[V]** with USDC, 2026-11-27 |
-| BNB Chain | `0x6807dc923806fE8Fd134338EABCA509979a7e0cB` | not in the pool | **[V]** with USDC, 2026-11-27 |
-| Sepolia | `0x6Ae43d3271ff6888e7Fc43Fd7321a503ff738951` | not in the pool | **[V]** with the pool's test WETH, 2026-11-27 |
+| BNB Chain | `0x6807dc923806fE8Fd134338EABCA509979a7e0cB` | not in the pool | **[V]** with USDC, 2026-11-27, supplying 100e6 base units of a token of 18 decimals there (0.0000000001 USDC): it shows the rules, not an amount |
+| Sepolia | `0x6Ae43d3271ff6888e7Fc43Fd7321a503ff738951` | not in the pool | **[V]** with the pool's test WETH, 2026-11-27, supplying 100e6 base units of a token of 18 decimals (0.0000000001 WETH): it shows the rules, not an amount |
 | Arbitrum | `0x794a61358D6845594F94dc1DB02A252b5b4814aD` | in the pool; not run [I] | **[V]** with USDC, 2026-11-27 |
 | Base | `0xA238Dd80C259a72e81d7e4664a9801593F98d1c5` | in the pool; not run [I] | **[V]** with USDC, 2026-11-27 |
 | Base Sepolia | `0x8bAB6d1b75f19e9eD9fCe8b9BD338844fF79aE27` | **[V]** with the pool's test USDC, 2026-11-26 | **[V]** with the pool's test USDC, 2026-11-26 |
@@ -380,7 +388,10 @@ with both the receiver and the owner the account, of any amount
 [V `ProtocolRecipes.t.sol` `VaultRecipeTest`, on a fork of Ethereum on
 2026-11-26: the shares are the account's and the deposit is charged; a
 deposit for somebody else, a redeem or a withdrawal to somebody else,
-`mint`, and the share token's `transfer` and `approve` are refused].
+`mint`, and the share token's `transfer` and `approve` are refused. A
+redeem or a withdrawal that names another owner is refused too, added
+and run on 2026-12-01; with the owner's rule loosened once on purpose,
+that test failed].
 
 ```json
 {"selector": "0x6e553f65", "words": [{"charged": "<asset>"}, "account"]},
@@ -396,11 +407,33 @@ finality [V `ProtocolRecipes.t.sol` `CctpRecipeTest`, on a fork of Base
 Sepolia on 2026-11-26: 50 USDC leave the account and the token's supply,
 and are charged; another recipient, another chain, a fee, a caller for the
 other side, the form with a hook and an amount over the cap are refused].
-The recipient "the account" is the same address on the other chain: it is
-the owner's there only if the account exists, or can be created, at that
-address on that chain. A transfer out of Arc testnet to the account's own
-address on Base Sepolia, burned and minted, is on
-[`CIRCLE.md`](CIRCLE.md).
+The recipient "the account" is the same address on the other chain. A
+transfer out of Arc testnet to the account's own address on Base Sepolia,
+burned and minted, is on [`CIRCLE.md`](CIRCLE.md).
+
+**The account's own address on another chain is the account as it was
+created, not as it is now.** An account created on the other chain from
+the same creation data starts there with the **first** root key and the
+**first** mandate for the **first** agent key, whatever was changed since
+on the chain the funds come from. After a root handover, a key rotation or
+a revoke on the source chain:
+
+- the bridged funds sit under the root key of creation time, not the
+  current one;
+- the first mandate is live there with fresh budgets: the first agent key
+  alone can deploy the account there and act in it, and a rotation or a
+  revoke made on the source chain does not hold there.
+
+The loss is bounded by what the source chain's token limit lets the agent
+bridge in a period. An account created from the owner's key alone
+(`ownerKeyOnly`, [`AGENT_CONFIG.md`](AGENT_CONFIG.md)) has no mandate in
+its creation data, which narrows this to the root key of creation time; it
+does not remove it [I, for this paragraph and the list above: read from
+what the creation data holds; no test creates a counterpart after a
+change]. Whether a bridge recipe should be
+offered at all for an account whose root or mandate has changed since its
+creation is an open question for the owner
+([#283](https://github.com/postcryptum-research/agent-keys/issues/283)).
 
 ```json
 {"selector": "0x8e0250ee", "words": [{"charged": "<USDC>"}, {"is": "<destination domain>"}, "account",
@@ -415,18 +448,26 @@ refusals are the rules' doing.
 `SeaportBidDecoder` lets an agent bid for one item of a collection the
 owner listed, at no more than the collection's highest price, within the
 token's cap and budget: a named item or any item of the collection, with
-the marketplace's fees inside the price. Whichever way the bid is filled,
+any fees inside the price. Their recipients and amounts are the agent's to
+write: a fee may be the whole price, paid to anyone, and the decoder does
+not hold that it goes to a marketplace or a creator; the account never pays
+more than the price. Whichever way the bid is filled,
 the account pays the price and gets the item [V `SeaportTrading.t.sol`
 `SeaportRealTest`, against Seaport's own code on a fork of Base Sepolia on
 2026-11-27]. The owner lists a collection as a pair: the token paid, the
 collection, and "at least one item for each <highest price> of the token".
 A collection must say itself that it is an ERC-721: Seaport does not check,
-and would take a token listed as a collection in its units. Three things
-the owner should know are in
+and would take a token listed as a collection in its units. The decoder's
+`checkConfig` asks each collection, but nothing calls it today (not
+`judge`, not the policy's install, not the CLI or the phone, which do not
+know the venue yet): until they do, that check is the owner's, by calling
+`checkConfig` on the decoder with the terms before installing them. What
+else the owner should know is in
 [`docs/CONTRACTS.md`](CONTRACTS.md#seaportbiddecoder): an order can be
-validated at Seaport and then no longer asks the account; the allowance
-goes to a marketplace's conduit; with a bid for any item the seller picks
-the item. The decoder is deployed on Sepolia and Base Sepolia since
+validated at Seaport and then no longer asks the account, and until the CLI
+has a Seaport venue the owner takes the allowance back by hand; the
+allowance goes to a marketplace's conduit; with a bid for any item the
+seller picks the item. The decoder is deployed on Sepolia and Base Sepolia since
 2026-11-27; the CLI and the phone do not place or show bids yet: `[I]` for
 everything beyond the contracts.
 
@@ -452,6 +493,8 @@ each also with what the rules refuse].
 - **Two more ERC-4626 vaults** by the three rules of sDAI above: a
   MetaMorpho vault (`0xBEEF01735c132Ada46AA9aA4c54623cAA92A64CB`, USDC) and
   Sky's savings vault (`0xa3931d71877C0E7a3148CB7Eb4463524FEc27fbD`, USDS).
+  For these and the three vaults below, a foreign receiver and a foreign
+  owner are each refused (the owner since 2026-12-01).
 - **Lido's withdrawal queue** (`0x889edC2eDab5f40e902b864aD4d7AdE8E412F9B1`):
   `requestWithdrawals(amounts, owner)` with the request held to the account
   and the list to one amount, charged in stETH. The queue gives the request
@@ -466,9 +509,10 @@ each also with what the rules refuse].
   (`0x3154Cf16ccdb4C6d922629664174b904d80F2C35`): `bridgeERC20To` with both
   tokens set, the recipient the account's own address on Base, a bound on
   the gas for the other side and no extra data; the amount charged. As
-  with CCTP above, that address is the owner's on Base only if the account
-  exists, or can be created, there. The test sees the token locked in the
-  bridge on Ethereum; the mint on Base was not run.
+  with CCTP above, that address on Base is the account as it was created:
+  its first root key and its first mandate, whatever changed since on
+  Ethereum. The test sees the token locked in the bridge on Ethereum; the
+  mint on Base was not run.
 
 ```json
 {"selector": "0x540abf73", "words": [{"is": "<token here>"}, {"is": "<token on Base>"}, "account",
@@ -634,7 +678,13 @@ address [V
 [`0xa145a77742a009b57bb24e51530d22b2c1aae0a9e65fbf40e40a5dfd46d084a5`](https://sepolia.basescan.org/tx/0xa145a77742a009b57bb24e51530d22b2c1aae0a9e65fbf40e40a5dfd46d084a5),
 2026-11-27 10:15:43 UTC; the balance read afterwards]. The account does not
 exist on Base Sepolia yet: the USDC waits at its address, which the same
-creation data gives there.
+creation data gives there. That creation data names the account's first
+owner key, and on Sepolia root went to the phone's key after the account
+was created ([`TRADING_WALKTHROUGH.md`](TRADING_WALKTHROUGH.md), step 4).
+An account created on Base Sepolia from it starts with that first owner
+key as root and the first mandate live for the first agent key: the USDC
+there is under the creation-time root, not the phone's key that is root on
+Sepolia now ([above](#with-a-rule-for-each-argument-deployed-for-two-contracts-and-run-on-sepolia)).
 
 **The mandate's counters afterwards** [V `permission show`]: WETH 0.0006 of
 0.001, USDC 5 of 10, LINK 100 of 300, and 0.000111 ETH of gas against the

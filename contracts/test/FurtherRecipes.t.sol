@@ -86,6 +86,26 @@ contract LidoClaimRecipeTest is AllowListOnEthereum {
         assertEq(other.balance, 0);
     }
 
+    /// The form for several requests, with the hints the queue itself finds.
+    function test_recipe_lidoClaim_theAgentClaimsSeveralAtOnce() public {
+        if (!_onEthereum()) return;
+        uint256[] memory ids = new uint256[](2);
+        ids[0] = _aRequest();
+        ids[1] = _aRequest();
+        _finalized();
+        (, bytes memory last) = QUEUE.staticcall(abi.encodeWithSignature("getLastCheckpointIndex()"));
+        (bool found, bytes memory data) = QUEUE.staticcall(
+            abi.encodeWithSignature(
+                "findCheckpointHints(uint256[],uint256,uint256)", ids, uint256(1), abi.decode(last, (uint256))
+            )
+        );
+        require(found, "the queue does not answer findCheckpointHints");
+        uint256 before = acct.balance;
+        _do(QUEUE, 0, abi.encodeWithSelector(CLAIM_MANY, ids, abi.decode(data, (uint256[]))));
+        // 0.2 ether, less the operation's gas, which the account pays
+        assertGt(acct.balance, before + 0.19 ether, "the ether of both is the account's");
+    }
+
     /// Why the two forms can be listed as they are: the queue pays a
     /// request's owner and takes the claim from nobody else.
     function test_real_lidoClaim_onlyTheOwnerClaimsAndIsPaid() public {
@@ -234,12 +254,7 @@ contract EigenLayerWithdrawalRecipeTest is AllowListOnEthereum {
         uint256 shares = _restaked();
         vm.prank(acct);
         (bool ok,) = DELEGATION_MANAGER.call(_queue(shares, other));
-        if (!ok) {
-            // refused outright: nothing was queued for anybody
-            assertEq(_queued(other).length, 0);
-            assertEq(_shares(acct), shares);
-            return;
-        }
+        assertTrue(ok, "a withdrawal that names another withdrawer is queued");
         Withdrawal[] memory ws = _queued(acct);
         assertEq(ws.length, 1);
         assertEq(ws[0].withdrawer, acct, "the field is ignored: the withdrawer is the staker");
@@ -700,6 +715,21 @@ contract EtherFiClaimRecipeTest is AllowListOnEthereum {
         assertEq(other.balance, 0);
     }
 
+    /// The form for several requests.
+    function test_recipe_etherFiClaim_theAgentClaimsSeveralAtOnce() public {
+        if (!_onEthereum()) return;
+        vm.deal(acct, acct.balance + 1 ether); // two stakes of 0.5, and the gas
+        uint256[] memory ids = new uint256[](2);
+        ids[0] = _aRequest();
+        ids[1] = _aRequest();
+        _finalized(ids[1]);
+        uint256 before = acct.balance;
+        _do(REQUESTS, 0, abi.encodeWithSelector(CLAIM_MANY, ids));
+        // 0.2 ether, less a rounding and the operation's gas, which the account pays
+        assertGt(acct.balance, before + 0.19 ether, "the ether of both is the account's");
+        assertEq(_bal(REQUESTS, acct), 0, "both requests are spent");
+    }
+
     /// Why the two forms can be listed as they are: whoever makes the
     /// claim, the request's ether goes to the request's owner.
     function test_real_etherFiClaim_aClaimPaysTheRequestsOwner() public {
@@ -710,12 +740,7 @@ contract EtherFiClaimRecipeTest is AllowListOnEthereum {
         uint256 before = acct.balance;
         vm.prank(stranger);
         (bool ok,) = REQUESTS.call(abi.encodeWithSelector(CLAIM, id));
-        if (!ok) {
-            // a claim by anybody else is refused: the owner claims
-            vm.prank(acct);
-            (ok,) = REQUESTS.call(abi.encodeWithSelector(CLAIM, id));
-        }
-        assertTrue(ok);
+        assertTrue(ok, "a stranger's claim of the account's request goes through");
         assertApproxEqAbs(acct.balance, before + 0.1 ether, 1e9, "the owner is paid the request's ether");
         assertEq(stranger.balance, 0, "and nobody else is");
         assertEq(_bal(REQUESTS, acct), 0, "the request is spent");

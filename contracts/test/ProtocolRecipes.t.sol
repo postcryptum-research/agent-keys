@@ -480,6 +480,9 @@ contract VaultRecipeTest is RulesRecipe {
         // the account's shares redeemed or withdrawn to somebody else
         _expectRefused(_call(abi.encodeWithSelector(REDEEM, shares, other, acct)));
         _expectRefused(_call(abi.encodeWithSelector(WITHDRAW, uint256(10 ether), other, acct)));
+        // with an owner other than the account
+        _expectRefused(_call(abi.encodeWithSelector(REDEEM, shares, acct, other)));
+        _expectRefused(_call(abi.encodeWithSelector(WITHDRAW, uint256(10 ether), acct, other)));
         // `mint`, and the share token's own transfer and approval: not listed
         _expectRefused(_call(abi.encodeWithSignature("mint(uint256,address)", 1 ether, acct)));
         _expectRefused(_call(abi.encodeWithSignature("transfer(address,uint256)", other, shares)));

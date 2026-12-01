@@ -543,9 +543,12 @@ are counted in it. As the token
 it has 6: `transfer`, `approve` and the signed authorizations move the same
 balance. A mandate has a limit for each form, and each holds its own: the
 native cap and budget hold value and gas, the token's limit holds its
-transfers and approvals. An owner sets both. The phone names native
+transfers and approvals. An owner sets both. A payee list for the token
+holds its transfers, approvals and authorizations, not the gas: gas is paid
+by the native form, in the same USDC, to whoever bundles the operation, up
+to the native budget (#283). The phone names native
 amounts in USDC on this chain and says so on a mandate's review (core
-0.3.6 and later). On the current policy a mandate may also name the token
+0.3.8 and later). On the current policy a mandate may also name the token
 as the native token's face (#261): its movements then count against the
 native cap and budget as well, so that the budget bounds all of it. The
 CLI accepts a face on this chain only, and the phone shows it as "One
@@ -576,8 +579,12 @@ read that day: verified, with each contract's name).
 
 [V, read on 2026-11-27] The factory in front of Kernel's is **not staked**
 at this chain's EntryPoint (`getDepositInfo` answers no stake), unlike on
-the other two chains. With our own bundling an account is created all the
-same; a bundler that enforces the validation rules would refuse an
-account's first operation. CCTP names this chain domain 26. The P-256
+the other two chains. A public bundler created the first account here all
+the same, so it does not enforce that rule [V the account's creation,
+[`0x9bf9be3f5d81203d1cf2310f40518cd55c0d649d995911a7e3851cf6574684fc`](https://explorer.testnet.arc.io/tx/0x9bf9be3f5d81203d1cf2310f40518cd55c0d649d995911a7e3851cf6574684fc),
+sent by `0x4337cf285a40Cb767FDC6266B3caF8578f466E38`, not a gas wallet of
+ours, read from the explorer on 2026-12-01]. A bundler that enforces the
+validation rules would refuse an account's first operation; the CLI's own
+`handleOps` from a gas wallet does not ask for the stake. CCTP names this chain domain 26. The P-256
 precompile answers a valid signature at
 `0x0000000000000000000000000000000000000100`.
