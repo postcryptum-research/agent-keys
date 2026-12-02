@@ -110,13 +110,14 @@ fn offer_refusal(offer: &Value, network: &str, chain_id: u64, token_domains: &st
     };
     let extra = offer.get("extra");
     if let Some(method) = extra.and_then(|e| e.get("assetTransferMethod")).and_then(Value::as_str) {
-        if method != "eip3009" {
+        if !method.trim().eq_ignore_ascii_case("eip3009") {
             return Some(format!("transfer method {method}; this account pays by EIP-3009 only"));
         }
     }
     let name = extra.and_then(|e| e.get("name")).and_then(Value::as_str);
     let version = extra.and_then(|e| e.get("version")).and_then(Value::as_str);
-    if name == Some("GatewayWalletBatched") {
+    // as a server may write it: case and spaces aside (#305)
+    if name.is_some_and(|n| n.trim().eq_ignore_ascii_case("GatewayWalletBatched")) {
         return Some("Circle Gateway's batched settlement (GatewayWalletBatched), which takes a plain key's signature, not a smart account's".into());
     }
     if let (Some(name), Some(version)) = (name, version) {
@@ -184,6 +185,15 @@ impl Session {
         };
         for why in refusals.iter().flatten() {
             eprintln!("x402:           passed over an option: {why}");
+        }
+        // An offer that names no whole signing domain has none to compare with
+        // the token's: the authorization is signed in the token's own, read from
+        // the chain, and the line says so (#305)
+        let named = |key: &str| accepted.get("extra").and_then(|e| e.get(key)).and_then(Value::as_str).is_some();
+        if !(named("name") && named("version")) {
+            if let Some(domain) = str_field(&accepted, "asset").ok().and_then(|t| t.parse::<Address>().ok()).and_then(|t| self.token_domains.get(&t)) {
+                eprintln!("x402:           the offer names no complete signing domain: the authorization is signed in the token's own ({domain})");
+            }
         }
 
         let token: Address = str_field(&accepted, "asset")?.parse()?;

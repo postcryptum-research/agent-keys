@@ -2176,6 +2176,14 @@ impl Session {
                     // prices): lift both fees to it and sign once more. The
                     // one case that costs a second touch, and it says so.
                     Some(floor) => {
+                        // the bundler's word sets a field the agent signs: held to the
+                        // same bound as any fee it names (#305)
+                        let floor = crate::bundler::bounded_fee(
+                            "maxPriorityFeePerGas floor",
+                            U256::from(floor),
+                            node_max_fee,
+                            fee_floor,
+                        )?;
                         let (priority, max_fee) = crate::bundler::split_gas(op.gasFees);
                         let bump = floor.saturating_sub(priority);
                         let max_fee = crate::bundler::bounded_fee(

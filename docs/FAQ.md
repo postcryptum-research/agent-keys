@@ -512,6 +512,9 @@ from them. The CLI takes each gas figure only up to twice its own estimate
 operation's L1 calldata cost) and each fee, a raised fee floor included, only
 up to twice the node's `maxFeePerGas`; beyond that it refuses to sign and
 names the figure ([#148](https://github.com/postcryptum-research/agent-keys/issues/148)).
+The floor a bundler names in its refusal is held to that bound as the
+`maxPriorityFeePerGas` it becomes, before the operation is signed again
+([#305](https://github.com/postcryptum-research/agent-keys/issues/305)).
 [V] Pimlico's public endpoints priced at 0.67 to 0.82 times the node's
 `maxFeePerGas` on Base Sepolia, Base, Ethereum and Arbitrum on 2026-11-25.
 
