@@ -65,6 +65,10 @@ through. The phone cannot open a connection to the laptop. An address the
 phone would refuse outright (one that is not private or link-local, as a
 VPN's tunnel can be) is refused by the CLI before it draws the code, with
 the `--listen` to give instead [V `session_host_refusal` in `phone.rs`].
+An unspecified `--listen` (`0.0.0.0` or `::`) is refused before the code
+is drawn: it would open the session on every interface of the computer, a
+public one included, while the code names one address (#303)
+[V `the_pairing_listener_never_binds_every_interface`].
 
 - **The phone awake, and unlocked: for the check, not for a session.** In
   a session the phone connects only after the owner has unlocked it and
