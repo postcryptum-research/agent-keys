@@ -278,7 +278,7 @@ the only path.
 
 | Aspect | Rule |
 |---|---|
-| Bind | one IPv4 address: the default-route interface, or `--listen <ip:port>` (port 0 for an ephemeral one). Never `0.0.0.0` unless given explicitly |
+| Bind | one address: the default-route interface, or `--listen <ip:port>` (port 0 for an ephemeral one). Never `0.0.0.0` or `::`: an unspecified `--listen` is refused before the session opens, since it would bind every interface, a public one included, while the code names one address; the address checked as local is the one bound (#303) |
 | Port | random ephemeral, unless given |
 | Lifetime | 120 s from the QR being shown (`--phone-timeout`), or until a valid response arrives |
 | `GET /s/<token>` | returns the request bytes (`application/json`). Allowed again within the lifetime, so the phone can retry |
