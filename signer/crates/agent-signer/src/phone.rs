@@ -425,13 +425,17 @@ fn lan_session<T>(
     OsRng.fill_bytes(&mut secret);
     let secret = B64URL.encode(secret);
     let bind = match opts.listen {
+        // Every interface, a public one included, while the code names one
+        // address: refused before anything binds (#303)
+        Some(addr) if addr.ip().is_unspecified() => return Err(SessionError::Backend(unspecified_listen(addr))),
         Some(addr) => addr,
         None => SocketAddr::new(default_route_ip().ok_or_else(no_network)?, 0),
     };
     let server = tiny_http::Server::http(bind).map_err(|e| SessionError::Backend(format!("LAN session on {bind}: {e}")))?;
     let local = server.server_addr().to_ip().ok_or_else(|| SessionError::Backend("no socket address".into()))?;
-    let host = if local.ip().is_unspecified() { default_route_ip().ok_or_else(no_network)? } else { local.ip() };
-    // The phone would refuse it after the scan: say so now, not after the timeout
+    // The address bound is the one the code names, and the one checked. The
+    // phone would refuse it after the scan: say so now, not after the timeout
+    let host = local.ip();
     if let Some(why) = session_host_refusal(host) {
         return Err(SessionError::Backend(why));
     }
@@ -617,6 +621,16 @@ fn default_route_ip() -> Option<IpAddr> {
 /// private or link-local address only (`is_local_host`, which also keeps
 /// loopback for the laptop's own tests). A VPN that tunnels everything can
 /// make the default route's address the tunnel's.
+/// Why an unspecified `--listen` (`0.0.0.0`, `::`) is refused: it would open
+/// the session on every interface of the computer, a public one included,
+/// while the phone is shown one address (#303).
+fn unspecified_listen(addr: SocketAddr) -> String {
+    format!(
+        "--listen {addr} would open the session on every interface of this computer, a public one included: \
+         pass --listen <this computer's Wi-Fi or Ethernet address>:0; scripts/phone-reach.sh prints it (docs/PHONE_SESSION.md)"
+    )
+}
+
 fn session_host_refusal(host: IpAddr) -> Option<String> {
     (!owner_core::request::is_local_host(&host.to_string())).then(|| {
         format!(

@@ -1372,6 +1372,34 @@ fn path_attacker(laptop_qr: PathBuf, phone_qr: Option<PathBuf>) -> std::thread::
 /// a QR, the (simulated) phone recomputes the hash and signs it, the CLI
 /// verifies the signature and submits. A wrong signature and a refusal both
 /// stop the operation before anything is sent; the agent role is refused.
+/// #303: an unspecified `--listen` (`0.0.0.0`, `::`) would open the pairing
+/// listener on every interface of the computer, a public one included, while
+/// the code names one address. It is refused before a session opens: no QR is
+/// drawn and nothing is sent. A loopback or private address still opens one
+/// (`phone_owner_signs_a_root_operation` passes `127.0.0.1:0`).
+#[test]
+fn the_pairing_listener_never_binds_every_interface() {
+    let chain = chain_or_skip!("listen-unspecified");
+    let (phone, agent) = (key(7), key(2));
+    let counter = chain.addr("demoCounter");
+    let cfg_path = chain.config("phone.json", &base_cfg(&phone, &agent, &counter, far_future(&chain)));
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&cfg_path).unwrap()).unwrap();
+    v["owner"] = phone_spec("sim-phone", &phone);
+    std::fs::write(&cfg_path, serde_json::to_string_pretty(&v).unwrap()).unwrap();
+    chain.deploy(&cfg_path);
+    let qr_file = chain.dir.join("phone.qr");
+    for listen in ["0.0.0.0:0", "[::]:0"] {
+        let before = chain.rpc("eth_blockNumber", json!([]));
+        let err = chain.fails(&[
+            "op", "send", "--agent", &cfg_path, "--root", "--target", &counter, "--data", INCREMENT,
+            "--listen", listen, "--phone-qr-file", qr_file.to_str().unwrap(), "--phone-timeout", "5",
+        ]);
+        assert!(err.contains(&format!("--listen {listen} would open the session on every interface of this computer")), "{listen}: {err}");
+        assert!(!err.contains("tpmsign:1?") && !qr_file.exists(), "{listen}: no session was opened: {err}");
+        assert_eq!(chain.rpc("eth_blockNumber", json!([])), before, "{listen}: nothing was sent");
+    }
+}
+
 #[test]
 fn phone_owner_signs_a_root_operation() {
     let chain = chain_or_skip!("phone");
