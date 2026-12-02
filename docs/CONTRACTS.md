@@ -365,8 +365,12 @@ canonical encodings only [V source].
     same batch); `--no-carry` starts from zero. The phone's review shows
     the predecessor ([`AGENT_CONFIG.md`](AGENT_CONFIG.md),
     [`MOBILE_OWNER_DESIGN.md`](MOBILE_OWNER_DESIGN.md)).
-  - A window that is reachable but far ahead would refuse every operation
-    until it comes. The contract cannot tell it from the clock at install
+  - A carried window that starts at or after the mandate's own last second
+    refuses the install as well: each window is cut to `validUntil`, so no
+    operation could ever pass.
+  - A window that is reachable, inside the mandate's validity, but far
+    ahead would refuse every operation until it comes. The contract cannot
+    tell it from the clock at install
     (under Kernel's enable mode the install runs in validation, where the
     clock is not read), and an honest predecessor never answers one: the
     EntryPoint took its operations only inside their windows. What keeps a

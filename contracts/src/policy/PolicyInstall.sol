@@ -561,6 +561,10 @@ contract PolicyInstall {
             // mode runs in validation), and the phone's check of the
             // predecessor's code hash is what keeps it out (#304).
             if (uint256(before.seen) * c.period > type(uint48).max) revert InvalidConfig();
+            // Nor one that starts at or after the mandate's last second:
+            // `_enterPeriod` cuts each window to `validUntil`, and an empty one
+            // is refused, so no operation could ever pass (the review of #307)
+            if (before.seen != 0 && uint256(before.seen - 1) * c.period >= c.validUntil) revert InvalidConfig();
             c.spent = before.spent < c.budget ? before.spent : c.budget;
             c.periodSeen = before.seen;
         }

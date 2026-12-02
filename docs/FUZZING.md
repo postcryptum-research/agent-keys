@@ -105,7 +105,7 @@ from validation, all eight fail [V 2026-12-01].
 the policy's own interface, as the model above does: a predecessor
 installed, spent in a period and uninstalled, and a new installation that
 names it, on another policy or on the same one under the same id.
-Twenty-one tests:
+Twenty-two tests:
 
 - **What is carried:** the native, token and id counts and the window they
   count for, to the wei of the remainder, and a later window starts every
@@ -122,7 +122,9 @@ Twenty-one tests:
   not a policy's: one word, six words (which `abi.decode` alone would take),
   a revert, and a revert whose data has an answer's length; a window no
   operation could reach under the period (#301: the last reachable one
-  installs and accepts, the one after it is refused). The views answer for
+  installs and accepts, the one after it is refused), and one that starts
+  at or after the mandate's own end (the one before it installs and
+  accepts). The views answer for
   ended installations only.
 - **The property**, whatever a predecessor answers:
   `testFuzz_aCarryNeverAcceptsWhatAPlainInstallRefuses` gives two accounts
@@ -150,6 +152,7 @@ break applied to a copy, then the sources restored]:
 | `_ask` without its length check | `test_refusesAnAnswerLongerThanAsked` |
 | `_ask` without its check of the call's success | `test_refusesARevertThatHasAnAnswersLength` |
 | `_carryOver` without its check that the carried window is reachable (#301) | `test_refusesAWindowNoOperationCanReach` |
+| `_carryOver` without its check against the mandate's end, or with it one window late (`>`) | `test_refusesAWindowAfterTheMandatesEnd` |
 
 The last two are the two halves of "the predecessor has ended". Naming
 the epoch now in force is refused by the epoch check alone, so

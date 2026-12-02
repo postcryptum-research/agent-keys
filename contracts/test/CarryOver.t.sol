@@ -556,6 +556,22 @@ contract CarryOverTest is Test {
         assertTrue(_accepts(account, first, NEW, _native(last - 1, 1)));
     }
 
+    /// A window that starts at or after the mandate's last second is refused
+    /// at install too: each window is cut to `validUntil`, so no operation
+    /// could pass. The mandate here ends at 30,000 days: the window that
+    /// starts there is refused, the one before it installs and accepts.
+    function test_refusesAWindowAfterTheMandatesEnd() public {
+        AnsweringPredecessor answering = new AnsweringPredecessor();
+        Mandate18 memory m = _mandate(DAY, BUDGET);
+        m.carry = AgentPolicy.Predecessor(address(answering), address(answering).codehash, OLD, 0);
+        uint48 atTheEnd = uint48(UNTIL / DAY) + 1;
+        answering.set(DAY, 0, atTheEnd, 0, 0);
+        assertFalse(_installs(first, NEW, _as18(m)));
+        answering.set(DAY, 0, atTheEnd - 1, 0, 0);
+        assertTrue(_installs(first, NEW, _as18(m)));
+        assertTrue(_accepts(account, first, NEW, _native(atTheEnd - 2, 1)));
+    }
+
     /// A carry with budget left still accepts in the current period: whatever
     /// window up to the current one the predecessor answers, and whatever
     /// count leaves room, a transfer within the room passes (#301).
