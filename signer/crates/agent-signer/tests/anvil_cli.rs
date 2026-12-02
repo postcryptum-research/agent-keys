@@ -2256,6 +2256,19 @@ fn x402_pay_and_reclaim() {
     assert!(refused.contains("option 0: transfer method permit2; this account pays by EIP-3009 only"), "{refused}");
     assert!(chain.ok(&["permission", "show", "--agent", &cfg]).contains("(spent 750000)"));
     assert_eq!(payee_balance(), U256::from(750_000));
+
+    // #305: the batched settlement's name compared as a server may write it, case and
+    // spaces aside; an offer that names no signing domain is paid in the token's own,
+    // read from the chain, and the CLI says so
+    let batched_loosely = offer(json!({"name": " gatewaywalletbatched ", "version": "1"}));
+    let loose = x402_server_with(chain.url.clone(), usdc.clone(), 250_000, settle.clone(), 3600, vec![batched_loosely], false);
+    let refused = chain.fails(&["x402", "fetch", "--agent", &cfg, &loose]);
+    assert!(refused.contains("option 0: Circle Gateway's batched settlement"), "{refused}");
+    let unnamed = x402_server_with(chain.url.clone(), usdc.clone(), 250_000, settle.clone(), 3600, vec![offer(json!({}))], false);
+    let paid = chain.ok(&["x402", "fetch", "--agent", &cfg, &unnamed]);
+    assert!(paid.contains("paid content"), "{paid}");
+    assert!(paid.contains("the offer names no complete signing domain: the authorization is signed in the token's own (0x"), "{paid}");
+    assert_eq!(payee_balance(), U256::from(1_000_000));
 }
 
 // ---------------------------------------------------------------- trading
@@ -4252,7 +4265,7 @@ fn sponsored_and_bundled() {
     for (mode, expected) in [
         (FakeBundler::InflatedPreVerification, "the bundler's preVerificationGas 50000000 is above"),
         (FakeBundler::Overpriced, "the bundler's maxPriorityFeePerGas"),
-        (FakeBundler::OverpricedFloor, "the bundler's maxFeePerGas after its fee floor"),
+        (FakeBundler::OverpricedFloor, "the bundler's maxPriorityFeePerGas floor 1000000000000000000000000000 is above"),
         (FakeBundler::Oversized, "the bundler's verificationGasLimit 340282366920938463463374607431768211456 is above"),
     ] {
         let hostile = fake_bundler_with(chain.url.clone(), chain.addr("entryPoint"), mode);
@@ -4293,7 +4306,7 @@ fn sponsored_and_bundled() {
     // too (#275's review)
     let named = fake_bundler_with(chain.url.clone(), chain.addr("entryPoint"), FakeBundler::HighFeeFloor);
     let said = chain.fails(&["demo", "--agent", &cfg, "--bundler", &named]);
-    assert!(said.contains("the bundler's maxFeePerGas after its fee floor") && said.contains("refusing to sign it"), "{said}");
+    assert!(said.contains("the bundler's maxPriorityFeePerGas floor") && said.contains("refusing to sign it"), "{said}");
     let named = fake_bundler_with(chain.url.clone(), chain.addr("entryPoint"), FakeBundler::HighFeeFloor);
     let repriced = chain.ok(&["demo", "--agent", &floored, "--bundler", &named]);
     assert!(repriced.contains("bundlerFeeFloorWei in the agent config"), "{repriced}");
