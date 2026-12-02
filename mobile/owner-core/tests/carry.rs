@@ -23,6 +23,8 @@ const SIGNER: Address = address!("5000000000000000000000000000000000000005");
 const EARLIER: Address = address!("6000000000000000000000000000000000000006");
 const NOW: u64 = 1_800_000_000;
 const OLD: [u8; 4] = [0x6f, 0x6c, 0x64, 0x31];
+/// The code hash this build knows for `POLICY` as a predecessor
+const KNOWN_CODE: B256 = B256::repeat_byte(0xc0);
 const NEW: [u8; 4] = [0x6e, 0x65, 0x77, 0x31];
 
 fn key(n: u8) -> PublicKey {
@@ -50,7 +52,7 @@ fn facts() -> Facts {
         shape_policy_modules: vec![POLICY],
         guardian_policy_modules: vec![POLICY],
         face_policy_modules: vec![POLICY],
-        carry_policy_modules: vec![POLICY],
+        carry_policy_modules: BTreeMap::from([(POLICY, Some(KNOWN_CODE))]),
         ..Facts::default()
     }
 }
@@ -69,7 +71,7 @@ fn params() -> PolicyParams {
 }
 
 fn carry_of(policy: Address) -> Carry {
-    Carry { policy, code_hash: B256::repeat_byte(0xc0), id: B256::right_padding_from(&OLD), epoch: 3 }
+    Carry { policy, code_hash: KNOWN_CODE, id: B256::right_padding_from(&OLD), epoch: 3 }
 }
 
 fn carrying(predecessor: &Carry) -> Bytes {
@@ -119,7 +121,7 @@ fn place(f: &Facts) -> MandatePlace {
         ids_enforced: true,
         shapes_enforced: true,
         face_enforced: true,
-        carry_enforced: f.carry_policy_modules.contains(&POLICY),
+        carry_enforced: f.carry_policy_modules.contains_key(&POLICY),
     }
 }
 
@@ -141,7 +143,9 @@ fn a_continued_mandate_is_shown_with_its_predecessor() {
     assert!(!matches!(r.verdict, Verdict::Refuse(_)), "{:?}", r.verdict);
     let t = r.text();
     assert!(
-        t.contains("Continues: permission 0x6f6c6431 on 0x4000000000000000000000000000000000000004 — AgentPolicy (verified in this build), its installation 3, which must have ended"),
+        t.contains(&format!(
+            "Continues: permission 0x6f6c6431 on 0x4000000000000000000000000000000000000004 — AgentPolicy (verified in this build) (code hash {KNOWN_CODE}, the one this build knows), its installation 3, which must have ended"
+        )),
         "{t}"
     );
     assert!(t.contains("Each count is cut to its budget here"), "{t}");
@@ -213,6 +217,33 @@ fn no_deployed_instance_takes_the_form_yet() {
     #[cfg(feature = "test-chains")]
     {
         let local = owner_core::facts::for_chain(31337);
-        assert_eq!(local.carry_policy_modules, local.policy_modules);
+        assert_eq!(local.carry_policy_modules.keys().copied().collect::<Vec<_>>(), local.policy_modules);
+        // its code is the CLI's fixtures: the build holds no hash for it
+        assert!(local.carry_policy_modules.values().all(Option::is_none));
     }
 }
+
+/// The code hash the owner pins for the predecessor must be the one this
+/// build knows for that policy (#304): the policy refuses any other at
+/// install, and the review says so first. (House rule 2: without the
+/// comparison, a mandate pinning another hash is shown.)
+#[test]
+fn refused_for_a_predecessor_pinned_at_another_code() {
+    let mut other = carry_of(POLICY);
+    other.code_hash = B256::repeat_byte(0xc1);
+    let r = open_install(carrying(&other), &facts());
+    refused(&r, &format!("pins the code hash {} for the policy", other.code_hash));
+    refused(&r, &format!("whose code this build knows as {KNOWN_CODE}"));
+}
+
+/// On the local test chain of a development build the hash is not held,
+/// and the row says that it was not checked.
+#[test]
+fn a_development_build_says_the_hash_was_not_checked() {
+    let mut dev = facts();
+    dev.carry_policy_modules.insert(POLICY, None);
+    let r = open_install(carrying(&carry_of(POLICY)), &dev);
+    assert!(!matches!(r.verdict, Verdict::Refuse(_)), "{:?}", r.verdict);
+    assert!(r.text().contains(&format!("(code hash {KNOWN_CODE}, not checked: a development build on the local test chain)")), "{}", r.text());
+}
+

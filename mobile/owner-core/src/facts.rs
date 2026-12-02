@@ -151,11 +151,12 @@ const SHAPE_POLICIES: &[Address] = &[CURRENT_POLICY];
 const GUARDIAN_POLICIES: &[Address] = &[CURRENT_POLICY];
 const FACE_POLICIES: &[Address] = &[CURRENT_POLICY];
 /// The instances that take the eighteen-word form and answer for an ended
-/// installation's counts (#287): none deployed yet. The next redeploy adds
-/// its instance here; until then a mandate that continues an installation
+/// installation's counts (#287), each with its runtime code hash on chain,
+/// which a mandate must pin for it (#304): none deployed yet. The next
+/// redeploy adds its instance here; until then a mandate that continues an installation
 /// is refused on these chains, and the CLI sends none (the deployed policy
 /// has no `spentBefore`).
-const CARRY_POLICIES: &[Address] = &[];
+const CARRY_POLICIES: &[(Address, B256)] = &[];
 
 /// The venues this build knows, each by its decoder's address and code. CoW Swap:
 /// the decoder built from `contracts/src/venues/CowSwapDecoder.sol` at
@@ -449,8 +450,8 @@ fn from_deployments(json: &str, chain_id: u64, canonical: bool) -> Facts {
                 if FACE_POLICIES.contains(&addr) {
                     f.face_policy_modules.push(addr);
                 }
-                if CARRY_POLICIES.contains(&addr) {
-                    f.carry_policy_modules.push(addr);
+                if let Some((_, hash)) = CARRY_POLICIES.iter().find(|(a, _)| *a == addr) {
+                    f.carry_policy_modules.insert(addr, Some(*hash));
                 }
                 // The local test chain runs this build's contracts at these addresses
                 // (the CLI's fixtures, held to the build by scripts/test-fixtures.py):
@@ -463,12 +464,13 @@ fn from_deployments(json: &str, chain_id: u64, canonical: bool) -> Facts {
                         &mut f.shape_policy_modules,
                         &mut f.guardian_policy_modules,
                         &mut f.face_policy_modules,
-                        &mut f.carry_policy_modules,
                     ] {
                         if !list.contains(&addr) {
                             list.push(addr);
                         }
                     }
+                    // its code is the CLI's fixtures, whose hash this build does not hold (#304)
+                    f.carry_policy_modules.entry(addr).or_insert(None);
                 }
             }
             "p256Signer" => f.signer_modules.push(addr),

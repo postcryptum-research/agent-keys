@@ -553,6 +553,14 @@ contract PolicyInstall {
         if (before.period != c.period) return;
         NativeFacePin memory face = PolicyStorage.store().nativeFaces[m][msg.sender];
         if (before.face == face.token && before.shift == face.shift) {
+            // A window no operation can reach under this period would refuse
+            // every operation for good: `_enterPeriod` takes no earlier index,
+            // and none whose last second, `seen * period - 1`, passes 48 bits
+            // (#301). One that is reachable but far ahead refuses until then;
+            // the contract cannot tell it from the clock at install (enable
+            // mode runs in validation), and the phone's check of the
+            // predecessor's code hash is what keeps it out (#304).
+            if (uint256(before.seen) * c.period > type(uint48).max) revert InvalidConfig();
             c.spent = before.spent < c.budget ? before.spent : c.budget;
             c.periodSeen = before.seen;
         }

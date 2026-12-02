@@ -335,7 +335,10 @@ canonical encodings only [V source].
     nothing and is refused (`test_refusesAnotherAccountsInstallation`).
   - What is carried: under the same `period` only, since a count is of a
     window, the native count and the window it counts for (with the same
-    native face only, since it holds the face's charges), and the count of
+    native face only, since it holds the face's charges; a window no
+    operation could reach under the period, `seen * period` past 48 bits,
+    refuses the install, since it would refuse every operation for good,
+    #301), and the count of
     each token and each id the new mandate limits, with its window. Each
     count is cut to the new budget. Limits, allow-list, payee lists, venues,
     judges and guardian are not carried: they are what the owner signs
@@ -362,6 +365,15 @@ canonical encodings only [V source].
     same batch); `--no-carry` starts from zero. The phone's review shows
     the predecessor ([`AGENT_CONFIG.md`](AGENT_CONFIG.md),
     [`MOBILE_OWNER_DESIGN.md`](MOBILE_OWNER_DESIGN.md)).
+  - A window that is reachable but far ahead would refuse every operation
+    until it comes. The contract cannot tell it from the clock at install
+    (under Kernel's enable mode the install runs in validation, where the
+    clock is not read), and an honest predecessor never answers one: the
+    EntryPoint took its operations only inside their windows. What keeps a
+    dishonest one out is the phone's review, which accepts as a predecessor
+    only a policy its build knows, at the code hash it knows (#304). Should
+    one slip through, nothing is spent: an uninstall and a plain reinstall
+    recover the mandate.
   - Same policy, same id: the id's `Config` holds the old counts until this
     install writes it, so the predecessor is asked before anything is
     written (`test_carriesTheCountsOnTheSamePolicyAndId`).
