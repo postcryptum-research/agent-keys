@@ -838,16 +838,21 @@ are not decoded and fall under the rule below. An external call the core cannot 
   whose spent amounts the new installation starts from. The review reads
   the form as the policy installs it, and refuses it on a policy module not
   known to take it, for a predecessor its build does not know as a policy
-  that answers for an ended installation's counts, and for a word out of
-  its width (owner-core `tests/carry.rs`). It shows "Continues: permission
-  `<id>` on `<policy>`, its installation `<n>`, which must have ended …:
+  that answers for an ended installation's counts, for a code hash other
+  than the one its build knows for that policy (the policy refuses it at
+  install, #304), and for a word out of its width (owner-core
+  `tests/carry.rs`). It shows "Continues: permission `<id>` on `<policy>`
+  (code hash `<hash>`, the one this build knows), its installation `<n>`,
+  which must have ended …:
   this mandate starts from what that one spent …; otherwise from zero.
   Each count is cut to its budget here." A carried count can only refuse
   more than a fresh start, so the row is not emphasised. The policies a
   build knows to take the form are a table in `facts.rs`
-  (`CARRY_POLICIES`): empty until the next redeploy, so on the public test
-  networks the review refuses the form, and the CLI sends none there. A
-  development build knows the local test chain's policy.
+  (`CARRY_POLICIES`), each with its runtime code hash: empty until the next
+  redeploy, so on the public test networks the review refuses the form,
+  and the CLI sends none there. A development build knows the local test
+  chain's policy without its hash (its code is the CLI's fixtures), and
+  its row says the hash was not checked.
 - **The guardian (#251, decision 2).** On a policy the build knows to have
   a guardian per mandate, a root operation's `setGuardian(id, guardian)`
   and `pause(account, id, module, paused)` to it are read, in their

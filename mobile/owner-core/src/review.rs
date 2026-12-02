@@ -124,8 +124,11 @@ pub struct Facts {
     pub face_policy_modules: Vec<Address>,
     /// The policy modules that take the eighteen-word form and answer for an
     /// ended installation's counts (#287): a mandate installed on one may
-    /// continue an installation on one.
-    pub carry_policy_modules: Vec<Address>,
+    /// continue an installation on one. Each with the code hash it has on
+    /// chain, which a mandate must pin for it (#304); `None` only on the
+    /// local test chain of a development build, whose policy is the CLI's
+    /// fixtures and whose hash this build does not hold.
+    pub carry_policy_modules: BTreeMap<Address, Option<B256>>,
 }
 
 /// A shape judge the build knows (#251): its code, and the selectors it
@@ -1396,7 +1399,7 @@ fn permission_rows(b: &mut Builder<'_>, s: usize, vdata: &[u8], acct: &EnrolledA
                 ids_enforced: b.facts.id_policy_modules.contains(&module),
                 shapes_enforced: b.facts.shape_policy_modules.contains(&module),
                 face_enforced: b.facts.face_policy_modules.contains(&module),
-                carry_enforced: b.facts.carry_policy_modules.contains(&module),
+                carry_enforced: b.facts.carry_policy_modules.contains_key(&module),
             };
             let b = &*b;
             mandate_terms(&p[22..], &place, &|a| b.name(a))?
@@ -1471,17 +1474,30 @@ fn permission_rows(b: &mut Builder<'_>, s: usize, vdata: &[u8], acct: &EnrolledA
             // Only a policy this build knows to answer for an ended
             // installation's counts: the install asks it for them, and an
             // answer can only refuse more, but the screen names where it came from
-            if !b.facts.carry_policy_modules.contains(&c.policy) {
+            let Some(known) = b.facts.carry_policy_modules.get(&c.policy).copied() else {
                 return Err(format!(
                     "this mandate continues an installation on {}, which this build does not know as a policy that answers for its spent amounts; refused",
                     c.policy.to_checksum(None)
                 ));
-            }
+            };
+            // The code the owner pins by signing (#304): the policy refuses the
+            // install for any other, and the screen says so first
+            let code = match known {
+                Some(hash) if hash != c.code_hash => {
+                    return Err(format!(
+                        "this mandate pins the code hash {} for the policy {} it continues, whose code this build knows as {hash}: the policy would refuse the install; refused",
+                        c.code_hash,
+                        c.policy.to_checksum(None)
+                    ));
+                }
+                Some(_) => format!("code hash {}, the one this build knows", c.code_hash),
+                None => format!("code hash {}, not checked: a development build on the local test chain", c.code_hash),
+            };
             b.row(
                 s,
                 "Continues",
                 format!(
-                    "permission {} on {}, its installation {}, which must have ended (uninstalled before this install, as a rotation does): this mandate starts from what that one spent, the native budget and each token and token id limited here, where the budgets renew alike (and for the native budget, where the native token's ERC-20 face is the same); otherwise from zero. Each count is cut to its budget here",
+                    "permission {} on {} ({code}), its installation {}, which must have ended (uninstalled before this install, as a rotation does): this mandate starts from what that one spent, the native budget and each token and token id limited here, where the budgets renew alike (and for the native budget, where the native token's ERC-20 face is the same); otherwise from zero. Each count is cut to its budget here",
                     permission_id_text(c.id),
                     b.name(c.policy),
                     c.epoch
@@ -2366,7 +2382,7 @@ mod tests {
             shape_judges: BTreeMap::new(),
             guardian_policy_modules: vec![],
             face_policy_modules: vec![],
-            carry_policy_modules: vec![],
+            carry_policy_modules: BTreeMap::new(),
         }
     }
 

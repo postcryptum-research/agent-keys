@@ -105,7 +105,7 @@ from validation, all eight fail [V 2026-12-01].
 the policy's own interface, as the model above does: a predecessor
 installed, spent in a period and uninstalled, and a new installation that
 names it, on another policy or on the same one under the same id.
-Nineteen tests:
+Twenty-two tests:
 
 - **What is carried:** the native, token and id counts and the window they
   count for, to the wei of the remainder, and a later window starts every
@@ -120,15 +120,22 @@ Nineteen tests:
   installation; a predecessor that is not the pinned code, or has none; a
   predecessor's address or epoch word out of its width; an answer that is
   not a policy's: one word, six words (which `abi.decode` alone would take),
-  a revert, and a revert whose data has an answer's length. The views
-  answer for ended installations only.
+  a revert, and a revert whose data has an answer's length; a window no
+  operation could reach under the period (#301: the last reachable one
+  installs and accepts, the one after it is refused), and one that starts
+  at or after the mandate's own end (the one before it installs and
+  accepts). The views answer for
+  ended installations only.
 - **The property**, whatever a predecessor answers:
   `testFuzz_aCarryNeverAcceptsWhatAPlainInstallRefuses` gives two accounts
   the same mandate, one plainly and one with a predecessor answering the
   fuzzed counts and windows, under the same period or another, then eight
   operations of the three kinds about the limits. The plain account is
   given the operations the carrying one accepted, so their histories stay
-  the same, and must accept each.
+  the same, and must accept each (an answer the install refuses accepts
+  nothing). `testFuzz_aCarryWithRoomStillAccepts` holds the other side
+  (#301): a carry whose window is no later than the current one and whose
+  count leaves room still accepts a transfer within the room.
 
 **Each rule broken alone** (house rule 2), by hand on 2026-12-01, and the
 tests that failed (the last three rows are the review's of #296, which no
@@ -144,6 +151,8 @@ break applied to a copy, then the sources restored]:
 | a token's or an id's carried count not cut to the new budget | `test_cutsTokenAndIdCountsToTheNewBudgets` (`60000000 != 50000000`) |
 | `_ask` without its length check | `test_refusesAnAnswerLongerThanAsked` |
 | `_ask` without its check of the call's success | `test_refusesARevertThatHasAnAnswersLength` |
+| `_carryOver` without its check that the carried window is reachable (#301) | `test_refusesAWindowNoOperationCanReach` |
+| `_carryOver` without its check against the mandate's end, or with it one window late (`>`) | `test_refusesAWindowAfterTheMandatesEnd` |
 
 The last two are the two halves of "the predecessor has ended". Naming
 the epoch now in force is refused by the epoch check alone, so

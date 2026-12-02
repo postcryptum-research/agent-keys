@@ -536,6 +536,58 @@ contract CarryOverTest is Test {
         first.spentBefore(address(account), OLD, 1);
     }
 
+    /// A window no operation can reach under the new period is refused at
+    /// install (#301): with it carried, every operation would be refused for
+    /// good. The last window that is reachable installs, and an operation
+    /// that names it is accepted; the one after it is refused.
+    function test_refusesAWindowNoOperationCanReach() public {
+        AnsweringPredecessor answering = new AnsweringPredecessor();
+        Mandate18 memory m = _mandate(DAY, BUDGET);
+        // valid to the end of the 48-bit clock, so the last window is within the mandate's own
+        m.validUntil = type(uint48).max - 1;
+        m.carry = AgentPolicy.Predecessor(address(answering), address(answering).codehash, OLD, 0);
+        answering.set(DAY, 0, type(uint48).max, 0, 0);
+        assertFalse(_installs(first, NEW, _as18(m)));
+        uint48 last = uint48(uint256(type(uint48).max) / DAY);
+        answering.set(DAY, 0, last + 1, 0, 0);
+        assertFalse(_installs(first, NEW, _as18(m)));
+        answering.set(DAY, 0, last, 0, 0);
+        assertTrue(_installs(first, NEW, _as18(m)));
+        assertTrue(_accepts(account, first, NEW, _native(last - 1, 1)));
+    }
+
+    /// A window that starts at or after the mandate's last second is refused
+    /// at install too: each window is cut to `validUntil`, so no operation
+    /// could pass. The mandate here ends at 30,000 days: the window that
+    /// starts there is refused, the one before it installs and accepts.
+    function test_refusesAWindowAfterTheMandatesEnd() public {
+        AnsweringPredecessor answering = new AnsweringPredecessor();
+        Mandate18 memory m = _mandate(DAY, BUDGET);
+        m.carry = AgentPolicy.Predecessor(address(answering), address(answering).codehash, OLD, 0);
+        uint48 atTheEnd = uint48(UNTIL / DAY) + 1;
+        answering.set(DAY, 0, atTheEnd, 0, 0);
+        assertFalse(_installs(first, NEW, _as18(m)));
+        answering.set(DAY, 0, atTheEnd - 1, 0, 0);
+        assertTrue(_installs(first, NEW, _as18(m)));
+        assertTrue(_accepts(account, first, NEW, _native(atTheEnd - 2, 1)));
+    }
+
+    /// A carry with budget left still accepts in the current period: whatever
+    /// window up to the current one the predecessor answers, and whatever
+    /// count leaves room, a transfer within the room passes (#301).
+    function testFuzz_aCarryWithRoomStillAccepts(uint48 seen, uint128 spent, uint256 amount) public {
+        seen = uint48(bound(seen, 0, W + 1));
+        spent = uint128(bound(spent, 0, BUDGET - 1));
+        uint256 room = BUDGET - spent < CAP ? BUDGET - spent : CAP;
+        amount = bound(amount, 1, room);
+        AnsweringPredecessor answering = new AnsweringPredecessor();
+        answering.set(DAY, spent, seen, 0, 0);
+        Mandate18 memory m = _mandate(DAY, BUDGET);
+        m.carry = AgentPolicy.Predecessor(address(answering), address(answering).codehash, OLD, 0);
+        _install(first, NEW, _as18(m));
+        assertTrue(_accepts(account, first, NEW, _native(W, amount)));
+    }
+
     // --- the property ---
 
     /// Whatever a predecessor answers, the installation that carries it
@@ -559,7 +611,8 @@ contract CarryOverTest is Test {
         plain.install(first, abi.encodePacked(NEW, _as11(_mandate(DAY, BUDGET))));
         Mandate18 memory m = _mandate(DAY, BUDGET);
         m.carry = AgentPolicy.Predecessor(address(answering), address(answering).codehash, OLD, 0);
-        account.install(first, abi.encodePacked(NEW, _as18(m)));
+        // an answer the install refuses (a window out of reach, #301) accepts nothing at all
+        if (!_installs(first, NEW, _as18(m))) return;
         for (uint256 i; i < 8; i++) {
             seed = uint256(keccak256(abi.encode(seed, i)));
             // a period about W, a kind, an amount about the limits
