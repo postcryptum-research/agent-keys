@@ -59,7 +59,9 @@ rotation or a revoke on the source chain, the bridged funds sit under the
 root key of creation time, and the first mandate is live there with fresh
 budgets: the first agent key alone can deploy the account there and act in
 it. The loss is bounded by what the source chain's token limit lets the
-agent bridge in a period. The account below had its root handed to a phone
+agent bridge in a period [I, for the creation-time root and first mandate:
+read from what the creation data holds; no test creates a counterpart
+after a change]. The account below had its root handed to a phone
 after it was created, so this is its case. Whether a bridge recipe should
 be offered at all for an account whose root or mandate has changed since
 its creation is an open question for the owner
