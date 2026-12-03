@@ -6,6 +6,7 @@ import {AgentPolicy} from "../src/AgentPolicy.sol";
 import {CallRulesDecoder} from "../src/venues/CallRulesDecoder.sol";
 import {Execution} from "kernel/src/types/Structs.sol";
 import {PermissionId} from "kernel/src/types/Types.sol";
+import {Vm} from "forge-std/Vm.sol";
 
 /// More recipes of `docs/DAPPS.md`, each run against the protocol's own
 /// code on a fork of Ethereum (issue #80): the rows that were written down
@@ -63,6 +64,24 @@ abstract contract AllowListOnEthereum is AllowListRecipe {
 
     function _refused(address target, uint256 value, bytes memory data) internal {
         _expectRefused(_agentOpWith(AGENT, ID, target, value, data));
+    }
+
+    /// As `_do`, and the call went through. `handleOps` does not revert when
+    /// the account's call fails, so the EntryPoint's own report of the
+    /// operation is read (#283).
+    function _doThrough(address target, uint256 value, bytes memory data) internal {
+        vm.recordLogs();
+        _do(target, value, data);
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        bytes32 topic = keccak256("UserOperationEvent(bytes32,address,address,uint256,bool,uint256,uint256)");
+        uint256 seen;
+        for (uint256 i; i < logs.length; i++) {
+            if (logs[i].emitter != address(entryPoint) || logs[i].topics[0] != topic) continue;
+            (, bool success,,) = abi.decode(logs[i].data, (uint256, bool, uint256, uint256));
+            assertTrue(success, "the operation's execution went through");
+            seen++;
+        }
+        assertEq(seen, 1, "one operation, reported once");
     }
 
     /// The allowance, the call that pulls, the allowance taken back.
@@ -354,7 +373,8 @@ contract SkyEndedFarmRecipeTest is AllowListOnEthereum {
         _doPulling(USDS, FARM, 100 ether, FARM, abi.encodeWithSelector(bytes4(0xa694fc3a), 100 ether));
         assertEq(_bal(FARM, acct), 100 ether, "the stake is the account's");
         vm.warp(block.timestamp + 10 minutes);
-        _do(FARM, 0, abi.encodeWithSelector(bytes4(0x3d18b912)));
+        // the claim itself goes through: a reverted claim would leave the same balance
+        _doThrough(FARM, 0, abi.encodeWithSelector(bytes4(0x3d18b912)));
         assertEq(_bal(REWARD, acct), 0, "nothing is paid");
         _do(FARM, 0, abi.encodeWithSelector(bytes4(0xe9fad8ee)));
         assertEq(_bal(FARM, acct), 0);
@@ -787,6 +807,7 @@ abstract contract VaultByRules is RulesOnEthereum {
         // for somebody else, and to somebody else
         _expectRefused(_call(abi.encodeWithSelector(DEPOSIT, 10 * unit, other)));
         _expectRefused(_call(abi.encodeWithSelector(REDEEM, shares, other, acct)));
+        _expectRefused(_call(abi.encodeWithSelector(WITHDRAW, unit, other, acct)));
         // with an owner other than the account
         _expectRefused(_call(abi.encodeWithSelector(REDEEM, shares, acct, other)));
         _expectRefused(_call(abi.encodeWithSelector(WITHDRAW, unit, acct, other)));

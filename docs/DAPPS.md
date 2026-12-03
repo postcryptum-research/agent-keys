@@ -156,7 +156,9 @@ calls: the allowance, the call, the allowance taken back.]
   that day, and there the same calls go through and pay nothing [V
   `SkyEndedFarmRecipeTest`, on a fork of Ethereum on 2026-12-01: the
   period ended on 2026-01-26 14:00:35 UTC; a stake, a claim and an exit go
-  through, everything staked comes back, and no SKY is paid].
+  through, everything staked comes back, and no SKY is paid; since
+  2026-12-03 the claim is held by the EntryPoint's own report of the
+  operation, since a reverted claim would leave the same balance].
 - **Curve's 3pool** (`0xbEbc44782C7dB0a1A60Cb6fe97d0b483032FF1C7`): an
   exchange of DAI for USDC, liquidity added and removed, each to the
   account.
@@ -493,8 +495,9 @@ each also with what the rules refuse].
 - **Two more ERC-4626 vaults** by the three rules of sDAI above: a
   MetaMorpho vault (`0xBEEF01735c132Ada46AA9aA4c54623cAA92A64CB`, USDC) and
   Sky's savings vault (`0xa3931d71877C0E7a3148CB7Eb4463524FEc27fbD`, USDS).
-  For these and the three vaults below, a foreign receiver and a foreign
-  owner are each refused (the owner since 2026-12-01).
+  For these and the three vaults below, a foreign receiver (of a deposit,
+  a redeem and a withdrawal) and a foreign owner are each refused (the
+  owner since 2026-12-01, the withdrawal's receiver since 2026-12-03).
 - **Lido's withdrawal queue** (`0x889edC2eDab5f40e902b864aD4d7AdE8E412F9B1`):
   `requestWithdrawals(amounts, owner)` with the request held to the account
   and the list to one amount, charged in stETH. The queue gives the request
@@ -511,8 +514,8 @@ each also with what the rules refuse].
   the gas for the other side and no extra data; the amount charged. As
   with CCTP above, that address on Base is the account as it was created:
   its first root key and its first mandate, whatever changed since on
-  Ethereum. The test sees the token locked in the bridge on Ethereum; the
-  mint on Base was not run.
+  Ethereum [I, as for CCTP above]. The test sees the token locked in the
+  bridge on Ethereum; the mint on Base was not run.
 
 ```json
 {"selector": "0x540abf73", "words": [{"is": "<token here>"}, {"is": "<token on Base>"}, "account",
@@ -684,7 +687,7 @@ was created ([`TRADING_WALKTHROUGH.md`](TRADING_WALKTHROUGH.md), step 4).
 An account created on Base Sepolia from it starts with that first owner
 key as root and the first mandate live for the first agent key: the USDC
 there is under the creation-time root, not the phone's key that is root on
-Sepolia now ([above](#with-a-rule-for-each-argument-deployed-for-two-contracts-and-run-on-sepolia)).
+Sepolia now [I: no account was created on Base Sepolia from it] ([above](#with-a-rule-for-each-argument-deployed-for-two-contracts-and-run-on-sepolia)).
 
 **The mandate's counters afterwards** [V `permission show`]: WETH 0.0006 of
 0.001, USDC 5 of 10, LINK 100 of 300, and 0.000111 ETH of gas against the
