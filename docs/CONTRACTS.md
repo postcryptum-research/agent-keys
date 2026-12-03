@@ -1409,6 +1409,10 @@ and a value:
 
 Every word has a rule: a word left to the agent is written down as `ANY`,
 so the owner's screen can show it as such. At most one word is charged.
+A function with no charged word charges nothing, and its calls count
+against no budget: the owner's screen says so in bold under that function
+("Charged: nothing") and the verdict carries a warning for the venue (#282;
+`mobile/owner-core/tests/rules_charge.rs`).
 
 **Rules of `judge`** [V source; V `contracts/test/CallRules.t.sol`, and
 `PoolForkTest` there against Aave V3's pool

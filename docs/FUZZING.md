@@ -567,6 +567,13 @@ the venue's allowance; a free word in bold and as a warning; how a word is
 shown; which reader a venue of rules gets; what the allowance row says it
 is for), and each is found by the core's tests.
 
+The row and the warning for a function that charges no token (#282) were
+broken three ways, one at a time: the warning not raised, the row not
+shown, a charged function treated as one that charges nothing. Each is
+found by `mobile/owner-core/tests/rules_charge.rs` alone and by the
+review's own tests [V 2026-12-03, `cargo test --features ffi,test-chains`
+under each break].
+
 **What it does not cover.** The decoder reads words and not the protocol:
 that a rule list is the right one for a function is the owner's reading of
 that protocol, and each recipe in `docs/DAPPS.md` is held by a test of its
