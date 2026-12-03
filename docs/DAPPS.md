@@ -617,7 +617,10 @@ agent-signer order call --agent agent.json --data <calldata of the supply>
 The owner's screen then reads, for the supply: the first argument exactly
 the asset, the second an amount charged to the asset's budget, the third
 this account, the fourth exactly 0; and for the withdrawal's amount, in
-bold, "anything — the agent picks it", with a warning.
+bold, "anything — the agent picks it", with a warning. The withdrawal
+charges no token, so the screen also says under it, in bold, "Charged:
+nothing — this call counts against no budget", with a warning of its own
+(#282).
 
 **Deployed for two contracts on each test network on 2026-11-27:** Aave
 V3's pool and CCTP's messenger, on Sepolia and on Base Sepolia; the phone's

@@ -1777,7 +1777,10 @@ fn word_shown(b: &Builder<'_>, v: U256) -> String {
 /// agent may call there, and every argument word with its rule. A word the
 /// agent may choose is shown in bold and counted as a warning. A charged
 /// word's token is one the mandate limits and lists no payees for, as at
-/// every venue: the policy charges no other.
+/// every venue: the policy charges no other. A function with no charged
+/// word is shown as charged nothing, in bold, and counted as a warning
+/// (#282): its calls count against no budget, so the owner has to see that
+/// the mandate does not bound how often or how much the agent calls it.
 fn rules_rows(
     b: &mut Builder<'_>,
     s: usize,
@@ -1790,7 +1793,7 @@ fn rules_rows(
     use crate::kernel::WordRule;
     b.row(s, "Calls at", format!("{} (decoder {} verified in this build)", venue.name, decoder.to_checksum(None)));
     b.row(s, "A call is", "made by the account itself, at once: only the functions below, with every argument as stated, and no native value");
-    let (mut charges, mut free) = (false, false);
+    let (mut charges, mut free, mut uncharged) = (false, false, false);
     for (selector, words) in &terms.functions {
         let arguments = match words.len() {
             0 => "no arguments".to_string(),
@@ -1798,6 +1801,7 @@ fn rules_rows(
             n => format!("{n} arguments"),
         };
         b.row(s, "May call", format!("{} with {arguments}", selector_name(selector.0)));
+        let mut charged_here = false;
         for (i, rule) in words.iter().enumerate() {
             let label = format!("Argument {}", i.saturating_add(1));
             match rule {
@@ -1819,6 +1823,7 @@ fn rules_rows(
                     }
                     b.sold.push((*token, venue.spender, *budget, venue.name.clone(), venue.kind.noun()));
                     charges = true;
+                    charged_here = true;
                     let token = b.name(*token);
                     b.row(s, label, format!("an amount of {token}, charged to its budget"));
                 }
@@ -1828,9 +1833,16 @@ fn rules_rows(
                 }
             }
         }
+        if !charged_here {
+            uncharged = true;
+            b.bold(s, "Charged", "nothing — this call counts against no budget");
+        }
     }
     if free {
         b.warnings.push(format!("the agent picks some arguments of its calls at {}", venue.name));
+    }
+    if uncharged {
+        b.warnings.push(format!("some calls at {} are charged to no budget", venue.name));
     }
     if charges {
         b.row(s, "A call is charged", "to the budget when it is sent, whether it goes through or not; the charge is not given back, it returns when budgets renew");
@@ -3038,7 +3050,9 @@ mod tests {
         ]);
         let r = open_trading(&trading_params(), &rules_venue(&shapes), vec![shapes.clone()], &f);
         let t = r.text();
-        assert_eq!(r.verdict, Verdict::Sign, "{t}");
+        // none of the three functions charges a token: one warning for the venue (#282)
+        assert_eq!(r.verdict, Verdict::SignWithWarnings(vec!["some calls at Aave V3 pool are charged to no budget".to_string()]), "{t}");
+        assert_eq!(t.matches("! Charged: nothing — this call counts against no budget").count(), 3, "{t}");
         assert!(t.contains("May call: 0x01020304 with no arguments"), "{t}");
         assert!(t.contains("May call: 0x09090909 with 1 argument\n"), "{t}");
         assert!(t.contains("Argument 1: at most 100"), "{t}");
