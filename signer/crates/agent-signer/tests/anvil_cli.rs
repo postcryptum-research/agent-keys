@@ -1372,7 +1372,8 @@ fn path_attacker(laptop_qr: PathBuf, phone_qr: Option<PathBuf>) -> std::thread::
 /// a QR, the (simulated) phone recomputes the hash and signs it, the CLI
 /// verifies the signature and submits. A wrong signature and a refusal both
 /// stop the operation before anything is sent; the agent role is refused.
-/// #303: an unspecified `--listen` (`0.0.0.0`, `::`) would open the pairing
+/// #303: an unspecified `--listen` (`0.0.0.0`, `::`, or the IPv4-mapped
+/// `::ffff:0.0.0.0`) would open the pairing
 /// listener on every interface of the computer, a public one included, while
 /// the code names one address. It is refused before a session opens: no QR is
 /// drawn and nothing is sent. A loopback or private address still opens one
@@ -1388,7 +1389,7 @@ fn the_pairing_listener_never_binds_every_interface() {
     std::fs::write(&cfg_path, serde_json::to_string_pretty(&v).unwrap()).unwrap();
     chain.deploy(&cfg_path);
     let qr_file = chain.dir.join("phone.qr");
-    for listen in ["0.0.0.0:0", "[::]:0"] {
+    for listen in ["0.0.0.0:0", "[::]:0", "[::ffff:0.0.0.0]:0"] {
         let before = chain.rpc("eth_blockNumber", json!([]));
         let err = chain.fails(&[
             "op", "send", "--agent", &cfg_path, "--root", "--target", &counter, "--data", INCREMENT,
@@ -2240,6 +2241,8 @@ fn x402_pay_and_reclaim() {
                                  vec![batched.clone(), other_domain.clone(), permit2.clone()], true);
     let paid = chain.ok(&["x402", "fetch", "--agent", &cfg, &mixed]);
     assert!(paid.contains("paid content"), "{paid}");
+    // the offer paid names its domain: the note for one that names none stays away (#305)
+    assert!(!paid.contains("names no complete signing domain"), "{paid}");
     assert!(paid.contains("passed over an option: Circle Gateway's batched settlement (GatewayWalletBatched)"), "{paid}");
     assert!(paid.contains(r#"passed over an option: its signing domain (name "USD Coin", version "2") is not the token's"#), "{paid}");
     assert!(paid.contains("passed over an option: transfer method permit2"), "{paid}");

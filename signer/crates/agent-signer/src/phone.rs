@@ -427,7 +427,7 @@ fn lan_session<T>(
     let bind = match opts.listen {
         // Every interface, a public one included, while the code names one
         // address: refused before anything binds (#303)
-        Some(addr) if addr.ip().is_unspecified() => return Err(SessionError::Backend(unspecified_listen(addr))),
+        Some(addr) if binds_every_interface(addr.ip()) => return Err(SessionError::Backend(unspecified_listen(addr))),
         Some(addr) => addr,
         None => SocketAddr::new(default_route_ip().ok_or_else(no_network)?, 0),
     };
@@ -617,13 +617,20 @@ fn default_route_ip() -> Option<IpAddr> {
     (!ip.is_loopback() && !ip.is_unspecified()).then_some(ip)
 }
 
-/// Why the phone would refuse a session on `host`, or `None`: it accepts a
-/// private or link-local address only (`is_local_host`, which also keeps
-/// loopback for the laptop's own tests). A VPN that tunnels everything can
-/// make the default route's address the tunnel's.
-/// Why an unspecified `--listen` (`0.0.0.0`, `::`) is refused: it would open
-/// the session on every interface of the computer, a public one included,
-/// while the phone is shown one address (#303).
+/// Whether a listener bound to `ip` is open on every interface: the
+/// unspecified addresses `0.0.0.0` and `::`, and the IPv4-mapped form
+/// `::ffff:0.0.0.0`, which the standard library does not call unspecified and
+/// which binds every IPv4 interface of a dual-stack host.
+fn binds_every_interface(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => v4.is_unspecified(),
+        IpAddr::V6(v6) => v6.is_unspecified() || v6.to_ipv4_mapped().is_some_and(|v4| v4.is_unspecified()),
+    }
+}
+
+/// Why an unspecified `--listen` (`0.0.0.0`, `::`, `::ffff:0.0.0.0`) is
+/// refused: it would open the session on every interface of the computer, a
+/// public one included, while the phone is shown one address (#303).
 fn unspecified_listen(addr: SocketAddr) -> String {
     format!(
         "--listen {addr} would open the session on every interface of this computer, a public one included: \
@@ -631,6 +638,10 @@ fn unspecified_listen(addr: SocketAddr) -> String {
     )
 }
 
+/// Why the phone would refuse a session on `host`, or `None`: it accepts a
+/// private or link-local address only (`is_local_host`, which also keeps
+/// loopback for the laptop's own tests). A VPN that tunnels everything can
+/// make the default route's address the tunnel's.
 fn session_host_refusal(host: IpAddr) -> Option<String> {
     (!owner_core::request::is_local_host(&host.to_string())).then(|| {
         format!(
