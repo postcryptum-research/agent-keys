@@ -204,6 +204,27 @@ one from before, and the app's first line read "owner-core 0.3.10 loaded;
 key tier on this device: secure-enclave". It signed nothing on a test
 network that day: its enrollments are for the local test chain.
 
+## The policy of 2026-12-03 (version 0.4.10, core 0.3.11)
+
+The build knows the current `AgentPolicy`, deployed on 2026-12-03 on Base
+Sepolia and Sepolia and on 2026-12-04 on Arc testnet at
+`0xA093527dD217A4BA397D611F3c3F161358fEEC9c`
+([`docs/DEPLOYMENTS.md`](../../docs/DEPLOYMENTS.md)), with everything the
+build before it knew of the divided policy.
+
+- It is the first policy the build accepts as a predecessor: a mandate
+  that continues an ended installation on it shows "Continues: permission
+  … on … (code hash …, the one this build knows)", and one that pins
+  another code hash for it is refused (#287, #304).
+- At a venue of rules, a function that charges no token is shown in bold,
+  "Charged: nothing — this call counts against no budget", with a warning
+  for the venue (#282).
+- The instance it replaced, `0xB9028D3f62B18c2673e7139D7beCa63Dbd5c9cdF`,
+  is named as superseded, and a mandate for it is refused, as for every
+  superseded instance.
+
+No run of this build is recorded here yet.
+
 ## A chain whose gas token is not ether (version 0.4.7)
 
 The core this app is built on knows Arc testnet (chain 5042002), where the

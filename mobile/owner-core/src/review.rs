@@ -4445,7 +4445,7 @@ mod tests {
     }
 
     /// The venues deployed on 2026-11-27, on Base Sepolia, under the current
-    /// policy of 2026-11-28: a mandate with a swap venue at Uniswap's router,
+    /// policy (#311): a mandate with a swap venue at Uniswap's router,
     /// with 1inch's limit orders, or with rules for Aave's pool or for CCTP's
     /// messenger is shown from the build's facts and can be signed; with
     /// another code for the decoder it is refused, and so it is on the policy
@@ -4454,7 +4454,7 @@ mod tests {
     fn the_venues_deployed_with_the_current_policy_are_read_from_the_build_facts() {
         let f = crate::facts::for_chain(84532);
         let policy = f.trading_policy_modules[0];
-        assert_eq!(policy, address!("B9028D3f62B18c2673e7139D7beCa63Dbd5c9cdF"));
+        assert_eq!(policy, address!("A093527dD217A4BA397D611F3c3F161358fEEC9c"));
         let signer = f.signer_modules[0];
         let usdc = address!("036CbD53842c5426634e7929541eC2318f3dCF7e");
         let weth = address!("4200000000000000000000000000000000000006");
@@ -4545,7 +4545,7 @@ mod tests {
             ),
         ];
         // the instance the current policy replaced: a name, and no module the build reads
-        let replaced = address!("dA16ba0d5C8aC6D5599A444c1e1e3bCD6c97c0C6");
+        let replaced = address!("B9028D3f62B18c2673e7139D7beCa63Dbd5c9cdF");
         for (decoder, config, name, needed) in cases {
             let code = f.venues[&decoder].code_hash;
             let r = show(policy, decoder, code, &config);

@@ -848,9 +848,10 @@ are not decoded and fall under the rule below. An external call the core cannot 
   Each count is cut to its budget here." A carried count can only refuse
   more than a fresh start, so the row is not emphasised. The policies a
   build knows to take the form are a table in `facts.rs`
-  (`CARRY_POLICIES`), each with its runtime code hash: empty until the next
-  redeploy, so on the public test networks the review refuses the form,
-  and the CLI sends none there. A development build knows the local test
+  (`CARRY_POLICIES`), each with its runtime code hash. The policy deployed
+  on 2026-12-03 (on Arc testnet, 2026-12-04) is the first there, with the
+  hash read from the chain; on an earlier build, or for a predecessor on an
+  earlier policy, the review refuses the form. A development build knows the local test
   chain's policy without its hash (its code is the CLI's fixtures), and
   its row says the hash was not checked.
 - **The guardian (#251, decision 2).** On a policy the build knows to have

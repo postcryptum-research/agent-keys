@@ -1,6 +1,6 @@
 [package]
 name = "owner-core"
-version = "0.3.10"
+version = "0.3.11"
 edition = "2021"
 description = "Kernel v3.3 encodings and ERC-4337 hashing shared by agent-signer and the mobile owner apps"
 license = "Apache-2.0"

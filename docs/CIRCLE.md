@@ -26,13 +26,17 @@ are counted in it. As the token
 approvals and signed authorizations move the same balance. A mandate has a
 limit for each door and an owner sets both. The owner's phone names native
 amounts in USDC there and says on a mandate's review that the limits spend
-one balance. On the policy deployed on 2026-11-28 (#251), a mandate can
+one balance. Since the policy deployed on 2026-11-28 (#251), a mandate can
 make it one budget: it names that token as the native token's face
 (`policy.nativeFace`), and what the token's limit charges counts against
 the native limits too, so the native budget bounds the value sent, the gas
 and the token's transfers, payments and orders together
 ([`ARCHITECTURE.md`](ARCHITECTURE.md#one-budget-where-the-native-token-is-an-erc-20-too)). Run on
-Arc testnet on 2026-11-28 (below).
+Arc testnet on 2026-11-28 (below), on the policy instance of that day,
+`0xB9028D3f62B18c2673e7139D7beCa63Dbd5c9cdF`. Every run on this page was
+made on that instance or an earlier one; the instance current since
+2026-12-04, `0xA093527dD217A4BA397D611F3c3F161358fEEC9c`
+([`DEPLOYMENTS.md`](DEPLOYMENTS.md)), has no run recorded here yet.
 
 **A payee list for USDC on Arc covers transfers, not gas.** The list holds
 the token's door: the recipient of a transfer, the spender of an approval,
