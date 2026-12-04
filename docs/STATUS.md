@@ -56,6 +56,13 @@ tx [`0x785332105fd8085d50e542ff9f677eba964399bbc0d71333ddd71fed03e669bb`](https:
   pause of CoW Swap voiding an order the agent had registered
   ([`docs/DAPPS.md`](DAPPS.md)); the mandates of the
   test accounts moved to it ([`docs/REDEPLOY.md`](REDEPLOY.md)).
+  Redeployed on 2026-12-03 (on Arc testnet, 2026-12-04) from commit
+  `db685896acc99c6197cf970369921c4ba6c9011f`, now on `master`: the same
+  division with what the source had gained since (the guards of #282 and
+  #285, the judge's gas bound, the view of who paused a module, the carry
+  of spent amounts at a rotation); 21,695 bytes as deployed
+  ([#311](https://github.com/postcryptum-research/agent-keys/issues/311)).
+  The runs named above were made on the instance of 2026-11-28.
 - Safes — `AgentPolicy` v3 lets the agent drive a Safe its account owns
   (Olas / Jinn service Safes) and still judges the Safe transaction's
   *inner* call, or every leg of a MultiSend batch, against the mandate

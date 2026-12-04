@@ -23,11 +23,11 @@
   "policy": {
     "allow": [
       {
-        "target": "0xB9028D3f62B18c2673e7139D7beCa63Dbd5c9cdF",
+        "target": "0xA093527dD217A4BA397D611F3c3F161358fEEC9c",
         "selector": "0x4993d616"
       },
       {
-        "target": "0xB9028D3f62B18c2673e7139D7beCa63Dbd5c9cdF",
+        "target": "0xA093527dD217A4BA397D611F3c3F161358fEEC9c",
         "selector": "0xf3ea183e"
       }
     ],

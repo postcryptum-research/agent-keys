@@ -21,7 +21,7 @@ commit `0359e51a09c18f1e93902587fc8373c4350668da` builds them, every contract at
 | `P256Validator` | the owner key, as the account's root | Kernel, from the account | `0x9b6f7A83e10F3360af6B34F672c0AC5295f72d63` |
 | `P256RecoveryValidator` | the recovery key, granted only `changeRootValidator` | Kernel, from the account | `0xb7a06e6c7B5cC9852578EF89f38d161C31218047` |
 | `P256Signer` | the agent key, as one Kernel permission | Kernel, from the account | `0xd88d25Ca3e042A28893781935756ee90Bc2d2769` |
-| `AgentPolicy` | the agent's mandate, as that permission's policy | Kernel, from the account; the account, for x402 and orders | `0xB9028D3f62B18c2673e7139D7beCa63Dbd5c9cdF` |
+| `AgentPolicy` | the agent's mandate, as that permission's policy | Kernel, from the account; the account, for x402 and orders | `0xA093527dD217A4BA397D611F3c3F161358fEEC9c` |
 | `P256Point` | the on-curve check (library) | the key modules, at install | none: compiled into them |
 | `SafeNonceAssert` | the replay guard of an agent's Safe transaction | the account, in a batch | `0x29f600cBcdC5221a63bD5c88F4a75E20c5CBe219` |
 | `IShapeJudge` | what a shape judge is to the policy (interface, #251) | the policy; `PolicyInstall` | none: an interface |
@@ -790,11 +790,12 @@ which refuses the operation all the same [I].
   the CLI builds the plain form only; a hook needs those two, not a new
   policy.
 
-**Instances.** The current one, `0xB9028D3f62B18c2673e7139D7beCa63Dbd5c9cdF`,
+**Instances.** The current one, `0xA093527dD217A4BA397D611F3c3F161358fEEC9c`,
 is `agentPolicy` on the three chains: the divided policy (#251), built
-from commit `0359e51a09c18f1e93902587fc8373c4350668da` and deployed on
-2026-11-28, with every rule of this section, its install in
-`PolicyInstall` at `0x4Ff335c1811c6cDfF6CA228f3C438175B2985218` [V
+from commit `db685896acc99c6197cf970369921c4ba6c9011f` and deployed on
+2026-12-03 (on Arc testnet, 2026-12-04), with every rule of this section,
+its install in `PolicyInstall` at
+`0x3c47a6353D173A369436D5b8617D6AC817c86A45` [V
 `contracts/deployments/84532.json`, `contracts/deployments/11155111.json`,
 `contracts/deployments/5042002.json`, `docs/DEPLOYMENTS.md`]. The
 instances it replaced stay recorded, each with the commit named in

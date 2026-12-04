@@ -207,12 +207,17 @@ fn words_out_of_their_widths_are_refused() {
     assert!(err.contains("malformed") || err.contains("policy parameters"), "{err}");
 }
 
-/// The chains this build knows have no instance that answers yet: there the
-/// review refuses the form, and the local test chain's policy takes it.
+/// On the chains this build knows, the deployed policy takes the form and is
+/// the one predecessor the review accepts, with the code hash read from the
+/// chain (#311): a mandate that continues an installation must pin that hash
+/// (#304). The local test chain's policy takes the form too.
 #[test]
-fn no_deployed_instance_takes_the_form_yet() {
+fn the_deployed_policy_takes_the_form_with_its_code_hash() {
+    let code = B256::from(alloy_primitives::hex!("0216e9659b491254189203b180883fbeb70923758f428505aa9e8fe2e4dd73db"));
     for chain in [84532, 11155111, 5042002] {
-        assert!(owner_core::facts::for_chain(chain).carry_policy_modules.is_empty(), "{chain}");
+        let f = owner_core::facts::for_chain(chain);
+        assert_eq!(f.carry_policy_modules.keys().copied().collect::<Vec<_>>(), f.policy_modules, "{chain}");
+        assert_eq!(f.carry_policy_modules.values().copied().collect::<Vec<_>>(), vec![Some(code)], "{chain}");
     }
     #[cfg(feature = "test-chains")]
     {
