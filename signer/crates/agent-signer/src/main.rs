@@ -246,6 +246,14 @@ enum OrderCmd {
         /// The call's calldata, 0x hex: the selector and the arguments.
         #[arg(long)]
         data: Bytes,
+        /// An allowance of a token the call pulls and its rules do not
+        /// charge (a liquidity position's second token),
+        /// `<token>:<spender>:<amount>` in the token's smallest units: the
+        /// operation opens it before the call and takes it back after. The
+        /// mandate must limit the token and let the agent approve it; the
+        /// amount is charged under that token's limit. Repeatable.
+        #[arg(long = "allow")]
+        allowances: Vec<String>,
         /// Let the paymaster pay the gas.
         #[arg(long)]
         sponsored: bool,
@@ -1909,9 +1917,9 @@ async fn run() -> Result<()> {
                 eprintln!("charged to the token's budget: the amount sold; the charge returns when the budget period turns");
                 println!("{}", swapped.json());
             }
-            OrderCmd::Call { agent, venue, data, sponsored } => {
+            OrderCmd::Call { agent, venue, data, allowances, sponsored } => {
                 let s = session(&agent).await?;
-                let called = s.order_call(venue, data, sponsored).await?;
+                let called = s.order_call(venue, data, &allowances, sponsored).await?;
                 eprintln!("called:         tx {} (block {})", called.tx, called.block);
                 if !called.charged.is_zero() {
                     eprintln!("charged to the token's budget: {} of {}; the charge returns when the budget period turns", called.charged, called.token);
