@@ -20,8 +20,11 @@ of an audit (house rules 3 and 9). The contracts here are none of that.
 | `src/HybridValidator.sol` | the owner's side: a Kernel validator |
 | `src/HybridRecoveryValidator.sol` | the same under its own address, for a cold recovery pair with one right: to change the root |
 | `src/HybridSigner.sol` | the agent's side: a permission's signer, beside the policy |
+| `src/HybridMigration.sol` | the owner's one operation that moves an existing account to these modules, on to others, or back |
+| [`MIGRATION.md`](MIGRATION.md) | **how an existing account is moved**: what the owner prepares, the operation, what must not be left behind |
 | `test/StandInCheck.sol` | **a stand-in** for the second scheme, and a faulty check |
-| `test/HybridValidator.t.sol`, `test/HybridAccount.t.sol` | the tests |
+| `test/AccountSetup.sol` | the account as this project creates it today, for the tests |
+| `test/HybridValidator.t.sol`, `test/HybridAccount.t.sol`, `test/HybridMigration.t.sol` | the tests |
 
 ## The mechanism
 
@@ -59,7 +62,14 @@ used.
 
 ## What the tests show
 
-`forge test --evm-version osaka` in this folder: 21 tests [V 2026-12-05].
+`forge test --evm-version osaka` in this folder: 30 tests [V 2026-12-05].
+
+- **The migration.** An account with an owner key, a recovery key and an
+  agent under a mandate, all on P-256, is moved to the hybrid by one
+  operation of its present owner key. The mandate starts from what it had
+  spent. The same step moves the account on to another scheme, and back.
+  Four ways to leave a hole are each shown as the hole they are. The page
+  is [`MIGRATION.md`](MIGRATION.md).
 
 - **The owner's side.** One account, through the EntryPoint and Kernel, is
   moved from `P256Validator` to the hybrid by one operation signed with the
@@ -81,32 +91,36 @@ used.
   arbitrary bytes refused without a revert (fuzzed), a flipped bit refused
   (fuzzed), a faulty second check refused.
 
-Each rule was broken once on purpose and a test caught it, ten breaks [V
-2026-12-05]: the second signature not checked; the P-256 one not checked; any
-second key taken instead of the account's; a second key installed without
-having signed; the validator's install digest not naming the account; a faulty
-check's answer decoded as a bool; the signer's install digest not naming the
-permission, or the account; the P-256 signature alone taken; the recovery pair
-vouching for messages.
+Each rule was broken once on purpose and a test caught it, nineteen breaks [V
+2026-12-05]. Ten in the modules: the second signature not checked; the P-256
+one not checked; any second key taken instead of the account's; a second key
+installed without having signed; the validator's install digest not naming the
+account; a faulty check's answer decoded as a bool; the signer's install
+digest not naming the permission, or the account; the P-256 signature alone
+taken; the recovery pair vouching for messages. Nine in the migration, listed
+in [`MIGRATION.md`](MIGRATION.md).
 
 ## The order on a real account
 
-The owner's key and the recovery key first, and the recovery is not optional:
-a hybrid root with a recovery validator that needs the P-256 key alone is
-bypassed through the recovery, and so it is with every earlier validator left
-installed. The agent's key is bounded by the mandate, so it comes after.
+One operation moves all three keys ([`MIGRATION.md`](MIGRATION.md)). The
+owner's key and the recovery key move together, and the recovery is not
+optional: a hybrid root with a recovery validator that needs the P-256 key
+alone is bypassed through the recovery, and a validator left installed still
+signs messages for the account with the P-256 key alone. The agent's key is
+bounded by the mandate; moving it alone protects only what the mandate
+already bounds.
 
 ## Not built, not measured
 
 - A real second scheme: ML-DSA, which some hardware key stores already offer
   [I, [`docs/POST_QUANTUM.md`](../../docs/POST_QUANTUM.md)], and a hash-based
   candidate beside it. Their cost in gas and in bytes is not measured.
-- The mandate's spent amounts carried across the rotation to the hybrid
-  signer.
+- An account created on the hybrid from its first moment: as built, an
+  account is created as today and then moved ([`MIGRATION.md`](MIGRATION.md)).
 - A validation trace checked under ERC-7562, and whether a bundler takes the
   operation.
 - Messages signed under a permission (x402 authorizations, orders): they are
   checked inside other parties' transactions, so the cost of a second check
   falls on them.
 - The tools: the CLI holds no second key and the phone's review does not know
-  these modules, so it refuses them.
+  these modules, so it refuses them. No tool builds the migration.

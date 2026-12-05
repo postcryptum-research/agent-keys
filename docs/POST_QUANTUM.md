@@ -1,6 +1,6 @@
 # Post-quantum signatures: what we want and what we can do
 
-*Facts as of 2026-12-05 (UTC). Русская версия: [`POST_QUANTUM_ru.md`](POST_QUANTUM_ru.md).*
+*Facts as of 2026-12-05 (UTC); revisions are dated [below](#revisions). Русская версия: [`POST_QUANTUM_ru.md`](POST_QUANTUM_ru.md).*
 
 *Marks: `[V]` the source itself was read on that date; `[I]` taken from a secondary source or from a search, not checked further. The sources are listed at the end.*
 
@@ -47,7 +47,7 @@ We build on those curves. We owe the people who use this code a plain statement 
 
 ## What we promise
 
-This is a voluntary promise by the developers of this project. Nobody requires it of us, and this page reports no work done.
+This is a voluntary promise by the developers of this project. Nobody requires it of us. The work done since is listed under [Revisions](#revisions).
 
 - We will begin work on post-quantum signatures for this project. We begin with a hybrid: the present P-256 signature together with a post-quantum one. Whether it becomes the project's transitional scheme is what the test is for.
 - We will move the project to a post-quantum scheme as soon as it is clear which scheme and how.
@@ -60,6 +60,10 @@ This is a voluntary promise by the developers of this project. Nobody requires i
 - Why the advisory lists the smaller curves, and what the disclosed discoveries are. The three documents do not say.
 - Which scheme Ethereum accounts will use, and when.
 - Which scheme the next generation of chips will accelerate.
+
+## Revisions
+
+- **2026-12-05.** The hybrid test has begun: [`experimental/hybrid/`](../experimental/hybrid/README.md). Built and tested there: the mechanism (the owner's key, the recovery key and the agent's key are each accepted only with both signatures), and the way an owner moves an existing account to it, on to another scheme, and back ([`MIGRATION.md`](../experimental/hybrid/MIGRATION.md)). The second scheme in it is a stand-in: nothing there is post-quantum yet. It is deployed nowhere and no tool installs it `[V]`.
 
 ## Sources
 
