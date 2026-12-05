@@ -137,6 +137,24 @@ contract LeanSphincsTest is Test {
         }
     }
 
+    /// The last comparison: the top tree's root with the key's, the whole of it. A changed
+    /// signature or key seldom gets that far: below the top layer the codeword rule refuses it
+    /// first, and the key is hashed into the digest. So the tests' signer makes a signature under
+    /// a claimed key whose root differs from the tree's own in one bit, with the digest taken over
+    /// the claimed key: every hash fits, every layer has its codeword, and only the comparison
+    /// refuses it. A comparison of part of the root would accept the bits it does not read.
+    function test_check_refusesAKeyWhoseRootIsNotTheTreesOwn() public view {
+        bytes32 seed = keccak256("a key");
+        bytes32 message = keccak256("a message");
+        bytes32 key = signer.publicKey(seed);
+        uint256[4] memory bits = [uint256(0), 7, 64, 127];
+        for (uint256 i; i < bits.length; ++i) {
+            uint256 flip = 1 << bits[i];
+            bytes memory claimed = bytes.concat(key ^ bytes32(flip));
+            assertFalse(check.verify(message, claimed, signer.signUnderAnotherRoot(seed, message, flip)));
+        }
+    }
+
     function test_cost_oneCheck() public {
         string memory file = _case("verify", "verify_valid_known_answer");
         bytes memory publicKey = vm.parseBytes(_field(file, "public_key"));

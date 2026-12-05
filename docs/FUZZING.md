@@ -1049,12 +1049,12 @@ found that the two sides read differently.
 ## The hybrid test (an experiment)
 
 `experimental/hybrid/` is outside the deployable contracts and keeps its
-own record: fifty-three tests, five of them fuzzed (arbitrary bytes as a
+own record: fifty-four tests, five of them fuzzed (arbitrary bytes as a
 signature are refused without a revert; a flipped bit of a signature
 refuses; a flipped bit of an ML-DSA-65 key or signature is refused by two
 verifiers alike; a flipped bit of a hash-based key or signature, and any
-other message, are refused), and thirty-five rules broken once on purpose,
-each caught by a test: twenty-four in the modules and the two checks of real
+other message, are refused), and thirty-eight rules broken once on purpose,
+each caught by a test: twenty-seven in the modules and the two checks of real
 schemes
 ([`experimental/hybrid/README.md`](../experimental/hybrid/README.md)) and
 eleven in the migration of an existing account

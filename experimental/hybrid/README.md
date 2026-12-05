@@ -145,7 +145,7 @@ the call named, on the Osaka rules the folder builds for.
 
 ## What the tests show
 
-`forge test` in this folder: 53 tests [V 2026-12-05].
+`forge test` in this folder: 54 tests [V 2026-12-05].
 
 - **The migration.** An account with an owner key, a recovery key and an
   agent under a mandate, all on P-256, is moved to the hybrid by one
@@ -174,7 +174,9 @@ the call named, on the Osaka rules the folder builds for.
   refuses any flipped bit of the key or the signature, and any other
   message (fuzzed). It refuses a signature whose hashes all fit together
   but whose counter, on one layer, makes no codeword: the rule that keeps a
-  signature from being turned into another. The tests' signer gives the
+  signature from being turned into another. It refuses a signature made
+  under a key whose root differs from the tree's own in one bit, which only
+  the last comparison can refuse. The tests' signer gives the
   specification's known answers. And an account moved to P-256 with the
   hash-based scheme works through the EntryPoint and Kernel: the owner's
   operation, the agent's under its mandate, and the refusals of each half
@@ -197,12 +199,17 @@ the call named, on the Osaka rules the folder builds for.
   arbitrary bytes refused without a revert (fuzzed), a flipped bit refused
   (fuzzed), a faulty second check refused.
 
-Each rule was broken once on purpose and a test caught it, thirty-five breaks
-[V 2026-12-05]. Nine in `LeanSphincsCheck`: the two lengths not held; the
+Each rule was broken once on purpose and a test caught it, thirty-eight breaks
+[V 2026-12-05]. Twelve in `LeanSphincsCheck`: the two lengths not held; the
 digits' sum not checked; the codeword verdict of the bottom layer dropped,
 of the middle one, of the top one; the top tree's root not compared with the
-key's; the message left out of the digest; the randomizer left out of it; a
-FORS leaf's index not the digest's. Five in `MlDsa65Check`: the two lengths not held; any word
+key's, or compared in its last byte only, in its first byte only, or without
+its middle bits; the message left out of the digest; the randomizer left out
+of it; a FORS leaf's index not the digest's. A comparison of part of the
+root is not found by flipping bits: a changed signature seldom gets that far,
+since below the top layer the codeword rule refuses it first. The test for
+it has the signer make a signature under a key whose root differs in one
+bit, and it tries four of the 128 bits. Five in `MlDsa65Check`: the two lengths not held; any word
 but zero taken for a yes; an answer of any length read; the hash left out
 of what the verifier is asked; a verifier without code accepted. Ten in the
 modules: the second signature not checked; the P-256
