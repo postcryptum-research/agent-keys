@@ -20,7 +20,7 @@ Sepolia (11155111). What is deployed where, with every earlier instance:
   or deployed first to a mainnet), a change to a contract's bytecode raises
   its `VERSION` (house rule 9), and only an audited release tag goes to a
   mainnet (house rule 3). How a deployment on a mainnet answers a finding
-  is a matter of its own (#253).
+  is a matter of its own: [`PRODUCTION.md`](PRODUCTION.md).
 
 ## Before the broadcast
 
