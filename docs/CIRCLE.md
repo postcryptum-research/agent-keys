@@ -65,12 +65,15 @@ budgets: the first agent key alone can deploy the account there and act in
 it. The loss is bounded by what the source chain's token limit lets the
 agent bridge in a period [I, for the creation-time root and first mandate:
 read from what the creation data holds; no test creates a counterpart
-after a change]. The account below had its root handed to a phone
-after it was created, so this is its case. Whether a bridge recipe should
-be offered at all for an account whose root or mandate has changed since
-its creation is an open question for the owner
+after a change]. So a bridge recipe is for an account as it was created;
+for an account whose root or mandate has changed since its creation it is
+not offered
 ([#283](https://github.com/postcryptum-research/agent-keys/issues/283);
 [`DAPPS.md`](DAPPS.md#with-a-rule-for-each-argument-deployed-for-two-contracts-and-run-on-sepolia)).
+The account below had its root handed to a phone after it was created, so
+it is such a case: the run was made before this was settled, and it stays
+here as the record of what the mandate holds, not as a recipe to repeat on
+an account that has changed.
 
 ## The account these runs used on Arc testnet
 
