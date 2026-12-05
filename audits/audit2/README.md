@@ -142,7 +142,11 @@ regression in which the former EOA is a module.
 migration read the Safe's modules: while the EOA is an enabled module the
 migration refuses before anything changes hands, in a dry run too, and the
 daemon refuses to boot. Every other module is named for the operator's
-review (`safe-modules: review`). Held by unit tests and, on Safe 1.3.0's
+review (`safe-modules: review`); since patch 0022 of the example a module
+the operator has not stated as reviewed is refused
+([#284](https://github.com/postcryptum-research/agent-keys/issues/284),
+[#250](https://github.com/postcryptum-research/agent-keys/issues/250)).
+Held by unit tests and, on Safe 1.3.0's
 own bytecode on Jinn's snapshot, by
 `test/hermetic/signer-migrate-refusals.test.ts`: the migration refuses and
 the owner is unchanged; after a swap done by hand the former owner still
