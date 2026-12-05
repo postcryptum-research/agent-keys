@@ -72,7 +72,9 @@ cited in [`docs/POST_QUANTUM.md`](../../docs/POST_QUANTUM.md)]`.
 - **`MlDsa65Check`** hands the key, the signature and the 32-byte hash to
   a verifier with the interface proposed for a built-in check (EIP-8355):
   `publicKey ‖ signature ‖ message` in, one word out. If such a check
-  comes, the same contract points at it.
+  comes, the call is the same; the constructor's test that the verifier
+  holds code would have to go, since a built-in check holds none at its
+  address.
 - **The verifier is another party's**, and so is a second one to compare
   it with ([`third_party/`](third_party/README.md)). Neither is audited.
 - **The signatures are a standard signer's**: OpenSSL signs the 32 bytes as

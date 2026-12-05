@@ -23,7 +23,8 @@ contract MlDsa65Check is ISecondCheck {
     /// The length of an ML-DSA-65 signature (FIPS 204, table 2).
     uint256 public constant SIGNATURE_BYTES = 3309;
 
-    /// @notice The verifier asked: a contract today, the built-in check's address if one comes.
+    /// @notice The verifier asked: a contract. A built-in check would take the same call, but
+    /// holds no code at its address, so the constructor's test would have to go for it.
     address public immutable VERIFIER;
 
     /// @param verifier The verifier; it must hold code.
