@@ -22,13 +22,16 @@ of an audit (house rules 3 and 9). The contracts here are none of that.
 | `src/HybridSigner.sol` | the agent's side: a permission's signer, beside the policy |
 | `src/HybridMigration.sol` | the owner's one operation that moves an existing account to these modules, on to others, or back |
 | `src/MlDsa65Check.sol` | **ML-DSA-65 as the second scheme**: it asks a verifier that has the interface proposed for a built-in check |
-| [`third_party/`](third_party/README.md) | two ML-DSA-65 verifiers of other parties, copied unchanged with their commits, licences and hashes; neither is audited |
+| `src/LeanSphincsCheck.sol` | **the hash-based scheme of Ethereum's draft as the second scheme**: a verifier of leanSPHINCS written here from its specification |
+| [`third_party/`](third_party/README.md) | two ML-DSA-65 verifiers of other parties, and the test vectors of the hash-based scheme's specification: copied unchanged with their commits, licences and hashes; no code among them is audited |
 | [`MIGRATION.md`](MIGRATION.md) | **how an existing account is moved**: what the owner prepares, the operation, what must not be left behind |
 | `test/StandInCheck.sol` | **a stand-in** for the second scheme, and a faulty check |
 | `test/AccountSetup.sol` | the account as this project creates it today, for the tests |
 | `test/HybridValidator.t.sol`, `test/HybridAccount.t.sol`, `test/HybridMigration.t.sol` | the tests of the mechanism and the migration, with the stand-in |
 | `test/MlDsa65.t.sol`, `test/MlDsa65Account.t.sol` | the tests with ML-DSA-65: the two verifiers, the check, and an account the whole way |
 | `test/vectors/mldsa65/`, `script/mldsa65-vectors.sh` | the ML-DSA-65 keys and signatures the tests read, made by a standard signer, and the script that makes them again |
+| `test/LeanSphincs.t.sol`, `test/LeanSphincsAccount.t.sol` | the tests with the hash-based scheme: the specification's vectors, the check's rules, and an account the whole way |
+| `test/LeanSphincsSigner.sol` | the tests' own signer of the hash-based scheme, run inside the EVM; test code, held to the specification's known answers |
 
 ## The mechanism
 
@@ -56,7 +59,7 @@ of an audit (house rules 3 and 9). The contracts here are none of that.
   apart by hand; a second check that reverts, or answers with anything but
   the one word `true`, refuses.
 
-## The second scheme: a stand-in, and ML-DSA-65
+## The second scheme: a stand-in, ML-DSA-65 and a hash-based scheme
 
 **The mechanism and the migration are tested with a stand-in.**
 `test/StandInCheck.sol` is ECDSA on secp256k1, the one other scheme the
@@ -84,31 +87,65 @@ cited in [`docs/POST_QUANTUM.md`](../../docs/POST_QUANTUM.md)]`.
   `script/mldsa65-vectors.sh` makes them again (it needs OpenSSL 3.5 or
   later); a plain `forge test` only reads them.
 
-### What ML-DSA-65 costs
+**And the other family: a hash-based scheme, leanSPHINCS**, the one the
+draft of EIP-8141 names for accounts
+([`docs/POST_QUANTUM.md`](../../docs/POST_QUANTUM.md)). It is stateless,
+its only hash is Keccak-256, a key is 32 bytes and a signature 7,740.
+
+- **The draft makes it a check of the protocol itself.** `LeanSphincsCheck`
+  is the same check as a contract, so that it can stand behind the hybrid
+  today: 491 hashes, whatever is signed.
+- **The verifier is written here**, from the scheme's definition in the
+  `Cryptography/Sphincs` module of `ethereum/EthLib` at the commit the draft
+  pins. No code of that repository is used.
+- **That repository's test vectors hold it to the scheme**
+  ([`third_party/`](third_party/README.md)): its three valid signatures are
+  accepted and its twenty-two tampered or wrong ones refused.
+- **The tests sign inside the EVM.** `test/LeanSphincsSigner.sol` is key
+  generation and signing as that module defines them, about half a million
+  hashes a signature. It gives the specification's known answers byte for
+  byte: the same key from the known seed, and the same 7,740 bytes for the
+  known message, which an independent implementation also produced. It is
+  test code: the secret is its argument.
+- **A key is for at most 2^30 signatures**, and nothing in the scheme counts
+  them `[V the module's README]`.
+
+### What the two schemes cost
 
 Measured by the tests `[V 2026-12-05, `forge test -vv`]`. Gas is that of
 the call named, on the Osaka rules the folder builds for.
 
-| What | With P-256 alone | With P-256 and ML-DSA-65 |
-|---|---|---|
-| One check of an ML-DSA-65 signature, the key passed in the call | | 3,552,387 gas by the proved verifier; 9,142,591 by the second one |
-| An agent's operation under its mandate, the bundler's call | 292,312 gas | 3,855,998 gas |
-| An owner's operation, the bundler's call | | 3,805,769 gas |
-| A signature | 64 bytes | 5,472 bytes: the two P-256 words, the ML-DSA key of 1,952 bytes and its signature of 3,309 |
-| Moving an account of three keys to the hybrid, one operation | 897,776 gas with the stand-in | 11,593,757 gas: each pair's proof is one check |
+| What | P-256 alone | P-256 and ML-DSA-65 | P-256 and the hash-based scheme |
+|---|---|---|---|
+| One check of the second signature, the key passed in the call | | 3,552,387 gas by the proved verifier; 9,142,591 by the second one | 168,088 gas |
+| An agent's operation under its mandate, the bundler's call | 292,312 gas | 3,855,998 gas | 506,794 gas |
+| An owner's operation, the bundler's call | | 3,805,769 gas | 447,412 gas |
+| A signature | 64 bytes | 5,472 bytes: the two P-256 words, the key of 1,952 bytes and its signature of 3,309 | 7,968 bytes: the two P-256 words, the key of 32 bytes and its signature of 7,740 |
+| Moving an account of three keys to the hybrid, one operation | 897,776 gas with the stand-in | 11,593,757 gas | 1,598,846 gas |
 
-- **An operation costs about thirteen times today's**, and almost all of
-  it is the one check. The check runs in validation, so an operation needs
-  a verification gas limit above it; the tests give 5,000,000.
-- **A transaction may use 16,777,216 gas (EIP-7825).** One check fits four
-  times over. The migration of three pairs fits; an account with more
-  permissions needs it split ([`MIGRATION.md`](MIGRATION.md)).
+- **With ML-DSA-65 an operation costs about thirteen times today's**, and
+  almost all of it is the one check. The check runs in validation, so an
+  operation needs a verification gas limit above it; the tests give
+  5,000,000.
+- **With the hash-based scheme it costs less than twice today's**, and its
+  signature is half as long again as ML-DSA-65's. Its check is cheap in the
+  EVM because it is only Keccak-256, which the EVM has as one instruction.
+- **The cost of the hash-based scheme is on the signer**: about half a
+  million hashes a signature, and a key that is the root of a tree of 1,024
+  one-time keys. No secure chip found signs it
+  ([`docs/POST_QUANTUM.md`](../../docs/POST_QUANTUM.md)); the lattice scheme
+  is the one a hardware key store offers. That is the gap between the two
+  families, now in numbers.
+- **A transaction may use 16,777,216 gas (EIP-7825).** One ML-DSA-65 check
+  fits four times over; the migration of three ML-DSA-65 pairs fits, and an
+  account with more permissions needs it split
+  ([`MIGRATION.md`](MIGRATION.md)).
 - **The key travels in every signature**, since the account stores only
-  its hash: 1,952 of the 5,472 bytes.
+  its hash: 1,952 bytes with ML-DSA-65, 32 with the hash-based scheme.
 
 ## What the tests show
 
-`forge test` in this folder: 44 tests [V 2026-12-05].
+`forge test` in this folder: 53 tests [V 2026-12-05].
 
 - **The migration.** An account with an owner key, a recovery key and an
   agent under a mandate, all on P-256, is moved to the hybrid by one
@@ -132,6 +169,16 @@ the call named, on the Osaka rules the folder builds for.
   change the root, makes itself root and hands the account to the pair of a
   new device. Neither half of the pair does it alone, the pair moves nothing
   else, and it vouches for no message.
+- **The hash-based scheme.** The check accepts the three valid signatures
+  of the specification's vectors and refuses the twenty-two others. It
+  refuses any flipped bit of the key or the signature, and any other
+  message (fuzzed). It refuses a signature whose hashes all fit together
+  but whose counter, on one layer, makes no codeword: the rule that keeps a
+  signature from being turned into another. The tests' signer gives the
+  specification's known answers. And an account moved to P-256 with the
+  hash-based scheme works through the EntryPoint and Kernel: the owner's
+  operation, the agent's under its mandate, and the refusals of each half
+  alone.
 - **ML-DSA-65.** The second verifier gives NIST's verdict on each of the 30
   rows of NIST's own vectors that need no externally computed digest. The
   proved verifier has no context in its interface, so it can be asked the
@@ -150,8 +197,12 @@ the call named, on the Osaka rules the folder builds for.
   arbitrary bytes refused without a revert (fuzzed), a flipped bit refused
   (fuzzed), a faulty second check refused.
 
-Each rule was broken once on purpose and a test caught it, twenty-six breaks
-[V 2026-12-05]. Five in `MlDsa65Check`: the two lengths not held; any word
+Each rule was broken once on purpose and a test caught it, thirty-five breaks
+[V 2026-12-05]. Nine in `LeanSphincsCheck`: the two lengths not held; the
+digits' sum not checked; the codeword verdict of the bottom layer dropped,
+of the middle one, of the top one; the top tree's root not compared with the
+key's; the message left out of the digest; the randomizer left out of it; a
+FORS leaf's index not the digest's. Five in `MlDsa65Check`: the two lengths not held; any word
 but zero taken for a yes; an answer of any length read; the hash left out
 of what the verifier is asked; a verifier without code accepted. Ten in the
 modules: the second signature not checked; the P-256
@@ -177,9 +228,11 @@ already bounds.
 - **A signature from a device.** The ML-DSA-65 signatures here are a software
   signer's. That a hardware key store's signature passes the same check is
   expected of a standard signature and not shown.
-- **The hash-based scheme** of Ethereum's draft
-  ([`docs/POST_QUANTUM.md`](../../docs/POST_QUANTUM.md)), to measure beside
-  ML-DSA-65.
+- **A signer of the hash-based scheme outside the tests**, and how long a
+  real device takes to sign it. The tests' signer runs in the EVM and takes
+  the secret as an argument.
+- **The draft's scheme may change.** The check follows the commit the draft
+  pins today; the design effort for the scheme holds no accepted one.
 - **The second verifier with a key registered beforehand**, which its
   repository reports as much cheaper per check. It reads another contract's
   code in validation, and it is not tried here.
