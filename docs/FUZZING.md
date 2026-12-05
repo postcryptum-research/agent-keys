@@ -1046,6 +1046,18 @@ found that the two sides read differently.
 - The review's wording of a term on the screen (units, dates, names) is
   not compared, only the values it read.
 
+## The hybrid test (an experiment)
+
+`experimental/hybrid/` is outside the deployable contracts and keeps its
+own record: thirty tests, two of them fuzzed (arbitrary bytes as a
+signature are refused without a revert; a flipped bit of a signature
+refuses), and nineteen rules broken once on purpose, each caught by a
+test: ten in the modules
+([`experimental/hybrid/README.md`](../experimental/hybrid/README.md)) and
+nine in the migration of an existing account
+([`experimental/hybrid/MIGRATION.md`](../experimental/hybrid/MIGRATION.md))
+[V 2026-12-05].
+
 ## Third-party fuzzing tools
 
 Agentic tools that write and run tests on their own are a source of ideas

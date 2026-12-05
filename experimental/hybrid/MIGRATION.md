@@ -1,0 +1,219 @@
+# Moving an existing account to the hybrid
+
+**An experiment**, like everything in this folder ([`README.md`](README.md)):
+deployed nowhere, installed by no tool, not audited, and the second scheme
+is still a stand-in.
+
+**The answer in short.** An account that exists today can be moved to the
+hybrid by its owner, in one operation signed with the key the account has
+now. The address, the funds, the mandates and what each mandate has spent
+stay. The same step moves the account on to another scheme later, or back.
+All of it is tested here against Kernel and the project's own `AgentPolicy`
+`[V: test/HybridMigration.t.sol, 2026-12-05]`.
+
+It happens when the owner asks for it, account by account. Nothing moves an
+account by default
+([`docs/POST_QUANTUM.md`](../../docs/POST_QUANTUM.md), "What we promise").
+
+## What moves, and what stays
+
+Three keys sign for an account, each checked by a module. The migration
+replaces the module of each.
+
+| Whose key | Checked today by | Checked after by | How it moves |
+|---|---|---|---|
+| the owner's (the root) | `P256Validator` | `HybridValidator` | the next validator is installed and made root, the present one is taken off |
+| the recovery key | `P256RecoveryValidator` | `HybridRecoveryValidator` | the next one is installed with its one right (to change the root), the present one is taken off |
+| the agent's, under each mandate | `P256Signer`, beside `AgentPolicy` | `HybridSigner`, beside the same `AgentPolicy` | the permission is taken off and installed again under a new id, with the same mandate |
+
+What stays as it is: the account's address and code, its funds, the policy
+contract and its judges, and each mandate's terms. Each P-256 key may stay
+too: a pair adds a second key to it and replaces none.
+
+## Before the operation
+
+The owner's tools prepare five things.
+
+1. **A second key for each of the three roles**, held where that role's
+   P-256 key is held. Which hardware can hold one is the open question of
+   [`docs/POST_QUANTUM.md`](../../docs/POST_QUANTUM.md).
+2. **Each second key signs once before it is installed.** It signs a digest
+   that names the chain, the module, the account (and the permission) and
+   both keys of the pair: `installDigest` on each module. A pair whose
+   second key did not sign this is refused. The reason: a second key that
+   cannot sign would lock what it is installed for.
+3. **A new id for each permission.** The tests give each one an id the
+   account has not used; installing the same id again in the same step is
+   not tried.
+4. **Each mandate restated as it is, naming the present one as its
+   predecessor** (the policy, its code hash, the id and its epoch:
+   `AgentPolicy.Predecessor`). The new installation then starts from what
+   the present one has spent, not from zero.
+5. **The plan lists every validator and every permission the account
+   has.** Whatever it does not list stays on the account, and
+   ["What must not be left behind"](#what-must-not-be-left-behind) says what
+   each of them is worth to an attacker. Kernel does not list an account's
+   validators, so the tools have to know them.
+
+## The operation
+
+`HybridMigration.calls(account, plan)` builds one batch, in this order:
+
+| Step | Call | Why here |
+|---|---|---|
+| 1 | the next recovery validator installed, and given its one right | before anything is taken off, so that the account is never without a recovery |
+| 2 | the present recovery validator taken off | |
+| 3 | the next root validator installed, then made root | in two calls: Kernel's `changeRootValidator` alone does not accept a validator the account has had before, see ["On to another scheme, and back"](#on-to-another-scheme-and-back) |
+| 4 | the present root validator taken off | Kernel allows it only once it is not the root |
+| 5 | for each permission: the present one taken off, the next one installed, its rights granted | the present one first: the policy gives its spent amounts to a successor only once it has ended |
+
+- **The present owner key signs it, alone.** It is an ordinary owner's
+  operation, validated by the validator the account has today. It is the
+  last thing that key does alone.
+- **All or nothing.** If one call fails, none of the batch has happened and
+  the account works as before
+  `[V: test_migration_isAllOrNothing]`. The operation itself still runs and
+  its gas is paid, so the tools must read the root afterwards and not take
+  an included operation for a done migration.
+- **Gas.** 897,776 for the bundler's call with this one operation, on an
+  account with one recovery key and one permission `[V 2026-12-05, with the
+  stand-in as the second scheme]`. A real second scheme adds the cost of
+  checking three signatures at install, one for each pair. That is not
+  measured.
+
+## After it: what to check
+
+All of these are read from the chain, and the test reads each
+`[V: test_migration_oneOperationOfThePresentKeyMovesEveryRole]`:
+
+- the account's root is the hybrid validator;
+- each module the account left answers `isInitialized(account)` with
+  `false`: the P-256 validator, the P-256 recovery validator and, once every
+  permission has moved, the P-256 signer;
+- each hybrid module answers `true`;
+- each new permission's spent amount equals what the present one had spent.
+
+From then on, in the same test: the owner's P-256 signature alone moves
+nothing and both signatures do; the account vouches for a message only with
+both; the agent needs both, is charged against the same budget and is
+refused a call the mandate does not list; the P-256 recovery key alone no
+longer changes the root, and the recovery pair does.
+
+## What must not be left behind
+
+Each row is a migration that looks done, the root being the hybrid, and is
+not. Each is shown by a test as the hole it is.
+
+| Left on the account | What it allows | Test |
+|---|---|---|
+| the P-256 recovery validator | the recovery key, alone, makes itself root and moves the account: the hybrid root is walked around | `test_left_theP256RecoveryTakesTheAccountWithOneKey` |
+| the P-256 validator that was the root | by an operation, nothing; but the account still vouches for a **message** signed with the P-256 key alone (ERC-1271: permits, orders, sign-ins) | `test_left_thePresentRootValidatorStillSignsMessagesWithOneKey` |
+| a permission with the P-256 signer | the agent's P-256 key alone still acts, inside its mandate | `test_left_thePresentPermissionStillActsWithOneKey` |
+| a mandate that names no predecessor | not a way in, but a loss: the mandate starts from zero, so the migration gives the agent a full budget again | `test_left_aMandateWithoutItsPredecessorStartsWithAFullBudget` |
+
+`HybridMigration` always takes the present root validator off, takes off the
+recovery validator and the permissions the plan names, and installs what
+the plan gives. It cannot see what the plan omits.
+
+So the owner's key and the recovery key move together, and the recovery is
+not optional. The agent's key is bounded by its mandate; moving it alone,
+with the owner's side left on P-256, protects only what the mandate already
+bounds.
+
+## If it is split into several operations
+
+One batch is the way. If a tool has to send several operations, the order
+of the table above is the order to keep. At each point between them the
+account accepts no more than it accepted before the first one `[I: from the
+four tests above; the split itself is not run]`:
+
+- after steps 1 and 2 the root is still the P-256 key, as before;
+- after step 3 the P-256 key alone still signs messages, until step 4;
+- after step 4 the agent's P-256 key alone still acts inside its mandate,
+  until step 5.
+
+The account is only as strong as the hybrid once all five are done.
+
+## On to another scheme, and back
+
+The second scheme is fixed per instance of a module, so another scheme is
+another set of instances, and the account moves to it by the same step.
+`HybridMigration` names no scheme: it takes addresses.
+
+- **On.** From one hybrid to another, with new second keys, the spent
+  amounts carried again `[V:
+  test_onward_theSameStepMovesTheAccountToAnotherScheme]`. This is the step
+  to whatever scheme the chain and the hardware agree on, if that scheme
+  comes as modules of this kind.
+- **Back** to the P-256 modules, if a second scheme has to be given up `[V:
+  test_back_thePairMovesTheAccountBackAndOneKeyCannot]`.
+- **Both take the pair.** Once the root is a hybrid, the operation that
+  moves the account on or back needs both signatures. Whoever holds the
+  P-256 key alone cannot undo the migration; the same two tests refuse it.
+- **A validator the account has had before** is installed by an explicit
+  call and then made root. Kernel installs a validator at the account's
+  install nonce, moves that nonce on by one when the validator was on the
+  account at it before, and `changeRootValidator` reads the nonce before
+  that move, so alone it fails for such a validator: the operation runs and
+  the root stays `[V:
+  test_back_changeRootValidatorAloneDoesNotReturnToAValidatorTheAccountHad]`.
+
+## Losing a key
+
+A pair is two keys, and two keys are two ways to lose access.
+
+- **Either half lost is the pair lost.** One valid signature of the two is
+  refused everywhere `[V: test_oneValidSignatureIsNotEnough,
+  test/HybridValidator.t.sol]`.
+- **The owner's pair lost:** the recovery pair makes itself root and hands
+  the account to the pair of a new device `[V:
+  test_recovery_theHybridRecoveryPairTakesTheAccountBack,
+  test/HybridAccount.t.sol]`.
+- **The recovery is itself a pair.** Both of its halves are needed.
+- **The agent's pair lost:** the owner rotates the permission, as today.
+
+## What this does not do
+
+- **Nothing here is post-quantum yet.** The second scheme in every test is
+  a stand-in (ECDSA on secp256k1). The migration is the same whatever
+  stands behind the interface; its cost is not.
+- **No tool builds the plan.** The CLI holds no second key, and the phone's
+  review does not know these modules and refuses them. `HybridMigration` is
+  the statement of the calls a tool would build.
+- **Each chain separately.** A second key's signature names the chain. And
+  on a chain where the account does not exist yet, its address is the
+  account as it was created, with the P-256 key as root, whatever was
+  migrated elsewhere `[I: from what the creation data holds, as for the
+  bridge recipes in [`docs/DAPPS.md`](../../docs/DAPPS.md)]`.
+- **An account is not created on the hybrid.** A second key signs the
+  account's address before it is installed, and an account's address
+  follows from its creation data, which would have to hold that signature
+  `[I]`. As built, an account is created as today and then moved.
+- **Signed messages registered under the present permission are not
+  carried.** An order or an x402 authorization registered under the
+  permission that is taken off stays behind with it; what it charged is in
+  the carried amount `[V: the policy's install,
+  contracts/src/policy/PolicyInstall.sol]`.
+- **Carried amounts follow the policy's rule.** The test here shows the
+  native amount. Token and id amounts, and the cases where nothing is
+  carried (another budget period), are in `contracts/test/CarryOver.t.sol`.
+- **Validation under ERC-7562 is not checked.** The migration itself is
+  validated by the present validator, so it asks nothing new of a bundler
+  `[I]`. The operations after it are validated by the hybrid modules: no
+  trace of theirs has been checked, and no bundler has been asked.
+
+## Run it
+
+```sh
+cd experimental/hybrid
+forge test --evm-version osaka --match-contract HybridMigrationTest -vv
+```
+
+Nine tests `[V 2026-12-05]`. Each rule of `HybridMigration` was broken once
+on purpose and a test caught it, nine breaks `[V 2026-12-05]`: the present
+recovery validator not taken off; the present root validator not taken off;
+the present permission not taken off; the next permission installed before
+the present one is taken off; the next recovery validator given no right;
+the next permission given no right; the next root installed and not made
+root; the install nonce not moved on for a validator the account had; the
+root changed by `changeRootValidator` alone.

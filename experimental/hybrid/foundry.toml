@@ -1,0 +1,24 @@
+# The hybrid test: a Foundry project of its own, outside the deployable contracts.
+# It builds against this repository's libraries and contracts by path.
+[profile.default]
+src = "src"
+test = "test"
+out = "out"
+cache_path = "cache"
+libs = ["../../contracts/lib"]
+allow_paths = ["../../contracts"]
+solc = "0.8.38"
+evm_version = "cancun"
+optimizer = true
+optimizer_runs = 200
+bytecode_hash = "none"
+remappings = [
+    "forge-std/=../../contracts/lib/forge-std/src/",
+    "solady/=../../contracts/lib/solady/src/",
+    "kernel/=../../contracts/lib/kernel/",
+    "agent-keys/=../../contracts/src/",
+    "../../contracts/lib/kernel/:solady/=../../contracts/lib/kernel/lib/solady/src/",
+    "../../contracts/lib/kernel/:src/=../../contracts/lib/kernel/src/",
+    "../../contracts/lib/kernel/:forge-std/=../../contracts/lib/forge-std/src/",
+    "../../contracts/lib/kernel/:ExcessivelySafeCall/=../../contracts/lib/kernel/lib/ExcessivelySafeCall/src/",
+]

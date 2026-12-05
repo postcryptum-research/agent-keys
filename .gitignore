@@ -6,6 +6,8 @@ mobile/**/target/
 contracts/out/
 contracts/cache/
 contracts/broadcast/
+experimental/*/out/
+experimental/*/cache/
 
 # Python (legacy prototype)
 __pycache__/

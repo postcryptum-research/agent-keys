@@ -31,6 +31,21 @@ jobs:
       - name: the phone reach check, on Linux
         run: scripts/phone-reach.sh --self-test
 
+  # The hybrid test (docs/POST_QUANTUM.md): an experiment in a Foundry project
+  # of its own, outside the deployable contracts. It builds against
+  # contracts/lib and contracts/src by path.
+  hybrid:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: ./.github/actions/foundry
+      - name: forge test
+        working-directory: experimental/hybrid
+        run: forge test --evm-version osaka
+
   # House rules 3 and 9: a pull request may change comments in contracts/src
   # freely; a contract whose bytecode differs from the merge base must carry
   # another VERSION (or, while it carries none, have its key changed in a
