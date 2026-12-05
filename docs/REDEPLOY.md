@@ -404,8 +404,13 @@ on. Each receipt was read afterwards.
 Not run: a transfer by CCTP out of Arc testnet under the moved bridge
 mandate. That account's root key has changed since its creation, and for
 such an account the bridge recipe is not offered
-([`DAPPS.md`](DAPPS.md#with-a-rule-for-each-argument-deployed-for-two-contracts-and-run-on-sepolia));
-the mandate was moved as it was.
+([`DAPPS.md`](DAPPS.md#with-a-rule-for-each-argument-deployed-for-two-contracts-and-run-on-sepolia)).
+So the owner removed that mandate the same day, by `permission revoke` on
+the phone: one operation that removes permission `0x61726338` and sets the
+allowance it had given CCTP's messenger back to zero,
+`0x5dae3b4cb395c168e4bfd248f40372ef8f80e8d340e3adc34283fa648a2f212d`.
+Read afterwards, the permission is not installed, the allowance is 0, and
+the payments mandate `0x61726337` is as it was [V read on 2026-12-05].
 
 ## Withdrawing a module
 
