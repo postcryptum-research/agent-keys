@@ -129,6 +129,14 @@ pub struct Facts {
     /// local test chain of a development build, whose policy is the CLI's
     /// fixtures and whose hash this build does not hold.
     pub carry_policy_modules: BTreeMap<Address, Option<B256>>,
+    /// The modules the project has withdrawn, each with the reason its
+    /// deployments file gives (#316; #251, decision 2): a policy, a signer,
+    /// a validator, a venue decoder or a shape judge found faulty. Nothing
+    /// is installed on one: an operation that would is refused with the
+    /// reason. An operation that calls one, or continues a mandate from
+    /// one, carries a warning: that is where this phone, which reads no
+    /// chain, meets a mandate still installed on it.
+    pub withdrawn: BTreeMap<Address, String>,
 }
 
 /// A shape judge the build knows (#251): its code, and the selectors it
@@ -355,6 +363,30 @@ impl Builder<'_> {
     }
     fn bold(&mut self, s: usize, label: impl Into<String>, value: impl Into<String>) {
         self.sections[s].rows.push(Row { label: label.into(), value: value.into(), emphasis: true });
+    }
+    /// Refuses `module` in a place where the operation installs it (#316):
+    /// a withdrawn module takes no new mandate, key or pin.
+    fn not_withdrawn(&self, what: &str, module: Address) -> Result<(), String> {
+        match self.facts.withdrawn.get(&module) {
+            Some(why) => Err(format!(
+                "the {what} {} is withdrawn: {why}. Nothing is installed on a withdrawn module; refused",
+                module.to_checksum(None)
+            )),
+            None => Ok(()),
+        }
+    }
+    /// The warning where an operation meets a withdrawn module without
+    /// installing on it (#316): a call to it, or a mandate continued from
+    /// it. `met` says how: "this operation calls".
+    fn withdrawn_met(&mut self, s: usize, met: &str, module: Address) {
+        if let Some(why) = self.facts.withdrawn.get(&module).cloned() {
+            self.bold(
+                s,
+                "Withdrawn",
+                format!("{met} {}, which is withdrawn: {why}. A mandate still installed on it is to be rotated off it", self.name(module)),
+            );
+            self.warnings.push(format!("{met} the withdrawn module {}", module.to_checksum(None)));
+        }
     }
 }
 
@@ -703,6 +735,7 @@ fn self_call(
                 }
                 VALIDATION_TYPE_VALIDATOR => {
                     let v = Address::from_slice(&vid.0[1..21]);
+                    b.not_withdrawn("validator", v)?;
                     let pk = decode_pubkey(vdata).ok_or("installValidations: validator data is not a P-256 key")?;
                     if b.facts.recovery_validators.contains(&v) {
                         b.bold(
@@ -780,6 +813,7 @@ fn self_call(
             return Err("changeRootValidator carries a key, which Kernel ignores when the validator is installed; refused".into());
         }
         let v = Address::from_slice(&c.rootValidator.0[1..21]);
+        b.not_withdrawn("validator", v)?;
         // a key is named only for a validator whose install this build knows to keep the key it is given
         // (this phone's validator, a known recovery validator, a P256Validator by name); a contract the
         // laptop picked may ignore it, so it is named by its address alone
@@ -1356,6 +1390,7 @@ fn permission_rows(b: &mut Builder<'_>, s: usize, vdata: &[u8], acct: &EnrolledA
     // the module the build can read, or expert mode: the mandate rows are this build's reading
     // of init data that the module interprets its own way
     let module_known = |b: &mut Builder<'_>, what: &str, module: Address| -> Result<(), String> {
+        b.not_withdrawn(&format!("{what} module"), module)?;
         let readable = if what == "policy" { &b.facts.policy_modules } else { &b.facts.signer_modules };
         if readable.contains(&module) {
             return Ok(());
@@ -1503,6 +1538,9 @@ fn permission_rows(b: &mut Builder<'_>, s: usize, vdata: &[u8], acct: &EnrolledA
                     c.epoch
                 ),
             );
+            // a rotation off a withdrawn policy is the remedy and is not refused: the screen says
+            // whose count the new mandate starts from
+            b.withdrawn_met(s, "this mandate continues the counts kept by", c.policy);
         }
         if let Some((period, _)) = &trading {
             b.row(s, "Budgets renew", period_text(*period));
@@ -1791,6 +1829,7 @@ fn rules_rows(
     listed: &[Address],
 ) -> Result<(), String> {
     use crate::kernel::WordRule;
+    b.not_withdrawn("venue decoder", *decoder)?;
     b.row(s, "Calls at", format!("{} (decoder {} verified in this build)", venue.name, decoder.to_checksum(None)));
     b.row(s, "A call is", "made by the account itself, at once: only the functions below, with every argument as stated, and no native value");
     let (mut charges, mut free, mut uncharged) = (false, false, false);
@@ -1885,6 +1924,7 @@ fn shape_rows(b: &mut Builder<'_>, s: usize, shapes: &[(Address, B256)], selecto
         }
         reads.extend(known.reads.iter().copied());
         let what = known.reads.iter().map(|(sel, role)| format!("{} as a {}", selector_name(*sel), if *role == 2 { "wallet transaction" } else { "batch" })).collect::<Vec<_>>().join(", ");
+        b.not_withdrawn("shape judge", *judge)?;
         b.row(s, "Shape judge", format!("{} (judge {} verified in this build): reads {what}", known.name, judge.to_checksum(None)));
     }
     for sel in selectors {
@@ -1944,6 +1984,7 @@ fn venue_rows(
                 continue;
             }
         };
+        b.not_withdrawn("venue decoder", *decoder)?;
         b.row(s, "Trading on", format!("{} (decoder {} verified in this build)", venue.name, decoder.to_checksum(None)));
         b.row(s, "Proceeds go to", "this account only");
         for (sell, buy, min_buy, per_sell) in pairs.iter() {
@@ -2016,6 +2057,7 @@ fn external_call(
         to.push_str(&format!(" \"{l}\" (from the laptop — unverified)"));
     }
     b.row(s, "To", to);
+    b.withdrawn_met(s, "this operation calls", target);
     if !value.is_zero() {
         // value to a contract the build knows is a parameter; to anything else it is a payment
         if b.facts.names.contains_key(&target) {
@@ -2395,6 +2437,7 @@ mod tests {
             guardian_policy_modules: vec![],
             face_policy_modules: vec![],
             carry_policy_modules: BTreeMap::new(),
+            withdrawn: BTreeMap::new(),
         }
     }
 

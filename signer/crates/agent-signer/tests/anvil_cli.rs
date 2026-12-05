@@ -5071,6 +5071,115 @@ fn the_judge_is_pinned_only_where_the_policy_takes_it() {
     chain.ok(&["account", "status", "--agent", &older]);
 }
 
+/// The tools' `withdrawn` mark (#316; #251, decision 2). An account has a
+/// mandate on a policy; a later release deploys a new instance and marks the
+/// first as withdrawn in the deployments file, with the reason. From then on
+/// every command says so, `permission show` marks the installed policy, and
+/// the agent's operation is refused before anything is signed. The owner's
+/// rotation off the policy goes through, and the agent works again under the
+/// new mandate. A mandate is not installed with a withdrawn module, by an
+/// addition or by a rotation onto it, and no account is created with one.
+/// A mark for an address the file does not record refuses the file.
+#[test]
+fn a_withdrawn_module_is_not_used_and_takes_no_new_mandate() {
+    let chain = chain_or_skip!("withdrawn");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let policy = chain.addr("agentPolicy");
+    let until = far_future(&chain);
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    const WHY: &str = "a budget can be passed (finding 7)";
+
+    // the instance the release makes current: this source's policy at a new address
+    let fixture: Value = serde_json::from_str(
+        &std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/trading-code.json")).unwrap(),
+    )
+    .unwrap();
+    let mut code = hex::decode(fixture["agentPolicyInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap();
+    code.extend(chain.addr("safeNonceAssert").parse::<Address>().unwrap().abi_encode());
+    let fixed = chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string();
+
+    // a config of the account for `permission`, on the deployments file after `edit`
+    let released = |name: &str, permission: &'static str, edit: &dyn Fn(&mut Value)| -> String {
+        let cfg = chain.config(name, &Cfg { permission, account: Some(account.clone()), ..base_cfg(&owner, &agent, &counter, until) });
+        let mut deployments: Value = serde_json::from_str(&std::fs::read_to_string(chain.dir.join("deployments.json")).unwrap()).unwrap();
+        edit(&mut deployments);
+        let file = chain.dir.join(format!("deployments-{name}"));
+        std::fs::write(&file, deployments.to_string()).unwrap();
+        let mut c: Value = serde_json::from_str(&std::fs::read_to_string(&cfg).unwrap()).unwrap();
+        c["deployments"] = json!(file);
+        std::fs::write(&cfg, c.to_string()).unwrap();
+        cfg
+    };
+    let after_release = |d: &mut Value| {
+        d["agentPolicyV1"] = d["agentPolicy"].clone();
+        d["agentPolicy"] = json!(fixed);
+        d["withdrawn"] = json!({ policy.clone(): WHY });
+    };
+    let notice = format!("WITHDRAWN: the policy module {} is withdrawn: {WHY}.", policy.parse::<Address>().unwrap());
+
+    // the mandate still on the withdrawn policy, read with the release's file: every command
+    // says it, the mandate's display marks the policy, and the agent's operation is refused
+    let stale = released("stale.json", "0x74657331", &after_release);
+    let said = chain.ok(&["account", "status", "--agent", &stale]);
+    assert!(said.contains(&notice), "{said}");
+    let shown = chain.ok(&["permission", "show", "--agent", &stale]);
+    assert!(shown.contains(&notice) && shown.contains(&format!("  WITHDRAWN       {WHY}")), "{shown}");
+    let before = chain.counter();
+    let refused = chain.fails(&["demo", "--agent", &stale]);
+    assert!(refused.contains(&notice) && refused.contains("`permission rotate`"), "{refused}");
+    assert_eq!(chain.counter(), before, "the agent's operation was not to be sent");
+
+    // the remedy: the owner's rotation to the current instance, and the agent works under it
+    let moved = released("moved.json", "0x6d6f7631", &after_release);
+    let rotated = chain.ok(&["permission", "rotate", "--agent", &moved, "--old-id", "0x74657331"]);
+    assert!(!rotated.contains("WITHDRAWN"), "{rotated}");
+    let said = chain.ok(&["demo", "--agent", &moved]);
+    assert!(!said.contains("WITHDRAWN"), "{said}");
+    assert_eq!(chain.counter(), before + U256::from(1));
+    assert!(!chain.ok(&["permission", "show", "--agent", &moved]).contains("WITHDRAWN"));
+
+    // nothing is installed with a withdrawn module: here the file marks its current policy
+    let marked = released("marked.json", "0x6e657731", &|d| d["withdrawn"] = json!({ policy.clone(): WHY }));
+    let refused = chain.fails(&["permission", "add", "--agent", &marked, "--dry-run"]);
+    assert!(refused.contains(&notice), "{refused}");
+    let refused = chain.fails(&["permission", "rotate", "--agent", &marked, "--old-id", "0x6d6f7631", "--dry-run"]);
+    assert!(refused.contains(&notice), "{refused}");
+    // while what installs nothing still runs, with the notice
+    assert!(chain.ok(&["account", "status", "--agent", &marked]).contains(&notice));
+
+    // nor is an account created with one: a new owner's account, with its first mandate on the
+    // withdrawn policy, and one whose owner key would go to a withdrawn validator
+    let newcomer = key(3);
+    let unborn = |name: &str, module: String| -> String {
+        let cfg = chain.config(name, &base_cfg(&newcomer, &agent, &counter, until));
+        let mut deployments: Value = serde_json::from_str(&std::fs::read_to_string(chain.dir.join("deployments.json")).unwrap()).unwrap();
+        deployments["withdrawn"] = json!({ module: WHY });
+        let file = chain.dir.join(format!("deployments-{name}"));
+        std::fs::write(&file, deployments.to_string()).unwrap();
+        let mut c: Value = serde_json::from_str(&std::fs::read_to_string(&cfg).unwrap()).unwrap();
+        c["deployments"] = json!(file);
+        std::fs::write(&cfg, c.to_string()).unwrap();
+        cfg
+    };
+    let on_policy = unborn("unborn-policy.json", policy.clone());
+    let refused = chain.fails(&["account", "create", "--agent", &on_policy]);
+    assert!(refused.contains(&notice), "{refused}");
+    let validator = chain.addr("p256Validator");
+    let of_validator = format!("WITHDRAWN: the owner validator {} is withdrawn: {WHY}.", validator.parse::<Address>().unwrap());
+    let on_validator = unborn("unborn-validator.json", validator);
+    let refused = chain.fails(&["account", "create", "--agent", &on_validator]);
+    assert!(refused.contains(&of_validator), "{refused}");
+    // the first operation would create it too
+    let refused = chain.fails(&["demo", "--agent", &on_validator]);
+    assert!(refused.contains(&of_validator), "{refused}");
+
+    // a mark for an address the file records under no key marks nothing: the file is refused
+    let slip = released("slip.json", "0x736c6970", &|d| d["withdrawn"] = json!({ Address::repeat_byte(0x77).to_string(): WHY }));
+    let refused = chain.fails(&["account", "status", "--agent", &slip]);
+    assert!(refused.contains("is not an address this file records"), "{refused}");
+}
+
 // ---------------------------------------------------------------- the phone's review against the policy's install
 
 mod mandate_abi {

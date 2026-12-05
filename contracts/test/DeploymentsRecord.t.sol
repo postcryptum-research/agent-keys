@@ -53,6 +53,7 @@ contract DeploymentsRecordTest is Test {
                 // The keys that are not addresses
                 bytes32 h = keccak256(bytes(keys[k]));
                 if (h == keccak256("chainId") || h == keccak256("solc") || h == keccak256("evmVersion")) continue;
+                if (h == keccak256("withdrawn")) continue; // the marks: test_everyWithdrawnMarkIsOnTheDeploymentsPage
                 address a = vm.parseJsonAddress(recorded, string.concat(".", keys[k]));
                 // A page that does not name the address fails, with the key and the file
                 assertTrue(
@@ -63,5 +64,72 @@ contract DeploymentsRecordTest is Test {
             }
         }
         assertGt(checked, 0, "no recorded address was checked");
+    }
+
+    /// @dev What of a file's `withdrawn` marks (issue #316) the page lacks:
+    /// each marked module's address, as the page writes addresses
+    /// (checksummed), and its reason, word for word. A module is withdrawn
+    /// for the tools by the file and for a reader by the page; the two say
+    /// the same.
+    /// @param recorded A deployments file's text.
+    /// @param page The text of docs/DEPLOYMENTS.md.
+    /// @return missing "" when the page has every mark, or the first thing it lacks.
+    function withdrawnMissingFrom(string memory recorded, string memory page)
+        public
+        view
+        returns (string memory missing)
+    {
+        if (!vm.keyExistsJson(recorded, ".withdrawn")) return "";
+        string[] memory modules = vm.parseJsonKeys(recorded, ".withdrawn");
+        for (uint256 i; i < modules.length; ++i) {
+            string memory module = vm.toString(vm.parseAddress(modules[i]));
+            if (vm.indexOf(page, module) == type(uint256).max) return string.concat("the address ", module);
+            string memory reason = vm.parseJsonString(recorded, string.concat(".withdrawn['", modules[i], "']"));
+            if (vm.indexOf(page, reason) == type(uint256).max) {
+                return string.concat("the reason of ", module, ": ", reason);
+            }
+        }
+        return "";
+    }
+
+    /// @dev Every chain's file against the page as it stands.
+    function test_everyWithdrawnMarkIsOnTheDeploymentsPage() public view {
+        string memory page = vm.readFile("../docs/DEPLOYMENTS.md");
+        for (uint256 i; i < chains.length; ++i) {
+            string memory path = string.concat("deployments/", vm.toString(chains[i]), ".json");
+            if (!vm.exists(path)) continue;
+            assertEq(
+                withdrawnMissingFrom(vm.readFile(path), page), "", string.concat(path, ": docs/DEPLOYMENTS.md lacks")
+            );
+        }
+    }
+
+    /// @dev The check itself, on a file with a mark: no file of this
+    /// repository carries one today, so the test above has nothing to find.
+    function test_aWithdrawnMarkMustBeOnThePageWithItsReason() public view {
+        string memory recorded =
+            '{"chainId": 84532, "agentPolicyV1": "0x6e0000000000000000000000000000000000006e", "withdrawn": {"0x6e0000000000000000000000000000000000006e": "a budget can be passed (finding 7)"}}';
+        string memory module = vm.toString(address(0x6E0000000000000000000000000000000000006E));
+        // the address and the reason, both: nothing is missing
+        string memory page =
+            string.concat("| AgentPolicy v1 | ", module, " | withdrawn: a budget can be passed (finding 7) |");
+        assertEq(withdrawnMissingFrom(recorded, page), "");
+        // the address without the reason
+        assertEq(
+            withdrawnMissingFrom(recorded, string.concat("| AgentPolicy v1 | ", module, " |")),
+            string.concat("the reason of ", module, ": a budget can be passed (finding 7)")
+        );
+        // the reason in other words
+        assertEq(
+            withdrawnMissingFrom(recorded, string.concat("| ", module, " | withdrawn: a budget could be passed |")),
+            string.concat("the reason of ", module, ": a budget can be passed (finding 7)")
+        );
+        // the reason without the address
+        assertEq(
+            withdrawnMissingFrom(recorded, "withdrawn: a budget can be passed (finding 7)"),
+            string.concat("the address ", module)
+        );
+        // a file without marks asks nothing of the page
+        assertEq(withdrawnMissingFrom('{"chainId": 84532}', ""), "");
     }
 }

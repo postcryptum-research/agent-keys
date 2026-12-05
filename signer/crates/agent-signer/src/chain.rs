@@ -224,6 +224,10 @@ pub struct Session {
     /// on a policy that takes judges (#251): the operations that install the
     /// mandate are refused for it, the others run.
     install_refusal: Option<String>,
+    /// The notice of a withdrawn module among those the config's mandate
+    /// would be installed with (#316): what installs the mandate is refused
+    /// with it, the others run, a rotation off it among them.
+    withdrawn_install: Option<String>,
     /// What `permission_data` was built from beyond the config: the period,
     /// venues and id limits, and the shape judges pinned. A rotation that
     /// carries the spent amounts over builds it again with them (#287).
@@ -524,6 +528,12 @@ impl Session {
             }
         }
         let (permission_data, init_data) = account_material(&cfg, &dep, &token_domains, &trading, &shapes, None)?;
+        // #316: nothing is installed with a withdrawn module; the judge is named here, the others by the config
+        let withdrawn_install = cfg
+            .modules_named(&dep)
+            .into_iter()
+            .chain(shapes.iter().map(|(judge, _)| ("shape judge", *judge)))
+            .find_map(|(what, module)| dep.withdrawn.get(&module).map(|why| crate::agent::withdrawn_notice(what, module, why)));
 
         let (account, pinned) = match cfg.account {
             Some(pinned) => {
@@ -546,7 +556,7 @@ impl Session {
         };
 
         let token_paymaster = env.token_paymaster;
-        Ok(Self {
+        let session = Self {
             provider,
             gas_wallet,
             bundler,
@@ -560,17 +570,86 @@ impl Session {
             token_domains,
             venues,
             install_refusal,
+            withdrawn_install,
             trading,
             shapes,
-        })
+        };
+        // #316, the notice at every command: the modules the config names were said when the file
+        // was read; here those the account has installed for the permission, where they are others
+        // (a mandate not yet rotated off a module that a later file or build withdraws), and the judge
+        if !session.dep.withdrawn.is_empty() {
+            let named = session.cfg.modules_named(&session.dep);
+            for (what, module) in session.modules_in_use().await? {
+                match session.dep.withdrawn.get(&module) {
+                    Some(why) if !named.contains(&(what, module)) => eprintln!("{}", crate::agent::withdrawn_notice(what, module, why)),
+                    _ => {}
+                }
+            }
+        }
+        Ok(session)
+    }
+
+    /// The modules the agent's use of its permission passes through (#316):
+    /// those the account has installed for it, the policy and the signer,
+    /// or the config's where it is not installed yet; and the decoders and
+    /// the judge the config's mandate pins.
+    async fn modules_in_use(&self) -> Result<Vec<(&'static str, Address)>> {
+        let mut modules = self.cfg.modules_named(&self.dep);
+        if self.is_deployed().await? {
+            let installed = IKernel::new(self.account, self.provider.clone()).permissionConfig(self.cfg.permission_id()?).call().await?;
+            if installed.signer != Address::ZERO {
+                modules[1].1 = installed.signer;
+                // the first entry: a permission of this project is installed with one policy
+                if let Some(policy) = installed.policyData.first() {
+                    modules[0].1 = Address::from_slice(&policy[2..]);
+                }
+            }
+        }
+        modules.extend(self.shapes.iter().map(|(judge, _)| ("shape judge", *judge)));
+        Ok(modules)
+    }
+
+    /// Refuses the agent's use of a mandate that has a withdrawn module
+    /// (#316), before the agent key signs an operation. That is the one
+    /// place it is asked (`send_raw_at`), and it holds the agent's signed
+    /// messages too: an x402 authorization is signed after the operation
+    /// that registers it, and an order's signature is returned only after
+    /// the operation that registers the order. A new command that gave a
+    /// signature under the permission without an operation would have to
+    /// ask here itself. The owner's operations are not held by it: the
+    /// rotation off the module is one of them.
+    async fn agent_may_use(&self) -> Result<()> {
+        if self.dep.withdrawn.is_empty() {
+            return Ok(());
+        }
+        for (what, module) in self.modules_in_use().await? {
+            if let Some(why) = self.dep.withdrawn.get(&module) {
+                bail!("{}", crate::agent::withdrawn_notice(what, module, why));
+            }
+        }
+        Ok(())
     }
 
     /// Refuses an operation that installs the config's mandate when its Safe
-    /// transaction or batch has no judge to pin.
+    /// transaction or batch has no judge to pin, or when one of its modules
+    /// is withdrawn (#316).
     fn judge_for_install(&self) -> Result<()> {
-        match &self.install_refusal {
+        match self.install_refusal.as_ref().or(self.withdrawn_install.as_ref()) {
             Some(why) => bail!("{why}"),
             None => Ok(()),
+        }
+    }
+
+    /// Refuses the creation of the account with a withdrawn module (#316):
+    /// the validator its owner key is installed on, and, where the first
+    /// mandate goes in with the creation, that mandate's modules.
+    fn creation_allowed(&self) -> Result<()> {
+        if let Some(why) = self.dep.withdrawn.get(&self.dep.p256_validator) {
+            bail!("{}", crate::agent::withdrawn_notice("owner validator", self.dep.p256_validator, why));
+        }
+        match &self.withdrawn_install {
+            Some(why) if !self.cfg.owner_key_only() => bail!("{why}"),
+            _ => Ok(()),
         }
     }
 
@@ -743,6 +822,7 @@ impl Session {
         if self.is_deployed().await? {
             bail!("the account {} exists already", self.account);
         }
+        self.creation_allowed()?;
         let factory = IKernelFactory::new(self.dep.kernel_factory, self.provider.clone());
         let create = factory.createAccount(self.init_data()?.clone(), self.cfg.salt()?);
         let simulated = create.call().await.context("createAccount simulation reverted: the account cannot be created")?;
@@ -1151,6 +1231,10 @@ impl Session {
             println!("on chain:       NOT INSTALLED — the config describes nothing the account enforces");
             return Ok(());
         }
+        if let Some(why) = self.dep.withdrawn.get(&pc.signer) {
+            println!("signer module:  {}", pc.signer);
+            println!("  WITHDRAWN       {why}: the owner moves the mandate off this signer (`permission rotate`); until then the agent's operations are refused here");
+        }
         // signer key
         let signer = IP256SignerView::new(pc.signer, self.provider.clone());
         let on_key = signer.publicKeys(id32, self.account).call().await?;
@@ -1171,6 +1255,9 @@ impl Session {
         for data in &pc.policyData {
             let policy = Address::from_slice(&data[2..]);
             println!("policy module:  {policy}{}", if policy == self.dep.agent_policy { "" } else { " (an older AgentPolicy than deployments.agentPolicy)" });
+            if let Some(why) = self.dep.withdrawn.get(&policy) {
+                println!("  WITHDRAWN       {why}: the owner moves the mandate off this policy (`permission rotate`); until then the agent's operations are refused here");
+            }
             // configs(account, id): validUntil, epoch, maxValuePerOp, budget, spent[, validAfter]
             let mut call = Vec::with_capacity(68);
             call.extend_from_slice(&alloy::primitives::keccak256("configs(address,bytes32)")[..4]);
@@ -1985,6 +2072,13 @@ impl Session {
         };
         let ep = IEntryPoint::new(self.dep.entry_point, self.provider.clone());
         let deployed = self.is_deployed().await?;
+        // #316: a withdrawn module is not used by the agent, and no account is created with one
+        if sign_as == SignAs::Agent {
+            self.agent_may_use().await?;
+        }
+        if !deployed {
+            self.creation_allowed()?;
+        }
         // Gas in a token: another party's paymaster takes it from the account
         // through an allowance the owner gave it. The agent's operations only:
         // the owner's phone accepts no paymaster it does not know. Nothing but

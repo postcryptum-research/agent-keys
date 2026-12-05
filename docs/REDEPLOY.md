@@ -330,6 +330,32 @@ both instances].
   2026-11-21. Its owner key is not one this run held; its owner moves it
   with the steps above.
 
+## Withdrawing a module
+
+A redeploy replaces an instance and leaves the old one in use until each
+owner moves. Where the old one is faulty, it is also marked as withdrawn,
+so that the tools stop installing on it and stop the agent's use of it
+([`DEPLOYMENTS.md`](DEPLOYMENTS.md#withdrawn-modules), #316). In one pull
+request:
+
+1. **The file.** In `contracts/deployments/<chainId>.json`, under
+   `withdrawn`, the module's address and the reason in one line, naming
+   the finding by its number. On every chain where that instance is
+   recorded.
+2. **The page.** The same address and the same words on
+   `DEPLOYMENTS.md`, in that chain's table; `forge test` fails until they
+   are there.
+3. **The release.** The phone's core version goes up and the apps are
+   built and installed in place: the apps embed the files, so a mark
+   reaches a phone only with a new build. The CLI takes the mark from the
+   file its config names and from its own build.
+4. **The owners.** Each rotates off the module (`permission rotate`), as
+   after any redeploy. Until then `permission show` marks the mandate and
+   the agent's operations under it are refused by the CLI.
+
+A mark is not removed when the instance is superseded: the deploy script
+carries every mark into the file it writes, under the same address.
+
 ## What stays
 
 - **Superseded instances keep working** for every account and permission

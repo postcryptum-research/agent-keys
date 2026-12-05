@@ -239,8 +239,11 @@ everyone at once: validation may not read one, and so a module is stopped
 for each account that pinned it ([#251](https://github.com/postcryptum-research/agent-keys/issues/251),
 decision 2). A new installation of the id starts with no guardian and
 nothing paused. Two other levers stay: the owner rotates the module out of
-the mandate, and a phone build that no longer lists a module refuses every
-mandate that pins it.
+the mandate, and the tools refuse a module that a deployments file marks
+as withdrawn: no mandate is installed with it and the CLI refuses the
+agent's use of it ([`DEPLOYMENTS.md`](DEPLOYMENTS.md#withdrawn-modules)). A
+phone build that no longer lists a module refuses every mandate that pins
+it, as before.
 
 The owner's side: `permission guardian` and `permission pause` in the CLI
 send both calls from the account, each tried from the account before the
