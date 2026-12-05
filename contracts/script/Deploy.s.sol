@@ -185,6 +185,8 @@ contract Deploy is Script {
         string memory json = "deployment";
         // Every versioned key already recorded, then each address this run replaced
         _keepSuperseded(json, recorded);
+        // The marks of withdrawn modules: each stays with its instance, whatever key that has now
+        keepWithdrawn(json, recorded);
         _supersede(json, recorded, "p256Validator", validator);
         _supersede(json, recorded, "p256RecoveryValidator", recoveryValidator);
         _supersede(json, recorded, "p256Signer", signer);
@@ -262,6 +264,34 @@ contract Deploy is Script {
                 vm.serializeAddress(json, keys[i], vm.parseJsonAddress(recorded, string.concat(".", keys[i])));
             }
         }
+    }
+
+    /// @dev The marks of withdrawn modules the file records (issue #316):
+    /// `"withdrawn": {"<address>": "<reason>"}`. A mark is keyed by the
+    /// module's address, so it stays with the instance when a redeploy moves
+    /// that instance's key from `<name>` to `<name>V<n>`. The CLI and the
+    /// phone read the marks; this script only carries them into the file it
+    /// writes.
+    /// @param recorded The file as it was, or "".
+    /// @return marks The `withdrawn` object as JSON text, or "" when the file
+    /// has none.
+    function withdrawnOf(string memory recorded) public returns (string memory marks) {
+        if (bytes(recorded).length == 0 || !vm.keyExistsJson(recorded, ".withdrawn")) return "";
+        string[] memory modules = vm.parseJsonKeys(recorded, ".withdrawn");
+        for (uint256 i; i < modules.length; i++) {
+            // by bracket, which names a key whatever its characters
+            string memory reason = vm.parseJsonString(recorded, string.concat(".withdrawn['", modules[i], "']"));
+            marks = vm.serializeString("withdrawnMarks", modules[i], reason);
+        }
+    }
+
+    /// @dev Writes the recorded file's `withdrawn` marks into the file being
+    /// written (`withdrawnOf`); nothing when it has none.
+    /// @param json The serialization key of the file being written.
+    /// @param recorded The file as it was, or "".
+    function keepWithdrawn(string memory json, string memory recorded) public {
+        string memory marks = withdrawnOf(recorded);
+        if (bytes(marks).length != 0) vm.serializeString(json, "withdrawn", marks);
     }
 
     /// @dev When this run put `current` where the file recorded another

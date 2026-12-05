@@ -59,6 +59,24 @@ pub struct Deployments {
     /// [`Deployments::superseded`].
     #[serde(flatten)]
     pub other: std::collections::BTreeMap<String, serde_json::Value>,
+    /// The modules the project has withdrawn, each with its reason (#316;
+    /// #251, decision 2): the file's own marks (`"withdrawn": {address:
+    /// reason}`) and those of this build for the chain, so that a file older
+    /// than the tool still gets the tool's. Filled by
+    /// [`AgentConfig::load_deployments`]. No mandate is installed with one,
+    /// and the agent's use of a mandate that has one is refused.
+    #[serde(skip)]
+    pub withdrawn: std::collections::BTreeMap<Address, String>,
+}
+
+/// The notice of a withdrawn module, as every command prints it and as a
+/// refusal gives it (#316).
+pub fn withdrawn_notice(what: &str, module: Address, why: &str) -> String {
+    format!(
+        "WITHDRAWN: the {what} {module} is withdrawn: {why}. No mandate is installed with it, and the agent's operations \
+         under a mandate that has it are refused here. The owner moves the mandate off it: `permission rotate` with a \
+         config for a current module, signed with the owner key (docs/DEPLOYMENTS.md)"
+    )
 }
 
 impl Deployments {
@@ -627,9 +645,29 @@ impl AgentConfig {
     pub fn load_deployments(&self, base: &Path) -> Result<Deployments> {
         let path = base.join(&self.deployments);
         let bytes = std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
-        let dep: Deployments = serde_json::from_slice(&bytes).context("parsing deployments")?;
+        let mut dep: Deployments = serde_json::from_slice(&bytes).context("parsing deployments")?;
         dep.check_superseded()?;
+        // the marks of withdrawn modules (#316): this build's for the chain, then the file's own
+        dep.withdrawn = owner_core::facts::for_chain(dep.chain_id).withdrawn;
+        let text = std::str::from_utf8(&bytes).context("parsing deployments")?;
+        dep.withdrawn.extend(owner_core::facts::withdrawn_marks(text).map_err(anyhow::Error::msg)?);
+        // said at every command that reads the file, whatever the command then does
+        for (what, module) in self.modules_named(&dep) {
+            if let Some(why) = dep.withdrawn.get(&module) {
+                eprintln!("{}", withdrawn_notice(what, module, why));
+            }
+        }
         Ok(dep)
+    }
+
+    /// The modules a mandate from this config is installed with, as the
+    /// deployments file and the config name them: the policy, the signer and
+    /// each venue's decoder. The shape judge is known once the chain is read
+    /// (`Session`).
+    pub fn modules_named(&self, dep: &Deployments) -> Vec<(&'static str, Address)> {
+        let mut modules = vec![("policy module", dep.agent_policy), ("signer module", dep.p256_signer)];
+        modules.extend(self.policy.venues.iter().map(|v| ("venue decoder", v.decoder)));
+        modules
     }
 
     pub fn permission_id(&self) -> Result<PermissionId> {

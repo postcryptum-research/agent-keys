@@ -133,6 +133,59 @@ conduit and its key). `SwapRouter02Decoder` holds the router, which has
 another address on each chain, and so the decoder does too; a
 `CallRulesDecoder` holds the one contract it speaks for and its spender.
 
+## Withdrawn modules
+
+A module found faulty (a policy, a signer, a validator, a venue decoder, a
+shape judge) is marked in its chain's deployments file, beside the
+contracts' keys ([#316](https://github.com/postcryptum-research/agent-keys/issues/316); [#251](https://github.com/postcryptum-research/agent-keys/issues/251), decision 2):
+
+```json
+"withdrawn": {
+  "<the module's address>": "<the reason, in one line>"
+}
+```
+
+The CLI and the owner apps read the mark, and from then on:
+
+- **Nothing is installed with the module.** No mandate that names it, no
+  key on a withdrawn validator, no account created with one. The CLI
+  refuses before the owner is asked to sign; the phone's review refuses
+  with the file's reason.
+- **The agent does not use it.** The CLI refuses the agent's operations
+  under a mandate that has the module, before the agent key signs.
+- **It is said everywhere.** Every command of the CLI that reads the file
+  prints the notice, `permission show` marks the installed policy, and the
+  phone shows a warning in bold where an operation calls the module or
+  continues a mandate's counts from it.
+- **The owner's rotation off it goes through.** It is the remedy:
+  `permission rotate` with a config for a current module.
+
+How a mark is kept right [V `mobile/owner-core/tests/withdrawn.rs`,
+`contracts/test/DeployScript.t.sol`, `contracts/test/DeploymentsRecord.t.sol`]:
+
+- It is keyed by the module's address, not by its name in the file, so it
+  stays with the instance when a redeploy moves that instance's key to
+  `<name>V<n>`. The deploy script carries the marks into the file it
+  writes.
+- It names an address the file records, once, and its reason is one line
+  of at most 200 printable ASCII characters. A file that breaks this is
+  refused by the CLI and fails the build of the apps: a mark that marks
+  nothing would refuse nothing, without a word.
+- It is written on this page too, with the address in full and the reason
+  word for word, in the table of the chain it belongs to.
+
+What a mark does not do. It reaches the tools with a release: the apps
+embed the files, and the CLI takes the marks of its own build and those of
+the file its config names. It does not stop an agent key used with other
+software. What acts on chain is the guardian's pause and the owner's
+rotation ([`PRODUCTION.md`](PRODUCTION.md)). The phone reads no chain and
+keeps no list of mandates, so it meets a mandate still installed on a
+withdrawn module only in an operation it is shown; `permission show` is
+where an installed mandate is read.
+
+**No module is withdrawn** on any of the three networks. [V 2026-12-05:
+none of the three files has a `withdrawn` key]
+
 ## Base Sepolia (chain 84532)
 
 ### This project's contracts

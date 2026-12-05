@@ -7,7 +7,7 @@ fn main() {
     check("../../contracts/deployments/5042002.json", 5042002);
 }
 
-fn check(path: &str, chain_id: u64) {
+pub fn check(path: &str, chain_id: u64) {
     println!("cargo:rerun-if-changed={path}");
     let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
     let v: serde_json::Value = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{path}: {e}"));
@@ -18,9 +18,31 @@ fn check(path: &str, chain_id: u64) {
     for key in settings {
         assert!(map.get(key).map_or(true, |v| v.is_string()), "{path}: {key} is not a string");
     }
-    for (key, value) in map.iter().filter(|(k, _)| k.as_str() != "chainId" && !settings.contains(&k.as_str())) {
-        let a = value.as_str().unwrap_or_else(|| panic!("{path}: {key} is not a string"));
-        let hex = a.strip_prefix("0x").unwrap_or_else(|| panic!("{path}: {key} is not 0x-prefixed"));
-        assert!(hex.len() == 40 && hex.bytes().all(|b| b.is_ascii_hexdigit()), "{path}: {key} is not an address");
+    let address = |what: &str, a: &str| {
+        let hex = a.strip_prefix("0x").unwrap_or_else(|| panic!("{path}: {what} is not 0x-prefixed"));
+        assert!(hex.len() == 40 && hex.bytes().all(|b| b.is_ascii_hexdigit()), "{path}: {what} is not an address");
+        hex.to_ascii_lowercase()
+    };
+    let mut recorded = Vec::new();
+    for (key, value) in map.iter().filter(|(k, _)| !["chainId", "withdrawn"].contains(&k.as_str()) && !settings.contains(&k.as_str())) {
+        recorded.push(address(key, value.as_str().unwrap_or_else(|| panic!("{path}: {key} is not a string"))));
+    }
+    // The marks of withdrawn modules (#316), by the rules of `withdrawn_marks` in src/facts.rs,
+    // which reads them at run time: an app built with marks that do not parse would refuse nothing
+    // for them. A build script cannot call the crate it builds, so the rules are written twice;
+    // tests/withdrawn.rs holds the two to the same answers.
+    let Some(marks) = map.get("withdrawn") else { return };
+    let marks = marks.as_object().unwrap_or_else(|| panic!("{path}: withdrawn is not an object of address: reason"));
+    let mut marked = Vec::new();
+    for (key, reason) in marks {
+        let module = address(&format!("withdrawn: {key}"), key);
+        assert!(recorded.contains(&module), "{path}: withdrawn: {key} is not an address this file records");
+        assert!(!marked.contains(&module), "{path}: withdrawn: {key} is marked twice");
+        marked.push(module);
+        let reason = reason.as_str().unwrap_or_else(|| panic!("{path}: withdrawn: the reason for {key} is not a string"));
+        assert!(
+            !reason.is_empty() && reason.len() <= 200 && reason.bytes().all(|b| (b' '..=b'~').contains(&b)) && reason.trim() == reason,
+            "{path}: withdrawn: the reason for {key} is one line of 1 to 200 printable ASCII characters, without a space at either end"
+        );
     }
 }

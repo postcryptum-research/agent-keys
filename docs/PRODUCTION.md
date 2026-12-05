@@ -41,7 +41,7 @@ Decided in [#251](https://github.com/postcryptum-research/agent-keys/issues/251)
 |---|---|---|---|---|
 | The owner removes or replaces a module: a rotation of the mandate | each owner | that account, at once | not project-wide | yes: `permission rotate`, which keeps the spent amounts (#287) |
 | A guardian pauses one module of a mandate | the guardian the owner named for that mandate | the mandates that named it | only where an owner named one; it can refuse and never widen | yes: `permission guardian`, `permission pause` ([`AGENT_CONFIG.md`](AGENT_CONFIG.md)) |
-| The tools refuse a module their build marks as withdrawn | the project, by a release of the CLI and the apps | every agent and owner who runs the released tools | does not stop a stolen agent key that uses other software | **no: not built**; [#316](https://github.com/postcryptum-research/agent-keys/issues/316) builds it now, on the test networks |
+| The tools refuse a module their build marks as withdrawn | the project, by a release of the CLI and the apps | every agent and owner who runs the released tools | does not stop a stolen agent key that uses other software | yes: a `withdrawn` entry in the chain's deployments file, with the reason ([`DEPLOYMENTS.md`](DEPLOYMENTS.md#withdrawn-modules), #316) |
 | A new version of a module or of the policy, and mandates rotated to it | the project deploys; each owner rotates | as fast as owners sign | the ordinary path | yes: a release tag, a deployment, a rotation |
 
 What is not a lever: a hook that reads a project registry when an
@@ -79,15 +79,14 @@ What exists:
   module are refused in validation.
 - **A superseded instance** is named as such by the phone, which then
   reads no mandate on it.
+- **A withdrawn module** is named by the tools, with the reason its
+  deployments file gives: the CLI prints the notice at every command,
+  refuses the agent's use of the module and tells the operator to have
+  the owner rotate; the phone refuses a mandate that names it, and warns
+  where an operation calls it or continues a mandate from it
+  ([`DEPLOYMENTS.md`](DEPLOYMENTS.md#withdrawn-modules), #316).
 - **A report's own channel** is the repository's private advisory
   ([`SECURITY.md`](../SECURITY.md)).
-
-Being built
-([#316](https://github.com/postcryptum-research/agent-keys/issues/316)):
-the notice of a withdrawn module. The CLI refuses to use the module, tells
-the operator to have the owner rotate, and prints the notice at every
-command; the phone refuses a mandate that names it and warns on every
-installed mandate that still has it.
 
 **Open: how an owner is reached.** The project holds no list of owners and
 no contact for an account. Proposal: every notice goes out as a published

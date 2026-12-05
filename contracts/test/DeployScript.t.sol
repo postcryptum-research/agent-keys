@@ -121,6 +121,54 @@ contract DeployScriptTest is Test {
         script.gasLimitFor("AgentPolicy", 0, true);
     }
 
+    /// @dev Issue #316: the marks of withdrawn modules are carried into the
+    /// file a redeploy writes, each under its address with its reason, and
+    /// go into that file as an object, not as a string. A file without marks
+    /// gets no `withdrawn` key.
+    function test_theWithdrawnMarksAreCarriedIntoTheNewFile() public {
+        string memory first = "0x4000000000000000000000000000000000000004";
+        string memory second = "0x6E0000000000000000000000000000000000006E";
+        string memory recorded = string.concat(
+            '{"chainId": 84532, "agentPolicy": "',
+            first,
+            '", "agentPolicyV1": "',
+            second,
+            '", "withdrawn": {"',
+            second,
+            '": "a budget can be passed (finding 7)", "',
+            first,
+            '": "the reason of the other"}}'
+        );
+        string memory marks = script.withdrawnOf(recorded);
+        assertEq(vm.parseJsonString(marks, string.concat("['", second, "']")), "a budget can be passed (finding 7)");
+        assertEq(vm.parseJsonString(marks, string.concat("['", first, "']")), "the reason of the other");
+        assertEq(vm.parseJsonKeys(marks, "$").length, 2);
+
+        // as `run` writes it: under `withdrawn`, beside the contracts' keys
+        script.keepWithdrawn("written", recorded);
+        string memory written =
+            vm.serializeAddress("written", "agentPolicy", address(0x4000000000000000000000000000000000000004));
+        assertEq(
+            vm.parseJsonString(written, string.concat(".withdrawn['", second, "']")),
+            "a budget can be passed (finding 7)"
+        );
+        assertEq(vm.parseJsonKeys(written, ".withdrawn").length, 2);
+        // and a script that reads the written file again finds the same marks
+        assertEq(vm.parseJsonKeys(script.withdrawnOf(written), "$").length, 2);
+
+        // a file without marks: none are read, and the file written gets no such key
+        string memory plain = '{"chainId": 84532, "agentPolicy": "0x4000000000000000000000000000000000000004"}';
+        assertEq(script.withdrawnOf(""), "");
+        assertEq(script.withdrawnOf(plain), "");
+        script.keepWithdrawn("unmarked", plain);
+        script.keepWithdrawn("unmarked", "");
+        assertFalse(vm.keyExistsJson(vm.serializeUint("unmarked", "chainId", 84532), ".withdrawn"));
+        // the key is neither a versioned name nor a decoder of rules: nothing else carries or renames it
+        (bool versioned,,) = script.versionOf("withdrawn");
+        assertFalse(versioned);
+        assertFalse(script.isRulesKey("withdrawn"));
+    }
+
     /// @dev Against the file as it stands for Base Sepolia.
     function test_theRecordedFileGivesTheExpectedNames() public view {
         string[] memory keys = vm.parseJsonKeys(vm.readFile("deployments/84532.json"), "$");

@@ -903,13 +903,25 @@ one (T19). So the facts come from the **build**:
 - **Build-embedded deployments.** `owner-core` embeds the canonical
   `contracts/deployments/<chainId>.json` files at build time
   (`include_str!` and a parse in the build), today `84532.json` for Base
-  Sepolia and `11155111.json` for Sepolia. That includes the **version
+  Sepolia, `11155111.json` for Sepolia and `5042002.json` for Arc testnet.
+  That includes the **version
   history**: every instance a redeploy replaced, under `<name>V<n>`
   (`agentPolicyV1`–`V9`, `p256ValidatorV2`, `safeNonceAssertV1`,
   `cowSwapDecoderV1`, …). "Superseded version" is therefore a build fact,
   not a laptop claim. Only canonical files are embedded. Variants such as
   `84532.enclave.json`, whose `whitelistPaymasterV2` is a test paymaster
   owned by a developer's wallet, are not.
+- **Withdrawn modules are a build fact** (#316). A deployments file may
+  mark a module as withdrawn, with a reason
+  ([`DEPLOYMENTS.md`](DEPLOYMENTS.md#withdrawn-modules)). The review then
+  refuses, with that reason, an operation that would install on it: a
+  permission whose policy module, signer module, venue decoder or shape
+  judge it is, a key on a withdrawn validator, the root handed to one. An
+  operation that calls a withdrawn module, or continues a mandate's
+  counts from one, is not refused: it carries a row in bold and a warning,
+  so it takes the second confirmation (§6.6). A rotation off the module is
+  how the owner leaves it. The build refuses to compile with a mark that
+  names no address of its file or gives no usable reason.
 - **Build-embedded tokens.** A small reviewed table in `owner-core`
   (address, symbol, decimals per chain), today USDC on Base Sepolia.
 - **The EntryPoint is a build fact too.** Where the build knows a chain,

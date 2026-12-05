@@ -404,9 +404,9 @@ fn local_safe_shapes(f: &mut Facts) {
 /// the review then names nothing and refuses what it cannot classify.
 pub fn for_chain(chain_id: u64) -> Facts {
     match chain_id {
-        84532 => from_deployments(BASE_SEPOLIA, chain_id, true),
-        11155111 => from_deployments(SEPOLIA, chain_id, true),
-        5042002 => from_deployments(ARC_TESTNET, chain_id, true),
+        84532 => of_file(BASE_SEPOLIA, chain_id),
+        11155111 => of_file(SEPOLIA, chain_id),
+        5042002 => of_file(ARC_TESTNET, chain_id),
         // Development builds only. The CLI's anvil harness installs Base
         // Sepolia's runtime code at the same addresses
         // (agent-signer/tests/fixtures/chain-code.json), so the current
@@ -420,6 +420,56 @@ pub fn for_chain(chain_id: u64) -> Facts {
         }
         _ => Facts::default(),
     }
+}
+
+/// The modules a deployments file marks as withdrawn, each with its reason
+/// (#316; #251, decision 2): `"withdrawn": {"<address>": "<reason>"}`, a key
+/// beside the contracts' own. The phone's build and the CLI read the marks
+/// through this one function.
+///
+/// A mark is keyed by the module's address, not by its name in the file: a
+/// redeploy moves `agentPolicy` to `agentPolicyV<n>`, and the mark has to
+/// stay with the instance. A file whose marks cannot be trusted is refused
+/// whole: a mark for an address the file records under no key (a typing
+/// slip marks nothing, without a word), the same address marked under two
+/// spellings (upper and lower case: two reasons for one module), a reason
+/// that is empty, longer
+/// than 200 characters or not one line of printable ASCII (it is shown on
+/// the owner's screen and must also be found, as written, on
+/// `docs/DEPLOYMENTS.md`).
+pub fn withdrawn_marks(json: &str) -> Result<BTreeMap<Address, String>, String> {
+    let map: BTreeMap<String, serde_json::Value> = serde_json::from_str(json).map_err(|e| format!("deployments: {e}"))?;
+    let Some(marks) = map.get("withdrawn") else { return Ok(BTreeMap::new()) };
+    let marks = marks.as_object().ok_or("deployments: withdrawn is not an object of address: reason")?;
+    let recorded: Vec<Address> = map.values().filter_map(|v| v.as_str()?.parse().ok()).collect();
+    let mut out = BTreeMap::new();
+    for (key, reason) in marks {
+        // written as the file writes every address: 0x and forty hex digits
+        let module: Address = key
+            .strip_prefix("0x")
+            .filter(|hex| hex.len() == 40)
+            .and_then(|_| key.parse().ok())
+            .ok_or_else(|| format!("deployments: withdrawn: {key} is not an address"))?;
+        if !recorded.contains(&module) {
+            return Err(format!("deployments: withdrawn: {key} is not an address this file records"));
+        }
+        let reason = reason.as_str().ok_or_else(|| format!("deployments: withdrawn: the reason for {key} is not a string"))?;
+        if reason.is_empty() || reason.len() > 200 || !reason.bytes().all(|b| (b' '..=b'~').contains(&b)) || reason.trim() != reason {
+            return Err(format!(
+                "deployments: withdrawn: the reason for {key} is one line of 1 to 200 printable ASCII characters, without a space at either end"
+            ));
+        }
+        if out.insert(module, reason.to_string()).is_some() {
+            return Err(format!("deployments: withdrawn: {key} is marked twice"));
+        }
+    }
+    Ok(out)
+}
+
+/// The facts a deployments file gives for the chain it describes: what
+/// `for_chain` builds from each file this build embeds.
+pub fn of_file(json: &str, chain_id: u64) -> Facts {
+    from_deployments(json, chain_id, true)
 }
 
 /// `canonical`: the chain the file describes. Otherwise only the current
@@ -497,6 +547,9 @@ fn from_deployments(json: &str, chain_id: u64, canonical: bool) -> Facts {
         }
     }
     if canonical {
+        // The marks are of the instances on the file's own chain. build.rs has read these
+        // bytes with the same rules, so a file that reaches here has marks that parse
+        f.withdrawn = withdrawn_marks(json).unwrap_or_default();
         // a venue is known only where the deployments file names its decoder
         for (_, kind, decoder, name, code_hash, place, spender, spender_name, key) in VENUES.iter().filter(|v| v.0 == chain_id) {
             if map.get(*key).and_then(|v| v.as_str()).and_then(|s| s.parse::<Address>().ok()) != Some(*decoder) {
@@ -603,9 +656,10 @@ mod tests {
     /// chain id; an EOA; the Kernel implementation and factory, which no
     /// owner operation addresses — a name would only make value sent there
     /// look like a parameter instead of a payment; and the compiler settings
-    /// the instances were built with, which are no addresses (issue #123).
+    /// the instances were built with, which are no addresses (issue #123);
+    /// and the marks of withdrawn modules, read by `withdrawn_marks` (#316).
     const NOT_FACTS: &[&str] =
-        &["chainId", "paymasterOwner", "kernel", "kernelFactory", "kernelFactoryStaker", "solc", "evmVersion"];
+        &["chainId", "paymasterOwner", "kernel", "kernelFactory", "kernelFactoryStaker", "solc", "evmVersion", "withdrawn"];
 
     /// The table cannot lag the file silently: every key is either named or
     /// listed as not a fact, so a new kind of contract fails here until it
