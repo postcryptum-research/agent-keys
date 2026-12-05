@@ -45,6 +45,7 @@ No deployable contract imports them.
 |---|---|---|---|---|
 | **`eth-act/ml-dsa-fv`** | frozen EVM bytecode that verifies an ML-DSA-65 signature, and its test vectors; the verifier the hybrid's ML-DSA-65 check asks | commit `2483b01eba979610fc845ce617af61fb5df93401` | that commit was the head on 2026-12-05 [V] | **None stated.** Its repository gives a Lean 4 proof that the bytecode computes FIPS 204's verification; the proof was not checked here [V its README, 2026-12-05] |
 | **`skalenetwork/mldsa-solidity`** | a Solidity library that verifies ML-DSA, as the second opinion in the tests | commit `088fee22dcacfc788fbf79bcc1b62daf4f26a5cf` | that commit was the head on 2026-12-05 [V] | **None: its README says "Unaudited"** [V 2026-12-05] |
+| **`ethereum/EthLib`** | the definition of leanSPHINCS, the hash-based scheme the draft of EIP-8141 names: read, to write the experiment's own verifier; and its test vectors, copied | commit `f0e41b61ed6349f7ae35e8a4528c7da847bf27a8`, the one the draft pins | its `master` has moved on since; whether the scheme's module changed was not checked [V 2026-12-05] | Not an audit: the repository carries Lean proofs about the scheme, which were not checked here. No code of it is used |
 
 ### Compiler and tools
 
