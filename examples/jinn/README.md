@@ -73,7 +73,7 @@ refused under both.
 ## Integrating into Jinn: the patch series (first version)
 
 [`patches/`](patches/) is a first version of `ADAPTATION.md` §5 Phase 1, as
-twenty-one commits on `Jinn-Network/mono` `next` at `151a464aa` (2026-10-21):
+twenty-two commits on `Jinn-Network/mono` `next` at `151a464aa` (2026-10-21):
 
 | Patch | What |
 |---|---|
@@ -98,6 +98,7 @@ twenty-one commits on `Jinn-Network/mono` `next` at `151a464aa` (2026-10-21):
 | `0019-fix-operator-signer-migrate-s-JSON-output-is-schemaV…` | the migration's JSON output is `schemaVersion: 2` (the changes from 1 below) (#250, B4) |
 | `0020-fix-operator-half-an-ERC-8004-identity-is-refused-no…` | an agent id without an IdentityRegistry, or the reverse, is refused at boot and in the migration instead of being taken as no identity (#250) |
 | `0021-fix-operator-a-Safe-s-one-owner-is-the-EOA-before-th…` | a Safe is handed over only while its one owner is the agent EOA (the Kernel on a re-run), in `preflight`, so before any Safe changes hands and again right before its own handover; after the handover and at boot each Safe's one owner must be the Kernel, the fleet identity Safe's as well; an empty agent id or IdentityRegistry in the fleet state is none, never agent id 0 (#284) |
+| `0022-fix-operator-a-Safe-runs-on-Safe-s-own-code-and-carr…` | a Safe's singleton is read from storage before any call to the Safe, and a Safe that runs on code other than Safe's own is refused; a module other than the agent EOA is refused unless the operator lists it in `signer.reviewedModules`, by the migration (in a dry run too, and again by its last step) and by the daemon's boot; the boot's checks are one function, `assertSignerBoot`, with its tests; the JSON output is `schemaVersion: 3` (#284, #250) |
 
 The patch texts keep the numbers of their day. The second internal
 audit's findings were first numbered AK-2026-11-28-01 to -04; the audit is
@@ -122,7 +123,8 @@ cd mono && git checkout 151a464aa && git am /path/to/agent-keys/examples/jinn/pa
   "config": "/path/to/agent.json",          // its mandate allows (safe, execTransaction) + the router / mech calls
   "account": "0x…Kernel",                     // the agent's Kernel account (agent-signer derives / deploys it)
   "envFile": "/path/to/.env",
-  "sponsored": true
+  "sponsored": true,
+  "reviewedModules": ["0x…module", "0x…module"]   // the Safes' modules you have reviewed; any other stops the migration and the boot
 }
 ```
 
@@ -154,7 +156,7 @@ jinn signer-migrate --yes --agent-proof <its userOpHash>
 ```
 Migrated: agent EOA 0x7471bE25Ec54354c8D70491Ae10bd86705fAD030 -> Kernel <Kernel address>
   service Safe <Safe address>
-    safe-modules           review         (enabled, each runs any call from the Safe without the Kernel and outside its mandate: <module address>, <module address>, <module address>; <module address> is the Safe's guard as well: it can veto every transaction of the Safe)
+    safe-modules           checked        (enabled and stated as reviewed (signer.reviewedModules), each runs any call from the Safe without the Kernel and outside its mandate: <module address>, <module address>, <module address>; <module address> is the Safe's guard as well: it can veto every transaction of the Safe)
     owner-approved-safe    checked        (the owner's root operation gave the Safe its grant)
     mandate-admits-safe    checked        (AgentPolicy admits Safe.execTransaction)
     agent-proof            not-applicable (the Kernel signs in attestation-key)
@@ -276,11 +278,17 @@ an enabled module, with no owner's signature and past `AgentPolicy` and
 the modules before anything else. While the agent EOA is an enabled module
 it refuses, in a dry run too, and nothing changes hands: disable the module
 with a transaction of the Safe (`disableModule`) and re-run. Every other
-enabled module has the same power over the Safe and is the operator's to
-review; nothing is refused for it, and the plan and the result name each:
+enabled module has the same power over the Safe, so it is the operator's
+to review and to vouch for (patch 0022): the operator lists the modules it
+has reviewed in the config, `signer.reviewedModules`, and a module that is
+enabled and not listed is refused, in a dry run too, and nothing changes
+hands. A module nobody vouches for reads the same as one planted while the
+EOA held the Safe. The refusal names each such module and the two ways
+out: review it and list it, or have it disabled. With every module listed
+the plan and the result name them:
 
 ```
-    safe-modules           review         (enabled, each runs any call from the Safe without the Kernel and outside its mandate: <module address>, <module address>)
+    safe-modules           checked        (enabled and stated as reviewed (signer.reviewedModules), each runs any call from the Safe without the Kernel and outside its mandate: <module address>, <module address>)
 ```
 
 A service Safe that stOLAS creates has three modules from the start: its
@@ -288,9 +296,27 @@ A service Safe that stOLAS creates has three modules from the start: its
 recovery module, then enables itself and its guard as modules
 (`_createMultisigWithSelfAsModule` in
 `contracts/src/vendor/stolas/ExternalStakingDistributor.sol` of the Jinn
-monorepo). So on such a Safe the step reports `review`, as the loop on
-Jinn's snapshot shows, and the operator reviews the three; a Safe without
-modules reports `checked`.
+monorepo). So on such a Safe the first dry run is refused and names the
+three, as the loop on Jinn's snapshot shows; the operator reviews them and
+lists them, and the run then passes. A Safe without modules needs no list.
+
+**The Safe's singleton** (read first, patch 0022). A Safe is a proxy: its
+first storage slot names the singleton, and that code answers every other
+question these checks ask, the owners and the modules included. Whoever
+held the Safe's one owner key could have had the Safe delegatecall code
+that rewrites the slot. So the migration reads the slot with
+`eth_getStorageAt`, which the singleton cannot answer for, before any call
+to the Safe, and refuses a singleton that is not one of Safe's own, in a
+dry run too. For 1.3.0, the version the operator creates, Safe's
+deployment records (safe-global/safe-deployments 1.37.64) list four on
+Base and Base Sepolia, and all four pass: `GnosisSafe`
+`0xd9Db270c1B5E3Bd161E8c8503c55cEABeE709552` (`canonical`; stOLAS creates
+the service Safe on it) and `0x69f4D1788e39c87893C980c06EdF4b7f686e2938`
+(`eip155`), `GnosisSafeL2` `0x3E5c63644E683549055b9Be8653de26E0B4CD36E`
+(`canonical`) and `0xfb1bffC9d739B8D520DaF37dF666da4C687191EA` (`eip155`)
+[V: the package's `v1.3.0/gnosis_safe.json` and `gnosis_safe_l2.json`,
+2026-12-05]. A Safe on other code is not handed over and the daemon does
+not run on it; there is no call that clears it from outside.
 
 **The Safe's guard and fallback handler** (read in `safe-modules`, patch
 0013). A guard runs before and after every transaction of the Safe and can
@@ -332,8 +358,11 @@ Safe, and while the Safe has a guard or a fallback handler the migration
 refuses (patch 0013); that error names what it found and that the owner
 clears it with a root operation, a transaction of the Safe from the Kernel
 signed with the owner key, since the mandate refuses the Safe's own
-administration. It warns about every other module and says which one is
-the guard. It refuses while a Safe's owners are not exactly `[Kernel]`
+administration. It reads each Safe's singleton first and refuses one that
+is not Safe's own, and it refuses a module that `signer.reviewedModules`
+does not list (patch 0022); the reviewed ones it logs, and says which one
+is the guard. These checks are one function, `assertSignerBoot`, which
+`main.ts` calls. It refuses while a Safe's owners are not exactly `[Kernel]`
 (patch 0021; the threshold is not read, and with one owner it can only be
 1). It also refuses while the agent's mandate lets the agent withdraw the
 owner's grant to a Safe with an identity (patch 0017), and while the fleet
@@ -345,21 +374,55 @@ of what it could leave behind is outside every list these checks read: the
 Safe's singleton changed to other code; an owner or a module written into
 the Safe's mappings without being linked into the lists that `getOwners()`
 and `getModulesPaginated` walk; ERC-20 allowances given from the Safe. None
-of these is read by the migration or at boot [I: by reasoning from Safe
+of these was read by the migration or at boot before patch 0022. Since it,
+the first is: the singleton slot is read and compared with Safe's own
+singletons [V: on Safe 1.3.0's bytecode, a Safe whose slot was rewritten
+to the same code under another address answers every call as before and
+is refused, `signer-migrate-refusals.test.ts`]. The other two are still
+outside what a view shows: an owner or a module in the mappings and not in
+the lists, and allowances given from the Safe [I: by reasoning from Safe
 1.3.0's storage layout, not demonstrated]. So "no on-chain authority" for
-the EOA means none that these checks can see. Reading the singleton slot
-and comparing it with Safe's own singletons would close the first; it is
-not done here (#284). Other enabled modules are reported, not refused
-(#250), so a module planted next to stOLAS's three reads the same as they
-do; the last step refuses the EOA as a module but does not compare the
-other modules with those read before the swap; and patch 0017 reads the
-installed mandate under the agent config's permission id only, not under
-another permission the Kernel may have (#284).
+the EOA means none that these checks can see.
+
+**Between the checks and the handover.** The checks run before any Safe
+changes hands and again right before each Safe's own handover; the
+handover itself is a later transaction. Whoever holds the EOA's key can
+still act on the Safe in between: add an owner, enable a module. The last
+step reads the Safe whole again, after the swap, and refuses what it
+finds. The Safe is then half moved, and the errors say so and what to do:
+
+- **An owner was added.** `swapOwner` replaced the EOA and left the other
+  owner, so the Safe's owners are the Kernel and that owner. The last step
+  and the daemon's boot refuse it; a re-run of the migration refuses
+  before anything is sent. The owner removes the extra owner with a root
+  operation (`Safe.removeOwner`, a transaction of the Safe from the
+  Kernel, signed with the owner key).
+- **A module was enabled.** The Safe is the Kernel's and carries a module
+  the operator did not list. The last step and the boot refuse it and
+  name it. The owner has it disabled with a root operation
+  (`Safe.disableModule`), or the operator reviews it and lists it.
+
+In both the agent NFT and the attestation key are already the Kernel's,
+and the daemon does not start until the Safe is clean [V the unit tests
+`after the handover the Kernel has to be the Safe's one owner` and `a
+module enabled during the run is refused by the last step`].
+
+**One permission is read, by intent.** Patch 0017 looks for the entry that
+would let the agent withdraw the owner's grant in the agent config and in
+the mandate installed under that config's permission id. It does not look
+under other permissions the Kernel may have. The check is about this
+agent: what the key this daemon signs with can do. Another permission is
+another key with a mandate the owner gave it, and the Kernel keeps no
+list of its permissions to walk: finding them means reading the account's
+whole history of events, which a boot check cannot depend on.
 
 **The migration's JSON output** (`jinn signer-migrate --json`) is
 `{ schemaVersion, dryRun, kernel, agentEoa, safes: [{ label, safe, steps:
 [{ step, status, txHash?, detail?, modules? }] }] }`. Patch 0019 raised
-`schemaVersion` from 1 (patch 0009) to 2. From 1 to 2:
+`schemaVersion` from 1 (patch 0009) to 2, and patch 0022 from 2 to 3. From
+2 to 3: the status `review` is gone. A module the operator has not stated
+as reviewed is a refusal, and `safe-modules` is `checked`, with the
+reviewed modules in `modules`. From 1 to 2:
 
 - `safe-modules` is a new first step (patch 0010), with a new status,
   `review`, and a new field, `modules`, the Safe's enabled modules;
@@ -593,6 +656,52 @@ Verified:
   Not run: the daemon's boot itself (the tests call the check it runs on
   each Safe, and the typecheck covers the wiring), the CLI verb as a
   command, and the loop with a hardware key.
+- patch 0022 (2026-12-05), on the monorepo with the twenty-two patches
+  applied (`git am` of 0001 to 0022 onto a fresh `151a464aa` applies
+  cleanly and gives the tree `a1e07b997eb3379ec1e94d34e5dca5e38eca95f7`,
+  the one the tests ran on), an `agent-signer` built with software keys
+  from this repository's commit
+  `c79072fcb77dc6987b1d448d85a3fc270b09e09c` (throwaway keys made for the
+  run) and the anvil of the Foundry named above. The monorepo's packages
+  were installed without their install scripts (`--mode=skip-build`):
+  - **the full loop with the Kernel owner passes** (one run): the staked
+    service Safe's first dry run is refused and names its three modules;
+    with the three listed as reviewed the migration and the loop run as
+    before; the service Safe reads as on `GnosisSafe` 1.3.0's canonical
+    singleton and the fleet identity Safe as on one of Safe's four. The
+    fixture it runs on carries this project's contracts from before the
+    policy was divided (below, #318);
+  - `test/hermetic/signer-migrate-refusals.test.ts` (9 pass, 1 new, 1
+    rewritten), on Safe 1.3.0's own bytecode: a Safe whose singleton slot
+    was rewritten to the same code under another address still answers
+    every call, and is refused in a dry run, in a run and by the boot
+    check, and nothing changes hands; a Safe with three modules is refused
+    with none or two of them listed, and passes with the three;
+  - the operator's unit tests of `test/signer/` (6 files, 80 pass, 8 of
+    them new: the singleton, the reviewed modules, a module enabled during
+    the run, and four for `assertSignerBoot` over both Safes);
+    `tsc --noEmit` (no error); Jinn's test typecheck gate
+    (`typecheck:test`: no regression); the three lint scripts of Jinn's CI
+    for the operator; `yarn skill:check` (passes);
+  - the operator's whole unit suite: 8349 pass, 33 skipped, 47 fail in
+    seven files, none of them the signer's. The same 47 fail on the tree
+    without patch 0022 on this machine: a native binding the skipped
+    install scripts would have built, no network, and a state folder set
+    for the run. So the suite shows no regression here; it does not show
+    "no failure", as the earlier records do;
+  - each rule was broken once on purpose and a test caught it, ten breaks:
+    the singleton not read by the boot check, not read by the migration,
+    any singleton taken as Safe's own (each caught by unit tests and on
+    Safe's own bytecode); a module nobody reviewed passed by the boot
+    check, and by the migration (the same); the last step not held to the
+    reviewed modules; `assertSignerBoot` not handing them over, reading
+    the first Safe only, not checking the mandate's grant; a module
+    compared in its written case only (unit tests).
+
+  Not run: `main.ts` itself (its boot block is now one call of
+  `assertSignerBoot`, which is tested; the call is covered by the
+  typecheck), the CLI verb as a command, Jinn's baseline `full-loop.test.ts`,
+  and the loop with a hardware key.
 
 **The loop's bytecode fixture.**
 `operator/test/_support/fixtures/tpm-sign-aa-code.json` holds the
@@ -601,8 +710,14 @@ project's `P256Validator`, `P256Signer`, `AgentPolicy` and `SafeNonceAssert`
 as built from this repository. A change to one of those four must reach it,
 or the loop goes on running an earlier contract and passes: with the
 `AgentPolicy` it carried before patch 0011 the loop admitted the agent's
-lone grant to the Safe. One command rewrites the four entries in a Jinn
-checkout that has the series applied:
+lone grant to the Safe. **The fixture is behind today**: it carries the
+four as built from `54f1619cb244fbcab924b8bc2f9bd9b098e641d7`, the single
+`AgentPolicy` from before it was divided, so the loop does not run on the
+policy that is deployed, and the command below does not yet carry the
+divided policy's other parts
+([#318](https://github.com/postcryptum-research/agent-keys/issues/318)).
+One command rewrites the four entries in a Jinn checkout that has the
+series applied:
 
 ```sh
 examples/jinn/aa-fixture.py /path/to/mono
