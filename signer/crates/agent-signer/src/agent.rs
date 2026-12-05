@@ -647,10 +647,10 @@ impl AgentConfig {
         let bytes = std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
         let mut dep: Deployments = serde_json::from_slice(&bytes).context("parsing deployments")?;
         dep.check_superseded()?;
-        // the marks of withdrawn modules (#316): this build's for the chain, then the file's own
-        dep.withdrawn = owner_core::facts::for_chain(dep.chain_id).withdrawn;
+        // the marks of withdrawn modules (#316): this build's for the chain, and the file's own
         let text = std::str::from_utf8(&bytes).context("parsing deployments")?;
-        dep.withdrawn.extend(owner_core::facts::withdrawn_marks(text).map_err(anyhow::Error::msg)?);
+        dep.withdrawn = owner_core::facts::withdrawn_with(owner_core::facts::for_chain(dep.chain_id).withdrawn, text)
+            .map_err(anyhow::Error::msg)?;
         // said at every command that reads the file, whatever the command then does
         for (what, module) in self.modules_named(&dep) {
             if let Some(why) = dep.withdrawn.get(&module) {

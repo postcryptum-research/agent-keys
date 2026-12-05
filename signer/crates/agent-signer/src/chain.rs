@@ -599,6 +599,7 @@ impl Session {
             let installed = IKernel::new(self.account, self.provider.clone()).permissionConfig(self.cfg.permission_id()?).call().await?;
             if installed.signer != Address::ZERO {
                 modules[1].1 = installed.signer;
+                // the first entry: a permission of this project is installed with one policy
                 if let Some(policy) = installed.policyData.first() {
                     modules[0].1 = Address::from_slice(&policy[2..]);
                 }

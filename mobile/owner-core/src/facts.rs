@@ -466,6 +466,20 @@ pub fn withdrawn_marks(json: &str) -> Result<BTreeMap<Address, String>, String> 
     Ok(out)
 }
 
+/// The marks a tool goes by for a chain (#316): those of its build (`build`:
+/// what `for_chain` gives from the file the build embeds) and those of a
+/// deployments file read at run time (`file`). Both count. An operator who
+/// updates the tool and keeps an older file still gets the build's marks,
+/// which is the case a release of the tools is for; a file newer than the
+/// tool brings its own. Where both mark a module, the file's reason is
+/// kept: the operator can read it beside the file. A file whose marks do
+/// not parse is refused, as `withdrawn_marks` refuses it.
+pub fn withdrawn_with(build: BTreeMap<Address, String>, file: &str) -> Result<BTreeMap<Address, String>, String> {
+    let mut marks = build;
+    marks.extend(withdrawn_marks(file)?);
+    Ok(marks)
+}
+
 /// The facts a deployments file gives for the chain it describes: what
 /// `for_chain` builds from each file this build embeds.
 pub fn of_file(json: &str, chain_id: u64) -> Facts {

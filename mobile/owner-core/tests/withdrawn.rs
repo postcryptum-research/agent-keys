@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 
 use alloy_primitives::{address, keccak256, Address, Bytes, FixedBytes, B256, U256};
 use hw_signer::PublicKey;
-use owner_core::facts::{for_chain, of_file, withdrawn_marks};
+use owner_core::facts::{for_chain, of_file, withdrawn_marks, withdrawn_with};
 use owner_core::kernel::{self, Carry, PolicyParams, Trading, WordRule};
 use owner_core::request::{commitment, SignRequest};
 use owner_core::review::{open_request, EnrolledAccount, Facts, Review, ShapeJudge, Token, Venue, VenueKind, Verdict};
@@ -337,6 +337,52 @@ fn the_marks_are_read_and_a_file_with_a_bad_one_is_refused_by_the_reader_and_by_
         assert!(matches!(&answer, Err(e) if e.contains(says)), "{name}: {answer:?}");
         assert!(!builds(&json, &name), "{name}: the build script took a file the reader refuses");
     }
+}
+
+/// The marks a tool goes by are its build's and the file's, both. A mark of
+/// the build alone holds where the file has none: an operator who updates
+/// the tool and keeps an older file. A mark of the file alone holds for a
+/// tool built before it. Each of the two refuses on the screen. A module
+/// marked by both keeps the file's reason, and a file with a bad mark is
+/// refused whatever the build says.
+#[test]
+fn the_tools_go_by_the_builds_marks_and_the_files() {
+    const OF_THE_BUILD: &str = "the reason the release gives";
+    let build = || BTreeMap::from([(EARLIER, OF_THE_BUILD.to_string())]);
+    let earlier = EARLIER.to_checksum(None);
+    let policy = POLICY.to_checksum(None);
+    // the screen under the marks a tool ends up with
+    let under = |marks: BTreeMap<Address, String>, on: Address| {
+        let mut f = facts();
+        f.withdrawn = marks;
+        open(install(plain(on)), vec![], &f)
+    };
+
+    // the build alone: the file has no marks, and none at all
+    for unmarked in [file(None), file(Some("{}"))] {
+        let marks = withdrawn_with(build(), &unmarked).unwrap();
+        assert_eq!(marks, build());
+        assert!(matches!(&under(marks, EARLIER).verdict, Verdict::Refuse(m) if m.contains(OF_THE_BUILD)));
+    }
+
+    // the file alone: a tool built before the mark
+    let marks = withdrawn_with(BTreeMap::new(), &file(Some(&format!(r#"{{"{earlier}": "{WHY}"}}"#)))).unwrap();
+    assert_eq!(marks, BTreeMap::from([(EARLIER, WHY.to_string())]));
+    refused_as_withdrawn(&under(marks, EARLIER), "policy module", EARLIER);
+
+    // both, each its own module: the two marks hold
+    let marks = withdrawn_with(build(), &file(Some(&format!(r#"{{"{policy}": "{WHY}"}}"#)))).unwrap();
+    assert_eq!(marks, BTreeMap::from([(EARLIER, OF_THE_BUILD.to_string()), (POLICY, WHY.to_string())]));
+    assert!(matches!(&under(marks.clone(), EARLIER).verdict, Verdict::Refuse(m) if m.contains(OF_THE_BUILD)));
+    refused_as_withdrawn(&under(marks, POLICY), "policy module", POLICY);
+
+    // both mark one module: one mark, with the file's reason
+    let marks = withdrawn_with(build(), &file(Some(&format!(r#"{{"{earlier}": "{WHY}"}}"#)))).unwrap();
+    assert_eq!(marks, BTreeMap::from([(EARLIER, WHY.to_string())]));
+
+    // a file with a bad mark is refused, not passed over for the build's marks
+    let slip = file(Some(&format!(r#"{{"{}": "{WHY}"}}"#, COUNTER.to_checksum(None))));
+    assert!(matches!(withdrawn_with(build(), &slip), Err(e) if e.contains("is not an address this file records")));
 }
 
 /// From the file to the screen: the facts a build makes of a deployments

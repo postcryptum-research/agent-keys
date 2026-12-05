@@ -767,6 +767,7 @@ follows from a mark was broken once, alone, and the tests run [V
 | no warning for a mandate continued from a withdrawn policy | `a_rotation_off_a_withdrawn_policy_goes_through` |
 | the build's facts do not take the file's marks | `a_mark_in_the_file_is_a_refusal_on_the_screen` |
 | the reader takes a mark for an address the file does not record; the build script does; the build script takes a reason of any length (three breaks) | `the_marks_are_read_and_a_file_with_a_bad_one_is_refused_by_the_reader_and_by_the_build` |
+| the marks a tool goes by leave out its build's, so that an older file hides a mark of the release; leave out the file's (two breaks) | `the_tools_go_by_the_builds_marks_and_the_files`; the second also by `a_withdrawn_module_is_not_used_and_takes_no_new_mandate` |
 | the CLI sends the agent's operation through a withdrawn policy; installs a mandate with a withdrawn module; creates an account with one; lets a first operation create one on a withdrawn validator; prints no notice for a module the account still has; none for a module the config names; does not mark the installed policy in `permission show`; does not take the file's own marks (eight breaks) | `a_withdrawn_module_is_not_used_and_takes_no_new_mandate` (`anvil_cli`) |
 | the deploy script does not carry the marks into the file it writes; carries them without their reasons (two breaks) | `test_theWithdrawnMarksAreCarriedIntoTheNewFile` |
 | a mark need not be on `DEPLOYMENTS.md` | `test_aWithdrawnMarkMustBeOnThePageWithItsReason` |
@@ -775,6 +776,12 @@ The phone's tests are `mobile/owner-core/tests/withdrawn.rs`. They read
 the build script itself as a module, so the script that guards an app's
 build and the reader the tools use at run time are held to the same
 answer on each bad file.
+
+One line is read and not tested. The CLI hands its build's marks to
+`withdrawn_with` in `load_deployments`; with an empty set handed over
+there, no test fails, because no file a build embeds has a mark for a
+test to meet [I: by the construction of the tests; the function itself is
+held by the two breaks above].
 
 ### Gas in a token, through another party's paymaster (#291)
 

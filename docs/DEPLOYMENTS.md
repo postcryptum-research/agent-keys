@@ -176,7 +176,8 @@ How a mark is kept right [V `mobile/owner-core/tests/withdrawn.rs`,
 
 What a mark does not do. It reaches the tools with a release: the apps
 embed the files, and the CLI takes the marks of its own build and those of
-the file its config names. It does not stop an agent key used with other
+the file its config names, both, so an older file does not hide a mark of
+the release. It does not stop an agent key used with other
 software. What acts on chain is the guardian's pause and the owner's
 rotation ([`PRODUCTION.md`](PRODUCTION.md)). The phone reads no chain and
 keeps no list of mandates, so it meets a mandate still installed on a
