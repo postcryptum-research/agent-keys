@@ -45,7 +45,8 @@ The owner's tools prepare five things.
 3. **An id for each permission: the one it has, or a new one.** The same
    id is taken off and installed again in the one operation, so an agent's
    config that names the id stays as it is `[V:
-   test_migration_aPermissionKeepsItsId]`.
+   test_migration_aPermissionKeepsItsId]`. A kept id keeps the rights it
+   was granted; a plan that narrows them takes a new id.
 4. **Each mandate restated as it is, naming the present one as its
    predecessor** (the policy, its code hash, the id and its epoch:
    `AgentPolicy.Predecessor`). The new installation then starts from what
@@ -111,10 +112,14 @@ not. Each is shown by a test as the hole it is.
 | the P-256 validator that was the root | by an operation, nothing; but the account still vouches for a **message** signed with the P-256 key alone (ERC-1271: permits, orders, sign-ins) | `test_left_thePresentRootValidatorStillSignsMessagesWithOneKey` |
 | a permission with the P-256 signer | the agent's P-256 key alone still acts, inside its mandate | `test_left_thePresentPermissionStillActsWithOneKey` |
 | a mandate that names no predecessor | not a way in, but a loss: the mandate starts from zero, so the migration gives the agent a full budget again | `test_left_aMandateWithoutItsPredecessorStartsWithAFullBudget` |
+| a right of the present permission, where its id is kept and the plan means to narrow its rights | Kernel keeps a right granted to an id when the id is taken off, so the next permission under the same id can call on the account what the present one could, whatever the plan grants. A plan that narrows the rights gives the permission a new id | `test_left_aKeptIdKeepsTheRightsItWasGranted` |
 
 `HybridMigration` always takes the present root validator off, takes off the
 recovery validator and the permissions the plan names, and installs what
-the plan gives. It cannot see what the plan omits.
+the plan gives. It cannot see what the plan omits, and it takes no right
+away. A validator keeps its granted rights in the same way: taken off and
+installed again later, it has them `[I: the same record in Kernel, written
+only when a right is granted]`.
 
 So the owner's key and the recovery key move together, and the recovery is
 not optional. The agent's key is bounded by its mandate; moving it alone,
@@ -126,7 +131,7 @@ bounds.
 One batch is the way. If a tool has to send several operations, the order
 of the table above is the order to keep. At each point between them the
 account accepts no more than it accepted before the first one `[I: from the
-four tests above; the split itself is not run]`:
+tests above; the split itself is not run]`:
 
 - after steps 1 and 2 the root is still the P-256 key, as before;
 - after step 3 the P-256 key alone still signs messages, until step 4;
@@ -210,7 +215,7 @@ cd experimental/hybrid
 forge test --match-contract HybridMigrationTest -vv
 ```
 
-Ten tests `[V 2026-12-05]`. Each rule of `HybridMigration` was broken once
+Eleven tests `[V 2026-12-05]`. Each rule of `HybridMigration` was broken once
 on purpose and a test caught it, eleven breaks `[V 2026-12-05]`: the present
 recovery validator not taken off; the present root validator not taken off;
 the present permission not taken off; the next permission installed before

@@ -62,14 +62,14 @@ used.
 
 ## What the tests show
 
-`forge test` in this folder: 31 tests [V 2026-12-05].
+`forge test` in this folder: 32 tests [V 2026-12-05].
 
 - **The migration.** An account with an owner key, a recovery key and an
   agent under a mandate, all on P-256, is moved to the hybrid by one
   operation of its present owner key. The mandate starts from what it had
   spent. The same step moves the account on to another scheme, and back.
-  Four ways to leave a hole are each shown as the hole they are. The page
-  is [`MIGRATION.md`](MIGRATION.md).
+  Five things a plan must not leave are each shown as the hole they are.
+  The page is [`MIGRATION.md`](MIGRATION.md).
 
 - **The owner's side.** One account, through the EntryPoint and Kernel, is
   moved from `P256Validator` to the hybrid by one operation signed with the

@@ -385,6 +385,31 @@ contract HybridMigrationTest is AccountSetup {
         assertEq(_spent(AGENT_ID2), 0, "what was spent is forgotten");
     }
 
+    /// Kernel keeps a right granted to an id when the id is taken off. A plan that grants a
+    /// permission nothing leaves the agent unable to act under a new id, and able to under the
+    /// id it kept: the rights of the present permission are still there.
+    function test_left_aKeptIdKeepsTheRightsItWasGranted() public {
+        uint256 before = vm.snapshotState();
+        // a new id, granted nothing: the agent's pair is refused
+        HybridMigration.Plan memory plan = _toHybrid();
+        plan.permissions[0].selectors = new bytes4[](0);
+        _send(_migration(plan, 0));
+        assertEq(_root(), _id(address(hybrid)), "the hybrid is root");
+        _refused(_agentBoth(AGENT_ID2, address(counter), AGENT_SECOND));
+
+        // the same plan with the id kept: the agent acts, on the right the id was granted before
+        vm.revertToState(before);
+        plan = _toHybrid();
+        plan.permissions[0] = _permission(
+            AGENT_ID, AGENT_ID, _mandateAfter(AGENT_ID), _hybridSignerEntry(hybridSigner, AGENT_ID, AGENT_SECOND)
+        );
+        plan.permissions[0].selectors = new bytes4[](0);
+        _send(_migration(plan, 0));
+        assertEq(_root(), _id(address(hybrid)), "the hybrid is root");
+        _send(_agentBoth(AGENT_ID, address(counter), AGENT_SECOND));
+        assertEq(counter.count(), 3);
+    }
+
     // --- on, and back ---
 
     /// Another scheme is another check and another instance of each module. The account moves
