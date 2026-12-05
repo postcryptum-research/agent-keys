@@ -281,6 +281,28 @@ contract HybridMigrationTest is AccountSetup {
         assertEq(_root(), _id(address(hybridRecovery)), "the recovery pair took the root");
     }
 
+    /// The agent's config names the permission's id, so the natural wish is to keep it. The id is
+    /// taken off and installed again in the one operation, now on the hybrid signer, and its
+    /// mandate starts from what it had spent.
+    function test_migration_aPermissionKeepsItsId() public {
+        uint128 spent = _spent(AGENT_ID);
+        HybridMigration.Plan memory plan = _toHybrid();
+        plan.permissions[0] = _permission(
+            AGENT_ID, AGENT_ID, _mandateAfter(AGENT_ID), _hybridSignerEntry(hybridSigner, AGENT_ID, AGENT_SECOND)
+        );
+        _send(_migration(plan, 0));
+        assertEq(_root(), _id(address(hybrid)), "the hybrid is root");
+        assertFalse(signer.isInitialized(acct), "the P-256 signer holds no key of the account");
+        assertTrue(hybridSigner.isInitialized(acct));
+        assertEq(_spent(AGENT_ID), spent, "the budget is not refilled");
+
+        _refused(_agentP256(AGENT_ID));
+        _send(_agentBoth(AGENT_ID, address(counter), AGENT_SECOND));
+        assertEq(counter.count(), 3);
+        assertGt(_spent(AGENT_ID), spent, "and it is charged as before");
+        _refused(_agentBoth(AGENT_ID, address(forbidden), AGENT_SECOND));
+    }
+
     /// One call of the batch fails: nothing of it happened, and the account works as before.
     function test_migration_isAllOrNothing() public {
         HybridMigration.Plan memory plan = _toHybrid();
