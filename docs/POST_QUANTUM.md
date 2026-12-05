@@ -1,0 +1,85 @@
+# Post-quantum signatures: what we want and what we can do
+
+*Facts as of 2026-12-05 (UTC). Русская версия: [`POST_QUANTUM_ru.md`](POST_QUANTUM_ru.md).*
+
+*Marks: `[V]` the source itself was read on that date; `[I]` taken from a secondary source or from a search, not checked further. The sources are listed at the end.*
+
+## Why we write this
+
+This project gives an AI agent a key that lives in a hardware chip and signs with ECDSA on the P-256 curve. The owner's key and the recovery key of the account sign on the same curve. On 2 December 2026 the United States government published three documents:
+
+- **A joint statement** of the Office of the National Cyber Director, the National Security Agency and the Cybersecurity and Infrastructure Security Agency. It says that companies building frontier models "have disclosed discoveries that impact the security of some cryptography currently in use", and that these advances "do not present an immediate and widespread threat to that cryptography".
+- **A press release** of the National Security Agency, advising operators of national security systems "to immediately accelerate the transition to post-quantum cryptography". It singles out firmware signatures and hardware roots of trust, whose algorithms "may be difficult to update throughout a device's operational lifetime".
+- **An advisory**, "Immediate Actions to Push Toward Post-Quantum" (PP-26-4956). Among the algorithms to find and replace it lists "elliptic curves other than P-384 or P-521 for ECDH or ECDSA". P-256 and secp256k1 are both under that wording.
+
+None of the three says which discoveries, names an attack, or gives a reason for the list `[V]`.
+
+*A note on words.* The official documents of the United States government use the term "SI (Super Intelligence)". Its familiar equivalent is AI, and "frontier models" is another name for the same thing. This page uses them as one.
+
+**The government's own assessment is that there is no immediate and widespread threat.** No document requires the public to stop using P-256. The advisory directs operators of national security systems to find and replace such curves, and even there as an orderly transition. None of the three describes an attack that works today. We take that as written. This page is not an alarm; it is a plan for an orderly move.
+
+We build on those curves. We owe the people who use this code a plain statement of where that leaves them and what we will do.
+
+## What this page does not mean
+
+- **We are not abandoning what is built on P-256.** The work continues on the present keys and the present checks.
+- **Nobody using this code has to do anything now.** There is no requirement to act and no described immediate threat. The project runs on test networks.
+- **We are not predicting when, or whether, these curves fail.** We do not know, and the documents do not say.
+
+## What we want
+
+1. **An agent's key that stays in hardware and signs with a post-quantum scheme.** That is the aim. Which designs reach it, and what part a signature made outside the chip may play on the way, is a question for the research; we rule nothing out before it is done.
+2. **A move that costs the owner one signed operation.** The same account, the same address, the same funds and limits; a new key and a new check.
+3. **One scheme that the chain checks cheaply and the chips sign.** We do not want to pick a scheme alone and leave users on an island.
+
+## What is possible today
+
+- **Replace the check without replacing the account.** The account is a smart account. The check of the owner's key and the check of the agent's key are modules; the owner replaces a module without changing the address. The tools already rotate keys this way. This is the mechanism Ethereum's own route for accounts relies on `[V EIP-8141]`.
+- **A hybrid can be built.** ML-DSA (the lattice scheme standardized as FIPS 204) is offered by some hardware key stores already; on others it runs as experimental software, with accelerators planned for 2027 `[I]`. We have run it on no device. A check that demands the present P-256 signature together with an ML-DSA signature can be written. We have not built it.
+- **Keep the mandate as it is.** Nothing in the on-chain policy (limits, venues) depends on the signature scheme. The recovery key is checked on P-256 like the owner's, and moves the same way.
+- **What is not ready:** the tools know P-256 modules only. A new scheme needs a new module, and support for it in the command-line tool and in the owner's phone app.
+
+## What we cannot do yet, and why
+
+- **Test the scheme Ethereum favours.** Its authors favour a hash-based scheme for accounts (called leanSPHINCS). No scheme has been accepted, and the way it would enter a transaction is not settled. Candidates exist and can be tried; what is learned on a candidate may not carry over to the scheme that is accepted `[V]`.
+- **Sign that scheme in a chip.** We found no secure chip that signs a hash-based scheme for transactions `[I]`. One large maker of hardware wallets has written that committing a device to one algorithm today would be a gamble, and plans its first post-quantum accelerators for 2027 `[V]`.
+- **Close the gap ourselves.** The family the chain favours and the family the chips sign are different, and neither side has said it will move. That is decided by the chain's developers and the chip makers, not by us.
+
+## What we promise
+
+This is a voluntary promise by the developers of this project. Nobody requires it of us, and this page reports no work done.
+
+- We will begin work on post-quantum signatures for this project. We begin with a hybrid: the present P-256 signature together with a post-quantum one. Whether it becomes the project's transitional scheme is what the test is for.
+- We will move the project to a post-quantum scheme as soon as it is clear which scheme and how.
+- We will install no post-quantum scheme as the default before the chain and the hardware agree on one. An owner may choose a tested hybrid for their account earlier.
+- We will ask the makers of the secure chips this project supports about their post-quantum plans, and write here what they answer.
+- We will keep this page current as the facts change, dating each revision.
+
+## What we do not know
+
+- Why the advisory lists the smaller curves, and what the disclosed discoveries are. The three documents do not say.
+- Which scheme Ethereum accounts will use, and when.
+- Which scheme the next generation of chips will accelerate.
+
+## Sources
+
+The three United States government documents of 2 December 2026 `[V]`:
+
+- [Joint Statement from ONCD, NSA, and CISA on Recent Advances in Cryptographic and Cybersecurity Capabilities](https://www.nsa.gov/Press-Room/Press-Releases-Statements/Press-Release-View/Article/4662453/joint-statement-from-oncd-nsa-and-cisa-on-recent-advances-in-cryptographic-and/)
+- [NSA Advises Immediate Transition to Post-Quantum Cryptography to Protect National Security Systems](https://www.nsa.gov/Press-Room/Press-Releases-Statements/Press-Release-View/Article/4662430/nsa-advises-immediate-transition-to-post-quantum-cryptography-to-protect-nation/)
+- Cybersecurity Advisory "Immediate Actions to Push Toward Post-Quantum", PP-26-4956, version 1.0, December 2026: linked from both pages above under "Related Links".
+
+Ethereum:
+
+- [EIP-8141, Frame Transaction](https://eips.ethereum.org/EIPS/eip-8141) and [EIP-8288, In-mempool signature and proof aggregation](https://eips.ethereum.org/EIPS/eip-8288), both drafts `[V]`.
+- [The post of 4 December 2026](https://x.com/VitalikButerin/status/2128671226604495203) that names the hash-based scheme for accounts `[V]`.
+- [The design effort for that scheme](https://github.com/leanEthereum/sig.golf-dev), whose page says it holds no accepted scheme `[V]`.
+- [Post-quantum cryptography on Ethereum](https://ethereum.org/roadmap/security/quantum-resistance/) and [pq.ethereum.org](https://pq.ethereum.org) `[V]`.
+
+Hardware:
+
+- [FIPS 204, ML-DSA](https://csrc.nist.gov/pubs/fips/204/final).
+- [A hardware wallet maker's statement of 3 December 2026](https://www.ledger.com/blog-preparing-post-quantum-cryptography) `[V]`.
+- Hardware key stores that offer ML-DSA: the makers' own pages, found by search `[I]`: [one](https://support.apple.com/en-ca/guide/security/quantum-secure-cryptography-apple-devices-secc7c82e533/web), [two](https://blog.google/security/security-for-the-quantum-era-implementing-post-quantum-cryptography-in-android/), [three](https://trustedcomputinggroup.org/new-computing-specification-implements-pqc-measures-to-protect-users-from-quantum-attacks/).
+
+In this repository: the account's checks are [`P256Validator`](../contracts/src/P256Validator.sol), its recovery twin and [`P256Signer`](../contracts/src/P256Signer.sol); how a module is replaced is in [`REDEPLOY.md`](REDEPLOY.md).
