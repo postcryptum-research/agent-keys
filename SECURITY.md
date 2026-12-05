@@ -2,9 +2,12 @@
 
 ## Status
 
-This project runs on Base Sepolia, a test network, and holds no real funds.
-It has had an internal review ([`docs/AUDIT-2026-10-20.md`](docs/AUDIT-2026-10-20.md)),
-not a third-party audit. A third-party audit comes before any mainnet funds.
+This project runs on test networks (Base Sepolia, Sepolia and Arc testnet,
+[`docs/DEPLOYMENTS.md`](docs/DEPLOYMENTS.md)) and holds no real funds. It
+has had internal audits ([`audits/`](audits/README.md)), not a third-party
+audit. A third-party audit comes before any mainnet funds. How a finding
+is answered once contracts run on a mainnet, and what of that is still to
+be decided: [`docs/PRODUCTION.md`](docs/PRODUCTION.md).
 
 ## Reporting a vulnerability
 

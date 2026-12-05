@@ -148,7 +148,9 @@ What runs today, phase by phase and backend by backend, with the transactions:
 [`docs/STATUS.md`](docs/STATUS.md).
 Where the contracts are deployed, chain by chain, with every earlier instance:
 [`docs/DEPLOYMENTS.md`](docs/DEPLOYMENTS.md). How a redeploy is done and
-recorded: [`docs/REDEPLOY.md`](docs/REDEPLOY.md). The third-party code it
+recorded: [`docs/REDEPLOY.md`](docs/REDEPLOY.md). How a finding will be
+answered once contracts run on a mainnet:
+[`docs/PRODUCTION.md`](docs/PRODUCTION.md). The third-party code it
 builds on, with versions and audits: [`docs/THIRD_PARTIES.md`](docs/THIRD_PARTIES.md).
 The internal audits of this repository, with what became of each finding:
 [`audits/`](audits/README.md).
