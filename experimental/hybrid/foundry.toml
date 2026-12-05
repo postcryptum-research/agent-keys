@@ -14,13 +14,32 @@ evm_version = "osaka"
 optimizer = true
 optimizer_runs = 200
 bytecode_hash = "none"
+# The second ML-DSA verifier (third_party/skale-mldsa-solidity) builds only
+# through the IR pipeline, as its own project does. Only it and its wrapper
+# are built that way; everything else as before.
+additional_compiler_profiles = [{ name = "via-ir", via_ir = true }]
+compilation_restrictions = [
+    { paths = "third_party/skale-mldsa-solidity/**", via_ir = true },
+    { paths = "test/SkaleMlDsa65.sol", via_ir = true },
+]
+# The tests read the proved verifier's bytecode and the test vectors.
+fs_permissions = [
+    { access = "read", path = "./third_party" },
+    { access = "read", path = "./test/vectors" },
+]
 remappings = [
     "forge-std/=../../contracts/lib/forge-std/src/",
     "solady/=../../contracts/lib/solady/src/",
     "kernel/=../../contracts/lib/kernel/",
     "agent-keys/=../../contracts/src/",
+    "@openzeppelin/contracts/=../../contracts/lib/openzeppelin-contracts/contracts/",
     "../../contracts/lib/kernel/:solady/=../../contracts/lib/kernel/lib/solady/src/",
     "../../contracts/lib/kernel/:src/=../../contracts/lib/kernel/src/",
     "../../contracts/lib/kernel/:forge-std/=../../contracts/lib/forge-std/src/",
     "../../contracts/lib/kernel/:ExcessivelySafeCall/=../../contracts/lib/kernel/lib/ExcessivelySafeCall/src/",
 ]
+
+# Only for script/mldsa65-vectors.sh, which makes the ML-DSA-65 test vectors
+# again: the tests then call script/mldsa65-sign.sh for what they need signed.
+[profile.vectors]
+ffi = true

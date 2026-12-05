@@ -34,6 +34,18 @@ What the deployed contracts are compiled from, and what the accounts call.
 | **Circle on Arc testnet and Base Sepolia: the chain's tokens, its paymaster, its x402 facilitator** | what an account uses of Circle's by [`CIRCLE.md`](CIRCLE.md). On Arc testnet (chain 5042002): USDC as the gas token and as the token `0x3600000000000000000000000000000000000000`, EURC `0x89B50855Aa3bE2F677cD6303Cec089B5F319D72a`, cirBTC `0xf0C4a4CE82A5746AbAAd9425360Ab04fbBA432BF`, CCTP's V2 messenger `0x8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA` and transmitter `0xE737e5cEBEEBa77EFE34D4aa090756590b1CE275`, and the hosted x402 Facilitator Service (`https://api.circle.com/v1/facilitator/x402/`), the seller's side of a payment, used in its keyless trial. On Base Sepolia: the paymaster for EntryPoint v0.7 `0x31BE08D380A21fc740883c0BC434FcFc88740b58`, which takes USDC `0x036CbD53842c5426634e7929541eC2318f3dCF7e` from the account's allowance. Each was run once on 2026-11-27 | the deployed contracts and the hosted service as they were that day | each is Circle's to upgrade or change; the facilitator is a hosted service whose terms and limits are Circle's, and a seller, not the account, depends on it [I] | **No audit of any of them was looked for or read** [I] |
 | **CREATE2 deployer** `0x4e59b44847b379578588920cA78FbF26c0B4956C` | deploys our contracts at the same address on every chain | the deployed contract | unchanged | **No public audit found.** It is six instructions with no access control; front-running a deployment gives the same address and code [V/I] |
 
+### In the experiments, deployed nowhere
+
+`experimental/hybrid/` ([`POST_QUANTUM.md`](POST_QUANTUM.md)) copies files
+of two repositories, unchanged, with their commits, licences and hashes in
+[`experimental/hybrid/third_party/`](../experimental/hybrid/third_party/README.md).
+No deployable contract imports them.
+
+| Dependency | What the experiment uses it for | Our copy | Latest | Audit |
+|---|---|---|---|---|
+| **`eth-act/ml-dsa-fv`** | frozen EVM bytecode that verifies an ML-DSA-65 signature, and its test vectors; the verifier the hybrid's ML-DSA-65 check asks | commit `2483b01eba979610fc845ce617af61fb5df93401` | that commit was the head on 2026-12-05 [V] | **None stated.** Its repository gives a Lean 4 proof that the bytecode computes FIPS 204's verification; the proof was not checked here [V its README, 2026-12-05] |
+| **`skalenetwork/mldsa-solidity`** | a Solidity library that verifies ML-DSA, as the second opinion in the tests | commit `088fee22dcacfc788fbf79bcc1b62daf4f26a5cf` | that commit was the head on 2026-12-05 [V] | **None: its README says "Unaudited"** [V 2026-12-05] |
+
 ### Compiler and tools
 
 | Tool | Ours | Latest | Notes |

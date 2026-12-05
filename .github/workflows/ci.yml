@@ -42,6 +42,9 @@ jobs:
           submodules: recursive
           persist-credentials: false
       - uses: ./.github/actions/foundry
+      - name: The third-party files are as recorded
+        working-directory: experimental/hybrid/third_party
+        run: sha256sum -c SHA256SUMS
       - name: forge test
         working-directory: experimental/hybrid
         run: forge test

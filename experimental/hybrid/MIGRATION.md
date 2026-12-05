@@ -1,8 +1,9 @@
 # Moving an existing account to the hybrid
 
 **An experiment**, like everything in this folder ([`README.md`](README.md)):
-deployed nowhere, installed by no tool, not audited, and the second scheme
-is still a stand-in.
+deployed nowhere, installed by no tool, not audited. The second scheme in
+the tests of this page is a stand-in; one test runs the migration with a
+real one, ML-DSA-65.
 
 **The answer in short.** An account that exists today can be moved to the
 hybrid by its owner, in one operation signed with the key the account has
@@ -80,8 +81,15 @@ The owner's tools prepare five things.
 - **Gas.** 897,776 for the bundler's call with this one operation, on an
   account with one recovery key and one permission `[V 2026-12-05, with the
   stand-in as the second scheme]`. A real second scheme adds the cost of
-  checking three signatures at install, one for each pair. That is not
-  measured.
+  checking each pair's proof at install. With ML-DSA-65 the same move of
+  three pairs is 11,593,757 gas `[V 2026-12-05,
+  test_account_movesToMlDsa65AndWorksOnBothSignatures]`.
+- **The limit of a transaction.** A transaction may use 16,777,216 gas
+  (EIP-7825), and each ML-DSA-65 proof is about 3.7 million. Three pairs
+  fit one operation. An account with more permissions does not move in
+  one: the owner's and the recovery pair go first, in one operation, and
+  the permissions after, as ["If it is split"](#if-it-is-split-into-several-operations)
+  orders them `[I: from the measured cost of a proof; a split is not run]`.
 
 ## After it: what to check
 
@@ -180,9 +188,10 @@ A pair is two keys, and two keys are two ways to lose access.
 
 ## What this does not do
 
-- **Nothing here is post-quantum yet.** The second scheme in every test is
-  a stand-in (ECDSA on secp256k1). The migration is the same whatever
-  stands behind the interface; its cost is not.
+- **The tests of this page use a stand-in** (ECDSA on secp256k1) as the
+  second scheme. The migration is the same whatever stands behind the
+  interface; its cost is not. One test runs it with ML-DSA-65, the keys and
+  signatures a software signer's ([`README.md`](README.md)).
 - **No tool builds the plan.** The CLI holds no second key, and the phone's
   review does not know these modules and refuses them. `HybridMigration` is
   the statement of the calls a tool would build.

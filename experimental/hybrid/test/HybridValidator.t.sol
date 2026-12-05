@@ -279,14 +279,14 @@ contract HybridValidatorTest is Test {
     }
 
     /// One flipped bit anywhere in a good signature refuses it, without a revert.
-    function testFuzz_aFlippedBitRefuses(uint256 at, uint8 bit) public {
+    function testFuzz_aFlippedBitRefuses(uint256 where, uint8 bit) public {
         _install(account);
         bytes32 h = keccak256("userOp");
         bytes memory sig = _sig(PRIV, SECOND, h);
-        at = bound(at, 0, sig.length - 1);
+        where = bound(where, 0, sig.length - 1);
         // the padding of the stand-in's key (an address in a word) and of its `v` is not part of either signature
         bytes memory flipped = bytes.concat(sig);
-        flipped[at] = bytes1(uint8(flipped[at]) ^ (uint8(1) << (bit % 8)));
+        flipped[where] = bytes1(uint8(flipped[where]) ^ (uint8(1) << (bit % 8)));
         uint256 answer = _validate(account, h, flipped);
         if (answer == SIG_VALIDATION_SUCCESS_UINT) {
             // only where the flipped byte is one the encoding does not read: the tail padding of a `bytes`
