@@ -41,7 +41,7 @@ We build on those curves. We owe the people who use this code a plain statement 
 
 ## What we cannot do yet, and why
 
-- **Test the scheme Ethereum favours.** Its authors favour a hash-based scheme for accounts (called leanSPHINCS). No scheme has been accepted, and the way it would enter a transaction is not settled. Candidates exist and can be tried; what is learned on a candidate may not carry over to the scheme that is accepted `[V]`.
+- **Rely on the scheme Ethereum favours.** Its authors favour a hash-based scheme for accounts (called leanSPHINCS). The draft of EIP-8141, as it reads today, specifies one: stateless, over Keccak-256, a signature of 7,740 bytes, checked by the protocol itself `[V]`. It is a draft, and the design effort for the scheme says on its own page that it holds no accepted scheme `[V]`. What the draft specifies can be tried; what is learned on it may not carry over to the scheme that is accepted.
 - **Sign that scheme in a chip.** We found no secure chip that signs a hash-based scheme for transactions `[I]`. One large maker of hardware wallets has written that committing a device to one algorithm today would be a gamble, and plans its first post-quantum accelerators for 2027 `[V]`.
 - **Close the gap ourselves.** The family the chain favours and the family the chips sign are different, and neither side has said it will move. That is decided by the chain's developers and the chip makers, not by us.
 
@@ -72,7 +72,7 @@ The three United States government documents of 2 December 2026 `[V]`:
 Ethereum:
 
 - [EIP-8141, Frame Transaction](https://eips.ethereum.org/EIPS/eip-8141) and [EIP-8288, In-mempool signature and proof aggregation](https://eips.ethereum.org/EIPS/eip-8288), both drafts `[V]`.
-- [The post of 4 December 2026](https://x.com/VitalikButerin/status/2128671226604495203) that names the hash-based scheme for accounts `[V]`.
+- [The post of 4 December 2026](https://x.com/i/status/2128671226604495203) that names the hash-based scheme for accounts `[V]`.
 - [The design effort for that scheme](https://github.com/leanEthereum/sig.golf-dev), whose page says it holds no accepted scheme `[V]`.
 - [Post-quantum cryptography on Ethereum](https://ethereum.org/roadmap/security/quantum-resistance/) and [pq.ethereum.org](https://pq.ethereum.org) `[V]`.
 
@@ -80,6 +80,6 @@ Hardware:
 
 - [FIPS 204, ML-DSA](https://csrc.nist.gov/pubs/fips/204/final).
 - [A hardware wallet maker's statement of 3 December 2026](https://www.ledger.com/blog-preparing-post-quantum-cryptography) `[V]`.
-- Hardware key stores that offer ML-DSA: the makers' own pages, found by search `[I]`: [one](https://support.apple.com/en-ca/guide/security/quantum-secure-cryptography-apple-devices-secc7c82e533/web), [two](https://blog.google/security/security-for-the-quantum-era-implementing-post-quantum-cryptography-in-android/), [three](https://trustedcomputinggroup.org/new-computing-specification-implements-pqc-measures-to-protect-users-from-quantum-attacks/).
+- Hardware key stores that offer ML-DSA: the makers' own pages, found by search `[I]`: [one](https://developer.apple.com/documentation/cryptokit/secureenclave), [two](https://blog.google/security/security-for-the-quantum-era-implementing-post-quantum-cryptography-in-android/), [three](https://trustedcomputinggroup.org/new-computing-specification-implements-pqc-measures-to-protect-users-from-quantum-attacks/).
 
 In this repository: the account's checks are [`P256Validator`](../contracts/src/P256Validator.sol), its recovery twin and [`P256Signer`](../contracts/src/P256Signer.sol); how a module is replaced is in [`REDEPLOY.md`](REDEPLOY.md).

@@ -41,7 +41,7 @@
 
 ## Чего мы пока не можем и почему
 
-- **Испытать схему, которую предпочитает Ethereum.** Её авторы предпочитают для аккаунтов схему на хешах (называется leanSPHINCS). Ни одна схема не принята, и способ, которым она войдёт в транзакцию, не определён. Кандидаты существуют, и их можно пробовать; то, что выяснится на кандидате, может не перенестись на принятую схему `[V]`.
+- **Опереться на схему, которую предпочитает Ethereum.** Её авторы предпочитают для аккаунтов схему на хешах (называется leanSPHINCS). Черновик EIP-8141 в нынешнем виде описывает такую схему: без состояния, на Keccak-256, подпись 7 740 байт, проверяется самим протоколом `[V]`. Это черновик, а на странице работы над схемой сказано, что принятой схемы нет `[V]`. То, что описано в черновике, можно пробовать; то, что на нём выяснится, может не перенестись на принятую схему.
 - **Подписать эту схему в чипе.** Мы не нашли защищённого чипа, который подписывает схему на хешах для транзакций `[I]`. Один крупный производитель аппаратных кошельков написал, что привязать устройство к одному алгоритму сегодня было бы азартной игрой, и планирует первые постквантовые ускорители на 2027 год `[V]`.
 - **Закрыть разрыв самим.** Семейство, которое предпочитает сеть, и семейство, которое подписывают чипы, разные, и ни одна сторона не сказала, что сдвинется. Это решают разработчики сети и производители чипов, а не мы.
 
@@ -72,7 +72,7 @@
 Ethereum:
 
 - [EIP-8141, Frame Transaction](https://eips.ethereum.org/EIPS/eip-8141) и [EIP-8288, In-mempool signature and proof aggregation](https://eips.ethereum.org/EIPS/eip-8288), оба в статусе черновика `[V]`.
-- [Пост от 4 декабря 2026 года](https://x.com/VitalikButerin/status/2128671226604495203), где названа схема на хешах для аккаунтов `[V]`.
+- [Пост от 4 декабря 2026 года](https://x.com/i/status/2128671226604495203), где названа схема на хешах для аккаунтов `[V]`.
 - [Работа над этой схемой](https://github.com/leanEthereum/sig.golf-dev); на её странице сказано, что принятой схемы нет `[V]`.
 - [Post-quantum cryptography on Ethereum](https://ethereum.org/roadmap/security/quantum-resistance/) и [pq.ethereum.org](https://pq.ethereum.org) `[V]`.
 
@@ -80,6 +80,6 @@ Ethereum:
 
 - [FIPS 204, ML-DSA](https://csrc.nist.gov/pubs/fips/204/final).
 - [Заявление производителя аппаратных кошельков от 3 декабря 2026 года](https://www.ledger.com/blog-preparing-post-quantum-cryptography) `[V]`.
-- Аппаратные хранилища ключей, предлагающие ML-DSA: страницы самих производителей, найдены поиском `[I]`: [первая](https://support.apple.com/en-ca/guide/security/quantum-secure-cryptography-apple-devices-secc7c82e533/web), [вторая](https://blog.google/security/security-for-the-quantum-era-implementing-post-quantum-cryptography-in-android/), [третья](https://trustedcomputinggroup.org/new-computing-specification-implements-pqc-measures-to-protect-users-from-quantum-attacks/).
+- Аппаратные хранилища ключей, предлагающие ML-DSA: страницы самих производителей, найдены поиском `[I]`: [первая](https://developer.apple.com/documentation/cryptokit/secureenclave), [вторая](https://blog.google/security/security-for-the-quantum-era-implementing-post-quantum-cryptography-in-android/), [третья](https://trustedcomputinggroup.org/new-computing-specification-implements-pqc-measures-to-protect-users-from-quantum-attacks/).
 
 В этом репозитории: проверки аккаунта — [`P256Validator`](../contracts/src/P256Validator.sol), его двойник для восстановления и [`P256Signer`](../contracts/src/P256Signer.sol); как заменяется модуль, описано в [`REDEPLOY.md`](REDEPLOY.md).
