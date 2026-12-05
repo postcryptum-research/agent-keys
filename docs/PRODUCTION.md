@@ -14,7 +14,9 @@ subject: there a fix waits for the next redeploy
 Each rule below is marked **decided**, with where it was decided, or
 **open**: an open rule carries a proposal and is settled by the owner
 before the first deployment to a mainnet. The list at the end of the page
-gathers what is open.
+gathers what is open: decisions and matters of organization only. Code
+does not wait for a mainnet: it is written and tested on the test
+networks, as every other rule of this project is.
 
 ## What the project can and cannot do
 
@@ -39,7 +41,7 @@ Decided in [#251](https://github.com/postcryptum-research/agent-keys/issues/251)
 |---|---|---|---|---|
 | The owner removes or replaces a module: a rotation of the mandate | each owner | that account, at once | not project-wide | yes: `permission rotate`, which keeps the spent amounts (#287) |
 | A guardian pauses one module of a mandate | the guardian the owner named for that mandate | the mandates that named it | only where an owner named one; it can refuse and never widen | yes: `permission guardian`, `permission pause` ([`AGENT_CONFIG.md`](AGENT_CONFIG.md)) |
-| The tools refuse a module their build marks as withdrawn | the project, by a release of the CLI and the apps | every agent and owner who runs the released tools | does not stop a stolen agent key that uses other software | **no: not built** |
+| The tools refuse a module their build marks as withdrawn | the project, by a release of the CLI and the apps | every agent and owner who runs the released tools | does not stop a stolen agent key that uses other software | **no: not built**; [#316](https://github.com/postcryptum-research/agent-keys/issues/316) builds it now, on the test networks |
 | A new version of a module or of the policy, and mandates rotated to it | the project deploys; each owner rotates | as fast as owners sign | the ordinary path | yes: a release tag, a deployment, a rotation |
 
 What is not a lever: a hook that reads a project registry when an
@@ -80,11 +82,16 @@ What exists:
 - **A report's own channel** is the repository's private advisory
   ([`SECURITY.md`](../SECURITY.md)).
 
+Being built
+([#316](https://github.com/postcryptum-research/agent-keys/issues/316)):
+the notice of a withdrawn module. The CLI refuses to use the module, tells
+the operator to have the owner rotate, and prints the notice at every
+command; the phone refuses a mandate that names it and warns on every
+installed mandate that still has it.
+
 **Open: how an owner is reached.** The project holds no list of owners and
 no contact for an account. Proposal: every notice goes out as a published
-security advisory of the repository and in the release notes of the tools,
-and the CLI prints a notice for a withdrawn module at every command, once
-the `withdrawn` mark is built.
+security advisory of the repository and in the release notes of the tools.
 
 ## What a fix needs before it reaches a mainnet
 
@@ -149,7 +156,6 @@ earliest.
 
 - [ ] The external audit is done and its fix review is tagged (house
       rule 9).
-- [ ] The `withdrawn` mark is built in the CLI and the phone, with a test.
 - [ ] Decided: whether the project offers a guardian, and who holds its
       key.
 - [ ] Decided: the levels and the times of "Severity and time", and
