@@ -44,7 +44,7 @@ jobs:
       - uses: ./.github/actions/foundry
       - name: forge test
         working-directory: experimental/hybrid
-        run: forge test --evm-version osaka
+        run: forge test
 
   # House rules 3 and 9: a pull request may change comments in contracts/src
   # freely; a contract whose bytecode differs from the merge base must carry

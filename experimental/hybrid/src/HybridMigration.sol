@@ -54,7 +54,7 @@ library HybridMigration {
         // How many modules it was installed with, policies and signer:
         // Kernel's removal takes one entry for each
         uint256 presentModules;
-        // Installed; the tests give it an id the account has not used
+        // Installed: the same id again, or another
         PermissionId next;
         // Its modules as Kernel takes them, each `bytes2 flag ‖ address
         // module ‖ install data`: the policies, then the signer last. A

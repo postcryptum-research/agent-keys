@@ -42,9 +42,10 @@ The owner's tools prepare five things.
    both keys of the pair: `installDigest` on each module. A pair whose
    second key did not sign this is refused. The reason: a second key that
    cannot sign would lock what it is installed for.
-3. **A new id for each permission.** The tests give each one an id the
-   account has not used; installing the same id again in the same step is
-   not tried.
+3. **An id for each permission: the one it has, or a new one.** The same
+   id is taken off and installed again in the one operation, so an agent's
+   config that names the id stays as it is `[V:
+   test_migration_aPermissionKeepsItsId]`.
 4. **Each mandate restated as it is, naming the present one as its
    predecessor** (the policy, its code hash, the id and its epoch:
    `AgentPolicy.Predecessor`). The new installation then starts from what
@@ -206,14 +207,15 @@ A pair is two keys, and two keys are two ways to lose access.
 
 ```sh
 cd experimental/hybrid
-forge test --evm-version osaka --match-contract HybridMigrationTest -vv
+forge test --match-contract HybridMigrationTest -vv
 ```
 
-Nine tests `[V 2026-12-05]`. Each rule of `HybridMigration` was broken once
-on purpose and a test caught it, nine breaks `[V 2026-12-05]`: the present
+Ten tests `[V 2026-12-05]`. Each rule of `HybridMigration` was broken once
+on purpose and a test caught it, eleven breaks `[V 2026-12-05]`: the present
 recovery validator not taken off; the present root validator not taken off;
 the present permission not taken off; the next permission installed before
 the present one is taken off; the next recovery validator given no right;
 the next permission given no right; the next root installed and not made
-root; the install nonce not moved on for a validator the account had; the
-root changed by `changeRootValidator` alone.
+root; the root changed by `changeRootValidator` alone; and Kernel's install
+nonce not followed at the recovery validator's install, at the root
+validator's, or at a permission's.

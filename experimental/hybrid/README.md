@@ -62,7 +62,7 @@ used.
 
 ## What the tests show
 
-`forge test --evm-version osaka` in this folder: 30 tests [V 2026-12-05].
+`forge test` in this folder: 31 tests [V 2026-12-05].
 
 - **The migration.** An account with an owner key, a recovery key and an
   agent under a mandate, all on P-256, is moved to the hybrid by one
@@ -91,13 +91,13 @@ used.
   arbitrary bytes refused without a revert (fuzzed), a flipped bit refused
   (fuzzed), a faulty second check refused.
 
-Each rule was broken once on purpose and a test caught it, nineteen breaks [V
-2026-12-05]. Ten in the modules: the second signature not checked; the P-256
+Each rule was broken once on purpose and a test caught it, twenty-one breaks
+[V 2026-12-05]. Ten in the modules: the second signature not checked; the P-256
 one not checked; any second key taken instead of the account's; a second key
 installed without having signed; the validator's install digest not naming the
 account; a faulty check's answer decoded as a bool; the signer's install
 digest not naming the permission, or the account; the P-256 signature alone
-taken; the recovery pair vouching for messages. Nine in the migration, listed
+taken; the recovery pair vouching for messages. Eleven in the migration, listed
 in [`MIGRATION.md`](MIGRATION.md).
 
 ## The order on a real account
@@ -115,6 +115,9 @@ already bounds.
 - A real second scheme: ML-DSA, which some hardware key stores already offer
   [I, [`docs/POST_QUANTUM.md`](../../docs/POST_QUANTUM.md)], and a hash-based
   candidate beside it. Their cost in gas and in bytes is not measured.
+- What the second key adds to every signature. It travels in each one, since
+  only its hash is stored: 32 bytes with the stand-in, the key's full length
+  with a real scheme, on every operation of the agent.
 - An account created on the hybrid from its first moment: as built, an
   account is created as today and then moved ([`MIGRATION.md`](MIGRATION.md)).
 - A validation trace checked under ERC-7562, and whether a bundler takes the

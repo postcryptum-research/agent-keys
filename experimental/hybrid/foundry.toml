@@ -1,5 +1,7 @@
 # The hybrid test: a Foundry project of its own, outside the deployable contracts.
 # It builds against this repository's libraries and contracts by path.
+# Osaka, since the P-256 precompile comes with it: a plain `forge test` here
+# is what CI runs.
 [profile.default]
 src = "src"
 test = "test"
@@ -8,7 +10,7 @@ cache_path = "cache"
 libs = ["../../contracts/lib"]
 allow_paths = ["../../contracts"]
 solc = "0.8.38"
-evm_version = "cancun"
+evm_version = "osaka"
 optimizer = true
 optimizer_runs = 200
 bytecode_hash = "none"
