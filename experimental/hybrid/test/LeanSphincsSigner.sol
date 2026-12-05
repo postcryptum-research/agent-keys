@@ -24,17 +24,29 @@ contract LeanSphincsSigner {
 
     /// The signature of a 32-byte message: 7740 bytes.
     function sign(bytes32 seed, bytes32 message) external pure returns (bytes memory) {
-        return _sign(seed, message, 3);
+        return _sign(seed, message, 3, 0);
     }
 
     /// For a test of the verifier's codeword rule, NOT a signature: the same, but on layer `loose`
     /// (0 bottom, 1 middle, 2 top) the counter is the least whose encoding is not a codeword. All
     /// its hashes fit together, so only that rule refuses it.
     function signWithoutCodeword(bytes32 seed, bytes32 message, uint256 loose) external pure returns (bytes memory) {
-        return _sign(seed, message, loose);
+        return _sign(seed, message, loose, 0);
     }
 
-    function _sign(bytes32 seed, bytes32 message, uint256 loose) private pure returns (bytes memory signature) {
+    /// For a test of the verifier's last comparison, NOT a signature of the seed's key: the same,
+    /// but the digest is taken over a key whose root is the tree's own with the bits of `flip`
+    /// changed. Under that claimed key every hash fits, and the trees still lead to their own
+    /// root, so only the comparison of the root with the key's refuses it.
+    function signUnderAnotherRoot(bytes32 seed, bytes32 message, uint256 flip) external pure returns (bytes memory) {
+        return _sign(seed, message, 3, flip);
+    }
+
+    function _sign(bytes32 seed, bytes32 message, uint256 loose, uint256 flip)
+        private
+        pure
+        returns (bytes memory signature)
+    {
         (uint256 head, bytes32 skPrf) = _expand(seed);
         uint256[] memory top = _layerTree(head, seed, uint256(2) << 224, 10);
 
@@ -42,7 +54,7 @@ contract LeanSphincsSigner {
         uint256 rho = uint256(
             keccak256(abi.encodePacked(skPrf, bytes16(bytes32(head)), bytes2(0x000b), "leanSPHINCS", message))
         ) >> 128;
-        bytes memory z = abi.encodePacked(bytes16(uint128(rho)), bytes32(head | top[1]), message);
+        bytes memory z = abi.encodePacked(bytes16(uint128(rho)), bytes32(head | (top[1] ^ flip)), message);
         uint256 digest = uint256(keccak256(abi.encodePacked(z, uint32(0))));
         uint256 tail = uint256(keccak256(abi.encodePacked(z, uint32(1))));
         uint256 idx = ((((digest & 0xffff) << 8) | (tail >> 248)) & 0x3ffff) << 8 | ((tail >> 240) & 0xff);

@@ -9,4 +9,6 @@ interface ILeanSphincsSigner {
     function sign(bytes32 seed, bytes32 message) external pure returns (bytes memory);
 
     function signWithoutCodeword(bytes32 seed, bytes32 message, uint256 loose) external pure returns (bytes memory);
+
+    function signUnderAnotherRoot(bytes32 seed, bytes32 message, uint256 flip) external pure returns (bytes memory);
 }
