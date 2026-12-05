@@ -142,12 +142,15 @@ the account paying its gas in USDC. Each receipt was read afterwards.
 | The agent pays 0.1 USDC to the listed payee under `0x61726337` | [`0x32e48e933a7e01f55ed5a3149d42b962703438b2ef846045a97a32383db4a623`](https://explorer.testnet.arc.io/tx/0x32e48e933a7e01f55ed5a3149d42b962703438b2ef846045a97a32383db4a623) |
 | The agent's 0.1 USDC to an address the payee list does not hold is refused in validation: the bundler's simulation answered `AA23` with Kernel's `PolicyFailed(0)`. Nothing was sent | none |
 | A transfer by CCTP to another recipient than the account is refused by the venue's decoder, which the CLI asks before the operation is signed. Nothing was sent | none |
+| The owner removes the bridge mandate (`0x61726338`) and takes back the allowance it gave CCTP's messenger | [`0x5dae3b4cb395c168e4bfd248f40372ef8f80e8d340e3adc34283fa648a2f212d`](https://explorer.testnet.arc.io/tx/0x5dae3b4cb395c168e4bfd248f40372ef8f80e8d340e3adc34283fa648a2f212d) |
 
 No transfer by CCTP was made under the moved bridge mandate. The account's
 root key has changed since its creation, and for such an account the
 bridge recipe is not offered (above, and
-[`DAPPS.md`](DAPPS.md#with-a-rule-for-each-argument-deployed-for-two-contracts-and-run-on-sepolia));
-the mandate was moved as it was.
+[`DAPPS.md`](DAPPS.md#with-a-rule-for-each-argument-deployed-for-two-contracts-and-run-on-sepolia)).
+So the owner removed the mandate, in the last row above: since then the
+account on Arc testnet has the payments mandate alone, and CCTP's messenger
+has no allowance from it [V read on 2026-12-05].
 
 ## Could be added
 
