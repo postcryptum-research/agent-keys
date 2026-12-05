@@ -1,0 +1,7 @@
+c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4  ./eth-act-ml-dsa-fv/LICENSE
+6298f2959da03632fd5b750578e02b72c1a4ebab2d4fe902684fa1eacea0804f  ./eth-act-ml-dsa-fv/MlDsaOpt/65/opt.hex
+88eddb5086123ab60201b183c1ba29890fd689debcd370ad77cb8da4842b04b6  ./eth-act-ml-dsa-fv/vectors/mldsa65/acvp_internal.txt
+2a0add849d24dcf0a3e32ddbc9e9e15409f0067efc76430ecd2e17c5aeba60d0  ./eth-act-ml-dsa-fv/vectors/mldsa65/calldata.txt
+63a2bdb730ea001b0cf661b157b602e5235c1debac385979a581e11ac6412c54  ./skale-mldsa-solidity/LICENSE
+3287a2be876246ddb69fea3eb4e6be1464d59cfa345c948daa23393c7eda251c  ./skale-mldsa-solidity/src/IMLDSAVerifier.sol
+7aa95db2f05088da253aea7e255e673129cb0a675542032135fc81edfd0fdc31  ./skale-mldsa-solidity/src/MLDSA.sol

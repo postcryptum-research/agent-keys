@@ -88,43 +88,43 @@ library HybridMigration {
             n += 2 + plan.permissions[i].selectors.length;
         }
         batch = new Execution[](n);
-        uint256 at;
+        uint256 filled;
 
         // 1. The next recovery, before anything is taken off: with its one right, to change the root
         if (address(plan.recovery.next) != address(0)) {
             ValidationId id = ValidatorLib.validatorToIdentifier(plan.recovery.next);
             nonce = _nonceFor(account, id, nonce);
-            batch[at++] = _self(account, _install(id, nonce, plan.recovery.nextData));
-            batch[at++] =
+            batch[filled++] = _self(account, _install(id, nonce, plan.recovery.nextData));
+            batch[filled++] =
                 _self(account, abi.encodeCall(Kernel.grantAccess, (id, Kernel.changeRootValidator.selector, true)));
         }
         // 2. The present recovery off: left on, its one key alone changes the root
         if (address(plan.recovery.present) != address(0)) {
-            batch[at++] = _self(account, _remove(ValidatorLib.validatorToIdentifier(plan.recovery.present), hex""));
+            batch[filled++] = _self(account, _remove(ValidatorLib.validatorToIdentifier(plan.recovery.present), hex""));
         }
         // 3. The root: installed, then made root (the contract's notes say why in two calls)
         {
             ValidationId id = ValidatorLib.validatorToIdentifier(plan.root.next);
             nonce = _nonceFor(account, id, nonce);
-            batch[at++] = _self(account, _install(id, nonce, plan.root.nextData));
-            batch[at++] = _self(account, abi.encodeCall(Kernel.changeRootValidator, (id, NO_HOOK, hex"", hex"")));
+            batch[filled++] = _self(account, _install(id, nonce, plan.root.nextData));
+            batch[filled++] = _self(account, abi.encodeCall(Kernel.changeRootValidator, (id, NO_HOOK, hex"", hex"")));
         }
         // 4. The present root off, which Kernel allows only now that it is not the root: left on,
         // its one key alone still signs messages for the account (ERC-1271)
-        batch[at++] = _self(account, _remove(ValidatorLib.validatorToIdentifier(plan.root.present), hex""));
+        batch[filled++] = _self(account, _remove(ValidatorLib.validatorToIdentifier(plan.root.present), hex""));
         // 5. Each permission: the present one off first, so that the next one's policy can start
         // from what it spent (a predecessor answers only once it has ended), then the next one on
         for (uint256 i; i < plan.permissions.length; ++i) {
             Permission memory p = plan.permissions[i];
             ValidationId id = ValidatorLib.permissionToIdentifier(p.next);
             nonce = _nonceFor(account, id, nonce);
-            batch[at++] = _self(
+            batch[filled++] = _self(
                 account,
                 _remove(ValidatorLib.permissionToIdentifier(p.present), abi.encode(new bytes[](p.presentModules)))
             );
-            batch[at++] = _self(account, _install(id, nonce, abi.encode(p.modules)));
+            batch[filled++] = _self(account, _install(id, nonce, abi.encode(p.modules)));
             for (uint256 j; j < p.selectors.length; ++j) {
-                batch[at++] = _self(account, abi.encodeCall(Kernel.grantAccess, (id, p.selectors[j], true)));
+                batch[filled++] = _self(account, abi.encodeCall(Kernel.grantAccess, (id, p.selectors[j], true)));
             }
         }
     }

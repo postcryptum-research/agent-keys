@@ -81,6 +81,9 @@ abstract contract AccountSetup is Test {
     Counter internal forbidden;
     address internal acct;
     uint48 internal expiry;
+    // the gas limits of the operations `_op` builds; a test of a costly second scheme raises them
+    uint256 internal verificationGas = 2_000_000;
+    uint256 internal callGas = 2_000_000;
 
     function setUp() public virtual {
         entryPoint = IEntryPoint(EntryPointLib.deploy());
@@ -178,7 +181,7 @@ abstract contract AccountSetup is Test {
             nonce: nonce,
             initCode: hex"",
             callData: callData,
-            accountGasLimits: bytes32((uint256(2_000_000) << 128) | uint256(2_000_000)),
+            accountGasLimits: bytes32((verificationGas << 128) | callGas),
             preVerificationGas: 100_000,
             gasFees: bytes32((uint256(1 gwei) << 128) | uint256(1 gwei)),
             paymasterAndData: hex"",

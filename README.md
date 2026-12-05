@@ -223,8 +223,8 @@ published before the change were MIT and stay available under MIT. The
 contracts stay MIT so that any account, module or framework can import them,
 and their SPDX headers match the verified on-chain sources. Contributions are
 accepted under the license of the directory they change. Third-party code —
-the git submodules under `contracts/lib`, crates and npm packages — keeps its
-own license.
+the git submodules under `contracts/lib`, crates and npm packages, and the
+files under `experimental/hybrid/third_party` — keeps its own license.
 
 ## Contributing · Security · Contact
 
