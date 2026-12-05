@@ -73,7 +73,7 @@ refused under both.
 ## Integrating into Jinn: the patch series (first version)
 
 [`patches/`](patches/) is a first version of `ADAPTATION.md` §5 Phase 1, as
-twenty-two commits on `Jinn-Network/mono` `next` at `151a464aa` (2026-10-21):
+twenty-three commits on `Jinn-Network/mono` `next` at `151a464aa` (2026-10-21):
 
 | Patch | What |
 |---|---|
@@ -99,6 +99,7 @@ twenty-two commits on `Jinn-Network/mono` `next` at `151a464aa` (2026-10-21):
 | `0020-fix-operator-half-an-ERC-8004-identity-is-refused-no…` | an agent id without an IdentityRegistry, or the reverse, is refused at boot and in the migration instead of being taken as no identity (#250) |
 | `0021-fix-operator-a-Safe-s-one-owner-is-the-EOA-before-th…` | a Safe is handed over only while its one owner is the agent EOA (the Kernel on a re-run), in `preflight`, so before any Safe changes hands and again right before its own handover; after the handover and at boot each Safe's one owner must be the Kernel, the fleet identity Safe's as well; an empty agent id or IdentityRegistry in the fleet state is none, never agent id 0 (#284) |
 | `0022-fix-operator-a-Safe-runs-on-Safe-s-own-code-and-carr…` | a Safe's singleton is read from storage before any call to the Safe, and a Safe that runs on code other than Safe's own is refused; a module other than the agent EOA is refused unless the operator lists it in `signer.reviewedModules`, by the migration (in a dry run too, and again by its last step) and by the daemon's boot; the boot's checks are one function, `assertSignerBoot`, with its tests; the JSON output is `schemaVersion: 3` (#284, #250) |
+| `0023-test-operator-the-Kernel-owner-loop-runs-on-the-poli…` | the loop's bytecode fixture holds this project's contracts as they are now: the policy with its install code, and the Safe judge, beside the validator, the signer and `SafeNonceAssert`; the loop's deployments file names the install code and the judge (#318) |
 
 The patch texts keep the numbers of their day. The second internal
 audit's findings were first numbered AK-2026-11-28-01 to -04; the audit is
@@ -282,7 +283,9 @@ enabled module has the same power over the Safe, so it is the operator's
 to review and to vouch for (patch 0022): the operator lists the modules it
 has reviewed in the config, `signer.reviewedModules`, and a module that is
 enabled and not listed is refused, in a dry run too, and nothing changes
-hands. A module nobody vouches for reads the same as one planted while the
+hands. The list is one for every Safe the Kernel owns: a module listed
+for the service Safe passes on the fleet identity Safe too, so listing a
+module vouches for it on both. A module nobody vouches for reads the same as one planted while the
 EOA held the Safe. The refusal names each such module and the two ways
 out: review it and list it, or have it disabled. With every module listed
 the plan and the result name them:
@@ -703,21 +706,45 @@ Verified:
   typecheck), the CLI verb as a command, Jinn's baseline `full-loop.test.ts`,
   and the loop with a hardware key.
 
+- patch 0023 (2026-12-05), on the monorepo with the twenty-three patches
+  applied (`git am` of 0001 to 0023 onto a fresh `151a464aa` applies
+  cleanly and gives the tree `70e197dc15340a61bbc817a74c00c8ff505fb18c`,
+  the one the loop ran on), the same `agent-signer` and anvil as for patch
+  0022:
+  - **the full loop with the Kernel owner passes on the contracts as they
+    are deployed** (one run): the policy with its install code, and the
+    mandate, which allows the Safe's `execTransaction`, installed with the
+    Safe judge pinned. The fixture is the build of
+    `5da933dabf7ca1fbf41109459f5d75c813cf0ba3`;
+  - broken once: with the judge left out of the loop's deployments file the
+    loop fails at once, "names no safeShapes: the policy installs such a
+    mandate only with the shape judge that reads it". So the loop runs on
+    a policy that takes judges and depends on the judge it pins;
+  - the operator's unit tests of `test/signer/` (80 pass), which do not use
+    the fixture.
+
+  Not run again for this patch: the refusals on Safe's own bytecode and
+  the operator's whole unit suite (neither reads the fixture), Jinn's
+  baseline `full-loop.test.ts`, and the loop with a hardware key.
+
 **The loop's bytecode fixture.**
 `operator/test/_support/fixtures/tpm-sign-aa-code.json` holds the
-EntryPoint, Kernel and Solady's verifier as read from Base Sepolia, and this
-project's `P256Validator`, `P256Signer`, `AgentPolicy` and `SafeNonceAssert`
-as built from this repository. A change to one of those four must reach it,
-or the loop goes on running an earlier contract and passes: with the
-`AgentPolicy` it carried before patch 0011 the loop admitted the agent's
-lone grant to the Safe. **The fixture is behind today**: it carries the
-four as built from `54f1619cb244fbcab924b8bc2f9bd9b098e641d7`, the single
-`AgentPolicy` from before it was divided, so the loop does not run on the
-policy that is deployed, and the command below does not yet carry the
-divided policy's other parts
+EntryPoint, Kernel and Solady's verifier as read from Base Sepolia, and six
+contracts of this project as built from this repository: `P256Validator`,
+`P256Signer`, `AgentPolicy`, the two the policy names by an immutable
+(`PolicyInstall`, its install code, and `SafeNonceAssert`), and
+`SafeShapes`, the judge a mandate with a Safe transaction pins. A change to
+one of the six must reach it, or the loop goes on running an earlier
+contract and passes. It has happened twice: with the `AgentPolicy` it
+carried before patch 0011 the loop admitted the agent's lone grant to the
+Safe; and until patch 0023 it carried the single `AgentPolicy` from before
+it was divided, of `54f1619cb244fbcab924b8bc2f9bd9b098e641d7`, while the
+tools had moved on
 ([#318](https://github.com/postcryptum-research/agent-keys/issues/318)).
-One command rewrites the four entries in a Jinn checkout that has the
-series applied:
+Since patch 0023 it is the build of
+`5da933dabf7ca1fbf41109459f5d75c813cf0ba3`, the last commit to change
+`contracts/src`. One command rewrites the six entries in a Jinn checkout
+that has the series applied:
 
 ```sh
 examples/jinn/aa-fixture.py /path/to/mono
@@ -725,8 +752,9 @@ examples/jinn/aa-fixture.py /path/to/mono
 
 It runs `scripts/test-fixtures.py` first, which builds the contracts
 (`forge build --evm-version osaka`) and fails when the CLI's own test
-fixture is behind the build, then takes address and code of the four
-contracts from that fixture and writes into the file's `_source` the last
+fixture is behind the build, then takes address and code of the six
+contracts from that fixture, refuses when the policy's code does not carry
+the addresses of its two parts, and writes into the file's `_source` the last
 commit of this repository that changed `contracts/src` or
 `contracts/foundry.toml`: the sources the code was built from, whatever is
 committed after them. Commit the file in the Jinn checkout and add the commit

@@ -996,6 +996,3 @@ index e84dd242f..b212fc98d 100644
  describe('the mandate cannot withdraw the owner\'s grant', () => {
    const GRANT_ENTRY = { target: REGISTRY, selector: '0xa22cb465' };
    const identity = (): Identity => ({ approved: true, nftOwner: EOA, metadata: '0x' });
--- 
-2.54.0 (Apple Git-157)
-
