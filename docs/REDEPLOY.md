@@ -330,6 +330,83 @@ both instances].
   2026-11-21. Its owner key is not one this run held; its owner moves it
   with the steps above.
 
+### Moving permissions to the policy of 2026-12-03 (2026-12-05)
+
+After the redeploy of 2026-12-03 and 2026-12-04 (#311) only `AgentPolicy`
+was new again, with its `PolicyInstall`, so each account needed the same
+one step, `permission rotate`. The CLI was built from
+`d1ecd4a34c720af9c3ec00b8e90f67257d520290`; the phone's steps used the
+Android owner app 0.4.10 (core 0.3.11). Each old permission was read
+first, installed and equal to its config; each step is one operation
+signed by the account's owner key, delivered through the CLI's own
+`handleOps`; every transaction succeeded, and the new mandate and the
+removal of the old one were read afterwards [V the receipts;
+`permission show` with the old and the new config of each].
+
+| Chain | Account | Permission | Signed | Transaction |
+|---|---|---|---|---|
+| Arc testnet | `0xae7b1a3f214d27C55129896CD92B742C311C8BC8` | `0x61726333` → `0x61726337`, payments, with one budget | the phone | `0xb382ce076d04740288e09ae55333877c1c708c5b5e8993bb191515879e23548a` |
+| Arc testnet | the same | `0x61726334` → `0x61726338`, CCTP's rules, its guardian named again | the phone | `0xda8bbf7f4331a84ab77a84b735a64c14456d9b415a5e76bd1458493a15ac2602` |
+| Sepolia | `0xeAb60Ce78Af6e62E268dfF4af9186b7C61c2bcEd` | `0x72637033` → `0x72637034`, six venues, its guardian named again | the phone | `0xd07baeb600b5b5375ca3e840ddfbaaf9a7911ab5aacd5005ae53cfb96ccc8e9b` |
+| Base Sepolia | `0xae7b1a3f214d27C55129896CD92B742C311C8BC8` | `0x61726336` → `0x61726339`, the counter and a Safe through its judge, its guardian named again | its owner key there | `0x24dc58bd2e850b3866b2640e6baa030f2a508b45c4825a0386d13a202b29cce7` |
+| Base Sepolia | `0xD62Dd4afD4e77cDFA6f8eaD1D2655745cF5af628` | `0x73653034` → `0x73653035` | its owner key | `0xd2f67bb2da4c2a4eaf45a38495026b19db091a0f97999f97f1c57e98aa0a8b8f` |
+
+- **The counts started from zero, this once.** The instance of 2026-11-28
+  has no view to ask, so it cannot be a predecessor, and the CLI says so
+  before the owner signs: "starts from zero: the policy … predates #287:
+  it answers for no ended installation".
+- **A guardian moves with its mandate.** Three of the five mandates had
+  one. The rotation names it again in the same operation, and the phone
+  shows that call in bold.
+- **The review marks what the agent picks and what no budget counts.**
+  The Sepolia mandate has withdrawals at three venues. Since #310 the
+  review says under each "Charged: nothing — this call counts against no
+  budget" and marks each argument the agent picks; the laptop printed that
+  review before the QR. Because of the marked lines the phone asked the
+  owner a second time before it signed, listing the marked arguments [the
+  owner's report of the run].
+
+**The carry on a live network (#287).** The five steps above could not
+show it, since the instance they left cannot be asked. So one mandate was
+rotated once more, on the new instance. On Base Sepolia the agent's two
+operations under `0x61726339` had charged 12,100,000,000,000 wei to its
+native budget. The owner then moved that mandate to `0x61726341` on the
+same policy, the terms as they were. The CLI printed "spent amounts:
+carried over from 0x61726339 (its installation 0 on
+0xA093527dD217A4BA397D611F3c3F161358fEEC9c) to 0x61726341". Read right
+after the rotation, `configs` answered a spent amount of
+12,100,000,000,000 wei for the new permission, and 18,150,000,000,000
+after the agent's next operation [V read on 2026-12-05].
+
+| Step | Transaction |
+|---|---|
+| The rotation `0x61726339` → `0x61726341` on the same policy, signed by the account's owner key there | `0x982f210ee111c4f04cf246fc468681bc060de8ecf5b7723d6245fb4b558a499f` |
+| The agent's next operation under `0x61726341`, the counter | `0x849cf42412b4481bed98b8c0675fcfa159214be1000742a1fa626fe29d3ad657` |
+
+**The agent's operations under the new mandates**, on 2026-12-05, each
+signed by the agent's key in the secure hardware of the machine it runs
+on. Each receipt was read afterwards.
+
+| Chain | What | Result |
+|---|---|---|
+| Arc testnet | 0.1 USDC to a listed payee under `0x61726337`, through a public bundler | `0x32e48e933a7e01f55ed5a3149d42b962703438b2ef846045a97a32383db4a623` |
+| Arc testnet | 0.1 USDC to an address the payee list does not hold | refused in the bundler's simulation: `AA23` with Kernel's `PolicyFailed(0)`; nothing sent |
+| Arc testnet | a transfer by CCTP to another recipient than the account, under `0x61726338` | refused by the venue's decoder, which the CLI asks before the operation is signed; nothing sent |
+| Sepolia | 1 USDC supplied to the Compound v3 USDC market for the account under `0x72637034`, charged to the USDC budget | `0x682e13265e44c1888346579ecb1502ad044970f89c50a82e2d3b336fdff884c3` |
+| Sepolia | 0.5 USDC withdrawn from it to the account: a call no budget counts | `0xb9c3980fb8df4a42a34c787f7749909d8bde83a067c85d91fce3ad09e4a547ec` |
+| Sepolia | a supply for another address | refused by the venue's decoder before the operation is signed; nothing sent |
+| Sepolia | a CoW Swap order registered: 0.0002 WETH for at least 4 USDC, for 20 minutes; given to no order book. Its digest: `0xf2ea5445326acd26f644da3cc51fa3ac79ba5958ac3e9e34187a849d7ed51a97` | `0xa8e58e856272d6000a3fee3ceba60c575fecf7d47fedeab60b5638e7dd25b24d` |
+| Base Sepolia | the counter under `0x61726339` | `0xf8a958b512c5d9d4d42342de81ee90570982254b3ddaf028435914d9735e24e7` |
+| Base Sepolia | the counter through the Safe `0x99Cf13c58e1338d3517c83ea3304DF81d31C6612`, which the mandate's judge reads | `0xe6573f964b93504eae6528eb5dd0ee3351a130897071e6abf7d716c9b79cfc88` |
+| Base Sepolia | a new owner of that Safe, through it | refused at `handleOps`: `AA23` with `PolicyFailed(0)`; nothing included |
+| Base Sepolia | the counter on `0xD62Dd4afD4e77cDFA6f8eaD1D2655745cF5af628` under `0x73653035` | `0xe23f696a3ab093266708729dd0d098aeb9e3c6c101b2c9e1ab25bbd19bbf0077` |
+
+Not run: a transfer by CCTP out of Arc testnet under the moved bridge
+mandate. That account's root key has changed since its creation, and for
+such an account the bridge recipe is not offered
+([`DAPPS.md`](DAPPS.md#with-a-rule-for-each-argument-deployed-for-two-contracts-and-run-on-sepolia));
+the mandate was moved as it was.
+
 ## Withdrawing a module
 
 A redeploy replaces an instance and leaves the old one in use until each
