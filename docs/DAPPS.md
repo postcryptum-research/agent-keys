@@ -561,8 +561,19 @@ Three things to know about it:
 
 - **A `mint` pulls two tokens and a call charges one.** The first token's
   amount is charged against its limit. The second token's is held by the
-  bound on its word, for one call, and by the allowance the owner gave the
-  position manager for it, in all: that allowance is its budget.
+  bound on its word, for one call. Its allowance comes one of two ways:
+  the owner gives the position manager a standing one, which is then its
+  budget in all; or the agent's operation opens it and takes it back,
+  `order call --allow <second token>:<position manager>:<amount>`, and the
+  mandate charges that amount under the second token's own limit, so both
+  tokens are bounded by the policy. For the second way the mandate limits
+  the second token and lets the agent approve it
+  ([#242](https://github.com/postcryptum-research/agent-keys/issues/242)).
+  [V for the CLI and the policy on a local chain, with a stand-in venue
+  that pulls a token its rules do not charge:
+  `a_call_with_rules_brings_the_allowance_of_a_token_it_does_not_charge`
+  in the CLI's `anvil_cli` tests. A two-token `mint` at Uniswap's own
+  position manager was not run this way.]
 - **A tick is a signed number.** Its word is the 256-bit two's complement:
   a negative tick is written as that number in the config.
 - **`increaseLiquidity` is left out.** The position manager takes the
@@ -737,9 +748,11 @@ argument) and a position for another recipient (its tenth).
 
 **What it does not show.** The position is one-sided: a range above the
 price, which takes the first token only, with the second token's word held
-to zero. A position of two tokens was not run: a call under rules brings
-no allowance of a second token from the CLI
-([#242](https://github.com/postcryptum-research/agent-keys/issues/242)).
+to zero. A position of two tokens was not run: at the time a call under
+rules brought no allowance of a second token from the CLI; `order call
+--allow` does since
+([#242](https://github.com/postcryptum-research/agent-keys/issues/242)),
+and that run has not been repeated with it.
 Lido's withdrawal queue is paused on Sepolia, so a request and a claim
 cannot be run there. One run of each, small amounts.
 

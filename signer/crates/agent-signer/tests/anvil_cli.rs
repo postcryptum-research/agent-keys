@@ -3230,6 +3230,127 @@ fn calls_with_rules_under_a_mandate() {
     chain.fails(&["demo", "--agent", &cfg]);
 }
 
+/// A function at a venue of rules that pulls a token its rules do not
+/// charge, as a liquidity position's second token is (#242). The venue has
+/// no standing allowance of that token, so the call alone goes nowhere.
+/// `order call --allow` opens the allowance before the registration and
+/// takes it back after the call: the pool is paid, nothing is left
+/// standing, and the mandate charges the amount under the token's own
+/// limit. Over that token's cap, past its budget, or for a token the
+/// mandate does not let the agent approve, nothing is sent.
+#[test]
+fn a_call_with_rules_brings_the_allowance_of_a_token_it_does_not_charge() {
+    let chain = chain_or_skip!("rules-allow");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let policy = chain.addr("agentPolicy");
+    let until = far_future(&chain);
+    let fixture: Value = serde_json::from_str(
+        &std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/trading-code.json")).unwrap(),
+    )
+    .unwrap();
+    let deploy = |name: &str, args: Vec<u8>| {
+        let mut code = hex::decode(fixture[name].as_str().unwrap().trim_start_matches("0x")).unwrap();
+        code.extend(args);
+        chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string()
+    };
+    let word = |a: &str| a.parse::<Address>().unwrap().abi_encode();
+
+    // the policy of this source in the place of the deployed one
+    let built = deploy("agentPolicyInitCode", word(&chain.addr("safeNonceAssert")));
+    let code = chain.rpc("eth_getCode", json!([built, "latest"]));
+    chain.rpc("anvil_setCode", json!([policy, code]));
+
+    // the token the pool pulls, a token the mandate knows nothing of, and the pool
+    let second = deploy("mockTokenInitCode", vec![]);
+    let stranger = deploy("mockTokenInitCode", vec![]);
+    let pool = deploy("poolStandInInitCode", vec![]);
+    let decoder = deploy("callRulesDecoderInitCode", [word(&pool), word(&pool)].concat());
+    let decoder_code = chain.rpc("eth_getCode", json!([decoder, "latest"]));
+    let decoder_hash = alloy::primitives::keccak256(hex::decode(decoder_code.as_str().unwrap().trim_start_matches("0x")).unwrap());
+
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    // the mandate: the token limited to 200 a time and 300 a period, and the agent may approve it;
+    // a supply of that token for the account, of at most 200, which the rules do not charge
+    let path = chain.config(
+        "rules-allow.json",
+        &Cfg {
+            permission: "0x72756c32",
+            allow: vec![(counter.clone(), INCREMENT), (policy.clone(), ORDER_REGISTER), (second.clone(), "0x095ea7b3")],
+            account: Some(account.clone()),
+            tokens: json!([{"token": second, "maxPerOp": "200000000", "budget": "300000000", "payees": "anyone"}]),
+            ..base_cfg(&owner, &agent, &counter, until)
+        },
+    );
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    v["policy"]["period"] = json!(30 * 86_400);
+    v["policy"]["venues"] = json!([{
+        "kind": "rules", "decoder": decoder, "codeHash": decoder_hash.to_string(),
+        "functions": [{"selector": "0x617ba037", "words": [{"is": second}, {"atMost": "200000000"}, "account", {"is": "0"}]}],
+    }]);
+    std::fs::write(&path, v.to_string()).unwrap();
+    let cfg = path;
+
+    let acct: Address = account.parse().unwrap();
+    let (second_a, pool_a): (Address, Address) = (second.parse().unwrap(), pool.parse().unwrap());
+    let credit = || U256::from_be_slice(&chain.call(&pool, pool_abi::creditCall { asset: second_a, who: acct }.abi_encode()));
+    let allowance = || U256::from_be_slice(&chain.call(&second, trading_abi::allowanceCall { owner: acct, spender: pool_a }.abi_encode()));
+    chain.send_from(FACILITATOR, Some(&second), mintCall { to: acct, amount: U256::from(10_000_000_000u64) }.abi_encode());
+    chain.send_from(FACILITATOR, Some(&stranger), mintCall { to: acct, amount: U256::from(10_000_000_000u64) }.abi_encode());
+
+    let supply = |amount: u64| {
+        Bytes::from(pool_abi::supplyCall { asset: second_a, amount: U256::from(amount), onBehalfOf: acct, referralCode: 0 }.abi_encode()).to_string()
+    };
+    let call = |data: &str, allow: &[String]| -> Vec<String> {
+        let mut args: Vec<String> = ["order", "call", "--agent", &cfg, "--data", data].iter().map(|s| s.to_string()).collect();
+        for a in allow {
+            args.extend(["--allow".to_string(), a.clone()]);
+        }
+        args
+    };
+    let run = |args: &[String]| chain.cli(&args.iter().map(String::as_str).collect::<Vec<_>>());
+    let called = |args: &[String]| {
+        let out = run(args);
+        let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(out.status.success(), "order call failed:\n{stderr}\n{stdout}");
+        stderr.to_string()
+    };
+    let refused = |args: &[String]| {
+        let out = run(args);
+        assert!(!out.status.success(), "the call was expected to be refused");
+    };
+    let spent = |n: u64| chain.ok(&["permission", "show", "--agent", &cfg]).contains(&format!("(spent {n})"));
+
+    // the owner's one operation: this mandate in. No word of the rules is charged, so the pool gets no allowance
+    chain.ok(&["permission", "rotate", "--agent", &cfg, "--old-id", "0x74657331"]);
+    assert!(allowance().is_zero());
+
+    // the call alone: the pool cannot pull the token, the operation is not sent
+    refused(&call(&supply(100_000_000), &[]));
+    assert!(credit().is_zero() && spent(0));
+
+    // with the allowance for the length of the operation: the pool is paid, the amount is
+    // charged under the token's limit, and no allowance is left
+    let said = called(&call(&supply(100_000_000), &[format!("{second}:{pool}:100000000")]));
+    assert!(said.contains("allowances:     1 opened before the call and taken back after it"), "{said}");
+    assert_eq!(credit(), U256::from(100_000_000u64));
+    assert!(allowance().is_zero());
+    assert!(spent(100_000_000));
+
+    // over the token's cap for one operation; then a token the mandate does not limit
+    refused(&call(&supply(100_000_000), &[format!("{second}:{pool}:200000001")]));
+    refused(&call(&supply(100_000_000), &[format!("{second}:{pool}:100000000"), format!("{stranger}:{pool}:1")]));
+    assert_eq!(credit(), U256::from(100_000_000u64));
+    assert!(allowance().is_zero() && spent(100_000_000));
+
+    // the rest of the budget and not a unit more: the approval is what is charged
+    called(&call(&supply(200_000_000), &[format!("{second}:{pool}:200000000")]));
+    assert!(spent(300_000_000));
+    refused(&call(&supply(1), &[format!("{second}:{pool}:1")]));
+    assert_eq!(credit(), U256::from(300_000_000u64));
+    assert!(allowance().is_zero());
+}
+
 /// What the phone reads from a venue's config and what the decoder on chain
 /// enforces from the same bytes are held together (the auditor's point on
 /// issue #80): for configs from a seed, well-formed and damaged, every one

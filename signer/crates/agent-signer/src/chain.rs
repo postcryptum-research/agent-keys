@@ -250,14 +250,35 @@ pub struct VenueOnChain {
 /// in the reverse of the order they were opened in; the `--call
 /// <target>:<wei>:<calldata>` entries run between them, as given.
 pub fn batch_calls(calls: &[String], allowances: &[String]) -> Result<Vec<(Address, U256, Bytes)>> {
+    let (mut batch, closing) = allowance_legs(allowances)?;
+    for entry in calls {
+        let (target, wei, data) = three_parts(entry, "<target>:<wei>:<0x calldata>")?;
+        let target: Address = target.parse().with_context(|| format!("the target of --call {entry}"))?;
+        let wei: U256 = wei.parse().with_context(|| format!("the wei of --call {entry}"))?;
+        let data = hex::decode(data.trim_start_matches("0x")).with_context(|| format!("the calldata of --call {entry}"))?;
+        batch.push((target, wei, data.into()));
+    }
+    batch.extend(closing);
+    Ok(batch)
+}
+
+/// `a:b:c`, each part trimmed; anything else is not `what`.
+fn three_parts(entry: &str, what: &str) -> Result<(String, String, String)> {
+    let parts: Vec<&str> = entry.split(':').collect();
+    match parts.as_slice() {
+        [a, b, c] => Ok((a.trim().to_string(), b.trim().to_string(), c.trim().to_string())),
+        _ => bail!("`{entry}` is not {what}"),
+    }
+}
+
+/// The legs each `--allow <token>:<spender>:<amount>` adds to an operation:
+/// those that open it, `approve(spender, amount)` in the order given, and
+/// those that close it, `approve(spender, 0)` in the reverse order. The
+/// mandate accepts an approval only with its withdrawal in the same
+/// operation, and charges it under the token's own limit. `op batch` and
+/// `order call` put their calls between the two.
+pub fn allowance_legs(allowances: &[String]) -> Result<(Vec<(Address, U256, Bytes)>, Vec<(Address, U256, Bytes)>)> {
     const APPROVE: [u8; 4] = [0x09, 0x5e, 0xa7, 0xb3];
-    let three = |entry: &str, what: &str| -> Result<(String, String, String)> {
-        let parts: Vec<&str> = entry.split(':').collect();
-        match parts.as_slice() {
-            [a, b, c] => Ok((a.trim().to_string(), b.trim().to_string(), c.trim().to_string())),
-            _ => bail!("`{entry}` is not {what}"),
-        }
-    };
     let approve = |spender: Address, amount: U256| -> Bytes {
         let mut data = APPROVE.to_vec();
         data.extend_from_slice(B256::left_padding_from(spender.as_slice()).as_slice());
@@ -266,7 +287,7 @@ pub fn batch_calls(calls: &[String], allowances: &[String]) -> Result<Vec<(Addre
     };
     let mut opened = Vec::new();
     for entry in allowances {
-        let (token, spender, amount) = three(entry, "<token>:<spender>:<amount>")?;
+        let (token, spender, amount) = three_parts(entry, "<token>:<spender>:<amount>")?;
         let token: Address = token.parse().with_context(|| format!("the token of --allow {entry}"))?;
         let spender: Address = spender.parse().with_context(|| format!("the spender of --allow {entry}"))?;
         let amount: U256 = amount.parse().with_context(|| format!("the amount of --allow {entry}"))?;
@@ -275,16 +296,9 @@ pub fn batch_calls(calls: &[String], allowances: &[String]) -> Result<Vec<(Addre
         }
         opened.push((token, spender, amount));
     }
-    let mut batch: Vec<(Address, U256, Bytes)> = opened.iter().map(|(token, spender, amount)| (*token, U256::ZERO, approve(*spender, *amount))).collect();
-    for entry in calls {
-        let (target, wei, data) = three(entry, "<target>:<wei>:<0x calldata>")?;
-        let target: Address = target.parse().with_context(|| format!("the target of --call {entry}"))?;
-        let wei: U256 = wei.parse().with_context(|| format!("the wei of --call {entry}"))?;
-        let data = hex::decode(data.trim_start_matches("0x")).with_context(|| format!("the calldata of --call {entry}"))?;
-        batch.push((target, wei, data.into()));
-    }
-    batch.extend(opened.iter().rev().map(|(token, spender, _)| (*token, U256::ZERO, approve(*spender, U256::ZERO))));
-    Ok(batch)
+    let opening = opened.iter().map(|(token, spender, amount)| (*token, U256::ZERO, approve(*spender, *amount))).collect();
+    let closing = opened.iter().rev().map(|(token, spender, _)| (*token, U256::ZERO, approve(*spender, U256::ZERO))).collect();
+    Ok((opening, closing))
 }
 
 /// A public key as every command shows it: the fingerprint, then `x` and

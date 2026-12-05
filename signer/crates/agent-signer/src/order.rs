@@ -294,7 +294,14 @@ impl Session {
     /// the token's budget when the operation is validated: a call that
     /// reverts when it runs was charged all the same, and the charge returns
     /// when the budget period turns.
-    pub async fn order_call(&self, decoder: Option<Address>, data: Bytes, sponsored: bool) -> Result<Called> {
+    ///
+    /// `allowances` (`<token>:<spender>:<amount>` each) are for a function
+    /// that pulls a token it does not charge, as a second token of a
+    /// liquidity position (#242): the operation opens each allowance before
+    /// the registration and takes it back after the call. The mandate judges
+    /// those legs by the allow-list, so the token is one it limits and lets
+    /// the agent approve, and the amount is charged under that token's limit.
+    pub async fn order_call(&self, decoder: Option<Address>, data: Bytes, allowances: &[String], sponsored: bool) -> Result<Called> {
         let (v, on) = self.venue(decoder)?;
         if v.kind != VenueKind::Rules {
             bail!("the venue {} is not a venue of rules: `order sell` places an order, `order swap` makes a swap", v.decoder);
@@ -325,8 +332,15 @@ impl Session {
         eprintln!("call:           {} bytes to {}, charged {} of {}", data.len(), on.place, judged.mostSold, judged.sellToken);
 
         let policy = self.installed_policy().await?;
-        // the registration, then the call it admits: two legs of one operation
-        let batch = vec![(policy, U256::ZERO, kernel::order_register_calldata(v.decoder, &config, &data)), (on.place, U256::ZERO, data)];
+        // the registration, then the call it admits: two legs of one operation, next to
+        // each other as the policy requires, between the allowances opened and taken back
+        let (mut batch, closing) = crate::chain::allowance_legs(allowances)?;
+        if !batch.is_empty() {
+            eprintln!("allowances:     {} opened before the call and taken back after it, each charged under its token's limit", batch.len());
+        }
+        batch.push((policy, U256::ZERO, kernel::order_register_calldata(v.decoder, &config, &data)));
+        batch.push((on.place, U256::ZERO, data));
+        batch.extend(closing);
         let inc = self
             .send_batch(batch, false, sponsored, None)
             .await
