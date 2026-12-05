@@ -285,7 +285,18 @@ build before it knew of the divided policy.
   is named as superseded, and a mandate for it is refused, as for every
   superseded instance.
 
-No run of this build is recorded here yet.
+[V] 0.4.10 with core 0.3.11 on a phone, 2026-12-05, updated in place over
+0.4.9 (`adb install -r`; the enrollments were kept). It approved three
+owner operations, the CLI having printed beforehand the review the phone
+shows for each: on Arc testnet the payments mandate moved to the policy of
+2026-12-04 with "One budget" in bold, and the bridge mandate with its
+guardian in bold; on Sepolia the trading mandate with its six venues, the
+withdrawals at three of them shown "Charged: nothing — this call counts
+against no budget". For that one the phone asked a second time before it
+signed, listing the marked arguments [the owner's report of the run]. The
+"Continues:" line was not met on a phone: the instance these mandates
+left cannot be a predecessor. The transactions are on
+[`docs/REDEPLOY.md`](../../docs/REDEPLOY.md#moving-permissions-to-the-policy-of-2026-12-03-2026-12-05).
 
 ### A chain whose gas token is not ether (versions 0.4.5 to 0.4.7)
 

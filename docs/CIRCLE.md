@@ -33,10 +33,12 @@ the native limits too, so the native budget bounds the value sent, the gas
 and the token's transfers, payments and orders together
 ([`ARCHITECTURE.md`](ARCHITECTURE.md#one-budget-where-the-native-token-is-an-erc-20-too)). Run on
 Arc testnet on 2026-11-28 (below), on the policy instance of that day,
-`0xB9028D3f62B18c2673e7139D7beCa63Dbd5c9cdF`. Every run on this page was
-made on that instance or an earlier one; the instance current since
-2026-12-04, `0xA093527dD217A4BA397D611F3c3F161358fEEC9c`
-([`DEPLOYMENTS.md`](DEPLOYMENTS.md)), has no run recorded here yet.
+`0xB9028D3f62B18c2673e7139D7beCa63Dbd5c9cdF`. Every run on this page before
+2026-12-05 was made on that instance or an earlier one; the runs on the
+instance current since 2026-12-04,
+`0xA093527dD217A4BA397D611F3c3F161358fEEC9c`
+([`DEPLOYMENTS.md`](DEPLOYMENTS.md)), are in
+[their own section](#the-policy-of-2026-12-04-on-arc-testnet-2026-12-05).
 
 **A payee list for USDC on Arc covers transfers, not gas.** The list holds
 the token's door: the recipient of a transfer, the spender of an approval,
@@ -122,6 +124,30 @@ stopped one mandate's module while the other mandate went on; a mandate
 with a venue and other calls of its own keeps those calls while its venue
 is paused [V `test_guardian_pausesAModuleAndTheRestRuns` in
 `contracts/test/AgentPermission.t.sol`].
+
+## The policy of 2026-12-04 on Arc testnet, 2026-12-05
+
+[V] The same account, moved to the policy instance deployed on 2026-12-04
+([`DEPLOYMENTS.md`](DEPLOYMENTS.md); the steps of that day on the other
+two networks are in
+[`REDEPLOY.md`](REDEPLOY.md#moving-permissions-to-the-policy-of-2026-12-03-2026-12-05)).
+The owner approved the two steps on the phone (the Android owner app
+0.4.10, core 0.3.11); the agent's operation went through a public bundler,
+the account paying its gas in USDC. Each receipt was read afterwards.
+
+| Step | Transaction |
+|---|---|
+| The payments mandate moves (permission `0x61726333` removed, `0x61726337` installed), the terms as before. Its counts start from zero this once: the instance it leaves cannot be asked for them | [`0xb382ce076d04740288e09ae55333877c1c708c5b5e8993bb191515879e23548a`](https://explorer.testnet.arc.io/tx/0xb382ce076d04740288e09ae55333877c1c708c5b5e8993bb191515879e23548a) |
+| The bridge mandate moves (`0x61726334` removed, `0x61726338` installed), its guardian named again in the same operation | [`0xda8bbf7f4331a84ab77a84b735a64c14456d9b415a5e76bd1458493a15ac2602`](https://explorer.testnet.arc.io/tx/0xda8bbf7f4331a84ab77a84b735a64c14456d9b415a5e76bd1458493a15ac2602) |
+| The agent pays 0.1 USDC to the listed payee under `0x61726337` | [`0x32e48e933a7e01f55ed5a3149d42b962703438b2ef846045a97a32383db4a623`](https://explorer.testnet.arc.io/tx/0x32e48e933a7e01f55ed5a3149d42b962703438b2ef846045a97a32383db4a623) |
+| The agent's 0.1 USDC to an address the payee list does not hold is refused in validation: the bundler's simulation answered `AA23` with Kernel's `PolicyFailed(0)`. Nothing was sent | none |
+| A transfer by CCTP to another recipient than the account is refused by the venue's decoder, which the CLI asks before the operation is signed. Nothing was sent | none |
+
+No transfer by CCTP was made under the moved bridge mandate. The account's
+root key has changed since its creation, and for such an account the
+bridge recipe is not offered (above, and
+[`DAPPS.md`](DAPPS.md#with-a-rule-for-each-argument-deployed-for-two-contracts-and-run-on-sepolia));
+the mandate was moved as it was.
 
 ## Could be added
 
