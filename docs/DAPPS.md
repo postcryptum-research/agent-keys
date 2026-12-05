@@ -432,9 +432,14 @@ bridge in a period. An account created from the owner's key alone
 its creation data, which narrows this to the root key of creation time; it
 does not remove it [I, for this paragraph and the list above: read from
 what the creation data holds; no test creates a counterpart after a
-change]. Whether a bridge recipe should be
-offered at all for an account whose root or mandate has changed since its
-creation is an open question for the owner
+change].
+
+**So a bridge recipe is for an account as it was created.** For an account
+whose root or mandate has changed since its creation it is not offered:
+leave the bridge out of such a mandate. Its recipient on the other chain
+would be an account under the root key of creation time, with the first
+mandate live. A rule that held the recipient to another address the owner
+names was weighed and is not built
 ([#283](https://github.com/postcryptum-research/agent-keys/issues/283)).
 
 ```json
