@@ -35,7 +35,7 @@ We build on those curves. We owe the people who use this code a plain statement 
 ## What is possible today
 
 - **Replace the check without replacing the account.** The account is a smart account. The check of the owner's key and the check of the agent's key are modules; the owner replaces a module without changing the address. The tools already rotate keys this way. This is the mechanism Ethereum's own route for accounts relies on `[V EIP-8141]`.
-- **A hybrid can be built.** ML-DSA (the lattice scheme standardized as FIPS 204) is offered by some hardware key stores already; on others it runs as experimental software, with accelerators planned for 2027 `[I]`. We have run it on no device. A check that demands the present P-256 signature together with an ML-DSA signature can be written. We have not built it.
+- **A hybrid can be built.** ML-DSA (the lattice scheme standardized as FIPS 204) is offered by some hardware key stores already; on others it runs as experimental software, with accelerators planned for 2027 `[I]`. We have run it on no device. A check that demands the present P-256 signature together with an ML-DSA signature can be written. The mechanism for it is built and tested with a stand-in in ML-DSA's place; the ML-DSA check itself is not built yet (see [Revisions](#revisions)).
 - **Keep the mandate as it is.** Nothing in the on-chain policy (limits, venues) depends on the signature scheme. The recovery key is checked on P-256 like the owner's, and moves the same way.
 - **What is not ready:** the tools know P-256 modules only. A new scheme needs a new module, and support for it in the command-line tool and in the owner's phone app.
 
@@ -63,7 +63,7 @@ This is a voluntary promise by the developers of this project. Nobody requires i
 
 ## Revisions
 
-- **2026-12-05.** The hybrid test has begun: [`experimental/hybrid/`](../experimental/hybrid/README.md). Built and tested there: the mechanism (the owner's key, the recovery key and the agent's key are each accepted only with both signatures), and the way an owner moves an existing account to it, on to another scheme, and back ([`MIGRATION.md`](../experimental/hybrid/MIGRATION.md)). The second scheme in it is a stand-in: nothing there is post-quantum yet. It is deployed nowhere and no tool installs it `[V]`.
+- **2026-12-05.** The hybrid test has begun: [`experimental/hybrid/`](../experimental/hybrid/README.md). Built and tested there: the mechanism (the owner's key, the recovery key and the agent's key are each accepted only with both signatures), and the way an owner moves an existing account to it, on to another scheme, and back ([`MIGRATION.md`](../experimental/hybrid/MIGRATION.md)). The second scheme in it is a stand-in, an ordinary signature in the place a post-quantum one will take: nothing there is post-quantum yet. It is deployed nowhere and no tool installs it.
 
 ## Sources
 
