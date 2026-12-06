@@ -500,6 +500,10 @@ enum OwnerCmd {
         /// pair), signed by the recovery pair as root.
         #[arg(long)]
         as_recovery: bool,
+        /// The way back: the owner's pair moves the owner's and the recovery
+        /// key back to the P-256 validators.
+        #[arg(long, conflicts_with = "as_recovery")]
+        back: bool,
         #[arg(long)]
         sponsored: bool,
     },
@@ -1666,11 +1670,15 @@ async fn run() -> Result<()> {
         },
         Cmd::Owner { cmd } => match cmd {
             OwnerCmd::Status { agent } => session(&agent).await?.owner_status().await?,
-            OwnerCmd::Hybrid { agent, as_recovery: false, sponsored } => {
+            OwnerCmd::Hybrid { agent, back: true, sponsored, .. } => {
+                let inc = session(&agent).await?.owner_hybrid_back(sponsored).await?;
+                println!("owner and recovery moved back to P-256: tx {} (block {}, {} gas)", inc.tx, inc.block, inc.gas_used);
+            }
+            OwnerCmd::Hybrid { agent, as_recovery: false, sponsored, .. } => {
                 let inc = session(&agent).await?.owner_hybrid(sponsored).await?;
                 println!("owner and recovery moved to pairs: tx {} (block {}, {} gas)", inc.tx, inc.block, inc.gas_used);
             }
-            OwnerCmd::Hybrid { agent, as_recovery: true, sponsored } => {
+            OwnerCmd::Hybrid { agent, as_recovery: true, sponsored, .. } => {
                 let inc = session(&agent).await?.owner_hybrid_handover(sponsored).await?;
                 println!("the account handed to the owner's new pair: tx {} (block {}, {} gas)", inc.tx, inc.block, inc.gas_used);
             }

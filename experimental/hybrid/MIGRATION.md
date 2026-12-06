@@ -164,7 +164,8 @@ another set of instances, and the account moves to it by the same step.
   to whatever scheme the chain and the hardware agree on, if that scheme
   comes as modules of this kind.
 - **Back** to the P-256 modules, if a second scheme has to be given up `[V:
-  test_back_thePairMovesTheAccountBackAndOneKeyCannot]`.
+  test_back_thePairMovesTheAccountBackAndOneKeyCannot]`. A test build of
+  the CLI does it with `owner hybrid --back`, signed by the owner's pair.
 - **Both take the pair.** Once the root is a hybrid, the operation that
   moves the account on or back needs both signatures. Whoever holds the
   P-256 key alone cannot undo the migration; the same two tests refuse it.
