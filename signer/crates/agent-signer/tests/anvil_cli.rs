@@ -3232,6 +3232,7 @@ fn an_x402_payment_under_a_pair_settles_on_both_signatures() {
 /// The hybrid modules over one second scheme, deployed from the experiment's sources, and
 /// named in the local deployments file: the owner's validator, the recovery validator and
 /// the agent's signer. `check` is the scheme's check, deployed by the caller.
+#[cfg(feature = "hybrid-experimental")]
 fn hybrid_modules(chain: &Chain, fixture: &Value, check: &str, scheme: &str) -> (String, String, String) {
     let deploy = |name: &str, args: Vec<u8>| {
         let mut code = hex::decode(fixture[name].as_str().unwrap().trim_start_matches("0x")).unwrap();
@@ -3251,9 +3252,25 @@ fn hybrid_modules(chain: &Chain, fixture: &Value, check: &str, scheme: &str) -> 
 }
 
 /// The account's root validator, as Kernel answers it.
+#[cfg(feature = "hybrid-experimental")]
 fn root_of(chain: &Chain, account: &str) -> Address {
     let raw = chain.call(account, alloy::primitives::keccak256("rootValidator()")[..4].to_vec());
     Address::from_slice(&raw[1..21])
+}
+
+/// Whether Kernel lets the validator module `module` call `changeRootValidator` on the account:
+/// the recovery's one right.
+#[cfg(feature = "hybrid-experimental")]
+fn may_change_root(chain: &Chain, account: &str, module: &str) -> bool {
+    let mut data = alloy::primitives::keccak256("isAllowedSelector(bytes21,bytes4)")[..4].to_vec();
+    let mut vid = [0u8; 32];
+    vid[0] = 0x01;
+    vid[1..21].copy_from_slice(module.parse::<Address>().unwrap().as_slice());
+    data.extend(vid);
+    let mut selector = [0u8; 32];
+    selector[..4].copy_from_slice(&alloy::primitives::keccak256("changeRootValidator(bytes21,address,bytes,bytes)")[..4]);
+    data.extend(selector);
+    chain.call(account, data)[31] == 1
 }
 
 /// The owner's side of the hybrid in the CLI (experimental/hybrid/MIGRATION.md): an account as
@@ -3322,6 +3339,9 @@ fn the_owner_moves_the_account_to_pairs() {
     assert!(!initialized(&chain.addr("p256Validator")), "the P-256 root holds nothing for the account");
     // the present recovery is off: left on, its one P-256 key alone would change the root
     assert!(!initialized(&chain.addr("p256RecoveryValidator")), "the P-256 recovery holds nothing for the account");
+    // Kernel keeps its right all the same: taken off is not "has no right" (MIGRATION.md). Off,
+    // it holds no key and validates nothing
+    assert!(may_change_root(&chain, &account, &chain.addr("p256RecoveryValidator")), "Kernel keeps the removed recovery's grant");
     // the recovery pair has its one right, to change the root
     let allowed = {
         let mut data = alloy::primitives::keccak256("isAllowedSelector(bytes21,bytes4)")[..4].to_vec();
@@ -3385,6 +3405,62 @@ fn the_owner_moves_the_account_to_pairs() {
     let before = chain.counter();
     chain.ok(&["demo", "--agent", &back]);
     assert_eq!(chain.counter(), before + U256::from(1), "the agent acts with its P-256 key again");
+}
+
+/// The way back on an account that never had the P-256 recovery. `--back` before the move is
+/// refused, with nothing sent: without the refusal the owner's P-256 key alone would sign the
+/// batch on an account that never moved. After the move and back, the P-256 recovery has its
+/// one right from the way back's own grant: on the owner's pair test's account, which had that
+/// recovery before, Kernel kept the grant across its removal, and a way back without the grant
+/// could not be seen there.
+#[cfg(feature = "hybrid-experimental")]
+#[test]
+fn the_way_back_gives_the_p256_recovery_its_right() {
+    let chain = chain_or_skip!("hybrid-back");
+    let (owner, agent, recovery) = (key(1), key(2), key(3));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let fixture: Value = serde_json::from_str(
+        &std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/hybrid-code.json")).unwrap(),
+    )
+    .unwrap();
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    let check = {
+        let code = hex::decode(fixture["leanSphincsCheckInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap();
+        chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string()
+    };
+    let (validator, _, _) = hybrid_modules(&chain, &fixture, &check, "LeanSphincs");
+    let seed = |b: u8| format!("0x{}", format!("{b:02x}").repeat(32));
+    let cfg = chain.config(
+        "hybrid.json",
+        &Cfg {
+            permission: "0x68796231",
+            account: Some(account.clone()),
+            recovery: Some(&recovery),
+            ..base_cfg(&owner, &agent, &counter, until)
+        },
+    );
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&cfg).unwrap()).unwrap();
+    v["secondKey"] = json!({"scheme": "leansphincs", "software": seed(0xa1)});
+    v["ownerSecondKey"] = json!({"scheme": "leansphincs", "software": seed(0x0e)});
+    v["recoverySecondKey"] = json!({"scheme": "leansphincs", "software": seed(0x7c)});
+    std::fs::write(&cfg, v.to_string()).unwrap();
+    let (p256_root, p256_recovery) = (chain.addr("p256Validator"), chain.addr("p256RecoveryValidator"));
+    assert!(!may_change_root(&chain, &account, &p256_recovery), "the account never had the P-256 recovery");
+
+    // before the move there is nothing to move back, and nothing is sent
+    let why = chain.fails(&["owner", "hybrid", "--back", "--agent", &cfg]);
+    assert!(why.contains("there is nothing to move back"), "{why}");
+    assert_eq!(root_of(&chain, &account), p256_root.parse::<Address>().unwrap(), "the root is still the P-256 one");
+
+    chain.ok(&["owner", "hybrid", "--agent", &cfg]);
+    assert_eq!(root_of(&chain, &account), validator.parse::<Address>().unwrap(), "the root is the owner's pair");
+    assert!(!may_change_root(&chain, &account, &p256_recovery), "no right for a recovery the account never had");
+
+    // the way back installs the P-256 recovery and gives it its one right
+    chain.ok(&["owner", "hybrid", "--back", "--agent", &cfg]);
+    assert_eq!(root_of(&chain, &account), p256_root.parse::<Address>().unwrap(), "the P-256 root is back");
+    assert!(may_change_root(&chain, &account, &p256_recovery), "the P-256 recovery may change the root again");
 }
 
 /// The owner's pair lost (experimental/hybrid/MIGRATION.md, "Losing a key"): the recovery pair
