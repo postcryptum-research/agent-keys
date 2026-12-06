@@ -6,7 +6,9 @@
 
 `signer/crates/agent-signer/tests/fixtures/chain-code.json` and
 `trading-code.json` hold this project's contracts as bytecode, so that the
-Rust tests need no Solidity toolchain. A change to a contract must reach them,
+Rust tests need no Solidity toolchain. `hybrid-code.json` holds the two
+modules of the hybrid experiment (`experimental/hybrid`, a Foundry project of
+its own) that the CLI's test of a second key deploys. A change to a contract must reach them,
 or the tests (the review-to-install differential among them) go on running an
 earlier contract and pass. CI runs the comparison on every pull request.
 
@@ -64,8 +66,18 @@ CREATION = {
 }
 
 
-def artifact(name):
-    path = OUT / f"{name}.json"
+# the hybrid experiment's modules, by file and key: built in experimental/hybrid
+HYBRID_OUT = ROOT / "experimental" / "hybrid" / "out"
+HYBRID = {
+    "hybrid-code.json": {
+        "leanSphincsCheckInitCode": "LeanSphincsCheck.sol/LeanSphincsCheck",
+        "hybridSignerInitCode": "HybridSigner.sol/HybridSigner",
+    },
+}
+
+
+def artifact(name, out=OUT):
+    path = out / f"{name}.json"
     if not path.is_file():
         sys.exit(f"{path.relative_to(ROOT)} is missing: the build did not produce it")
     return json.loads(path.read_text())
@@ -133,6 +145,18 @@ def main():
         for key, name in CREATION[file].items():
             now = artifact(name)["bytecode"]["object"]
             # a key the fixture does not have yet is behind like any other
+            if fixture.get(key, "").lower() != now.lower():
+                behind.append(f"{file}: {key}")
+                fixture[key] = now
+        if write:
+            path.write_text(json.dumps(fixture, indent=2) + "\n")
+    # the experiment's project: its own build, its own file
+    subprocess.run(["forge", "build"], cwd=ROOT / "experimental" / "hybrid", check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for file, entries in HYBRID.items():
+        path = FIXTURES / file
+        fixture = json.loads(path.read_text())
+        for key, name in entries.items():
+            now = artifact(name, HYBRID_OUT)["bytecode"]["object"]
             if fixture.get(key, "").lower() != now.lower():
                 behind.append(f"{file}: {key}")
                 fixture[key] = now

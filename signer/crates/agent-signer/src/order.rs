@@ -363,6 +363,10 @@ impl Session {
         valid_for: u32,
         sponsored: bool,
     ) -> Result<Placed> {
+        // the hybrid experiment signs operations; a message for the account would need both signatures too
+        if self.cfg.second_key.is_some() {
+            bail!("a message signed for the account under a permission with a second key is not built in the CLI: the hybrid experiment signs operations only");
+        }
         let (v, on) = self.venue(decoder)?;
         let config = v.config()?;
         match v.kind {

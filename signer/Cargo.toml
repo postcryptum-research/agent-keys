@@ -35,3 +35,10 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.sha2]
 opt-level = 3
+# the hybrid experiment's signer: half a million hashes a signature
+[profile.dev.package.leansphincs-signer]
+opt-level = 3
+[profile.dev.package.sha3]
+opt-level = 3
+[profile.dev.package.keccak]
+opt-level = 3

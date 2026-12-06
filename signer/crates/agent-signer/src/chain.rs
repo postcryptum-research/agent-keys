@@ -38,6 +38,11 @@ pub fn forbidden_target(dep: &Deployments, account: Address, target: Address, se
         (Some(dep.p256_validator), "the root validator: the agent could replace the owner key"),
         (dep.p256_recovery_validator, "the recovery validator: the agent could replace the recovery key"),
         (Some(dep.p256_signer), "the permission signer: the agent could swap its own key"),
+        // the hybrid experiment's signer, where the deployments file names one
+        (
+            dep.other.get(crate::hybrid::Scheme::Leansphincs.signer_key()).and_then(|v| v.as_str()).and_then(|s| s.parse().ok()),
+            "the hybrid permission signer: the agent could swap its own keys",
+        ),
         (Some(dep.kernel), "the Kernel implementation"),
         (Some(dep.kernel_factory), "the account factory"),
         (dep.kernel_factory_staker, "the account factory's staker"),
@@ -163,6 +168,23 @@ pub fn account_material(
         // a rotation that continues the old permission's spent amounts (#287)
         Some(c) => kernel::permission_data_carrying(dep.agent_policy, &params, trading, shapes, face, c, dep.p256_signer, &agent_key),
         None => kernel::permission_data_faced(dep.agent_policy, &params, trading, shapes, face, dep.p256_signer, &agent_key),
+    };
+    // The hybrid experiment: the signer's entry is the pair's, with the second key's
+    // proof that it can sign (`crate::hybrid`). The proof names the account.
+    let permission_data = match &cfg.second_key {
+        None => permission_data,
+        Some(spec) => {
+            let account = cfg.account.context(
+                "a permission with a second key goes to an existing account (`permission add` or `rotate`, with \"account\" pinned in the config): \
+                 the second key signs the account's address before it is installed, so an account is created as today and then given the pair",
+            )?;
+            let signer = cfg.signer_module(dep)?;
+            let second = crate::hybrid::SecondKey::open(spec)?;
+            let second_public = second.public_key()?;
+            let proof = second.sign(&crate::hybrid::install_digest(dep.chain_id, signer, account, perm, &agent_key, &second_public))?;
+            kernel::with_signer(&permission_data, signer, &crate::hybrid::install_data(&agent_key, &second_public, &proof))
+                .context("the permission's data holds no signer's entry")?
+        }
     };
     let init_data = match &cfg.owner_public_key {
         Some(pk) if cfg.owner_key_only() => Some(kernel::init_data_owner_key_only(dep.p256_validator, &pk.parse()?)),
@@ -1237,8 +1259,16 @@ impl Session {
             println!("  WITHDRAWN       {why}: the owner moves the mandate off this signer (`permission rotate`); until then the agent's operations are refused here");
         }
         // signer key
-        let signer = IP256SignerView::new(pc.signer, self.provider.clone());
-        let on_key = signer.publicKeys(id32, self.account).call().await?;
+        // the hybrid experiment's signer keeps the P-256 key with the hash of the second
+        let (on_key, on_second) = match &self.cfg.second_key {
+            None => (IP256SignerView::new(pc.signer, self.provider.clone()).publicKeys(id32, self.account).call().await?, None),
+            Some(_) => {
+                let keys = crate::abi::IHybridSignerView::new(pc.signer, self.provider.clone()).keys(id32, self.account).call().await.with_context(|| {
+                    format!("the config names a `secondKey`, and the signer module on chain, {}, does not answer as a hybrid signer", pc.signer)
+                })?;
+                (IP256SignerView::publicKeysReturn { x: keys.x, y: keys.y }, Some(keys.second))
+            }
+        };
         let cfg_key = match &self.cfg.agent_public_key {
             Some(pk) => pk.parse()?,
             None => open_signer(&self.cfg.agent, Role::Agent)?.public_key()?,
@@ -1251,6 +1281,15 @@ impl Session {
         } else {
             println!("{}agent key       chain:  {}", mark(false), key_text(&on_key, "                  "));
             println!("                  config: {}", key_text(&cfg_key, "                  "));
+        }
+        if let (Some(on_second), Some(spec)) = (on_second, &self.cfg.second_key) {
+            let cfg_second = alloy::primitives::keccak256(crate::hybrid::SecondKey::open(spec)?.public_key()?);
+            if on_second == cfg_second {
+                println!("{}second key      chain and config: the key whose hash is {on_second}", mark(true));
+            } else {
+                println!("{}second key      chain:  the key whose hash is {on_second}", mark(false));
+                println!("                  config: the key whose hash is {cfg_second}");
+            }
         }
         // policies
         for data in &pc.policyData {
@@ -2184,6 +2223,11 @@ impl Session {
             None => (fees.max_priority_fee_per_gas, fees.max_fee_per_gas),
         };
         let verification_gas: u128 = if deployed { 300_000 } else { 1_500_000 };
+        // the agent's second signature is checked in validation too
+        let verification_gas = match (&self.cfg.second_key, sign_as) {
+            (Some(second), SignAs::Agent) => verification_gas.checked_add(second.scheme.verification_gas()).context("verification gas")?,
+            _ => verification_gas,
+        };
         let call_gas = self.estimate_call_gas(&call_data, deployed).await?;
         eprintln!("gas limits:     verification {verification_gas}, call {call_gas}");
 
@@ -2234,10 +2278,29 @@ impl Session {
             SignAs::Agent if self.cfg.policy.period != 0 => Some(self.period_to_name().await?),
             _ => None,
         };
-        let frame = |sig: &hw_signer::Signature| match (sign_as, period) {
-            (SignAs::Agent, Some(index)) => kernel::permission_signature_in_period(index, sig),
-            (SignAs::Agent, None) => kernel::permission_signature(sig),
-            _ => kernel::root_signature(sig),
+        // The hybrid experiment: the agent's second key signs the same hash, and the
+        // signer module takes both signatures or nothing.
+        let second = match (&self.cfg.second_key, sign_as) {
+            (Some(spec), SignAs::Agent) => {
+                let key = crate::hybrid::SecondKey::open(spec)?;
+                let public = key.public_key()?;
+                Some((key, public))
+            }
+            _ => None,
+        };
+        // `hash` is the operation's; without one the signature is a placeholder of the real one's length
+        let frame = |sig: &hw_signer::Signature, hash: Option<B256>| -> Result<Bytes> {
+            Ok(match (sign_as, &second) {
+                (SignAs::Agent, Some((key, public))) => {
+                    let second_signature = match hash {
+                        Some(hash) => key.sign(&hash)?,
+                        None => vec![0u8; key.scheme.signature_bytes()],
+                    };
+                    kernel::permission_signature_of(period, &crate::hybrid::both_signatures(sig, public, &second_signature))
+                }
+                (SignAs::Agent, None) => kernel::permission_signature_of(period, &[sig.r, sig.s].concat()),
+                _ => kernel::root_signature(sig),
+            })
         };
         if let Some(bundler) = &self.bundler {
             // The bundler's estimate replaces ours. It simulates the operation
@@ -2246,7 +2309,7 @@ impl Session {
             // signs once, after the gas fields are final: one touch, one
             // confirmation per operation. The placeholder's failed check may
             // cost less than a real one, hence the margin on verification.
-            op.signature = frame(&PLACEHOLDER_SIGNATURE);
+            op.signature = frame(&PLACEHOLDER_SIGNATURE, None)?;
             // the config's factor on preVerificationGas is for the agent's operations only:
             // the mandate's budget caps those, and nothing caps the owner's or the recovery key's
             let est = bundler.estimate(&mut op, matches!(sign_as, SignAs::Agent)).await?;
@@ -2258,7 +2321,7 @@ impl Session {
             );
         }
         let mut user_op_hash = self.user_op_hash_checked(&ep, &op).await?;
-        op.signature = frame(&self.sign_op(signer.as_ref(), &op, user_op_hash, sign_as)?);
+        op.signature = frame(&self.sign_op(signer.as_ref(), &op, user_op_hash, sign_as)?, Some(user_op_hash))?;
         eprintln!(
             "path:           {}",
             match sign_as {
@@ -2311,7 +2374,7 @@ impl Session {
                             eprintln!("the owner will see a second QR: the same operation with the higher fee, a new userOpHash");
                         }
                         user_op_hash = self.user_op_hash_checked(&ep, &op).await?;
-                        op.signature = frame(&self.sign_op(signer.as_ref(), &op, user_op_hash, sign_as)?);
+                        op.signature = frame(&self.sign_op(signer.as_ref(), &op, user_op_hash, sign_as)?, Some(user_op_hash))?;
                         eprintln!("userOpHash:     {user_op_hash}");
                         bundler.send(&op).await?
                     }
@@ -2799,6 +2862,21 @@ mod forbidden_target_tests {
             "solc": "0.8.38"
         }))
         .unwrap()
+    }
+
+    /// The hybrid experiment's signer holds an agent's two keys: where the
+    /// deployments file names one, no mandate may name it as a target.
+    #[test]
+    fn the_hybrid_signer_is_no_target_of_a_mandate() {
+        let account = "0x00000000000000000000000000000000000Acc01".to_lowercase().parse::<Address>().unwrap();
+        let hybrid = "0x1000000000000000000000000000000000000b1d".parse::<Address>().unwrap();
+        let any = [0xd0, 0x9d, 0xe0, 0x8a];
+        // a file that does not name it: an address like any other
+        assert!(forbidden_target(&deployments(), account, hybrid, any).is_none());
+        let mut dep = deployments();
+        dep.other.insert("hybridSignerLeanSphincs".into(), serde_json::json!(hybrid.to_string()));
+        let why = forbidden_target(&dep, account, hybrid, any).expect("refused");
+        assert!(why.contains("the hybrid permission signer"), "{why}");
     }
 
     /// What a redeploy keeps as `<name>V<n>` is read by its name, every

@@ -630,15 +630,37 @@ pub fn transfer_with_authorization_digest(
 
 /// Permission path: no policy segments, `0xff` introduces the signer bytes.
 pub fn permission_signature(sig: &Signature) -> Bytes {
-    [&[0xffu8][..], &sig.r, &sig.s].concat().into()
+    permission_signature_of(None, &[sig.r, sig.s].concat())
 }
 
 /// Permission path under a mandate with a budget per period: the policy's
 /// part of the signature (Kernel: index 0, an 8-byte length, the bytes) is
 /// the six-byte index of the period the operation is for, `now / period`.
 pub fn permission_signature_in_period(period_index: u64, sig: &Signature) -> Bytes {
-    let index = period_index.to_be_bytes();
-    [&[0u8][..], &6u64.to_be_bytes(), &index[2..], &[0xff], &sig.r, &sig.s].concat().into()
+    permission_signature_of(Some(period_index), &[sig.r, sig.s].concat())
+}
+
+/// The permission path for any signer module: the same framing around the
+/// signer's own bytes, which for `P256Signer` are `r ‖ s`.
+pub fn permission_signature_of(period_index: Option<u64>, signer_signature: &[u8]) -> Bytes {
+    match period_index {
+        None => [&[0xffu8][..], signer_signature].concat().into(),
+        Some(index) => {
+            let index = index.to_be_bytes();
+            [&[0u8][..], &6u64.to_be_bytes(), &index[2..], &[0xff], signer_signature].concat().into()
+        }
+    }
+}
+
+/// A permission's data with its signer's entry replaced: for a signer
+/// module whose install data is not one P-256 key. The policy's entry is
+/// kept as it is. `None` when `permission_data` is not a list of entries
+/// that ends with a signer's.
+pub fn with_signer(permission_data: &[u8], signer: Address, signer_data: &[u8]) -> Option<Bytes> {
+    let mut entries = Vec::<Bytes>::abi_decode(permission_data).ok()?;
+    let last = entries.last_mut()?;
+    *last = (FixedBytes::<2>::ZERO, signer, Bytes::copy_from_slice(signer_data)).abi_encode_packed().into();
+    Some(entries.abi_encode().into())
 }
 
 /// A CoW Protocol sell order as `CowSwapDecoder` takes it: the twelve words

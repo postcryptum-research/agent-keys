@@ -160,6 +160,10 @@ impl Session {
     /// retry. `max_amount` (base units) is a local guard on top of the
     /// on-chain `maxPerOp`.
     pub async fn x402_fetch(&self, url: &str, max_amount: Option<U256>, sponsored: bool) -> Result<Paid> {
+        // the hybrid experiment signs operations; a message for the account would need both signatures too
+        if self.cfg.second_key.is_some() {
+            bail!("a message signed for the account under a permission with a second key is not built in the CLI: the hybrid experiment signs operations only");
+        }
         let http = reqwest::Client::new();
         let first = http.get(url).send().await.with_context(|| format!("GET {url}"))?;
         if first.status().as_u16() != 402 {

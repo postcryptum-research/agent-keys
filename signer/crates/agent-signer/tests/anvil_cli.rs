@@ -2947,6 +2947,99 @@ fn a_seaport_mandate_is_made_shown_and_revoked() {
     chain.fails(&["demo", "--agent", &cfg]);
 }
 
+/// The hybrid experiment in the CLI (docs/POST_QUANTUM.md, experimental/hybrid): an agent
+/// that signs with two keys. The permission's signer is the experiment's `HybridSigner`
+/// over the on-chain check of the hash-based scheme, both built from this repository's
+/// sources. The owner installs the pair, the second key having signed that it can sign;
+/// the agent's operation carries both signatures and runs; with another second key, or
+/// with the P-256 key alone, it does not.
+#[cfg(feature = "hybrid-experimental")]
+#[test]
+fn an_agent_signs_with_two_keys_under_the_hybrid_signer() {
+    let chain = chain_or_skip!("hybrid");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let fixture: Value = serde_json::from_str(
+        &std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/hybrid-code.json")).unwrap(),
+    )
+    .unwrap();
+    let deploy = |name: &str, args: Vec<u8>| {
+        let mut code = hex::decode(fixture[name].as_str().unwrap().trim_start_matches("0x")).unwrap();
+        code.extend(args);
+        chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string()
+    };
+    // the account as the project creates it today, with its P-256 permission
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+
+    // a config with a second key: the permission `hyb1`, on that account
+    let seed = format!("0x{}", "5e".repeat(32));
+    let with_second = |name: &str, seed: Option<&str>, pinned: bool| {
+        let path = chain.config(
+            name,
+            &Cfg { permission: "0x68796231", account: pinned.then(|| account.clone()), ..base_cfg(&owner, &agent, &counter, until) },
+        );
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        if let Some(seed) = seed {
+            v["secondKey"] = json!({"scheme": "leansphincs", "software": seed});
+        }
+        std::fs::write(&path, v.to_string()).unwrap();
+        path
+    };
+    let cfg = with_second("hybrid.json", Some(&seed), true);
+
+    // before the deployments file names the hybrid's signer, the config is refused with the reason
+    let why = chain.fails(&["permission", "show", "--agent", &cfg]);
+    assert!(why.contains("names no `hybridSignerLeanSphincs`"), "{why}");
+    let check = deploy("leanSphincsCheckInitCode", vec![]);
+    let signer = deploy("hybridSignerInitCode", check.parse::<Address>().unwrap().abi_encode());
+    let dep_path = chain.dir.join("deployments.json");
+    let mut dep: Value = serde_json::from_str(&std::fs::read_to_string(&dep_path).unwrap()).unwrap();
+    dep["hybridSignerLeanSphincs"] = json!(signer);
+    std::fs::write(&dep_path, dep.to_string()).unwrap();
+
+    // an account is not created on the pair: the second key signs the account's address before it is installed
+    let unpinned = with_second("unpinned.json", Some(&seed), false);
+    let why = chain.fails(&["account", "init-data", "--agent", &unpinned]);
+    assert!(why.contains("goes to an existing account"), "{why}");
+    // a seed of another length
+    let short = with_second("short.json", Some("0x5e5e"), true);
+    let why = chain.fails(&["permission", "show", "--agent", &short]);
+    assert!(why.contains("is 2 bytes, not 32"), "{why}");
+
+    // the owner's one operation: the P-256 permission out, the pair in. The module installs
+    // the pair only with the second key's signature of its own install digest, so this also
+    // holds the digest the CLI builds to the module's
+    chain.ok(&["permission", "rotate", "--agent", &cfg, "--old-id", "0x74657331"]);
+    let shown = chain.ok(&["permission", "show", "--agent", &cfg]);
+    assert!(shown.contains("  ok agent key") && shown.contains("  ok second key") && !shown.contains("DIFF"), "{shown}");
+
+    // the agent's operation, with both signatures
+    let before = chain.counter();
+    chain.ok(&["demo", "--agent", &cfg]);
+    assert_eq!(chain.counter(), before + U256::from(1));
+
+    // another second key under the same permission: the chain holds another key's hash, and the operation is refused
+    let other = with_second("other.json", Some(&format!("0x{}", "a7".repeat(32))), true);
+    let shown = chain.ok(&["permission", "show", "--agent", &other]);
+    assert!(shown.contains("DIFF second key"), "{shown}");
+    chain.fails(&["demo", "--agent", &other]);
+    // the P-256 key alone, as the config of a permission without a second key signs: refused
+    let alone = with_second("alone.json", None, true);
+    chain.fails(&["demo", "--agent", &alone]);
+    assert_eq!(chain.counter(), before + U256::from(1), "neither moved the counter");
+
+    // and the pair still works
+    chain.ok(&["demo", "--agent", &cfg]);
+    assert_eq!(chain.counter(), before + U256::from(2));
+
+    // a message signed for the account (an order, an x402 payment) would need both signatures too: not built, and said so
+    let why = chain.fails(&["order", "sell", "--agent", &cfg, "--sell", &counter, "--buy", &counter, "--sell-amount", "1", "--buy-amount", "1"]);
+    assert!(why.contains("the hybrid experiment signs operations only"), "{why}");
+    let why = chain.fails(&["x402", "fetch", "--agent", &cfg, "http://127.0.0.1:9/"]);
+    assert!(why.contains("the hybrid experiment signs operations only"), "{why}");
+}
+
 mod pull_abi {
     alloy::sol! {
         function pull(address token, address from, address to, uint256 amount) external;
