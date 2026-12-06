@@ -65,6 +65,26 @@ source's history of the paths]`:
 
 What follows for the hash-based check: it is the scheme as the draft pins
 it today, and the copy here is that pin's. The definition has no place on
-that repository's main branch any more. Where it lives next, and whether
-the draft will pin it there, is not known here; the weekly run says when
-the draft's pin moves.
+that repository's main branch any more.
+
+**Where the scheme lives now** `[V read on 2026-12-06, at
+`efe5a080c1738b5f2aff34677fea49957074f5aa` of that repository]`:
+`leanEthereum/leanVM` (Apache-2.0), the repository the removal names.
+Nothing is copied from it; `SOURCES` watches three of its paths.
+
+| There | What it is |
+|---|---|
+| `doc/lean_sphincs/main.tex` | the scheme's specification as a document |
+| `crates/lean_sphincs` | an implementation in Rust: key generation, signing and verification |
+| `formal/lean_sphincs` | a formalization in Lean |
+| `crates/lean_sphincs/tests/lean_sphincs/ethlib` | a copy of the same test vectors, with the list of their hashes |
+
+- **The same scheme, by its vectors:** the hashes that copy lists for its
+  vectors are the hashes the copy here lists for its own, file for file. So
+  what is signed and accepted there is what `LeanSphincsCheck` accepts.
+- **The same parameters, by its own description:** Keccak-256, 24 FORS
+  trees, three layers of heights 8, 8 and 10, a key of 32 bytes, a signature
+  of 7,740, a verification of 515 permutations.
+- **The draft of EIP-8141 does not name it.** It still pins the commit of
+  `ethereum/EthLib`; the weekly run says when that pin moves, and when one
+  of the three watched paths changes.
