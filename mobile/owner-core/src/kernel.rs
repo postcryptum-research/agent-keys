@@ -94,14 +94,26 @@ pub fn remove_recovery_calldata(account: Address, validator: Address) -> Bytes {
 
 /// `installValidations([validator], [{nonce, hook = address(1)}], [abi.encode(x, y)], [""])`.
 pub fn install_validator_call(vid: ValidationId, key: &PublicKey, nonce: u32) -> Bytes {
+    install_validation_call(vid, encode_pubkey(key), nonce)
+}
+
+/// The same with the validator's own install data: for a validator whose
+/// data is not one P-256 key.
+pub fn install_validation_call(vid: ValidationId, data: Bytes, nonce: u32) -> Bytes {
     IKernel::installValidationsCall {
         vIds: vec![vid],
         configs: vec![IKernel::ValidationConfig { nonce, hook: Address::with_last_byte(1) }],
-        validationData: vec![encode_pubkey(key)],
+        validationData: vec![data],
         hookData: vec![Bytes::new()],
     }
     .abi_encode()
     .into()
+}
+
+/// `grantAccess(vId, changeRootValidator.selector, true)`: a recovery
+/// validator's one right.
+pub fn grant_change_root_call(vid: ValidationId) -> Bytes {
+    IKernel::grantAccessCall { vId: vid, selector: IKernel::changeRootValidatorCall::SELECTOR.into(), allow: true }.abi_encode().into()
 }
 
 /// `uninstallValidation(validatorId(validator), "", "")` — `onUninstall`

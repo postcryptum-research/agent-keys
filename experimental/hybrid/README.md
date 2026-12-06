@@ -387,7 +387,52 @@ cargo test -p agent-signer --features insecure-software-keys,hybrid-experimental
   --test anvil_cli an_agent_signs_with_two_keys
 ```
 
-Not built: the owner's and the recovery pair in any tool; the migration;
+### The owner's side: the account moved to pairs
+
+The same test build moves an account as the project creates it today to
+pairs, in the split the experiment measured: the owner's and the recovery
+key's second keys ML-DSA-65, held by the Secure Enclave, and the agent's
+of the hash-based scheme `[V 2026-12-06,
+the_owner_moves_the_account_to_pairs and, on a device,
+the_owners_ml_dsa_key_in_the_enclave_moves_the_account]`.
+
+- **The owner's and the recovery's second keys:** `agent-signer key second
+  --scheme mldsa65 --label <label>` has the enclave make an ML-DSA-65 key
+  and keep it, as it keeps a P-256 key (a CryptoKit blob only this device's
+  enclave can use; macOS 26). It never leaves the enclave. The config
+  names it as `"ownerSecondKey"` or `"recoverySecondKey"`:
+  `{"scheme": "mldsa65", "secureEnclave": "<label>"}`.
+- **`owner hybrid`: one operation of the present owner key**, steps 1 to 4
+  of [`MIGRATION.md`](MIGRATION.md): the recovery pair installed and given
+  its one right, the present recovery taken off, the owner's pair
+  installed and made root, the present root taken off. Each second key
+  first signs its module's install digest, and the module installs
+  nothing without it.
+- **`permission rotate`, then, moves the agent** (step 5), and the owner's
+  pair signs it. From the moment the root is the hybrid validator, every
+  owner operation carries both signatures, and validation is given the gas
+  for the second check (about 4.2 million for ML-DSA-65). The owner's P-256
+  key alone is refused.
+- **On the device** the two install proofs and the owner's operations were
+  checked on chain by `MlDsa65Check` over the formally verified verifier of
+  `third_party/eth-act-ml-dsa-fv` `[V 2026-12-06: run on an Apple M1,
+  macOS 27.2.1]`. In CI the same test runs with the owner's and the
+  recovery's second keys of the hash-based scheme, as seeds: the mechanism
+  is the same whatever the scheme.
+
+Seven of its rules were broken on purpose and a test caught each: the
+present root left on; the recovery pair given no right; the validators'
+install digest without the account; an owner's operation signed by the
+P-256 key alone though the root is the pair; the pair used before the
+root is the pair; no gas added for the owner's second check; and a regular
+build reading the owner's or the recovery's second key. One is not caught
+by a test of the CLI: Kernel's install nonce at the root's install, which
+matters only for a validator the account had before; the experiment's own
+test holds it (`test_back_changeRootValidatorAloneDoesNotReturnToAValidatorTheAccountHad`).
+
+Not built: the recovery's operations with its pair (taking the account
+back); the way back or on to another scheme from the CLI; the split into
+one operation (here two, in the table's order, which MIGRATION.md allows);
 a message signed for the account (an order, an x402 payment), which the
 CLI refuses under such a permission; a bundler in the path (the test
 sends the bundler's call itself); the phone's review of these modules.
@@ -450,6 +495,7 @@ already bounds.
 - Messages signed under a permission (x402 authorizations, orders): they are
   checked inside other parties' transactions, so the cost of a second check
   falls on them.
-- The tools, beyond the agent's side in a test build of the CLI: the owner's
-  and the recovery pair have no tool, and the phone's review does not know
-  these modules, so it refuses them. No tool builds the migration.
+- The tools, beyond a test build of the CLI (the agent's pair, the owner's
+  and the recovery's pairs, the migration in two operations): the
+  recovery's own operations with its pair, and the phone's review, which
+  does not know these modules and refuses them.

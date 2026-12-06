@@ -72,6 +72,9 @@ HYBRID = {
     "hybrid-code.json": {
         "leanSphincsCheckInitCode": "LeanSphincsCheck.sol/LeanSphincsCheck",
         "hybridSignerInitCode": "HybridSigner.sol/HybridSigner",
+        "hybridValidatorInitCode": "HybridValidator.sol/HybridValidator",
+        "hybridRecoveryValidatorInitCode": "HybridRecoveryValidator.sol/HybridRecoveryValidator",
+        "mlDsa65CheckInitCode": "MlDsa65Check.sol/MlDsa65Check",
     },
 }
 

@@ -3067,6 +3067,219 @@ fn an_agent_signs_with_two_keys_under_the_hybrid_signer() {
     assert!(why.contains("the hybrid experiment signs operations only"), "{why}");
 }
 
+/// The hybrid modules over one second scheme, deployed from the experiment's sources, and
+/// named in the local deployments file: the owner's validator, the recovery validator and
+/// the agent's signer. `check` is the scheme's check, deployed by the caller.
+fn hybrid_modules(chain: &Chain, fixture: &Value, check: &str, scheme: &str) -> (String, String, String) {
+    let deploy = |name: &str, args: Vec<u8>| {
+        let mut code = hex::decode(fixture[name].as_str().unwrap().trim_start_matches("0x")).unwrap();
+        code.extend(args);
+        chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string()
+    };
+    let arg = check.parse::<Address>().unwrap().abi_encode();
+    let (validator, recovery, signer) =
+        (deploy("hybridValidatorInitCode", arg.clone()), deploy("hybridRecoveryValidatorInitCode", arg.clone()), deploy("hybridSignerInitCode", arg));
+    let dep_path = chain.dir.join("deployments.json");
+    let mut dep: Value = serde_json::from_str(&std::fs::read_to_string(&dep_path).unwrap()).unwrap();
+    dep[format!("hybridValidator{scheme}")] = json!(validator);
+    dep[format!("hybridRecoveryValidator{scheme}")] = json!(recovery);
+    dep[format!("hybridSigner{scheme}")] = json!(signer);
+    std::fs::write(&dep_path, dep.to_string()).unwrap();
+    (validator, recovery, signer)
+}
+
+/// The account's root validator, as Kernel answers it.
+fn root_of(chain: &Chain, account: &str) -> Address {
+    let raw = chain.call(account, alloy::primitives::keccak256("rootValidator()")[..4].to_vec());
+    Address::from_slice(&raw[1..21])
+}
+
+/// The owner's side of the hybrid in the CLI (experimental/hybrid/MIGRATION.md): an account as
+/// the project creates it today moves to pairs. `owner hybrid` moves the owner's and the
+/// recovery key in one operation of the present owner key; `permission rotate`, signed by the
+/// owner's pair, moves the agent; then the agent acts with its pair, and the owner's P-256 key
+/// alone moves nothing. The second keys here are of the hash-based scheme, as seeds in the
+/// configs: the mechanism is the same whatever the scheme, and the run on a device with
+/// ML-DSA-65 in a Secure Enclave is `the_owners_ml_dsa_key_in_the_enclave_moves_the_account`.
+#[cfg(feature = "hybrid-experimental")]
+#[test]
+fn the_owner_moves_the_account_to_pairs() {
+    let chain = chain_or_skip!("hybrid-owner");
+    let (owner, agent, recovery) = (key(1), key(2), key(3));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let fixture: Value = serde_json::from_str(
+        &std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/hybrid-code.json")).unwrap(),
+    )
+    .unwrap();
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    let check = {
+        let code = hex::decode(fixture["leanSphincsCheckInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap();
+        chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string()
+    };
+    let (validator, recovery_validator, _) = hybrid_modules(&chain, &fixture, &check, "LeanSphincs");
+
+    let seed = |b: u8| format!("0x{}", format!("{b:02x}").repeat(32));
+    let config = |name: &str, owner_pair: bool| {
+        let path = chain.config(
+            name,
+            &Cfg {
+                permission: "0x68796231",
+                account: Some(account.clone()),
+                recovery: Some(&recovery),
+                ..base_cfg(&owner, &agent, &counter, until)
+            },
+        );
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        v["secondKey"] = json!({"scheme": "leansphincs", "software": seed(0xa1)});
+        if owner_pair {
+            v["ownerSecondKey"] = json!({"scheme": "leansphincs", "software": seed(0x0e)});
+        }
+        v["recoverySecondKey"] = json!({"scheme": "leansphincs", "software": seed(0x7c)});
+        std::fs::write(&path, v.to_string()).unwrap();
+        path
+    };
+    let cfg = config("hybrid.json", true);
+    let acct: Address = account.parse().unwrap();
+    let initialized = |module: &str| {
+        let mut data = alloy::primitives::keccak256("isInitialized(address)")[..4].to_vec();
+        data.extend(acct.abi_encode());
+        chain.call(module, data)[31] == 1
+    };
+    assert!(initialized(&chain.addr("p256Validator")));
+
+    // 1. the owner's one operation, signed by the present key alone: the recovery pair with
+    // its one right, the root pair made root, the P-256 root taken off. Each module installs a
+    // pair only with its second key's signature of the module's own digest
+    chain.ok(&["owner", "hybrid", "--agent", &cfg]);
+    assert_eq!(root_of(&chain, &account), validator.parse::<Address>().unwrap(), "the root is the owner's pair");
+    assert!(initialized(&validator) && initialized(&recovery_validator));
+    assert!(!initialized(&chain.addr("p256Validator")), "the P-256 root holds nothing for the account");
+    // the recovery pair has its one right, to change the root
+    let allowed = {
+        let mut data = alloy::primitives::keccak256("isAllowedSelector(bytes21,bytes4)")[..4].to_vec();
+        let mut vid = [0u8; 32];
+        vid[0] = 0x01;
+        vid[1..21].copy_from_slice(recovery_validator.parse::<Address>().unwrap().as_slice());
+        data.extend(vid);
+        let mut selector = [0u8; 32];
+        selector[..4].copy_from_slice(&alloy::primitives::keccak256("changeRootValidator(bytes21,address,bytes,bytes)")[..4]);
+        data.extend(selector);
+        chain.call(&account, data)[31] == 1
+    };
+    assert!(allowed, "the recovery pair may change the root");
+    let why = chain.fails(&["owner", "hybrid", "--agent", &cfg]);
+    assert!(why.contains("already the hybrid validator"), "{why}");
+
+    // 2. the agent's permission moves, by an operation the owner's pair signs; its validation
+    // is given the gas for the second check (300,000 and the hash-based scheme's 500,000)
+    let out = chain.cli(&["permission", "rotate", "--agent", &cfg, "--old-id", "0x74657331"]);
+    let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(out.status.success(), "{said}");
+    assert!(said.contains("gas limits:     verification 800000"), "{said}");
+    let before = chain.counter();
+    chain.ok(&["demo", "--agent", &cfg]);
+    assert_eq!(chain.counter(), before + U256::from(1), "the agent acts with its pair");
+
+    // 3. the owner's P-256 key alone moves nothing now: a revocation it signs alone is refused
+    let alone = config("owner-alone.json", false);
+    chain.fails(&["permission", "revoke", "--agent", &alone, "--id", "0x68796231"]);
+    chain.ok(&["demo", "--agent", &cfg]);
+    assert_eq!(chain.counter(), before + U256::from(2), "the permission is still installed");
+    // and with its pair it does
+    chain.ok(&["permission", "revoke", "--agent", &cfg, "--id", "0x68796231"]);
+    chain.fails(&["demo", "--agent", &cfg]);
+}
+
+/// The same on a device, with the split the experiment measured: the owner's and the recovery
+/// key's second keys are ML-DSA-65 keys the Secure Enclave makes and holds (`key second
+/// --scheme mldsa65`), checked on chain by `MlDsa65Check` over the formally verified verifier
+/// the experiment carries (third_party/eth-act-ml-dsa-fv); the agent's is of the hash-based
+/// scheme. Ordinary use only: fresh keys, used and then deleted.
+///
+/// Run on a Mac with a Secure Enclave and macOS 26, unlocked:
+/// `cargo test -p agent-signer --features insecure-software-keys,hybrid-experimental,secure-enclave --test anvil_cli the_owners_ml_dsa -- --ignored`
+#[cfg(all(feature = "hybrid-experimental", feature = "secure-enclave", target_os = "macos"))]
+#[test]
+#[ignore = "requires an Apple Secure Enclave with ML-DSA (macOS 26), unlocked"]
+fn the_owners_ml_dsa_key_in_the_enclave_moves_the_account() {
+    let chain = chain_or_skip!("hybrid-owner-mldsa");
+    let (owner, agent, recovery) = (key(1), key(2), key(3));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let fixture: Value = serde_json::from_str(
+        &std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/hybrid-code.json")).unwrap(),
+    )
+    .unwrap();
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    let deploy = |name: &str, args: Vec<u8>| {
+        let mut code = hex::decode(fixture[name].as_str().unwrap().trim_start_matches("0x")).unwrap();
+        code.extend(args);
+        chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string()
+    };
+    // the verifier as the experiment carries it, at an address of its own; the check asks it
+    let verifier = "0x000000000000000000000000000000000000d5a6";
+    let runtime = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../experimental/hybrid/third_party/eth-act-ml-dsa-fv/MlDsaOpt/65/opt.hex"),
+    )
+    .unwrap();
+    chain.rpc("anvil_setCode", json!([verifier, format!("0x{}", runtime.trim().trim_start_matches("0x"))]));
+    let mldsa = deploy("mlDsa65CheckInitCode", verifier.parse::<Address>().unwrap().abi_encode());
+    let (validator, recovery_validator, _) = hybrid_modules(&chain, &fixture, &mldsa, "MlDsa65");
+    let lean = deploy("leanSphincsCheckInitCode", vec![]);
+    hybrid_modules(&chain, &fixture, &lean, "LeanSphincs");
+
+    // the two keys the enclave makes, each under a label of this run
+    let labels = [format!("agent-keys-test-owner-{}", std::process::id()), format!("agent-keys-test-recovery-{}", std::process::id())];
+    for label in &labels {
+        let made = chain.ok(&["key", "second", "--scheme", "mldsa65", "--label", label]);
+        assert!(made.contains("ML-DSA-65, 1952 bytes"), "{made}");
+    }
+    let config = |name: &str, owner_pair: bool| {
+        let path = chain.config(
+            name,
+            &Cfg {
+                permission: "0x68796231",
+                account: Some(account.clone()),
+                recovery: Some(&recovery),
+                ..base_cfg(&owner, &agent, &counter, until)
+            },
+        );
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        v["secondKey"] = json!({"scheme": "leansphincs", "software": format!("0x{}", "a1".repeat(32))});
+        if owner_pair {
+            v["ownerSecondKey"] = json!({"scheme": "mldsa65", "secureEnclave": labels[0]});
+        }
+        v["recoverySecondKey"] = json!({"scheme": "mldsa65", "secureEnclave": labels[1]});
+        std::fs::write(&path, v.to_string()).unwrap();
+        path
+    };
+    let cfg = config("hybrid.json", true);
+
+    // the owner's one operation: two ML-DSA-65 proofs checked on chain at install
+    chain.ok(&["owner", "hybrid", "--agent", &cfg]);
+    assert_eq!(root_of(&chain, &account), validator.parse::<Address>().unwrap());
+    let _ = recovery_validator;
+    // the agent's permission moves by an operation whose ML-DSA-65 signature the enclave made
+    chain.ok(&["permission", "rotate", "--agent", &cfg, "--old-id", "0x74657331"]);
+    let before = chain.counter();
+    chain.ok(&["demo", "--agent", &cfg]);
+    assert_eq!(chain.counter(), before + U256::from(1));
+    // the owner's P-256 key alone is refused; with the enclave's key beside it, it is not
+    let alone = config("owner-alone.json", false);
+    chain.fails(&["permission", "revoke", "--agent", &alone, "--id", "0x68796231"]);
+    chain.ok(&["permission", "revoke", "--agent", &cfg, "--id", "0x68796231"]);
+    chain.fails(&["demo", "--agent", &cfg]);
+
+    // the run's keys are deleted: their files are their only handles
+    let dir = std::env::var_os("TPM_SIGN_ENCLAVE_DIR").map(std::path::PathBuf::from).unwrap_or_else(|| {
+        std::path::PathBuf::from(std::env::var_os("HOME").unwrap()).join("Library/Application Support/tpm_sign/enclave")
+    });
+    for label in &labels {
+        std::fs::remove_file(dir.join(format!("{label}.mldsa65"))).unwrap();
+    }
+}
+
 /// The same with the second key sealed to this machine's Secure Enclave: `key second` makes
 /// the key and its file, the owner installs the pair from the file's public key, and the
 /// agent's operation is signed with the seed the enclave opens. Ordinary use only: the file

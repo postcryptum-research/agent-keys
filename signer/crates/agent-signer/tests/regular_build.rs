@@ -19,11 +19,16 @@ fn the_software_backend_is_not_in_a_regular_build() {
 /// A config of this repository with a second key added, put to `permission
 /// show` with addresses nothing listens at: what the command says.
 fn with_a_second_key() -> (bool, String) {
+    with_a_hybrid_key("secondKey")
+}
+
+/// The same with the second key under `field`: the agent's, the owner's or the recovery's.
+fn with_a_hybrid_key(field: &str) -> (bool, String) {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut cfg: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("agent.base-sepolia.json")).unwrap()).unwrap();
     // the deployments path is relative to the config's own folder: make it absolute for the copy
     cfg["deployments"] = serde_json::json!(dir.join(cfg["deployments"].as_str().unwrap()));
-    cfg["secondKey"] = serde_json::json!({"scheme": "leansphincs", "software": format!("0x{}", "5e".repeat(32))});
+    cfg[field] = serde_json::json!({"scheme": "leansphincs", "software": format!("0x{}", "5e".repeat(32))});
     let path = std::env::temp_dir().join(format!("agent-signer-regular-build-{}.json", std::process::id()));
     std::fs::write(&path, cfg.to_string()).unwrap();
     // an address nothing listens at: the refusal comes when the config is read, before any request
@@ -47,6 +52,11 @@ fn a_second_key_is_refused_by_a_regular_build() {
     let (succeeded, said) = with_a_second_key();
     assert!(!succeeded, "{said}");
     assert!(said.contains("this build has no `hybrid-experimental` feature"), "{said}");
+    // the owner's and the recovery's second keys likewise
+    for field in ["ownerSecondKey", "recoverySecondKey"] {
+        let (succeeded, said) = with_a_hybrid_key(field);
+        assert!(!succeeded && said.contains("this build has no `hybrid-experimental` feature"), "{field}: {said}");
+    }
 }
 
 /// A build with the experiment and without the test keys takes no seed in

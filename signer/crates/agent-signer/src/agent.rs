@@ -72,6 +72,15 @@ pub struct Deployments {
     pub withdrawn: std::collections::BTreeMap<Address, String>,
 }
 
+/// A module of the hybrid experiment, by its key in the deployments file.
+pub fn deployed(dep: &Deployments, key: &str) -> Result<Address> {
+    dep.other
+        .get(key)
+        .and_then(|v| v.as_str())
+        .and_then(|s| s.parse().ok())
+        .with_context(|| format!("the deployments file names no `{key}`: the hybrid's modules are deployed on no network yet (experimental/hybrid)"))
+}
+
 /// The notice of a withdrawn module, as every command prints it and as a
 /// refusal gives it (#316).
 pub fn withdrawn_notice(what: &str, module: Address, why: &str) -> String {
@@ -590,6 +599,17 @@ pub struct AgentConfig {
     /// key's scheme. A build without `hybrid-experimental` refuses it.
     #[serde(default)]
     pub second_key: Option<crate::hybrid::SecondKeySpec>,
+    /// The hybrid experiment: the owner's second key. With it, `owner
+    /// hybrid` moves the account's root to the deployments file's hybrid
+    /// validator for the key's scheme, and once the root is there every
+    /// owner operation is signed by both keys.
+    #[serde(default)]
+    pub owner_second_key: Option<crate::hybrid::SecondKeySpec>,
+    /// The hybrid experiment: the recovery key's second key, installed by
+    /// `owner hybrid` with the recovery key under the hybrid recovery
+    /// validator.
+    #[serde(default)]
+    pub recovery_second_key: Option<crate::hybrid::SecondKeySpec>,
     pub policy: PolicyConfig,
 }
 
@@ -608,7 +628,7 @@ impl AgentConfig {
         let cfg: Self = serde_json::from_slice(&bytes).context("parsing agent config")?;
         // The hybrid experiment is in no regular build, and a seed in the clear is for the
         // test builds alone: a build that takes neither says so at once, on every command
-        if let Some(second) = &cfg.second_key {
+        for second in [&cfg.second_key, &cfg.owner_second_key, &cfg.recovery_second_key].into_iter().flatten() {
             second.allowed()?;
         }
         cfg.check_listed_once()?;
@@ -706,6 +726,17 @@ impl AgentConfig {
             .and_then(|v| v.as_str())
             .and_then(|s| s.parse().ok())
             .with_context(|| format!("the config names a `secondKey`, and the deployments file names no `{key}`: the hybrid's signer module is deployed on no network yet (experimental/hybrid)"))
+    }
+
+    /// The hybrid experiment's owner validator for the config's owner second
+    /// key: `None` without one.
+    pub fn hybrid_validator(&self, dep: &Deployments) -> Result<Option<Address>> {
+        self.owner_second_key.as_ref().map(|k| deployed(dep, k.scheme.validator_key())).transpose()
+    }
+
+    /// The same for the recovery's second key.
+    pub fn hybrid_recovery_validator(&self, dep: &Deployments) -> Result<Option<Address>> {
+        self.recovery_second_key.as_ref().map(|k| deployed(dep, k.scheme.recovery_validator_key())).transpose()
     }
 
     pub fn permission_id(&self) -> Result<PermissionId> {

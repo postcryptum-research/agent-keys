@@ -487,6 +487,17 @@ enum OwnerCmd {
     },
     /// Install the config's `recovery` key, allowed only to take over root
     /// (owner operation, signed by the owner key).
+    /// The hybrid experiment (docs/POST_QUANTUM.md): move the owner's and the
+    /// recovery key to pairs, the config's `ownerSecondKey` and
+    /// `recoverySecondKey`, in one owner operation. Then `permission rotate`
+    /// with the agent's `secondKey` moves the agent. Only a build with
+    /// `hybrid-experimental`.
+    Hybrid {
+        #[command(flatten)]
+        agent: AgentArgs,
+        #[arg(long)]
+        sponsored: bool,
+    },
     AddRecovery {
         #[command(flatten)]
         agent: AgentArgs,
@@ -681,12 +692,16 @@ enum KeyCmd {
     /// agent, of a post-quantum scheme, and seal it to this machine's chip.
     /// Only a build with `hybrid-experimental` does; no regular build has it.
     Second {
-        /// The second scheme: `leansphincs`.
+        /// The second scheme: `leansphincs` (a seed sealed into a file) or
+        /// `mldsa65` (a key the Secure Enclave holds).
         #[arg(long)]
         scheme: String,
-        /// The file to write the sealed key to; a file that exists is not written over.
+        /// `leansphincs`: the file to write the sealed key to; a file that exists is not written over.
         #[arg(long)]
-        out: PathBuf,
+        out: Option<PathBuf>,
+        /// `mldsa65`: the label the Secure Enclave keeps the key under.
+        #[arg(long)]
+        label: Option<String>,
     },
     /// Print the public key.
     Show {
@@ -1104,7 +1119,7 @@ fn run_key(cmd: KeyCmd) -> Result<()> {
             }
             (key, KeyOp::Create { parent, pcrs, auth_file })
         }
-        KeyCmd::Second { scheme, out } => return hybrid::create_sealed(&scheme, &out),
+        KeyCmd::Second { scheme, out, label } => return hybrid::create_second(&scheme, out.as_deref(), label.as_deref()),
         KeyCmd::Show { key } => (key, KeyOp::Show),
         KeyCmd::Evict { key, yes } => (key, KeyOp::Evict { yes }),
         KeyCmd::Check { key, auth_file, pcrs, session } => {
@@ -1646,6 +1661,10 @@ async fn run() -> Result<()> {
         },
         Cmd::Owner { cmd } => match cmd {
             OwnerCmd::Status { agent } => session(&agent).await?.owner_status().await?,
+            OwnerCmd::Hybrid { agent, sponsored } => {
+                let inc = session(&agent).await?.owner_hybrid(sponsored).await?;
+                println!("owner and recovery moved to pairs: tx {} (block {}, {} gas)", inc.tx, inc.block, inc.gas_used);
+            }
             OwnerCmd::AddRecovery { agent, sponsored } => {
                 let s = session(&agent).await?;
                 let spec = s.cfg.recovery.as_ref().context("the config has no `recovery` key")?;

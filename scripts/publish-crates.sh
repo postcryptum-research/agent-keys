@@ -117,7 +117,7 @@ edit("agent-signer/Cargo.toml",
                                                ["command-line-utilities", "cryptography::cryptocurrencies"]).rstrip("\n")),
       (r'^tropic01 = \["hw-signer/tropic01"\]\n', ''),
       # the hybrid experiment's feature and its signer, which is in no registry (experimental/hybrid)
-      (r'^hybrid-experimental = \["dep:leansphincs-signer", "hw-signer/seal"\]\n', ''),
+      (r'^hybrid-experimental = \["dep:leansphincs-signer", "hw-signer/seal", "hw-signer/mldsa65"\]\n', ''),
       (r'^leansphincs-signer = \{ path = .*\n', ''),
       (r'^hw-signer = \{ path = "\.\./hw-signer",', f'hw-signer = {{ path = "../hw-signer", version = "={version}",'),
       (r'^owner-core = \{ path = "\.\./\.\./\.\./mobile/owner-core" \}$',
