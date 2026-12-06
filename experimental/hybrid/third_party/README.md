@@ -13,8 +13,8 @@ them is audited. Each keeps its own licence, which is beside it.
 
 - **Unchanged, and checked.** `SHA256SUMS` lists every file; CI runs
   `sha256sum -c SHA256SUMS` in this folder (on a Mac: `shasum -a 256 -c
-  SHA256SUMS`). To compare with the source: check out the commit above and
-  hash the same paths.
+  SHA256SUMS`). `check-upstream.sh` compares each file with its repository
+  at the commit above.
 - **Only what the tests need.** The first repository is a Lean project of
   about 100 MB; one file of bytecode and two files of vectors are taken.
   From the second, the library and its types; its key registry, its
@@ -32,3 +32,39 @@ them is audited. Each keeps its own licence, which is beside it.
 - **The second builds only through the compiler's IR pipeline**, as in its
   own project; `foundry.toml` builds it and its wrapper that way and
   nothing else.
+
+## Keeping track of the sources
+
+The three repositories go on after the commits above, and a copy does not
+follow them. So this folder records what it holds and when its sources
+were last looked at.
+
+- **`SOURCES`** is the list: for each source its repository, the commit the
+  files were copied from, the paths copied, the paths that were read to
+  write code here, and the commit of its main branch at which its history
+  of those paths was last reviewed.
+- **`check-upstream.sh`** asks three questions of it. Is each copy, byte
+  for byte, its source's at the commit it was copied from? Has a source
+  changed one of the paths since the last review? Does the draft of
+  EIP-8141 still pin the commit the hash-based scheme is taken from?
+- **CI asks them once a week**, and on a pull request that changes this
+  folder (`.github/workflows/third-party.yml`). A red run on the schedule
+  is no fault of this repository: a source has moved. Someone then reads
+  what changed, writes it in the table below, decides whether the copy or
+  the code written from it has to follow, and moves "reviewed at" in
+  `SOURCES`.
+
+Reviewed on 2026-12-06 (UTC) `[V: the script's run that day, and each
+source's history of the paths]`:
+
+| Source | Its main branch that day | What had changed in the paths |
+|---|---|---|
+| `eth-act/ml-dsa-fv` | at the commit copied from | nothing |
+| `skalenetwork/mldsa-solidity` | at the commit copied from | nothing |
+| `ethereum/EthLib` | `2e78be45eaf379dbcef4e97a659e470aac9b8bf2`, 1,226 commits later | **It removed leanSPHINCS on 2026-12-04**, in `037d772f68b8e61413f2e7972567362d26148eff`: the definition, its proofs and these test vectors. The reason it gives is that the work that used them now lives in another repository, so nothing there needs them. Before that the definition's files changed in nine commits and the vectors in none, so what the scheme signs and accepts did not change. **The draft of EIP-8141 still pins the commit copied from**, where all of it is |
+
+What follows for the hash-based check: it is the scheme as the draft pins
+it today, and the copy here is that pin's. The definition has no place on
+that repository's main branch any more. Where it lives next, and whether
+the draft will pin it there, is not known here; the weekly run says when
+the draft's pin moves.
