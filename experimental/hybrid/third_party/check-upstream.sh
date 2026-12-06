@@ -41,9 +41,10 @@ while IFS='|' read -r folder repo commit copied read reviewed; do
     reviewed=$(echo "$reviewed" | tr -d ' ')
     echo "== $folder: $repo at $commit"
 
-    # 1. every file of the folder against the repository at the commit
+    # 1. every file of the folder against the repository at the commit; "-" is a source that is
+    # only watched, with nothing copied
     files=0
-    for file in $(cd "$folder" && find . -type f | sed 's|^\./||' | sort); do
+    for file in $([ "$folder" = "-" ] || (cd "$folder" && find . -type f | sed 's|^\./||' | sort)); do
         files=$((files + 1))
         if ! curl -fsSL "https://raw.githubusercontent.com/$repo/$commit/$file" -o "$tmp"; then
             echo "   NOT FOUND at the commit: $file"
@@ -53,7 +54,7 @@ while IFS='|' read -r folder repo commit copied read reviewed; do
             status=1
         fi
     done
-    echo "   $files files compared with the source at the commit"
+    [ "$folder" = "-" ] || echo "   $files files compared with the source at the commit"
 
     # 2. the paths' history, at the last review and now
     branch=$(api "repos/$repo" --jq .default_branch)
