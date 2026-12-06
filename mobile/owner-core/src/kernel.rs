@@ -619,7 +619,12 @@ pub fn kernel_wrapped_hash(account: Address, chain_id: u64, hash: B256) -> B256 
 
 /// An ERC-1271 signature under a permission: `0x02 ‖ permission id ‖ 0xff ‖ r ‖ s`.
 pub fn permission_1271_signature(perm: PermissionId, sig: &Signature) -> Bytes {
-    [&[0x02u8][..], perm.as_slice(), &[0xffu8][..], &sig.r[..], &sig.s[..]].concat().into()
+    permission_1271_signature_of(perm, &[sig.r, sig.s].concat())
+}
+
+/// The same around any signer module's own bytes.
+pub fn permission_1271_signature_of(perm: PermissionId, signer_signature: &[u8]) -> Bytes {
+    [&[0x02u8][..], perm.as_slice(), &[0xffu8][..], signer_signature].concat().into()
 }
 
 /// EIP-3009 `TransferWithAuthorization` digest in a token's domain.

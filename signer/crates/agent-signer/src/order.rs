@@ -363,10 +363,6 @@ impl Session {
         valid_for: u32,
         sponsored: bool,
     ) -> Result<Placed> {
-        // the hybrid experiment signs operations; a message for the account would need both signatures too
-        if self.cfg.second_key.is_some() {
-            bail!("a message signed for the account under a permission with a second key is not built in the CLI: the hybrid experiment signs operations only");
-        }
         let (v, on) = self.venue(decoder)?;
         let config = v.config()?;
         match v.kind {
@@ -457,7 +453,8 @@ impl Session {
         // the registration, and a signer that fails then has charged nothing
         let wrapped = kernel::kernel_wrapped_hash(self.account, self.dep.chain_id, digest);
         let sig = open_signer(&self.cfg.agent, Role::Agent)?.sign_digest(&wrapped.0)?;
-        let signature = kernel::permission_1271_signature(self.cfg.permission_id()?, &sig);
+        // with a second key, both signatures of the wrapped hash (the hybrid experiment)
+        let signature = crate::hybrid::message_signature(self.cfg.second_key.as_ref(), self.cfg.permission_id()?, &sig, &wrapped)?;
 
         // 2. register: the mandate judges it like any other operation
         let call = kernel::order_register_calldata(v.decoder, &config, &encoded);
