@@ -22,6 +22,10 @@ tpm = ["dep:tss-esapi"]
 #   secure-enclave macOS   — Apple Secure Enclave via CryptoKit (a Swift shim
 #                            built by build.rs; needs the Xcode Command Line Tools)
 secure-enclave = []
+#   seal           macOS, with secure-enclave — a secret sealed to the enclave
+#                            (the hybrid experiment, docs/POST_QUANTUM.md): in no
+#                            regular build
+seal = ["dep:zeroize"]
 #   windows-tpm    Windows — TPM 2.0 via CNG's Platform Crypto Provider
 windows-tpm = ["dep:windows"]
 #   tropic01       any     — Tropic Square TROPIC01 USB DevKit (docs/TROPIC01.md)

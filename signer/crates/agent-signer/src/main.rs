@@ -677,6 +677,17 @@ enum KeyCmd {
         #[command(flatten)]
         session: PhoneSessionArgs,
     },
+    /// The hybrid experiment (docs/POST_QUANTUM.md): make a second key for an
+    /// agent, of a post-quantum scheme, and seal it to this machine's chip.
+    /// Only a build with `hybrid-experimental` does; no regular build has it.
+    Second {
+        /// The second scheme: `leansphincs`.
+        #[arg(long)]
+        scheme: String,
+        /// The file to write the sealed key to; a file that exists is not written over.
+        #[arg(long)]
+        out: PathBuf,
+    },
     /// Print the public key.
     Show {
         #[command(flatten)]
@@ -1093,6 +1104,7 @@ fn run_key(cmd: KeyCmd) -> Result<()> {
             }
             (key, KeyOp::Create { parent, pcrs, auth_file })
         }
+        KeyCmd::Second { scheme, out } => return hybrid::create_sealed(&scheme, &out),
         KeyCmd::Show { key } => (key, KeyOp::Show),
         KeyCmd::Evict { key, yes } => (key, KeyOp::Evict { yes }),
         KeyCmd::Check { key, auth_file, pcrs, session } => {

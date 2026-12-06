@@ -17,6 +17,8 @@ use p256::{FieldBytes, Sec1Point};
 
 /// The shape of a Secure Enclave key file (plain Rust; used by `secure_enclave`).
 pub mod enclave_blob;
+#[cfg(feature = "seal")]
+pub mod sealed;
 #[cfg(feature = "software")]
 pub mod software;
 #[cfg(feature = "tpm")]

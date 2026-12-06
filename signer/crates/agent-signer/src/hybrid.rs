@@ -9,10 +9,11 @@
 //! and refuses it with a reason.
 //!
 //! What a second key is here: for the one scheme known, a 32-byte seed. No
-//! secure chip signs that scheme, so the seed is a secret of this program.
-//! This build takes it from the config in the clear, which the test builds
-//! alone allow (`insecure-software-keys`); sealing it by the machine's chip
-//! is not built.
+//! secure chip signs that scheme, so the seed is a secret of this program:
+//! sealed to the machine's chip while it rests (`secondKey.sealed`, a file
+//! `key second` makes; an Apple Secure Enclave is the one chip built), in
+//! this process's memory while it signs, wiped after. The test builds also
+//! take it from the config in the clear (`insecure-software-keys`).
 
 use alloy::primitives::{keccak256, Address, Bytes, B256, U256};
 use alloy::sol_types::SolValue;
@@ -68,6 +69,10 @@ pub struct SecondKeySpec {
     /// docs/KEY_POLICY.md rule 5).
     #[serde(default)]
     pub software: Option<String>,
+    /// The file `key second` made: the seed sealed to this machine's chip,
+    /// which alone opens it.
+    #[serde(default)]
+    pub sealed: Option<std::path::PathBuf>,
 }
 
 impl SecondKeySpec {
@@ -81,6 +86,11 @@ impl SecondKeySpec {
                  the hybrid of docs/POST_QUANTUM.md is an experiment and is in no regular build",
                 self.scheme
             );
+        }
+        match (&self.software, &self.sealed) {
+            (Some(_), Some(_)) => anyhow::bail!("`secondKey` names both `software` and `sealed`: a key is in one place"),
+            (None, None) => anyhow::bail!("`secondKey` names no place for the key: `sealed`, the file `key second` made, or for tests `software`"),
+            _ => {}
         }
         if self.software.is_some() && !cfg!(feature = "insecure-software-keys") {
             anyhow::bail!(
@@ -112,14 +122,13 @@ impl SecondKey {
     pub fn open(spec: &SecondKeySpec) -> Result<Self> {
         use anyhow::Context;
         spec.allowed()?;
-        let Some(seed) = &spec.software else {
-            anyhow::bail!("`secondKey` names no place for the key: this build knows `software` only (a seed in the config, for tests)");
+        let (raw, what) = match (&spec.software, &spec.sealed) {
+            (Some(seed), _) => (zeroize::Zeroizing::new(hex::decode(seed.trim_start_matches("0x")).context("secondKey.software")?), "secondKey.software"),
+            (None, Some(path)) => (unseal(path)?, "the key sealed in secondKey.sealed"),
+            (None, None) => unreachable!("`allowed` refuses a `secondKey` without a place"),
         };
-        let mut raw = zeroize::Zeroizing::new(hex::decode(seed.trim_start_matches("0x")).context("secondKey.software")?);
         let length = raw.len();
-        let seed: [u8; 32] =
-            raw.as_slice().try_into().map_err(|_| anyhow::anyhow!("secondKey.software is {length} bytes, not 32"))?;
-        raw.iter_mut().for_each(|b| *b = 0);
+        let seed: [u8; 32] = raw.as_slice().try_into().map_err(|_| anyhow::anyhow!("{what} is {length} bytes, not 32"))?;
         Ok(Self { scheme: spec.scheme, seed: zeroize::Zeroizing::new(seed) })
     }
 
@@ -148,6 +157,77 @@ impl SecondKey {
         {
             let _ = hash;
             match self.never {}
+        }
+    }
+}
+
+/// A sealed key's file, opened by this machine's chip. The file's form and
+/// the key blob in it are checked before anything reaches the chip.
+#[cfg(feature = "hybrid-experimental")]
+fn unseal(path: &std::path::Path) -> Result<zeroize::Zeroizing<Vec<u8>>> {
+    #[cfg(all(feature = "secure-enclave", target_os = "macos"))]
+    {
+        use anyhow::Context;
+        let file = std::fs::read(path).with_context(|| format!("reading the sealed second key {}", path.display()))?;
+        hw_signer::secure_enclave::unseal(&file).with_context(|| format!("opening the sealed second key {}", path.display()))
+    }
+    #[cfg(not(all(feature = "secure-enclave", target_os = "macos")))]
+    {
+        anyhow::bail!(
+            "`secondKey.sealed` ({}) is a key sealed to an Apple Secure Enclave, the one chip this experiment seals to: \
+             this build has no `secure-enclave` feature, or is not on macOS",
+            path.display()
+        )
+    }
+}
+
+/// `key second`: makes a second key from the system's random source, seals
+/// it to this machine's chip and writes the file. The seed is in no other
+/// place, so a lost file or a lost machine is a lost key, and the owner
+/// rotates the permission, as for a lost P-256 key.
+pub fn create_sealed(scheme: &str, out: &std::path::Path) -> Result<()> {
+    #[cfg(not(feature = "hybrid-experimental"))]
+    {
+        let _ = (scheme, out);
+        anyhow::bail!("this build has no `hybrid-experimental` feature: the hybrid of docs/POST_QUANTUM.md is an experiment and is in no regular build")
+    }
+    #[cfg(feature = "hybrid-experimental")]
+    {
+        let scheme = match scheme {
+            "leansphincs" => Scheme::Leansphincs,
+            other => anyhow::bail!("the scheme {other:?} is not one this build knows: `leansphincs`"),
+        };
+        if out.exists() {
+            anyhow::bail!("{} exists: a second key is not written over another", out.display());
+        }
+        #[cfg(all(feature = "secure-enclave", target_os = "macos"))]
+        {
+            use anyhow::Context;
+            use rand_core::RngCore;
+            use std::io::Write;
+            use std::os::unix::fs::OpenOptionsExt;
+            let mut seed = zeroize::Zeroizing::new([0u8; 32]);
+            rand_core::OsRng.fill_bytes(seed.as_mut_slice());
+            let file = hw_signer::secure_enclave::seal(seed.as_slice()).context("sealing the second key to the Secure Enclave")?;
+            let key = SecondKey { scheme, seed };
+            let public = key.public_key()?;
+            let mut handle = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(out)
+                .with_context(|| format!("writing {}", out.display()))?;
+            handle.write_all(&file).with_context(|| format!("writing {}", out.display()))?;
+            println!("second key:     0x{}", hex::encode(&public));
+            println!("sealed in:      {}", out.display());
+            println!("config:         \"secondKey\": {{\"scheme\": \"leansphincs\", \"sealed\": \"{}\"}}", out.display());
+            eprintln!("The seed is in no other place: this file and this machine's Secure Enclave open it, while the machine is unlocked. One key signs at most 2^30 messages.");
+            Ok(())
+        }
+        #[cfg(not(all(feature = "secure-enclave", target_os = "macos")))]
+        {
+            let _ = scheme;
+            anyhow::bail!("a second key is sealed to an Apple Secure Enclave, the one chip this experiment seals to: this build has no `secure-enclave` feature, or is not on macOS")
         }
     }
 }
