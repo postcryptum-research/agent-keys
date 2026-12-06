@@ -283,9 +283,10 @@ contract OneInchLimitOrderDecoder is IVenueDecoder {
     /// @dev The code is asked for because the router takes a transfer at an
     /// address without code for done: an order that buys such a "token"
     /// gives the sold amount away. `judge` does not ask (it runs inside
-    /// validation, where an address without code may not be touched), so
-    /// the owner's tools ask here before the mandate is made. `judge` does
-    /// not rely on this check having been asked for the rest.
+    /// validation, where an address without code may not be touched), and
+    /// nothing else on chain asks: this function is for the owner's tools
+    /// to call before the mandate is made. `judge` does not rely on this
+    /// check having been asked for the rest.
     /// @param config `abi.encode(Config)`.
     /// @return True if the config passes; otherwise the call reverts, so it
     /// never returns false.
