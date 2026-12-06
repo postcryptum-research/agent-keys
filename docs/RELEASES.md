@@ -27,11 +27,40 @@ cannot be reserved there, so the README of each such package names the official 
 
 ## Versions
 
-The crates and the agent skills carry one version, the agent-keys release's: the tags of house rule 9
-(`vX.Y.Z-pre-internal-audit`, `-pre-external-audit`, `-post-external-audit`, `vX.Y.Z`). Until the
-first tag, a version is a pre-release, `X.Y.Z-pre.N`, built from a recorded commit of `master`: each
-published manifest names it under `[package.metadata.source]`. A pre-release is never what
-`cargo install` picks by default.
+The crates and the agent skills carry one version, the agent-keys release's. In development, until the
+first external audit, a release is a pre-release, `X.Y.Z-pre.N`, tagged `vX.Y.Z-pre.N` at the commit a full
+internal audit read, with the fixes of its findings ([below](#when-a-release-is-made)); `0.1.0-pre.1` was
+published from a recorded commit of `master` before this rule. Each published manifest names its commit
+under `[package.metadata.source]`. A pre-release is never what `cargo install` picks by default. From the
+first external audit on, the tags are house rule 9's (`vX.Y.Z-pre-internal-audit`, `-pre-external-audit`,
+`-post-external-audit`, `vX.Y.Z`).
+
+The parts keep their own numbers: each contract its `VERSION` (house rule 9), the phone's core and the
+owner apps theirs. A release lists them in one table, which says what works with what.
+
+## When a release is made
+
+Agreed in [#340](https://github.com/postcryptum-research/agent-keys/issues/340). The aim is a release
+rare enough to mean something and frequent enough that what it gathers stays small; a rule here says what
+it saves.
+
+- **A full internal audit and a release are one event.** The commit a full audit read, with the fixes of
+  its findings re-read by the auditing side, is what gets the tag. No release exists that no full audit
+  read, and there is one criterion to agree, not two. When a full audit is made is in
+  [`audits/README.md`](../audits/README.md#full-internal-audits).
+- **No tag between full audits.** The instances on the test networks stay named by their date and commit
+  ([`DEPLOYMENTS.md`](DEPLOYMENTS.md)).
+- **What a release is:** the tag; the table of the parts' numbers; the deployments it works against, by the
+  commits `DEPLOYMENTS.md` names; and its notes, gathered at release time from the pull requests merged
+  since the last one, under a short head written for a user. No file is edited in every pull request for
+  them: with pull requests merged in parallel it would be a file of conflicts. No built binaries: no
+  distribution build exists yet.
+- **What a user is told:** that the release was audited internally and not externally, with the report's
+  place in `audits/`, and that the project runs on test networks.
+- **Experiments** (`experimental/`) are in the tree and outside what a release claims, and outside a full
+  audit while they are experiments. What moves from there into the product is read when it moves, as any
+  change is, and by the next full audit. An experiment's contracts on a test network are recorded under the
+  experiment's name, with the line that no regular build of a tool installs them.
 
 ## What the published crates differ in
 

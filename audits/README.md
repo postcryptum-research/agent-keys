@@ -26,7 +26,39 @@ contracts and the signer) and
 
 None yet. An external audit comes before any deployment to a mainnet: a
 release is tagged for it and its report is kept here with that tag
-([`CONTRIBUTING.md`](../CONTRIBUTING.md), versions and releases).
+([`docs/RELEASES.md`](../docs/RELEASES.md#versions), house rule 9).
+
+## Full internal audits
+
+Agreed in [#340](https://github.com/postcryptum-research/agent-keys/issues/340).
+A full audit reads the whole product code at one commit; a partial reading
+(a pull request, a difference, a question to the auditing side) is part of
+the development cycle and needs no rule. A full audit and a release are one
+event ([`docs/RELEASES.md`](../docs/RELEASES.md#when-a-release-is-made)).
+
+- **When one is made.** Once per generation of the contracts: after a
+  redeploy of the test networks has been run live, and before the next
+  round of contract changes begins. Where no redeploy comes, no later than
+  about six weeks of changes to the product code. Whichever comes first.
+  An audit then never reads more than one generation, and it reads code
+  that has already run, so its time goes to what tests and live runs do not
+  find.
+- **What it reads: the product code.** The contracts (`contracts/src`), the
+  two product crates (`signer/crates/hw-signer`, `signer/crates/agent-signer`),
+  the phone's core (`mobile/owner-core`) and the owner apps (`mobile/android`,
+  `mobile/ios`). `examples/` only where an example ships a patch to someone
+  else's code. Experiments are outside, and so is code that compiles only
+  with an experiment's feature; what a regular build compiles is inside.
+- **While it runs.** `master` goes on, and the product code is not touched
+  until the report is in: docs, tests, experiments and tools outside those
+  paths continue. The bound is three days, to be corrected after the first
+  audit under this rule: past it the paths open again, and the audit
+  re-reads what moved.
+- **What a finding blocks.** A High or a Medium blocks every change to the
+  product code but its fix (the `blocker` label). A Low or a note does not.
+- **When it is closed.** Every finding fixed, or accepted with its reason;
+  the fixes re-read by the auditing side; the report updated. The tag
+  follows.
 
 ## How a report is kept
 
