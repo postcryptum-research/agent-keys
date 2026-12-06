@@ -17,6 +17,12 @@
 //! identifier, a flag) or a name changed into another printable one. Such a
 //! file is well-formed; the enclave refuses it when it is asked to sign.
 //!
+//! An ML-DSA-65 key's file (the hybrid experiment, docs/POST_QUANTUM.md) has
+//! the same form, its `pub` being the 1952 bytes of the public key as they
+//! are, with no prefix (`check_mldsa65`). Of those bytes only the length is
+//! held: any 1952 bytes are a public key's form, so a change inside them is
+//! not seen.
+//!
 //! The format is Apple's and not documented. The check holds to what the
 //! files look like today and names no entry but `rk` and `pub`; `create`
 //! runs it on the fresh key, so a system that writes another form is noticed
@@ -63,9 +69,44 @@ fn element(bytes: &[u8]) -> Result<(u8, &[u8], &[u8]), String> {
     Ok((*tag, content, rest))
 }
 
-/// The entries of a SET. Returns the public point if this SET is `rk`'s (the
+/// The kind of key a file holds, which says what its `pub` must be.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Kind {
+    /// A P-256 point, uncompressed: `0x04 ‖ x ‖ y`, on the curve.
+    P256,
+    /// An ML-DSA-65 public key: 1952 bytes as they are.
+    MlDsa65,
+}
+
+/// The bytes of an ML-DSA-65 public key (FIPS 204).
+pub const MLDSA65_PUBLIC_KEY_BYTES: usize = 1952;
+
+/// `pub`'s content if it is the form `kind` asks for.
+fn public_of(kind: Kind, content: &[u8]) -> Result<Vec<u8>, String> {
+    match kind {
+        Kind::P256 => {
+            let [0x04, xy @ ..] = content else {
+                return Err("its public key is not an uncompressed point".into());
+            };
+            if xy.len() != 64 {
+                return Err("its public key is not 65 bytes".into());
+            }
+            let mut key = PublicKey { x: [0; 32], y: [0; 32] };
+            key.x.copy_from_slice(&xy[..32]);
+            key.y.copy_from_slice(&xy[32..]);
+            if !valid_public_key(&key) {
+                return Err("its public key is not a point on P-256".into());
+            }
+            Ok(xy.to_vec())
+        }
+        Kind::MlDsa65 if content.len() == MLDSA65_PUBLIC_KEY_BYTES => Ok(content.to_vec()),
+        Kind::MlDsa65 => Err(format!("its public key is {} bytes, not the {MLDSA65_PUBLIC_KEY_BYTES} of an ML-DSA-65 key", content.len())),
+    }
+}
+
+/// The entries of a SET. Returns the public key if this SET is `rk`'s (the
 /// caller says so with `in_rk`) or, at the top, if its `rk` has one.
-fn entries(mut bytes: &[u8], depth: usize, in_rk: bool) -> Result<Option<PublicKey>, String> {
+fn entries(kind: Kind, mut bytes: &[u8], depth: usize, in_rk: bool) -> Result<Option<Vec<u8>>, String> {
     if depth > MAX_DEPTH {
         return Err("it is nested deeper than these files are".into());
     }
@@ -85,7 +126,7 @@ fn entries(mut bytes: &[u8], depth: usize, in_rk: bool) -> Result<Option<PublicK
         }
         match tag {
             SET => {
-                let inside = entries(content, depth.saturating_add(1), depth == 0 && name == b"rk")?;
+                let inside = entries(kind, content, depth.saturating_add(1), depth == 0 && name == b"rk")?;
                 if depth == 0 && name == b"rk" {
                     let key = inside.ok_or("its `rk` entry has no public key (`pub`)")?;
                     if found.replace(key).is_some() {
@@ -94,18 +135,7 @@ fn entries(mut bytes: &[u8], depth: usize, in_rk: bool) -> Result<Option<PublicK
                 }
             }
             OCTET_STRING if in_rk && name == b"pub" => {
-                let [0x04, xy @ ..] = content else {
-                    return Err("its public key is not an uncompressed point".into());
-                };
-                if xy.len() != 64 {
-                    return Err("its public key is not 65 bytes".into());
-                }
-                let mut key = PublicKey { x: [0; 32], y: [0; 32] };
-                key.x.copy_from_slice(&xy[..32]);
-                key.y.copy_from_slice(&xy[32..]);
-                if !valid_public_key(&key) {
-                    return Err("its public key is not a point on P-256".into());
-                }
+                let key = public_of(kind, content)?;
                 if found.replace(key).is_some() {
                     return Err("it has two public keys".into());
                 }
@@ -124,6 +154,20 @@ fn entries(mut bytes: &[u8], depth: usize, in_rk: bool) -> Result<Option<PublicK
 /// from the first byte to the last, with a valid public point in `rk`.
 /// Returns that point, or what is wrong.
 pub fn check(blob: &[u8]) -> Result<PublicKey, String> {
+    let xy = check_kind(Kind::P256, blob)?;
+    let mut key = PublicKey { x: [0; 32], y: [0; 32] };
+    key.x.copy_from_slice(&xy[..32]);
+    key.y.copy_from_slice(&xy[32..]);
+    Ok(key)
+}
+
+/// The same for an ML-DSA-65 key's file: well-formed from the first byte to
+/// the last, with a public key of 1952 bytes in `rk`. Returns that key.
+pub fn check_mldsa65(blob: &[u8]) -> Result<Vec<u8>, String> {
+    check_kind(Kind::MlDsa65, blob)
+}
+
+fn check_kind(kind: Kind, blob: &[u8]) -> Result<Vec<u8>, String> {
     if blob.is_empty() {
         return Err("it is empty".into());
     }
@@ -138,5 +182,5 @@ pub fn check(blob: &[u8]) -> Result<PublicKey, String> {
     if tag != SET || !rest.is_empty() {
         return Err("it does not hold exactly one SET".into());
     }
-    entries(set, 0, false)?.ok_or_else(|| "it has no `rk` entry with a public key".to_string())
+    entries(kind, set, 0, false)?.ok_or_else(|| "it has no `rk` entry with a public key".to_string())
 }

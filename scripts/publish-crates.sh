@@ -84,7 +84,9 @@ edit("hw-signer/Cargo.toml",
                                                ["cryptography", "hardware-support"]).rstrip("\n")),
       (r'^tropic01 = \[.*\]\n', ''),
       # the hybrid experiment's sealing of a secret to the enclave: in no published copy
-      (r'^seal = \["dep:zeroize"\]\n', '')]
+      (r'^seal = \["dep:zeroize"\]\n', ''),
+      # and its ML-DSA-65 key in the enclave
+      (r'^mldsa65 = \[\]\n', '')]
      + [(rf'^{re.escape(d)} = \{{.*\}}\n', '') for d in tropic_only])
 open(f"{ws}/hw-signer/Cargo.toml", "a").write(source)
 

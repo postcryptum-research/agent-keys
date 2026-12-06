@@ -4,7 +4,7 @@
 //! enclave is involved: a damaged file must be refused before CryptoKit, and
 //! that is plain Rust, tested on any platform.
 
-use hw_signer::enclave_blob::{check, MAX_BLOB};
+use hw_signer::enclave_blob::{check, check_mldsa65, MAX_BLOB, MLDSA65_PUBLIC_KEY_BYTES};
 
 /// What a byte of the blob is, for the tests that damage it.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -224,3 +224,45 @@ fn other_kinds_of_value_and_deep_nesting_are_refused() {
     long_form.splice(4..6, [0x31, 0x83, 0x00]);
     assert!(check(&long_form).is_err());
 }
+
+/// An ML-DSA-65 key's file (the hybrid experiment): the same form, with the
+/// 1952 bytes of the public key as `pub` (the entries and lengths of a real
+/// one, read from a fresh key). The structure is held as for a P-256 key;
+/// of the public key only its length is, and each kind of file is refused
+/// where the other is asked for.
+#[test]
+fn an_ml_dsa_key_file_is_held_to_its_form() {
+    let public: Bytes = tagged(0x04, (0..MLDSA65_PUBLIC_KEY_BYTES).map(|i| ((i % 251) as u8, Role::Point)).collect());
+    let mut fields = rk();
+    fields[1] = entry("pub", public);
+    let labelled = blob_with(fields);
+    let blob = bytes(&labelled);
+    assert_eq!(blob.len(), 2217, "the fixture has the length of a real ML-DSA-65 key file");
+    let key = check_mldsa65(&blob).expect("the fixture is well-formed");
+    assert_eq!(key, (0..MLDSA65_PUBLIC_KEY_BYTES).map(|i| (i % 251) as u8).collect::<Vec<_>>());
+    // each kind where the other is asked for
+    assert!(check(&blob).unwrap_err().contains("not an uncompressed point"));
+    assert!(check_mldsa65(&bytes(&blob_with(rk()))).unwrap_err().contains("not the 1952"));
+    // every bit of the structure and of the needed names is held; a bit of the public key is not
+    let (mut held, mut unseen) = (0, 0);
+    for (i, (_, role)) in labelled.iter().enumerate() {
+        for bit in 0..8 {
+            let mut damaged = blob.clone();
+            damaged[i] ^= 1 << bit;
+            match role {
+                Role::Structure | Role::NeededName => {
+                    assert!(check_mldsa65(&damaged).is_err(), "accepted with a bit changed at {i}, bit {bit}");
+                    held += 1;
+                }
+                Role::Point => {
+                    assert!(check_mldsa65(&damaged).is_ok(), "a public key's byte at {i} is not held, and the test says so");
+                    unseen += 1;
+                }
+                _ => {}
+            }
+        }
+    }
+    assert!(held > 8 * 60 && unseen == 8 * MLDSA65_PUBLIC_KEY_BYTES, "{held} held, {unseen} unseen");
+    assert!(blob.len() <= MAX_BLOB);
+}
+

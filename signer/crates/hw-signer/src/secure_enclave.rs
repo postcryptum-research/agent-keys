@@ -165,6 +165,107 @@ pub fn unseal(file: &[u8]) -> Result<zeroize::Zeroizing<Vec<u8>>, SignerError> {
     Ok(plain)
 }
 
+#[cfg(feature = "mldsa65")]
+extern "C" {
+    fn tpmse_mldsa_create(blob: *mut u8, blob_cap: usize, blob_len: *mut usize, public: *mut u8, msg: *mut u8, msg_cap: usize) -> i32;
+    fn tpmse_mldsa_public(blob: *const u8, blob_len: usize, public: *mut u8, msg: *mut u8, msg_cap: usize) -> i32;
+    fn tpmse_mldsa_sign(blob: *const u8, blob_len: usize, message: *const u8, sig: *mut u8, msg: *mut u8, msg_cap: usize) -> i32;
+}
+
+/// The bytes of an ML-DSA-65 signature (FIPS 204).
+#[cfg(feature = "mldsa65")]
+pub const MLDSA65_SIGNATURE_BYTES: usize = 3309;
+
+/// An ML-DSA-65 key the Secure Enclave makes and holds (the hybrid
+/// experiment, docs/POST_QUANTUM.md): the owner's second key. Kept as the
+/// P-256 key is, a CryptoKit blob only this device's enclave can use, in a
+/// file per label (`<label>.mldsa65`) beside the P-256 keys. CryptoKit has
+/// it from macOS 26. It signs a 32-byte message as pure ML-DSA with an empty
+/// context, the form the experiment's on-chain check verifies.
+#[cfg(feature = "mldsa65")]
+pub struct MlDsa65Key {
+    path: PathBuf,
+    blob: Vec<u8>,
+    public: Vec<u8>,
+}
+
+#[cfg(feature = "mldsa65")]
+impl MlDsa65Key {
+    /// Generate a new ML-DSA-65 key inside the enclave under `label`.
+    /// Refuses to replace an existing key with that label.
+    pub fn create(label: &str) -> Result<Self, SignerError> {
+        let path = labelled_path(label, "mldsa65")?;
+        if path.exists() {
+            return Err(SignerError::Key(format!("an ML-DSA-65 key labelled {label} already exists ({})", path.display())));
+        }
+        let mut blob = vec![0u8; MAX_BLOB];
+        let mut len = 0usize;
+        let mut public = vec![0u8; enclave_blob::MLDSA65_PUBLIC_KEY_BYTES];
+        let mut msg = [0u8; MSG_CAP];
+        // SAFETY: every pointer is valid for the capacity passed with it, and `public` for 1952 bytes.
+        let code = unsafe { tpmse_mldsa_create(blob.as_mut_ptr(), blob.len(), &mut len, public.as_mut_ptr(), msg.as_mut_ptr(), MSG_CAP) };
+        check(code, &msg)?;
+        blob.truncate(len);
+        // as for a P-256 key: a system that writes another form is noticed now (#78)
+        let stored = enclave_blob::check_mldsa65(&blob).map_err(|why| {
+            SignerError::Backend(format!("the enclave returned an ML-DSA-65 key in a form this build does not know ({why}); nothing was stored"))
+        })?;
+        if stored != public {
+            return Err(SignerError::Backend("the enclave's key file holds another public key than the key it made; nothing was stored".into()));
+        }
+        let dir = path.parent().expect("key path has a directory");
+        fs::create_dir_all(dir).map_err(|e| io(dir, e))?;
+        let mut file = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path).map_err(|e| io(&path, e))?;
+        file.write_all(&blob).map_err(|e| io(&path, e))?;
+        Ok(Self { path, blob, public })
+    }
+
+    /// Open the ML-DSA-65 key labelled `label`. The file is checked before
+    /// it reaches CryptoKit; the enclave's answer must be the public key the
+    /// file holds.
+    pub fn open(label: &str) -> Result<Self, SignerError> {
+        let path = labelled_path(label, "mldsa65")?;
+        let blob = fs::read(&path).map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => SignerError::Key(format!("no ML-DSA-65 key labelled {label} ({})", path.display())),
+            _ => io(&path, e),
+        })?;
+        let stored = enclave_blob::check_mldsa65(&blob).map_err(|why| {
+            SignerError::Key(format!("{}: not an ML-DSA-65 key file ({why}): it is damaged or was altered", path.display()))
+        })?;
+        let mut public = vec![0u8; enclave_blob::MLDSA65_PUBLIC_KEY_BYTES];
+        let mut msg = [0u8; MSG_CAP];
+        // SAFETY: `blob` is valid for its length; `public` for 1952 bytes.
+        let code = unsafe { tpmse_mldsa_public(blob.as_ptr(), blob.len(), public.as_mut_ptr(), msg.as_mut_ptr(), MSG_CAP) };
+        check(code, &msg)?;
+        if stored != public {
+            return Err(SignerError::Key(format!("{}: the file holds another public key than the enclave reads from it", path.display())));
+        }
+        Ok(Self { path, blob, public })
+    }
+
+    /// The public key: 1952 bytes.
+    pub fn public_key(&self) -> &[u8] {
+        &self.public
+    }
+
+    /// The signature of a 32-byte message: 3309 bytes.
+    pub fn sign(&self, message: &[u8; 32]) -> Result<Vec<u8>, SignerError> {
+        let mut signature = vec![0u8; MLDSA65_SIGNATURE_BYTES];
+        let mut msg = [0u8; MSG_CAP];
+        // SAFETY: `blob` is valid for its length, `message` for 32 bytes, `signature` for 3309.
+        let code = unsafe {
+            tpmse_mldsa_sign(self.blob.as_ptr(), self.blob.len(), message.as_ptr(), signature.as_mut_ptr(), msg.as_mut_ptr(), MSG_CAP)
+        };
+        check(code, &msg)?;
+        Ok(signature)
+    }
+
+    /// Destroy the key: its blob is the only handle to it.
+    pub fn delete(self) -> Result<(), SignerError> {
+        fs::remove_file(&self.path).map_err(|e| io(&self.path, e))
+    }
+}
+
 /// Turn a shim status and its message into a `SignerError`.
 fn check(code: i32, msg: &[u8; MSG_CAP]) -> Result<(), SignerError> {
     if code == OK {
@@ -194,6 +295,10 @@ fn key_dir() -> Result<PathBuf, SignerError> {
 }
 
 fn key_path(label: &str) -> Result<PathBuf, SignerError> {
+    labelled_path(label, "se")
+}
+
+fn labelled_path(label: &str, extension: &str) -> Result<PathBuf, SignerError> {
     let valid = !label.is_empty()
         && label.len() <= 64
         && label.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
@@ -201,7 +306,7 @@ fn key_path(label: &str) -> Result<PathBuf, SignerError> {
     if !valid {
         return Err(SignerError::Key(format!("label {label:?}: use 1-64 of [A-Za-z0-9._-], not starting with '.'")));
     }
-    Ok(key_dir()?.join(format!("{label}.se")))
+    Ok(key_dir()?.join(format!("{label}.{extension}")))
 }
 
 fn io(path: &std::path::Path, e: std::io::Error) -> SignerError {
@@ -332,6 +437,31 @@ mod tests {
 
         reopened.delete().unwrap();
         assert!(matches!(SecureEnclaveSigner::open(&label), Err(SignerError::Key(_))));
+    }
+
+    /// Run: `cargo test -p hw-signer --features secure-enclave,mldsa65 -- --ignored`
+    /// Ordinary use only: a key is made, reopened from the file as written,
+    /// used, and deleted.
+    #[cfg(feature = "mldsa65")]
+    #[test]
+    #[ignore = "requires an Apple Secure Enclave and macOS 26"]
+    fn an_ml_dsa_key_in_the_enclave_signs_and_reopens() {
+        let label = format!("tpm_sign-mldsa-test-{}", std::process::id());
+        let key = MlDsa65Key::create(&label).unwrap();
+        assert_eq!(key.public_key().len(), 1952);
+        let message = [0x42u8; 32];
+        let first = key.sign(&message).unwrap();
+        assert_eq!(first.len(), MLDSA65_SIGNATURE_BYTES);
+        // the reopened key is the same key, and signs
+        let reopened = MlDsa65Key::open(&label).unwrap();
+        assert_eq!(reopened.public_key(), key.public_key());
+        assert_eq!(reopened.sign(&message).unwrap().len(), MLDSA65_SIGNATURE_BYTES);
+        // a second key under the same label is refused
+        assert!(matches!(MlDsa65Key::create(&label), Err(SignerError::Key(_))));
+        // a P-256 key's label is not an ML-DSA-65 key's
+        assert!(matches!(MlDsa65Key::open(&format!("{label}-none")), Err(SignerError::Key(_))));
+        reopened.delete().unwrap();
+        assert!(matches!(MlDsa65Key::open(&label), Err(SignerError::Key(_))));
     }
 
     /// Run: `cargo test -p hw-signer --features secure-enclave,seal -- --ignored`
