@@ -471,7 +471,12 @@ recovery with its one right, the recovery pair off, the P-256 root
 installed at Kernel's install nonce and made root, the owner's pair off);
 `permission add` from a config without `secondKey` brings the agent back
 to one key. Two rules broken on purpose, each caught: the owner's pair, or
-the recovery pair, left on. Kernel's install nonce is followed here too,
+the recovery pair, left on. On an account that never had the P-256
+recovery (`the_way_back_gives_the_p256_recovery_its_right`), `--back`
+before the move is refused with nothing sent, and after the move and back
+the P-256 recovery may change the root again, by the way back's own grant.
+Two rules more broken on purpose, each caught there: the refusal taken out,
+and the grant left out. Kernel's install nonce is followed here too,
 and again no test of the CLI reaches an account where it changes the
 nonce; the experiment's own test holds it.
 

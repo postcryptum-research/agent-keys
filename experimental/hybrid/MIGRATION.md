@@ -129,9 +129,15 @@ not. Each is shown by a test as the hole it is.
 `HybridMigration` always takes the present root validator off, takes off the
 recovery validator and the permissions the plan names, and installs what
 the plan gives. It cannot see what the plan omits, and it takes no right
-away. A validator keeps its granted rights in the same way: taken off and
-installed again later, it has them `[I: the same record in Kernel, written
-only when a right is granted]`.
+away. A validator keeps its granted rights in the same way: taken off, it
+is still allowed what it was granted, and installed again later it has
+those rights without a new grant. So "taken off" does not mean "has no
+right": the P-256 recovery that `owner hybrid` takes off may still change
+the root by Kernel's record, while it holds no key and validates nothing
+`[V 2026-12-07, the CLI's the_owner_moves_the_account_to_pairs]`. The way
+back grants the right all the same, since an account that never had the
+P-256 recovery has no such record
+(`the_way_back_gives_the_p256_recovery_its_right`).
 
 So the owner's key and the recovery key move together, and the recovery is
 not optional. The agent's key is bounded by its mandate; moving it alone,
