@@ -134,12 +134,13 @@ pub fn seal(secret: &[u8]) -> Result<Vec<u8>, SignerError> {
 }
 
 /// Opens a file `seal` made. The file and the key blob in it are checked
-/// before anything reaches the enclave.
+/// before anything reaches the enclave. The secret comes back in a buffer
+/// that is wiped when it is dropped.
 #[cfg(feature = "seal")]
-pub fn unseal(file: &[u8]) -> Result<Vec<u8>, SignerError> {
+pub fn unseal(file: &[u8]) -> Result<zeroize::Zeroizing<Vec<u8>>, SignerError> {
     let parts = crate::sealed::parts(file).map_err(|why| SignerError::Key(format!("this is not a sealed secret: {why}")))?;
     enclave_blob::check(parts.blob).map_err(|why| SignerError::Key(format!("the sealed secret's key is not a Secure Enclave key: {why}")))?;
-    let mut plain = vec![0u8; MAX_SECRET];
+    let mut plain = zeroize::Zeroizing::new(vec![0u8; MAX_SECRET]);
     let mut plain_len = 0usize;
     let mut msg = [0u8; MSG_CAP];
     // SAFETY: every pointer is valid for the length or capacity passed with it.
@@ -158,10 +159,8 @@ pub fn unseal(file: &[u8]) -> Result<Vec<u8>, SignerError> {
             MSG_CAP,
         )
     };
-    if let Err(e) = check(code, &msg) {
-        plain.iter_mut().for_each(|b| *b = 0);
-        return Err(e);
-    }
+    check(code, &msg)?;
+    // truncating keeps the same allocation, which is wiped on drop with its whole capacity
     plain.truncate(plain_len);
     Ok(plain)
 }
@@ -346,11 +345,11 @@ mod tests {
         let file = seal(&secret).unwrap();
         // the secret is not in the file in the clear
         assert!(!file.windows(8).any(|w| w == &secret[..8]));
-        assert_eq!(unseal(&file).unwrap(), secret);
+        assert_eq!(unseal(&file).unwrap().as_slice(), secret);
         // a second sealing of the same secret is another key and another file
         let again = seal(&secret).unwrap();
         assert_ne!(again, file);
-        assert_eq!(unseal(&again).unwrap(), secret);
+        assert_eq!(unseal(&again).unwrap().as_slice(), secret);
         // what is not a sealed secret never reaches the enclave
         assert!(matches!(unseal(b"not a sealed secret"), Err(SignerError::Key(_))));
         assert!(matches!(seal(&[]), Err(SignerError::Key(_))));

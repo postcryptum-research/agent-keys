@@ -1,6 +1,7 @@
 //! The container of a sealed secret (`hw_signer::sealed`): what `encode`
 //! writes, `parts` reads back, and a file that is anything else is refused
 //! with its reason before any system code sees it.
+#![cfg(feature = "seal")]
 
 use hw_signer::sealed::{encode, parts, Parts, MAX_SEALED};
 

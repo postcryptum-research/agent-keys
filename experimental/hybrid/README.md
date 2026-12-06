@@ -332,7 +332,8 @@ seed is a secret of the program, in one of two places:
   0600, never over another. It prints the second key's public key and the
   line for the config. To sign, the CLI has the enclave open the file; the
   seed is then in the process's memory, in a buffer wiped when it is
-  dropped. The file's form, and the enclave key's blob in it, are checked
+  dropped. The copies the Swift side makes on the way are zeroed after use;
+  the copies CryptoKit makes inside itself are not ours to reach. The file's form, and the enclave key's blob in it, are checked
   before anything reaches the enclave, as for a key file (#78).
 - **In the config, in the clear** (`secondKey.software`): what a test build
   allows and nothing else does (`insecure-software-keys`, the rule for a

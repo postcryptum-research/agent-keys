@@ -169,7 +169,7 @@ fn unseal(path: &std::path::Path) -> Result<zeroize::Zeroizing<Vec<u8>>> {
     {
         use anyhow::Context;
         let file = std::fs::read(path).with_context(|| format!("reading the sealed second key {}", path.display()))?;
-        Ok(zeroize::Zeroizing::new(hw_signer::secure_enclave::unseal(&file).with_context(|| format!("opening the sealed second key {}", path.display()))?))
+        hw_signer::secure_enclave::unseal(&file).with_context(|| format!("opening the sealed second key {}", path.display()))
     }
     #[cfg(not(all(feature = "secure-enclave", target_os = "macos")))]
     {

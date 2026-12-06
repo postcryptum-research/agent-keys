@@ -159,7 +159,10 @@ public func tpmse_seal(
     do {
         let key = try SecureEnclave.P256.KeyAgreement.PrivateKey(accessControl: access)
         var sender = try HPKE.Sender(recipientKey: key.publicKey, ciphersuite: .P256_SHA256_AES_GCM_256, info: sealInfo)
-        let ciphertext = try sender.seal(Data(bytes: plain, count: plainLen))
+        // this copy of the secret is zeroed after use; CryptoKit's own copies inside are not ours to reach
+        var secret = Data(bytes: plain, count: plainLen)
+        defer { secret.resetBytes(in: 0..<secret.count) }
+        let ciphertext = try sender.seal(secret)
         guard put(key.dataRepresentation, blob, blobCap, blobLen),
               put(sender.encapsulatedKey, enc, encCap, encLen),
               put(ciphertext, sealed, sealedCap, sealedLen)
@@ -192,7 +195,9 @@ public func tpmse_unseal(
         var recipient = try HPKE.Recipient(
             privateKey: key, ciphersuite: .P256_SHA256_AES_GCM_256, info: sealInfo,
             encapsulatedKey: Data(bytes: enc, count: encLen))
-        let secret = try recipient.open(Data(bytes: sealed, count: sealedLen))
+        // this copy of the secret is zeroed after it is handed over; CryptoKit's own copies are not ours to reach
+        var secret = try recipient.open(Data(bytes: sealed, count: sealedLen))
+        defer { secret.resetBytes(in: 0..<secret.count) }
         guard put(secret, plain, plainCap, plainLen) else {
             return report(smallBuffer, "the secret is \(secret.count) bytes", msg, msgCap)
         }
