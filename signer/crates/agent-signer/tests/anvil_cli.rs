@@ -3232,6 +3232,7 @@ fn an_x402_payment_under_a_pair_settles_on_both_signatures() {
 /// The hybrid modules over one second scheme, deployed from the experiment's sources, and
 /// named in the local deployments file: the owner's validator, the recovery validator and
 /// the agent's signer. `check` is the scheme's check, deployed by the caller.
+#[cfg(feature = "hybrid-experimental")]
 fn hybrid_modules(chain: &Chain, fixture: &Value, check: &str, scheme: &str) -> (String, String, String) {
     let deploy = |name: &str, args: Vec<u8>| {
         let mut code = hex::decode(fixture[name].as_str().unwrap().trim_start_matches("0x")).unwrap();
@@ -3251,6 +3252,7 @@ fn hybrid_modules(chain: &Chain, fixture: &Value, check: &str, scheme: &str) -> 
 }
 
 /// The account's root validator, as Kernel answers it.
+#[cfg(feature = "hybrid-experimental")]
 fn root_of(chain: &Chain, account: &str) -> Address {
     let raw = chain.call(account, alloy::primitives::keccak256("rootValidator()")[..4].to_vec());
     Address::from_slice(&raw[1..21])
