@@ -3335,6 +3335,11 @@ fn the_owner_moves_the_account_to_pairs() {
         chain.call(&account, data)[31] == 1
     };
     assert!(allowed, "the recovery pair may change the root");
+    // `owner status` reads the pairs: the root's keys, and the recovery pair's state and keys
+    let status = chain.ok(&["owner", "status", "--agent", &cfg]);
+    assert!(status.contains("root key:       a pair (the hybrid experiment)"), "{status}");
+    assert!(status.contains(&format!("recovery pair:  {} (installed = true, may take root = true, is root now = false)", recovery_validator.parse::<Address>().unwrap())), "{status}");
+    assert_eq!(status.matches("the key whose hash is 0x").count(), 2, "the root's and the recovery's second keys: {status}");
     let why = chain.fails(&["owner", "hybrid", "--agent", &cfg]);
     assert!(why.contains("already the hybrid validator"), "{why}");
 

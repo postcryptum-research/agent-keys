@@ -1759,6 +1759,14 @@ impl Session {
             let k = IP256ValidatorView::new(validator, self.provider.clone()).publicKeys(self.account).call().await?;
             let key = hw_signer::PublicKey { x: k.x.0, y: k.y.0 };
             println!("root key:       {}", key_text(&key, "                "));
+        } else if root[0] == 0x01
+            && [self.cfg.hybrid_validator(&self.dep)?, self.cfg.hybrid_recovery_validator(&self.dep)?].contains(&Some(validator))
+        {
+            // the hybrid experiment's root: a pair, the P-256 key and the second key's hash
+            let keys = crate::abi::IHybridValidatorView::new(validator, self.provider.clone()).keys(self.account).call().await?;
+            let key = hw_signer::PublicKey { x: keys.x.0, y: keys.y.0 };
+            println!("root key:       a pair (the hybrid experiment): {}", key_text(&key, "                "));
+            println!("root second:    the key whose hash is {}", keys.second);
         } else {
             println!("root key:       not readable here (the root validator is not one of this repository's P-256 validators)");
         }
@@ -1782,6 +1790,25 @@ impl Session {
                 }
             }
             None => println!("recovery:       (no p256RecoveryValidator in deployments)"),
+        }
+        // the hybrid experiment's recovery pair, when the config names a recovery second key
+        if let Some(v) = self.cfg.hybrid_recovery_validator(&self.dep)? {
+            let vid = kernel::validator_id(v);
+            let installed = self.is_installed(v).await?;
+            let may_take_root = kernel
+                .isAllowedSelector(vid, IKernel::changeRootValidatorCall::SELECTOR.into())
+                .call()
+                .await?;
+            let is_root = root == vid;
+            println!(
+                "recovery pair:  {v} (installed = {installed}, may take root = {may_take_root}, is root now = {is_root})"
+            );
+            let keys = crate::abi::IHybridValidatorView::new(v, self.provider.clone()).keys(self.account).call().await?;
+            if !keys.x.is_zero() || !keys.y.is_zero() {
+                let key = hw_signer::PublicKey { x: keys.x.0, y: keys.y.0 };
+                println!("recovery key:   {}", key_text(&key, "                "));
+                println!("recovery second: the key whose hash is {}", keys.second);
+            }
         }
         Ok(())
     }

@@ -472,6 +472,13 @@ the recovery pair, left on. Kernel's install nonce is followed here too,
 and again no test of the CLI reaches an account where it changes the
 nonce; the experiment's own test holds it.
 
+**`owner status`** reads the pairs: a root that is the owner's or the
+recovery pair shows its P-256 key and its second key's hash (`root key:`,
+`root second:`), and a config with `recoverySecondKey` adds the recovery
+pair's line: installed, may take the root, is root now, and its keys
+`[V 2026-12-07, the_owner_moves_the_account_to_pairs]`. One rule broken on
+purpose (the owner's pair read as the recovery pair): caught.
+
 Not built: on to another scheme from the CLI; the split into
 one operation (here two, in the table's order, which MIGRATION.md allows);
 a bundler in the path (the test
