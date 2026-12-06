@@ -329,6 +329,33 @@ const VENUES: &[(u64, VenueKind, Address, &str, B256, Address, Address, &str, &s
         "Uniswap v3 position manager",
         "callRulesUniswapV3Positions",
     ),
+    // Seaport's bid decoder, deployed on 2026-11-27 with the four above and
+    // a venue of this build since #322. Each hash is the decoder's code as
+    // read from the chain on 2026-12-06 (it holds Seaport's domain
+    // separator, which names the chain); Seaport 1.6 and the conduit are
+    // what the decoder answers there (`venue()`, `spender()`).
+    (
+        84532,
+        VenueKind::SeaportBid,
+        address!("713165a6157a4B2952A775A9D1C9948D9a703128"),
+        "Seaport",
+        b256!("a9d2937c9cf58050f58c2b6f974394c8c38d68919ffb817e895ceb8001546150"),
+        address!("0000000000000068F116a894984e2DB1123eB395"),
+        address!("1E0049783F008A0085193E00003D00cd54003c71"),
+        "Seaport conduit",
+        "seaportBidDecoder",
+    ),
+    (
+        11155111,
+        VenueKind::SeaportBid,
+        address!("713165a6157a4B2952A775A9D1C9948D9a703128"),
+        "Seaport",
+        b256!("044904ed95f3da460eec4e60dd74eef1091e7c882a4c93a7b8cbbbd422bd015a"),
+        address!("0000000000000068F116a894984e2DB1123eB395"),
+        address!("1E0049783F008A0085193E00003D00cd54003c71"),
+        "Seaport conduit",
+        "seaportBidDecoder",
+    ),
     // Arc testnet: the messenger and its decoder are at the same addresses,
     // with the same code, as on the other two chains
     (
@@ -349,8 +376,8 @@ fn place_name(kind: VenueKind, venue: &str) -> String {
     match kind {
         VenueKind::CowSwap => format!("{venue} settlement"),
         VenueKind::OneInchLimitOrder | VenueKind::SwapRouter02 => format!("{venue} router"),
-        // a venue of rules is named after the one contract it is
-        VenueKind::CallRules => venue.to_string(),
+        // a venue of rules is named after the one contract it is, and so is Seaport
+        VenueKind::CallRules | VenueKind::SeaportBid => venue.to_string(),
     }
 }
 
@@ -620,7 +647,6 @@ const CONTRACTS: &[(&str, &str, bool)] = &[
     ("safeShapes", "SafeShapes", true),
     // the policy's install code: the policy runs it by DELEGATECALL, nobody calls it
     ("policyInstall", "AgentPolicy install code", true),
-    // deployed, and not a venue this build reads: a mandate that names it is refused
     ("seaportBidDecoder", "Seaport bid decoder", true),
     // a decoder of rules is one per contract, each under a key of its own
     ("callRulesAaveV3Pool", "Aave V3 pool rules decoder", false),
@@ -748,8 +774,8 @@ mod tests {
 
         let decoder = address!("42F62bF7134F5eF6d46d4BC07d806E77D1Df641a");
         let (settlement, relayer) = (address!("9008D19f58AAbD9eD0D60971565AA8510560ab41"), address!("C92E8bdf79f0507f65a392b0ab4667716BFE0110"));
-        // CoW Swap, 1inch, Uniswap, and rules for Aave V3's pool, CCTP's messenger, Compound's market and Uniswap's positions
-        assert_eq!(f.venues.len(), 7);
+        // CoW Swap, 1inch, Uniswap, Seaport, and rules for Aave V3's pool, CCTP's messenger, Compound's market and Uniswap's positions
+        assert_eq!(f.venues.len(), 8);
         let v = &f.venues[&decoder];
         assert_eq!((v.name.as_str(), v.place, v.spender), ("CoW Swap", settlement, relayer));
         assert_eq!(v.code_hash, b256!("e11511d23d679dd68a71be1cfd2d6714ba3fb10e077c4db6c4bf3fe96d21e47e"));
@@ -1053,17 +1079,23 @@ mod tests {
             ] {
                 assert_eq!(f.names[&addr], name, "{chain} {addr}");
             }
-            // Seaport's bid decoder is deployed and named, and is no venue of this build
+            // Seaport's bid decoder: Seaport is the venue's contract, its conduit takes the tokens
             let seaport = address!("713165a6157a4B2952A775A9D1C9948D9a703128");
-            assert_eq!(f.names[&seaport], "Seaport bid decoder", "{chain}");
-            assert!(!f.venues.contains_key(&seaport), "{chain}");
+            let (market, conduit) =
+                (address!("0000000000000068F116a894984e2DB1123eB395"), address!("1E0049783F008A0085193E00003D00cd54003c71"));
+            assert_eq!(known(seaport), ("Seaport".to_string(), VenueKind::SeaportBid, market, conduit), "{chain}");
+            for (addr, name) in [(seaport, "Seaport bid decoder"), (market, "Seaport"), (conduit, "Seaport conduit")] {
+                assert_eq!(f.names[&addr], name, "{chain} {addr}");
+            }
             // Sepolia has two decoders of rules more, for the recipes run there
-            assert_eq!(f.venues.len(), if chain == 11155111 { 7 } else { 5 }, "{chain}");
+            assert_eq!(f.venues.len(), if chain == 11155111 { 8 } else { 6 }, "{chain}");
         }
         // one decoder's code is the same on both chains only where nothing in it names the chain
         let code = |chain: u64, decoder: Address| for_chain(chain).venues[&decoder].code_hash;
         let (limit, cctp) = (address!("AD754dA240f27dCe0cF79F6d323e56d5C29D08E6"), address!("C5135aC6A911B692173F2626dD57ff1D80d16F62"));
         assert_ne!(code(84532, limit), code(11155111, limit), "1inch's domain separator names the chain");
+        let seaport = address!("713165a6157a4B2952A775A9D1C9948D9a703128");
+        assert_ne!(code(84532, seaport), code(11155111, seaport), "and so does Seaport's");
         assert_eq!(code(84532, cctp), code(11155111, cctp), "the messenger is at one address on both");
 
         // what the redeploy replaced keeps its address under the next versioned name

@@ -2767,6 +2767,186 @@ fn one_inch_orders_under_a_mandate() {
     chain.fails(&["demo", "--agent", &cfg]);
 }
 
+mod seaport_abi {
+    alloy::sol! {
+        struct OfferItem {
+            uint8 itemType;
+            address token;
+            uint256 identifierOrCriteria;
+            uint256 startAmount;
+            uint256 endAmount;
+        }
+        struct ConsiderationItem {
+            uint8 itemType;
+            address token;
+            uint256 identifierOrCriteria;
+            uint256 startAmount;
+            uint256 endAmount;
+            address recipient;
+        }
+        struct Order {
+            address offerer;
+            address zone;
+            OfferItem[] offer;
+            ConsiderationItem[] consideration;
+            uint8 orderType;
+            uint256 startTime;
+            uint256 endTime;
+            bytes32 zoneHash;
+            uint256 salt;
+            bytes32 conduitKey;
+            uint256 counter;
+        }
+    }
+}
+
+/// The key of the conduit the Seaport tests deploy their decoder for, and the conduit behind it.
+const CONDUIT_KEY: B256 = B256::repeat_byte(0x5e);
+const CONDUIT: &str = "0x00000000000000000000000000000000C0Dd0017";
+
+/// Seaport as far as the decoder reads it, its conduit controller, and the
+/// decoder built from this repository's source for them.
+fn seaport_decoder(chain: &Chain, fixture: &Value) -> String {
+    let deploy = |name: &str, args: Vec<u8>| {
+        let mut code = hex::decode(fixture[name].as_str().unwrap().trim_start_matches("0x")).unwrap();
+        code.extend(args);
+        chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string()
+    };
+    let controller = deploy("conduitControllerStandInInitCode", (CONDUIT_KEY, CONDUIT.parse::<Address>().unwrap()).abi_encode_params());
+    let seaport = deploy("seaportReadsStandInInitCode", controller.parse::<Address>().unwrap().abi_encode());
+    deploy("seaportBidDecoderInitCode", (seaport.parse::<Address>().unwrap(), CONDUIT_KEY).abi_encode_params())
+}
+
+/// A mandate of bids at Seaport, stage 1 (issue #322), on the policy and the
+/// decoder built from this repository's sources and Seaport as far as the
+/// decoder reads it: the decoder's own check stops a config whose
+/// "collection" is not an ERC-721; the owner installs the mandate with the
+/// conduit's allowance; the CLI builds no bid and says so; revoking takes
+/// the allowance back, which is what stops a bid Seaport has validated.
+#[test]
+fn a_seaport_mandate_is_made_shown_and_revoked() {
+    let chain = chain_or_skip!("seaport");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let policy = chain.addr("agentPolicy");
+    let until = far_future(&chain);
+    let fixture: Value = serde_json::from_str(
+        &std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/trading-code.json")).unwrap(),
+    )
+    .unwrap();
+    let deploy = |name: &str, args: Vec<u8>| {
+        let mut code = hex::decode(fixture[name].as_str().unwrap().trim_start_matches("0x")).unwrap();
+        code.extend(args);
+        chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string()
+    };
+    // the policy of this source in the place of the deployed one
+    let built = deploy("agentPolicyInitCode", chain.addr("safeNonceAssert").parse::<Address>().unwrap().abi_encode());
+    let code = chain.rpc("eth_getCode", json!([built, "latest"]));
+    chain.rpc("anvil_setCode", json!([policy, code]));
+
+    let (usd, collection) = (deploy("mockTokenInitCode", vec![]), deploy("mockNftInitCode", vec![]));
+    let decoder = seaport_decoder(&chain, &fixture);
+    let decoder_code = chain.rpc("eth_getCode", json!([decoder, "latest"]));
+    let decoder_hash = alloy::primitives::keccak256(hex::decode(decoder_code.as_str().unwrap().trim_start_matches("0x")).unwrap());
+
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    // the mandate: 200 a time, 300 a period, one item of the collection for at most 25
+    let mandate = |name: &str, change: &dyn Fn(&mut Value)| {
+        let path = chain.config(
+            name,
+            &Cfg {
+                permission: "0x62696431",
+                allow: vec![(counter.clone(), INCREMENT), (policy.clone(), ORDER_REGISTER)],
+                account: Some(account.clone()),
+                tokens: json!([{"token": usd, "maxPerOp": "200000000", "budget": "300000000", "payees": "anyone"}]),
+                ..base_cfg(&owner, &agent, &counter, until)
+            },
+        );
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        v["policy"]["period"] = json!(30 * 86_400);
+        v["policy"]["venues"] = json!([{
+            "kind": "seaport", "decoder": decoder, "codeHash": decoder_hash.to_string(), "maxLife": 1800,
+            "pairs": [{"sellToken": usd, "buyToken": collection, "minBuy": "1", "perSell": "25000000"}],
+        }]);
+        change(&mut v);
+        std::fs::write(&path, v.to_string()).unwrap();
+        path
+    };
+    let cfg = mandate("bids.json", &|_| {});
+
+    // the terms are put to the decoder itself before a mandate is made of them: Seaport moves
+    // an item and an amount by the same call, so a token listed as a collection would be paid for by the unit
+    let no_collection = mandate("no-collection.json", &|v| v["policy"]["venues"][0]["pairs"][0]["buyToken"] = json!(usd));
+    let why = chain.fails(&["permission", "show", "--agent", &no_collection]);
+    assert!(why.contains("refuses this config's terms") && why.contains("does not say it is an ERC-721"), "{why}");
+    // a bid has no appData, and it has a lifetime
+    let with_app_data = mandate("app-data.json", &|v| v["policy"]["venues"][0]["appData"] = json!(format!("0x{}", "00".repeat(32))));
+    let why = chain.fails(&["permission", "show", "--agent", &with_app_data]);
+    assert!(why.contains("a bid at Seaport has none"), "{why}");
+    let no_life = mandate("no-life.json", &|v| v["policy"]["venues"][0]["maxLife"] = json!(0));
+    let why = chain.fails(&["permission", "show", "--agent", &no_life]);
+    assert!(why.contains("names no `maxLife`"), "{why}");
+    // a decoder the deployments file does not name is taken only with its code hash stated
+    let unpinned = mandate("unpinned.json", &|v| {
+        v["policy"]["venues"][0].as_object_mut().unwrap().remove("codeHash");
+    });
+    let why = chain.fails(&["permission", "show", "--agent", &unpinned]);
+    assert!(why.contains("seaportBidDecoder") && why.contains("state its `codeHash`"), "{why}");
+
+    let acct: Address = account.parse().unwrap();
+    let allowance = || {
+        let call = trading_abi::allowanceCall { owner: acct, spender: CONDUIT.parse().unwrap() };
+        U256::from_be_slice(&chain.call(&usd, call.abi_encode()))
+    };
+    assert!(allowance().is_zero());
+
+    // the owner's one operation: the old permission out, the mandate of bids in, the conduit's allowance given
+    chain.ok(&["permission", "rotate", "--agent", &cfg, "--old-id", "0x74657331"]);
+    assert_eq!(allowance(), U256::from(300_000_000u64), "the conduit, not Seaport, takes the tokens");
+    let shown = chain.ok(&["permission", "show", "--agent", &cfg]);
+    assert!(shown.contains("ok period") && shown.contains("ok venue") && !shown.contains("DIFF"), "{shown}");
+
+    // stage 1 builds no bid: every order verb says so, and nothing is charged
+    for verb in ["sell", "swap"] {
+        let why = chain.fails(&["order", verb, "--agent", &cfg, "--sell", &usd, "--buy", &collection, "--sell-amount", "20000000", "--buy-amount", "1"]);
+        assert!(why.contains("takes bids at Seaport, which this CLI does not build"), "{verb}: {why}");
+    }
+    assert!(chain.ok(&["permission", "show", "--agent", &cfg]).contains("(spent 0)"), "nothing was registered");
+    // the agent still acts under the mandate
+    chain.ok(&["demo", "--agent", &cfg]);
+
+    // Once the deployments file names the decoder, a config may leave its code hash out...
+    let dep_path = chain.dir.join("deployments.json");
+    let mut dep: Value = serde_json::from_str(&std::fs::read_to_string(&dep_path).unwrap()).unwrap();
+    dep["seaportBidDecoder"] = json!(decoder);
+    std::fs::write(&dep_path, dep.to_string()).unwrap();
+    let shown = chain.ok(&["permission", "show", "--agent", &unpinned]);
+    assert!(shown.contains("ok venue") && !shown.contains("DIFF"), "{shown}");
+    // ...and a revocation from a config that does not hold the venue still finds it: the
+    // owner revokes from wherever the owner is, and the allowance is what stops a bid
+    // Seaport has validated. The config names the token and no venue.
+    let names_the_token = chain.config(
+        "names-the-token.json",
+        &Cfg {
+            permission: "0x706c6e31",
+            account: Some(account.clone()),
+            tokens: json!([{"token": usd, "maxPerOp": "1", "budget": "1", "payees": "anyone"}]),
+            ..base_cfg(&owner, &agent, &counter, until)
+        },
+    );
+    let snapshot = chain.rpc("evm_snapshot", json!([]));
+    chain.ok(&["permission", "revoke", "--agent", &names_the_token, "--id", "0x62696431"]);
+    assert!(allowance().is_zero(), "the conduit's allowance was left standing");
+    chain.fails(&["demo", "--agent", &cfg]);
+    assert_eq!(chain.rpc("evm_revert", json!([snapshot])), json!(true));
+    assert_eq!(allowance(), U256::from(300_000_000u64));
+
+    // revoking with the mandate's own config takes the conduit's allowance back with it
+    chain.ok(&["permission", "revoke", "--agent", &cfg, "--id", "0x62696431"]);
+    assert!(allowance().is_zero());
+    chain.fails(&["demo", "--agent", &cfg]);
+}
+
 mod pull_abi {
     alloy::sol! {
         function pull(address token, address from, address to, uint256 amount) external;
@@ -3602,6 +3782,186 @@ fn the_phone_reads_a_one_inch_config_as_the_decoder_does() {
     let buys_nothing = k::one_inch_config(1800, &[(tokens[0], codeless, U256::from(1u8), U256::from(1u8))]);
     assert!(one_inch_terms(&buys_nothing).is_ok());
     assert!(ask("checkConfig(bytes)", (buys_nothing.clone(),).abi_encode_params()).is_none());
+}
+
+/// The same for the Seaport decoder: what the phone reads from its config
+/// (`seaport_terms`) and what `SeaportBidDecoder` enforces from the same
+/// bytes. The phone shows one number for a collection, the most one item
+/// may cost: the decoder takes a bid at exactly that amount and refuses one
+/// unit more. Two differences are by design and are held here too: the
+/// decoder's `checkConfig` asks for code at every token and asks every
+/// collection whether it is an ERC-721, which a phone cannot see, so the
+/// laptop asks the chain before a mandate is made
+/// (`a_seaport_mandate_is_made_shown_and_revoked`); and the phone refuses a
+/// collection whose highest price is below one unit, which the decoder
+/// takes and under which no bid passes.
+#[test]
+fn the_phone_reads_a_seaport_config_as_the_decoder_does() {
+    use owner_core::kernel as k;
+    use owner_core::review::seaport_terms;
+    let chain = chain_or_skip!("seaport-config");
+    let fixture: Value = serde_json::from_str(
+        &std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/trading-code.json")).unwrap(),
+    )
+    .unwrap();
+    let decoder = seaport_decoder(&chain, &fixture);
+    // a call that may revert: the returned bytes, or nothing
+    let ask = |signature: &str, args: Vec<u8>| -> Option<Vec<u8>> {
+        let mut data = alloy::primitives::keccak256(signature)[..4].to_vec();
+        data.extend(args);
+        let body = json!({"jsonrpc": "2.0", "id": 1, "method": "eth_call", "params": [{"to": decoder, "data": Bytes::from(data).to_string()}, "latest"]});
+        let v: Value = serde_json::from_str(&http_post(&chain.url, &body.to_string())).unwrap();
+        v.get("result").and_then(|r| r.as_str()).map(|r| hex::decode(r.trim_start_matches("0x")).unwrap())
+    };
+    let account: Address = "0x00000000000000000000000000000000000Acc01".to_lowercase().parse().unwrap();
+    // three tokens with code and three collections that say they are ERC-721, as `checkConfig` asks
+    let tokens: Vec<Address> = (1u8..=3).map(Address::repeat_byte).collect();
+    for token in &tokens {
+        chain.rpc("anvil_setCode", json!([token.to_string(), "0x00"]));
+    }
+    let nft = {
+        let code = hex::decode(fixture["mockNftInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap();
+        let at = chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string();
+        chain.rpc("eth_getCode", json!([at, "latest"]))
+    };
+    let collections: Vec<Address> = (0xa1u8..=0xa3).map(Address::repeat_byte).collect();
+    for collection in &collections {
+        chain.rpc("anvil_setCode", json!([collection.to_string(), nft]));
+    }
+
+    let mut rng: u64 = 0x9e37_79b9_7f4a_7c15;
+    let mut next = move |n: u64| {
+        rng ^= rng << 13;
+        rng ^= rng >> 7;
+        rng ^= rng << 17;
+        rng % n
+    };
+    let end = 1_900_000_000u64;
+    let (mut both, mut chain_only, mut neither, mut below_one_unit) = (0, 0, 0, 0);
+    for _ in 0..400 {
+        // a config: mostly within the rules, with a share of what the rules refuse
+        let count = if next(12) == 0 { 0 } else { 1 + next(3) };
+        let pairs: Vec<(Address, Address, U256, U256)> = (0..count)
+            .map(|i| {
+                let token = if next(25) == 0 { Address::ZERO } else { tokens[i as usize] };
+                // a token in the place of a collection, at times: the decoder asks, the phone cannot
+                let collection = match next(25) {
+                    0 => token,
+                    1 => tokens[(i as usize + 1) % 3],
+                    _ => collections[next(3) as usize],
+                };
+                // "at least `minBuy` items for each `perSell`": mostly one item, at times more, at times a price of nothing
+                let min_buy = match next(10) {
+                    0 => U256::ZERO,
+                    1 | 2 => U256::from(2 + next(5)),
+                    _ => U256::from(1u8),
+                };
+                let per_sell = if next(30) == 0 { U256::ZERO } else { U256::from(1 + next(1_000_000)) };
+                (token, collection, min_buy, per_sell)
+            })
+            .collect();
+        let life = if next(15) == 0 { 0 } else { 1 + next(86_400) as u32 };
+        let mut config = k::seaport_config(life, &pairs).to_vec();
+        // and damaged bytes: one changed, the end cut, a word added
+        match next(8) {
+            0 => {
+                let at = next(config.len() as u64) as usize;
+                config[at] ^= 1 << next(8);
+            }
+            1 => config.truncate(config.len() - 1 - next(40) as usize % config.len()),
+            2 => config.extend([0u8; 32]),
+            _ => {}
+        }
+
+        // a bid of `amount` of `token` for one item of `collection`, as the decoder takes an order
+        let judge = |token: Address, collection: Address, amount: U256| {
+            let order = seaport_abi::Order {
+                offerer: account,
+                zone: Address::ZERO,
+                offer: vec![seaport_abi::OfferItem { itemType: 1, token, identifierOrCriteria: U256::ZERO, startAmount: amount, endAmount: amount }],
+                consideration: vec![seaport_abi::ConsiderationItem {
+                    itemType: 2,
+                    token: collection,
+                    identifierOrCriteria: U256::from(5u8),
+                    startAmount: U256::from(1u8),
+                    endAmount: U256::from(1u8),
+                    recipient: account,
+                }],
+                orderType: 0,
+                startTime: U256::ZERO,
+                endTime: U256::from(end),
+                zoneHash: B256::ZERO,
+                salt: U256::from(7u8),
+                conduitKey: CONDUIT_KEY,
+                counter: U256::ZERO,
+            };
+            ask("judge(address,bytes,bytes)", (account, Bytes::from(config.clone()), Bytes::from(order.abi_encode())).abi_encode_params())
+        };
+
+        let on_chain = ask("checkConfig(bytes)", (Bytes::from(config.clone()),).abi_encode_params()).is_some();
+        let terms = match seaport_terms(&config) {
+            Ok(terms) => terms,
+            Err(why) => {
+                if on_chain {
+                    // the phone may refuse more than the decoder: bytes that are not the one
+                    // encoding of their terms, and a collection no bid can be made for
+                    if why.contains("below one unit") {
+                        below_one_unit += 1;
+                    }
+                    chain_only += 1;
+                } else {
+                    neither += 1;
+                }
+                continue;
+            }
+        };
+        // what the decoder refuses and the phone cannot see: a token without code, a collection that is no ERC-721
+        let all_are_what_they_say = terms.bids.iter().all(|b| tokens.contains(&b.0) && collections.contains(&b.1));
+        assert_eq!(on_chain, all_are_what_they_say, "the phone and the decoder differ on more than what a contract is: 0x{}", hex::encode(&config));
+        if !on_chain {
+            neither += 1;
+            continue;
+        }
+        both += 1;
+
+        for (token, collection, most) in &terms.bids {
+            // at the highest price the phone shows: taken, charged in that token, for that long
+            let answer = judge(*token, *collection, *most).unwrap_or_else(|| panic!("a bid at the highest price the phone read is refused: 0x{}", hex::encode(&config)));
+            assert_eq!(answer.len(), 160);
+            assert_eq!(Address::from_slice(&answer[12..32]), *token, "the token charged");
+            assert_eq!(U256::from_be_slice(&answer[32..64]), *most, "the amount charged");
+            assert_eq!(U256::from_be_slice(&answer[64..96]), U256::from(end - u64::from(terms.max_life)), "the lifetime");
+            assert_eq!(U256::from_be_slice(&answer[96..128]), U256::from(end));
+            // and one unit more is refused
+            if let Some(more) = most.checked_add(U256::from(1u8)) {
+                assert!(judge(*token, *collection, more).is_none(), "a bid above the highest price the phone read passes: 0x{}", hex::encode(&config));
+            }
+        }
+        // a token and a collection the phone did not read together are not bid for, at any price
+        for token in &tokens {
+            for collection in &collections {
+                if !terms.bids.iter().any(|b| b.0 == *token && b.1 == *collection) {
+                    assert!(judge(*token, *collection, U256::from(1u8)).is_none(), "a bid the phone did not read passes: 0x{}", hex::encode(&config));
+                }
+            }
+        }
+    }
+    // the generator reaches all the kinds
+    assert!(
+        both >= 100 && below_one_unit >= 5 && neither >= 50,
+        "accepted by both {both}, by the decoder only {chain_only} ({below_one_unit} for a price below one unit), by neither {neither}"
+    );
+    eprintln!("configs: {both} accepted by both, {chain_only} by the decoder only, {neither} by neither");
+
+    // The differences by design. A token in the place of a collection: the phone reads the
+    // bytes, the decoder's `checkConfig` asks the contract and refuses.
+    let no_collection = k::seaport_config(1800, &[(tokens[0], tokens[1], U256::from(1u8), U256::from(1u8))]);
+    assert!(seaport_terms(&no_collection).is_ok());
+    assert!(ask("checkConfig(bytes)", (no_collection.clone(),).abi_encode_params()).is_none());
+    // A price below one unit: the decoder takes the config, and no bid passes under it.
+    let nothing = k::seaport_config(1800, &[(tokens[0], collections[0], U256::from(2u8), U256::from(1u8))]);
+    assert!(seaport_terms(&nothing).is_err());
+    assert!(ask("checkConfig(bytes)", (nothing.clone(),).abi_encode_params()).is_some());
 }
 
 /// The same for the swap decoder: what the phone reads from its config

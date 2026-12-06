@@ -245,6 +245,7 @@ impl Session {
             VenueKind::Uniswap => {}
             VenueKind::Rules => bail!("the venue {} takes calls, not swaps: `order call`", v.decoder),
             VenueKind::Cowswap | VenueKind::OneInch => bail!("the venue {} takes orders, not swaps: `order sell`", v.decoder),
+            VenueKind::Seaport => bail!("the venue {} takes bids at Seaport, which this CLI does not build: an agent builds the order with its own tooling and registers it under the mandate", v.decoder),
         }
         let config = v.config()?;
         self.check_sale(v, on, "swap", sell_token, buy_token, sell_amount, buy_amount).await?;
@@ -367,6 +368,7 @@ impl Session {
         match v.kind {
             VenueKind::Uniswap => bail!("the venue {} takes swaps, not orders: `order swap`", v.decoder),
             VenueKind::Rules => bail!("the venue {} takes calls, not orders: `order call`", v.decoder),
+            VenueKind::Seaport => bail!("the venue {} takes bids at Seaport, which this CLI does not build: an agent builds the order with its own tooling and registers it under the mandate", v.decoder),
             VenueKind::Cowswap | VenueKind::OneInch => {}
         }
         self.check_sale(v, on, "order", sell_token, buy_token, sell_amount, buy_amount).await?;
@@ -432,6 +434,7 @@ impl Session {
             }
             VenueKind::Uniswap => bail!("the venue {} takes swaps, not orders: `order swap`", v.decoder),
             VenueKind::Rules => bail!("the venue {} takes calls, not orders: `order call`", v.decoder),
+            VenueKind::Seaport => bail!("the venue {} takes bids at Seaport, which this CLI does not build: an agent builds the order with its own tooling and registers it under the mandate", v.decoder),
         };
         eprintln!("order:          sell {sell_amount} of {sell_token} for at least {buy_amount} of {buy_token}, until {valid_to}");
 

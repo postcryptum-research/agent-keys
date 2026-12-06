@@ -298,6 +298,27 @@ signed, listing the marked arguments [the owner's report of the run]. The
 left cannot be a predecessor. The transactions are on
 [`docs/REDEPLOY.md`](../../docs/REDEPLOY.md#moving-permissions-to-the-policy-of-2026-12-03-2026-12-05).
 
+### Bids at Seaport (version 0.4.11, core 0.3.12)
+
+The build reads a mandate of bids at Seaport
+([#322](https://github.com/postcryptum-research/agent-keys/issues/322)):
+the decoder `0x713165a6157a4B2952A775A9D1C9948D9a703128` on Base Sepolia
+and Sepolia is a venue it knows by address and code, where the builds
+before it refused a mandate that named it.
+
+- The rows are a bid's own: "Bids at", "Items go to: this account only",
+  "May bid: for one item of the collection …: at most … for it" for each
+  collection, the bids' longest life, when a bid is charged, who may fill
+  it, and the conduit that takes the tokens.
+- **A bid can outlive its mandate**, and the phone says so in bold and as
+  a warning, so the verdict is one with warnings: a bid Seaport has
+  validated is filled without asking the account again until it ends;
+  removing the mandate does not stop it, taking the allowance back does.
+- A collection whose highest price is below one unit of the token is
+  refused: no bid could be made for it.
+
+No run of this build on a phone is recorded here yet.
+
 ### A chain whose gas token is not ether (versions 0.4.5 to 0.4.7)
 
 The build knows Arc testnet (chain 5042002), where the gas token is USDC,

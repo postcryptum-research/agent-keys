@@ -1550,15 +1550,18 @@ fork of Base Sepolia, `SeaportRealTest`]:
   Seaport fills it without asking the account, until the order's end.
   Removing the mandate does not stop such an order. Cancelling at Seaport
   (`cancel`, or `incrementCounter` for every order of the account) does,
-  and so does taking the allowance back. The CLI has no Seaport venue kind
-  yet, and `permission revoke` takes back only the allowances of venues
-  whose terms a config holds, so until it has one the owner does this by
-  hand: a root operation (`op send --root --target <token> --data
-  <approve(spender, 0)>`) for each token a listed pair pays, where the
-  spender is the decoder's `spender()` (the conduit of its `conduitKey`, or
-  Seaport itself when the key is zero). What a validated order can take is
-  still its own price, once, before its end [V
-  `test_seaport_aValidatedOrderIsNotAskedAgain`,
+  and so does taking the allowance back. `permission revoke` takes it back
+  with the mandate, for a venue of kind `seaport` as for every other: the
+  allowance of each token a listed pair pays, to the decoder's `spender()`
+  (the conduit of its `conduitKey`, or Seaport itself when the key is
+  zero) [V `a_seaport_mandate_is_made_shown_and_revoked`, among the CLI's
+  local-chain tests]. It does not call `incrementCounter`: that cancels
+  every order of the account at Seaport, also those this mandate did not
+  make, and is a separate act of the owner
+  ([#322](https://github.com/postcryptum-research/agent-keys/issues/322)).
+  The phone says so where it shows the mandate, in bold and as a warning.
+  What a validated order can take is still its own price, once, before its
+  end [V `test_seaport_aValidatedOrderIsNotAskedAgain`,
   `test_seaport_theOwnerCancelsAtSeaport`].
 - **The allowance to a conduit** is an allowance to whoever the conduit's
   owner opens it to: an open channel can move any token approved to the
@@ -1569,13 +1572,15 @@ fork of Base Sepolia, `SeaportRealTest`]:
   "the item 5" is five units of it [V
   `test_real_aTokenListedAsACollectionIsPaidInItsUnits`]. The collections
   are the owner's list, and `checkConfig` asks each whether it is an
-  ERC-721; but nothing calls `checkConfig` for this venue today: not
-  `judge`, not the policy's install, and no path of the CLI or the phone,
-  which do not know the venue yet. A mandate built by hand with a token
-  listed as a collection pays the price for "the item N" as N units of
-  it. Until the CLI and the phone ask `checkConfig` when they learn the
-  venue, that check is the owner's, before installing the terms [I: read
-  from the source; the CLI's and the phone's venue kinds name no Seaport].
+  ERC-721. Neither `judge` nor the policy's install calls `checkConfig`:
+  the CLI does, for a venue of kind `seaport`, before a mandate is made of
+  the terms, and refuses a collection that does not say it is an ERC-721
+  [V `a_seaport_mandate_is_made_shown_and_revoked`]. The phone cannot ask
+  the chain; it reads the terms from the bytes the laptop sends
+  [V `the_phone_reads_a_seaport_config_as_the_decoder_does`]. A mandate
+  built by hand, past the CLI, with a token listed as a collection pays
+  the price for "the item N" as N units of it: there the check is the
+  owner's, before installing the terms.
 - **Fees are the agent's to write.** Up to seven further recipients, any
   addresses, with any amounts that together stay within the offered amount
   (the table above): a fee may be the whole price, paid to anyone. That is

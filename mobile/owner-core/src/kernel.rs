@@ -184,6 +184,16 @@ pub fn one_inch_config(max_life: u32, pairs: &[(Address, Address, U256, U256)]) 
     (max_life, pairs.to_vec()).abi_encode().into()
 }
 
+/// A Seaport venue's config, as `SeaportBidDecoder` reads it:
+/// `abi.encode((uint32 maxLife, (address sellToken, address buyToken,
+/// uint256 minBuy, uint256 perSell)[] pairs))`, the encoding of a 1inch
+/// venue's. A pair's sold token is the token paid, its bought token the
+/// collection, and its price reads "at least `minBuy` items for each
+/// `perSell` of the token": one item for at most `perSell / minBuy`.
+pub fn seaport_config(max_life: u32, pairs: &[(Address, Address, U256, U256)]) -> Bytes {
+    (max_life, pairs.to_vec()).abi_encode().into()
+}
+
 /// A swap venue's config, as `SwapRouter02Decoder` reads it:
 /// `abi.encode(((address sellToken, address buyToken, uint256 minBuy,
 /// uint256 perSell)[] pairs))`: a struct of one list.

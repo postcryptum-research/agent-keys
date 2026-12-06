@@ -441,6 +441,7 @@ impl Session {
                 let what = match v.kind {
                     VenueKind::Rules => "no function or more than eight, a function twice, more than sixteen words, a rule it does not know, two charged words, or a charged token address without code",
                     VenueKind::Cowswap | VenueKind::OneInch | VenueKind::Uniswap => "a pair without two tokens or a price, a pair twice, no order lifetime, or a token address without code",
+                    VenueKind::Seaport => "a pair without a token, a collection or a price, a pair twice, no order lifetime, a token address without code, or a collection that does not say it is an ERC-721",
                 };
                 bail!("the venue decoder {} refuses this config's terms for it (`checkConfig`): {what} ({e})", v.decoder);
             }
@@ -454,7 +455,7 @@ impl Session {
                     // a venue of swaps signs nothing: it has no domain
                     domain: match v.kind {
                         VenueKind::Uniswap | VenueKind::Rules => B256::ZERO,
-                        VenueKind::Cowswap | VenueKind::OneInch => d.domainSeparator().call().await.with_context(|| ctx("domainSeparator"))?,
+                        VenueKind::Cowswap | VenueKind::OneInch | VenueKind::Seaport => d.domainSeparator().call().await.with_context(|| ctx("domainSeparator"))?,
                     },
                 },
             );
@@ -1799,6 +1800,7 @@ impl Session {
         decoders.extend(self.dep.cow_swap_decoder);
         decoders.extend(self.dep.one_inch_limit_order_decoder);
         decoders.extend(self.dep.swap_router02_decoder);
+        decoders.extend(self.dep.seaport_bid_decoder);
         decoders.sort();
         decoders.dedup();
         let mut calls = Vec::new();
@@ -2718,7 +2720,7 @@ mod tests {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let names = [
             "agentPolicy", "p256Validator", "p256RecoveryValidator", "p256Signer", "safeNonceAssert", "whitelistPaymaster", "demoCounter", "cowSwapDecoder",
-            "oneInchLimitOrderDecoder",
+            "oneInchLimitOrderDecoder", "seaportBidDecoder",
         ];
         let mut checked = 0;
         for name in ["agent.base-sepolia.json", "agent.enclave.base-sepolia.json", "agent.tropic01.base-sepolia.json", "agent.window-demo.base-sepolia.json", "agent.x402.base-sepolia.json"] {

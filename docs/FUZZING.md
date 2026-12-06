@@ -322,6 +322,33 @@ difference is by design: the decoder's `checkConfig` asks for code at every
 token, which a phone cannot see, so the CLI asks the chain before a mandate
 is made (`one_inch_orders_under_a_mandate` holds that it does).
 
+**The same for bids at Seaport.**
+`the_phone_reads_a_seaport_config_as_the_decoder_does` puts 400 configs
+from a seed to the phone's reader (`seaport_terms`) and to
+`SeaportBidDecoder` on a local chain, with Seaport as far as the decoder
+reads it: 117 are accepted by both, 31 by the decoder only, 252 by
+neither. The phone shows one number for a collection, the most one item
+may cost. For each config both accept, a bid at exactly that amount passes
+with the token, the amount and the lifetime the phone read, a bid of one
+unit more does not, and a token and a collection the phone did not read
+together are not bid for. Two differences are by design: `checkConfig`
+asks for code at every token and asks every collection whether it is an
+ERC-721, which the CLI asks the chain for
+(`a_seaport_mandate_is_made_shown_and_revoked`); and the phone refuses a
+collection whose highest price is below one unit of the token, which the
+decoder takes and under which no bid passes.
+
+Each rule of the Seaport kind was broken once on purpose and a test caught
+it, ten breaks [V 2026-12-06]. In the phone's review: the price shown as
+`perSell`, not `perSell / minBuy`; a price below one unit shown, not
+refused; a token the mandate does not limit let through; a token with a
+payee list let through; the warning that a bid outlives its mandate not
+raised; Seaport itself named as who takes the tokens; the price shown one
+unit above what the decoder takes. In the CLI: an `appData` taken for a
+Seaport venue; no lifetime asked of one; and a revocation from a config
+that does not hold the venue not looking at Seaport's decoder, which
+leaves the conduit's allowance standing.
+
 ```sh
 cd signer
 cargo test -p agent-signer --features insecure-software-keys --test anvil_cli one_inch -- --nocapture
