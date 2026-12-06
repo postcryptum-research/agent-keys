@@ -1049,7 +1049,7 @@ found that the two sides read differently.
 ## The hybrid test (an experiment)
 
 `experimental/hybrid/` is outside the deployable contracts and keeps its
-own record: fifty-four tests, five of them fuzzed (arbitrary bytes as a
+own record: fifty-five tests, five of them fuzzed (arbitrary bytes as a
 signature are refused without a revert; a flipped bit of a signature
 refuses; a flipped bit of an ML-DSA-65 key or signature is refused by two
 verifiers alike; a flipped bit of a hash-based key or signature, and any

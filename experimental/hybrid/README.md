@@ -143,9 +143,34 @@ the call named, on the Osaka rules the folder builds for.
 - **The key travels in every signature**, since the account stores only
   its hash: 1,952 bytes with ML-DSA-65, 32 with the hash-based scheme.
 
+### One account, two second schemes
+
+Each module instance has its own second check. So one account can have the
+owner's and the recovery pair on one scheme and the agent's on another, and
+the migration installs the three as it installs any `[V 2026-12-06,
+test_split_theOwnerOnMlDsa65AndTheAgentOnTheHashBasedScheme]`.
+
+| The owner and the recovery on ML-DSA-65, the agent on the hash-based scheme | |
+|---|---|
+| Moving the account of three keys, one operation | 8,317,465 gas |
+| An owner's operation | 3,816,853 gas |
+| An agent's operation under its mandate | 527,814 gas |
+
+- **The dear check falls on the key that signs seldom**, and the cheap one
+  on the key that signs every operation.
+- **The owner's second key is of the scheme a hardware key store offers.**
+  The agent's is of the scheme no secure chip found signs: it would be held
+  in software, beside the chip that holds the agent's P-256 key `[I]`. The
+  pair still needs both, so the chip's key stays the guard today; the
+  second key answers only the day P-256 is broken.
+- **Each key is refused by the other's module**: the agent's hash-based key
+  on the owner's validator, the owner's ML-DSA-65 key on the agent's
+  signer.
+- Whether a split is the transitional scheme is not decided here.
+
 ## What the tests show
 
-`forge test` in this folder: 54 tests [V 2026-12-05].
+`forge test` in this folder: 55 tests [V 2026-12-06].
 
 - **The migration.** An account with an owner key, a recovery key and an
   agent under a mandate, all on P-256, is moved to the hybrid by one
