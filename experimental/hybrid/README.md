@@ -374,8 +374,12 @@ The tests that seal need a Secure Enclave, and no CI runner has one:
 `secure-enclave,seal`) and `a_sealed_second_key_signs_an_agents_operations`
 (the CLI's local-chain tests, features
 `insecure-software-keys,hybrid-experimental,secure-enclave`), both with
-`-- --ignored` on a Mac with an enclave, unlocked. CI builds and lints the
-sealing on macOS.
+`-- --ignored` on a Mac with an enclave, unlocked. Both pass `[V 2026-12-06:
+run on an Apple M1, macOS 27.2.1, at
+`f29ab2811fa95091fc9c2b5ac7b16a5c23657565`]`: a secret sealed and opened as
+it was; and `key second`, the pair installed on a local chain, two of the
+agent's operations signed with the key the enclave opened. CI builds and
+lints the sealing on macOS.
 
 ```sh
 cd signer
