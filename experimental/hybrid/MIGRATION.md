@@ -1,7 +1,9 @@
 # Moving an existing account to the hybrid
 
 **An experiment**, like everything in this folder ([`README.md`](README.md)):
-deployed nowhere, installed by no regular build of a tool, not audited. The second scheme in
+on a test network only as an experiment's deployment
+([`deployments/`](deployments/README.md)), installed by no regular build of
+a tool, not audited. The second scheme in
 the tests of this page is a stand-in; one test runs the migration with a
 real one, ML-DSA-65.
 

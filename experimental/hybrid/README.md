@@ -1,7 +1,9 @@
 # The hybrid test: P-256 and one more signature
 
-**An experiment.** It is deployed nowhere by this project, it is in no
-deployments file, and no regular build of a command or an app installs it:
+**An experiment.** It is on no mainnet. On Base Sepolia its modules are
+deployed for a live run, recorded under its own name
+([`deployments/`](deployments/README.md)) and in none of the project's
+deployments files; no regular build of a command or an app installs it:
 one test build of the CLI does, on a local chain
 (["In the CLI"](#in-the-cli-an-agent-with-two-keys)). Nothing here is audited.
 It is the first step of what [`docs/POST_QUANTUM.md`](../../docs/POST_QUANTUM.md)
@@ -309,7 +311,8 @@ local-chain tests]`.
   "leansphincs", "sealed": "<file>"}`, the file `key second` made (below),
   or in a test build `"software": "0x…"`; and the deployments file names
   the signer module for the scheme, `hybridSignerLeanSphincs`. No
-  deployments file of a network names one: the modules are on no network.
+  deployments file of the project names one; the experiment's own record
+  names those on Base Sepolia ([`deployments/`](deployments/README.md)).
 - **The owner installs the pair on an existing account** (`permission add`
   or `rotate`, with `account` pinned). The second key signs the module's
   install digest first, and the module installs nothing without it; so the
