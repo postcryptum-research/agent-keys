@@ -432,8 +432,20 @@ by a test of the CLI: Kernel's install nonce at the root's install, which
 matters only for a validator the account had before; the experiment's own
 test holds it (`test_back_changeRootValidatorAloneDoesNotReturnToAValidatorTheAccountHad`).
 
-Not built: the recovery's operations with its pair (taking the account
-back); the way back or on to another scheme from the CLI; the split into
+**The owner's pair lost** `[V 2026-12-06,
+the_recovery_pair_takes_the_account_back]`: `owner recover` has the
+recovery pair make itself root, signed by both its keys under its own
+nonce key; then `owner hybrid --as-recovery`, from a config naming the new
+device's owner key and owner second key, has the recovery pair as root
+take the lost pair off and install the new one on the owner's hybrid
+validator, at Kernel's install nonce, as root. A recovery second key that
+is not the installed one is refused before anything is signed, and the
+lost owner's config moves nothing after. Four rules broken on purpose,
+each caught: the recovery's operation under the P-256 recovery's nonce
+key; signed by its P-256 key alone; the handover without taking the lost
+pair off; the recovery pair's keys not compared before signing.
+
+Not built: the way back or on to another scheme from the CLI; the split into
 one operation (here two, in the table's order, which MIGRATION.md allows);
 a message signed for the account (an order, an x402 payment), which the
 CLI refuses under such a permission; a bundler in the path (the test
