@@ -87,6 +87,23 @@ contract LeanSphincsTest is Test {
         assertEq(keccak256(signature), keccak256(vm.parseBytes(_field(file, "output"))), "the same 7740 bytes");
     }
 
+    // --- a signer outside the EVM ---
+
+    /// A key and a signature made outside the EVM, by the signer in Rust (`signer/`), of the seed
+    /// of bytes 1 to 32: the check accepts the signature and refuses it for another message, and
+    /// the two files are byte for byte what the tests' signer makes of the same seed and message.
+    function test_aSignatureMadeOutsideTheEvmIsAccepted() public view {
+        bytes32 seed = 0x0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20;
+        bytes32 message = keccak256("a message signed outside the EVM");
+        bytes memory publicKey = vm.parseBytes(vm.trim(vm.readFile("test/vectors/leansphincs/outside.pub")));
+        bytes memory signature = vm.parseBytes(vm.trim(vm.readFile("test/vectors/leansphincs/outside.sig")));
+
+        assertTrue(check.verify(message, publicKey, signature), "the check accepts it");
+        assertFalse(check.verify(keccak256("another message"), publicKey, signature), "another message");
+        assertEq(bytes32(publicKey), signer.publicKey(seed), "the same key");
+        assertEq(keccak256(signature), keccak256(signer.sign(seed, message)), "the same 7740 bytes");
+    }
+
     // --- the check's own rules ---
 
     function _knownAnswer() internal view returns (bytes32 message, bytes memory publicKey, bytes memory signature) {

@@ -32,6 +32,7 @@ of an audit (house rules 3 and 9). The contracts here are none of that.
 | `test/vectors/mldsa65/`, `script/mldsa65-vectors.sh` | the ML-DSA-65 keys and signatures the tests read, made by a standard signer, and the script that makes them again |
 | `test/LeanSphincs.t.sol`, `test/LeanSphincsAccount.t.sol` | the tests with the hash-based scheme: the specification's vectors, the check's rules, and an account the whole way |
 | `test/LeanSphincsSigner.sol` | the tests' own signer of the hash-based scheme, run inside the EVM; test code, held to the specification's known answers |
+| `signer/` | **a signer of the hash-based scheme outside the EVM**, in Rust: key generation and signing, held to the same known answers; `test/vectors/leansphincs/` is a key and a signature it made |
 
 ## The mechanism
 
@@ -114,6 +115,15 @@ its only hash is Keccak-256, a key is 32 bytes and a signature 7,740.
   byte: the same key from the known seed, and the same 7,740 bytes for the
   known message, which an independent implementation also produced. It is
   test code: the secret is its argument.
+- **A signer outside the EVM** is in [`signer/`](signer/src/lib.rs), in
+  Rust: the same key generation and signing, written here from the same
+  definition, with one dependency, the Keccak crate this repository already
+  uses. It gives every known answer of the specification's vectors byte for
+  byte (two keys, three signatures) and refuses their four inputs of a wrong
+  length `[V 2026-12-06, `cargo test` in `signer/`]`. The check on chain
+  accepts a signature it made, and the tests' signer makes the same bytes of
+  the same seed and message. It takes the seed as bytes and stores nothing:
+  where a seed is kept is not built.
 - **A key is for at most 2^30 signatures**, and nothing in the scheme counts
   them `[V the module's README]`.
 
@@ -200,7 +210,7 @@ test_split_theOwnerOnMlDsa65AndTheAgentOnTheHashBasedScheme]`.
 
 ## What the tests show
 
-`forge test` in this folder: 56 tests, and one more that only writes files for the trace below and is skipped [V 2026-12-06].
+`forge test` in this folder: 57 tests, and one more that only writes files for the trace below and is skipped; `cargo test` in `signer/`: 3 tests [V 2026-12-06].
 
 - **The migration.** An account with an owner key, a recovery key and an
   agent under a mandate, all on P-256, is moved to the hybrid by one
@@ -309,9 +319,10 @@ already bounds.
   is of a test message, made by a small program. No key store signs an
   operation here, the pair's two keys were not made in one, and no tool
   holds a second key.
-- **A signer of the hash-based scheme outside the tests**, and how long a
-  real device takes to sign it. The tests' signer runs in the EVM and takes
-  the secret as an argument.
+- **Where the hash-based key is kept.** The signer in `signer/` takes the
+  seed as bytes. We know of no secure chip that signs this scheme, so the
+  seed would be a program's secret, at best sealed by the machine's chip
+  while it rests; that is not built, and no tool calls the signer.
 - **The draft's scheme may change.** The check follows the commit the draft
   pins today; the design effort for the scheme holds no accepted one. The
   repository that defined it removed it from its main branch on 2026-12-04,
