@@ -38,6 +38,9 @@ pub struct Deployments {
     /// The chain's decoder of swaps at Uniswap's SwapRouter02, where that router is.
     #[serde(default)]
     pub swap_router02_decoder: Option<Address>,
+    /// The chain's decoder of bids at Seaport, where Seaport is.
+    #[serde(default)]
+    pub seaport_bid_decoder: Option<Address>,
     /// Present once `Deploy.s.sol` has deployed the paymaster for this chain.
     #[serde(default)]
     pub whitelist_paymaster: Option<Address>,
@@ -291,7 +294,7 @@ pub struct TokenIdEntry {
 pub struct VenueEntry {
     pub kind: VenueKind,
     /// The venue's decoder (`CowSwapDecoder`, `OneInchLimitOrderDecoder`,
-    /// `SwapRouter02Decoder`), as deployed.
+    /// `SwapRouter02Decoder`, `SeaportBidDecoder`), as deployed.
     pub decoder: Address,
     /// The decoder's code hash. Absent, the CLI pins what the chain has
     /// there now; present, the chain must agree.
@@ -305,7 +308,9 @@ pub struct VenueEntry {
     #[serde(default)]
     pub max_life: u32,
     /// The pairs the agent may trade, with their lowest prices. A venue of
-    /// rules has none.
+    /// rules has none. At Seaport a pair is a bid the agent may make: its
+    /// `sellToken` is the token paid, its `buyToken` the collection, and one
+    /// item costs at most `perSell / minBuy`.
     #[serde(default)]
     pub pairs: Vec<PairEntry>,
     /// `rules` only: the functions the agent may call at the venue, each
@@ -356,6 +361,10 @@ pub enum VenueKind {
     /// held to a rule (`CallRulesDecoder`). One decoder a contract: the
     /// deployments file names none, and the config states its `codeHash`.
     Rules,
+    /// Bids at Seaport, each an amount of one token for one item of a
+    /// listed collection (`SeaportBidDecoder`). The mandate can be made,
+    /// reviewed and revoked here; the CLI builds no bid (#322).
+    Seaport,
 }
 
 impl VenueKind {
@@ -365,6 +374,7 @@ impl VenueKind {
             VenueKind::Cowswap => "cowSwapDecoder",
             VenueKind::OneInch => "oneInchLimitOrderDecoder",
             VenueKind::Uniswap => "swapRouter02Decoder",
+            VenueKind::Seaport => "seaportBidDecoder",
             // one decoder a contract: no key names them
             VenueKind::Rules => "no key: a decoder of rules is named by its `codeHash`",
         }
@@ -409,7 +419,7 @@ impl VenueEntry {
             (VenueKind::Rules, _) => {
                 anyhow::bail!("the venue of rules {} names `pairs`, a `maxLife` or an `appData`: it has `functions` and none of those", self.decoder)
             }
-            (VenueKind::Cowswap | VenueKind::OneInch, _) if self.max_life == 0 => {
+            (VenueKind::Cowswap | VenueKind::OneInch | VenueKind::Seaport, _) if self.max_life == 0 => {
                 anyhow::bail!("the venue {} names no `maxLife`: the longest an order may live, in seconds", self.decoder)
             }
             (VenueKind::Uniswap, None) if self.max_life == 0 => Ok(owner_core::kernel::swap_config(&pairs)),
@@ -420,6 +430,8 @@ impl VenueEntry {
             (VenueKind::Cowswap, None) => anyhow::bail!("the CoW Swap venue {} names no `appData`: the one `appData` its orders carry", self.decoder),
             (VenueKind::OneInch, None) => Ok(owner_core::kernel::one_inch_config(self.max_life, &pairs)),
             (VenueKind::OneInch, Some(_)) => anyhow::bail!("the 1inch venue {} names an `appData`: a 1inch order has none", self.decoder),
+            (VenueKind::Seaport, None) => Ok(owner_core::kernel::seaport_config(self.max_life, &pairs)),
+            (VenueKind::Seaport, Some(_)) => anyhow::bail!("the Seaport venue {} names an `appData`: a bid at Seaport has none", self.decoder),
         }
     }
 
@@ -429,6 +441,7 @@ impl VenueEntry {
             VenueKind::Cowswap => dep.cow_swap_decoder,
             VenueKind::OneInch => dep.one_inch_limit_order_decoder,
             VenueKind::Uniswap => dep.swap_router02_decoder,
+            VenueKind::Seaport => dep.seaport_bid_decoder,
             VenueKind::Rules => None,
         }
     }
@@ -1200,6 +1213,11 @@ mod payee_tests {
         assert_eq!(limit.config().unwrap(), owner_core::kernel::one_inch_config(600, &pairs));
         // the two encodings are not each other's
         assert_ne!(cow.config().unwrap(), limit.config().unwrap());
+        // a venue of bids at Seaport: a key of its own, the encoding of a 1inch venue's terms, no `appData`
+        let bids = venue("seaport", false).unwrap();
+        assert_eq!(bids.kind.deployments_key(), "seaportBidDecoder");
+        assert_eq!(bids.config().unwrap(), owner_core::kernel::seaport_config(600, &pairs));
+        assert!(venue("seaport", true).unwrap().config().unwrap_err().to_string().contains("a bid at Seaport has none"));
         let refused = venue("cowswap", false).unwrap().config().unwrap_err().to_string();
         assert!(refused.contains("names no `appData`"), "{refused}");
         let refused = venue("1inch", true).unwrap().config().unwrap_err().to_string();

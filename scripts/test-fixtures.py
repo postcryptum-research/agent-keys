@@ -56,6 +56,10 @@ CREATION = {
         "swapRouterStandInInitCode": "SwapRouter02.t.sol/SwapRouterStandIn",
         "callRulesDecoderInitCode": "CallRulesDecoder.sol/CallRulesDecoder",
         "poolStandInInitCode": "CallRules.t.sol/PoolStandIn",
+        "seaportBidDecoderInitCode": "SeaportBidDecoder.sol/SeaportBidDecoder",
+        "seaportReadsStandInInitCode": "SeaportBidDecoder.t.sol/SeaportReadsStandIn",
+        "conduitControllerStandInInitCode": "SeaportBidDecoder.t.sol/ConduitControllerStandIn",
+        "mockNftInitCode": "SeaportTrading.t.sol/MockNft",
     },
 }
 

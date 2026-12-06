@@ -194,6 +194,9 @@ pub enum VenueKind {
     /// `CallRulesDecoder`: calls the account makes itself at one contract,
     /// each argument word held to a rule the owner wrote.
     CallRules,
+    /// `SeaportBidDecoder`: a bid at Seaport, an amount of one token offered
+    /// for one item of a collection, filled by whoever holds such an item.
+    SeaportBid,
 }
 
 impl VenueKind {
@@ -204,6 +207,7 @@ impl VenueKind {
             VenueKind::CowSwap | VenueKind::OneInchLimitOrder => "orders",
             VenueKind::SwapRouter02 => "swaps",
             VenueKind::CallRules => "calls",
+            VenueKind::SeaportBid => "bids",
         }
     }
 
@@ -214,6 +218,7 @@ impl VenueKind {
             VenueKind::CowSwap | VenueKind::OneInchLimitOrder => "where it could sign any order",
             VenueKind::SwapRouter02 => "where it could swap at any price and send what it buys to anyone",
             VenueKind::CallRules => "where it could make any call, past the rule for each argument",
+            VenueKind::SeaportBid => "where it could fill, validate or cancel any order",
         }
     }
 }
@@ -1721,6 +1726,38 @@ pub fn one_inch_terms(config: &[u8]) -> Result<OneInchTerms, String> {
     Ok(OneInchTerms { max_life, pairs })
 }
 
+/// The terms of a `SeaportBidDecoder` config: what the agent may bid for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SeaportTerms {
+    /// The longest a bid may live, seconds.
+    pub max_life: u32,
+    /// `(the token paid, the collection, the most one item may cost)`, the
+    /// price in the token's base units.
+    pub bids: Vec<(Address, Address, U256)>,
+}
+
+/// Reads a `SeaportBidDecoder` config, or says what is wrong with it, under
+/// the same rule as `cow_terms`. The bytes are those of a 1inch venue's
+/// config and the list is held to the same rules; what differs is what a
+/// pair says. Its sold token is the token paid, its bought token the
+/// collection, and the decoder takes a bid of `offered` for one item when
+/// `perSell >= offered * minBuy`: at most `perSell / minBuy`, rounded down.
+/// A pair whose highest price is below one unit allows no bid; the decoder
+/// takes such a config and this refuses it. The decoder's `checkConfig`
+/// also asks each collection whether it is an ERC-721, which the phone
+/// cannot see: the laptop asks the chain.
+pub fn seaport_terms(config: &[u8]) -> Result<SeaportTerms, String> {
+    let OneInchTerms { max_life, pairs } = one_inch_terms(config)?;
+    let mut bids = Vec::with_capacity(pairs.len());
+    for (token, collection, min_buy, per_sell) in pairs {
+        match per_sell.checked_div(min_buy) {
+            Some(most) if !most.is_zero() => bids.push((token, collection, most)),
+            _ => return Err("has a collection whose highest price is below one unit of the token: no bid could be made for it".into()),
+        }
+    }
+    Ok(SeaportTerms { max_life, bids })
+}
+
 /// The terms of a `SwapRouter02Decoder` config: the pairs alone. A swap is
 /// made at once, so there is no lifetime to bound.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1935,6 +1972,54 @@ fn shape_rows(b: &mut Builder<'_>, s: usize, shapes: &[(Address, B256)], selecto
     Ok(())
 }
 
+/// A venue of bids at Seaport (issue #322): what the agent may bid for and
+/// the most it may pay, and what is Seaport's own. A bid's token is one the
+/// mandate limits, as a sold token is at the other venues.
+fn seaport_rows(
+    b: &mut Builder<'_>,
+    s: usize,
+    venue: &Venue,
+    decoder: &Address,
+    terms: &SeaportTerms,
+    capped: &[(Address, U256)],
+    listed: &[Address],
+) -> Result<(), String> {
+    b.not_withdrawn("venue decoder", *decoder)?;
+    b.row(s, "Bids at", format!("{} (decoder {} verified in this build)", venue.name, decoder.to_checksum(None)));
+    b.row(s, "Items go to", "this account only");
+    for (token, collection, most) in &terms.bids {
+        let Some((_, budget)) = capped.iter().find(|c| c.0 == *token) else {
+            return Err(format!("the config for {} pays in a token this mandate does not limit; refused", venue.name));
+        };
+        if listed.contains(token) {
+            return Err(format!(
+                "the config for {} pays in a token whose payees this mandate lists; what is paid goes to whoever fills the bid; refused",
+                venue.name
+            ));
+        }
+        b.sold.push((*token, venue.spender, *budget, venue.name.clone(), venue.kind.noun()));
+        b.row(s, "May bid", format!("for one item of the collection {}: at most {} for it", b.name(*collection), b.token_amount(*token, *most)));
+    }
+    b.row(s, "Price", "not above the highest price above; below it the agent picks. At worst it pays all its budgets allow at the highest price");
+    b.row(
+        s,
+        "Bids live",
+        if terms.max_life % 60 == 0 { format!("at most {} minutes", terms.max_life / 60) } else { format!("at most {} seconds", terms.max_life) },
+    );
+    b.row(s, "A bid is charged", "to the budget when it is registered, filled or not; the charge is not given back, it returns when budgets renew");
+    b.row(s, "A bid is", "filled whole, once, or not at all; whatever else it asks for is in the token paid and comes out of its price");
+    b.row(s, "Filled by", "anyone who holds an item of the collection; where the bid names no item, the one who fills it picks which");
+    b.row(s, "Tokens are taken by", b.name(venue.spender));
+    b.row(s, "The conduit", "moves tokens for whoever its owner opens it to; it can take no more than this account approves to it");
+    b.bold(
+        s,
+        "Stopping a bid",
+        format!("a bid {} has validated is filled without asking this account again, until the bid ends: removing this mandate does not stop it; taking the allowance back does", venue.name),
+    );
+    b.warnings.push(format!("a bid at {} can outlive this mandate: taking the allowance back stops it", venue.name));
+    Ok(())
+}
+
 /// The venues of a trading mandate (issue #80), in the order of what can
 /// hurt most. A venue is shown only when the build knows its decoder by
 /// address and code, the laptop sent the config the mandate's hash names,
@@ -1981,6 +2066,12 @@ fn venue_rows(
             VenueKind::CallRules => {
                 let terms = rules_terms(config).map_err(refused)?;
                 rules_rows(b, s, &venue, decoder, &terms, capped, listed)?;
+                continue;
+            }
+            // not a sale: a token paid for an item, in rows of their own
+            VenueKind::SeaportBid => {
+                let terms = seaport_terms(config).map_err(refused)?;
+                seaport_rows(b, s, &venue, decoder, &terms, capped, listed)?;
                 continue;
             }
         };
@@ -2913,6 +3004,101 @@ mod tests {
         // a build that does not know the decoder
         let r = open_trading(&trading_params(), &limit_venue(&limit()), vec![limit()], &trading_facts());
         assert!(matches!(r.verdict, Verdict::Refuse(ref m) if m.contains("not one this build knows")), "{}", r.text());
+    }
+
+    const BID_DECODER: Address = address!("b1d00000000000000000000000000000000000b1");
+    const SEAPORT: Address = address!("5ea00000000000000000000000000000000005ea");
+    const CONDUIT: Address = address!("c0d00000000000000000000000000000000000c0");
+    const COLLECTION: Address = address!("c011ec7100000000000000000000000000000721");
+    const BID_CODE: B256 = B256::repeat_byte(0xb1);
+
+    /// The trading facts with Seaport: the marketplace is the venue's
+    /// contract, and a conduit, another address, takes the tokens.
+    fn bid_facts() -> Facts {
+        let mut f = trading_facts();
+        f.names.insert(SEAPORT, "Seaport".into());
+        f.names.insert(CONDUIT, "Seaport conduit".into());
+        f.venues.insert(
+            BID_DECODER,
+            Venue { name: "Seaport".into(), kind: VenueKind::SeaportBid, code_hash: BID_CODE, place: SEAPORT, spender: CONDUIT },
+        );
+        f
+    }
+
+    /// One item of the collection for at most `per_sell / min_buy` of USDC, bids of 30 minutes at most.
+    fn bids(min_buy: u64, per_sell: u64) -> Bytes {
+        kernel::seaport_config(1800, &[(USD, COLLECTION, U256::from(min_buy), U256::from(per_sell))])
+    }
+
+    fn bid_venue(config: &Bytes) -> kernel::Trading {
+        kernel::Trading { period: 86_400, venues: vec![(BID_DECODER, BID_CODE, alloy_primitives::keccak256(config))], ids: vec![] }
+    }
+
+    /// A mandate that bids at Seaport (issue #322): what the agent may bid
+    /// for and the most it may pay, in the owner's terms, and the warning
+    /// that is Seaport's own. Each refusal is one the other venues have too.
+    #[test]
+    fn a_seaport_mandate_is_shown_in_what_it_allows() {
+        let f = bid_facts();
+        let config = bids(1, 25_000_000);
+        let r = open_trading(&trading_params(), &bid_venue(&config), vec![config.clone()], &f);
+        let t = r.text();
+        // a bid can outlive the mandate: the owner signs knowing it
+        assert!(
+            matches!(r.verdict, Verdict::SignWithWarnings(ref w) if w.iter().any(|w| w == "a bid at Seaport can outlive this mandate: taking the allowance back stops it")),
+            "{t}"
+        );
+        assert!(t.contains(&format!("Bids at: Seaport (decoder {} verified in this build)", BID_DECODER.to_checksum(None))), "{t}");
+        assert!(t.contains("Items go to: this account only"), "{t}");
+        assert!(t.contains(&format!("May bid: for one item of the collection {}: at most 25 USDC for it", COLLECTION.to_checksum(None))), "{t}");
+        assert!(t.contains("Price: not above the highest price above"), "{t}");
+        assert!(t.contains("Bids live: at most 30 minutes"), "{t}");
+        assert!(t.contains("A bid is charged: to the budget when it is registered, filled or not"), "{t}");
+        assert!(t.contains("A bid is: filled whole, once, or not at all"), "{t}");
+        assert!(t.contains("Filled by: anyone who holds an item of the collection"), "{t}");
+        assert!(t.contains(&format!("Tokens are taken by: {} — Seaport conduit (verified in this build)", CONDUIT.to_checksum(None))), "{t}");
+        assert!(t.contains("Stopping a bid: a bid Seaport has validated is filled without asking this account again, until the bid ends: removing this mandate does not stop it; taking the allowance back does"), "{t}");
+        // nothing is sold here, and no order is of another venue's kind
+        assert!(!t.contains("May sell") && !t.contains("Trading on") && !t.contains("Order data"), "{t}");
+
+        // the highest price is `perSell / minBuy`, rounded down: three items for 100 USDC is 33.333333 each
+        let thirds = bids(3, 100_000_000);
+        let t = open_trading(&trading_params(), &bid_venue(&thirds), vec![thirds.clone()], &f).text();
+        assert!(t.contains("at most 33.333333 USDC for it"), "{t}");
+        // a price below one unit of the token allows no bid: refused, not shown as a price of nothing
+        let nothing = bids(2, 1);
+        let r = open_trading(&trading_params(), &bid_venue(&nothing), vec![nothing.clone()], &f);
+        assert!(matches!(r.verdict, Verdict::Refuse(ref m) if m.contains("highest price is below one unit")), "{}", r.text());
+
+        let refused = |r: Review, why: &str| assert!(matches!(r.verdict, Verdict::Refuse(ref m) if m.contains(why)), "{why}: {}", r.text());
+        // CoW's config under this decoder does not read; under CoW's decoder a config of bids does not either
+        refused(open_trading(&trading_params(), &bid_venue(&cow()), vec![cow()], &f), "the config for Seaport");
+        refused(open_trading(&trading_params(), &one_venue(&config), vec![config.clone()], &f), "the config for CoW Swap");
+        // a token the mandate does not limit, and one whose payees it lists
+        let other = kernel::seaport_config(1800, &[(WETH, COLLECTION, U256::from(1u8), U256::from(10u64.pow(18)))]);
+        refused(open_trading(&trading_params(), &bid_venue(&other), vec![other.clone()], &f), "pays in a token this mandate does not limit");
+        let mut listed = trading_params();
+        listed.payees = vec![(USD, vec![Address::with_last_byte(0x77)])];
+        refused(open_trading(&listed, &bid_venue(&config), vec![config.clone()], &f), "pays in a token whose payees this mandate lists");
+        // Seaport itself among the mandate's targets: past the decoder the agent could do anything there
+        let mut reaches = trading_params();
+        reaches.targets.push(SEAPORT);
+        reaches.selectors.push(FixedBytes::from([0xb6, 0x8f, 0xb0, 0x20]));
+        refused(open_trading(&reaches, &bid_venue(&config), vec![config.clone()], &f), "Seaport's own contract");
+        // the config the mandate pins was not sent, and a build that does not know the decoder
+        refused(open_trading(&trading_params(), &bid_venue(&config), vec![], &f), "did not send the config");
+        refused(open_trading(&trading_params(), &bid_venue(&config), vec![config.clone()], &trading_facts()), "not one this build knows");
+
+        // beside another venue in one mandate, each in its own rows
+        let both = kernel::Trading {
+            period: 86_400,
+            venues: vec![(DECODER, DECODER_CODE, alloy_primitives::keccak256(cow())), (BID_DECODER, BID_CODE, alloy_primitives::keccak256(&config))],
+            ids: vec![],
+        };
+        let t = open_trading(&trading_params(), &both, vec![cow(), config.clone()], &f).text();
+        assert!(t.contains("Trading on: CoW Swap") && t.contains("Bids at: Seaport"), "{t}");
+        assert_eq!(t.matches("May sell").count(), 1, "{t}");
+        assert_eq!(t.matches("May bid").count(), 1, "{t}");
     }
 
     const SWAP_DECODER: Address = address!("5a0000000000000000000000000000000000005a");
@@ -4561,7 +4747,19 @@ mod tests {
                 .to_bytes();
             open_request_with_build_facts(&bytes, &commitment(&bytes), NOW, &[EnrolledAccount::new(84532, ENTRY, ACCOUNT)])
         };
-        let cases: [(Address, Bytes, &str, &[&str]); 4] = [
+        let cases: [(Address, Bytes, &str, &[&str]); 5] = [
+            (
+                // one item of a collection for at most 20 USDC
+                address!("713165a6157a4B2952A775A9D1C9948D9a703128"),
+                kernel::seaport_config(1800, &[(usdc, Address::with_last_byte(0x21), U256::from(1u8), U256::from(20_000_000u64))]),
+                "Seaport",
+                &[
+                    "at most 20 USDC for it",
+                    "Bids live: at most 30 minutes",
+                    "0x1E0049783F008A0085193E00003D00cd54003c71 — Seaport conduit (verified in this build)",
+                    "taking the allowance back does",
+                ],
+            ),
             (
                 address!("B29a80662d989c1C0E73dB824cD82d5890e795bC"),
                 kernel::swap_config(&price),
@@ -4594,8 +4792,12 @@ mod tests {
             let r = show(policy, decoder, code, &config);
             let t = r.text();
             assert!(matches!(r.verdict, Verdict::Sign | Verdict::SignWithWarnings(_)), "{name}: {:?}\n{t}", r.verdict);
-            // a venue of rules is "Calls at", the others "Trading on"
-            let said = if f.venues[&decoder].kind == VenueKind::CallRules { "Calls at" } else { "Trading on" };
+            // a venue of rules is "Calls at", one of bids "Bids at", the others "Trading on"
+            let said = match f.venues[&decoder].kind {
+                VenueKind::CallRules => "Calls at",
+                VenueKind::SeaportBid => "Bids at",
+                _ => "Trading on",
+            };
             assert!(t.contains(&format!("{said}: {name} (decoder {} verified in this build)", decoder.to_checksum(None))), "{name}\n{t}");
             for line in needed {
                 assert!(t.contains(line), "{name}: {line}\n{t}");
@@ -4604,9 +4806,6 @@ mod tests {
             assert!(matches!(&other.verdict, Verdict::Refuse(m) if m.contains("pins other code")), "{name}: {:?}", other.verdict);
             assert!(matches!(show(replaced, decoder, code, &config).verdict, Verdict::Refuse(_)), "{name}: on the replaced policy");
         }
-        // Seaport's bid decoder is deployed there and is no venue of this build: a mandate that names it is refused
-        let seaport = address!("713165a6157a4B2952A775A9D1C9948D9a703128");
-        assert!(!f.venues.contains_key(&seaport));
     }
 
     /// What `AgentPolicy.onInstall` refuses, the review refuses first: a
