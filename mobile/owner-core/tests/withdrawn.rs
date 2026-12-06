@@ -41,6 +41,11 @@ const WETH: Address = address!("7e0000000000000000000000000000000000007e");
 const SWAP_DECODER: Address = address!("5a0000000000000000000000000000000000005a");
 const SWAP_ROUTER: Address = address!("5b0000000000000000000000000000000000005b");
 const SWAP_CODE: B256 = B256::repeat_byte(0x5a);
+const BID_DECODER: Address = address!("b1d00000000000000000000000000000000000b1");
+const SEAPORT: Address = address!("5ea00000000000000000000000000000000005ea");
+const CONDUIT: Address = address!("c0d00000000000000000000000000000000000c0");
+const COLLECTION: Address = address!("c011ec7100000000000000000000000000000721");
+const BID_CODE: B256 = B256::repeat_byte(0xb1);
 const JUDGE: Address = address!("Ad000000000000000000000000000000000000aD");
 const JUDGE_CODE: B256 = B256::repeat_byte(0xad);
 const EARLIER_CODE: B256 = B256::repeat_byte(0xc0);
@@ -60,8 +65,8 @@ fn key(n: u8) -> PublicKey {
 }
 
 /// A build that reads two policies, the current one and an earlier one, and
-/// knows a signer, two validators, a venue of rules, a venue of swaps and a
-/// shape judge. No module is withdrawn.
+/// knows a signer, two validators, a venue of rules, a venue of swaps, a
+/// venue of bids and a shape judge. No module is withdrawn.
 fn facts() -> Facts {
     let names = BTreeMap::from(
         [
@@ -75,6 +80,8 @@ fn facts() -> Facts {
             (POOL, "Lending pool"),
             (WETH, "WETH"),
             (SWAP_ROUTER, "Uniswap router"),
+            (SEAPORT, "Seaport"),
+            (CONDUIT, "Seaport conduit"),
             (JUDGE, "SafeShapes"),
         ]
         .map(|(a, n)| (a, n.to_string())),
@@ -103,6 +110,7 @@ fn facts() -> Facts {
                 SWAP_DECODER,
                 Venue { name: "Uniswap".into(), kind: VenueKind::SwapRouter02, code_hash: SWAP_CODE, place: SWAP_ROUTER, spender: SWAP_ROUTER },
             ),
+            (BID_DECODER, Venue { name: "Seaport".into(), kind: VenueKind::SeaportBid, code_hash: BID_CODE, place: SEAPORT, spender: CONDUIT }),
         ]),
         shape_judges: BTreeMap::from([(JUDGE, ShapeJudge { name: "SafeShapes".into(), code_hash: JUDGE_CODE, reads: vec![(SAFE_EXEC, 2)] })]),
         ..Facts::default()
@@ -208,6 +216,14 @@ fn nor_with_a_withdrawn_signer_decoder_or_judge() {
     let swapping = || install(kernel::permission_data_with_trading(POLICY, &with_token, &trading, SIGNER, &key(2)));
     not_refused(&open(swapping(), vec![swaps.clone()], &facts()));
     refused_as_withdrawn(&open(swapping(), vec![swaps], &withdrawing(SWAP_DECODER)), "venue decoder", SWAP_DECODER);
+
+    // a venue of bids: one item of a collection for at most 25 of the dollar token. Its
+    // rows are written by a function of their own, which asks about the mark itself
+    let bids = kernel::seaport_config(1800, &[(USD, COLLECTION, U256::from(1u8), U256::from(25_000_000u64))]);
+    let trading = Trading { period: 86_400, venues: vec![(BID_DECODER, BID_CODE, keccak256(&bids))], ids: vec![] };
+    let bidding = || install(kernel::permission_data_with_trading(POLICY, &with_token, &trading, SIGNER, &key(2)));
+    not_refused(&open(bidding(), vec![bids.clone()], &facts()));
+    refused_as_withdrawn(&open(bidding(), vec![bids], &withdrawing(BID_DECODER)), "venue decoder", BID_DECODER);
 
     // a Safe's transaction on the allow-list, read by its judge
     let shaped = || install(kernel::permission_data_shaped(POLICY, &params(SAFE, SAFE_EXEC), &Trading::default(), &[(JUDGE, JUDGE_CODE)], SIGNER, &key(2)));

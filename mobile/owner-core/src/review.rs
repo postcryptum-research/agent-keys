@@ -1632,7 +1632,11 @@ fn permission_rows(b: &mut Builder<'_>, s: usize, vdata: &[u8], acct: &EnrolledA
                 return Err(format!("this mandate lets the agent call {}'s own contract, {}; refused", v.name, v.kind.past_its_terms()));
             }
             if let Some(v) = b.facts.venues.values().find(|v| v.spender == *t) {
-                return Err(format!("this mandate lets the agent call {}'s spender, which holds this account's allowance for orders there; refused", v.name));
+                return Err(format!(
+                    "this mandate lets the agent call {}'s spender, which holds this account's allowance for {} there; refused",
+                    v.name,
+                    v.kind.noun()
+                ));
             }
         }
         if let Some((_, venues)) = &trading {
@@ -3057,7 +3061,9 @@ mod tests {
         assert!(t.contains("A bid is: filled whole, once, or not at all"), "{t}");
         assert!(t.contains("Filled by: anyone who holds an item of the collection"), "{t}");
         assert!(t.contains(&format!("Tokens are taken by: {} — Seaport conduit (verified in this build)", CONDUIT.to_checksum(None))), "{t}");
-        assert!(t.contains("Stopping a bid: a bid Seaport has validated is filled without asking this account again, until the bid ends: removing this mandate does not stop it; taking the allowance back does"), "{t}");
+        // in bold: the review's text marks an emphasised row with "! "
+        assert!(t.contains("! Stopping a bid: a bid Seaport has validated is filled without asking this account again, until the bid ends: removing this mandate does not stop it; taking the allowance back does"), "{t}");
+        assert_eq!(t.matches("\n! ").count(), 1, "one row in bold, and no other: {t}");
         // nothing is sold here, and no order is of another venue's kind
         assert!(!t.contains("May sell") && !t.contains("Trading on") && !t.contains("Order data"), "{t}");
 
@@ -3085,6 +3091,14 @@ mod tests {
         reaches.targets.push(SEAPORT);
         reaches.selectors.push(FixedBytes::from([0xb6, 0x8f, 0xb0, 0x20]));
         refused(open_trading(&reaches, &bid_venue(&config), vec![config.clone()], &f), "Seaport's own contract");
+        // the conduit among the targets: it holds the allowance (issue #149), under this mandate or any other
+        for trading in [bid_venue(&config), kernel::Trading::default()] {
+            let mut reaches = trading_params();
+            reaches.targets.push(CONDUIT);
+            reaches.selectors.push(FixedBytes::from([0x4c, 0xe3, 0x4a, 0xa2]));
+            let sent = if trading.venues.is_empty() { vec![] } else { vec![config.clone()] };
+            refused(open_trading(&reaches, &trading, sent, &f), "Seaport's spender, which holds this account's allowance for bids there");
+        }
         // the config the mandate pins was not sent, and a build that does not know the decoder
         refused(open_trading(&trading_params(), &bid_venue(&config), vec![], &f), "did not send the config");
         refused(open_trading(&trading_params(), &bid_venue(&config), vec![config.clone()], &trading_facts()), "not one this build knows");
