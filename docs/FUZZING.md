@@ -339,7 +339,7 @@ collection whose highest price is below one unit of the token, which the
 decoder takes and under which no bid passes.
 
 Each rule of the Seaport kind was broken once on purpose and a test caught
-it, ten breaks [V 2026-12-06]. In the phone's review: the price shown as
+it, thirteen breaks [V 2026-12-06]. In the phone's review: the price shown as
 `perSell`, not `perSell / minBuy`; a price below one unit shown, not
 refused; a token the mandate does not limit let through; a token with a
 payee list let through; the warning that a bid outlives its mandate not
@@ -347,7 +347,12 @@ raised; Seaport itself named as who takes the tokens; the price shown one
 unit above what the decoder takes. In the CLI: an `appData` taken for a
 Seaport venue; no lifetime asked of one; and a revocation from a config
 that does not hold the venue not looking at Seaport's decoder, which
-leaves the conduit's allowance standing.
+leaves the conduit's allowance standing. Two more went unnoticed at first
+and were found in review, each now held by a test: a withdrawn Seaport
+decoder not refused (the venue's rows are written by a function of their
+own, which asks about the mark itself), and the row on stopping a bid not
+in bold. With them: a spender that is not the venue's own contract (a
+conduit, a relayer) let through as a mandate's target.
 
 ```sh
 cd signer
