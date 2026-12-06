@@ -188,6 +188,30 @@ contract MlDsa65Test is MlDsa65Vectors {
         assertFalse(skale.verify(hash, publicKey, signature));
     }
 
+    /// A key made in a hardware key store and a signature it gave, by the store's ordinary call:
+    /// accepted by both verifiers, like the software signer's. The store signs with fresh
+    /// randomness each time, so the two files are one run's, kept as they came
+    /// (`test/vectors/mldsa65-device`).
+    function test_aHardwareKeyStoresSignatureIsAcceptedByBothVerifiers() public view {
+        string memory dir = "test/vectors/mldsa65-device/";
+        bytes32 hash = keccak256("a message signed in a hardware key store");
+        bytes memory publicKey = vm.parseBytes(vm.trim(vm.readFile(string.concat(dir, "device.pub"))));
+        bytes memory signature = vm.parseBytes(
+            vm.trim(
+                vm.readFile(string.concat(dir, "ceeab596f134765ef4c2edb430b5ecf95012bef98c74fc6d13e10d1579afb481.sig"))
+            )
+        );
+        assertEq(publicKey.length, PUBLIC_KEY_BYTES);
+        assertEq(signature.length, SIGNATURE_BYTES);
+        assertTrue(check.verify(hash, publicKey, signature), "the proved verifier");
+        assertTrue(skale.verify(hash, publicKey, signature), "the second verifier");
+        assertFalse(check.verify(keccak256("another message"), publicKey, signature));
+        assertFalse(skale.verify(keccak256("another message"), publicKey, signature));
+        signature[2000] ^= 0x01;
+        assertFalse(check.verify(hash, publicKey, signature));
+        assertFalse(skale.verify(hash, publicKey, signature));
+    }
+
     /// One bit changed anywhere in the key or the signature: refused, and by both alike.
     /// forge-config: default.fuzz.runs = 24
     function testFuzz_aFlippedBitIsRefusedByBoth(uint256 where, uint8 bit) public {
