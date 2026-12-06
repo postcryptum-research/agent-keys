@@ -48,9 +48,9 @@ interface IConduitController {
 ///         - the first thing it asks for is one ERC-721 item of a listed
 ///           collection, to the account: a named item, or any item the
 ///           order's criteria allow;
-///         - whatever else it asks for (a marketplace's or a creator's fee)
-///           is in the offered token, and all of it together is no more
-///           than the offered amount;
+///         - whatever else it asks for is in the offered token, to
+///           whichever recipients the order names, and all of it together
+///           is no more than the offered amount;
 ///         - the price is no more than the collection's highest price,
 ///           which every listed collection has;
 ///         - it is filled whole, once, or not at all, and it ends;
@@ -379,9 +379,9 @@ contract SeaportBidDecoder is IVenueDecoder {
     /// token is: with an ERC-20 listed as a collection, "the item 5" is five
     /// units of it, and a bid would pay its price for them. `judge` cannot
     /// ask (it runs inside validation, where another contract's storage may
-    /// not be read), so the owner's tools ask here before the mandate is
-    /// made. `judge` does not rely on this check having been asked for the
-    /// rest.
+    /// not be read), and nothing else on chain asks: this function is for
+    /// the owner's tools to call before the mandate is made. `judge` does
+    /// not rely on this check having been asked for the rest.
     /// @param config `abi.encode(Config)`.
     /// @return True if the config passes; otherwise the call reverts, so it
     /// never returns false.

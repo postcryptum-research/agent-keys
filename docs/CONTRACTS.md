@@ -1585,8 +1585,8 @@ fork of Base Sepolia, `SeaportRealTest`]:
   addresses, with any amounts that together stay within the offered amount
   (the table above): a fee may be the whole price, paid to anyone. That is
   no loss beyond the price, which the account pays once for the item; but
-  "a marketplace's or a creator's fee" is not something the decoder
-  holds.
+  who a fee is for, a marketplace, a creator or anyone else, is not
+  something the decoder holds.
 
 **Other functions.** `untouched(account, order)` is true when Seaport's
 record of the order shows no fill and no cancellation; Seaport keeps that
