@@ -3006,6 +3006,33 @@ fn an_agent_signs_with_two_keys_under_the_hybrid_signer() {
     let short = with_second("short.json", Some("0x5e5e"), true);
     let why = chain.fails(&["permission", "show", "--agent", &short]);
     assert!(why.contains("is 2 bytes, not 32"), "{why}");
+    // a key is in one place: the config, for a test, or a file sealed to the machine's chip; never both, never neither
+    let place = |name: &str, second: Value| {
+        let path = with_second(name, None, true);
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        v["secondKey"] = second;
+        std::fs::write(&path, v.to_string()).unwrap();
+        path
+    };
+    let sealed_file = chain.dir.join("second.sealed").to_string_lossy().into_owned();
+    let both = place("both.json", json!({"scheme": "leansphincs", "software": seed, "sealed": sealed_file}));
+    let why = chain.fails(&["permission", "show", "--agent", &both]);
+    assert!(why.contains("names both `software` and `sealed`"), "{why}");
+    let neither = place("neither.json", json!({"scheme": "leansphincs"}));
+    let why = chain.fails(&["permission", "show", "--agent", &neither]);
+    assert!(why.contains("names no place for the key"), "{why}");
+    // a build without the Secure Enclave backend neither opens a sealed key nor makes one, and says why
+    #[cfg(not(all(feature = "secure-enclave", target_os = "macos")))]
+    {
+        let sealed = place("sealed.json", json!({"scheme": "leansphincs", "sealed": sealed_file}));
+        let why = chain.fails(&["permission", "show", "--agent", &sealed]);
+        assert!(why.contains("sealed to an Apple Secure Enclave") && why.contains("no `secure-enclave` feature"), "{why}");
+        let why = chain.fails(&["key", "second", "--scheme", "leansphincs", "--out", &sealed_file]);
+        assert!(why.contains("no `secure-enclave` feature"), "{why}");
+        assert!(!Path::new(&sealed_file).exists(), "nothing was written");
+    }
+    let why = chain.fails(&["key", "second", "--scheme", "falcon", "--out", &sealed_file]);
+    assert!(why.contains("is not one this build knows"), "{why}");
 
     // the owner's one operation: the P-256 permission out, the pair in. The module installs
     // the pair only with the second key's signature of its own install digest, so this also
@@ -3038,6 +3065,72 @@ fn an_agent_signs_with_two_keys_under_the_hybrid_signer() {
     assert!(why.contains("the hybrid experiment signs operations only"), "{why}");
     let why = chain.fails(&["x402", "fetch", "--agent", &cfg, "http://127.0.0.1:9/"]);
     assert!(why.contains("the hybrid experiment signs operations only"), "{why}");
+}
+
+/// The same with the second key sealed to this machine's Secure Enclave: `key second` makes
+/// the key and its file, the owner installs the pair from the file's public key, and the
+/// agent's operation is signed with the seed the enclave opens. Ordinary use only: the file
+/// goes back to the enclave as it was written.
+///
+/// Run on a Mac with a Secure Enclave, unlocked:
+/// `cargo test -p agent-signer --features insecure-software-keys,hybrid-experimental,secure-enclave --test anvil_cli a_sealed_second_key -- --ignored`
+#[cfg(all(feature = "hybrid-experimental", feature = "secure-enclave", target_os = "macos"))]
+#[test]
+#[ignore = "requires an Apple Secure Enclave, unlocked"]
+fn a_sealed_second_key_signs_an_agents_operations() {
+    let chain = chain_or_skip!("hybrid-sealed");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let fixture: Value = serde_json::from_str(
+        &std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/hybrid-code.json")).unwrap(),
+    )
+    .unwrap();
+    let deploy = |name: &str, args: Vec<u8>| {
+        let mut code = hex::decode(fixture[name].as_str().unwrap().trim_start_matches("0x")).unwrap();
+        code.extend(args);
+        chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string()
+    };
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    let check = deploy("leanSphincsCheckInitCode", vec![]);
+    let signer = deploy("hybridSignerInitCode", check.parse::<Address>().unwrap().abi_encode());
+    let dep_path = chain.dir.join("deployments.json");
+    let mut dep: Value = serde_json::from_str(&std::fs::read_to_string(&dep_path).unwrap()).unwrap();
+    dep["hybridSignerLeanSphincs"] = json!(signer);
+    std::fs::write(&dep_path, dep.to_string()).unwrap();
+
+    // the key is made and sealed: the file is written once, readable by its owner alone, and holds no seed in the clear
+    let sealed_file = chain.dir.join("second.sealed").to_string_lossy().into_owned();
+    let made = chain.ok(&["key", "second", "--scheme", "leansphincs", "--out", &sealed_file]);
+    let public = made.lines().find_map(|l| l.strip_prefix("second key:")).unwrap().trim().to_string();
+    assert_eq!(public.len(), 2 + 64, "{made}");
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&sealed_file).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+    let why = chain.fails(&["key", "second", "--scheme", "leansphincs", "--out", &sealed_file]);
+    assert!(why.contains("is not written over another"), "{why}");
+
+    let path = chain.config(
+        "sealed.json",
+        &Cfg { permission: "0x68796231", account: Some(account.clone()), ..base_cfg(&owner, &agent, &counter, until) },
+    );
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    v["secondKey"] = json!({"scheme": "leansphincs", "sealed": sealed_file});
+    std::fs::write(&path, v.to_string()).unwrap();
+
+    // the owner installs the pair; the chain holds the hash of the key the file opens to
+    chain.ok(&["permission", "rotate", "--agent", &path, "--old-id", "0x74657331"]);
+    let shown = chain.ok(&["permission", "show", "--agent", &path]);
+    assert!(shown.contains("  ok second key") && !shown.contains("DIFF"), "{shown}");
+    let hash = alloy::primitives::keccak256(hex::decode(public.trim_start_matches("0x")).unwrap());
+    assert!(shown.contains(&hash.to_string()), "{shown}");
+
+    // the agent's operations, each signed with the seed the enclave opens
+    let before = chain.counter();
+    chain.ok(&["demo", "--agent", &path]);
+    chain.ok(&["demo", "--agent", &path]);
+    assert_eq!(chain.counter(), before + U256::from(2));
 }
 
 mod pull_abi {

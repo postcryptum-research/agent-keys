@@ -82,7 +82,9 @@ edit("hw-signer/Cargo.toml",
      [(r'^version = "0\.1\.0"$', f'version = "{version}"'),
       (r'^(description = .*)$', r'\1\n' + meta(["p256", "tpm", "secure-enclave", "erc-4337", "signer"],
                                                ["cryptography", "hardware-support"]).rstrip("\n")),
-      (r'^tropic01 = \[.*\]\n', '')]
+      (r'^tropic01 = \[.*\]\n', ''),
+      # the hybrid experiment's sealing of a secret to the enclave: in no published copy
+      (r'^seal = \[\]\n', '')]
      + [(rf'^{re.escape(d)} = \{{.*\}}\n', '') for d in tropic_only])
 open(f"{ws}/hw-signer/Cargo.toml", "a").write(source)
 
@@ -113,7 +115,7 @@ edit("agent-signer/Cargo.toml",
                                                ["command-line-utilities", "cryptography::cryptocurrencies"]).rstrip("\n")),
       (r'^tropic01 = \["hw-signer/tropic01"\]\n', ''),
       # the hybrid experiment's feature and its signer, which is in no registry (experimental/hybrid)
-      (r'^hybrid-experimental = \["dep:leansphincs-signer"\]\n', ''),
+      (r'^hybrid-experimental = \["dep:leansphincs-signer", "hw-signer/seal"\]\n', ''),
       (r'^leansphincs-signer = \{ path = .*\n', ''),
       (r'^hw-signer = \{ path = "\.\./hw-signer",', f'hw-signer = {{ path = "../hw-signer", version = "={version}",'),
       (r'^owner-core = \{ path = "\.\./\.\./\.\./mobile/owner-core" \}$',

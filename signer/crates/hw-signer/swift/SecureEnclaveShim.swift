@@ -117,3 +117,87 @@ public func tpmse_sign(
         return report(failed, "sign: \(error)", msg, msgCap)
     }
 }
+
+// --- Sealing a secret to the enclave (the hybrid experiment, docs/POST_QUANTUM.md) ---
+//
+// A secret the enclave cannot hold as a key of its own (the seed of a scheme
+// no chip signs) is encrypted to a key-agreement key the enclave does hold:
+// HPKE (RFC 9180) in its base mode, with P-256, HKDF-SHA256 and AES-256-GCM.
+// Opening it needs this device's enclave, which does the key agreement; the
+// secret then is in this process's memory, where the caller wipes it. What
+// the host keeps is the key's blob, HPKE's encapsulated key and the
+// ciphertext. HPKE is in CryptoKit from macOS 14.
+
+private let sealInfo = Data("agent-keys sealed secret v1".utf8)
+
+/// Copy `data` to `out` if it fits, and say its length.
+private func put(_ data: Data, _ out: UnsafeMutablePointer<UInt8>, _ cap: Int, _ len: UnsafeMutablePointer<Int>) -> Bool {
+    guard data.count <= cap else { return false }
+    data.copyBytes(to: out, count: data.count)
+    len.pointee = data.count
+    return true
+}
+
+/// Make a key-agreement key inside the Secure Enclave and encrypt `plain` to
+/// it. Usable only on this device and while it is unlocked; no prompt.
+@_cdecl("tpmse_seal")
+public func tpmse_seal(
+    _ plain: UnsafePointer<UInt8>, _ plainLen: Int,
+    _ blob: UnsafeMutablePointer<UInt8>, _ blobCap: Int, _ blobLen: UnsafeMutablePointer<Int>,
+    _ enc: UnsafeMutablePointer<UInt8>, _ encCap: Int, _ encLen: UnsafeMutablePointer<Int>,
+    _ sealed: UnsafeMutablePointer<UInt8>, _ sealedCap: Int, _ sealedLen: UnsafeMutablePointer<Int>,
+    _ msg: UnsafeMutablePointer<UInt8>, _ msgCap: Int
+) -> Int32 {
+    guard SecureEnclave.isAvailable else { return report(notAvailable, "no Secure Enclave on this Mac", msg, msgCap) }
+    guard #available(macOS 14.0, *) else { return report(failed, "sealing needs macOS 14 or later", msg, msgCap) }
+    var error: Unmanaged<CFError>?
+    guard let access = SecAccessControlCreateWithFlags(
+        nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, .privateKeyUsage, &error
+    ) else {
+        return report(failed, "access control: \(String(describing: error?.takeRetainedValue()))", msg, msgCap)
+    }
+    do {
+        let key = try SecureEnclave.P256.KeyAgreement.PrivateKey(accessControl: access)
+        var sender = try HPKE.Sender(recipientKey: key.publicKey, ciphersuite: .P256_SHA256_AES_GCM_256, info: sealInfo)
+        let ciphertext = try sender.seal(Data(bytes: plain, count: plainLen))
+        guard put(key.dataRepresentation, blob, blobCap, blobLen),
+              put(sender.encapsulatedKey, enc, encCap, encLen),
+              put(ciphertext, sealed, sealedCap, sealedLen)
+        else { return report(smallBuffer, "a part of the sealed secret does not fit its buffer", msg, msgCap) }
+        return ok
+    } catch {
+        return report(failed, "seal: \(error)", msg, msgCap)
+    }
+}
+
+/// Open what `tpmse_seal` made: the enclave does the key agreement with the
+/// key in `blob`, and the secret is written to `plain`.
+@_cdecl("tpmse_unseal")
+public func tpmse_unseal(
+    _ blob: UnsafePointer<UInt8>, _ blobLen: Int,
+    _ enc: UnsafePointer<UInt8>, _ encLen: Int,
+    _ sealed: UnsafePointer<UInt8>, _ sealedLen: Int,
+    _ plain: UnsafeMutablePointer<UInt8>, _ plainCap: Int, _ plainLen: UnsafeMutablePointer<Int>,
+    _ msg: UnsafeMutablePointer<UInt8>, _ msgCap: Int
+) -> Int32 {
+    guard SecureEnclave.isAvailable else { return report(notAvailable, "no Secure Enclave on this Mac", msg, msgCap) }
+    guard #available(macOS 14.0, *) else { return report(failed, "sealing needs macOS 14 or later", msg, msgCap) }
+    let key: SecureEnclave.P256.KeyAgreement.PrivateKey
+    do {
+        key = try SecureEnclave.P256.KeyAgreement.PrivateKey(dataRepresentation: Data(bytes: blob, count: blobLen))
+    } catch {
+        return report(badKey, "open: \(error)", msg, msgCap)
+    }
+    do {
+        var recipient = try HPKE.Recipient(
+            privateKey: key, ciphersuite: .P256_SHA256_AES_GCM_256, info: sealInfo,
+            encapsulatedKey: Data(bytes: enc, count: encLen))
+        let secret = try recipient.open(Data(bytes: sealed, count: sealedLen))
+        guard put(secret, plain, plainCap, plainLen) else {
+            return report(smallBuffer, "the secret is \(secret.count) bytes", msg, msgCap)
+        }
+        return ok
+    } catch {
+        return report(failed, "unseal: \(error)", msg, msgCap)
+    }
+}

@@ -305,9 +305,10 @@ local-chain tests]`.
   once and with the reason `[V a_second_key_is_refused_by_a_regular_build]`.
   The crates.io copy of the CLI does not carry the feature.
 - **The config names the second key:** `"secondKey": {"scheme":
-  "leansphincs", "software": "0x…"}`, and the deployments file names the
-  signer module for the scheme, `hybridSignerLeanSphincs`. No deployments
-  file of a network names one: the modules are on no network.
+  "leansphincs", "sealed": "<file>"}`, the file `key second` made (below),
+  or in a test build `"software": "0x…"`; and the deployments file names
+  the signer module for the scheme, `hybridSignerLeanSphincs`. No
+  deployments file of a network names one: the modules are on no network.
 - **The owner installs the pair on an existing account** (`permission add`
   or `rotate`, with `account` pinned). The second key signs the module's
   install digest first, and the module installs nothing without it; so the
@@ -320,18 +321,40 @@ local-chain tests]`.
 - **The hybrid signer is no target of a mandate**, as the P-256 signer is
   not: an agent that could call it could swap its own keys.
 
-**The second key there is a seed in the config, in the clear.** That is
-what a test build allows and nothing else does (`insecure-software-keys`,
-the rule for a software key of any kind). No key store signs this scheme,
-so in a tool for use the seed is a secret of the program: sealed by the
-machine's chip while it rests, in memory while it signs, wiped after. The
-P-256 half stays in the chip and both signatures are needed, so nothing is
-weaker than it is today; against an attacker who breaks P-256 the agent is
-held by that seed and by its mandate. One key signs at most 2^30 messages,
-and nothing counts them: out of an agent's reach, and to be said where a
-tool's key is described. **The sealing is not built.**
+**Where the second key is kept.** No key store signs this scheme, so the
+seed is a secret of the program, in one of two places:
 
-Each rule was broken once on purpose and a test caught it, nine breaks
+- **Sealed to an Apple Secure Enclave** (`secondKey.sealed`).
+  `agent-signer key second --scheme leansphincs --out <file>` takes a seed
+  from the system's random source, has the enclave make a key-agreement key
+  of its own, encrypts the seed to it (HPKE, RFC 9180, base mode: P-256,
+  HKDF-SHA256, AES-256-GCM; macOS 14 or later), and writes the file, mode
+  0600, never over another. It prints the second key's public key and the
+  line for the config. To sign, the CLI has the enclave open the file; the
+  seed is then in the process's memory, in a buffer wiped when it is
+  dropped. The file's form, and the enclave key's blob in it, are checked
+  before anything reaches the enclave, as for a key file (#78).
+- **In the config, in the clear** (`secondKey.software`): what a test build
+  allows and nothing else does (`insecure-software-keys`, the rule for a
+  software key of any kind).
+
+**What sealing holds, and what it does not.** The file is of no use on
+another machine: only this machine's enclave opens it, and only while the
+machine is unlocked (the key is made with that access rule,
+`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`, as the agent's P-256 key
+is) `[V source, swift/SecureEnclaveShim.swift]`. On this machine it is held as the agent's P-256 key file is:
+a process of the same user that can read the file can have the enclave
+use the key. The difference is what that yields: the P-256 key never
+leaves the enclave, so such a process can sign while it runs there and
+not after; the opened seed is in the process's memory each time it signs,
+so a process that reads that memory, or asks the enclave to open the file
+itself, takes the seed away and can sign anywhere. Both signatures are
+needed, so nothing is weaker than it is today: against an attacker who
+breaks P-256, the agent is held by the seed and by its mandate. One key
+signs at most 2^30 messages, and nothing counts them: out of an agent's
+reach, and `key second` says it.
+
+Each rule was broken once on purpose and a test caught it, twelve breaks
 `[V 2026-12-06]`: the second key signing another hash than the
 operation's; the install digest not naming the account; no gas added for
 the second check; `permission show` not comparing the second key; an order
@@ -341,7 +364,17 @@ core, another signer's entry put in the policy's place; and one that went
 unnoticed at first and was found in review: a seed in the clear taken by a
 build that has the experiment and not the test keys, which no test was
 compiled for (`a_seed_in_the_clear_is_refused_without_the_test_keys`, on a
-build of its own in CI).
+build of its own in CI). And three of the sealing: a file that does not
+begin as a sealed secret read as one; a part longer than the file cut to
+what is there; a config that names both places for the key taken.
+
+The tests that seal need a Secure Enclave, and no CI runner has one:
+`a_secret_sealed_to_the_enclave_opens_as_it_was` (`hw-signer`, features
+`secure-enclave,seal`) and `a_sealed_second_key_signs_an_agents_operations`
+(the CLI's local-chain tests, features
+`insecure-software-keys,hybrid-experimental,secure-enclave`), both with
+`-- --ignored` on a Mac with an enclave, unlocked. CI builds and lints the
+sealing on macOS.
 
 ```sh
 cd signer
@@ -388,11 +421,11 @@ already bounds.
   operation here, the pair's two keys were not made in one, and a second
   key is held by a tool only in a test build of the CLI, as a seed in its
   config.
-- **Where the hash-based key is kept.** The signer in `signer/` takes the
-  seed as bytes, and the CLI's test build hands it one from the config. We
-  know of no secure chip that signs this scheme, so the seed would be a
-  program's secret, at best sealed by the machine's chip while it rests;
-  that is not built.
+- **Where the hash-based key is kept, beyond one chip.** We know of no
+  secure chip that signs this scheme, so the seed is a program's secret,
+  sealed to the machine's chip while it rests. Sealing is built for an
+  Apple Secure Enclave only; a TPM, Windows' platform provider, a YubiKey
+  and the phones' key stores are not.
 - **The draft's scheme may change.** The check follows the commit the draft
   pins today; the design effort for the scheme holds no accepted one. The
   repository that defined it removed it from its main branch on 2026-12-04,

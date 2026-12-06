@@ -40,7 +40,7 @@ insecure-software-keys = ["owner-core/test-chains", "hw-signer/software"]
 # experiment: off in every regular build, which refuses a config's
 # `secondKey` with a reason, and not in the crates.io copy
 # (scripts/publish-crates.sh). Its one dependency is the experiment's signer.
-hybrid-experimental = ["dep:leansphincs-signer"]
+hybrid-experimental = ["dep:leansphincs-signer", "hw-signer/seal"]
 # For a build that is handed to anyone. It refuses to compile while the CLI is
 # in its development posture: no signing digest pinned for the owner app, a
 # provisional package name, or the test features (src/attestation.rs; issue
