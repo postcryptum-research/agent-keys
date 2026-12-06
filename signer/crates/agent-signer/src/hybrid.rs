@@ -70,6 +70,28 @@ pub struct SecondKeySpec {
     pub software: Option<String>,
 }
 
+impl SecondKeySpec {
+    /// Refuses what this build does not take, with the reason. Asked when
+    /// the config is read, so that every command says it at once and
+    /// nothing is asked of a chain first, and again where the key is opened.
+    pub fn allowed(&self) -> Result<()> {
+        if !cfg!(feature = "hybrid-experimental") {
+            anyhow::bail!(
+                "the config names a `secondKey` ({:?}), and this build has no `hybrid-experimental` feature: \
+                 the hybrid of docs/POST_QUANTUM.md is an experiment and is in no regular build",
+                self.scheme
+            );
+        }
+        if self.software.is_some() && !cfg!(feature = "insecure-software-keys") {
+            anyhow::bail!(
+                "`secondKey.software` is a seed in the clear in the config: refused unless built with \
+                 `--features insecure-software-keys` (tests only; docs/KEY_POLICY.md rule 5)"
+            );
+        }
+        Ok(())
+    }
+}
+
 /// An opened second key. Without the feature nothing opens one.
 pub struct SecondKey {
     pub scheme: Scheme,
@@ -82,25 +104,17 @@ pub struct SecondKey {
 impl SecondKey {
     #[cfg(not(feature = "hybrid-experimental"))]
     pub fn open(spec: &SecondKeySpec) -> Result<Self> {
-        anyhow::bail!(
-            "the config names a `secondKey` ({:?}), and this build has no `hybrid-experimental` feature: \
-             the hybrid of docs/POST_QUANTUM.md is an experiment and is in no regular build",
-            spec.scheme
-        )
+        spec.allowed()?;
+        anyhow::bail!("this build has no `hybrid-experimental` feature")
     }
 
     #[cfg(feature = "hybrid-experimental")]
     pub fn open(spec: &SecondKeySpec) -> Result<Self> {
         use anyhow::Context;
+        spec.allowed()?;
         let Some(seed) = &spec.software else {
             anyhow::bail!("`secondKey` names no place for the key: this build knows `software` only (a seed in the config, for tests)");
         };
-        if !cfg!(feature = "insecure-software-keys") {
-            anyhow::bail!(
-                "`secondKey.software` is a seed in the clear in the config: refused unless built with \
-                 `--features insecure-software-keys` (tests only; docs/KEY_POLICY.md rule 5)"
-            );
-        }
         let mut raw = zeroize::Zeroizing::new(hex::decode(seed.trim_start_matches("0x")).context("secondKey.software")?);
         let length = raw.len();
         let seed: [u8; 32] =

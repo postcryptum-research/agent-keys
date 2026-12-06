@@ -606,13 +606,10 @@ impl AgentConfig {
     pub fn load(path: &Path) -> Result<(Self, PathBuf)> {
         let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
         let cfg: Self = serde_json::from_slice(&bytes).context("parsing agent config")?;
-        // The hybrid experiment is in no regular build: such a build says so at once, on every command
-        if let (Some(second), false) = (&cfg.second_key, cfg!(feature = "hybrid-experimental")) {
-            anyhow::bail!(
-                "the config names a `secondKey` ({:?}), and this build has no `hybrid-experimental` feature: \
-                 the hybrid of docs/POST_QUANTUM.md is an experiment and is in no regular build",
-                second.scheme
-            );
+        // The hybrid experiment is in no regular build, and a seed in the clear is for the
+        // test builds alone: a build that takes neither says so at once, on every command
+        if let Some(second) = &cfg.second_key {
+            second.allowed()?;
         }
         cfg.check_listed_once()?;
         cfg.pre_verification_factor()?;

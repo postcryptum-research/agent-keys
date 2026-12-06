@@ -16,12 +16,9 @@ fn the_software_backend_is_not_in_a_regular_build() {
     }
 }
 
-/// The hybrid experiment (docs/POST_QUANTUM.md) is in no regular build: a
-/// config that names a second key is refused at once, with the reason, and
-/// nothing is read from a chain or signed.
-#[cfg(not(feature = "hybrid-experimental"))]
-#[test]
-fn a_second_key_is_refused_by_a_regular_build() {
+/// A config of this repository with a second key added, put to `permission
+/// show` with addresses nothing listens at: what the command says.
+fn with_a_second_key() -> (bool, String) {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut cfg: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("agent.base-sepolia.json")).unwrap()).unwrap();
     // the deployments path is relative to the config's own folder: make it absolute for the copy
@@ -38,8 +35,27 @@ fn a_second_key_is_refused_by_a_regular_build() {
         .output()
         .expect("run agent-signer");
     let _ = std::fs::remove_file(&path);
-    let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    assert!(!out.status.success(), "{said}");
+    (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+}
+
+/// The hybrid experiment (docs/POST_QUANTUM.md) is in no regular build: a
+/// config that names a second key is refused at once, with the reason, and
+/// nothing is read from a chain or signed.
+#[cfg(not(feature = "hybrid-experimental"))]
+#[test]
+fn a_second_key_is_refused_by_a_regular_build() {
+    let (succeeded, said) = with_a_second_key();
+    assert!(!succeeded, "{said}");
     assert!(said.contains("this build has no `hybrid-experimental` feature"), "{said}");
 }
 
+/// A build with the experiment and without the test keys takes no seed in
+/// the clear (docs/KEY_POLICY.md rule 5, for the second key): the one form
+/// of a second key this step knows is for the test builds alone.
+#[cfg(feature = "hybrid-experimental")]
+#[test]
+fn a_seed_in_the_clear_is_refused_without_the_test_keys() {
+    let (succeeded, said) = with_a_second_key();
+    assert!(!succeeded, "{said}");
+    assert!(said.contains("`secondKey.software` is a seed in the clear in the config"), "{said}");
+}
