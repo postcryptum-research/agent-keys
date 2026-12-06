@@ -1,0 +1,9 @@
+{
+  "chainId": 84532,
+  "hybridRecoveryValidatorMlDsa65": "0x1588c4dAC29B84Db02461027D4c517D7FFF581B0",
+  "hybridSignerLeanSphincs": "0xDd1ce1C1Da8B7bef935c1610626753738A9C0065",
+  "hybridValidatorMlDsa65": "0xD7Dd95c9EF697e06B0f69B2480fBacAb281D45b8",
+  "leanSphincsCheck": "0x42362B08f7D588ee6F9132C38520cb2ed2eD69B9",
+  "mlDsa65Check": "0x79A469c291cF7867eba1882e9F05E84A14dC378F",
+  "mlDsa65Verifier": "0x342f7bf72d0449010351a1314CA858EC074F9B4F"
+}
