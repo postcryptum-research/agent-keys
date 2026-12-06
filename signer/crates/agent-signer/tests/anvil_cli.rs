@@ -3338,7 +3338,6 @@ fn the_owners_ml_dsa_key_in_the_enclave_moves_the_account() {
     // the owner's one operation: two ML-DSA-65 proofs checked on chain at install
     chain.ok(&["owner", "hybrid", "--agent", &cfg]);
     assert_eq!(root_of(&chain, &account), validator.parse::<Address>().unwrap());
-    let _ = recovery_validator;
     // the agent's permission moves by an operation whose ML-DSA-65 signature the enclave made
     chain.ok(&["permission", "rotate", "--agent", &cfg, "--old-id", "0x74657331"]);
     let before = chain.counter();
@@ -3350,11 +3349,36 @@ fn the_owners_ml_dsa_key_in_the_enclave_moves_the_account() {
     chain.ok(&["permission", "revoke", "--agent", &cfg, "--id", "0x68796231"]);
     chain.fails(&["demo", "--agent", &cfg]);
 
+    // the owner's pair lost: the recovery pair, its second key in the enclave, takes root, and
+    // hands the account to a new device's pair, whose ML-DSA-65 key the enclave makes too
+    chain.ok(&["owner", "recover", "--agent", &cfg]);
+    assert_eq!(root_of(&chain, &account), recovery_validator.parse::<Address>().unwrap(), "the recovery pair is root");
+    let new_label = format!("agent-keys-test-new-owner-{}", std::process::id());
+    chain.ok(&["key", "second", "--scheme", "mldsa65", "--label", &new_label]);
+    let fresh = {
+        let new_owner = key(4);
+        let path = chain.config(
+            "new-device.json",
+            &Cfg { permission: "0x68796232", account: Some(account.clone()), recovery: Some(&recovery), ..base_cfg(&new_owner, &agent, &counter, until) },
+        );
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        v["secondKey"] = json!({"scheme": "leansphincs", "software": format!("0x{}", "a2".repeat(32))});
+        v["ownerSecondKey"] = json!({"scheme": "mldsa65", "secureEnclave": new_label});
+        v["recoverySecondKey"] = json!({"scheme": "mldsa65", "secureEnclave": labels[1]});
+        std::fs::write(&path, v.to_string()).unwrap();
+        path
+    };
+    chain.ok(&["owner", "hybrid", "--as-recovery", "--agent", &fresh]);
+    assert_eq!(root_of(&chain, &account), validator.parse::<Address>().unwrap(), "the owner's validator is root again, with the new pair");
+    // the new device's pair installs a permission and the agent acts under it
+    chain.ok(&["permission", "add", "--agent", &fresh]);
+    chain.ok(&["demo", "--agent", &fresh]);
+
     // the run's keys are deleted: their files are their only handles
     let dir = std::env::var_os("TPM_SIGN_ENCLAVE_DIR").map(std::path::PathBuf::from).unwrap_or_else(|| {
         std::path::PathBuf::from(std::env::var_os("HOME").unwrap()).join("Library/Application Support/tpm_sign/enclave")
     });
-    for label in &labels {
+    for label in labels.iter().chain([&new_label]) {
         std::fs::remove_file(dir.join(format!("{label}.mldsa65"))).unwrap();
     }
 }

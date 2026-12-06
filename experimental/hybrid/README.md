@@ -440,7 +440,10 @@ device's owner key and owner second key, has the recovery pair as root
 take the lost pair off and install the new one on the owner's hybrid
 validator, at Kernel's install nonce, as root. A recovery second key that
 is not the installed one is refused before anything is signed, and the
-lost owner's config moves nothing after. Four rules broken on purpose,
+lost owner's config moves nothing after. On the device the same with the
+recovery's and the new device's second keys as ML-DSA-65 keys in the
+Secure Enclave, in `the_owners_ml_dsa_key_in_the_enclave_moves_the_account`
+`[V 2026-12-06: run on an Apple M1, macOS 27.2.1]`. Four rules broken on purpose,
 each caught: the recovery's operation under the P-256 recovery's nonce
 key; signed by its P-256 key alone; the handover without taking the lost
 pair off; the recovery pair's keys not compared before signing.
