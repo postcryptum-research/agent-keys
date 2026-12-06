@@ -21,7 +21,7 @@ The idea on one page: `docs/HOW_IT_WORKS.md`. The design:
 | `scripts/erc7562/` | the ERC-7562 check of validation traces |
 | `docs/` | platform guides, FAQ, resilience, the agent config (`AGENT_CONFIG.md`) |
 | `audits/` | the reports of the audits, each with its commit and the issue and pull request of each finding |
-| `experimental/` | experiments, each a project of its own: deployed nowhere, installed by nothing, outside the deployable contracts (`hybrid/`: the test of [`docs/POST_QUANTUM.md`](docs/POST_QUANTUM.md)) |
+| `experimental/` | experiments, each a project of its own: deployed nowhere, installed by no regular build, outside the deployable contracts (`hybrid/`: the test of [`docs/POST_QUANTUM.md`](docs/POST_QUANTUM.md)) |
 
 ## Commands that work
 

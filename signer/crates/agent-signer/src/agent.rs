@@ -584,6 +584,12 @@ pub struct AgentConfig {
     /// with this config's mandate already in it, as before, so that a config
     /// written earlier still derives the same address.
     pub owner_key_only: Option<bool>,
+    /// The hybrid experiment (docs/POST_QUANTUM.md; `crate::hybrid`): a
+    /// second key the agent signs with beside its P-256 key. With it, the
+    /// permission's signer is the deployments file's hybrid signer for the
+    /// key's scheme. A build without `hybrid-experimental` refuses it.
+    #[serde(default)]
+    pub second_key: Option<crate::hybrid::SecondKeySpec>,
     pub policy: PolicyConfig,
 }
 
@@ -600,6 +606,14 @@ impl AgentConfig {
     pub fn load(path: &Path) -> Result<(Self, PathBuf)> {
         let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
         let cfg: Self = serde_json::from_slice(&bytes).context("parsing agent config")?;
+        // The hybrid experiment is in no regular build: such a build says so at once, on every command
+        if let (Some(second), false) = (&cfg.second_key, cfg!(feature = "hybrid-experimental")) {
+            anyhow::bail!(
+                "the config names a `secondKey` ({:?}), and this build has no `hybrid-experimental` feature: \
+                 the hybrid of docs/POST_QUANTUM.md is an experiment and is in no regular build",
+                second.scheme
+            );
+        }
         cfg.check_listed_once()?;
         cfg.pre_verification_factor()?;
         cfg.bundler_fee_floor()?;
@@ -678,9 +692,23 @@ impl AgentConfig {
     /// each venue's decoder. The shape judge is known once the chain is read
     /// (`Session`).
     pub fn modules_named(&self, dep: &Deployments) -> Vec<(&'static str, Address)> {
-        let mut modules = vec![("policy module", dep.agent_policy), ("signer module", dep.p256_signer)];
+        // a config with a second key whose signer the file does not name is refused where the permission is built
+        let mut modules = vec![("policy module", dep.agent_policy), ("signer module", self.signer_module(dep).unwrap_or(dep.p256_signer))];
         modules.extend(self.policy.venues.iter().map(|v| ("venue decoder", v.decoder)));
         modules
+    }
+
+    /// The signer module of this config's permission: `P256Signer`, or with
+    /// a `secondKey` the hybrid signer the deployments file names for the
+    /// key's scheme.
+    pub fn signer_module(&self, dep: &Deployments) -> Result<Address> {
+        let Some(second) = &self.second_key else { return Ok(dep.p256_signer) };
+        let key = second.scheme.signer_key();
+        dep.other
+            .get(key)
+            .and_then(|v| v.as_str())
+            .and_then(|s| s.parse().ok())
+            .with_context(|| format!("the config names a `secondKey`, and the deployments file names no `{key}`: the hybrid's signer module is deployed on no network yet (experimental/hybrid)"))
     }
 
     pub fn permission_id(&self) -> Result<PermissionId> {

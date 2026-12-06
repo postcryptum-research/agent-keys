@@ -43,6 +43,8 @@ published manifest names it under `[package.metadata.source]`. A pre-release is 
 - `agent-keys` is `mobile/owner-core` under its published name, with the deployment files it embeds
   copied into the crate: every `contracts/deployments/<chain id>.json` that `src/facts.rs` names, which
   `build.rs` must check too (the script refuses to package when the two name different sets);
+- `agent-signer` has no `hybrid-experimental` feature: the feature's one dependency is the experiment's
+  signer (`experimental/hybrid/signer`), which is in no registry;
 - path dependencies carry the version.
 
 The code is otherwise the repository's. CI runs the script's check on every pull request, so a change

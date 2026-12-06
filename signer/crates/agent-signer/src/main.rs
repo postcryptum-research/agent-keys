@@ -2,6 +2,7 @@ mod abi;
 mod agent;
 mod bundler;
 mod chain;
+mod hybrid;
 use owner_core::kernel;
 mod keyfile;
 mod attestation;

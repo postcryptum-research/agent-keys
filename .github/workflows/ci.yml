@@ -105,6 +105,7 @@ jobs:
         run: |
           cargo "+$CLIPPY_TOOLCHAIN" clippy --locked -p hw-signer -p agent-signer
           cargo "+$CLIPPY_TOOLCHAIN" clippy --locked -p hw-signer -p agent-signer --features insecure-software-keys
+          cargo "+$CLIPPY_TOOLCHAIN" clippy --locked -p hw-signer -p agent-signer --features insecure-software-keys,hybrid-experimental
           cargo "+$CLIPPY_TOOLCHAIN" clippy --locked -p hw-signer -p agent-signer --features tpm
       - name: checked arithmetic, owner-core
         working-directory: mobile/owner-core
@@ -239,6 +240,14 @@ jobs:
           node ../scripts/erc7562/write-tracer.mjs "$RUNNER_TEMP/tracer.js"
           ERC7562_TRACER="$RUNNER_TEMP/tracer.js" ERC7562_TRACE_DIR="$RUNNER_TEMP/traces" \
             cargo test --locked -p agent-signer --features insecure-software-keys
+      # The hybrid experiment (docs/POST_QUANTUM.md): an agent that signs with
+      # two keys, on a build of its own, so that the tests above run on the
+      # build without the experiment.
+      - name: agent-signer with the hybrid experiment, an agent with two keys
+        working-directory: signer
+        run: |
+          cargo test --locked -p agent-signer --features insecure-software-keys,hybrid-experimental \
+            --test anvil_cli an_agent_signs_with_two_keys
       - name: Verdicts
         working-directory: scripts/erc7562
         run: node check-run.mjs "$RUNNER_TEMP/traces" --gate --summary "$GITHUB_STEP_SUMMARY"

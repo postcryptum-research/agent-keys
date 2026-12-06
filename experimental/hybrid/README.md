@@ -1,7 +1,9 @@
 # The hybrid test: P-256 and one more signature
 
 **An experiment.** It is deployed nowhere by this project, it is in no
-deployments file, and no command or app installs it. Nothing here is audited.
+deployments file, and no regular build of a command or an app installs it:
+one test build of the CLI does, on a local chain
+(["In the CLI"](#in-the-cli-an-agent-with-two-keys)). Nothing here is audited.
 It is the first step of what [`docs/POST_QUANTUM.md`](../../docs/POST_QUANTUM.md)
 promises: to begin with a hybrid, the present P-256 signature together with a
 second one, and to find out whether that is fit to be the project's
@@ -33,6 +35,7 @@ of an audit (house rules 3 and 9). The contracts here are none of that.
 | `test/LeanSphincs.t.sol`, `test/LeanSphincsAccount.t.sol` | the tests with the hash-based scheme: the specification's vectors, the check's rules, and an account the whole way |
 | `test/LeanSphincsSigner.sol` | the tests' own signer of the hash-based scheme, run inside the EVM; test code, held to the specification's known answers |
 | `signer/` | **a signer of the hash-based scheme outside the EVM**, in Rust: key generation and signing, held to the same known answers; `test/vectors/leansphincs/` is a key and a signature it made |
+| outside this folder: `signer/crates/agent-signer`, the feature `hybrid-experimental` | **the CLI signs as an agent with two keys**, on a local chain, in a test build ([below](#in-the-cli-an-agent-with-two-keys)) |
 
 ## The mechanism
 
@@ -288,6 +291,65 @@ digest not naming the permission, or the account; the P-256 signature alone
 taken; the recovery pair vouching for messages. Eleven in the migration, listed
 in [`MIGRATION.md`](MIGRATION.md).
 
+## In the CLI: an agent with two keys
+
+The first step of the tools: the project's own command line signs as an
+agent with a pair, its P-256 key and a second key of the hash-based scheme,
+under a permission whose signer is `HybridSigner` over `LeanSphincsCheck`.
+On a local chain, in a test build `[V 2026-12-06,
+an_agent_signs_with_two_keys_under_the_hybrid_signer, among the CLI's
+local-chain tests]`.
+
+- **Behind a build feature, `hybrid-experimental`, that no regular build
+  has.** A build without it refuses a config that names a second key, at
+  once and with the reason `[V a_second_key_is_refused_by_a_regular_build]`.
+  The crates.io copy of the CLI does not carry the feature.
+- **The config names the second key:** `"secondKey": {"scheme":
+  "leansphincs", "software": "0x…"}`, and the deployments file names the
+  signer module for the scheme, `hybridSignerLeanSphincs`. No deployments
+  file of a network names one: the modules are on no network.
+- **The owner installs the pair on an existing account** (`permission add`
+  or `rotate`, with `account` pinned). The second key signs the module's
+  install digest first, and the module installs nothing without it; so the
+  test also holds the digest the CLI builds to the module's own. An
+  account is not created on the pair: the digest names the account.
+- **The agent's operation carries both signatures of its hash**, and
+  validation is given the gas for the second check. With another second
+  key, or with the P-256 key alone, the operation is refused, and
+  `permission show` says which key the chain holds.
+- **The hybrid signer is no target of a mandate**, as the P-256 signer is
+  not: an agent that could call it could swap its own keys.
+
+**The second key there is a seed in the config, in the clear.** That is
+what a test build allows and nothing else does (`insecure-software-keys`,
+the rule for a software key of any kind). No key store signs this scheme,
+so in a tool for use the seed is a secret of the program: sealed by the
+machine's chip while it rests, in memory while it signs, wiped after. The
+P-256 half stays in the chip and both signatures are needed, so nothing is
+weaker than it is today; against an attacker who breaks P-256 the agent is
+held by that seed and by its mandate. One key signs at most 2^30 messages,
+and nothing counts them: out of an agent's reach, and to be said where a
+tool's key is described. **The sealing is not built.**
+
+Each rule was broken once on purpose and the test caught it, eight breaks
+`[V 2026-12-06]`: the second key signing another hash than the
+operation's; the install digest not naming the account; no gas added for
+the second check; `permission show` not comparing the second key; an order
+signed under such a permission; a regular build not refusing the setting;
+the hybrid signer let through as a mandate's target; and, in the shared
+core, another signer's entry put in the policy's place.
+
+```sh
+cd signer
+cargo test -p agent-signer --features insecure-software-keys,hybrid-experimental \
+  --test anvil_cli an_agent_signs_with_two_keys
+```
+
+Not built: the owner's and the recovery pair in any tool; the migration;
+a message signed for the account (an order, an x402 payment), which the
+CLI refuses under such a permission; a bundler in the path (the test
+sends the bundler's call itself); the phone's review of these modules.
+
 ## Whose work this uses
 
 The experiment stands on the work of others, kept or cited with its source
@@ -319,12 +381,14 @@ already bounds.
 
 - **A key store in the flow.** The one signature from a hardware key store
   is of a test message, made by a small program. No key store signs an
-  operation here, the pair's two keys were not made in one, and no tool
-  holds a second key.
+  operation here, the pair's two keys were not made in one, and a second
+  key is held by a tool only in a test build of the CLI, as a seed in its
+  config.
 - **Where the hash-based key is kept.** The signer in `signer/` takes the
-  seed as bytes. We know of no secure chip that signs this scheme, so the
-  seed would be a program's secret, at best sealed by the machine's chip
-  while it rests; that is not built, and no tool calls the signer.
+  seed as bytes, and the CLI's test build hands it one from the config. We
+  know of no secure chip that signs this scheme, so the seed would be a
+  program's secret, at best sealed by the machine's chip while it rests;
+  that is not built.
 - **The draft's scheme may change.** The check follows the commit the draft
   pins today; the design effort for the scheme holds no accepted one. The
   repository that defined it removed it from its main branch on 2026-12-04,
@@ -344,5 +408,6 @@ already bounds.
 - Messages signed under a permission (x402 authorizations, orders): they are
   checked inside other parties' transactions, so the cost of a second check
   falls on them.
-- The tools: the CLI holds no second key and the phone's review does not know
+- The tools, beyond the agent's side in a test build of the CLI: the owner's
+  and the recovery pair have no tool, and the phone's review does not know
   these modules, so it refuses them. No tool builds the migration.

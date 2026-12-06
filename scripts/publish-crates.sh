@@ -15,6 +15,8 @@
 #   crates.io refuses (it stays a build from source);
 # - agent-keys is mobile/owner-core under its published name, with the two
 #   deployment files it embeds copied into the crate;
+# - agent-signer: no `hybrid-experimental` feature, whose signer is the
+#   experiment's and is in no registry (experimental/hybrid);
 # - path dependencies carry that version; each manifest records the commit.
 set -euo pipefail
 VERSION="${VERSION:-0.1.0-pre.1}"
@@ -110,6 +112,9 @@ edit("agent-signer/Cargo.toml",
       (r'^(description = .*)$', r'\1\n' + meta(["ai-agents", "erc-4337", "p256", "tpm", "cli"],
                                                ["command-line-utilities", "cryptography::cryptocurrencies"]).rstrip("\n")),
       (r'^tropic01 = \["hw-signer/tropic01"\]\n', ''),
+      # the hybrid experiment's feature and its signer, which is in no registry (experimental/hybrid)
+      (r'^hybrid-experimental = \["dep:leansphincs-signer"\]\n', ''),
+      (r'^leansphincs-signer = \{ path = .*\n', ''),
       (r'^hw-signer = \{ path = "\.\./hw-signer",', f'hw-signer = {{ path = "../hw-signer", version = "={version}",'),
       (r'^owner-core = \{ path = "\.\./\.\./\.\./mobile/owner-core" \}$',
        f'owner-core = {{ package = "agent-keys", path = "../agent-keys", version = "={version}" }}')])

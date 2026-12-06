@@ -1,7 +1,7 @@
 # Moving an existing account to the hybrid
 
 **An experiment**, like everything in this folder ([`README.md`](README.md)):
-deployed nowhere, installed by no tool, not audited. The second scheme in
+deployed nowhere, installed by no regular build of a tool, not audited. The second scheme in
 the tests of this page is a stand-in; one test runs the migration with a
 real one, ML-DSA-65.
 
@@ -195,9 +195,11 @@ A pair is two keys, and two keys are two ways to lose access.
   interface; its cost is not. One test runs it with ML-DSA-65 and one with
   the hash-based scheme, the keys and signatures software signers'
   ([`README.md`](README.md)).
-- **No tool builds the plan.** The CLI holds no second key, and the phone's
-  review does not know these modules and refuses them. `HybridMigration` is
-  the statement of the calls a tool would build.
+- **No tool builds the plan.** A test build of the CLI signs as an agent
+  with a second key, on a local chain ([`README.md`](README.md#in-the-cli-an-agent-with-two-keys));
+  the owner's and the recovery pair have no tool, and the phone's review
+  does not know these modules and refuses them. `HybridMigration` is the
+  statement of the calls a tool would build.
 - **Each chain separately.** A second key's signature names the chain. And
   on a chain where the account does not exist yet, its address is the
   account as it was created, with the P-256 key as root, whatever was
