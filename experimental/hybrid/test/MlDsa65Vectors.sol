@@ -8,7 +8,11 @@ import {Test} from "forge-std/Test.sol";
 /// test framework cannot sign ML-DSA, so the signatures are files: `script/mldsa65-vectors.sh`
 /// makes them again, and only then do the tests call the signer.
 abstract contract MlDsa65Vectors is Test {
-    string private constant DIR = "test/vectors/mldsa65/";
+    /// Where the keys and signatures are: the folder of the tests, or the one `MLDSA_VECTORS`
+    /// names for a run whose digests are its own (`script/erc7562-trace.sh`).
+    function _dir() private view returns (string memory) {
+        return string.concat(vm.envOr("MLDSA_VECTORS", string("test/vectors/mldsa65")), "/");
+    }
 
     /// The frozen bytecode of `eth-act/ml-dsa-fv` for ML-DSA-65, as its repository has it.
     function _provedVerifier() internal returns (address verifier) {
@@ -19,7 +23,7 @@ abstract contract MlDsa65Vectors is Test {
 
     /// The public key of the test key `name`: 1952 bytes.
     function _mldsaKey(string memory name) internal returns (bytes memory) {
-        string memory path = string.concat(DIR, name, ".pub");
+        string memory path = string.concat(_dir(), name, ".pub");
         if (!vm.exists(path)) _sign(name, "");
         return vm.parseBytes(vm.trim(vm.readFile(path)));
     }
@@ -28,7 +32,7 @@ abstract contract MlDsa65Vectors is Test {
     /// context over the 32 bytes.
     function _mldsaSig(string memory name, bytes32 digest) internal returns (bytes memory) {
         string memory hexDigest = _hex(digest);
-        string memory path = string.concat(DIR, name, "/", hexDigest, ".sig");
+        string memory path = string.concat(_dir(), name, "/", hexDigest, ".sig");
         if (!vm.exists(path)) _sign(name, hexDigest);
         return vm.parseBytes(vm.trim(vm.readFile(path)));
     }
