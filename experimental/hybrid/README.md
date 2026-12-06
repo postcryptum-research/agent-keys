@@ -143,6 +143,29 @@ the call named, on the Osaka rules the folder builds for.
 - **The key travels in every signature**, since the account stores only
   its hash: 1,952 bytes with ML-DSA-65, 32 with the hash-based scheme.
 
+### Under a bundler's validation rules
+
+`script/erc7562-trace.sh` moves an account to the split in a test, puts its
+state on a local chain, runs the bundler's call for one operation of the
+owner and one of the agent, and traces each under the validation tracer of
+a rule-enforcing bundler ([`scripts/erc7562`](../../scripts/erc7562/README.md),
+traces 12 and 13) `[V 2026-12-06]`.
+
+| Operation | The rule checker as it is | With the P-256 precompile allowed |
+|---|---|---|
+| The owner's: P-256 and ML-DSA-65, the verifier a contract asked by STATICCALL | refused: it takes the P-256 precompile for a contract that is not deployed | passes |
+| The agent's: P-256 and the hash-based scheme, under its mandate | the same | passes |
+
+- **These are the verdicts this project's operations get today.** The second
+  check adds nothing the rules refuse: the modules read only the account's
+  own storage, and the verifiers read none.
+- **Both calls succeed on the local chain's node**, not only in the test
+  framework's EVM.
+- **The gas an operation may ask for is a bundler's setting, not a rule.**
+  The bundler pinned in that folder allows 16,000,000 gas a bundle by
+  default `[V its options]`; the owner's operation here asks for about
+  7 million in all, of which ML-DSA-65 uses under 4.
+
 ### One account, two second schemes
 
 Each module instance has its own second check. So one account can have the
@@ -293,8 +316,9 @@ already bounds.
   here.
 - An account created on the hybrid from its first moment: as built, an
   account is created as today and then moved ([`MIGRATION.md`](MIGRATION.md)).
-- A validation trace checked under ERC-7562, and whether a bundler takes an
-  operation whose validation uses close to four million gas.
+- **A live bundler.** The rule checker's verdict is above; no bundler was
+  sent an operation. What a public bundler allows an operation to use in
+  validation is its own setting and is not known here.
 - Messages signed under a permission (x402 authorizations, orders): they are
   checked inside other parties' transactions, so the cost of a second check
   falls on them.

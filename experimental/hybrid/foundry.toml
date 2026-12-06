@@ -49,3 +49,13 @@ remappings = [
 # again: the tests then call script/mldsa65-sign.sh for what they need signed.
 [profile.vectors]
 ffi = true
+
+# Only for script/erc7562-trace.sh: a test then writes the state of an account
+# on the split and two operations for it, to be traced on a local chain.
+[profile.trace]
+ffi = true
+fs_permissions = [
+    { access = "read", path = "./third_party" },
+    { access = "read", path = "./test/vectors" },
+    { access = "read-write", path = "./trace" },
+]

@@ -5,7 +5,9 @@ operation, and a way to ask again after a change. Everything here is from runs
 on Base Sepolia and on a local fork of it on 2026-11-20 (UTC); traces 7 and 8
 are from 2026-11-21, after the policy's storage was changed (#87); traces 9
 and 10 are from a run of the CI job below on 2026-11-24; trace 11 is from a
-local run of the same test suite on 2026-12-01.
+local run of the same test suite on 2026-12-01; traces 12 and 13 are of the
+experiment in `experimental/hybrid`, from a run of its
+`script/erc7562-trace.sh` on 2026-12-06.
 
 ## The result in two tables
 
@@ -50,6 +52,8 @@ traces in `traces/`:
 | 9 the CLI's first operation of an account, sponsored: a factory and a paymaster | refused: the factory unstaked reads its own slot `0xc971c53e8faacbe9398308973b81e1992106aec7dde936e40d53f88839fe60a4`; passes with the factory staked, the paymaster not |
 | 10 the same account's next operation, sponsored: a paymaster | stops at the P-256 precompile; passes with it allowed, the paymaster unstaked |
 | 11 an operation in Kernel's enable mode that installs a permission carrying the spent amounts of an ended one over (#287), and runs under it | stops at the P-256 precompile; passes with it allowed |
+| 12 the hybrid experiment, the owner's key: an operation validated by `HybridValidator` over ML-DSA-65, whose verifier is a contract asked by STATICCALL (`experimental/hybrid`) | stops at the P-256 precompile; passes with it allowed |
+| 13 the hybrid experiment, the agent's key: an operation under a permission whose signer is `HybridSigner` over the hash-based check, beside `AgentPolicy` | stops at the P-256 precompile; passes with it allowed |
 
 The exact messages are in `expected.json`, each trace twice: the checker as it
 is, and with the P-256 precompile allowed (below); trace 9 a third time, with

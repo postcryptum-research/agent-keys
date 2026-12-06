@@ -5,7 +5,7 @@
 #
 #   mldsa65-sign.sh <key name> [<digest, 64 hex digits, with or without 0x>]
 #
-# Writes test/vectors/mldsa65/<key name>.pub (the 1952-byte public key, hex) and, given a digest,
+# Writes, under test/vectors/mldsa65 or the folder MLDSA_VECTORS names, <key name>.pub (the 1952-byte public key, hex) and, given a digest,
 # test/vectors/mldsa65/<key name>/<digest>.sig (the 3309-byte signature, hex), and prints what it wrote.
 # The keys are test keys: each is made from the SHA-256 of a label that is in this file, so anybody can
 # make them again. The signature is the deterministic variant, so that the files come out the same.
@@ -17,7 +17,7 @@ digest=$(printf '%s' "${2:-}" | sed 's/^0x//')
 case "$name" in *[!a-z0-9-]*|"") echo "a key name is lower-case letters, digits and hyphens" >&2; exit 1;; esac
 ossl=${OPENSSL:-openssl}
 "$ossl" list -signature-algorithms 2>/dev/null | grep -q "ML-DSA-65" || { echo "$ossl has no ML-DSA-65: OpenSSL 3.5 or later is needed" >&2; exit 1; }
-dir=$(cd "$(dirname "$0")/.." && pwd)/test/vectors/mldsa65
+dir=$(cd "$(dirname "$0")/.." && pwd)/${MLDSA_VECTORS:-test/vectors/mldsa65}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 seed=$(printf 'agent-keys hybrid test, ML-DSA-65 key: %s' "$name" | "$ossl" dgst -sha256 -r | cut -d' ' -f1)

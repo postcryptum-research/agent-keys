@@ -43,5 +43,13 @@
   "11-enable-mode-carry": {
     "asItIs": "REFUSED: account accesses un-deployed contract address 0x0000000000000000000000000000000000000100 with opcode STATICCALL",
     "precompileAllowed": "PASSES"
+  },
+  "12-hybrid-owner-mldsa65": {
+    "asItIs": "REFUSED: account accesses un-deployed contract address 0x0000000000000000000000000000000000000100 with opcode STATICCALL",
+    "precompileAllowed": "PASSES"
+  },
+  "13-hybrid-agent-hash-based": {
+    "asItIs": "REFUSED: account accesses un-deployed contract address 0x0000000000000000000000000000000000000100 with opcode STATICCALL",
+    "precompileAllowed": "PASSES"
   }
 }

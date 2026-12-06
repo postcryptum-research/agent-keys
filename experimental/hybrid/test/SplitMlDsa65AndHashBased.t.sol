@@ -31,6 +31,9 @@ contract SplitMlDsa65AndHashBasedTest is AccountSetup, MlDsa65Vectors {
     bytes internal agentKey;
 
     function setUp() public override {
+        // For a trace on a local chain (script/erc7562-trace.sh) the mandate must be in force at
+        // that chain's clock, so the test starts at the present time
+        if (bytes(vm.envOr("ERC7562_OUT", string(""))).length != 0) vm.warp(vm.unixTime() / 1000);
         super.setUp();
         MlDsa65Check mlDsa = new MlDsa65Check(_provedVerifier());
         root = new HybridValidator(mlDsa);
@@ -92,6 +95,50 @@ contract SplitMlDsa65AndHashBasedTest is AccountSetup, MlDsa65Vectors {
         plan.permissions[0].modules[1] = _signerEntry(AGENT_ID);
         plan.permissions[0].selectors = new bytes4[](1);
         plan.permissions[0].selectors[0] = Kernel.execute.selector;
+    }
+
+    /// The owner's operation after the migration: the counter, P-256 and ML-DSA-65.
+    function _ownerOperation() internal returns (PackedUserOperation memory op) {
+        (callGas, verificationGas) = (2_000_000, 5_000_000);
+        op = _op(
+            entryPoint.getNonce(acct, 0), _call(address(counter), abi.encodeWithSelector(Counter.increment.selector))
+        );
+        bytes32 hash = entryPoint.getUserOpHash(op);
+        (bytes32 r, bytes32 s) = _p256Halves(OWNER, hash);
+        op.signature = abi.encode(r, s, _mldsaKey("owner"), _mldsaSig("owner", hash));
+    }
+
+    /// The agent's operation after the migration: the counter, P-256 and the hash-based scheme.
+    function _agentOperation() internal view returns (PackedUserOperation memory) {
+        bytes32 hash = _agentHash(AGENT_ID, address(counter));
+        (bytes32 r, bytes32 s) = _p256Halves(AGENT, hash);
+        return _agentOp(AGENT_ID, address(counter), abi.encode(r, s, agentKey, sphincs.sign(AGENT_SEED, hash)));
+    }
+
+    function _handleOps(PackedUserOperation memory op) internal returns (bytes memory) {
+        PackedUserOperation[] memory ops = new PackedUserOperation[](1);
+        ops[0] = op;
+        return abi.encodeCall(entryPoint.handleOps, (ops, payable(makeAddr("bundler"))));
+    }
+
+    /// Not a test of anything: for `script/erc7562-trace.sh`, which sets `ERC7562_OUT`. It moves
+    /// the account to the split and writes the state it then has, and the bundler's call for the
+    /// owner's operation and for the agent's, each ready to be run on that state.
+    function test_trace_writesTheStateAndTheTwoOperations() public {
+        string memory out = vm.envOr("ERC7562_OUT", string(""));
+        vm.skip(bytes(out).length == 0);
+        callGas = 10_000_000;
+        PackedUserOperation memory op = _op(entryPoint.getNonce(acct, 0), _batch(HybridMigration.calls(acct, _plan())));
+        op.signature = _p256(OWNER, entryPoint.getUserOpHash(op));
+        _send(op);
+        require(root.isInitialized(acct) && agentSigner.isInitialized(acct), "the migration did not happen");
+        bytes memory ownerCall = _handleOps(_ownerOperation());
+        verificationGas = 2_000_000;
+        bytes memory agentCall = _handleOps(_agentOperation());
+        vm.dumpState(string.concat(out, "/state.json"));
+        vm.writeFile(string.concat(out, "/owner-mldsa65.handleOps"), vm.toString(ownerCall));
+        vm.writeFile(string.concat(out, "/agent-hash-based.handleOps"), vm.toString(agentCall));
+        vm.writeFile(string.concat(out, "/entry-point"), vm.toString(address(entryPoint)));
     }
 
     // --- the split ---
