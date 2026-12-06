@@ -3363,6 +3363,23 @@ fn the_owner_moves_the_account_to_pairs() {
     // and with its pair it does
     chain.ok(&["permission", "revoke", "--agent", &cfg, "--id", "0x68796231"]);
     chain.fails(&["demo", "--agent", &cfg]);
+
+    // 4. the way back: the owner's pair moves the owner's and the recovery key back to P-256.
+    // The account had both P-256 validators before, so Kernel's install nonce is moved on
+    chain.ok(&["owner", "hybrid", "--back", "--agent", &cfg]);
+    assert_eq!(root_of(&chain, &account), chain.addr("p256Validator").parse::<Address>().unwrap(), "the P-256 root is back");
+    assert!(initialized(&chain.addr("p256Validator")) && initialized(&chain.addr("p256RecoveryValidator")));
+    assert!(!initialized(&validator) && !initialized(&recovery_validator), "the pairs hold nothing for the account");
+    // from here the owner's P-256 key alone signs, and the agent comes back to one key
+    let back = config("back.json", false);
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&back).unwrap()).unwrap();
+    v.as_object_mut().unwrap().remove("secondKey");
+    v["permissionId"] = json!("0x6261636b");
+    std::fs::write(&back, v.to_string()).unwrap();
+    chain.ok(&["permission", "add", "--agent", &back]);
+    let before = chain.counter();
+    chain.ok(&["demo", "--agent", &back]);
+    assert_eq!(chain.counter(), before + U256::from(1), "the agent acts with its P-256 key again");
 }
 
 /// The owner's pair lost (experimental/hybrid/MIGRATION.md, "Losing a key"): the recovery pair

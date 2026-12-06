@@ -1099,6 +1099,55 @@ impl Session {
         self.send_raw_at(batch, SignAs::Owner, sponsored, None).await
     }
 
+    /// The hybrid experiment's way back (MIGRATION.md, "On to another scheme,
+    /// and back"): the owner's pair moves the owner's and the recovery key back
+    /// to the P-256 validators, in the order `owner hybrid` keeps: the P-256
+    /// recovery installed with its one right, the recovery pair off, the P-256
+    /// root installed (at Kernel's install nonce: the account had it before)
+    /// and made root, the owner's pair off. Signed by the owner's pair, so one
+    /// key cannot undo the move. The agent moves back by `permission rotate`
+    /// with a config without `secondKey`.
+    pub async fn owner_hybrid_back(&self, sponsored: bool) -> Result<Included> {
+        let root_module = self.cfg.hybrid_validator(&self.dep)?.context("the config names no `ownerSecondKey`: the owner's pair signs the way back")?;
+        if !self.root_is(root_module).await? {
+            bail!("the account's root is not the owner's pair ({root_module}): there is nothing to move back");
+        }
+        let p256_root = self.dep.p256_validator;
+        let p256_recovery = self.recovery_validator()?;
+        let owner_key: hw_signer::PublicKey = match &self.cfg.owner_public_key {
+            Some(pk) => pk.parse()?,
+            None => open_signer(&self.cfg.owner, Role::Owner)?.public_key()?,
+        };
+        let recovery_key = match self.cfg.recovery.as_ref().context("the config has no `recovery` key: the P-256 recovery comes back with the root")? {
+            KeySpec::Keyfile(path) => crate::keyfile::public_key(path)?,
+            other => open_signer(other, Role::Recovery)?.public_key()?,
+        };
+        let kernel_view = IKernel::new(self.account, self.provider.clone());
+        let mut nonce = kernel_view.currentNonce().call().await?;
+        let next = |stored: u32, nonce: u32| -> Result<u32> {
+            if stored == nonce { nonce.checked_add(1).context("the account's validation nonce is at its largest") } else { Ok(nonce) }
+        };
+        let mut calls = Vec::new();
+        // 1. the P-256 recovery, with its one right
+        let recovery_vid = kernel::validator_id(p256_recovery);
+        nonce = next(kernel_view.validationConfig(recovery_vid).call().await?.nonce, nonce)?;
+        calls.push(kernel::install_validator_call(recovery_vid, &recovery_key, nonce));
+        calls.push(kernel::grant_change_root_call(recovery_vid));
+        // 2. the recovery pair off
+        if let Some(pair) = self.hybrid_recovery_in_use().await? {
+            calls.push(kernel::uninstall_validator_call(pair));
+        }
+        // 3. the P-256 root: installed, then made root
+        let root_vid = kernel::validator_id(p256_root);
+        nonce = next(kernel_view.validationConfig(root_vid).call().await?.nonce, nonce)?;
+        calls.push(kernel::install_validator_call(root_vid, &owner_key, nonce));
+        calls.push(kernel::change_root_calldata(p256_root, None));
+        // 4. the owner's pair off
+        calls.push(kernel::uninstall_validator_call(root_module));
+        let batch = kernel::execute_batch_calldata(calls.into_iter().map(|c| (self.account, U256::ZERO, c)).collect());
+        self.send_raw_at(batch, SignAs::Owner, sponsored, None).await
+    }
+
     /// The hybrid experiment: after `owner recover` made the recovery pair root
     /// (the owner's pair lost), the recovery pair hands the account to the
     /// config's owner key and owner second key, a new device's pair, on the

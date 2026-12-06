@@ -461,7 +461,18 @@ and refused with the P-256 key alone
 the message pays for the second check: a venue's settlement, or an x402
 facilitator. Four rules broken on purpose, each caught.
 
-Not built: the way back or on to another scheme from the CLI; the split into
+**The way back** `[V 2026-12-06, the_owner_moves_the_account_to_pairs]`:
+`owner hybrid --back`, signed by the owner's pair, moves the owner's and
+the recovery key back to the P-256 validators in the same order (the P-256
+recovery with its one right, the recovery pair off, the P-256 root
+installed at Kernel's install nonce and made root, the owner's pair off);
+`permission add` from a config without `secondKey` brings the agent back
+to one key. Two rules broken on purpose, each caught: the owner's pair, or
+the recovery pair, left on. Kernel's install nonce is followed here too,
+and again no test of the CLI reaches an account where it changes the
+nonce; the experiment's own test holds it.
+
+Not built: on to another scheme from the CLI; the split into
 one operation (here two, in the table's order, which MIGRATION.md allows);
 a bundler in the path (the test
 sends the bundler's call itself); the phone's review of these modules.
