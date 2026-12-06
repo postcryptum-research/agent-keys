@@ -126,7 +126,10 @@ jobs:
         run: cargo test --locked
       - name: agent-signer, the regular build
         working-directory: signer
-        run: cargo test --locked -p agent-signer
+        run: |
+          cargo test --locked -p agent-signer
+          # the hybrid experiment without the test keys: a seed in the clear is refused
+          cargo test --locked -p agent-signer --features hybrid-experimental --test regular_build
       # The three crates as crates.io would build them (docs/RELEASES.md):
       # packaged and verified together, nothing uploaded.
       - name: the crates package for crates.io

@@ -331,13 +331,17 @@ held by that seed and by its mandate. One key signs at most 2^30 messages,
 and nothing counts them: out of an agent's reach, and to be said where a
 tool's key is described. **The sealing is not built.**
 
-Each rule was broken once on purpose and the test caught it, eight breaks
+Each rule was broken once on purpose and a test caught it, nine breaks
 `[V 2026-12-06]`: the second key signing another hash than the
 operation's; the install digest not naming the account; no gas added for
 the second check; `permission show` not comparing the second key; an order
 signed under such a permission; a regular build not refusing the setting;
-the hybrid signer let through as a mandate's target; and, in the shared
-core, another signer's entry put in the policy's place.
+the hybrid signer let through as a mandate's target; in the shared
+core, another signer's entry put in the policy's place; and one that went
+unnoticed at first and was found in review: a seed in the clear taken by a
+build that has the experiment and not the test keys, which no test was
+compiled for (`a_seed_in_the_clear_is_refused_without_the_test_keys`, on a
+build of its own in CI).
 
 ```sh
 cd signer
