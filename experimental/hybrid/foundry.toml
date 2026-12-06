@@ -32,6 +32,8 @@ compilation_restrictions = [
 fs_permissions = [
     { access = "read", path = "./third_party" },
     { access = "read", path = "./test/vectors" },
+    # the deploy script's record of an experiment's deployment
+    { access = "read-write", path = "./deployments" },
 ]
 remappings = [
     "forge-std/=../../contracts/lib/forge-std/src/",

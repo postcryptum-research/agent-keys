@@ -45,3 +45,5 @@ packaging/pypi/*/dist/
 
 # The hybrid test: what script/erc7562-trace.sh writes
 experimental/*/trace/
+# forge script's run logs of an experiment's deployment (the record is deployments/<chainId>.json)
+experimental/*/broadcast/
