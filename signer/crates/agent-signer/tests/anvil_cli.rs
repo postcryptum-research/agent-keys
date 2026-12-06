@@ -3357,10 +3357,28 @@ fn the_recovery_pair_takes_the_account_back() {
     chain.ok(&["owner", "recover", "--agent", &cfg]);
     assert_eq!(root_of(&chain, &account), recovery_validator.parse::<Address>().unwrap(), "the recovery pair is root");
 
-    // as root it hands the account to the new device's pair, on the owner's hybrid validator
+    // as root it hands the account to the new device's pair, on the owner's hybrid validator; a
+    // handover while the recovery pair is not root is refused first, with the reason
     let fresh = config("new-device.json", &new_owner, 0x44, 0x7c);
     chain.ok(&["owner", "hybrid", "--as-recovery", "--agent", &fresh]);
     assert_eq!(root_of(&chain, &account), validator.parse::<Address>().unwrap(), "the owner's validator is root again");
+    let why = chain.fails(&["owner", "hybrid", "--as-recovery", "--agent", &fresh]);
+    assert!(why.contains("`owner recover` first"), "{why}");
+    // the recovery pair stays installed with its one right: Kernel keeps a validator and its
+    // grant across root changes, so it can take the account back again
+    let acct: Address = account.parse().unwrap();
+    let mut data = alloy::primitives::keccak256("isInitialized(address)")[..4].to_vec();
+    data.extend(acct.abi_encode());
+    assert_eq!(chain.call(&recovery_validator, data)[31], 1, "the recovery pair is still installed");
+    let mut data = alloy::primitives::keccak256("isAllowedSelector(bytes21,bytes4)")[..4].to_vec();
+    let mut vid = [0u8; 32];
+    vid[0] = 0x01;
+    vid[1..21].copy_from_slice(recovery_validator.parse::<Address>().unwrap().as_slice());
+    data.extend(vid);
+    let mut selector = [0u8; 32];
+    selector[..4].copy_from_slice(&alloy::primitives::keccak256("changeRootValidator(bytes21,address,bytes,bytes)")[..4]);
+    data.extend(selector);
+    assert_eq!(chain.call(&account, data)[31], 1, "and may change the root");
     // the lost owner's config moves nothing: its P-256 key is not the pair's any more
     let why = chain.fails(&["permission", "rotate", "--agent", &cfg, "--old-id", "0x74657331"]);
     assert!(why.contains("is not the one the account's hybrid root holds"), "{why}");

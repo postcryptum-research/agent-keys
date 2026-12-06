@@ -187,6 +187,9 @@ A pair is two keys, and two keys are two ways to lose access.
   test/HybridAccount.t.sol]`. A test build of the CLI does it with
   `owner recover` and then `owner hybrid --as-recovery`
   ([`README.md`](README.md#the-owners-side-the-account-moved-to-pairs)).
+  After the handover the recovery pair is still installed with its one
+  right: Kernel keeps a validator and its grant across root changes, so it
+  can take the account back again `[V: the_recovery_pair_takes_the_account_back]`.
 - **The recovery is itself a pair.** Both of its halves are needed.
 - **The agent's pair lost:** the owner rotates the permission, as today.
 
