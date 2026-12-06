@@ -1032,6 +1032,73 @@ impl Session {
         }
     }
 
+    /// The hybrid experiment: the owner's one operation that moves the owner's
+    /// and the recovery key to pairs, as `HybridMigration` orders it (steps 1
+    /// to 4 of experimental/hybrid/MIGRATION.md): the next recovery installed
+    /// and given its one right; the present recovery taken off; the next root
+    /// installed and made root; the present root taken off. Signed by the
+    /// present root key alone, the last thing it does alone. The agent's
+    /// permission moves after it by `permission rotate` with the agent's
+    /// `secondKey`, signed by the owner's pair (step 5).
+    pub async fn owner_hybrid(&self, sponsored: bool) -> Result<Included> {
+        let owner_second = self.cfg.owner_second_key.as_ref().context("the config names no `ownerSecondKey`")?;
+        let recovery_second = self.cfg.recovery_second_key.as_ref().context(
+            "the config names no `recoverySecondKey`: the recovery moves with the owner's key, or the recovery key alone could take the account (MIGRATION.md)",
+        )?;
+        let root_module = self.cfg.hybrid_validator(&self.dep)?.context("no owner validator")?;
+        let recovery_module = self.cfg.hybrid_recovery_validator(&self.dep)?.context("no recovery validator")?;
+        if self.root_is(root_module).await? {
+            bail!("the account's root is already the hybrid validator {root_module}");
+        }
+        let owner_key: hw_signer::PublicKey = match &self.cfg.owner_public_key {
+            Some(pk) => pk.parse()?,
+            None => open_signer(&self.cfg.owner, Role::Owner)?.public_key()?,
+        };
+        let recovery_key = match self.cfg.recovery.as_ref().context("the config has no `recovery` key: its P-256 half goes into the recovery pair")? {
+            KeySpec::Keyfile(path) => crate::keyfile::public_key(path)?,
+            other => open_signer(other, Role::Recovery)?.public_key()?,
+        };
+        // each second key signs its module's install digest: the module installs nothing without it
+        let pair = |module: Address, key: &hw_signer::PublicKey, spec: &crate::hybrid::SecondKeySpec| -> Result<Bytes> {
+            let second = crate::hybrid::SecondKey::open(spec)?;
+            let public = second.public_key()?;
+            let proof = second.sign(&crate::hybrid::validator_install_digest(self.dep.chain_id, module, self.account, key, &public))?;
+            Ok(crate::hybrid::install_data(key, &public, &proof))
+        };
+        let recovery_data = pair(recovery_module, &recovery_key, recovery_second)?;
+        let root_data = pair(root_module, &owner_key, owner_second)?;
+
+        let kernel_view = IKernel::new(self.account, self.provider.clone());
+        let mut nonce = kernel_view.currentNonce().call().await?;
+        // Kernel's install nonce, as HybridMigration follows it: one more where the id was on the account at it
+        let next = |stored: u32, nonce: u32| -> Result<u32> {
+            if stored == nonce { nonce.checked_add(1).context("the account's validation nonce is at its largest") } else { Ok(nonce) }
+        };
+        let root = kernel_view.rootValidator().call().await?;
+        let present_root = Address::from_slice(&root[1..21]);
+        let mut calls = Vec::new();
+        // 1. the next recovery, with its one right
+        let recovery_vid = kernel::validator_id(recovery_module);
+        nonce = next(kernel_view.validationConfig(recovery_vid).call().await?.nonce, nonce)?;
+        calls.push(kernel::install_validation_call(recovery_vid, recovery_data, nonce));
+        calls.push(kernel::grant_change_root_call(recovery_vid));
+        // 2. the present recovery off: left on, its one key alone changes the root
+        if let Some(present) = self.dep.p256_recovery_validator {
+            if self.is_installed(present).await? {
+                calls.push(kernel::uninstall_validator_call(present));
+            }
+        }
+        // 3. the root: installed, then made root
+        let root_vid = kernel::validator_id(root_module);
+        nonce = next(kernel_view.validationConfig(root_vid).call().await?.nonce, nonce)?;
+        calls.push(kernel::install_validation_call(root_vid, root_data, nonce));
+        calls.push(kernel::change_root_calldata(root_module, None));
+        // 4. the present root off: left on, its one key alone still signs messages for the account
+        calls.push(kernel::uninstall_validator_call(present_root));
+        let batch = kernel::execute_batch_calldata(calls.into_iter().map(|c| (self.account, U256::ZERO, c)).collect());
+        self.send_raw_at(batch, SignAs::Owner, sponsored, None).await
+    }
+
     /// Owner operation: install the cold recovery key and grant it only
     /// `changeRootValidator`.
     pub async fn add_recovery(&self, key: &hw_signer::PublicKey, sponsored: bool) -> Result<Included> {
@@ -1452,6 +1519,12 @@ impl Session {
     /// refused here instead of by the EntryPoint after the fact. A root
     /// validator that is not one of ours (a WebAuthn or ECDSA validator)
     /// has no key we know how to read, so the check steps aside.
+    /// Whether the account's root is the validator module `module`.
+    async fn root_is(&self, module: Address) -> Result<bool> {
+        let root = IKernel::new(self.account, self.provider.clone()).rootValidator().call().await?;
+        Ok(root[0] == 0x01 && Address::from_slice(&root[1..21]) == module)
+    }
+
     async fn check_root_key(&self, signer: &dyn hw_signer::HardwareSigner) -> Result<()> {
         let kernel = IKernel::new(self.account, self.provider.clone());
         let root = kernel.rootValidator().call().await?;
@@ -1460,6 +1533,21 @@ impl Session {
             return Ok(());
         }
         let validator = Address::from_slice(&root[1..21]);
+        // the hybrid experiment's root: the P-256 half is compared here, the second key's hash where it signs
+        if self.cfg.hybrid_validator(&self.dep).ok().flatten() == Some(validator) {
+            let keys = crate::abi::IHybridValidatorView::new(validator, self.provider.clone()).keys(self.account).call().await?;
+            let ours = signer.public_key()?;
+            if keys.x.0 != ours.x || keys.y.0 != ours.y {
+                bail!("the P-256 key about to sign is not the one the account's hybrid root holds ({validator})\n  about to sign: {}", key_text(&ours, "    "));
+            }
+            if let Some(spec) = &self.cfg.owner_second_key {
+                let ours = alloy::primitives::keccak256(crate::hybrid::SecondKey::open(spec)?.public_key()?);
+                if keys.second != ours {
+                    bail!("the config's owner second key is not the one the account's hybrid root holds: its hash is {ours}, the root holds {}", keys.second);
+                }
+            }
+            return Ok(());
+        }
         if !self.known_validators().contains(&validator) {
             eprintln!("root validator {validator} is not one of this repository's P-256 validators; skipping the root-key check");
             return Ok(());
@@ -2223,6 +2311,18 @@ impl Session {
             None => (fees.max_priority_fee_per_gas, fees.max_fee_per_gas),
         };
         let verification_gas: u128 = if deployed { 300_000 } else { 1_500_000 };
+        // The hybrid experiment: once the root is the owner's hybrid validator, the owner signs with both keys
+        let owner_pair = match (&self.cfg.owner_second_key, sign_as) {
+            (Some(spec), SignAs::Owner) if deployed => match self.cfg.hybrid_validator(&self.dep)? {
+                Some(module) if self.root_is(module).await? => Some(spec),
+                _ => None,
+            },
+            _ => None,
+        };
+        let verification_gas = match owner_pair {
+            Some(spec) => verification_gas.checked_add(spec.scheme.verification_gas()).context("verification gas")?,
+            None => verification_gas,
+        };
         // the agent's second signature is checked in validation too
         let verification_gas = match (&self.cfg.second_key, sign_as) {
             (Some(second), SignAs::Agent) => verification_gas.checked_add(second.scheme.verification_gas()).context("verification gas")?,
@@ -2280,8 +2380,8 @@ impl Session {
         };
         // The hybrid experiment: the agent's second key signs the same hash, and the
         // signer module takes both signatures or nothing.
-        let second = match (&self.cfg.second_key, sign_as) {
-            (Some(spec), SignAs::Agent) => {
+        let second = match (&self.cfg.second_key, sign_as, owner_pair) {
+            (Some(spec), SignAs::Agent, _) | (_, SignAs::Owner, Some(spec)) => {
                 let key = crate::hybrid::SecondKey::open(spec)?;
                 let public = key.public_key()?;
                 Some((key, public))
@@ -2299,6 +2399,14 @@ impl Session {
                     kernel::permission_signature_of(period, &crate::hybrid::both_signatures(sig, public, &second_signature))
                 }
                 (SignAs::Agent, None) => kernel::permission_signature_of(period, &[sig.r, sig.s].concat()),
+                // the root validator takes its own bytes: both signatures, as the hybrid modules take them
+                (SignAs::Owner, Some((key, public))) => {
+                    let second_signature = match hash {
+                        Some(hash) => key.sign(&hash)?,
+                        None => vec![0u8; key.scheme.signature_bytes()],
+                    };
+                    crate::hybrid::both_signatures(sig, public, &second_signature)
+                }
                 _ => kernel::root_signature(sig),
             })
         };

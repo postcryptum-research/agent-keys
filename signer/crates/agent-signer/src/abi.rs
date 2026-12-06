@@ -263,6 +263,12 @@ sol! {
         function publicKeys(bytes32 id, address account) external view returns (bytes32 x, bytes32 y);
     }
 
+    /// The hybrid experiment's validators: an account's P-256 key and the hash of its second key.
+    #[sol(rpc)]
+    interface IHybridValidatorView {
+        function keys(address account) external view returns (bytes32 x, bytes32 y, bytes32 second);
+    }
+
     /// The hybrid experiment's signer: a P-256 key and the hash of a second key.
     #[sol(rpc)]
     interface IHybridSignerView {

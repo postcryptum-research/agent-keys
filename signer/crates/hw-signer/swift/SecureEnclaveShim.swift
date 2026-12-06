@@ -206,3 +206,89 @@ public func tpmse_unseal(
         return report(failed, "unseal: \(error)", msg, msgCap)
     }
 }
+
+// --- ML-DSA-65 keys in the enclave (the hybrid experiment, docs/POST_QUANTUM.md) ---
+//
+// The owner's second key of the hybrid: a FIPS 204 ML-DSA-65 key the enclave
+// makes and holds, as it holds a P-256 key. CryptoKit has it from macOS 26.
+// It signs a 32-byte message as pure ML-DSA with an empty context, the form
+// the experiment's on-chain check verifies. Same access rule as the P-256
+// key: this device only, while unlocked, no prompt.
+
+private let mldsaPublicBytes = 1952
+private let mldsaSignatureBytes = 3309
+
+@_cdecl("tpmse_mldsa_create")
+public func tpmse_mldsa_create(
+    _ blob: UnsafeMutablePointer<UInt8>, _ blobCap: Int, _ blobLen: UnsafeMutablePointer<Int>,
+    _ pub: UnsafeMutablePointer<UInt8>,
+    _ msg: UnsafeMutablePointer<UInt8>, _ msgCap: Int
+) -> Int32 {
+    guard SecureEnclave.isAvailable else { return report(notAvailable, "no Secure Enclave on this Mac", msg, msgCap) }
+    guard #available(macOS 26.0, *) else { return report(notAvailable, "ML-DSA in the enclave needs macOS 26 or later", msg, msgCap) }
+    var error: Unmanaged<CFError>?
+    guard let access = SecAccessControlCreateWithFlags(
+        nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, .privateKeyUsage, &error
+    ) else {
+        return report(failed, "access control: \(String(describing: error?.takeRetainedValue()))", msg, msgCap)
+    }
+    do {
+        let key = try SecureEnclave.MLDSA65.PrivateKey(accessControl: access)
+        let raw = key.publicKey.rawRepresentation
+        guard raw.count == mldsaPublicBytes else { return report(failed, "public key is \(raw.count) bytes", msg, msgCap) }
+        guard put(key.dataRepresentation, blob, blobCap, blobLen) else {
+            return report(smallBuffer, "key blob is \(key.dataRepresentation.count) bytes", msg, msgCap)
+        }
+        raw.copyBytes(to: pub, count: mldsaPublicBytes)
+        return ok
+    } catch {
+        return report(failed, "create: \(error)", msg, msgCap)
+    }
+}
+
+@_cdecl("tpmse_mldsa_public")
+public func tpmse_mldsa_public(
+    _ blob: UnsafePointer<UInt8>, _ blobLen: Int,
+    _ pub: UnsafeMutablePointer<UInt8>,
+    _ msg: UnsafeMutablePointer<UInt8>, _ msgCap: Int
+) -> Int32 {
+    guard SecureEnclave.isAvailable else { return report(notAvailable, "no Secure Enclave on this Mac", msg, msgCap) }
+    guard #available(macOS 26.0, *) else { return report(notAvailable, "ML-DSA in the enclave needs macOS 26 or later", msg, msgCap) }
+    do {
+        let key = try SecureEnclave.MLDSA65.PrivateKey(dataRepresentation: Data(bytes: blob, count: blobLen))
+        let raw = key.publicKey.rawRepresentation
+        guard raw.count == mldsaPublicBytes else { return report(failed, "public key is \(raw.count) bytes", msg, msgCap) }
+        raw.copyBytes(to: pub, count: mldsaPublicBytes)
+        return ok
+    } catch {
+        return report(badKey, "open: \(error)", msg, msgCap)
+    }
+}
+
+/// Signs a 32-byte message as pure ML-DSA-65 with an empty context; writes 3309 bytes.
+@_cdecl("tpmse_mldsa_sign")
+public func tpmse_mldsa_sign(
+    _ blob: UnsafePointer<UInt8>, _ blobLen: Int,
+    _ message: UnsafePointer<UInt8>,
+    _ sig: UnsafeMutablePointer<UInt8>,
+    _ msg: UnsafeMutablePointer<UInt8>, _ msgCap: Int
+) -> Int32 {
+    guard SecureEnclave.isAvailable else { return report(notAvailable, "no Secure Enclave on this Mac", msg, msgCap) }
+    guard #available(macOS 26.0, *) else { return report(notAvailable, "ML-DSA in the enclave needs macOS 26 or later", msg, msgCap) }
+    let key: SecureEnclave.MLDSA65.PrivateKey
+    do {
+        key = try SecureEnclave.MLDSA65.PrivateKey(dataRepresentation: Data(bytes: blob, count: blobLen))
+    } catch {
+        return report(badKey, "open: \(error)", msg, msgCap)
+    }
+    do {
+        let signature = try key.signature(for: Data(bytes: message, count: 32))
+        guard signature.count == mldsaSignatureBytes else {
+            return report(failed, "signature is \(signature.count) bytes", msg, msgCap)
+        }
+        signature.copyBytes(to: sig, count: mldsaSignatureBytes)
+        return ok
+    } catch {
+        return report(failed, "sign: \(error)", msg, msgCap)
+    }
+}
