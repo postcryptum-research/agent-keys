@@ -35,6 +35,7 @@ of an audit (house rules 3 and 9). The contracts here are none of that.
 | `test/LeanSphincs.t.sol`, `test/LeanSphincsAccount.t.sol` | the tests with the hash-based scheme: the specification's vectors, the check's rules, and an account the whole way |
 | `test/LeanSphincsSigner.sol` | the tests' own signer of the hash-based scheme, run inside the EVM; test code, held to the specification's known answers |
 | `signer/` | **a signer of the hash-based scheme outside the EVM**, in Rust: key generation and signing, held to the same known answers; `test/vectors/leansphincs/` is a key and a signature it made |
+| `script/DeployHybrid.s.sol`, [`deployments/`](deployments/README.md) | **the deployment for a live run on a test network**: the owner's and the recovery's validators over ML-DSA-65 (its verifier deployed from `third_party/eth-act-ml-dsa-fv` as it is), the agent's signer over the hash-based scheme; the record per chain. Installed by no regular build of a tool |
 | outside this folder: `signer/crates/agent-signer`, the feature `hybrid-experimental` | **the CLI signs as an agent with two keys**, on a local chain, in a test build ([below](#in-the-cli-an-agent-with-two-keys)) |
 
 ## The mechanism
@@ -215,7 +216,7 @@ test_split_theOwnerOnMlDsa65AndTheAgentOnTheHashBasedScheme]`.
 
 ## What the tests show
 
-`forge test` in this folder: 57 tests, and one more that only writes files for the trace below and is skipped; `cargo test` in `signer/`: 3 tests [V 2026-12-06].
+`forge test` in this folder: 58 tests, and one more that only writes files for the trace below and is skipped; `cargo test` in `signer/`: 3 tests [V 2026-12-06].
 
 - **The migration.** An account with an owner key, a recovery key and an
   agent under a mandate, all on P-256, is moved to the hybrid by one
