@@ -37,15 +37,17 @@ What the deployed contracts are compiled from, and what the accounts call.
 ### In the experiments, deployed nowhere
 
 `experimental/hybrid/` ([`POST_QUANTUM.md`](POST_QUANTUM.md)) copies files
-of two repositories, unchanged, with their commits, licences and hashes in
+of three repositories, unchanged, with their commits, licences and hashes in
 [`experimental/hybrid/third_party/`](../experimental/hybrid/third_party/README.md).
-No deployable contract imports them.
+No deployable contract imports them. That folder's `SOURCES` lists what was
+copied and when each source was last reviewed, and a weekly run compares
+the copies with their sources and says when a source has moved.
 
 | Dependency | What the experiment uses it for | Our copy | Latest | Audit |
 |---|---|---|---|---|
 | **`eth-act/ml-dsa-fv`** | frozen EVM bytecode that verifies an ML-DSA-65 signature, and its test vectors; the verifier the hybrid's ML-DSA-65 check asks | commit `2483b01eba979610fc845ce617af61fb5df93401` | that commit was the head on 2026-12-05 [V] | **None stated.** Its repository gives a Lean 4 proof that the bytecode computes FIPS 204's verification; the proof was not checked here [V its README, 2026-12-05] |
 | **`skalenetwork/mldsa-solidity`** | a Solidity library that verifies ML-DSA, as the second opinion in the tests | commit `088fee22dcacfc788fbf79bcc1b62daf4f26a5cf` | that commit was the head on 2026-12-05 [V] | **None: its README says "Unaudited"** [V 2026-12-05] |
-| **`ethereum/EthLib`** | the definition of leanSPHINCS, the hash-based scheme the draft of EIP-8141 names: read, to write the experiment's own verifier; and its test vectors, copied | commit `f0e41b61ed6349f7ae35e8a4528c7da847bf27a8`, the one the draft pins | its `master` has moved on since; whether the scheme's module changed was not checked [V 2026-12-05] | Not an audit: the repository carries Lean proofs about the scheme, which were not checked here. No code of it is used |
+| **`ethereum/EthLib`** | the definition of leanSPHINCS, the hash-based scheme the draft of EIP-8141 names: read, to write the experiment's own verifier; and its test vectors, copied | commit `f0e41b61ed6349f7ae35e8a4528c7da847bf27a8`, the one the draft pins | on 2026-12-06 its `master` is at `2e78be45eaf379dbcef4e97a659e470aac9b8bf2`. **It removed leanSPHINCS on 2026-12-04** (`037d772f68b8e61413f2e7972567362d26148eff`: the definition, its proofs and the vectors; its users had moved to another repository). The vectors did not change between our commit and their removal, and the draft of EIP-8141 still pins our commit [V 2026-12-06] | Not an audit: the repository carries Lean proofs about the scheme, which were not checked here. No code of it is used |
 
 ### Compiler and tools
 
@@ -237,3 +239,6 @@ the Android and npm packages, and GitHub's advisories [V].
   `mobile/owner-core/fuzz/`.
 - Audits: each project's own `audits/` folder or security page, as linked
   above.
+- The copies in the experiment:
+  `experimental/hybrid/third_party/check-upstream.sh`, which also runs once
+  a week in CI.

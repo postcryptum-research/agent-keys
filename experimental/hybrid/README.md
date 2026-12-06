@@ -220,6 +220,23 @@ digest not naming the permission, or the account; the P-256 signature alone
 taken; the recovery pair vouching for messages. Eleven in the migration, listed
 in [`MIGRATION.md`](MIGRATION.md).
 
+## Whose work this uses
+
+The experiment stands on the work of others, kept or cited with its source
+([`third_party/README.md`](third_party/README.md),
+[`docs/THIRD_PARTIES.md`](../../docs/THIRD_PARTIES.md)):
+
+- **`ethereum/EthLib`** (CC0-1.0): the definition of leanSPHINCS, from which
+  the hash-based check and the tests' signer are written, and its test
+  vectors.
+- **`eth-act/ml-dsa-fv`** (Apache-2.0): the proved ML-DSA-65 verifier the
+  ML-DSA check asks, and its test vectors, NIST's among them.
+- **`skalenetwork/mldsa-solidity`** (MIT): the ML-DSA library that gives
+  the second opinion.
+- **OpenSSL** made the ML-DSA-65 keys and signatures of the tests.
+- **ZeroDev's Kernel and the ERC-4337 EntryPoint**: the account and its
+  road, as in the rest of this repository.
+
 ## The order on a real account
 
 One operation moves all three keys ([`MIGRATION.md`](MIGRATION.md)). The
@@ -239,7 +256,11 @@ already bounds.
   real device takes to sign it. The tests' signer runs in the EVM and takes
   the secret as an argument.
 - **The draft's scheme may change.** The check follows the commit the draft
-  pins today; the design effort for the scheme holds no accepted one.
+  pins today; the design effort for the scheme holds no accepted one. The
+  repository that defined it removed it from its main branch on 2026-12-04,
+  its users having moved elsewhere, and the draft still pins the earlier
+  commit `[V 2026-12-06]`
+  ([`third_party/README.md`](third_party/README.md#keeping-track-of-the-sources)).
 - **The second verifier with a key registered beforehand**, which its
   repository reports as much cheaper per check. It reads another contract's
   code in validation, and it is not tried here.

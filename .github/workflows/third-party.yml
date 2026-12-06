@@ -1,0 +1,32 @@
+name: third-party
+# The files copied from other repositories into experimental/hybrid/third_party
+# (its SOURCES lists them). Once a week, by hand, and on a pull request that
+# changes that folder: is each copy what its source holds at the commit it was
+# copied from, has a source changed those paths since they were last reviewed,
+# and does the draft that pins one of them still pin it. A red run on the
+# schedule is no fault of this repository: a source has moved, and
+# experimental/hybrid/third_party/README.md says what to do then.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "41 5 * * 1"
+  pull_request:
+    paths:
+      - experimental/hybrid/third_party/**
+      - .github/workflows/third-party.yml
+permissions:
+  contents: read
+concurrency:
+  group: third-party-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+jobs:
+  upstream:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: The copies against their sources
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: experimental/hybrid/third_party/check-upstream.sh
