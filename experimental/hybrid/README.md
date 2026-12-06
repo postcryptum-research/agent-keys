@@ -391,6 +391,11 @@ cargo test -p agent-signer --features insecure-software-keys,hybrid-experimental
   --test anvil_cli an_agent_signs_with_two_keys
 ```
 
+CI runs every test of `agent-signer` on this build (the job
+`cli-and-erc7562`): those of the experiment named on this page, and the
+others, which its code must not break. Those that need a device are
+ignored there.
+
 ### The owner's side: the account moved to pairs
 
 The same test build moves an account as the project creates it today to
