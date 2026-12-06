@@ -53,6 +53,119 @@ extern "C" {
     ) -> i32;
 }
 
+#[cfg(feature = "seal")]
+extern "C" {
+    #[allow(clippy::too_many_arguments)]
+    fn tpmse_seal(
+        plain: *const u8,
+        plain_len: usize,
+        blob: *mut u8,
+        blob_cap: usize,
+        blob_len: *mut usize,
+        enc: *mut u8,
+        enc_cap: usize,
+        enc_len: *mut usize,
+        sealed: *mut u8,
+        sealed_cap: usize,
+        sealed_len: *mut usize,
+        msg: *mut u8,
+        msg_cap: usize,
+    ) -> i32;
+    #[allow(clippy::too_many_arguments)]
+    fn tpmse_unseal(
+        blob: *const u8,
+        blob_len: usize,
+        enc: *const u8,
+        enc_len: usize,
+        sealed: *const u8,
+        sealed_len: usize,
+        plain: *mut u8,
+        plain_cap: usize,
+        plain_len: *mut usize,
+        msg: *mut u8,
+        msg_cap: usize,
+    ) -> i32;
+}
+
+/// The largest secret sealed here: a seed is 32 bytes.
+#[cfg(feature = "seal")]
+pub const MAX_SECRET: usize = 256;
+
+/// Seals `secret` to this device's Secure Enclave (the hybrid experiment,
+/// docs/POST_QUANTUM.md): the enclave makes a key-agreement key, and the
+/// secret is encrypted to it (HPKE: P-256, HKDF-SHA256, AES-256-GCM). The
+/// answer is the file to keep (`crate::sealed`); only this device's enclave
+/// opens it, and the secret is then in the caller's memory.
+#[cfg(feature = "seal")]
+pub fn seal(secret: &[u8]) -> Result<Vec<u8>, SignerError> {
+    if secret.is_empty() || secret.len() > MAX_SECRET {
+        return Err(SignerError::Key(format!("a secret of {} bytes: 1 to {MAX_SECRET} are sealed", secret.len())));
+    }
+    let (mut blob, mut enc, mut sealed) = (vec![0u8; MAX_BLOB], vec![0u8; 256], vec![0u8; 512]);
+    let (mut blob_len, mut enc_len, mut sealed_len) = (0usize, 0usize, 0usize);
+    let mut msg = [0u8; MSG_CAP];
+    // SAFETY: every pointer is valid for the capacity passed with it.
+    let code = unsafe {
+        tpmse_seal(
+            secret.as_ptr(),
+            secret.len(),
+            blob.as_mut_ptr(),
+            blob.len(),
+            &mut blob_len,
+            enc.as_mut_ptr(),
+            enc.len(),
+            &mut enc_len,
+            sealed.as_mut_ptr(),
+            sealed.len(),
+            &mut sealed_len,
+            msg.as_mut_ptr(),
+            MSG_CAP,
+        )
+    };
+    check(code, &msg)?;
+    blob.truncate(blob_len);
+    enc.truncate(enc_len);
+    sealed.truncate(sealed_len);
+    // as for a signing key: a system that writes another form of key is noticed now (#78)
+    enclave_blob::check(&blob).map_err(|why| {
+        SignerError::Backend(format!("the enclave returned a key in a form this build does not know ({why}); nothing was sealed: update agent-signer"))
+    })?;
+    crate::sealed::encode(&blob, &enc, &sealed).ok_or_else(|| SignerError::Backend("the sealed secret does not fit its file".into()))
+}
+
+/// Opens a file `seal` made. The file and the key blob in it are checked
+/// before anything reaches the enclave.
+#[cfg(feature = "seal")]
+pub fn unseal(file: &[u8]) -> Result<Vec<u8>, SignerError> {
+    let parts = crate::sealed::parts(file).map_err(|why| SignerError::Key(format!("this is not a sealed secret: {why}")))?;
+    enclave_blob::check(parts.blob).map_err(|why| SignerError::Key(format!("the sealed secret's key is not a Secure Enclave key: {why}")))?;
+    let mut plain = vec![0u8; MAX_SECRET];
+    let mut plain_len = 0usize;
+    let mut msg = [0u8; MSG_CAP];
+    // SAFETY: every pointer is valid for the length or capacity passed with it.
+    let code = unsafe {
+        tpmse_unseal(
+            parts.blob.as_ptr(),
+            parts.blob.len(),
+            parts.encapsulated.as_ptr(),
+            parts.encapsulated.len(),
+            parts.ciphertext.as_ptr(),
+            parts.ciphertext.len(),
+            plain.as_mut_ptr(),
+            plain.len(),
+            &mut plain_len,
+            msg.as_mut_ptr(),
+            MSG_CAP,
+        )
+    };
+    if let Err(e) = check(code, &msg) {
+        plain.iter_mut().for_each(|b| *b = 0);
+        return Err(e);
+    }
+    plain.truncate(plain_len);
+    Ok(plain)
+}
+
 /// Turn a shim status and its message into a `SignerError`.
 fn check(code: i32, msg: &[u8; MSG_CAP]) -> Result<(), SignerError> {
     if code == OK {
@@ -220,5 +333,26 @@ mod tests {
 
         reopened.delete().unwrap();
         assert!(matches!(SecureEnclaveSigner::open(&label), Err(SignerError::Key(_))));
+    }
+
+    /// Run: `cargo test -p hw-signer --features secure-enclave,seal -- --ignored`
+    /// Ordinary use only: a key is made, what it sealed is opened as it came,
+    /// and no file is changed before it goes back to the enclave.
+    #[cfg(feature = "seal")]
+    #[test]
+    #[ignore = "requires an Apple Secure Enclave"]
+    fn a_secret_sealed_to_the_enclave_opens_as_it_was() {
+        let secret = [0x5eu8; 32];
+        let file = seal(&secret).unwrap();
+        // the secret is not in the file in the clear
+        assert!(!file.windows(8).any(|w| w == &secret[..8]));
+        assert_eq!(unseal(&file).unwrap(), secret);
+        // a second sealing of the same secret is another key and another file
+        let again = seal(&secret).unwrap();
+        assert_ne!(again, file);
+        assert_eq!(unseal(&again).unwrap(), secret);
+        // what is not a sealed secret never reaches the enclave
+        assert!(matches!(unseal(b"not a sealed secret"), Err(SignerError::Key(_))));
+        assert!(matches!(seal(&[]), Err(SignerError::Key(_))));
     }
 }
