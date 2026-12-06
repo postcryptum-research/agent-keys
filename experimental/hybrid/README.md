@@ -455,9 +455,11 @@ venue, and an x402 payment, are signed with both keys of the
 Kernel-wrapped hash, as `HybridSigner.checkSignature` takes them. A CoW
 order under a pair is vouched for by the account and settled on that word;
 the same terms signed by the P-256 key alone get no yes. An x402 payment
-takes the same signing path and is not tested with a pair. Whoever checks
+under a pair is settled by the facilitator stand-in on both signatures,
+and refused with the P-256 key alone
+(`an_x402_payment_under_a_pair_settles_on_both_signatures`). Whoever checks
 the message pays for the second check: a venue's settlement, or an x402
-facilitator. Three rules broken on purpose, each caught.
+facilitator. Four rules broken on purpose, each caught.
 
 Not built: the way back or on to another scheme from the CLI; the split into
 one operation (here two, in the table's order, which MIGRATION.md allows);

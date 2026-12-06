@@ -3168,6 +3168,67 @@ fn an_order_under_a_pair_is_settled_on_both_signatures() {
     assert!(!out.status.success(), "an order signed by one key was vouched for");
 }
 
+/// An x402 payment under a pair (the hybrid experiment): the facilitator's settlement of the
+/// account's EIP-3009 authorization asks the account (ERC-1271), and the account says yes only
+/// to both signatures of the Kernel-wrapped hash. Paid with the pair; refused with the P-256
+/// key alone.
+#[cfg(feature = "hybrid-experimental")]
+#[test]
+fn an_x402_payment_under_a_pair_settles_on_both_signatures() {
+    let chain = chain_or_skip!("hybrid-x402");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let policy = chain.addr("agentPolicy");
+    let until = far_future(&chain);
+    let hybrid: Value = serde_json::from_str(
+        &std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/hybrid-code.json")).unwrap(),
+    )
+    .unwrap();
+    let deployed = chain.send_from(FACILITATOR, None, hex::decode(chain.code["mockUsdcInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap());
+    let usdc = deployed["contractAddress"].as_str().unwrap().to_string();
+    let check = {
+        let code = hex::decode(hybrid["leanSphincsCheckInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap();
+        chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string()
+    };
+    hybrid_modules(&chain, &hybrid, &check, "LeanSphincs");
+    let cfg_for = |name: &str, account: Option<String>, second: bool| {
+        let path = chain.config(
+            name,
+            &Cfg {
+                permission: "0x78343032",
+                allow: vec![(counter.clone(), INCREMENT), (policy.clone(), X402_AUTHORIZE), (policy.clone(), X402_RECLAIM)],
+                account,
+                tokens: json!([{"token": usdc, "maxPerOp": "1000000", "budget": "2000000", "x402": true, "payees": "anyone"}]),
+                ..base_cfg(&owner, &agent, &counter, until)
+            },
+        );
+        if second {
+            let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+            v["secondKey"] = json!({"scheme": "leansphincs", "software": format!("0x{}", "a1".repeat(32))});
+            std::fs::write(&path, v.to_string()).unwrap();
+        }
+        path
+    };
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    let cfg = cfg_for("pair.json", Some(account.clone()), true);
+    chain.send_from(FACILITATOR, Some(&usdc), mintCall { to: account.parse().unwrap(), amount: U256::from(10_000_000u64) }.abi_encode());
+    let payee_balance =
+        || U256::from_be_slice(&chain.call(&usdc, balanceOfCall { account: PAYEE.parse::<Address>().unwrap() }.abi_encode()));
+    // the owner installs the x402 mandate on the agent's pair
+    chain.ok(&["permission", "rotate", "--agent", &cfg, "--old-id", "0x74657331"]);
+
+    let settle = Arc::new(AtomicBool::new(true));
+    let url = x402_server(chain.url.clone(), usdc.clone(), 250_000, settle.clone(), 60);
+    let paid = chain.ok(&["x402", "fetch", "--agent", &cfg, &url]);
+    assert!(paid.contains("paid content"), "{paid}");
+    assert_eq!(payee_balance(), U256::from(250_000), "settled on both signatures");
+
+    // the P-256 key alone: the CLI asks the account first, and the account says no
+    let alone = cfg_for("alone.json", Some(account.clone()), false);
+    chain.fails(&["x402", "fetch", "--agent", &alone, &url]);
+    assert_eq!(payee_balance(), U256::from(250_000), "nothing more was paid");
+}
+
 /// The hybrid modules over one second scheme, deployed from the experiment's sources, and
 /// named in the local deployments file: the owner's validator, the recovery validator and
 /// the agent's signer. `check` is the scheme's check, deployed by the caller.
