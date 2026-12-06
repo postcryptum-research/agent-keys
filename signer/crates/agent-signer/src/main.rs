@@ -495,6 +495,11 @@ enum OwnerCmd {
     Hybrid {
         #[command(flatten)]
         agent: AgentArgs,
+        /// After `owner recover` made the recovery pair root: hand the account
+        /// to the config's owner key and owner second key (a new device's
+        /// pair), signed by the recovery pair as root.
+        #[arg(long)]
+        as_recovery: bool,
         #[arg(long)]
         sponsored: bool,
     },
@@ -1661,9 +1666,13 @@ async fn run() -> Result<()> {
         },
         Cmd::Owner { cmd } => match cmd {
             OwnerCmd::Status { agent } => session(&agent).await?.owner_status().await?,
-            OwnerCmd::Hybrid { agent, sponsored } => {
+            OwnerCmd::Hybrid { agent, as_recovery: false, sponsored } => {
                 let inc = session(&agent).await?.owner_hybrid(sponsored).await?;
                 println!("owner and recovery moved to pairs: tx {} (block {}, {} gas)", inc.tx, inc.block, inc.gas_used);
+            }
+            OwnerCmd::Hybrid { agent, as_recovery: true, sponsored } => {
+                let inc = session(&agent).await?.owner_hybrid_handover(sponsored).await?;
+                println!("the account handed to the owner's new pair: tx {} (block {}, {} gas)", inc.tx, inc.block, inc.gas_used);
             }
             OwnerCmd::AddRecovery { agent, sponsored } => {
                 let s = session(&agent).await?;

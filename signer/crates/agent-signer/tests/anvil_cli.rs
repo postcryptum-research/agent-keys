@@ -3203,6 +3203,73 @@ fn the_owner_moves_the_account_to_pairs() {
     chain.fails(&["demo", "--agent", &cfg]);
 }
 
+/// The owner's pair lost (experimental/hybrid/MIGRATION.md, "Losing a key"): the recovery pair
+/// makes itself root with `owner recover`, and as root hands the account to a new device's
+/// pair with `owner hybrid --as-recovery`, taking the lost pair off. A recovery second key
+/// that is not the installed one is refused before anything is signed; the lost owner's
+/// config moves nothing after the handover, and the new one does.
+#[cfg(feature = "hybrid-experimental")]
+#[test]
+fn the_recovery_pair_takes_the_account_back() {
+    let chain = chain_or_skip!("hybrid-recovery");
+    let (owner, agent, recovery, new_owner) = (key(1), key(2), key(3), key(4));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let fixture: Value = serde_json::from_str(
+        &std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/hybrid-code.json")).unwrap(),
+    )
+    .unwrap();
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    let check = {
+        let code = hex::decode(fixture["leanSphincsCheckInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap();
+        chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string()
+    };
+    let (validator, recovery_validator, _) = hybrid_modules(&chain, &fixture, &check, "LeanSphincs");
+    let seed = |b: u8| format!("0x{}", format!("{b:02x}").repeat(32));
+    let config = |name: &str, owner_key: &Key, owner_seed: u8, recovery_seed: u8| {
+        let path = chain.config(
+            name,
+            &Cfg {
+                permission: "0x68796231",
+                account: Some(account.clone()),
+                recovery: Some(&recovery),
+                ..base_cfg(owner_key, &agent, &counter, until)
+            },
+        );
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        v["secondKey"] = json!({"scheme": "leansphincs", "software": seed(0xa1)});
+        v["ownerSecondKey"] = json!({"scheme": "leansphincs", "software": seed(owner_seed)});
+        v["recoverySecondKey"] = json!({"scheme": "leansphincs", "software": seed(recovery_seed)});
+        std::fs::write(&path, v.to_string()).unwrap();
+        path
+    };
+    let cfg = config("hybrid.json", &owner, 0x0e, 0x7c);
+    chain.ok(&["owner", "add-recovery", "--agent", &cfg]);
+    chain.ok(&["owner", "hybrid", "--agent", &cfg]);
+    assert_eq!(root_of(&chain, &account), validator.parse::<Address>().unwrap());
+
+    // the owner's pair is lost. A recovery second key that is not the installed one is refused first
+    let wrong = config("wrong-recovery.json", &owner, 0x0e, 0x7d);
+    let why = chain.fails(&["owner", "recover", "--agent", &wrong]);
+    assert!(why.contains("recovery second key is not the one the account's pair holds"), "{why}");
+    // the recovery pair makes itself root
+    chain.ok(&["owner", "recover", "--agent", &cfg]);
+    assert_eq!(root_of(&chain, &account), recovery_validator.parse::<Address>().unwrap(), "the recovery pair is root");
+
+    // as root it hands the account to the new device's pair, on the owner's hybrid validator
+    let fresh = config("new-device.json", &new_owner, 0x44, 0x7c);
+    chain.ok(&["owner", "hybrid", "--as-recovery", "--agent", &fresh]);
+    assert_eq!(root_of(&chain, &account), validator.parse::<Address>().unwrap(), "the owner's validator is root again");
+    // the lost owner's config moves nothing: its P-256 key is not the pair's any more
+    let why = chain.fails(&["permission", "rotate", "--agent", &cfg, "--old-id", "0x74657331"]);
+    assert!(why.contains("is not the one the account's hybrid root holds"), "{why}");
+    // the new device's pair does: the agent moves to its pair, and acts
+    chain.ok(&["permission", "rotate", "--agent", &fresh, "--old-id", "0x74657331"]);
+    let before = chain.counter();
+    chain.ok(&["demo", "--agent", &fresh]);
+    assert_eq!(chain.counter(), before + U256::from(1));
+}
+
 /// The same on a device, with the split the experiment measured: the owner's and the recovery
 /// key's second keys are ML-DSA-65 keys the Secure Enclave makes and holds (`key second
 /// --scheme mldsa65`), checked on chain by `MlDsa65Check` over the verifier
@@ -3271,7 +3338,6 @@ fn the_owners_ml_dsa_key_in_the_enclave_moves_the_account() {
     // the owner's one operation: two ML-DSA-65 proofs checked on chain at install
     chain.ok(&["owner", "hybrid", "--agent", &cfg]);
     assert_eq!(root_of(&chain, &account), validator.parse::<Address>().unwrap());
-    let _ = recovery_validator;
     // the agent's permission moves by an operation whose ML-DSA-65 signature the enclave made
     chain.ok(&["permission", "rotate", "--agent", &cfg, "--old-id", "0x74657331"]);
     let before = chain.counter();
@@ -3283,11 +3349,36 @@ fn the_owners_ml_dsa_key_in_the_enclave_moves_the_account() {
     chain.ok(&["permission", "revoke", "--agent", &cfg, "--id", "0x68796231"]);
     chain.fails(&["demo", "--agent", &cfg]);
 
+    // the owner's pair lost: the recovery pair, its second key in the enclave, takes root, and
+    // hands the account to a new device's pair, whose ML-DSA-65 key the enclave makes too
+    chain.ok(&["owner", "recover", "--agent", &cfg]);
+    assert_eq!(root_of(&chain, &account), recovery_validator.parse::<Address>().unwrap(), "the recovery pair is root");
+    let new_label = format!("agent-keys-test-new-owner-{}", std::process::id());
+    chain.ok(&["key", "second", "--scheme", "mldsa65", "--label", &new_label]);
+    let fresh = {
+        let new_owner = key(4);
+        let path = chain.config(
+            "new-device.json",
+            &Cfg { permission: "0x68796232", account: Some(account.clone()), recovery: Some(&recovery), ..base_cfg(&new_owner, &agent, &counter, until) },
+        );
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        v["secondKey"] = json!({"scheme": "leansphincs", "software": format!("0x{}", "a2".repeat(32))});
+        v["ownerSecondKey"] = json!({"scheme": "mldsa65", "secureEnclave": new_label});
+        v["recoverySecondKey"] = json!({"scheme": "mldsa65", "secureEnclave": labels[1]});
+        std::fs::write(&path, v.to_string()).unwrap();
+        path
+    };
+    chain.ok(&["owner", "hybrid", "--as-recovery", "--agent", &fresh]);
+    assert_eq!(root_of(&chain, &account), validator.parse::<Address>().unwrap(), "the owner's validator is root again, with the new pair");
+    // the new device's pair installs a permission and the agent acts under it
+    chain.ok(&["permission", "add", "--agent", &fresh]);
+    chain.ok(&["demo", "--agent", &fresh]);
+
     // the run's keys are deleted: their files are their only handles
     let dir = std::env::var_os("TPM_SIGN_ENCLAVE_DIR").map(std::path::PathBuf::from).unwrap_or_else(|| {
         std::path::PathBuf::from(std::env::var_os("HOME").unwrap()).join("Library/Application Support/tpm_sign/enclave")
     });
-    for label in &labels {
+    for label in labels.iter().chain([&new_label]) {
         std::fs::remove_file(dir.join(format!("{label}.mldsa65"))).unwrap();
     }
 }
