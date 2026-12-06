@@ -3147,6 +3147,9 @@ fn the_owner_moves_the_account_to_pairs() {
         chain.call(module, data)[31] == 1
     };
     assert!(initialized(&chain.addr("p256Validator")));
+    // the account has the P-256 recovery key, as an account set up by `owner add-recovery` has
+    chain.ok(&["owner", "add-recovery", "--agent", &cfg]);
+    assert!(initialized(&chain.addr("p256RecoveryValidator")));
 
     // 1. the owner's one operation, signed by the present key alone: the recovery pair with
     // its one right, the root pair made root, the P-256 root taken off. Each module installs a
@@ -3155,6 +3158,8 @@ fn the_owner_moves_the_account_to_pairs() {
     assert_eq!(root_of(&chain, &account), validator.parse::<Address>().unwrap(), "the root is the owner's pair");
     assert!(initialized(&validator) && initialized(&recovery_validator));
     assert!(!initialized(&chain.addr("p256Validator")), "the P-256 root holds nothing for the account");
+    // the present recovery is off: left on, its one P-256 key alone would change the root
+    assert!(!initialized(&chain.addr("p256RecoveryValidator")), "the P-256 recovery holds nothing for the account");
     // the recovery pair has its one right, to change the root
     let allowed = {
         let mut data = alloy::primitives::keccak256("isAllowedSelector(bytes21,bytes4)")[..4].to_vec();
@@ -3186,6 +3191,13 @@ fn the_owner_moves_the_account_to_pairs() {
     chain.fails(&["permission", "revoke", "--agent", &alone, "--id", "0x68796231"]);
     chain.ok(&["demo", "--agent", &cfg]);
     assert_eq!(chain.counter(), before + U256::from(2), "the permission is still installed");
+    // a config whose owner second key is not the root's is refused before anything is signed
+    let other = config("other-owner-key.json", true);
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&other).unwrap()).unwrap();
+    v["ownerSecondKey"] = json!({"scheme": "leansphincs", "software": seed(0x0f)});
+    std::fs::write(&other, v.to_string()).unwrap();
+    let why = chain.fails(&["permission", "revoke", "--agent", &other, "--id", "0x68796231"]);
+    assert!(why.contains("is not the one the account's hybrid root holds"), "{why}");
     // and with its pair it does
     chain.ok(&["permission", "revoke", "--agent", &cfg, "--id", "0x68796231"]);
     chain.fails(&["demo", "--agent", &cfg]);
@@ -3193,7 +3205,7 @@ fn the_owner_moves_the_account_to_pairs() {
 
 /// The same on a device, with the split the experiment measured: the owner's and the recovery
 /// key's second keys are ML-DSA-65 keys the Secure Enclave makes and holds (`key second
-/// --scheme mldsa65`), checked on chain by `MlDsa65Check` over the formally verified verifier
+/// --scheme mldsa65`), checked on chain by `MlDsa65Check` over the verifier
 /// the experiment carries (third_party/eth-act-ml-dsa-fv); the agent's is of the hash-based
 /// scheme. Ordinary use only: fresh keys, used and then deleted.
 ///

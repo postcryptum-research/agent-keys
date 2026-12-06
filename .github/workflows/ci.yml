@@ -130,6 +130,8 @@ jobs:
           cargo test --locked -p agent-signer
           # the hybrid experiment's container of a sealed secret: in no regular build (the enclave code has its own gate)
           cargo test --locked -p hw-signer --features seal --test sealed
+          # and its ML-DSA-65 key file's form (the enclave code has its own gate)
+          cargo test --locked -p hw-signer --features mldsa65 --test enclave_blob
           # the hybrid experiment without the test keys: a seed in the clear is refused
           cargo test --locked -p agent-signer --features hybrid-experimental --test regular_build
       # The three crates as crates.io would build them (docs/RELEASES.md):

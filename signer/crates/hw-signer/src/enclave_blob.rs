@@ -74,11 +74,13 @@ fn element(bytes: &[u8]) -> Result<(u8, &[u8], &[u8]), String> {
 enum Kind {
     /// A P-256 point, uncompressed: `0x04 ‖ x ‖ y`, on the curve.
     P256,
-    /// An ML-DSA-65 public key: 1952 bytes as they are.
+    /// An ML-DSA-65 public key: 1952 bytes as they are (the hybrid experiment).
+    #[cfg(feature = "mldsa65")]
     MlDsa65,
 }
 
 /// The bytes of an ML-DSA-65 public key (FIPS 204).
+#[cfg(feature = "mldsa65")]
 pub const MLDSA65_PUBLIC_KEY_BYTES: usize = 1952;
 
 /// `pub`'s content if it is the form `kind` asks for.
@@ -99,7 +101,9 @@ fn public_of(kind: Kind, content: &[u8]) -> Result<Vec<u8>, String> {
             }
             Ok(xy.to_vec())
         }
+        #[cfg(feature = "mldsa65")]
         Kind::MlDsa65 if content.len() == MLDSA65_PUBLIC_KEY_BYTES => Ok(content.to_vec()),
+        #[cfg(feature = "mldsa65")]
         Kind::MlDsa65 => Err(format!("its public key is {} bytes, not the {MLDSA65_PUBLIC_KEY_BYTES} of an ML-DSA-65 key", content.len())),
     }
 }
@@ -163,6 +167,7 @@ pub fn check(blob: &[u8]) -> Result<PublicKey, String> {
 
 /// The same for an ML-DSA-65 key's file: well-formed from the first byte to
 /// the last, with a public key of 1952 bytes in `rk`. Returns that key.
+#[cfg(feature = "mldsa65")]
 pub fn check_mldsa65(blob: &[u8]) -> Result<Vec<u8>, String> {
     check_kind(Kind::MlDsa65, blob)
 }

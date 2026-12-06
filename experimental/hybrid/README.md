@@ -414,14 +414,16 @@ the_owners_ml_dsa_key_in_the_enclave_moves_the_account]`.
   for the second check (about 4.2 million for ML-DSA-65). The owner's P-256
   key alone is refused.
 - **On the device** the two install proofs and the owner's operations were
-  checked on chain by `MlDsa65Check` over the formally verified verifier of
-  `third_party/eth-act-ml-dsa-fv` `[V 2026-12-06: run on an Apple M1,
+  checked on chain by `MlDsa65Check` over the verifier of
+  `third_party/eth-act-ml-dsa-fv`, whose authors report a formal proof
+  that is not checked here `[V 2026-12-06: run on an Apple M1,
   macOS 27.2.1]`. In CI the same test runs with the owner's and the
   recovery's second keys of the hash-based scheme, as seeds: the mechanism
   is the same whatever the scheme.
 
-Seven of its rules were broken on purpose and a test caught each: the
-present root left on; the recovery pair given no right; the validators'
+Nine of its rules were broken on purpose and a test caught each: the
+present root left on; the present recovery left on; the hybrid root's
+second key not compared before signing; the recovery pair given no right; the validators'
 install digest without the account; an owner's operation signed by the
 P-256 key alone though the root is the pair; the pair used before the
 root is the pair; no gas added for the owner's second check; and a regular

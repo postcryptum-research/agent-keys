@@ -4,7 +4,9 @@
 //! enclave is involved: a damaged file must be refused before CryptoKit, and
 //! that is plain Rust, tested on any platform.
 
-use hw_signer::enclave_blob::{check, check_mldsa65, MAX_BLOB, MLDSA65_PUBLIC_KEY_BYTES};
+use hw_signer::enclave_blob::{check, MAX_BLOB};
+#[cfg(feature = "mldsa65")]
+use hw_signer::enclave_blob::{check_mldsa65, MLDSA65_PUBLIC_KEY_BYTES};
 
 /// What a byte of the blob is, for the tests that damage it.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -230,6 +232,7 @@ fn other_kinds_of_value_and_deep_nesting_are_refused() {
 /// one, read from a fresh key). The structure is held as for a P-256 key;
 /// of the public key only its length is, and each kind of file is refused
 /// where the other is asked for.
+#[cfg(feature = "mldsa65")]
 #[test]
 fn an_ml_dsa_key_file_is_held_to_its_form() {
     let public: Bytes = tagged(0x04, (0..MLDSA65_PUBLIC_KEY_BYTES).map(|i| ((i % 251) as u8, Role::Point)).collect());
