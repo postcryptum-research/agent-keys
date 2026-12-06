@@ -82,7 +82,14 @@ cited in [`docs/POST_QUANTUM.md`](../../docs/POST_QUANTUM.md)]`.
   it with ([`third_party/`](third_party/README.md)). Neither is audited.
 - **The signatures are a standard signer's**: OpenSSL signs the 32 bytes as
   pure ML-DSA with an empty context, which is what a hardware key store
-  does with a message. No device has signed anything here.
+  does with a message.
+- **One signature is a hardware key store's.** A fresh ML-DSA-65 key made
+  in a Secure Enclave, by the system's ordinary call, signed a 32-byte
+  message, and both verifiers accept the signature as they accept the
+  software signer's `[V 2026-12-06: run on an Apple M1, macOS 27.2.1]`.
+  `script/se-mldsa65.swift` is the program; the key store signs with fresh
+  randomness, so `test/vectors/mldsa65-device/` holds that one run's key and
+  signature as they came.
 - **The test framework cannot sign ML-DSA**, so the signatures are files.
   `script/mldsa65-vectors.sh` makes them again (it needs OpenSSL 3.5 or
   later); a plain `forge test` only reads them.
@@ -193,7 +200,7 @@ test_split_theOwnerOnMlDsa65AndTheAgentOnTheHashBasedScheme]`.
 
 ## What the tests show
 
-`forge test` in this folder: 55 tests [V 2026-12-06].
+`forge test` in this folder: 56 tests, and one more that only writes files for the trace below and is skipped [V 2026-12-06].
 
 - **The migration.** An account with an owner key, a recovery key and an
   agent under a mandate, all on P-256, is moved to the hybrid by one
@@ -237,7 +244,8 @@ test_split_theOwnerOnMlDsa65AndTheAgentOnTheHashBasedScheme]`.
   verifier gives the same verdict on each. A signature a standard signer
   made is accepted by both; another
   hash, another key and any flipped bit of the key or the signature are
-  refused by both (fuzzed). The hybrid over it takes both signatures or
+  refused by both (fuzzed). A key and a signature made in a hardware key
+  store are accepted by both. The hybrid over it takes both signatures or
   nothing. And an account as this project creates it today is moved to
   P-256 with ML-DSA-65 through the EntryPoint and Kernel, then works: the
   owner's operation, the agent's under its mandate, and the refusals of
@@ -297,9 +305,10 @@ already bounds.
 
 ## Not built, not measured
 
-- **A signature from a device.** The ML-DSA-65 signatures here are a software
-  signer's. That a hardware key store's signature passes the same check is
-  expected of a standard signature and not shown.
+- **A key store in the flow.** The one signature from a hardware key store
+  is of a test message, made by a small program. No key store signs an
+  operation here, the pair's two keys were not made in one, and no tool
+  holds a second key.
 - **A signer of the hash-based scheme outside the tests**, and how long a
   real device takes to sign it. The tests' signer runs in the EVM and takes
   the secret as an argument.
