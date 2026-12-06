@@ -1256,8 +1256,9 @@ domain. The digest is held to forge's EIP-712, and to the router's own
   every token's address. The router takes a transfer at an address without
   code for done, so an order that buys such a "token" gives the sold amount
   away (`test_real_aTokenWithoutCodeIsTakenForPaid`). `judge` cannot ask
-  for code inside validation; the owner's tools ask here before the mandate
-  is made.
+  for code inside validation, and nothing else on chain asks: the CLI calls
+  `checkConfig` before a mandate is made, and a mandate built past it is
+  not asked.
 
 **What the owner accepts with this venue.**
 
