@@ -48,6 +48,19 @@ jobs:
       - name: forge test
         working-directory: experimental/hybrid
         run: forge test
+      # The signer of the hash-based scheme outside the EVM: the
+      # specification's known answers, and the files the forge tests read.
+      # It prints how long a key and a signature take on this runner.
+      - name: the hash-based signer in Rust
+        working-directory: experimental/hybrid/signer
+        run: cargo test --locked -- --nocapture
+      - name: checked arithmetic, the hash-based signer
+        working-directory: experimental/hybrid/signer
+        env:
+          CLIPPY_TOOLCHAIN: "1.95.0"
+        run: |
+          rustup toolchain install "$CLIPPY_TOOLCHAIN" --profile minimal --component clippy
+          cargo "+$CLIPPY_TOOLCHAIN" clippy --locked
 
   # House rules 3 and 9: a pull request may change comments in contracts/src
   # freely; a contract whose bytecode differs from the merge base must carry

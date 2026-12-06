@@ -1,0 +1,27 @@
+[package]
+name = "leansphincs-signer"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "MIT"
+description = "A signer of the hash-based scheme of the hybrid experiment, outside the EVM (experimental/hybrid)"
+
+[dependencies]
+sha3 = "0.11"
+
+# House rule 10, as in the signer workspace: no unchecked arithmetic and no
+# narrowing cast. The crate is an experiment's, and is written as product
+# code is so that it can be read as one.
+[lints.clippy]
+arithmetic_side_effects = "deny"
+cast_possible_truncation = "deny"
+cast_possible_wrap = "deny"
+cast_sign_loss = "deny"
+
+# A signature is about half a million hashes: the tests sign several times
+# and would take minutes unoptimized. The overflow checks stay on.
+[profile.dev]
+opt-level = 3
+
+[profile.release]
+overflow-checks = true
