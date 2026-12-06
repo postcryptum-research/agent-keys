@@ -51,6 +51,10 @@ cd ../../scripts/erc7562 && npm install && npm run check
 7. **Checked arithmetic in Rust.** In the code that ships (not in tests or fuzz targets) no bare `+`, `-`, `*`,
    no division or shift by a variable, and no `as` between integer types: `checked_*` with a refusal, and
    `try_from`. `cargo clippy` fails on a violation, and CI runs it.
+8. **No change to the product code while a full audit runs**, for up to three days; a High or a Medium finding
+   blocks every change to it but its fix. A release is the commit a full audit read, with its fixes: when one
+   is made is in [`audits/README.md`](audits/README.md#full-internal-audits), what a release is in
+   [`docs/RELEASES.md`](docs/RELEASES.md#when-a-release-is-made).
 
 Never in a commit, a pull request or an issue: keys, seed phrases, PINs, `.env` files and RPC URLs that carry a
 key; a person's name; serial numbers, device names, local network addresses and home-directory paths;
