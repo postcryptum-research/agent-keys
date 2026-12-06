@@ -374,6 +374,21 @@ pub fn install_data(key: &PublicKey, second_key: &[u8], proof: &[u8]) -> Bytes {
     (B256::from(key.x), B256::from(key.y), Bytes::copy_from_slice(second_key), Bytes::copy_from_slice(proof)).abi_encode_params().into()
 }
 
+/// The agent's ERC-1271 signature of a message for the account (an order, an
+/// x402 payment) under its permission: with a second key, both signatures of
+/// the Kernel-wrapped hash, as `HybridSigner.checkSignature` takes them.
+pub fn message_signature(second: Option<&SecondKeySpec>, perm: PermissionId, sig: &Signature, wrapped: &B256) -> Result<Bytes> {
+    match second {
+        None => Ok(owner_core::kernel::permission_1271_signature(perm, sig)),
+        Some(spec) => {
+            let key = SecondKey::open(spec)?;
+            let public = key.public_key()?;
+            let second_signature = key.sign(wrapped)?;
+            Ok(owner_core::kernel::permission_1271_signature_of(perm, &both_signatures(sig, &public, &second_signature)))
+        }
+    }
+}
+
 /// The pair's two signatures of one hash, as the hybrid modules take them:
 /// `abi.encode(r, s, second key, second signature)`.
 pub fn both_signatures(signature: &Signature, second_key: &[u8], second_signature: &[u8]) -> Bytes {

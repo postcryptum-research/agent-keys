@@ -160,10 +160,6 @@ impl Session {
     /// retry. `max_amount` (base units) is a local guard on top of the
     /// on-chain `maxPerOp`.
     pub async fn x402_fetch(&self, url: &str, max_amount: Option<U256>, sponsored: bool) -> Result<Paid> {
-        // the hybrid experiment signs operations; a message for the account would need both signatures too
-        if self.cfg.second_key.is_some() {
-            bail!("a message signed for the account under a permission with a second key is not built in the CLI: the hybrid experiment signs operations only");
-        }
         let http = reqwest::Client::new();
         let first = http.get(url).send().await.with_context(|| format!("GET {url}"))?;
         if first.status().as_u16() != 402 {
@@ -298,7 +294,8 @@ impl Session {
         );
         let wrapped = kernel::kernel_wrapped_hash(self.account, self.dep.chain_id, digest);
         let sig = open_signer(&self.cfg.agent, Role::Agent)?.sign_digest(&wrapped.0)?;
-        let signature = kernel::permission_1271_signature(self.cfg.permission_id()?, &sig);
+        // with a second key, both signatures of the wrapped hash (the hybrid experiment)
+        let signature = crate::hybrid::message_signature(self.cfg.second_key.as_ref(), self.cfg.permission_id()?, &sig, &wrapped)?;
         // asked again for a while on a refusal: the node that answers may not
         // have the block of the registration yet
         let erc1271 = IErc1271::new(self.account, self.provider.clone());

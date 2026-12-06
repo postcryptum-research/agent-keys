@@ -3060,11 +3060,112 @@ fn an_agent_signs_with_two_keys_under_the_hybrid_signer() {
     chain.ok(&["demo", "--agent", &cfg]);
     assert_eq!(chain.counter(), before + U256::from(2));
 
-    // a message signed for the account (an order, an x402 payment) would need both signatures too: not built, and said so
-    let why = chain.fails(&["order", "sell", "--agent", &cfg, "--sell", &counter, "--buy", &counter, "--sell-amount", "1", "--buy-amount", "1"]);
-    assert!(why.contains("the hybrid experiment signs operations only"), "{why}");
-    let why = chain.fails(&["x402", "fetch", "--agent", &cfg, "http://127.0.0.1:9/"]);
-    assert!(why.contains("the hybrid experiment signs operations only"), "{why}");
+}
+
+/// A message signed for the account under a pair (the hybrid experiment): an order at CoW
+/// Swap's settlement stand-in, registered under a mandate whose signer is `HybridSigner`, is
+/// vouched for by the account only with both signatures of the Kernel-wrapped hash, and the
+/// settlement fills it on that word. The same order's terms signed by the P-256 key alone get
+/// no yes. x402 payments take the same signing path (`hybrid::message_signature`).
+#[cfg(feature = "hybrid-experimental")]
+#[test]
+fn an_order_under_a_pair_is_settled_on_both_signatures() {
+    let chain = chain_or_skip!("hybrid-order");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let policy = chain.addr("agentPolicy");
+    let until = far_future(&chain);
+    let read = |file: &str| -> Value {
+        serde_json::from_str(&std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(file)).unwrap()).unwrap()
+    };
+    let (trading, hybrid) = (read("trading-code.json"), read("hybrid-code.json"));
+    let deploy = |fixture: &Value, name: &str, args: Vec<u8>| {
+        let mut code = hex::decode(fixture[name].as_str().unwrap().trim_start_matches("0x")).unwrap();
+        code.extend(args);
+        chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string()
+    };
+    let word = |a: &str| a.parse::<Address>().unwrap().abi_encode();
+    let built = deploy(&trading, "agentPolicyInitCode", word(&chain.addr("safeNonceAssert")));
+    let code = chain.rpc("eth_getCode", json!([built, "latest"]));
+    chain.rpc("anvil_setCode", json!([policy, code]));
+    let (usd, weth) = (deploy(&trading, "mockTokenInitCode", vec![]), deploy(&trading, "mockTokenInitCode", vec![]));
+    let settlement = deploy(&trading, "settlementInitCode", vec![]);
+    let decoder = deploy(&trading, "cowSwapDecoderInitCode", word(&settlement));
+    let check = deploy(&hybrid, "leanSphincsCheckInitCode", vec![]);
+    hybrid_modules(&chain, &hybrid, &check, "LeanSphincs");
+    let dep_path = chain.dir.join("deployments.json");
+    let mut dep: Value = serde_json::from_str(&std::fs::read_to_string(&dep_path).unwrap()).unwrap();
+    dep["cowSwapDecoder"] = json!(decoder);
+    std::fs::write(&dep_path, dep.to_string()).unwrap();
+
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    let mandate = |name: &str, second: bool| {
+        let path = chain.config(
+            name,
+            &Cfg {
+                permission: "0x68796f31",
+                allow: vec![(counter.clone(), INCREMENT), (policy.clone(), ORDER_REGISTER)],
+                account: Some(account.clone()),
+                tokens: json!([{"token": usd, "maxPerOp": "200000000", "budget": "300000000", "payees": "anyone"}]),
+                ..base_cfg(&owner, &agent, &counter, until)
+            },
+        );
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        v["policy"]["period"] = json!(30 * 86_400);
+        v["policy"]["venues"] = json!([{
+            "kind": "cowswap", "decoder": decoder, "appData": format!("0x{}", "00".repeat(32)), "maxLife": 1800,
+            "pairs": [{"sellToken": usd, "buyToken": weth, "minBuy": "200000000000000", "perSell": "1000000"}],
+        }]);
+        if second {
+            v["secondKey"] = json!({"scheme": "leansphincs", "software": format!("0x{}", "a1".repeat(32))});
+        }
+        std::fs::write(&path, v.to_string()).unwrap();
+        path
+    };
+    let cfg = mandate("pair.json", true);
+    let acct: Address = account.parse().unwrap();
+    let balance = |token: &str, who: Address| U256::from_be_slice(&chain.call(token, balanceOfCall { account: who }.abi_encode()));
+    chain.send_from(FACILITATOR, Some(&usd), mintCall { to: acct, amount: U256::from(10_000_000_000u64) }.abi_encode());
+    chain.send_from(FACILITATOR, Some(&weth), mintCall { to: settlement.parse().unwrap(), amount: U256::from(10u64).pow(U256::from(18)) }.abi_encode());
+
+    // the owner installs the trading mandate on the agent's pair
+    chain.ok(&["permission", "rotate", "--agent", &cfg, "--old-id", "0x74657331"]);
+    let sell = |cfg: &str, least: &str| -> std::process::Output {
+        chain.cli(&["order", "sell", "--agent", cfg, "--sell", &usd, "--buy", &weth, "--sell-amount", "150000000", "--buy-amount", least])
+    };
+    // an order signed by both keys: the CLI asks the account first, and the settlement fills it
+    let out = sell(&cfg, "37500000000000000");
+    let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(out.status.success(), "order sell failed:\n{stderr}\n{stdout}");
+    let o: Value = serde_json::from_str(stdout.lines().find(|l| l.starts_with('{')).unwrap()).unwrap();
+    let field = |k: &str| o[k].as_str().unwrap().to_string();
+    let settle = trading_abi::settleCall {
+        o: trading_abi::CowOrder {
+            sellToken: field("sellToken").parse().unwrap(),
+            buyToken: field("buyToken").parse().unwrap(),
+            receiver: Address::ZERO,
+            sellAmount: field("sellAmount").parse().unwrap(),
+            buyAmount: field("buyAmount").parse().unwrap(),
+            validTo: o["validTo"].as_u64().unwrap() as u32,
+            appData: field("appData").parse().unwrap(),
+            feeAmount: U256::ZERO,
+            kind: alloy::primitives::keccak256("sell"),
+            partiallyFillable: false,
+            sellTokenBalance: alloy::primitives::keccak256("erc20"),
+            buyTokenBalance: alloy::primitives::keccak256("erc20"),
+        },
+        owner: acct,
+        signature: field("signature").parse().unwrap(),
+    }
+    .abi_encode();
+    chain.send_from(FACILITATOR, Some(&settlement), settle);
+    assert_eq!(balance(&usd, acct), U256::from(10_000_000_000u64 - 150_000_000));
+    assert_eq!(balance(&weth, acct), U256::from(37_500_000_000_000_000u64));
+
+    // another order's terms signed by the P-256 key alone: the account says no, and the CLI says so
+    let alone = mandate("alone.json", false);
+    let out = sell(&alone, "37500000000000001");
+    assert!(!out.status.success(), "an order signed by one key was vouched for");
 }
 
 /// The hybrid modules over one second scheme, deployed from the experiment's sources, and

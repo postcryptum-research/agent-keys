@@ -449,10 +449,19 @@ each caught: the recovery's operation under the P-256 recovery's nonce
 key; signed by its P-256 key alone; the handover without taking the lost
 pair off; the recovery pair's keys not compared before signing.
 
+**A message signed for the account under a pair** `[V 2026-12-06,
+an_order_under_a_pair_is_settled_on_both_signatures]`: an order at a
+venue, and an x402 payment, are signed with both keys of the
+Kernel-wrapped hash, as `HybridSigner.checkSignature` takes them. A CoW
+order under a pair is vouched for by the account and settled on that word;
+the same terms signed by the P-256 key alone get no yes. An x402 payment
+takes the same signing path and is not tested with a pair. Whoever checks
+the message pays for the second check: a venue's settlement, or an x402
+facilitator. Three rules broken on purpose, each caught.
+
 Not built: the way back or on to another scheme from the CLI; the split into
 one operation (here two, in the table's order, which MIGRATION.md allows);
-a message signed for the account (an order, an x402 payment), which the
-CLI refuses under such a permission; a bundler in the path (the test
+a bundler in the path (the test
 sends the bundler's call itself); the phone's review of these modules.
 
 ## Whose work this uses
