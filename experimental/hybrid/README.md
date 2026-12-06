@@ -122,8 +122,10 @@ its only hash is Keccak-256, a key is 32 bytes and a signature 7,740.
   byte (two keys, three signatures) and refuses their four inputs of a wrong
   length `[V 2026-12-06, `cargo test` in `signer/`]`. The check on chain
   accepts a signature it made, and the tests' signer makes the same bytes of
-  the same seed and message. It takes the seed as bytes and stores nothing:
-  where a seed is kept is not built.
+  the same seed and message. On CI's Linux runner a key takes about 0.2
+  seconds to make and a signature about 0.4 `[V 2026-12-06, the `hybrid`
+  job of run 47649005577: 219 ms and 435 ms]`. It takes the seed as bytes
+  and stores nothing: where a seed is kept is not built.
 - **A key is for at most 2^30 signatures**, and nothing in the scheme counts
   them `[V the module's README]`.
 
