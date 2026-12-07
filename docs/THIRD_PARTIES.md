@@ -41,7 +41,7 @@ of three repositories, unchanged, with their commits, licences and hashes in
 [`experimental/hybrid/third_party/`](../experimental/hybrid/third_party/README.md).
 No deployable contract imports them. One of them is on a test network:
 the ML-DSA-65 verifier of `eth-act/ml-dsa-fv`, deployed as it is on Base
-Sepolia as the experiment's deployment, and on no mainnet
+Sepolia and Arc testnet as the experiment's deployment, and on no mainnet
 ([`experimental/hybrid/deployments/`](../experimental/hybrid/deployments/README.md)).
 That folder's `SOURCES` lists what was
 copied and when each source was last reviewed, and a weekly run compares

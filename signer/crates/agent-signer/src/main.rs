@@ -507,13 +507,12 @@ enum OwnerCmd {
         #[command(flatten)]
         agent: AgentArgs,
     },
-    /// Install the config's `recovery` key, allowed only to take over root
-    /// (owner operation, signed by the owner key).
     /// The hybrid experiment (docs/POST_QUANTUM.md): move the owner's and the
     /// recovery key to pairs, the config's `ownerSecondKey` and
     /// `recoverySecondKey`, in one owner operation. Then `permission rotate`
     /// with the agent's `secondKey` moves the agent. Only a build with
     /// `hybrid-experimental`.
+    #[cfg_attr(not(feature = "hybrid-experimental"), command(hide = true))]
     Hybrid {
         #[command(flatten)]
         agent: AgentArgs,
@@ -529,6 +528,8 @@ enum OwnerCmd {
         #[arg(long)]
         sponsored: bool,
     },
+    /// Install the config's `recovery` key, allowed only to take over root
+    /// (owner operation, signed by the owner key).
     AddRecovery {
         #[command(flatten)]
         agent: AgentArgs,
@@ -1699,17 +1700,22 @@ async fn run() -> Result<()> {
         },
         Cmd::Owner { cmd } => match cmd {
             OwnerCmd::Status { agent } => session(&agent).await?.owner_status().await?,
-            OwnerCmd::Hybrid { agent, back: true, sponsored, .. } => {
-                let inc = session(&agent).await?.owner_hybrid_back(sponsored).await?;
-                println!("owner and recovery moved back to P-256: tx {} (block {}, {} gas)", inc.tx, inc.block, inc.gas_used);
-            }
-            OwnerCmd::Hybrid { agent, as_recovery: false, sponsored, .. } => {
-                let inc = session(&agent).await?.owner_hybrid(sponsored).await?;
-                println!("owner and recovery moved to pairs: tx {} (block {}, {} gas)", inc.tx, inc.block, inc.gas_used);
-            }
-            OwnerCmd::Hybrid { agent, as_recovery: true, sponsored, .. } => {
-                let inc = session(&agent).await?.owner_hybrid_handover(sponsored).await?;
-                println!("the account handed to the owner's new pair: tx {} (block {}, {} gas)", inc.tx, inc.block, inc.gas_used);
+            OwnerCmd::Hybrid { agent, as_recovery, back, sponsored } => {
+                // hidden from a regular build's help, and refused there as the experiment's settings are
+                anyhow::ensure!(
+                    cfg!(feature = "hybrid-experimental"),
+                    "`owner hybrid` is the hybrid experiment's (docs/POST_QUANTUM.md): this build has no `hybrid-experimental` feature"
+                );
+                if back {
+                    let inc = session(&agent).await?.owner_hybrid_back(sponsored).await?;
+                    println!("owner and recovery moved back to P-256: tx {} (block {}, {} gas)", inc.tx, inc.block, inc.gas_used);
+                } else if as_recovery {
+                    let inc = session(&agent).await?.owner_hybrid_handover(sponsored).await?;
+                    println!("the account handed to the owner's new pair: tx {} (block {}, {} gas)", inc.tx, inc.block, inc.gas_used);
+                } else {
+                    let inc = session(&agent).await?.owner_hybrid(sponsored).await?;
+                    println!("owner and recovery moved to pairs: tx {} (block {}, {} gas)", inc.tx, inc.block, inc.gas_used);
+                }
             }
             OwnerCmd::AddRecovery { agent, sponsored } => {
                 let s = session(&agent).await?;

@@ -1,7 +1,8 @@
 # The hybrid test: P-256 and one more signature
 
-**An experiment.** It is on no mainnet. On Base Sepolia its modules are
-deployed and an account ran on them, recorded under the experiment's name
+**An experiment.** It is on no mainnet. On Base Sepolia and on Arc testnet
+its modules are deployed and an account ran on each, recorded under the
+experiment's name
 ([`deployments/`](deployments/README.md)) and in none of the project's
 deployments files; no regular build of a command or an app installs it:
 one test build of the CLI does, on a local chain and in that live run
@@ -38,7 +39,7 @@ of an audit (house rules 3 and 9). The contracts here are none of that.
 | `test/LeanSphincsSigner.sol` | the tests' own signer of the hash-based scheme, run inside the EVM; test code, held to the specification's known answers |
 | `signer/` | **a signer of the hash-based scheme outside the EVM**, in Rust: key generation and signing, held to the same known answers; `test/vectors/leansphincs/` is a key and a signature it made |
 | `script/DeployHybrid.s.sol`, [`deployments/`](deployments/README.md) | **the deployment for a live run on a test network**: the owner's and the recovery's validators over ML-DSA-65 (its verifier deployed from `third_party/eth-act-ml-dsa-fv` as it is), the agent's signer over the hash-based scheme; the record per chain. Installed by no regular build of a tool |
-| outside this folder: `signer/crates/agent-signer`, the feature `hybrid-experimental` | **the CLI moves an account to pairs and back, and signs as its owner, its recovery and its agent with two keys**, in a test build: on a local chain, and once on Base Sepolia ([below](#in-the-cli-an-agent-with-two-keys)) |
+| outside this folder: `signer/crates/agent-signer`, the feature `hybrid-experimental` | **the CLI moves an account to pairs and back, and signs as its owner, its recovery and its agent with two keys**, in a test build: on a local chain, and on Base Sepolia and Arc testnet ([below](#in-the-cli-an-agent-with-two-keys)) |
 
 ## The mechanism
 
@@ -501,10 +502,10 @@ purpose (the owner's pair read as the recovery pair): caught.
 
 Not built: on to another scheme from the CLI; the split into
 one operation (here two, in the table's order, which MIGRATION.md allows);
-the phone's review of these modules. Not run: the owner's operation
-through a bundler. The agent's pair goes through one: the tests' stand-in
+the phone's review of these modules. An agent's and an owner's operation
+under a pair go through a bundler: the tests' stand-in
 (`an_agent_signs_with_two_keys_under_the_hybrid_signer`), and Pimlico's on
-Base Sepolia
+Base Sepolia, the owner's with about 4.5 million gas of validation
 ([`deployments/`](deployments/README.md#through-a-public-bundler-the-same-day)).
 
 ## Whose work this uses
@@ -557,13 +558,12 @@ already bounds.
   here.
 - An account created on the hybrid from its first moment: as built, an
   account is created as today and then moved ([`MIGRATION.md`](MIGRATION.md)).
-- **A live bundler, for the owner's pair.** The rule checker's verdict is
-  above. A public bundler took an agent's operation under its pair on Base
-  Sepolia, once the CLI kept its own verification gas for a pair
+- **Bundlers beyond one.** The rule checker's verdict is above. Pimlico's
+  bundler on Base Sepolia took an agent's and an owner's operation under a
+  pair, the owner's with about 4.5 million gas of validation
   ([`deployments/`](deployments/README.md#through-a-public-bundler-the-same-day));
-  no bundler was sent an owner's operation, whose ML-DSA-65 check asks
-  about 4.5 million gas of validation. What a public bundler allows there
-  is its own setting and is not known here.
+  other bundlers, and Pimlico's on other chains, were not tried, and what
+  each allows is its own setting.
 - Messages signed under a pair, on a live network (x402 authorizations,
   orders): built and tested on a local chain
   (["In the CLI"](#in-the-cli-an-agent-with-two-keys)). The party that checks

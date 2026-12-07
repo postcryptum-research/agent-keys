@@ -155,7 +155,8 @@ can do about post-quantum signatures:
 [`docs/POST_QUANTUM.md`](docs/POST_QUANTUM.md). The third-party code it
 builds on, with versions and audits: [`docs/THIRD_PARTIES.md`](docs/THIRD_PARTIES.md).
 The internal audits of this repository, with what became of each finding:
-[`audits/`](audits/README.md).
+[`audits/`](audits/README.md). How releases are tagged and when a full
+audit freezes the product code: [`docs/RELEASES.md`](docs/RELEASES.md).
 
 ## Docs
 
@@ -183,6 +184,9 @@ A trading agent end to end — an account created by the agent, its owner key
 moved to a phone, a trading mandate approved there, and an order filled on
 CoW Swap — step by step, with every transaction:
 [`docs/TRADING_WALKTHROUGH.md`](docs/TRADING_WALKTHROUGH.md).
+How an agent's framework would reach these tools over MCP — the design of
+a server for the agent's own tools, not built yet:
+[`docs/MCP_SERVER.md`](docs/MCP_SERVER.md).
 How this compares with what else exists — old-phone signers such as Cake
 Wallet's Cupcake, hosted agent-wallet platforms, passkey accounts and the
 nearest open-source projects: [`docs/related/`](docs/related/README.md).

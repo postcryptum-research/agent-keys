@@ -40,7 +40,7 @@ tx [`0x785332105fd8085d50e542ff9f677eba964399bbc0d71333ddd71fed03e669bb`](https:
   and its signature is one of the test vectors.
 - The policy in parts — deployed on Base Sepolia, Sepolia and Arc testnet
   on 2026-11-28 from commit `0359e51a09c18f1e93902587fc8373c4350668da`, a
-  stack of pull requests not yet merged ([`docs/DEPLOYMENTS.md`](DEPLOYMENTS.md)):
+  stack of pull requests then not yet merged, merged on 2026-12-01 ([`docs/DEPLOYMENTS.md`](DEPLOYMENTS.md)):
   `AgentPolicy` divided into a fixed policy, its install code, and judges
   each mandate pins (the Safe judge, the venue decoders), with a guardian
   per mandate who may pause one of them; 19,554 of the 24,576 bytes a
@@ -62,7 +62,10 @@ tx [`0x785332105fd8085d50e542ff9f677eba964399bbc0d71333ddd71fed03e669bb`](https:
   #285, the judge's gas bound, the view of who paused a module, the carry
   of spent amounts at a rotation); 21,695 bytes as deployed
   ([#311](https://github.com/postcryptum-research/agent-keys/issues/311)).
-  The runs named above were made on the instance of 2026-11-28.
+  The runs named above were made on the instance of 2026-11-28. On
+  2026-12-05 the owner moved the test accounts' mandates to the instance of
+  2026-12-03, and the agent ran on it, a carry of spent amounts across a
+  rotation included ([`docs/REDEPLOY.md`](REDEPLOY.md), #329).
 - Safes — `AgentPolicy` v3 lets the agent drive a Safe its account owns
   (Olas / Jinn service Safes) and still judges the Safe transaction's
   *inner* call, or every leg of a MultiSend batch, against the mandate
@@ -120,7 +123,11 @@ tx [`0x785332105fd8085d50e542ff9f677eba964399bbc0d71333ddd71fed03e669bb`](https:
   recovery's second keys ML-DSA-65 keys in a Secure Enclave, the agent's a
   hash-based key sealed to it; the agent then acted with both signatures
   under its mandate
-  (tx [`0x25e5f79ab715c5adacffbb1b405f1694e24b76dfcb72c35b0fcd8e6294fbccfe`](https://sepolia.basescan.org/tx/0x25e5f79ab715c5adacffbb1b405f1694e24b76dfcb72c35b0fcd8e6294fbccfe)).
+  (tx [`0x25e5f79ab715c5adacffbb1b405f1694e24b76dfcb72c35b0fcd8e6294fbccfe`](https://sepolia.basescan.org/tx/0x25e5f79ab715c5adacffbb1b405f1694e24b76dfcb72c35b0fcd8e6294fbccfe));
+  the same on Arc testnet, the agent's pair paying USDC
+  (tx [`0xd34e69f39a1f810fe2aaf55539ff4881dc53f7e3fd7c765e6e4aac01bcf09cab`](https://explorer.testnet.arc.io/tx/0xd34e69f39a1f810fe2aaf55539ff4881dc53f7e3fd7c765e6e4aac01bcf09cab));
+  and the agent's and the owner's operations under a pair delivered by a
+  public bundler.
   In no regular build, on no mainnet, not audited:
   [`docs/POST_QUANTUM.md`](POST_QUANTUM.md),
   [`experimental/hybrid/deployments/`](../experimental/hybrid/deployments/README.md#the-live-run-on-base-sepolia-2026-12-07).

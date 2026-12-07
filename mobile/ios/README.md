@@ -15,8 +15,8 @@ iPhone**, end to end against the real CLI on a local anvil. On the phone
 the key lives in the Secure Enclave and signs after Face ID; the QR comes
 through the camera. Nothing has run on Base Sepolia.
 
-**Licence: not decided** — the same study as `mobile/owner-core`
-(`docs/MOBILE_LICENSE_STUDY.md`). The bundle id `dev.tpmsign.owner.spike`
+**Licence: Apache-2.0** ([`mobile/LICENSE`](../LICENSE)), as
+`mobile/owner-core` (`docs/MOBILE_LICENSE_STUDY.md`). The bundle id `dev.tpmsign.owner.spike`
 is provisional (`docs/APP_ATTEST_ORG.md` §8).
 
 | File | What |

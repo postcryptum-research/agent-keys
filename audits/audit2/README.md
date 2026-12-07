@@ -45,10 +45,10 @@ Findings 01 to 03 were made in the first step.
 
 | # | Severity | Where | Summary | Issue | Fix | State |
 |---|---|---|---|---|---|---|
-| AK-2026-11-27-01 | High | `AgentPolicy` | A paymaster field that names the zero address is not charged to the native budget, and the account pays | #244 | #249 | fixed in the source, in review; the test networks carry the fix after a redeploy |
-| AK-2026-11-27-02 | High | Jinn example | After the handover the former EOA keeps full power over the Safe where it is an enabled module | #245 | #252 | fixed in the example, in review |
-| AK-2026-11-27-03 | Medium | Jinn example | The migration's first step, a lone operator grant by the agent, is refused by the current policy | #246 | #252 | fixed in the example, in review |
-| AK-2026-11-27-04 | Low | `AgentPolicy` | `transferFrom` is not held to a source: tokens a third party approved to the account can be moved | #247 | #249 | accepted as the function's meaning: stated for owners and held by tests, in review |
+| AK-2026-11-27-01 | High | `AgentPolicy` | A paymaster field that names the zero address is not charged to the native budget, and the account pays | #244 | #249 | fixed in the source (merged 2026-12-01); on the test networks since the redeploy of 2026-12-03 |
+| AK-2026-11-27-02 | High | Jinn example | After the handover the former EOA keeps full power over the Safe where it is an enabled module | #245 | #252 | fixed in the example (merged 2026-12-01) |
+| AK-2026-11-27-03 | Medium | Jinn example | The migration's first step, a lone operator grant by the agent, is refused by the current policy | #246 | #252 | fixed in the example (merged 2026-12-01) |
+| AK-2026-11-27-04 | Low | `AgentPolicy` | `transferFrom` is not held to a source: tokens a third party approved to the account can be moved | #247 | #249 | accepted as the function's meaning: stated for owners and held by tests (merged 2026-12-01) |
 
 ## The findings
 

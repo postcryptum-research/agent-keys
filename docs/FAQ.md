@@ -155,7 +155,7 @@ is the target setup, and which parts are missing.
 |---|---|---|
 | agent key | the Mac's Secure Enclave | **works today** — run on an Apple M1, keys on-chain ([`SECURE_ENCLAVE.md`](SECURE_ENCLAVE.md)) |
 | owner key | a separate device with a button: a YubiKey 5 (PIV, P-256) | **works today** — PIN and a touch per signature; root of the Base Sepolia account since 2026-11-02, run on macOS too ([`YUBIKEY.md`](YUBIKEY.md)). Nitrokey 3, Ledger and Trezor: not supported, there is no backend for any of them. A Ledger was run once (2026-11-21): its OpenPGP app gives the P-256 signature the account takes, with weaknesses that stand in the way; the other two were studied only ([`OWNER_DEVICES.md`](OWNER_DEVICES.md)) |
-| owner key, the other way | the owner's phone: the project's own app, the key in the Android Keystore or the iPhone's Secure Enclave, a fingerprint or Face ID per signature, the operation reviewed on the phone's screen before signing | **development builds only** — the loop passed on a real Android phone and a real iPhone against a local chain, not on Base Sepolia; no store distribution, the app is installed with `adb` or from Xcode ([`MOBILE_OWNER_PLAN.md`](MOBILE_OWNER_PLAN.md), [`MOBILE_DEV_MODE.md`](MOBILE_DEV_MODE.md)) |
+| owner key, the other way | the owner's phone: the project's own app, the key in the Android Keystore or the iPhone's Secure Enclave, a fingerprint or Face ID per signature, the operation reviewed on the phone's screen before signing | **development builds only** — the loop passed on a real iPhone against a local chain, and on a real Android phone against a local chain and on Sepolia and Arc testnet, where it signed the owner's operations; no store distribution, the app is installed with `adb` or from Xcode ([`MOBILE_OWNER_PLAN.md`](MOBILE_OWNER_PLAN.md), [`MOBILE_DEV_MODE.md`](MOBILE_DEV_MODE.md)) |
 | recovery key | an encrypted file on two USB drives in different places | file: works today; behind a time lock: **not built** — today the recovery key takes over at once ([`RESILIENCE.md`](RESILIENCE.md)) |
 | money | most of it **not** on the agent's account — in an owner-controlled vault; the agent's account is topped up per period | operational, works today |
 
@@ -288,7 +288,9 @@ Then the thief holds the chip, and the answer depends on which key is in it
 - **Both:** only the devices' own locks and the speed of your recovery stand
   between the thief and the account.
 - **The recovery file with its passphrase:** root at once. Recovery has no
-  delay today.
+  delay today. If the theft is noticed while the owner key is held,
+  `owner replace-recovery` puts a new recovery key in its place, and the
+  stolen file opens nothing ([`HOW_IT_WORKS.md`](HOW_IT_WORKS.md)).
 
 ### The phone scanned the code, and the laptop waits for nothing
 
@@ -404,7 +406,7 @@ all the prerequisites; the modules are not deployed there yet.
 
 ### What if one part of the policy has a bug, a venue's decoder or the Safe judge?
 
-In the source (not yet on the test networks, [`DEPLOYMENTS.md`](DEPLOYMENTS.md)),
+On the test networks since 2026-11-28 ([`DEPLOYMENTS.md`](DEPLOYMENTS.md)),
 the policy is divided into a fixed part and parts each mandate pins: the
 decoder of each venue, and the judge that reads a Safe transaction
 ([#251](https://github.com/postcryptum-research/agent-keys/issues/251)). A
@@ -419,6 +421,10 @@ without stopping every agent:
   widens no mandate and moves no funds. A venue's pause reaches the orders
   the agent registered there before it: the account vouches for none of
   them while the pause holds, so the venue cannot settle them.
+- **The tools stop using it.** A deployments file can mark a module as
+  withdrawn: no mandate is installed with it, and the CLI refuses the
+  agent's use of it (#317;
+  [`DEPLOYMENTS.md`](DEPLOYMENTS.md#withdrawn-modules)).
 - **The owner rotates it out.** A new mandate without the part, or with a
   fixed one, replaces the old in one operation (`permission rotate`), which
   keeps the guardian and the pauses of the parts it keeps.
@@ -441,7 +447,7 @@ another's. They go through the canonical CREATE2 deployer
 (`0x4e59b44847b379578588920cA78FbF26c0B4956C`) with salt 0, so their
 addresses depend only on their bytecode — the same on every chain, whoever
 deploys them; anyone may run `contracts/script/Deploy.s.sol`, and the first
-run makes them available to all. In the source, `AgentPolicy` creates its
+run makes them available to all. `AgentPolicy` creates its
 install code, `PolicyInstall`, in its constructor, at the policy's own
 CREATE address: same policy, same `PolicyInstall`, on every chain (#251).
 
@@ -687,7 +693,7 @@ Two internal audits of a named commit followed: on 2026-11-24 (1 High, 1
 Medium, 5 Low and eight notes, all resolved) and on 2026-11-27 (2 High, 1
 Medium, 1 Low, filed as #244 to #247: three fixed, one accepted and
 documented). A re-audit on 2026-11-28 found one Medium, in the Jinn example
-(#262), its fix in review. The reports, each finding with its issue and its
+(#262), fixed in #260 (merged 2026-12-01). The reports, each finding with its issue and its
 pull request: [`../audits/`](../audits/README.md).
 
 As of 2026-11-19 the internal review covers the whole codebase as code

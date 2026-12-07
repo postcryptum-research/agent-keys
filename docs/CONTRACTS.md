@@ -12,8 +12,11 @@ versioned names. Each contract answers `VERSION()`: 0.1.0 for every
 contract in development, until the commit given to the first external
 audit or deployed first to a mainnet is tagged; from then on a change to a
 contract's bytecode raises it (house rule 9). The instances listed are as
-commit `0359e51a09c18f1e93902587fc8373c4350668da` builds them, every contract at
-0.1.0, and Sepolia and Arc testnet have them at the same addresses
+commit `0359e51a09c18f1e93902587fc8373c4350668da` builds them, but
+`AgentPolicy` and its `PolicyInstall`, redeployed on 2026-12-03 (on Arc
+testnet, 2026-12-04) as commit `db685896acc99c6197cf970369921c4ba6c9011f`
+builds them; every contract is at 0.1.0, and Sepolia and Arc testnet have
+them at the same addresses
 ([`docs/DEPLOYMENTS.md`](DEPLOYMENTS.md)).
 
 | Contract | What it is | Who calls it | Base Sepolia |
@@ -28,7 +31,7 @@ commit `0359e51a09c18f1e93902587fc8373c4350668da` builds them, every contract at
 | `SafeShapes` | the shape judge for Safes: where the calls inside a Safe transaction and a `multiSend` batch lie (#251) | the policy, in validation; `PolicyInstall`, at install | `0xd1c99a6756b691F606a7B97AEF4f1cc8A4d700Ad` |
 | `PolicyStorage` | the policy's storage, one layout (library) | the policy and its fixed parts | none: compiled into them |
 | `PolicyRules` | the keys and rules the policy's validation and its install share (library) | the policy and `PolicyInstall` | none: compiled into them |
-| `PolicyInstall` | the install of a mandate, as fixed code of the policy (#251) | the policy, by DELEGATECALL, in the owner's operation | `0x4Ff335c1811c6cDfF6CA228f3C438175B2985218`: created by the policy's constructor, at its CREATE address |
+| `PolicyInstall` | the install of a mandate, as fixed code of the policy (#251) | the policy, by DELEGATECALL, in the owner's operation | `0x3c47a6353D173A369436D5b8617D6AC817c86A45`: created by the policy's constructor, at its CREATE address |
 | `WhitelistPaymaster` | a gas sponsor with a budget per account | the EntryPoint; its owner | `0x657792557C1D40f2Da031FD7aB277078D2c0a4cb` |
 | `IVenueDecoder` | what a trading venue is to the policy (interface) | the policy; the owner's tools | none: an interface |
 | `CowSwapDecoder` | CoW Protocol's orders under that interface | the policy; the owner's tools | `0x42F62bF7134F5eF6d46d4BC07d806E77D1Df641a` |
@@ -801,6 +804,12 @@ its install in `PolicyInstall` at
 instances it replaced stay recorded, each with the commit named in
 `docs/DEPLOYMENTS.md`.
 
+- On the three chains: `0xB9028D3f62B18c2673e7139D7beCa63Dbd5c9cdF`
+  (`agentPolicyV14` on Base Sepolia, `agentPolicyV7` on Sepolia,
+  `agentPolicyV2` on Arc testnet), built from
+  `0359e51a09c18f1e93902587fc8373c4350668da`: the divided policy of
+  2026-11-28, which the instance above replaced; its install code is
+  `0x4Ff335c1811c6cDfF6CA228f3C438175B2985218` (`policyInstallV1`).
 - On the three chains: `0xdA16ba0d5C8aC6D5599A444c1e1e3bCD6c97c0C6`
   (`agentPolicyV13` on Base Sepolia, `agentPolicyV6` on Sepolia,
   `agentPolicyV1` on Arc testnet), built from
@@ -1466,10 +1475,10 @@ address on every chain it is on): the account offers an amount of an
 ERC-20 token for one ERC-721 item of a collection the owner listed [V
 source]. It judges an order: the account vouches for it when Seaport asks
 (ERC-1271), as for a CoW or a 1inch order. The contract and its tests are
-here; the CLI and the phone do not place or show such bids yet. The
-decoder is deployed on Sepolia and Base Sepolia since 2026-11-27
-([`docs/DEPLOYMENTS.md`](DEPLOYMENTS.md)), and the phone refuses a mandate
-that names it: its core knows it as a name and not as a venue.
+here. The decoder is deployed on Sepolia and Base Sepolia since 2026-11-27
+([`docs/DEPLOYMENTS.md`](DEPLOYMENTS.md)); the CLI makes and revokes a
+mandate of bids, the phone shows it from its core 0.3.12 on (#341), and no
+tool of ours builds a bid (#359).
 
 **State.** None: no storage, no upgrade path, no `delegatecall`, no
 `selfdestruct`. Immutables: `venue` (Seaport), `conduitKey` (the conduit an

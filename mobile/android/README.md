@@ -8,8 +8,8 @@ three buttons, no network permission. The design is
 implements §5.2 (key parameters) and §5.6 (the StrongBox / TEE notice) and
 nothing of the protocol yet.
 
-**Licence: not decided** — the same study as `mobile/owner-core`
-(`docs/MOBILE_LICENSE_STUDY.md`). The application id `dev.tpmsign.owner.spike`
+**Licence: Apache-2.0** ([`mobile/LICENSE`](../LICENSE)), as
+`mobile/owner-core` (`docs/MOBILE_LICENSE_STUDY.md`). The application id `dev.tpmsign.owner.spike`
 is provisional (`docs/APP_ATTEST_ORG.md` §8).
 
 ## Build and run (plan B, no vendor accounts: `docs/MOBILE_DEV_MODE.md`)
