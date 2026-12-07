@@ -417,7 +417,8 @@ impl Chain {
         cmd.env_remove("BASE_SEPOLIA_RPC_URL")
             .env_remove("BUNDLER_URL")
             .env_remove("GAS_WALLET_KEYFILE")
-            .env_remove("GAS_TOKEN_PAYMASTER");
+            .env_remove("GAS_TOKEN_PAYMASTER")
+            .env_remove("RPC_TIMEOUT_SECS");
         cmd
     }
 
@@ -3455,6 +3456,99 @@ fn the_owner_moves_the_account_to_pairs() {
     assert_eq!(chain.counter(), before + U256::from(1), "the agent acts with its P-256 key again");
 }
 
+/// The output of `cmd`, or the test fails when it has not ended within `limit`: a hang must
+/// fail the test, not stall the suite (issue #370).
+fn output_within(mut cmd: Command, limit: std::time::Duration) -> Output {
+    use std::io::Read as _;
+    let mut child = cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let (mut out, mut err) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
+    let read_out = std::thread::spawn(move || {
+        let mut b = Vec::new();
+        let _ = out.read_to_end(&mut b);
+        b
+    });
+    let read_err = std::thread::spawn(move || {
+        let mut b = Vec::new();
+        let _ = err.read_to_end(&mut b);
+        b
+    });
+    let started = std::time::Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if started.elapsed() > limit {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("{cmd:?} did not end within {limit:?}");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    };
+    Output { status, stdout: read_out.join().unwrap(), stderr: read_err.join().unwrap() }
+}
+
+/// Issue #370: an RPC or a bundler that accepts and never answers. Each request to them ends
+/// after `RPC_TIMEOUT_SECS`, so a command ends with the timeout as its error instead of hanging,
+/// and the MCP server, which nobody can interrupt, returns it as the tool's error and goes on.
+#[test]
+fn a_silent_rpc_or_bundler_ends_in_an_error_not_a_hang() {
+    let chain = chain_or_skip!("silent-rpc");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let cfg = chain.config("agent.json", &base_cfg(&owner, &agent, &counter, far_future(&chain)));
+    chain.deploy(&cfg);
+    let silent = http_stub(|_| None);
+    let silent_env = chain.dir.join("silent.env");
+    std::fs::write(&silent_env, format!("RPC_URL={silent}\nGAS_WALLET_KEYFILE={}\nRPC_TIMEOUT_SECS=2\n", chain.dir.join("gas.key").display()))
+        .unwrap();
+
+    // the CLI against the silent RPC: an error within the timeout, not a hang
+    let started = std::time::Instant::now();
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_agent-signer"));
+    cmd.args(["account", "status", "--agent", &cfg, "--env-file", silent_env.to_str().unwrap()])
+        .env_remove("BASE_SEPOLIA_RPC_URL")
+        .env_remove("RPC_URL")
+        .env_remove("BUNDLER_URL")
+        .env_remove("RPC_TIMEOUT_SECS");
+    let out = output_within(cmd, std::time::Duration::from_secs(60));
+    let said = String::from_utf8_lossy(&out.stderr).to_string();
+    assert!(!out.status.success() && said.contains("timed out"), "{said}");
+    assert!(started.elapsed() < std::time::Duration::from_secs(30), "took {:?}", started.elapsed());
+
+    // a value that is not a number of seconds is refused, with the reason
+    let bad_env = chain.dir.join("bad-timeout.env");
+    std::fs::write(&bad_env, format!("RPC_URL={silent}\nGAS_WALLET_KEYFILE={}\nRPC_TIMEOUT_SECS=0\n", chain.dir.join("gas.key").display()))
+        .unwrap();
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_agent-signer"));
+    cmd.args(["account", "status", "--agent", &cfg, "--env-file", bad_env.to_str().unwrap()])
+        .env_remove("BASE_SEPOLIA_RPC_URL")
+        .env_remove("RPC_URL")
+        .env_remove("RPC_TIMEOUT_SECS");
+    let out = output_within(cmd, std::time::Duration::from_secs(60));
+    let said = String::from_utf8_lossy(&out.stderr).to_string();
+    assert!(!out.status.success() && said.contains("RPC_TIMEOUT_SECS"), "{said}");
+
+    // the MCP server against the silent RPC: the tool's error, and the server answers after it
+    let mut mcp = Mcp::start(&chain, &cfg, Some(&silent_env), &[]);
+    mcp.init();
+    let started = std::time::Instant::now();
+    let failed = mcp.fails("account_status", json!({}));
+    assert!(failed.contains("timed out"), "{failed}");
+    assert!(started.elapsed() < std::time::Duration::from_secs(30), "took {:?}", started.elapsed());
+    assert_eq!(mcp.request("ping", json!({}))["result"], json!({}));
+
+    // a bundler that takes the operation and never answers whether it was included: the wait
+    // ends in an error instead of hanging
+    let bundler = fake_bundler_with(chain.url.clone(), chain.addr("entryPoint"), FakeBundler::SilentReceipt);
+    let started = std::time::Instant::now();
+    let mut cmd = chain.command(&["demo", "--agent", &cfg, "--bundler", &bundler]);
+    cmd.env("RPC_TIMEOUT_SECS", "2");
+    let out = output_within(cmd, std::time::Duration::from_secs(90));
+    let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(!out.status.success() && said.contains("eth_getUserOperationReceipt") && said.contains("timed out"), "{said}");
+    assert!(started.elapsed() < std::time::Duration::from_secs(60), "took {:?}", started.elapsed());
+}
+
 /// The way back on an account that never had the P-256 recovery. `--back` before the move is
 /// refused, with nothing sent: without the refusal the owner's P-256 key alone would sign the
 /// batch on an account that never moved. After the move and back, the P-256 recovery has its
@@ -5172,6 +5266,9 @@ enum FakeBundler {
     /// Sepolia did on 2026-12-07.
     #[cfg(feature = "hybrid-experimental")]
     MeasuresPlaceholder,
+    /// Stalled (issue #370): accepts an operation and never answers the
+    /// question whether it was included.
+    SilentReceipt,
     /// Broken (issue #150): a gas limit wider than 128 bits.
     Oversized,
     /// Broken: includes the operation, then reports its gas used wider than
@@ -5360,6 +5457,11 @@ fn fake_bundler_with(chain_url: String, entry_point: String, mode: FakeBundler) 
                             }
                         }
                     }
+                }
+                "eth_getUserOperationReceipt" if mode == FakeBundler::SilentReceipt => {
+                    // holds the connection and never answers
+                    std::thread::sleep(std::time::Duration::from_secs(3600));
+                    Ok(Value::Null)
                 }
                 "eth_getUserOperationReceipt" => Ok(receipts.get(req["params"][0].as_str().unwrap()).cloned().unwrap_or(Value::Null)),
                 m => Err(format!("unsupported method {m}")),
@@ -6940,7 +7042,7 @@ impl Mcp {
         let default_env = chain.dir.join(".env");
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_agent-signer"));
         cmd.args(["mcp", "--agent", cfg, "--env-file", env.unwrap_or(&default_env).to_str().unwrap()]).args(limits);
-        for var in ["BASE_SEPOLIA_RPC_URL", "RPC_URL", "BUNDLER_URL", "GAS_WALLET_KEYFILE", "GAS_TOKEN_PAYMASTER"] {
+        for var in ["BASE_SEPOLIA_RPC_URL", "RPC_URL", "BUNDLER_URL", "GAS_WALLET_KEYFILE", "GAS_TOKEN_PAYMASTER", "RPC_TIMEOUT_SECS"] {
             cmd.env_remove(var);
         }
         let mut child =

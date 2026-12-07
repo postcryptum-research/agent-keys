@@ -102,7 +102,8 @@ on the owner's device (house rule 5).
 - Errors are returned as the command's, but never with the env file's contents: an HTTP client's error
   carries the request's URL, and an RPC or bundler URL can carry a key, while a tool's result goes to the
   model's provider. The server removes from every tool's text each URL of the env (the RPC's, the
-  bundler's) and each part of its user, password, path and query of six characters or more. The parts
+  bundler's) and each part of its user, password, path and query of six characters or more, so a key put
+  in such a URL must be at least six characters long to be taken out. The parts
   matter where the whole URL is not in the text: a provider's error that names the key it refuses
   ("invalid key ...") carries the key alone. A test makes the RPC fail both ways and checks that the
   returned error holds no part of the URL's secret.
@@ -181,6 +182,12 @@ Directories that refuse software moving crypto assets are not a channel either.
 stdio only, no listening port. A local HTTP server for MCP is the class with the security record (DNS
 rebinding reaching a localhost server from a web page); stdio has no port to reach. The phone session's
 listener stays where it is: in the owner's commands, which this server does not serve.
+
+Each request to the chain's RPC and to the bundler ends after `RPC_TIMEOUT_SECS` (the env file; 120 by
+default), as in every command (issue #370). The server answers one request at a time and nobody can
+interrupt it, so an endpoint that accepts and never answers would otherwise stop it for good: past the
+timeout the tool returns the error, and the server answers the next request.
+`a_silent_rpc_or_bundler_ends_in_an_error_not_a_hang` holds it.
 
 ## Tests
 
