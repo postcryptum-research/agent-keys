@@ -65,7 +65,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 alloy = { version = "2", features = ["providers", "signer-local", "sol-types", "contract", "rpc-types", "network", "reqwest"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "net"] }
 dotenvy = "0.15"
 # Encrypted owner / recovery key files (docs/KEY_POLICY.md rule 5).
 scrypt = { version = "0.11", default-features = false }

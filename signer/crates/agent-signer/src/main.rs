@@ -180,7 +180,8 @@ enum Cmd {
     /// standard input and output (docs/MCP_SERVER.md). No owner tool is
     /// served, and no listening port is opened.
     Mcp {
-        /// Agent account config, fixed for the server's life: no tool takes a path.
+        /// Agent account config, read once when the server starts and kept
+        /// for its life (a change needs a restart): no tool takes a path.
         #[arg(long)]
         agent: PathBuf,
         /// Optional .env with the RPC URL and the gas wallet or bundler, as for the other commands.
@@ -196,6 +197,15 @@ enum Cmd {
         /// refused.
         #[arg(long = "max-payment")]
         max_payments: Vec<String>,
+        /// Seconds each request of `pay_x402` may take, its body included;
+        /// past them the tool returns the timeout as its error.
+        #[arg(long, default_value_t = 30, value_parser = clap::value_parser!(u64).range(1..))]
+        fetch_timeout: u64,
+        /// Let `pay_x402` reach addresses that are not public: loopback,
+        /// private networks, link-local (a cloud's metadata service). Off by
+        /// default, since the model names the URL.
+        #[arg(long)]
+        allow_private_urls: bool,
     },
 }
 
@@ -298,6 +308,9 @@ enum X402Cmd {
         /// Let the paymaster pay the registration's gas.
         #[arg(long)]
         sponsored: bool,
+        /// Seconds each of the two requests may take, its body included.
+        #[arg(long, default_value_t = 30, value_parser = clap::value_parser!(u64).range(1..))]
+        timeout: u64,
     },
     /// Return to the budget the authorizations that expired unused.
     Reclaim {
@@ -1953,14 +1966,19 @@ async fn run() -> Result<()> {
             }
         },
         Cmd::X402 { cmd } => match cmd {
-            X402Cmd::Fetch { agent, url, max_amount, sponsored } => {
+            X402Cmd::Fetch { agent, url, max_amount, sponsored, timeout } => {
                 let s = session(&agent).await?;
                 let max = max_amount.map(|m| m.parse::<U256>()).transpose().context("--max-amount")?;
                 let within = |token: Address, value: U256| match max {
                     Some(max) if value > max => bail!("the server asks {value} base units of {token}, more than --max-amount {max}"),
                     _ => Ok(()),
                 };
-                let paid = s.x402_fetch(&url, within, sponsored).await?;
+                // the person names the URL here: any address, redirects followed, the whole body
+                let http = alloy::transports::http::reqwest::Client::builder()
+                    .timeout(std::time::Duration::from_secs(timeout))
+                    .build()
+                    .context("building the HTTP client")?;
+                let paid = s.x402_fetch(&http, None, &url, within, sponsored).await?;
                 eprintln!("status:         {}", paid.status);
                 if let Some(a) = &paid.authorization {
                     eprintln!("authorization:  nonce {} (valid before {})", a.nonce, a.valid_before);
@@ -2024,9 +2042,10 @@ async fn run() -> Result<()> {
             println!("included: tx {} (block {}, {} gas)", inc.tx, inc.block, inc.gas_used);
             println!("counter:  {before} -> {after}");
         }
-        Cmd::Mcp { agent, env_file, max_wei, max_payments } => {
+        Cmd::Mcp { agent, env_file, max_wei, max_payments, fetch_timeout, allow_private_urls } => {
             let limits = mcp::Limits::parse(max_wei.as_deref(), &max_payments)?;
-            mcp::serve(agent, env_file, limits).await?
+            let reach = mcp::Reach { timeout: std::time::Duration::from_secs(fetch_timeout), private: allow_private_urls };
+            mcp::serve(agent, env_file, limits, reach).await?
         }
     }
     Ok(())

@@ -218,6 +218,44 @@ fn http_post_with(url: &str, body: &str, headers: &str) -> String {
     }
 }
 
+/// A stand-in HTTP server on 127.0.0.1, `http://127.0.0.1:<port>`: each
+/// request's body goes to `answer`, which gives the whole response, or `None`
+/// to hold the connection open and never answer.
+fn http_stub(answer: impl Fn(&str) -> Option<String> + Send + 'static) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        let mut held = Vec::new();
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut len = 0usize;
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                    break;
+                }
+                if let Some((k, v)) = line.split_once(':') {
+                    if k.trim().eq_ignore_ascii_case("content-length") {
+                        len = v.trim().parse().unwrap_or(0);
+                    }
+                }
+            }
+            let mut body = vec![0u8; len];
+            if reader.read_exact(&mut body).is_err() {
+                continue;
+            }
+            match answer(&String::from_utf8_lossy(&body)) {
+                Some(reply) => {
+                    let _ = stream.write_all(reply.as_bytes());
+                }
+                None => held.push(stream),
+            }
+        }
+    });
+    url
+}
+
 impl Chain {
     /// None when `anvil` is not installed.
     fn start(test: &str) -> Option<Chain> {
@@ -2199,6 +2237,10 @@ fn x402_pay_and_reclaim() {
     let paid = chain.ok(&["x402", "fetch", "--agent", &cfg, &url]);
     assert!(paid.contains("paid content"), "{paid}");
     assert_eq!(payee_balance(), U256::from(250_000));
+    // a server that never answers: --timeout ends the request
+    let silent = http_stub(|_| None);
+    let hung = chain.fails(&["x402", "fetch", "--agent", &cfg, &silent, "--timeout", "1"]);
+    assert!(hung.contains("operation timed out"), "{hung}");
 
     // a registration the server never settles: booked, then reclaimed after expiry
     settle.store(false, Ordering::SeqCst);
@@ -6091,39 +6133,14 @@ fn a_rotation_carries_the_spent_amounts() {
 /// carries `selector` (an HTTP 503, as a rate limit or a dropped connection
 /// comes to the client) and passes every other on.
 fn failing_proxy(chain_url: String, selector: &'static str) -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}", listener.local_addr().unwrap());
-    std::thread::spawn(move || {
-        for stream in listener.incoming() {
-            let Ok(mut stream) = stream else { continue };
-            let mut reader = BufReader::new(stream.try_clone().unwrap());
-            let mut len = 0usize;
-            loop {
-                let mut line = String::new();
-                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
-                    break;
-                }
-                if let Some((k, v)) = line.split_once(':') {
-                    if k.trim().eq_ignore_ascii_case("content-length") {
-                        len = v.trim().parse().unwrap_or(0);
-                    }
-                }
-            }
-            let mut body = vec![0u8; len];
-            if reader.read_exact(&mut body).is_err() {
-                continue;
-            }
-            let body = String::from_utf8_lossy(&body).to_string();
-            let reply = if body.contains(selector) {
-                "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string()
-            } else {
-                let answer = http_post(&chain_url, &body);
-                format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}", answer.len())
-            };
-            let _ = stream.write_all(reply.as_bytes());
-        }
-    });
-    url
+    http_stub(move |body| {
+        Some(if body.contains(selector) {
+            "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string()
+        } else {
+            let answer = http_post(&chain_url, body);
+            format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}", answer.len())
+        })
+    })
 }
 
 /// #297, the review's point: a failure to ask the predecessor stops the
@@ -7035,7 +7052,9 @@ fn the_mcp_server_serves_the_agents_tools_and_no_other() {
         || U256::from_be_slice(&chain.call(&usdc, balanceOfCall { account: PAYEE.parse::<Address>().unwrap() }.abi_encode()));
 
     let max_payment = format!("{usdc}:300000");
-    let mut mcp = Mcp::start(&chain, &cfg, None, &["--max-wei", "500", "--max-payment", &max_payment]);
+    // the x402 stand-ins listen on 127.0.0.1, which only --allow-private-urls reaches
+    let reach = ["--allow-private-urls", "--fetch-timeout", "3"];
+    let mut mcp = Mcp::start(&chain, &cfg, None, &[&["--max-wei", "500", "--max-payment", &max_payment][..], &reach].concat());
 
     // ---- the wire
     // before `initialize`, a ping is answered and nothing else
@@ -7133,6 +7152,7 @@ fn the_mcp_server_serves_the_agents_tools_and_no_other() {
     let url = x402_server(chain.url.clone(), usdc.clone(), 250_000, settle.clone(), 60);
     let paid: Value = serde_json::from_str(&mcp.ok("pay_x402", json!({"url": url, "max_amount": "250000"}))).unwrap();
     assert!(paid["fromServer"]["status"] == 200 && paid["fromServer"]["body"] == "paid content", "{paid}");
+    assert_eq!(paid["bodyCut"], false, "{paid}");
     assert_eq!(paid["payment"]["amount"], "250000", "{paid}");
     assert!(paid["registration"]["tx"].as_str().is_some_and(|t| t.len() == 66), "{paid}");
     assert_eq!(payee_balance(), U256::from(250_000));
@@ -7146,7 +7166,8 @@ fn the_mcp_server_serves_the_agents_tools_and_no_other() {
     assert!(over.contains("more than this server's --max-payment 300000; nothing was registered or signed"), "{over}");
     assert_eq!(mcp.signed(), before, "nothing was registered");
     // a token --max-payment does not name
-    let mut other = Mcp::start(&chain, &cfg, None, &["--max-payment", "0x0000000000000000000000000000000000000001:1000000"]);
+    let mut other =
+        Mcp::start(&chain, &cfg, None, &["--max-payment", "0x0000000000000000000000000000000000000001:1000000", "--allow-private-urls"]);
     other.init();
     let unnamed = other.fails("pay_x402", json!({"url": url, "max_amount": "250000"}));
     assert!(unnamed.contains("a token this server's --max-payment does not name; nothing was registered or signed"), "{unnamed}");
@@ -7165,6 +7186,80 @@ fn the_mcp_server_serves_the_agents_tools_and_no_other() {
     let again: Value = serde_json::from_str(&mcp.ok("x402_reclaim", json!({"from_block": 0}))).unwrap();
     assert_eq!(again["reclaimed"], json!([]), "{again}");
     assert!(mcp.ok("mandate_show", json!({})).contains("(spent 250000)"));
+
+    // ---- how far pay_x402 reaches, with nothing signed: a redirect is returned as sent, not followed
+    let before = mcp.signed();
+    let elsewhere = http_stub(|_| Some("HTTP/1.1 200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\nfollowed".to_string()));
+    let moved = http_stub(move |_| Some(format!("HTTP/1.1 302 Found\r\nLocation: {elsewhere}/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")));
+    let redirect: Value = serde_json::from_str(&mcp.ok("pay_x402", json!({"url": moved, "max_amount": "1"}))).unwrap();
+    assert!(redirect["fromServer"]["status"] == 302 && redirect["fromServer"]["body"] == "", "{redirect}");
+    // a body past 64 KiB is cut there, the rest unread, and the result says so
+    let large = http_stub(|_| Some(format!("HTTP/1.1 200 OK\r\nContent-Length: 200000\r\nConnection: close\r\n\r\n{}", "a".repeat(200_000))));
+    let cut: Value = serde_json::from_str(&mcp.ok("pay_x402", json!({"url": large, "max_amount": "1"}))).unwrap();
+    let kept = cut["fromServer"]["body"].as_str().unwrap().len();
+    assert!(cut["bodyCut"] == true && kept == 65_536, "bodyCut {}, {kept} bytes", cut["bodyCut"]);
+    // a server that takes the connection and never answers: the timeout is the tool's error,
+    // and the server answers the next request
+    let silent = http_stub(|_| None);
+    let started = Instant::now();
+    let hung = mcp.fails("pay_x402", json!({"url": silent, "max_amount": "1"}));
+    assert!(hung.contains("operation timed out") && started.elapsed() < Duration::from_secs(30), "{hung}");
+    assert_eq!(mcp.request("ping", json!({}))["result"], json!({}));
+    assert!(mcp.ok("account_status", json!({})).contains("deployed:       true"));
+    assert_eq!(mcp.signed(), before, "nothing was signed");
+
+    // ---- started without --allow-private-urls: an address that is not public is refused with
+    // its reason, before anything is fetched or signed. A name is resolved first (localhost), and
+    // an IPv4 address carried in IPv6 is judged as itself
+    let kept_cfg = chain.dir.join("kept.json");
+    std::fs::copy(&cfg, &kept_cfg).unwrap();
+    let mut strict = Mcp::start(&chain, kept_cfg.to_str().unwrap(), None, &["--fetch-timeout", "3"]);
+    strict.init();
+    let refused = [
+        (url.as_str(), "loopback"),
+        ("http://localhost:8545/", "loopback"),
+        ("http://2130706433/", "loopback"),
+        ("http://[::1]/", "loopback"),
+        ("http://[::ffff:127.0.0.1]/", "loopback"),
+        ("http://10.0.0.1/", "private"),
+        ("http://172.16.0.1/", "private"),
+        ("http://192.168.1.1/", "private"),
+        ("http://100.64.0.1/", "private"),
+        ("http://[fd12::1]/", "private"),
+        ("http://169.254.169.254/latest/meta-data/", "link-local"),
+        ("http://[fe80::1]/", "link-local"),
+        ("http://0.0.0.0/", "unspecified"),
+        ("http://[::]/", "unspecified"),
+        ("http://224.0.0.1/", "multicast"),
+        ("http://[ff02::1]/", "multicast"),
+        ("http://255.255.255.255/", "broadcast"),
+    ];
+    for (to, kind) in refused {
+        let text = strict.fails("pay_x402", json!({"url": to, "max_amount": "1"}));
+        assert!(text.starts_with("refused: ") && text.contains(&format!("not a public address ({kind})")), "{to}: {text}");
+        assert!(text.contains("--allow-private-urls") && text.contains("nothing was fetched"), "{to}: {text}");
+    }
+    assert_eq!(strict.signed(), 0);
+    // the config is the copy read at the start: the file changed under the server changes nothing
+    std::fs::write(&kept_cfg, "{}").unwrap();
+    let status = strict.ok("account_status", json!({}));
+    assert!(status.to_lowercase().contains(&account.to_lowercase()), "{status}");
+
+    // ---- a provider that names the key it refuses: the key, a part of the RPC URL's path, is
+    // taken out though the whole URL is not in the error
+    let key_in_path = "keyinpath0123456789abcdef";
+    let refusing = http_stub(move |body| {
+        let id = serde_json::from_str::<Value>(body).map(|v| v["id"].clone()).unwrap_or(Value::Null);
+        let reply = json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32000, "message": format!("invalid key {key_in_path}")}}).to_string();
+        Some(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len()))
+    });
+    let keyed_env = chain.dir.join("keyed.env");
+    std::fs::write(&keyed_env, format!("RPC_URL={refusing}/v3/{key_in_path}\nGAS_WALLET_KEYFILE={}\n", chain.dir.join("gas.key").display()))
+        .unwrap();
+    let mut keyed = Mcp::start(&chain, &cfg, Some(&keyed_env), &[]);
+    keyed.init();
+    let failed = keyed.fails("account_status", json!({}));
+    assert!(failed.contains("invalid key <redacted>") && !failed.contains(key_in_path), "{failed}");
 
     // ---- an RPC that fails: the error comes back without the URL's secret
     // stand-ins for a provider's key in the path and in the query

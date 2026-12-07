@@ -625,7 +625,15 @@ pub const MAX_PRE_VERIFICATION_FACTOR: u64 = 64;
 impl AgentConfig {
     pub fn load(path: &Path) -> Result<(Self, PathBuf)> {
         let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
-        let cfg: Self = serde_json::from_slice(&bytes).context("parsing agent config")?;
+        let base = path.parent().map(Path::to_path_buf).unwrap_or_default();
+        Ok((Self::parse(&bytes)?, base))
+    }
+
+    /// The config from its file's bytes, checked as [`AgentConfig::load`]
+    /// checks it. The MCP server keeps the bytes it read at its start and
+    /// parses them at each tool call, so the file is read once.
+    pub fn parse(bytes: &[u8]) -> Result<Self> {
+        let cfg: Self = serde_json::from_slice(bytes).context("parsing agent config")?;
         // The hybrid experiment is in no regular build, and a seed in the clear is for the
         // test builds alone: a build that takes neither says so at once, on every command
         for second in [&cfg.second_key, &cfg.owner_second_key, &cfg.recovery_second_key].into_iter().flatten() {
@@ -634,8 +642,7 @@ impl AgentConfig {
         cfg.check_listed_once()?;
         cfg.pre_verification_factor()?;
         cfg.bundler_fee_floor()?;
-        let base = path.parent().map(Path::to_path_buf).unwrap_or_default();
-        Ok((cfg, base))
+        Ok(cfg)
     }
 
     /// A token or a venue listed twice is refused here. The phone's review

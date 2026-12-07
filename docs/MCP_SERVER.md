@@ -13,12 +13,17 @@ the source given; `[I]` an inference.
 
 ```
 agent-signer mcp --agent <config> --env-file <env> [--max-wei <wei>] [--max-payment <token>:<amount>]...
+                 [--fetch-timeout <seconds>] [--allow-private-urls]
 ```
 
 The same binary, a subcommand, speaking MCP over standard input and output. The config and the env file
-are fixed when the client starts the server: a wrong path stops it there, and no tool takes a path, so
-the model cannot point the server at another config (an owner's, a test chain's). The config is read
-again at each tool call, so a mandate the owner changed is seen without a restart.
+are read once, when the client starts the server, and kept for its life: a wrong path or a config that
+does not parse stops it there, and no tool takes a path, so the model cannot point the server at another
+config (an owner's, a test chain's). A change to either file needs a restart: each tool call works from
+the copy read at the start, not from the file as it is now. The files the config names (the deployments
+file, the agent key's handle) are read where each command reads them. The mandate itself is read from
+the chain at each call, so a change the owner made on chain is seen at once; a config changed with it
+(a rotation's new permission) is seen after a restart.
 
 Two ceilings, each optional, each in one unit, that no tool argument can raise: the user's own numbers,
 below the mandate's.
@@ -49,6 +54,8 @@ or resources the surface is small. A test drives the exact wire messages instead
   the model reads why.
 
 Requests are answered one at a time: a `ping` sent while an operation is on its way is answered after it.
+A `pay_x402` request is bounded by `--fetch-timeout`, so a URL that never answers holds the server that
+long at most ([What `pay_x402` reaches](#what-pay_x402-reaches)).
 
 It calls the code the CLI's commands call (`Session`), not the CLI as a child process, so a tool's result
 is the command's output or its `--json` object, and a refusal is the command's error, word for word.
@@ -60,7 +67,7 @@ is the command's output or its `--json` object, and a refusal is the command's e
 | `account_status` | `account status` | `readOnlyHint` | the text the command prints: the chain, the account and whether it is deployed, whether the config's permission is installed, its balance and EntryPoint deposit, the gas wallet, the paymaster's budget left |
 | `mandate_show` | `permission show` | `readOnlyHint` | the text the command prints: the mandate as installed on chain next to the config: the agent's key, targets, caps, budgets and what is spent, payees, venues, the guardian and what is paused |
 | `send_call` | `op send` on the agent's path: `target`, `value` in wei (0 when left out), `data` (empty when left out), `sponsored` | `destructiveHint`, `requiresUserInteraction` | `op send --json`'s object: the account, the operation's hash, its nonce, the transaction, its block and gas; or the refusal |
-| `pay_x402` | `x402 fetch`: `url` (http or https only), `max_amount` (required), `sponsored` | `destructiveHint`, `requiresUserInteraction` | an object: the account, the URL, the payment (token, payee, amount, `validBefore`, nonce), its registration (as `op send --json`), and under `fromServer` the server's status, settlement and body as it sent them; or why no offer could be paid. A status of 400 or more is the tool's error, as the command exits with 1 on it |
+| `pay_x402` | `x402 fetch`: `url` (http or https only), `max_amount` (required), `sponsored` | `destructiveHint`, `requiresUserInteraction` | an object: the account, the URL, the payment (token, payee, amount, `validBefore`, nonce), its registration (as `op send --json`), and under `fromServer` the server's status, settlement and body as it sent them, the body cut at 64 KiB, with `bodyCut` saying whether it was; or why no offer could be paid, or why the URL was refused. A status of 400 or more is the tool's error, as the command exits with 1 on it |
 | `x402_reclaim` | `x402 reclaim`: `from_block`, `sponsored` | `readOnlyHint: false`, `destructiveHint: false`, `idempotentHint: true` | the expired registrations returned to the budget (token, payee, amount, nonce, transaction) and the blocks looked at (it sends an operation and spends gas from the budget, so it is not a read) |
 
 A Safe transaction (`execTransaction` calldata) goes through `send_call` only with the nonce of its
@@ -91,14 +98,49 @@ on the owner's device (house rule 5).
 - `send_call` is the agent's path only. A tool takes only the arguments its schema names, so an owner
   operation cannot be expressed: an argument `root` is refused, as is any other the schema does not name
   (`agent`, `config` and every path among them). `pay_x402` takes an http or https URL only, never a file
-  of the machine.
+  of the machine, and reaches public addresses only ([below](#what-pay_x402-reaches)).
 - Errors are returned as the command's, but never with the env file's contents: an HTTP client's error
   carries the request's URL, and an RPC or bundler URL can carry a key, while a tool's result goes to the
   model's provider. The server removes from every tool's text each URL of the env (the RPC's, the
-  bundler's) and each part of its user, password, path and query of six characters or more; a test makes
-  the RPC fail and checks that the returned error holds no part of the URL's secret.
+  bundler's) and each part of its user, password, path and query of six characters or more. The parts
+  matter where the whole URL is not in the text: a provider's error that names the key it refuses
+  ("invalid key ...") carries the key alone. A test makes the RPC fail both ways and checks that the
+  returned error holds no part of the URL's secret.
 - Results that come from outside (an x402 resource's body, its settlement, its status) are returned as
   data under `fromServer`; the server adds no instructions of its own to them.
+
+## What `pay_x402` reaches
+
+The model names `pay_x402`'s URL, and may take it from a body it read before, so a page can ask the
+server to fetch what only this machine reaches: a service on its loopback, a router on its network, a
+cloud's metadata service on a link-local address, whose answer would then go into the tool's result.
+The server therefore holds this tool tighter than the CLI's `x402 fetch`, whose URL the person names:
+
+- **Public addresses only.** The host is resolved by the server itself, and a URL is refused, with its
+  reason and before anything is fetched or registered, when any address it resolves to is loopback
+  (127.0.0.0/8, `::1`), private (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, the shared 100.64.0.0/10,
+  the unique local fc00::/7), link-local (169.254.0.0/16, fe80::/10), unspecified (0.0.0.0/8, `::`),
+  multicast or broadcast. An IPv4 address carried in IPv6 (`::ffff:127.0.0.1`) is judged as itself, and
+  an address written another way (`http://2130706433/`) as the address it is.
+- **Pinned to what was checked.** The connection goes to the addresses checked, not to a second answer
+  of the name's DNS, so a name cannot resolve to a public address for the check and to a private one for
+  the connection (DNS rebinding). No proxy from the environment is used, since a proxy would resolve the
+  name itself.
+- **No redirect.** A 3xx is returned as the server sent it, with its status, and is not followed, so a
+  public address cannot send the request on to a private one.
+- **A timeout on each request**, its body included: 30 s, or `--fetch-timeout <seconds>`. Past it the
+  tool returns the timeout as its error, and the server answers the next request. Both requests of a
+  payment, the first `GET` and the paid retry, are bounded so; a paid retry that times out says that the
+  payment was registered, and `x402_reclaim` returns it to the budget once it expires unsettled.
+- **A body of 64 KiB at most.** The body is read chunk by chunk up to 64 KiB, the rest is left unread,
+  and the result's `bodyCut` says whether it was cut.
+
+`--allow-private-urls`, given when the server starts, lifts the refusal of addresses, for a resource on
+the user's own machine or network (a local x402 server under test); the timeout, the cap and the refusal
+of redirects stay. A model cannot give it: no tool takes it.
+
+The CLI's `x402 fetch` keeps reaching any address, follows redirects and reads the whole body, since the
+person names its URL; it takes the timeout too (`--timeout`, 30 s by default).
 
 ## Being found by an agent
 
@@ -155,7 +197,20 @@ harness), driven over its standard input and output with JSON-RPC, and every lin
   and nothing signed for any of these; a price above `max_amount`, above `--max-payment`, and in a token
   `--max-payment` does not name refused, and nothing registered; a payment the server does not settle
   returned as the tool's error, then reclaimed, and a second reclaim finding nothing;
+- what `pay_x402` reaches, with nothing signed: a redirect returned as sent; a body of 200,000 bytes cut
+  at 65,536 and `bodyCut` true; a server that takes the connection and never answers, whose timeout is
+  the tool's error, after which the server answers a `ping` and a tool call. The server under test is
+  started with `--allow-private-urls`, since its stand-ins listen on 127.0.0.1;
+- a server started without that flag: seventeen URLs refused with their reason, one or more of each kind
+  above (the x402 stand-in on 127.0.0.1, `localhost` resolved, `2130706433`, `::ffff:127.0.0.1`,
+  169.254.169.254 among them), and nothing signed; then its config file overwritten, and the next tool
+  call still working from the copy read at the start;
+- an RPC that names the key it refuses (in its error, the key from its URL's path, without the URL): the
+  key is not in the returned error;
 - an RPC that fails: the returned error holds no part of the URL's secret.
+
+The CLI's `--timeout` is held by `x402_pay_and_reclaim`: a server that never answers ends `x402 fetch`
+with the timeout.
 
 ## Not done yet
 

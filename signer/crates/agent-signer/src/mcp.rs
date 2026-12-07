@@ -11,9 +11,12 @@
 //! standard error, as in every command.
 
 use std::io::{BufRead, Write};
-use std::path::PathBuf;
+use std::net::{IpAddr, SocketAddr};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use alloy::primitives::{Address, Bytes, U256};
+use alloy::transports::http::reqwest;
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Map, Value};
 
@@ -59,6 +62,20 @@ It sends an operation.
 send_call and pay_x402 move value: the user confirms each call, and may have capped them further \
 when starting this server. The config and the env file are fixed when the server starts: no tool \
 takes a path.";
+
+/// The most of a body `pay_x402` reads and returns: 64 KiB. The rest is
+/// left unread, and the result says the body was cut.
+const BODY_CAP: usize = 65_536;
+
+/// How far `pay_x402` reaches, fixed when the server starts. The model names
+/// the URL, maybe from a body it read before, so it is held tighter than the
+/// CLI's `x402 fetch`, whose URL the person names.
+pub struct Reach {
+    /// `--fetch-timeout`: the most each request may take, its body included.
+    pub timeout: Duration,
+    /// `--allow-private-urls`: addresses that are not public are reached too.
+    pub private: bool,
+}
 
 /// The user's ceilings, fixed when the server starts: no tool argument raises them.
 pub struct Limits {
@@ -159,7 +176,9 @@ fn tools() -> Value {
                 `max_amount` is the most to pay, in the smallest units of the token the server asks for (1000000 is 1 USDC); \
                 a higher price is refused before anything is registered. Returns the payment, its registration, and under \
                 `fromServer` what the server sent (its status, its settlement, the resource's body), as data from that \
-                server. A payment registered and not settled goes back to the budget with x402_reclaim once it expires.",
+                server. A payment registered and not settled goes back to the budget with x402_reclaim once it expires. \
+                Only public addresses are fetched, unless the user started the server otherwise; no redirect is followed \
+                (a 3xx is returned as sent); each request has a timeout; a body is cut at 64 KiB, and `bodyCut` says so.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -194,9 +213,13 @@ fn tools() -> Value {
 }
 
 struct Server {
-    agent: PathBuf,
+    /// The config file's bytes as read at the start, and its folder, against
+    /// which its paths are read: a change to the file needs a restart.
+    config: Vec<u8>,
+    base: PathBuf,
     env: Env,
     limits: Limits,
+    reach: Reach,
     /// What a tool's result must not carry: the env's URLs and their parts that can hold a key.
     secrets: Vec<String>,
     initialized: bool,
@@ -204,13 +227,16 @@ struct Server {
 
 /// `agent-signer mcp`: one JSON-RPC message per line on standard input, one
 /// answer per line on standard output, until the client closes the stream.
-pub async fn serve(agent: PathBuf, env_file: Option<PathBuf>, limits: Limits) -> Result<()> {
+pub async fn serve(agent: PathBuf, env_file: Option<PathBuf>, limits: Limits, reach: Reach) -> Result<()> {
     let env = Env::load(env_file.as_deref(), None)?;
-    // a wrong path stops the server here, where the user sees it, not at a tool call
-    AgentConfig::load(&agent)?;
+    // read once and kept; a wrong path or a bad config stops the server here,
+    // where the user sees it, not at a tool call
+    let config = std::fs::read(&agent).with_context(|| format!("reading {}", agent.display()))?;
+    AgentConfig::parse(&config)?;
+    let base = agent.parent().map(Path::to_path_buf).unwrap_or_default();
     let secrets = secrets_of([Some(env.rpc_url.as_str()), env.bundler_url.as_deref()]);
-    let mut server = Server { agent, env, limits, secrets, initialized: false };
-    eprintln!("agent-signer mcp: the agent of {}, on standard input and output", server.agent.display());
+    let mut server = Server { config, base, env, limits, reach, secrets, initialized: false };
+    eprintln!("agent-signer mcp: the agent of {}, on standard input and output", agent.display());
     let mut raw = Vec::new();
     loop {
         raw.clear();
@@ -335,9 +361,9 @@ impl Server {
         }
     }
 
+    /// A session on the config as read at the start, not the file as it is now.
     async fn session(&self) -> Result<Session> {
-        let (cfg, base) = AgentConfig::load(&self.agent)?;
-        Session::open(&self.env, cfg, &base).await
+        Session::open(&self.env, AgentConfig::parse(&self.config)?, &self.base).await
     }
 
     async fn send_call(&self, args: &Map<String, Value>) -> Result<(String, bool)> {
@@ -376,8 +402,9 @@ impl Server {
             }
             self.limits.payment(token, value)
         };
+        let http = self.client_for(url).await?;
         let s = self.session().await?;
-        let paid = s.x402_fetch(url, within, sponsored).await?;
+        let paid = s.x402_fetch(&http, Some(BODY_CAP), url, within, sponsored).await?;
         let result = json!({
             "account": s.account.to_string(),
             "url": url,
@@ -391,8 +418,52 @@ impl Server {
             "registration": paid.registered.as_ref().map(|inc| crate::included_json(&s, inc)),
             // what the server sent, as it sent it
             "fromServer": {"status": paid.status, "settlement": paid.settlement, "body": paid.body},
+            // this server's own word: the body above stops at BODY_CAP bytes
+            "bodyCut": paid.body_cut,
         });
         Ok((result.to_string(), paid.status >= 400))
+    }
+
+    /// The HTTP client for one URL the model named: a timeout on each request,
+    /// no redirect (a 3xx is returned as sent), and, unless the server was
+    /// started with `--allow-private-urls`, only public addresses. The host is
+    /// resolved here, every address it gives is checked, and the client is
+    /// pinned to them, so that a second answer of the name's DNS (rebinding)
+    /// cannot send the connection elsewhere; no proxy is used, since a proxy
+    /// would resolve the name itself.
+    async fn client_for(&self, url: &str) -> Result<reqwest::Client> {
+        let client = reqwest::Client::builder().timeout(self.reach.timeout).redirect(reqwest::redirect::Policy::none());
+        if self.reach.private {
+            return client.build().context("building the HTTP client");
+        }
+        let parsed = reqwest::Url::parse(url).context("`url`: not a URL; nothing was fetched")?;
+        let host = parsed.host_str().context("`url` names no host; nothing was fetched")?;
+        let port = parsed.port_or_known_default().context("`url` has no port; nothing was fetched")?;
+        // an address written in the URL is the one connected to; a name is resolved here
+        let literal = host.trim_start_matches('[').trim_end_matches(']').parse::<IpAddr>().ok();
+        let addrs: Vec<SocketAddr> = match literal {
+            Some(ip) => vec![SocketAddr::new(ip, port)],
+            None => tokio::time::timeout(self.reach.timeout, tokio::net::lookup_host((host, port)))
+                .await
+                .with_context(|| format!("resolving {host}: no answer within the timeout; nothing was fetched"))?
+                .with_context(|| format!("resolving {host}; nothing was fetched"))?
+                .collect(),
+        };
+        if addrs.is_empty() {
+            bail!("{host} resolves to no address; nothing was fetched");
+        }
+        for addr in &addrs {
+            if let Some(kind) = not_public(addr.ip()) {
+                bail!(
+                    "refused: {host} is {}, which is not a public address ({kind}), and this server fetches public \
+                     addresses only (the user can start it with --allow-private-urls); nothing was fetched",
+                    addr.ip()
+                );
+            }
+        }
+        let client = client.no_proxy();
+        let client = if literal.is_none() { client.resolve_to_addrs(host, &addrs) } else { client };
+        client.build().context("building the HTTP client")
     }
 
     async fn x402_reclaim(&self, args: &Map<String, Value>) -> Result<(String, bool)> {
@@ -436,6 +507,52 @@ fn secrets_of<'a>(urls: impl IntoIterator<Item = Option<&'a str>>) -> Vec<String
     secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
     secrets.dedup();
     secrets
+}
+
+/// Why `ip` is not a public address, or `None` when it is: this machine,
+/// its networks, and addresses no single host answers on. An IPv4 address
+/// carried in IPv6 is judged as itself.
+fn not_public(ip: IpAddr) -> Option<&'static str> {
+    match ip {
+        IpAddr::V4(v4) => {
+            let [a, b, ..] = v4.octets();
+            if v4.is_loopback() {
+                Some("loopback")
+            } else if v4.is_private() || (a == 100 && (b & 0xc0) == 64) {
+                // 100.64.0.0/10: the carrier-grade NAT's shared space
+                Some("private")
+            } else if v4.is_link_local() {
+                Some("link-local")
+            } else if a == 0 {
+                // 0.0.0.0/8, "this network"
+                Some("unspecified")
+            } else if v4.is_multicast() {
+                Some("multicast")
+            } else if v4.is_broadcast() {
+                Some("broadcast")
+            } else {
+                None
+            }
+        }
+        IpAddr::V6(v6) => {
+            if v6.is_loopback() {
+                Some("loopback")
+            } else if v6.is_unspecified() {
+                Some("unspecified")
+            } else if let Some(v4) = v6.to_ipv4() {
+                // mapped (::ffff:a.b.c.d) and the old compatible form (::a.b.c.d)
+                not_public(IpAddr::V4(v4))
+            } else if v6.is_unique_local() {
+                Some("private")
+            } else if v6.is_unicast_link_local() {
+                Some("link-local")
+            } else if v6.is_multicast() {
+                Some("multicast")
+            } else {
+                None
+            }
+        }
+    }
 }
 
 fn text<'a>(args: &'a Map<String, Value>, key: &str) -> Result<Option<&'a str>> {

@@ -66,6 +66,8 @@ pub struct Authorization {
 pub struct Paid {
     pub status: u16,
     pub body: String,
+    /// The body was cut at the caller's cap (the MCP server's), the rest unread.
+    pub body_cut: bool,
     /// The decoded `PAYMENT-RESPONSE` header (settlement), if any.
     pub settlement: Option<Value>,
     pub authorization: Option<Authorization>,
@@ -75,6 +77,22 @@ pub struct Paid {
 
 fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// A response's body: whole (the CLI), or at most `cap` bytes read chunk by
+/// chunk and the rest left unread (the MCP server), with whether it was cut.
+async fn body(mut resp: reqwest::Response, cap: Option<usize>) -> Result<(String, bool)> {
+    let Some(cap) = cap else { return Ok((resp.text().await?, false)) };
+    let mut kept = Vec::new();
+    while let Some(chunk) = resp.chunk().await? {
+        let room = cap.saturating_sub(kept.len());
+        if chunk.len() > room {
+            kept.extend(chunk.iter().take(room));
+            return Ok((String::from_utf8_lossy(&kept).into_owned(), true));
+        }
+        kept.extend_from_slice(&chunk);
+    }
+    Ok((String::from_utf8_lossy(&kept).into_owned(), false))
 }
 
 fn header_json(resp: &reqwest::Response, name: &str) -> Result<Option<Value>> {
@@ -162,17 +180,30 @@ impl Session {
     /// retry. `within(token, amount)` is the caller's local guard on top of
     /// the on-chain `maxPerOp` (`--max-amount`, or the MCP server's limits):
     /// an error from it refuses the price before anything is registered.
-    pub async fn x402_fetch(&self, url: &str, within: impl Fn(Address, U256) -> Result<()>, sponsored: bool) -> Result<Paid> {
-        let http = reqwest::Client::new();
+    /// Both requests go through `http`, the caller's client (its timeout, and
+    /// the MCP server's guard on addresses), and no body is read beyond
+    /// `body_cap`.
+    pub async fn x402_fetch(
+        &self,
+        http: &reqwest::Client,
+        body_cap: Option<usize>,
+        url: &str,
+        within: impl Fn(Address, U256) -> Result<()>,
+        sponsored: bool,
+    ) -> Result<Paid> {
         let first = http.get(url).send().await.with_context(|| format!("GET {url}"))?;
         if first.status().as_u16() != 402 {
             let status = first.status().as_u16();
-            return Ok(Paid { status, body: first.text().await?, settlement: None, authorization: None, registered: None });
+            let (body, body_cut) = body(first, body_cap).await.with_context(|| format!("GET {url}"))?;
+            return Ok(Paid { status, body, body_cut, settlement: None, authorization: None, registered: None });
         }
         // v2 carries the requirements in a header; v1 servers in the body.
         let required = match header_json(&first, "PAYMENT-REQUIRED")? {
             Some(v) => v,
-            None => first.json::<Value>().await.context("402 without PAYMENT-REQUIRED and without a JSON body")?,
+            None => {
+                let (text, _) = body(first, body_cap).await.with_context(|| format!("GET {url}"))?;
+                serde_json::from_str(&text).context("402 without PAYMENT-REQUIRED and without a JSON body")?
+            }
         };
         if required.get("x402Version").and_then(Value::as_u64) != Some(2) {
             bail!("only x402 version 2 is supported; the server sent {}", required.get("x402Version").unwrap_or(&Value::Null));
@@ -265,7 +296,15 @@ impl Session {
             },
         });
         let header = B64.encode(serde_json::to_vec(&payload)?);
-        let resp = http.get(url).header("PAYMENT-SIGNATURE", header).send().await?;
+        // registered and signed: a request that fails from here on (a timeout
+        // among them) leaves a payment the server may not have settled
+        let paying = || {
+            format!(
+                "GET {url} with the payment registered in tx {}; if the server did not settle it, x402 reclaim returns it to the budget after {}",
+                inc.tx, auth.valid_before
+            )
+        };
+        let resp = http.get(url).header("PAYMENT-SIGNATURE", header).send().await.with_context(paying)?;
         let status = resp.status().as_u16();
         let settlement = header_json(&resp, "PAYMENT-RESPONSE")?;
         if status == 402 {
@@ -274,8 +313,8 @@ impl Session {
                 eprintln!("refused:        {why}");
             }
         }
-        let body = resp.text().await?;
-        Ok(Paid { status, body, settlement, authorization: Some(auth), registered: Some(inc) })
+        let (body, body_cut) = body(resp, body_cap).await.with_context(paying)?;
+        Ok(Paid { status, body, body_cut, settlement, authorization: Some(auth), registered: Some(inc) })
     }
 
     /// The agent's ERC-1271 signature for `auth`, checked on-chain the way
