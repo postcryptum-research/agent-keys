@@ -1721,6 +1721,14 @@ impl Session {
     /// chunks within the RPC's range limit. An RPC that does not serve the
     /// account's history, or answers with an error, ends it in an error, and
     /// the caller sends nothing.
+    ///
+    /// The same events show the account's executors and fallback handlers
+    /// (#381), module types the migration does not handle: an executor makes
+    /// the account act through `executeFromExecutor`, and a fallback handler
+    /// answers calls to it, neither with the pair's signatures. Each one ever
+    /// installed is confirmed against the chain as it is now
+    /// ([`Session::no_executor_or_fallback`]), and one still installed is
+    /// refused.
     #[cfg(feature = "hybrid-experimental")]
     async fn validators_from_events(&self) -> Result<(Vec<Address>, Vec<alloy::primitives::FixedBytes<21>>)> {
         use crate::abi::IKernelEvents::{ModuleInstalled, SelectorSet};
@@ -1739,6 +1747,8 @@ impl Session {
         .context(refused)?;
         let change_root: alloy::primitives::FixedBytes<4> = IKernel::changeRootValidatorCall::SELECTOR.into();
         let (mut installed, mut granted) = (Vec::new(), Vec::new());
+        // module types 2 and 3 (#381): the executors, the fallback handlers with their transactions, every selector set
+        let (mut executors, mut fallbacks, mut selectors) = (Vec::new(), Vec::new(), Vec::new());
         for log in logs {
             if log.address() != self.account {
                 bail!("the RPC answered eth_getLogs for the account with a log of {}: {refused}", log.address());
@@ -1748,6 +1758,10 @@ impl Session {
                     let ev = ModuleInstalled::decode_log_data(log.data()).context(refused)?;
                     if ev.moduleTypeId == U256::from(1u8) {
                         installed.push(ev.module);
+                    } else if ev.moduleTypeId == U256::from(2u8) {
+                        executors.push(ev.module);
+                    } else if ev.moduleTypeId == U256::from(3u8) {
+                        fallbacks.push((ev.module, log.transaction_hash));
                     }
                 }
                 Some(&SelectorSet::SIGNATURE_HASH) => {
@@ -1755,15 +1769,76 @@ impl Session {
                     if ev.selector == change_root && ev.allowed {
                         granted.push(ev.vId);
                     }
+                    selectors.push(ev.selector);
                 }
                 _ => {}
             }
         }
+        self.no_executor_or_fallback(executors, fallbacks, selectors).await?;
         installed.sort();
         installed.dedup();
         granted.sort();
         granted.dedup();
         Ok((installed, granted))
+    }
+
+    /// The hybrid experiment (#381): refused when an executor or a fallback
+    /// handler the account's events show is installed now. An executor is
+    /// asked by `isModuleInstalled`. A fallback handler is routed by a
+    /// selector, which its `ModuleInstalled` does not carry: it is read from
+    /// the `installModule` call in the transaction that installed it
+    /// ([`fallback_selectors`]), and every selector a `SelectorSet` names is
+    /// asked too (an install in enable mode grants the selector it routes, and
+    /// one of call type delegatecall emits no `ModuleInstalled`). A fallback
+    /// handler whose selector cannot be read is refused: whether it is still
+    /// installed cannot be told.
+    #[cfg(feature = "hybrid-experimental")]
+    async fn no_executor_or_fallback(
+        &self,
+        mut executors: Vec<Address>,
+        mut fallbacks: Vec<(Address, Option<B256>)>,
+        mut selectors: Vec<alloy::primitives::FixedBytes<4>>,
+    ) -> Result<()> {
+        use alloy::consensus::Transaction as _;
+        let unhandled = "a module type the hybrid migration does not handle: it acts for the account without the pair's signatures. \
+                         Nothing was sent; a root operation that uninstalls it first can";
+        let modules = crate::abi::IKernelModules::new(self.account, self.provider.clone());
+        executors.sort();
+        executors.dedup();
+        for executor in executors {
+            if modules.isModuleInstalled(U256::from(2u8), executor, Bytes::new()).call().await? {
+                bail!("the executor {executor} (module type 2) is installed on the account, {unhandled} (`uninstallModule(2, {executor}, 0x)`)");
+            }
+        }
+        fallbacks.sort();
+        fallbacks.dedup();
+        for (module, tx) in fallbacks {
+            let input = match tx {
+                Some(hash) => self.provider.get_transaction_by_hash(hash).await?.map(|t| t.input().clone()),
+                None => None,
+            };
+            let found = input.map(|input| fallback_selectors(&input, module)).unwrap_or_default();
+            if found.is_empty() {
+                let tx = tx.map_or_else(|| "a transaction the RPC does not name".to_string(), |h| format!("the transaction {h}"));
+                bail!(
+                    "the account's events show the fallback handler {module} (module type 3) installed by {tx}, and the selector it routes \
+                     cannot be read from it, so whether it is still installed cannot be told: {unhandled}"
+                );
+            }
+            selectors.extend(found);
+        }
+        selectors.sort();
+        selectors.dedup();
+        for selector in selectors {
+            let target = modules.selectorConfig(selector).call().await?.target;
+            if target != Address::ZERO {
+                bail!(
+                    "the fallback handler {target} (module type 3) is installed on the account for the selector {selector}, {unhandled} \
+                     (`uninstallModule(3, {target}, {selector})`)"
+                );
+            }
+        }
+        Ok(())
     }
 
     /// The hybrid experiment (#378): the block the account was created in, the
@@ -2961,6 +3036,25 @@ impl Session {
             gas_used: receipt.gas_used,
         })
     }
+}
+
+/// The hybrid experiment (#381): the selectors the transaction input `input`
+/// routes to `module` as a fallback handler. Each `installModule(3, module,
+/// initData)` call in it gives `initData[0..4]`, at any depth: a call nested
+/// in an operation's `callData`, a batch or `initialize`'s `initConfig` is
+/// there byte for byte.
+#[cfg(feature = "hybrid-experimental")]
+fn fallback_selectors(input: &[u8], module: Address) -> Vec<alloy::primitives::FixedBytes<4>> {
+    use crate::abi::IKernelModules::installModuleCall;
+    let three = U256::from(3u8).to_be_bytes::<32>();
+    let head = [&installModuleCall::SELECTOR[..], &three[..], B256::left_padding_from(module.as_slice()).as_slice()].concat();
+    input
+        .windows(head.len())
+        .enumerate()
+        .filter(|(_, window)| *window == head.as_slice())
+        .filter_map(|(at, _)| installModuleCall::abi_decode_raw(input.get(at.checked_add(4)?..)?).ok())
+        .filter_map(|call| call.initData.get(..4).map(alloy::primitives::FixedBytes::from_slice))
+        .collect()
 }
 
 /// An operation's inclusion: its hash, the bundling transaction, its block,

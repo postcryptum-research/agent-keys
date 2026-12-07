@@ -311,4 +311,21 @@ sol! {
         event ModuleInstalled(uint256 moduleTypeId, address module);
         event SelectorSet(bytes4 selector, bytes21 vId, bool allowed);
     }
+
+    /// Kernel v3.3's executors (module type 2) and fallback handlers (type
+    /// 3): the call that installs a module, whose `initData` starts with a
+    /// fallback's selector, and the views of what is installed now (a
+    /// fallback is routed by a selector, `selectorConfig`). `owner hybrid`
+    /// refuses an account with either (#381).
+    #[sol(rpc)]
+    interface IKernelModules {
+        struct SelectorConfig {
+            address hook;
+            address target;
+            bytes1 callType;
+        }
+        function installModule(uint256 moduleType, address module, bytes calldata initData) external payable;
+        function isModuleInstalled(uint256 moduleType, address module, bytes calldata additionalContext) external view returns (bool);
+        function selectorConfig(bytes4 selector) external view returns (SelectorConfig memory);
+    }
 }

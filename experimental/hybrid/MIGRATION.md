@@ -169,10 +169,28 @@ code at earlier blocks, or its logs over the range), or answers with an
 error. It refuses as well when the chain shows a validator the
 deployments file names, or a root, installed or granted while the events
 do not show it: then the logs were cut short `[V 2026-12-07,
-owner_hybrid_takes_off_what_the_accounts_events_show]`. The handover
+owner_hybrid_takes_off_what_the_accounts_events_show]`.
+
+The same events show the account's executors (module type 2) and fallback
+handlers (type 3), and the command refuses, with nothing sent, while one is
+installed, naming it and its type: a module type the hybrid migration does
+not handle. An executor makes the account act through
+`executeFromExecutor`, and a fallback handler answers calls to the account,
+neither with the pair's signatures, so one left on breaks "a P-256 key and
+a second key, or nothing" as a validator left on would. This account model
+installs neither: the owner uninstalls it first, by a root operation, and
+the migration goes through. Each one ever installed is asked of the chain
+as it is now: an executor by Kernel's `isModuleInstalled`; a fallback
+handler by the selector it routes (`selectorConfig`), which its
+`ModuleInstalled` does not carry and the CLI reads from the
+`installModule` call in the transaction that installed it. Every selector
+a `SelectorSet` names is asked too, since an install in enable mode grants
+the selector it routes, and one of call type delegatecall emits no
+`ModuleInstalled`. A fallback handler whose selector cannot be read from
+its transaction is refused as well: whether it is still installed cannot
+be told `[V 2026-12-07,
+owner_hybrid_refuses_an_executor_or_a_fallback_handler]`. The handover
 after `owner recover` (`--as-recovery`) reads and refuses the same way.
-Modules of other kinds (an executor, a fallback handler) are in the same
-events, and the CLI does not take them off.
 
 So the owner's key and the recovery key move together, and the recovery is
 not optional. The agent's key is bounded by its mandate; moving it alone,

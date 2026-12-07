@@ -456,6 +456,13 @@ the_owners_ml_dsa_key_in_the_enclave_moves_the_account]`.
   names, or a root, that the events do not: the logs were cut short
   `[V 2026-12-07, owner_hybrid_takes_off_what_the_accounts_events_show]`
   ([`MIGRATION.md`](MIGRATION.md#what-must-not-be-left-behind)).
+- **An executor or a fallback handler is refused.** The same events show
+  them (module types 2 and 3), and either acts for the account without the
+  pair's signatures. The CLI asks the chain whether each is installed now
+  (a fallback handler by the selector it routes, read from the transaction
+  that installed it) and refuses, with nothing sent, while one is, naming
+  it and its type; uninstalled, the migration goes through `[V 2026-12-07,
+  owner_hybrid_refuses_an_executor_or_a_fallback_handler]`.
 - **`permission rotate`, then, moves the agent** (step 5), and the owner's
   pair signs it. From the moment the root is the hybrid validator, every
   owner operation carries both signatures, and validation is given the gas
@@ -469,13 +476,15 @@ the_owners_ml_dsa_key_in_the_enclave_moves_the_account]`.
   recovery's second keys of the hash-based scheme, as seeds: the mechanism
   is the same whatever the scheme.
 
-Fifteen of its rules were broken on purpose and a test caught each: the
+Seventeen of its rules were broken on purpose and a test caught each: the
 present root left on; the present recovery left on; the earlier P-256
 validators of the deployments file left on; their grant of
 `changeRootValidator` left in place; a validator the deployments file does
 not name left on; the grant of a validator already uninstalled left in
 place; logs that cannot be read taken for an account with nothing on it;
-logs that do not show what the chain does taken for whole; the hybrid root's
+logs that do not show what the chain does taken for whole; an installed
+executor or fallback handler not refused; a fallback handler not looked
+at; the hybrid root's
 second key not compared before signing; the recovery pair given no right; the validators'
 install digest without the account; an owner's operation signed by the
 P-256 key alone though the root is the pair; the pair used before the

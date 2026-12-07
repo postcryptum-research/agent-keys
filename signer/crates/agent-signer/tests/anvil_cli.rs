@@ -3912,6 +3912,84 @@ fn owner_hybrid_takes_off_what_the_accounts_events_show() {
     assert!(initialized(&recovery_validator) && may_change_root(&chain, &account, &recovery_validator), "the recovery pair stays, with its right");
 }
 
+/// #381: an executor or a fallback handler on the account, module types the hybrid migration does
+/// not handle. An executor makes the account act through `executeFromExecutor`, and a fallback
+/// handler answers calls to it, neither with the pair's signatures. `owner hybrid` reads them from
+/// the account's events, asks the chain whether each is installed now, and refuses one that is,
+/// naming it, before any key signs and with nothing sent; once it is uninstalled, the migration
+/// goes through.
+#[cfg(feature = "hybrid-experimental")]
+#[test]
+fn owner_hybrid_refuses_an_executor_or_a_fallback_handler() {
+    let chain = chain_or_skip!("hybrid-modules");
+    let (owner, agent, recovery) = (key(1), key(2), key(3));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let fixture: Value = serde_json::from_str(
+        &std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/hybrid-code.json")).unwrap(),
+    )
+    .unwrap();
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    let check = {
+        let code = hex::decode(fixture["leanSphincsCheckInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap();
+        chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string()
+    };
+    let (validator, _, _) = hybrid_modules(&chain, &fixture, &check, "LeanSphincs");
+    let seed = |b: u8| format!("0x{}", format!("{b:02x}").repeat(32));
+    let cfg = chain.config(
+        "hybrid.json",
+        &Cfg { account: Some(account.clone()), recovery: Some(&recovery), ..base_cfg(&owner, &agent, &counter, until) },
+    );
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&cfg).unwrap()).unwrap();
+    v["ownerSecondKey"] = json!({"scheme": "leansphincs", "software": seed(0x0e)});
+    v["recoverySecondKey"] = json!({"scheme": "leansphincs", "software": seed(0x7c)});
+    std::fs::write(&cfg, v.to_string()).unwrap();
+
+    // two modules that take any call and answer nothing, as Kernel needs of a module it installs
+    let (executor, fallback) = ("0x7000000000000000000000000000000000000021", "0x7000000000000000000000000000000000000022");
+    for module in [executor, fallback] {
+        chain.rpc("anvil_setCode", json!([module, "0x00"]));
+    }
+    let selector = hex::decode("5ca1ab1e").unwrap();
+    // Kernel's installModule and uninstallModule, each a root operation
+    let module_op = |function: &str, module_type: u8, module: &str, data: Vec<u8>| {
+        let mut call = alloy::primitives::keccak256(function)[..4].to_vec();
+        call.extend((U256::from(module_type), module.parse::<Address>().unwrap(), Bytes::from(data)).abi_encode_params());
+        chain.ok(&["op", "send", "--agent", &cfg, "--root", "--target", &account, "--data", &Bytes::from(call).to_string()]);
+    };
+    let (install, uninstall) = ("installModule(uint256,address,bytes)", "uninstallModule(uint256,address,bytes)");
+    // initData: no hook and (executorData, hookData) for an executor; the selector, no hook and
+    // (selectorData, hookData) for a fallback handler, its selectorData the call type (single)
+    let executor_init = [&[0u8; 20][..], &(Bytes::new(), Bytes::new()).abi_encode_params()].concat();
+    let fallback_init = [&selector[..], &[0u8; 20], &(Bytes::from(vec![0u8]), Bytes::new()).abi_encode_params()].concat();
+    let block = || chain.rpc("eth_blockNumber", json!([]));
+    let p256_root = chain.addr("p256Validator").parse::<Address>().unwrap();
+
+    // an executor installed: refused, named, with nothing sent
+    module_op(install, 2, executor, executor_init);
+    let before = block();
+    let why = chain.fails(&["owner", "hybrid", "--agent", &cfg]);
+    assert!(why.contains(&format!("the executor {executor} (module type 2) is installed")), "{why}");
+    assert!(why.contains("a module type the hybrid migration does not handle") && why.contains("Nothing was sent"), "{why}");
+    assert_eq!(block(), before, "nothing was sent");
+    assert_eq!(root_of(&chain, &account), p256_root, "the root is unchanged");
+
+    // the executor uninstalled, a fallback handler installed: refused in the same way
+    module_op(uninstall, 2, executor, vec![]);
+    module_op(install, 3, fallback, fallback_init);
+    let before = block();
+    let why = chain.fails(&["owner", "hybrid", "--agent", &cfg]);
+    assert!(why.contains(&format!("the fallback handler {fallback} (module type 3) is installed on the account for the selector 0x5ca1ab1e")), "{why}");
+    assert!(why.contains("a module type the hybrid migration does not handle") && why.contains("Nothing was sent"), "{why}");
+    assert_eq!(block(), before, "nothing was sent");
+    assert_eq!(root_of(&chain, &account), p256_root, "the root is unchanged");
+
+    // the fallback handler uninstalled too: the migration goes through
+    module_op(uninstall, 3, fallback, selector);
+    chain.ok(&["owner", "hybrid", "--agent", &cfg]);
+    assert_eq!(root_of(&chain, &account), validator.parse::<Address>().unwrap(), "the root is the owner's pair");
+}
+
 /// The owner's pair lost (experimental/hybrid/MIGRATION.md, "Losing a key"): the recovery pair
 /// makes itself root with `owner recover`, and as root hands the account to a new device's
 /// pair with `owner hybrid --as-recovery`, taking the lost pair off. A recovery second key
