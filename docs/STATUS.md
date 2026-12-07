@@ -128,7 +128,8 @@ tx [`0x785332105fd8085d50e542ff9f677eba964399bbc0d71333ddd71fed03e669bb`](https:
   (tx [`0xd34e69f39a1f810fe2aaf55539ff4881dc53f7e3fd7c765e6e4aac01bcf09cab`](https://explorer.testnet.arc.io/tx/0xd34e69f39a1f810fe2aaf55539ff4881dc53f7e3fd7c765e6e4aac01bcf09cab));
   and the agent's and the owner's operations under a pair delivered by a
   public bundler.
-  In no regular build, on no mainnet, not audited:
+  Unreachable from a regular build (compiled in, refused at the config
+  and at the command), on no mainnet, not audited:
   [`docs/POST_QUANTUM.md`](POST_QUANTUM.md),
   [`experimental/hybrid/deployments/`](../experimental/hybrid/deployments/README.md#the-live-run-on-base-sepolia-2026-12-07).
 
