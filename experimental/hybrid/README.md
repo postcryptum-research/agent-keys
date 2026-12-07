@@ -481,6 +481,11 @@ the_owners_ml_dsa_key_in_the_enclave_moves_the_account]`.
   tracing, and migrates on any RPC `[V 2026-12-08,
   owner_hybrid_takes_off_what_the_accounts_events_show]`
   ([`MIGRATION.md`](MIGRATION.md#what-must-not-be-left-behind)).
+  What code run by delegatecall from the root writes into the account's
+  storage leaves no event, and no scan sees it. So the migration is safe
+  for the owner's own account and after a lost key. After a stolen key,
+  or for an account received from someone else, the safe path is a new
+  account `[I]` ([`MIGRATION.md`](MIGRATION.md#what-must-not-be-left-behind)).
 - **`permission rotate`, then, moves the agent** (step 5), and the owner's
   pair signs it. From the moment the root is the hybrid validator, every
   owner operation carries both signatures, and validation is given the gas

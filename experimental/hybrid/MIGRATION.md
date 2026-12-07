@@ -243,11 +243,29 @@ which would have emitted a `ModuleInstalled(3)`, and every account this
 project makes has one, the agent's permission granted `execute` when the
 account is created.
 
-What neither the events nor a call trace shows: a root operation that runs
-code by delegatecall which writes Kernel's storage itself, with no event
-and no call to `installModule`. A selector routed that way, or a
-validator the deployments file does not name installed that way, is not
-seen `[I: from Kernel's storage layout; no test]`.
+**What no scan sees, and so whom the migration is safe for.** Kernel's
+`execute` takes call type delegatecall from the root
+(`onlyEntryPointOrSelfOrRoot`, `Kernel.sol:330`; `_execute`,
+`Kernel.sol:210-211`). Code run that way writes the account's storage
+itself: a selector's routing, an executor's entry, a validator's
+configuration, a grant of `changeRootValidator`. It does so with no event
+of any kind and no call to `installModule`, so neither the events nor a
+call trace shows it. The chain answers only for an id already known
+(`selectorConfig`, `executorConfig`, `isAllowedSelector`), and these are
+mappings, which cannot be listed. So the events are the account's list
+only if its root never ran, by delegatecall, code it did not choose
+itself `[I: from Kernel's source at cd697c7e; no test writes the storage
+that way]`. That bounds what the migration can promise:
+- **The owner's own account:** `owner hybrid` moves it safely. The owner
+  did not plant against themselves what no event shows.
+- **After a key is lost:** the same for `owner recover` and then
+  `owner hybrid --as-recovery`. Nobody else held the root.
+- **After a key is stolen, or for an account received from someone
+  else:** whoever held the root could have left such a write, and no
+  scan of this account can rule it out. Tracing does not change this: the
+  transaction that wrote it may carry no event to trace. The safe path is
+  a new account, made with fresh keys, with the assets moved to it.
+  On the old account, the recovery serves to move them out `[I]`.
 
 So the owner's key and the recovery key move together, and the recovery is
 not optional. The agent's key is bounded by its mandate; moving it alone,
