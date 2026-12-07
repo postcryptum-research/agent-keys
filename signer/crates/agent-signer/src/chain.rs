@@ -2,6 +2,7 @@
 //! UserOperation. We bundle ourselves — `EntryPoint.handleOps` from the gas
 //! wallet — so no third party sits between the agent and the chain.
 
+use std::fmt::Write as _;
 use std::path::Path;
 use std::time::Duration;
 
@@ -687,20 +688,27 @@ impl Session {
         Ok(!self.provider.get_code_at(self.account).await?.is_empty())
     }
 
-    pub async fn print_status(&self) -> Result<()> {
+    /// What `account status` prints, and the MCP server's `account_status` returns.
+    pub async fn status(&self) -> Result<String> {
+        let mut out = String::new();
         let ep = IEntryPoint::new(self.dep.entry_point, self.provider.clone());
-        println!("chain:          {}", self.dep.chain_id);
-        println!("kernel impl:    {}", self.dep.kernel);
-        println!("account:        {} ({})", self.account, if self.pinned { "pinned in config" } else { "derived from keys + mandate" });
-        println!("deployed:       {}", self.is_deployed().await?);
-        println!("balance:        {} wei", self.provider.get_balance(self.account).await?);
-        println!("ep deposit:     {} wei", ep.balanceOf(self.account).call().await?);
+        let deployed = self.is_deployed().await?;
+        writeln!(out, "chain:          {}", self.dep.chain_id)?;
+        writeln!(out, "kernel impl:    {}", self.dep.kernel)?;
+        writeln!(out, "account:        {} ({})", self.account, if self.pinned { "pinned in config" } else { "derived from keys + mandate" })?;
+        writeln!(out, "deployed:       {deployed}")?;
+        let id = self.cfg.permission_id()?;
+        // an account with no code has no permission to read
+        let installed = deployed && IKernel::new(self.account, self.provider.clone()).permissionConfig(id).call().await?.signer != Address::ZERO;
+        writeln!(out, "permission:     {id} {}", if installed { "installed" } else { "not installed" })?;
+        writeln!(out, "balance:        {} wei", self.provider.get_balance(self.account).await?)?;
+        writeln!(out, "ep deposit:     {} wei", ep.balanceOf(self.account).call().await?)?;
         match self.gas_wallet {
             Some(w) => {
-                println!("gas wallet:     {w}");
-                println!("gas balance:    {} wei", self.provider.get_balance(w).await?);
+                writeln!(out, "gas wallet:     {w}")?;
+                writeln!(out, "gas balance:    {} wei", self.provider.get_balance(w).await?)?;
             }
-            None => println!("gas wallet:     (none — operations go through the bundler)"),
+            None => writeln!(out, "gas wallet:     (none — operations go through the bundler)")?,
         }
         match self.dep.whitelist_paymaster {
             Some(pm) => {
@@ -711,16 +719,17 @@ impl Session {
                     Ok(s) => format!("gas budget left = {} wei, max per op = {} wei", s.remaining, s.maxPerOp),
                     Err(_) => format!("sponsored = {}, no per-account limits", paymaster.sponsored(self.account).call().await?),
                 };
-                println!(
+                writeln!(
+                    out,
                     "paymaster:      {pm} ({sponsorship}, deposit = {} wei, owner = {})",
                     paymaster.getDeposit().call().await?,
                     self.dep.paymaster_owner.map(|o| o.to_string()).unwrap_or_else(|| "?".into())
-                );
+                )?;
             }
-            None => println!("paymaster:      (not in deployments)"),
+            None => writeln!(out, "paymaster:      (not in deployments)")?,
         }
-        println!("demo counter:   {} (count = {})", self.dep.demo_counter, self.counter().await?);
-        Ok(())
+        writeln!(out, "demo counter:   {} (count = {})", self.dep.demo_counter, self.counter().await?)?;
+        Ok(out)
     }
 
     fn paymaster(&self) -> Result<Address> {
@@ -1397,23 +1406,25 @@ impl Session {
     /// What the chain holds for the config's permission, next to what the
     /// config says. The config is only the owner's *intent*: the chain changes
     /// when the owner signs a root operation (rotate / add / revoke), never
-    /// because the file changed.
-    pub async fn permission_show(&self) -> Result<()> {
+    /// because the file changed. What `permission show` prints, and the MCP
+    /// server's `mandate_show` returns.
+    pub async fn permission_text(&self) -> Result<String> {
         use crate::abi::{IAgentPolicyView, IP256SignerView};
+        let mut out = String::new();
         let id = self.cfg.permission_id()?;
         let id32 = B256::right_padding_from(id.as_slice());
         let mark = |same: bool| if same { "  ok " } else { "DIFF " };
         let kernel_account = IKernel::new(self.account, self.provider.clone());
         let pc = kernel_account.permissionConfig(id).call().await?;
-        println!("account:        {}", self.account);
-        println!("permission:     {id}");
+        writeln!(out, "account:        {}", self.account)?;
+        writeln!(out, "permission:     {id}")?;
         if pc.signer == Address::ZERO {
-            println!("on chain:       NOT INSTALLED — the config describes nothing the account enforces");
-            return Ok(());
+            writeln!(out, "on chain:       NOT INSTALLED — the config describes nothing the account enforces")?;
+            return Ok(out);
         }
         if let Some(why) = self.dep.withdrawn.get(&pc.signer) {
-            println!("signer module:  {}", pc.signer);
-            println!("  WITHDRAWN       {why}: the owner moves the mandate off this signer (`permission rotate`); until then the agent's operations are refused here");
+            writeln!(out, "signer module:  {}", pc.signer)?;
+            writeln!(out, "  WITHDRAWN       {why}: the owner moves the mandate off this signer (`permission rotate`); until then the agent's operations are refused here")?;
         }
         // signer key
         // the hybrid experiment's signer keeps the P-256 key with the hash of the second
@@ -1434,26 +1445,26 @@ impl Session {
         // in full, with the fingerprint: a cut key can be neither looked up nor told from another (issue #115)
         let on_key = hw_signer::PublicKey { x: on_key.x.0, y: on_key.y.0 };
         if same_key {
-            println!("{}agent key       chain and config: {}", mark(true), key_text(&on_key, "                  "));
+            writeln!(out, "{}agent key       chain and config: {}", mark(true), key_text(&on_key, "                  "))?;
         } else {
-            println!("{}agent key       chain:  {}", mark(false), key_text(&on_key, "                  "));
-            println!("                  config: {}", key_text(&cfg_key, "                  "));
+            writeln!(out, "{}agent key       chain:  {}", mark(false), key_text(&on_key, "                  "))?;
+            writeln!(out, "                  config: {}", key_text(&cfg_key, "                  "))?;
         }
         if let (Some(on_second), Some(spec)) = (on_second, &self.cfg.second_key) {
             let cfg_second = alloy::primitives::keccak256(crate::hybrid::SecondKey::open(spec)?.public_key()?);
             if on_second == cfg_second {
-                println!("{}second key      chain and config: the key whose hash is {on_second}", mark(true));
+                writeln!(out, "{}second key      chain and config: the key whose hash is {on_second}", mark(true))?;
             } else {
-                println!("{}second key      chain:  the key whose hash is {on_second}", mark(false));
-                println!("                  config: the key whose hash is {cfg_second}");
+                writeln!(out, "{}second key      chain:  the key whose hash is {on_second}", mark(false))?;
+                writeln!(out, "                  config: the key whose hash is {cfg_second}")?;
             }
         }
         // policies
         for data in &pc.policyData {
             let policy = Address::from_slice(&data[2..]);
-            println!("policy module:  {policy}{}", if policy == self.dep.agent_policy { "" } else { " (an older AgentPolicy than deployments.agentPolicy)" });
+            writeln!(out, "policy module:  {policy}{}", if policy == self.dep.agent_policy { "" } else { " (an older AgentPolicy than deployments.agentPolicy)" })?;
             if let Some(why) = self.dep.withdrawn.get(&policy) {
-                println!("  WITHDRAWN       {why}: the owner moves the mandate off this policy (`permission rotate`); until then the agent's operations are refused here");
+                writeln!(out, "  WITHDRAWN       {why}: the owner moves the mandate off this policy (`permission rotate`); until then the agent's operations are refused here")?;
             }
             // configs(account, id): validUntil, epoch, maxValuePerOp, budget, spent[, validAfter]
             let mut call = Vec::with_capacity(68);
@@ -1467,28 +1478,29 @@ impl Session {
             let word = |i: usize| raw.chunks_exact(32).nth(i).map(U256::from_be_slice).unwrap_or_default();
             let (until, max, budget, spent, after) = (word(0), word(2), word(3), word(4), word(5));
             let p = &self.cfg.policy;
-            println!("{}validUntil      chain {until} / config {}", mark(until == U256::from(p.valid_until)), p.valid_until);
-            println!("{}validAfter      chain {after} / config {}", mark(after == U256::from(p.valid_after)), p.valid_after);
-            println!("{}maxValuePerOp   chain {max} / config {}", mark(max.to_string() == p.max_value_per_op), p.max_value_per_op);
-            println!("{}budget          chain {budget} / config {}", mark(budget.to_string() == p.budget), p.budget);
-            println!("      spent           chain {spent}");
+            writeln!(out, "{}validUntil      chain {until} / config {}", mark(until == U256::from(p.valid_until)), p.valid_until)?;
+            writeln!(out, "{}validAfter      chain {after} / config {}", mark(after == U256::from(p.valid_after)), p.valid_after)?;
+            writeln!(out, "{}maxValuePerOp   chain {max} / config {}", mark(max.to_string() == p.max_value_per_op), p.max_value_per_op)?;
+            writeln!(out, "{}budget          chain {budget} / config {}", mark(budget.to_string() == p.budget), p.budget)?;
+            writeln!(out, "      spent           chain {spent}")?;
             let view = IAgentPolicyView::new(policy, self.provider.clone());
             let params = self.cfg.policy_params(&self.token_domains)?;
             for (target, selector) in params.targets.iter().zip(&params.selectors) {
                 let allowed = view.isAllowed(self.account, id32, *target, *selector).call().await?;
-                println!("{}allow           {target} {selector}{}", mark(allowed), if allowed { "" } else { "  — in the config, NOT allowed on chain" });
+                writeln!(out, "{}allow           {target} {selector}{}", mark(allowed), if allowed { "" } else { "  — in the config, NOT allowed on chain" })?;
             }
             for (token, max, budget, _) in &params.tokens {
                 let limit = view.tokenLimit(self.account, id32, *token).call().await;
                 match limit {
-                    Ok(l) => println!(
+                    Ok(l) => writeln!(
+                        out,
                         "{}token           {token} chain {}/{} (spent {}) / config {max}/{budget}",
                         mark(l.set && l.maxPerOp == *max && l.budget == *budget),
                         l.maxPerOp,
                         l.budget,
                         l.spent
-                    ),
-                    Err(_) => println!("DIFF token           {token}: this policy version has no token limits"),
+                    )?,
+                    Err(_) => writeln!(out, "DIFF token           {token}: this policy version has no token limits")?,
                 }
             }
             // the limits per token id: each is a token's limit under the id's key
@@ -1499,36 +1511,38 @@ impl Session {
                     Err(e) => Err(e),
                 };
                 match limit {
-                    Ok(l) => println!(
+                    Ok(l) => writeln!(
+                        out,
                         "{}token id        {token} id {id} chain {}/{} (spent {}) / config {max}/{budget}",
                         mark(l.set && l.maxPerOp == max && l.budget == budget),
                         l.maxPerOp,
                         l.budget,
                         l.spent
-                    ),
-                    Err(_) => println!("DIFF token id        {token} id {id}: this policy version has no limits per token id"),
+                    )?,
+                    Err(_) => writeln!(out, "DIFF token id        {token} id {id}: this policy version has no limits per token id")?,
                 }
             }
             // the period and the venues, on a policy that has them
             let trading = crate::abi::IAgentPolicyTrading::new(policy, self.provider.clone());
             match trading.period(self.account, id32).call().await {
                 Ok(on) => {
-                    println!("{}period          chain {} s / config {} s", mark(on.seconds_ == p.period), on.seconds_, p.period);
+                    writeln!(out, "{}period          chain {} s / config {} s", mark(on.seconds_ == p.period), on.seconds_, p.period)?;
                     for v in &p.venues {
                         let pin = trading.venue(self.account, id32, v.decoder).call().await?;
                         let ours = self.venues.get(&v.decoder).map(|o| o.code_hash).unwrap_or_default();
                         let config = alloy::primitives::keccak256(v.config()?);
-                        println!(
+                        writeln!(
+                            out,
                             "{}venue           {} code {} config {}",
                             mark(pin.codeHash == ours && pin.configHash == config),
                             v.decoder,
                             if pin.codeHash == ours { "as on chain now" } else { "NOT the pinned code" },
                             if pin.configHash == config { "as in the config" } else { "NOT the config's" },
-                        );
+                        )?;
                     }
                 }
                 Err(_) if p.period != 0 || !p.venues.is_empty() => {
-                    println!("DIFF period/venues  this policy version has neither")
+                    writeln!(out, "DIFF period/venues  this policy version has neither")?
                 }
                 Err(_) => {}
             }
@@ -1538,20 +1552,22 @@ impl Session {
                 let list = params.payees.iter().find(|p| p.0 == *token).map(|p| p.1.as_slice()).unwrap_or(&[]);
                 let Ok(open) = view.payeeAllowed(self.account, id32, *token, probe).call().await else {
                     if !list.is_empty() {
-                        println!("DIFF payees          {token}: this policy version has no payee lists — anyone can be paid");
+                        writeln!(out, "DIFF payees          {token}: this policy version has no payee lists — anyone can be paid")?;
                     }
                     continue;
                 };
                 if list.is_empty() {
-                    println!(
+                    writeln!(
+                        out,
                         "{}payees          {token} chain {} / config anyone",
                         mark(open),
                         if open { "anyone" } else { "a list" }
-                    );
+                    )?;
                 }
                 for payee in list {
                     let listed = view.payeeAllowed(self.account, id32, *token, *payee).call().await?;
-                    println!(
+                    writeln!(
+                        out,
                         "{}payee           {token} -> {payee}{}",
                         mark(listed && !open),
                         match (listed, open) {
@@ -1559,7 +1575,7 @@ impl Session {
                             (false, _) => "  — in the config, NOT a payee on chain",
                             _ => "",
                         }
-                    );
+                    )?;
                 }
             }
             // the guardian and what is paused (#251); a policy from before them answers nothing
@@ -1568,10 +1584,10 @@ impl Session {
                 let chain = (!face.token.is_zero()).then_some((face.token, face.decimals));
                 let config = self.cfg.policy.native_face.map(|f| (f.token, f.decimals));
                 let text = |f: Option<(Address, u8)>| f.map_or("none".to_string(), |(t, d)| format!("{t} ({d} decimals)"));
-                println!("{}nativeFace      chain {} / config {}", mark(chain == config), text(chain), text(config));
+                writeln!(out, "{}nativeFace      chain {} / config {}", mark(chain == config), text(chain), text(config))?;
             }
             if let Ok(g) = guard.guardian(self.account, id32).call().await {
-                println!("      guardian        {}", if g.is_zero() { "none".to_string() } else { g.to_string() });
+                writeln!(out, "      guardian        {}", if g.is_zero() { "none".to_string() } else { g.to_string() })?;
                 let mut modules: Vec<Address> = self.cfg.policy.venues.iter().map(|v| v.decoder).collect();
                 modules.extend(self.dep.safe_shapes.filter(|_| self.cfg.allows_safe()));
                 for module in modules {
@@ -1583,13 +1599,13 @@ impl Session {
                             Some(f) if f.byGuardian => " (paused by the guardian)",
                             _ => "",
                         };
-                        println!("PAUSE module          {module}: the policy refuses its calls until the pause is lifted{by}");
+                        writeln!(out, "PAUSE module          {module}: the policy refuses its calls until the pause is lifted{by}")?;
                     }
                 }
             }
         }
-        println!("(entries allowed on chain but absent from the config are not listed: the chain keeps no list of them)");
-        Ok(())
+        writeln!(out, "(entries allowed on chain but absent from the config are not listed: the chain keeps no list of them)")?;
+        Ok(out)
     }
 
     /// This repository's P-256 validators on this chain: the only root

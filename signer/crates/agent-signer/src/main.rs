@@ -7,6 +7,7 @@ use owner_core::kernel;
 mod keyfile;
 mod attestation;
 mod der;
+mod mcp;
 mod phone;
 mod possession;
 mod order;
@@ -174,6 +175,27 @@ enum Cmd {
         /// Let the paymaster pay instead of the account.
         #[arg(long)]
         sponsored: bool,
+    },
+    /// Serve the agent's own tools to an AI agent's framework over MCP, on
+    /// standard input and output (docs/MCP_SERVER.md). No owner tool is
+    /// served, and no listening port is opened.
+    Mcp {
+        /// Agent account config, fixed for the server's life: no tool takes a path.
+        #[arg(long)]
+        agent: PathBuf,
+        /// Optional .env with the RPC URL and the gas wallet or bundler, as for the other commands.
+        #[arg(long)]
+        env_file: Option<PathBuf>,
+        /// The most one `send_call` may carry as its value, in wei. A call
+        /// above it is refused before it is signed, whatever the model asks.
+        #[arg(long)]
+        max_wei: Option<String>,
+        /// The most one `pay_x402` may pay in a token, `<token>:<amount>` in
+        /// the token's smallest units (1000000 is 1 USDC). One per token,
+        /// repeatable. When given, a payment in a token it does not name is
+        /// refused.
+        #[arg(long = "max-payment")]
+        max_payments: Vec<String>,
     },
 }
 
@@ -1536,6 +1558,40 @@ async fn session(args: &AgentArgs) -> Result<Session> {
 /// `Safe.execTransaction(...)` selector.
 const SAFE_EXEC_TRANSACTION: [u8; 4] = [0x6a, 0x76, 0x12, 0x02];
 
+/// `op send` and the MCP server's `send_call`: one call (target, value,
+/// calldata), a Safe transaction only with the nonce of the Safe it is meant for.
+async fn op_send(
+    s: &Session,
+    (target, value, data): (Address, U256, Bytes),
+    root: bool,
+    sponsored: bool,
+    nonce: Option<U256>,
+    safe_nonce: Option<U256>,
+) -> Result<chain::Included> {
+    let is_safe_exec = data.len() >= 4 && data[..4] == SAFE_EXEC_TRANSACTION;
+    match safe_nonce {
+        Some(n) if is_safe_exec => s.send_safe_guarded(target, value, data, n, root, sponsored, nonce).await,
+        Some(_) => bail!("--safe-nonce applies to Safe.execTransaction calldata only"),
+        None if is_safe_exec && !root => bail!(
+            "a Safe transaction needs --safe-nonce <n>, the Safe nonce it is meant for: \
+             the agent's mandate admits it only paired with an on-chain nonce assertion"
+        ),
+        None => s.send_op(target, value, data, root, sponsored, nonce).await,
+    }
+}
+
+/// An included operation as `op send --json` prints it.
+fn included_json(s: &Session, inc: &chain::Included) -> serde_json::Value {
+    serde_json::json!({
+        "account": s.account.to_string(),
+        "userOpHash": inc.user_op_hash.to_string(),
+        "nonce": format!("{:#x}", inc.nonce),
+        "tx": inc.tx.to_string(),
+        "block": inc.block,
+        "gasUsed": inc.gas_used,
+    })
+}
+
 /// The stack the CLI runs on. An unoptimized build needs more than 1 MiB for
 /// the command dispatch below, and 1 MiB is all a Windows process's main
 /// thread has: there a debug build overflowed its stack on every command,
@@ -1590,7 +1646,7 @@ async fn run() -> Result<()> {
         }
         Cmd::Key { cmd } => run_key(cmd)?,
         Cmd::Account { cmd } => match cmd {
-            AccountCmd::Status { agent } => session(&agent).await?.print_status().await?,
+            AccountCmd::Status { agent } => print!("{}", session(&agent).await?.status().await?),
             AccountCmd::Fund { agent, wei } => {
                 let s = session(&agent).await?;
                 let amount: U256 = wei.parse().context("--wei")?;
@@ -1621,28 +1677,9 @@ async fn run() -> Result<()> {
                 let data = Bytes::from(hex::decode(data.trim_start_matches("0x")).context("--data")?);
                 let nonce = nonce.map(|n| n.parse::<U256>()).transpose().context("--nonce")?;
                 let safe_nonce = safe_nonce.map(|n| n.parse::<U256>()).transpose().context("--safe-nonce")?;
-                let is_safe_exec = data.len() >= 4 && data[..4] == SAFE_EXEC_TRANSACTION;
-                let inc = match safe_nonce {
-                    Some(n) if is_safe_exec => {
-                        s.send_safe_guarded(target, value, data, n, root, sponsored, nonce).await?
-                    }
-                    Some(_) => bail!("--safe-nonce applies to Safe.execTransaction calldata only"),
-                    None if is_safe_exec && !root => bail!(
-                        "a Safe transaction needs --safe-nonce <n>, the Safe nonce it is meant for: \
-                         the agent's mandate admits it only paired with an on-chain nonce assertion"
-                    ),
-                    None => s.send_op(target, value, data, root, sponsored, nonce).await?,
-                };
+                let inc = op_send(&s, (target, value, data), root, sponsored, nonce, safe_nonce).await?;
                 if json {
-                    let out = serde_json::json!({
-                        "account": s.account.to_string(),
-                        "userOpHash": inc.user_op_hash.to_string(),
-                        "nonce": format!("{:#x}", inc.nonce),
-                        "tx": inc.tx.to_string(),
-                        "block": inc.block,
-                        "gasUsed": inc.gas_used,
-                    });
-                    println!("{out}");
+                    println!("{}", included_json(&s, &inc));
                 } else {
                     println!("included: tx {} (block {}, {} gas)", inc.tx, inc.block, inc.gas_used);
                 }
@@ -1654,15 +1691,7 @@ async fn run() -> Result<()> {
                 eprintln!("batch:          {} call(s) in one operation", batch.len());
                 let inc = s.send_batch(batch, root, sponsored, nonce).await?;
                 if json {
-                    let out = serde_json::json!({
-                        "account": s.account.to_string(),
-                        "userOpHash": inc.user_op_hash.to_string(),
-                        "nonce": format!("{:#x}", inc.nonce),
-                        "tx": inc.tx.to_string(),
-                        "block": inc.block,
-                        "gasUsed": inc.gas_used,
-                    });
-                    println!("{out}");
+                    println!("{}", included_json(&s, &inc));
                 } else {
                     println!("included: tx {} (block {}, {} gas)", inc.tx, inc.block, inc.gas_used);
                 }
@@ -1824,7 +1853,7 @@ async fn run() -> Result<()> {
                 let inc = s.revoke_permission(parse_permission_id(&id)?, old.as_ref(), sponsored).await?;
                 println!("revoked permission {id}: tx {} (block {}, {} gas)", inc.tx, inc.block, inc.gas_used);
             }
-            PermissionCmd::Show { agent } => session(&agent).await?.permission_show().await?,
+            PermissionCmd::Show { agent } => print!("{}", session(&agent).await?.permission_text().await?),
             PermissionCmd::Add { agent, sponsored, dry_run } => {
                 let s = session(&agent).await?;
                 // An unpinned config derives the account from its mandate, which
@@ -1921,7 +1950,11 @@ async fn run() -> Result<()> {
             X402Cmd::Fetch { agent, url, max_amount, sponsored } => {
                 let s = session(&agent).await?;
                 let max = max_amount.map(|m| m.parse::<U256>()).transpose().context("--max-amount")?;
-                let paid = s.x402_fetch(&url, max, sponsored).await?;
+                let within = |token: Address, value: U256| match max {
+                    Some(max) if value > max => bail!("the server asks {value} base units of {token}, more than --max-amount {max}"),
+                    _ => Ok(()),
+                };
+                let paid = s.x402_fetch(&url, within, sponsored).await?;
                 eprintln!("status:         {}", paid.status);
                 if let Some(a) = &paid.authorization {
                     eprintln!("authorization:  nonce {} (valid before {})", a.nonce, a.valid_before);
@@ -1984,6 +2017,10 @@ async fn run() -> Result<()> {
             let after = s.counter_at(inc.block).await?;
             println!("included: tx {} (block {}, {} gas)", inc.tx, inc.block, inc.gas_used);
             println!("counter:  {before} -> {after}");
+        }
+        Cmd::Mcp { agent, env_file, max_wei, max_payments } => {
+            let limits = mcp::Limits::parse(max_wei.as_deref(), &max_payments)?;
+            mcp::serve(agent, env_file, limits).await?
         }
     }
     Ok(())

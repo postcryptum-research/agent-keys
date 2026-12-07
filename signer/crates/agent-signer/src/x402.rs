@@ -69,6 +69,8 @@ pub struct Paid {
     /// The decoded `PAYMENT-RESPONSE` header (settlement), if any.
     pub settlement: Option<Value>,
     pub authorization: Option<Authorization>,
+    /// The operation that registered the authorization under the mandate.
+    pub registered: Option<crate::chain::Included>,
 }
 
 fn now() -> u64 {
@@ -157,14 +159,15 @@ impl Session {
     }
 
     /// GET `url`; on `402`, pay with one of the mandate's x402 tokens and
-    /// retry. `max_amount` (base units) is a local guard on top of the
-    /// on-chain `maxPerOp`.
-    pub async fn x402_fetch(&self, url: &str, max_amount: Option<U256>, sponsored: bool) -> Result<Paid> {
+    /// retry. `within(token, amount)` is the caller's local guard on top of
+    /// the on-chain `maxPerOp` (`--max-amount`, or the MCP server's limits):
+    /// an error from it refuses the price before anything is registered.
+    pub async fn x402_fetch(&self, url: &str, within: impl Fn(Address, U256) -> Result<()>, sponsored: bool) -> Result<Paid> {
         let http = reqwest::Client::new();
         let first = http.get(url).send().await.with_context(|| format!("GET {url}"))?;
         if first.status().as_u16() != 402 {
             let status = first.status().as_u16();
-            return Ok(Paid { status, body: first.text().await?, settlement: None, authorization: None });
+            return Ok(Paid { status, body: first.text().await?, settlement: None, authorization: None, registered: None });
         }
         // v2 carries the requirements in a header; v1 servers in the body.
         let required = match header_json(&first, "PAYMENT-REQUIRED")? {
@@ -199,11 +202,7 @@ impl Session {
         let token: Address = str_field(&accepted, "asset")?.parse()?;
         let to: Address = str_field(&accepted, "payTo")?.parse()?;
         let value: U256 = str_field(&accepted, "amount")?.parse().context("`amount`")?;
-        if let Some(max) = max_amount {
-            if value > max {
-                bail!("the server asks {value} base units of {token}, more than --max-amount {max}");
-            }
-        }
+        within(token, value)?;
         let timeout = accepted.get("maxTimeoutSeconds").and_then(Value::as_u64).unwrap_or(0);
         let mut nonce = [0u8; 32];
         OsRng.fill_bytes(&mut nonce);
@@ -276,7 +275,7 @@ impl Session {
             }
         }
         let body = resp.text().await?;
-        Ok(Paid { status, body, settlement, authorization: Some(auth) })
+        Ok(Paid { status, body, settlement, authorization: Some(auth), registered: Some(inc) })
     }
 
     /// The agent's ERC-1271 signature for `auth`, checked on-chain the way

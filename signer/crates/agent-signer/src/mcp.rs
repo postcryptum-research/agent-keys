@@ -1,0 +1,465 @@
+//! The MCP server (docs/MCP_SERVER.md): the agent's own tools for an AI
+//! agent's framework, over standard input and output, with no listening port.
+//!
+//! JSON-RPC 2.0 is written here by hand, not taken from an SDK: the binary
+//! holds the agent's signing path, so every dependency is review surface for
+//! good, and five tools need little. The local-chain tests hold the wire
+//! (`tests/anvil_cli.rs`). Each tool calls what the CLI's command calls, so
+//! its result is the command's and a refusal is the command's error.
+//!
+//! Standard output carries the protocol and nothing else; progress goes to
+//! standard error, as in every command.
+
+use std::io::{BufRead, Write};
+use std::path::PathBuf;
+
+use alloy::primitives::{Address, Bytes, U256};
+use anyhow::{bail, Context, Result};
+use serde_json::{json, Map, Value};
+
+use crate::agent::AgentConfig;
+use crate::chain::{Env, Session};
+
+/// The protocol versions this server speaks, the newest first.
+const VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+
+const PARSE_ERROR: i64 = -32700;
+const INVALID_REQUEST: i64 = -32600;
+const METHOD_NOT_FOUND: i64 = -32601;
+const INVALID_PARAMS: i64 = -32602;
+/// A request other than `ping` before `initialize` (a server error code).
+const NOT_INITIALIZED: i64 = -32002;
+
+/// What the client loads before any tool. Claude Code keeps the first 4,096
+/// characters of it, so what no other server offers comes first; a test
+/// holds the length.
+const INSTRUCTIONS: &str = "\
+Signs for an AI agent with a key held in hardware (a TPM, the Secure Enclave, a YubiKey or another \
+secure element), which cannot be copied off the machine, under limits enforced on chain by the \
+owner's mandate. The agent's ERC-4337 smart account checks every signature on chain, and the \
+mandate, installed with the owner's key, allows only its targets, its caps per operation, its \
+budgets, its payees and its venues. What the mandate does not allow is refused whatever this server \
+is asked, and the refusal is returned as the tool's error. The owner's steps (installing or changing \
+the mandate, moving the account's root key) are not served here.
+
+When to use each tool:
+- account_status: the account, whether it is deployed, its balance, whether its permission is \
+installed, the gas wallet and the paymaster's budget left. Reads only.
+- mandate_show: the mandate as the chain enforces it, next to the config: the agent's key, the \
+targets, the caps, the budgets and what is spent, the payees, the venues, what is paused. Reads \
+only. Look here before a call or a payment to see what is allowed.
+- send_call: one call from the account (a target, a value in wei, calldata), signed with the \
+agent's key under the mandate. Returns the operation's hash and its transaction.
+- pay_x402: GET an http or https URL and, when it answers 402 Payment Required, pay it with x402 \
+from the account, at most max_amount in the smallest units of the token the server asks for. \
+Returns the payment, its registration under the mandate and, under fromServer, what the server sent.
+- x402_reclaim: return to the budget the x402 payments that were registered and expired unsettled. \
+It sends an operation.
+
+send_call and pay_x402 move value: the user confirms each call, and may have capped them further \
+when starting this server. The config and the env file are fixed when the server starts: no tool \
+takes a path.";
+
+/// The user's ceilings, fixed when the server starts: no tool argument raises them.
+pub struct Limits {
+    /// `--max-wei`: the most one `send_call` carries as its value.
+    max_wei: Option<U256>,
+    /// `--max-payment`: the most one `pay_x402` pays, per token, in its smallest units.
+    max_payment: Vec<(Address, U256)>,
+}
+
+impl Limits {
+    pub fn parse(max_wei: Option<&str>, max_payments: &[String]) -> Result<Self> {
+        let max_wei = max_wei.map(|w| w.trim().parse::<U256>()).transpose().context("--max-wei: a whole number of wei")?;
+        let mut max_payment = Vec::new();
+        for entry in max_payments {
+            let form = || format!("--max-payment {entry:?}: <token address>:<amount in the token's smallest units>");
+            let (token, amount) = entry.split_once(':').with_context(form)?;
+            let token: Address = token.trim().parse().with_context(form)?;
+            let amount: U256 = amount.trim().parse().with_context(form)?;
+            if max_payment.iter().any(|(t, _)| *t == token) {
+                bail!("--max-payment names {token} twice");
+            }
+            max_payment.push((token, amount));
+        }
+        Ok(Self { max_wei, max_payment })
+    }
+
+    /// The server's ceiling on one payment, asked before anything is registered.
+    fn payment(&self, token: Address, value: U256) -> Result<()> {
+        if self.max_payment.is_empty() {
+            return Ok(());
+        }
+        match self.max_payment.iter().find(|(t, _)| *t == token) {
+            None => bail!(
+                "the server asks to be paid in {token}, a token this server's --max-payment does not name; nothing was registered or signed"
+            ),
+            Some((_, max)) if value > *max => bail!(
+                "the server asks {value} base units of {token}, more than this server's --max-payment {max}; nothing was registered or signed"
+            ),
+            Some(_) => Ok(()),
+        }
+    }
+}
+
+/// The five tools: names, schemas and annotations. No owner tool is here,
+/// so none can be called; a test holds the list.
+fn tools() -> Value {
+    let none = json!({"type": "object", "properties": {}, "additionalProperties": false});
+    let reads = json!({"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": true});
+    let moves = json!({"readOnlyHint": false, "destructiveHint": true, "idempotentHint": false, "openWorldHint": true});
+    // Claude Code asks the user on every call of such a tool, in its auto and bypass modes too
+    let confirm = json!({"anthropic/requiresUserInteraction": true});
+    json!([
+        {
+            "name": "account_status",
+            "title": "The agent account's status",
+            "description": "The agent account's status, as `agent-signer account status` prints it: the chain, the account and \
+                whether it is deployed, its balance and EntryPoint deposit, whether the config's permission is installed, \
+                the gas wallet, and the paymaster's gas budget left for the account. Reads only.",
+            "inputSchema": none,
+            "annotations": reads,
+        },
+        {
+            "name": "mandate_show",
+            "title": "The owner's mandate on chain",
+            "description": "The owner's mandate as the chain enforces it for this agent, field by field next to the config, as \
+                `agent-signer permission show` prints it: the agent's key, the targets allowed, the value cap per operation, \
+                the budget and what is spent, each token's limits and spending, the payees, the venues, the guardian and \
+                what is paused. A line marked DIFF is where the chain and the config differ: the chain is what holds. Reads only.",
+            "inputSchema": none,
+            "annotations": reads,
+        },
+        {
+            "name": "send_call",
+            "title": "Send one call from the agent account",
+            "description": "Send one call from the agent's account: `target`, `value` in wei, `data` the calldata. It is signed \
+                with the agent's key, held in hardware, under the owner's mandate, and goes on chain as an ERC-4337 operation. \
+                A call the mandate does not allow is refused, before signing or on chain, and the refusal is returned as this \
+                tool's error. Returns the operation's hash, its nonce, the transaction and its block.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "target": {"type": "string", "description": "the address called: 0x and 40 hex digits"},
+                    "value": {"type": "string", "description": "wei sent with the call, a whole number; 0 when left out"},
+                    "data": {"type": "string", "description": "the calldata, 0x hex (the selector and the arguments); empty when left out"},
+                    "sponsored": {"type": "boolean", "description": "let the paymaster pay the gas instead of the account"},
+                },
+                "required": ["target"],
+                "additionalProperties": false,
+            },
+            "annotations": moves,
+            "_meta": confirm,
+        },
+        {
+            "name": "pay_x402",
+            "title": "Pay for an HTTP resource with x402",
+            "description": "GET an http or https URL and, when it answers 402 Payment Required, pay it with x402 from the agent's \
+                account: an EIP-3009 authorization registered under the owner's mandate, then signed with the agent's key. \
+                `max_amount` is the most to pay, in the smallest units of the token the server asks for (1000000 is 1 USDC); \
+                a higher price is refused before anything is registered. Returns the payment, its registration, and under \
+                `fromServer` what the server sent (its status, its settlement, the resource's body), as data from that \
+                server. A payment registered and not settled goes back to the budget with x402_reclaim once it expires.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "url": {"type": "string", "description": "the resource: an http or https URL"},
+                    "max_amount": {"type": "string", "description": "the most to pay, a whole number of the token's smallest units"},
+                    "sponsored": {"type": "boolean", "description": "let the paymaster pay the registration's gas"},
+                },
+                "required": ["url", "max_amount"],
+                "additionalProperties": false,
+            },
+            "annotations": moves,
+            "_meta": confirm,
+        },
+        {
+            "name": "x402_reclaim",
+            "title": "Reclaim expired x402 payments",
+            "description": "Return to the mandate's budget the x402 payments that were registered and expired unsettled. It sends \
+                an operation for each, signed with the agent's key; run again, it finds nothing more to return. Looks at the \
+                last 50,000 blocks, or from `from_block` (the block of a pay_x402 registration).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "from_block": {"type": "integer", "minimum": 0, "description": "look for registrations from this block"},
+                    "sponsored": {"type": "boolean", "description": "let the paymaster pay the gas"},
+                },
+                "additionalProperties": false,
+            },
+            // it sends an operation and spends gas, so it is not a read
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": true},
+        },
+    ])
+}
+
+struct Server {
+    agent: PathBuf,
+    env: Env,
+    limits: Limits,
+    /// What a tool's result must not carry: the env's URLs and their parts that can hold a key.
+    secrets: Vec<String>,
+    initialized: bool,
+}
+
+/// `agent-signer mcp`: one JSON-RPC message per line on standard input, one
+/// answer per line on standard output, until the client closes the stream.
+pub async fn serve(agent: PathBuf, env_file: Option<PathBuf>, limits: Limits) -> Result<()> {
+    let env = Env::load(env_file.as_deref(), None)?;
+    // a wrong path stops the server here, where the user sees it, not at a tool call
+    AgentConfig::load(&agent)?;
+    let secrets = secrets_of([Some(env.rpc_url.as_str()), env.bundler_url.as_deref()]);
+    let mut server = Server { agent, env, limits, secrets, initialized: false };
+    eprintln!("agent-signer mcp: the agent of {}, on standard input and output", server.agent.display());
+    let mut raw = Vec::new();
+    loop {
+        raw.clear();
+        if std::io::stdin().lock().read_until(b'\n', &mut raw).context("reading standard input")? == 0 {
+            return Ok(());
+        }
+        let line = String::from_utf8_lossy(&raw);
+        if line.trim().is_empty() {
+            continue;
+        }
+        if let Some(answer) = server.handle(&line).await {
+            let mut out = std::io::stdout().lock();
+            writeln!(out, "{answer}").and_then(|()| out.flush()).context("writing standard output")?;
+        }
+    }
+}
+
+fn failure(id: Value, code: i64, message: &str) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
+}
+
+impl Server {
+    /// One message in, at most one answer out: a notification, or an answer
+    /// to a request this server never sent, gets none.
+    async fn handle(&mut self, line: &str) -> Option<Value> {
+        let msg: Value = match serde_json::from_str(line) {
+            Ok(msg) => msg,
+            Err(e) => return Some(failure(Value::Null, PARSE_ERROR, &format!("not JSON: {e}"))),
+        };
+        let Value::Object(msg) = msg else {
+            return Some(failure(Value::Null, INVALID_REQUEST, "a message is one JSON object; batches are not taken"));
+        };
+        let id = msg.get("id").cloned();
+        if msg.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
+            return Some(failure(id.unwrap_or(Value::Null), INVALID_REQUEST, "`jsonrpc` must be \"2.0\""));
+        }
+        let Some(method) = msg.get("method").and_then(Value::as_str) else {
+            if msg.contains_key("result") || msg.contains_key("error") {
+                return None;
+            }
+            return Some(failure(id.unwrap_or(Value::Null), INVALID_REQUEST, "a request without `method`"));
+        };
+        // `notifications/initialized`, `notifications/cancelled`: nothing to answer
+        let id = id?;
+        if !(id.is_string() || id.is_number()) {
+            return Some(failure(Value::Null, INVALID_REQUEST, "`id` must be a string or a number"));
+        }
+        let params = msg.get("params").cloned().unwrap_or_else(|| json!({}));
+        let answer = match method {
+            "ping" => Ok(json!({})),
+            "initialize" => self.initialize(&params),
+            _ if !self.initialized => Err((NOT_INITIALIZED, "the server is not initialized: send `initialize` first".to_string())),
+            "tools/list" => Ok(json!({"tools": tools()})),
+            "tools/call" => self.call(&params).await,
+            other => Err((METHOD_NOT_FOUND, format!("no method `{other}` on this server: it serves tools only"))),
+        };
+        Some(match answer {
+            Ok(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
+            Err((code, message)) => failure(id, code, &message),
+        })
+    }
+
+    fn initialize(&mut self, params: &Value) -> Result<Value, (i64, String)> {
+        let asked = params
+            .get("protocolVersion")
+            .and_then(Value::as_str)
+            .ok_or((INVALID_PARAMS, "`initialize` without `protocolVersion`".to_string()))?;
+        // the client's version where this server speaks it; else the newest it speaks, and the client decides
+        let version = VERSIONS.iter().find(|v| **v == asked).unwrap_or(&VERSIONS[0]);
+        self.initialized = true;
+        Ok(json!({
+            "protocolVersion": version,
+            "capabilities": {"tools": {"listChanged": false}},
+            "serverInfo": {"name": "agent-keys", "title": "agent-keys: an AI agent's key in hardware", "version": env!("CARGO_PKG_VERSION")},
+            "instructions": INSTRUCTIONS,
+        }))
+    }
+
+    /// `tools/call`. A tool that is not served is a protocol error; whatever
+    /// a served tool refuses, its arguments among them, is the tool's error,
+    /// which the model reads.
+    async fn call(&self, params: &Value) -> Result<Value, (i64, String)> {
+        let name = params.get("name").and_then(Value::as_str).ok_or((INVALID_PARAMS, "`tools/call` without `name`".to_string()))?;
+        let tools = tools();
+        let Some(tool) = tools.as_array().into_iter().flatten().find(|t| t["name"] == name) else {
+            return Err((INVALID_PARAMS, format!("no tool `{name}` on this server: it serves the agent's five tools (tools/list), no owner tool")));
+        };
+        let empty = Map::new();
+        let args = match params.get("arguments") {
+            None | Some(Value::Null) => &empty,
+            Some(Value::Object(args)) => args,
+            Some(_) => return Err((INVALID_PARAMS, "`arguments` must be an object".to_string())),
+        };
+        let (text, is_error) = match self.run(name, tool, args).await {
+            Ok(done) => done,
+            Err(e) => (format!("{e:#}"), true),
+        };
+        Ok(json!({"content": [{"type": "text", "text": self.redact(&text)}], "isError": is_error}))
+    }
+
+    /// The tool's text, and whether it is an error.
+    async fn run(&self, name: &str, tool: &Value, args: &Map<String, Value>) -> Result<(String, bool)> {
+        // only what the schema names: no path, since the config and the env file are fixed at the start,
+        // and no `root` or other key, since every tool signs on the agent's path
+        let empty = Map::new();
+        let known = tool["inputSchema"]["properties"].as_object().unwrap_or(&empty);
+        if let Some(key) = args.keys().find(|k| !known.contains_key(*k)) {
+            let takes: Vec<&str> = known.keys().map(String::as_str).collect();
+            bail!(
+                "`{name}` takes no argument `{key}` (it takes {}). The config and the env file are fixed when the server \
+                 starts, so no tool takes a path, and no tool signs with the owner's key; nothing was signed",
+                if takes.is_empty() { "none".to_string() } else { takes.join(", ") }
+            );
+        }
+        match name {
+            "account_status" => Ok((self.session().await?.status().await?, false)),
+            "mandate_show" => Ok((self.session().await?.permission_text().await?, false)),
+            "send_call" => self.send_call(args).await,
+            "pay_x402" => self.pay_x402(args).await,
+            "x402_reclaim" => self.x402_reclaim(args).await,
+            other => bail!("no tool `{other}`"),
+        }
+    }
+
+    async fn session(&self) -> Result<Session> {
+        let (cfg, base) = AgentConfig::load(&self.agent)?;
+        Session::open(&self.env, cfg, &base).await
+    }
+
+    async fn send_call(&self, args: &Map<String, Value>) -> Result<(String, bool)> {
+        let target: Address =
+            text(args, "target")?.context("`target` is required")?.trim().parse().context("`target`: an address, 0x and 40 hex digits")?;
+        let value = amount(args, "value")?.unwrap_or(U256::ZERO);
+        let data = match text(args, "data")? {
+            Some(d) => Bytes::from(hex::decode(d.trim().trim_start_matches("0x")).context("`data`: 0x hex")?),
+            None => Bytes::new(),
+        };
+        let sponsored = flag(args, "sponsored")?;
+        if let Some(max) = self.limits.max_wei {
+            if value > max {
+                bail!("the call carries {value} wei, more than this server's --max-wei {max}; nothing was signed");
+            }
+        }
+        let s = self.session().await?;
+        // the agent's path only: `root` is false here and in no argument
+        let inc = crate::op_send(&s, (target, value, data), false, sponsored, None, None).await?;
+        Ok((crate::included_json(&s, &inc).to_string(), false))
+    }
+
+    async fn pay_x402(&self, args: &Map<String, Value>) -> Result<(String, bool)> {
+        let url = text(args, "url")?.context("`url` is required")?.trim();
+        // a resource on the web, never a file of this machine
+        let scheme = url.split_once("://").map(|(s, _)| s.to_ascii_lowercase());
+        if !matches!(scheme.as_deref(), Some("http" | "https")) {
+            bail!("`url` must be an http or https URL; nothing was fetched");
+        }
+        let max = amount(args, "max_amount")?
+            .context("`max_amount` is required: the most to pay, in the smallest units of the token the server asks for")?;
+        let sponsored = flag(args, "sponsored")?;
+        let within = |token: Address, value: U256| {
+            if value > max {
+                bail!("the server asks {value} base units of {token}, more than max_amount {max}; nothing was registered or signed");
+            }
+            self.limits.payment(token, value)
+        };
+        let s = self.session().await?;
+        let paid = s.x402_fetch(url, within, sponsored).await?;
+        let result = json!({
+            "account": s.account.to_string(),
+            "url": url,
+            "payment": paid.authorization.as_ref().map(|a| json!({
+                "token": a.token.to_string(),
+                "to": a.to.to_string(),
+                "amount": a.value.to_string(),
+                "validBefore": a.valid_before.to_string(),
+                "nonce": a.nonce.to_string(),
+            })),
+            "registration": paid.registered.as_ref().map(|inc| crate::included_json(&s, inc)),
+            // what the server sent, as it sent it
+            "fromServer": {"status": paid.status, "settlement": paid.settlement, "body": paid.body},
+        });
+        Ok((result.to_string(), paid.status >= 400))
+    }
+
+    async fn x402_reclaim(&self, args: &Map<String, Value>) -> Result<(String, bool)> {
+        let from_block = match args.get("from_block") {
+            None | Some(Value::Null) => None,
+            Some(v) => Some(v.as_u64().context("`from_block`: a block number")?),
+        };
+        let sponsored = flag(args, "sponsored")?;
+        let s = self.session().await?;
+        let (done, (from, to)) = s.x402_reclaim(from_block, sponsored).await?;
+        let reclaimed: Vec<Value> = done
+            .iter()
+            .map(|(a, tx)| {
+                json!({"token": a.token.to_string(), "to": a.to.to_string(), "amount": a.value.to_string(), "nonce": a.nonce.to_string(), "tx": tx.to_string()})
+            })
+            .collect();
+        Ok((json!({"reclaimed": reclaimed, "fromBlock": from, "toBlock": to}).to_string(), false))
+    }
+
+    /// An HTTP client's error can carry the request's URL, and an RPC or
+    /// bundler URL can carry a key, while a tool's result goes to the
+    /// model's provider.
+    fn redact(&self, text: &str) -> String {
+        self.secrets.iter().fold(text.to_string(), |out, secret| out.replace(secret.as_str(), "<redacted>"))
+    }
+}
+
+/// The parts of the env's URLs that can carry a key: each whole URL, and
+/// each part of its user, password, path and query long enough to be one.
+/// The longest first, so that a URL goes before its parts.
+fn secrets_of<'a>(urls: impl IntoIterator<Item = Option<&'a str>>) -> Vec<String> {
+    let mut secrets = Vec::new();
+    for url in urls.into_iter().flatten() {
+        secrets.push(url.to_string());
+        let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+        let (authority, tail) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
+        let user = authority.rsplit_once('@').map_or("", |(user, _)| user);
+        let parts = user.split(':').chain(tail.split(['/', '?', '&', '=', '#', ';']));
+        secrets.extend(parts.filter(|p| p.len() >= 6).map(str::to_string));
+    }
+    secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
+    secrets.dedup();
+    secrets
+}
+
+fn text<'a>(args: &'a Map<String, Value>, key: &str) -> Result<Option<&'a str>> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => Ok(Some(s)),
+        Some(_) => bail!("`{key}` must be a string"),
+    }
+}
+
+/// A whole number, as a string (any size) or a JSON number that fits 64 bits.
+fn amount(args: &Map<String, Value>, key: &str) -> Result<Option<U256>> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => Ok(Some(s.trim().parse().with_context(|| format!("`{key}`: a whole number, not {s:?}"))?)),
+        Some(Value::Number(n)) => Ok(Some(U256::from(n.as_u64().with_context(|| format!("`{key}`: a whole number, not {n}"))?))),
+        Some(_) => bail!("`{key}` must be a whole number, as a string"),
+    }
+}
+
+fn flag(args: &Map<String, Value>, key: &str) -> Result<bool> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(false),
+        Some(Value::Bool(b)) => Ok(*b),
+        Some(_) => bail!("`{key}` must be true or false"),
+    }
+}
