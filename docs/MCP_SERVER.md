@@ -120,7 +120,8 @@ The server therefore holds this tool tighter than the CLI's `x402 fetch`, whose 
   reason and before anything is fetched or registered, when any address it resolves to is loopback
   (127.0.0.0/8, `::1`), private (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, the shared 100.64.0.0/10,
   the unique local fc00::/7), link-local (169.254.0.0/16, fe80::/10), unspecified (0.0.0.0/8, `::`),
-  multicast or broadcast. An IPv4 address carried in IPv6 (`::ffff:127.0.0.1`) is judged as itself, and
+  multicast or broadcast. An IPv4 address carried in IPv6 (`::ffff:127.0.0.1`, and the NAT64 `64:ff9b::/96` and
+  6to4 `2002::/16` forms, which a gateway turns into that IPv4 address) is judged as itself, and
   an address written another way (`http://2130706433/`) as the address it is.
 - **Pinned to what was checked.** The connection goes to the addresses checked, not to a second answer
   of the name's DNS, so a name cannot resolve to a public address for the check and to a private one for

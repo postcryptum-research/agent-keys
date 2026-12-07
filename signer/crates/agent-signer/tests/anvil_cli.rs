@@ -7221,6 +7221,10 @@ fn the_mcp_server_serves_the_agents_tools_and_no_other() {
         ("http://2130706433/", "loopback"),
         ("http://[::1]/", "loopback"),
         ("http://[::ffff:127.0.0.1]/", "loopback"),
+        // NAT64 and 6to4 carry an IPv4 address to a gateway: judged as that address
+        ("http://[64:ff9b::7f00:1]/", "loopback"),
+        ("http://[64:ff9b::a9fe:a9fe]/", "link-local"),
+        ("http://[2002:c0a8:101::1]/", "private"),
         ("http://10.0.0.1/", "private"),
         ("http://172.16.0.1/", "private"),
         ("http://192.168.1.1/", "private"),
@@ -7229,6 +7233,7 @@ fn the_mcp_server_serves_the_agents_tools_and_no_other() {
         ("http://169.254.169.254/latest/meta-data/", "link-local"),
         ("http://[fe80::1]/", "link-local"),
         ("http://0.0.0.0/", "unspecified"),
+        ("http://0.1.2.3/", "unspecified"),
         ("http://[::]/", "unspecified"),
         ("http://224.0.0.1/", "multicast"),
         ("http://[ff02::1]/", "multicast"),
