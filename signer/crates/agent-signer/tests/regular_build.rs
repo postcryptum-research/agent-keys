@@ -113,15 +113,17 @@ fn the_experiments_commands_are_in_its_build() {
 /// Strings found only in the experiment's code: `owner hybrid`'s report, the
 /// domain of the digest a second key signs before `HybridSigner` installs it,
 /// the hybrid signer's key in a deployments file, `permission show` reading
-/// a hybrid signer, the refusal where no deployments file names one, and
-/// `key second` refusing to write over a file.
-const EXPERIMENT_ONLY: [&str; 6] = [
+/// a hybrid signer, the refusal where no deployments file names one,
+/// `key second` refusing to write over a file, and `owner hybrid` refusing
+/// where the account's events cannot be read (#378).
+const EXPERIMENT_ONLY: [&str; 7] = [
     "moved to pairs",
     "HybridSigner.install",
     "hybridSignerLeanSphincs",
     "does not answer as a hybrid signer",
     "the hybrid's signer module is deployed on no network yet",
     "a second key is not written over another",
+    "cannot be read from its events",
 ];
 
 /// Those of `EXPERIMENT_ONLY` that the binary under test holds.

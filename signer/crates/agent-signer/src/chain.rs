@@ -1068,10 +1068,10 @@ impl Session {
     /// The hybrid experiment: the owner's one operation that moves the owner's
     /// and the recovery key to pairs, as `HybridMigration` orders it (steps 1
     /// to 4 of experimental/hybrid/MIGRATION.md): the next recovery installed
-    /// and given its one right; every P-256 validator the deployments file
-    /// names, current and superseded, taken off with its right
-    /// ([`Session::p256_validators_off`]); the next root installed and made
-    /// root; the present root taken off. Signed by the
+    /// and given its one right; every other validator the account's events
+    /// show taken off with its right, and every other grant of
+    /// `changeRootValidator` withdrawn ([`Session::validators_off`]); the next
+    /// root installed and made root; the present root taken off. Signed by the
     /// present root key alone, the last thing it does alone. The agent's
     /// permission moves after it by `permission rotate` with the agent's
     /// `secondKey`, signed by the owner's pair (step 5).
@@ -1086,6 +1086,11 @@ impl Session {
         if self.root_is(root_module).await? {
             bail!("the account's root is already the hybrid validator {root_module}");
         }
+        let kernel_view = IKernel::new(self.account, self.provider.clone());
+        let root = kernel_view.rootValidator().call().await?;
+        let present_root = Address::from_slice(&root[1..21]);
+        // read before any key signs: an account whose validators cannot all be read is refused here (#378)
+        let off = self.validators_off(recovery_module, [present_root, root_module]).await?;
         let owner_key: hw_signer::PublicKey = match &self.cfg.owner_public_key {
             Some(pk) => pk.parse()?,
             None => open_signer(&self.cfg.owner, Role::Owner)?.public_key()?,
@@ -1104,22 +1109,19 @@ impl Session {
         let recovery_data = pair(recovery_module, &recovery_key, recovery_second)?;
         let root_data = pair(root_module, &owner_key, owner_second)?;
 
-        let kernel_view = IKernel::new(self.account, self.provider.clone());
         let mut nonce = kernel_view.currentNonce().call().await?;
         // Kernel's install nonce, as HybridMigration follows it: one more where the id was on the account at it
         let next = |stored: u32, nonce: u32| -> Result<u32> {
             if stored == nonce { nonce.checked_add(1).context("the account's validation nonce is at its largest") } else { Ok(nonce) }
         };
-        let root = kernel_view.rootValidator().call().await?;
-        let present_root = Address::from_slice(&root[1..21]);
         let mut calls = Vec::new();
         // 1. the next recovery, with its one right
         let recovery_vid = kernel::validator_id(recovery_module);
         nonce = next(kernel_view.validationConfig(recovery_vid).call().await?.nonce, nonce)?;
         calls.push(kernel::install_validation_call(recovery_vid, recovery_data, nonce));
         calls.push(kernel::grant_change_root_call(recovery_vid));
-        // 2. every P-256 validator the deployments know off, current and superseded, with its right (#373)
-        calls.extend(self.p256_validators_off(present_root).await?);
+        // 2. every other validator the account's events show off, and every other grant to change the root (#373, #378)
+        calls.extend(off);
         // 3. the root: installed, then made root
         let root_vid = kernel::validator_id(root_module);
         nonce = next(kernel_view.validationConfig(root_vid).call().await?.nonce, nonce)?;
@@ -1186,10 +1188,11 @@ impl Session {
     /// (the owner's pair lost), the recovery pair hands the account to the
     /// config's owner key and owner second key, a new device's pair, on the
     /// owner's hybrid validator, and takes the lost pair off: the lost pair off,
-    /// any P-256 validator the deployments file names taken off with its right
-    /// ([`Session::p256_validators_off`]: an account moved by an earlier build
-    /// may still have one), the new pair installed (at Kernel's install nonce),
-    /// made root. Signed by the recovery pair as root.
+    /// every other validator the account's events show taken off with its
+    /// right, and every grant of `changeRootValidator` but the recovery pair's
+    /// withdrawn ([`Session::validators_off`]: an account moved by an earlier
+    /// build may still have one), the new pair installed (at Kernel's install
+    /// nonce), made root. Signed by the recovery pair as root.
     #[cfg(feature = "hybrid-experimental")]
     pub async fn owner_hybrid_handover(&self, sponsored: bool) -> Result<Included> {
         let owner_second = self.cfg.owner_second_key.as_ref().context("the config names no `ownerSecondKey`: the new device's second key")?;
@@ -1198,6 +1201,8 @@ impl Session {
         if !self.root_is(recovery_module).await? {
             bail!("the account's root is not the recovery pair ({recovery_module}): `owner recover` first, signed by the recovery pair");
         }
+        // read before any key signs: an account whose validators cannot all be read is refused here (#378)
+        let off = self.validators_off(recovery_module, [recovery_module, root_module]).await?;
         let owner_key: hw_signer::PublicKey = match &self.cfg.owner_public_key {
             Some(pk) => pk.parse()?,
             None => open_signer(&self.cfg.owner, Role::Owner)?.public_key()?,
@@ -1213,7 +1218,7 @@ impl Session {
         if self.is_installed(root_module).await? {
             calls.push(kernel::uninstall_validator_call(root_module));
         }
-        calls.extend(self.p256_validators_off(recovery_module).await?);
+        calls.extend(off);
         let current = kernel_view.currentNonce().call().await?;
         let stored = kernel_view.validationConfig(vid).call().await?.nonce;
         let nonce = if stored == current { current.checked_add(1).context("the account's validation nonce is at its largest")? } else { current };
@@ -1655,34 +1660,127 @@ impl Session {
             .collect()
     }
 
-    /// The hybrid experiment (#373): the calls that take every P-256 validator
-    /// the deployments file names, current and superseded, off the account
-    /// with its right. A recovery validator left on changes the root with its
-    /// one key; a root validator left on vouches for a message signed with its
-    /// one key. Kernel keeps a grant across an uninstall, so "off" is "has no
-    /// right": a grant of `changeRootValidator` is withdrawn wherever Kernel
-    /// still records one, installed or not. `root` is left installed: Kernel
-    /// does not uninstall the root, and the caller takes it off after the root
-    /// has changed. A validator the file does not name is not seen: Kernel
-    /// keeps no list of an account's validators.
+    /// The hybrid experiment (#373, #378): the calls that take off the account
+    /// every validator but `recovery` and `roots`, and every grant of
+    /// `changeRootValidator` but `recovery`'s, the validators the deployments
+    /// file does not name included. A recovery validator left on changes the
+    /// root with its one key; a root validator left on vouches for a message
+    /// signed with its one key. Kernel keeps no list of an account's
+    /// validators, but the account's events are the list
+    /// ([`Session::validators_from_events`]): they give the candidates, and the
+    /// chain as it is now gives the state. A grant Kernel still records is
+    /// withdrawn wherever it is, installed or not: Kernel keeps a grant across
+    /// an uninstall, so "off" is "has no right". An installed validator is
+    /// uninstalled. `recovery` is installed with its right by the same
+    /// operation; `roots` are the present root (Kernel does not uninstall the
+    /// root: the caller takes it off after the root has changed) and the next.
+    /// A validator the deployments file names, or a root, that the chain shows
+    /// installed or granted and the events do not show means the logs were cut
+    /// short: refused, with nothing sent.
     #[cfg(feature = "hybrid-experimental")]
-    async fn p256_validators_off(&self, root: Address) -> Result<Vec<Bytes>> {
+    async fn validators_off(&self, recovery: Address, roots: [Address; 2]) -> Result<Vec<Bytes>> {
+        let (installed, granted) = self.validators_from_events().await?;
         let kernel_view = IKernel::new(self.account, self.provider.clone());
         let change_root = IKernel::changeRootValidatorCall::SELECTOR.into();
-        let mut known = self.known_validators();
-        known.sort();
-        known.dedup();
-        let mut calls = Vec::new();
-        for validator in known {
+        for validator in self.known_validators().into_iter().chain(roots) {
             let vid = kernel::validator_id(validator);
-            if kernel_view.isAllowedSelector(vid, change_root).call().await? {
+            let unseen = (self.is_installed(validator).await? && !installed.contains(&validator))
+                || (kernel_view.isAllowedSelector(vid, change_root).call().await? && !granted.contains(&vid));
+            if unseen {
+                bail!(
+                    "the chain shows the validator {validator} installed or allowed to change the root, and the account's events do not: \
+                     the RPC's logs are incomplete. Nothing was sent; an RPC that serves the account's whole history can"
+                );
+            }
+        }
+        let recovery_vid = kernel::validator_id(recovery);
+        let mut calls = Vec::new();
+        for vid in granted {
+            if vid != recovery_vid && kernel_view.isAllowedSelector(vid, change_root).call().await? {
                 calls.push(IKernel::grantAccessCall { vId: vid, selector: change_root, allow: false }.abi_encode().into());
             }
-            if validator != root && self.is_installed(validator).await? {
+        }
+        for validator in installed {
+            if validator != recovery && !roots.contains(&validator) && self.is_installed(validator).await? {
                 calls.push(kernel::uninstall_validator_call(validator));
             }
         }
         Ok(calls)
+    }
+
+    /// The hybrid experiment (#378): the account's candidates from its events,
+    /// from the block it was created in to the latest: the validators ever
+    /// installed (`ModuleInstalled` of module type 1) and the validations ever
+    /// granted `changeRootValidator` (`SelectorSet` with `allowed`). Read in
+    /// chunks within the RPC's range limit. An RPC that does not serve the
+    /// account's history, or answers with an error, ends it in an error, and
+    /// the caller sends nothing.
+    #[cfg(feature = "hybrid-experimental")]
+    async fn validators_from_events(&self) -> Result<(Vec<Address>, Vec<alloy::primitives::FixedBytes<21>>)> {
+        use crate::abi::IKernelEvents::{ModuleInstalled, SelectorSet};
+        let refused = "the account's validators and grants cannot be read from its events, so `owner hybrid` cannot take them all off: \
+                       nothing was sent. An RPC that serves the account's whole history (eth_getCode at earlier blocks, eth_getLogs) can";
+        let latest = self.provider.get_block_number().await.context(refused)?;
+        let first = self.first_block(latest).await.context(refused)?;
+        let base = alloy::rpc::types::Filter::new()
+            .address(self.account)
+            .event_signature(vec![ModuleInstalled::SIGNATURE_HASH, SelectorSet::SIGNATURE_HASH]);
+        let (logs, _) = crate::x402::scan_in_chunks(first, latest, |lo, hi| {
+            let filter = base.clone().from_block(lo).to_block(hi);
+            async move { Ok(self.provider.get_logs(&filter).await?) }
+        })
+        .await
+        .context(refused)?;
+        let change_root: alloy::primitives::FixedBytes<4> = IKernel::changeRootValidatorCall::SELECTOR.into();
+        let (mut installed, mut granted) = (Vec::new(), Vec::new());
+        for log in logs {
+            if log.address() != self.account {
+                bail!("the RPC answered eth_getLogs for the account with a log of {}: {refused}", log.address());
+            }
+            match log.topic0() {
+                Some(&ModuleInstalled::SIGNATURE_HASH) => {
+                    let ev = ModuleInstalled::decode_log_data(log.data()).context(refused)?;
+                    if ev.moduleTypeId == U256::from(1u8) {
+                        installed.push(ev.module);
+                    }
+                }
+                Some(&SelectorSet::SIGNATURE_HASH) => {
+                    let ev = SelectorSet::decode_log_data(log.data()).context(refused)?;
+                    if ev.selector == change_root && ev.allowed {
+                        granted.push(ev.vId);
+                    }
+                }
+                _ => {}
+            }
+        }
+        installed.sort();
+        installed.dedup();
+        granted.sort();
+        granted.dedup();
+        Ok((installed, granted))
+    }
+
+    /// The hybrid experiment (#378): the block the account was created in, the
+    /// first that has its code, by a binary search on `eth_getCode`.
+    #[cfg(feature = "hybrid-experimental")]
+    async fn first_block(&self, latest: u64) -> Result<u64> {
+        let has_code = |n: u64| async move {
+            let code = self.provider.get_code_at(self.account).block_id(BlockId::number(n)).await;
+            Ok::<bool, anyhow::Error>(!code.with_context(|| format!("eth_getCode of the account at block {n}"))?.is_empty())
+        };
+        if !has_code(latest).await? {
+            bail!("the account {} has no code at block {latest}", self.account);
+        }
+        let (mut lo, mut hi) = (0u64, latest);
+        while lo < hi {
+            let mid = lo.midpoint(hi);
+            if has_code(mid).await? {
+                hi = mid;
+            } else {
+                lo = mid.checked_add(1).context("the block number is at its largest")?;
+            }
+        }
+        Ok(hi)
     }
 
     /// The hybrid recovery validator, when the config names a recovery second
