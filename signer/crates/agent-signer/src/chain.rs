@@ -1798,12 +1798,17 @@ impl Session {
     /// handler the account's events show is installed now. An executor is
     /// asked by `isModuleInstalled`. A fallback handler is routed by a
     /// selector, which its `ModuleInstalled` does not carry: it is read from
-    /// the `installModule` call in the transaction that installed it
-    /// ([`fallback_selectors`]), and every selector a `SelectorSet` names is
-    /// asked too (an install in enable mode grants the selector it routes, and
-    /// one of call type delegatecall emits no `ModuleInstalled`). A fallback
-    /// handler whose selector cannot be read is refused: whether it is still
-    /// installed cannot be told.
+    /// the `installModule` calls the transaction that installed it made, in
+    /// its trace ([`Session::traced_fallbacks`], #385: a transaction that
+    /// cannot be traced is refused), and from that transaction's input as a
+    /// cross-check ([`fallback_selectors`]). Every selector a `SelectorSet`
+    /// names is asked too: enable mode routes a selector with no
+    /// `installModule` call, so no trace shows it, and grants that selector
+    /// (one of call type delegatecall emits no `ModuleInstalled` either). A
+    /// fallback handler whose selector neither gives is refused: whether it
+    /// is still installed cannot be told. Only the transactions of a
+    /// `ModuleInstalled(3)` are traced, since every `installModule(3, …)`
+    /// call emits one: an account without them needs no tracing.
     #[cfg(feature = "hybrid-experimental")]
     async fn no_executor_or_fallback(
         &self,
@@ -1825,11 +1830,13 @@ impl Session {
         fallbacks.sort();
         fallbacks.dedup();
         for (module, tx) in fallbacks {
-            let input = match tx {
-                Some(hash) => self.provider.get_transaction_by_hash(hash).await?.map(|t| t.input().clone()),
-                None => None,
-            };
-            let found = input.map(|input| fallback_selectors(&input, module)).unwrap_or_default();
+            let mut found = Vec::new();
+            if let Some(hash) = tx {
+                found.extend(self.traced_fallbacks(hash).await?.into_iter().filter(|(m, _)| *m == module).map(|(_, s)| s));
+                if let Some(t) = self.provider.get_transaction_by_hash(hash).await? {
+                    found.extend(fallback_selectors(t.input(), module));
+                }
+            }
             if found.is_empty() {
                 let tx = tx.map_or_else(|| "a transaction the RPC does not name".to_string(), |h| format!("the transaction {h}"));
                 bail!(
@@ -1851,6 +1858,47 @@ impl Session {
             }
         }
         Ok(())
+    }
+
+    /// The hybrid experiment (#385): the fallback handlers the transaction
+    /// `tx` installs by `installModule(3, module, initData)`, each with the
+    /// selector it routes (`initData[0..4]`), read from its call tree:
+    /// `debug_traceTransaction` with the call tracer, or `trace_transaction`
+    /// where that is not served. Every frame whose input is such a call
+    /// counts, at any depth and whatever its target: the account calling
+    /// itself from a helper it delegatecalls into, or a delegatecall that runs
+    /// Kernel's `installModule` in the account's storage from another
+    /// address. A decoy in the transaction's input is no frame. A transaction
+    /// that cannot be traced, or whose trace holds no frame, is refused.
+    #[cfg(feature = "hybrid-experimental")]
+    async fn traced_fallbacks(&self, tx: B256) -> Result<Vec<(Address, alloy::primitives::FixedBytes<4>)>> {
+        use crate::abi::IKernelModules::installModuleCall;
+        let untraced = |why: &str| {
+            format!(
+                "the account's history holds a transaction that may install a fallback handler ({tx}), and this RPC {why}: \
+                 nothing was sent. An RPC that serves tracing can"
+            )
+        };
+        let tracer = serde_json::json!({"tracer": "callTracer"});
+        let tree: serde_json::Value = match self.provider.raw_request("debug_traceTransaction".into(), (tx, tracer)).await {
+            Ok(tree) => tree,
+            Err(_) => self
+                .provider
+                .raw_request("trace_transaction".into(), (tx,))
+                .await
+                .context(untraced("does not serve tracing to read it (debug_traceTransaction, trace_transaction)"))?,
+        };
+        let mut inputs = Vec::new();
+        frame_inputs(&tree, &mut inputs);
+        if inputs.is_empty() {
+            bail!(untraced("answers its trace with no call"));
+        }
+        Ok(inputs
+            .iter()
+            .filter_map(|input| installModuleCall::abi_decode_raw(input.strip_prefix(&installModuleCall::SELECTOR[..])?).ok())
+            .filter(|call| call.moduleType == U256::from(3u8))
+            .filter_map(|call| Some((call.module, alloy::primitives::FixedBytes::from_slice(call.initData.get(..4)?))))
+            .collect())
     }
 
     /// The hybrid experiment (#378): the block the account was created in, the
@@ -3067,6 +3115,23 @@ fn fallback_selectors(input: &[u8], module: Address) -> Vec<alloy::primitives::F
         .filter_map(|(at, _)| installModuleCall::abi_decode_raw(input.get(at.checked_add(4)?..)?).ok())
         .filter_map(|call| call.initData.get(..4).map(alloy::primitives::FixedBytes::from_slice))
         .collect()
+}
+
+/// The hybrid experiment (#385): the input of every frame of the call tree
+/// `trace`, at any depth: the call tracer's nested frames (`input`, `calls`)
+/// or `trace_transaction`'s flat list (`action.input`).
+#[cfg(feature = "hybrid-experimental")]
+fn frame_inputs(trace: &serde_json::Value, out: &mut Vec<Bytes>) {
+    match trace {
+        serde_json::Value::Object(frame) => {
+            if let Some(input) = frame.get("input").and_then(|i| i.as_str()).and_then(|i| i.parse::<Bytes>().ok()) {
+                out.push(input);
+            }
+            frame.values().for_each(|v| frame_inputs(v, out));
+        }
+        serde_json::Value::Array(items) => items.iter().for_each(|v| frame_inputs(v, out)),
+        _ => {}
+    }
 }
 
 /// An operation's inclusion: its hash, the bundling transaction, its block,

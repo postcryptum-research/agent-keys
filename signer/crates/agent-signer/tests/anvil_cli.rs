@@ -3799,6 +3799,8 @@ fn owner_hybrid_takes_the_superseded_p256_validators_off_with_their_right() {
 /// with nothing sent and the reason; so do logs without the account's first install, the root's
 /// at creation, as an RPC that answers a pruned range with no logs and no error gives them
 /// (#382). The handover after `owner recover` (`--as-recovery`) reads the events the same way.
+/// The account's history holds no fallback handler's install, so both migrate through an RPC that
+/// serves no tracing (#385).
 #[cfg(feature = "hybrid-experimental")]
 #[test]
 fn owner_hybrid_takes_off_what_the_accounts_events_show() {
@@ -3851,21 +3853,7 @@ fn owner_hybrid_takes_off_what_the_accounts_events_show() {
     assert!(initialized(unnamed) && may_change_root(&chain, &account, unnamed) && vouches(&chain, &account, unnamed, &stray));
 
     // through an RPC whose logs cannot be read, or whose logs do not show what the chain does
-    let through = |rpc: &str, args: &[&str]| {
-        let env = chain.dir.join("through.env");
-        std::fs::write(&env, format!("RPC_URL={rpc}\nGAS_WALLET_KEYFILE={}\n", chain.dir.join("gas.key").display())).unwrap();
-        let out = Command::new(env!("CARGO_BIN_EXE_agent-signer"))
-            .args(args)
-            .args(["--env-file", env.to_str().unwrap()])
-            .env_remove("BASE_SEPOLIA_RPC_URL")
-            .env_remove("BUNDLER_URL")
-            .env_remove("GAS_WALLET_KEYFILE")
-            .env_remove("GAS_TOKEN_PAYMASTER")
-            .env_remove("RPC_TIMEOUT_SECS")
-            .output()
-            .unwrap();
-        (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
-    };
+    let through = |rpc: &str, args: &[&str]| chain.through(rpc, args);
     // an RPC that serves the account's logs `keep` keeps and answers the rest with nothing, no error
     let logs_cut = |keep: Box<dyn Fn(&Value) -> bool + Send>| {
         let chain_url = chain.url.clone();
@@ -3902,8 +3890,11 @@ fn owner_hybrid_takes_off_what_the_accounts_events_show() {
     assert_eq!(root_of(&chain, &account), chain.addr("p256Validator").parse::<Address>().unwrap(), "the root is unchanged");
     assert!(unnamed_on());
 
-    // the owner's one operation takes both off: the unnamed validator with its right, and the grant left behind
-    chain.ok(&["owner", "hybrid", "--agent", &cfg]);
+    // the owner's one operation takes both off: the unnamed validator with its right, and the grant left behind.
+    // #385: the history holds no fallback handler's install, so it needs no tracing: sent through an RPC that serves none
+    let no_tracing = tracing_proxy(chain.url.clone(), None);
+    let (ok, said) = through(&no_tracing, &["owner", "hybrid", "--agent", &cfg]);
+    assert!(ok, "{said}");
     assert_eq!(root_of(&chain, &account), validator.parse::<Address>().unwrap(), "the root is the owner's pair");
     assert!(!initialized(unnamed), "the unnamed validator holds nothing for the account");
     assert!(!may_change_root(&chain, &account, unnamed), "and has no right");
@@ -3926,7 +3917,8 @@ fn owner_hybrid_takes_off_what_the_accounts_events_show() {
     assert!(!ok && said.contains("the account's history was cut") && said.contains("nothing was sent"), "{said}");
     assert_eq!(block(), before, "nothing was sent");
     assert_eq!(root_of(&chain, &account), recovery_validator.parse::<Address>().unwrap(), "the recovery pair is still root");
-    chain.ok(&["owner", "hybrid", "--as-recovery", "--agent", &fresh]);
+    let (ok, said) = through(&no_tracing, &["owner", "hybrid", "--as-recovery", "--agent", &fresh]);
+    assert!(ok, "{said}");
     assert_eq!(root_of(&chain, &account), validator.parse::<Address>().unwrap(), "the owner's validator is root again");
     assert!(!unnamed_on(), "the handover took the unnamed validator off, with its right");
     assert!(initialized(&recovery_validator) && may_change_root(&chain, &account, &recovery_validator), "the recovery pair stays, with its right");
@@ -3938,7 +3930,8 @@ fn owner_hybrid_takes_off_what_the_accounts_events_show() {
 /// the account's events, asks the chain whether each is installed now, and refuses one that is,
 /// naming it, before any key signs and with nothing sent; once it is uninstalled, the migration
 /// goes through. A fallback handler of call type delegatecall installed in Kernel's enable mode
-/// emits no `ModuleInstalled(3)`, and the selector its `SelectorSet` names shows it (#384). The
+/// emits no `ModuleInstalled(3)` and its trace no `installModule` call (#385), and the selector its
+/// `SelectorSet` names shows it (#384). The
 /// handover after `owner recover` (`--as-recovery`) refuses an executor the same way.
 #[cfg(feature = "hybrid-experimental")]
 #[test]
@@ -4028,6 +4021,15 @@ fn owner_hybrid_refuses_an_executor_or_a_fallback_handler() {
         .map(|log| U256::from_str_radix(&log["data"].as_str().unwrap()[2..66], 16).unwrap())
         .collect();
     assert_eq!(types, vec![U256::from(1u8)], "the enabled validator's install alone: no ModuleInstalled(3)");
+    // #385: enable mode routes the selector with no installModule call, so its trace shows none
+    let trace = chain.rpc("debug_traceTransaction", json!([receipt["transactionHash"], {"tracer": "callTracer"}]));
+    let (mut frames, mut inputs) = (vec![&trace], Vec::new());
+    while let Some(frame) = frames.pop() {
+        inputs.push(frame["input"].as_str().unwrap().to_string());
+        frames.extend(frame["calls"].as_array().into_iter().flatten());
+    }
+    let install_call = format!("0x{}", hex::encode(&alloy::primitives::keccak256(install)[..4]));
+    assert!(inputs.len() > 1 && !inputs.iter().any(|input| input.starts_with(&install_call)), "no installModule frame: {inputs:?}");
     let before = block();
     let why = chain.fails(&["owner", "hybrid", "--agent", &cfg]);
     assert!(why.contains(&format!("the fallback handler {delegate} (module type 3) is installed on the account for the selector 0xfa11ba11")), "{why}");
@@ -4053,13 +4055,13 @@ fn owner_hybrid_refuses_an_executor_or_a_fallback_handler() {
     assert_eq!(root_of(&chain, &account), recovery_validator.parse::<Address>().unwrap(), "the recovery pair is still root");
 }
 
-/// #384: a fallback handler whose `installModule(3, …)` call is not in the input of the
-/// transaction that installed it, so the selector it routes cannot be read: `owner hybrid`
-/// refuses, with nothing sent, since whether it is still installed cannot be told. A root
-/// operation has the account run a helper by `execute` of call type delegatecall; the helper puts
-/// `installModule`'s selector in front of its own calldata at run time and calls the account
-/// itself. The account's history keeps that install, so the account stays refused even after the
-/// handler is uninstalled: the test ends there.
+/// #384, read by the trace since #385: a fallback handler whose `installModule(3, …)` call is not
+/// in the input of the transaction that installed it. A root operation has the account run a
+/// helper by `execute` of call type delegatecall ([`delegated_install`]), and the helper calls the
+/// account itself. The trace shows that inner call: `owner hybrid` refuses, naming the handler and
+/// the selector it routes, with nothing sent. Through an RPC whose trace shows no inner call, the
+/// selector can be read neither from the trace nor from the input, and `owner hybrid` refuses for
+/// that, with nothing sent: whether the handler is still installed cannot be told.
 #[cfg(feature = "hybrid-experimental")]
 #[test]
 fn owner_hybrid_refuses_a_fallback_handler_whose_selector_it_cannot_read() {
@@ -4087,38 +4089,195 @@ fn owner_hybrid_refuses_a_fallback_handler_whose_selector_it_cannot_read() {
     v["recoverySecondKey"] = json!({"scheme": "leansphincs", "software": seed(0x7c)});
     std::fs::write(&cfg, v.to_string()).unwrap();
 
-    let install = &alloy::primitives::keccak256("installModule(uint256,address,bytes)")[..4];
     let (helper, fallback) = ("0x7000000000000000000000000000000000000025", "0x7000000000000000000000000000000000000026");
-    // PUSH4 installModule, PUSH1 224, SHL, PUSH1 0, MSTORE; CALLDATACOPY(4, 0, CALLDATASIZE);
-    // CALL(GAS, ADDRESS, 0, 0, CALLDATASIZE + 4, 0, 0); JUMPI to STOP, else REVERT(0, 0)
-    let code = format!("0x63{}60e01b600052366000600437600060003660040160006000305af160285760006000fd5b00", hex::encode(install));
-    chain.rpc("anvil_setCode", json!([helper, code]));
-    chain.rpc("anvil_setCode", json!([fallback, "0x00"]));
     let selector = [0x5c, 0xa1, 0xab, 0x1e];
-    // installModule's arguments: module type 3, the handler, and its initData (the selector, no
-    // hook, the call type single)
-    let fallback_init = [&selector[..], &[0u8; 20], &(Bytes::from(vec![0u8]), Bytes::new()).abi_encode_params()].concat();
-    let arguments = (U256::from(3u8), fallback.parse::<Address>().unwrap(), Bytes::from(fallback_init)).abi_encode_params();
-    let mut mode = [0u8; 32];
-    mode[0] = 0xff; // call type delegatecall
-    let mut run = alloy::primitives::keccak256("execute(bytes32,bytes)")[..4].to_vec();
-    run.extend((B256::from(mode), Bytes::from([helper.parse::<Address>().unwrap().as_slice(), &arguments].concat())).abi_encode_params());
-    chain.ok(&["op", "send", "--agent", &cfg, "--root", "--target", &account, "--data", &Bytes::from(run).to_string()]);
+    let by = delegated_install(&chain, &account, &cfg, helper, fallback, selector, &[]);
     assert_eq!(routed_to(&chain, &account, selector), fallback.parse::<Address>().unwrap(), "the handler is installed");
-    // the install is in the account's events, and its transaction's input holds no installModule call
-    let module_installed = format!("{}", alloy::primitives::keccak256("ModuleInstalled(uint256,address)"));
-    let logs = chain.rpc("eth_getLogs", json!([{"address": account, "fromBlock": "0x0", "toBlock": "latest", "topics": [module_installed]}]));
-    let by = logs.as_array().unwrap().iter().find(|log| log["data"].as_str().unwrap().ends_with(&fallback[2..])).unwrap()["transactionHash"].clone();
+    let install = &alloy::primitives::keccak256("installModule(uint256,address,bytes)")[..4];
     let input = chain.rpc("eth_getTransactionByHash", json!([by]))["input"].as_str().unwrap().to_string();
     assert!(!input.contains(&hex::encode(install)), "the transaction's input holds no installModule call");
 
     let block = || chain.rpc("eth_blockNumber", json!([]));
     let before = block();
-    let why = chain.fails(&["owner", "hybrid", "--agent", &cfg]);
-    assert!(why.contains(&format!("the fallback handler {fallback} (module type 3) installed by the transaction")), "{why}");
+    // an RPC whose trace shows no inner call: the selector cannot be read
+    let top_frame = tracing_proxy(chain.url.clone(), Some(|answer| answer["result"]["calls"] = json!([])));
+    let (ok, why) = chain.through(&top_frame, &["owner", "hybrid", "--agent", &cfg]);
+    assert!(!ok && why.contains(&format!("the fallback handler {fallback} (module type 3) installed by the transaction")), "{why}");
     assert!(why.contains("the selector it routes cannot be read from it") && why.contains("Nothing was sent"), "{why}");
+    // the trace shows the inner call: refused, naming the handler and the selector
+    let why = chain.fails(&["owner", "hybrid", "--agent", &cfg]);
+    assert!(why.contains(&format!("the fallback handler {fallback} (module type 3) is installed on the account for the selector 0x5ca1ab1e")), "{why}");
+    assert!(why.contains("Nothing was sent"), "{why}");
     assert_eq!(block(), before, "nothing was sent");
     assert_eq!(root_of(&chain, &account), chain.addr("p256Validator").parse::<Address>().unwrap(), "the root is unchanged");
+}
+
+/// #385, the decoy of the review of #384: a fallback handler for the selector B, installed by an
+/// inner call ([`delegated_install`]), and an `installModule(3, handler, A)` call in the same
+/// transaction's input as bytes nothing runs, A routed nowhere. Read from the input alone, the
+/// install gives A, which is not installed, and B is never asked. The trace shows the call that
+/// ran: `owner hybrid` refuses, naming B, with nothing sent. Through an RPC that serves no tracing
+/// it refuses for that, with nothing sent. B uninstalled, the migration goes through, and the
+/// handover after `owner recover` (`--as-recovery`) reads the history the same way.
+#[cfg(feature = "hybrid-experimental")]
+#[test]
+fn owner_hybrid_reads_a_fallback_handlers_install_from_its_trace() {
+    let chain = chain_or_skip!("hybrid-decoy");
+    let (owner, agent, recovery, new_owner) = (key(1), key(2), key(3), key(4));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let fixture: Value = serde_json::from_str(
+        &std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/hybrid-code.json")).unwrap(),
+    )
+    .unwrap();
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    let check = {
+        let code = hex::decode(fixture["leanSphincsCheckInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap();
+        chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string()
+    };
+    let (validator, recovery_validator, _) = hybrid_modules(&chain, &fixture, &check, "LeanSphincs");
+    let seed = |b: u8| format!("0x{}", format!("{b:02x}").repeat(32));
+    let config = |name: &str, owner_key: &Key, owner_seed: u8| {
+        let path = chain.config(
+            name,
+            &Cfg { account: Some(account.clone()), recovery: Some(&recovery), ..base_cfg(owner_key, &agent, &counter, until) },
+        );
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        v["ownerSecondKey"] = json!({"scheme": "leansphincs", "software": seed(owner_seed)});
+        v["recoverySecondKey"] = json!({"scheme": "leansphincs", "software": seed(0x7c)});
+        std::fs::write(&path, v.to_string()).unwrap();
+        path
+    };
+    let cfg = config("hybrid.json", &owner, 0x0e);
+
+    let (helper, fallback) = ("0x7000000000000000000000000000000000000027", "0x7000000000000000000000000000000000000028");
+    let (a, b) = ([0xaa; 4], [0xbb; 4]);
+    // the decoy: installModule(3, handler, A), after the arguments the helper passes on, where Kernel reads nothing
+    let mut decoy = alloy::primitives::keccak256("installModule(uint256,address,bytes)")[..4].to_vec();
+    decoy.extend((U256::from(3u8), fallback.parse::<Address>().unwrap(), fallback_init(a)).abi_encode_params());
+    let by = delegated_install(&chain, &account, &cfg, helper, fallback, b, &decoy);
+    assert_eq!(routed_to(&chain, &account, b), fallback.parse::<Address>().unwrap(), "B is routed to the handler");
+    assert_eq!(routed_to(&chain, &account, a), Address::ZERO, "A is routed nowhere");
+    let input = chain.rpc("eth_getTransactionByHash", json!([by]))["input"].as_str().unwrap().to_string();
+    assert!(input.contains(&hex::encode(&decoy)), "the decoy is in the transaction's input");
+
+    let block = || chain.rpc("eth_blockNumber", json!([]));
+    let p256_root = chain.addr("p256Validator").parse::<Address>().unwrap();
+    let no_tracing = tracing_proxy(chain.url.clone(), None);
+    let may_install = format!("the account's history holds a transaction that may install a fallback handler ({})", by.as_str().unwrap());
+    let untraced = |why: &str| why.contains(&may_install) && why.contains("this RPC does not serve tracing to read it") && why.contains("nothing was sent");
+    let before = block();
+    let (ok, why) = chain.through(&no_tracing, &["owner", "hybrid", "--agent", &cfg]);
+    assert!(!ok && untraced(&why), "{why}");
+    // an RPC that answers the trace with nothing, and no error: refused too
+    let no_trace = tracing_proxy(chain.url.clone(), Some(|answer| answer["result"] = Value::Null));
+    let (ok, why) = chain.through(&no_trace, &["owner", "hybrid", "--agent", &cfg]);
+    assert!(!ok && why.contains(&may_install) && why.contains("answers its trace with no call") && why.contains("nothing was sent"), "{why}");
+    // the trace shows the call that ran: B, from the call tracer, and from trace_transaction where that alone is served
+    let b_installed = format!("the fallback handler {fallback} (module type 3) is installed on the account for the selector 0xbbbbbbbb");
+    let why = chain.fails(&["owner", "hybrid", "--agent", &cfg]);
+    assert!(why.contains(&b_installed) && why.contains("Nothing was sent"), "{why}");
+    let flat_trace_only = failing_proxy(chain.url.clone(), "debug_traceTransaction");
+    let (ok, why) = chain.through(&flat_trace_only, &["owner", "hybrid", "--agent", &cfg]);
+    assert!(!ok && why.contains(&b_installed), "{why}");
+    assert_eq!(block(), before, "nothing was sent");
+    assert_eq!(root_of(&chain, &account), p256_root, "the root is unchanged");
+
+    // B uninstalled: the trace reads the install, the chain shows it gone, and the migration goes through
+    let mut uninstall = alloy::primitives::keccak256("uninstallModule(uint256,address,bytes)")[..4].to_vec();
+    uninstall.extend((U256::from(3u8), fallback.parse::<Address>().unwrap(), Bytes::from(b.to_vec())).abi_encode_params());
+    chain.ok(&["op", "send", "--agent", &cfg, "--root", "--target", &account, "--data", &Bytes::from(uninstall).to_string()]);
+    chain.ok(&["owner", "hybrid", "--agent", &cfg]);
+    assert_eq!(root_of(&chain, &account), validator.parse::<Address>().unwrap(), "the root is the owner's pair");
+
+    // the handover reads the history the same way
+    chain.ok(&["owner", "recover", "--agent", &cfg]);
+    assert_eq!(root_of(&chain, &account), recovery_validator.parse::<Address>().unwrap(), "the recovery pair is root");
+    let fresh = config("new-device.json", &new_owner, 0x44);
+    let before = block();
+    let (ok, why) = chain.through(&no_tracing, &["owner", "hybrid", "--as-recovery", "--agent", &fresh]);
+    assert!(!ok && untraced(&why), "{why}");
+    assert_eq!(block(), before, "nothing was sent");
+    assert_eq!(root_of(&chain, &account), recovery_validator.parse::<Address>().unwrap(), "the recovery pair is still root");
+    chain.ok(&["owner", "hybrid", "--as-recovery", "--agent", &fresh]);
+    assert_eq!(root_of(&chain, &account), validator.parse::<Address>().unwrap(), "the owner's validator is root again");
+}
+
+/// A fallback handler's `initData` for `selector`: the selector, no hook, and (selectorData,
+/// hookData) with the call type single as its selectorData.
+#[cfg(feature = "hybrid-experimental")]
+fn fallback_init(selector: [u8; 4]) -> Bytes {
+    Bytes::from([&selector[..], &[0u8; 20], &(Bytes::from(vec![0u8]), Bytes::new()).abi_encode_params()].concat())
+}
+
+/// A fallback handler `module` for `selector` (a module that takes any call and answers nothing),
+/// installed by a call whose calldata is not in the transaction's input: a root operation has the
+/// account run `helper`, 42 bytes placed here, by `execute` of call type delegatecall, with
+/// `installModule`'s arguments and then `trailing`, which the helper passes on and Kernel does not
+/// read. The helper puts `installModule`'s selector in front of its own calldata at run time and
+/// calls the account itself. The hash of the transaction, read from the handler's
+/// `ModuleInstalled`.
+#[cfg(feature = "hybrid-experimental")]
+fn delegated_install(chain: &Chain, account: &str, cfg: &str, helper: &str, module: &str, selector: [u8; 4], trailing: &[u8]) -> Value {
+    let install = &alloy::primitives::keccak256("installModule(uint256,address,bytes)")[..4];
+    // PUSH4 installModule, PUSH1 224, SHL, PUSH1 0, MSTORE; CALLDATACOPY(4, 0, CALLDATASIZE);
+    // CALL(GAS, ADDRESS, 0, 0, CALLDATASIZE + 4, 0, 0); JUMPI to STOP, else REVERT(0, 0)
+    let code = format!("0x63{}60e01b600052366000600437600060003660040160006000305af160285760006000fd5b00", hex::encode(install));
+    chain.rpc("anvil_setCode", json!([helper, code]));
+    chain.rpc("anvil_setCode", json!([module, "0x00"]));
+    let arguments = (U256::from(3u8), module.parse::<Address>().unwrap(), fallback_init(selector)).abi_encode_params();
+    let mut mode = [0u8; 32];
+    mode[0] = 0xff; // call type delegatecall
+    let mut run = alloy::primitives::keccak256("execute(bytes32,bytes)")[..4].to_vec();
+    run.extend((B256::from(mode), Bytes::from([helper.parse::<Address>().unwrap().as_slice(), &arguments, trailing].concat())).abi_encode_params());
+    chain.ok(&["op", "send", "--agent", cfg, "--root", "--target", account, "--data", &Bytes::from(run).to_string()]);
+    let module_installed = format!("{}", alloy::primitives::keccak256("ModuleInstalled(uint256,address)"));
+    let logs = chain.rpc("eth_getLogs", json!([{"address": account, "fromBlock": "0x0", "toBlock": "latest", "topics": [module_installed]}]));
+    let ours = |log: &&Value| log["data"].as_str().unwrap().ends_with(&module[2..].to_lowercase());
+    logs.as_array().unwrap().iter().rev().find(ours).unwrap()["transactionHash"].clone()
+}
+
+/// #385: a node in front of `chain_url` that passes every request on but the tracing ones:
+/// `debug_traceTransaction` and `trace_transaction` are answered with an error, as most public
+/// RPCs answer them; with `rewrite`, `debug_traceTransaction` is passed on and its answer
+/// rewritten (a trace that shows no inner call, or none at all).
+#[cfg(feature = "hybrid-experimental")]
+fn tracing_proxy(chain_url: String, rewrite: Option<fn(&mut Value)>) -> String {
+    http_stub(move |body| {
+        let request: Value = serde_json::from_str(body).unwrap();
+        let method = request["method"].as_str().unwrap_or_default();
+        let answer = if let (Some(rewrite), "debug_traceTransaction") = (rewrite, method) {
+            let mut answer: Value = serde_json::from_str(&http_post(&chain_url, body)).unwrap();
+            rewrite(&mut answer);
+            answer.to_string()
+        } else if method == "debug_traceTransaction" || method == "trace_transaction" {
+            json!({"jsonrpc": "2.0", "id": request["id"], "error": {"code": -32601, "message": "the method does not exist/is not available"}})
+                .to_string()
+        } else {
+            http_post(&chain_url, body)
+        };
+        Some(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}", answer.len()))
+    })
+}
+
+#[cfg(feature = "hybrid-experimental")]
+impl Chain {
+    /// The CLI through the RPC `rpc` in place of the chain's: whether it succeeded, and all it said.
+    fn through(&self, rpc: &str, args: &[&str]) -> (bool, String) {
+        let env = self.dir.join("through.env");
+        std::fs::write(&env, format!("RPC_URL={rpc}\nGAS_WALLET_KEYFILE={}\n", self.dir.join("gas.key").display())).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_agent-signer"))
+            .args(args)
+            .args(["--env-file", env.to_str().unwrap()])
+            .env_remove("BASE_SEPOLIA_RPC_URL")
+            .env_remove("BUNDLER_URL")
+            .env_remove("GAS_WALLET_KEYFILE")
+            .env_remove("GAS_TOKEN_PAYMASTER")
+            .env_remove("RPC_TIMEOUT_SECS")
+            .output()
+            .unwrap();
+        (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+    }
 }
 
 /// The module Kernel routes `selector` to on the account (`selectorConfig(selector).target`).
