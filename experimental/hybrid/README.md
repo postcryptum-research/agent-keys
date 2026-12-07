@@ -6,7 +6,10 @@ experiment's name
 ([`deployments/`](deployments/README.md)) and in none of the project's
 deployments files; no regular build of a command or an app installs it:
 one test build of the CLI does, on a local chain and in that live run
-(["In the CLI"](#in-the-cli-an-agent-with-two-keys)). Nothing here is audited.
+(["In the CLI"](#in-the-cli-an-agent-with-two-keys)). A regular build of the
+CLI compiles the experiment's code there and cannot reach it: it refuses a
+config that names a second key, and it refuses `owner hybrid`. Nothing here
+is audited.
 It is the first step of what [`docs/POST_QUANTUM.md`](../../docs/POST_QUANTUM.md)
 promises: to begin with a hybrid, the present P-256 signature together with a
 second one, and to find out whether that is fit to be the project's
