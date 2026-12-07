@@ -302,4 +302,13 @@ sol! {
     interface IHybridSignerView {
         function keys(bytes32 id, address account) external view returns (bytes32 x, bytes32 y, bytes32 second);
     }
+
+    /// Kernel v3.3's events of an account's validators and grants, none of
+    /// their fields indexed: `IERC7579Account.ModuleInstalled` (a validator is
+    /// module type 1) and `ValidationManager.SelectorSet` (`vId` is Kernel's
+    /// `ValidationId`, a `bytes21`). `owner hybrid` reads them (#378).
+    interface IKernelEvents {
+        event ModuleInstalled(uint256 moduleTypeId, address module);
+        event SelectorSet(bytes4 selector, bytes21 vId, bool allowed);
+    }
 }
