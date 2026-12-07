@@ -11,7 +11,7 @@
 //! standard error, as in every command.
 
 use std::io::{BufRead, Write};
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -509,64 +509,80 @@ fn secrets_of<'a>(urls: impl IntoIterator<Item = Option<&'a str>>) -> Vec<String
     secrets
 }
 
-/// Why `ip` is not a public address, or `None` when it is: this machine,
-/// its networks, and addresses no single host answers on. An IPv4 address
-/// carried in IPv6 is judged as itself.
+/// Why `ip` is not a public address, or `None` when it is. An allowlist:
+/// only globally routable unicast passes, written out from IANA's IPv4 and
+/// IPv6 special-purpose address registries since `is_global` is unstable,
+/// and an address outside them that is not shown global is refused (#372).
+/// An IPv4 address carried in IPv6 is judged as itself: mapped, compatible,
+/// NAT64 `64:ff9b::/96` (a gateway connects to its last 32 bits) and 6to4
+/// `2002::/16` (bits 16 to 48).
 fn not_public(ip: IpAddr) -> Option<&'static str> {
-    match ip {
-        IpAddr::V4(v4) => {
-            let [a, b, ..] = v4.octets();
-            if v4.is_loopback() {
-                Some("loopback")
-            } else if v4.is_private() || (a == 100 && (b & 0xc0) == 64) {
-                // 100.64.0.0/10: the carrier-grade NAT's shared space
-                Some("private")
-            } else if v4.is_link_local() {
-                Some("link-local")
-            } else if a == 0 {
-                // 0.0.0.0/8, "this network"
-                Some("unspecified")
-            } else if v4.is_multicast() {
-                Some("multicast")
-            } else if v4.is_broadcast() {
-                Some("broadcast")
-            } else {
-                None
-            }
-        }
-        IpAddr::V6(v6) => {
-            if v6.is_loopback() {
-                Some("loopback")
-            } else if v6.is_unspecified() {
-                Some("unspecified")
-            } else if let Some(v4) = v6.to_ipv4().or_else(|| embedded_v4(v6)) {
-                // mapped (::ffff:a.b.c.d), the old compatible form (::a.b.c.d), NAT64 and 6to4
-                not_public(IpAddr::V4(v4))
-            } else if v6.is_unique_local() {
-                Some("private")
-            } else if v6.is_unicast_link_local() {
-                Some("link-local")
-            } else if v6.is_multicast() {
-                Some("multicast")
-            } else {
-                None
-            }
-        }
+    let v6 = match ip {
+        IpAddr::V4(v4) => return not_public_v4(v4),
+        IpAddr::V6(v6) => v6,
+    };
+    let o = v6.octets();
+    let carried = |a, b, c, d| not_public_v4(Ipv4Addr::new(a, b, c, d));
+    match v6.segments() {
+        // ::/128, Unspecified Address
+        [0, 0, 0, 0, 0, 0, 0, 0] => Some("unspecified"),
+        // ::1/128, Loopback Address
+        [0, 0, 0, 0, 0, 0, 0, 1] => Some("loopback"),
+        // ::ffff:0:0/96, IPv4-mapped Address, and ::/96, the deprecated IPv4-compatible form
+        [0, 0, 0, 0, 0, 0 | 0xffff, _, _] => carried(o[12], o[13], o[14], o[15]),
+        // 64:ff9b::/96, IPv4-IPv6 Translat. (the well-known NAT64 prefix)
+        [0x64, 0xff9b, 0, 0, 0, 0, _, _] => carried(o[12], o[13], o[14], o[15]),
+        // 2002::/16, 6to4
+        [0x2002, ..] => carried(o[2], o[3], o[4], o[5]),
+        // 2001:db8::/32 and 3fff::/20, Documentation
+        [0x2001, 0x0db8, ..] | [0x3fff, 0..=0x0fff, ..] => Some("documentation"),
+        // 2001::/23, IETF Protocol Assignments (Teredo, benchmarking, ORCHID and the rest)
+        [0x2001, 0..=0x01ff, ..] => Some("not globally routable"),
+        // 2000::/3, Global Unicast: the only IPv6 space that can be global
+        [0x2000..=0x3fff, ..] => None,
+        // fc00::/7, Unique-Local
+        [0xfc00..=0xfdff, ..] => Some("private"),
+        // fe80::/10, Link-Local Unicast
+        [0xfe80..=0xfebf, ..] => Some("link-local"),
+        // fec0::/10, the deprecated site-local range
+        [0xfec0..=0xfeff, ..] => Some("site-local"),
+        // ff00::/8, Multicast
+        [0xff00..=0xffff, ..] => Some("multicast"),
+        // the rest: Local-Use IPv4/IPv6 Translation 64:ff9b:1::/48, Discard-Only 100::/64, unassigned space
+        _ => Some("not globally routable"),
     }
 }
 
-/// The IPv4 address an IPv6 address carries on its way to an IPv4 host: the
-/// NAT64 prefix `64:ff9b::/96` (a gateway on the host's network connects to
-/// the IPv4 address in its last 32 bits) and 6to4 `2002::/16` (the IPv4
-/// address in bits 16 to 48).
-fn embedded_v4(v6: std::net::Ipv6Addr) -> Option<std::net::Ipv4Addr> {
-    let o = v6.octets();
-    if o[..12] == [0, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0] {
-        Some(std::net::Ipv4Addr::new(o[12], o[13], o[14], o[15]))
-    } else if o[..2] == [0x20, 0x02] {
-        Some(std::net::Ipv4Addr::new(o[2], o[3], o[4], o[5]))
-    } else {
-        None
+/// Why an IPv4 address is not public: each block of IANA's IPv4
+/// special-purpose address registry that is not globally reachable, and
+/// multicast and the reserved 240.0.0.0/4.
+fn not_public_v4(v4: Ipv4Addr) -> Option<&'static str> {
+    match v4.octets() {
+        // 0.0.0.0/8, "This network"
+        [0, ..] => Some("unspecified"),
+        // 10.0.0.0/8, 172.16.0.0/12 and 192.168.0.0/16, Private-Use
+        [10, ..] | [172, 16..=31, ..] | [192, 168, ..] => Some("private"),
+        // 100.64.0.0/10, Shared Address Space (the carrier-grade NAT's)
+        [100, 64..=127, ..] => Some("private"),
+        // 127.0.0.0/8, Loopback
+        [127, ..] => Some("loopback"),
+        // 169.254.0.0/16, Link Local
+        [169, 254, ..] => Some("link-local"),
+        // 192.0.0.0/24, IETF Protocol Assignments
+        [192, 0, 0, _] => Some("not globally routable"),
+        // 192.0.2.0/24, 198.51.100.0/24 and 203.0.113.0/24, Documentation (TEST-NET-1, -2 and -3)
+        [192, 0, 2, _] | [198, 51, 100, _] | [203, 0, 113, _] => Some("documentation"),
+        // 192.88.99.0/24, Deprecated (6to4 Relay Anycast)
+        [192, 88, 99, _] => Some("not globally routable"),
+        // 198.18.0.0/15, Benchmarking
+        [198, 18..=19, ..] => Some("benchmarking"),
+        // 224.0.0.0/4, multicast
+        [224..=239, ..] => Some("multicast"),
+        // 255.255.255.255/32, Limited Broadcast
+        [255, 255, 255, 255] => Some("broadcast"),
+        // 240.0.0.0/4, Reserved
+        [240..=255, ..] => Some("reserved"),
+        _ => None,
     }
 }
 
