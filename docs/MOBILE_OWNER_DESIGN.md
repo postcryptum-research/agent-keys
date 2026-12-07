@@ -810,8 +810,8 @@ are not decoded and fall under the rule below. An external call the core cannot 
   and a listed batch no pinned judge reads are refused (owner-core
   `shape_judges_are_verified_and_a_safe_needs_one`). The judges a build
   knows are a table in `facts.rs`, as the venue decoders are, enabled where
-  the deployments file names them: empty for the public test networks until
-  the divided policy is deployed there. A development build knows the local
+  the deployments file names them: `SafeShapes` on Base Sepolia, Sepolia
+  and Arc testnet. A development build knows the local
   test chain's judge from the CLI's fixtures, which
   `scripts/test-fixtures.py` holds to the build (`the_local_chain_knows_its_safe_judge`).
 - **One budget (#251).** On a chain whose gas token is also an ERC-20

@@ -465,18 +465,16 @@ the account pays the price and gets the item [V `SeaportTrading.t.sol`
 collection, and "at least one item for each <highest price> of the token".
 A collection must say itself that it is an ERC-721: Seaport does not check,
 and would take a token listed as a collection in its units. The decoder's
-`checkConfig` asks each collection, but nothing calls it today (not
-`judge`, not the policy's install, not the CLI or the phone, which do not
-know the venue yet): until they do, that check is the owner's, by calling
-`checkConfig` on the decoder with the terms before installing them. What
-else the owner should know is in
+`checkConfig` asks each collection; neither `judge` nor the policy's
+install calls it, and the CLI does, before a mandate with a Seaport venue
+is made (#341). What else the owner should know is in
 [`docs/CONTRACTS.md`](CONTRACTS.md#seaportbiddecoder): an order can be
-validated at Seaport and then no longer asks the account, and until the CLI
-has a Seaport venue the owner takes the allowance back by hand; the
+validated at Seaport and then no longer asks the account, so what stops it
+is taking the conduit's allowance back, which `permission revoke` does; the
 allowance goes to a marketplace's conduit; with a bid for any item the
-seller picks the item. The decoder is deployed on Sepolia and Base Sepolia since
-2026-11-27; the CLI and the phone do not place or show bids yet: `[I]` for
-everything beyond the contracts.
+seller picks the item. The decoder is deployed on Sepolia and Base Sepolia
+since 2026-11-27; the phone shows a mandate of bids from its core 0.3.12
+on, and no tool of ours builds a bid (#359).
 
 **Six more by rules, verified on Ethereum** [V
 `contracts/test/MoreRecipes.t.sol`, on a fork of Ethereum on 2026-11-27;
@@ -824,11 +822,12 @@ of #80, and a rule for one has to count the amount itself.
 ## What the owner sees
 
 A mandate names contracts and functions; the phone shows a contract it
-knows by name and any other by its address. None of the protocols above is
-in a phone build's list yet, so their calls appear as an address and a
-selector, with the token's limit in the token's units when the build knows
-the token. Naming these protocols on the owner's screen is part of the same
-work.
+knows by name and any other by its address. Under a venue of rules the phone
+names Aave V3's pool, CCTP's messenger, Compound v3's USDC market and
+Uniswap's position manager and router, on the chains whose deployments
+file has their decoders (`mobile/owner-core/src/facts.rs`). On a plain
+allow-list their calls still appear as an address and a selector, with the
+token's limit in the token's units when the build knows the token.
 
 ## Sources
 

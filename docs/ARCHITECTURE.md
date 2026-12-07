@@ -97,11 +97,12 @@ cost against the budget.
 ## The policy on chain, in parts
 
 `AgentPolicy` grew past what one contract may hold (24,576 bytes; #224),
-so it is being divided (#251), step by step, each step measured. The goal:
+so it was divided (#251), step by step, each step measured. The goal:
 one policy at one address for good, and every part that may change, or be
 switched off, outside it. This section describes the division as it
-stands in the source. The test networks run it since 2026-11-28, deployed
-from commit `0359e51a09c18f1e93902587fc8373c4350668da`
+stands in the source. The test networks run it since 2026-11-28; the instance
+they run now was deployed on 2026-12-03 (on Arc testnet, 2026-12-04) from
+commit `db685896acc99c6197cf970369921c4ba6c9011f`
 ([`DEPLOYMENTS.md`](DEPLOYMENTS.md)). Contract by contract:
 [`CONTRACTS.md`](CONTRACTS.md).
 
@@ -371,8 +372,15 @@ contracts/     Foundry: P256 validators (root, recovery), permission signer,
 mobile/        phone owner apps (android, ios) and their shared Rust core
                (owner-core), which the CLI also uses
 examples/      agent framework integrations
-scripts/       helper scripts
+scripts/       helper scripts: the source record, the test fixtures, the
+               crates' packaging, the ERC-7562 check (erc7562/)
 docs/          this document and design notes
+audits/        the internal audits' reports, each finding with its issue
+               and pull request
+experimental/  experiments outside the deployable contracts (hybrid/: the
+               post-quantum test)
+packaging/     the packages published under the project's names (crates.io,
+               npm, PyPI)
 legacy/        legacy Python prototype (src/, tests/) — kept as reference
                until the Rust CLI reaches parity, then removed
 ```
@@ -455,7 +463,7 @@ Lessons that cost real debugging time:
   passes calls through an owned Safe, refuses the account, its EntryPoint
   and itself as targets, and makes one ERC-1271 exception: registered x402
   authorizations (`docs/ERC1271.md`).
-  In the source, not deployed
+  Deployed since 2026-11-27
   ([#80](https://github.com/postcryptum-research/agent-keys/issues/80)):
   a budget per period, and trading. The agent does not call a venue. It
   registers an order with the policy; the policy asks the venue's decoder

@@ -346,8 +346,9 @@ protects against file deletion, but not against erasing the Mac or replacing the
   - relationship with the paymaster: sponsorship is bound to the account [I based on
     `paymaster sponsor`].
 - **Nuances:**
-  - The `spent` budget starts over in the new mandate — this is the owner's
-    decision.
+  - `permission rotate` carries the spent amounts over within the period
+    (#287); with `--no-carry` the new mandate starts from zero — the
+    owner's choice.
   - A lost key does not need to be "revoked": it is dead. If the key is more likely
     "compromised than lost", rotate covers that too.
   - The owner must be available. The chain "agent key died → owner needed

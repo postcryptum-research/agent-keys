@@ -51,8 +51,9 @@ or whoever controls it, asks for.
 
 **Tested hardware so far.** Agent key: a TPM 2.0 on Linux and on Windows, an
 Apple Secure Enclave, a TROPIC01. Owner key: a YubiKey 5 (PIV), root of a Base
-Sepolia account; an Android phone and an iPhone (development builds, on a
-local chain); a TPM and a Secure Enclave. Other devices join the list once
+Sepolia account; an Android phone (a development build; owner operations on
+Sepolia and Arc testnet) and an iPhone (a development build, on a local
+chain); a TPM and a Secure Enclave. Other devices join the list once
 they have been tested; [`FAQ.md`](FAQ.md) has the status of each and
 [`OWNER_DEVICES.md`](OWNER_DEVICES.md) the study of the candidates.
 

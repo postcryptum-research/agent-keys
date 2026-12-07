@@ -98,17 +98,14 @@ missing from this page.
   2026-11-25, on Sepolia from `60e773be7c7f071a4e5a69f84e7af3697092a4ef`
   and on Base Sepolia from `772e8f1608bcdf8bc966cb81ef27c7446c0677d0`, and
   on Arc testnet all eight on 2026-11-27 from
-  `b11adb7cf2dcb2660b4c93c81c62f8945e246706`. **That commit is not on
-  master:** it is the head of a stack of pull requests (#219 to #261) that
-  waits for the reviewing side, and the owner chose to deploy it to the
-  test networks before that review. The third internal audit read it on
-  2026-11-28 (its record, `audits/audit3`, comes with #260): no Critical
-  and no High, and its one Medium is in the Jinn example. Master builds
-  `AgentPolicy` as commit `e48b93e001f34f460bd4845d231b8e0ee5d26ad6` does,
-  the instance listed below as `agentPolicyV12` on Base Sepolia, and has
-  none of the new decoders, nor `PolicyInstall` or `SafeShapes` [V
-  `scripts/source-record.sh origin/master` on 2026-11-28, at this record's
-  commit]. Each earlier instance is built by the commit named with it.
+  `b11adb7cf2dcb2660b4c93c81c62f8945e246706`. That commit was
+  then the head of a stack of pull requests (#219 to #261), and the owner
+  chose to deploy it to the test networks before its review; the stack
+  merged on 2026-12-01, so the commit is on master [V `git merge-base
+  --is-ancestor`, 2026-12-07]. The third internal audit read it on
+  2026-11-28 ([`audits/audit3`](../audits/audit3/README.md)): no Critical
+  and no High, and its one Medium, in the Jinn example, is fixed (#262,
+  #260). Each earlier instance is built by the commit named with it.
 - **Earlier instances stay recorded** under versioned names (`agentPolicyV1`,
   …). A permission installed with one keeps pointing there until the owner
   rotates it, and an account whose root is an earlier validator keeps it

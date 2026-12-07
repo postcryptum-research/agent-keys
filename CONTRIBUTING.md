@@ -71,8 +71,8 @@ made a mistake or decided something: that is "the review", "the owner" and the i
 - A maintainer reviews it. What changes rights on a real chain (installing or revoking a mandate, changing a
   root key, moving funds) is done by the account's owner with the owner key, never by a pull request or a
   script.
-- Contributions are accepted under the licence of the directory they change: Apache-2.0 in `signer/`, MIT
-  elsewhere ([`README.md`](README.md#license)).
+- Contributions are accepted under the licence of the directory they change: Apache-2.0 in `signer/` and
+  `mobile/`, MIT elsewhere ([`README.md`](README.md#license)).
 
 Working with an AI coding agent: [`CLAUDE.md`](CLAUDE.md) gives it the same rules and commands.
 
@@ -86,11 +86,16 @@ contracts/   Foundry: P256Validator, P256Signer, AgentPolicy (ERC-7579 modules),
              and Safe v1.4.1; P-256 vectors signed in software, a Linux TPM,
              a Windows TPM, a TROPIC01, an Apple Secure Enclave and a YubiKey 5
 mobile/      owner-core: Kernel encodings and the ERC-4337 hash shared with the
-             phone owner apps (docs/MOBILE_OWNER_DESIGN.md); licence pending
+             phone owner apps (docs/MOBILE_OWNER_DESIGN.md); Apache-2.0
 examples/    AgentKit, Claude Code skill, Jinn, Olas, ElizaOS, x402
 docs/        architecture, benchmark, ERC-1271 (Safes, x402), per-platform guides;
              related/ — how other products compare (Cupcake, agent-wallet platforms)
-scripts/     testnet chores (testnet_usdc.py: gas-wallet ETH -> Base Sepolia USDC)
+scripts/     source-record.sh (bytecode and VERSION against a commit),
+             test-fixtures.py, publish-crates.sh, erc7562/ (the validation
+             rules), testnet_usdc.py (gas-wallet ETH -> Base Sepolia USDC)
+audits/      the internal audits' reports, each finding with its issue and PR
+experimental/ experiments outside the deployable contracts (hybrid/)
+packaging/   the packages published under the project's names (crates.io, npm, PyPI)
 legacy/      the original Python / tpm2-tools prototype, kept for reference
 ```
 
