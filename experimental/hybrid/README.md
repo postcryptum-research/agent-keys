@@ -470,6 +470,11 @@ the_owners_ml_dsa_key_in_the_enclave_moves_the_account]`.
   owner_hybrid_refuses_an_executor_or_a_fallback_handler]`. One whose
   selector cannot be read is refused too `[V 2026-12-07,
   owner_hybrid_refuses_a_fallback_handler_whose_selector_it_cannot_read]`.
+  A limit: a fallback installed by an inner call, with a decoy
+  `installModule(3)` in the transaction's input, is not detected, so such
+  an account cannot be migrated safely without a tracing RPC; #385 is the
+  fix, required before the experiment graduates
+  ([`MIGRATION.md`](MIGRATION.md#what-must-not-be-left-behind)).
 - **`permission rotate`, then, moves the agent** (step 5), and the owner's
   pair signs it. From the moment the root is the hybrid validator, every
   owner operation carries both signatures, and validation is given the gas

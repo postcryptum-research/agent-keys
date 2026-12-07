@@ -205,6 +205,17 @@ owner_hybrid_refuses_a_fallback_handler_whose_selector_it_cannot_read]`.
 The handover after `owner recover` (`--as-recovery`) reads and refuses the
 same way `[V 2026-12-07, owner_hybrid_refuses_an_executor_or_a_fallback_handler]`.
 
+That reading has a limit. The fallback's selector is recovered from the
+installing transaction's input. A fallback installed by an inner call
+whose calldata is not in that input, with a decoy `installModule(3)`
+pattern in the input, is not detected: the decoy yields a selector, so the
+refusal above does not fire, and the selector the inner call routes is
+never asked. So an account whose history holds such a transaction cannot
+be migrated safely without a tracing RPC. The fix, required before the
+experiment graduates, is #385: the real inner `installModule(3)` calls and
+their selectors read by tracing the transaction (`debug_traceTransaction`
+or `trace_transaction`), and a refusal where tracing is not available.
+
 So the owner's key and the recovery key move together, and the recovery is
 not optional. The agent's key is bounded by its mandate; moving it alone,
 with the owner's side left on P-256, protects only what the mandate already
