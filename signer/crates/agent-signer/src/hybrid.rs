@@ -3,10 +3,11 @@
 //! its chip and a second key of a post-quantum scheme, under a permission
 //! whose signer module (`HybridSigner`) takes both signatures or nothing.
 //!
-//! An experiment: the modules are not audited and are on no test network,
-//! and the signing half of this file is compiled only with the feature
-//! `hybrid-experimental`. A build without it reads a config's `secondKey`
-//! and refuses it with a reason.
+//! An experiment: the modules are not audited, and everything in this file
+//! but a config's form of a second key and its refusal is compiled only with
+//! the feature `hybrid-experimental`. A build without it reads a config's
+//! `secondKey`, `ownerSecondKey` or `recoverySecondKey` and refuses it with a
+//! reason; it has none of the experiment's commands.
 //!
 //! What a second key is here: for the one scheme known, a 32-byte seed. No
 //! secure chip signs that scheme, so the seed is a secret of this program:
@@ -15,12 +16,15 @@
 //! this process's memory while it signs, wiped after. The test builds also
 //! take it from the config in the clear (`insecure-software-keys`).
 
-use alloy::primitives::{keccak256, Address, Bytes, B256, U256};
-use alloy::sol_types::SolValue;
 use anyhow::Result;
-use hw_signer::{PublicKey, Signature};
-use owner_core::kernel::PermissionId;
 use serde::Deserialize;
+#[cfg(feature = "hybrid-experimental")]
+use {
+    alloy::primitives::{keccak256, Address, Bytes, B256, U256},
+    alloy::sol_types::SolValue,
+    hw_signer::{PublicKey, Signature},
+    owner_core::kernel::PermissionId,
+};
 
 /// The second scheme of a pair.
 #[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq)]
@@ -37,6 +41,7 @@ pub enum Scheme {
     Mldsa65,
 }
 
+#[cfg(feature = "hybrid-experimental")]
 impl Scheme {
     /// The deployments key of the permission signer that checks P-256 and
     /// this scheme: an instance of `HybridSigner` over the scheme's check.
@@ -86,22 +91,27 @@ impl Scheme {
     }
 }
 
-/// The agent's second key, as the config names it (`secondKey`).
+/// The agent's second key, as the config names it (`secondKey`). A build
+/// without the feature reads its scheme alone, to name it in the refusal.
 #[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "hybrid-experimental", serde(deny_unknown_fields))]
 pub struct SecondKeySpec {
     pub scheme: Scheme,
     /// The key's 32-byte seed as hex in this file. **Insecure**: refused
     /// unless built with `--features insecure-software-keys` (tests only;
     /// docs/KEY_POLICY.md rule 5).
+    #[cfg(feature = "hybrid-experimental")]
     #[serde(default)]
     pub software: Option<String>,
     /// The file `key second` made: the seed sealed to this machine's chip,
     /// which alone opens it.
+    #[cfg(feature = "hybrid-experimental")]
     #[serde(default)]
     pub sealed: Option<std::path::PathBuf>,
     /// `mldsa65`: the label of the ML-DSA-65 key the Secure Enclave holds
     /// (`key second --scheme mldsa65 --label <label>`).
+    #[cfg(feature = "hybrid-experimental")]
     #[serde(default)]
     pub secure_enclave: Option<String>,
 }
@@ -110,14 +120,17 @@ impl SecondKeySpec {
     /// Refuses what this build does not take, with the reason. Asked when
     /// the config is read, so that every command says it at once and
     /// nothing is asked of a chain first, and again where the key is opened.
+    #[cfg(not(feature = "hybrid-experimental"))]
     pub fn allowed(&self) -> Result<()> {
-        if !cfg!(feature = "hybrid-experimental") {
-            anyhow::bail!(
-                "the config names a `secondKey` ({:?}), and this build has no `hybrid-experimental` feature: \
-                 the hybrid of docs/POST_QUANTUM.md is an experiment and is in no regular build",
-                self.scheme
-            );
-        }
+        anyhow::bail!(
+            "the config names a `secondKey` ({:?}), and this build has no `hybrid-experimental` feature: \
+             the hybrid of docs/POST_QUANTUM.md is an experiment and is in no regular build",
+            self.scheme
+        )
+    }
+
+    #[cfg(feature = "hybrid-experimental")]
+    pub fn allowed(&self) -> Result<()> {
         let places = [self.software.is_some(), self.sealed.is_some(), self.secure_enclave.is_some()].iter().filter(|p| **p).count();
         match (self.scheme, places) {
             (_, 0) => anyhow::bail!("`secondKey` names no place for the key: `sealed`, the file `key second` made, `secureEnclave` for `mldsa65`, or for tests `software`"),
@@ -152,23 +165,15 @@ enum Held {
     Enclave(hw_signer::secure_enclave::MlDsa65Key),
 }
 
-/// An opened second key. Without the feature nothing opens one.
+/// An opened second key.
+#[cfg(feature = "hybrid-experimental")]
 pub struct SecondKey {
     pub scheme: Scheme,
-    #[cfg(feature = "hybrid-experimental")]
     held: Held,
-    #[cfg(not(feature = "hybrid-experimental"))]
-    never: std::convert::Infallible,
 }
 
+#[cfg(feature = "hybrid-experimental")]
 impl SecondKey {
-    #[cfg(not(feature = "hybrid-experimental"))]
-    pub fn open(spec: &SecondKeySpec) -> Result<Self> {
-        spec.allowed()?;
-        anyhow::bail!("this build has no `hybrid-experimental` feature")
-    }
-
-    #[cfg(feature = "hybrid-experimental")]
     pub fn open(spec: &SecondKeySpec) -> Result<Self> {
         use anyhow::Context;
         spec.allowed()?;
@@ -187,33 +192,20 @@ impl SecondKey {
 
     /// The public key, as the signer module stores its hash and the check reads it.
     pub fn public_key(&self) -> Result<Vec<u8>> {
-        #[cfg(feature = "hybrid-experimental")]
-        {
-            match &self.held {
-                Held::Seed(seed) => Ok(leansphincs_signer::public_key(seed.as_slice())?.to_vec()),
-                #[cfg(all(feature = "secure-enclave", target_os = "macos"))]
-                Held::Enclave(key) => Ok(key.public_key().to_vec()),
-            }
+        match &self.held {
+            Held::Seed(seed) => Ok(leansphincs_signer::public_key(seed.as_slice())?.to_vec()),
+            #[cfg(all(feature = "secure-enclave", target_os = "macos"))]
+            Held::Enclave(key) => Ok(key.public_key().to_vec()),
         }
-        #[cfg(not(feature = "hybrid-experimental"))]
-        match self.never {}
     }
 
     /// The second signature of a 32-byte hash: of an operation's hash, or of
     /// the digest a second key signs once before it is installed.
     pub fn sign(&self, hash: &B256) -> Result<Vec<u8>> {
-        #[cfg(feature = "hybrid-experimental")]
-        {
-            match &self.held {
-                Held::Seed(seed) => Ok(leansphincs_signer::sign(seed.as_slice(), hash.as_slice())?),
-                #[cfg(all(feature = "secure-enclave", target_os = "macos"))]
-                Held::Enclave(key) => Ok(key.sign(&hash.0)?),
-            }
-        }
-        #[cfg(not(feature = "hybrid-experimental"))]
-        {
-            let _ = hash;
-            match self.never {}
+        match &self.held {
+            Held::Seed(seed) => Ok(leansphincs_signer::sign(seed.as_slice(), hash.as_slice())?),
+            #[cfg(all(feature = "secure-enclave", target_os = "macos"))]
+            Held::Enclave(key) => Ok(key.sign(&hash.0)?),
         }
     }
 }
@@ -236,6 +228,7 @@ fn open_enclave_key(label: &str) -> Result<Held> {
 /// `HybridRecoveryValidator`, which is one) installs the pair: the module's
 /// `installDigest`, which names the chain, the module, the account and both
 /// keys.
+#[cfg(feature = "hybrid-experimental")]
 pub fn validator_install_digest(chain_id: u64, module: Address, account: Address, key: &PublicKey, second_key: &[u8]) -> B256 {
     keccak256(
         ("HybridValidator.install".to_string(), U256::from(chain_id), module, account, B256::from(key.x), B256::from(key.y), keccak256(second_key))
@@ -270,62 +263,55 @@ fn unseal(path: &std::path::Path) -> Result<zeroize::Zeroizing<Vec<u8>>> {
 ///
 /// With `mldsa65` the Secure Enclave makes and holds the key itself, under
 /// `label`: nothing leaves it but the public key.
+#[cfg(feature = "hybrid-experimental")]
 pub fn create_second(scheme: &str, out: Option<&std::path::Path>, label: Option<&str>) -> Result<()> {
-    #[cfg(not(feature = "hybrid-experimental"))]
-    {
-        let _ = (scheme, out, label);
-        anyhow::bail!("this build has no `hybrid-experimental` feature: the hybrid of docs/POST_QUANTUM.md is an experiment and is in no regular build")
+    let scheme = match scheme {
+        "leansphincs" => Scheme::Leansphincs,
+        "mldsa65" => Scheme::Mldsa65,
+        other => anyhow::bail!("the scheme {other:?} is not one this build knows: `leansphincs`, `mldsa65`"),
+    };
+    if scheme == Scheme::Mldsa65 {
+        let Some(label) = label else { anyhow::bail!("an `mldsa65` key is made by the Secure Enclave under a label: `--label <label>`") };
+        if out.is_some() {
+            anyhow::bail!("an `mldsa65` key stays in the Secure Enclave: there is no file to write (`--out`)");
+        }
+        return create_enclave_key(label);
     }
-    #[cfg(feature = "hybrid-experimental")]
+    let Some(out) = out else { anyhow::bail!("a `leansphincs` key is sealed into a file: `--out <file>`") };
+    if label.is_some() {
+        anyhow::bail!("a `leansphincs` key is sealed into a file (`--out`), not held under a label");
+    }
+    if out.exists() {
+        anyhow::bail!("{} exists: a second key is not written over another", out.display());
+    }
+    #[cfg(all(feature = "secure-enclave", target_os = "macos"))]
     {
-        let scheme = match scheme {
-            "leansphincs" => Scheme::Leansphincs,
-            "mldsa65" => Scheme::Mldsa65,
-            other => anyhow::bail!("the scheme {other:?} is not one this build knows: `leansphincs`, `mldsa65`"),
-        };
-        if scheme == Scheme::Mldsa65 {
-            let Some(label) = label else { anyhow::bail!("an `mldsa65` key is made by the Secure Enclave under a label: `--label <label>`") };
-            if out.is_some() {
-                anyhow::bail!("an `mldsa65` key stays in the Secure Enclave: there is no file to write (`--out`)");
-            }
-            return create_enclave_key(label);
-        }
-        let Some(out) = out else { anyhow::bail!("a `leansphincs` key is sealed into a file: `--out <file>`") };
-        if label.is_some() {
-            anyhow::bail!("a `leansphincs` key is sealed into a file (`--out`), not held under a label");
-        }
-        if out.exists() {
-            anyhow::bail!("{} exists: a second key is not written over another", out.display());
-        }
-        #[cfg(all(feature = "secure-enclave", target_os = "macos"))]
-        {
-            use anyhow::Context;
-            use rand_core::RngCore;
-            use std::io::Write;
-            use std::os::unix::fs::OpenOptionsExt;
-            let mut seed = zeroize::Zeroizing::new([0u8; 32]);
-            rand_core::OsRng.fill_bytes(seed.as_mut_slice());
-            let file = hw_signer::secure_enclave::seal(seed.as_slice()).context("sealing the second key to the Secure Enclave")?;
-            let key = SecondKey { scheme, held: Held::Seed(seed) };
-            let public = key.public_key()?;
-            let mut handle = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(out)
-                .with_context(|| format!("writing {}", out.display()))?;
-            handle.write_all(&file).with_context(|| format!("writing {}", out.display()))?;
-            println!("second key:     0x{}", hex::encode(&public));
-            println!("sealed in:      {}", out.display());
-            println!("config:         \"secondKey\": {{\"scheme\": \"leansphincs\", \"sealed\": \"{}\"}}", out.display());
-            eprintln!("The seed is in no other place: this file and this machine's Secure Enclave open it, while the machine is unlocked. One key signs at most 2^30 messages.");
-            Ok(())
-        }
-        #[cfg(not(all(feature = "secure-enclave", target_os = "macos")))]
-        {
-            let _ = scheme;
-            anyhow::bail!("a second key is sealed to an Apple Secure Enclave, the one chip this experiment seals to: this build has no `secure-enclave` feature, or is not on macOS")
-        }
+        use anyhow::Context;
+        use rand_core::RngCore;
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut seed = zeroize::Zeroizing::new([0u8; 32]);
+        rand_core::OsRng.fill_bytes(seed.as_mut_slice());
+        let file = hw_signer::secure_enclave::seal(seed.as_slice()).context("sealing the second key to the Secure Enclave")?;
+        let key = SecondKey { scheme, held: Held::Seed(seed) };
+        let public = key.public_key()?;
+        let mut handle = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(out)
+            .with_context(|| format!("writing {}", out.display()))?;
+        handle.write_all(&file).with_context(|| format!("writing {}", out.display()))?;
+        println!("second key:     0x{}", hex::encode(&public));
+        println!("sealed in:      {}", out.display());
+        println!("config:         \"secondKey\": {{\"scheme\": \"leansphincs\", \"sealed\": \"{}\"}}", out.display());
+        eprintln!("The seed is in no other place: this file and this machine's Secure Enclave open it, while the machine is unlocked. One key signs at most 2^30 messages.");
+        Ok(())
+    }
+    #[cfg(not(all(feature = "secure-enclave", target_os = "macos")))]
+    {
+        let _ = scheme;
+        anyhow::bail!("a second key is sealed to an Apple Secure Enclave, the one chip this experiment seals to: this build has no `secure-enclave` feature, or is not on macOS")
     }
 }
 
@@ -353,6 +339,7 @@ fn create_enclave_key(label: &str) -> Result<()> {
 /// module's `installDigest`, which names the chain, the module, the account,
 /// the permission and both keys. A second key that cannot sign would lock
 /// the permission it is installed for.
+#[cfg(feature = "hybrid-experimental")]
 pub fn install_digest(chain_id: u64, signer: Address, account: Address, permission: PermissionId, key: &PublicKey, second_key: &[u8]) -> B256 {
     keccak256(
         (
@@ -370,6 +357,7 @@ pub fn install_digest(chain_id: u64, signer: Address, account: Address, permissi
 }
 
 /// The install data of a pair at `HybridSigner`: `abi.encode(x, y, second key, proof)`.
+#[cfg(feature = "hybrid-experimental")]
 pub fn install_data(key: &PublicKey, second_key: &[u8], proof: &[u8]) -> Bytes {
     (B256::from(key.x), B256::from(key.y), Bytes::copy_from_slice(second_key), Bytes::copy_from_slice(proof)).abi_encode_params().into()
 }
@@ -377,6 +365,7 @@ pub fn install_data(key: &PublicKey, second_key: &[u8], proof: &[u8]) -> Bytes {
 /// The agent's ERC-1271 signature of a message for the account (an order, an
 /// x402 payment) under its permission: with a second key, both signatures of
 /// the Kernel-wrapped hash, as `HybridSigner.checkSignature` takes them.
+#[cfg(feature = "hybrid-experimental")]
 pub fn message_signature(second: Option<&SecondKeySpec>, perm: PermissionId, sig: &Signature, wrapped: &B256) -> Result<Bytes> {
     match second {
         None => Ok(owner_core::kernel::permission_1271_signature(perm, sig)),
@@ -391,6 +380,7 @@ pub fn message_signature(second: Option<&SecondKeySpec>, perm: PermissionId, sig
 
 /// The pair's two signatures of one hash, as the hybrid modules take them:
 /// `abi.encode(r, s, second key, second signature)`.
+#[cfg(feature = "hybrid-experimental")]
 pub fn both_signatures(signature: &Signature, second_key: &[u8], second_signature: &[u8]) -> Bytes {
     (B256::from(signature.r), B256::from(signature.s), Bytes::copy_from_slice(second_key), Bytes::copy_from_slice(second_signature))
         .abi_encode_params()

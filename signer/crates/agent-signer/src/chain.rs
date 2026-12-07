@@ -39,15 +39,16 @@ pub fn forbidden_target(dep: &Deployments, account: Address, target: Address, se
         (Some(dep.p256_validator), "the root validator: the agent could replace the owner key"),
         (dep.p256_recovery_validator, "the recovery validator: the agent could replace the recovery key"),
         (Some(dep.p256_signer), "the permission signer: the agent could swap its own key"),
-        // the hybrid experiment's signer, where the deployments file names one
-        (
-            dep.other.get(crate::hybrid::Scheme::Leansphincs.signer_key()).and_then(|v| v.as_str()).and_then(|s| s.parse().ok()),
-            "the hybrid permission signer: the agent could swap its own keys",
-        ),
         (Some(dep.kernel), "the Kernel implementation"),
         (Some(dep.kernel_factory), "the account factory"),
         (dep.kernel_factory_staker, "the account factory's staker"),
     ];
+    // the hybrid experiment's signer, where the deployments file names one
+    #[cfg(feature = "hybrid-experimental")]
+    modules.push((
+        dep.other.get(crate::hybrid::Scheme::Leansphincs.signer_key()).and_then(|v| v.as_str()).and_then(|s| s.parse().ok()),
+        "the hybrid permission signer: the agent could swap its own keys",
+    ));
     // earlier instances keep the keys of the accounts and permissions not moved yet
     for (name, why) in [
         ("p256Validator", "an earlier root validator: the agent could replace the owner key"),
@@ -172,6 +173,7 @@ pub fn account_material(
     };
     // The hybrid experiment: the signer's entry is the pair's, with the second key's
     // proof that it can sign (`crate::hybrid`). The proof names the account.
+    #[cfg(feature = "hybrid-experimental")]
     let permission_data = match &cfg.second_key {
         None => permission_data,
         Some(spec) => {
@@ -1049,6 +1051,7 @@ impl Session {
     /// present root key alone, the last thing it does alone. The agent's
     /// permission moves after it by `permission rotate` with the agent's
     /// `secondKey`, signed by the owner's pair (step 5).
+    #[cfg(feature = "hybrid-experimental")]
     pub async fn owner_hybrid(&self, sponsored: bool) -> Result<Included> {
         let owner_second = self.cfg.owner_second_key.as_ref().context("the config names no `ownerSecondKey`")?;
         let recovery_second = self.cfg.recovery_second_key.as_ref().context(
@@ -1116,6 +1119,7 @@ impl Session {
     /// and made root, the owner's pair off. Signed by the owner's pair, so one
     /// key cannot undo the move. The agent moves back by `permission rotate`
     /// with a config without `secondKey`.
+    #[cfg(feature = "hybrid-experimental")]
     pub async fn owner_hybrid_back(&self, sponsored: bool) -> Result<Included> {
         let root_module = self.cfg.hybrid_validator(&self.dep)?.context("the config names no `ownerSecondKey`: the owner's pair signs the way back")?;
         if !self.root_is(root_module).await? {
@@ -1163,6 +1167,7 @@ impl Session {
     /// owner's hybrid validator, and takes the lost pair off: the lost pair off,
     /// the new pair installed (at Kernel's install nonce), made root. Signed by
     /// the recovery pair as root.
+    #[cfg(feature = "hybrid-experimental")]
     pub async fn owner_hybrid_handover(&self, sponsored: bool) -> Result<Included> {
         let owner_second = self.cfg.owner_second_key.as_ref().context("the config names no `ownerSecondKey`: the new device's second key")?;
         let root_module = self.cfg.hybrid_validator(&self.dep)?.context("no owner validator")?;
@@ -1315,7 +1320,10 @@ impl Session {
     }
 
     pub async fn recover(&self, sponsored: bool) -> Result<Included> {
+        #[cfg(not(feature = "hybrid-experimental"))]
+        let validator = self.recovery_validator()?;
         // the hybrid experiment: the recovery pair, once it is installed
+        #[cfg(feature = "hybrid-experimental")]
         let validator = match self.hybrid_recovery_in_use().await? {
             Some(module) => module,
             None => self.recovery_validator()?,
@@ -1427,7 +1435,10 @@ impl Session {
             writeln!(out, "  WITHDRAWN       {why}: the owner moves the mandate off this signer (`permission rotate`); until then the agent's operations are refused here")?;
         }
         // signer key
+        #[cfg(not(feature = "hybrid-experimental"))]
+        let on_key = IP256SignerView::new(pc.signer, self.provider.clone()).publicKeys(id32, self.account).call().await?;
         // the hybrid experiment's signer keeps the P-256 key with the hash of the second
+        #[cfg(feature = "hybrid-experimental")]
         let (on_key, on_second) = match &self.cfg.second_key {
             None => (IP256SignerView::new(pc.signer, self.provider.clone()).publicKeys(id32, self.account).call().await?, None),
             Some(_) => {
@@ -1450,6 +1461,7 @@ impl Session {
             writeln!(out, "{}agent key       chain:  {}", mark(false), key_text(&on_key, "                  "))?;
             writeln!(out, "                  config: {}", key_text(&cfg_key, "                  "))?;
         }
+        #[cfg(feature = "hybrid-experimental")]
         if let (Some(on_second), Some(spec)) = (on_second, &self.cfg.second_key) {
             let cfg_second = alloy::primitives::keccak256(crate::hybrid::SecondKey::open(spec)?.public_key()?);
             if on_second == cfg_second {
@@ -1619,14 +1631,9 @@ impl Session {
             .collect()
     }
 
-    /// Before a root operation: the key about to sign must be the one the
-    /// account's root validator holds, read from the chain. A config that
-    /// still names a retired owner, or the wrong device in the port, is
-    /// refused here instead of by the EntryPoint after the fact. A root
-    /// validator that is not one of ours (a WebAuthn or ECDSA validator)
-    /// has no key we know how to read, so the check steps aside.
     /// The hybrid recovery validator, when the config names a recovery second
     /// key and that validator is installed on the account.
+    #[cfg(feature = "hybrid-experimental")]
     async fn hybrid_recovery_in_use(&self) -> Result<Option<Address>> {
         match self.cfg.hybrid_recovery_validator(&self.dep)? {
             Some(module) if self.is_installed(module).await? => Ok(Some(module)),
@@ -1636,6 +1643,7 @@ impl Session {
 
     /// The keys a hybrid module holds for the account against the config's: the
     /// P-256 half and the second key's hash, before anything is signed.
+    #[cfg(feature = "hybrid-experimental")]
     async fn check_hybrid_keys(
         &self,
         module: Address,
@@ -1660,11 +1668,18 @@ impl Session {
     }
 
     /// Whether the account's root is the validator module `module`.
+    #[cfg(feature = "hybrid-experimental")]
     async fn root_is(&self, module: Address) -> Result<bool> {
         let root = IKernel::new(self.account, self.provider.clone()).rootValidator().call().await?;
         Ok(root[0] == 0x01 && Address::from_slice(&root[1..21]) == module)
     }
 
+    /// Before a root operation: the key about to sign must be the one the
+    /// account's root validator holds, read from the chain. A config that
+    /// still names a retired owner, or the wrong device in the port, is
+    /// refused here instead of by the EntryPoint after the fact. A root
+    /// validator that is not one of ours (a WebAuthn or ECDSA validator)
+    /// has no key we know how to read, so the check steps aside.
     async fn check_root_key(&self, signer: &dyn hw_signer::HardwareSigner) -> Result<()> {
         let kernel = IKernel::new(self.account, self.provider.clone());
         let root = kernel.rootValidator().call().await?;
@@ -1673,24 +1688,27 @@ impl Session {
             return Ok(());
         }
         let validator = Address::from_slice(&root[1..21]);
-        // the hybrid experiment's root after `owner recover`: the recovery pair
-        if self.cfg.hybrid_recovery_validator(&self.dep).ok().flatten() == Some(validator) {
-            return self.check_hybrid_keys(validator, &signer.public_key()?, self.cfg.recovery_second_key.as_ref(), "recovery").await;
-        }
-        // the hybrid experiment's root: the P-256 half is compared here, the second key's hash where it signs
-        if self.cfg.hybrid_validator(&self.dep).ok().flatten() == Some(validator) {
-            let keys = crate::abi::IHybridValidatorView::new(validator, self.provider.clone()).keys(self.account).call().await?;
-            let ours = signer.public_key()?;
-            if keys.x.0 != ours.x || keys.y.0 != ours.y {
-                bail!("the P-256 key about to sign is not the one the account's hybrid root holds ({validator})\n  about to sign: {}", key_text(&ours, "    "));
+        #[cfg(feature = "hybrid-experimental")]
+        {
+            // the hybrid experiment's root after `owner recover`: the recovery pair
+            if self.cfg.hybrid_recovery_validator(&self.dep).ok().flatten() == Some(validator) {
+                return self.check_hybrid_keys(validator, &signer.public_key()?, self.cfg.recovery_second_key.as_ref(), "recovery").await;
             }
-            if let Some(spec) = &self.cfg.owner_second_key {
-                let ours = alloy::primitives::keccak256(crate::hybrid::SecondKey::open(spec)?.public_key()?);
-                if keys.second != ours {
-                    bail!("the config's owner second key is not the one the account's hybrid root holds: its hash is {ours}, the root holds {}", keys.second);
+            // the hybrid experiment's root: the P-256 half is compared here, the second key's hash where it signs
+            if self.cfg.hybrid_validator(&self.dep).ok().flatten() == Some(validator) {
+                let keys = crate::abi::IHybridValidatorView::new(validator, self.provider.clone()).keys(self.account).call().await?;
+                let ours = signer.public_key()?;
+                if keys.x.0 != ours.x || keys.y.0 != ours.y {
+                    bail!("the P-256 key about to sign is not the one the account's hybrid root holds ({validator})\n  about to sign: {}", key_text(&ours, "    "));
                 }
+                if let Some(spec) = &self.cfg.owner_second_key {
+                    let ours = alloy::primitives::keccak256(crate::hybrid::SecondKey::open(spec)?.public_key()?);
+                    if keys.second != ours {
+                        bail!("the config's owner second key is not the one the account's hybrid root holds: its hash is {ours}, the root holds {}", keys.second);
+                    }
+                }
+                return Ok(());
             }
-            return Ok(());
         }
         if !self.known_validators().contains(&validator) {
             eprintln!("root validator {validator} is not one of this repository's P-256 validators; skipping the root-key check");
@@ -1742,6 +1760,8 @@ impl Session {
     /// from the chain, so a wrong recovery file is refused before its
     /// passphrase is typed.
     async fn check_recovery_key(&self, ours: &hw_signer::PublicKey) -> Result<()> {
+        // the hybrid experiment: the recovery pair, once it is installed
+        #[cfg(feature = "hybrid-experimental")]
         if let Some(module) = self.hybrid_recovery_in_use().await? {
             return self.check_hybrid_keys(module, ours, self.cfg.recovery_second_key.as_ref(), "recovery").await;
         }
@@ -1771,20 +1791,21 @@ impl Session {
         // which key that is: what the owner compares with a phone's screen before a key is
         // deleted there (docs/MOBILE_OWNER_DESIGN.md §5.4)
         let validator = Address::from_slice(&root[1..21]);
-        if root[0] == 0x01 && self.known_validators().contains(&validator) {
-            let k = IP256ValidatorView::new(validator, self.provider.clone()).publicKeys(self.account).call().await?;
-            let key = hw_signer::PublicKey { x: k.x.0, y: k.y.0 };
-            println!("root key:       {}", key_text(&key, "                "));
-        } else if root[0] == 0x01
-            && [self.cfg.hybrid_validator(&self.dep)?, self.cfg.hybrid_recovery_validator(&self.dep)?].contains(&Some(validator))
-        {
+        match root[0] {
+            0x01 if self.known_validators().contains(&validator) => {
+                let k = IP256ValidatorView::new(validator, self.provider.clone()).publicKeys(self.account).call().await?;
+                let key = hw_signer::PublicKey { x: k.x.0, y: k.y.0 };
+                println!("root key:       {}", key_text(&key, "                "));
+            }
             // the hybrid experiment's root: a pair, the P-256 key and the second key's hash
-            let keys = crate::abi::IHybridValidatorView::new(validator, self.provider.clone()).keys(self.account).call().await?;
-            let key = hw_signer::PublicKey { x: keys.x.0, y: keys.y.0 };
-            println!("root key:       a pair (the hybrid experiment): {}", key_text(&key, "                "));
-            println!("root second:    the key whose hash is {}", keys.second);
-        } else {
-            println!("root key:       not readable here (the root validator is not one of this repository's P-256 validators)");
+            #[cfg(feature = "hybrid-experimental")]
+            0x01 if [self.cfg.hybrid_validator(&self.dep)?, self.cfg.hybrid_recovery_validator(&self.dep)?].contains(&Some(validator)) => {
+                let keys = crate::abi::IHybridValidatorView::new(validator, self.provider.clone()).keys(self.account).call().await?;
+                let key = hw_signer::PublicKey { x: keys.x.0, y: keys.y.0 };
+                println!("root key:       a pair (the hybrid experiment): {}", key_text(&key, "                "));
+                println!("root second:    the key whose hash is {}", keys.second);
+            }
+            _ => println!("root key:       not readable here (the root validator is not one of this repository's P-256 validators)"),
         }
         match self.dep.p256_recovery_validator {
             Some(v) => {
@@ -1808,6 +1829,7 @@ impl Session {
             None => println!("recovery:       (no p256RecoveryValidator in deployments)"),
         }
         // the hybrid experiment's recovery pair, when the config names a recovery second key
+        #[cfg(feature = "hybrid-experimental")]
         if let Some(v) = self.cfg.hybrid_recovery_validator(&self.dep)? {
             let vid = kernel::validator_id(v);
             let installed = self.is_installed(v).await?;
@@ -2430,6 +2452,10 @@ impl Session {
         let key = match sign_as {
             SignAs::Owner | SignAs::RecoveryAsRoot => kernel::root_nonce_key(),
             SignAs::Agent => kernel::permission_nonce_key(self.cfg.permission_id()?),
+            #[cfg(not(feature = "hybrid-experimental"))]
+            SignAs::Recovery => kernel::validator_nonce_key(self.recovery_validator()?),
+            // the hybrid experiment: the recovery pair, once it is installed
+            #[cfg(feature = "hybrid-experimental")]
             SignAs::Recovery => match self.hybrid_recovery_in_use().await? {
                 Some(module) => kernel::validator_nonce_key(module),
                 None => kernel::validator_nonce_key(self.recovery_validator()?),
@@ -2490,31 +2516,35 @@ impl Session {
         let verification_gas: u128 = if deployed { 300_000 } else { 1_500_000 };
         // The hybrid experiment: once the root is the owner's hybrid validator the owner signs with
         // both keys, and so does the recovery once its pair is installed or root
-        let owner_pair = match sign_as {
-            SignAs::Owner if deployed => match (&self.cfg.owner_second_key, self.cfg.hybrid_validator(&self.dep)?) {
-                (Some(spec), Some(module)) if self.root_is(module).await? => Some(spec),
-                _ => None,
-            },
-            SignAs::Recovery if deployed => match (&self.cfg.recovery_second_key, self.hybrid_recovery_in_use().await?) {
-                (Some(spec), Some(_)) => Some(spec),
-                _ => None,
-            },
-            SignAs::RecoveryAsRoot if deployed => {
-                match (&self.cfg.recovery_second_key, self.cfg.hybrid_recovery_validator(&self.dep)?) {
+        #[cfg(feature = "hybrid-experimental")]
+        let (owner_pair, verification_gas) = {
+            let owner_pair = match sign_as {
+                SignAs::Owner if deployed => match (&self.cfg.owner_second_key, self.cfg.hybrid_validator(&self.dep)?) {
                     (Some(spec), Some(module)) if self.root_is(module).await? => Some(spec),
                     _ => None,
+                },
+                SignAs::Recovery if deployed => match (&self.cfg.recovery_second_key, self.hybrid_recovery_in_use().await?) {
+                    (Some(spec), Some(_)) => Some(spec),
+                    _ => None,
+                },
+                SignAs::RecoveryAsRoot if deployed => {
+                    match (&self.cfg.recovery_second_key, self.cfg.hybrid_recovery_validator(&self.dep)?) {
+                        (Some(spec), Some(module)) if self.root_is(module).await? => Some(spec),
+                        _ => None,
+                    }
                 }
-            }
-            _ => None,
-        };
-        let verification_gas = match owner_pair {
-            Some(spec) => verification_gas.checked_add(spec.scheme.verification_gas()).context("verification gas")?,
-            None => verification_gas,
-        };
-        // the agent's second signature is checked in validation too
-        let verification_gas = match (&self.cfg.second_key, sign_as) {
-            (Some(second), SignAs::Agent) => verification_gas.checked_add(second.scheme.verification_gas()).context("verification gas")?,
-            _ => verification_gas,
+                _ => None,
+            };
+            let verification_gas = match owner_pair {
+                Some(spec) => verification_gas.checked_add(spec.scheme.verification_gas()).context("verification gas")?,
+                None => verification_gas,
+            };
+            // the agent's second signature is checked in validation too
+            let verification_gas = match (&self.cfg.second_key, sign_as) {
+                (Some(second), SignAs::Agent) => verification_gas.checked_add(second.scheme.verification_gas()).context("verification gas")?,
+                _ => verification_gas,
+            };
+            (owner_pair, verification_gas)
         };
         let call_gas = self.estimate_call_gas(&call_data, deployed).await?;
         eprintln!("gas limits:     verification {verification_gas}, call {call_gas}");
@@ -2568,6 +2598,7 @@ impl Session {
         };
         // The hybrid experiment: the agent's second key signs the same hash, and the
         // signer module takes both signatures or nothing.
+        #[cfg(feature = "hybrid-experimental")]
         let second = match (&self.cfg.second_key, sign_as, owner_pair) {
             (Some(spec), SignAs::Agent, _) | (_, SignAs::Owner | SignAs::Recovery | SignAs::RecoveryAsRoot, Some(spec)) => {
                 let key = crate::hybrid::SecondKey::open(spec)?;
@@ -2576,7 +2607,16 @@ impl Session {
             }
             _ => None,
         };
+        // a P-256 signature, the placeholder's or the operation's, is framed by the path alone
+        #[cfg(not(feature = "hybrid-experimental"))]
+        let frame = |sig: &hw_signer::Signature, _: Option<B256>| -> Result<Bytes> {
+            Ok(match sign_as {
+                SignAs::Agent => kernel::permission_signature_of(period, &[sig.r, sig.s].concat()),
+                SignAs::Owner | SignAs::Recovery | SignAs::RecoveryAsRoot => kernel::root_signature(sig),
+            })
+        };
         // `hash` is the operation's; without one the signature is a placeholder of the real one's length
+        #[cfg(feature = "hybrid-experimental")]
         let frame = |sig: &hw_signer::Signature, hash: Option<B256>| -> Result<Bytes> {
             Ok(match (sign_as, &second) {
                 (SignAs::Agent, Some((key, public))) => {
@@ -2606,17 +2646,15 @@ impl Session {
             // confirmation per operation. The placeholder's failed check may
             // cost less than a real one, hence the margin on verification.
             op.signature = frame(&PLACEHOLDER_SIGNATURE, None)?;
-            let (our_verification, _) = crate::bundler::split_gas(op.accountGasLimits);
             // the config's factor on preVerificationGas is for the agent's operations only:
             // the mandate's budget caps those, and nothing caps the owner's or the recovery key's
             let est = bundler.estimate(&mut op, matches!(sign_as, SignAs::Agent)).await?;
             let (verification, call) = crate::bundler::split_gas(op.accountGasLimits);
-            let mut verification = with_margin(verification, 12).context("the bundler's verificationGasLimit")?;
+            let verification = with_margin(verification, 12).context("the bundler's verificationGasLimit")?;
             // a pair's placeholder fails its P-256 half, so the bundler's simulation never ran
             // the second check: the CLI's own figure, which holds that check's gas, is the floor
-            if second.is_some() {
-                verification = verification.max(our_verification);
-            }
+            #[cfg(feature = "hybrid-experimental")]
+            let verification = if second.is_some() { verification.max(verification_gas) } else { verification };
             op.accountGasLimits = kernel::pack_gas(verification, call);
             eprintln!(
                 "bundler est.:   preVerification {}, verification {} (+20% margin), call {}",
@@ -3169,6 +3207,7 @@ mod forbidden_target_tests {
 
     /// The hybrid experiment's signer holds an agent's two keys: where the
     /// deployments file names one, no mandate may name it as a target.
+    #[cfg(feature = "hybrid-experimental")]
     #[test]
     fn the_hybrid_signer_is_no_target_of_a_mandate() {
         let account = "0x00000000000000000000000000000000000Acc01".to_lowercase().parse::<Address>().unwrap();

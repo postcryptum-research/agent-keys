@@ -6,10 +6,9 @@ experiment's name
 ([`deployments/`](deployments/README.md)) and in none of the project's
 deployments files; no regular build of a command or an app installs it:
 one test build of the CLI does, on a local chain and in that live run
-(["In the CLI"](#in-the-cli-an-agent-with-two-keys)). A regular build of the
-CLI compiles the experiment's code there and cannot reach it: it refuses a
-config that names a second key, and it refuses `owner hybrid`. Nothing here
-is audited.
+(["In the CLI"](#in-the-cli-an-agent-with-two-keys)). The experiment's code
+there is in no regular build of the CLI: what such a build keeps of it is
+the refusal of a config that names a second key. Nothing here is audited.
 It is the first step of what [`docs/POST_QUANTUM.md`](../../docs/POST_QUANTUM.md)
 promises: to begin with a hybrid, the present P-256 signature together with a
 second one, and to find out whether that is fit to be the project's
@@ -316,7 +315,12 @@ local-chain tests]`.
 
 - **Behind a build feature, `hybrid-experimental`, that no regular build
   has.** A build without it refuses a config that names a second key, at
-  once and with the reason `[V a_second_key_is_refused_by_a_regular_build]`.
+  once and with the reason `[V a_second_key_is_refused_by_a_regular_build]`;
+  that refusal is all it holds of the experiment: neither `owner hybrid`
+  nor `key second` is among its commands
+  `[V the_experiments_commands_are_not_in_a_regular_build]`, and the
+  experiment's code is not in its binary
+  `[V the_experiments_code_is_not_in_a_regular_build]`.
   The crates.io copy of the CLI does not carry the feature.
 - **The config names the second key:** `"secondKey": {"scheme":
   "leansphincs", "sealed": "<file>"}`, the file `key second` made (below),
