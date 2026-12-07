@@ -17,9 +17,10 @@ published as `agent-keys`, through `scripts/publish-crates.sh`
 ([`docs/RELEASES.md`](../../docs/RELEASES.md)).
 
 What the phone knows by itself is in `src/facts.rs` (design §6.7): the
-canonical `contracts/deployments/84532.json`, embedded with `include_str!`
-and parsed by `build.rs` so a broken file fails the build, and a small
-token table (USDC on Base Sepolia, with its EIP-712 domain). Features:
+canonical deployments files of Base Sepolia, Sepolia and Arc testnet
+(`contracts/deployments/<chainId>.json`), embedded with `include_str!` and
+parsed by `build.rs` so a broken file fails the build, and a small token
+table with each token's EIP-712 domain. Features:
 `ffi` is the `uniffi` surface for the apps (`src/ffi.rs`); `test-chains`
 adds the facts of the CLI's local anvil chain for development builds and
 marks the version `+test-chains` wherever it is shown — never ship it, and

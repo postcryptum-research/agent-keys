@@ -43,7 +43,7 @@ or #261 lets the agent go past its mandate.
 
 | # | Severity | Where | Summary | Issue | Fix | State |
 |---|---|---|---|---|---|---|
-| AK-2026-11-28-01 | Medium | Jinn example | A Safe without an ERC-8004 identity is handed over without the Kernel ever proving it can sign | #262 | #260 | fixed in the example (patch 0015, with B1 to B4 and the identity pair in 0016 to 0020), in review |
+| AK-2026-11-28-01 | Medium | Jinn example | A Safe without an ERC-8004 identity is handed over without the Kernel ever proving it can sign | #262 | #260 | fixed in the example (patch 0015, with B1 to B4 and the identity pair in 0016 to 0020; merged 2026-12-01) |
 
 ## The finding
 

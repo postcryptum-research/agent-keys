@@ -14,7 +14,7 @@ The idea on one page: `docs/HOW_IT_WORKS.md`. The design:
 
 | Where | What |
 |---|---|
-| `contracts/` | Foundry: the modules (`P256Validator`, `P256Signer`, `AgentPolicy`, `P256RecoveryValidator`, `WhitelistPaymaster`), their tests, `deployments/<chainId>.json` |
+| `contracts/` | Foundry: the modules (`P256Validator`, `P256Signer`, `AgentPolicy` with its `PolicyInstall`, `P256RecoveryValidator`, `WhitelistPaymaster`), the judges a mandate pins (`SafeShapes`, the venue decoders), their tests, `deployments/<chainId>.json` |
 | `signer/` | Rust workspace: `hw-signer` (the hardware backends) and `agent-signer` (the CLI) |
 | `mobile/` | `owner-core` (shared with the phone apps, outside the signer workspace), `android/`, `ios/` |
 | `examples/` | agent frameworks on top of the CLI |
