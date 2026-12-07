@@ -3387,9 +3387,8 @@ fn the_owner_moves_the_account_to_pairs() {
     assert!(!initialized(&chain.addr("p256Validator")), "the P-256 root holds nothing for the account");
     // the present recovery is off: left on, its one P-256 key alone would change the root
     assert!(!initialized(&chain.addr("p256RecoveryValidator")), "the P-256 recovery holds nothing for the account");
-    // Kernel keeps its right all the same: taken off is not "has no right" (MIGRATION.md). Off,
-    // it holds no key and validates nothing
-    assert!(may_change_root(&chain, &account, &chain.addr("p256RecoveryValidator")), "Kernel keeps the removed recovery's grant");
+    // and has no right: Kernel keeps a grant across an uninstall, so the grant is withdrawn too (#373)
+    assert!(!may_change_root(&chain, &account, &chain.addr("p256RecoveryValidator")), "the P-256 recovery's grant is withdrawn");
     // the recovery pair has its one right, to change the root
     let allowed = {
         let mut data = alloy::primitives::keccak256("isAllowedSelector(bytes21,bytes4)")[..4].to_vec();
@@ -3442,6 +3441,7 @@ fn the_owner_moves_the_account_to_pairs() {
     chain.ok(&["owner", "hybrid", "--back", "--agent", &cfg]);
     assert_eq!(root_of(&chain, &account), chain.addr("p256Validator").parse::<Address>().unwrap(), "the P-256 root is back");
     assert!(initialized(&chain.addr("p256Validator")) && initialized(&chain.addr("p256RecoveryValidator")));
+    assert!(may_change_root(&chain, &account, &chain.addr("p256RecoveryValidator")), "the way back's own grant");
     assert!(!initialized(&validator) && !initialized(&recovery_validator), "the pairs hold nothing for the account");
     // from here the owner's P-256 key alone signs, and the agent comes back to one key
     let back = config("back.json", false);
@@ -3458,9 +3458,7 @@ fn the_owner_moves_the_account_to_pairs() {
 /// The way back on an account that never had the P-256 recovery. `--back` before the move is
 /// refused, with nothing sent: without the refusal the owner's P-256 key alone would sign the
 /// batch on an account that never moved. After the move and back, the P-256 recovery has its
-/// one right from the way back's own grant: on the owner's pair test's account, which had that
-/// recovery before, Kernel kept the grant across its removal, and a way back without the grant
-/// could not be seen there.
+/// one right from the way back's own grant: the account never had one to keep.
 #[cfg(feature = "hybrid-experimental")]
 #[test]
 fn the_way_back_gives_the_p256_recovery_its_right() {
@@ -3509,6 +3507,142 @@ fn the_way_back_gives_the_p256_recovery_its_right() {
     chain.ok(&["owner", "hybrid", "--back", "--agent", &cfg]);
     assert_eq!(root_of(&chain, &account), p256_root.parse::<Address>().unwrap(), "the P-256 root is back");
     assert!(may_change_root(&chain, &account, &p256_recovery), "the P-256 recovery may change the root again");
+}
+
+/// Superseded P-256 validators on the account (#373). A redeploy keeps the earlier instances
+/// under their versioned names (`p256ValidatorV1`, `p256RecoveryValidatorV1`), and an account
+/// may still have them: the earlier recovery validator with its key and its grant of
+/// `changeRootValidator`, the earlier root validator with a key (`owner set-root` without
+/// `--retire` leaves one). Left on, the first changes the root with its one P-256 key and the
+/// second vouches for a message signed with its one key. `owner hybrid` takes each off in its
+/// one operation, the recovery's grant withdrawn as well: Kernel keeps a grant across an
+/// uninstall. The handover after `owner recover` (`--as-recovery`) does the same, for an
+/// account an earlier build moved with them left on; the way back reinstalls neither.
+#[cfg(feature = "hybrid-experimental")]
+#[test]
+fn owner_hybrid_takes_the_superseded_p256_validators_off_with_their_right() {
+    use p256::ecdsa::signature::hazmat::PrehashSigner;
+    let chain = chain_or_skip!("hybrid-superseded");
+    let (owner, agent, recovery, new_owner, old_owner, old_recovery) = (key(1), key(2), key(3), key(4), key(5), key(6));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let fixture: Value = serde_json::from_str(
+        &std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/hybrid-code.json")).unwrap(),
+    )
+    .unwrap();
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    let acct: Address = account.parse().unwrap();
+    let check = {
+        let code = hex::decode(fixture["leanSphincsCheckInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap();
+        chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string()
+    };
+    let (validator, recovery_validator, _) = hybrid_modules(&chain, &fixture, &check, "LeanSphincs");
+
+    // the earlier instances: the same code at other addresses, named as a redeploy names them
+    let (old_root, old_recovery_validator) = ("0x7000000000000000000000000000000000000017", "0x7000000000000000000000000000000000000018");
+    chain.rpc("anvil_setCode", json!([old_root, chain.code["contracts"]["p256Validator"]["code"]]));
+    chain.rpc("anvil_setCode", json!([old_recovery_validator, chain.code["contracts"]["p256RecoveryValidator"]["code"]]));
+    let dep_path = chain.dir.join("deployments.json");
+    let mut dep: Value = serde_json::from_str(&std::fs::read_to_string(&dep_path).unwrap()).unwrap();
+    dep["p256ValidatorV1"] = json!(old_root);
+    dep["p256RecoveryValidatorV1"] = json!(old_recovery_validator);
+    std::fs::write(&dep_path, dep.to_string()).unwrap();
+
+    let seed = |b: u8| format!("0x{}", format!("{b:02x}").repeat(32));
+    let config = |name: &str, owner_key: &Key, owner_seed: u8| {
+        let path = chain.config(
+            name,
+            &Cfg { account: Some(account.clone()), recovery: Some(&recovery), ..base_cfg(owner_key, &agent, &counter, until) },
+        );
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        v["ownerSecondKey"] = json!({"scheme": "leansphincs", "software": seed(owner_seed)});
+        v["recoverySecondKey"] = json!({"scheme": "leansphincs", "software": seed(0x7c)});
+        std::fs::write(&path, v.to_string()).unwrap();
+        path
+    };
+    let cfg = config("hybrid.json", &owner, 0x0e);
+    let initialized = |module: &str| {
+        let mut data = alloy::primitives::keccak256("isInitialized(address)")[..4].to_vec();
+        data.extend(acct.abi_encode());
+        chain.call(module, data)[31] == 1
+    };
+    let vid = |module: &str| {
+        let mut b = [0u8; 21];
+        b[0] = 0x01;
+        b[1..].copy_from_slice(module.parse::<Address>().unwrap().as_slice());
+        alloy::primitives::FixedBytes::<21>::from(b)
+    };
+    // Kernel's install nonce for `module`, as the CLI follows it
+    let install_nonce = |module: &str| -> u32 {
+        let current = U256::from_be_slice(&chain.call(&account, alloy::primitives::keccak256("currentNonce()")[..4].to_vec())).to::<u32>();
+        let mut data = alloy::primitives::keccak256("validationConfig(bytes21)")[..4].to_vec();
+        data.extend(B256::right_padding_from(vid(module).as_slice()));
+        let stored = U256::from_be_slice(&chain.call(&account, data)[..32]).to::<u32>();
+        if stored == current { current + 1 } else { current }
+    };
+    // the earlier validators installed by a root operation of `from`: the recovery with its one right
+    let install_earlier = |from: &str| {
+        let public = |k: &Key| hw_signer::PublicKey { x: k.x.parse::<B256>().unwrap().0, y: k.y.parse::<B256>().unwrap().0 };
+        let call = |data: Bytes| format!("{account}:0:{data}");
+        let recovery_install = owner_core::kernel::install_validator_call(vid(old_recovery_validator), &public(&old_recovery), install_nonce(old_recovery_validator));
+        let grant = owner_core::kernel::grant_change_root_call(vid(old_recovery_validator));
+        chain.ok(&["op", "batch", "--agent", from, "--root", "--call", &call(recovery_install), "--call", &call(grant)]);
+        let root_install = owner_core::kernel::install_validator_call(vid(old_root), &public(&old_owner), install_nonce(old_root));
+        chain.ok(&["op", "send", "--agent", from, "--root", "--target", &account, "--data", &root_install.to_string()]);
+    };
+    // whether the account vouches for a message signed by `k` alone on the validator `module` (ERC-1271)
+    let vouches = |module: &str, k: &Key| -> bool {
+        let hash = B256::repeat_byte(0x42);
+        let wrapped = owner_core::kernel::kernel_wrapped_hash(acct, 31337, hash);
+        let mut scalar = [0u8; 32];
+        scalar.copy_from_slice(&hex::decode(&k.scalar[2..]).unwrap());
+        let s: p256::ecdsa::Signature = SigningKey::from_bytes(&scalar.into()).unwrap().sign_prehash(&wrapped.0).unwrap();
+        let (r, s) = s.normalize_s().split_bytes();
+        let signature = [&[0x01u8][..], module.parse::<Address>().unwrap().as_slice(), r.as_slice(), s.as_slice()].concat();
+        let mut data = alloy::primitives::keccak256("isValidSignature(bytes32,bytes)")[..4].to_vec();
+        data.extend((hash, Bytes::from(signature)).abi_encode_params());
+        let body = json!({"jsonrpc": "2.0", "id": 1, "method": "eth_call", "params": [{"to": account, "data": Bytes::from(data).to_string()}, "latest"]});
+        let answer: Value = serde_json::from_str(&http_post(&chain.url, &body.to_string())).unwrap();
+        answer["result"].as_str().is_some_and(|r| r.starts_with("0x1626ba7e"))
+    };
+    let earlier_on = || {
+        initialized(old_root) || initialized(old_recovery_validator) || may_change_root(&chain, &account, old_recovery_validator)
+    };
+
+    // the account has the current P-256 recovery and the earlier validators, each with its key
+    chain.ok(&["owner", "add-recovery", "--agent", &cfg]);
+    install_earlier(&cfg);
+    assert!(initialized(old_root) && initialized(old_recovery_validator));
+    assert!(may_change_root(&chain, &account, old_recovery_validator), "the earlier recovery may change the root");
+    assert!(vouches(old_root, &old_owner), "one P-256 signature on the earlier root validator is vouched for");
+    assert!(!vouches(old_root, &agent), "and only its key's");
+
+    // the owner's one operation takes them off, the earlier recovery's right with it
+    chain.ok(&["owner", "hybrid", "--agent", &cfg]);
+    assert_eq!(root_of(&chain, &account), validator.parse::<Address>().unwrap(), "the root is the owner's pair");
+    assert!(!initialized(old_recovery_validator), "the earlier recovery holds nothing for the account");
+    assert!(!may_change_root(&chain, &account, old_recovery_validator), "and has no right: its grant is withdrawn");
+    assert!(!initialized(old_root), "the earlier root validator holds nothing for the account");
+    assert!(!vouches(old_root, &old_owner), "its one key is vouched for no more");
+    for current in [chain.addr("p256Validator"), chain.addr("p256RecoveryValidator")] {
+        assert!(!initialized(&current) && !may_change_root(&chain, &account, &current), "{current}");
+    }
+
+    // an account an earlier build moved has them still: the handover takes them off as well
+    install_earlier(&cfg);
+    assert!(earlier_on() && vouches(old_root, &old_owner));
+    chain.ok(&["owner", "recover", "--agent", &cfg]);
+    assert_eq!(root_of(&chain, &account), recovery_validator.parse::<Address>().unwrap(), "the recovery pair is root");
+    let fresh = config("new-device.json", &new_owner, 0x44);
+    chain.ok(&["owner", "hybrid", "--as-recovery", "--agent", &fresh]);
+    assert_eq!(root_of(&chain, &account), validator.parse::<Address>().unwrap(), "the owner's validator is root again");
+    assert!(!earlier_on() && !vouches(old_root, &old_owner), "the handover took the earlier validators off, with the right");
+
+    // the way back installs the current P-256 validators, and neither earlier one
+    chain.ok(&["owner", "hybrid", "--back", "--agent", &fresh]);
+    assert_eq!(root_of(&chain, &account), chain.addr("p256Validator").parse::<Address>().unwrap(), "the P-256 root is back");
+    assert!(may_change_root(&chain, &account, &chain.addr("p256RecoveryValidator")));
+    assert!(!earlier_on() && !vouches(old_root, &old_owner), "the earlier validators stay off");
 }
 
 /// The owner's pair lost (experimental/hybrid/MIGRATION.md, "Losing a key"): the recovery pair

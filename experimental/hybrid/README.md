@@ -427,11 +427,24 @@ the_owners_ml_dsa_key_in_the_enclave_moves_the_account]`.
   names it as `"ownerSecondKey"` or `"recoverySecondKey"`:
   `{"scheme": "mldsa65", "secureEnclave": "<label>"}`.
 - **`owner hybrid`: one operation of the present owner key**, steps 1 to 4
-  of [`MIGRATION.md`](MIGRATION.md): the recovery pair installed and given
-  its one right, the present recovery taken off, the owner's pair
-  installed and made root, the present root taken off. Each second key
-  first signs its module's install digest, and the module installs
-  nothing without it.
+  of [`MIGRATION.md`](MIGRATION.md). First the recovery pair is installed
+  and given its one right. Then every P-256 validator the deployments file
+  names is taken off: the current ones, and the earlier ones a redeploy
+  keeps as `p256ValidatorV1`, `p256RecoveryValidatorV1` and so on. Then the
+  owner's pair is installed and made root, and the present root is taken
+  off. Each second key first signs its module's install digest, and the
+  module installs nothing without it.
+- **Taken off means "has no right".** Kernel keeps a grant of
+  `changeRootValidator` after the validator is uninstalled, so `owner
+  hybrid` also withdraws every such grant it finds for those validators.
+  Left on, an earlier recovery validator would change the root with its
+  one P-256 key, and an earlier root validator would vouch for a message
+  signed with its one key `[V 2026-12-07,
+  owner_hybrid_takes_the_superseded_p256_validators_off_with_their_right]`.
+  The CLI cannot see a validator the deployments file does not name: Kernel
+  keeps no list of an account's validators. Such a validator stays on, and
+  the CLI cannot tell it is there
+  ([`MIGRATION.md`](MIGRATION.md#what-must-not-be-left-behind)).
 - **`permission rotate`, then, moves the agent** (step 5), and the owner's
   pair signs it. From the moment the root is the hybrid validator, every
   owner operation carries both signatures, and validation is given the gas
@@ -445,8 +458,10 @@ the_owners_ml_dsa_key_in_the_enclave_moves_the_account]`.
   recovery's second keys of the hash-based scheme, as seeds: the mechanism
   is the same whatever the scheme.
 
-Nine of its rules were broken on purpose and a test caught each: the
-present root left on; the present recovery left on; the hybrid root's
+Eleven of its rules were broken on purpose and a test caught each: the
+present root left on; the present recovery left on; the earlier P-256
+validators of the deployments file left on; their grant of
+`changeRootValidator` left in place; the hybrid root's
 second key not compared before signing; the recovery pair given no right; the validators'
 install digest without the account; an owner's operation signed by the
 P-256 key alone though the root is the pair; the pair used before the
@@ -467,10 +482,12 @@ is not the installed one is refused before anything is signed, and the
 lost owner's config moves nothing after. On the device the same with the
 recovery's and the new device's second keys as ML-DSA-65 keys in the
 Secure Enclave, in `the_owners_ml_dsa_key_in_the_enclave_moves_the_account`
-`[V 2026-12-06: run on an Apple M1, macOS 27.2.1]`. Four rules broken on purpose,
+`[V 2026-12-06: run on an Apple M1, macOS 27.2.1]`. Five rules broken on purpose,
 each caught: the recovery's operation under the P-256 recovery's nonce
 key; signed by its P-256 key alone; the handover without taking the lost
-pair off; the recovery pair's keys not compared before signing.
+pair off; the recovery pair's keys not compared before signing; the
+handover leaving on an earlier P-256 validator that an earlier build had
+left (`owner_hybrid_takes_the_superseded_p256_validators_off_with_their_right`).
 
 **A message signed for the account under a pair** `[V 2026-12-06,
 an_order_under_a_pair_is_settled_on_both_signatures]`: an order at a
@@ -490,7 +507,10 @@ the recovery key back to the P-256 validators in the same order (the P-256
 recovery with its one right, the recovery pair off, the P-256 root
 installed at Kernel's install nonce and made root, the owner's pair off);
 `permission add` from a config without `secondKey` brings the agent back
-to one key. Two rules broken on purpose, each caught: the owner's pair, or
+to one key. It installs the current P-256 validators only, and the earlier
+ones stay off
+(`owner_hybrid_takes_the_superseded_p256_validators_off_with_their_right`).
+Two rules broken on purpose, each caught: the owner's pair, or
 the recovery pair, left on. On an account that never had the P-256
 recovery (`the_way_back_gives_the_p256_recovery_its_right`), `--back`
 before the move is refused with nothing sent, and after the move and back
