@@ -115,6 +115,15 @@ tx [`0x785332105fd8085d50e542ff9f677eba964399bbc0d71333ddd71fed03e669bb`](https:
   ElizaOS agent also pays for APIs with x402
   (tx [`0x344e94449df0a5fbb363136b8de4f02f4b78850992e7fc16352aaa10d46f1757`](https://sepolia.basescan.org/tx/0x344e94449df0a5fbb363136b8de4f02f4b78850992e7fc16352aaa10d46f1757);
   see [Examples](../README.md#examples)).
+- Post-quantum, as an experiment — on Base Sepolia an account was moved
+  from P-256 to pairs of P-256 and a second scheme: the owner's and the
+  recovery's second keys ML-DSA-65 keys in a Secure Enclave, the agent's a
+  hash-based key sealed to it; the agent then acted with both signatures
+  under its mandate
+  (tx [`0x25e5f79ab715c5adacffbb1b405f1694e24b76dfcb72c35b0fcd8e6294fbccfe`](https://sepolia.basescan.org/tx/0x25e5f79ab715c5adacffbb1b405f1694e24b76dfcb72c35b0fcd8e6294fbccfe)).
+  In no regular build, on no mainnet, not audited:
+  [`docs/POST_QUANTUM.md`](POST_QUANTUM.md),
+  [`experimental/hybrid/deployments/`](../experimental/hybrid/deployments/README.md#the-live-run-on-base-sepolia-2026-12-07).
 
 ## Backends
 

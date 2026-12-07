@@ -1,10 +1,10 @@
 # The hybrid test: P-256 and one more signature
 
 **An experiment.** It is on no mainnet. On Base Sepolia its modules are
-deployed for a live run, recorded under its own name
+deployed and an account ran on them, recorded under the experiment's name
 ([`deployments/`](deployments/README.md)) and in none of the project's
 deployments files; no regular build of a command or an app installs it:
-one test build of the CLI does, on a local chain
+one test build of the CLI does, on a local chain and in that live run
 (["In the CLI"](#in-the-cli-an-agent-with-two-keys)). Nothing here is audited.
 It is the first step of what [`docs/POST_QUANTUM.md`](../../docs/POST_QUANTUM.md)
 promises: to begin with a hybrid, the present P-256 signature together with a
@@ -38,7 +38,7 @@ of an audit (house rules 3 and 9). The contracts here are none of that.
 | `test/LeanSphincsSigner.sol` | the tests' own signer of the hash-based scheme, run inside the EVM; test code, held to the specification's known answers |
 | `signer/` | **a signer of the hash-based scheme outside the EVM**, in Rust: key generation and signing, held to the same known answers; `test/vectors/leansphincs/` is a key and a signature it made |
 | `script/DeployHybrid.s.sol`, [`deployments/`](deployments/README.md) | **the deployment for a live run on a test network**: the owner's and the recovery's validators over ML-DSA-65 (its verifier deployed from `third_party/eth-act-ml-dsa-fv` as it is), the agent's signer over the hash-based scheme; the record per chain. Installed by no regular build of a tool |
-| outside this folder: `signer/crates/agent-signer`, the feature `hybrid-experimental` | **the CLI signs as an agent with two keys**, on a local chain, in a test build ([below](#in-the-cli-an-agent-with-two-keys)) |
+| outside this folder: `signer/crates/agent-signer`, the feature `hybrid-experimental` | **the CLI moves an account to pairs and back, and signs as its owner, its recovery and its agent with two keys**, in a test build: on a local chain, and once on Base Sepolia ([below](#in-the-cli-an-agent-with-two-keys)) |
 
 ## The mechanism
 
@@ -203,6 +203,13 @@ test_split_theOwnerOnMlDsa65AndTheAgentOnTheHashBasedScheme]`.
 | Moving the account of three keys, one operation | 8,317,465 gas |
 | An owner's operation | 3,816,853 gas |
 | An agent's operation under its mandate | 527,814 gas |
+
+On Base Sepolia, in the live run of this split `[V 2026-12-07]`: one check
+of the second signature costs about 3,548,600 gas for ML-DSA-65 and about
+191,500 for the hash-based scheme, and its key and signature in calldata
+about 85,000 and 125,100 more; the owner's move took 7,592,240 gas, the
+agent's move signed by the owner's pair 4,392,882, and an agent's operation
+with its pair 489,556 ([`deployments/`](deployments/README.md#the-live-run-on-base-sepolia-2026-12-07)).
 
 - **The dear check falls on the key that signs seldom**, and the cheap one
   on the key that signs every operation.
@@ -526,11 +533,9 @@ already bounds.
 
 ## Not built, not measured
 
-- **A key store in the flow.** The one signature from a hardware key store
-  is of a test message, made by a small program. No key store signs an
-  operation here, the pair's two keys were not made in one, and a second
-  key is held by a tool only in a test build of the CLI, as a seed in its
-  config.
+- **A key store beyond one.** The owner's and the recovery's ML-DSA-65
+  keys are made and held by an Apple Secure Enclave and sign operations, on
+  a local chain and in the live run; no other key store was tried for them.
 - **Where the hash-based key is kept, beyond one chip.** We know of no
   secure chip that signs this scheme, so the seed is a program's secret,
   sealed to the machine's chip while it rests. Sealing is built for an
@@ -550,12 +555,15 @@ already bounds.
 - An account created on the hybrid from its first moment: as built, an
   account is created as today and then moved ([`MIGRATION.md`](MIGRATION.md)).
 - **A live bundler.** The rule checker's verdict is above; no bundler was
-  sent an operation. What a public bundler allows an operation to use in
+  sent an operation, and in the live run each operation went to the
+  EntryPoint from the project's gas wallet. What a public bundler allows an operation to use in
   validation is its own setting and is not known here.
-- Messages signed under a permission (x402 authorizations, orders): they are
-  checked inside other parties' transactions, so the cost of a second check
-  falls on them.
+- Messages signed under a pair, on a live network (x402 authorizations,
+  orders): built and tested on a local chain
+  (["In the CLI"](#in-the-cli-an-agent-with-two-keys)). The party that checks
+  one pays the second check, whose cost on Base Sepolia is above; no live
+  venue or facilitator was sent one.
 - The tools, beyond a test build of the CLI (the agent's pair, the owner's
-  and the recovery's pairs, the migration in two operations): the
-  recovery's own operations with its pair, and the phone's review, which
-  does not know these modules and refuses them.
+  and the recovery's pairs, the migration in two operations, the recovery's
+  own operations, the way back): the move on to another scheme, and the
+  phone's review, which does not know these modules and refuses them.
