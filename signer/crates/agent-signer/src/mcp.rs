@@ -539,8 +539,8 @@ fn not_public(ip: IpAddr) -> Option<&'static str> {
                 Some("loopback")
             } else if v6.is_unspecified() {
                 Some("unspecified")
-            } else if let Some(v4) = v6.to_ipv4() {
-                // mapped (::ffff:a.b.c.d) and the old compatible form (::a.b.c.d)
+            } else if let Some(v4) = v6.to_ipv4().or_else(|| embedded_v4(v6)) {
+                // mapped (::ffff:a.b.c.d), the old compatible form (::a.b.c.d), NAT64 and 6to4
                 not_public(IpAddr::V4(v4))
             } else if v6.is_unique_local() {
                 Some("private")
@@ -552,6 +552,21 @@ fn not_public(ip: IpAddr) -> Option<&'static str> {
                 None
             }
         }
+    }
+}
+
+/// The IPv4 address an IPv6 address carries on its way to an IPv4 host: the
+/// NAT64 prefix `64:ff9b::/96` (a gateway on the host's network connects to
+/// the IPv4 address in its last 32 bits) and 6to4 `2002::/16` (the IPv4
+/// address in bits 16 to 48).
+fn embedded_v4(v6: std::net::Ipv6Addr) -> Option<std::net::Ipv4Addr> {
+    let o = v6.octets();
+    if o[..12] == [0, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0] {
+        Some(std::net::Ipv4Addr::new(o[12], o[13], o[14], o[15]))
+    } else if o[..2] == [0x20, 0x02] {
+        Some(std::net::Ipv4Addr::new(o[2], o[3], o[4], o[5]))
+    } else {
+        None
     }
 }
 
