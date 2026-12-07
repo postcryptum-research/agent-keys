@@ -129,9 +129,75 @@ operation that went through was sent by a build of `master` at
 `3f215d1d62f05ed7747261e9c8df31c792386943` with that fix, commit
 `d0d283e16a277b101fd689240c799adeb9c2a569`.
 
-Not tried yet: an owner's operation through a bundler, whose ML-DSA-65
-check asks about 4.5 million gas of validation, more than most
-operations; what a public bundler allows there is its own setting.
+An owner's operation went the same way the same day, its ML-DSA-65 check
+about 4.5 million gas of validation: an operation of the owner's pair that
+changes no rights (the demo counter from 13 to 14, through the root path),
+delivered by Pimlico and included `[V 2026-12-07]`: transaction
+[`0x2ea4cbc1171228d8b08c71561e92b1bbbe86c8ac83fe9764bfd5dab335cb65e2`](https://sepolia.basescan.org/tx/0x2ea4cbc1171228d8b08c71561e92b1bbbe86c8ac83fe9764bfd5dab335cb65e2),
+block 68586388 at 10:25:46 UTC, sent by the bundler's address
+`0x4337ee1378d86aef8f8572275df3af8f9425dcb7`, the operation a success with
+3,708,631 gas. The bundler's own estimate for the placeholder was 111,024;
+the CLI sent 4,500,000, its own figure for a pair over ML-DSA-65, and the
+bundler took it. Other bundlers' limits were not tried.
+
+## Arc testnet (5042002), 2026-12-07
+
+Deployed by the same script from the same commit,
+`e3beb3ff3d202e68edea73bc593bfc529c638f15`, from the gas wallet
+`0x52370eE170c0E2767B32687166791973a0dE7966`, in blocks 76063725 to
+76063740 (2026-12-07, from 10:23:16 UTC), gas paid in USDC, Arc's gas
+token. Record: [`5042002.json`](5042002.json).
+
+| Contract | Address | Transaction | Runtime code hash on chain |
+|---|---|---|---|
+| ML-DSA-65 verifier | [`0x0A99582559fd1a13F1910687Dd102cF4C50a6EEE`](https://explorer.testnet.arc.io/address/0x0A99582559fd1a13F1910687Dd102cF4C50a6EEE) | [`0x81fc6de9f983ce448f03f0ead240f70733b848b28e09b046c0f7dfc18dd8b925`](https://explorer.testnet.arc.io/tx/0x81fc6de9f983ce448f03f0ead240f70733b848b28e09b046c0f7dfc18dd8b925) | `0x09e363e311b1564a9d96d288992b9c6e80e17b89dea8665e47f4fa9764fbe802` |
+| `MlDsa65Check` | [`0x118173028162C1b7c6Bf8488bd5dA2abd7c30F9D`](https://explorer.testnet.arc.io/address/0x118173028162C1b7c6Bf8488bd5dA2abd7c30F9D) | [`0x33f73659151a01c0474d88432c16e7127c3c9572f50e4590767abbeba67e3c0f`](https://explorer.testnet.arc.io/tx/0x33f73659151a01c0474d88432c16e7127c3c9572f50e4590767abbeba67e3c0f) | `0xac14981a6ba21cf7871c71070aff2a81a2df6c6ca85c4a7e9492f35723247aa8` |
+| `LeanSphincsCheck` | [`0x131b5551c81e9B3E89E9ACE30A5B3D45144E3e42`](https://explorer.testnet.arc.io/address/0x131b5551c81e9B3E89E9ACE30A5B3D45144E3e42) | [`0x443c8ee3420076fda14bd442f4272bb412b10d15688a9ebc901e55ca1a7a29c5`](https://explorer.testnet.arc.io/tx/0x443c8ee3420076fda14bd442f4272bb412b10d15688a9ebc901e55ca1a7a29c5) | `0xa860cf7c49b80e445b3a3c7db9c04008b3b7e1cfac6b3d6487d8581ffc92f20e` |
+| `HybridValidator` (the owner) | [`0xE16adc7777B7C2a0d35033bd3504C028AB28EE8b`](https://explorer.testnet.arc.io/address/0xE16adc7777B7C2a0d35033bd3504C028AB28EE8b) | [`0x1846994642f965905378845508fe5dd27d2eabf3a46582e309b212bbfc30371c`](https://explorer.testnet.arc.io/tx/0x1846994642f965905378845508fe5dd27d2eabf3a46582e309b212bbfc30371c) | `0x0a3217190296e3b418fc2b73c48535e5a71acd44a10aa379677652d042c8d400` |
+| `HybridRecoveryValidator` | [`0xab217B10Fb8800Aa709fEECa19341eDF41853018`](https://explorer.testnet.arc.io/address/0xab217B10Fb8800Aa709fEECa19341eDF41853018) | [`0x3e77c7a730f778bef906f8aade6ae3bcfa588fa1a6d1164d3f7674ff36f3d1d3`](https://explorer.testnet.arc.io/tx/0x3e77c7a730f778bef906f8aade6ae3bcfa588fa1a6d1164d3f7674ff36f3d1d3) | `0xd49afc91fbb3511cc496f5596d6c3dbfd8c2a572d2b4e9032a4ab84fd03340f7` |
+| `HybridSigner` (the agent) | [`0x5FBdd09E1eF1dcF051640Ce88B08B067E235e234`](https://explorer.testnet.arc.io/address/0x5FBdd09E1eF1dcF051640Ce88B08B067E235e234) | [`0xeb56fae868759d82055e4b376da8b924209003733057898f449ad70fadd1d867`](https://explorer.testnet.arc.io/tx/0xeb56fae868759d82055e4b376da8b924209003733057898f449ad70fadd1d867) | `0xdac6ded7474e519f1e6b9b11b4466d8ff79bf7a1af928330ca5d3c6347070dda` |
+
+The verifier's code hash is the file's, as on Base Sepolia. The modules'
+hashes differ from Base Sepolia's: each holds its check's address in its
+code, and the checks are at other addresses here. What was checked on chain
+`[V 2026-12-07, over https://arc-testnet.drpc.org]`: every transaction
+succeeded; the wiring is as on Base Sepolia; and on Arc's EVM
+`MlDsa65Check.verify` accepts the hardware key store's ML-DSA-65 signature
+of `test/vectors/mldsa65-device` and `LeanSphincsCheck.verify` the
+hash-based one, each refusing it for another message, at the same gas as
+on Base Sepolia (3,654,562 and 337,677, estimated as transactions).
+
+## The live run on Arc testnet, 2026-12-07
+
+The same steps as on Base Sepolia, from 10:23 to 10:25 UTC, with the same
+keys in the same Secure Enclave `[V 2026-12-07: run on an Apple M1, macOS
+27.2.1]`, and a mandate of USDC payments to one listed payee, with Arc's
+native USDC counted in the same budget (`nativeFace`). The account's
+address differs from the Base Sepolia run's, since an account's address
+also depends on the mandate it is created with. The CLI was a build of
+`d0d283e16a277b101fd689240c799adeb9c2a569` (the fix of #360) with
+`secure-enclave,hybrid-experimental`; each operation went to the
+EntryPoint from the gas wallet, the account paying its gas in USDC.
+
+- **The account:** [`0xAB002fbec211F6D91a51Dc5C296908E9c97CB167`](https://explorer.testnet.arc.io/address/0xAB002fbec211F6D91a51Dc5C296908E9c97CB167).
+
+| Step | Signed by | Transaction | Gas of the transaction | Gas of the operation |
+|---|---|---|---|---|
+| the account funded with 3 USDC | the gas wallet | [`0xa3ea7a033c6eeabb00933660a4b9620781894529d146092c3ce589cab7f6b899`](https://explorer.testnet.arc.io/tx/0xa3ea7a033c6eeabb00933660a4b9620781894529d146092c3ce589cab7f6b899) | 21,000 | |
+| `demo`: the account created by the agent's first operation, as today | the agent's P-256 key | [`0x7ad24db6ee3c3a69e73ea104e01da143b6c80a34839919c0201999bffdab4a3a`](https://explorer.testnet.arc.io/tx/0x7ad24db6ee3c3a69e73ea104e01da143b6c80a34839919c0201999bffdab4a3a) | 871,139 | 938,572 |
+| `owner add-recovery` | the owner's P-256 key | [`0x61c08c8b7aee8eb527e1082ecce13dff7d8df7f333c6209de8c7376d48cfa65c`](https://explorer.testnet.arc.io/tx/0x61c08c8b7aee8eb527e1082ecce13dff7d8df7f333c6209de8c7376d48cfa65c) | 247,465 | 303,600 |
+| `owner hybrid`: the owner's and the recovery key moved to pairs | the owner's P-256 key, alone for the last time | [`0x9a5fa04898beff6d1ad3ac650c28889b8f8cc5fb325b990b48f6d98f8053ae6e`](https://explorer.testnet.arc.io/tx/0x9a5fa04898beff6d1ad3ac650c28889b8f8cc5fb325b990b48f6d98f8053ae6e) | 7,591,171 | 7,766,187 |
+| `permission rotate`: the payments mandate moved to the agent's pair | the owner's pair: P-256 and ML-DSA-65 | [`0x1062ae8522b1e657130ae2f97aeb8451f2bd7a152e28519b875a0fdd3f726099`](https://explorer.testnet.arc.io/tx/0x1062ae8522b1e657130ae2f97aeb8451f2bd7a152e28519b875a0fdd3f726099) | 4,562,118 | 4,466,027 |
+| the agent pays 0.25 USDC to the listed payee | the agent's pair: P-256 and the hash-based scheme | [`0xd34e69f39a1f810fe2aaf55539ff4881dc53f7e3fd7c765e6e4aac01bcf09cab`](https://explorer.testnet.arc.io/tx/0xd34e69f39a1f810fe2aaf55539ff4881dc53f7e3fd7c765e6e4aac01bcf09cab) | 547,277 | 488,645 |
+
+What was checked on chain `[V 2026-12-07, over https://arc-testnet.drpc.org]`:
+every transaction succeeded and was sent by the gas wallet; each
+operation's `UserOperationEvent` says it succeeded; the payment's USDC
+`Transfer` is 250,000 (0.25 USDC) from the account to
+`0x52370eE170c0E2767B32687166791973a0dE7966`; the account's root is
+`HybridValidator` `0xE16adc7777B7C2a0d35033bd3504C028AB28EE8b`; and
+`owner status` read the root pair's keys and the recovery pair, installed
+and allowed to take the root.
 
 No regular build of a tool installs these modules; the CLI's
 `hybrid-experimental` build does, from a deployments file that names them.

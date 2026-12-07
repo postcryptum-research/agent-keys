@@ -214,7 +214,7 @@ A pair is two keys, and two keys are two ways to lose access.
   `owner hybrid` (steps 1 to 4, signed by the present owner key) and then
   `permission rotate` (step 5, signed by the owner's pair), in the order of
   the table, as ["If it is split"](#if-it-is-split-into-several-operations)
-  allows. It ran once on Base Sepolia
+  allows. It ran on Base Sepolia and on Arc testnet
   ([`deployments/`](deployments/README.md#the-live-run-on-base-sepolia-2026-12-07)).
   No regular build does, and the phone's review does not know these
   modules and refuses them. `HybridMigration` remains the statement of the
