@@ -2606,11 +2606,18 @@ impl Session {
             // confirmation per operation. The placeholder's failed check may
             // cost less than a real one, hence the margin on verification.
             op.signature = frame(&PLACEHOLDER_SIGNATURE, None)?;
+            let (our_verification, _) = crate::bundler::split_gas(op.accountGasLimits);
             // the config's factor on preVerificationGas is for the agent's operations only:
             // the mandate's budget caps those, and nothing caps the owner's or the recovery key's
             let est = bundler.estimate(&mut op, matches!(sign_as, SignAs::Agent)).await?;
             let (verification, call) = crate::bundler::split_gas(op.accountGasLimits);
-            op.accountGasLimits = kernel::pack_gas(with_margin(verification, 12).context("the bundler's verificationGasLimit")?, call);
+            let mut verification = with_margin(verification, 12).context("the bundler's verificationGasLimit")?;
+            // a pair's placeholder fails its P-256 half, so the bundler's simulation never ran
+            // the second check: the CLI's own figure, which holds that check's gas, is the floor
+            if second.is_some() {
+                verification = verification.max(our_verification);
+            }
+            op.accountGasLimits = kernel::pack_gas(verification, call);
             eprintln!(
                 "bundler est.:   preVerification {}, verification {} (+20% margin), call {}",
                 est.pre_verification_gas, est.verification_gas_limit, est.call_gas_limit
