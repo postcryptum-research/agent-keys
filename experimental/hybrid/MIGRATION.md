@@ -169,10 +169,52 @@ code at earlier blocks, or its logs over the range), or answers with an
 error. It refuses as well when the chain shows a validator the
 deployments file names, or a root, installed or granted while the events
 do not show it: then the logs were cut short `[V 2026-12-07,
-owner_hybrid_takes_off_what_the_accounts_events_show]`. The handover
-after `owner recover` (`--as-recovery`) reads and refuses the same way.
-Modules of other kinds (an executor, a fallback handler) are in the same
-events, and the CLI does not take them off.
+owner_hybrid_takes_off_what_the_accounts_events_show]`. And it refuses
+when the account's first install is not in the logs. Kernel's
+`initialize` installs the first root, with a `ModuleInstalled`, in the
+block the account is created in, the block the search finds; logs without
+it there are a history cut short, as an RPC gives them that answers a
+pruned range with no logs and no error. A validator the deployments file
+does not name, installed and granted before such a cut, would otherwise
+be missed `[V 2026-12-07,
+owner_hybrid_takes_off_what_the_accounts_events_show]`. How the public
+Base Sepolia RPC answers out of its range, and the scan of the live run's
+account over it, are recorded in
+[`deployments/README.md`](deployments/README.md#the-events-scan-over-the-public-rpc-2026-12-07).
+
+The same events show the account's executors (module type 2) and fallback
+handlers (type 3), and the command refuses, with nothing sent, while one is
+installed, naming it and its type: a module type the hybrid migration does
+not handle. An executor makes the account act through
+`executeFromExecutor`, and a fallback handler answers calls to the account,
+neither with the pair's signatures, so one left on breaks "a P-256 key and
+a second key, or nothing" as a validator left on would. This account model
+installs neither: the owner uninstalls it first, by a root operation, and
+the migration goes through. Each one ever installed is asked of the chain
+as it is now: an executor by Kernel's `isModuleInstalled`; a fallback
+handler by the selector it routes (`selectorConfig`), which its
+`ModuleInstalled` does not carry and the CLI reads from the
+`installModule` call in the transaction that installed it. Every selector
+a `SelectorSet` names is asked too, since an install in enable mode grants
+the selector it routes, and one of call type delegatecall emits no
+`ModuleInstalled` `[V 2026-12-07,
+owner_hybrid_refuses_an_executor_or_a_fallback_handler]`. A fallback
+handler whose selector cannot be read from its transaction is refused as
+well: whether it is still installed cannot be told `[V 2026-12-07,
+owner_hybrid_refuses_a_fallback_handler_whose_selector_it_cannot_read]`.
+The handover after `owner recover` (`--as-recovery`) reads and refuses the
+same way `[V 2026-12-07, owner_hybrid_refuses_an_executor_or_a_fallback_handler]`.
+
+That reading has a limit. The fallback's selector is recovered from the
+installing transaction's input. A fallback installed by an inner call
+whose calldata is not in that input, with a decoy `installModule(3)`
+pattern in the input, is not detected: the decoy yields a selector, so the
+refusal above does not fire, and the selector the inner call routes is
+never asked. So an account whose history holds such a transaction cannot
+be migrated safely without a tracing RPC. The fix, required before the
+experiment graduates, is #385: the real inner `installModule(3)` calls and
+their selectors read by tracing the transaction (`debug_traceTransaction`
+or `trace_transaction`), and a refusal where tracing is not available.
 
 So the owner's key and the recovery key move together, and the recovery is
 not optional. The agent's key is bounded by its mandate; moving it alone,

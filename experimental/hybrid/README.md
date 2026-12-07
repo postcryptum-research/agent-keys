@@ -453,8 +453,27 @@ the_owners_ml_dsa_key_in_the_enclave_moves_the_account]`.
   confirms each candidate against the chain as it is now. It refuses,
   with nothing sent, when the RPC does not serve that history or answers
   with an error, and when the chain shows a validator the deployments file
-  names, or a root, that the events do not: the logs were cut short
+  names, or a root, that the events do not: the logs were cut short. It
+  refuses as well when the account's first install, the root's at
+  creation, is not in the logs of the block it was created in, as an RPC
+  that answers a pruned range with no logs and no error leaves it out
   `[V 2026-12-07, owner_hybrid_takes_off_what_the_accounts_events_show]`
+  ([`MIGRATION.md`](MIGRATION.md#what-must-not-be-left-behind)). The scan
+  over the public Base Sepolia RPC is recorded beside the live run
+  ([`deployments/README.md`](deployments/README.md#the-events-scan-over-the-public-rpc-2026-12-07)).
+- **An executor or a fallback handler is refused.** The same events show
+  them (module types 2 and 3), and either acts for the account without the
+  pair's signatures. The CLI asks the chain whether each is installed now
+  (a fallback handler by the selector it routes, read from the transaction
+  that installed it) and refuses, with nothing sent, while one is, naming
+  it and its type; uninstalled, the migration goes through `[V 2026-12-07,
+  owner_hybrid_refuses_an_executor_or_a_fallback_handler]`. One whose
+  selector cannot be read is refused too `[V 2026-12-07,
+  owner_hybrid_refuses_a_fallback_handler_whose_selector_it_cannot_read]`.
+  A limit: a fallback installed by an inner call, with a decoy
+  `installModule(3)` in the transaction's input, is not detected, so such
+  an account cannot be migrated safely without a tracing RPC; #385 is the
+  fix, required before the experiment graduates
   ([`MIGRATION.md`](MIGRATION.md#what-must-not-be-left-behind)).
 - **`permission rotate`, then, moves the agent** (step 5), and the owner's
   pair signs it. From the moment the root is the hybrid validator, every
@@ -469,13 +488,17 @@ the_owners_ml_dsa_key_in_the_enclave_moves_the_account]`.
   recovery's second keys of the hash-based scheme, as seeds: the mechanism
   is the same whatever the scheme.
 
-Fifteen of its rules were broken on purpose and a test caught each: the
+Twenty of its rules were broken on purpose and a test caught each: the
 present root left on; the present recovery left on; the earlier P-256
 validators of the deployments file left on; their grant of
 `changeRootValidator` left in place; a validator the deployments file does
 not name left on; the grant of a validator already uninstalled left in
 place; logs that cannot be read taken for an account with nothing on it;
-logs that do not show what the chain does taken for whole; the hybrid root's
+logs that do not show what the chain does taken for whole; logs without
+the account's first install taken for whole; an installed
+executor or fallback handler not refused; a fallback handler not looked
+at; the selectors of the `SelectorSet` events not asked; a fallback
+handler whose selector cannot be read taken for one not installed; the hybrid root's
 second key not compared before signing; the recovery pair given no right; the validators'
 install digest without the account; an owner's operation signed by the
 P-256 key alone though the root is the pair; the pair used before the
