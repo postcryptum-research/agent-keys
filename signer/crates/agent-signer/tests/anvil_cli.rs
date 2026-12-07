@@ -3060,6 +3060,12 @@ fn an_agent_signs_with_two_keys_under_the_hybrid_signer() {
     chain.ok(&["demo", "--agent", &cfg]);
     assert_eq!(chain.counter(), before + U256::from(2));
 
+    // through a bundler that measures the placeholder: its figure leaves out the second
+    // check, and the CLI keeps its own verification gas, which holds it
+    let bundler = fake_bundler_with(chain.url.clone(), chain.addr("entryPoint"), FakeBundler::MeasuresPlaceholder);
+    let via = chain.ok(&["demo", "--agent", &cfg, "--bundler", &bundler]);
+    assert!(via.contains("bundler accepted") && via.contains("verification 180238 (+20% margin)"), "{via}");
+    assert_eq!(chain.counter(), before + U256::from(3), "the pair's operation went through the bundler");
 }
 
 /// A message signed for the account under a pair (the hybrid experiment): an order at CoW
@@ -5117,6 +5123,13 @@ enum FakeBundler {
     /// its floor, fifty times the fee sent, only when it refuses the first
     /// submission; accepts the repriced resend.
     HighFeeFloor,
+    /// Honest, measuring what it is sent (the hybrid experiment): it estimates a
+    /// placeholder of any length, and its verification figure is what the
+    /// placeholder cost. For a pair the placeholder fails its P-256 half, so the
+    /// figure leaves out the second check, as Pimlico's 180,238 gas on Base
+    /// Sepolia did on 2026-12-07.
+    #[cfg(feature = "hybrid-experimental")]
+    MeasuresPlaceholder,
     /// Broken (issue #150): a gas limit wider than 128 bits.
     Oversized,
     /// Broken: includes the operation, then reports its gas used wider than
@@ -5196,7 +5209,11 @@ fn fake_bundler_with(chain_url: String, entry_point: String, mode: FakeBundler) 
                     // the client estimates with a placeholder of the real signature's
                     // length: 64 bytes on the root path, 65 under a permission
                     let sig_len = req["params"][0]["signature"].as_str().map(|s| (s.len() - 2) / 2).unwrap_or(0);
-                    if sig_len != 64 && sig_len != 65 {
+                    #[cfg(feature = "hybrid-experimental")]
+                    let measures = mode == FakeBundler::MeasuresPlaceholder;
+                    #[cfg(not(feature = "hybrid-experimental"))]
+                    let measures = false;
+                    if !measures && sig_len != 64 && sig_len != 65 {
                         Err(format!("estimate expects a 64- or 65-byte placeholder signature, got {sig_len} bytes"))
                     } else {
                         // what the CLI sets for a deployed account and Pimlico's
@@ -5209,6 +5226,9 @@ fn fake_bundler_with(chain_url: String, entry_point: String, mode: FakeBundler) 
                             FakeBundler::InflatedPreVerification => est["preVerificationGas"] = json!("0x2faf080"),
                             FakeBundler::Oversized => est["verificationGasLimit"] = json!("0x100000000000000000000000000000000"),
                             _ => {}
+                        }
+                        if measures {
+                            est["verificationGasLimit"] = json!(format!("{:#x}", 180_238u64));
                         }
                         Ok(est)
                     }

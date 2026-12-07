@@ -109,6 +109,30 @@ operations, tested on a local chain only; and the `owner status` that reads
 pairs, which came after this build (#354), so that it printed the root pair
 as not readable here: the root's address on chain stands in for it.
 
+### Through a public bundler, the same day
+
+An agent's operation of the same account, signed by its pair, was sent to
+Pimlico's bundler for Base Sepolia instead of the gas wallet's
+`handleOps`, and included `[V 2026-12-07, over https://sepolia.base.org]`:
+transaction [`0x30e8546ae9deaa920a2e789c87a07a47a70ed16d2cda7495678a98f3473efb39`](https://sepolia.basescan.org/tx/0x30e8546ae9deaa920a2e789c87a07a47a70ed16d2cda7495678a98f3473efb39), block 68581521 at 10:09:33 UTC, sent by the
+bundler's own address `0x433776374d31ad80faf3631a0df5956755b828f9`, the
+operation's `UserOperationEvent` a success with 490,089 gas, the counter
+from 12 to 13.
+
+The first attempt was refused with `AA23`: the account's validation ran out
+of gas in the bundler's simulation. The cause was the CLI's: it estimates
+with a placeholder signature, a pair's placeholder fails its P-256 half,
+so the bundler's figure (180,238 gas) left the second check out, and the
+CLI took that figure plus 20% as the limit. Fixed in the CLI: for a pair,
+its own figure, which holds the second check's gas, is the floor. The
+operation that went through was sent by a build of `master` at
+`3f215d1d62f05ed7747261e9c8df31c792386943` with that fix, commit
+`d0d283e16a277b101fd689240c799adeb9c2a569`.
+
+Not tried yet: an owner's operation through a bundler, whose ML-DSA-65
+check asks about 4.5 million gas of validation, more than most
+operations; what a public bundler allows there is its own setting.
+
 No regular build of a tool installs these modules; the CLI's
 `hybrid-experimental` build does, from a deployments file that names them.
 

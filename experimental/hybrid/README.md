@@ -501,8 +501,11 @@ purpose (the owner's pair read as the recovery pair): caught.
 
 Not built: on to another scheme from the CLI; the split into
 one operation (here two, in the table's order, which MIGRATION.md allows);
-a bundler in the path (the test
-sends the bundler's call itself); the phone's review of these modules.
+the phone's review of these modules. Not run: the owner's operation
+through a bundler. The agent's pair goes through one: the tests' stand-in
+(`an_agent_signs_with_two_keys_under_the_hybrid_signer`), and Pimlico's on
+Base Sepolia
+([`deployments/`](deployments/README.md#through-a-public-bundler-the-same-day)).
 
 ## Whose work this uses
 
@@ -554,10 +557,13 @@ already bounds.
   here.
 - An account created on the hybrid from its first moment: as built, an
   account is created as today and then moved ([`MIGRATION.md`](MIGRATION.md)).
-- **A live bundler.** The rule checker's verdict is above; no bundler was
-  sent an operation, and in the live run each operation went to the
-  EntryPoint from the project's gas wallet. What a public bundler allows an operation to use in
-  validation is its own setting and is not known here.
+- **A live bundler, for the owner's pair.** The rule checker's verdict is
+  above. A public bundler took an agent's operation under its pair on Base
+  Sepolia, once the CLI kept its own verification gas for a pair
+  ([`deployments/`](deployments/README.md#through-a-public-bundler-the-same-day));
+  no bundler was sent an owner's operation, whose ML-DSA-65 check asks
+  about 4.5 million gas of validation. What a public bundler allows there
+  is its own setting and is not known here.
 - Messages signed under a pair, on a live network (x402 authorizations,
   orders): built and tested on a local chain
   (["In the CLI"](#in-the-cli-an-agent-with-two-keys)). The party that checks
