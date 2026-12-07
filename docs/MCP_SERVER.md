@@ -140,7 +140,7 @@ the user's own machine or network (a local x402 server under test); the timeout,
 of redirects stay. A model cannot give it: no tool takes it.
 
 The CLI's `x402 fetch` keeps reaching any address, follows redirects and reads the whole body, since the
-person names its URL; it takes the timeout too (`--timeout`, 30 s by default).
+person names its URL; it takes the timeout too (`--timeout`, 120 s by default, since its paid retry waits for the settlement).
 
 ## Being found by an agent
 

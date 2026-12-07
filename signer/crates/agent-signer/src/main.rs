@@ -308,8 +308,10 @@ enum X402Cmd {
         /// Let the paymaster pay the registration's gas.
         #[arg(long)]
         sponsored: bool,
-        /// Seconds each of the two requests may take, its body included.
-        #[arg(long, default_value_t = 30, value_parser = clap::value_parser!(u64).range(1..))]
+        /// Seconds each of the two requests may take, its body included. The
+        /// paid retry waits for the facilitator's settlement on chain, hence a
+        /// longer default than the MCP server's.
+        #[arg(long, default_value_t = 120, value_parser = clap::value_parser!(u64).range(1..))]
         timeout: u64,
     },
     /// Return to the budget the authorizations that expired unused.
