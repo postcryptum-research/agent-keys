@@ -69,3 +69,36 @@ fn a_seed_in_the_clear_is_refused_without_the_test_keys() {
     assert!(!succeeded, "{said}");
     assert!(said.contains("`secondKey.software` is a seed in the clear in the config"), "{said}");
 }
+
+/// What `agent-signer <args>` prints, and whether it succeeded.
+fn cli(args: &[&str]) -> (bool, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_agent-signer")).args(args).output().expect("run agent-signer");
+    (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+}
+
+/// Each owner command's help is its own: `add-recovery` says what it installs.
+#[test]
+fn the_owner_commands_help_is_their_own() {
+    let (_, said) = cli(&["owner", "add-recovery", "--help"]);
+    assert!(said.starts_with("Install the config's `recovery` key"), "{said}");
+}
+
+/// `owner hybrid` is the experiment's: a regular build does not list it and refuses it.
+#[cfg(not(feature = "hybrid-experimental"))]
+#[test]
+fn the_owner_hybrid_command_is_not_in_a_regular_build() {
+    let (_, said) = cli(&["owner", "--help"]);
+    assert!(!said.contains("hybrid"), "{said}");
+    let (succeeded, said) = cli(&["owner", "hybrid", "--agent", "no-such-config.json"]);
+    assert!(!succeeded && said.contains("this build has no `hybrid-experimental` feature"), "{said}");
+}
+
+/// The build with the experiment lists `owner hybrid`, under its own help.
+#[cfg(feature = "hybrid-experimental")]
+#[test]
+fn the_owner_hybrid_command_is_in_the_experiments_build() {
+    let (_, said) = cli(&["owner", "--help"]);
+    assert!(said.contains("hybrid"), "{said}");
+    let (_, said) = cli(&["owner", "hybrid", "--help"]);
+    assert!(said.starts_with("The hybrid experiment"), "{said}");
+}
