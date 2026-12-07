@@ -467,7 +467,9 @@ the_owners_ml_dsa_key_in_the_enclave_moves_the_account]`.
   (a fallback handler by the selector it routes, read from the transaction
   that installed it) and refuses, with nothing sent, while one is, naming
   it and its type; uninstalled, the migration goes through `[V 2026-12-07,
-  owner_hybrid_refuses_an_executor_or_a_fallback_handler]`.
+  owner_hybrid_refuses_an_executor_or_a_fallback_handler]`. One whose
+  selector cannot be read is refused too `[V 2026-12-07,
+  owner_hybrid_refuses_a_fallback_handler_whose_selector_it_cannot_read]`.
 - **`permission rotate`, then, moves the agent** (step 5), and the owner's
   pair signs it. From the moment the root is the hybrid validator, every
   owner operation carries both signatures, and validation is given the gas
@@ -481,7 +483,7 @@ the_owners_ml_dsa_key_in_the_enclave_moves_the_account]`.
   recovery's second keys of the hash-based scheme, as seeds: the mechanism
   is the same whatever the scheme.
 
-Eighteen of its rules were broken on purpose and a test caught each: the
+Twenty of its rules were broken on purpose and a test caught each: the
 present root left on; the present recovery left on; the earlier P-256
 validators of the deployments file left on; their grant of
 `changeRootValidator` left in place; a validator the deployments file does
@@ -490,7 +492,8 @@ place; logs that cannot be read taken for an account with nothing on it;
 logs that do not show what the chain does taken for whole; logs without
 the account's first install taken for whole; an installed
 executor or fallback handler not refused; a fallback handler not looked
-at; the hybrid root's
+at; the selectors of the `SelectorSet` events not asked; a fallback
+handler whose selector cannot be read taken for one not installed; the hybrid root's
 second key not compared before signing; the recovery pair given no right; the validators'
 install digest without the account; an owner's operation signed by the
 P-256 key alone though the root is the pair; the pair used before the

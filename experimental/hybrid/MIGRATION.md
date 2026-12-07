@@ -197,11 +197,13 @@ handler by the selector it routes (`selectorConfig`), which its
 `installModule` call in the transaction that installed it. Every selector
 a `SelectorSet` names is asked too, since an install in enable mode grants
 the selector it routes, and one of call type delegatecall emits no
-`ModuleInstalled`. A fallback handler whose selector cannot be read from
-its transaction is refused as well: whether it is still installed cannot
-be told `[V 2026-12-07,
-owner_hybrid_refuses_an_executor_or_a_fallback_handler]`. The handover
-after `owner recover` (`--as-recovery`) reads and refuses the same way.
+`ModuleInstalled` `[V 2026-12-07,
+owner_hybrid_refuses_an_executor_or_a_fallback_handler]`. A fallback
+handler whose selector cannot be read from its transaction is refused as
+well: whether it is still installed cannot be told `[V 2026-12-07,
+owner_hybrid_refuses_a_fallback_handler_whose_selector_it_cannot_read]`.
+The handover after `owner recover` (`--as-recovery`) reads and refuses the
+same way `[V 2026-12-07, owner_hybrid_refuses_an_executor_or_a_fallback_handler]`.
 
 So the owner's key and the recovery key move together, and the recovery is
 not optional. The agent's key is bounded by its mandate; moving it alone,

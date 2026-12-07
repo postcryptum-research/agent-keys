@@ -3937,12 +3937,14 @@ fn owner_hybrid_takes_off_what_the_accounts_events_show() {
 /// handler answers calls to it, neither with the pair's signatures. `owner hybrid` reads them from
 /// the account's events, asks the chain whether each is installed now, and refuses one that is,
 /// naming it, before any key signs and with nothing sent; once it is uninstalled, the migration
-/// goes through.
+/// goes through. A fallback handler of call type delegatecall installed in Kernel's enable mode
+/// emits no `ModuleInstalled(3)`, and the selector its `SelectorSet` names shows it (#384). The
+/// handover after `owner recover` (`--as-recovery`) refuses an executor the same way.
 #[cfg(feature = "hybrid-experimental")]
 #[test]
 fn owner_hybrid_refuses_an_executor_or_a_fallback_handler() {
     let chain = chain_or_skip!("hybrid-modules");
-    let (owner, agent, recovery) = (key(1), key(2), key(3));
+    let (owner, agent, recovery, new_owner, stray) = (key(1), key(2), key(3), key(4), key(7));
     let counter = chain.addr("demoCounter");
     let until = far_future(&chain);
     let fixture: Value = serde_json::from_str(
@@ -3954,16 +3956,20 @@ fn owner_hybrid_refuses_an_executor_or_a_fallback_handler() {
         let code = hex::decode(fixture["leanSphincsCheckInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap();
         chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string()
     };
-    let (validator, _, _) = hybrid_modules(&chain, &fixture, &check, "LeanSphincs");
+    let (validator, recovery_validator, _) = hybrid_modules(&chain, &fixture, &check, "LeanSphincs");
     let seed = |b: u8| format!("0x{}", format!("{b:02x}").repeat(32));
-    let cfg = chain.config(
-        "hybrid.json",
-        &Cfg { account: Some(account.clone()), recovery: Some(&recovery), ..base_cfg(&owner, &agent, &counter, until) },
-    );
-    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&cfg).unwrap()).unwrap();
-    v["ownerSecondKey"] = json!({"scheme": "leansphincs", "software": seed(0x0e)});
-    v["recoverySecondKey"] = json!({"scheme": "leansphincs", "software": seed(0x7c)});
-    std::fs::write(&cfg, v.to_string()).unwrap();
+    let config = |name: &str, owner_key: &Key, owner_seed: u8| {
+        let path = chain.config(
+            name,
+            &Cfg { account: Some(account.clone()), recovery: Some(&recovery), ..base_cfg(owner_key, &agent, &counter, until) },
+        );
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        v["ownerSecondKey"] = json!({"scheme": "leansphincs", "software": seed(owner_seed)});
+        v["recoverySecondKey"] = json!({"scheme": "leansphincs", "software": seed(0x7c)});
+        std::fs::write(&path, v.to_string()).unwrap();
+        path
+    };
+    let cfg = config("hybrid.json", &owner, 0x0e);
 
     // two modules that take any call and answer nothing, as Kernel needs of a module it installs
     let (executor, fallback) = ("0x7000000000000000000000000000000000000021", "0x7000000000000000000000000000000000000022");
@@ -3986,7 +3992,7 @@ fn owner_hybrid_refuses_an_executor_or_a_fallback_handler() {
     let p256_root = chain.addr("p256Validator").parse::<Address>().unwrap();
 
     // an executor installed: refused, named, with nothing sent
-    module_op(install, 2, executor, executor_init);
+    module_op(install, 2, executor, executor_init.clone());
     let before = block();
     let why = chain.fails(&["owner", "hybrid", "--agent", &cfg]);
     assert!(why.contains(&format!("the executor {executor} (module type 2) is installed")), "{why}");
@@ -4004,10 +4010,195 @@ fn owner_hybrid_refuses_an_executor_or_a_fallback_handler() {
     assert_eq!(block(), before, "nothing was sent");
     assert_eq!(root_of(&chain, &account), p256_root, "the root is unchanged");
 
-    // the fallback handler uninstalled too: the migration goes through
+    // #384: a fallback handler of call type delegatecall installed in enable mode, with no
+    // ModuleInstalled(3): refused by the selector its SelectorSet names
     module_op(uninstall, 3, fallback, selector);
+    let (enabled, delegate) = ("0x7000000000000000000000000000000000000023", "0x7000000000000000000000000000000000000024");
+    chain.rpc("anvil_setCode", json!([enabled, chain.code["contracts"]["p256Validator"]["code"]]));
+    chain.rpc("anvil_setCode", json!([delegate, "0x00"]));
+    let delegated = [0xfa, 0x11, 0xba, 0x11];
+    let receipt = enable_mode_fallback(&chain, &account, &owner, enabled, &stray, delegated, delegate);
+    assert_eq!(routed_to(&chain, &account, delegated), delegate.parse::<Address>().unwrap(), "the selector is routed to the handler");
+    let module_installed = format!("{}", alloy::primitives::keccak256("ModuleInstalled(uint256,address)"));
+    let types: Vec<U256> = receipt["logs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|log| log["address"].as_str().unwrap().eq_ignore_ascii_case(&account) && log["topics"][0] == module_installed)
+        .map(|log| U256::from_str_radix(&log["data"].as_str().unwrap()[2..66], 16).unwrap())
+        .collect();
+    assert_eq!(types, vec![U256::from(1u8)], "the enabled validator's install alone: no ModuleInstalled(3)");
+    let before = block();
+    let why = chain.fails(&["owner", "hybrid", "--agent", &cfg]);
+    assert!(why.contains(&format!("the fallback handler {delegate} (module type 3) is installed on the account for the selector 0xfa11ba11")), "{why}");
+    assert!(why.contains("Nothing was sent"), "{why}");
+    assert_eq!(block(), before, "nothing was sent");
+    assert_eq!(root_of(&chain, &account), p256_root, "the root is unchanged");
+
+    // that one uninstalled too: the migration goes through
+    module_op(uninstall, 3, delegate, delegated.to_vec());
     chain.ok(&["owner", "hybrid", "--agent", &cfg]);
     assert_eq!(root_of(&chain, &account), validator.parse::<Address>().unwrap(), "the root is the owner's pair");
+
+    // #384: the handover reads them the same way. An executor installed by the owner's pair, then
+    // the recovery pair made root: `owner hybrid --as-recovery` refuses, with nothing sent
+    module_op(install, 2, executor, executor_init);
+    chain.ok(&["owner", "recover", "--agent", &cfg]);
+    assert_eq!(root_of(&chain, &account), recovery_validator.parse::<Address>().unwrap(), "the recovery pair is root");
+    let fresh = config("new-device.json", &new_owner, 0x44);
+    let before = block();
+    let why = chain.fails(&["owner", "hybrid", "--as-recovery", "--agent", &fresh]);
+    assert!(why.contains(&format!("the executor {executor} (module type 2) is installed")) && why.contains("Nothing was sent"), "{why}");
+    assert_eq!(block(), before, "nothing was sent");
+    assert_eq!(root_of(&chain, &account), recovery_validator.parse::<Address>().unwrap(), "the recovery pair is still root");
+}
+
+/// #384: a fallback handler whose `installModule(3, …)` call is not in the input of the
+/// transaction that installed it, so the selector it routes cannot be read: `owner hybrid`
+/// refuses, with nothing sent, since whether it is still installed cannot be told. A root
+/// operation has the account run a helper by `execute` of call type delegatecall; the helper puts
+/// `installModule`'s selector in front of its own calldata at run time and calls the account
+/// itself. The account's history keeps that install, so the account stays refused even after the
+/// handler is uninstalled: the test ends there.
+#[cfg(feature = "hybrid-experimental")]
+#[test]
+fn owner_hybrid_refuses_a_fallback_handler_whose_selector_it_cannot_read() {
+    let chain = chain_or_skip!("hybrid-unread");
+    let (owner, agent, recovery) = (key(1), key(2), key(3));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let fixture: Value = serde_json::from_str(
+        &std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/hybrid-code.json")).unwrap(),
+    )
+    .unwrap();
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    let check = {
+        let code = hex::decode(fixture["leanSphincsCheckInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap();
+        chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string()
+    };
+    hybrid_modules(&chain, &fixture, &check, "LeanSphincs");
+    let seed = |b: u8| format!("0x{}", format!("{b:02x}").repeat(32));
+    let cfg = chain.config(
+        "hybrid.json",
+        &Cfg { account: Some(account.clone()), recovery: Some(&recovery), ..base_cfg(&owner, &agent, &counter, until) },
+    );
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&cfg).unwrap()).unwrap();
+    v["ownerSecondKey"] = json!({"scheme": "leansphincs", "software": seed(0x0e)});
+    v["recoverySecondKey"] = json!({"scheme": "leansphincs", "software": seed(0x7c)});
+    std::fs::write(&cfg, v.to_string()).unwrap();
+
+    let install = &alloy::primitives::keccak256("installModule(uint256,address,bytes)")[..4];
+    let (helper, fallback) = ("0x7000000000000000000000000000000000000025", "0x7000000000000000000000000000000000000026");
+    // PUSH4 installModule, PUSH1 224, SHL, PUSH1 0, MSTORE; CALLDATACOPY(4, 0, CALLDATASIZE);
+    // CALL(GAS, ADDRESS, 0, 0, CALLDATASIZE + 4, 0, 0); JUMPI to STOP, else REVERT(0, 0)
+    let code = format!("0x63{}60e01b600052366000600437600060003660040160006000305af160285760006000fd5b00", hex::encode(install));
+    chain.rpc("anvil_setCode", json!([helper, code]));
+    chain.rpc("anvil_setCode", json!([fallback, "0x00"]));
+    let selector = [0x5c, 0xa1, 0xab, 0x1e];
+    // installModule's arguments: module type 3, the handler, and its initData (the selector, no
+    // hook, the call type single)
+    let fallback_init = [&selector[..], &[0u8; 20], &(Bytes::from(vec![0u8]), Bytes::new()).abi_encode_params()].concat();
+    let arguments = (U256::from(3u8), fallback.parse::<Address>().unwrap(), Bytes::from(fallback_init)).abi_encode_params();
+    let mut mode = [0u8; 32];
+    mode[0] = 0xff; // call type delegatecall
+    let mut run = alloy::primitives::keccak256("execute(bytes32,bytes)")[..4].to_vec();
+    run.extend((B256::from(mode), Bytes::from([helper.parse::<Address>().unwrap().as_slice(), &arguments].concat())).abi_encode_params());
+    chain.ok(&["op", "send", "--agent", &cfg, "--root", "--target", &account, "--data", &Bytes::from(run).to_string()]);
+    assert_eq!(routed_to(&chain, &account, selector), fallback.parse::<Address>().unwrap(), "the handler is installed");
+    // the install is in the account's events, and its transaction's input holds no installModule call
+    let module_installed = format!("{}", alloy::primitives::keccak256("ModuleInstalled(uint256,address)"));
+    let logs = chain.rpc("eth_getLogs", json!([{"address": account, "fromBlock": "0x0", "toBlock": "latest", "topics": [module_installed]}]));
+    let by = logs.as_array().unwrap().iter().find(|log| log["data"].as_str().unwrap().ends_with(&fallback[2..])).unwrap()["transactionHash"].clone();
+    let input = chain.rpc("eth_getTransactionByHash", json!([by]))["input"].as_str().unwrap().to_string();
+    assert!(!input.contains(&hex::encode(install)), "the transaction's input holds no installModule call");
+
+    let block = || chain.rpc("eth_blockNumber", json!([]));
+    let before = block();
+    let why = chain.fails(&["owner", "hybrid", "--agent", &cfg]);
+    assert!(why.contains(&format!("the fallback handler {fallback} (module type 3) installed by the transaction")), "{why}");
+    assert!(why.contains("the selector it routes cannot be read from it") && why.contains("Nothing was sent"), "{why}");
+    assert_eq!(block(), before, "nothing was sent");
+    assert_eq!(root_of(&chain, &account), chain.addr("p256Validator").parse::<Address>().unwrap(), "the root is unchanged");
+}
+
+/// The module Kernel routes `selector` to on the account (`selectorConfig(selector).target`).
+#[cfg(feature = "hybrid-experimental")]
+fn routed_to(chain: &Chain, account: &str, selector: [u8; 4]) -> Address {
+    let mut data = alloy::primitives::keccak256("selectorConfig(bytes4)")[..4].to_vec();
+    data.extend(B256::right_padding_from(&selector));
+    Address::from_slice(&chain.call(account, data)[44..64])
+}
+
+/// #384: a fallback handler of call type delegatecall for `selector`, installed in Kernel's enable
+/// mode. An operation on the path of `validator` (a P256Validator new to the account, enabled with
+/// `k`'s key) carries the enable data, which the root key `root` signs for (Kernel's EIP-712
+/// `Enable` in the account's domain); its selectorData routes `selector` to `handler`, and the
+/// operation calls `selector`. Kernel installs a selector of call type delegatecall without a
+/// `ModuleInstalled(3)` and grants it to the validator with a `SelectorSet`. Neither the CLI nor
+/// the phone sends an operation in enable mode; it is built by hand, as
+/// `an_enable_mode_install_carries_the_spent_amounts` builds one. The receipt of `handleOps`.
+#[cfg(feature = "hybrid-experimental")]
+fn enable_mode_fallback(chain: &Chain, account: &str, root: &Key, validator: &str, k: &Key, selector: [u8; 4], handler: &str) -> Value {
+    use alloy::primitives::keccak256;
+    use p256::ecdsa::signature::hazmat::PrehashSigner;
+    let acct: Address = account.parse().unwrap();
+    let sign = |k: &Key, h: B256| -> Vec<u8> {
+        let mut scalar = [0u8; 32];
+        scalar.copy_from_slice(&hex::decode(&k.scalar[2..]).unwrap());
+        let s: p256::ecdsa::Signature = SigningKey::from_bytes(&scalar.into()).unwrap().sign_prehash(&h.0).unwrap();
+        let (r, s) = s.normalize_s().split_bytes();
+        [r.as_slice(), s.as_slice()].concat()
+    };
+    let validator_data = Bytes::from([public(k).x, public(k).y].concat());
+    // selector ‖ handler ‖ no hook ‖ (selectorInitData: the call type, delegatecall; hookInitData)
+    let handler: Address = handler.parse().unwrap();
+    let selector_data =
+        Bytes::from([&selector[..], handler.as_slice(), &[0u8; 20], &(Bytes::from(vec![0xffu8]), Bytes::new()).abi_encode_params()].concat());
+    let hook = Address::with_last_byte(1);
+    let enable_typehash = B256::from_slice(&hex::decode("b17ab1224aca0d4255ef8161acaf2ac121b8faa32a4b2258c912cc5f8308c505").unwrap());
+    let nonce = install_nonce(chain, account, validator);
+    let struct_hash = keccak256(
+        (enable_typehash, vid(validator), nonce, hook, keccak256(&validator_data), keccak256(Bytes::new()), keccak256(&selector_data)).abi_encode(),
+    );
+    let domain = keccak256(
+        (
+            keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)"),
+            keccak256("Kernel"),
+            keccak256("0.3.3"),
+            U256::from(31337u64),
+            acct,
+        )
+            .abi_encode(),
+    );
+    let digest = keccak256([&[0x19u8, 0x01][..], domain.as_slice(), struct_hash.as_slice()].concat());
+    // enable mode: the first byte of the nonce key, on the validator's path
+    let entry_point = chain.addr("entryPoint");
+    let key = owner_core::kernel::validator_nonce_key(validator.parse().unwrap()) | (alloy::primitives::aliases::U192::from(1u8) << 184);
+    let op_nonce = carry_287::getNonceCall::abi_decode_returns(&chain.call(&entry_point, carry_287::getNonceCall { sender: acct, key }.abi_encode())).unwrap();
+    let unsigned = owner_core::user_op::PackedUserOp {
+        sender: acct,
+        nonce: op_nonce,
+        init_code: Bytes::new(),
+        call_data: Bytes::from(selector.to_vec()),
+        account_gas_limits: owner_core::kernel::pack_gas(3_000_000, 300_000),
+        pre_verification_gas: U256::from(100_000u64),
+        gas_fees: B256::ZERO,
+        paymaster_and_data: Bytes::new(),
+    };
+    let hash = owner_core::user_op::user_op_hash(&unsigned, entry_point.parse().unwrap(), 31337);
+    let enable = (validator_data, Bytes::new(), selector_data, Bytes::from(sign(root, digest)), Bytes::from(sign(k, hash))).abi_encode_params();
+    let op = PackedUserOperation {
+        sender: acct,
+        nonce: op_nonce,
+        initCode: Bytes::new(),
+        callData: unsigned.call_data,
+        accountGasLimits: unsigned.account_gas_limits,
+        preVerificationGas: unsigned.pre_verification_gas,
+        gasFees: B256::ZERO,
+        paymasterAndData: Bytes::new(),
+        signature: [hook.as_slice(), &enable].concat().into(),
+    };
+    chain.send_from(FACILITATOR, Some(&entry_point), handleOpsCall { ops: vec![op], beneficiary: FACILITATOR.parse().unwrap() }.abi_encode())
 }
 
 /// The owner's pair lost (experimental/hybrid/MIGRATION.md, "Losing a key"): the recovery pair
