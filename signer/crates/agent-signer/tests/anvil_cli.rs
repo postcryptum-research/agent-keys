@@ -7208,9 +7208,9 @@ fn the_mcp_server_serves_the_agents_tools_and_no_other() {
     assert!(mcp.ok("account_status", json!({})).contains("deployed:       true"));
     assert_eq!(mcp.signed(), before, "nothing was signed");
 
-    // ---- started without --allow-private-urls: an address that is not public is refused with
-    // its reason, before anything is fetched or signed. A name is resolved first (localhost), and
-    // an IPv4 address carried in IPv6 is judged as itself
+    // ---- started without --allow-private-urls: an address that is not globally routable unicast
+    // is refused with its reason, before anything is fetched or signed. A name is resolved first
+    // (localhost), and an IPv4 address carried in IPv6 is judged as itself
     let kept_cfg = chain.dir.join("kept.json");
     std::fs::copy(&cfg, &kept_cfg).unwrap();
     let mut strict = Mcp::start(&chain, kept_cfg.to_str().unwrap(), None, &["--fetch-timeout", "3"]);
@@ -7238,6 +7238,33 @@ fn the_mcp_server_serves_the_agents_tools_and_no_other() {
         ("http://224.0.0.1/", "multicast"),
         ("http://[ff02::1]/", "multicast"),
         ("http://255.255.255.255/", "broadcast"),
+        // #372: a denylist let these through; only globally routable unicast passes now.
+        // The local-use NAT64 prefix 64:ff9b:1::/48 is not unwrapped but refused whole
+        ("http://[64:ff9b:1:0:a00:1::]/", "not globally routable"),
+        ("http://[64:ff9b:1:0:a9fe:a9fe::]/", "not globally routable"),
+        ("http://[64:ff9b:1:0:7f00:1::]/", "not globally routable"),
+        ("http://[fec0::1]/", "site-local"),
+        ("http://198.18.0.1/", "benchmarking"),
+        ("http://192.0.0.1/", "not globally routable"),
+        ("http://192.0.2.1/", "documentation"),
+        ("http://198.51.100.1/", "documentation"),
+        ("http://203.0.113.1/", "documentation"),
+        ("http://192.88.99.1/", "not globally routable"),
+        ("http://240.0.0.1/", "reserved"),
+        ("http://[2001:db8::1]/", "documentation"),
+        ("http://[3fff::1]/", "documentation"),
+        // Teredo, its server and client 10.0.0.1 (the client's bits inverted), and benchmarking
+        ("http://[2001:0:a00:1::f5ff:fffe]/", "not globally routable"),
+        ("http://[2001:2::1]/", "not globally routable"),
+        ("http://[100::1]/", "not globally routable"),
+        // just past 2000::/3, in space not assigned
+        ("http://[4000::1]/", "not globally routable"),
+        // each transition form carrying an IPv4 address not public: the compatible ::/96 and
+        // newly refused blocks behind the mapped, NAT64 and 6to4 forms
+        ("http://[::a00:1]/", "private"),
+        ("http://[::ffff:240.0.0.1]/", "reserved"),
+        ("http://[64:ff9b::c000:201]/", "documentation"),
+        ("http://[2002:c612:1::1]/", "benchmarking"),
     ];
     for (to, kind) in refused {
         let text = strict.fails("pay_x402", json!({"url": to, "max_amount": "1"}));

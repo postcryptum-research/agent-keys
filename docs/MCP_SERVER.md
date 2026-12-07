@@ -116,13 +116,28 @@ server to fetch what only this machine reaches: a service on its loopback, a rou
 cloud's metadata service on a link-local address, whose answer would then go into the tool's result.
 The server therefore holds this tool tighter than the CLI's `x402 fetch`, whose URL the person names:
 
-- **Public addresses only.** The host is resolved by the server itself, and a URL is refused, with its
-  reason and before anything is fetched or registered, when any address it resolves to is loopback
-  (127.0.0.0/8, `::1`), private (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, the shared 100.64.0.0/10,
-  the unique local fc00::/7), link-local (169.254.0.0/16, fe80::/10), unspecified (0.0.0.0/8, `::`),
-  multicast or broadcast. An IPv4 address carried in IPv6 (`::ffff:127.0.0.1`, and the NAT64 `64:ff9b::/96` and
-  6to4 `2002::/16` forms, which a gateway turns into that IPv4 address) is judged as itself, and
-  an address written another way (`http://2130706433/`) as the address it is.
+- **Globally routable unicast only.** The host is resolved by the server itself, and a URL is refused,
+  with its reason and before anything is fetched or registered, unless every address it resolves to is
+  globally routable unicast. The rule is an allowlist written out from IANA's IPv4 and IPv6
+  special-purpose address registries ([V] `not_public` in `signer/crates/agent-signer/src/mcp.rs`):
+  - IPv4: refused are the registry's blocks that are not globally reachable, loopback (127.0.0.0/8),
+    private (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, the shared 100.64.0.0/10), link-local
+    (169.254.0.0/16), unspecified (0.0.0.0/8), documentation (192.0.2.0/24, 198.51.100.0/24,
+    203.0.113.0/24), benchmarking (198.18.0.0/15), not globally routable (192.0.0.0/24, the deprecated
+    6to4 relay anycast 192.88.99.0/24), and multicast (224.0.0.0/4), reserved (240.0.0.0/4) and
+    broadcast (255.255.255.255).
+  - IPv6: only `2000::/3` can pass, less the IETF protocol assignments `2001::/23` (Teredo,
+    benchmarking, ORCHID and the rest) and the documentation `2001:db8::/32` and `3fff::/20`. Outside
+    it everything is refused: `::1`, `::`, the unique local `fc00::/7`, `fe80::/10`, the deprecated
+    site-local `fec0::/10`, multicast `ff00::/8`, the local-use NAT64 prefix `64:ff9b:1::/48`, the
+    discard-only `100::/64` and the space not assigned.
+  - An IPv4 address carried in IPv6 is judged as itself: the mapped `::ffff:0:0/96`, the compatible
+    `::/96`, the well-known NAT64 `64:ff9b::/96` and 6to4 `2002::/16`, which a gateway turns into that
+    IPv4 address. An address written another way (`http://2130706433/`) is judged as the address it is.
+
+  An address that is in fact global may be refused (the anycast addresses inside `192.0.0.0/24` and
+  `2001::/23`, for one); that only narrows what the model can fetch, while a non-global one let through
+  would reach this machine's networks.
 - **Pinned to what was checked.** The connection goes to the addresses checked, not to a second answer
   of the name's DNS, so a name cannot resolve to a public address for the check and to a private one for
   the connection (DNS rebinding). No proxy from the environment is used, since a proxy would resolve the
@@ -202,10 +217,12 @@ harness), driven over its standard input and output with JSON-RPC, and every lin
   at 65,536 and `bodyCut` true; a server that takes the connection and never answers, whose timeout is
   the tool's error, after which the server answers a `ping` and a tool call. The server under test is
   started with `--allow-private-urls`, since its stand-ins listen on 127.0.0.1;
-- a server started without that flag: seventeen URLs refused with their reason, one or more of each kind
+- a server started without that flag: forty-two URLs refused with their reason, one or more of each kind
   above (the x402 stand-in on 127.0.0.1, `localhost` resolved, `2130706433`, `::ffff:127.0.0.1`,
-  169.254.169.254 among them), and nothing signed; then its config file overwritten, and the next tool
-  call still working from the copy read at the start;
+  169.254.169.254 among them; the forms of #372: `64:ff9b:1::/48` carrying 10.0.0.1, 169.254.169.254
+  and 127.0.0.1, `fec0::1` and 198.18.0.1; an address of each block refused above, in IPv4 and IPv6;
+  and each transition form carrying an IPv4 address not public), and nothing signed; then its config
+  file overwritten, and the next tool call still working from the copy read at the start;
 - an RPC that names the key it refuses (in its error, the key from its URL's path, without the URL): the
   key is not in the returned error;
 - an RPC that fails: the returned error holds no part of the URL's secret.
