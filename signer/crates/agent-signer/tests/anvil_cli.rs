@@ -218,6 +218,44 @@ fn http_post_with(url: &str, body: &str, headers: &str) -> String {
     }
 }
 
+/// A stand-in HTTP server on 127.0.0.1, `http://127.0.0.1:<port>`: each
+/// request's body goes to `answer`, which gives the whole response, or `None`
+/// to hold the connection open and never answer.
+fn http_stub(answer: impl Fn(&str) -> Option<String> + Send + 'static) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        let mut held = Vec::new();
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut len = 0usize;
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                    break;
+                }
+                if let Some((k, v)) = line.split_once(':') {
+                    if k.trim().eq_ignore_ascii_case("content-length") {
+                        len = v.trim().parse().unwrap_or(0);
+                    }
+                }
+            }
+            let mut body = vec![0u8; len];
+            if reader.read_exact(&mut body).is_err() {
+                continue;
+            }
+            match answer(&String::from_utf8_lossy(&body)) {
+                Some(reply) => {
+                    let _ = stream.write_all(reply.as_bytes());
+                }
+                None => held.push(stream),
+            }
+        }
+    });
+    url
+}
+
 impl Chain {
     /// None when `anvil` is not installed.
     fn start(test: &str) -> Option<Chain> {
@@ -2199,6 +2237,10 @@ fn x402_pay_and_reclaim() {
     let paid = chain.ok(&["x402", "fetch", "--agent", &cfg, &url]);
     assert!(paid.contains("paid content"), "{paid}");
     assert_eq!(payee_balance(), U256::from(250_000));
+    // a server that never answers: --timeout ends the request
+    let silent = http_stub(|_| None);
+    let hung = chain.fails(&["x402", "fetch", "--agent", &cfg, &silent, "--timeout", "1"]);
+    assert!(hung.contains("operation timed out"), "{hung}");
 
     // a registration the server never settles: booked, then reclaimed after expiry
     settle.store(false, Ordering::SeqCst);
@@ -6091,39 +6133,14 @@ fn a_rotation_carries_the_spent_amounts() {
 /// carries `selector` (an HTTP 503, as a rate limit or a dropped connection
 /// comes to the client) and passes every other on.
 fn failing_proxy(chain_url: String, selector: &'static str) -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}", listener.local_addr().unwrap());
-    std::thread::spawn(move || {
-        for stream in listener.incoming() {
-            let Ok(mut stream) = stream else { continue };
-            let mut reader = BufReader::new(stream.try_clone().unwrap());
-            let mut len = 0usize;
-            loop {
-                let mut line = String::new();
-                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
-                    break;
-                }
-                if let Some((k, v)) = line.split_once(':') {
-                    if k.trim().eq_ignore_ascii_case("content-length") {
-                        len = v.trim().parse().unwrap_or(0);
-                    }
-                }
-            }
-            let mut body = vec![0u8; len];
-            if reader.read_exact(&mut body).is_err() {
-                continue;
-            }
-            let body = String::from_utf8_lossy(&body).to_string();
-            let reply = if body.contains(selector) {
-                "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string()
-            } else {
-                let answer = http_post(&chain_url, &body);
-                format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}", answer.len())
-            };
-            let _ = stream.write_all(reply.as_bytes());
-        }
-    });
-    url
+    http_stub(move |body| {
+        Some(if body.contains(selector) {
+            "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string()
+        } else {
+            let answer = http_post(&chain_url, body);
+            format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}", answer.len())
+        })
+    })
 }
 
 /// #297, the review's point: a failure to ask the predecessor stops the
@@ -6903,4 +6920,357 @@ fn owner_key_only_account() {
     let refused = chain.fails(&["permission", "add", "--agent", &fresh]);
     assert!(refused.contains("account create"), "{refused}");
     assert_eq!(chain.rpc("eth_getCode", json!([second, "latest"])).as_str().unwrap(), "0x", "nothing created");
+}
+
+// ---------------------------------------------------------------- the MCP server
+
+/// `agent-signer mcp` on pipes: one JSON-RPC message per line each way. Its
+/// standard error goes to a file, where the test counts what was signed.
+struct Mcp {
+    child: Child,
+    lines: std::sync::mpsc::Receiver<String>,
+    log: PathBuf,
+    next: u64,
+}
+
+impl Mcp {
+    /// The server for `cfg`, with this chain's `.env` unless `env` names another.
+    fn start(chain: &Chain, cfg: &str, env: Option<&Path>, limits: &[&str]) -> Mcp {
+        let log = chain.dir.join(format!("mcp-{}.log", free_port()));
+        let default_env = chain.dir.join(".env");
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_agent-signer"));
+        cmd.args(["mcp", "--agent", cfg, "--env-file", env.unwrap_or(&default_env).to_str().unwrap()]).args(limits);
+        for var in ["BASE_SEPOLIA_RPC_URL", "RPC_URL", "BUNDLER_URL", "GAS_WALLET_KEYFILE", "GAS_TOKEN_PAYMASTER"] {
+            cmd.env_remove(var);
+        }
+        let mut child =
+            cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(std::fs::File::create(&log).unwrap()).spawn().unwrap();
+        let out = BufReader::new(child.stdout.take().unwrap());
+        let (tx, lines) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for line in out.lines() {
+                if tx.send(line.unwrap()).is_err() {
+                    break;
+                }
+            }
+        });
+        Mcp { child, lines, log, next: 0 }
+    }
+
+    fn say(&mut self, line: &str) {
+        writeln!(self.child.stdin.as_mut().unwrap(), "{line}").unwrap();
+    }
+
+    /// The next line on the server's standard output: one JSON object, or the test fails.
+    fn answer(&mut self) -> Value {
+        let line = self
+            .lines
+            .recv_timeout(Duration::from_secs(180))
+            .unwrap_or_else(|_| panic!("no answer from the MCP server; its standard error:\n{}", self.stderr()));
+        serde_json::from_str(&line).unwrap_or_else(|e| panic!("not JSON on the MCP server's standard output ({e}): {line}"))
+    }
+
+    fn request(&mut self, method: &str, params: Value) -> Value {
+        self.next += 1;
+        let id = self.next;
+        self.say(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}).to_string());
+        let answer = self.answer();
+        assert_eq!(answer["id"], json!(id), "{answer}");
+        answer
+    }
+
+    fn init(&mut self) {
+        let init = self.request("initialize", json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test", "version": "0"}}));
+        assert!(init["result"].is_object(), "{init}");
+        self.say(r#"{"jsonrpc": "2.0", "method": "notifications/initialized"}"#);
+    }
+
+    /// A tool's text, and whether it is the tool's error.
+    fn call(&mut self, tool: &str, args: Value) -> (String, bool) {
+        let answer = self.request("tools/call", json!({"name": tool, "arguments": args}));
+        let result = &answer["result"];
+        assert!(result["content"][0]["type"] == "text", "{tool}: {answer}");
+        (result["content"][0]["text"].as_str().unwrap().to_string(), result["isError"] == json!(true))
+    }
+
+    fn ok(&mut self, tool: &str, args: Value) -> String {
+        let (text, error) = self.call(tool, args);
+        assert!(!error, "{tool} failed: {text}\n{}", self.stderr());
+        text
+    }
+
+    fn fails(&mut self, tool: &str, args: Value) -> String {
+        let (text, error) = self.call(tool, args);
+        assert!(error, "{tool} was expected to fail: {text}");
+        text
+    }
+
+    fn stderr(&self) -> String {
+        std::fs::read_to_string(&self.log).unwrap_or_default()
+    }
+
+    /// Operations the server has hashed for signing so far.
+    fn signed(&self) -> usize {
+        self.stderr().matches("userOpHash:").count()
+    }
+}
+
+impl Drop for Mcp {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// The MCP server (docs/MCP_SERVER.md): the wire, the five tools and no
+/// other, each tool on a local chain, the mandate's refusal as the tool's
+/// error, and the server's own refusals before anything is signed.
+#[test]
+fn the_mcp_server_serves_the_agents_tools_and_no_other() {
+    let chain = chain_or_skip!("mcp");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let policy = chain.addr("agentPolicy");
+    let until = far_future(&chain);
+    let deployed = chain.send_from(FACILITATOR, None, hex::decode(chain.code["mockUsdcInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap());
+    let usdc = deployed["contractAddress"].as_str().unwrap().to_string();
+    let cfg_for = |name: &str, account: Option<String>| {
+        chain.config(
+            name,
+            &Cfg {
+                allow: vec![(counter.clone(), INCREMENT), (policy.clone(), X402_AUTHORIZE), (policy.clone(), X402_RECLAIM)],
+                account,
+                tokens: json!([{"token": usdc, "maxPerOp": "1000000", "budget": "2000000", "x402": true, "payees": "anyone"}]),
+                ..base_cfg(&owner, &agent, &counter, until)
+            },
+        )
+    };
+    let account = chain.deploy(&cfg_for("agent.json", None));
+    let cfg = cfg_for("pinned.json", Some(account.clone()));
+    chain.send_from(FACILITATOR, Some(&usdc), mintCall { to: account.parse().unwrap(), amount: U256::from(10_000_000u64) }.abi_encode());
+    let payee_balance =
+        || U256::from_be_slice(&chain.call(&usdc, balanceOfCall { account: PAYEE.parse::<Address>().unwrap() }.abi_encode()));
+
+    let max_payment = format!("{usdc}:300000");
+    // the x402 stand-ins listen on 127.0.0.1, which only --allow-private-urls reaches
+    let reach = ["--allow-private-urls", "--fetch-timeout", "3"];
+    let mut mcp = Mcp::start(&chain, &cfg, None, &[&["--max-wei", "500", "--max-payment", &max_payment][..], &reach].concat());
+
+    // ---- the wire
+    // before `initialize`, a ping is answered and nothing else
+    let early = mcp.request("tools/list", json!({}));
+    assert_eq!(early["error"]["code"], -32002, "{early}");
+    assert_eq!(mcp.request("ping", json!({}))["result"], json!({}));
+    // a line that is not JSON, a batch, a message without the version
+    mcp.say(r#"{"jsonrpc": "2.0", "id": 1, "method""#);
+    let garbled = mcp.answer();
+    assert!(garbled["error"]["code"] == -32700 && garbled["id"].is_null(), "{garbled}");
+    mcp.say(r#"[{"jsonrpc": "2.0", "id": 1, "method": "ping"}]"#);
+    let batch = mcp.answer();
+    assert_eq!(batch["error"]["code"], -32600, "{batch}");
+    mcp.say(r#"{"id": 7, "method": "ping"}"#);
+    let unversioned = mcp.answer();
+    assert!(unversioned["error"]["code"] == -32600 && unversioned["id"] == 7, "{unversioned}");
+    // the version: the client's where the server speaks it, else the server's newest
+    let init = mcp.request("initialize", json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test", "version": "0"}}));
+    assert_eq!(init["result"]["protocolVersion"], "2025-06-18", "{init}");
+    assert_eq!(init["result"]["capabilities"]["tools"], json!({"listChanged": false}), "{init}");
+    let later = mcp.request("initialize", json!({"protocolVersion": "2099-01-01", "capabilities": {}, "clientInfo": {"name": "test", "version": "0"}}));
+    assert_eq!(later["result"]["protocolVersion"], "2025-11-25", "{later}");
+    // the instructions open with what no other server offers, within Claude Code's 4,096 characters
+    let instructions = init["result"]["instructions"].as_str().unwrap();
+    assert!(instructions.chars().count() <= 4096, "{} characters", instructions.chars().count());
+    let first = instructions.split(". ").next().unwrap();
+    assert!(first.contains("a key held in hardware") && first.contains("enforced on chain by the owner's mandate"), "{first}");
+    // a notification is not answered: the next line is the ping's
+    mcp.say(r#"{"jsonrpc": "2.0", "method": "notifications/initialized"}"#);
+    assert_eq!(mcp.request("ping", json!({}))["result"], json!({}));
+    let unknown = mcp.request("resources/list", json!({}));
+    assert_eq!(unknown["error"]["code"], -32601, "{unknown}");
+
+    // ---- the five tools as the design annotates them, and no owner tool. A tool added
+    // later fails this until the list is changed on purpose
+    let listed = mcp.request("tools/list", json!({}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["account_status", "mandate_show", "send_call", "pay_x402", "x402_reclaim"]);
+    let tool = |name: &str| tools.iter().find(|t| t["name"] == name).unwrap().clone();
+    let confirm = "anthropic/requiresUserInteraction";
+    for name in ["account_status", "mandate_show"] {
+        let t = tool(name);
+        assert!(t["annotations"]["readOnlyHint"] == true && t["annotations"]["destructiveHint"] == false, "{t}");
+        assert!(t["_meta"][confirm].is_null() && t["inputSchema"]["properties"] == json!({}), "{t}");
+    }
+    for name in ["send_call", "pay_x402"] {
+        let t = tool(name);
+        assert!(t["annotations"]["readOnlyHint"] == false && t["annotations"]["destructiveHint"] == true, "{t}");
+        assert_eq!(t["_meta"][confirm], true, "{t}");
+    }
+    let reclaim = tool("x402_reclaim");
+    let a = &reclaim["annotations"];
+    assert!(a["readOnlyHint"] == false && a["destructiveHint"] == false && a["idempotentHint"] == true, "{reclaim}");
+    // send_call has no field for the root path or another key
+    let send_call = tool("send_call");
+    let mut fields: Vec<&str> = send_call["inputSchema"]["properties"].as_object().unwrap().keys().map(String::as_str).collect();
+    fields.sort_unstable();
+    assert_eq!(fields, ["data", "sponsored", "target", "value"]);
+    assert_eq!(send_call["inputSchema"]["additionalProperties"], false);
+    // an owner's command cannot be called by name either
+    let rotate = mcp.request("tools/call", json!({"name": "permission_rotate", "arguments": {}}));
+    assert_eq!(rotate["error"]["code"], -32602, "{rotate}");
+
+    // ---- each tool
+    let status = mcp.ok("account_status", json!({}));
+    assert!(status.to_lowercase().contains(&account.to_lowercase()), "{status}");
+    assert!(status.contains("deployed:       true") && status.contains("permission:     0x74657331 installed"), "{status}");
+    let mandate = mcp.ok("mandate_show", json!({}));
+    assert!(mandate.contains("ok agent key") && !mandate.contains("DIFF"), "{mandate}");
+    let before = chain.counter();
+    let sent: Value = serde_json::from_str(&mcp.ok("send_call", json!({"target": counter, "data": INCREMENT}))).unwrap();
+    assert!(sent["userOpHash"].as_str().unwrap().len() == 66 && sent["tx"].as_str().unwrap().len() == 66, "{sent}");
+    assert_eq!(chain.counter(), before + U256::from(1));
+
+    // the mandate's refusal is the tool's error: a transfer to an outsider
+    let refused = mcp.fails("send_call", json!({"target": "0x000000000000000000000000000000000000dEaD", "value": "1"}));
+    assert!(refused.contains("EntryPoint rejected the operation") && refused.contains("3e4983f6"), "{refused}");
+
+    // the server's refusals, before anything is signed: a value above --max-wei, a
+    // root-shaped argument, a path, a URL that is not of the web
+    let before = (chain.counter(), mcp.signed());
+    let capped = mcp.fails("send_call", json!({"target": counter, "value": "501", "data": INCREMENT}));
+    assert!(capped.contains("more than this server's --max-wei 500; nothing was signed"), "{capped}");
+    let rooted = mcp.fails("send_call", json!({"target": counter, "data": INCREMENT, "root": true}));
+    assert!(rooted.contains("`send_call` takes no argument `root`") && rooted.contains("no tool signs with the owner's key"), "{rooted}");
+    let pathed = mcp.fails("account_status", json!({"agent": "/etc/passwd"}));
+    assert!(pathed.contains("`account_status` takes no argument `agent`") && pathed.contains("no tool takes a path"), "{pathed}");
+    let filed = mcp.fails("pay_x402", json!({"url": "file:///etc/passwd", "max_amount": "1"}));
+    assert!(filed.contains("must be an http or https URL; nothing was fetched"), "{filed}");
+    assert_eq!((chain.counter(), mcp.signed()), before, "nothing was signed");
+
+    // ---- x402: paid within the limits, and the result says what the server sent
+    let settle = Arc::new(AtomicBool::new(true));
+    let url = x402_server(chain.url.clone(), usdc.clone(), 250_000, settle.clone(), 60);
+    let paid: Value = serde_json::from_str(&mcp.ok("pay_x402", json!({"url": url, "max_amount": "250000"}))).unwrap();
+    assert!(paid["fromServer"]["status"] == 200 && paid["fromServer"]["body"] == "paid content", "{paid}");
+    assert_eq!(paid["bodyCut"], false, "{paid}");
+    assert_eq!(paid["payment"]["amount"], "250000", "{paid}");
+    assert!(paid["registration"]["tx"].as_str().is_some_and(|t| t.len() == 66), "{paid}");
+    assert_eq!(payee_balance(), U256::from(250_000));
+    // a price above the model's max_amount, or above the server's --max-payment: refused
+    // before anything is registered
+    let before = mcp.signed();
+    let over = mcp.fails("pay_x402", json!({"url": url, "max_amount": "249999"}));
+    assert!(over.contains("more than max_amount 249999; nothing was registered or signed"), "{over}");
+    let dear = x402_server(chain.url.clone(), usdc.clone(), 400_000, settle.clone(), 60);
+    let over = mcp.fails("pay_x402", json!({"url": dear, "max_amount": "1000000"}));
+    assert!(over.contains("more than this server's --max-payment 300000; nothing was registered or signed"), "{over}");
+    assert_eq!(mcp.signed(), before, "nothing was registered");
+    // a token --max-payment does not name
+    let mut other =
+        Mcp::start(&chain, &cfg, None, &["--max-payment", "0x0000000000000000000000000000000000000001:1000000", "--allow-private-urls"]);
+    other.init();
+    let unnamed = other.fails("pay_x402", json!({"url": url, "max_amount": "250000"}));
+    assert!(unnamed.contains("a token this server's --max-payment does not name; nothing was registered or signed"), "{unnamed}");
+    assert_eq!(other.signed(), 0);
+    assert_eq!(payee_balance(), U256::from(250_000));
+
+    // a registration the server does not settle is the tool's error, then reclaimed
+    settle.store(false, Ordering::SeqCst);
+    let (text, error) = mcp.call("pay_x402", json!({"url": url, "max_amount": "250000"}));
+    let unsettled: Value = serde_json::from_str(&text).unwrap();
+    assert!(error && unsettled["fromServer"]["status"] == 402 && unsettled["registration"]["tx"].is_string(), "{text}");
+    assert!(mcp.ok("mandate_show", json!({})).contains("(spent 500000)"));
+    chain.advance(300);
+    let reclaimed: Value = serde_json::from_str(&mcp.ok("x402_reclaim", json!({"from_block": 0}))).unwrap();
+    assert!(reclaimed["reclaimed"].as_array().unwrap().len() == 1 && reclaimed["fromBlock"] == 0, "{reclaimed}");
+    let again: Value = serde_json::from_str(&mcp.ok("x402_reclaim", json!({"from_block": 0}))).unwrap();
+    assert_eq!(again["reclaimed"], json!([]), "{again}");
+    assert!(mcp.ok("mandate_show", json!({})).contains("(spent 250000)"));
+
+    // ---- how far pay_x402 reaches, with nothing signed: a redirect is returned as sent, not followed
+    let before = mcp.signed();
+    let elsewhere = http_stub(|_| Some("HTTP/1.1 200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\nfollowed".to_string()));
+    let moved = http_stub(move |_| Some(format!("HTTP/1.1 302 Found\r\nLocation: {elsewhere}/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")));
+    let redirect: Value = serde_json::from_str(&mcp.ok("pay_x402", json!({"url": moved, "max_amount": "1"}))).unwrap();
+    assert!(redirect["fromServer"]["status"] == 302 && redirect["fromServer"]["body"] == "", "{redirect}");
+    // a body past 64 KiB is cut there, the rest unread, and the result says so
+    let large = http_stub(|_| Some(format!("HTTP/1.1 200 OK\r\nContent-Length: 200000\r\nConnection: close\r\n\r\n{}", "a".repeat(200_000))));
+    let cut: Value = serde_json::from_str(&mcp.ok("pay_x402", json!({"url": large, "max_amount": "1"}))).unwrap();
+    let kept = cut["fromServer"]["body"].as_str().unwrap().len();
+    assert!(cut["bodyCut"] == true && kept == 65_536, "bodyCut {}, {kept} bytes", cut["bodyCut"]);
+    // a server that takes the connection and never answers: the timeout is the tool's error,
+    // and the server answers the next request
+    let silent = http_stub(|_| None);
+    let started = Instant::now();
+    let hung = mcp.fails("pay_x402", json!({"url": silent, "max_amount": "1"}));
+    assert!(hung.contains("operation timed out") && started.elapsed() < Duration::from_secs(30), "{hung}");
+    assert_eq!(mcp.request("ping", json!({}))["result"], json!({}));
+    assert!(mcp.ok("account_status", json!({})).contains("deployed:       true"));
+    assert_eq!(mcp.signed(), before, "nothing was signed");
+
+    // ---- started without --allow-private-urls: an address that is not public is refused with
+    // its reason, before anything is fetched or signed. A name is resolved first (localhost), and
+    // an IPv4 address carried in IPv6 is judged as itself
+    let kept_cfg = chain.dir.join("kept.json");
+    std::fs::copy(&cfg, &kept_cfg).unwrap();
+    let mut strict = Mcp::start(&chain, kept_cfg.to_str().unwrap(), None, &["--fetch-timeout", "3"]);
+    strict.init();
+    let refused = [
+        (url.as_str(), "loopback"),
+        ("http://localhost:8545/", "loopback"),
+        ("http://2130706433/", "loopback"),
+        ("http://[::1]/", "loopback"),
+        ("http://[::ffff:127.0.0.1]/", "loopback"),
+        ("http://10.0.0.1/", "private"),
+        ("http://172.16.0.1/", "private"),
+        ("http://192.168.1.1/", "private"),
+        ("http://100.64.0.1/", "private"),
+        ("http://[fd12::1]/", "private"),
+        ("http://169.254.169.254/latest/meta-data/", "link-local"),
+        ("http://[fe80::1]/", "link-local"),
+        ("http://0.0.0.0/", "unspecified"),
+        ("http://[::]/", "unspecified"),
+        ("http://224.0.0.1/", "multicast"),
+        ("http://[ff02::1]/", "multicast"),
+        ("http://255.255.255.255/", "broadcast"),
+    ];
+    for (to, kind) in refused {
+        let text = strict.fails("pay_x402", json!({"url": to, "max_amount": "1"}));
+        assert!(text.starts_with("refused: ") && text.contains(&format!("not a public address ({kind})")), "{to}: {text}");
+        assert!(text.contains("--allow-private-urls") && text.contains("nothing was fetched"), "{to}: {text}");
+    }
+    assert_eq!(strict.signed(), 0);
+    // the config is the copy read at the start: the file changed under the server changes nothing
+    std::fs::write(&kept_cfg, "{}").unwrap();
+    let status = strict.ok("account_status", json!({}));
+    assert!(status.to_lowercase().contains(&account.to_lowercase()), "{status}");
+
+    // ---- a provider that names the key it refuses: the key, a part of the RPC URL's path, is
+    // taken out though the whole URL is not in the error
+    let key_in_path = "keyinpath0123456789abcdef";
+    let refusing = http_stub(move |body| {
+        let id = serde_json::from_str::<Value>(body).map(|v| v["id"].clone()).unwrap_or(Value::Null);
+        let reply = json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32000, "message": format!("invalid key {key_in_path}")}}).to_string();
+        Some(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len()))
+    });
+    let keyed_env = chain.dir.join("keyed.env");
+    std::fs::write(&keyed_env, format!("RPC_URL={refusing}/v3/{key_in_path}\nGAS_WALLET_KEYFILE={}\n", chain.dir.join("gas.key").display()))
+        .unwrap();
+    let mut keyed = Mcp::start(&chain, &cfg, Some(&keyed_env), &[]);
+    keyed.init();
+    let failed = keyed.fails("account_status", json!({}));
+    assert!(failed.contains("invalid key <redacted>") && !failed.contains(key_in_path), "{failed}");
+
+    // ---- an RPC that fails: the error comes back without the URL's secret
+    // stand-ins for a provider's key in the path and in the query
+    let in_path = "pathpart0123456789abcdef";
+    let dead = format!("http://127.0.0.1:{}/v2/{in_path}?project=QUERYPART42", free_port());
+    let dead_env = chain.dir.join("dead.env");
+    std::fs::write(&dead_env, format!("RPC_URL={dead}\nGAS_WALLET_KEYFILE={}\n", chain.dir.join("gas.key").display())).unwrap();
+    let mut down = Mcp::start(&chain, &cfg, Some(&dead_env), &[]);
+    down.init();
+    let failed = down.fails("account_status", json!({}));
+    assert!(!failed.contains(in_path) && !failed.contains("QUERYPART42") && !failed.contains(&dead), "{failed}");
+    // the URL was in the error, so the check above checked something
+    assert!(failed.contains("<redacted>"), "{failed}");
 }
