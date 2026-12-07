@@ -43,6 +43,11 @@ pub enum Scheme {
 
 #[cfg(feature = "hybrid-experimental")]
 impl Scheme {
+    /// Every scheme, once: what holds for all of them is read from here (no
+    /// mandate targets the signer of any, #374), so a scheme added above is
+    /// added here too.
+    pub const ALL: [Scheme; 2] = [Scheme::Leansphincs, Scheme::Mldsa65];
+
     /// The deployments key of the permission signer that checks P-256 and
     /// this scheme: an instance of `HybridSigner` over the scheme's check.
     pub fn signer_key(self) -> &'static str {

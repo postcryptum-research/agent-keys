@@ -132,12 +132,28 @@ the plan gives. It cannot see what the plan omits, and it takes no right
 away. A validator keeps its granted rights in the same way: taken off, it
 is still allowed what it was granted, and installed again later it has
 those rights without a new grant. So "taken off" does not mean "has no
-right": the P-256 recovery that `owner hybrid` takes off may still change
-the root by Kernel's record, while it holds no key and validates nothing
-`[V 2026-12-07, the CLI's the_owner_moves_the_account_to_pairs]`. The way
-back grants the right all the same, since an account that never had the
-P-256 recovery has no such record
-(`the_way_back_gives_the_p256_recovery_its_right`).
+right", and the CLI's `owner hybrid` withdraws the right as well. In its
+one operation it takes off every P-256 validator the deployments file
+names: the current `P256Validator` and `P256RecoveryValidator`, and the
+earlier instances a redeploy keeps under a versioned name
+(`p256ValidatorV1`, `p256RecoveryValidatorV1`). It withdraws each grant
+of `changeRootValidator` that Kernel still records for them, whether the
+validator is installed or not. Left on, an earlier recovery validator would
+change the root with its one P-256 key, and an earlier root validator
+would vouch for a message signed with its one key `[V 2026-12-07, the
+CLI's owner_hybrid_takes_the_superseded_p256_validators_off_with_their_right
+and the_owner_moves_the_account_to_pairs]`. The way back grants the
+P-256 recovery its right again (`the_way_back_gives_the_p256_recovery_its_right`),
+and installs none of the earlier instances.
+
+**What the CLI cannot see.** Kernel keeps no list of an account's
+validators, so the CLI takes off only those the deployments file names.
+A validator it does not name, such as one another tool installed or one of
+a deployment the file no longer records, stays on with whatever it was
+granted. The CLI cannot tell that such a validator is there, so it does not
+refuse because of one, and its success does not mean that none is left.
+The account's own events (`ModuleInstalled`, `SelectorSet`) record what
+was installed and granted, and the CLI does not read them.
 
 So the owner's key and the recovery key move together, and the recovery is
 not optional. The agent's key is bounded by its mandate; moving it alone,
@@ -196,6 +212,9 @@ A pair is two keys, and two keys are two ways to lose access.
   test/HybridAccount.t.sol]`. A test build of the CLI does it with
   `owner recover` and then `owner hybrid --as-recovery`
   ([`README.md`](README.md#the-owners-side-the-account-moved-to-pairs)).
+  The handover also takes off, with its right, any P-256 validator the
+  deployments file names that an earlier build left on the account `[V
+  2026-12-07, owner_hybrid_takes_the_superseded_p256_validators_off_with_their_right]`.
   After the handover the recovery pair is still installed with its one
   right: Kernel keeps a validator and its grant across root changes, so it
   can take the account back again `[V: the_recovery_pair_takes_the_account_back]`.

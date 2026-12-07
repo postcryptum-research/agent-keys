@@ -44,12 +44,14 @@ pub fn forbidden_target(dep: &Deployments, account: Address, target: Address, se
         (Some(dep.kernel_factory), "the account factory"),
         (dep.kernel_factory_staker, "the account factory's staker"),
     ];
-    // the hybrid experiment's signer, where the deployments file names one
+    // the hybrid experiment's signers, one per scheme, where the deployments file names them (#374)
     #[cfg(feature = "hybrid-experimental")]
-    modules.push((
-        dep.other.get(crate::hybrid::Scheme::Leansphincs.signer_key()).and_then(|v| v.as_str()).and_then(|s| s.parse().ok()),
-        "the hybrid permission signer: the agent could swap its own keys",
-    ));
+    modules.extend(crate::hybrid::Scheme::ALL.iter().map(|scheme| {
+        (
+            dep.other.get(scheme.signer_key()).and_then(|v| v.as_str()).and_then(|s| s.parse().ok()),
+            "the hybrid permission signer: the agent could swap its own keys",
+        )
+    }));
     // earlier instances keep the keys of the accounts and permissions not moved yet
     for (name, why) in [
         ("p256Validator", "an earlier root validator: the agent could replace the owner key"),
@@ -1066,8 +1068,10 @@ impl Session {
     /// The hybrid experiment: the owner's one operation that moves the owner's
     /// and the recovery key to pairs, as `HybridMigration` orders it (steps 1
     /// to 4 of experimental/hybrid/MIGRATION.md): the next recovery installed
-    /// and given its one right; the present recovery taken off; the next root
-    /// installed and made root; the present root taken off. Signed by the
+    /// and given its one right; every P-256 validator the deployments file
+    /// names, current and superseded, taken off with its right
+    /// ([`Session::p256_validators_off`]); the next root installed and made
+    /// root; the present root taken off. Signed by the
     /// present root key alone, the last thing it does alone. The agent's
     /// permission moves after it by `permission rotate` with the agent's
     /// `secondKey`, signed by the owner's pair (step 5).
@@ -1114,12 +1118,8 @@ impl Session {
         nonce = next(kernel_view.validationConfig(recovery_vid).call().await?.nonce, nonce)?;
         calls.push(kernel::install_validation_call(recovery_vid, recovery_data, nonce));
         calls.push(kernel::grant_change_root_call(recovery_vid));
-        // 2. the present recovery off: left on, its one key alone changes the root
-        if let Some(present) = self.dep.p256_recovery_validator {
-            if self.is_installed(present).await? {
-                calls.push(kernel::uninstall_validator_call(present));
-            }
-        }
+        // 2. every P-256 validator the deployments know off, current and superseded, with its right (#373)
+        calls.extend(self.p256_validators_off(present_root).await?);
         // 3. the root: installed, then made root
         let root_vid = kernel::validator_id(root_module);
         nonce = next(kernel_view.validationConfig(root_vid).call().await?.nonce, nonce)?;
@@ -1138,7 +1138,8 @@ impl Session {
     /// root installed (at Kernel's install nonce: the account had it before)
     /// and made root, the owner's pair off. Signed by the owner's pair, so one
     /// key cannot undo the move. The agent moves back by `permission rotate`
-    /// with a config without `secondKey`.
+    /// with a config without `secondKey`. Only the current P-256 validators
+    /// come back: the earlier instances `owner hybrid` took off stay off.
     #[cfg(feature = "hybrid-experimental")]
     pub async fn owner_hybrid_back(&self, sponsored: bool) -> Result<Included> {
         let root_module = self.cfg.hybrid_validator(&self.dep)?.context("the config names no `ownerSecondKey`: the owner's pair signs the way back")?;
@@ -1185,8 +1186,10 @@ impl Session {
     /// (the owner's pair lost), the recovery pair hands the account to the
     /// config's owner key and owner second key, a new device's pair, on the
     /// owner's hybrid validator, and takes the lost pair off: the lost pair off,
-    /// the new pair installed (at Kernel's install nonce), made root. Signed by
-    /// the recovery pair as root.
+    /// any P-256 validator the deployments file names taken off with its right
+    /// ([`Session::p256_validators_off`]: an account moved by an earlier build
+    /// may still have one), the new pair installed (at Kernel's install nonce),
+    /// made root. Signed by the recovery pair as root.
     #[cfg(feature = "hybrid-experimental")]
     pub async fn owner_hybrid_handover(&self, sponsored: bool) -> Result<Included> {
         let owner_second = self.cfg.owner_second_key.as_ref().context("the config names no `ownerSecondKey`: the new device's second key")?;
@@ -1210,6 +1213,7 @@ impl Session {
         if self.is_installed(root_module).await? {
             calls.push(kernel::uninstall_validator_call(root_module));
         }
+        calls.extend(self.p256_validators_off(recovery_module).await?);
         let current = kernel_view.currentNonce().call().await?;
         let stored = kernel_view.validationConfig(vid).call().await?.nonce;
         let nonce = if stored == current { current.checked_add(1).context("the account's validation nonce is at its largest")? } else { current };
@@ -1649,6 +1653,36 @@ impl Session {
             .chain(self.dep.superseded("p256Validator"))
             .chain(self.dep.superseded("p256RecoveryValidator"))
             .collect()
+    }
+
+    /// The hybrid experiment (#373): the calls that take every P-256 validator
+    /// the deployments file names, current and superseded, off the account
+    /// with its right. A recovery validator left on changes the root with its
+    /// one key; a root validator left on vouches for a message signed with its
+    /// one key. Kernel keeps a grant across an uninstall, so "off" is "has no
+    /// right": a grant of `changeRootValidator` is withdrawn wherever Kernel
+    /// still records one, installed or not. `root` is left installed: Kernel
+    /// does not uninstall the root, and the caller takes it off after the root
+    /// has changed. A validator the file does not name is not seen: Kernel
+    /// keeps no list of an account's validators.
+    #[cfg(feature = "hybrid-experimental")]
+    async fn p256_validators_off(&self, root: Address) -> Result<Vec<Bytes>> {
+        let kernel_view = IKernel::new(self.account, self.provider.clone());
+        let change_root = IKernel::changeRootValidatorCall::SELECTOR.into();
+        let mut known = self.known_validators();
+        known.sort();
+        known.dedup();
+        let mut calls = Vec::new();
+        for validator in known {
+            let vid = kernel::validator_id(validator);
+            if kernel_view.isAllowedSelector(vid, change_root).call().await? {
+                calls.push(IKernel::grantAccessCall { vId: vid, selector: change_root, allow: false }.abi_encode().into());
+            }
+            if validator != root && self.is_installed(validator).await? {
+                calls.push(kernel::uninstall_validator_call(validator));
+            }
+        }
+        Ok(calls)
     }
 
     /// The hybrid recovery validator, when the config names a recovery second
@@ -3226,19 +3260,25 @@ mod forbidden_target_tests {
     }
 
     /// The hybrid experiment's signer holds an agent's two keys: where the
-    /// deployments file names one, no mandate may name it as a target.
+    /// deployments file names one, of either scheme, no mandate may name it
+    /// as a target (#374).
     #[cfg(feature = "hybrid-experimental")]
     #[test]
     fn the_hybrid_signer_is_no_target_of_a_mandate() {
         let account = "0x00000000000000000000000000000000000Acc01".to_lowercase().parse::<Address>().unwrap();
-        let hybrid = "0x1000000000000000000000000000000000000b1d".parse::<Address>().unwrap();
         let any = [0xd0, 0x9d, 0xe0, 0x8a];
-        // a file that does not name it: an address like any other
-        assert!(forbidden_target(&deployments(), account, hybrid, any).is_none());
-        let mut dep = deployments();
-        dep.other.insert("hybridSignerLeanSphincs".into(), serde_json::json!(hybrid.to_string()));
-        let why = forbidden_target(&dep, account, hybrid, any).expect("refused");
-        assert!(why.contains("the hybrid permission signer"), "{why}");
+        for (name, hybrid) in [
+            ("hybridSignerLeanSphincs", "0x1000000000000000000000000000000000000b1d"),
+            ("hybridSignerMlDsa65", "0x1000000000000000000000000000000000000b1e"),
+        ] {
+            let hybrid = hybrid.parse::<Address>().unwrap();
+            // a file that does not name it: an address like any other
+            assert!(forbidden_target(&deployments(), account, hybrid, any).is_none(), "{name}");
+            let mut dep = deployments();
+            dep.other.insert(name.into(), serde_json::json!(hybrid.to_string()));
+            let why = forbidden_target(&dep, account, hybrid, any).expect(name);
+            assert!(why.contains("the hybrid permission signer"), "{name}: {why}");
+        }
     }
 
     /// What a redeploy keeps as `<name>V<n>` is read by its name, every
