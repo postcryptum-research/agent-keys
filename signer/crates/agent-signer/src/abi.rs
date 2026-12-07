@@ -263,18 +263,6 @@ sol! {
         function publicKeys(bytes32 id, address account) external view returns (bytes32 x, bytes32 y);
     }
 
-    /// The hybrid experiment's validators: an account's P-256 key and the hash of its second key.
-    #[sol(rpc)]
-    interface IHybridValidatorView {
-        function keys(address account) external view returns (bytes32 x, bytes32 y, bytes32 second);
-    }
-
-    /// The hybrid experiment's signer: a P-256 key and the hash of a second key.
-    #[sol(rpc)]
-    interface IHybridSignerView {
-        function keys(bytes32 id, address account) external view returns (bytes32 x, bytes32 y, bytes32 second);
-    }
-
     #[sol(rpc)]
     interface IDemoCounter {
         function increment() external;
@@ -297,5 +285,21 @@ sol! {
         /// Public bundlers only relay operations whose paymaster is staked
         /// in the EntryPoint (ERC-7562 reputation rules).
         function addStake(uint32 unstakeDelaySec) external payable;
+    }
+}
+
+// The hybrid experiment's views, in its build alone.
+#[cfg(feature = "hybrid-experimental")]
+sol! {
+    /// The hybrid experiment's validators: an account's P-256 key and the hash of its second key.
+    #[sol(rpc)]
+    interface IHybridValidatorView {
+        function keys(address account) external view returns (bytes32 x, bytes32 y, bytes32 second);
+    }
+
+    /// The hybrid experiment's signer: a P-256 key and the hash of a second key.
+    #[sol(rpc)]
+    interface IHybridSignerView {
+        function keys(bytes32 id, address account) external view returns (bytes32 x, bytes32 y, bytes32 second);
     }
 }

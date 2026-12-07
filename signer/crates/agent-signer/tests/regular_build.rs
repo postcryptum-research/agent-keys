@@ -83,22 +83,66 @@ fn the_owner_commands_help_is_their_own() {
     assert!(said.starts_with("Install the config's `recovery` key"), "{said}");
 }
 
-/// `owner hybrid` is the experiment's: a regular build does not list it and refuses it.
+/// The experiment's commands, `owner hybrid` and `key second`: a regular
+/// build has neither in its command table (#366), so it does not list them
+/// and clap answers that it knows no such command.
 #[cfg(not(feature = "hybrid-experimental"))]
 #[test]
-fn the_owner_hybrid_command_is_not_in_a_regular_build() {
-    let (_, said) = cli(&["owner", "--help"]);
-    assert!(!said.contains("hybrid"), "{said}");
-    let (succeeded, said) = cli(&["owner", "hybrid", "--agent", "no-such-config.json"]);
-    assert!(!succeeded && said.contains("this build has no `hybrid-experimental` feature"), "{said}");
+fn the_experiments_commands_are_not_in_a_regular_build() {
+    for (group, command, rest) in [("owner", "hybrid", ["--agent", "no-such-config.json"]), ("key", "second", ["--scheme", "leansphincs"])] {
+        let (_, said) = cli(&[group, "--help"]);
+        assert!(!said.lines().any(|l| l.trim_start().starts_with(&format!("{command} "))), "{group} {command}: {said}");
+        let (succeeded, said) = cli(&[group, command, rest[0], rest[1]]);
+        assert!(!succeeded && said.contains(&format!("unrecognized subcommand '{command}'")), "{group} {command}: {said}");
+    }
 }
 
-/// The build with the experiment lists `owner hybrid`, under its own help.
+/// The build with the experiment lists `owner hybrid` and `key second`, each
+/// under its own help.
 #[cfg(feature = "hybrid-experimental")]
 #[test]
-fn the_owner_hybrid_command_is_in_the_experiments_build() {
-    let (_, said) = cli(&["owner", "--help"]);
-    assert!(said.contains("hybrid"), "{said}");
-    let (_, said) = cli(&["owner", "hybrid", "--help"]);
-    assert!(said.starts_with("The hybrid experiment"), "{said}");
+fn the_experiments_commands_are_in_its_build() {
+    for (group, command) in [("owner", "hybrid"), ("key", "second")] {
+        let (_, said) = cli(&[group, "--help"]);
+        assert!(said.lines().any(|l| l.trim_start().starts_with(&format!("{command} "))), "{group} {command}: {said}");
+        let (_, said) = cli(&[group, command, "--help"]);
+        assert!(said.starts_with("The hybrid experiment"), "{group} {command}: {said}");
+    }
+}
+
+/// Strings found only in the experiment's code: `owner hybrid`'s report, the
+/// domain of the digest a second key signs before `HybridSigner` installs it,
+/// the hybrid signer's key in a deployments file, `permission show` reading
+/// a hybrid signer, the refusal where no deployments file names one, and
+/// `key second` refusing to write over a file.
+const EXPERIMENT_ONLY: [&str; 6] = [
+    "moved to pairs",
+    "HybridSigner.install",
+    "hybridSignerLeanSphincs",
+    "does not answer as a hybrid signer",
+    "the hybrid's signer module is deployed on no network yet",
+    "a second key is not written over another",
+];
+
+/// Those of `EXPERIMENT_ONLY` that the binary under test holds.
+fn experiment_strings_in_the_binary() -> Vec<&'static str> {
+    let binary = std::fs::read(env!("CARGO_BIN_EXE_agent-signer")).expect("read the agent-signer binary");
+    EXPERIMENT_ONLY.into_iter().filter(|s| binary.windows(s.len()).any(|w| w == s.as_bytes())).collect()
+}
+
+/// #366: a regular build holds none of the experiment's code, not only none
+/// it can reach. Its strings are absent from the binary.
+#[cfg(not(feature = "hybrid-experimental"))]
+#[test]
+fn the_experiments_code_is_not_in_a_regular_build() {
+    let found = experiment_strings_in_the_binary();
+    assert!(found.is_empty(), "the regular binary holds strings of the experiment's code: {found:?}");
+}
+
+/// The same strings are in the build with the experiment: the test above
+/// looks for something that is there whenever the experiment's code is.
+#[cfg(feature = "hybrid-experimental")]
+#[test]
+fn the_experiments_code_is_in_its_build() {
+    assert_eq!(experiment_strings_in_the_binary(), EXPERIMENT_ONLY);
 }
