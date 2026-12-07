@@ -6,5 +6,5 @@
 # found at each review.
 eth-act-ml-dsa-fv | eth-act/ml-dsa-fv | 2483b01eba979610fc845ce617af61fb5df93401 | LICENSE MlDsaOpt/65/opt.hex vectors/mldsa65/acvp_internal.txt vectors/mldsa65/calldata.txt | | 2483b01eba979610fc845ce617af61fb5df93401
 skale-mldsa-solidity | skalenetwork/mldsa-solidity | 088fee22dcacfc788fbf79bcc1b62daf4f26a5cf | LICENSE src/MLDSA.sol src/IMLDSAVerifier.sol | | 088fee22dcacfc788fbf79bcc1b62daf4f26a5cf
-ethereum-ethlib | ethereum/EthLib | f0e41b61ed6349f7ae35e8a4528c7da847bf27a8 | LICENSE tests/cryptography/sphincs | EthLib/Cryptography/Sphincs | 2e78be45eaf379dbcef4e97a659e470aac9b8bf2
-- | leanEthereum/leanVM | efe5a080c1738b5f2aff34677fea49957074f5aa | | crates/lean_sphincs doc/lean_sphincs formal/lean_sphincs | efe5a080c1738b5f2aff34677fea49957074f5aa
+ethereum-ethlib | ethereum/EthLib | f0e41b61ed6349f7ae35e8a4528c7da847bf27a8 | LICENSE tests/cryptography/sphincs | EthLib/Cryptography/Sphincs | 9f9fbc381d222ecfa658f88d481e8e6ad735456c
+- | leanEthereum/leanVM | efe5a080c1738b5f2aff34677fea49957074f5aa | | crates/lean_sphincs doc/lean_sphincs formal/lean_sphincs | b813e6792f81be77b6b6bef8baae539a0426fe48
