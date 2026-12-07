@@ -43,12 +43,14 @@ pub fn forbidden_target(dep: &Deployments, account: Address, target: Address, se
         (Some(dep.kernel_factory), "the account factory"),
         (dep.kernel_factory_staker, "the account factory's staker"),
     ];
-    // the hybrid experiment's signer, where the deployments file names one
+    // the hybrid experiment's signers, one per scheme, where the deployments file names them (#374)
     #[cfg(feature = "hybrid-experimental")]
-    modules.push((
-        dep.other.get(crate::hybrid::Scheme::Leansphincs.signer_key()).and_then(|v| v.as_str()).and_then(|s| s.parse().ok()),
-        "the hybrid permission signer: the agent could swap its own keys",
-    ));
+    modules.extend(crate::hybrid::Scheme::ALL.iter().map(|scheme| {
+        (
+            dep.other.get(scheme.signer_key()).and_then(|v| v.as_str()).and_then(|s| s.parse().ok()),
+            "the hybrid permission signer: the agent could swap its own keys",
+        )
+    }));
     // earlier instances keep the keys of the accounts and permissions not moved yet
     for (name, why) in [
         ("p256Validator", "an earlier root validator: the agent could replace the owner key"),
@@ -3238,19 +3240,25 @@ mod forbidden_target_tests {
     }
 
     /// The hybrid experiment's signer holds an agent's two keys: where the
-    /// deployments file names one, no mandate may name it as a target.
+    /// deployments file names one, of either scheme, no mandate may name it
+    /// as a target (#374).
     #[cfg(feature = "hybrid-experimental")]
     #[test]
     fn the_hybrid_signer_is_no_target_of_a_mandate() {
         let account = "0x00000000000000000000000000000000000Acc01".to_lowercase().parse::<Address>().unwrap();
-        let hybrid = "0x1000000000000000000000000000000000000b1d".parse::<Address>().unwrap();
         let any = [0xd0, 0x9d, 0xe0, 0x8a];
-        // a file that does not name it: an address like any other
-        assert!(forbidden_target(&deployments(), account, hybrid, any).is_none());
-        let mut dep = deployments();
-        dep.other.insert("hybridSignerLeanSphincs".into(), serde_json::json!(hybrid.to_string()));
-        let why = forbidden_target(&dep, account, hybrid, any).expect("refused");
-        assert!(why.contains("the hybrid permission signer"), "{why}");
+        for (name, hybrid) in [
+            ("hybridSignerLeanSphincs", "0x1000000000000000000000000000000000000b1d"),
+            ("hybridSignerMlDsa65", "0x1000000000000000000000000000000000000b1e"),
+        ] {
+            let hybrid = hybrid.parse::<Address>().unwrap();
+            // a file that does not name it: an address like any other
+            assert!(forbidden_target(&deployments(), account, hybrid, any).is_none(), "{name}");
+            let mut dep = deployments();
+            dep.other.insert(name.into(), serde_json::json!(hybrid.to_string()));
+            let why = forbidden_target(&dep, account, hybrid, any).expect(name);
+            assert!(why.contains("the hybrid permission signer"), "{name}: {why}");
+        }
     }
 
     /// What a redeploy keeps as `<name>V<n>` is read by its name, every

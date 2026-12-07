@@ -3277,6 +3277,37 @@ fn an_x402_payment_under_a_pair_settles_on_both_signatures() {
     assert_eq!(payee_balance(), U256::from(250_000), "nothing more was paid");
 }
 
+/// No mandate names a hybrid signer as a target, whichever scheme it checks (#374): an agent
+/// that could call its signer could swap its own keys. With the deployments file naming the
+/// signers of both schemes, `permission add` refuses each before anything is signed.
+#[cfg(feature = "hybrid-experimental")]
+#[test]
+fn no_mandate_targets_the_hybrid_signer_of_either_scheme() {
+    let chain = chain_or_skip!("hybrid-targets");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    let signers = [
+        ("hybridSignerLeanSphincs", "0x1000000000000000000000000000000000000b1d"),
+        ("hybridSignerMlDsa65", "0x1000000000000000000000000000000000000b1e"),
+    ];
+    let dep_path = chain.dir.join("deployments.json");
+    let mut dep: Value = serde_json::from_str(&std::fs::read_to_string(&dep_path).unwrap()).unwrap();
+    for (name, at) in signers {
+        dep[name] = json!(at);
+    }
+    std::fs::write(&dep_path, dep.to_string()).unwrap();
+    for (name, at) in signers {
+        let cfg = chain.config(
+            &format!("{name}.json"),
+            &Cfg { permission: "0x68797431", allow: vec![(at.to_string(), INCREMENT)], account: Some(account.clone()), ..base_cfg(&owner, &agent, &counter, until) },
+        );
+        let refused = chain.fails(&["permission", "add", "--agent", &cfg]);
+        assert!(refused.contains("never a valid target for the agent") && refused.contains("the hybrid permission signer"), "{name}: {refused}");
+    }
+}
+
 /// The hybrid modules over one second scheme, deployed from the experiment's sources, and
 /// named in the local deployments file: the owner's validator, the recovery validator and
 /// the agent's signer. `check` is the scheme's check, deployed by the caller.

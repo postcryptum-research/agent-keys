@@ -337,8 +337,12 @@ local-chain tests]`.
   validation is given the gas for the second check. With another second
   key, or with the P-256 key alone, the operation is refused, and
   `permission show` says which key the chain holds.
-- **The hybrid signer is no target of a mandate**, as the P-256 signer is
-  not: an agent that could call it could swap its own keys.
+- **No hybrid signer is a target of a mandate**, whichever scheme it checks,
+  as the P-256 signer is not: an agent that could call it could swap its own
+  keys. The CLI refuses each signer the deployments file names, one per
+  scheme (`hybridSignerLeanSphincs`, `hybridSignerMlDsa65`), before anything
+  is signed `[V 2026-12-07,
+  no_mandate_targets_the_hybrid_signer_of_either_scheme]`.
 
 **Where the second key is kept.** No key store signs this scheme, so the
 seed is a secret of the program, in one of two places:
@@ -374,12 +378,13 @@ breaks P-256, the agent is held by the seed and by its mandate. One key
 signs at most 2^30 messages, and nothing counts them: out of an agent's
 reach, and `key second` says it.
 
-Each rule was broken once on purpose and a test caught it, twelve breaks
-`[V 2026-12-06]`: the second key signing another hash than the
+Each rule was broken once on purpose and a test caught it, thirteen breaks
+`[V 2026-12-06; the thirteenth 2026-12-07]`: the second key signing another hash than the
 operation's; the install digest not naming the account; no gas added for
 the second check; `permission show` not comparing the second key; an order
 signed under such a permission; a regular build not refusing the setting;
-the hybrid signer let through as a mandate's target; in the shared
+the hybrid signer let through as a mandate's target; the ML-DSA-65 signer
+left out of that refusal; in the shared
 core, another signer's entry put in the policy's place; and one that went
 unnoticed at first and was found in review: a seed in the clear taken by a
 build that has the experiment and not the test keys, which no test was
