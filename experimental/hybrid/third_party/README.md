@@ -88,3 +88,15 @@ Nothing is copied from it; `SOURCES` watches three of its paths.
 - **The draft of EIP-8141 does not name it.** It still pins the commit of
   `ethereum/EthLib`; the weekly run says when that pin moves, and when one
   of the three watched paths changes.
+
+Reviewed again on 2026-12-07 (UTC), after the weekly run of that day went
+red on a watched path `[V: the run of 2026-12-07 17:28 UTC, and each
+source's history of the paths]`:
+
+| Source | Its main branch that day | What had changed in the paths |
+|---|---|---|
+| `ethereum/EthLib` | `9f9fbc381d222ecfa658f88d481e8e6ad735456c`, 75 commits later | nothing; the draft of EIP-8141 still pins the commit copied from |
+| `leanEthereum/leanVM` | `b813e6792f81be77b6b6bef8baae539a0426fe48`, 10 commits later | **`formal/lean_sphincs` only.** The formalization now states the schemes on bytes: messages, keys and signatures are byte vectors, with their layouts and decoders added to its trusted base and each decoding proved a bijection, so its games are equivalent to the earlier ones (`471cdc5`, #1037 there); the rest is a faster build and a reorganization of the same proofs (`7784c66`, #1042 there, and earlier commits). `crates/lean_sphincs` and `doc/lean_sphincs` did not change, so the scheme as implemented and specified there did not either |
+
+What follows here: nothing to follow. `LeanSphincsCheck` takes the scheme
+of the draft's pin, and the vectors the copy here holds are unchanged.
