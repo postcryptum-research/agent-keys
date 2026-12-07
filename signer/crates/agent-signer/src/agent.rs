@@ -73,6 +73,7 @@ pub struct Deployments {
 }
 
 /// A module of the hybrid experiment, by its key in the deployments file.
+#[cfg(feature = "hybrid-experimental")]
 pub fn deployed(dep: &Deployments, key: &str) -> Result<Address> {
     dep.other
         .get(key)
@@ -716,8 +717,12 @@ impl AgentConfig {
     /// each venue's decoder. The shape judge is known once the chain is read
     /// (`Session`).
     pub fn modules_named(&self, dep: &Deployments) -> Vec<(&'static str, Address)> {
+        #[cfg(not(feature = "hybrid-experimental"))]
+        let signer = dep.p256_signer;
         // a config with a second key whose signer the file does not name is refused where the permission is built
-        let mut modules = vec![("policy module", dep.agent_policy), ("signer module", self.signer_module(dep).unwrap_or(dep.p256_signer))];
+        #[cfg(feature = "hybrid-experimental")]
+        let signer = self.signer_module(dep).unwrap_or(dep.p256_signer);
+        let mut modules = vec![("policy module", dep.agent_policy), ("signer module", signer)];
         modules.extend(self.policy.venues.iter().map(|v| ("venue decoder", v.decoder)));
         modules
     }
@@ -725,6 +730,7 @@ impl AgentConfig {
     /// The signer module of this config's permission: `P256Signer`, or with
     /// a `secondKey` the hybrid signer the deployments file names for the
     /// key's scheme.
+    #[cfg(feature = "hybrid-experimental")]
     pub fn signer_module(&self, dep: &Deployments) -> Result<Address> {
         let Some(second) = &self.second_key else { return Ok(dep.p256_signer) };
         let key = second.scheme.signer_key();
@@ -737,11 +743,13 @@ impl AgentConfig {
 
     /// The hybrid experiment's owner validator for the config's owner second
     /// key: `None` without one.
+    #[cfg(feature = "hybrid-experimental")]
     pub fn hybrid_validator(&self, dep: &Deployments) -> Result<Option<Address>> {
         self.owner_second_key.as_ref().map(|k| deployed(dep, k.scheme.validator_key())).transpose()
     }
 
     /// The same for the recovery's second key.
+    #[cfg(feature = "hybrid-experimental")]
     pub fn hybrid_recovery_validator(&self, dep: &Deployments) -> Result<Option<Address>> {
         self.recovery_second_key.as_ref().map(|k| deployed(dep, k.scheme.recovery_validator_key())).transpose()
     }

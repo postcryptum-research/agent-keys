@@ -527,7 +527,7 @@ enum OwnerCmd {
     /// `recoverySecondKey`, in one owner operation. Then `permission rotate`
     /// with the agent's `secondKey` moves the agent. Only a build with
     /// `hybrid-experimental`.
-    #[cfg_attr(not(feature = "hybrid-experimental"), command(hide = true))]
+    #[cfg(feature = "hybrid-experimental")]
     Hybrid {
         #[command(flatten)]
         agent: AgentArgs,
@@ -738,6 +738,7 @@ enum KeyCmd {
     /// The hybrid experiment (docs/POST_QUANTUM.md): make a second key for an
     /// agent, of a post-quantum scheme, and seal it to this machine's chip.
     /// Only a build with `hybrid-experimental` does; no regular build has it.
+    #[cfg(feature = "hybrid-experimental")]
     Second {
         /// The second scheme: `leansphincs` (a seed sealed into a file) or
         /// `mldsa65` (a key the Secure Enclave holds).
@@ -1166,6 +1167,7 @@ fn run_key(cmd: KeyCmd) -> Result<()> {
             }
             (key, KeyOp::Create { parent, pcrs, auth_file })
         }
+        #[cfg(feature = "hybrid-experimental")]
         KeyCmd::Second { scheme, out, label } => return hybrid::create_second(&scheme, out.as_deref(), label.as_deref()),
         KeyCmd::Show { key } => (key, KeyOp::Show),
         KeyCmd::Evict { key, yes } => (key, KeyOp::Evict { yes }),
@@ -1715,12 +1717,8 @@ async fn run() -> Result<()> {
         },
         Cmd::Owner { cmd } => match cmd {
             OwnerCmd::Status { agent } => session(&agent).await?.owner_status().await?,
+            #[cfg(feature = "hybrid-experimental")]
             OwnerCmd::Hybrid { agent, as_recovery, back, sponsored } => {
-                // hidden from a regular build's help, and refused there as the experiment's settings are
-                anyhow::ensure!(
-                    cfg!(feature = "hybrid-experimental"),
-                    "`owner hybrid` is the hybrid experiment's (docs/POST_QUANTUM.md): this build has no `hybrid-experimental` feature"
-                );
                 if back {
                     let inc = session(&agent).await?.owner_hybrid_back(sponsored).await?;
                     println!("owner and recovery moved back to P-256: tx {} (block {}, {} gas)", inc.tx, inc.block, inc.gas_used);

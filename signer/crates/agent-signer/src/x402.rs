@@ -332,7 +332,10 @@ impl Session {
         );
         let wrapped = kernel::kernel_wrapped_hash(self.account, self.dep.chain_id, digest);
         let sig = open_signer(&self.cfg.agent, Role::Agent)?.sign_digest(&wrapped.0)?;
+        #[cfg(not(feature = "hybrid-experimental"))]
+        let signature = kernel::permission_1271_signature(self.cfg.permission_id()?, &sig);
         // with a second key, both signatures of the wrapped hash (the hybrid experiment)
+        #[cfg(feature = "hybrid-experimental")]
         let signature = crate::hybrid::message_signature(self.cfg.second_key.as_ref(), self.cfg.permission_id()?, &sig, &wrapped)?;
         // asked again for a while on a refusal: the node that answers may not
         // have the block of the registration yet
