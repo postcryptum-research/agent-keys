@@ -7271,6 +7271,13 @@ fn the_mcp_server_serves_the_agents_tools_and_no_other() {
         assert!(text.starts_with("refused: ") && text.contains(&format!("not a public address ({kind})")), "{to}: {text}");
         assert!(text.contains("--allow-private-urls") && text.contains("nothing was fetched"), "{to}: {text}");
     }
+    // and a global address is let through: an allowlist that refused everything would pass the rows
+    // above. Port 9 (discard) serves nothing, so the fetch ends in a connection error or the timeout,
+    // with or without a network, and only the refusal is asserted absent
+    for to in ["http://1.1.1.1:9/", "http://[2606:4700:4700::1111]:9/"] {
+        let text = strict.fails("pay_x402", json!({"url": to, "max_amount": "1"}));
+        assert!(!text.starts_with("refused: ") && !text.contains("not a public address"), "{to}: {text}");
+    }
     assert_eq!(strict.signed(), 0);
     // the config is the copy read at the start: the file changed under the server changes nothing
     std::fs::write(&kept_cfg, "{}").unwrap();

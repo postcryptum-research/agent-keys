@@ -217,7 +217,9 @@ harness), driven over its standard input and output with JSON-RPC, and every lin
   at 65,536 and `bodyCut` true; a server that takes the connection and never answers, whose timeout is
   the tool's error, after which the server answers a `ping` and a tool call. The server under test is
   started with `--allow-private-urls`, since its stand-ins listen on 127.0.0.1;
-- a server started without that flag: forty-two URLs refused with their reason, one or more of each kind
+- a server started without that flag: a global IPv4 and a global IPv6 address let through (the fetch then
+  fails on a port that serves nothing, and only the refusal is asserted absent), and forty-two URLs refused
+  with their reason, one or more of each kind
   above (the x402 stand-in on 127.0.0.1, `localhost` resolved, `2130706433`, `::ffff:127.0.0.1`,
   169.254.169.254 among them; the forms of #372: `64:ff9b:1::/48` carrying 10.0.0.1, 169.254.169.254
   and 127.0.0.1, `fec0::1` and 198.18.0.1; an address of each block refused above, in IPv4 and IPv6;
