@@ -152,6 +152,25 @@ So the owner removed the mandate, in the last row above: since then the
 account on Arc testnet has the payments mandate alone, and CCTP's messenger
 has no allowance from it [V read on 2026-12-05].
 
+## The hybrid experiment on Arc testnet, 2026-12-07
+
+[V] The post-quantum experiment ([`POST_QUANTUM.md`](POST_QUANTUM.md)) on
+Arc: its modules deployed, and an account created as the project creates
+accounts today, moved to pairs of keys, its agent paying USDC with both
+signatures, P-256 and a hash-based one. The owner's and the recovery's
+second keys are ML-DSA-65 keys held by a Secure Enclave. Every transaction,
+its gas and what was checked on chain:
+[`experimental/hybrid/deployments/`](../experimental/hybrid/deployments/README.md#the-live-run-on-arc-testnet-2026-12-07).
+It is an experiment, outside the regular builds of the tools, and the
+owner's steps were signed on the Mac, not on the phone, whose review does
+not know these modules.
+
+| Step | Transaction |
+|---|---|
+| The owner's and the recovery key moved to pairs, in one owner operation | [`0x9a5fa04898beff6d1ad3ac650c28889b8f8cc5fb325b990b48f6d98f8053ae6e`](https://explorer.testnet.arc.io/tx/0x9a5fa04898beff6d1ad3ac650c28889b8f8cc5fb325b990b48f6d98f8053ae6e) |
+| The payments mandate moved to the agent's pair, signed by the owner's pair | [`0x1062ae8522b1e657130ae2f97aeb8451f2bd7a152e28519b875a0fdd3f726099`](https://explorer.testnet.arc.io/tx/0x1062ae8522b1e657130ae2f97aeb8451f2bd7a152e28519b875a0fdd3f726099) |
+| The agent pays 0.25 USDC to the listed payee with both signatures, the account paying its gas in USDC | [`0xd34e69f39a1f810fe2aaf55539ff4881dc53f7e3fd7c765e6e4aac01bcf09cab`](https://explorer.testnet.arc.io/tx/0xd34e69f39a1f810fe2aaf55539ff4881dc53f7e3fd7c765e6e4aac01bcf09cab) |
+
 ## Could be added
 
 | Product | How it would fit | What it takes |
