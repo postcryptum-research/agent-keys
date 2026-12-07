@@ -1720,7 +1720,10 @@ impl Session {
     /// granted `changeRootValidator` (`SelectorSet` with `allowed`). Read in
     /// chunks within the RPC's range limit. An RPC that does not serve the
     /// account's history, or answers with an error, ends it in an error, and
-    /// the caller sends nothing.
+    /// the caller sends nothing. So does one that answers a pruned range with
+    /// no logs and no error (#382): Kernel's `initialize` installs the first
+    /// root with a `ModuleInstalled` in the block the account is created in,
+    /// so an answer without it in that block is a history cut short.
     ///
     /// The same events show the account's executors and fallback handlers
     /// (#381), module types the migration does not handle: an executor makes
@@ -1749,6 +1752,7 @@ impl Session {
         let (mut installed, mut granted) = (Vec::new(), Vec::new());
         // module types 2 and 3 (#381): the executors, the fallback handlers with their transactions, every selector set
         let (mut executors, mut fallbacks, mut selectors) = (Vec::new(), Vec::new(), Vec::new());
+        let mut root_at_creation = false;
         for log in logs {
             if log.address() != self.account {
                 bail!("the RPC answered eth_getLogs for the account with a log of {}: {refused}", log.address());
@@ -1757,6 +1761,7 @@ impl Session {
                 Some(&ModuleInstalled::SIGNATURE_HASH) => {
                     let ev = ModuleInstalled::decode_log_data(log.data()).context(refused)?;
                     if ev.moduleTypeId == U256::from(1u8) {
+                        root_at_creation |= log.block_number == Some(first);
                         installed.push(ev.module);
                     } else if ev.moduleTypeId == U256::from(2u8) {
                         executors.push(ev.module);
@@ -1773,6 +1778,13 @@ impl Session {
                 }
                 _ => {}
             }
+        }
+        // #382: an RPC that answers a pruned range with no logs and no error leaves out the oldest
+        if !root_at_creation {
+            bail!(
+                "the account's first event, its root's install by `initialize` in block {first} where it was created, is not in the RPC's logs: \
+                 the account's history was cut, and a validator installed before the cut would be missed. {refused}"
+            );
         }
         self.no_executor_or_fallback(executors, fallbacks, selectors).await?;
         installed.sort();

@@ -169,7 +169,18 @@ code at earlier blocks, or its logs over the range), or answers with an
 error. It refuses as well when the chain shows a validator the
 deployments file names, or a root, installed or granted while the events
 do not show it: then the logs were cut short `[V 2026-12-07,
-owner_hybrid_takes_off_what_the_accounts_events_show]`.
+owner_hybrid_takes_off_what_the_accounts_events_show]`. And it refuses
+when the account's first install is not in the logs. Kernel's
+`initialize` installs the first root, with a `ModuleInstalled`, in the
+block the account is created in, the block the search finds; logs without
+it there are a history cut short, as an RPC gives them that answers a
+pruned range with no logs and no error. A validator the deployments file
+does not name, installed and granted before such a cut, would otherwise
+be missed `[V 2026-12-07,
+owner_hybrid_takes_off_what_the_accounts_events_show]`. How the public
+Base Sepolia RPC answers out of its range, and the scan of the live run's
+account over it, are recorded in
+[`deployments/README.md`](deployments/README.md#the-events-scan-over-the-public-rpc-2026-12-07).
 
 The same events show the account's executors (module type 2) and fallback
 handlers (type 3), and the command refuses, with nothing sent, while one is

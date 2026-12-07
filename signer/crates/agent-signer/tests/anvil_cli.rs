@@ -3796,8 +3796,9 @@ fn owner_hybrid_takes_the_superseded_p256_validators_off_with_their_right() {
 /// all of them but the pairs: a validator the deployments file does not name, installed with the
 /// recovery's right, and a known validator already uninstalled whose grant Kernel still keeps.
 /// Logs the RPC does not serve, or logs that do not show what the chain does, end the command
-/// with nothing sent and the reason. The handover after `owner recover` (`--as-recovery`) reads
-/// the events the same way.
+/// with nothing sent and the reason; so do logs without the account's first install, the root's
+/// at creation, as an RPC that answers a pruned range with no logs and no error gives them
+/// (#382). The handover after `owner recover` (`--as-recovery`) reads the events the same way.
 #[cfg(feature = "hybrid-experimental")]
 #[test]
 fn owner_hybrid_takes_off_what_the_accounts_events_show() {
@@ -3865,21 +3866,37 @@ fn owner_hybrid_takes_off_what_the_accounts_events_show() {
             .unwrap();
         (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
     };
-    let chain_url = chain.url.clone();
-    let no_logs = http_stub(move |body| {
-        let answer = if body.contains("eth_getLogs") {
-            json!({"jsonrpc": "2.0", "id": serde_json::from_str::<Value>(body).unwrap()["id"], "result": []}).to_string()
-        } else {
-            http_post(&chain_url, body)
-        };
-        Some(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}", answer.len()))
-    });
+    // an RPC that serves the account's logs `keep` keeps and answers the rest with nothing, no error
+    let logs_cut = |keep: Box<dyn Fn(&Value) -> bool + Send>| {
+        let chain_url = chain.url.clone();
+        http_stub(move |body| {
+            let mut answer: Value = serde_json::from_str(&http_post(&chain_url, body)).unwrap();
+            if body.contains("eth_getLogs") {
+                answer["result"].as_array_mut().unwrap().retain(|log| keep(log));
+            }
+            let answer = answer.to_string();
+            Some(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}", answer.len()))
+        })
+    };
+    // the block the account was created in: its first log's
+    let created = chain.rpc("eth_getLogs", json!([{"address": account, "fromBlock": "0x0", "toBlock": "latest"}]))[0]["blockNumber"].clone();
+    let no_logs = logs_cut(Box::new(|_| false));
+    let only_created = logs_cut(Box::new({
+        let created = created.clone();
+        move |log| log["blockNumber"] == created
+    }));
+    // #382: the account's first block pruned, the rest served
+    let pruned = logs_cut(Box::new(move |log| log["blockNumber"] != created));
     let failing = failing_proxy(chain.url.clone(), "eth_getLogs");
     let block = || chain.rpc("eth_blockNumber", json!([]));
     let before = block();
     let (ok, said) = through(&failing, &["owner", "hybrid", "--agent", &cfg]);
     assert!(!ok && said.contains("cannot be read from its events") && said.contains("nothing was sent"), "{said}");
-    let (ok, said) = through(&no_logs, &["owner", "hybrid", "--agent", &cfg]);
+    for cut in [&no_logs, &pruned] {
+        let (ok, said) = through(cut, &["owner", "hybrid", "--agent", &cfg]);
+        assert!(!ok && said.contains("the account's history was cut") && said.contains("nothing was sent"), "{said}");
+    }
+    let (ok, said) = through(&only_created, &["owner", "hybrid", "--agent", &cfg]);
     assert!(!ok && said.contains("the RPC's logs are incomplete") && said.contains("Nothing was sent"), "{said}");
     assert_eq!(block(), before, "nothing was sent");
     assert_eq!(root_of(&chain, &account), chain.addr("p256Validator").parse::<Address>().unwrap(), "the root is unchanged");
@@ -3904,6 +3921,9 @@ fn owner_hybrid_takes_off_what_the_accounts_events_show() {
     let before = block();
     let (ok, said) = through(&failing, &["owner", "hybrid", "--as-recovery", "--agent", &fresh]);
     assert!(!ok && said.contains("cannot be read from its events"), "{said}");
+    // here every validator and root the chain shows is in the later blocks: only the first install missing tells the cut (#382)
+    let (ok, said) = through(&pruned, &["owner", "hybrid", "--as-recovery", "--agent", &fresh]);
+    assert!(!ok && said.contains("the account's history was cut") && said.contains("nothing was sent"), "{said}");
     assert_eq!(block(), before, "nothing was sent");
     assert_eq!(root_of(&chain, &account), recovery_validator.parse::<Address>().unwrap(), "the recovery pair is still root");
     chain.ok(&["owner", "hybrid", "--as-recovery", "--agent", &fresh]);

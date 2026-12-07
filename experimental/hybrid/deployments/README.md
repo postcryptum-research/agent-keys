@@ -140,6 +140,57 @@ block 68586388 at 10:25:46 UTC, sent by the bundler's address
 the CLI sent 4,500,000, its own figure for a pair over ML-DSA-65, and the
 bundler took it. Other bundlers' limits were not tried.
 
+### The events scan over the public RPC, 2026-12-07
+
+`owner hybrid` and its handover read an account's validators, grants,
+executors and fallback handlers from its `ModuleInstalled` and
+`SelectorSet` events (#378, #381), and refuse when the account's first
+install, the root's at creation, is not in the logs of the block it was
+created in (#382). The scan was replayed for the account above over
+`https://sepolia.base.org`, read-only, by a script that makes the CLI's
+calls in the CLI's order: the first block by a binary search on
+`eth_getCode`, then `eth_getLogs` from it to the latest block in chunks of
+10,000 blocks, each refused chunk halved, down to 50. Nothing was signed or
+sent `[V 2026-12-07, 20:48 to 20:56 UTC, over https://sepolia.base.org,
+latest block 68773093, 1,384 requests]`:
+
+- **Out of its range, an error, not an empty list.** `eth_getLogs` over
+  401 blocks is answered with HTTP 413 and the JSON-RPC error `-32614`,
+  "eth_getLogs is limited to a 200 range"; a range of 200 blocks is
+  answered (no logs there, no error). A range past the head is answered with the error
+  `-32602`, "block range extends beyond current head block". The CLI
+  halves a refused chunk and goes on; it never takes an error for "no
+  logs".
+- **The first block found is the account's creation block.** The search
+  gives block 68563747, the block of the account's creation transaction
+  `0xc59431c420f399226a5a45f51903105b420e635f5726f3a921bb858636eb6265`
+  in the record above. Every `eth_getCode` at an earlier block was answered.
+- **The scan has every install event of the record.** Twelve logs, read in
+  chunks of 156 blocks after six refused ones; the twelve
+  `ModuleInstalled` and `SelectorSet` logs of the account in the receipts
+  of the record's four operations (the creation, `owner add-recovery`,
+  `owner hybrid`, `permission rotate`) are all among them, and the scan
+  has no other. The first is the root's install in block 68563747:
+  `ModuleInstalled(1, 0x9b6f7A83e10F3360af6B34F672c0AC5295f72d63)`,
+  `P256Validator`, so the command's check of the first install passes for
+  this account.
+
+| Block | Event | Module or selector |
+|---|---|---|
+| 68563747 | `ModuleInstalled` type 1 | `P256Validator` `0x9b6f7A83e10F3360af6B34F672c0AC5295f72d63`, the root at creation |
+| 68563747 | `ModuleInstalled` types 5 and 6 | `AgentPolicy` `0xA093527dD217A4BA397D611F3c3F161358fEEC9c`, `P256Signer` `0xd88d25Ca3e042A28893781935756ee90Bc2d2769`: the agent's permission |
+| 68563747 | `SelectorSet` | `execute` (`0xe9ae5c53`) granted to the agent's permission |
+| 68563832 | `ModuleInstalled` type 1, `SelectorSet` | `P256RecoveryValidator` `0xb7a06e6c7B5cC9852578EF89f38d161C31218047`, granted `changeRootValidator` (`0x52141cd9`) |
+| 68563859 | `ModuleInstalled` type 1, `SelectorSet` | `HybridRecoveryValidator` `0x1588c4dAC29B84Db02461027D4c517D7FFF581B0`, granted `changeRootValidator` |
+| 68563859 | `ModuleInstalled` type 1 | `HybridValidator` `0xD7Dd95c9EF697e06B0f69B2480fBacAb281D45b8` |
+| 68563904 | `ModuleInstalled` types 5 and 6, `SelectorSet` | `AgentPolicy`, `HybridSigner` `0xDd1ce1C1Da8B7bef935c1610626753738A9C0065`, `execute` granted: the agent's pair |
+
+The events show no executor and no fallback handler (no `ModuleInstalled`
+of type 2 or 3). What this does not show: whether this RPC answers a pruned range with no logs.
+It served the whole range asked here; an RPC that cuts the history and
+says nothing is the case the first-install check refuses
+(`owner_hybrid_takes_off_what_the_accounts_events_show`, on a local chain).
+
 ## Arc testnet (5042002), 2026-12-07
 
 Deployed by the same script from the same commit,
