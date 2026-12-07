@@ -13,6 +13,7 @@ use alloy::providers::{DynProvider, Provider, ProviderBuilder};
 use alloy::rpc::types::TransactionRequest;
 use alloy::signers::local::PrivateKeySigner;
 use alloy::sol_types::{SolCall, SolEvent};
+use alloy::transports::http::reqwest;
 use anyhow::{anyhow, bail, Context, Result};
 
 use crate::abi::{
@@ -117,7 +118,16 @@ pub struct Env {
     /// from the account for its gas, through an allowance the owner gave it
     /// (Circle Paymaster). When set, the agent's operations go with it.
     pub token_paymaster: Option<Address>,
+    /// `RPC_TIMEOUT_SECS`: the most one request to the chain's RPC or to the
+    /// bundler may take (issue #370). Past it the request is an error, so an
+    /// endpoint that accepts and never answers ends a command, or a call of
+    /// the MCP server, which nobody can interrupt, instead of hanging it.
+    pub rpc_timeout: Duration,
 }
+
+/// The default of `RPC_TIMEOUT_SECS`: generous, so that one chunk of a slow
+/// public RPC's `eth_getLogs` (`x402 reclaim`) still fits.
+const DEFAULT_RPC_TIMEOUT: Duration = Duration::from_secs(120);
 
 impl Env {
     pub fn load(env_file: Option<&Path>, bundler_override: Option<&str>) -> Result<Self> {
@@ -142,7 +152,14 @@ impl Env {
             Ok(a) => Some(a.trim().parse::<Address>().with_context(|| format!("GAS_TOKEN_PAYMASTER {a:?} is not an address"))?),
             Err(_) => None,
         };
-        Ok(Self { rpc_url, gas_key, bundler_url, token_paymaster })
+        let rpc_timeout = match std::env::var("RPC_TIMEOUT_SECS") {
+            Ok(s) => match s.trim().parse::<u64>() {
+                Ok(secs) if secs >= 1 => Duration::from_secs(secs),
+                _ => bail!("RPC_TIMEOUT_SECS {s:?}: a whole number of seconds, at least 1"),
+            },
+            Err(_) => DEFAULT_RPC_TIMEOUT,
+        };
+        Ok(Self { rpc_url, gas_key, bundler_url, token_paymaster, rpc_timeout })
     }
 }
 
@@ -383,15 +400,17 @@ fn answer<T>(result: std::result::Result<T, alloy::contract::Error>) -> Result<O
 
 impl Session {
     pub async fn open(env: &Env, cfg: AgentConfig, base: &Path) -> Result<Self> {
+        // each request to the RPC and to the bundler ends after `RPC_TIMEOUT_SECS` (issue #370)
+        let http = reqwest::Client::builder().timeout(env.rpc_timeout).build().context("building the RPC's HTTP client")?;
+        let rpc_url: reqwest::Url = env.rpc_url.parse().context("the RPC URL is not a URL")?;
         let (provider, gas_wallet) = match &env.gas_key {
             Some(key) => {
                 let signer = PrivateKeySigner::from_slice(key).context("gas wallet key")?;
                 let address = signer.address();
-                let provider =
-                    ProviderBuilder::new().wallet(signer).connect(&env.rpc_url).await.context("connecting to RPC")?.erased();
+                let provider = ProviderBuilder::new().wallet(signer).connect_reqwest(http.clone(), rpc_url).erased();
                 (provider, Some(address))
             }
-            None => (ProviderBuilder::new().connect(&env.rpc_url).await.context("connecting to RPC")?.erased(), None),
+            None => (ProviderBuilder::new().connect_reqwest(http.clone(), rpc_url).erased(), None),
         };
 
         let dep = cfg.load_deployments(base)?;
@@ -401,7 +420,8 @@ impl Session {
         }
         let bundler = match &env.bundler_url {
             Some(url) => {
-                let rpc = ProviderBuilder::new().connect(url).await.context("connecting to the bundler")?.erased();
+                let url: reqwest::Url = url.parse().context("the bundler URL is not a URL")?;
+                let rpc = ProviderBuilder::new().connect_reqwest(http.clone(), url).erased();
                 let bundler = Bundler::new(rpc, dep.entry_point, cfg.pre_verification_factor()?, cfg.bundler_fee_floor()?);
                 bundler.check_entry_point().await?;
                 Some(bundler)

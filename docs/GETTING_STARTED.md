@@ -45,7 +45,10 @@ and `BUNDLER_URL` and/or `GAS_WALLET_KEYFILE` (a file holding the hex key of
 a small funded EOA that submits `handleOps` itself and pays for funding
 commands; not needed when a bundler delivers the operations), and, to pay
 the agent's gas in a token through another party's paymaster,
-`GAS_TOKEN_PAYMASTER` ([`FAQ.md`](FAQ.md)). The account itself is described
+`GAS_TOKEN_PAYMASTER` ([`FAQ.md`](FAQ.md)). `RPC_TIMEOUT_SECS` (120 by
+default) is the most one request to the RPC or the bundler may take: an
+endpoint that stops answering ends the command with an error instead of
+hanging it. The account itself is described
 by `signer/agent.base-sepolia.json`: two TPM handles, a permission id and the
 agent's mandate. Module addresses come from `contracts/deployments/84532.json`
 (`forge script script/Deploy.s.sol` writes it; CREATE2 with salt 0, so they
