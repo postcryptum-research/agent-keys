@@ -34,12 +34,16 @@ What the deployed contracts are compiled from, and what the accounts call.
 | **Circle on Arc testnet and Base Sepolia: the chain's tokens, its paymaster, its x402 facilitator** | what an account uses of Circle's by [`CIRCLE.md`](CIRCLE.md). On Arc testnet (chain 5042002): USDC as the gas token and as the token `0x3600000000000000000000000000000000000000`, EURC `0x89B50855Aa3bE2F677cD6303Cec089B5F319D72a`, cirBTC `0xf0C4a4CE82A5746AbAAd9425360Ab04fbBA432BF`, CCTP's V2 messenger `0x8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA` and transmitter `0xE737e5cEBEEBa77EFE34D4aa090756590b1CE275`, and the hosted x402 Facilitator Service (`https://api.circle.com/v1/facilitator/x402/`), the seller's side of a payment, used in its keyless trial. On Base Sepolia: the paymaster for EntryPoint v0.7 `0x31BE08D380A21fc740883c0BC434FcFc88740b58`, which takes USDC `0x036CbD53842c5426634e7929541eC2318f3dCF7e` from the account's allowance. Each was run once on 2026-11-27 | the deployed contracts and the hosted service as they were that day | each is Circle's to upgrade or change; the facilitator is a hosted service whose terms and limits are Circle's, and a seller, not the account, depends on it [I] | **No audit of any of them was looked for or read** [I] |
 | **CREATE2 deployer** `0x4e59b44847b379578588920cA78FbF26c0B4956C` | deploys our contracts at the same address on every chain | the deployed contract | unchanged | **No public audit found.** It is six instructions with no access control; front-running a deployment gives the same address and code [V/I] |
 
-### In the experiments, deployed nowhere
+### In the experiments
 
 `experimental/hybrid/` ([`POST_QUANTUM.md`](POST_QUANTUM.md)) copies files
 of three repositories, unchanged, with their commits, licences and hashes in
 [`experimental/hybrid/third_party/`](../experimental/hybrid/third_party/README.md).
-No deployable contract imports them. That folder's `SOURCES` lists what was
+No deployable contract imports them. One of them is on a test network:
+the ML-DSA-65 verifier of `eth-act/ml-dsa-fv`, deployed as it is on Base
+Sepolia as the experiment's deployment, and on no mainnet
+([`experimental/hybrid/deployments/`](../experimental/hybrid/deployments/README.md)).
+That folder's `SOURCES` lists what was
 copied and when each source was last reviewed, and a weekly run compares
 the copies with their sources and says when a source has moved.
 

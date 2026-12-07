@@ -49,6 +49,66 @@ What was checked on chain `[V 2026-12-06, over https://sepolia.base.org]`:
   outside the EVM (`test/vectors/leansphincs`), and refuses it for another
   message.
 
-No account uses these modules yet, and nothing installs them but the CLI's
-`hybrid-experimental` build, from a deployments file that names them.
+One account uses them: the live run below.
+
+## The live run on Base Sepolia, 2026-12-07
+
+An account created as the project creates accounts today was moved to pairs
+with the modules above, and its agent then acted with its pair, from
+09:10:14 to 09:10:57 UTC (blocks 68563726 to 68563942). The steps are the
+CLI's ([`../README.md`](../README.md#the-owners-side-the-account-moved-to-pairs)),
+in a build of `master` at `070f79b27ec2dc788a726d7b0d8da580926fa0b4` with
+the features `secure-enclave,hybrid-experimental` and no software keys.
+Each operation went to the EntryPoint in a transaction of the project's gas
+wallet `0x52370eE170c0E2767B32687166791973a0dE7966`, with no bundler.
+
+- **The account:** [`0x14De5c86ce42CfAC810A8DcBC3ac57a2717190d3`](https://sepolia.basescan.org/address/0x14De5c86ce42CfAC810A8DcBC3ac57a2717190d3).
+- **Its keys, all in one Secure Enclave** `[V 2026-12-07: run on an Apple
+  M1, macOS 27.2.1]`: the P-256 owner, agent and recovery keys; the owner's
+  and the recovery's ML-DSA-65 keys, which never leave it; and the agent's
+  hash-based seed, sealed to it and opened for each signature.
+
+| Step | Signed by | Transaction | Gas of the transaction | Gas of the operation |
+|---|---|---|---|---|
+| the account funded with 0.01 of the chain's gas token | the gas wallet | [`0xadda44777b91bfbdfb62f9863a17e87d5c2a33ae2a78fab04bf294f051e64452`](https://sepolia.basescan.org/tx/0xadda44777b91bfbdfb62f9863a17e87d5c2a33ae2a78fab04bf294f051e64452) | 21,000 | |
+| `demo`: the account created by the agent's first operation, as today | the agent's P-256 key | [`0xc59431c420f399226a5a45f51903105b420e635f5726f3a921bb858636eb6265`](https://sepolia.basescan.org/tx/0xc59431c420f399226a5a45f51903105b420e635f5726f3a921bb858636eb6265) | 699,547 | 770,588 |
+| `owner add-recovery`: the P-256 recovery, as an account has it today | the owner's P-256 key | [`0xc351c70a27d4858869bf9e1843080789a175adf885992e20dc15961ead080ce6`](https://sepolia.basescan.org/tx/0xc351c70a27d4858869bf9e1843080789a175adf885992e20dc15961ead080ce6) | 247,441 | 303,603 |
+| `owner hybrid`: the owner's and the recovery key moved to pairs, each pair's install proof checked by ML-DSA-65 | the owner's P-256 key, alone for the last time | [`0xcbeea867c3e67adec6bf79415a4ec58ba698f4c2a854881f74681812a6b087ac`](https://sepolia.basescan.org/tx/0xcbeea867c3e67adec6bf79415a4ec58ba698f4c2a854881f74681812a6b087ac) | 7,592,240 | 7,766,986 |
+| `permission rotate`: the agent moved to its pair, the mandate's spent amounts carried over | the owner's pair: P-256 and ML-DSA-65 | [`0x1a8ee46a711f179af00fe0d6617579e884dc60170185e042898114ecff2fd722`](https://sepolia.basescan.org/tx/0x1a8ee46a711f179af00fe0d6617579e884dc60170185e042898114ecff2fd722) | 4,392,882 | 4,293,157 |
+| `demo`: the counter from 11 to 12, under the mandate | the agent's pair: P-256 and the hash-based scheme | [`0x25e5f79ab715c5adacffbb1b405f1694e24b76dfcb72c35b0fcd8e6294fbccfe`](https://sepolia.basescan.org/tx/0x25e5f79ab715c5adacffbb1b405f1694e24b76dfcb72c35b0fcd8e6294fbccfe) | 489,556 | 433,105 |
+
+The gas of the operation is the `actualGasUsed` of its `UserOperationEvent`.
+
+What was checked on chain `[V 2026-12-07, over https://sepolia.base.org]`:
+
+- every transaction succeeded and was sent by the gas wallet, and each
+  operation's `UserOperationEvent` says it succeeded;
+- the account's root is `HybridValidator`
+  `0xD7Dd95c9EF697e06B0f69B2480fBacAb281D45b8`, and the demo counter reads
+  12;
+- `permission show`: the agent's P-256 key and its second key's hash,
+  `0xf0ba3a96c9e0bcd2b7a66e0c17dc328fab0de50f9c975a8978f8d7289a75b583`, are
+  the config's on chain, and so are the mandate's terms.
+
+**What one second check costs here**, estimated over the deployed checks
+with the signatures of the record above `[V 2026-12-07, cast estimate over
+https://sepolia.base.org]`:
+
+| | ML-DSA-65 | the hash-based scheme |
+|---|---|---|
+| `verify`, estimated as a transaction | 3,654,562 gas | 337,677 gas |
+| of it, the key and the signature in calldata (5,444 and 7,940 bytes) | about 85,000 gas | about 125,100 gas |
+| of it, the check itself, after the 21,000 of any transaction | about 3,548,600 gas | about 191,500 gas |
+
+In an operation the signature's bytes are paid in the bundler's
+transaction. A message signed under a pair, an order or an x402
+authorization, is checked by another party, which pays both parts.
+
+Not in this run: a bundler; the way back and the recovery's own
+operations, tested on a local chain only; and the `owner status` that reads
+pairs, which came after this build (#354), so that it printed the root pair
+as not readable here: the root's address on chain stands in for it.
+
+No regular build of a tool installs these modules; the CLI's
+`hybrid-experimental` build does, from a deployments file that names them.
 
