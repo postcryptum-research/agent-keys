@@ -1169,8 +1169,14 @@ impl Session {
         nonce = next(kernel_view.validationConfig(recovery_vid).call().await?.nonce, nonce)?;
         calls.push(kernel::install_validator_call(recovery_vid, &recovery_key, nonce));
         calls.push(kernel::grant_change_root_call(recovery_vid));
-        // 2. the recovery pair off
+        // 2. the recovery pair off, and its right withdrawn: Kernel keeps a grant past the uninstall
         if let Some(pair) = self.hybrid_recovery_in_use().await? {
+            let pair_vid = kernel::validator_id(pair);
+            calls.push(
+                IKernel::grantAccessCall { vId: pair_vid, selector: IKernel::changeRootValidatorCall::SELECTOR.into(), allow: false }
+                    .abi_encode()
+                    .into(),
+            );
             calls.push(kernel::uninstall_validator_call(pair));
         }
         // 3. the P-256 root: installed, then made root

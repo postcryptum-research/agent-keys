@@ -3528,6 +3528,8 @@ fn the_owner_moves_the_account_to_pairs() {
     assert!(initialized(&chain.addr("p256Validator")) && initialized(&chain.addr("p256RecoveryValidator")));
     assert!(may_change_root(&chain, &account, &chain.addr("p256RecoveryValidator")), "the way back's own grant");
     assert!(!initialized(&validator) && !initialized(&recovery_validator), "the pairs hold nothing for the account");
+    // and the recovery pair's right is withdrawn with it: Kernel keeps a grant past the uninstall
+    assert!(!may_change_root(&chain, &account, &recovery_validator), "the recovery pair has no right after the way back");
     // from here the owner's P-256 key alone signs, and the agent comes back to one key
     let back = config("back.json", false);
     let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&back).unwrap()).unwrap();

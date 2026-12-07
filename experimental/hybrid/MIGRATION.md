@@ -146,7 +146,9 @@ owner_hybrid_takes_the_superseded_p256_validators_off_with_their_right,
 owner_hybrid_takes_off_what_the_accounts_events_show and
 the_owner_moves_the_account_to_pairs]`. The way back grants the P-256
 recovery its right again (`the_way_back_gives_the_p256_recovery_its_right`),
-and installs none of the earlier instances.
+withdraws the recovery pair's right as it takes the pair off
+(`the_owner_moves_the_account_to_pairs`), and installs none of the earlier
+instances.
 
 **What the CLI reads, and when it refuses.** Kernel keeps no list of an
 account's validators, but the account's events are the list. Before any
