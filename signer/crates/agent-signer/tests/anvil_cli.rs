@@ -230,16 +230,22 @@ fn http_stub(answer: impl Fn(&str) -> Option<String> + Send + 'static) -> String
             let Ok(mut stream) = stream else { continue };
             let mut reader = BufReader::new(stream.try_clone().unwrap());
             let mut len = 0usize;
+            let mut request_line = false;
             loop {
                 let mut line = String::new();
                 if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
                     break;
                 }
+                request_line = true;
                 if let Some((k, v)) = line.split_once(':') {
                     if k.trim().eq_ignore_ascii_case("content-length") {
                         len = v.trim().parse().unwrap_or(0);
                     }
                 }
+            }
+            // the HTTP client may open a spare connection and close it unused: not a request
+            if !request_line {
+                continue;
             }
             let mut body = vec![0u8; len];
             if reader.read_exact(&mut body).is_err() {

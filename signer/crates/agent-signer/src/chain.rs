@@ -1876,7 +1876,7 @@ impl Session {
         let untraced = |why: &str| {
             format!(
                 "the account's history holds a transaction that may install a fallback handler ({tx}), and this RPC {why}: \
-                 nothing was sent. An RPC that serves tracing can"
+                 nothing was sent; run it through an RPC that serves tracing"
             )
         };
         let tracer = serde_json::json!({"tracer": "callTracer"});
