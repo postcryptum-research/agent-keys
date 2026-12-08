@@ -44,9 +44,14 @@ event ([`docs/RELEASES.md`](../docs/RELEASES.md#when-a-release-is-made)).
   [`audit2`](audit2/README.md); the audits since rest on those. The
   auditing side reads further than the difference wherever a change touches
   what the unchanged code relies on, and says where it did.
-- **What the report must say for the tag to follow.** Its base commit and
-  the audit that covered it, and that the whole difference of the product
-  paths from the base to the audited commit was read. A file of that
+- **How one is asked for.** As "from commit M to commit N", never as "at
+  commit N" alone: M is the base, N the commit to be tagged. The request
+  is the agreement on what is read; the auditing side says before it
+  starts if it takes a different base, and why.
+- **What the report must say for the tag to follow.** The two commits of
+  its request and the audit that covered the base, and that the whole
+  difference of the product paths from the base to the audited commit was
+  read. A file of that
   difference that was not read is named, and no tag follows until it is
   read: a reading with such a gap is a partial one.
 - **When the whole is read again from the first line.** When the auditing
