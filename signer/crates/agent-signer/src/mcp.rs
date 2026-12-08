@@ -441,9 +441,15 @@ impl Server {
         let port = parsed.port_or_known_default().context("`url` has no port; nothing was fetched")?;
         // an address written in the URL is the one connected to; a name is resolved here
         let literal = host.trim_start_matches('[').trim_end_matches(']').parse::<IpAddr>().ok();
-        let addrs: Vec<SocketAddr> = match literal {
-            Some(ip) => vec![SocketAddr::new(ip, port)],
-            None => tokio::time::timeout(self.reach.timeout, tokio::net::lookup_host((host, port)))
+        #[cfg(feature = "mcp-test-resolver")]
+        let given = test_resolver_answer(host, port);
+        #[cfg(not(feature = "mcp-test-resolver"))]
+        let given: Option<Vec<SocketAddr>> = None;
+        let addrs: Vec<SocketAddr> = match (literal, given) {
+            (Some(ip), _) => vec![SocketAddr::new(ip, port)],
+            // the test build's answer for one name: the check and the pin below run on it unchanged
+            (None, Some(answer)) => answer,
+            (None, None) => tokio::time::timeout(self.reach.timeout, tokio::net::lookup_host((host, port)))
                 .await
                 .with_context(|| format!("resolving {host}: no answer within the timeout; nothing was fetched"))?
                 .with_context(|| format!("resolving {host}; nothing was fetched"))?
@@ -610,4 +616,21 @@ fn flag(args: &Map<String, Value>, key: &str) -> Result<bool> {
         Some(Value::Bool(b)) => Ok(*b),
         Some(_) => bail!("`{key}` must be true or false"),
     }
+}
+
+/// #391, the test build only (`mcp-test-resolver`, in no regular or
+/// distribution build, and not in the published crate): the resolver's
+/// answer for the one name `AGENT_SIGNER_TEST_ONLY_RESOLVE=<name>=<address>`
+/// gives, so that a test can hold the pin, which applies to a name only. It
+/// replaces the answer and nothing else: the address check and the pin run
+/// on it as on any resolver's answer. `regular_build` holds the variable's
+/// name absent from a regular binary.
+#[cfg(feature = "mcp-test-resolver")]
+fn test_resolver_answer(host: &str, port: u16) -> Option<Vec<SocketAddr>> {
+    let given = std::env::var("AGENT_SIGNER_TEST_ONLY_RESOLVE").ok()?;
+    let (name, address) = given.split_once('=')?;
+    if name != host {
+        return None;
+    }
+    Some(vec![SocketAddr::new(address.parse::<IpAddr>().ok()?, port)])
 }

@@ -8165,6 +8165,39 @@ fn the_mcp_server_serves_the_agents_tools_and_no_other() {
     assert_eq!(reached.load(Ordering::SeqCst), 0, "the fetch went through the proxy: {text}");
     assert!(!text.starts_with("refused: "), "{text}");
     assert_eq!(proxied.signed(), 0);
+    // #391: the pin, with the test build's resolver answer for one name; the answer is checked as any
+    // answer is. A loopback answer is refused. Then a rebinding: the answer for `localhost` is the
+    // global 1.1.1.1, which the check lets through, and the URL names the port of a stand-in on
+    // 127.0.0.1. Pinned, the connection goes to 1.1.1.1 and the stand-in sees nothing; without the
+    // pin the client resolves `localhost` itself, a second answer, and reaches the stand-in
+    #[cfg(feature = "mcp-test-resolver")]
+    {
+        let resolving = |given: &str, url: &str| {
+            let mut server = Mcp::start_with(
+                &chain,
+                kept_cfg.to_str().unwrap(),
+                None,
+                &["--fetch-timeout", "3"],
+                &[("AGENT_SIGNER_TEST_ONLY_RESOLVE", given)],
+            );
+            server.init();
+            let (text, _) = server.call("pay_x402", json!({"url": url, "max_amount": "1"}));
+            assert_eq!(server.signed(), 0);
+            text
+        };
+        let refused = resolving("pinned.test=127.0.0.1", "http://pinned.test:9/");
+        assert!(refused.starts_with("refused: pinned.test is 127.0.0.1") && refused.contains("(loopback)"), "{refused}");
+        let rebound = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let hit = rebound.clone();
+        let stand_in = http_stub(move |_| {
+            hit.fetch_add(1, Ordering::SeqCst);
+            Some("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".to_string())
+        });
+        let port = stand_in.rsplit(':').next().unwrap();
+        let pinned = resolving("localhost=1.1.1.1", &format!("http://localhost:{port}/"));
+        assert!(!pinned.starts_with("refused: "), "{pinned}");
+        assert_eq!(rebound.load(Ordering::SeqCst), 0, "the fetch resolved the name again and reached what the check did not see: {pinned}");
+    }
     // the config is the copy read at the start: the file changed under the server changes nothing
     std::fs::write(&kept_cfg, "{}").unwrap();
     let status = strict.ok("account_status", json!({}));

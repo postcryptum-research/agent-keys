@@ -232,6 +232,17 @@ harness), driven over its standard input and output with JSON-RPC, and every lin
   and 127.0.0.1, `fec0::1` and 198.18.0.1; an address of each block refused above, in IPv4 and IPv6;
   and each transition form carrying an IPv4 address not public), and nothing signed; then its config
   file overwritten, and the next tool call still working from the copy read at the start;
+- a server started with `HTTP_PROXY`, `http_proxy` and `ALL_PROXY` naming a stand-in that counts what
+  reaches it: the fetch of a global address goes there directly, and the proxy sees nothing (#391; the
+  local chain is exempted by `NO_PROXY`, since the RPC client takes a proxy from the environment as any
+  client does);
+- the pin to the checked addresses (#391), on the test build's feature `mcp-test-resolver`, which gives
+  the resolver's answer for one name from `AGENT_SIGNER_TEST_ONLY_RESOLVE`. The answer is checked as any
+  answer is: `pinned.test` answered with 127.0.0.1 is refused. Then a rebinding: `localhost` answered
+  with the global 1.1.1.1, the URL naming a stand-in's port on 127.0.0.1. Pinned, the connection goes to
+  1.1.1.1 and the stand-in sees nothing; without the pin the client would resolve `localhost` itself and
+  reach it. The feature is in no regular or distribution build and not in the crates.io copy, and
+  `regular_build` holds the variable's name absent from a regular binary and present in the feature's;
 - an RPC that names the key it refuses (in its error, the key from its URL's path, without the URL): the
   key is not in the returned error;
 - an RPC that fails: the returned error holds no part of the URL's secret.
