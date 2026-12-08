@@ -423,6 +423,11 @@ impl SecureEnclaveSigner {
         })
     }
 
+    /// Where the key file under `label` is, whether or not it exists.
+    pub fn key_file(label: &str) -> Result<PathBuf, SignerError> {
+        key_path(label)
+    }
+
     /// Remove the key file under `label`, without opening the key.
     pub fn remove(label: &str) -> Result<(), SignerError> {
         let path = key_path(label)?;

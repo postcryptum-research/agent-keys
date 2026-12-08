@@ -1025,7 +1025,7 @@ enum KeyOp {
 /// `name` is shown, and it is removed only when the command carries `--yes`.
 /// A place whose key cannot be read is not evicted at all, `--yes` or not:
 /// what is there was not shown, so nothing was agreed to.
-#[cfg_attr(not(any(feature = "tpm", feature = "tropic01", feature = "secure-enclave", feature = "windows-tpm")), allow(dead_code))]
+#[cfg_attr(not(any(feature = "tpm", feature = "tropic01", feature = "windows-tpm")), allow(dead_code))]
 fn may_evict(name: &str, key: Result<PublicKey>, yes: bool) -> Result<bool> {
     match key {
         Ok(pk) => eprintln!("the key at {name}:\n  {}", chain::key_text(&pk, "  ")),
@@ -1552,12 +1552,24 @@ fn enclave_key(label: &str, op: KeyOp) -> Result<()> {
         KeyOp::Show => print_key(label.into(), &SecureEnclaveSigner::open(label)?.public_key()?),
         KeyOp::Check { .. } => check_signer(label.into(), &SecureEnclaveSigner::open(label)?),
         KeyOp::Evict { yes } => {
-            // the target is the file, also one the enclave no longer signs with (#389): the key
-            // shown is the one the file holds, and no key is opened
-            if may_evict(label, SecureEnclaveSigner::stored_public_key(label).map_err(Into::into), yes)? {
-                SecureEnclaveSigner::remove(label)?;
-                println!("deleted {label}");
+            // The target is the file, also one that no longer opens (#389): altered, copied
+            // from another Mac, left by a reset, or damaged. No key is opened and the enclave
+            // is not asked: what is shown is what the file holds.
+            let path = SecureEnclaveSigner::key_file(label)?;
+            if !path.exists() {
+                bail!("no Secure Enclave key labelled {label} ({})", path.display());
             }
+            eprintln!("the key file of {label}: {}", path.display());
+            match SecureEnclaveSigner::stored_public_key(label) {
+                Ok(pk) => eprintln!("the public key it holds, as read from the file and not verified:\n  {}", chain::key_text(&pk, "  ")),
+                Err(why) => eprintln!("it gives no public key: {why}"),
+            }
+            if !yes {
+                eprintln!("nothing was removed. Removing a key cannot be undone: if this is the file you mean, run the command again with --yes");
+                return Ok(());
+            }
+            SecureEnclaveSigner::remove(label)?;
+            println!("deleted {label}");
             Ok(())
         }
     }
