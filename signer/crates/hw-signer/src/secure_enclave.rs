@@ -27,6 +27,14 @@ use crate::enclave_blob::{self, MAX_BLOB};
 use crate::{normalize_low_s, HardwareSigner, PublicKey, Signature, SignerError};
 
 // Status codes of the Swift shim.
+/// What a key signs when its file is opened (#389). CryptoKit reads a restored
+/// key's public key from the clear part of the file, and the enclave signs
+/// with the wrapped key beside it: a file whose public key was exchanged
+/// opens as a key that reports one key and signs with another. So the key
+/// signs these 32 bytes, and the signature must verify under the public key
+/// the file holds. The signature goes nowhere.
+const PROBE: &[u8; 32] = b"agent-keys key file probe (#389)";
+
 const OK: i32 = 0;
 const NOT_AVAILABLE: i32 = 1;
 const BAD_KEY: i32 = 2;
@@ -170,6 +178,7 @@ extern "C" {
     fn tpmse_mldsa_create(blob: *mut u8, blob_cap: usize, blob_len: *mut usize, public: *mut u8, msg: *mut u8, msg_cap: usize) -> i32;
     fn tpmse_mldsa_public(blob: *const u8, blob_len: usize, public: *mut u8, msg: *mut u8, msg_cap: usize) -> i32;
     fn tpmse_mldsa_sign(blob: *const u8, blob_len: usize, message: *const u8, sig: *mut u8, msg: *mut u8, msg_cap: usize) -> i32;
+    fn tpmse_mldsa_verify(public: *const u8, message: *const u8, sig: *const u8, msg: *mut u8, msg_cap: usize) -> i32;
 }
 
 /// The bytes of an ML-DSA-65 signature (FIPS 204).
@@ -221,8 +230,8 @@ impl MlDsa65Key {
     }
 
     /// Open the ML-DSA-65 key labelled `label`. The file is checked before
-    /// it reaches CryptoKit; the enclave's answer must be the public key the
-    /// file holds.
+    /// it reaches CryptoKit, and the key signs a probe that must verify under
+    /// the public key the file holds (#389).
     pub fn open(label: &str) -> Result<Self, SignerError> {
         let path = labelled_path(label, "mldsa65")?;
         let blob = fs::read(&path).map_err(|e| match e.kind() {
@@ -240,7 +249,19 @@ impl MlDsa65Key {
         if stored != public {
             return Err(SignerError::Key(format!("{}: the file holds another public key than the enclave reads from it", path.display())));
         }
-        Ok(Self { path, blob, public })
+        let key = Self { path, blob, public };
+        let signature = key.sign(PROBE)?;
+        let mut msg = [0u8; MSG_CAP];
+        // SAFETY: `public` is valid for 1952 bytes, `PROBE` for 32, `signature` for 3309.
+        let code = unsafe { tpmse_mldsa_verify(key.public.as_ptr(), PROBE.as_ptr(), signature.as_ptr(), msg.as_mut_ptr(), MSG_CAP) };
+        if code == BAD_KEY {
+            return Err(SignerError::Key(format!(
+                "{}: the public key in the file is not the key the enclave signs with: the file was altered",
+                key.path.display()
+            )));
+        }
+        check(code, &msg)?;
+        Ok(key)
     }
 
     /// The public key: 1952 bytes.
@@ -350,7 +371,9 @@ impl SecureEnclaveSigner {
         Ok(Self { path, blob, public: split(&public) })
     }
 
-    /// Open the enclave key stored under `label`.
+    /// Open the enclave key stored under `label`. The file is checked before
+    /// it reaches CryptoKit, and the key signs a probe that must verify under
+    /// the public key the file holds (#389).
     pub fn open(label: &str) -> Result<Self, SignerError> {
         let path = key_path(label)?;
         let blob = fs::read(&path).map_err(|e| match e.kind() {
@@ -370,7 +393,15 @@ impl SecureEnclaveSigner {
         // SAFETY: `blob` is valid for its length; the outputs for theirs.
         let code = unsafe { tpmse_public(blob.as_ptr(), blob.len(), public.as_mut_ptr(), msg.as_mut_ptr(), MSG_CAP) };
         check(code, &msg)?;
-        Ok(Self { path, blob, public: split(&public) })
+        let key = Self { path, blob, public: split(&public) };
+        let signature = key.sign_digest(PROBE)?;
+        if !crate::verify_p256(PROBE, &signature, &key.public) {
+            return Err(SignerError::Key(format!(
+                "{}: the public key in the file is not the key the enclave signs with: the file was altered. See docs/SECURE_ENCLAVE.md, troubleshooting",
+                key.path.display()
+            )));
+        }
+        Ok(key)
     }
 
     /// Destroy the key: its blob is the only handle to it.

@@ -134,6 +134,23 @@ verifies the signature, reopens the key from its stored blob and signs
 again, checks that a second key with the same label is refused, and deletes
 it. No dialog should appear (the key needs no Touch ID or password).
 
+A key signs a probe each time its file is opened (#389), and the
+signature must verify under the public key the file holds: CryptoKit reads
+a restored key's public key from the file, so a file whose public key was
+exchanged would otherwise open as a key that reports one key and signs
+with another. The test above passes through that probe when it reopens the
+key.
+
+Two more tests, in `tests/secure_enclave.rs`, write a key file whose public
+key is another key's (a P-256 key, and with `mldsa65` an ML-DSA-65 key) and
+check that it is refused on open. They have the enclave open and sign with
+an altered file, so the command above only prints that they did not run.
+They run by name:
+
+```sh
+AGENT_KEYS_ALTERED_KEY_FILE=1 cargo test -p hw-signer --features secure-enclave,mldsa65 --test secure_enclave -- --ignored --test-threads 1
+```
+
 ## 7. Create a key and a signature vector
 
 Copy the commands as they are:
@@ -186,8 +203,9 @@ keys, replace both public keys and drop `account`.
 | `swiftc failed to compile` | Swift / SDK older than the shim assumes | send the log (the Swift error is in it); `xcrun swiftc --version` is in step 2 |
 | `ld: library not found for -lswift…` / `Undefined symbols … swift` | Swift runtime libraries not found by the linker | send the log |
 | `no Secure Enclave on this Mac` | Intel without T2, or a virtual machine | run on another Mac; `uname -m` should print `arm64` |
-| `open: …` on `key show` / `vector`, or `unable to sign digest` on `vector` and on any operation while `key show` still prints the key | the blob is not from this Mac's enclave (copied, or the Mac was reset), or the file is damaged. `key show` is not the test: the public key sits in the clear part of the file and can be printed from a blob the enclave will refuse to sign with, so check a key with `vector`. | delete the blob file `~/Library/Application Support/tpm_sign/enclave/<label>.se` by hand (`key evict` has to open the key first, and cannot), then `key create`; or `key create` under another label |
+| `open: …` or `unable to sign digest` on `key show`, `vector` and any other operation | the blob is not from this Mac's enclave (copied, or the Mac was reset), or the file is damaged. The key signs a probe when its file is opened (#389), so `key show` fails on such a blob as every operation does. | delete the blob file `~/Library/Application Support/tpm_sign/enclave/<label>.se` by hand (`key evict` has to open the key first, and cannot), then `key create`; or `key create` under another label |
 | `…: not a Secure Enclave key file (…): it is damaged or was altered` | the file is not a well-formed key file: cut short, padded, changed in a tag or a length, or changed in the stored public key. It is refused before it reaches CryptoKit, with what is wrong in the brackets (a file damaged in its public key used to end the process with a Swift fatal error). What this check does not see is a change inside a value of a well-formed file (the wrapped key, an identifier, a flag): that one shows as `unable to sign digest`, the row above | restore the file from a copy if there is one; otherwise it is the row above: delete it and make a new key |
+| `…: the public key in the file is not the key the enclave signs with: the file was altered` | the public key in the clear part of the file is a valid one, but not the key behind the wrapped key in the same file: the probe the key signs at open does not verify under it (#389) | restore the file from a copy if there is one; otherwise delete it by hand, as two rows above, and make a new key |
 | `a key labelled … already exists` | an earlier run left the key | skip `key create`, or `key evict --enclave <label> --yes` first (without `--yes` it shows the key and removes nothing) |
 | `verify` prints `INVALID` | wrong file or a mangled copy | rerun step 7 and send the log |
 
