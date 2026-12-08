@@ -333,9 +333,14 @@ impl SecureEnclaveSigner {
         blob.truncate(len);
         // A system that writes another form of key file is noticed now, and
         // not when the key, by then enrolled somewhere, is needed (#78).
-        enclave_blob::check(&blob).map_err(|why| {
+        let stored = enclave_blob::check(&blob).map_err(|why| {
             SignerError::Backend(format!("the enclave returned a key in a form this build does not know ({why}); nothing was stored: update agent-signer"))
         })?;
+        // #389: the point in the file is the key the enclave made, as for an ML-DSA-65 key
+        let public = split(&public);
+        if stored != public {
+            return Err(SignerError::Backend("the enclave's key file holds another public key than the key it made; nothing was stored".into()));
+        }
 
         let dir = path.parent().expect("key path has a directory");
         fs::create_dir_all(dir).map_err(|e| io(dir, e))?;
@@ -347,10 +352,12 @@ impl SecureEnclaveSigner {
             .map_err(|e| io(&path, e))?;
         file.write_all(&blob).map_err(|e| io(&path, e))?;
 
-        Ok(Self { path, blob, public: split(&public) })
+        Ok(Self { path, blob, public })
     }
 
-    /// Open the enclave key stored under `label`.
+    /// Open the enclave key stored under `label`. The file is checked before
+    /// it reaches CryptoKit; the enclave's answer must be the public key the
+    /// file holds.
     pub fn open(label: &str) -> Result<Self, SignerError> {
         let path = key_path(label)?;
         let blob = fs::read(&path).map_err(|e| match e.kind() {
@@ -359,7 +366,7 @@ impl SecureEnclaveSigner {
         })?;
         // A damaged file never reaches CryptoKit: damage in the stored public
         // key ends the process there with a fatal error and no message (#78).
-        enclave_blob::check(&blob).map_err(|why| {
+        let stored = enclave_blob::check(&blob).map_err(|why| {
             SignerError::Key(format!(
                 "{}: not a Secure Enclave key file ({why}): it is damaged or was altered. See docs/SECURE_ENCLAVE.md, troubleshooting",
                 path.display()
@@ -370,7 +377,14 @@ impl SecureEnclaveSigner {
         // SAFETY: `blob` is valid for its length; the outputs for theirs.
         let code = unsafe { tpmse_public(blob.as_ptr(), blob.len(), public.as_mut_ptr(), msg.as_mut_ptr(), MSG_CAP) };
         check(code, &msg)?;
-        Ok(Self { path, blob, public: split(&public) })
+        let public = split(&public);
+        if stored != public {
+            return Err(SignerError::Key(format!(
+                "{}: the file holds another public key than the enclave reads from it: it was altered. See docs/SECURE_ENCLAVE.md, troubleshooting",
+                path.display()
+            )));
+        }
+        Ok(Self { path, blob, public })
     }
 
     /// Destroy the key: its blob is the only handle to it.

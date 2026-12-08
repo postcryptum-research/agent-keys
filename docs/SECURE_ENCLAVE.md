@@ -134,6 +134,15 @@ verifies the signature, reopens the key from its stored blob and signs
 again, checks that a second key with the same label is refused, and deletes
 it. No dialog should appear (the key needs no Touch ID or password).
 
+A second test, `a_key_file_with_another_public_point_is_refused` (#389),
+writes a key file whose public point is another key's, and checks that it
+is refused on open. It presents the enclave with an altered file, so the
+command above only prints that it did not run. It runs by name:
+
+```sh
+AGENT_KEYS_ALTERED_KEY_FILE=1 cargo test -p hw-signer --features secure-enclave --test secure_enclave -- --ignored
+```
+
 ## 7. Create a key and a signature vector
 
 Copy the commands as they are:
@@ -188,6 +197,7 @@ keys, replace both public keys and drop `account`.
 | `no Secure Enclave on this Mac` | Intel without T2, or a virtual machine | run on another Mac; `uname -m` should print `arm64` |
 | `open: …` on `key show` / `vector`, or `unable to sign digest` on `vector` and on any operation while `key show` still prints the key | the blob is not from this Mac's enclave (copied, or the Mac was reset), or the file is damaged. `key show` is not the test: the public key sits in the clear part of the file and can be printed from a blob the enclave will refuse to sign with, so check a key with `vector`. | delete the blob file `~/Library/Application Support/tpm_sign/enclave/<label>.se` by hand (`key evict` has to open the key first, and cannot), then `key create`; or `key create` under another label |
 | `…: not a Secure Enclave key file (…): it is damaged or was altered` | the file is not a well-formed key file: cut short, padded, changed in a tag or a length, or changed in the stored public key. It is refused before it reaches CryptoKit, with what is wrong in the brackets (a file damaged in its public key used to end the process with a Swift fatal error). What this check does not see is a change inside a value of a well-formed file (the wrapped key, an identifier, a flag): that one shows as `unable to sign digest`, the row above | restore the file from a copy if there is one; otherwise it is the row above: delete it and make a new key |
+| `…: the file holds another public key than the enclave reads from it: it was altered` | the public key in the clear part of the file is a valid point, but not the key the enclave holds for the wrapped key in the same file: the file was changed (#389) | restore the file from a copy if there is one; otherwise delete it by hand, as two rows above, and make a new key |
 | `a key labelled … already exists` | an earlier run left the key | skip `key create`, or `key evict --enclave <label> --yes` first (without `--yes` it shows the key and removes nothing) |
 | `verify` prints `INVALID` | wrong file or a mangled copy | rerun step 7 and send the log |
 
