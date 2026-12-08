@@ -7799,6 +7799,11 @@ struct Mcp {
 impl Mcp {
     /// The server for `cfg`, with this chain's `.env` unless `env` names another.
     fn start(chain: &Chain, cfg: &str, env: Option<&Path>, limits: &[&str]) -> Mcp {
+        Mcp::start_with(chain, cfg, env, limits, &[])
+    }
+
+    /// As `start`, with these variables set in the server's environment.
+    fn start_with(chain: &Chain, cfg: &str, env: Option<&Path>, limits: &[&str], vars: &[(&str, &str)]) -> Mcp {
         let log = chain.dir.join(format!("mcp-{}.log", free_port()));
         let default_env = chain.dir.join(".env");
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_agent-signer"));
@@ -7806,6 +7811,7 @@ impl Mcp {
         for var in ["BASE_SEPOLIA_RPC_URL", "RPC_URL", "BUNDLER_URL", "GAS_WALLET_KEYFILE", "GAS_TOKEN_PAYMASTER", "RPC_TIMEOUT_SECS"] {
             cmd.env_remove(var);
         }
+        cmd.envs(vars.iter().copied());
         let mut child =
             cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(std::fs::File::create(&log).unwrap()).spawn().unwrap();
         let out = BufReader::new(child.stdout.take().unwrap());
@@ -8142,6 +8148,23 @@ fn the_mcp_server_serves_the_agents_tools_and_no_other() {
         assert!(!text.starts_with("refused: ") && !text.contains("not a public address"), "{to}: {text}");
     }
     assert_eq!(strict.signed(), 0);
+    // #391: a proxy named in the environment is not used: the fetch goes to the address the check
+    // let through, and a proxy, which would resolve and connect by itself, sees nothing. The
+    // server's RPC client takes the proxy from the environment as any client does, so the local
+    // chain is exempted by NO_PROXY, and only the fetch could reach the proxy
+    let reached = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = reached.clone();
+    let proxy = http_stub(move |_| {
+        counted.fetch_add(1, Ordering::SeqCst);
+        Some("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string())
+    });
+    let named = [("HTTP_PROXY", proxy.as_str()), ("http_proxy", proxy.as_str()), ("ALL_PROXY", proxy.as_str()), ("NO_PROXY", "127.0.0.1,localhost"), ("no_proxy", "127.0.0.1,localhost")];
+    let mut proxied = Mcp::start_with(&chain, kept_cfg.to_str().unwrap(), None, &["--fetch-timeout", "3"], &named);
+    proxied.init();
+    let (text, _) = proxied.call("pay_x402", json!({"url": "http://1.1.1.1:9/", "max_amount": "1"}));
+    assert_eq!(reached.load(Ordering::SeqCst), 0, "the fetch went through the proxy: {text}");
+    assert!(!text.starts_with("refused: "), "{text}");
+    assert_eq!(proxied.signed(), 0);
     // the config is the copy read at the start: the file changed under the server changes nothing
     std::fs::write(&kept_cfg, "{}").unwrap();
     let status = strict.ok("account_status", json!({}));
