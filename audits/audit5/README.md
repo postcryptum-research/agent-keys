@@ -74,6 +74,23 @@ Read and gone over as an attacker would, each at `e91c2b5d`:
   `mobile/android/app/build.gradle.kts`, `mobile/ios/project.yml`.
   `contracts/foundry.toml` and `contracts/lib` do not differ between the two
   commits.
+  What moves in `signer/Cargo.lock`, each read as the rule asks:
+  - `ruint` (the big-integer library under the signer's `U256`) from 1.21.0
+    to 1.21.1. Its own difference between the two versions was read: twelve
+    commits, fixes only. Two correct edge cases of arithmetic the signer does
+    not use (`mul_mod`, `to_base_be`); the rest make decoders refuse input
+    they accepted wrongly (non-canonical RLP and SCALE, values over the
+    width in SSZ, bincode and rkyv, malformed Postgres and Python input).
+    None changes the result for a valid value.
+  - `windows-sys`: three packages (`quinn-udp`, `rustls-platform-verifier`,
+    `winapi-util`) are bound to 0.52.0 where they were bound to 0.61.2. Both
+    versions were in the lock file before and are after, so no package enters
+    or leaves the build. They are generated bindings to the Windows API,
+    used here by the network and TLS layer; the Windows TPM backend goes
+    through the `windows` crate, which does not move.
+  - `owner-core` from 0.3.9 to 0.3.12: this repository's own, read as source.
+  - `leansphincs-signer` added: the experiment's signer, an optional
+    dependency behind `hybrid-experimental`, outside scope.
 - The changed tests, for what they assert and whether each regression test
   fails in both directions: `signer/crates/agent-signer/tests/{regular_build,anvil_cli}.rs`
   and its fixtures, `mobile/owner-core/tests/{carry,native_balance,rules_charge,signer_bytes,withdrawn}.rs`,
