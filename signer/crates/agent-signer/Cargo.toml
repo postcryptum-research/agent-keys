@@ -41,6 +41,12 @@ insecure-software-keys = ["owner-core/test-chains", "hw-signer/software"]
 # `secondKey` with a reason, and not in the crates.io copy
 # (scripts/publish-crates.sh). Its one dependency is the experiment's signer.
 hybrid-experimental = ["dep:leansphincs-signer", "hw-signer/seal", "hw-signer/mldsa65"]
+# Tests only (#391): the MCP server's fetch takes the resolver's answer for one
+# name from AGENT_SIGNER_TEST_ONLY_RESOLVE, so that a test can hold the pin to
+# the checked addresses, which applies to a name only. Off in every regular and
+# distribution build, and not in the crates.io copy (scripts/publish-crates.sh);
+# tests/regular_build.rs holds the variable's name absent from a regular binary.
+mcp-test-resolver = []
 # For a build that is handed to anyone. It refuses to compile while the CLI is
 # in its development posture: no signing digest pinned for the owner app, a
 # provisional package name, or the test features (src/attestation.rs; issue

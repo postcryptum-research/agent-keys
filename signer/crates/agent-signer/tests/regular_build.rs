@@ -148,3 +148,29 @@ fn the_experiments_code_is_not_in_a_regular_build() {
 fn the_experiments_code_is_in_its_build() {
     assert_eq!(experiment_strings_in_the_binary(), EXPERIMENT_ONLY);
 }
+
+/// #391: the test build's resolver answer for the MCP fetch. Its variable's
+/// name is the hook's one string; a regular binary that held it could be told
+/// what a name resolves to, and the address check would run on that answer.
+const TEST_RESOLVER_VARIABLE: &str = "AGENT_SIGNER_TEST_ONLY_RESOLVE";
+
+/// Whether the binary under test holds the variable's name.
+fn test_resolver_in_the_binary() -> bool {
+    let binary = std::fs::read(env!("CARGO_BIN_EXE_agent-signer")).expect("read the agent-signer binary");
+    binary.windows(TEST_RESOLVER_VARIABLE.len()).any(|w| w == TEST_RESOLVER_VARIABLE.as_bytes())
+}
+
+/// A regular build does not hold it.
+#[cfg(not(feature = "mcp-test-resolver"))]
+#[test]
+fn the_test_resolver_is_not_in_a_regular_build() {
+    assert!(!test_resolver_in_the_binary(), "the regular binary holds {TEST_RESOLVER_VARIABLE}");
+}
+
+/// The build with `mcp-test-resolver` does: the test above looks for
+/// something that is there whenever the hook is.
+#[cfg(feature = "mcp-test-resolver")]
+#[test]
+fn the_test_resolver_is_in_its_build() {
+    assert!(test_resolver_in_the_binary(), "the test build does not hold {TEST_RESOLVER_VARIABLE}");
+}

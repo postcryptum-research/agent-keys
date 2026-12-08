@@ -17,6 +17,8 @@
 #   deployment files it embeds copied into the crate;
 # - agent-signer: no `hybrid-experimental` feature, whose signer is the
 #   experiment's and is in no registry (experimental/hybrid);
+# - agent-signer: no `mcp-test-resolver` feature, the test build's resolver
+#   answer for the MCP fetch (#391);
 # - path dependencies carry that version; each manifest records the commit.
 set -euo pipefail
 VERSION="${VERSION:-0.1.0-pre.1}"
@@ -119,6 +121,8 @@ edit("agent-signer/Cargo.toml",
       # the hybrid experiment's feature and its signer, which is in no registry (experimental/hybrid)
       (r'^hybrid-experimental = \["dep:leansphincs-signer", "hw-signer/seal", "hw-signer/mldsa65"\]\n', ''),
       (r'^leansphincs-signer = \{ path = .*\n', ''),
+      # the test build's resolver answer for the MCP fetch (#391): never in a published copy
+      (r'^mcp-test-resolver = \[\]\n', ''),
       (r'^hw-signer = \{ path = "\.\./hw-signer",', f'hw-signer = {{ path = "../hw-signer", version = "={version}",'),
       (r'^owner-core = \{ path = "\.\./\.\./\.\./mobile/owner-core" \}$',
        f'owner-core = {{ package = "agent-keys", path = "../agent-keys", version = "={version}" }}')])
