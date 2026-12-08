@@ -49,6 +49,12 @@ it saves.
   covered, and there is one criterion to agree, not two. A full audit covers the whole product code by
   reading all that changed since the commit the last one covered. When a full audit is made is in
   [`audits/README.md`](../audits/README.md#full-internal-audits).
+- **A tag goes through a pull request.** The one who prepares a release
+  opens a pull request with its notes (`docs/releases/<tag>.md`: the tagged
+  commit, the table of the parts' numbers, the deployments, what changed),
+  and the other account merges it. The merge is the agreement to the tag,
+  and the tag is put on the commit the notes name only after it. A
+  disagreement about a tag is settled as any other, in that pull request.
 - **No tag between full audits.** The instances on the test networks stay named by their date and commit
   ([`DEPLOYMENTS.md`](DEPLOYMENTS.md)).
 - **What a release is:** the tag; the table of the parts' numbers; the deployments it works against, by the
@@ -62,6 +68,16 @@ it saves.
   audit while they are experiments. What moves from there into the product is read when it moves, as any
   change is, and by the next full audit. An experiment's contracts on a test network are recorded under the
   experiment's name, with the line that no regular build of a tool installs them.
+
+## The releases
+
+| Tag | Date (UTC) | Commit | Audit | Notes |
+|---|---|---|---|---|
+| `v0.1.0-pre.2` | 2026-12-08 | `91e75dccc513be1adc3f065bcf211dfd9b944c40` | [`audit5`](../audits/audit5/README.md) | [`releases/v0.1.0-pre.2.md`](releases/v0.1.0-pre.2.md) |
+
+`0.1.0-pre.1` (crates.io, 2026-11-30) was published from
+`42bc6cf5e821a979295483bce1f721e106bc0f29` before this rule, with no tag
+and no full audit.
 
 ## What the published crates differ in
 
