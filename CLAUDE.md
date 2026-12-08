@@ -91,7 +91,7 @@ scripts/test-fixtures.py                          # the contract code in the CLI
    changed since the last one; until then `docs/DEPLOYMENTS.md` says what
    their instances lack. Code of this time never goes to a mainnet: each
    change supersedes it. A full internal audit and a release are one
-   event: the commit it read, with its fixes re-read, is tagged
+   event: the commit it covered, with its fixes re-read, is tagged
    `v0.1.0-pre.N` and fixes no version; when one is made, and the freeze
    of the product code while it runs, are in `audits/README.md` (#340).
    **The commit given to the first external audit, or deployed

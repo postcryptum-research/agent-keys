@@ -44,9 +44,10 @@ Agreed in [#340](https://github.com/postcryptum-research/agent-keys/issues/340).
 rare enough to mean something and frequent enough that what it gathers stays small; a rule here says what
 it saves.
 
-- **A full internal audit and a release are one event.** The commit a full audit read, with the fixes of
+- **A full internal audit and a release are one event.** The commit a full audit covered, with the fixes of
   its findings re-read by the auditing side, is what gets the tag. No release exists that no full audit
-  read, and there is one criterion to agree, not two. When a full audit is made is in
+  covered, and there is one criterion to agree, not two. A full audit covers the whole product code by
+  reading all that changed since the commit the last one covered. When a full audit is made is in
   [`audits/README.md`](../audits/README.md#full-internal-audits).
 - **No tag between full audits.** The instances on the test networks stay named by their date and commit
   ([`DEPLOYMENTS.md`](DEPLOYMENTS.md)).

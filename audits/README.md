@@ -31,10 +31,52 @@ release is tagged for it and its report is kept here with that tag
 ## Full internal audits
 
 Agreed in [#340](https://github.com/postcryptum-research/agent-keys/issues/340).
-A full audit reads the whole product code at one commit; a partial reading
-(a pull request, a difference, a question to the auditing side) is part of
-the development cycle and needs no rule. A full audit and a release are one
+A full audit covers the whole product code at one commit; a partial reading
+(a pull request, a question to the auditing side) is part of the
+development cycle and needs no rule. A full audit and a release are one
 event ([`docs/RELEASES.md`](../docs/RELEASES.md#when-a-release-is-made)).
+
+- **How it covers the whole.** By reading everything in the product code,
+  and in what it is built from, that changed since its base. The base is
+  the commit the last full audit's tag is on, which carries that audit's
+  fixes, re-read; before the first such tag, the base is named in the
+  request.
+  What did not change since the base was read by the audits before it and
+  is not read again by rule. The whole was read from the first line twice,
+  by [`audit1`](audit1/README.md) and, apart from it, by
+  [`audit2`](audit2/README.md); the audits since rest on those. The
+  auditing side reads further than the difference wherever a change touches
+  what the unchanged code relies on, and says where it did.
+- **What counts as read.** A reading made between the two commits (of a
+  pull request, of an earlier difference) counts for the lines it read, at
+  the commit it read them, where they did not change again before the
+  audited commit. A file whose reading by an earlier audit cannot be shown
+  is read whole once.
+- **What it is built from.** Inputs that change what the product compiles
+  to without a line of it changing: `contracts/foundry.toml` (the
+  compiler, the EVM version, the optimizer), the library pins under
+  `contracts/lib`, `signer/Cargo.toml` (the workspace and its profiles)
+  and `signer/Cargo.lock`. The phone core's and the apps' own build files
+  are inside their paths. A moved library pin is read as the library's own
+  difference, in the files the product uses; a moved version in a lock
+  file, as that package's difference.
+- **The list to read** is what this prints, with the experiment's code
+  taken out of it:
+  `git diff --stat <base>..<commit> -- contracts/src contracts/foundry.toml contracts/lib signer/Cargo.toml signer/Cargo.lock signer/crates/hw-signer signer/crates/agent-signer mobile/owner-core mobile/android mobile/ios`.
+  A report's list of what was read is checked against it.
+- **How one is asked for.** As "from commit M to commit N", never as "at
+  commit N" alone: M is the base, N the commit to be tagged. The request
+  is the agreement on what is read; the auditing side says before it
+  starts if it takes a different base, and why.
+- **What the report must say for the tag to follow.** The two commits of
+  its request and the audit that covered the base, and that the whole
+  difference in that list from the base to the audited commit was read. A file of that
+  difference that was not read is named, and no tag follows until it is
+  read: a reading with such a gap is a partial one.
+- **When the whole is read again from the first line.** When the auditing
+  side judges that the difference no longer tells what the code does (a
+  part rewritten or divided, a new generation of the contracts), and for an
+  external audit, which reads what it chooses.
 
 - **When one is made.** Once per generation of the contracts: after a
   redeploy of the test networks has been run live, and before the next
@@ -43,7 +85,7 @@ event ([`docs/RELEASES.md`](../docs/RELEASES.md#when-a-release-is-made)).
   An audit then never reads more than one generation, and it reads code
   that has already run, so its time goes to what tests and live runs do not
   find.
-- **What it reads: the product code.** The contracts (`contracts/src`), the
+- **What it covers: the product code.** The contracts (`contracts/src`), the
   two product crates (`signer/crates/hw-signer`, `signer/crates/agent-signer`),
   the phone's core (`mobile/owner-core`) and the owner apps (`mobile/android`,
   `mobile/ios`). `examples/` only where an example ships a patch to someone
