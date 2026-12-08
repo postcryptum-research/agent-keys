@@ -31,10 +31,28 @@ release is tagged for it and its report is kept here with that tag
 ## Full internal audits
 
 Agreed in [#340](https://github.com/postcryptum-research/agent-keys/issues/340).
-A full audit reads the whole product code at one commit; a partial reading
-(a pull request, a difference, a question to the auditing side) is part of
-the development cycle and needs no rule. A full audit and a release are one
+A full audit covers the whole product code at one commit; a partial reading
+(a pull request, a question to the auditing side) is part of the
+development cycle and needs no rule. A full audit and a release are one
 event ([`docs/RELEASES.md`](../docs/RELEASES.md#when-a-release-is-made)).
+
+- **How it covers the whole.** By reading everything in the product code
+  that changed since its base: the last commit that a full audit covered.
+  What did not change since the base was read by the audits before it and
+  is not read again by rule. The whole was read from the first line twice,
+  by [`audit1`](audit1/README.md) and, apart from it, by
+  [`audit2`](audit2/README.md); the audits since rest on those. The
+  auditing side reads further than the difference wherever a change touches
+  what the unchanged code relies on, and says where it did.
+- **What the report must say for the tag to follow.** Its base commit and
+  the audit that covered it, and that the whole difference of the product
+  paths from the base to the audited commit was read. A file of that
+  difference that was not read is named, and no tag follows until it is
+  read: a reading with such a gap is a partial one.
+- **When the whole is read again from the first line.** When the auditing
+  side judges that the difference no longer tells what the code does (a
+  part rewritten or divided, a new generation of the contracts), and for an
+  external audit, which reads what it chooses.
 
 - **When one is made.** Once per generation of the contracts: after a
   redeploy of the test networks has been run live, and before the next
@@ -43,7 +61,7 @@ event ([`docs/RELEASES.md`](../docs/RELEASES.md#when-a-release-is-made)).
   An audit then never reads more than one generation, and it reads code
   that has already run, so its time goes to what tests and live runs do not
   find.
-- **What it reads: the product code.** The contracts (`contracts/src`), the
+- **What it covers: the product code.** The contracts (`contracts/src`), the
   two product crates (`signer/crates/hw-signer`, `signer/crates/agent-signer`),
   the phone's core (`mobile/owner-core`) and the owner apps (`mobile/android`,
   `mobile/ios`). `examples/` only where an example ships a patch to someone
