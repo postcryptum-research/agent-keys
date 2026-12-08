@@ -193,28 +193,79 @@ installs neither: the owner uninstalls it first, by a root operation, and
 the migration goes through. Each one ever installed is asked of the chain
 as it is now: an executor by Kernel's `isModuleInstalled`; a fallback
 handler by the selector it routes (`selectorConfig`), which its
-`ModuleInstalled` does not carry and the CLI reads from the
-`installModule` call in the transaction that installed it. Every selector
+`ModuleInstalled` does not carry and the CLI reads from the trace of the
+transaction that installed it, as the next paragraph says. Every selector
 a `SelectorSet` names is asked too, since an install in enable mode grants
 the selector it routes, and one of call type delegatecall emits no
 `ModuleInstalled` `[V 2026-12-07,
-owner_hybrid_refuses_an_executor_or_a_fallback_handler]`. A fallback
-handler whose selector cannot be read from its transaction is refused as
-well: whether it is still installed cannot be told `[V 2026-12-07,
-owner_hybrid_refuses_a_fallback_handler_whose_selector_it_cannot_read]`.
-The handover after `owner recover` (`--as-recovery`) reads and refuses the
-same way `[V 2026-12-07, owner_hybrid_refuses_an_executor_or_a_fallback_handler]`.
+owner_hybrid_refuses_an_executor_or_a_fallback_handler]`. The handover
+after `owner recover` (`--as-recovery`) reads and refuses the same way
+`[V 2026-12-08, owner_hybrid_refuses_an_executor_or_a_fallback_handler and
+owner_hybrid_reads_a_fallback_handlers_install_from_its_trace]`.
 
-That reading has a limit. The fallback's selector is recovered from the
-installing transaction's input. A fallback installed by an inner call
-whose calldata is not in that input, with a decoy `installModule(3)`
-pattern in the input, is not detected: the decoy yields a selector, so the
-refusal above does not fire, and the selector the inner call routes is
-never asked. So an account whose history holds such a transaction cannot
-be migrated safely without a tracing RPC. The fix, required before the
-experiment graduates, is #385: the real inner `installModule(3)` calls and
-their selectors read by tracing the transaction (`debug_traceTransaction`
-or `trace_transaction`), and a refusal where tracing is not available.
+**The fallback's selector is read from a trace** (#385). Kernel's
+`installModule` emits a `ModuleInstalled(3)` for every fallback handler it
+installs, so the transactions that hold one are the ones traced:
+`debug_traceTransaction` with the call tracer, or `trace_transaction`
+where that is not served. Every frame of the call tree that is a call of
+`installModule(3, module, initData)` gives the selector `initData[0..4]`,
+at any depth and whatever its target: the account calling itself from a
+helper it runs by delegatecall, a call whose calldata is nowhere in the
+transaction's input. A decoy `installModule(3)` pattern placed in the
+input is no frame, so it does not hide the call that ran: with one, the
+input alone gives a selector routed nowhere and the routed one is never
+asked, and the trace names the routed one `[V 2026-12-08,
+owner_hybrid_reads_a_fallback_handlers_install_from_its_trace]`. The
+input is still scanned as a cross-check, and a selector found there is
+asked too. Enable mode routes a selector with no `installModule` call: its
+trace shows none (with call type delegatecall, no call at all), and the
+`SelectorSet` that grants the selector names it, which is what is asked
+`[V 2026-12-08, owner_hybrid_refuses_an_executor_or_a_fallback_handler]`.
+The command refuses, with nothing sent:
+- when such a transaction exists and the RPC does not serve tracing,
+  answers it with an error, or answers it with no call `[V 2026-12-08,
+  owner_hybrid_reads_a_fallback_handlers_install_from_its_trace]`;
+- when neither the trace nor the input gives the selector of a fallback
+  handler the events show: whether it is still installed cannot be told
+  `[V 2026-12-08,
+  owner_hybrid_refuses_a_fallback_handler_whose_selector_it_cannot_read]`.
+  An install in enable mode of call type single is one: it emits a
+  `ModuleInstalled(3)` with no `installModule` call, and is refused, though
+  its `SelectorSet` names the selector `[I: from Kernel's
+  _configureSelector; no test installs one]`.
+
+An account whose history holds no `ModuleInstalled(3)` needs no tracing,
+and migrates on any RPC, the public ones that serve none included
+`[V 2026-12-08, owner_hybrid_takes_off_what_the_accounts_events_show]`.
+These are the accounts this project makes. A `SelectorSet` alone does not
+make a transaction traced: its trace could hold no `installModule(3)` call,
+which would have emitted a `ModuleInstalled(3)`, and every account this
+project makes has one, the agent's permission granted `execute` when the
+account is created.
+
+**What no scan sees, and so whom the migration is safe for.** Kernel's
+`execute` takes call type delegatecall from the root
+(`onlyEntryPointOrSelfOrRoot`, `Kernel.sol:330`; `_execute`,
+`Kernel.sol:210-211`). Code run that way writes the account's storage
+itself: a selector's routing, an executor's entry, a validator's
+configuration, a grant of `changeRootValidator`. It does so with no event
+of any kind and no call to `installModule`, so neither the events nor a
+call trace shows it. The chain answers only for an id already known
+(`selectorConfig`, `executorConfig`, `isAllowedSelector`), and these are
+mappings, which cannot be listed. So the events are the account's list
+only if its root never ran, by delegatecall, code it did not choose
+itself `[I: from Kernel's source at cd697c7e; no test writes the storage
+that way]`. That bounds what the migration can promise:
+- **The owner's own account:** `owner hybrid` moves it safely. The owner
+  did not plant against themselves what no event shows.
+- **After a key is lost:** the same for `owner recover` and then
+  `owner hybrid --as-recovery`. Nobody else held the root.
+- **After a key is stolen, or for an account received from someone
+  else:** whoever held the root could have left such a write, and no
+  scan of this account can rule it out. Tracing does not change this: the
+  transaction that wrote it may carry no event to trace. The safe path is
+  a new account, made with fresh keys, with the assets moved to it.
+  On the old account, the recovery serves to move them out `[I]`.
 
 So the owner's key and the recovery key move together, and the recovery is
 not optional. The agent's key is bounded by its mandate; moving it alone,
