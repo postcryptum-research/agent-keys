@@ -44,6 +44,11 @@ event ([`docs/RELEASES.md`](../docs/RELEASES.md#when-a-release-is-made)).
   [`audit2`](audit2/README.md); the audits since rest on those. The
   auditing side reads further than the difference wherever a change touches
   what the unchanged code relies on, and says where it did.
+- **What counts as read.** A reading made between the two commits (of a
+  pull request, of an earlier difference) counts for the lines it read, at
+  the commit it read them, where they did not change again before the
+  audited commit. A file whose reading by an earlier audit cannot be shown
+  is read whole once.
 - **How one is asked for.** As "from commit M to commit N", never as "at
   commit N" alone: M is the base, N the commit to be tagged. The request
   is the agreement on what is read; the auditing side says before it
