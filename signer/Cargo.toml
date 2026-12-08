@@ -17,6 +17,11 @@ overflow-checks = true
 # Arithmetic is checked (CLAUDE.md, house rule 10): `a + b` on integers and a
 # narrowing or sign-changing `as` do not pass `cargo clippy`, which CI runs
 # on every pull request.
+[workspace.lints.rust]
+# The features the published copies strip (scripts/publish-crates.sh): their
+# cfg is expected, so a published crate builds without a warning for each.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("hybrid-experimental", "mldsa65", "seal", "tropic01", "secure-enclave", "tpm", "windows-tpm"))'] }
+
 [workspace.lints.clippy]
 arithmetic_side_effects = "deny"
 cast_possible_truncation = "deny"
