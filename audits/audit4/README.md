@@ -40,8 +40,12 @@ product code: in `signer/crates/agent-signer/src`, the changes to
 `agent.rs` and `main.rs` and the parts of `chain.rs` not named above; in
 `mobile/owner-core/src`, one changed line each in `enroll.rs` and
 `ffi.rs`; the changes to the owner apps (`mobile/android`'s
-`MainActivity.kt`, `mobile/ios`'s `Http.swift`). The next audit reads
-them.
+`MainActivity.kt`, `mobile/ios`'s `Http.swift`); the version and licence
+fields of the apps and of `owner-core` (`build.gradle.kts`, `project.yml`,
+`mobile/owner-core/Cargo.toml` and its lock file); and, in
+`signer/Cargo.lock`, the move of `ruint` (the big-integer library under
+the signer's `U256`) from 1.21.0 to 1.21.1 and of three packages'
+`windows-sys` from 0.61.2 to 0.52.0. The next audit reads them.
 
 ## Method
 
