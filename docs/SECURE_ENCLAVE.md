@@ -141,11 +141,19 @@ exchanged would otherwise open as a key that reports one key and signs
 with another. The test above passes through that probe when it reopens the
 key.
 
+So every command that opens an enclave key needs the enclave able to sign,
+which it is while the Mac is unlocked: the agent's and the owner's
+operations with a config that names one, `key show`, `key check` and
+`vector`. A key that is shown is a key that signs. `key evict` alone opens
+no key: its target is the file. It shows the public key the file holds and
+removes the file, also one the enclave no longer signs with.
+
 Two more tests, in `tests/secure_enclave.rs`, write a key file whose public
 key is another key's (a P-256 key, and with `mldsa65` an ML-DSA-65 key) and
 check that it is refused on open. They have the enclave open and sign with
 an altered file, so the command above only prints that they did not run.
-They run by name:
+A third, `a_key_file_is_read_and_removed_without_opening_the_key`, is
+ordinary use and runs with the command above. The two run by name:
 
 ```sh
 AGENT_KEYS_ALTERED_KEY_FILE=1 cargo test -p hw-signer --features secure-enclave,mldsa65 --test secure_enclave -- --ignored --test-threads 1
@@ -203,9 +211,9 @@ keys, replace both public keys and drop `account`.
 | `swiftc failed to compile` | Swift / SDK older than the shim assumes | send the log (the Swift error is in it); `xcrun swiftc --version` is in step 2 |
 | `ld: library not found for -lswift…` / `Undefined symbols … swift` | Swift runtime libraries not found by the linker | send the log |
 | `no Secure Enclave on this Mac` | Intel without T2, or a virtual machine | run on another Mac; `uname -m` should print `arm64` |
-| `open: …` or `unable to sign digest` on `key show`, `vector` and any other operation | the blob is not from this Mac's enclave (copied, or the Mac was reset), or the file is damaged. The key signs a probe when its file is opened (#389), so `key show` fails on such a blob as every operation does. | delete the blob file `~/Library/Application Support/tpm_sign/enclave/<label>.se` by hand (`key evict` has to open the key first, and cannot), then `key create`; or `key create` under another label |
-| `…: not a Secure Enclave key file (…): it is damaged or was altered` | the file is not a well-formed key file: cut short, padded, changed in a tag or a length, or changed in the stored public key. It is refused before it reaches CryptoKit, with what is wrong in the brackets (a file damaged in its public key used to end the process with a Swift fatal error). What this check does not see is a change inside a value of a well-formed file (the wrapped key, an identifier, a flag): that one shows as `unable to sign digest`, the row above | restore the file from a copy if there is one; otherwise it is the row above: delete it and make a new key |
-| `…: the public key in the file is not the key the enclave signs with: the file was altered` | the public key in the clear part of the file is a valid one, but not the key behind the wrapped key in the same file: the probe the key signs at open does not verify under it (#389) | restore the file from a copy if there is one; otherwise delete it by hand, as two rows above, and make a new key |
+| `open: …` or `unable to sign digest` on `key show`, `vector` and any other operation | the blob is not from this Mac's enclave (copied, or the Mac was reset), or the file is damaged. The key signs a probe when its file is opened (#389), so `key show` fails on such a blob as every operation does. | `key evict --enclave <label> --yes`, which reads the file and opens no key, then `key create`; or `key create` under another label |
+| `…: not a Secure Enclave key file (…): it is damaged or was altered` | the file is not a well-formed key file: cut short, padded, changed in a tag or a length, or changed in the stored public key. It is refused before it reaches CryptoKit, with what is wrong in the brackets (a file damaged in its public key used to end the process with a Swift fatal error). What this check does not see is a change inside a value of a well-formed file (the wrapped key, an identifier, a flag): that one shows as `unable to sign digest`, the row above | restore the file from a copy if there is one; otherwise delete the file `~/Library/Application Support/tpm_sign/enclave/<label>.se` by hand (`key evict` shows a key before it removes one, and this file gives none) and make a new key |
+| `…: the public key in the file is not the key the enclave signs with: the file was altered` | the public key in the clear part of the file is a valid one, but not the key behind the wrapped key in the same file: the probe the key signs at open does not verify under it (#389) | restore the file from a copy if there is one; otherwise `key evict --enclave <label> --yes` and make a new key |
 | `a key labelled … already exists` | an earlier run left the key | skip `key create`, or `key evict --enclave <label> --yes` first (without `--yes` it shows the key and removes nothing) |
 | `verify` prints `INVALID` | wrong file or a mangled copy | rerun step 7 and send the log |
 

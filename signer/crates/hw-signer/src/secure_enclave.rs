@@ -238,7 +238,7 @@ impl MlDsa65Key {
             std::io::ErrorKind::NotFound => SignerError::Key(format!("no ML-DSA-65 key labelled {label} ({})", path.display())),
             _ => io(&path, e),
         })?;
-        let stored = enclave_blob::check_mldsa65(&blob).map_err(|why| {
+        enclave_blob::check_mldsa65(&blob).map_err(|why| {
             SignerError::Key(format!("{}: not an ML-DSA-65 key file ({why}): it is damaged or was altered", path.display()))
         })?;
         let mut public = vec![0u8; enclave_blob::MLDSA65_PUBLIC_KEY_BYTES];
@@ -246,9 +246,7 @@ impl MlDsa65Key {
         // SAFETY: `blob` is valid for its length; `public` for 1952 bytes.
         let code = unsafe { tpmse_mldsa_public(blob.as_ptr(), blob.len(), public.as_mut_ptr(), msg.as_mut_ptr(), MSG_CAP) };
         check(code, &msg)?;
-        if stored != public {
-            return Err(SignerError::Key(format!("{}: the file holds another public key than the enclave reads from it", path.display())));
-        }
+        // CryptoKit reads `public` from the file's clear part: comparing it with the file tells nothing
         let key = Self { path, blob, public };
         let signature = key.sign(PROBE)?;
         let mut msg = [0u8; MSG_CAP];
@@ -407,6 +405,28 @@ impl SecureEnclaveSigner {
     /// Destroy the key: its blob is the only handle to it.
     pub fn delete(self) -> Result<(), SignerError> {
         fs::remove_file(&self.path).map_err(|e| io(&self.path, e))
+    }
+
+    /// The public key the file under `label` holds, read from the file alone:
+    /// the enclave is not asked and nothing is signed. For removing a key
+    /// file (`key evict`), whose target is the file, also one the enclave no
+    /// longer signs with: altered, copied from another Mac, left by a reset.
+    /// Not a key to sign with or to enroll: `open` gives that.
+    pub fn stored_public_key(label: &str) -> Result<PublicKey, SignerError> {
+        let path = key_path(label)?;
+        let blob = fs::read(&path).map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => SignerError::Key(format!("no Secure Enclave key labelled {label} ({})", path.display())),
+            _ => io(&path, e),
+        })?;
+        enclave_blob::check(&blob).map_err(|why| {
+            SignerError::Key(format!("{}: not a Secure Enclave key file ({why}): it is damaged or was altered", path.display()))
+        })
+    }
+
+    /// Remove the key file under `label`, without opening the key.
+    pub fn remove(label: &str) -> Result<(), SignerError> {
+        let path = key_path(label)?;
+        fs::remove_file(&path).map_err(|e| io(&path, e))
     }
 }
 

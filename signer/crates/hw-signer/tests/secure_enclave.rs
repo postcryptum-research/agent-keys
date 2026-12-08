@@ -40,6 +40,20 @@ fn with_another_public_key(file: &[u8], own: &[u8], other: &[u8]) -> Vec<u8> {
     altered
 }
 
+/// What `key evict` does: the file's key is read and the file removed, with
+/// no key opened. A key file as the enclave wrote it; ordinary use.
+#[test]
+#[ignore = "requires an Apple Secure Enclave"]
+fn a_key_file_is_read_and_removed_without_opening_the_key() {
+    let dir = key_dir("evict");
+    let key = SecureEnclaveSigner::create("e").unwrap();
+    assert_eq!(SecureEnclaveSigner::stored_public_key("e").unwrap(), key.public_key().unwrap());
+    SecureEnclaveSigner::remove("e").unwrap();
+    assert!(matches!(SecureEnclaveSigner::open("e"), Err(SignerError::Key(_))));
+    assert!(matches!(SecureEnclaveSigner::stored_public_key("e"), Err(SignerError::Key(_))));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[test]
 #[ignore = "requires an Apple Secure Enclave and AGENT_KEYS_ALTERED_KEY_FILE=1"]
 fn a_p256_key_file_with_another_public_point_is_refused() {
@@ -60,6 +74,12 @@ fn a_p256_key_file_with_another_public_point_is_refused() {
         Err(other) => panic!("refused for another reason: {other}"),
         Ok(opened) => panic!("opened with the public key {:?}", opened.public_key().unwrap()),
     }
+
+    // `key evict` reads the file and removes it without opening the key: the altered file shows
+    // the key it holds and goes
+    assert_eq!(SecureEnclaveSigner::stored_public_key("c").unwrap(), pb);
+    SecureEnclaveSigner::remove("c").unwrap();
+    assert!(!dir.join("c.se").exists());
 
     // the files as the enclave wrote them still open
     assert_eq!(SecureEnclaveSigner::open("a").unwrap().public_key().unwrap(), pa);

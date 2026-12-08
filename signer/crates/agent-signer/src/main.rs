@@ -1552,9 +1552,10 @@ fn enclave_key(label: &str, op: KeyOp) -> Result<()> {
         KeyOp::Show => print_key(label.into(), &SecureEnclaveSigner::open(label)?.public_key()?),
         KeyOp::Check { .. } => check_signer(label.into(), &SecureEnclaveSigner::open(label)?),
         KeyOp::Evict { yes } => {
-            let signer = SecureEnclaveSigner::open(label)?;
-            if may_evict(label, signer.public_key().map_err(Into::into), yes)? {
-                signer.delete()?;
+            // the target is the file, also one the enclave no longer signs with (#389): the key
+            // shown is the one the file holds, and no key is opened
+            if may_evict(label, SecureEnclaveSigner::stored_public_key(label).map_err(Into::into), yes)? {
+                SecureEnclaveSigner::remove(label)?;
                 println!("deleted {label}");
             }
             Ok(())
