@@ -198,8 +198,9 @@ transaction that installed it, as the next paragraph says. Every selector
 a `SelectorSet` names is asked too, since an install in enable mode grants
 the selector it routes, and one of call type delegatecall emits no
 `ModuleInstalled` `[V 2026-12-07,
-owner_hybrid_refuses_an_executor_or_a_fallback_handler]`. The handover
-after `owner recover` (`--as-recovery`) reads and refuses the same way
+owner_hybrid_refuses_an_executor_or_a_fallback_handler]`. The recovery's
+move to a new device's pair, after `owner recover` (`--as-recovery`),
+reads and refuses the same way
 `[V 2026-12-08, owner_hybrid_refuses_an_executor_or_a_fallback_handler and
 owner_hybrid_reads_a_fallback_handlers_install_from_its_trace]`.
 
@@ -318,18 +319,18 @@ A pair is two keys, and two keys are two ways to lose access.
 - **Either half lost is the pair lost.** One valid signature of the two is
   refused everywhere `[V: test_oneValidSignatureIsNotEnough,
   test/HybridValidator.t.sol]`.
-- **The owner's pair lost:** the recovery pair makes itself root and hands
+- **The owner's pair lost:** the recovery pair makes itself root and moves
   the account to the pair of a new device `[V:
   test_recovery_theHybridRecoveryPairTakesTheAccountBack,
   test/HybridAccount.t.sol]`. A test build of the CLI does it with
   `owner recover` and then `owner hybrid --as-recovery`
   ([`README.md`](README.md#the-owners-side-the-account-moved-to-pairs)).
-  The handover also takes off, with its right, any other validator the
+  That move also takes off, with its right, any other validator the
   account's events show, such as one an earlier build left on the account,
   and refuses as `owner hybrid` does when it cannot read them `[V
   2026-12-07, owner_hybrid_takes_the_superseded_p256_validators_off_with_their_right,
   owner_hybrid_takes_off_what_the_accounts_events_show]`.
-  After the handover the recovery pair is still installed with its one
+  After it the recovery pair is still installed with its one
   right: Kernel keeps a validator and its grant across root changes, so it
   can take the account back again `[V: the_recovery_pair_takes_the_account_back]`.
 - **The recovery is itself a pair.** Both of its halves are needed.

@@ -142,7 +142,7 @@ bundler took it. Other bundlers' limits were not tried.
 
 ### The events scan over the public RPC, 2026-12-07
 
-`owner hybrid` and its handover read an account's validators, grants,
+`owner hybrid` and `owner hybrid --as-recovery` read an account's validators, grants,
 executors and fallback handlers from its `ModuleInstalled` and
 `SelectorSet` events (#378, #381), and refuse when the account's first
 install, the root's at creation, is not in the logs of the block it was

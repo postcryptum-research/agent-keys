@@ -249,7 +249,7 @@ with its pair 489,556 ([`deployments/`](deployments/README.md#the-live-run-on-ba
   policy charges the operation against the budget as before, and a call the
   mandate does not list is refused with both signatures.
 - **The recovery.** A hybrid recovery pair, installed with the one right to
-  change the root, makes itself root and hands the account to the pair of a
+  change the root, makes itself root and moves the account to the pair of a
   new device. Neither half of the pair does it alone, the pair moves nothing
   else, and it vouches for no message.
 - **The hash-based scheme.** The check accepts the three valid signatures
@@ -536,11 +536,12 @@ recovery's and the new device's second keys as ML-DSA-65 keys in the
 Secure Enclave, in `the_owners_ml_dsa_key_in_the_enclave_moves_the_account`
 `[V 2026-12-06: run on an Apple M1, macOS 27.2.1]`. Six rules broken on purpose,
 each caught: the recovery's operation under the P-256 recovery's nonce
-key; signed by its P-256 key alone; the handover without taking the lost
-pair off; the recovery pair's keys not compared before signing; the
-handover leaving on an earlier P-256 validator that an earlier build had
-left (`owner_hybrid_takes_the_superseded_p256_validators_off_with_their_right`);
-the handover leaving on a validator the account's events show and the
+key; signed by its P-256 key alone; the move to the new device's pair
+without taking the lost pair off; the recovery pair's keys not compared
+before signing; that move leaving on an earlier P-256 validator that an
+earlier build had left
+(`owner_hybrid_takes_the_superseded_p256_validators_off_with_their_right`);
+that move leaving on a validator the account's events show and the
 deployments file does not name (`owner_hybrid_takes_off_what_the_accounts_events_show`).
 
 **A message signed for the account under a pair** `[V 2026-12-06,
