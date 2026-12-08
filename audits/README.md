@@ -36,8 +36,11 @@ A full audit covers the whole product code at one commit; a partial reading
 development cycle and needs no rule. A full audit and a release are one
 event ([`docs/RELEASES.md`](../docs/RELEASES.md#when-a-release-is-made)).
 
-- **How it covers the whole.** By reading everything in the product code
-  that changed since its base: the last commit that a full audit covered.
+- **How it covers the whole.** By reading everything in the product code,
+  and in what it is built from, that changed since its base. The base is
+  the commit the last full audit's tag is on, which carries that audit's
+  fixes, re-read; before the first such tag, the base is named in the
+  request.
   What did not change since the base was read by the audits before it and
   is not read again by rule. The whole was read from the first line twice,
   by [`audit1`](audit1/README.md) and, apart from it, by
@@ -49,14 +52,25 @@ event ([`docs/RELEASES.md`](../docs/RELEASES.md#when-a-release-is-made)).
   the commit it read them, where they did not change again before the
   audited commit. A file whose reading by an earlier audit cannot be shown
   is read whole once.
+- **What it is built from.** Inputs that change what the product compiles
+  to without a line of it changing: `contracts/foundry.toml` (the
+  compiler, the EVM version, the optimizer), the library pins under
+  `contracts/lib`, `signer/Cargo.toml` (the workspace and its profiles)
+  and `signer/Cargo.lock`. The phone core's and the apps' own build files
+  are inside their paths. A moved library pin is read as the library's own
+  difference, in the files the product uses; a moved version in a lock
+  file, as that package's difference.
+- **The list to read** is what this prints, with the experiment's code
+  taken out of it:
+  `git diff --stat <base>..<commit> -- contracts/src contracts/foundry.toml contracts/lib signer/Cargo.toml signer/Cargo.lock signer/crates/hw-signer signer/crates/agent-signer mobile/owner-core mobile/android mobile/ios`.
+  A report's list of what was read is checked against it.
 - **How one is asked for.** As "from commit M to commit N", never as "at
   commit N" alone: M is the base, N the commit to be tagged. The request
   is the agreement on what is read; the auditing side says before it
   starts if it takes a different base, and why.
 - **What the report must say for the tag to follow.** The two commits of
   its request and the audit that covered the base, and that the whole
-  difference of the product paths from the base to the audited commit was
-  read. A file of that
+  difference in that list from the base to the audited commit was read. A file of that
   difference that was not read is named, and no tag follows until it is
   read: a reading with such a gap is a partial one.
 - **When the whole is read again from the first line.** When the auditing
