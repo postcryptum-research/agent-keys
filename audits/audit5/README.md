@@ -280,10 +280,11 @@ when the check of #390 was run on Apple hardware, and settled on 2026-12-09.
   reached by no device test on that hardware.
 - **The tag:** `v0.1.0-pre.2` is on `91e75dccc513be1adc3f065bcf211dfd9b944c40`,
   which does not have this fix. It is in `master` from `c343a74f`.
-- This also explains the troubleshooting row of `docs/SECURE_ENCLAVE.md`
+- `[I]` This also explains the troubleshooting row of `docs/SECURE_ENCLAVE.md`
   where a key was shown that the enclave would then not sign with: the
   enclave holds the public key to what it signs with, and CryptoKit's read of
-  the file does not.
+  the file does not. That is a reading of the two runs, not something either
+  showed by itself.
 
 ## What was not checked
 
