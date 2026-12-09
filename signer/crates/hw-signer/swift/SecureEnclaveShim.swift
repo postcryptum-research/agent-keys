@@ -292,3 +292,25 @@ public func tpmse_mldsa_sign(
         return report(failed, "sign: \(error)", msg, msgCap)
     }
 }
+
+/// Whether `sig` (3309 bytes) is the signature of the 32-byte `message` under
+/// the ML-DSA-65 public key `pub` (1952 bytes), pure and with an empty
+/// context. The public key is built from these bytes alone and not from a
+/// private key: it is how a key file's stored public key is held to the key
+/// the enclave signs with (#389). `badKey` when the signature does not verify.
+@_cdecl("tpmse_mldsa_verify")
+public func tpmse_mldsa_verify(
+    _ pub: UnsafePointer<UInt8>,
+    _ message: UnsafePointer<UInt8>,
+    _ sig: UnsafePointer<UInt8>,
+    _ msg: UnsafeMutablePointer<UInt8>, _ msgCap: Int
+) -> Int32 {
+    guard #available(macOS 26.0, *) else { return report(notAvailable, "ML-DSA needs macOS 26 or later", msg, msgCap) }
+    do {
+        let key = try MLDSA65.PublicKey(rawRepresentation: Data(bytes: pub, count: mldsaPublicBytes))
+        let valid = key.isValidSignature(Data(bytes: sig, count: mldsaSignatureBytes), for: Data(bytes: message, count: 32))
+        return valid ? ok : report(badKey, "the signature does not verify under the public key", msg, msgCap)
+    } catch {
+        return report(failed, "public key: \(error)", msg, msgCap)
+    }
+}

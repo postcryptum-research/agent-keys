@@ -184,6 +184,11 @@ jobs:
         run: |
           cargo test --locked -p hw-signer
           cargo test --locked -p agent-signer
+      # `key evict --enclave` removes a key file that no longer opens (#389):
+      # the command opens no key, so no enclave is needed.
+      - name: key evict on a file that does not open
+        if: matrix.os == 'macos-latest'
+        run: cargo test --locked -p agent-signer --features "$BACKEND" --test enclave_evict
       - name: a command of the unoptimized build runs to its end
         run: |
           cargo build --locked -p agent-signer --features "$BACKEND"

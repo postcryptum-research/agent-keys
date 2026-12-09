@@ -27,6 +27,25 @@ use crate::enclave_blob::{self, MAX_BLOB};
 use crate::{normalize_low_s, HardwareSigner, PublicKey, Signature, SignerError};
 
 // Status codes of the Swift shim.
+/// What a key signs when its file is opened (#389). CryptoKit reads a restored
+/// key's public key from the clear part of the file and asks the enclave
+/// nothing, so a file whose public key was exchanged is restored as a key
+/// that reports a public key it cannot sign for. So the key signs these 32
+/// bytes, and the signature must verify under the public key the file holds.
+/// On the device this was run on, the enclave refuses to sign with such a
+/// file at all; the verification stands behind that. The signature goes
+/// nowhere.
+const PROBE: &[u8; 32] = b"agent-keys key file probe (#389)";
+
+/// The refusal of a key file the enclave will not sign the probe with.
+fn does_not_sign(path: &std::path::Path, why: SignerError) -> SignerError {
+    SignerError::Key(format!(
+        "{}: the enclave does not sign with the key in this file ({why}): the Mac is locked, or the file was altered, \
+         was copied from another Mac, or was left by a reset. See docs/SECURE_ENCLAVE.md, troubleshooting",
+        path.display()
+    ))
+}
+
 const OK: i32 = 0;
 const NOT_AVAILABLE: i32 = 1;
 const BAD_KEY: i32 = 2;
@@ -170,6 +189,7 @@ extern "C" {
     fn tpmse_mldsa_create(blob: *mut u8, blob_cap: usize, blob_len: *mut usize, public: *mut u8, msg: *mut u8, msg_cap: usize) -> i32;
     fn tpmse_mldsa_public(blob: *const u8, blob_len: usize, public: *mut u8, msg: *mut u8, msg_cap: usize) -> i32;
     fn tpmse_mldsa_sign(blob: *const u8, blob_len: usize, message: *const u8, sig: *mut u8, msg: *mut u8, msg_cap: usize) -> i32;
+    fn tpmse_mldsa_verify(public: *const u8, message: *const u8, sig: *const u8, msg: *mut u8, msg_cap: usize) -> i32;
 }
 
 /// The bytes of an ML-DSA-65 signature (FIPS 204).
@@ -221,15 +241,15 @@ impl MlDsa65Key {
     }
 
     /// Open the ML-DSA-65 key labelled `label`. The file is checked before
-    /// it reaches CryptoKit; the enclave's answer must be the public key the
-    /// file holds.
+    /// it reaches CryptoKit, and the key signs a probe that must verify under
+    /// the public key the file holds (#389).
     pub fn open(label: &str) -> Result<Self, SignerError> {
         let path = labelled_path(label, "mldsa65")?;
         let blob = fs::read(&path).map_err(|e| match e.kind() {
             std::io::ErrorKind::NotFound => SignerError::Key(format!("no ML-DSA-65 key labelled {label} ({})", path.display())),
             _ => io(&path, e),
         })?;
-        let stored = enclave_blob::check_mldsa65(&blob).map_err(|why| {
+        enclave_blob::check_mldsa65(&blob).map_err(|why| {
             SignerError::Key(format!("{}: not an ML-DSA-65 key file ({why}): it is damaged or was altered", path.display()))
         })?;
         let mut public = vec![0u8; enclave_blob::MLDSA65_PUBLIC_KEY_BYTES];
@@ -237,10 +257,20 @@ impl MlDsa65Key {
         // SAFETY: `blob` is valid for its length; `public` for 1952 bytes.
         let code = unsafe { tpmse_mldsa_public(blob.as_ptr(), blob.len(), public.as_mut_ptr(), msg.as_mut_ptr(), MSG_CAP) };
         check(code, &msg)?;
-        if stored != public {
-            return Err(SignerError::Key(format!("{}: the file holds another public key than the enclave reads from it", path.display())));
+        // CryptoKit reads `public` from the file's clear part: comparing it with the file tells nothing
+        let key = Self { path, blob, public };
+        let signature = key.sign(PROBE).map_err(|why| does_not_sign(&key.path, why))?;
+        let mut msg = [0u8; MSG_CAP];
+        // SAFETY: `public` is valid for 1952 bytes, `PROBE` for 32, `signature` for 3309.
+        let code = unsafe { tpmse_mldsa_verify(key.public.as_ptr(), PROBE.as_ptr(), signature.as_ptr(), msg.as_mut_ptr(), MSG_CAP) };
+        if code == BAD_KEY {
+            return Err(SignerError::Key(format!(
+                "{}: the public key in the file is not the key the enclave signs with: the file was altered",
+                key.path.display()
+            )));
         }
-        Ok(Self { path, blob, public })
+        check(code, &msg)?;
+        Ok(key)
     }
 
     /// The public key: 1952 bytes.
@@ -350,7 +380,9 @@ impl SecureEnclaveSigner {
         Ok(Self { path, blob, public: split(&public) })
     }
 
-    /// Open the enclave key stored under `label`.
+    /// Open the enclave key stored under `label`. The file is checked before
+    /// it reaches CryptoKit, and the key signs a probe that must verify under
+    /// the public key the file holds (#389).
     pub fn open(label: &str) -> Result<Self, SignerError> {
         let path = key_path(label)?;
         let blob = fs::read(&path).map_err(|e| match e.kind() {
@@ -370,12 +402,47 @@ impl SecureEnclaveSigner {
         // SAFETY: `blob` is valid for its length; the outputs for theirs.
         let code = unsafe { tpmse_public(blob.as_ptr(), blob.len(), public.as_mut_ptr(), msg.as_mut_ptr(), MSG_CAP) };
         check(code, &msg)?;
-        Ok(Self { path, blob, public: split(&public) })
+        let key = Self { path, blob, public: split(&public) };
+        let signature = key.sign_digest(PROBE).map_err(|why| does_not_sign(&key.path, why))?;
+        if !crate::verify_p256(PROBE, &signature, &key.public) {
+            return Err(SignerError::Key(format!(
+                "{}: the public key in the file is not the key the enclave signs with: the file was altered. See docs/SECURE_ENCLAVE.md, troubleshooting",
+                key.path.display()
+            )));
+        }
+        Ok(key)
     }
 
     /// Destroy the key: its blob is the only handle to it.
     pub fn delete(self) -> Result<(), SignerError> {
         fs::remove_file(&self.path).map_err(|e| io(&self.path, e))
+    }
+
+    /// The public key the file under `label` holds, read from the file alone:
+    /// the enclave is not asked and nothing is signed. For removing a key
+    /// file (`key evict`), whose target is the file, also one the enclave no
+    /// longer signs with: altered, copied from another Mac, left by a reset.
+    /// Not a key to sign with or to enroll: `open` gives that.
+    pub fn stored_public_key(label: &str) -> Result<PublicKey, SignerError> {
+        let path = key_path(label)?;
+        let blob = fs::read(&path).map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => SignerError::Key(format!("no Secure Enclave key labelled {label} ({})", path.display())),
+            _ => io(&path, e),
+        })?;
+        enclave_blob::check(&blob).map_err(|why| {
+            SignerError::Key(format!("{}: not a Secure Enclave key file ({why}): it is damaged or was altered", path.display()))
+        })
+    }
+
+    /// Where the key file under `label` is, whether or not it exists.
+    pub fn key_file(label: &str) -> Result<PathBuf, SignerError> {
+        key_path(label)
+    }
+
+    /// Remove the key file under `label`, without opening the key.
+    pub fn remove(label: &str) -> Result<(), SignerError> {
+        let path = key_path(label)?;
+        fs::remove_file(&path).map_err(|e| io(&path, e))
     }
 }
 
