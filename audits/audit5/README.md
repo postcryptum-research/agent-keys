@@ -147,6 +147,11 @@ both fixed at the audited commit; one reported item is not a fault; and a set of
 post-quantum experiment are recorded as the experiment's, outside a full
 audit's scope, and are also fixed.
 
+**Added 2026-12-09:** one more Low was found after this report, in the Secure
+Enclave backend's reading of a key file, and is fixed in #397; it is set out
+under [the note on #389](#a-note-not-a-finding-the-secure-enclave-keys-file-point-389).
+The counts above are as the report was published.
+
 This is a statement about the source at `e91c2b5d` and, for the one finding
 this reading left open, at `91e75dcc`. It is not one about deployed bytecode.
 
@@ -156,6 +161,7 @@ this reading left open, at `91e75dcc`. It is not one about deployed bytecode.
 | the reading of 2026-12-07 | Medium (availability) | the MCP server's and the CLI's RPC calls | The chain RPC and bundler calls had no request timeout, so the stdio MCP server could wait for good, with nothing to cancel it | #370 | #375 | fixed at the audited commit |
 | the reading of 2026-12-07 | Low | the MCP fetch's filter | The public-address filter was a denylist with special-use holes: the local-use NAT64 prefix `64:ff9b:1::/48`, the deprecated site-local `fec0::/10`, the benchmarking block `198.18.0.0/15` | #372 | #376 | fixed at the audited commit |
 | the reading of 2026-12-07 | none | the CLI's read of `policyData` | Reported again as a panic on a short `policyData`; not a fault: `policyData` is `bytes22[]`, a fixed-width element, so the slice is always 20 bytes | #371 | none | withdrawn |
+| found after the report, 2026-12-08 | Low | the Secure Enclave key file's public key | A restored key reports the public key in the file's clear part, and nothing held it to the key the enclave signs with: a command that only reads the public key could install a key that cannot sign. See the correction under the note below | #389 | #397 | fixed on 2026-12-09, after the tag |
 | the reading of 2026-12-07 and after | outside scope | the post-quantum experiment (`owner hybrid`) | Superseded P-256 validators left by the migration, the forbidden-target set, and the reading of the account's modules and grants from events or a trace; all off a regular build | #373, #374, #378, #381, #382, #385 | #377, #380, #384, #386 | fixed; outside a full audit's scope |
 
 ## The findings
@@ -233,6 +239,51 @@ key the signer uses is the one the enclave answers, not the one in the file,
 and a file whose wrapped key was exchanged is caught by the public key the
 config pins. It is not a gate on the release. It is tracked in #389, with #390 open, held for a run on
 Apple hardware.
+
+### Correction, 2026-12-09: a Low, found after the report and fixed in #397
+
+The note above is wrong in its second sentence, and what it describes is a
+finding, not a note. It was found on 2026-12-08 (UTC), after this report,
+when the check of #390 was run on Apple hardware, and settled on 2026-12-09.
+
+- **What is so `[V on a device, 2026-12-08 and 2026-12-09]`:** CryptoKit
+  restores a key file and reports the public key written in the file's clear
+  part; it does not ask the enclave. A file whose public key was exchanged,
+  the wrapped key left as written, therefore reports that other public key.
+  On the hardware tested, the enclave then refuses to sign with such a file
+  at all (a CryptoTokenKit error, "unable to sign digest"), for the P-256 key
+  and for the ML-DSA-65 key of the experiment alike.
+- **The fault:** before the fix nothing refused such a file when it was
+  opened only to read its public key. The P-256 `open` had no check, and the
+  comparison in the ML-DSA-65 `open` set the clear part against itself. So a
+  command that reads the public key and does not sign with it would install a
+  key that can never be signed for: `owner add-recovery` (a recovery key that
+  does not work, found only when it is needed), and an agent's permission
+  when the config has no `agentPublicKey`. `owner set-root` and
+  `owner replace-recovery` were not open to it: each has the new key sign a
+  fresh challenge first, unless told not to with `--no-proof-of-possession`
+  or `--skip-key-check`. Account creation takes the owner's key from the
+  config, not from a file.
+- **Severity: Low.** It needs write access to the user's own key file, which
+  is also enough to delete the key. The result is a key that cannot sign, not
+  a signature under another key: nothing is moved and no mandate is exceeded.
+- **#390** compared the file's point with what CryptoKit returns, which is
+  the same bytes; it could not fire and was closed unmerged.
+- **The fix, #397** (merged 2026-12-09 as
+  `c343a74f528b1661ebb6801ef4b7988fb680cbe8`): at `open`, a key of either
+  kind signs a fixed 32-byte probe, and the file is refused if the enclave
+  will not sign it or, on a system that does sign, if the signature does not
+  verify under the file's public key. `key evict` no longer opens the key, so
+  a file that is refused can still be removed. Shown on the device: real keys
+  pass the probe, an altered file of each kind is refused, and with the probe
+  removed the altered file opens. The second refusal (the verification) is
+  reached by no device test on that hardware.
+- **The tag:** `v0.1.0-pre.2` is on `91e75dccc513be1adc3f065bcf211dfd9b944c40`,
+  which does not have this fix. It is in `master` from `c343a74f`.
+- This also explains the troubleshooting row of `docs/SECURE_ENCLAVE.md`
+  where a key was shown that the enclave would then not sign with: the
+  enclave holds the public key to what it signs with, and CryptoKit's read of
+  the file does not.
 
 ## What was not checked
 
