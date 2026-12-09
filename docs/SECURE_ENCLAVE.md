@@ -135,11 +135,13 @@ again, checks that a second key with the same label is refused, and deletes
 it. No dialog should appear (the key needs no Touch ID or password).
 
 A key signs a probe each time its file is opened (#389), and the
-signature must verify under the public key the file holds: CryptoKit reads
-a restored key's public key from the file, so a file whose public key was
-exchanged would otherwise open as a key that reports one key and signs
-with another. The test above passes through that probe when it reopens the
-key.
+signature must verify under the public key the file holds. CryptoKit reads
+a restored key's public key from the file and asks the enclave nothing, so
+a file whose public key was exchanged would otherwise open as a key that
+reports a public key it cannot sign for. The enclave refuses to sign with
+such a file (`unable to sign digest`), and the probe turns that into a
+refusal to open it. The test above passes through the probe when it
+reopens the key.
 
 So every command that opens an enclave key needs the enclave able to sign,
 which it is while the Mac is unlocked: the agent's and the owner's
@@ -212,9 +214,9 @@ keys, replace both public keys and drop `account`.
 | `swiftc failed to compile` | Swift / SDK older than the shim assumes | send the log (the Swift error is in it); `xcrun swiftc --version` is in step 2 |
 | `ld: library not found for -lswift…` / `Undefined symbols … swift` | Swift runtime libraries not found by the linker | send the log |
 | `no Secure Enclave on this Mac` | Intel without T2, or a virtual machine | run on another Mac; `uname -m` should print `arm64` |
-| `open: …` or `unable to sign digest` on `key show`, `vector` and any other operation | the blob is not from this Mac's enclave (copied, or the Mac was reset), or the file is damaged. The key signs a probe when its file is opened (#389), so `key show` fails on such a blob as every operation does. | `key evict --enclave <label> --yes`, which reads the file and opens no key, then `key create`; or `key create` under another label |
+| `open: …` on `key show`, `vector` and any other operation | the blob is not from this Mac's enclave (copied, or the Mac was reset), or the file is damaged. The key signs a probe when its file is opened (#389), so `key show` fails on such a blob as every operation does. | `key evict --enclave <label> --yes`, which reads the file and opens no key, then `key create`; or `key create` under another label |
 | `…: not a Secure Enclave key file (…): it is damaged or was altered` | the file is not a well-formed key file: cut short, padded, changed in a tag or a length, or changed in the stored public key. It is refused before it reaches CryptoKit, with what is wrong in the brackets (a file damaged in its public key used to end the process with a Swift fatal error). What this check does not see is a change inside a value of a well-formed file (the wrapped key, an identifier, a flag): that one shows as `unable to sign digest`, the row above | restore the file from a copy if there is one; otherwise `key evict --enclave <label> --yes`, which names the file and removes it though it gives no key, and make a new key |
-| `…: the public key in the file is not the key the enclave signs with: the file was altered` | the public key in the clear part of the file is a valid one, but not the key behind the wrapped key in the same file: the probe the key signs at open does not verify under it (#389) | restore the file from a copy if there is one; otherwise `key evict --enclave <label> --yes` and make a new key |
+| `…: the enclave does not sign with the key in this file (…)`, or `…: the public key in the file is not the key the enclave signs with: the file was altered` | the probe a key signs at open failed (#389). The first: the enclave will not sign with this file, because the Mac is locked, or the file's public key or wrapped key was changed, or the file is from another Mac or from before a reset. The second: it signed, and the signature does not verify under the public key in the file | restore the file from a copy if there is one; otherwise `key evict --enclave <label> --yes` and make a new key |
 | `a key labelled … already exists` | an earlier run left the key | skip `key create`, or `key evict --enclave <label> --yes` first (without `--yes` it shows the key and removes nothing) |
 | `verify` prints `INVALID` | wrong file or a mangled copy | rerun step 7 and send the log |
 

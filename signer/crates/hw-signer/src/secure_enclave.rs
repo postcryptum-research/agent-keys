@@ -28,12 +28,23 @@ use crate::{normalize_low_s, HardwareSigner, PublicKey, Signature, SignerError};
 
 // Status codes of the Swift shim.
 /// What a key signs when its file is opened (#389). CryptoKit reads a restored
-/// key's public key from the clear part of the file, and the enclave signs
-/// with the wrapped key beside it: a file whose public key was exchanged
-/// opens as a key that reports one key and signs with another. So the key
-/// signs these 32 bytes, and the signature must verify under the public key
-/// the file holds. The signature goes nowhere.
+/// key's public key from the clear part of the file and asks the enclave
+/// nothing, so a file whose public key was exchanged is restored as a key
+/// that reports a public key it cannot sign for. So the key signs these 32
+/// bytes, and the signature must verify under the public key the file holds.
+/// On the device this was run on, the enclave refuses to sign with such a
+/// file at all; the verification stands behind that. The signature goes
+/// nowhere.
 const PROBE: &[u8; 32] = b"agent-keys key file probe (#389)";
+
+/// The refusal of a key file the enclave will not sign the probe with.
+fn does_not_sign(path: &std::path::Path, why: SignerError) -> SignerError {
+    SignerError::Key(format!(
+        "{}: the enclave does not sign with the key in this file ({why}): the Mac is locked, or the file was altered, \
+         was copied from another Mac, or was left by a reset. See docs/SECURE_ENCLAVE.md, troubleshooting",
+        path.display()
+    ))
+}
 
 const OK: i32 = 0;
 const NOT_AVAILABLE: i32 = 1;
@@ -248,7 +259,7 @@ impl MlDsa65Key {
         check(code, &msg)?;
         // CryptoKit reads `public` from the file's clear part: comparing it with the file tells nothing
         let key = Self { path, blob, public };
-        let signature = key.sign(PROBE)?;
+        let signature = key.sign(PROBE).map_err(|why| does_not_sign(&key.path, why))?;
         let mut msg = [0u8; MSG_CAP];
         // SAFETY: `public` is valid for 1952 bytes, `PROBE` for 32, `signature` for 3309.
         let code = unsafe { tpmse_mldsa_verify(key.public.as_ptr(), PROBE.as_ptr(), signature.as_ptr(), msg.as_mut_ptr(), MSG_CAP) };
@@ -392,7 +403,7 @@ impl SecureEnclaveSigner {
         let code = unsafe { tpmse_public(blob.as_ptr(), blob.len(), public.as_mut_ptr(), msg.as_mut_ptr(), MSG_CAP) };
         check(code, &msg)?;
         let key = Self { path, blob, public: split(&public) };
-        let signature = key.sign_digest(PROBE)?;
+        let signature = key.sign_digest(PROBE).map_err(|why| does_not_sign(&key.path, why))?;
         if !crate::verify_p256(PROBE, &signature, &key.public) {
             return Err(SignerError::Key(format!(
                 "{}: the public key in the file is not the key the enclave signs with: the file was altered. See docs/SECURE_ENCLAVE.md, troubleshooting",

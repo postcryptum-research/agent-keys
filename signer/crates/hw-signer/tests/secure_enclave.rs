@@ -1,7 +1,10 @@
 //! A Secure Enclave key file against the key the enclave signs with (#389):
 //! a file whose public key is another key's, the wrapped key left as the
 //! enclave wrote it, is refused on open. CryptoKit reads a restored key's
-//! public key from the file, so only a signature can tell the two apart.
+//! public key from the file, so only asking the key to sign tells the two
+//! apart. On the device these were run on (2026-12-09), the enclave refuses
+//! to sign with such a file; were it to sign, the signature would not verify
+//! under the file's public key. Either way the probe refuses the file.
 //!
 //! These need the device, and they have the enclave open and sign with an
 //! altered key file, so they run only by name and with
@@ -29,6 +32,12 @@ fn key_dir(test: &str) -> std::path::PathBuf {
     // run with --test-threads 1: the key directory is the process's
     std::env::set_var("TPM_SIGN_ENCLAVE_DIR", &dir);
     dir
+}
+
+/// Whether `why` is the probe's refusal: the enclave did not sign with the
+/// file, or signed and the signature did not verify under the file's key.
+fn refused_by_the_probe(why: &str) -> bool {
+    why.contains("the enclave does not sign with the key in this file") || why.contains("is not the key the enclave signs with")
 }
 
 /// `file` with its one occurrence of `own` replaced by `other`.
@@ -70,7 +79,7 @@ fn a_p256_key_file_with_another_public_point_is_refused() {
     let altered = with_another_public_key(&std::fs::read(dir.join("a.se")).unwrap(), &point(&pa), &point(&pb));
     std::fs::write(dir.join("c.se"), altered).unwrap();
     match SecureEnclaveSigner::open("c") {
-        Err(SignerError::Key(why)) => assert!(why.contains("is not the key the enclave signs with"), "{why}"),
+        Err(SignerError::Key(why)) => assert!(refused_by_the_probe(&why), "{why}"),
         Err(other) => panic!("refused for another reason: {other}"),
         Ok(opened) => panic!("opened with the public key {:?}", opened.public_key().unwrap()),
     }
@@ -105,7 +114,7 @@ fn an_ml_dsa_key_file_with_another_public_key_is_refused() {
     let altered = with_another_public_key(&std::fs::read(dir.join("a.mldsa65")).unwrap(), &pa, &pb);
     std::fs::write(dir.join("c.mldsa65"), altered).unwrap();
     match MlDsa65Key::open("c") {
-        Err(SignerError::Key(why)) => assert!(why.contains("is not the key the enclave signs with"), "{why}"),
+        Err(SignerError::Key(why)) => assert!(refused_by_the_probe(&why), "{why}"),
         Err(other) => panic!("refused for another reason: {other}"),
         Ok(_) => panic!("opened with another key's public key"),
     }
