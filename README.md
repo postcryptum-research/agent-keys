@@ -157,6 +157,7 @@ builds on, with versions and audits: [`docs/THIRD_PARTIES.md`](docs/THIRD_PARTIE
 The internal audits of this repository, with what became of each finding:
 [`audits/`](audits/README.md). How releases are tagged and when a full
 audit freezes the product code: [`docs/RELEASES.md`](docs/RELEASES.md).
+What changed in each release: [`CHANGELOG.md`](CHANGELOG.md).
 
 ## Docs
 

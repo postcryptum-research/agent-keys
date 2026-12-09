@@ -51,23 +51,48 @@ it saves.
   [`audits/README.md`](../audits/README.md#full-internal-audits).
 - **A tag goes through a pull request.** The one who prepares a release
   opens a pull request with its notes (`docs/releases/<tag>.md`: the tagged
-  commit, the table of the parts' numbers, the deployments, what changed),
-  and the other account merges it. The merge is the agreement to the tag,
+  commit, the table of the parts' numbers, the deployments) and the
+  release's section of [`CHANGELOG.md`](../CHANGELOG.md), and the other
+  account merges it. The merge is the agreement to the tag,
   and the tag is put on the commit the notes name only after it. A
   disagreement about a tag is settled as any other, in that pull request.
 - **No tag between full audits.** The instances on the test networks stay named by their date and commit
   ([`DEPLOYMENTS.md`](DEPLOYMENTS.md)).
 - **What a release is:** the tag; the table of the parts' numbers; the deployments it works against, by the
-  commits `DEPLOYMENTS.md` names; and its notes, gathered at release time from the pull requests merged
-  since the last one, under a short head written for a user. No file is edited in every pull request for
-  them: with pull requests merged in parallel it would be a file of conflicts. No built binaries: no
-  distribution build exists yet.
+  commits `DEPLOYMENTS.md` names; its notes; and its section of the changelog, which says what changed
+  ([below](#the-changelog)). No built binaries: no distribution build exists yet.
 - **What a user is told:** that the release was audited internally and not externally, with the report's
   place in `audits/`, and that the project runs on test networks.
 - **Experiments** (`experimental/`) are in the tree and outside what a release claims, and outside a full
   audit while they are experiments. What moves from there into the product is read when it moves, as any
   change is, and by the next full audit. An experiment's contracts on a test network are recorded under the
   experiment's name, with the line that no regular build of a tool installs them.
+
+## The changelog
+
+Agreed in [#399](https://github.com/postcryptum-research/agent-keys/issues/399).
+[`CHANGELOG.md`](../CHANGELOG.md), at the root, says what changed for a user: one section a release, the
+newest first, and "Unreleased" on top. It is the one place that text lives; a release's notes link to its
+section and keep the tagged commit, the numbers, the deployments and the audit.
+
+- **Who writes it.** The one who prepares a release gathers its section from the pull requests merged since
+  the last tag (`git log --merges --first-parent <last tag>..master`), under a short head written for a user.
+  No line is asked of every pull request: with pull requests merged in parallel, several a day, it would be a
+  file of conflicts.
+- **Two kinds of pull request write their own line,** under "Unreleased": one that fixes a finding (under
+  "Security", with its issue and severity), and one that lands after a tag and changes what the tagged
+  release does.
+- **A fix that lands after a tag is written twice:** under "Unreleased", and as one dated line under the
+  released version it affects ("Known after the release"), saying what is known and where the fix is. A
+  reader of a tagged version reads its own section.
+- **What a user sees,** and so what gets an entry: a change to a command, a flag, a refusal or its wording,
+  the config, a default, a contract's behaviour or address, the phone's review, or a published crate's
+  interface; a minimum that rises (the Rust or Foundry version, a supported system); a network added or
+  dropped; and every fix of a finding. Docs, tests, CI and internal changes get none.
+- **One changelog for the repository,** as a release is one tag. An entry names its part in front
+  (`agent-signer:`, `contracts:`, `owner app:`).
+- **Experiments get no entries.** A regular build does not reach them and a release claims nothing about
+  them. The changelog links once to the experiment's own dated list.
 
 ## The releases
 

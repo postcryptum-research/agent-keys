@@ -103,7 +103,11 @@ scripts/test-fixtures.py                          # the contract code in the CLI
    where an internal audit reads it, `vX.Y.Z-pre-external-audit` (the
    commit given to the auditors), `vX.Y.Z-post-external-audit` (after the
    fix review), and `vX.Y.Z` (the commit deployed). Audit reports are kept
-   in `audits/` with the commit or tag they cover.
+   in `audits/` with the commit or tag they cover. What changed is in
+   `CHANGELOG.md`: a release's section is gathered when the release is
+   prepared, and a pull request edits that file only when it fixes a
+   finding or lands after a tag and alters what the tagged release does
+   (`docs/RELEASES.md`, "The changelog", #399).
 10. **Arithmetic in Rust is checked, in product code.** Product code is
     `signer/crates/hw-signer/src`, `signer/crates/agent-signer/src` and
     `mobile/owner-core/src`, outside their `#[cfg(test)]` modules. Test

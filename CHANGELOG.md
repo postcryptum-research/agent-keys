@@ -1,0 +1,152 @@
+# Changelog
+
+What changed for a user of agent-keys, a release a section, the newest
+first. The rule it is kept by is in
+[`docs/RELEASES.md`](docs/RELEASES.md#the-changelog); each release's tagged
+commit, the numbers of its parts, the deployments it works against and its
+audit are in its notes under [`docs/releases/`](docs/releases/).
+
+An entry names its part in front where it has one (`agent-signer:`,
+`contracts:`, `owner app:`). The post-quantum experiment
+(`experimental/hybrid/`) has no entries here: a regular build does not
+reach it and a release claims nothing about it. Its dated list is in
+[`docs/POST_QUANTUM.md`](docs/POST_QUANTUM.md#revisions).
+
+## Unreleased
+
+Since `v0.1.0-pre.2`. This section holds the fixes of findings and what
+changes the behaviour of the tagged release; the rest is gathered when the
+next release is prepared, from
+`git log --merges --first-parent v0.1.0-pre.2..master`.
+
+### Security
+
+- `agent-signer`, `hw-signer`: a Secure Enclave key signs a probe when its
+  file is opened, and a file the enclave will not sign with, or whose
+  signature does not verify under the public key the file holds, is
+  refused. Before, a key file whose public key had been exchanged was
+  opened and reported that key, so a command that only read the public key
+  could install a key that cannot sign (#389, Low; fixed in #397). Every
+  command that opens an enclave key now needs the enclave able to sign.
+
+### Changed
+
+- `agent-signer`: `key evict --enclave` works on the key file and opens no
+  key, so a file that no longer opens can be removed. It shows the file's
+  path and the public key the file holds, marked as not verified, and
+  removes nothing without `--yes` (#397).
+
+## 0.1.0-pre.2, 2026-12-08
+
+Tag `v0.1.0-pre.2`. Notes: [`docs/releases/v0.1.0-pre.2.md`](docs/releases/v0.1.0-pre.2.md).
+Audit: [`audits/audit5`](audits/audit5/README.md).
+
+### Known after the release
+
+- **2026-12-09: a Low in the Secure Enclave backend, not fixed in this tag
+  (#389, fixed in #397).** A key file whose public key was exchanged is
+  restored and reports that public key, though the enclave will not sign
+  with it. A command that only reads the public key (`owner add-recovery`,
+  or an agent's permission when the config has no `agentPublicKey`) could
+  then install a key that cannot sign. It needs write access to the user's
+  own key file, and no funds can be moved by it. The fix is in `master` from
+  `c343a74f528b1661ebb6801ef4b7988fb680cbe8`; the record is in
+  [`audits/audit5`](audits/audit5/README.md#correction-2026-12-09-a-low-found-after-the-report-and-fixed-in-397).
+  On this tag, `key check` shows such a file: it signs with the key and
+  fails.
+
+### For a user, in short
+
+- **An agent can be given its tools over MCP.** `agent-signer mcp` serves
+  five tools over stdio (the account's state, the mandate, a call, an x402
+  payment, a reclaim) and none of the owner's. Its fetch reaches public
+  addresses only.
+- **A rotation keeps what was spent.** A new permission carries the spent
+  amounts of the one it replaces, so rotating a key does not refill the
+  budget.
+- **The policy on the test networks is the divided one,** with the guards
+  the audits asked for, on three networks (Arc testnet is new).
+- **Bids at Seaport** can be put under a mandate, shown and revoked (stage
+  1; placing the bid from the CLI is not built).
+- **Requests end.** RPC and bundler requests have a timeout.
+
+### Security
+
+Fixes of the findings of [`audits/audit5`](audits/audit5/README.md), all
+in the tagged commit:
+
+- `agent-signer`: RPC and bundler requests end after `RPC_TIMEOUT_SECS`;
+  before, the MCP server could wait for good (#370, Medium, availability;
+  fixed in #375).
+- `agent-signer`: the MCP fetch admits globally routable unicast addresses
+  only; before, its filter was a denylist with special-use holes (#372,
+  Low; fixed in #376).
+- `agent-signer`: tests hold the MCP fetch's refusal of a proxy and its pin
+  to the checked addresses (#391, Low; fixed in #392 and #393).
+
+### By pull request
+
+**The policy and its proofs.** The judge asked with a gas bound and its
+answer checked (#270). A decoder's call held to the allow-list's guards, a
+delegated judge refused at install (#289), with tests for the judge's rules
+(#294). Spent amounts carried over at install (#296), an unreachable
+carried window refused (#307). Proofs: the venue-call proofs (#229), the
+two-operation proofs (#277), the payee proof's witness (#288), the count of
+proofs in CI and what they do not prove (#292, #295), the gas benchmark at
+both precompile prices (#273). Comments that said more than the code in
+three decoders (#343, #347).
+
+**The command line.** Accounts created from the owner's key alone (#256).
+A bundler's fee floor (#275, #290), bounded (#308). x402: offers the
+account cannot pay passed over (#279), offer checks hardened (#308).
+`permission rotate` carries the spent amounts (#297). The token-paymaster
+path tested on a local chain (#298). The pairing listener never binds every
+interface (#306, #309). Phone sessions: a reachability check, a code for
+light terminals (#267, #268). `order call --allow` (#314). A withdrawn
+module takes no new mandate (#317). Seaport, stage 1 (#341, #342). RPC and
+bundler requests end after `RPC_TIMEOUT_SECS` (#375). `ruint` 1.21.1 in
+place of the yanked 1.21.0 (#280). The features the published crates strip
+are expected cfg values (#369).
+
+**The MCP server.** Its design (#281), the server (#364), NAT64 and 6to4
+judged as the IPv4 they carry (#367), globally routable unicast only
+(#376), tests that hold the refusal of a proxy and the pin to the checked
+addresses (#392, #393).
+
+**The phone.** The apps try a request's fetch again (#271, app 0.4.9). The
+review says what a payee list for the gas token does not hold (#299), warns
+of a function that charges no token at a venue of rules (#310), reads the
+carry-over form (#297) and checks the predecessor's code hash (#307).
+
+**The test networks.** Arc testnet and Circle's products under a mandate
+(#243). The redeploy of `AgentPolicy` recorded (#313), the owner's
+migration to it and the runs on it (#329). The bridge mandate on Arc
+testnet removed (#331).
+
+**Recipes and examples.** What an agent can do at well-known protocols
+(#221). A bridge recipe is for an account as it was created (#323). The
+Jinn example: the boot check, the fixes of the audits, a Safe on Safe's own
+code, the full loop on the deployed policy (#258, #260, #319, #320).
+
+**Rules and pages.** House rule 9 in development (#254). The names on the
+registries and the apps' licence (#278). Pages that said more than is held
+(#293, #312, #361). From a finding to a fix on a mainnet (#315). The copies
+of other repositories and their check (#334). Releases and full internal
+audits (#348), a full audit covers the whole by reading what changed
+(#387). The record of `audit4` (#388). The Russian agreed page (#355).
+
+**The post-quantum experiment** (`experimental/hybrid/`, and the CLI's
+`hybrid-experimental` feature). In the tree and **outside what this release
+claims**: no regular build compiles it. The page on what the project wants
+(#321, #328); the hybrid test and its schemes (#324, #326, #327, #330, #332,
+#333, #335, #336, #337, #338, #339); in the CLI (#344, #345, #346, #349,
+#350, #352, #354, #356, #360, #363); its deploys and live runs (#351, #353,
+#358, #362); kept out of a regular build (#357, #365, #368); the migration
+hardened after the audit's reading (#377, #380, #384, #386); its
+third-party sources reviewed again (#379).
+
+## 0.1.0-pre.1, 2026-11-30
+
+Published to crates.io from `42bc6cf5e821a979295483bce1f721e106bc0f29`,
+before releases had a rule, with no tag and no full audit. No list of
+changes was kept for it.
