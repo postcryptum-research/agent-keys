@@ -55,6 +55,10 @@ cd ../../scripts/erc7562 && npm install && npm run check
    blocks every change to it but its fix. A release is the commit a full audit covered, with its fixes: when one
    is made is in [`audits/README.md`](audits/README.md#full-internal-audits), what a release is in
    [`docs/RELEASES.md`](docs/RELEASES.md#when-a-release-is-made).
+9. **A fix of a finding writes its line in [`CHANGELOG.md`](CHANGELOG.md)**, under "Unreleased", and so does a
+   change that lands after a tag and alters what the tagged release does. No other pull request edits that
+   file: the rest is gathered when a release is prepared
+   ([`docs/RELEASES.md`](docs/RELEASES.md#the-changelog)).
 
 Never in a commit, a pull request or an issue: keys, seed phrases, PINs, `.env` files and RPC URLs that carry a
 key; a person's name; serial numbers, device names, local network addresses and home-directory paths;
