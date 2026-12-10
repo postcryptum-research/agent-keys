@@ -2148,6 +2148,13 @@ impl Session {
     /// Its signer key and policy entries are uninstalled; its nonce space
     /// stays burned.
     pub async fn revoke_permission(&self, perm: PermissionId, old: Option<&AgentConfig>, sponsored: bool) -> Result<Included> {
+        self.send_raw(self.revoke_calldata(perm, old).await?, true, sponsored).await
+    }
+
+    /// The call a revocation of `perm` makes on the account: the uninstall,
+    /// alone or in a batch with the allowances its venues were given, taken
+    /// back. What `permission revoke --dry-run` prints.
+    pub async fn revoke_calldata(&self, perm: PermissionId, old: Option<&AgentConfig>) -> Result<Bytes> {
         // with a permission go the allowances its venues were given; those the
         // config's own permission needs stay, when it is another one
         let keep = if perm == self.cfg.permission_id()? { Vec::new() } else { self.venue_legs()? };
@@ -2155,11 +2162,11 @@ impl Session {
         // machine is lost, made from wherever the owner is
         let clear = self.stale_allowances(perm, old, &keep, false).await?;
         if clear.is_empty() {
-            return self.send_raw(kernel::uninstall_permission_calldata(perm), true, sponsored).await;
+            return Ok(kernel::uninstall_permission_calldata(perm));
         }
         let mut calls = vec![(self.account, U256::ZERO, kernel::uninstall_permission_calldata(perm))];
         calls.extend(clear);
-        self.send_raw(kernel::execute_batch_calldata(calls), true, sponsored).await
+        Ok(kernel::execute_batch_calldata(calls))
     }
 
     /// The period an agent operation built now is to name. An operation is

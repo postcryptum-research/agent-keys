@@ -341,8 +341,12 @@ enum PermissionCmd {
         /// longer holds its venue's terms: its allowances are taken back.
         #[arg(long)]
         old_config: Option<PathBuf>,
+        /// Let the paymaster pay the gas.
         #[arg(long)]
         sponsored: bool,
+        /// Print the account and the calldata instead of sending them.
+        #[arg(long)]
+        dry_run: bool,
     },
     /// Show what the chain enforces for the config's permission, field by
     /// field next to the config (read-only).
@@ -356,6 +360,7 @@ enum PermissionCmd {
     Add {
         #[command(flatten)]
         agent: AgentArgs,
+        /// Let the paymaster pay the gas.
         #[arg(long)]
         sponsored: bool,
         /// Print the batch calldata instead of sending it.
@@ -370,6 +375,7 @@ enum PermissionCmd {
     Allowance {
         #[command(flatten)]
         agent: AgentArgs,
+        /// Let the paymaster pay the gas.
         #[arg(long)]
         sponsored: bool,
     },
@@ -388,6 +394,7 @@ enum PermissionCmd {
         /// The guardian's address, or `none`.
         #[arg(long)]
         guardian: String,
+        /// Let the paymaster pay the gas.
         #[arg(long)]
         sponsored: bool,
     },
@@ -408,6 +415,7 @@ enum PermissionCmd {
         /// Lift the pause instead.
         #[arg(long)]
         lift: bool,
+        /// Let the paymaster pay the gas.
         #[arg(long)]
         sponsored: bool,
     },
@@ -430,6 +438,7 @@ enum PermissionCmd {
         /// that (#287): a rotation does not refill a budget within its period.
         #[arg(long)]
         no_carry: bool,
+        /// Let the paymaster pay the gas.
         #[arg(long)]
         sponsored: bool,
         /// Print the batch calldata instead of sending it.
@@ -1880,9 +1889,14 @@ async fn run() -> Result<()> {
             }
         },
         Cmd::Permission { cmd } => match cmd {
-            PermissionCmd::Revoke { agent, id, old_config, sponsored } => {
+            PermissionCmd::Revoke { agent, id, old_config, sponsored, dry_run } => {
                 let s = session(&agent).await?;
                 let old = old_config.as_deref().map(AgentConfig::load).transpose()?.map(|c| c.0);
+                if dry_run {
+                    println!("account:  {}", s.account);
+                    println!("callData: {}", s.revoke_calldata(parse_permission_id(&id)?, old.as_ref()).await?);
+                    return Ok(());
+                }
                 let inc = s.revoke_permission(parse_permission_id(&id)?, old.as_ref(), sponsored).await?;
                 println!("revoked permission {id}: tx {} (block {}, {} gas)", inc.tx, inc.block, inc.gas_used);
             }
