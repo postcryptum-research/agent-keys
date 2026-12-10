@@ -138,7 +138,8 @@ tx [`0x785332105fd8085d50e542ff9f677eba964399bbc0d71333ddd71fed03e669bb`](https:
   local chain by its test; not listed in the MCP Registry yet:
   [`docs/MCP_SERVER.md`](MCP_SERVER.md).
 - A first release: `v0.1.0-pre.2` (2026-12-08), a pre-release for test
-  networks, tagged on the commit the first full internal audit covered:
+  networks, tagged on the commit the first full internal audit covered
+  with the fixes of its last finding, re-read by the auditing side:
   [`docs/releases/v0.1.0-pre.2.md`](releases/v0.1.0-pre.2.md),
   [`audits/audit5`](../audits/audit5/README.md). What changed since the
   tag: [`CHANGELOG.md`](../CHANGELOG.md).
