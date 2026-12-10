@@ -165,6 +165,8 @@ New here? Start with [`docs/HOW_IT_WORKS.md`](docs/HOW_IT_WORKS.md) — the idea
 laptop with $100, a Mac with a scheduled $100k budget) and common questions;
 [`docs/AGENT_CONFIG.md`](docs/AGENT_CONFIG.md) specifies the agent config file
 and how it maps to what the contracts enforce.
+[`docs/WALKTHROUGH.md`](docs/WALKTHROUGH.md) follows one operation from the
+chip to the chain, step by step, with the bytes of a real run.
 See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the design and
 [`docs/BENCHMARK.md`](docs/BENCHMARK.md) for what each authorization method
 costs — P-256 through the precompile costs about what `ecrecover` does at
