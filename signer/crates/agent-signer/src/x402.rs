@@ -75,10 +75,29 @@ pub struct Paid {
     pub registered: Option<crate::chain::Included>,
 }
 
+impl Paid {
+    /// The authorization that was registered and that the server's answer does
+    /// not show as settled, with what the server reported. Registered, its
+    /// amount is booked against the mandate, and only a settlement the server
+    /// reports as successful (`success` the boolean `true`) says it was paid:
+    /// no `PAYMENT-RESPONSE`, a failed one, an empty object or anything else
+    /// all leave it booked (#417). The header is the server's word; what the
+    /// token did is read at reclaim.
+    pub fn booked(&self) -> Option<(&Authorization, &'static str)> {
+        let auth = self.authorization.as_ref()?;
+        match &self.settlement {
+            None => Some((auth, "the server reported no settlement")),
+            Some(s) if s.get("success") == Some(&Value::Bool(true)) => None,
+            Some(_) => Some((auth, "the server reported no successful settlement")),
+        }
+    }
+}
+
 /// Why `x402 reclaim` left a registration of this permission where it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kept {
-    /// The token says the authorization was used: paid, nothing to return.
+    /// The token says the authorization's nonce was used, or cancelled (which
+    /// marks it used): the charge stays, nothing to return.
     Settled,
     /// The chain's time has not passed its `validBefore`: it may yet settle.
     NotExpired,
@@ -326,7 +345,8 @@ impl Session {
         };
         let resp = http.get(url).header("PAYMENT-SIGNATURE", header).send().await.with_context(paying)?;
         let status = resp.status().as_u16();
-        let settlement = header_json(&resp, "PAYMENT-RESPONSE")?;
+        // a header that does not decode is no settlement: the error says what is registered (#417)
+        let settlement = header_json(&resp, "PAYMENT-RESPONSE").with_context(paying)?;
         if status == 402 {
             // refused: the server says why in a fresh PAYMENT-REQUIRED
             if let Some(why) = header_json(&resp, "PAYMENT-REQUIRED")?.as_ref().and_then(|v| v.get("error")) {
