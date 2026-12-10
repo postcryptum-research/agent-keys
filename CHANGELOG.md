@@ -28,6 +28,16 @@ next release is prepared, from
   opened and reported that key, so a command that only read the public key
   could install a key that cannot sign (#389, Low; fixed in #397). Every
   command that opens an enclave key now needs the enclave able to sign.
+- `agent-signer`, `owner-core`: the lock files move `serde_json` from
+  1.0.154 to 1.0.157. With 1.0.154, a JSON text built for it overflowed the
+  parser's stack and ended the process: one line of input ended the MCP
+  server (RUSTSEC-2026-0650; with it RUSTSEC-2026-0649 and -0659). It is a
+  crash, not a way to move funds. They also move `ecdsa` to 0.17.1, `serde`
+  to 1.0.230 and `pin-project-lite` to 0.2.19, all three yanked from
+  crates.io since, and `curve25519-dalek` 5.0.0 to 5.1.0
+  (RUSTSEC-2026-0620, which a regular build does not compile). CI now
+  checks the lock files against the advisory database on every pull
+  request and every week (#402, Low).
 
 ### Changed
 
@@ -43,6 +53,13 @@ Audit: [`audits/audit5`](audits/audit5/README.md).
 
 ### Known after the release
 
+- **2026-12-10: the tag's lock files pin `serde_json` 1.0.154, for which
+  advisories were published on 2026-12-06 (#402).** A JSON text built for
+  it overflows the parser's stack and ends the process: one line of input
+  ends the MCP server of a build from this tag with its lock file
+  (RUSTSEC-2026-0650). No funds can be moved by it. `cargo install` without
+  `--locked` resolves a fixed version; a build from the tag's own lock file
+  does not. The lock files of `master` hold 1.0.157.
 - **2026-12-09: a Low in the Secure Enclave backend, not fixed in this tag
   (#389, fixed in #397).** A key file whose public key was exchanged is
   restored and reports that public key, though the enclave will not sign
