@@ -93,6 +93,8 @@ The longer form, with where each statement comes from, is
 - [`AGENT_CONFIG.md`](AGENT_CONFIG.md) — the mandate, field by field.
 - [`TRADING_WALKTHROUGH.md`](TRADING_WALKTHROUGH.md) — one run from an
   empty address to a filled order on CoW Swap, with every transaction.
+- [`WALKTHROUGH.md`](WALKTHROUGH.md) — one operation followed from the chip
+  to the chain, step by step, with the bytes of a real run.
 - [`ARCHITECTURE.md`](ARCHITECTURE.md) — the contracts and the signer.
 - [`examples/`](../examples/README.md) — AgentKit, ElizaOS, Jinn, Olas, a
   Claude Code skill and x402 payments on hardware-held keys.
