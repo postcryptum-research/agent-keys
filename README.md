@@ -27,7 +27,8 @@ agent spends only within the limits its owner sets, enforced on chain.
   agent's machine never holds it.
 - **A cold recovery key.** It can replace a lost owner key and do nothing else.
 - **On top of the agent stack you have.** Coinbase AgentKit, ElizaOS, Olas, Jinn, a Claude Code skill, x402
-  payments ([`examples/`](examples/README.md)).
+  payments ([`examples/`](examples/README.md)), and any MCP client: `agent-signer mcp` serves the agent's
+  own tools, and none of the owner's ([`docs/MCP_SERVER.md`](docs/MCP_SERVER.md)).
 
 **What you do not get yet:** an external audit, and a mainnet deployment. It is testnet only today: see
 [Status](#status).
@@ -143,6 +144,12 @@ More, including a stolen device: [`docs/HOW_IT_WORKS.md`](docs/HOW_IT_WORKS.md).
 > **No external audit yet.** The reviews so far are internal, not a professional third-party audit
 > ([`docs/FAQ.md`](docs/FAQ.md#is-it-audited)). agent-keys runs on test networks (Base Sepolia, Sepolia, Arc testnet) and holds no
 > real funds. A third-party audit comes before any mainnet funds; until then, use it at your own risk.
+
+**The latest release** is `v0.1.0-pre.2` (2026-12-08): a pre-release for test networks, tagged on the
+commit the first full internal audit covered. Its notes:
+[`docs/releases/v0.1.0-pre.2.md`](docs/releases/v0.1.0-pre.2.md); the audit's record:
+[`audits/audit5`](audits/audit5/README.md); what changed since the tag, the fixes of findings first:
+[`CHANGELOG.md`](CHANGELOG.md).
 
 What runs today, phase by phase and backend by backend, with the transactions:
 [`docs/STATUS.md`](docs/STATUS.md).

@@ -132,6 +132,16 @@ tx [`0x785332105fd8085d50e542ff9f677eba964399bbc0d71333ddd71fed03e669bb`](https:
   config that names a second key), on no mainnet, not audited:
   [`docs/POST_QUANTUM.md`](POST_QUANTUM.md),
   [`experimental/hybrid/deployments/`](../experimental/hybrid/deployments/README.md#the-live-run-on-base-sepolia-2026-12-07).
+- An MCP server: `agent-signer mcp` serves the agent's own five tools (the
+  account, the mandate, a call, an x402 payment and its reclaim) to an MCP
+  client over standard input and output, and none of the owner's. Run on a
+  local chain by its test; not listed in the MCP Registry yet:
+  [`docs/MCP_SERVER.md`](MCP_SERVER.md).
+- A first release: `v0.1.0-pre.2` (2026-12-08), a pre-release for test
+  networks, tagged on the commit the first full internal audit covered:
+  [`docs/releases/v0.1.0-pre.2.md`](releases/v0.1.0-pre.2.md),
+  [`audits/audit5`](../audits/audit5/README.md). What changed since the
+  tag: [`CHANGELOG.md`](../CHANGELOG.md).
 
 ## Backends
 
