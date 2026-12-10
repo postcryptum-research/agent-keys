@@ -34,6 +34,7 @@ cd mobile/owner-core && cargo test                # add --features ffi,test-chai
 cargo clippy                                      # in signer/ and in mobile/owner-core/: unchecked arithmetic fails (house rule 10); add a backend's --features to lint it
 cd scripts/erc7562 && npm install && npm run check
 gitleaks git . --redact --log-opts="--all" --exit-code 1    # what CI runs, over the whole history
+cargo audit --deny yanked                         # in signer/, mobile/owner-core/ and its fuzz/: the lock file against the advisory database (CI: weekly, and on a lock file's change)
 scripts/source-record.sh                          # every contract's bytecode and VERSION against origin/master (house rules 3 and 9)
 scripts/test-fixtures.py                          # the contract code in the CLI's test fixtures against the build; --write after changing a contract
 ```

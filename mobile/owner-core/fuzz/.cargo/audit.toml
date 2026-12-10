@@ -1,0 +1,10 @@
+# `cargo audit` for the fuzz harness (run from this directory). Accepted
+# advisories, with the reasons; the same as ../.cargo/audit.toml where it
+# overlaps. The harness is not part of the phone library.
+[advisories]
+ignore = [
+    # RUSTSEC-2026-0387: timing variability in `crypto-bigint` 0.5.5, in the
+    # lockfile through `alloy-primitives`' optional `k256`. See
+    # ../../.cargo/audit.toml for the reason; reviewed 2026-12-10 (issue #402).
+    "RUSTSEC-2026-0387",
+]

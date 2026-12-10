@@ -7940,6 +7940,18 @@ fn the_mcp_server_serves_the_agents_tools_and_no_other() {
     mcp.say(r#"{"id": 7, "method": "ping"}"#);
     let unversioned = mcp.answer();
     assert!(unversioned["error"]["code"] == -32600 && unversioned["id"] == 7, "{unversioned}");
+    // #402: a line built to overflow the JSON parser's stack (RUSTSEC-2026-0650, the advisory's own
+    // input: `serde_json` 1.0.154 let it past its depth limit, and the process died) is answered
+    // as a line the server does not take, and the server goes on
+    let mut nested = "1".to_string();
+    for _ in 0..400 {
+        let text = format!("{}{nested}{}", "[".repeat(120), "]".repeat(120)).replace('\\', "\\u005c").replace('"', "\\u0022");
+        nested = format!(r#"{{"$serde_json::private::RawValue":"{text}"}}"#);
+    }
+    mcp.say(&nested);
+    let deep = mcp.answer();
+    assert!(deep["error"]["code"] == -32700 || deep["error"]["code"] == -32600, "{}", deep.to_string().chars().take(300).collect::<String>());
+    assert_eq!(mcp.request("ping", json!({}))["result"], json!({}));
     // the version: the client's where the server speaks it, else the server's newest
     let init = mcp.request("initialize", json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test", "version": "0"}}));
     assert_eq!(init["result"]["protocolVersion"], "2025-06-18", "{init}");
