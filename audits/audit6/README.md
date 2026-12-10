@@ -8,9 +8,8 @@ since its base. It was asked for in
 the release `v0.1.0-pre.3`. It is not an external audit.
 
 - **Date:** 2026-12-10 (UTC). The one finding is numbered `AK-2026-12-10-01`.
-- **Two readings.** The range was read twice, independently, by two readers:
-  the second did not have the first's result. The first reading found
-  nothing. The second found the one finding below, which the first had
+- **Two readings.** The range was read twice, independently, by two readers.
+  The first reading found nothing. The second found the one finding below, which the first had
   missed, and confirmed the rest.
 - **State of the project:** test networks only; no transaction was sent to a
   network by the audit.
