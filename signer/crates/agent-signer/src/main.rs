@@ -2000,6 +2000,15 @@ async fn run() -> Result<()> {
                 if let Some(r) = &paid.settlement {
                     eprintln!("settlement:     {r}");
                 }
+                // registered, and the server reported no settlement (#405): the exit code alone
+                // does not say that the amount is booked, or what returns it
+                if let (Some(a), None) = (&paid.authorization, &paid.settlement) {
+                    eprintln!(
+                        "booked:         the server reported no settlement: {} of {} stay booked against the mandate. If the server does not settle, \
+                         `x402 reclaim` returns them to the budget once the chain's time passes {}",
+                        a.value, a.token, a.valid_before
+                    );
+                }
                 println!("{}", paid.body);
                 if paid.status >= 400 {
                     std::process::exit(1);
@@ -2007,7 +2016,19 @@ async fn run() -> Result<()> {
             }
             X402Cmd::Reclaim { agent, from_block, sponsored } => {
                 let s = session(&agent).await?;
-                let (done, (from, to)) = s.x402_reclaim(from_block, sponsored).await?;
+                let x402::Reclaim { done, kept, blocks: (from, to), chain_time } = s.x402_reclaim(from_block, sponsored).await?;
+                // each registration found and left, with its reason (#405)
+                for (a, why) in &kept {
+                    let what = format!("{} of {} to {}, nonce {}", a.value, a.token, a.to, a.nonce);
+                    match why {
+                        x402::Kept::Settled => println!("settled:        {what}: paid, nothing to reclaim"),
+                        x402::Kept::NotExpired => println!(
+                            "not expired:    {what}: valid before {}, and the chain's latest block is at {chain_time} ({} s short; the chain's time moves with its blocks)",
+                            a.valid_before,
+                            a.valid_before.saturating_sub(U256::from(chain_time))
+                        ),
+                    }
+                }
                 // the blocks looked at, so that 0 is not read as "nothing is booked" (issue #116)
                 let older = if from_block.is_none() {
                     format!(" (the last {}; an older registration needs --from-block, the block `x402 fetch` printed)", x402::RECLAIM_WINDOW)

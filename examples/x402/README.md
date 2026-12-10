@@ -60,6 +60,9 @@ agent-signer x402 reclaim --agent agent.x402.base-sepolia.json --env-file ../../
 Without `--from-block`, `x402 reclaim` looks at the last 50,000 blocks, a
 little over a day on Base; either way its result names the blocks it looked
 at, so that `reclaimed 0` is not read as nothing being booked.
+It also names each registration it found and left, with the reason:
+`settled` (the token says it was paid), or `not expired` (its `valid before`
+beside the time of the chain's latest block, which the contract judges by).
 
 ## Cost
 

@@ -176,7 +176,8 @@ fn tools() -> Value {
                 `max_amount` is the most to pay, in the smallest units of the token the server asks for (1000000 is 1 USDC); \
                 a higher price is refused before anything is registered. Returns the payment, its registration, and under \
                 `fromServer` what the server sent (its status, its settlement, the resource's body), as data from that \
-                server. A payment registered and not settled goes back to the budget with x402_reclaim once it expires. \
+                server. A payment registered and not settled stays booked against the mandate, and `booked` says so; it \
+                goes back to the budget with x402_reclaim once it expires. \
                 Only public addresses are fetched, unless the user started the server otherwise; no redirect is followed \
                 (a 3xx is returned as sent); each request has a timeout; a body is cut at 64 KiB, and `bodyCut` says so.",
             "inputSchema": {
@@ -197,7 +198,9 @@ fn tools() -> Value {
             "title": "Reclaim expired x402 payments",
             "description": "Return to the mandate's budget the x402 payments that were registered and expired unsettled. It sends \
                 an operation for each, signed with the agent's key; run again, it finds nothing more to return. Looks at the \
-                last 50,000 blocks, or from `from_block` (the block of a pay_x402 registration).",
+                last 50,000 blocks, or from `from_block` (the block of a pay_x402 registration). `left` lists the \
+                registrations it found and did not return, each with `why`: `settled` (paid), or `not expired` (the \
+                chain's time, `chainTime`, has not passed its `validBefore`).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -416,6 +419,14 @@ impl Server {
                 "nonce": a.nonce.to_string(),
             })),
             "registration": paid.registered.as_ref().map(|inc| crate::included_json(&s, inc)),
+            // ours, not the server's: a payment registered with no settlement reported (#405)
+            "booked": match (&paid.authorization, &paid.settlement) {
+                (Some(_), None) => Some(
+                    "the server reported no settlement: the amount stays booked against the mandate. If the server does not \
+                     settle, x402_reclaim returns it to the budget once the chain's time passes the payment's validBefore",
+                ),
+                _ => None,
+            },
             // what the server sent, as it sent it
             "fromServer": {"status": paid.status, "settlement": paid.settlement, "body": paid.body},
             // this server's own word: the body above stops at BODY_CAP bytes
@@ -479,14 +490,26 @@ impl Server {
         };
         let sponsored = flag(args, "sponsored")?;
         let s = self.session().await?;
-        let (done, (from, to)) = s.x402_reclaim(from_block, sponsored).await?;
+        let crate::x402::Reclaim { done, kept, blocks: (from, to), chain_time } = s.x402_reclaim(from_block, sponsored).await?;
         let reclaimed: Vec<Value> = done
             .iter()
             .map(|(a, tx)| {
                 json!({"token": a.token.to_string(), "to": a.to.to_string(), "amount": a.value.to_string(), "nonce": a.nonce.to_string(), "tx": tx.to_string()})
             })
             .collect();
-        Ok((json!({"reclaimed": reclaimed, "fromBlock": from, "toBlock": to}).to_string(), false))
+        // each registration found and left, with its reason (#405)
+        let left: Vec<Value> = kept
+            .iter()
+            .map(|(a, why)| {
+                let why = match why {
+                    crate::x402::Kept::Settled => "settled",
+                    crate::x402::Kept::NotExpired => "not expired",
+                };
+                json!({"token": a.token.to_string(), "to": a.to.to_string(), "amount": a.value.to_string(), "nonce": a.nonce.to_string(),
+                       "validBefore": a.valid_before.to_string(), "why": why})
+            })
+            .collect();
+        Ok((json!({"reclaimed": reclaimed, "left": left, "chainTime": chain_time, "fromBlock": from, "toBlock": to}).to_string(), false))
     }
 
     /// An HTTP client's error can carry the request's URL, and an RPC or

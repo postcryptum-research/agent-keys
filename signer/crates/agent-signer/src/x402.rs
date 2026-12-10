@@ -75,6 +75,26 @@ pub struct Paid {
     pub registered: Option<crate::chain::Included>,
 }
 
+/// Why `x402 reclaim` left a registration of this permission where it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kept {
+    /// The token says the authorization was used: paid, nothing to return.
+    Settled,
+    /// The chain's time has not passed its `validBefore`: it may yet settle.
+    NotExpired,
+}
+
+/// What a reclaim returned to the budget, and what it found and left (#405).
+pub struct Reclaim {
+    pub done: Vec<(Authorization, B256)>,
+    pub kept: Vec<(Authorization, Kept)>,
+    /// The blocks looked at, so that "nothing reclaimed" is not read as
+    /// "nothing booked" (issue #116).
+    pub blocks: (u64, u64),
+    /// The latest block's time: the contract judges expiry by it.
+    pub chain_time: u64,
+}
+
 fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
@@ -360,9 +380,10 @@ impl Session {
     /// Return to the token budget every authorization of this permission
     /// that expired unused. Registrations are found from the policy's
     /// `X402Authorized` events since `from_block` (default: the last
-    /// `RECLAIM_WINDOW` blocks). Also returns the blocks looked at, so that
-    /// "nothing reclaimed" is not read as "nothing booked" (issue #116).
-    pub async fn x402_reclaim(&self, from_block: Option<u64>, sponsored: bool) -> Result<(Vec<(Authorization, B256)>, (u64, u64))> {
+    /// `RECLAIM_WINDOW` blocks). Also returns the registrations of this
+    /// permission it found and left, each with its reason, and the blocks
+    /// looked at.
+    pub async fn x402_reclaim(&self, from_block: Option<u64>, sponsored: bool) -> Result<Reclaim> {
         let policy = self.installed_policy().await?;
         let id = self.cfg.permission_id()?;
         let id32 = B256::right_padding_from(id.as_slice());
@@ -378,7 +399,7 @@ impl Session {
             .context("no latest block")?
             .header
             .timestamp;
-        let mut done = Vec::new();
+        let (mut done, mut kept) = (Vec::new(), Vec::new());
         let base = Filter::new()
             .address(policy)
             .event_signature(X402Events::X402Authorized::SIGNATURE_HASH)
@@ -403,9 +424,6 @@ impl Session {
                     valid_before: ev.validBefore,
                     nonce: ev.nonce,
                 };
-                if auth.valid_before > U256::from(ts) {
-                    continue; // still live: it may yet settle
-                }
                 let Some(domain) = self.token_domains.get(&auth.token) else { continue };
                 let digest = kernel::transfer_with_authorization_digest(
                     *domain,
@@ -433,7 +451,11 @@ impl Session {
                     .call()
                     .await?;
                 if settled {
-                    eprintln!("settled:        {digest} — paid, nothing to reclaim");
+                    kept.push((auth, Kept::Settled));
+                    continue;
+                }
+                if auth.valid_before > U256::from(ts) {
+                    kept.push((auth, Kept::NotExpired)); // still live: it may yet settle
                     continue;
                 }
                 let call = IAgentPolicyX402::x402ReclaimCall {
@@ -450,7 +472,7 @@ impl Session {
                 done.push((auth, inc.tx));
             }
         }
-        Ok((done, (start, latest)))
+        Ok(Reclaim { done, kept, blocks: (start, latest), chain_time: ts })
     }
 }
 
