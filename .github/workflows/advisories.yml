@@ -1,19 +1,14 @@
 name: advisories
 # The crates the lock files pin, against the RustSec advisory database (#402):
 # a published vulnerability, or a version yanked from crates.io, in what the
-# product is built from. Once a week, by hand, and on a pull request that
-# changes a lock file or an accepted advisory. A red run on the schedule is
-# news from a registry, not a fault of the last pull request:
-# docs/THIRD_PARTIES.md, "To refresh", says what to do then.
+# product is built from. On every pull request, once a week, and by hand. A
+# red run is often news from a registry and no fault of the pull request it
+# shows on: docs/THIRD_PARTIES.md, "To refresh", says what to do then.
 on:
   workflow_dispatch:
   schedule:
     - cron: "17 6 * * 1"
   pull_request:
-    paths:
-      - "**/Cargo.lock"
-      - "**/.cargo/audit.toml"
-      - .github/workflows/advisories.yml
 permissions:
   contents: read
 concurrency:
@@ -26,7 +21,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      # The tool is built once and kept: the key names its version.
+      - uses: actions/cache@v4
+        id: tool
+        with:
+          path: ~/.cargo/bin/cargo-audit
+          key: cargo-audit-0.22.2-${{ runner.os }}-${{ runner.arch }}
       - name: cargo-audit, pinned
+        if: steps.tool.outputs.cache-hit != 'true'
         run: cargo install cargo-audit --locked --version 0.22.2
       # Each directory has its own lock file and, where an advisory is
       # accepted, its own .cargo/audit.toml with the reason.

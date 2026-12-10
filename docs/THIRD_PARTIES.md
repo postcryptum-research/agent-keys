@@ -169,9 +169,8 @@ The signer, the CLI, the phone's core and apps, and the tools around them.
 Advisories were checked with `cargo audit` on the four `Cargo.lock` files
 against the RustSec database of 2026-12-10 [V], and on 2026-11-25 with OSV
 for every locked crate and the Android and npm packages, and GitHub's
-advisories [V]. CI repeats the `cargo audit` check once a week and on every
-pull request that changes a lock file (`.github/workflows/advisories.yml`,
-#402). The check of 2026-12-10 found advisories published since the one
+advisories [V]. CI repeats the `cargo audit` check on every pull request
+and once a week (`.github/workflows/advisories.yml`, #402). The check of 2026-12-10 found advisories published since the one
 before it: `serde_json` 1.0.154 (RUSTSEC-2026-0650, -0649, -0659; moved to
 1.0.157), `curve25519-dalek` (RUSTSEC-2026-0620; 5.0.0 moved to 5.1.0, and
 4.1.3 accepted with its reason in `signer/.cargo/audit.toml`), and versions
@@ -249,7 +248,7 @@ yanked from crates.io (`ecdsa` 0.17.0, `serde` 1.0.229, `pin-project-lite`
   files, `mobile/android/app/build.gradle.kts`, `mobile/ios/project.yml`.
 - Advisories: `cargo audit --deny yanked` in `signer/`, `mobile/owner-core/`,
   `mobile/owner-core/fuzz/` and `experimental/hybrid/signer/`, which also
-  runs once a week in CI (`advisories.yml`). When it turns red there: read
+  runs in CI on every pull request and once a week (`advisories.yml`). When it turns red there: read
   the advisory, move the pinned version (`cargo update -p <crate>`), or
   accept it in that directory's `.cargo/audit.toml` with the reason and the
   date.
