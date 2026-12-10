@@ -15,4 +15,9 @@ by itself.
 
 The setup, the commands and the mandate's rules are in the repository's README and `docs/`.
 
+With `mcp`, the same binary serves the agent's own tools to an MCP client over standard input and output:
+`agent-signer mcp --agent <config> --env-file <env>` (`docs/MCP_SERVER.md` in the repository).
+
+- MCP Registry name: `mcp-name: io.github.postcryptum-research/agent-keys`
+
 **Status: pre-release, test networks only, not externally audited.** Licence: Apache-2.0.
