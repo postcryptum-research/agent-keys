@@ -45,6 +45,15 @@ next release is prepared, from
   key, so a file that no longer opens can be removed. It shows the file's
   path and the public key the file holds, marked as not verified, and
   removes nothing without `--yes` (#397).
+- `agent-signer`: `x402 fetch` ends with a `booked:` line when a payment
+  was registered and the server reported no settlement: the amount stays
+  booked against the mandate, and `x402 reclaim` returns it once the
+  authorization expires. `x402 reclaim` names each registration it found
+  and left, with the reason: `settled`, or `not expired` with the chain's
+  time. Its `settled:` line is on standard output now and names the
+  payment, where it was on standard error and gave a digest. The MCP tools
+  carry the same: `booked` in `pay_x402`'s result, `left` and `chainTime`
+  in `x402_reclaim`'s (#405).
 
 ## 0.1.0-pre.2, 2026-12-08
 

@@ -2243,6 +2243,8 @@ fn x402_pay_and_reclaim() {
     let url = x402_server(chain.url.clone(), usdc.clone(), 250_000, settle.clone(), 60);
     let paid = chain.ok(&["x402", "fetch", "--agent", &cfg, &url]);
     assert!(paid.contains("paid content"), "{paid}");
+    // a settlement was reported: nothing is said to be left booked (#405)
+    assert!(!paid.contains("booked:"), "{paid}");
     assert_eq!(payee_balance(), U256::from(250_000));
     // a server that never answers: --timeout ends the request
     let silent = http_stub(|_| None);
@@ -2251,11 +2253,30 @@ fn x402_pay_and_reclaim() {
 
     // a registration the server never settles: booked, then reclaimed after expiry
     settle.store(false, Ordering::SeqCst);
-    chain.fails(&["x402", "fetch", "--agent", &cfg, &url]);
+    let unsettled = chain.fails(&["x402", "fetch", "--agent", &cfg, &url]);
+    // #405: the failure says that the amount is booked, and what returns it
+    // (addresses are printed with their checksum: compared in lower case)
+    let (usdc_lc, payee_lc) = (usdc.to_lowercase(), PAYEE.to_lowercase());
+    assert!(
+        unsettled.to_lowercase().contains(&format!("booked:         the server reported no settlement: 250000 of {usdc_lc} stay booked against the mandate")),
+        "{unsettled}"
+    );
+    assert!(unsettled.contains("`x402 reclaim` returns them to the budget once the chain's time passes "), "{unsettled}");
+    assert!(chain.ok(&["permission", "show", "--agent", &cfg]).contains("(spent 500000)"));
+    // #405: a reclaim before it expires returns nothing and says why, registration by
+    // registration: this one is not expired by the chain's time, the first one was paid
+    let early = chain.ok(&["x402", "reclaim", "--agent", &cfg, "--from-block", "0"]);
+    assert!(early.contains("reclaimed 0 expired"), "{early}");
+    let live = early.lines().find(|l| l.starts_with("not expired:")).unwrap_or_else(|| panic!("no line for the live one:\n{early}"));
+    let named = format!("250000 of {usdc_lc} to {payee_lc}, nonce 0x");
+    assert!(live.to_lowercase().contains(&named) && live.contains("valid before ") && live.contains("the chain's latest block is at "), "{live}");
+    let was_paid = early.lines().find(|l| l.starts_with("settled:")).unwrap_or_else(|| panic!("no line for the paid one:\n{early}"));
+    assert!(was_paid.to_lowercase().contains(&named) && was_paid.ends_with("paid, nothing to reclaim"), "{was_paid}");
     assert!(chain.ok(&["permission", "show", "--agent", &cfg]).contains("(spent 500000)"));
     chain.advance(300);
     let reclaimed = chain.ok(&["x402", "reclaim", "--agent", &cfg, "--from-block", "0"]);
     assert!(reclaimed.contains("reclaimed 1 expired"), "{reclaimed}");
+    assert!(!reclaimed.contains("not expired:") && reclaimed.contains("settled:"), "{reclaimed}");
     // the blocks looked at are said, so that a 0 is not read as "nothing is booked" (issue #116)
     assert!(reclaimed.contains("looking at blocks 0 to "), "{reclaimed}");
     // without --from-block: the default window, and how to reach further back
@@ -8036,6 +8057,8 @@ fn the_mcp_server_serves_the_agents_tools_and_no_other() {
     assert_eq!(paid["bodyCut"], false, "{paid}");
     assert_eq!(paid["payment"]["amount"], "250000", "{paid}");
     assert!(paid["registration"]["tx"].as_str().is_some_and(|t| t.len() == 66), "{paid}");
+    // a settlement was reported: nothing is said to be left booked (#405)
+    assert!(paid["booked"].is_null() && paid["fromServer"]["settlement"].is_object(), "{paid}");
     assert_eq!(payee_balance(), U256::from(250_000));
     // a price above the model's max_amount, or above the server's --max-payment: refused
     // before anything is registered
@@ -8060,10 +8083,19 @@ fn the_mcp_server_serves_the_agents_tools_and_no_other() {
     let (text, error) = mcp.call("pay_x402", json!({"url": url, "max_amount": "250000"}));
     let unsettled: Value = serde_json::from_str(&text).unwrap();
     assert!(error && unsettled["fromServer"]["status"] == 402 && unsettled["registration"]["tx"].is_string(), "{text}");
+    // #405: the result says, in the server's own field and not under fromServer, that the amount is booked
+    assert!(unsettled["booked"].as_str().is_some_and(|b| b.contains("stays booked against the mandate") && b.contains("x402_reclaim")), "{text}");
     assert!(mcp.ok("mandate_show", json!({})).contains("(spent 500000)"));
+    // #405: before it expires, a reclaim returns nothing and names what it left, each with its reason
+    let whys = |r: &Value| -> Vec<String> { r["left"].as_array().unwrap().iter().map(|l| l["why"].as_str().unwrap().to_string()).collect() };
+    let early: Value = serde_json::from_str(&mcp.ok("x402_reclaim", json!({"from_block": 0}))).unwrap();
+    assert!(early["reclaimed"] == json!([]) && early["chainTime"].is_u64(), "{early}");
+    assert_eq!(whys(&early), ["settled", "not expired"], "{early}");
+    assert!(early["left"][1]["amount"] == "250000" && early["left"][1]["validBefore"] == unsettled["payment"]["validBefore"], "{early}");
     chain.advance(300);
     let reclaimed: Value = serde_json::from_str(&mcp.ok("x402_reclaim", json!({"from_block": 0}))).unwrap();
     assert!(reclaimed["reclaimed"].as_array().unwrap().len() == 1 && reclaimed["fromBlock"] == 0, "{reclaimed}");
+    assert_eq!(whys(&reclaimed), ["settled"], "{reclaimed}");
     let again: Value = serde_json::from_str(&mcp.ok("x402_reclaim", json!({"from_block": 0}))).unwrap();
     assert_eq!(again["reclaimed"], json!([]), "{again}");
     assert!(mcp.ok("mandate_show", json!({})).contains("(spent 250000)"));
