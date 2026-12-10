@@ -146,7 +146,8 @@ More, including a stolen device: [`docs/HOW_IT_WORKS.md`](docs/HOW_IT_WORKS.md).
 > real funds. A third-party audit comes before any mainnet funds; until then, use it at your own risk.
 
 **The latest release** is `v0.1.0-pre.2` (2026-12-08): a pre-release for test networks, tagged on the
-commit the first full internal audit covered. Its notes:
+commit the first full internal audit covered with the fixes of its last finding, re-read by the auditing
+side. Its notes:
 [`docs/releases/v0.1.0-pre.2.md`](docs/releases/v0.1.0-pre.2.md); the audit's record:
 [`audits/audit5`](audits/audit5/README.md); what changed since the tag, the fixes of findings first:
 [`CHANGELOG.md`](CHANGELOG.md).
