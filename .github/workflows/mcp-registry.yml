@@ -8,8 +8,11 @@ name: mcp-registry
 #
 # `publish` runs by hand only, after the owner has published that version of
 # the crate, and waits for an approval: the environment `mcp-registry` has to
-# exist with required reviewers BEFORE this workflow is first run, since
-# GitHub creates a missing environment with no rule at all. It signs in with
+# exist BEFORE this workflow is first run, since GitHub creates a missing
+# environment with no rule at all. Its two rules: required reviewers, and
+# deployment branches limited to master. A run started by hand from another
+# branch uses that branch's copy of this file; the second rule keeps such a
+# run out of the job that holds the identity. It signs in with
 # this run's OIDC identity, which the registry accepts for this
 # organisation's name: no secret is stored. The registry lists an
 # organisation's name only for a run an owner of the organisation started or

@@ -132,8 +132,12 @@ that would no longer package fails there.
    public packages). Then, logged in with two-factor authentication, in each folder under
    `packaging/npm/`: `npm publish --access public` (done for `agent-signer` and `hw-signer` on 2026-11-30, UTC).
 3. **The MCP Registry**, after the crates of that version are on crates.io. Once: in the repository's
-   settings, create the environment `mcp-registry` with required reviewers (the organisation's owners), before
-   the workflow is ever run: GitHub creates a missing environment with no rule. Then run the workflow
+   settings, create the environment `mcp-registry` with two rules, before the workflow is ever run (GitHub
+   creates a missing environment with no rule): required reviewers (the organisation's owners), and
+   "Deployment branches" limited to `master`. The second matters because a workflow can be started by hand
+   from any branch, and the run then uses that branch's copy of the workflow, with the right to sign in to
+   the registry: limited to `master`, a run from another branch cannot reach that job even if it is approved
+   by mistake. Then run the workflow
    `mcp-registry` by hand with the version (`gh workflow run mcp-registry.yml -f version=<version>`) and
    approve it. It refuses unless crates.io serves that version of `agent-signer` with the entry's name in
    its README, and then publishes `packaging/mcp-registry/server.json` under
