@@ -78,8 +78,10 @@ $B permission add   --agent $A --env-file $E   # the owner's first operation, or
 $B demo             --agent $A --env-file $E
 ```
 
-`account fund` simulates `createAccount` first and refuses to send ETH to an
-address that could never be deployed. It reports the transfer as done only
+`account fund` simulates the account's creation first (through the staked
+factory where one is approved, as the first operation will make it, and
+through Kernel's factory otherwise) and refuses to send ETH to an address
+that could never be deployed. It reports the transfer as done only
 when the chain says it ran: a transaction that was included and reverted is
 an error that names it, and so it is for `paymaster deposit`, `sponsor` and
 `stake` [V `anvil_cli.rs`

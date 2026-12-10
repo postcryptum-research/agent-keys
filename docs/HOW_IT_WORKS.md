@@ -27,9 +27,9 @@ or whoever controls it, asks for.
    Claude Code skill, …).
 2. **The chip signs** the operation inside the hardware — no key in memory,
    none on disk.
-3. **The smart account** (a ZeroDev Kernel) checks that signature.
-4. **The mandate** (`AgentPolicy`) checks every call — and, for a Safe, the
-   call inside it.
+3. **The mandate** (`AgentPolicy`) checks every call — and, for a Safe, the
+   call inside it. The smart account (a ZeroDev Kernel) asks it first.
+4. **The smart account** then checks the chip's signature.
 5. **The chain executes it, or refuses it.**
 
 ## If the worst happens
