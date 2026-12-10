@@ -36,8 +36,8 @@ next release is prepared, from
   to 1.0.230 and `pin-project-lite` to 0.2.19, all three yanked from
   crates.io since, and `curve25519-dalek` 5.0.0 to 5.1.0
   (RUSTSEC-2026-0620, which a regular build does not compile). CI now
-  checks the lock files against the advisory database every week (#402,
-  Low).
+  checks the lock files against the advisory database on every pull
+  request and every week (#402, Low).
 
 ### Changed
 
