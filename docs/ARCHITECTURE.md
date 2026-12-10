@@ -196,8 +196,8 @@ sequenceDiagram
     AP->>PI: DELEGATECALL onInstall
     PI->>J: shapes(), its code hash checked against the pin
     J-->>PI: the selectors it reads, each with its role
-    PI->>PI: each selector pinned to one judge, never one the policy owns (no data, the token functions it meters, its own entry points), eight at most; the judge's selectors recorded for pause
-    PI->>PI: the allow-list with each entry's kind; a Safe transaction or a batch without its judge refused
+    PI->>PI: each selector pinned to one judge, never one the policy owns (no data, the token functions it meters, its own entry points), eight at most, and the judge's selectors recorded for pause
+    PI->>PI: the allow-list with each entry's kind, a Safe transaction or a batch without its judge refused
     PI->>PI: token limits, payee lists, period and venues, id limits
     PI-->>AP: all of it written in AgentPolicy's storage
 ```
@@ -219,7 +219,7 @@ sequenceDiagram
     AP->>PI: DELEGATECALL: the guardian kept for this mandate
     G->>AP: pause(account, id, module, true)
     AP->>PI: DELEGATECALL: the guardian or the account only
-    PI->>PI: the caller's bit set for this mandate (the owner's or the guardian's): a shape judge's in each pin recorded at install, a venue decoder's beside its pin; the module itself is not called
+    PI->>PI: the caller's bit set for this mandate (the owner's or the guardian's): a shape judge's in each pin recorded at install, a venue decoder's beside its pin (the module itself is not called)
     Note over AP: validation: a paused module's calls are refused, the rest of the mandate runs
     G->>AP: pause(account, id, module, false): clears the guardian's bit only
     O->>AP: pause(account, id, module, false): clears both

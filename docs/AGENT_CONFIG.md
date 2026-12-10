@@ -90,8 +90,7 @@ phone shows before a key is deleted there
 }
 ```
 
-(The public keys are shortened here; a real file carries all 64 hex digits.
-The `tokens` entry is illustrative.) Unknown fields are an **error** at the
+(The `tokens` entry is illustrative.) Unknown fields are an **error** at the
 top level, in `policy`, `allow`, `tokens` and public keys (a misspelled
 `validAfter` must not silently become 0); inside a key spec an unknown field
 is ignored. Field names are case-sensitive. A token listed twice in
