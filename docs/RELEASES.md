@@ -131,7 +131,15 @@ that would no longer package fails there.
 2. **npm.** Create the organisations `agent-keys`, `agent-signer` and `hw-signer` on npmjs.com (free for
    public packages). Then, logged in with two-factor authentication, in each folder under
    `packaging/npm/`: `npm publish --access public` (done for `agent-signer` and `hw-signer` on 2026-11-30, UTC).
-3. **PyPI.** With a PyPI account (two-factor authentication) and an API token whose scope is the whole
+3. **The MCP Registry**, after the crates of that version are on crates.io. Once: in the repository's
+   settings, create the environment `mcp-registry` with required reviewers (the organisation's owners), before
+   the workflow is ever run: GitHub creates a missing environment with no rule. Then run the workflow
+   `mcp-registry` by hand with the version (`gh workflow run mcp-registry.yml -f version=<version>`) and
+   approve it. It refuses unless crates.io serves that version of `agent-signer` with the entry's name in
+   its README, and then publishes `packaging/mcp-registry/server.json` under
+   `io.github.postcryptum-research/agent-keys`, signed in with the run's own identity. Not done yet: no
+   published version carries the name in its README.
+4. **PyPI.** With a PyPI account (two-factor authentication) and an API token whose scope is the whole
    account (a new project cannot be named in a token before it exists), in each folder under
    `packaging/pypi/`: `uv build`, then `uv publish --token <token>` (done for `agent-signer` and `hw-signer`
    on 2026-11-30, UTC). Revoke the token afterwards, and add a second owner to each project.
