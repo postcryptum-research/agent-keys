@@ -1,5 +1,8 @@
 # Architecture: hardware-held P-256 keys + ERC-4337 smart accounts
 
+One operation followed step by step, from the chip to the chain, with the
+bytes of a real run: [`WALKTHROUGH.md`](WALKTHROUGH.md).
+
 ## Why the project pivoted
 
 TPM 2.0, Apple Secure Enclave, Windows Platform Crypto Provider and WebAuthn
