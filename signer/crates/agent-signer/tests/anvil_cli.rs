@@ -723,8 +723,19 @@ fn agent_lifecycle() {
     chain.ok(&["demo", "--agent", &rotated]);
     assert_eq!(chain.counter(), before + U256::from(1));
 
-    // revoke: the agent can do nothing any more
-    chain.ok(&["permission", "revoke", "--agent", &rotated, "--id", "0x74657332"]);
+    // revoke --dry-run (#405) prints the account and the call, and sends nothing: the agent still acts
+    let dry = chain.ok(&["permission", "revoke", "--agent", &rotated, "--id", "0x74657332", "--dry-run"]);
+    assert!(dry.to_lowercase().contains(&format!("account:  {}", account.to_lowercase())), "{dry}");
+    let call = dry.lines().find_map(|l| l.strip_prefix("callData: 0x")).unwrap_or_else(|| panic!("no callData line:\n{dry}")).to_string();
+    let before = chain.counter();
+    chain.ok(&["demo", "--agent", &rotated]);
+    assert_eq!(chain.counter(), before + U256::from(1));
+
+    // revoke: the agent can do nothing any more, and the call sent is the one the dry run printed
+    let revoked = chain.ok(&["permission", "revoke", "--agent", &rotated, "--id", "0x74657332"]);
+    let tx = revoked.split("revoked permission ").nth(1).and_then(|r| r.split("tx ").nth(1)).and_then(|r| r.split_whitespace().next()).unwrap();
+    let sent = chain.rpc("eth_getTransactionByHash", json!([tx]));
+    assert!(sent["input"].as_str().unwrap().contains(&call), "the dry run printed {call}, and the transaction carries another call");
     chain.fails(&["demo", "--agent", &rotated]);
 }
 
@@ -2576,6 +2587,9 @@ fn trading_orders_under_a_mandate() {
         },
     );
     let snapshot = chain.rpc("evm_snapshot", json!([]));
+    // --dry-run (#405) prints the batch that takes the allowance back, and leaves it
+    let dry = chain.ok(&["permission", "revoke", "--agent", &names_the_token, "--id", "0x74726431", "--dry-run"]);
+    assert!(dry.contains("callData: 0x") && !allowance().is_zero(), "{dry}");
     chain.ok(&["permission", "revoke", "--agent", &names_the_token, "--id", "0x74726431"]);
     assert!(allowance().is_zero());
     chain.fails(&["demo", "--agent", &cfg]);

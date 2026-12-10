@@ -41,6 +41,10 @@ next release is prepared, from
 
 ### Changed
 
+- `agent-signer`: `permission revoke` takes `--dry-run`, as `permission add`
+  and `permission rotate` do: it prints the account and the calldata, and
+  sends nothing. The permission commands' `--sponsored` is described in
+  `--help` (#405).
 - `agent-signer`: `key evict --enclave` works on the key file and opens no
   key, so a file that no longer opens can be removed. It shows the file's
   path and the public key the file holds, marked as not verified, and
