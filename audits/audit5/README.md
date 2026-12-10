@@ -152,6 +152,11 @@ Enclave backend's reading of a key file, and is fixed in #397; it is set out
 under [the note on #389](#a-note-not-a-finding-the-secure-enclave-keys-file-point-389).
 The counts above are as the report was published.
 
+**Added 2026-12-10:** this audit read the lock files as build inputs and ran
+no advisory check on them. Advisories were live on the versions they pinned;
+one of them reaches the product code, a Low, and is fixed in #403. It is set
+out under [what was not checked](#added-2026-12-10-the-advisory-check-was-not-run-402).
+
 This is a statement about the source at `e91c2b5d` and, for the one finding
 this reading left open, at `91e75dcc`. It is not one about deployed bytecode.
 
@@ -162,6 +167,7 @@ this reading left open, at `91e75dcc`. It is not one about deployed bytecode.
 | the reading of 2026-12-07 | Low | the MCP fetch's filter | The public-address filter was a denylist with special-use holes: the local-use NAT64 prefix `64:ff9b:1::/48`, the deprecated site-local `fec0::/10`, the benchmarking block `198.18.0.0/15` | #372 | #376 | fixed at the audited commit |
 | the reading of 2026-12-07 | none | the CLI's read of `policyData` | Reported again as a panic on a short `policyData`; not a fault: `policyData` is `bytes22[]`, a fixed-width element, so the slice is always 20 bytes | #371 | none | withdrawn |
 | found after the report, 2026-12-08 | Low | the Secure Enclave key file's public key | A restored key reports the public key in the file's clear part, and nothing held it to the key the enclave signs with: a command that only reads the public key could install a key that cannot sign. See the correction under the note below | #389 | #397 | fixed on 2026-12-09, after the tag |
+| found after the report, 2026-12-10 | Low | the lock files' `serde_json` 1.0.154 | A JSON text built for it overflows the parser's stack and ends the process (RUSTSEC-2026-0650): one line of input ended the MCP server. The advisory was published two days before this audit's reading, which ran no advisory check. See the addition under "What was not checked" | #402 | #403 | fixed on 2026-12-10, after the tag |
 | the reading of 2026-12-07 and after | outside scope | the post-quantum experiment (`owner hybrid`) | Superseded P-256 validators left by the migration, the forbidden-target set, and the reading of the account's modules and grants from events or a trace; all off a regular build | #373, #374, #378, #381, #382, #385 | #377, #380, #384, #386 | fixed; outside a full audit's scope |
 
 ## The findings
@@ -293,3 +299,50 @@ not run on a device; the Secure Enclave and the other hardware paths were not
 exercised on real hardware. The experiment tree is outside the audit by the
 rule. The contracts' Foundry tests under `contracts/test` are outside the
 product read-set.
+
+### Added 2026-12-10: the advisory check was not run (#402)
+
+This audit read `signer/Cargo.lock` as a build input on 2026-12-08: what
+had moved in it since the base, each moved package as its own difference.
+It did not run an advisory check on the versions the lock files pin, and no
+workflow ran one. `cargo audit` on 2026-12-10, on the same lock files, found
+advisories that were live at the time of the reading
+`[V cargo audit 0.22.2, 2026-12-10; the advisories' own dates]`.
+
+- **Reaches the product code: RUSTSEC-2026-0650** (`serde_json` 1.0.154,
+  published 2026-12-06): a JSON text built for it passes the parser's depth
+  limit and overflows the stack, and the process ends. Text from outside is
+  parsed into a `Value` in the MCP server (each line of its input) and in the
+  x402 code (a server's `PAYMENT-REQUIRED` header and a 402's body), and the
+  `raw_value` feature the advisory needs is on in the signer's tree. Shown
+  on the MCP server: with 1.0.154 one line of input ends it; with 1.0.157 the
+  line is answered as one the server does not take `[V
+  the_mcp_server_serves_the_agents_tools_and_no_other]`.
+- **Severity: Low.** It is a crash, with no memory unsafety and no path to
+  funds or custody; a registered x402 payment is returned by the reclaim as
+  after any failure. The parties who can reach such a parse are the MCP
+  client that already drives the signer and a server the user chose to
+  call, not an unprivileged remote party.
+- **Live and not reached:** RUSTSEC-2026-0649 and -0659 (`serde_json`: no
+  `RawValue` read from a `Map` and no `bool` map key in our code);
+  RUSTSEC-2026-0620 (`curve25519-dalek`, the AVX-512 backend: a nightly
+  compiler or a build flag, and no normal dependency edge in a regular
+  build).
+- **Yanked from crates.io:** `pin-project-lite` 0.2.17 on 2026-12-02,
+  before the reading; `serde` 1.0.229 on 2026-12-08; `ecdsa` 0.17.0 on
+  2026-12-09, after it (its fix is for P-521 prehashes, and the product
+  verifies P-256 with 32-byte digests only). No advisory names them.
+- **The fix, #403** (merged 2026-12-10 as
+  `802bc821650102b44dc79273b3d3b16981553c33`): the lock files moved to the
+  fixed versions; `curve25519-dalek` 4.1.3, which the TROPIC01 backend's
+  library pins and which has no fix, accepted with its reason; the
+  advisory's own input in the MCP server's test; and
+  `.github/workflows/advisories.yml`, which runs `cargo audit` on every
+  pull request and once a week. So an advisory published after a reading
+  is now seen without one.
+- **The tag:** the lock files of `v0.1.0-pre.2`
+  (`91e75dccc513be1adc3f065bcf211dfd9b944c40`) pin `serde_json` 1.0.154.
+
+What this adds to the audit's rule: a lock file is read as what moved in it
+since the base, and that does not see an advisory on a version that did not
+move. The advisory check is a step of its own.
