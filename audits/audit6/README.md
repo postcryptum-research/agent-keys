@@ -7,18 +7,26 @@ since its base. It was asked for in
 [#415](https://github.com/postcryptum-research/agent-keys/issues/415), with
 the release `v0.1.0-pre.3`. It is not an external audit.
 
-- **Date:** 2026-12-10 (UTC).
+- **Date:** 2026-12-10 (UTC). The one finding is numbered `AK-2026-12-10-01`.
+- **Two readings.** The range was read twice, independently, by two readers:
+  the second did not have the first's result. The first reading found
+  nothing. The second found the one finding below, which the first had
+  missed, and confirmed the rest.
 - **State of the project:** test networks only; no transaction was sent to a
   network by the audit.
 - **The base:** `91e75dccc513be1adc3f065bcf211dfd9b944c40`, the commit the
   tag `v0.1.0-pre.2` is on, which [`audit5`](../audit5/README.md) covers with
   its fixes re-read. The tag points at that commit, so the base is the
   audited state of the earlier release `[V]`.
-- **The audited commit, and the commit the release tag goes on:**
-  `4395cc0d2899bde071abf2844f9c98865a30bf81`. `master` moved once more while
-  the audit ran, by [#414](https://github.com/postcryptum-research/agent-keys/pull/414):
-  two pages of documentation and no code. That pull request is outside the
-  range.
+- **The audited commit:** `4395cc0d2899bde071abf2844f9c98865a30bf81`.
+  `master` moved once more while the audit ran, by
+  [#414](https://github.com/postcryptum-research/agent-keys/pull/414): two
+  pages of documentation and no code. That pull request is outside the range.
+- **The commit the release tag goes on** is not the audited commit: it is the
+  audited commit with #414 and with the fix of the one finding
+  ([#418](https://github.com/postcryptum-research/agent-keys/pull/418)), the
+  difference re-read. "Fixed" below names source commits and pull requests
+  only.
 
 ## Scope
 
@@ -56,7 +64,14 @@ environment `mcp-registry`, read through the API.
 ## Method
 
 Each file of the list was read at the audited commit, as its difference from
-the base. **The advisory check was run as a step of its own:**
+the base, by each of the two readers. The second reading also ran the
+suites at the audited commit, on Linux: the signer's tests as CI runs them
+(57 unit tests and 40 on a local chain; with the experiment's feature, 58 and
+52), the phone's core (108), the contracts' Foundry suite (7121 passed, and
+128 skipped by their own conditions, which are not counted as passed), and
+clippy; and it reproduced its finding on a local chain, through the CLI and
+through the MCP server, with a change to the test server only.
+**The advisory check was run as a step of its own:**
 `cargo audit --deny yanked` on every lock file. This is the step
 [`audit5`](../audit5/README.md#added-2026-12-10-the-advisory-check-was-not-run-402)
 did not run: reading a lock file as what moved since the base does not see an
@@ -64,13 +79,51 @@ advisory on a version that did not move.
 
 ## Verdict
 
-**No finding: no Critical, no High, no Medium, no Low. One remark on
-tidiness.** The changes since the tagged release are the fixes of the two
-findings known after it (#389, #402), a check in CI that would have shown the
-second, the packaging for the MCP Registry, and two changes to what the CLI
-and the MCP tools print. None of them opens a path to funds or custody.
+**No Critical, no High, no Medium. 1 Low, fixed. One remark on tidiness.**
+The changes since the tagged release are the fixes of the two findings known
+after it (#389, #402), a check in CI that would have shown the second, the
+packaging for the MCP Registry, and two changes to what the CLI and the MCP
+tools print. None of them opens a path to funds or custody. The Low is in one
+of the two changes to what is printed: a warning that a server's answer could
+silence.
 
-This is a statement about the source at `4395cc0d`.
+This is a statement about the source at `4395cc0d` and, for the finding, about
+its fix.
+
+## The finding
+
+### AK-2026-12-10-01 (Low): no `booked` warning when the server reports a failed settlement
+
+[#417](https://github.com/postcryptum-research/agent-keys/issues/417), fixed
+in [#418](https://github.com/postcryptum-research/agent-keys/pull/418). Found
+by the second reading; the first read the same lines and passed them.
+
+#410 made `x402 fetch` and the MCP tool `pay_x402` say when a payment was
+registered and not settled, since its amount stays booked against the
+mandate. Both decided it by whether the server had sent a `PAYMENT-RESPONSE`
+header at all. A header reporting a failed settlement, which is what an
+honest server sends on a failure, or any other JSON, silenced the warning:
+the amount was booked and the tool did not say so, against its own
+description.
+
+**No funds were at risk.** The registration stays on chain, nothing new is
+signed, and `x402 reclaim` decides by the token's state and the chain's time,
+not by that header. What was lost is the word to the person, or to the model
+behind the MCP server, that part of the budget is held and what returns it.
+
+**The fix:** the warning is shown unless the server's answer carries a
+settlement with `success` equal to the boolean `true`; a header that does not
+decode ends with an error that names the registration and the reclaim. One
+rule, used by the CLI and by the MCP tool, with a test of seven answers that
+checks after each that the amount is booked on chain and nothing was
+transferred, and that fails when the old rule is put back `[V]`. The same pull
+request corrects the wording of `settled` in `x402 reclaim`: the token reports
+a nonce as used or cancelled, not as paid.
+
+**What stays, by design:** a server that reports success and did not settle is
+believed until the authorization expires, when the reclaim reads the token.
+Both readers rate it as a limit and not as a finding: no funds move, and the
+server's own answer is returned to the caller as the server's word.
 
 ## What was read, file by file
 
@@ -79,7 +132,7 @@ This is a statement about the source at `4395cc0d`.
 | `secure_enclave.rs` (#397, the fix of #389) | `open` now binds the public key in the file's clear part to the key that signs: it signs a fixed probe, set apart by its own text, and verifies the signature against that public key. The earlier check compared the clear public key with itself, which was the fault of #389. A key that does not sign is refused. The new `stored_public_key`, `remove` and `key_file` read or delete the file without verifying, which is right for removing a file that no longer opens. A label is held to 1 to 64 characters of `[A-Za-z0-9._-]`, not starting with a dot, so the removal cannot leave the key directory `[V]` |
 | `SecureEnclaveShim.swift` | the ML-DSA-65 verification builds the public key from its bytes, with the sizes of FIPS 204 (1952 and 3309) and the empty context the signing side uses `[V]` |
 | `chain.rs` (#411) | `revoke_calldata` builds the call and sends nothing; `revoke_permission` sends what it returns, as before |
-| `x402.rs` (#410) | the reclaim's guard is intact: an authorization is reclaimed only when the token says it was not used and it has expired. The reordering adds what is reported (`settled`, `not expired`, the chain's time) and moves no value |
+| `x402.rs` (#410) | **the finding above is here and in the two files below.** Otherwise: the reclaim's guard is intact: an authorization is reclaimed only when the token says it was not used and it has expired. The reordering adds what is reported (`settled`, `not expired`, the chain's time) and moves no value |
 | `mcp.rs` (#410) | what the tools report only: `booked`, `left`, `why`, `chainTime` |
 | `main.rs` (#397, #410, #411) | `permission revoke --dry-run` returns before anything is sent; `key evict` names the file and the stored public key as not verified, asks for `--yes`, and handles a file that does not open or does not exist |
 | the crate's `README.md` (#404) | the `mcp` usage and the registry's name, consistent with `server.json` |
@@ -100,9 +153,11 @@ the version being released for tidiness.
 
 ## What was not checked
 
-- The Secure Enclave paths were read as source and not run on a device by the
-  audit; the device tests of #397 were run by the author of that pull request
-  on Apple hardware.
+- The Secure Enclave paths were read as source and not run on a device by
+  either reading; the device tests of #397 were run by the author of that pull
+  request on Apple hardware. The second reading keeps this as its one open
+  point.
+- The 128 Foundry tests that skip themselves without a fork or a device.
 - The `publish` job of `mcp-registry.yml` has never run: it cannot before a
   crate version with the registry's name in its README is published.
 - The upstream differences of the crates the lock files moved to (`serde_json`,
