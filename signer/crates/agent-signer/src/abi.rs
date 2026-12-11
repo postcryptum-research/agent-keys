@@ -234,6 +234,14 @@ sol! {
         ) external;
     }
 
+    /// AgentPolicy's one event at an install. It carries the window and the
+    /// native limits; the entries are in the install's calldata only (#405).
+    interface IAgentPolicyEvents {
+        event AgentPolicySet(
+            address indexed account, bytes32 indexed id, uint48 validUntil, uint128 maxValuePerOp, uint128 budget
+        );
+    }
+
     interface X402Events {
         event X402Authorized(
             address indexed account,
