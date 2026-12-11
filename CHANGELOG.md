@@ -14,12 +14,34 @@ reach it and a release claims nothing about it. Its dated list is in
 
 ## Unreleased
 
-Since `v0.1.0-pre.2`. This section holds the fixes of findings and what
+Since `v0.1.0-pre.3`. This section holds the fixes of findings and what
 changes the behaviour of the tagged release; the rest is gathered when the
 next release is prepared, from
-`git log --merges --first-parent v0.1.0-pre.2..master`.
+`git log --merges --first-parent v0.1.0-pre.3..master`.
+
+## 0.1.0-pre.3, 2026-12-11
+
+Tag `v0.1.0-pre.3`. Notes: [`docs/releases/v0.1.0-pre.3.md`](docs/releases/v0.1.0-pre.3.md).
+Audit: [`audits/audit6`](audits/audit6/README.md).
+
+### For a user, in short
+
+- **The two findings known after `0.1.0-pre.2` are fixed in a release:**
+  the Secure Enclave key file's public key (#389) and the lock files'
+  `serde_json` (#402).
+- **An x402 payment that stays booked is said,** by `x402 fetch` and by
+  the MCP tool, whenever the server does not report a successful
+  settlement; `x402 reclaim` says why it left a registration.
+- **`permission revoke --dry-run`** prints the call and sends nothing.
+- **The MCP server can be listed in the MCP Registry** once this version's
+  crates are published: the crate's README carries the registry's name.
+- **One operation from the chip to the chain,** step by step with a worked
+  example: [`docs/WALKTHROUGH.md`](docs/WALKTHROUGH.md).
 
 ### Security
+
+Fixes of findings, all in the tagged commit: the two known after
+`0.1.0-pre.2`, and the one of [`audits/audit6`](audits/audit6/README.md).
 
 - `agent-signer`, `hw-signer`: a Secure Enclave key signs a probe when its
   file is opened, and a file the enclave will not sign with, or whose
@@ -69,12 +91,40 @@ next release is prepared, from
   carry the same: `booked` in `pay_x402`'s result, `left` and `chainTime`
   in `x402_reclaim`'s (#405).
 
+### By pull request
+
+**The command line.** A Secure Enclave key signs a probe when its file is
+opened, and `key evict --enclave` works on the file (#397). The lock files
+moved off the versions with advisories (#403). `x402 fetch` and
+`x402 reclaim` say what is booked and why a registration was left (#410),
+unless the server reports a successful settlement (#418).
+`permission revoke --dry-run` (#411).
+
+**Packaging and CI.** The MCP Registry's entry, its check and its
+publishing workflow, with the registry's name in the crate's README (#404);
+the environment's two rules (#406). The lock files checked against the
+advisory database on every pull request and every week (#403).
+
+**Rules and pages.** One operation from the chip to the chain
+(`docs/WALKTHROUGH.md`, #401). Four pages brought in step with the code
+(#407). The README and the status page name the release and the MCP server
+(#409, #412). The changelog's rule (#400). The record of `audit5` (#394)
+with its two dated notes (#398, #408), and the notes of `v0.1.0-pre.2`
+(#395).
+
+**The post-quantum experiment** (`experimental/hybrid/`). In the tree and
+**outside what this release claims**: no regular build compiles it. A
+wording pass over its pages (#396), and a dated revision of the page on
+what the project wants (#414).
+
 ## 0.1.0-pre.2, 2026-12-08
 
 Tag `v0.1.0-pre.2`. Notes: [`docs/releases/v0.1.0-pre.2.md`](docs/releases/v0.1.0-pre.2.md).
 Audit: [`audits/audit5`](audits/audit5/README.md).
 
 ### Known after the release
+
+Both are fixed in `0.1.0-pre.3`.
 
 - **2026-12-10: the tag's lock files pin `serde_json` 1.0.154, for which
   advisories were published on 2026-12-06 (#402).** A JSON text built for

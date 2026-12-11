@@ -98,6 +98,7 @@ section and keep the tagged commit, the numbers, the deployments and the audit.
 
 | Tag | Date (UTC) | Commit | Audit | Notes |
 |---|---|---|---|---|
+| `v0.1.0-pre.3` | 2026-12-11 | `0280438f740f317a59bc14714296afa39d99a11a` | [`audit6`](../audits/audit6/README.md) | [`releases/v0.1.0-pre.3.md`](releases/v0.1.0-pre.3.md) |
 | `v0.1.0-pre.2` | 2026-12-08 | `91e75dccc513be1adc3f065bcf211dfd9b944c40` | [`audit5`](../audits/audit5/README.md) | [`releases/v0.1.0-pre.2.md`](releases/v0.1.0-pre.2.md) |
 
 `0.1.0-pre.1` (crates.io, 2026-11-30) was published from
@@ -131,10 +132,10 @@ that would no longer package fails there.
 2. **npm.** Create the organisations `agent-keys`, `agent-signer` and `hw-signer` on npmjs.com (free for
    public packages). Then, logged in with two-factor authentication, in each folder under
    `packaging/npm/`: `npm publish --access public` (done for `agent-signer` and `hw-signer` on 2026-11-30, UTC).
-3. **The MCP Registry**, after the crates of that version are on crates.io. Once: in the repository's
-   settings, create the environment `mcp-registry` with two rules, before the workflow is ever run (GitHub
-   creates a missing environment with no rule): required reviewers (the organisation's owners), and
-   "Deployment branches" limited to `master`. The second matters because a workflow can be started by hand
+3. **The MCP Registry**, after the crates of that version are on crates.io. The environment `mcp-registry`
+   has to exist with two rules before the workflow is ever run (GitHub creates a missing environment with
+   no rule), and exists since 2026-12-10 (#413): required reviewers (the organisation's owners, who cannot
+   approve their own run), and "Deployment branches" limited to `master`. The second matters because a workflow can be started by hand
    from any branch, and the run then uses that branch's copy of the workflow, with the right to sign in to
    the registry: limited to `master`, a run from another branch cannot reach that job even if it is approved
    by mistake. Then run the workflow
