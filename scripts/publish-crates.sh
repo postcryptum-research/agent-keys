@@ -4,7 +4,7 @@
 #
 #   scripts/publish-crates.sh             check: package and build all three, upload nothing
 #   scripts/publish-crates.sh --publish   upload (after `cargo login`; the owner's step)
-#   VERSION=0.1.0-pre.2 scripts/publish-crates.sh
+#   VERSION=0.1.0-pre.3 scripts/publish-crates.sh           the check, with the number to be published
 #   CARGO="cargo +1.95.0" scripts/publish-crates.sh   a pinned toolchain (Cargo 1.90 or newer)
 #   scripts/publish-crates.sh --publish --exclude hw-signer   further arguments go to cargo publish
 #     (after an upload that stopped partway: skip what is already published)
@@ -19,11 +19,19 @@
 #   experiment's and is in no registry (experimental/hybrid);
 # - agent-signer: no `mcp-test-resolver` feature, the test build's resolver
 #   answer for the MCP fetch (#391);
+# - agent-signer's README: its install lines name the version being
+#   published, whatever number the tree's README carries;
 # - path dependencies carry that version; each manifest records the commit.
 set -euo pipefail
-VERSION="${VERSION:-0.1.0-pre.1}"
 MODE="${1:-}"
 [ $# -gt 0 ] && shift
+# The check runs under a number that is never published and that no page names, so that a
+# copy still carrying another number fails it. An upload needs its number said.
+if [ "$MODE" = "--publish" ] && [ -z "${VERSION:-}" ]; then
+  echo "give the version to publish: VERSION=x.y.z scripts/publish-crates.sh --publish" >&2
+  exit 1
+fi
+VERSION="${VERSION:-0.0.0-check}"
 root="$(git rev-parse --show-toplevel)"
 rev="$(git -C "$root" rev-parse HEAD)"
 if [ -n "$(git -C "$root" status --porcelain -- signer mobile/owner-core contracts/deployments packaging/crates)" ]; then
@@ -127,8 +135,23 @@ edit("agent-signer/Cargo.toml",
       (r'^owner-core = \{ path = "\.\./\.\./\.\./mobile/owner-core" \}$',
        f'owner-core = {{ package = "agent-keys", path = "../agent-keys", version = "={version}" }}')])
 open(f"{ws}/agent-signer/Cargo.toml", "a").write(source)
+
+# agent-signer's README is the crate's page on crates.io: its install lines name the version being
+# published. The tree's README names the last one published when it was committed, and a reader who
+# copied that line from the new version's page would install the old version.
+p = f"{ws}/agent-signer/README.md"
+s, n = re.subn(r"(cargo install agent-signer --version )\S+", rf"\g<1>{version}", open(p).read())
+if n == 0:
+    sys.exit("agent-signer/README.md: no `cargo install agent-signer --version` line to set")
+open(p, "w").write(s)
 print(f"copies assembled: {version}, from {rev}")
 PY
+
+# every install line of the published README names this version and no other
+if grep -E "cargo install agent-signer --version" "$ws/agent-signer/README.md" | grep -qv -- "--version $VERSION "; then
+  echo "agent-signer/README.md: an install line names another version than $VERSION" >&2
+  exit 1
+fi
 
 cd "$ws"
 if [ "$MODE" = "--publish" ]; then

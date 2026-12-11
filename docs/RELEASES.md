@@ -117,7 +117,9 @@ and no full audit.
   `build.rs` must check too (the script refuses to package when the two name different sets);
 - `agent-signer` has no `hybrid-experimental` feature: the feature's one dependency is the experiment's
   signer (`experimental/hybrid/signer`), which is in no registry;
-- path dependencies carry the version.
+- path dependencies carry the version;
+- `agent-signer`'s README, which is the crate's page on crates.io, names the version being published in
+  its install lines, whatever number the tree's README carries.
 
 The code is otherwise the repository's. CI runs the script's check on every pull request, so a change
 that would no longer package fails there.
@@ -125,8 +127,8 @@ that would no longer package fails there.
 ## Publishing (the owner's steps)
 
 1. **Crates.** `cargo login` with a crates.io token, then from a clean checkout of the commit to publish:
-   `scripts/publish-crates.sh` (the check), then `scripts/publish-crates.sh --publish`. A version can be
-   yanked but never deleted. Then make the crates owned by a team of the organisation, not by one person:
+   `VERSION=<the release's number> scripts/publish-crates.sh` (the check), then the same with `--publish`,
+   which refuses to run without the number. A version can be yanked but never deleted. Then make the crates owned by a team of the organisation, not by one person:
    `for c in hw-signer agent-keys agent-signer; do cargo owner --add github:postcryptum-research:devs "$c"; done`
    (`cargo owner` takes one crate at a time). Published as `0.1.0-pre.1` on 2026-11-30 (UTC, crates.io).
 2. **npm.** Create the organisations `agent-keys`, `agent-signer` and `hw-signer` on npmjs.com (free for
