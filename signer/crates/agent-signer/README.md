@@ -5,9 +5,9 @@ its on-chain actions with a key held in hardware, and its ERC-4337 smart account
 the owner's mandate, checked on chain in every operation.
 
 ```sh
-cargo install agent-signer --version 0.1.0-pre.1 --features tpm            # Linux, TPM 2.0 (needs libtss2-dev)
-cargo install agent-signer --version 0.1.0-pre.1 --features secure-enclave # macOS
-cargo install agent-signer --version 0.1.0-pre.1 --features windows-tpm    # Windows
+cargo install agent-signer --version 0.1.0-pre.3 --features tpm            # Linux, TPM 2.0 (needs libtss2-dev)
+cargo install agent-signer --version 0.1.0-pre.3 --features secure-enclave # macOS
+cargo install agent-signer --version 0.1.0-pre.3 --features windows-tpm    # Windows
 ```
 
 `--version` is needed while every published version is a pre-release, which `cargo install` does not pick
