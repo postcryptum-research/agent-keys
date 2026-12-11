@@ -20,6 +20,10 @@ name: publish-crates
 # whose settings name this repository, this workflow's file name and that
 # environment ("Trusted Publishing" in each crate's settings; the owner's
 # step, once). The action that asks for the token revokes it when the job ends.
+# The token is in the environment of the upload step alone, and that step
+# builds nothing: `cargo publish` builds a crate to verify it, which runs the
+# build scripts of every locked dependency, so the crates are packaged and
+# verified in a step before, without the token, and uploaded with --no-verify.
 #
 # What is published is the tagged commit as its own script packages it: the
 # workflow comes from master, the sources and scripts/publish-crates.sh from
@@ -77,8 +81,11 @@ jobs:
           [ "$on" = "$COMMIT" ] || { echo "the tag v$VERSION is on $on, not on $COMMIT"; exit 1; }
           notes="docs/releases/v$VERSION.md"
           [ -f "$notes" ] || { echo "$notes is not on this branch: the release's pull request is not merged"; exit 1; }
-          grep -Fq "$COMMIT" "$notes" || { echo "$notes does not name $COMMIT"; exit 1; }
-          echo "v$VERSION is on $COMMIT, and $notes names it"
+          # The tag above is the test of which commit this is. The notes naming it is the
+          # agreement to the tag: they came with the release's pull request. (Notes may
+          # name other commits too; only the tag's is asked for.)
+          grep -Fq "$COMMIT" "$notes" || { echo "$notes does not name $COMMIT: no agreed release of it"; exit 1; }
+          echo "v$VERSION is on $COMMIT, and $notes, the agreement to the tag, names it"
       - name: the tagged commit
         uses: actions/checkout@v4
         with:
@@ -110,11 +117,22 @@ jobs:
           persist-credentials: false
       - name: the toolchain
         run: rustup toolchain install "$TOOLCHAIN" --profile minimal
-      # After the toolchain and right before the upload: the token lives 30 minutes.
+      # No token yet: this step builds the three crates and, with them, runs the
+      # build scripts of every dependency in the lock file.
+      - name: package and verify, with no token
+        run: |
+          set -euo pipefail
+          [ "$(git rev-parse HEAD)" = "$COMMIT" ] || { echo "this checkout is not $COMMIT"; exit 1; }
+          args=""; for c in $EXCLUDE; do args="$args --exclude $c"; done
+          # shellcheck disable=SC2086 # one --exclude per crate
+          CARGO="cargo +$TOOLCHAIN" scripts/publish-crates.sh "" $args
+      # Right before the upload: the token lives 30 minutes.
       - name: a token from crates.io for this run
         id: auth
         uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
-      - name: publish
+      # The one step that holds the token. It assembles the same copies from the
+      # same commit and uploads them without building anything.
+      - name: upload
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
         run: |
@@ -122,7 +140,7 @@ jobs:
           [ "$(git rev-parse HEAD)" = "$COMMIT" ] || { echo "this checkout is not $COMMIT"; exit 1; }
           args=""; for c in $EXCLUDE; do args="$args --exclude $c"; done
           # shellcheck disable=SC2086 # one --exclude per crate
-          CARGO="cargo +$TOOLCHAIN" scripts/publish-crates.sh --publish $args
+          CARGO="cargo +$TOOLCHAIN" scripts/publish-crates.sh --publish --no-verify $args
       - name: what crates.io serves now
         run: |
           set -euo pipefail
