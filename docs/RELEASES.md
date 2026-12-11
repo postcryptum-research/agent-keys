@@ -130,7 +130,8 @@ that would no longer package fails there.
    `VERSION=<the release's number> scripts/publish-crates.sh` (the check), then the same with `--publish`,
    which refuses to run without the number. A version can be yanked but never deleted. Then make the crates owned by a team of the organisation, not by one person:
    `for c in hw-signer agent-keys agent-signer; do cargo owner --add github:postcryptum-research:devs "$c"; done`
-   (`cargo owner` takes one crate at a time). Published as `0.1.0-pre.1` on 2026-11-30 (UTC, crates.io).
+   (`cargo owner` takes one crate at a time). Published as `0.1.0-pre.1` on 2026-11-30 and as `0.1.0-pre.3`
+   on 2026-12-11 (UTC, crates.io), the second from its tag.
 2. **npm.** Create the organisations `agent-keys`, `agent-signer` and `hw-signer` on npmjs.com (free for
    public packages). Then, logged in with two-factor authentication, in each folder under
    `packaging/npm/`: `npm publish --access public` (done for `agent-signer` and `hw-signer` on 2026-11-30, UTC).
@@ -144,8 +145,9 @@ that would no longer package fails there.
    `mcp-registry` by hand with the version (`gh workflow run mcp-registry.yml -f version=<version>`) and
    approve it. It refuses unless crates.io serves that version of `agent-signer` with the entry's name in
    its README, and then publishes `packaging/mcp-registry/server.json` under
-   `io.github.postcryptum-research/agent-keys`, signed in with the run's own identity. Not done yet: no
-   published version carries the name in its README.
+   `io.github.postcryptum-research/agent-keys`, signed in with the run's own identity. `agent-signer`
+   `0.1.0-pre.3` is the first published version that carries the name in its README; the workflow was
+   started for it on 2026-12-11 (UTC).
 4. **PyPI.** With a PyPI account (two-factor authentication) and an API token whose scope is the whole
    account (a new project cannot be named in a token before it exists), in each folder under
    `packaging/pypi/`: `uv build`, then `uv publish --token <token>` (done for `agent-signer` and `hw-signer`
