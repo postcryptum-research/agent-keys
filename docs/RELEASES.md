@@ -126,9 +126,24 @@ that would no longer package fails there.
 
 ## Publishing (the owner's steps)
 
-1. **Crates.** `cargo login` with a crates.io token, then from a clean checkout of the commit to publish:
-   `VERSION=<the release's number> scripts/publish-crates.sh` (the check), then the same with `--publish`,
-   which refuses to run without the number. A version can be yanked but never deleted. Then make the crates owned by a team of the organisation, not by one person:
+1. **Crates.** A version can be yanked but never deleted, so the crates are published from a release's
+   tag and from nothing else. Two ways:
+   - **By the workflow `publish-crates`,** with no token stored anywhere (crates.io's "trusted
+     publishing"): one owner starts it,
+     `gh workflow run publish-crates.yml -f version=<number> -f commit=<the tagged commit> -f publish=true`,
+     and the other approves it at the environment `crates-io`. Without `publish=true` it runs its check
+     alone. It refuses unless the tag `v<number>` is on that commit and the release's notes on `master`
+     name it, and it publishes the tagged commit as that commit's own script packages it; crates.io gives
+     the run a token for 30 minutes and for these crates only. Once, before its first use: the environment
+     `crates-io` with the rules of `mcp-registry` below (it exists since 2026-12-11); and, in the
+     settings of each of the three crates on crates.io, under "Trusted Publishing", a GitHub entry with
+     the owner `postcryptum-research`, the repository `agent-keys`, the workflow's file name
+     `publish-crates.yml` and the environment `crates-io` (the owner's step; not done yet, so the
+     workflow cannot publish yet).
+   - **By hand,** as the releases so far were: `cargo login` with a crates.io token made for the day
+     (scope: publishing new versions of these three crates; revoked afterwards), then from a clean
+     checkout of the tagged commit: `VERSION=<the release's number> scripts/publish-crates.sh` (the
+     check), then the same with `--publish`, which refuses to run without the number. Then make the crates owned by a team of the organisation, not by one person:
    `for c in hw-signer agent-keys agent-signer; do cargo owner --add github:postcryptum-research:devs "$c"; done`
    (`cargo owner` takes one crate at a time). Published as `0.1.0-pre.1` on 2026-11-30 (UTC, crates.io).
 2. **npm.** Create the organisations `agent-keys`, `agent-signer` and `hw-signer` on npmjs.com (free for
