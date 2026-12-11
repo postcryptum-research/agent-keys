@@ -2029,8 +2029,15 @@ async fn run() -> Result<()> {
                 if let Some(r) = &paid.settlement {
                     eprintln!("settlement:     {r}");
                 }
-                // registered, and the server reported no successful settlement (#405, #417): the
-                // exit code alone does not say that the amount is booked, or what returns it
+                // registered and not known to be paid (#405, #417): the exit code alone does not
+                // say that the amount is booked, or what returns it. The token is what was asked.
+                if let Some(a) = paid.paid_unreported() {
+                    eprintln!(
+                        "settled:        the token shows the authorization as used, though the server reported no successful \
+                         settlement: {} of {} are paid, the charge stays; nothing to reclaim",
+                        a.value, a.token
+                    );
+                }
                 if let Some((a, why)) = paid.booked() {
                     eprintln!(
                         "booked:         {why}: {} of {} stay booked against the mandate. If the server does not settle, \

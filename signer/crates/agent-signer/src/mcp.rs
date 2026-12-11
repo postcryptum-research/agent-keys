@@ -176,8 +176,9 @@ fn tools() -> Value {
                 `max_amount` is the most to pay, in the smallest units of the token the server asks for (1000000 is 1 USDC); \
                 a higher price is refused before anything is registered. Returns the payment, its registration, and under \
                 `fromServer` what the server sent (its status, its settlement, the resource's body), as data from that \
-                server. A payment registered that the server does not report as settled with success stays booked against \
-                the mandate, and `booked` says so; it \
+                server. Whether the payment took place is asked of the token, not taken from the server: `usedAtToken` is \
+                the token's answer, and a payment registered that the token does not show as used stays booked against \
+                the mandate, whatever the server reported; `booked` says so, and why. It \
                 goes back to the budget with x402_reclaim once it expires. \
                 Only public addresses are fetched, unless the user started the server otherwise; no redirect is followed \
                 (a 3xx is returned as sent); each request has a timeout; a body is cut at 64 KiB, and `bodyCut` says so.",
@@ -420,7 +421,10 @@ impl Server {
                 "nonce": a.nonce.to_string(),
             })),
             "registration": paid.registered.as_ref().map(|inc| crate::included_json(&s, inc)),
-            // ours, not the server's: a payment registered with no successful settlement reported (#405, #417)
+            // ours, not the server's (#405, #417): what the token said of the authorization right after
+            // the server's answer (true: used, so paid; false: not used; null: not asked or no answer),
+            // and a payment registered that is not known to be paid
+            "usedAtToken": paid.at_token,
             "booked": paid.booked().map(|(_, why)| {
                 format!(
                     "{why}: the amount stays booked against the mandate. If the server does not settle, x402_reclaim \

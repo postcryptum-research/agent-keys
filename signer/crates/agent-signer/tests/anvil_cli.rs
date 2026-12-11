@@ -2324,12 +2324,20 @@ fn an_x402_payment_the_server_does_not_report_settled_is_said_to_be_booked() {
     assert!(out.contains("PAYMENT-RESPONSE: not base64"), "{out}");
     assert!(out.contains("with the payment registered in tx 0x") && out.contains("x402 reclaim returns it to the budget after "), "{out}");
     assert!(spent(booked));
-    // the other direction: a settlement the server reports as successful is its word, and no line is added
+    // a settlement the server reports as successful and did not make (#405): the token is asked, it
+    // does not show the authorization as used, and the line is there with that reason
     *header.lock().unwrap() = Some(b64(json!({"success": true, "transaction": "0x00"})));
     let out = chain.fails(&["x402", "fetch", "--agent", &cfg, &url]);
     booked += 100_000;
-    assert!(!out.contains("booked:"), "{out}");
+    assert!(
+        out.to_lowercase().contains(&format!(
+            "booked:         the server reported a successful settlement, but the token does not show the authorization as used: \
+             100000 of {usdc_lc} stay booked against the mandate"
+        )),
+        "{out}"
+    );
     assert!(spent(booked));
+    assert_eq!(payee_balance(), U256::ZERO);
 
     // the MCP tool: the same rule, in its own field
     let max_payment = format!("{usdc}:300000");
@@ -2349,11 +2357,19 @@ fn an_x402_payment_the_server_does_not_report_settled_is_said_to_be_booked() {
     *header.lock().unwrap() = Some(b64(json!({"success": true, "transaction": "0x00"})));
     let (text, _) = mcp.call("pay_x402", json!({"url": url, "max_amount": "100000"}));
     booked += 100_000;
-    assert!(serde_json::from_str::<Value>(&text).unwrap()["booked"].is_null(), "{text}");
+    let claimed: Value = serde_json::from_str(&text).unwrap();
+    assert!(claimed["fromServer"]["settlement"]["success"] == true && claimed["usedAtToken"] == false, "{text}");
+    assert!(
+        claimed["booked"].as_str().is_some_and(|b| b.starts_with(
+            "the server reported a successful settlement, but the token does not show the authorization as used: the amount stays booked"
+        )),
+        "{text}"
+    );
+    assert!(failed["usedAtToken"] == false, "{text}");
     assert_eq!(payee_balance(), U256::ZERO);
 
     // every one of them is a live registration: a reclaim finds each and returns none before the expiry,
-    // and all of them after it, the ones reported as settled among them, since the token never saw them
+    // and all of them after it, the ones the server reported as settled among them, since the token never saw them
     let early = chain.ok(&["x402", "reclaim", "--agent", &cfg, "--from-block", "0"]);
     assert!(early.contains("reclaimed 0 expired"), "{early}");
     assert_eq!(early.lines().filter(|l| l.starts_with("not expired:")).count() as u64, booked / 100_000, "{early}");

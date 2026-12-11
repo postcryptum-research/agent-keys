@@ -28,6 +28,14 @@ next release is prepared, from
   native amounts; a token's smallest units). `permission show --check`
   exits with 1 when the chain and the config differ. `owner status`
   explains `installed`, `may take root` and `is root now` (#405).
+- `agent-signer`: `x402 fetch` and the MCP tool `pay_x402` ask the token
+  whether the authorization was used, right after the server's answer, and
+  say `booked` by that: a server that reports a successful settlement and
+  did not settle no longer silences the line. Before, the server's
+  `success: true` was believed until the authorization expired (the limit
+  noted with #417). A payment the token shows as used while the server
+  reported none is said as `settled`. `pay_x402` returns the token's
+  answer as `usedAtToken` (#405).
 
 ## 0.1.0-pre.3, 2026-12-11
 
