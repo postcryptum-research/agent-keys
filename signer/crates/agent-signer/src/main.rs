@@ -2034,7 +2034,7 @@ async fn run() -> Result<()> {
                 if let Some(a) = paid.paid_unreported() {
                     eprintln!(
                         "settled:        the token shows the authorization as used, though the server reported no successful \
-                         settlement: {} of {} are paid, the charge stays; nothing to reclaim",
+                         settlement: for {} of {} the charge stays; nothing to reclaim, and nothing to pay again",
                         a.value, a.token
                     );
                 }
