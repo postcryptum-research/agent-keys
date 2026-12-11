@@ -64,8 +64,8 @@ differs is shown twice, `chain:` and `config:`, each whole. `account status`
 and `owner status` show the account, its balances and its root / recovery
 keys the same way. `account status` also names the node that answered
 (`node:`, the RPC's `web3_clientVersion`): a fork of a public network has
-that network's chain id, so when the RPC is on this machine (`localhost`
-or a loopback address) the line says so, with the host and port and never
+that network's chain id, so when the RPC is on this machine (`localhost`,
+a loopback address or `0.0.0.0`) the line says so, with the host and port and never
 the URL. Under `ep deposit` it says where gas comes from: an operation the
 account pays for takes its gas from the deposit at the EntryPoint, and the
 balance is drawn on only to refill a deposit that is short. Of the recovery module `owner status` says three things:

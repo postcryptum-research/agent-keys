@@ -404,13 +404,14 @@ fn answer<T>(result: std::result::Result<T, alloy::contract::Error>) -> Result<O
     }
 }
 
-/// The RPC's host and port when the URL points at this machine: `localhost`
-/// or a loopback address. Nothing else of the URL is kept.
+/// The RPC's host and port when the URL points at this machine: `localhost`,
+/// a loopback address, or the unspecified address (`0.0.0.0`, `::`), which a
+/// client reaches this machine by. Nothing else of the URL is kept.
 fn on_this_machine(url: &reqwest::Url) -> Option<String> {
     let host = url.host_str()?;
     // an IPv6 host is written in brackets
     let ip = host.trim_start_matches('[').trim_end_matches(']').parse::<std::net::IpAddr>();
-    let local = host.eq_ignore_ascii_case("localhost") || ip.is_ok_and(|ip| ip.is_loopback());
+    let local = host.eq_ignore_ascii_case("localhost") || ip.is_ok_and(|ip| ip.is_loopback() || ip.is_unspecified());
     local.then(|| match url.port_or_known_default() {
         Some(port) => format!("{host}:{port}"),
         None => host.to_string(),
@@ -3301,6 +3302,9 @@ mod tests {
         assert_eq!(at("http://127.0.0.1:8545").as_deref(), Some("127.0.0.1:8545"));
         assert_eq!(at("http://LOCALHOST:8545/").as_deref(), Some("localhost:8545"));
         assert_eq!(at("http://[::1]:8545").as_deref(), Some("[::1]:8545"));
+        // the unspecified address is this machine too
+        assert_eq!(at("http://0.0.0.0:8545").as_deref(), Some("0.0.0.0:8545"));
+        assert_eq!(at("http://[::]:8545").as_deref(), Some("[::]:8545"));
         // the default port is said; a key in the path or the query is not
         assert_eq!(at("http://localhost/v2/a-key?token=secret").as_deref(), Some("localhost:80"));
         // any other host is not on this machine, whatever it is called
