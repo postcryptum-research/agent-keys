@@ -134,7 +134,9 @@ that would no longer package fails there.
      and the other approves it at the environment `crates-io`. Without `publish=true` it runs its check
      alone. It refuses unless the tag `v<number>` is on that commit and the release's notes on `master`
      name it, and it publishes the tagged commit as that commit's own script packages it; crates.io gives
-     the run a token for 30 minutes and for these crates only. Once, before its first use: the environment
+     the run a token for 30 minutes and for these crates only. The token is in the upload step alone,
+     which builds nothing: the crates are packaged and verified in the step before it, without the
+     token, so no dependency's build script ever runs with it. Once, before its first use: the environment
      `crates-io` with the rules of `mcp-registry` below (it exists since 2026-12-11); and, in the
      settings of each of the three crates on crates.io, under "Trusted Publishing", a GitHub entry with
      the owner `postcryptum-research`, the repository `agent-keys`, the workflow's file name
