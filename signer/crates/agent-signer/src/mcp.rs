@@ -179,7 +179,9 @@ fn tools() -> Value {
                 server. Whether the payment took place is asked of the token, not taken from the server: `usedAtToken` is \
                 the token's answer, and a payment registered that the token does not show as used stays booked against \
                 the mandate, whatever the server reported; `booked` says so, and why. It \
-                goes back to the budget with x402_reclaim once it expires. \
+                goes back to the budget with x402_reclaim once it expires. When `booked` says that the server reported a \
+                successful settlement, do not pay for the same thing again: the settlement may still arrive, and \
+                x402_reclaim later lists it as settled. \
                 Only public addresses are fetched, unless the user started the server otherwise; no redirect is followed \
                 (a 3xx is returned as sent); each request has a timeout; a body is cut at 64 KiB, and `bodyCut` says so.",
             "inputSchema": {
@@ -428,7 +430,14 @@ impl Server {
             "booked": paid.booked().map(|(_, why)| {
                 format!(
                     "{why}: the amount stays booked against the mandate. If the server does not settle, x402_reclaim \
-                     returns it to the budget once the chain's time passes the payment's validBefore"
+                     returns it to the budget once the chain's time passes the payment's validBefore{}",
+                    // a settlement reported and not shown may still arrive: paying again would pay twice
+                    if paid.reported_settled() {
+                        ". Do not pay for this a second time: the settlement may still arrive, and x402_reclaim lists it \
+                         as settled once the token shows it"
+                    } else {
+                        ""
+                    }
                 )
             }),
             // what the server sent, as it sent it

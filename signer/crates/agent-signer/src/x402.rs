@@ -62,6 +62,21 @@ pub struct Authorization {
     pub nonce: B256,
 }
 
+/// A `PAYMENT-RESPONSE` that reports a successful settlement: `success` the
+/// boolean `true`.
+fn reports_success(settlement: &Option<Value>) -> bool {
+    matches!(settlement, Some(s) if s.get("success") == Some(&Value::Bool(true)))
+}
+
+/// When the server reports a successful settlement and the token does not
+/// show it, the token is asked again: this many times more, this far apart.
+/// A settlement that took place can be a block behind on the RPC this side
+/// reads (another node behind one endpoint, a facilitator answering on its
+/// own node's view), and a payment that went through must not be reported
+/// as not shown, least of all to a model that might then pay a second time.
+const SETTLEMENT_REREADS: usize = 4;
+const SETTLEMENT_REREAD_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// What a paid request ended with.
 pub struct Paid {
     pub status: u16,
@@ -83,8 +98,8 @@ impl Paid {
     /// The server's word: a settlement it reports as successful (`success`
     /// the boolean `true`). No `PAYMENT-RESPONSE`, a failed one, an empty
     /// object or anything else is not that (#417).
-    fn reported_settled(&self) -> bool {
-        matches!(&self.settlement, Some(s) if s.get("success") == Some(&Value::Bool(true)))
+    pub fn reported_settled(&self) -> bool {
+        reports_success(&self.settlement)
     }
 
     /// The authorization that was registered and is not known to be paid,
@@ -92,14 +107,15 @@ impl Paid {
     /// says it was paid is the token (#405, #417): an authorization the token
     /// shows as used is paid whatever the server reported, and one it does not
     /// show as used is booked whatever the server reported, a successful
-    /// settlement included. The server's header decides only the words, and
+    /// settlement included (asked again for a few seconds first, see
+    /// `SETTLEMENT_REREADS`). The server's header decides only the words, and
     /// the case where the token could not be asked: then a reported success
     /// is not taken for a payment either.
     pub fn booked(&self) -> Option<(&Authorization, &'static str)> {
         let auth = self.authorization.as_ref()?;
         let why = match (self.at_token, self.reported_settled(), &self.settlement) {
             (Some(true), _, _) => return None,
-            (Some(false), true, _) => "the server reported a successful settlement, but the token does not show the authorization as used",
+            (Some(false), true, _) => "the server reported a successful settlement, and the token does not show the authorization as used yet",
             (None, true, _) => "the server reported a successful settlement, and the token could not be asked whether it took place",
             (_, false, None) => "the server reported no settlement",
             (_, false, Some(_)) => "the server reported no successful settlement",
@@ -377,9 +393,22 @@ impl Session {
         }
         let (body, body_cut) = body(resp, body_cap).await.with_context(paying)?;
         // The header is the server's word. Whether the payment took place is the token's to say
-        // (#405, #417): asked once, now; a token that does not answer leaves it unknown, and the
-        // request's result stands either way.
-        let at_token = IEip3009Token::new(auth.token, self.provider.clone()).authorizationState(self.account, auth.nonce).call().await.ok();
+        // (#405, #417). A token that does not answer leaves it unknown, and the request's result
+        // stands either way. "Used" is final. With a success reported and not yet shown, the token
+        // is asked again for a bounded time before anything is concluded.
+        let token = IEip3009Token::new(auth.token, self.provider.clone());
+        let mut at_token = token.authorizationState(self.account, auth.nonce).call().await.ok();
+        if reports_success(&settlement) {
+            for _ in 0..SETTLEMENT_REREADS {
+                if at_token == Some(true) {
+                    break;
+                }
+                tokio::time::sleep(SETTLEMENT_REREAD_EVERY).await;
+                if let Ok(used) = token.authorizationState(self.account, auth.nonce).call().await {
+                    at_token = Some(used);
+                }
+            }
+        }
         Ok(Paid { status, body, body_cut, settlement, authorization: Some(auth), registered: Some(inc), at_token })
     }
 
@@ -605,7 +634,7 @@ mod tests {
         // not used at the token: booked, a reported success included
         assert_eq!(
             why(&paid(success(), Some(false))),
-            Some("the server reported a successful settlement, but the token does not show the authorization as used")
+            Some("the server reported a successful settlement, and the token does not show the authorization as used yet")
         );
         assert_eq!(why(&paid(failure(), Some(false))), Some("the server reported no successful settlement"));
         assert_eq!(why(&paid(None, Some(false))), Some("the server reported no settlement"));

@@ -31,7 +31,8 @@ next release is prepared, from
 - `agent-signer`: `x402 fetch` and the MCP tool `pay_x402` ask the token
   whether the authorization was used, right after the server's answer, and
   say `booked` by that: a server that reports a successful settlement and
-  did not settle no longer silences the line. Before, the server's
+  did not settle no longer silences the line (the token is asked again for
+  a few seconds first, and the line says not to pay a second time). Before, the server's
   `success: true` was believed until the authorization expired (the limit
   noted with #417). A payment the token shows as used while the server
   reported none is said as `settled`. `pay_x402` returns the token's

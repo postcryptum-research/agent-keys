@@ -2044,6 +2044,13 @@ async fn run() -> Result<()> {
                          `x402 reclaim` returns them to the budget once the chain's time passes {}",
                         a.value, a.token, a.valid_before
                     );
+                    // a settlement reported and not shown may still arrive: paying again would pay twice
+                    if paid.reported_settled() {
+                        eprintln!(
+                            "                do not pay for this a second time: the settlement may still arrive. `x402 reclaim` \
+                             lists it as settled once the token shows it"
+                        );
+                    }
                 }
                 println!("{}", paid.body);
                 if paid.status >= 400 {

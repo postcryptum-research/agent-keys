@@ -2331,11 +2331,13 @@ fn an_x402_payment_the_server_does_not_report_settled_is_said_to_be_booked() {
     booked += 100_000;
     assert!(
         out.to_lowercase().contains(&format!(
-            "booked:         the server reported a successful settlement, but the token does not show the authorization as used: \
+            "booked:         the server reported a successful settlement, and the token does not show the authorization as used yet: \
              100000 of {usdc_lc} stay booked against the mandate"
         )),
         "{out}"
     );
+    // and what not to do about it: the settlement may still arrive
+    assert!(out.contains("do not pay for this a second time"), "{out}");
     assert!(spent(booked));
     assert_eq!(payee_balance(), U256::ZERO);
 
@@ -2350,7 +2352,7 @@ fn an_x402_payment_the_server_does_not_report_settled_is_said_to_be_booked() {
     assert!(error && failed["fromServer"]["status"] == 402 && failed["fromServer"]["settlement"]["success"] == false, "{text}");
     assert!(
         failed["booked"].as_str().is_some_and(|b| b.starts_with("the server reported no successful settlement: the amount stays booked against the mandate")
-            && b.contains("x402_reclaim")),
+            && b.contains("x402_reclaim") && !b.contains("a second time")),
         "{text}"
     );
     assert!(spent(booked));
@@ -2361,8 +2363,8 @@ fn an_x402_payment_the_server_does_not_report_settled_is_said_to_be_booked() {
     assert!(claimed["fromServer"]["settlement"]["success"] == true && claimed["usedAtToken"] == false, "{text}");
     assert!(
         claimed["booked"].as_str().is_some_and(|b| b.starts_with(
-            "the server reported a successful settlement, but the token does not show the authorization as used: the amount stays booked"
-        )),
+            "the server reported a successful settlement, and the token does not show the authorization as used yet: the amount stays booked"
+        ) && b.contains("Do not pay for this a second time")),
         "{text}"
     );
     assert!(failed["usedAtToken"] == false, "{text}");
