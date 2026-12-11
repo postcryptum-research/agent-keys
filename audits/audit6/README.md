@@ -21,11 +21,15 @@ the release `v0.1.0-pre.3`. It is not an external audit.
   `master` moved once more while the audit ran, by
   [#414](https://github.com/postcryptum-research/agent-keys/pull/414): two
   pages of documentation and no code. That pull request is outside the range.
-- **The commit the release tag goes on** is not the audited commit: it is the
-  audited commit with #414 and with the fix of the one finding
-  ([#418](https://github.com/postcryptum-research/agent-keys/pull/418)), the
-  difference re-read. "Fixed" below names source commits and pull requests
-  only.
+- **The commit the release tag goes on** is not the audited commit: it is
+  `0280438f740f317a59bc14714296afa39d99a11a`, which is the audited commit with
+  two merges and nothing else `[V]`: #414, and the fix of the one finding
+  ([#418](https://github.com/postcryptum-research/agent-keys/pull/418)). In
+  the product paths the difference between the two commits is four files, all
+  from #418, 182 lines added and 18 removed:
+  `signer/crates/agent-signer/src/x402.rs`, `src/main.rs`, `src/mcp.rs` and
+  `tests/anvil_cli.rs`. That difference was re-read for this record. "Fixed"
+  below names source commits and pull requests only.
 
 ## Scope
 
