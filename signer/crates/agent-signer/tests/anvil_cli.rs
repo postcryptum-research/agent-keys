@@ -2219,6 +2219,150 @@ fn x402_server_with(
     url
 }
 
+/// An x402 server that settles nothing: it asks for `amount`, and answers the
+/// paid request with 402 and, when `header` holds one, that `PAYMENT-RESPONSE`
+/// header as it is.
+fn x402_server_not_settling(usdc: String, amount: u64, header: Arc<std::sync::Mutex<Option<String>>>) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/quote", listener.local_addr().unwrap());
+    let resource = url.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut paying = false;
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                    break;
+                }
+                paying |= line.split_once(':').is_some_and(|(name, _)| name.trim().eq_ignore_ascii_case("payment-signature"));
+            }
+            let required = json!({"x402Version": 2, "resource": {"url": resource}, "accepts": [
+                {"scheme": "exact", "network": "eip155:31337", "amount": amount.to_string(), "asset": usdc,
+                 "payTo": PAYEE, "maxTimeoutSeconds": 60, "extra": {"name": "USDC", "version": "2"}}]});
+            let mut head = format!("HTTP/1.1 402 Payment Required\r\nPAYMENT-REQUIRED: {}\r\n", B64.encode(required.to_string()));
+            if let (true, Some(h)) = (paying, header.lock().unwrap().as_ref()) {
+                head.push_str(&format!("PAYMENT-RESPONSE: {h}\r\n"));
+            }
+            write!(stream, "{head}Content-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+        }
+    });
+    url
+}
+
+/// #417: a payment registered stays booked, and the tool says so, whatever
+/// the server puts in `PAYMENT-RESPONSE` short of a successful settlement.
+/// Before the fix the warning was shown only when the header was absent, so a
+/// server reporting a failed settlement, as an honest one does, silenced it.
+#[test]
+fn an_x402_payment_the_server_does_not_report_settled_is_said_to_be_booked() {
+    let chain = chain_or_skip!("x402-booked");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let policy = chain.addr("agentPolicy");
+    let until = far_future(&chain);
+    let deployed = chain.send_from(FACILITATOR, None, hex::decode(chain.code["mockUsdcInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap());
+    let usdc = deployed["contractAddress"].as_str().unwrap().to_string();
+    let cfg_for = |name: &str, account: Option<String>| {
+        chain.config(
+            name,
+            &Cfg {
+                allow: vec![(counter.clone(), INCREMENT), (policy.clone(), X402_AUTHORIZE), (policy.clone(), X402_RECLAIM)],
+                account,
+                tokens: json!([{"token": usdc, "maxPerOp": "1000000", "budget": "2000000", "x402": true, "payees": "anyone"}]),
+                ..base_cfg(&owner, &agent, &counter, until)
+            },
+        )
+    };
+    let account = chain.deploy(&cfg_for("agent.json", None));
+    let cfg = cfg_for("pinned.json", Some(account.clone()));
+    chain.send_from(FACILITATOR, Some(&usdc), mintCall { to: account.parse().unwrap(), amount: U256::from(10_000_000u64) }.abi_encode());
+    let payee_balance =
+        || U256::from_be_slice(&chain.call(&usdc, balanceOfCall { account: PAYEE.parse::<Address>().unwrap() }.abi_encode()));
+    let spent = |n: u64| chain.ok(&["permission", "show", "--agent", &cfg]).contains(&format!("(spent {n})"));
+
+    let header = Arc::new(std::sync::Mutex::new(None::<String>));
+    let url = x402_server_not_settling(usdc.clone(), 100_000, header.clone());
+    let usdc_lc = usdc.to_lowercase();
+    let b64 = |v: Value| B64.encode(v.to_string());
+
+    // the CLI: each answer that is not a successful settlement leaves the line
+    let not_settled = [
+        ("a failed settlement", b64(json!({"success": false, "errorReason": "insufficient_funds", "transaction": "", "network": "eip155:31337"}))),
+        ("an empty object", b64(json!({}))),
+        ("success that is not the boolean", b64(json!({"success": "true"}))),
+        ("JSON that is no object", b64(json!(["success", true]))),
+    ];
+    let mut booked = 0u64;
+    for (what, h) in &not_settled {
+        *header.lock().unwrap() = Some(h.clone());
+        let out = chain.fails(&["x402", "fetch", "--agent", &cfg, &url]);
+        booked += 100_000;
+        assert!(out.contains("settlement:     "), "{what}: the server's header is still shown\n{out}");
+        assert!(
+            out.to_lowercase().contains(&format!(
+                "booked:         the server reported no successful settlement: 100000 of {usdc_lc} stay booked against the mandate"
+            )),
+            "{what}\n{out}"
+        );
+        assert!(out.contains("`x402 reclaim` returns them to the budget once the chain's time passes "), "{what}\n{out}");
+        // the control: it is booked on chain, and nothing was transferred
+        assert!(spent(booked), "{what}: {booked} booked");
+        assert_eq!(payee_balance(), U256::ZERO, "{what}");
+    }
+    // no header at all: the earlier wording, as before
+    *header.lock().unwrap() = None;
+    let out = chain.fails(&["x402", "fetch", "--agent", &cfg, &url]);
+    booked += 100_000;
+    assert!(out.to_lowercase().contains(&format!("booked:         the server reported no settlement: 100000 of {usdc_lc} stay booked")), "{out}");
+    assert!(spent(booked));
+    // a header that does not decode: an error, and it says what is registered and what returns it
+    *header.lock().unwrap() = Some("not base64 !".into());
+    let out = chain.fails(&["x402", "fetch", "--agent", &cfg, &url]);
+    booked += 100_000;
+    assert!(out.contains("PAYMENT-RESPONSE: not base64"), "{out}");
+    assert!(out.contains("with the payment registered in tx 0x") && out.contains("x402 reclaim returns it to the budget after "), "{out}");
+    assert!(spent(booked));
+    // the other direction: a settlement the server reports as successful is its word, and no line is added
+    *header.lock().unwrap() = Some(b64(json!({"success": true, "transaction": "0x00"})));
+    let out = chain.fails(&["x402", "fetch", "--agent", &cfg, &url]);
+    booked += 100_000;
+    assert!(!out.contains("booked:"), "{out}");
+    assert!(spent(booked));
+
+    // the MCP tool: the same rule, in its own field
+    let max_payment = format!("{usdc}:300000");
+    let mut mcp = Mcp::start(&chain, &cfg, None, &["--max-payment", &max_payment, "--allow-private-urls"]);
+    mcp.init();
+    *header.lock().unwrap() = Some(not_settled[0].1.clone());
+    let (text, error) = mcp.call("pay_x402", json!({"url": url, "max_amount": "100000"}));
+    booked += 100_000;
+    let failed: Value = serde_json::from_str(&text).unwrap();
+    assert!(error && failed["fromServer"]["status"] == 402 && failed["fromServer"]["settlement"]["success"] == false, "{text}");
+    assert!(
+        failed["booked"].as_str().is_some_and(|b| b.starts_with("the server reported no successful settlement: the amount stays booked against the mandate")
+            && b.contains("x402_reclaim")),
+        "{text}"
+    );
+    assert!(spent(booked));
+    *header.lock().unwrap() = Some(b64(json!({"success": true, "transaction": "0x00"})));
+    let (text, _) = mcp.call("pay_x402", json!({"url": url, "max_amount": "100000"}));
+    booked += 100_000;
+    assert!(serde_json::from_str::<Value>(&text).unwrap()["booked"].is_null(), "{text}");
+    assert_eq!(payee_balance(), U256::ZERO);
+
+    // every one of them is a live registration: a reclaim finds each and returns none before the expiry,
+    // and all of them after it, the ones reported as settled among them, since the token never saw them
+    let early = chain.ok(&["x402", "reclaim", "--agent", &cfg, "--from-block", "0"]);
+    assert!(early.contains("reclaimed 0 expired"), "{early}");
+    assert_eq!(early.lines().filter(|l| l.starts_with("not expired:")).count() as u64, booked / 100_000, "{early}");
+    chain.advance(300);
+    let late = chain.ok(&["x402", "reclaim", "--agent", &cfg, "--from-block", "0"]);
+    assert!(late.contains(&format!("reclaimed {} expired", booked / 100_000)), "{late}");
+    assert!(spent(0));
+}
+
 /// x402: a paid request settles from the account's USDC; an unsettled
 /// registration expires and its budget is reclaimed.
 #[test]
@@ -2282,7 +2426,7 @@ fn x402_pay_and_reclaim() {
     let named = format!("250000 of {usdc_lc} to {payee_lc}, nonce 0x");
     assert!(live.to_lowercase().contains(&named) && live.contains("valid before ") && live.contains("the chain's latest block is at "), "{live}");
     let was_paid = early.lines().find(|l| l.starts_with("settled:")).unwrap_or_else(|| panic!("no line for the paid one:\n{early}"));
-    assert!(was_paid.to_lowercase().contains(&named) && was_paid.ends_with("paid, nothing to reclaim"), "{was_paid}");
+    assert!(was_paid.to_lowercase().contains(&named) && was_paid.ends_with("used or cancelled at the token, the charge stays; nothing to reclaim"), "{was_paid}");
     assert!(chain.ok(&["permission", "show", "--agent", &cfg]).contains("(spent 500000)"));
     chain.advance(300);
     let reclaimed = chain.ok(&["x402", "reclaim", "--agent", &cfg, "--from-block", "0"]);

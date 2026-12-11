@@ -38,6 +38,16 @@ next release is prepared, from
   (RUSTSEC-2026-0620, which a regular build does not compile). CI now
   checks the lock files against the advisory database on every pull
   request and every week (#402, Low).
+- `agent-signer`: `x402 fetch` and the MCP tool `pay_x402` say that a
+  registered payment stays booked whenever the server does not report a
+  successful settlement. They said it only when the server sent no
+  settlement at all, so a server that reported a failed one, as an honest
+  server does, left the amount booked with no word about it. A settlement
+  header that does not decode now ends with an error that names the
+  registration and what returns it. No funds were at risk: `x402 reclaim`
+  goes by the token and the chain's time. `x402 reclaim` and `x402_reclaim`
+  describe `settled` as used or cancelled at the token, which is what the
+  token reports (#417, Low).
 
 ### Changed
 

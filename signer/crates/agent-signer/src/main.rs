@@ -2014,11 +2014,11 @@ async fn run() -> Result<()> {
                 if let Some(r) = &paid.settlement {
                     eprintln!("settlement:     {r}");
                 }
-                // registered, and the server reported no settlement (#405): the exit code alone
-                // does not say that the amount is booked, or what returns it
-                if let (Some(a), None) = (&paid.authorization, &paid.settlement) {
+                // registered, and the server reported no successful settlement (#405, #417): the
+                // exit code alone does not say that the amount is booked, or what returns it
+                if let Some((a, why)) = paid.booked() {
                     eprintln!(
-                        "booked:         the server reported no settlement: {} of {} stay booked against the mandate. If the server does not settle, \
+                        "booked:         {why}: {} of {} stay booked against the mandate. If the server does not settle, \
                          `x402 reclaim` returns them to the budget once the chain's time passes {}",
                         a.value, a.token, a.valid_before
                     );
@@ -2035,7 +2035,7 @@ async fn run() -> Result<()> {
                 for (a, why) in &kept {
                     let what = format!("{} of {} to {}, nonce {}", a.value, a.token, a.to, a.nonce);
                     match why {
-                        x402::Kept::Settled => println!("settled:        {what}: paid, nothing to reclaim"),
+                        x402::Kept::Settled => println!("settled:        {what}: used or cancelled at the token, the charge stays; nothing to reclaim"),
                         x402::Kept::NotExpired => println!(
                             "not expired:    {what}: valid before {}, and the chain's latest block is at {chain_time} ({} s short; the chain's time moves with its blocks)",
                             a.valid_before,
