@@ -28,6 +28,12 @@ next release is prepared, from
   native amounts; a token's smallest units). `permission show --check`
   exits with 1 when the chain and the config differ. `owner status`
   explains `installed`, `may take root` and `is root now` (#405).
+- `agent-signer --version` prints the commit the binary was built from after
+  the number: `agent-signer 0.1.0 (commit <40 characters>)`. A published
+  crate takes it from its manifest, a checkout from git (with
+  `, with uncommitted changes` when the sources differ from the commit), an
+  archive from `AGENT_SIGNER_COMMIT` at build time; without any it says
+  `commit not recorded` (#405).
 
 ## 0.1.0-pre.3, 2026-12-11
 
