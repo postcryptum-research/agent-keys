@@ -28,6 +28,11 @@ next release is prepared, from
   native amounts; a token's smallest units). `permission show --check`
   exits with 1 when the chain and the config differ. `owner status`
   explains `installed`, `may take root` and `is root now` (#405).
+- `agent-signer`: `account status` (and the MCP tool `account_status`,
+  which returns its text) has a `node:` line with the client the RPC names,
+  and says when the RPC is on this machine, where the chain may be a fork
+  with the public network's id. Under `ep deposit` it says that an
+  operation's gas comes from the deposit and not from the balance (#405).
 
 ## 0.1.0-pre.3, 2026-12-11
 

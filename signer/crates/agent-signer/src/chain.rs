@@ -260,6 +260,10 @@ pub struct Session {
     pub account: Address,
     /// `account` came from the config rather than from the factory.
     pub pinned: bool,
+    /// The RPC's host and port when it is on this machine (#405): a chain
+    /// read there has the public network's id and may be a fork of it or a
+    /// local chain. Never the URL: an RPC's URL can carry a key.
+    rpc_on_this_machine: Option<String>,
     /// EIP-712 domain separators of the mandate's x402 tokens.
     pub token_domains: std::collections::HashMap<Address, B256>,
     /// What the chain says of the config's venue decoders.
@@ -400,11 +404,34 @@ fn answer<T>(result: std::result::Result<T, alloy::contract::Error>) -> Result<O
     }
 }
 
+/// The RPC's host and port when the URL points at this machine: `localhost`
+/// or a loopback address. Nothing else of the URL is kept.
+fn on_this_machine(url: &reqwest::Url) -> Option<String> {
+    let host = url.host_str()?;
+    // an IPv6 host is written in brackets
+    let ip = host.trim_start_matches('[').trim_end_matches(']').parse::<std::net::IpAddr>();
+    let local = host.eq_ignore_ascii_case("localhost") || ip.is_ok_and(|ip| ip.is_loopback());
+    local.then(|| match url.port_or_known_default() {
+        Some(port) => format!("{host}:{port}"),
+        None => host.to_string(),
+    })
+}
+
+/// What a node says its client is (`web3_clientVersion`), as a line can
+/// carry it: the node's text is not ours, so only printable ASCII is kept
+/// and at most 80 characters of it. `None` when nothing is left.
+fn node_client(said: &str) -> Option<String> {
+    let kept: String = said.chars().filter(|c| c.is_ascii_graphic() || *c == ' ').take(80).collect();
+    let kept = kept.trim();
+    (!kept.is_empty()).then(|| kept.to_string())
+}
+
 impl Session {
     pub async fn open(env: &Env, cfg: AgentConfig, base: &Path) -> Result<Self> {
         // each request to the RPC and to the bundler ends after `RPC_TIMEOUT_SECS` (issue #370)
         let http = reqwest::Client::builder().timeout(env.rpc_timeout).build().context("building the RPC's HTTP client")?;
         let rpc_url: reqwest::Url = env.rpc_url.parse().context("the RPC URL is not a URL")?;
+        let rpc_on_this_machine = on_this_machine(&rpc_url);
         let (provider, gas_wallet) = match &env.gas_key {
             Some(key) => {
                 let signer = PrivateKeySigner::from_slice(key).context("gas wallet key")?;
@@ -615,6 +642,7 @@ impl Session {
             permission_data,
             account,
             pinned,
+            rpc_on_this_machine,
             token_domains,
             venues,
             install_refusal,
@@ -718,6 +746,21 @@ impl Session {
         let ep = IEntryPoint::new(self.dep.entry_point, self.provider.clone());
         let deployed = self.is_deployed().await?;
         writeln!(out, "chain:          {}", self.dep.chain_id)?;
+        // which node answered (#405): a fork of a public network has that network's id, so the id
+        // alone does not say whether this is the network or a copy of it on this machine
+        let client = match self.provider.get_client_version().await {
+            Ok(v) => node_client(&v),
+            Err(_) => None,
+        };
+        let client = client.as_deref().unwrap_or("(the RPC does not name its client)");
+        match &self.rpc_on_this_machine {
+            Some(at) => writeln!(
+                out,
+                "node:           {client} (at {at}, on this machine: it may be a local chain or a fork, not the public network {})",
+                self.dep.chain_id
+            )?,
+            None => writeln!(out, "node:           {client}")?,
+        }
         writeln!(out, "kernel impl:    {}", self.dep.kernel)?;
         writeln!(out, "account:        {} ({})", self.account, if self.pinned { "pinned in config" } else { "derived from keys + mandate" })?;
         writeln!(out, "deployed:       {deployed}")?;
@@ -727,6 +770,11 @@ impl Session {
         writeln!(out, "permission:     {id} {}", if installed { "installed" } else { "not installed" })?;
         writeln!(out, "balance:        {} wei", self.provider.get_balance(self.account).await?)?;
         writeln!(out, "ep deposit:     {} wei", ep.balanceOf(self.account).call().await?)?;
+        // where the gas goes (#405): after an operation the balance has fallen by the value sent only
+        writeln!(
+            out,
+            "                an operation the account pays for takes its gas from the deposit at the EntryPoint, not from the balance;\n                the balance is drawn on only when the deposit is short, to refill it"
+        )?;
         match self.gas_wallet {
             Some(w) => {
                 writeln!(out, "gas wallet:     {w}")?;
@@ -3247,6 +3295,31 @@ where
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_rpc_on_this_machine_is_named_by_host_and_port_only() {
+        let at = |u: &str| on_this_machine(&u.parse().unwrap());
+        assert_eq!(at("http://127.0.0.1:8545").as_deref(), Some("127.0.0.1:8545"));
+        assert_eq!(at("http://LOCALHOST:8545/").as_deref(), Some("localhost:8545"));
+        assert_eq!(at("http://[::1]:8545").as_deref(), Some("[::1]:8545"));
+        // the default port is said; a key in the path or the query is not
+        assert_eq!(at("http://localhost/v2/a-key?token=secret").as_deref(), Some("localhost:80"));
+        // any other host is not on this machine, whatever it is called
+        for u in ["https://sepolia.base.org", "http://10.0.0.5:8545", "http://192.168.1.2:8545", "https://localhost.example.org/key", "http://127.0.0.1.example.org"] {
+            assert_eq!(at(u), None, "{u}");
+        }
+    }
+
+    #[test]
+    fn a_nodes_client_is_kept_to_what_a_line_can_carry() {
+        assert_eq!(node_client("anvil/v1.10.0").as_deref(), Some("anvil/v1.10.0"));
+        assert_eq!(node_client("Geth/v1.16.1-stable/linux-amd64/go1.24.4").as_deref(), Some("Geth/v1.16.1-stable/linux-amd64/go1.24.4"));
+        // a line break, a control character and anything outside ASCII are dropped: one line stays one line
+        assert_eq!(node_client("reth\nchain: 1\u{1b}[2J\u{202e}").as_deref(), Some("rethchain: 1[2J"));
+        assert_eq!(node_client(&"x".repeat(200)).map(|v| v.len()), Some(80));
+        assert_eq!(node_client(" \n\t"), None);
+        assert_eq!(node_client(""), None);
+    }
+
     use super::*;
 
     /// #251: a native face only as the chain's own (Arc testnet's USDC at 6
