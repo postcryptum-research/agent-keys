@@ -19,6 +19,16 @@ changes the behaviour of the tagged release; the rest is gathered when the
 next release is prepared, from
 `git log --merges --first-parent v0.1.0-pre.3..master`.
 
+### Changed
+
+- `agent-signer`: `permission show` (and the MCP tool `mandate_show`, which
+  returns its text) says for each token whether x402 is on, on chain and in
+  the config, and a token whose x402 setting differs is a `DIFF`. Its lines
+  name the amounts (`per operation`, `budget`) and their units (`wei` for
+  native amounts; a token's smallest units). `permission show --check`
+  exits with 1 when the chain and the config differ. `owner status`
+  explains `installed`, `may take root` and `is root now` (#405).
+
 ## 0.1.0-pre.3, 2026-12-11
 
 Tag `v0.1.0-pre.3`. Notes: [`docs/releases/v0.1.0-pre.3.md`](docs/releases/v0.1.0-pre.3.md).

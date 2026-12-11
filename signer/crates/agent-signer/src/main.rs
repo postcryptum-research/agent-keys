@@ -353,6 +353,11 @@ enum PermissionCmd {
     Show {
         #[command(flatten)]
         agent: AgentArgs,
+        /// Exit with 1 when the chain and the config differ: a `DIFF` line, or
+        /// a permission that is not installed. Without it the exit code says
+        /// only that the chain was read.
+        #[arg(long)]
+        check: bool,
     },
     /// Install the permission the config describes alongside the existing
     /// ones — e.g. one window of a schedule (`policy.validAfter` …
@@ -1900,7 +1905,17 @@ async fn run() -> Result<()> {
                 let inc = s.revoke_permission(parse_permission_id(&id)?, old.as_ref(), sponsored).await?;
                 println!("revoked permission {id}: tx {} (block {}, {} gas)", inc.tx, inc.block, inc.gas_used);
             }
-            PermissionCmd::Show { agent } => print!("{}", session(&agent).await?.permission_text().await?),
+            PermissionCmd::Show { agent, check } => {
+                let text = session(&agent).await?.permission_text().await?;
+                print!("{text}");
+                // for a script: a mismatch is a failure (#405). A pause is a state the
+                // owner or the guardian set, not a difference from the config.
+                let differ = text.lines().filter(|l| l.starts_with("DIFF ") || l.contains("NOT INSTALLED")).count();
+                if check && differ > 0 {
+                    eprintln!("check:          {differ} line(s) where the chain is not as the config says");
+                    std::process::exit(1);
+                }
+            }
             PermissionCmd::Add { agent, sponsored, dry_run } => {
                 let s = session(&agent).await?;
                 // An unpinned config derives the account from its mandate, which

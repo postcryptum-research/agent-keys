@@ -40,15 +40,32 @@ agent-signer permission show --agent my-agent.json --env-file .env
                   y = 0x689bdaa9d3c18660d3666e2e507f0bb1a485d2c002b1129f5a0c1a20d6ef51c9
 policy module:  0x3f590A5879B5f28466b6DAeF69FfA9777f84b424
   ok validUntil      chain 1795046400 / config 1795046400
-DIFF budget          chain 3000000000000000 / config 999000000000000000000
+DIFF budget          chain 3000000000000000 wei / config 999000000000000000000 wei
 DIFF allow           0x000000000000000000000000000000000000dEaD 0x00000000  — in the config, NOT allowed on chain
 ```
+
+A token's line says which number is which, and whether x402 is on for the
+token, on chain and in the config:
+
+```
+  ok token           0x036CbD53842c5426634e7929541eC2318f3dCF7e chain 1000000 per operation, 2000000 budget (spent 0), x402 on / config 1000000 per operation, 2000000 budget, x402 on
+      units           a token's amounts are in its smallest units (for a token of 6 decimals, 1000000 is one)
+```
+
+Native amounts are in wei. With `--check` the command exits with 1 when the
+chain and the config differ (a `DIFF` line, or a permission that is not
+installed), for a script that reads the exit code; without it the exit code
+says only that the chain was read. A paused module is a state the owner or
+the guardian set, and is not counted as a difference.
 
 (`DIFF` lines here come from a deliberately edited copy: the chain kept its
 values; the key is the software key of the local-chain tests.) A key that
 differs is shown twice, `chain:` and `config:`, each whole. `account status`
 and `owner status` show the account, its balances and its root / recovery
-keys the same way.
+keys the same way. Of the recovery module `owner status` says three things:
+`installed` (the module is on the account), `may take root` (the account
+allows it the one call that makes it the root, which is how the recovery key
+replaces a lost owner key) and `is root now` (it has made that call).
 
 **Every command shows a public key the same way**: its fingerprint, then
 `x` and `y` in full, never cut

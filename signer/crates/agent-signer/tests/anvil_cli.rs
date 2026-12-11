@@ -2394,6 +2394,41 @@ fn x402_pay_and_reclaim() {
     let payee_balance =
         || U256::from_be_slice(&chain.call(&usdc, balanceOfCall { account: PAYEE.parse::<Address>().unwrap() }.abi_encode()));
 
+    // #405: `permission show` says which number is which and in what unit, and whether x402 is on
+    // for a token, on chain and in the config; with --check a difference is a failure
+    let shown = chain.ok(&["permission", "show", "--agent", &cfg, "--check"]);
+    assert!(
+        shown.contains("chain 1000000 per operation, 2000000 budget (spent 0), x402 on / config 1000000 per operation, 2000000 budget, x402 on"),
+        "{shown}"
+    );
+    assert!(shown.contains(" wei / config ") && shown.contains("a token's amounts are in its smallest units"), "{shown}");
+    assert!(!shown.contains("DIFF") && !shown.contains("check:"), "{shown}");
+    // the same mandate read against a config that leaves x402 off for the token: the line differs
+    let x402_off = chain.config(
+        "x402-off.json",
+        &Cfg {
+            allow: vec![(counter.clone(), INCREMENT)],
+            account: Some(account.clone()),
+            tokens: json!([{"token": usdc, "maxPerOp": "1000000", "budget": "2000000", "payees": "anyone"}]),
+            ..base_cfg(&owner, &agent, &counter, until)
+        },
+    );
+    let differs = chain.ok(&["permission", "show", "--agent", &x402_off]);
+    assert!(
+        differs.lines().any(|l| l.starts_with("DIFF token") && l.contains(", x402 on / config ") && l.ends_with(", x402 off")),
+        "{differs}"
+    );
+    let failed = chain.fails(&["permission", "show", "--agent", &x402_off, "--check"]);
+    assert!(failed.contains("DIFF token") && failed.contains("check:          1 line(s) where the chain is not as the config says"), "{failed}");
+    // and a permission the account does not have
+    let absent = chain.config(
+        "absent.json",
+        &Cfg { permission: "0x6e6f6e65", account: Some(account.clone()), ..base_cfg(&owner, &agent, &counter, until) },
+    );
+    assert!(chain.ok(&["permission", "show", "--agent", &absent]).contains("NOT INSTALLED"));
+    let failed = chain.fails(&["permission", "show", "--agent", &absent, "--check"]);
+    assert!(failed.contains("NOT INSTALLED") && failed.contains("check:          1 line(s)"), "{failed}");
+
     let settle = Arc::new(AtomicBool::new(true));
     let url = x402_server(chain.url.clone(), usdc.clone(), 250_000, settle.clone(), 60);
     let paid = chain.ok(&["x402", "fetch", "--agent", &cfg, &url]);

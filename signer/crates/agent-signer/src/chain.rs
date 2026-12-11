@@ -1446,6 +1446,27 @@ impl Session {
         self.send_raw_at(kernel::execute_batch_calldata(calls), sign_as, sponsored, None).await
     }
 
+    /// The signing domain a token's limit holds on chain: zero when x402 is
+    /// off for the token. `tokenLimit` returns it as its last word, after
+    /// `set` and, since payee lists, `payeesOnly`; the typed call above reads
+    /// the first four words only.
+    async fn token_limit_domain(&self, policy: Address, id32: B256, token: Address) -> Result<B256> {
+        let mut call = Vec::with_capacity(100);
+        call.extend_from_slice(&alloy::primitives::keccak256("tokenLimit(address,bytes32,address)")[..4]);
+        call.extend_from_slice(&B256::left_padding_from(self.account.as_slice()).0);
+        call.extend_from_slice(&id32.0);
+        call.extend_from_slice(&B256::left_padding_from(token.as_slice()).0);
+        let raw = self.provider.call(TransactionRequest::default().with_to(policy).with_input(Bytes::from(call))).await?;
+        // the fifth word before payee lists, the sixth since (PolicyStorage.sol, `TokenLimit`)
+        let word = |i: usize| raw.chunks_exact(32).nth(i).map(B256::from_slice);
+        Ok(match raw.chunks_exact(32).count() {
+            5 => word(4),
+            n if n >= 6 => word(5),
+            _ => None,
+        }
+        .unwrap_or_default())
+    }
+
     /// What the chain holds for the config's permission, next to what the
     /// config says. The config is only the owner's *intent*: the chain changes
     /// when the owner signs a root operation (rotate / add / revoke), never
@@ -1527,28 +1548,43 @@ impl Session {
             let p = &self.cfg.policy;
             writeln!(out, "{}validUntil      chain {until} / config {}", mark(until == U256::from(p.valid_until)), p.valid_until)?;
             writeln!(out, "{}validAfter      chain {after} / config {}", mark(after == U256::from(p.valid_after)), p.valid_after)?;
-            writeln!(out, "{}maxValuePerOp   chain {max} / config {}", mark(max.to_string() == p.max_value_per_op), p.max_value_per_op)?;
-            writeln!(out, "{}budget          chain {budget} / config {}", mark(budget.to_string() == p.budget), p.budget)?;
-            writeln!(out, "      spent           chain {spent}")?;
+            // the native amounts are in wei, and say so (#405)
+            writeln!(out, "{}maxValuePerOp   chain {max} wei / config {} wei", mark(max.to_string() == p.max_value_per_op), p.max_value_per_op)?;
+            writeln!(out, "{}budget          chain {budget} wei / config {} wei", mark(budget.to_string() == p.budget), p.budget)?;
+            writeln!(out, "      spent           chain {spent} wei")?;
             let view = IAgentPolicyView::new(policy, self.provider.clone());
             let params = self.cfg.policy_params(&self.token_domains)?;
             for (target, selector) in params.targets.iter().zip(&params.selectors) {
                 let allowed = view.isAllowed(self.account, id32, *target, *selector).call().await?;
                 writeln!(out, "{}allow           {target} {selector}{}", mark(allowed), if allowed { "" } else { "  — in the config, NOT allowed on chain" })?;
             }
-            for (token, max, budget, _) in &params.tokens {
+            for (token, max, budget, domain) in &params.tokens {
                 let limit = view.tokenLimit(self.account, id32, *token).call().await;
                 match limit {
-                    Ok(l) => writeln!(
-                        out,
-                        "{}token           {token} chain {}/{} (spent {}) / config {max}/{budget}",
-                        mark(l.set && l.maxPerOp == *max && l.budget == *budget),
-                        l.maxPerOp,
-                        l.budget,
-                        l.spent
-                    )?,
+                    Ok(l) => {
+                        // x402 is on for a token when its limit holds the token's signing domain (#405):
+                        // the separator is the last word `tokenLimit` returns, the sixth since payee
+                        // lists and the fifth before them; a policy from before x402 returns four
+                        let on_chain = self.token_limit_domain(policy, id32, *token).await?;
+                        let x402 = |d: &B256| if d.is_zero() { "off" } else { "on" };
+                        let other_domain = !on_chain.is_zero() && !domain.is_zero() && on_chain != *domain;
+                        writeln!(
+                            out,
+                            "{}token           {token} chain {} per operation, {} budget (spent {}), x402 {} / config {max} per operation, {budget} budget, x402 {}{}",
+                            mark(l.set && l.maxPerOp == *max && l.budget == *budget && on_chain == *domain),
+                            l.maxPerOp,
+                            l.budget,
+                            l.spent,
+                            x402(&on_chain),
+                            x402(domain),
+                            if other_domain { "  — x402 is on for another signing domain than the token's now" } else { "" }
+                        )?
+                    }
                     Err(_) => writeln!(out, "DIFF token           {token}: this policy version has no token limits")?,
                 }
+            }
+            if !params.tokens.is_empty() {
+                writeln!(out, "      units           a token's amounts are in its smallest units (for a token of 6 decimals, 1000000 is one)")?;
             }
             // the limits per token id: each is a token's limit under the id's key
             let ids = crate::abi::IAgentPolicyIds::new(policy, self.provider.clone());
@@ -1560,7 +1596,7 @@ impl Session {
                 match limit {
                     Ok(l) => writeln!(
                         out,
-                        "{}token id        {token} id {id} chain {}/{} (spent {}) / config {max}/{budget}",
+                        "{}token id        {token} id {id} chain {} per operation, {} budget (spent {}) / config {max} per operation, {budget} budget",
                         mark(l.set && l.maxPerOp == max && l.budget == budget),
                         l.maxPerOp,
                         l.budget,
@@ -2111,6 +2147,10 @@ impl Session {
                 let is_root = root == vid;
                 println!(
                     "recovery:       {v} (installed = {installed}, may take root = {may_take_root}, is root now = {is_root})"
+                );
+                // what the three mean (#405)
+                println!(
+                    "                installed: the module is on the account. may take root: the account allows it the one call that\n                makes it the root, which is how the recovery key replaces a lost owner key. is root now: it has made that call"
                 );
                 // which key that is, to compare with `key show --keyfile <the recovery file>` (issue #115)
                 let k = IP256ValidatorView::new(v, self.provider.clone()).publicKeys(self.account).call().await?;
