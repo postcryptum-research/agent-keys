@@ -135,7 +135,8 @@ tx [`0x785332105fd8085d50e542ff9f677eba964399bbc0d71333ddd71fed03e669bb`](https:
 - An MCP server: `agent-signer mcp` serves the agent's own five tools (the
   account, the mandate, a call, an x402 payment and its reclaim) to an MCP
   client over standard input and output, and none of the owner's. Run on a
-  local chain by its test; not listed in the MCP Registry yet:
+  local chain by its test; listed in the MCP Registry as
+  `io.github.postcryptum-research/agent-keys` since 2026-12-11 (UTC):
   [`docs/MCP_SERVER.md`](MCP_SERVER.md).
 - Releases: `v0.1.0-pre.3` (2026-12-11) is the latest, a pre-release for
   test networks, tagged on the commit the second full internal audit

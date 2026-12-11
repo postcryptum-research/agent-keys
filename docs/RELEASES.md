@@ -146,8 +146,8 @@ that would no longer package fails there.
    approve it. It refuses unless crates.io serves that version of `agent-signer` with the entry's name in
    its README, and then publishes `packaging/mcp-registry/server.json` under
    `io.github.postcryptum-research/agent-keys`, signed in with the run's own identity. `agent-signer`
-   `0.1.0-pre.3` is the first published version that carries the name in its README; the workflow was
-   started for it on 2026-12-11 (UTC).
+   `0.1.0-pre.3` is the first published version that carries the name in its README, and the registry
+   lists the server with it since 2026-12-11 (UTC).
 4. **PyPI.** With a PyPI account (two-factor authentication) and an API token whose scope is the whole
    account (a new project cannot be named in a token before it exists), in each folder under
    `packaging/pypi/`: `uv build`, then `uv publish --token <token>` (done for `agent-signer` and `hw-signer`
