@@ -3,7 +3,7 @@
   "name": "io.github.postcryptum-research/agent-keys",
   "title": "agent-keys",
   "description": "An AI agent's tools on a hardware-held key: calls and x402 payments within its owner's limits",
-  "version": "0.1.0-pre.2",
+  "version": "0.1.0-pre.3",
   "repository": {
     "url": "https://github.com/postcryptum-research/agent-keys",
     "source": "github",
@@ -14,7 +14,7 @@
     {
       "registryType": "cargo",
       "identifier": "agent-signer",
-      "version": "0.1.0-pre.2",
+      "version": "0.1.0-pre.3",
       "transport": { "type": "stdio" },
       "packageArguments": [
         { "type": "positional", "value": "mcp" },

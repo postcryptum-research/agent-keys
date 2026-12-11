@@ -137,12 +137,13 @@ tx [`0x785332105fd8085d50e542ff9f677eba964399bbc0d71333ddd71fed03e669bb`](https:
   client over standard input and output, and none of the owner's. Run on a
   local chain by its test; not listed in the MCP Registry yet:
   [`docs/MCP_SERVER.md`](MCP_SERVER.md).
-- A first release: `v0.1.0-pre.2` (2026-12-08), a pre-release for test
-  networks, tagged on the commit the first full internal audit covered
-  with the fixes of its last finding, re-read by the auditing side:
-  [`docs/releases/v0.1.0-pre.2.md`](releases/v0.1.0-pre.2.md),
-  [`audits/audit5`](../audits/audit5/README.md). What changed since the
-  tag: [`CHANGELOG.md`](../CHANGELOG.md).
+- Releases: `v0.1.0-pre.3` (2026-12-11) is the latest, a pre-release for
+  test networks, tagged on the commit the second full internal audit
+  covered with the fix of its one finding, re-read by the auditing side:
+  [`docs/releases/v0.1.0-pre.3.md`](releases/v0.1.0-pre.3.md),
+  [`audits/audit6`](../audits/audit6/README.md). Before it,
+  `v0.1.0-pre.2` (2026-12-08), after the first such audit. What changed
+  since the tag: [`CHANGELOG.md`](../CHANGELOG.md).
 
 ## Backends
 
