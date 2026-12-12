@@ -8,9 +8,10 @@ import {HybridValidator} from "../src/HybridValidator.sol";
 import {HybridRecoveryValidator} from "../src/HybridRecoveryValidator.sol";
 import {HybridSigner} from "../src/HybridSigner.sol";
 
-/// Deploys the hybrid experiment's modules in the split it measured, for a live run on a test
-/// network (docs/POST_QUANTUM.md): the owner's and the recovery's validators over ML-DSA-65, and
-/// the agent's signer over the hash-based scheme. An experiment's deployment: recorded under the
+/// Deploys the hybrid experiment's modules, for a live run on a test network
+/// (docs/POST_QUANTUM.md): the owner's and the recovery's validators over ML-DSA-65, and the
+/// agent's signer over each scheme: ML-DSA-65, the key a chip holds (the default since
+/// 2026-12-12), and the hash-based scheme, a sealed seed. An experiment's deployment: recorded under the
 /// experiment's name (`deployments/<chainId>.json` of this folder), and installed by no regular
 /// build of a tool; only the CLI's `hybrid-experimental` build reads it.
 ///
@@ -29,6 +30,7 @@ contract DeployHybrid is Script {
         address validator;
         address recoveryValidator;
         address signer;
+        address signerMlDsa65;
     }
 
     function run() external returns (Deployed memory d) {
@@ -42,7 +44,8 @@ contract DeployHybrid is Script {
         vm.serializeAddress(record, "leanSphincsCheck", d.leanSphincsCheck);
         vm.serializeAddress(record, "hybridValidatorMlDsa65", d.validator);
         vm.serializeAddress(record, "hybridRecoveryValidatorMlDsa65", d.recoveryValidator);
-        string memory json = vm.serializeAddress(record, "hybridSignerLeanSphincs", d.signer);
+        vm.serializeAddress(record, "hybridSignerLeanSphincs", d.signer);
+        string memory json = vm.serializeAddress(record, "hybridSignerMlDsa65", d.signerMlDsa65);
         vm.writeJson(json, string.concat("deployments/", vm.toString(block.chainid), ".json"));
     }
 
@@ -66,5 +69,6 @@ contract DeployHybrid is Script {
         d.validator = address(new HybridValidator(mlDsa));
         d.recoveryValidator = address(new HybridRecoveryValidator(mlDsa));
         d.signer = address(new HybridSigner(lean));
+        d.signerMlDsa65 = address(new HybridSigner(mlDsa));
     }
 }

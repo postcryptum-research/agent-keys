@@ -3420,6 +3420,10 @@ fn an_agent_signs_with_two_keys_under_the_hybrid_signer() {
     }
     let why = chain.fails(&["key", "second", "--scheme", "falcon", "--out", &sealed_file]);
     assert!(why.contains("is not one this build knows"), "{why}");
+    // the default is the scheme a chip holds: without `--scheme` the key is ML-DSA-65, made under a label
+    let why = chain.fails(&["key", "second", "--out", &sealed_file]);
+    assert!(why.contains("an `mldsa65` key is made by the Secure Enclave under a label"), "{why}");
+    assert!(!Path::new(&sealed_file).exists(), "nothing was written");
 
     // the owner's one operation: the P-256 permission out, the pair in. The module installs
     // the pair only with the second key's signature of its own install digest, so this also
@@ -4900,6 +4904,75 @@ fn the_owners_ml_dsa_key_in_the_enclave_moves_the_account() {
     for label in labels.iter().chain([&new_label]) {
         std::fs::remove_file(dir.join(format!("{label}.mldsa65"))).unwrap();
     }
+}
+
+/// The agent's second key in the chip, the default since 2026-12-12: `key second` with no
+/// scheme has the Secure Enclave make an ML-DSA-65 key, the owner installs the agent's pair
+/// with `HybridSigner` over `MlDsa65Check`, and the agent's operations carry both signatures,
+/// the second made inside the enclave. The P-256 key alone is refused. Ordinary use only: a
+/// fresh key, used and then deleted.
+///
+/// Run on a Mac with a Secure Enclave and macOS 26, unlocked:
+/// `cargo test -p agent-signer --features insecure-software-keys,hybrid-experimental,secure-enclave --test anvil_cli the_agents_ml_dsa -- --ignored`
+#[cfg(all(feature = "hybrid-experimental", feature = "secure-enclave", target_os = "macos"))]
+#[test]
+#[ignore = "requires an Apple Secure Enclave with ML-DSA (macOS 26), unlocked"]
+fn the_agents_ml_dsa_key_in_the_enclave_signs_its_operations() {
+    let chain = chain_or_skip!("hybrid-agent-mldsa");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let fixture: Value = serde_json::from_str(
+        &std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/hybrid-code.json")).unwrap(),
+    )
+    .unwrap();
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    // the verifier as the experiment carries it, at an address of its own; the check asks it
+    let verifier = "0x000000000000000000000000000000000000d5a6";
+    let runtime = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../experimental/hybrid/third_party/eth-act-ml-dsa-fv/MlDsaOpt/65/opt.hex"),
+    )
+    .unwrap();
+    chain.rpc("anvil_setCode", json!([verifier, format!("0x{}", runtime.trim().trim_start_matches("0x"))]));
+    let mut code = hex::decode(fixture["mlDsa65CheckInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap();
+    code.extend(verifier.parse::<Address>().unwrap().abi_encode());
+    let mldsa = chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string();
+    hybrid_modules(&chain, &fixture, &mldsa, "MlDsa65");
+
+    // no `--scheme`: the default is the key the enclave holds
+    let label = format!("agent-keys-test-agent-{}", std::process::id());
+    let made = chain.ok(&["key", "second", "--label", &label]);
+    assert!(made.contains("ML-DSA-65, 1952 bytes"), "{made}");
+    let config = |name: &str, second: Option<Value>| {
+        let path = chain.config(
+            name,
+            &Cfg { permission: "0x68796231", account: Some(account.clone()), ..base_cfg(&owner, &agent, &counter, until) },
+        );
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        if let Some(second) = second {
+            v["secondKey"] = second;
+        }
+        std::fs::write(&path, v.to_string()).unwrap();
+        path
+    };
+    let cfg = config("agent-mldsa.json", Some(json!({"scheme": "mldsa65", "secureEnclave": label})));
+
+    // the owner moves the agent to its pair; the module installs it only with the enclave's
+    // signature of its install digest
+    chain.ok(&["permission", "rotate", "--agent", &cfg, "--old-id", "0x74657331"]);
+    let before = chain.counter();
+    chain.ok(&["demo", "--agent", &cfg]);
+    assert_eq!(chain.counter(), before + U256::from(1));
+    // the P-256 key alone, as the config of a permission without a second key signs: refused
+    let alone = config("alone.json", None);
+    chain.fails(&["demo", "--agent", &alone]);
+    assert_eq!(chain.counter(), before + U256::from(1));
+
+    // the run's key is deleted: its file is its only handle
+    let dir = std::env::var_os("TPM_SIGN_ENCLAVE_DIR").map(std::path::PathBuf::from).unwrap_or_else(|| {
+        std::path::PathBuf::from(std::env::var_os("HOME").unwrap()).join("Library/Application Support/tpm_sign/enclave")
+    });
+    std::fs::remove_file(dir.join(format!("{label}.mldsa65"))).unwrap();
 }
 
 /// The same with the second key sealed to this machine's Secure Enclave: `key second` makes
