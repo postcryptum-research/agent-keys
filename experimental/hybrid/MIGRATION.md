@@ -335,6 +335,23 @@ A pair is two keys, and two keys are two ways to lose access.
   can take the account back again `[V: the_recovery_pair_takes_the_account_back]`.
 - **The recovery is itself a pair.** Both of its halves are needed.
 - **The agent's pair lost:** the owner rotates the permission, as today.
+- **The agent's second key replaced alone,** after an incident on the
+  agent's machine or on a schedule the owner keeps: the owner rotates the
+  permission onto itself, `permission rotate --old-id <the config's own
+  id>`, with the new second key in the config. The id, the mandate, its
+  guardian and what it has spent go on, and the old second key signs
+  nothing more `[V 2026-12-12,
+  an_agent_signs_with_two_keys_under_the_hybrid_signer]`. It is one owner
+  operation: with the owner's pair on ML-DSA-65, about 4.4 million gas (the
+  agent's move in the live run, `[V 2026-12-07]`).
+  - **When a hash-based seed needs it:** after anyone else ran on the
+    agent's machine, since the seed is in memory while it signs and the
+    enclave opens its file for any process of the user; and when a copy of
+    its file may have left the machine, since the seal rests on P-256.
+  - **An ML-DSA-65 key in the enclave** never leaves it, so removing the
+    intruder is enough for it, as for the P-256 key.
+  - **The old key's handle is a file:** the sealed file, or the enclave's
+    key file under its label. Delete it once the rotation is in.
 
 ## What this does not do
 
