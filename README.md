@@ -2,8 +2,13 @@
 
 **Generated in the chip. Seen by no one. Bound by the owner.**
 
-No seed phrase and no file: each agent's key is generated inside its own chip and works nowhere else. The
-agent spends only within the limits its owner sets, enforced on chain.
+Every AI agent needs a key to pay. A key that software can read, whether in a file, an environment variable
+or the agent's own memory, can be copied by anything that reaches it and used without limit by whoever
+steers the agent.
+
+agent-keys removes both risks. No seed phrase and no file: each agent's key is generated inside its own chip
+and works nowhere else, so there is nothing to copy. The agent spends only within the limits its owner sets,
+enforced on chain, so whoever steers it can go no further.
 
 [![license: MIT and Apache-2.0](https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-blue)](#license)
 [![secret scan](https://github.com/postcryptum-research/agent-keys/actions/workflows/gitleaks.yml/badge.svg)](https://github.com/postcryptum-research/agent-keys/actions/workflows/gitleaks.yml)
