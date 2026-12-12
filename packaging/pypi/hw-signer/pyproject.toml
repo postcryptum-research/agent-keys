@@ -4,7 +4,7 @@ build-backend = "uv_build"
 
 [project]
 name = "hw-signer"
-version = "0.0.1"
+version = "0.0.2"
 description = "Not a Python package: hw-signer, P-256 signing with a key held in hardware (TPM, Secure Enclave, YubiKey), is a Rust crate of agent-keys, published on crates.io. This only says where to get it."
 readme = "README.md"
 license = "MIT"
