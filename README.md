@@ -2,8 +2,9 @@
 
 **Generated in the chip. Seen by no one. Bound by the owner.**
 
-An AI agent that pays needs a key, and a key kept in a file can be copied by anything that reads the file
-and used without limit by whoever steers the agent.
+Every AI agent needs a key to pay. A key that software can read, whether in a file, an environment variable
+or the agent's own memory, can be copied by anything that reaches it and used without limit by whoever
+steers the agent.
 
 No seed phrase and no file: each agent's key is generated inside its own chip and works nowhere else. The
 agent spends only within the limits its owner sets, enforced on chain.
