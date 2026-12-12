@@ -133,7 +133,7 @@ public func tpmse_sign(
 // the host keeps is the two keys' blobs, the two encapsulated keys and the
 // ciphertext. ML-KEM in the enclave is in CryptoKit from macOS 26.
 //
-// Files sealed before 2026-12-13 (version 1) were sealed to the P-256 key
+// Files sealed before 2026-12-12 (version 1) were sealed to the P-256 key
 // alone, in HPKE's base mode; `tpmse_unseal` still opens them.
 
 private let sealInfo = Data("agent-keys sealed secret v1".utf8)
@@ -237,7 +237,7 @@ public func tpmse_unseal2(
     }
 }
 
-/// Open a file of version 1, sealed before 2026-12-13 to the P-256 key
+/// Open a file of version 1, sealed before 2026-12-12 to the P-256 key
 /// alone: the enclave does the key agreement with the key in `blob`, and the
 /// secret is written to `plain`.
 @_cdecl("tpmse_unseal")

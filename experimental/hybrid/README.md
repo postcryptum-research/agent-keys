@@ -355,10 +355,10 @@ seed is a secret of the program, in one of two places:
   HKDF-SHA256, AES-256-GCM, the pre-shared key the secret ML-KEM-768
   encapsulates to the second key; macOS 26 or later), and writes the file,
   mode 0600, never over another. A break of P-256 alone does not open a
-  copy of the file, nor a break of ML-KEM alone `[V 2026-12-13,
+  copy of the file, nor a break of ML-KEM alone `[V 2026-12-12,
   a_sealed_second_key_signs_an_agents_operations, run on an Apple M1,
   macOS 27.2.1; the property is by construction of the PSK mode, and is not
-  tested by damaging a key]`. A file sealed before 2026-12-13 to the P-256
+  tested by damaging a key]`. A file sealed before 2026-12-12 to the P-256
   key alone (version 1 of the file) still opens, so that its key can be
   replaced (`MIGRATION.md`, "Losing a key"). It prints the second key's public key and the
   line for the config. To sign, the CLI has the enclave open the file; the

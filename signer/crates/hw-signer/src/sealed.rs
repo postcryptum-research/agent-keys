@@ -8,7 +8,7 @@
 //! version 1: "AKSE" | 1 | u16 length | P-256 key blob | u16 length | encapsulated key | ciphertext
 //! ```
 //!
-//! Version 2 is what is sealed since 2026-12-13: opening it needs both keys,
+//! Version 2 is what is sealed since 2026-12-12: opening it needs both keys,
 //! so a break of P-256 alone does not open a copy of the file. Version 1,
 //! sealed to the P-256 key alone, is still read, so that a file made before
 //! opens and its key can be replaced.
@@ -28,6 +28,10 @@ const VERSION_P256_ALONE: u8 = 1;
 /// The largest sealed file accepted: two key blobs, two encapsulated keys and
 /// a secret of a few dozen bytes come to about three thousand.
 pub const MAX_SEALED: usize = 8192;
+/// HPKE's encapsulated key over P-256: an uncompressed point. Both versions.
+pub const P256_ENCAPSULATED_BYTES: usize = 65;
+/// An ML-KEM-768 ciphertext (FIPS 203). Version 2.
+pub const MLKEM768_CIPHERTEXT_BYTES: usize = 1088;
 
 /// The ML-KEM half of a version 2 file.
 #[derive(Debug, PartialEq, Eq)]
@@ -51,6 +55,9 @@ pub fn encode(blob: &[u8], kem_blob: &[u8], encapsulated: &[u8], kem_encapsulate
     let mut out = Vec::new();
     out.extend_from_slice(MAGIC);
     out.push(VERSION);
+    if encapsulated.len() != P256_ENCAPSULATED_BYTES || kem_encapsulated.len() != MLKEM768_CIPHERTEXT_BYTES {
+        return None;
+    }
     for part in [blob, kem_blob, encapsulated, kem_encapsulated] {
         if part.is_empty() {
             return None;
@@ -103,6 +110,18 @@ pub fn parts(file: &[u8]) -> Result<Parts<'_>, String> {
         }
         other => return Err(format!("it is of version {other}, which this build does not read")),
     };
+    // the two encapsulated keys go into system code as they are: held to their one length here
+    if encapsulated.len() != P256_ENCAPSULATED_BYTES {
+        return Err(format!("its encapsulated key is {} bytes, not the {P256_ENCAPSULATED_BYTES} of a P-256 point", encapsulated.len()));
+    }
+    if let Some(k) = &kem {
+        if k.encapsulated.len() != MLKEM768_CIPHERTEXT_BYTES {
+            return Err(format!(
+                "its ML-KEM ciphertext is {} bytes, not the {MLKEM768_CIPHERTEXT_BYTES} of ML-KEM-768",
+                k.encapsulated.len()
+            ));
+        }
+    }
     if ciphertext.is_empty() {
         return Err("it holds no ciphertext".into());
     }

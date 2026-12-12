@@ -192,7 +192,7 @@ pub fn seal(secret: &[u8]) -> Result<Vec<u8>, SignerError> {
 }
 
 /// Opens a file `seal` made, or a file of version 1 sealed before
-/// 2026-12-13 to the P-256 key alone. The file and the key blobs in it are
+/// 2026-12-12 to the P-256 key alone. The file and the key blobs in it are
 /// checked before anything reaches the enclave. The secret comes back in a
 /// buffer that is wiped when it is dropped.
 #[cfg(feature = "seal")]

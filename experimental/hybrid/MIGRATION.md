@@ -342,8 +342,9 @@ A pair is two keys, and two keys are two ways to lose access.
   guardian and what it has spent go on, and the old second key signs
   nothing more `[V 2026-12-12,
   an_agent_signs_with_two_keys_under_the_hybrid_signer]`. It is one owner
-  operation: with the owner's pair on ML-DSA-65, about 4.4 million gas (the
-  agent's move in the live run, `[V 2026-12-07]`).
+  operation: with the owner's pair on ML-DSA-65, 4,392,882 gas on Base
+  Sepolia and 4,562,118 on Arc testnet (the agent's move in the two live
+  runs, `[V 2026-12-07, deployments/README.md]`).
   - **When a hash-based seed needs it:** after anyone else ran on the
     agent's machine, since the seed is in memory while it signs and the
     enclave opens its file for any process of the user; and when a copy of

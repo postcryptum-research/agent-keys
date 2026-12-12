@@ -1,10 +1,10 @@
 //! The container of a sealed secret (`hw_signer::sealed`): what `encode`
 //! writes, `parts` reads back, a file of version 1 (sealed to the P-256 key
-//! alone, before 2026-12-13) is still read, and a file that is anything else
+//! alone, before 2026-12-12) is still read, and a file that is anything else
 //! is refused with its reason before any system code sees it.
 #![cfg(feature = "seal")]
 
-use hw_signer::sealed::{encode, parts, KemParts, Parts, MAX_SEALED};
+use hw_signer::sealed::{encode, parts, KemParts, Parts, MAX_SEALED, MLKEM768_CIPHERTEXT_BYTES, P256_ENCAPSULATED_BYTES};
 
 /// The sizes of a real file's parts on macOS 27.2.1: the P-256 key's blob, the ML-KEM-768
 /// key's blob, HPKE's encapsulated key, ML-KEM's ciphertext, and a 32-byte seed sealed.
@@ -29,6 +29,40 @@ fn a_container_reads_back_as_its_five_parts() {
     assert!(encode(&blob, &kem_blob, &enc, &[], &ct).is_none());
     assert!(encode(&blob, &kem_blob, &enc, &kem_enc, &[]).is_none());
     assert!(encode(&blob, &kem_blob, &enc, &kem_enc, &vec![0u8; MAX_SEALED]).is_none());
+    // the encapsulated keys at any other length than their one
+    assert!(encode(&blob, &kem_blob, &enc[1..], &kem_enc, &ct).is_none());
+    assert!(encode(&blob, &kem_blob, &enc, &kem_enc[1..], &ct).is_none());
+}
+
+/// The file with its encapsulated keys at the given lengths, the rest as in a real one.
+fn with_lengths(version: u8, enc: usize, kem_enc: usize) -> Vec<u8> {
+    let (blob, kem_blob, ct) = (vec![0xb1u8; 284], vec![0xb2u8; 1449], vec![0xc3u8; 48]);
+    let mut file = b"AKSE".to_vec();
+    file.push(version);
+    let parts: Vec<Vec<u8>> =
+        if version == 2 { vec![blob, kem_blob, vec![0xe1; enc], vec![0xe2; kem_enc]] } else { vec![blob, vec![0xe1; enc]] };
+    for part in &parts {
+        file.extend_from_slice(&u16::try_from(part.len()).unwrap().to_be_bytes());
+        file.extend_from_slice(part);
+    }
+    file.extend_from_slice(&ct);
+    file
+}
+
+#[test]
+fn an_encapsulated_key_of_another_length_never_reaches_the_enclave() {
+    assert!(parts(&with_lengths(2, P256_ENCAPSULATED_BYTES, MLKEM768_CIPHERTEXT_BYTES)).is_ok());
+    assert!(parts(&with_lengths(1, P256_ENCAPSULATED_BYTES, 0)).is_ok());
+    for (version, enc, kem_enc, why) in [
+        (2, 64, MLKEM768_CIPHERTEXT_BYTES, "encapsulated key is 64 bytes, not the 65"),
+        (2, 66, MLKEM768_CIPHERTEXT_BYTES, "encapsulated key is 66 bytes"),
+        (2, P256_ENCAPSULATED_BYTES, 1087, "ML-KEM ciphertext is 1087 bytes, not the 1088"),
+        (2, P256_ENCAPSULATED_BYTES, 1568, "ML-KEM ciphertext is 1568 bytes"),
+        (1, 33, 0, "encapsulated key is 33 bytes"),
+    ] {
+        let said = parts(&with_lengths(version, enc, kem_enc)).unwrap_err();
+        assert!(said.contains(why), "{said}");
+    }
 }
 
 #[test]
@@ -71,9 +105,8 @@ fn a_file_that_is_not_a_container_is_refused_with_its_reason() {
     let mut long = file.clone();
     long[5] = 0xff;
     refused(&long, "longer than the file");
-    // a file of version 2 read as version 1 is not mistaken for one: its version byte decides
+    // a file of version 2 relabelled as version 1 is refused: its second part is no encapsulated key
     let mut relabelled = file.clone();
     relabelled[4] = 1;
-    let read = parts(&relabelled).unwrap();
-    assert!(read.kem.is_none() && read.blob == blob.as_slice() && read.encapsulated == kem_blob.as_slice());
+    refused(&relabelled, "encapsulated key is 1449 bytes");
 }
