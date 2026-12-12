@@ -77,51 +77,6 @@ fn reports_success(settlement: &Option<Value>) -> bool {
 const SETTLEMENT_REREADS: usize = 4;
 const SETTLEMENT_REREAD_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// How often a payment the server refused is sent again, and after how long
-/// (#435). A facilitator simulates the settlement on its own node, and the
-/// account vouches for a payment only once its registration is on chain: a
-/// node a block behind the registration answers "invalid signature" for a
-/// payment that is valid a moment later. The same signed authorization is
-/// sent, never a second one, so it can settle once at most (the token's
-/// nonce).
-const PAYMENT_RESENDS: usize = 2;
-const PAYMENT_RESEND_AFTER: std::time::Duration = std::time::Duration::from_secs(2);
-
-/// Whether a `402` answered to the paid request leaves the signed terms
-/// standing, so that the same payment may be sent again (#435). Two answers
-/// do:
-/// - a fresh `PAYMENT-REQUIRED` with an option of the accepted one's scheme,
-///   network, token, payee and amount (`amount` is version 2's field, the
-///   only version this CLI pays);
-/// - no `PAYMENT-REQUIRED` at all and a `PAYMENT-RESPONSE` with `success`
-///   the boolean `false`, naming this account as the payer where it names
-///   one: what the standard server library sends when the facilitator's
-///   settlement failed. No new terms were asked, so the old ones stand.
-///
-/// A fresh `PAYMENT-REQUIRED` with other terms, or neither header, is not a
-/// reason to send the same payment again.
-fn terms_stand(required: Option<&Value>, settlement: Option<&Value>, accepted: &Value, account: Address) -> bool {
-    let same = |offer: &Value| {
-        ["scheme", "network", "asset", "payTo", "amount"].iter().all(|key| {
-            match (offer.get(*key).and_then(Value::as_str), accepted.get(*key).and_then(Value::as_str)) {
-                (Some(theirs), Some(ours)) => theirs.eq_ignore_ascii_case(ours),
-                _ => false,
-            }
-        })
-    };
-    match (required, settlement) {
-        (Some(required), _) => required.get("accepts").and_then(Value::as_array).is_some_and(|offers| offers.iter().any(same)),
-        (None, Some(settlement)) => {
-            let ours = match settlement.get("payer") {
-                None | Some(Value::Null) => true,
-                Some(payer) => payer.as_str().and_then(|p| p.parse::<Address>().ok()) == Some(account),
-            };
-            settlement.get("success") == Some(&Value::Bool(false)) && ours
-        }
-        (None, None) => false,
-    }
-}
-
 /// What a paid request ended with.
 pub struct Paid {
     pub status: u16,
@@ -137,9 +92,6 @@ pub struct Paid {
     /// answer (`authorizationState`): `Some(true)` used, `Some(false)` not
     /// used, `None` when there was nothing to ask or the token did not answer.
     pub at_token: Option<bool>,
-    /// How many times the same payment was sent again after the server
-    /// refused it while the token showed it unused (#435).
-    pub sent_again: usize,
 }
 
 impl Paid {
@@ -176,6 +128,33 @@ impl Paid {
     /// there is nothing to reclaim.
     pub fn paid_unreported(&self) -> Option<&Authorization> {
         (self.at_token == Some(true) && !self.reported_settled()).then_some(self.authorization.as_ref()).flatten()
+    }
+
+    /// What to say when the server refused the payment as a bad signature
+    /// (#435): an `errorReason` that names the signature, in a settlement not
+    /// reported successful, for a payment the token does not show as used.
+    /// The signature was not sent unless the account itself accepted it
+    /// (`x402_sign` asks `isValidSignature` first), so the refusal is likely
+    /// the settlement's: a token asks the account through a call that needs
+    /// more gas than a plain key's check, and a facilitator that settles with
+    /// a fixed gas limit, or on a node that has not seen the registration,
+    /// reports the failed call as an invalid signature. Found on Base Sepolia
+    /// on 2026-12-12: the same call passed with the node's gas and failed,
+    /// with the facilitator's words, at 100,000.
+    pub fn signature_refused(&self) -> Option<&'static str> {
+        let names_signature = self
+            .settlement
+            .as_ref()
+            .and_then(|s| s.get("errorReason"))
+            .and_then(Value::as_str)
+            .is_some_and(|reason| reason.to_ascii_lowercase().contains("signature"));
+        (self.authorization.is_some() && self.at_token != Some(true) && !self.reported_settled() && names_signature).then_some(
+            "the server refused the signature, and this account accepted the same signature when it was asked as a token asks \
+             (`isValidSignature`) before the payment was sent. A smart account's check needs more gas than a plain key's: a \
+             facilitator that settles with a fixed gas limit, or on a node that has not seen the registration yet, reports \
+             it as an invalid signature. The fault is likely in the settlement, not in the signature; another facilitator \
+             may settle the same kind of payment",
+        )
     }
 }
 
@@ -320,7 +299,7 @@ impl Session {
         if first.status().as_u16() != 402 {
             let status = first.status().as_u16();
             let (body, body_cut) = body(first, body_cap).await.with_context(|| format!("GET {url}"))?;
-            return Ok(Paid { status, body, body_cut, settlement: None, authorization: None, registered: None, at_token: None, sent_again: 0 });
+            return Ok(Paid { status, body, body_cut, settlement: None, authorization: None, registered: None, at_token: None });
         }
         // v2 carries the requirements in a header; v1 servers in the body.
         let required = match header_json(&first, "PAYMENT-REQUIRED")? {
@@ -429,44 +408,22 @@ impl Session {
                 inc.tx, auth.valid_before
             )
         };
-        let token = IEip3009Token::new(auth.token, self.provider.clone());
-        let mut sent_again = 0usize;
-        let (status, settlement, body, body_cut) = loop {
-            let resp = http.get(url).header("PAYMENT-SIGNATURE", header.as_str()).send().await.with_context(paying)?;
-            let status = resp.status().as_u16();
-            // a header that does not decode is no settlement: the error says what is registered (#417)
-            let settlement = header_json(&resp, "PAYMENT-RESPONSE").with_context(paying)?;
-            // refused: the server says why, and what it asks for now, in a fresh PAYMENT-REQUIRED
-            let asked_again = if status == 402 { header_json(&resp, "PAYMENT-REQUIRED").with_context(paying)? } else { None };
-            if let Some(why) = asked_again.as_ref().and_then(|v| v.get("error")) {
+        let resp = http.get(url).header("PAYMENT-SIGNATURE", header).send().await.with_context(paying)?;
+        let status = resp.status().as_u16();
+        // a header that does not decode is no settlement: the error says what is registered (#417)
+        let settlement = header_json(&resp, "PAYMENT-RESPONSE").with_context(paying)?;
+        if status == 402 {
+            // refused: the server says why in a fresh PAYMENT-REQUIRED
+            if let Some(why) = header_json(&resp, "PAYMENT-REQUIRED")?.as_ref().and_then(|v| v.get("error")) {
                 eprintln!("refused:        {why}");
             }
-            let (text, body_cut) = body(resp, body_cap).await.with_context(paying)?;
-            // Sent again (#435) only when all of this holds: the server refused; the signed terms
-            // stand; the authorization has time left, by the chain's clock as the token judges it
-            // (this machine's where the chain does not answer); and the token says it is unused.
-            // It is the same authorization, so it cannot be paid twice.
-            let again = status == 402
-                && sent_again < PAYMENT_RESENDS
-                && terms_stand(asked_again.as_ref(), settlement.as_ref(), &accepted, self.account)
-                && U256::from(self.chain_time().await.unwrap_or_else(|_| now()).saturating_add(PAYMENT_RESEND_AFTER.as_secs()))
-                    < auth.valid_before
-                && token.authorizationState(self.account, auth.nonce).call().await.ok() == Some(false);
-            if !again {
-                break (status, settlement, text, body_cut);
-            }
-            sent_again = sent_again.saturating_add(1);
-            eprintln!(
-                "sent again:     the server refused the payment while the token shows it unused; the same payment is sent \
-                 once more in {} s (a facilitator whose node has not seen the registration's block yet refuses it so)",
-                PAYMENT_RESEND_AFTER.as_secs()
-            );
-            tokio::time::sleep(PAYMENT_RESEND_AFTER).await;
-        };
+        }
+        let (body, body_cut) = body(resp, body_cap).await.with_context(paying)?;
         // The header is the server's word. Whether the payment took place is the token's to say
         // (#405, #417). A token that does not answer leaves it unknown, and the request's result
         // stands either way. "Used" is final. With a success reported and not yet shown, the token
         // is asked again for a bounded time before anything is concluded.
+        let token = IEip3009Token::new(auth.token, self.provider.clone());
         let mut at_token = token.authorizationState(self.account, auth.nonce).call().await.ok();
         if reports_success(&settlement) {
             for _ in 0..SETTLEMENT_REREADS {
@@ -479,7 +436,7 @@ impl Session {
                 }
             }
         }
-        Ok(Paid { status, body, body_cut, settlement, authorization: Some(auth), registered: Some(inc), at_token, sent_again })
+        Ok(Paid { status, body, body_cut, settlement, authorization: Some(auth), registered: Some(inc), at_token })
     }
 
     /// The agent's ERC-1271 signature for `auth`, checked on-chain the way
@@ -678,38 +635,24 @@ mod tests {
     use super::*;
     use std::cell::RefCell;
 
-    /// #435: the same payment is sent again only where the signed terms stand
+    /// #435: a refusal that names the signature gets the note; nothing else does
     #[test]
-    fn a_second_402_must_leave_the_terms_standing() {
-        let account = Address::repeat_byte(7);
-        let accepted = json!({"scheme": "exact", "network": "eip155:1", "asset": "0xAbC0000000000000000000000000000000000001",
-                              "payTo": "0x0000000000000000000000000000000000000002", "amount": "100"});
-        let with = |key: &str, value: &str| {
-            let mut offer = accepted.clone();
-            offer[key] = json!(value);
-            json!({"accepts": [offer]})
-        };
-        let stand = |required: Option<Value>, settlement: Option<Value>| terms_stand(required.as_ref(), settlement.as_ref(), &accepted, account);
-        // a fresh PAYMENT-REQUIRED: the same terms, an address in another case, and among other offers
-        assert!(stand(Some(json!({"accepts": [accepted]})), None));
-        assert!(stand(Some(with("asset", "0xabc0000000000000000000000000000000000001")), None));
-        assert!(stand(Some(json!({"accepts": [with("amount", "1")["accepts"][0], accepted]})), None));
-        // other terms, or an empty one: not resent, whatever the settlement header says
-        let failed = json!({"success": false, "errorReason": "invalid_exact_evm_signature"});
-        for (key, value) in [("amount", "101"), ("payTo", "0x0000000000000000000000000000000000000003"),
-                             ("asset", "0x0000000000000000000000000000000000000004"), ("network", "eip155:2"), ("scheme", "upto")] {
-            assert!(!stand(Some(with(key, value)), None) && !stand(Some(with(key, value)), Some(failed.clone())), "{key}");
-        }
-        assert!(!stand(Some(json!({})), Some(failed.clone())) && !stand(Some(json!({"accepts": []})), None));
-        // no PAYMENT-REQUIRED: a failed settlement leaves the terms standing, for this account's payment
-        assert!(stand(None, Some(failed.clone())));
-        assert!(stand(None, Some(json!({"success": false, "payer": account.to_string().to_lowercase()}))));
-        assert!(stand(None, Some(json!({"success": false, "payer": null}))));
-        assert!(!stand(None, Some(json!({"success": false, "payer": Address::repeat_byte(8).to_string()}))));
-        assert!(!stand(None, Some(json!({"success": false, "payer": 7}))));
-        // neither header, a success, or `success` that is not the boolean false
-        assert!(!stand(None, None) && !stand(None, Some(json!({"success": true}))));
-        assert!(!stand(None, Some(json!({}))) && !stand(None, Some(json!({"success": "false"}))));
+    fn a_refused_signature_is_said_to_be_the_settlements() {
+        let refused = |reason: Value| Some(json!({"success": false, "errorReason": reason}));
+        assert!(paid(refused(json!("invalid_exact_evm_signature")), Some(false)).signature_refused().is_some());
+        assert!(paid(refused(json!("Invalid Signature")), None).signature_refused().is_some());
+        // another reason, none, or one that is no string
+        assert!(paid(refused(json!("insufficient_funds")), Some(false)).signature_refused().is_none());
+        assert!(paid(Some(json!({"success": false})), Some(false)).signature_refused().is_none());
+        assert!(paid(refused(json!(["signature"])), Some(false)).signature_refused().is_none());
+        assert!(paid(None, Some(false)).signature_refused().is_none());
+        // paid after all, by the token's word or the server's
+        assert!(paid(refused(json!("invalid_exact_evm_signature")), Some(true)).signature_refused().is_none());
+        assert!(paid(Some(json!({"success": true, "errorReason": "invalid_exact_evm_signature"})), Some(false)).signature_refused().is_none());
+        // nothing registered
+        let mut free = paid(refused(json!("invalid_exact_evm_signature")), Some(false));
+        free.authorization = None;
+        assert!(free.signature_refused().is_none());
     }
 
     fn paid(settlement: Option<Value>, at_token: Option<bool>) -> Paid {
@@ -721,7 +664,7 @@ mod tests {
             valid_before: U256::from(1_000u64),
             nonce: B256::repeat_byte(3),
         });
-        Paid { status: 200, body: String::new(), body_cut: false, settlement, authorization, registered: None, at_token, sent_again: 0 }
+        Paid { status: 200, body: String::new(), body_cut: false, settlement, authorization, registered: None, at_token }
     }
 
     /// #405, #417: the token decides; the server's header only words the line,
