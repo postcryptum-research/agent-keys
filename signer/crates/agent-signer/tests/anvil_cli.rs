@@ -97,6 +97,11 @@ struct Chain {
     dir: PathBuf,
     code: Value,
     test: String,
+    /// The node keeps only recent state (`--prune-history`): its early
+    /// operations cannot be replayed on the state before them, so it writes
+    /// no validation traces. Its operations are of the kinds the other tests
+    /// trace.
+    pruned: bool,
 }
 
 /// Two contracts that pass their calldata on, the first to the second and
@@ -125,6 +130,9 @@ impl Chain {
     /// files of an earlier run are not removed.
     fn write_validation_traces(&self) {
         let (Ok(tracer), Ok(out)) = (std::env::var("ERC7562_TRACER"), std::env::var("ERC7562_TRACE_DIR")) else { return };
+        if self.pruned {
+            return;
+        }
         let tracer = std::fs::read_to_string(tracer).expect("ERC7562_TRACER");
         std::fs::create_dir_all(&out).unwrap();
         let entry_point = self.addr("entryPoint").to_lowercase();
@@ -265,6 +273,12 @@ fn http_stub(answer: impl Fn(&str) -> Option<String> + Send + 'static) -> String
 impl Chain {
     /// None when `anvil` is not installed.
     fn start(test: &str) -> Option<Chain> {
+        Self::start_with(test, &[])
+    }
+
+    /// The same, with more arguments for anvil (`--prune-history`, for a node
+    /// that keeps only recent state).
+    fn start_with(test: &str, more: &[&str]) -> Option<Chain> {
         let port = free_port();
         // Base has the RIP-7212 P-256 precompile; give anvil the same, so P-256
         // costs what it costs there (~3.5k gas, not the Solidity verifier's
@@ -275,6 +289,7 @@ impl Chain {
             let mut child = Command::new("anvil")
                 .args(["--port", &port.to_string(), "--silent"])
                 .args(extra)
+                .args(more)
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .spawn()
@@ -292,7 +307,8 @@ impl Chain {
             &std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/chain-code.json")).unwrap(),
         )
         .unwrap();
-        let chain = Chain { anvil, url: format!("http://127.0.0.1:{port}"), dir, code, test: test.to_string() };
+        let pruned = more.contains(&"--prune-history");
+        let chain = Chain { anvil, url: format!("http://127.0.0.1:{port}"), dir, code, test: test.to_string(), pruned };
         let started = Instant::now();
         while TcpStream::connect(format!("127.0.0.1:{port}")).is_err() {
             assert!(started.elapsed() < Duration::from_secs(20), "anvil did not start");
@@ -578,6 +594,15 @@ impl Chain {
 }
 
 macro_rules! chain_or_skip {
+    ($name:expr, $more:expr) => {
+        match Chain::start_with($name, $more) {
+            Some(c) => c,
+            None => {
+                eprintln!("skipping: anvil (Foundry) is not on PATH");
+                return;
+            }
+        }
+    };
     ($name:expr) => {
         match Chain::start($name) {
             Some(c) => c,
@@ -8660,3 +8685,45 @@ fn the_mcp_server_serves_the_agents_tools_and_no_other() {
     // the URL was in the error, so the check above checked something
     assert!(failed.contains("<redacted>"), "{failed}");
 }
+
+/// #405: `permission show --installed` on a node that keeps only recent state, as
+/// many public RPCs do. The install's block is found from blocks near the latest,
+/// by steps back that double, so a recent install is read there; an install from
+/// before the state the node keeps is an error that names `--from-block`, which
+/// reads the policy's logs instead.
+#[test]
+fn installed_on_a_node_that_keeps_only_recent_state() {
+    let chain = chain_or_skip!("recent-state", &["--prune-history", "200"]);
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let cfg = chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until));
+    let account = chain.deploy(&cfg);
+    // far past the 200 states the node keeps: the first permission's install is gone from its state
+    chain.rpc("anvil_mine", json!(["0x1388"]));
+    let later = chain.config(
+        "later.json",
+        &Cfg { permission: "0x6c617465", account: Some(account.clone()), ..base_cfg(&owner, &agent, &counter, until) },
+    );
+    chain.ok(&["permission", "add", "--agent", &later]);
+    // 150 blocks: the steps back reach 127 blocks in force, and the next, 255 back, is past what
+    // the node keeps; the search halves back from there, inside the 200 it keeps
+    chain.rpc("anvil_mine", json!(["0x96"]));
+
+    // the recent install: found from recent blocks, and its entry read back
+    let shown = chain.ok(&["permission", "show", "--agent", &later, "--installed", "--check"]).to_lowercase();
+    let (_, list) = shown.split_once("installed:      by the transaction 0x").expect(&shown);
+    assert!(list.contains(&format!("  ok allow           {counter} {INCREMENT}\n").to_lowercase()), "{shown}");
+    assert!(list.contains("which puts the install in block"), "{shown}");
+
+    // the install made with the account, from before the state the node keeps: refused, with the way round
+    let old = chain.config("old.json", &Cfg { account: Some(account.clone()), ..base_cfg(&owner, &agent, &counter, until) });
+    let refused = chain.fails(&["permission", "show", "--agent", &old, "--installed"]);
+    assert!(refused.contains("--from-block") && !refused.contains("installed:      by"), "{refused}");
+    // `--from-block` reads the logs, which the node keeps
+    let logged = chain.ok(&["permission", "show", "--agent", &old, "--installed", "--check", "--from-block", "0"]).to_lowercase();
+    let (_, list) = logged.split_once("installed:      by the transaction 0x").expect(&logged);
+    assert!(list.contains(&format!("  ok allow           {counter} {INCREMENT}\n").to_lowercase()), "{logged}");
+    assert!(logged.contains("rests on the rpc: its logs for the blocks 0.."), "{logged}");
+}
+
