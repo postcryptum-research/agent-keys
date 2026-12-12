@@ -444,9 +444,6 @@ fn on_this_machine(url: &reqwest::Url) -> Option<String> {
     })
 }
 
-/// What a node says its client is (`web3_clientVersion`), as a line can
-/// carry it: the node's text is not ours, so only printable ASCII is kept
-/// and at most 80 characters of it. `None` when nothing is left.
 /// A chain's id with its name, for the chains `contracts/deployments/` holds
 /// and the local test chain: the id alone sends a reader to look it up.
 fn chain_text(id: u64) -> String {
@@ -460,6 +457,9 @@ fn chain_text(id: u64) -> String {
     format!("{id} ({name})")
 }
 
+/// What a node says its client is (`web3_clientVersion`), as a line can
+/// carry it: the node's text is not ours, so only printable ASCII is kept
+/// and at most 80 characters of it. `None` when nothing is left.
 fn node_client(said: &str) -> Option<String> {
     let kept: String = said.chars().filter(|c| c.is_ascii_graphic() || *c == ' ').take(80).collect();
     let kept = kept.trim();
