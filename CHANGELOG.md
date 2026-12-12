@@ -47,7 +47,8 @@ next release is prepared, from
 - `agent-signer`: `x402 fetch` and the MCP tool `pay_x402` send the same
   payment again, twice at most and 2 seconds apart, when the server
   answers `402` to it while the token shows the authorization unused and
-  the server still asks for the same payment: a facilitator whose node has
+  the server asks for nothing else (a failed settlement reported, or the
+  same payment asked again): a facilitator whose node has
   not seen the registration's block yet refuses a valid payment as an
   invalid signature. No second authorization is signed, so nothing is paid
   twice; the output says `sent again:`, and `pay_x402` returns `sentAgain`

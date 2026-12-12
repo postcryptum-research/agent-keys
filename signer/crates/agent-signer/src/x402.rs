@@ -87,11 +87,20 @@ const SETTLEMENT_REREAD_EVERY: std::time::Duration = std::time::Duration::from_s
 const PAYMENT_RESENDS: usize = 2;
 const PAYMENT_RESEND_AFTER: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// Whether a `402` answered to the paid request still asks for what was
-/// signed: one of its options has the accepted one's scheme, network, token,
-/// payee and amount. Anything else (no requirements, or other terms) is not a
+/// Whether a `402` answered to the paid request leaves the signed terms
+/// standing, so that the same payment may be sent again (#435). Two answers
+/// do:
+/// - a fresh `PAYMENT-REQUIRED` with an option of the accepted one's scheme,
+///   network, token, payee and amount (`amount` is version 2's field, the
+///   only version this CLI pays);
+/// - no `PAYMENT-REQUIRED` at all and a `PAYMENT-RESPONSE` with `success`
+///   the boolean `false`, naming this account as the payer where it names
+///   one: what the standard server library sends when the facilitator's
+///   settlement failed. No new terms were asked, so the old ones stand.
+///
+/// A fresh `PAYMENT-REQUIRED` with other terms, or neither header, is not a
 /// reason to send the same payment again.
-fn still_asks(required: Option<&Value>, accepted: &Value) -> bool {
+fn terms_stand(required: Option<&Value>, settlement: Option<&Value>, accepted: &Value, account: Address) -> bool {
     let same = |offer: &Value| {
         ["scheme", "network", "asset", "payTo", "amount"].iter().all(|key| {
             match (offer.get(*key).and_then(Value::as_str), accepted.get(*key).and_then(Value::as_str)) {
@@ -100,7 +109,17 @@ fn still_asks(required: Option<&Value>, accepted: &Value) -> bool {
             }
         })
     };
-    required.and_then(|r| r.get("accepts")).and_then(Value::as_array).is_some_and(|offers| offers.iter().any(same))
+    match (required, settlement) {
+        (Some(required), _) => required.get("accepts").and_then(Value::as_array).is_some_and(|offers| offers.iter().any(same)),
+        (None, Some(settlement)) => {
+            let ours = match settlement.get("payer") {
+                None | Some(Value::Null) => true,
+                Some(payer) => payer.as_str().and_then(|p| p.parse::<Address>().ok()) == Some(account),
+            };
+            settlement.get("success") == Some(&Value::Bool(false)) && ours
+        }
+        (None, None) => false,
+    }
 }
 
 /// What a paid request ended with.
@@ -423,13 +442,15 @@ impl Session {
                 eprintln!("refused:        {why}");
             }
             let (text, body_cut) = body(resp, body_cap).await.with_context(paying)?;
-            // Sent again (#435) only when all of this holds: the server refused; it still asks for
-            // what was signed; the authorization has time left; and the token says it is unused.
+            // Sent again (#435) only when all of this holds: the server refused; the signed terms
+            // stand; the authorization has time left, by the chain's clock as the token judges it
+            // (this machine's where the chain does not answer); and the token says it is unused.
             // It is the same authorization, so it cannot be paid twice.
             let again = status == 402
                 && sent_again < PAYMENT_RESENDS
-                && still_asks(asked_again.as_ref(), &accepted)
-                && U256::from(now().saturating_add(PAYMENT_RESEND_AFTER.as_secs())) < auth.valid_before
+                && terms_stand(asked_again.as_ref(), settlement.as_ref(), &accepted, self.account)
+                && U256::from(self.chain_time().await.unwrap_or_else(|_| now()).saturating_add(PAYMENT_RESEND_AFTER.as_secs()))
+                    < auth.valid_before
                 && token.authorizationState(self.account, auth.nonce).call().await.ok() == Some(false);
             if !again {
                 break (status, settlement, text, body_cut);
@@ -657,9 +678,10 @@ mod tests {
     use super::*;
     use std::cell::RefCell;
 
-    /// #435: the same payment is sent again only to a server that still asks for what was signed
+    /// #435: the same payment is sent again only where the signed terms stand
     #[test]
-    fn a_second_402_must_ask_for_the_same() {
+    fn a_second_402_must_leave_the_terms_standing() {
+        let account = Address::repeat_byte(7);
         let accepted = json!({"scheme": "exact", "network": "eip155:1", "asset": "0xAbC0000000000000000000000000000000000001",
                               "payTo": "0x0000000000000000000000000000000000000002", "amount": "100"});
         let with = |key: &str, value: &str| {
@@ -667,16 +689,27 @@ mod tests {
             offer[key] = json!(value);
             json!({"accepts": [offer]})
         };
-        // the same terms, an address in another case, and among other offers
-        assert!(still_asks(Some(&json!({"accepts": [accepted]})), &accepted));
-        assert!(still_asks(Some(&with("asset", "0xabc0000000000000000000000000000000000001")), &accepted));
-        assert!(still_asks(Some(&json!({"accepts": [with("amount", "1")["accepts"][0], accepted]})), &accepted));
-        // other terms, or none
+        let stand = |required: Option<Value>, settlement: Option<Value>| terms_stand(required.as_ref(), settlement.as_ref(), &accepted, account);
+        // a fresh PAYMENT-REQUIRED: the same terms, an address in another case, and among other offers
+        assert!(stand(Some(json!({"accepts": [accepted]})), None));
+        assert!(stand(Some(with("asset", "0xabc0000000000000000000000000000000000001")), None));
+        assert!(stand(Some(json!({"accepts": [with("amount", "1")["accepts"][0], accepted]})), None));
+        // other terms, or an empty one: not resent, whatever the settlement header says
+        let failed = json!({"success": false, "errorReason": "invalid_exact_evm_signature"});
         for (key, value) in [("amount", "101"), ("payTo", "0x0000000000000000000000000000000000000003"),
                              ("asset", "0x0000000000000000000000000000000000000004"), ("network", "eip155:2"), ("scheme", "upto")] {
-            assert!(!still_asks(Some(&with(key, value)), &accepted), "{key}");
+            assert!(!stand(Some(with(key, value)), None) && !stand(Some(with(key, value)), Some(failed.clone())), "{key}");
         }
-        assert!(!still_asks(None, &accepted) && !still_asks(Some(&json!({})), &accepted) && !still_asks(Some(&json!({"accepts": []})), &accepted));
+        assert!(!stand(Some(json!({})), Some(failed.clone())) && !stand(Some(json!({"accepts": []})), None));
+        // no PAYMENT-REQUIRED: a failed settlement leaves the terms standing, for this account's payment
+        assert!(stand(None, Some(failed.clone())));
+        assert!(stand(None, Some(json!({"success": false, "payer": account.to_string().to_lowercase()}))));
+        assert!(stand(None, Some(json!({"success": false, "payer": null}))));
+        assert!(!stand(None, Some(json!({"success": false, "payer": Address::repeat_byte(8).to_string()}))));
+        assert!(!stand(None, Some(json!({"success": false, "payer": 7}))));
+        // neither header, a success, or `success` that is not the boolean false
+        assert!(!stand(None, None) && !stand(None, Some(json!({"success": true}))));
+        assert!(!stand(None, Some(json!({}))) && !stand(None, Some(json!({"success": "false"}))));
     }
 
     fn paid(settlement: Option<Value>, at_token: Option<bool>) -> Paid {

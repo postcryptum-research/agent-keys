@@ -2228,13 +2228,15 @@ fn x402_server_with(
     standard: bool,
     report: bool,
 ) -> String {
-    x402_server_refusing_first(chain_url, usdc, amount, settle, max_timeout, before, standard, report, Arc::new(AtomicUsize::new(0)))
+    x402_server_refusing_first(chain_url, usdc, amount, settle, max_timeout, before, standard, report, Arc::new(AtomicUsize::new(0)), false)
 }
 
-/// The same, refusing the first `refuse_first` presentations of a payment as
-/// if it asked again (402 with the same requirements), and counting down in
-/// `refuse_first`: a facilitator whose node has not seen the registration's
-/// block yet (#435).
+/// The same, refusing the first `refuse_first` presentations of a payment and
+/// counting down in `refuse_first`: a facilitator whose node has not seen the
+/// registration's block yet (#435). The refusal is a 402 with the same
+/// requirements, or, with `as_the_library`, what the standard server library
+/// answers to a settlement that failed: a 402 with a `PAYMENT-RESPONSE` of
+/// `success: false` and no `PAYMENT-REQUIRED`.
 #[allow(clippy::too_many_arguments)]
 fn x402_server_refusing_first(
     chain_url: String,
@@ -2246,6 +2248,7 @@ fn x402_server_refusing_first(
     standard: bool,
     report: bool,
     refuse_first: Arc<AtomicUsize>,
+    as_the_library: bool,
 ) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/quote", listener.local_addr().unwrap());
@@ -2279,6 +2282,12 @@ fn x402_server_refusing_first(
             let refused_first =
                 payment.is_some() && refuse_first.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok();
             match payment {
+                Some(_) if refused_first && as_the_library => {
+                    let failed = B64.encode(
+                        json!({"success": false, "errorReason": "invalid_exact_evm_signature", "transaction": "", "network": "eip155:31337"}).to_string(),
+                    );
+                    write!(stream, "HTTP/1.1 402 Payment Required\r\nPAYMENT-RESPONSE: {failed}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}").unwrap();
+                }
                 Some(_) if refused_first => refuse(&mut stream),
                 Some(p) if settle.load(Ordering::SeqCst) => {
                     let v: Value = serde_json::from_slice(&B64.decode(p).unwrap()).unwrap();
@@ -2537,27 +2546,37 @@ fn x402_a_refused_payment_is_sent_again() {
     let payee_balance =
         || U256::from_be_slice(&chain.call(&usdc, balanceOfCall { account: PAYEE.parse::<Address>().unwrap() }.abi_encode()));
     let spent = |n: u64| chain.ok(&["permission", "show", "--agent", &cfg]).contains(&format!("(spent {n})"));
-    let server = |refusals: &Arc<AtomicUsize>| {
-        x402_server_refusing_first(chain.url.clone(), usdc.clone(), 100_000, Arc::new(AtomicBool::new(true)), 3600, Vec::new(), true, true, refusals.clone())
+    let server = |refusals: &Arc<AtomicUsize>, as_the_library: bool| {
+        x402_server_refusing_first(
+            chain.url.clone(), usdc.clone(), 100_000, Arc::new(AtomicBool::new(true)), 3600, Vec::new(), true, true, refusals.clone(), as_the_library,
+        )
     };
 
-    // refused once: sent again, settled, paid once
+    // refused once, as the standard server library refuses a failed settlement (no new
+    // requirements, a PAYMENT-RESPONSE of `success: false`): sent again, settled, paid once
     let refusals = Arc::new(AtomicUsize::new(1));
-    let said = chain.ok(&["x402", "fetch", "--agent", &cfg, &server(&refusals)]);
+    let said = chain.ok(&["x402", "fetch", "--agent", &cfg, &server(&refusals, true)]);
     assert!(said.contains("paid content"), "{said}");
     assert_eq!(said.matches("sent again:").count(), 1, "{said}");
     assert!(!said.contains("booked:") && said.matches("registered:").count() == 1, "{said}");
     assert_eq!(payee_balance(), U256::from(100_000u64));
     assert!(spent(100_000));
 
+    // refused once with the same requirements asked again: the same
+    let refusals = Arc::new(AtomicUsize::new(1));
+    let said = chain.ok(&["x402", "fetch", "--agent", &cfg, &server(&refusals, false)]);
+    assert!(said.contains("paid content") && said.matches("sent again:").count() == 1 && !said.contains("booked:"), "{said}");
+    assert_eq!(payee_balance(), U256::from(200_000u64));
+    assert!(spent(200_000));
+
     // refused every time: sent again twice and no more, then booked as before, and nothing paid
     let refusals = Arc::new(AtomicUsize::new(100));
-    let said = chain.fails(&["x402", "fetch", "--agent", &cfg, &server(&refusals)]);
+    let said = chain.fails(&["x402", "fetch", "--agent", &cfg, &server(&refusals, true)]);
     assert!(said.contains("booked:"), "{said}");
     assert_eq!(said.matches("sent again:").count(), 2, "{said}");
     assert_eq!(refusals.load(Ordering::SeqCst), 97, "three presentations of the one payment");
-    assert_eq!(payee_balance(), U256::from(100_000u64));
-    assert!(spent(200_000), "the second stays booked");
+    assert_eq!(payee_balance(), U256::from(200_000u64));
+    assert!(spent(300_000), "the third stays booked");
 }
 
 #[test]
