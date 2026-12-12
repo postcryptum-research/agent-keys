@@ -101,8 +101,8 @@ payee, read with a file that names none of the three.)
   found by stepping back from the latest block in steps that double, then
   halving: some thirty reads for an install a day old, all of blocks from
   shortly before the install on. Many public RPCs keep only recent state
-  (Sepolia's, about the last week, on 2026-12-12), which is enough for a
-  recent install. For an older one, or an RPC that keeps no earlier state,
+  (Sepolia's kept about a day and a half of it on 2026-12-12), which is
+  enough for a recent install. For an older one, or an RPC that keeps no earlier state,
   `--from-block` reads the policy's logs from that block on: the block of
   the transaction that installed the permission, or an earlier one. Public
   RPCs serve logs a few blocks a request, so a start far back takes many

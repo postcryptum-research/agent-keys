@@ -97,6 +97,11 @@ struct Chain {
     dir: PathBuf,
     code: Value,
     test: String,
+    /// The node keeps only recent state (`--prune-history`): its early
+    /// operations cannot be replayed on the state before them, so it writes
+    /// no validation traces. Its operations are of the kinds the other tests
+    /// trace.
+    pruned: bool,
 }
 
 /// Two contracts that pass their calldata on, the first to the second and
@@ -125,6 +130,9 @@ impl Chain {
     /// files of an earlier run are not removed.
     fn write_validation_traces(&self) {
         let (Ok(tracer), Ok(out)) = (std::env::var("ERC7562_TRACER"), std::env::var("ERC7562_TRACE_DIR")) else { return };
+        if self.pruned {
+            return;
+        }
         let tracer = std::fs::read_to_string(tracer).expect("ERC7562_TRACER");
         std::fs::create_dir_all(&out).unwrap();
         let entry_point = self.addr("entryPoint").to_lowercase();
@@ -299,7 +307,8 @@ impl Chain {
             &std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/chain-code.json")).unwrap(),
         )
         .unwrap();
-        let chain = Chain { anvil, url: format!("http://127.0.0.1:{port}"), dir, code, test: test.to_string() };
+        let pruned = more.contains(&"--prune-history");
+        let chain = Chain { anvil, url: format!("http://127.0.0.1:{port}"), dir, code, test: test.to_string(), pruned };
         let started = Instant::now();
         while TcpStream::connect(format!("127.0.0.1:{port}")).is_err() {
             assert!(started.elapsed() < Duration::from_secs(20), "anvil did not start");
