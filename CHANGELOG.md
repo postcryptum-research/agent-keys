@@ -44,6 +44,14 @@ next release is prepared, from
   and says when the RPC is on this machine, where the chain may be a fork
   with the public network's id. Under `ep deposit` it says that an
   operation's gas comes from the deposit and not from the balance (#405).
+- `agent-signer`: `x402 fetch` and the MCP tool `pay_x402` send the same
+  payment again, twice at most and 2 seconds apart, when the server
+  answers `402` to it while the token shows the authorization unused and
+  the server still asks for the same payment: a facilitator whose node has
+  not seen the registration's block yet refuses a valid payment as an
+  invalid signature. No second authorization is signed, so nothing is paid
+  twice; the output says `sent again:`, and `pay_x402` returns `sentAgain`
+  (#435).
 - `agent-signer`: `x402 fetch` and the MCP tool `pay_x402` ask the token
   whether the authorization was used, right after the server's answer, and
   say `booked` by that: a server that reports a successful settlement and

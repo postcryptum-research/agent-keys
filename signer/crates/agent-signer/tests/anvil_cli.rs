@@ -25,7 +25,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -2203,6 +2203,25 @@ fn x402_server_with(
     standard: bool,
     report: bool,
 ) -> String {
+    x402_server_refusing_first(chain_url, usdc, amount, settle, max_timeout, before, standard, report, Arc::new(AtomicUsize::new(0)))
+}
+
+/// The same, refusing the first `refuse_first` presentations of a payment as
+/// if it asked again (402 with the same requirements), and counting down in
+/// `refuse_first`: a facilitator whose node has not seen the registration's
+/// block yet (#435).
+#[allow(clippy::too_many_arguments)]
+fn x402_server_refusing_first(
+    chain_url: String,
+    usdc: String,
+    amount: u64,
+    settle: Arc<AtomicBool>,
+    max_timeout: u64,
+    before: Vec<Value>,
+    standard: bool,
+    report: bool,
+    refuse_first: Arc<AtomicUsize>,
+) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/quote", listener.local_addr().unwrap());
     let resource = url.clone();
@@ -2232,7 +2251,10 @@ fn x402_server_with(
                 let h = B64.encode(required.to_string());
                 write!(s, "HTTP/1.1 402 Payment Required\r\nPAYMENT-REQUIRED: {h}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
             };
+            let refused_first =
+                payment.is_some() && refuse_first.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok();
             match payment {
+                Some(_) if refused_first => refuse(&mut stream),
                 Some(p) if settle.load(Ordering::SeqCst) => {
                     let v: Value = serde_json::from_slice(&B64.decode(p).unwrap()).unwrap();
                     let a = &v["payload"]["authorization"];
@@ -2460,6 +2482,59 @@ fn an_x402_payment_the_server_does_not_report_settled_is_said_to_be_booked() {
 
 /// x402: a paid request settles from the account's USDC; an unsettled
 /// registration expires and its budget is reclaimed.
+/// #435: a server that refuses a payment while the token shows it unused is sent
+/// the same payment again, a bounded number of times: a facilitator whose node
+/// is a block behind the registration refuses a valid payment so. It is the
+/// same authorization, so one charge at most.
+#[test]
+fn x402_a_refused_payment_is_sent_again() {
+    let chain = chain_or_skip!("x402-again");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let policy = chain.addr("agentPolicy");
+    let until = far_future(&chain);
+    let deployed = chain.send_from(FACILITATOR, None, hex::decode(chain.code["mockUsdcInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap());
+    let usdc = deployed["contractAddress"].as_str().unwrap().to_string();
+    let cfg_for = |name: &str, account: Option<String>| {
+        chain.config(
+            name,
+            &Cfg {
+                allow: vec![(counter.clone(), INCREMENT), (policy.clone(), X402_AUTHORIZE), (policy.clone(), X402_RECLAIM)],
+                account,
+                tokens: json!([{"token": usdc, "maxPerOp": "1000000", "budget": "2000000", "x402": true, "payees": "anyone"}]),
+                ..base_cfg(&owner, &agent, &counter, until)
+            },
+        )
+    };
+    let account = chain.deploy(&cfg_for("agent.json", None));
+    let cfg = cfg_for("pinned.json", Some(account.clone()));
+    chain.send_from(FACILITATOR, Some(&usdc), mintCall { to: account.parse().unwrap(), amount: U256::from(10_000_000u64) }.abi_encode());
+    let payee_balance =
+        || U256::from_be_slice(&chain.call(&usdc, balanceOfCall { account: PAYEE.parse::<Address>().unwrap() }.abi_encode()));
+    let spent = |n: u64| chain.ok(&["permission", "show", "--agent", &cfg]).contains(&format!("(spent {n})"));
+    let server = |refusals: &Arc<AtomicUsize>| {
+        x402_server_refusing_first(chain.url.clone(), usdc.clone(), 100_000, Arc::new(AtomicBool::new(true)), 3600, Vec::new(), true, true, refusals.clone())
+    };
+
+    // refused once: sent again, settled, paid once
+    let refusals = Arc::new(AtomicUsize::new(1));
+    let said = chain.ok(&["x402", "fetch", "--agent", &cfg, &server(&refusals)]);
+    assert!(said.contains("paid content"), "{said}");
+    assert_eq!(said.matches("sent again:").count(), 1, "{said}");
+    assert!(!said.contains("booked:") && said.matches("registered:").count() == 1, "{said}");
+    assert_eq!(payee_balance(), U256::from(100_000u64));
+    assert!(spent(100_000));
+
+    // refused every time: sent again twice and no more, then booked as before, and nothing paid
+    let refusals = Arc::new(AtomicUsize::new(100));
+    let said = chain.fails(&["x402", "fetch", "--agent", &cfg, &server(&refusals)]);
+    assert!(said.contains("booked:"), "{said}");
+    assert_eq!(said.matches("sent again:").count(), 2, "{said}");
+    assert_eq!(refusals.load(Ordering::SeqCst), 97, "three presentations of the one payment");
+    assert_eq!(payee_balance(), U256::from(100_000u64));
+    assert!(spent(200_000), "the second stays booked");
+}
+
 #[test]
 fn x402_pay_and_reclaim() {
     let chain = chain_or_skip!("x402");

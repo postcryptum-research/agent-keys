@@ -429,6 +429,8 @@ impl Server {
             // the token shows as used while the server reported none, and a payment registered that is
             // not known to be paid
             "usedAtToken": paid.at_token,
+            // how often the same payment was sent again after a refusal with the token showing it unused (#435)
+            "sentAgain": paid.sent_again,
             "settled": paid.paid_unreported().map(|_| {
                 "the token shows the authorization as used, though the server reported no successful settlement: the \
                  charge stays, there is nothing to reclaim, and it is not to be paid again"

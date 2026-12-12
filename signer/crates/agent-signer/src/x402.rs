@@ -77,6 +77,32 @@ fn reports_success(settlement: &Option<Value>) -> bool {
 const SETTLEMENT_REREADS: usize = 4;
 const SETTLEMENT_REREAD_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
 
+/// How often a payment the server refused is sent again, and after how long
+/// (#435). A facilitator simulates the settlement on its own node, and the
+/// account vouches for a payment only once its registration is on chain: a
+/// node a block behind the registration answers "invalid signature" for a
+/// payment that is valid a moment later. The same signed authorization is
+/// sent, never a second one, so it can settle once at most (the token's
+/// nonce).
+const PAYMENT_RESENDS: usize = 2;
+const PAYMENT_RESEND_AFTER: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Whether a `402` answered to the paid request still asks for what was
+/// signed: one of its options has the accepted one's scheme, network, token,
+/// payee and amount. Anything else (no requirements, or other terms) is not a
+/// reason to send the same payment again.
+fn still_asks(required: Option<&Value>, accepted: &Value) -> bool {
+    let same = |offer: &Value| {
+        ["scheme", "network", "asset", "payTo", "amount"].iter().all(|key| {
+            match (offer.get(*key).and_then(Value::as_str), accepted.get(*key).and_then(Value::as_str)) {
+                (Some(theirs), Some(ours)) => theirs.eq_ignore_ascii_case(ours),
+                _ => false,
+            }
+        })
+    };
+    required.and_then(|r| r.get("accepts")).and_then(Value::as_array).is_some_and(|offers| offers.iter().any(same))
+}
+
 /// What a paid request ended with.
 pub struct Paid {
     pub status: u16,
@@ -92,6 +118,9 @@ pub struct Paid {
     /// answer (`authorizationState`): `Some(true)` used, `Some(false)` not
     /// used, `None` when there was nothing to ask or the token did not answer.
     pub at_token: Option<bool>,
+    /// How many times the same payment was sent again after the server
+    /// refused it while the token showed it unused (#435).
+    pub sent_again: usize,
 }
 
 impl Paid {
@@ -272,7 +301,7 @@ impl Session {
         if first.status().as_u16() != 402 {
             let status = first.status().as_u16();
             let (body, body_cut) = body(first, body_cap).await.with_context(|| format!("GET {url}"))?;
-            return Ok(Paid { status, body, body_cut, settlement: None, authorization: None, registered: None, at_token: None });
+            return Ok(Paid { status, body, body_cut, settlement: None, authorization: None, registered: None, at_token: None, sent_again: 0 });
         }
         // v2 carries the requirements in a header; v1 servers in the body.
         let required = match header_json(&first, "PAYMENT-REQUIRED")? {
@@ -381,22 +410,42 @@ impl Session {
                 inc.tx, auth.valid_before
             )
         };
-        let resp = http.get(url).header("PAYMENT-SIGNATURE", header).send().await.with_context(paying)?;
-        let status = resp.status().as_u16();
-        // a header that does not decode is no settlement: the error says what is registered (#417)
-        let settlement = header_json(&resp, "PAYMENT-RESPONSE").with_context(paying)?;
-        if status == 402 {
-            // refused: the server says why in a fresh PAYMENT-REQUIRED
-            if let Some(why) = header_json(&resp, "PAYMENT-REQUIRED")?.as_ref().and_then(|v| v.get("error")) {
+        let token = IEip3009Token::new(auth.token, self.provider.clone());
+        let mut sent_again = 0usize;
+        let (status, settlement, body, body_cut) = loop {
+            let resp = http.get(url).header("PAYMENT-SIGNATURE", header.as_str()).send().await.with_context(paying)?;
+            let status = resp.status().as_u16();
+            // a header that does not decode is no settlement: the error says what is registered (#417)
+            let settlement = header_json(&resp, "PAYMENT-RESPONSE").with_context(paying)?;
+            // refused: the server says why, and what it asks for now, in a fresh PAYMENT-REQUIRED
+            let asked_again = if status == 402 { header_json(&resp, "PAYMENT-REQUIRED").with_context(paying)? } else { None };
+            if let Some(why) = asked_again.as_ref().and_then(|v| v.get("error")) {
                 eprintln!("refused:        {why}");
             }
-        }
-        let (body, body_cut) = body(resp, body_cap).await.with_context(paying)?;
+            let (text, body_cut) = body(resp, body_cap).await.with_context(paying)?;
+            // Sent again (#435) only when all of this holds: the server refused; it still asks for
+            // what was signed; the authorization has time left; and the token says it is unused.
+            // It is the same authorization, so it cannot be paid twice.
+            let again = status == 402
+                && sent_again < PAYMENT_RESENDS
+                && still_asks(asked_again.as_ref(), &accepted)
+                && U256::from(now().saturating_add(PAYMENT_RESEND_AFTER.as_secs())) < auth.valid_before
+                && token.authorizationState(self.account, auth.nonce).call().await.ok() == Some(false);
+            if !again {
+                break (status, settlement, text, body_cut);
+            }
+            sent_again = sent_again.saturating_add(1);
+            eprintln!(
+                "sent again:     the server refused the payment while the token shows it unused; the same payment is sent \
+                 once more in {} s (a facilitator whose node has not seen the registration's block yet refuses it so)",
+                PAYMENT_RESEND_AFTER.as_secs()
+            );
+            tokio::time::sleep(PAYMENT_RESEND_AFTER).await;
+        };
         // The header is the server's word. Whether the payment took place is the token's to say
         // (#405, #417). A token that does not answer leaves it unknown, and the request's result
         // stands either way. "Used" is final. With a success reported and not yet shown, the token
         // is asked again for a bounded time before anything is concluded.
-        let token = IEip3009Token::new(auth.token, self.provider.clone());
         let mut at_token = token.authorizationState(self.account, auth.nonce).call().await.ok();
         if reports_success(&settlement) {
             for _ in 0..SETTLEMENT_REREADS {
@@ -409,7 +458,7 @@ impl Session {
                 }
             }
         }
-        Ok(Paid { status, body, body_cut, settlement, authorization: Some(auth), registered: Some(inc), at_token })
+        Ok(Paid { status, body, body_cut, settlement, authorization: Some(auth), registered: Some(inc), at_token, sent_again })
     }
 
     /// The agent's ERC-1271 signature for `auth`, checked on-chain the way
@@ -608,6 +657,28 @@ mod tests {
     use super::*;
     use std::cell::RefCell;
 
+    /// #435: the same payment is sent again only to a server that still asks for what was signed
+    #[test]
+    fn a_second_402_must_ask_for_the_same() {
+        let accepted = json!({"scheme": "exact", "network": "eip155:1", "asset": "0xAbC0000000000000000000000000000000000001",
+                              "payTo": "0x0000000000000000000000000000000000000002", "amount": "100"});
+        let with = |key: &str, value: &str| {
+            let mut offer = accepted.clone();
+            offer[key] = json!(value);
+            json!({"accepts": [offer]})
+        };
+        // the same terms, an address in another case, and among other offers
+        assert!(still_asks(Some(&json!({"accepts": [accepted]})), &accepted));
+        assert!(still_asks(Some(&with("asset", "0xabc0000000000000000000000000000000000001")), &accepted));
+        assert!(still_asks(Some(&json!({"accepts": [with("amount", "1")["accepts"][0], accepted]})), &accepted));
+        // other terms, or none
+        for (key, value) in [("amount", "101"), ("payTo", "0x0000000000000000000000000000000000000003"),
+                             ("asset", "0x0000000000000000000000000000000000000004"), ("network", "eip155:2"), ("scheme", "upto")] {
+            assert!(!still_asks(Some(&with(key, value)), &accepted), "{key}");
+        }
+        assert!(!still_asks(None, &accepted) && !still_asks(Some(&json!({})), &accepted) && !still_asks(Some(&json!({"accepts": []})), &accepted));
+    }
+
     fn paid(settlement: Option<Value>, at_token: Option<bool>) -> Paid {
         let authorization = Some(Authorization {
             token: Address::repeat_byte(1),
@@ -617,7 +688,7 @@ mod tests {
             valid_before: U256::from(1_000u64),
             nonce: B256::repeat_byte(3),
         });
-        Paid { status: 200, body: String::new(), body_cut: false, settlement, authorization, registered: None, at_token }
+        Paid { status: 200, body: String::new(), body_cut: false, settlement, authorization, registered: None, at_token, sent_again: 0 }
     }
 
     /// #405, #417: the token decides; the server's header only words the line,
