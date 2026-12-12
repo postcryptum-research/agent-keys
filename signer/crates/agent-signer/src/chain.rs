@@ -384,6 +384,32 @@ pub fn native_face_for_chain(chain_id: u64, face: (Address, u8)) -> Result<()> {
     }
 }
 
+/// A line's mark in `permission show`: `ok`, or `DIFF` with one more counted
+/// in `differ`.
+fn mark(differ: &mut usize, same: bool) -> &'static str {
+    if same {
+        "  ok "
+    } else {
+        *differ = differ.saturating_add(1);
+        "DIFF "
+    }
+}
+
+/// One entry of an install in `permission show --installed`: `held` is what
+/// the chain says of it now (`None` where the policy has no view to ask), and
+/// `named` whether the config names it. `ok` when it is not denied by the
+/// chain and the config names it.
+fn installed_line(out: &mut String, differ: &mut usize, label: &str, what: String, held: Option<bool>, named: bool) -> std::fmt::Result {
+    let note = match (held, named) {
+        (Some(false), _) => "  — in the install, NOT confirmed on chain now",
+        (Some(true), false) => "  — on chain, NOT in the config",
+        (None, false) => "  — in the install (the policy has no view to read it back), NOT in the config",
+        (None, true) => "  (from the install: the policy has no view to read it back)",
+        (Some(true), true) => "",
+    };
+    writeln!(out, "{}{label:<16}{what}{note}", mark(differ, held != Some(false) && named))
+}
+
 /// A view's answer: `Some` when the contract answers, `None` when it does not
 /// have the view (the call reverts, or no data comes back). A failure to ask
 /// (the connection, the node) is an error, never `None`.
@@ -1472,19 +1498,26 @@ impl Session {
     /// when the owner signs a root operation (rotate / add / revoke), never
     /// because the file changed. What `permission show` prints, and the MCP
     /// server's `mandate_show` returns.
-    pub async fn permission_text(&self) -> Result<String> {
+    ///
+    /// Answers with the text and the number of its lines where the chain is
+    /// not as the config says (a `DIFF`, or the permission not installed),
+    /// counted where each is written: what `--check` goes by (#405). With
+    /// `installed_follows` the caller prints `installed_text` after it, and
+    /// the closing line that points there is left out.
+    pub async fn permission_text(&self, installed_follows: bool) -> Result<(String, usize)> {
         use crate::abi::{IAgentPolicyView, IP256SignerView};
         let mut out = String::new();
         let id = self.cfg.permission_id()?;
         let id32 = B256::right_padding_from(id.as_slice());
-        let mark = |same: bool| if same { "  ok " } else { "DIFF " };
+        // the lines where the chain is not as the config says, counted as they are written
+        let mut differ = 0usize;
         let kernel_account = IKernel::new(self.account, self.provider.clone());
         let pc = kernel_account.permissionConfig(id).call().await?;
         writeln!(out, "account:        {}", self.account)?;
         writeln!(out, "permission:     {id}")?;
         if pc.signer == Address::ZERO {
             writeln!(out, "on chain:       NOT INSTALLED — the config describes nothing the account enforces")?;
-            return Ok(out);
+            return Ok((out, 1));
         }
         if let Some(why) = self.dep.withdrawn.get(&pc.signer) {
             writeln!(out, "signer module:  {}", pc.signer)?;
@@ -1512,18 +1545,18 @@ impl Session {
         // in full, with the fingerprint: a cut key can be neither looked up nor told from another (issue #115)
         let on_key = hw_signer::PublicKey { x: on_key.x.0, y: on_key.y.0 };
         if same_key {
-            writeln!(out, "{}agent key       chain and config: {}", mark(true), key_text(&on_key, "                  "))?;
+            writeln!(out, "{}agent key       chain and config: {}", mark(&mut differ, true), key_text(&on_key, "                  "))?;
         } else {
-            writeln!(out, "{}agent key       chain:  {}", mark(false), key_text(&on_key, "                  "))?;
+            writeln!(out, "{}agent key       chain:  {}", mark(&mut differ, false), key_text(&on_key, "                  "))?;
             writeln!(out, "                  config: {}", key_text(&cfg_key, "                  "))?;
         }
         #[cfg(feature = "hybrid-experimental")]
         if let (Some(on_second), Some(spec)) = (on_second, &self.cfg.second_key) {
             let cfg_second = alloy::primitives::keccak256(crate::hybrid::SecondKey::open(spec)?.public_key()?);
             if on_second == cfg_second {
-                writeln!(out, "{}second key      chain and config: the key whose hash is {on_second}", mark(true))?;
+                writeln!(out, "{}second key      chain and config: the key whose hash is {on_second}", mark(&mut differ, true))?;
             } else {
-                writeln!(out, "{}second key      chain:  the key whose hash is {on_second}", mark(false))?;
+                writeln!(out, "{}second key      chain:  the key whose hash is {on_second}", mark(&mut differ, false))?;
                 writeln!(out, "                  config: the key whose hash is {cfg_second}")?;
             }
         }
@@ -1535,28 +1568,21 @@ impl Session {
                 writeln!(out, "  WITHDRAWN       {why}: the owner moves the mandate off this policy (`permission rotate`); until then the agent's operations are refused here")?;
             }
             // configs(account, id): validUntil, epoch, maxValuePerOp, budget, spent[, validAfter]
-            let mut call = Vec::with_capacity(68);
-            call.extend_from_slice(&alloy::primitives::keccak256("configs(address,bytes32)")[..4]);
-            call.extend_from_slice(&B256::left_padding_from(self.account.as_slice()).0);
-            call.extend_from_slice(&id32.0);
-            let raw = self
-                .provider
-                .call(TransactionRequest::default().with_to(policy).with_input(Bytes::from(call)))
-                .await?;
+            let raw = self.provider.call(self.configs_request(policy, id32)).await?;
             let word = |i: usize| raw.chunks_exact(32).nth(i).map(U256::from_be_slice).unwrap_or_default();
             let (until, max, budget, spent, after) = (word(0), word(2), word(3), word(4), word(5));
             let p = &self.cfg.policy;
-            writeln!(out, "{}validUntil      chain {until} / config {}", mark(until == U256::from(p.valid_until)), p.valid_until)?;
-            writeln!(out, "{}validAfter      chain {after} / config {}", mark(after == U256::from(p.valid_after)), p.valid_after)?;
+            writeln!(out, "{}validUntil      chain {until} / config {}", mark(&mut differ, until == U256::from(p.valid_until)), p.valid_until)?;
+            writeln!(out, "{}validAfter      chain {after} / config {}", mark(&mut differ, after == U256::from(p.valid_after)), p.valid_after)?;
             // the native amounts are in wei, and say so (#405)
-            writeln!(out, "{}maxValuePerOp   chain {max} wei / config {} wei", mark(max.to_string() == p.max_value_per_op), p.max_value_per_op)?;
-            writeln!(out, "{}budget          chain {budget} wei / config {} wei", mark(budget.to_string() == p.budget), p.budget)?;
+            writeln!(out, "{}maxValuePerOp   chain {max} wei / config {} wei", mark(&mut differ, max.to_string() == p.max_value_per_op), p.max_value_per_op)?;
+            writeln!(out, "{}budget          chain {budget} wei / config {} wei", mark(&mut differ, budget.to_string() == p.budget), p.budget)?;
             writeln!(out, "      spent           chain {spent} wei")?;
             let view = IAgentPolicyView::new(policy, self.provider.clone());
             let params = self.cfg.policy_params(&self.token_domains)?;
             for (target, selector) in params.targets.iter().zip(&params.selectors) {
                 let allowed = view.isAllowed(self.account, id32, *target, *selector).call().await?;
-                writeln!(out, "{}allow           {target} {selector}{}", mark(allowed), if allowed { "" } else { "  — in the config, NOT allowed on chain" })?;
+                writeln!(out, "{}allow           {target} {selector}{}", mark(&mut differ, allowed), if allowed { "" } else { "  — in the config, NOT allowed on chain" })?;
             }
             for (token, max, budget, domain) in &params.tokens {
                 let limit = view.tokenLimit(self.account, id32, *token).call().await;
@@ -1571,7 +1597,7 @@ impl Session {
                         writeln!(
                             out,
                             "{}token           {token} chain {} per operation, {} budget (spent {}), x402 {} / config {max} per operation, {budget} budget, x402 {}{}",
-                            mark(l.set && l.maxPerOp == *max && l.budget == *budget && on_chain == *domain),
+                            mark(&mut differ, l.set && l.maxPerOp == *max && l.budget == *budget && on_chain == *domain),
                             l.maxPerOp,
                             l.budget,
                             l.spent,
@@ -1580,7 +1606,7 @@ impl Session {
                             if other_domain { "  — x402 is on for another signing domain than the token's now" } else { "" }
                         )?
                     }
-                    Err(_) => writeln!(out, "DIFF token           {token}: this policy version has no token limits")?,
+                    Err(_) => writeln!(out, "{}token           {token}: this policy version has no token limits", mark(&mut differ, false))?,
                 }
             }
             if !params.tokens.is_empty() {
@@ -1597,19 +1623,21 @@ impl Session {
                     Ok(l) => writeln!(
                         out,
                         "{}token id        {token} id {id} chain {} per operation, {} budget (spent {}) / config {max} per operation, {budget} budget",
-                        mark(l.set && l.maxPerOp == max && l.budget == budget),
+                        mark(&mut differ, l.set && l.maxPerOp == max && l.budget == budget),
                         l.maxPerOp,
                         l.budget,
                         l.spent
                     )?,
-                    Err(_) => writeln!(out, "DIFF token id        {token} id {id}: this policy version has no limits per token id")?,
+                    Err(_) => {
+                        writeln!(out, "{}token id        {token} id {id}: this policy version has no limits per token id", mark(&mut differ, false))?
+                    }
                 }
             }
             // the period and the venues, on a policy that has them
             let trading = crate::abi::IAgentPolicyTrading::new(policy, self.provider.clone());
             match trading.period(self.account, id32).call().await {
                 Ok(on) => {
-                    writeln!(out, "{}period          chain {} s / config {} s", mark(on.seconds_ == p.period), on.seconds_, p.period)?;
+                    writeln!(out, "{}period          chain {} s / config {} s", mark(&mut differ, on.seconds_ == p.period), on.seconds_, p.period)?;
                     for v in &p.venues {
                         let pin = trading.venue(self.account, id32, v.decoder).call().await?;
                         let ours = self.venues.get(&v.decoder).map(|o| o.code_hash).unwrap_or_default();
@@ -1617,7 +1645,7 @@ impl Session {
                         writeln!(
                             out,
                             "{}venue           {} code {} config {}",
-                            mark(pin.codeHash == ours && pin.configHash == config),
+                            mark(&mut differ, pin.codeHash == ours && pin.configHash == config),
                             v.decoder,
                             if pin.codeHash == ours { "as on chain now" } else { "NOT the pinned code" },
                             if pin.configHash == config { "as in the config" } else { "NOT the config's" },
@@ -1625,7 +1653,7 @@ impl Session {
                     }
                 }
                 Err(_) if p.period != 0 || !p.venues.is_empty() => {
-                    writeln!(out, "DIFF period/venues  this policy version has neither")?
+                    writeln!(out, "{}period/venues  this policy version has neither", mark(&mut differ, false))?
                 }
                 Err(_) => {}
             }
@@ -1635,7 +1663,7 @@ impl Session {
                 let list = params.payees.iter().find(|p| p.0 == *token).map(|p| p.1.as_slice()).unwrap_or(&[]);
                 let Ok(open) = view.payeeAllowed(self.account, id32, *token, probe).call().await else {
                     if !list.is_empty() {
-                        writeln!(out, "DIFF payees          {token}: this policy version has no payee lists — anyone can be paid")?;
+                        writeln!(out, "{}payees          {token}: this policy version has no payee lists — anyone can be paid", mark(&mut differ, false))?;
                     }
                     continue;
                 };
@@ -1643,7 +1671,7 @@ impl Session {
                     writeln!(
                         out,
                         "{}payees          {token} chain {} / config anyone",
-                        mark(open),
+                        mark(&mut differ, open),
                         if open { "anyone" } else { "a list" }
                     )?;
                 }
@@ -1652,7 +1680,7 @@ impl Session {
                     writeln!(
                         out,
                         "{}payee           {token} -> {payee}{}",
-                        mark(listed && !open),
+                        mark(&mut differ, listed && !open),
                         match (listed, open) {
                             (_, true) => "  — in the config, but the chain allows anyone",
                             (false, _) => "  — in the config, NOT a payee on chain",
@@ -1667,7 +1695,7 @@ impl Session {
                 let chain = (!face.token.is_zero()).then_some((face.token, face.decimals));
                 let config = self.cfg.policy.native_face.map(|f| (f.token, f.decimals));
                 let text = |f: Option<(Address, u8)>| f.map_or("none".to_string(), |(t, d)| format!("{t} ({d} decimals)"));
-                writeln!(out, "{}nativeFace      chain {} / config {}", mark(chain == config), text(chain), text(config))?;
+                writeln!(out, "{}nativeFace      chain {} / config {}", mark(&mut differ, chain == config), text(chain), text(config))?;
             }
             if let Ok(g) = guard.guardian(self.account, id32).call().await {
                 writeln!(out, "      guardian        {}", if g.is_zero() { "none".to_string() } else { g.to_string() })?;
@@ -1687,8 +1715,294 @@ impl Session {
                 }
             }
         }
-        writeln!(out, "(entries allowed on chain but absent from the config are not listed: the chain keeps no list of them)")?;
-        Ok(out)
+        if !installed_follows {
+            writeln!(
+                out,
+                "(entries allowed on chain but absent from the config are not listed here: the chain keeps no list of them; \
+                 `permission show --installed` reads them from the transaction that installed the permission)"
+            )?;
+        }
+        Ok((out, differ))
+    }
+
+    /// `configs(account, id)` on a policy: `validUntil`, `epoch`,
+    /// `maxValuePerOp`, `budget`, `spent` and, since #287, `validAfter`, a
+    /// word each. Sent raw, since the versions differ in the words they
+    /// return.
+    fn configs_request(&self, policy: Address, id32: B256) -> TransactionRequest {
+        let mut call = Vec::with_capacity(68);
+        call.extend_from_slice(&alloy::primitives::keccak256("configs(address,bytes32)")[..4]);
+        call.extend_from_slice(&B256::left_padding_from(self.account.as_slice()).0);
+        call.extend_from_slice(&id32.0);
+        TransactionRequest::default().with_to(policy).with_input(Bytes::from(call))
+    }
+
+    /// The block the permission's installation of now was made in: the first
+    /// where the policy holds it. An id's `epoch` counts its uninstalls and
+    /// its `validUntil` is zero from an uninstall to the next install
+    /// (`AgentPolicy.onUninstall`), so "this epoch, and installed" is false
+    /// before that block and true from it on: a binary search on `configs`
+    /// at earlier blocks, some thirty reads. It asks the RPC for the chain's
+    /// earlier state; one that does not serve it is an error that names
+    /// `--from-block`.
+    async fn install_block(&self, policy: Address, id32: B256, latest: u64) -> Result<u64> {
+        let request = self.configs_request(policy, id32);
+        // (validUntil, epoch); zero where the policy has no code yet
+        let at = |n: u64| {
+            let request = request.clone();
+            async move {
+                let raw = self.provider.call(request).block(BlockId::number(n)).await.with_context(|| {
+                    format!(
+                        "the block of the permission's install is found from the chain's earlier state, and the RPC did not answer \
+                         for block {n}. `--from-block` with the block of the transaction that installed it, or an earlier one, reads \
+                         the policy's logs from there instead"
+                    )
+                })?;
+                let word = |i: usize| raw.chunks_exact(32).nth(i).map(U256::from_be_slice).unwrap_or_default();
+                Ok::<_, anyhow::Error>((word(0), word(1)))
+            }
+        };
+        let (until, epoch) = at(latest).await?;
+        if until.is_zero() {
+            bail!("the policy {policy} holds no installation of this permission at block {latest}");
+        }
+        let (mut lo, mut hi) = (0u64, latest);
+        while lo < hi {
+            let mid = lo.midpoint(hi);
+            let (until, then) = at(mid).await?;
+            if !until.is_zero() && then == epoch {
+                hi = mid;
+            } else {
+                lo = mid.checked_add(1).context("the block number is at its largest")?;
+            }
+        }
+        Ok(hi)
+    }
+
+    /// The entries the permission was installed with, read from the
+    /// transaction that installed it (#405): what `permission show
+    /// --installed` adds. The policy emits one event at an install,
+    /// `AgentPolicySet`, and none for the entries, which are in the install's
+    /// calldata and nowhere else on chain. So: the last such event for this
+    /// account and id, its transaction, the account's `installValidations`
+    /// in it, and the policy's parameters as the phone's review reads them.
+    /// The event is looked for in the block the policy's state puts the
+    /// install in ([`Session::install_block`]), or, with `from_block`, in the
+    /// logs from that block on: a public RPC serves logs a few blocks a
+    /// request, so a scan of even a day's blocks takes minutes there.
+    ///
+    /// Each entry is read back from the chain before it is printed. A line
+    /// is `ok` when the chain holds the entry now and the config names it,
+    /// and a `DIFF` when the config does not name it or the chain does not
+    /// confirm it. A permission installed in a way this does not read is an
+    /// error, and nothing of it is listed: a list that may not be whole would
+    /// read as whole. Answers with the text and the number of its `DIFF`
+    /// lines.
+    pub async fn installed_text(&self, from_block: Option<u64>) -> Result<(String, usize)> {
+        use crate::abi::{IAgentPolicyEvents::AgentPolicySet, IAgentPolicyView, IFactoryStaker};
+        use alloy::consensus::Transaction as _;
+        use alloy::sol_types::SolValue as _;
+        use owner_core::review::{mandate_terms, MandatePlace};
+        let mut out = String::new();
+        let mut differ = 0usize;
+        let id = self.cfg.permission_id()?;
+        let id32 = B256::right_padding_from(id.as_slice());
+        let pc = IKernel::new(self.account, self.provider.clone()).permissionConfig(id).call().await?;
+        let policy = match pc.policyData.as_slice() {
+            // said above, and counted there
+            [] => {
+                writeln!(out, "installed:      nothing: the permission is not installed")?;
+                return Ok((out, differ));
+            }
+            [one] => Address::from_slice(&one[2..]),
+            more => bail!("the permission {id} has {} policy modules: `--installed` reads a permission with one", more.len()),
+        };
+
+        // The last install of this id on this policy for this account: in the block the policy's
+        // state puts it in, or, with `--from-block`, in the logs from that block on
+        let latest = self.provider.get_block_number().await?;
+        let (start, end) = match from_block {
+            Some(from) => (from, latest),
+            None => {
+                let at = self.install_block(policy, id32, latest).await?;
+                (at, at)
+            }
+        };
+        let topics = [AgentPolicySet::SIGNATURE_HASH, B256::left_padding_from(self.account.as_slice()), id32];
+        let base = alloy::rpc::types::Filter::new().address(policy).event_signature(topics[0]).topic1(topics[1]).topic2(topics[2]);
+        let (logs, _) = crate::x402::scan_in_chunks(start, end, |lo, hi| {
+            let filter = base.clone().from_block(lo).to_block(hi);
+            async move { Ok(self.provider.get_logs(&filter).await?) }
+        })
+        .await?;
+        // the RPC's answer is held to the question asked
+        let last = logs
+            .iter()
+            .filter(|l| l.address() == policy && l.topics().get(..3) == Some(&topics[..]))
+            .max_by_key(|l| (l.block_number, l.log_index))
+            .and_then(|l| Some((l.transaction_hash?, l.block_number?)));
+        let Some((hash, block)) = last else {
+            bail!(
+                "no install of the permission {id} on the policy {policy} in the logs of the blocks {start}..{end}: its entries \
+                 cannot be listed{}",
+                if from_block.is_some() {
+                    ". `--from-block` with the block of the transaction that installed it, or an earlier one, reads further back"
+                } else {
+                    ", though the policy's state puts its install in that block"
+                }
+            );
+        };
+        let tx = self
+            .provider
+            .get_transaction_by_hash(hash)
+            .await?
+            .with_context(|| format!("the RPC has the event of the permission's install and not its transaction {hash}"))?;
+
+        // The account's own calls in that transaction: the self-calls of an operation's `execute`
+        // (or the operation's call itself), and those of the account's creation, which Kernel's
+        // `initialize` runs from `initConfig` (an operation's `initCode`, or `account create`'s
+        // plain call of the factory or of the staked factory).
+        let creation = |code: &[u8]| -> Vec<Bytes> {
+            IKernelFactory::createAccountCall::abi_decode(code)
+                .map(|c| c.data)
+                .or_else(|_| IFactoryStaker::deployWithFactoryCall::abi_decode(code).map(|c| c.createData))
+                .ok()
+                .and_then(|data| IKernel::initializeCall::abi_decode(&data).ok())
+                .map(|init| init.initConfig)
+                .unwrap_or_default()
+        };
+        let mut calls: Vec<Bytes> = Vec::new();
+        if tx.to() == Some(self.dep.entry_point) {
+            let ops = IEntryPoint::handleOpsCall::abi_decode(tx.input()).map(|c| c.ops).unwrap_or_default();
+            for op in ops.iter().filter(|op| op.sender == self.account) {
+                match kernel::decode_execute(&op.callData) {
+                    Some(batch) => calls.extend(batch.into_iter().filter(|c| c.0 == self.account).map(|c| c.2)),
+                    None => calls.push(op.callData.clone()),
+                }
+                calls.extend(creation(op.initCode.get(20..).unwrap_or_default()));
+            }
+        } else {
+            calls.extend(creation(tx.input()));
+        }
+        let found_in = format!("the permission {id} was last installed by the transaction {hash} (block {block})");
+        let vid = kernel::permission_vid(id);
+        let data = calls
+            .iter()
+            .filter_map(|call| IKernel::installValidationsCall::abi_decode(call).ok())
+            .flat_map(|install| install.vIds.into_iter().zip(install.validationData))
+            .filter(|(v, _)| *v == vid)
+            .map(|(_, data)| data)
+            .last();
+        let Some(data) = data else {
+            bail!(
+                "{found_in}, which is neither an operation of the account through the EntryPoint {} nor the account's creation by \
+                 the factory: its entries cannot be read from it, and nothing is listed",
+                self.dep.entry_point
+            );
+        };
+        // Kernel's permission data: `flag(2) ‖ module(20) ‖ initData` for each module, the policy's among them
+        let entries = Vec::<Bytes>::abi_decode(&data).unwrap_or_default();
+        let Some(init) = entries.iter().find(|e| e.get(2..22) == Some(policy.as_slice())).and_then(|e| e.get(22..)) else {
+            bail!("{found_in}, and its data has no entry for the policy {policy}: nothing is listed");
+        };
+        // every form the policy takes: what it does not enforce is not confirmed below
+        let place = MandatePlace {
+            account: self.account,
+            entry_point: self.dep.entry_point,
+            policy,
+            payees_enforced: true,
+            trading_enforced: true,
+            ids_enforced: true,
+            shapes_enforced: true,
+            face_enforced: true,
+            carry_enforced: true,
+        };
+        let terms = mandate_terms(init, &place, &|a| a.to_string())
+            .map_err(|why| anyhow!("{found_in}, and the policy's parameters in it are not read as a mandate: {why}"))?;
+
+        writeln!(out, "installed:      by the transaction {hash} (block {block}); each entry of it is read back from the chain")?;
+        let params = self.cfg.policy_params(&self.token_domains)?;
+        let view = IAgentPolicyView::new(policy, self.provider.clone());
+        for (target, selector) in &terms.allow {
+            let held = view.isAllowed(self.account, id32, *target, *selector).call().await?;
+            let named = params.targets.iter().zip(&params.selectors).any(|(t, s)| t == target && s == selector);
+            installed_line(&mut out, &mut differ, "allow", format!("{target} {selector}"), Some(held), named)?;
+        }
+        for (token, max, budget, domain) in &terms.tokens {
+            let held = match answer(view.tokenLimit(self.account, id32, *token).call().await)? {
+                Some(l) => {
+                    l.set
+                        && U256::from(l.maxPerOp) == *max
+                        && U256::from(l.budget) == *budget
+                        && self.token_limit_domain(policy, id32, *token).await? == *domain
+                }
+                None => false,
+            };
+            let what = format!("{token} {max} per operation, {budget} budget, x402 {}", if domain.is_zero() { "off" } else { "on" });
+            installed_line(&mut out, &mut differ, "token", what, Some(held), params.tokens.iter().any(|t| t.0 == *token))?;
+        }
+        // a list is in force when an address nobody listed is refused
+        let probe = Address::from_slice(&alloy::primitives::keccak256(b"agent-keys: not a payee")[12..]);
+        for (token, list) in &terms.payees {
+            let closed = answer(view.payeeAllowed(self.account, id32, *token, probe).call().await)? == Some(false);
+            let in_config = params.payees.iter().find(|p| p.0 == *token).map(|p| p.1.as_slice()).unwrap_or(&[]);
+            for payee in list {
+                let held = closed && answer(view.payeeAllowed(self.account, id32, *token, *payee).call().await)? == Some(true);
+                installed_line(&mut out, &mut differ, "payee", format!("{token} -> {payee}"), Some(held), in_config.contains(payee))?;
+            }
+        }
+        if let Some((period, venues)) = &terms.trading {
+            let trading = crate::abi::IAgentPolicyTrading::new(policy, self.provider.clone());
+            let held = answer(trading.period(self.account, id32).call().await)?.is_some_and(|on| on.seconds_ == *period);
+            installed_line(&mut out, &mut differ, "period", format!("{period} s"), Some(held), self.cfg.policy.period == *period)?;
+            for (decoder, code, config) in venues {
+                let held = answer(trading.venue(self.account, id32, *decoder).call().await)?
+                    .is_some_and(|pin| pin.codeHash == *code && pin.configHash == *config);
+                let named = self.cfg.policy.venues.iter().any(|v| v.decoder == *decoder);
+                installed_line(&mut out, &mut differ, "venue", format!("{decoder} code {code} config {config}"), Some(held), named)?;
+            }
+        }
+        let ids = crate::abi::IAgentPolicyIds::new(policy, self.provider.clone());
+        let in_config = self.cfg.token_ids()?;
+        for (token, of, max, budget) in &terms.ids {
+            // an id's limit is a token's limit under the id's key
+            let held = match answer(ids.idAsset(*token, *of).call().await)? {
+                Some(key) => answer(view.tokenLimit(self.account, id32, key).call().await)?
+                    .is_some_and(|l| l.set && U256::from(l.maxPerOp) == *max && U256::from(l.budget) == *budget),
+                None => false,
+            };
+            let what = format!("{token} id {of} {max} per operation, {budget} budget");
+            installed_line(&mut out, &mut differ, "token id", what, Some(held), in_config.iter().any(|i| i.0 == *token && i.1 == *of))?;
+        }
+        for (judge, code) in &terms.shapes {
+            // the policy has no view of a judge's pin
+            let named = self.shapes.iter().any(|s| s.0 == *judge);
+            installed_line(&mut out, &mut differ, "shape judge", format!("{judge} code {code}"), None, named)?;
+        }
+        if let Some((token, decimals)) = terms.native_face {
+            let guard = crate::abi::IAgentPolicyGuardian::new(policy, self.provider.clone());
+            let held = answer(guard.nativeFace(self.account, id32).call().await)?.is_some_and(|f| f.token == token && f.decimals == decimals);
+            let named = self.cfg.policy.native_face.is_some_and(|f| f.token == token && f.decimals == decimals);
+            installed_line(&mut out, &mut differ, "nativeFace", format!("{token} ({decimals} decimals)"), Some(held), named)?;
+        }
+        if let Some(carry) = terms.carry {
+            writeln!(
+                out,
+                "      continues       the spent amounts of the permission {} on the policy {} (epoch {}), as the install names it",
+                carry.id, carry.policy, carry.epoch
+            )?;
+        }
+        writeln!(
+            out,
+            "(every entry of that install is listed, and the policy adds none after an install. That it is the permission's \
+             last install rests on the RPC: {})",
+            if from_block.is_some() {
+                format!("its logs for the blocks {start}..{end}")
+            } else {
+                format!("the policy's state at earlier blocks, which puts the install in block {start}, and that block's logs")
+            }
+        )?;
+        Ok((out, differ))
     }
 
     /// This repository's P-256 validators on this chain: the only root

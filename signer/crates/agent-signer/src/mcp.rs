@@ -361,7 +361,7 @@ impl Server {
         }
         match name {
             "account_status" => Ok((self.session().await?.status().await?, false)),
-            "mandate_show" => Ok((self.session().await?.permission_text().await?, false)),
+            "mandate_show" => Ok((self.session().await?.permission_text(false).await?.0, false)),
             "send_call" => self.send_call(args).await,
             "pay_x402" => self.pay_x402(args).await,
             "x402_reclaim" => self.x402_reclaim(args).await,
