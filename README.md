@@ -99,44 +99,17 @@ The chip, the P-256 check on chain and why not a plain EOA, for an engineer:
 
 ## Quick start
 
-No hardware is needed: a software backend stands in for the chip, for development and CI only. The blocks
-continue one another, so paste them in order.
-
-**Get the code**, with the contracts' dependencies:
+No hardware is needed: a software backend stands in for the chip, for development and CI only.
 
 ```sh
 git clone --recurse-submodules https://github.com/postcryptum-research/agent-keys
-cd agent-keys
+cd agent-keys/signer && cargo test
+cargo test -p agent-signer --features insecure-software-keys --test anvil_cli   # the CLI end to end on a local chain
 ```
 
-**Test the signer**, and the core it shares with the phone apps (a crate outside the signer's workspace):
-
-```sh
-cd signer && cargo test
-cd ../mobile/owner-core && cargo test
-```
-
-**Run the CLI end to end** on a local anvil: the real CLI against EntryPoint, Kernel, our modules, a Safe, a
-paymaster, a fake bundler and an x402 server. The keys are software keys, which only this test-only build
-accepts.
-
-```sh
-cd ../../signer
-cargo test -p agent-signer --features insecure-software-keys --test anvil_cli
-```
-
-**Test the contracts.** From Foundry 1.8 the P-256 precompile (RIP-7212) comes with the Osaka EVM:
-
-```sh
-cd ../contracts && forge test --evm-version osaka
-```
-
-Foundry 1.8 or later: the P-256 precompile the tests need comes with the Osaka rules.
-
-Linux with a TPM, the `vector` command and the other platforms:
-[`docs/GETTING_STARTED.md`](docs/GETTING_STARTED.md#quick-start).
-An account of your own on Base Sepolia, step by step:
-[`docs/GETTING_STARTED.md`](docs/GETTING_STARTED.md#run-an-agent-account-on-base-sepolia).
+The contracts' tests, a TPM on Linux and the other platforms:
+[`docs/GETTING_STARTED.md`](docs/GETTING_STARTED.md#quick-start). An account of your own on Base Sepolia,
+through a public bundler: [step by step](docs/GETTING_STARTED.md#run-an-agent-account-on-base-sepolia).
 
 ## If the worst happens
 
@@ -168,21 +141,18 @@ Every page on what runs, where it is deployed, and how it is audited and release
 
 ## Docs
 
-New here? Start with [`docs/HOW_IT_WORKS.md`](docs/HOW_IT_WORKS.md), the idea on one page. Every page, and
-what it is for: [`docs/README.md`](docs/README.md).
+New here? [How it works](docs/HOW_IT_WORKS.md), the idea on one page. Then:
+[FAQ](docs/FAQ.md) · [Getting started](docs/GETTING_STARTED.md) · [The agent's config](docs/AGENT_CONFIG.md) ·
+[One operation, chip to chain](docs/WALKTHROUGH.md) · [Architecture](docs/ARCHITECTURE.md) ·
+[Contracts](docs/CONTRACTS.md) · [MCP server](docs/MCP_SERVER.md) · [Every page](docs/README.md)
 
 ## Examples
 
-Open-source agent stacks with their wallet layer — a key file or a custodial
-wallet — replaced by a hardware-signed agent account. All of them go through
-one seam, `agent-signer op send --json` (x402 payments through
-`agent-signer x402 fetch`); details in
-[`examples/README.md`](examples/README.md).
-
+Open-source agent stacks whose wallet layer, a key file or a custodial wallet, is replaced by an agent-keys
+account, each through one command (`agent-signer op send --json`):
 [Coinbase AgentKit](examples/agentkit/) · [Claude Code / OpenClaw skill](examples/claude-skill/) ·
-[Jinn](examples/jinn/) · [Olas](examples/olas/) · [ElizaOS](examples/elizaos/) · [x402](examples/x402/).
-What each one changes and what it showed on Base Sepolia:
-[`examples/README.md`](examples/README.md#what-each-example-shows-on-base-sepolia).
+[Jinn](examples/jinn/) · [Olas](examples/olas/) · [ElizaOS](examples/elizaos/) · [x402](examples/x402/) ·
+[what each showed on Base Sepolia](examples/README.md#what-each-example-shows-on-base-sepolia)
 
 ## Reference
 
