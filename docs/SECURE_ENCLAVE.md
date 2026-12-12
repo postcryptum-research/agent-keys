@@ -188,17 +188,22 @@ it and continue with `key show`.
 ## 8. Optional: an agent account on Base Sepolia
 
 The smart account cannot tell a Secure Enclave key from a TPM key. With a
-`.env` holding an RPC URL (`BASE_SEPOLIA_RPC_URL`) and the path of a funded
-gas wallet's key file (`GAS_WALLET_KEYFILE`) (ask the project owner; never
-commit either) and an agent config with
+`.env` holding an RPC URL (`BASE_SEPOLIA_RPC_URL`) and a bundler's
+(`BUNDLER_URL`; Pimlico's free endpoint `https://public.pimlico.io/v2/84532/rpc`
+serves Base Sepolia), never committed, and an agent config with
 
 ```json
 "owner": { "secure-enclave": "tpm_sign-owner" },
 "agent": { "secure-enclave": "tpm_sign-agent" },
 ```
 
-the flow is the one in the README: `account status` → `account fund` →
-`demo`. Steps 1–7 are the deliverable; this is a nice-to-have.
+the flow is the one in the README: `account status` prints the address,
+you send it some test ETH from any wallet, and `demo` sends the agent's
+first operation, which creates the account. No key of yours is in a file:
+the bundler puts the operation on chain from its own wallet (section 14
+records such a run). Without a bundler, a funded gas wallet's key file
+(`GAS_WALLET_KEYFILE`; ask the project owner, never commit it) submits the
+operations instead. Steps 1–7 are the deliverable; this is a nice-to-have.
 `signer/agent.enclave.base-sepolia.json` is the config of the account that
 ran in the run record below, as it stands today: the agent key is in one
 M1's enclave, the owner key has moved to a YubiKey (the update in section
@@ -587,3 +592,92 @@ nothing the account accepts any more; the config committed then named
 - `cargo test -p agent-signer --features secure-enclave`: 9 passed.
 - `cargo build --release -p agent-signer --features secure-enclave`: builds;
   the release binary's `key check --enclave tpm_sign-agent` prints `OK`.
+
+## 14. An account with no gas wallet: a public bundler (2026-12-12)
+
+A new agent key, a new account and its first operation, with no key of
+ours in any file: the `.env` holds two variables, `BASE_SEPOLIA_RPC_URL`
+and `BUNDLER_URL` (Pimlico's free endpoint). macOS 27.2.1; `agent-signer`
+built with `--features secure-enclave` from
+`00a5388f91667b35d1ffe35860fd556e70c0b1e5` (`master` at
+`bc3cbff324fb3acc0b22acd7630756ae4a2ee048` and a change to
+`permission show --installed` that nothing here uses). The config: the new
+key as the agent, the public half of an existing owner key (the owner signs
+nothing in this run), the permission `0x64656d32`, and a mandate of one call, the demo counter's
+`increment`, with a budget of 0.005 ETH for its gas. Options that only name
+the config and the `.env` are left out of the commands.
+
+**The key, made inside the enclave:**
+
+```console
+$ agent-signer key create --enclave agent-keys-bundler-demo
+{
+  "key": "agent-keys-bundler-demo",
+  "x": "0x277e6df07dc52767e081ccaba579a0e82fead8c269a458606a89e268f64362fe",
+  "y": "0x2629041b38e7f33b8fb5aca0276bef536d33cdaa9c6df9a1e0e2a44879d683bd",
+  "fingerprint": "5PT5O-JWEO6-5J3OD-SZSSA"
+}
+```
+
+**The address, before the account exists,** and no gas wallet:
+
+```console
+$ agent-signer account status
+chain:          84532
+node:           reth/v2.5.2-9e380dd/x86_64-unknown-linux-gnu/base/v1.5.6
+kernel impl:    0xd6CEDDe84be40893d153Be9d467CD6aD37875b28
+account:        0x6bB73920bA44155C76ff9c11bA53c54968b1BF6B (derived from keys + mandate)
+deployed:       false
+permission:     0x64656d32 not installed
+balance:        0 wei
+ep deposit:     0 wei
+gas wallet:     (none — operations go through the bundler)
+```
+
+**The funding:** 0.003 test ETH sent to that address from an ordinary
+wallet, the project's test wallet `0x52370eE170c0E2767B32687166791973a0dE7966`:
+[`0xbe18e14a756e2d211691b1e0cec1344eec824fe6c993a2bc319bd03c012178d5`](https://sepolia.basescan.org/tx/0xbe18e14a756e2d211691b1e0cec1344eec824fe6c993a2bc319bd03c012178d5).
+Any wallet does: the transfer is not the agent's.
+
+**The agent's first operation,** which creates the account and calls the
+counter:
+
+```console
+$ agent-signer demo
+nonce:          0x264656d320000000000000000000000000000000000000000000000000000
+gas prices:     from the bundler
+gas limits:     verification 1500000, call 300000
+bundler est.:   preVerification 61372, verification 862489 (+20% margin), call 17955
+path:           permission (agent key)
+gas paid by:    the account
+userOpHash:     0xe1aece7c9176a17721c9df8d76c71f0e7af12754207d4a7470f8e22cddb2fc9f
+delivery:       bundler accepted, waiting for inclusion
+included: tx 0xed229edb1a4ba6f1053dbe9c247ece64c2eae635a4464d097b872b38af0f3f99 (block 70898315, 703756 gas)
+counter:  15 -> 16
+```
+
+[The transaction](https://sepolia.basescan.org/tx/0xed229edb1a4ba6f1053dbe9c247ece64c2eae635a4464d097b872b38af0f3f99)
+was sent to the EntryPoint by the bundler's own address,
+`0x43379f4e7bFDa04D9B3fA7298DB14C0D9826035a`, and the account's code appears
+in its block [V `cast tx`, `cast code`]. The account paid the gas from its
+deposit at the EntryPoint, within the mandate's budget.
+
+**One wei to an outsider, outside the mandate:**
+
+```console
+$ agent-signer op send --target 0x000000000000000000000000000000000000dEaD --wei 1
+nonce:          0x264656d320000000000000000000000000000000000000000000000000001
+gas prices:     from the bundler
+gas limits:     verification 300000, call 150000
+Error: eth_estimateUserOperationGas
+
+Caused by:
+    server returned an error response: error code -32500: UserOperation reverted during simulation with reason: AA23 reverted 0x3e4983f60000000000000000000000000000000000000000000000000000000000000000
+```
+
+`0x3e4983f6` is Kernel's `PolicyFailed(uint256)` with index 0, the policy.
+Through a bundler the refusal comes from its estimate of the operation's gas,
+which runs the account's validation with a stand-in signature: the enclave
+was never asked to sign (the `path:` line, printed when it signs, is absent),
+and nothing was sent.
+
