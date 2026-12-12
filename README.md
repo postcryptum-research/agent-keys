@@ -25,9 +25,6 @@ enforced on chain, so whoever steers it can go no further.
 
 - **No key file.** The agent's key is generated inside a TPM 2.0, an Apple Secure Enclave or a TROPIC01. It
   cannot be read or copied: not by malware, not by you.
-- **No gas key either, with a bundler.** A bundler puts the agent's operations on chain, and the account pays
-  its own gas within the mandate. Without one, `agent-signer` sends them itself from a gas wallet: a small
-  hot key in a file, for gas money only, with no rights over the account (the run below uses one).
 - **Limits the chain enforces.** The owner sets a mandate: which contracts and functions, how much per action,
   a budget, a time window, token limits. Anything else is refused on chain, whatever the agent is told to do.
 - **One step to stop it.** The owner revokes the agent, or replaces its key, in one transaction.
@@ -45,7 +42,9 @@ enforced on chain, so whoever steers it can go no further.
 
 A run on Base Sepolia with the agent's key in a Mac's Secure Enclave, from the record in
 [`docs/SECURE_ENCLAVE.md`](docs/SECURE_ENCLAVE.md). Options that only name the config and the `.env` are left
-out of the commands.
+out of the commands. The run submits its own operations from a gas wallet: an ordinary hot wallet that holds
+gas money only and is outside what agent-keys protects; with a bundler there is none
+([FAQ](docs/FAQ.md#do-i-need-a-bundler-or-a-gas-wallet)).
 
 **1. The key is made inside the chip.** Only its public half ever comes out.
 
