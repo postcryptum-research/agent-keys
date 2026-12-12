@@ -3155,7 +3155,13 @@ impl Session {
         if !deployed && !sponsored && token_paymaster.is_none() && self.provider.get_balance(self.account).await?.is_zero() {
             // the chain's gas token: ETH, or Arc's USDC
             let gas = owner_core::facts::for_chain(self.dep.chain_id).native_symbol().to_string();
-            bail!("account {} holds no {gas} to pay for its deployment; run `account fund` first", self.account);
+            // any wallet can send it: `account fund` is the gas wallet's way, and a setup that delivers
+            // through a bundler may have no gas wallet at all
+            bail!(
+                "account {} holds no {gas} to pay for its deployment: send some to that address from any wallet \
+                 (`account fund` sends it from a gas wallet), then run this again",
+                self.account
+            );
         }
         // v0.7 layout: paymaster(20) ‖ verificationGasLimit(16) ‖ postOpGasLimit(16) ‖ data
         let paymaster_and_data = if sponsored {
