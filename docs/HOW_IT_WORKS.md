@@ -21,6 +21,20 @@ much per action, a total budget, a time window, token limits. Anything
 outside the mandate is refused by the chain itself — whatever the agent,
 or whoever controls it, asks for.
 
+## In technical terms
+
+An AI agent (or any unattended process) signs its on-chain actions with a key
+that lives in a secure element — a TPM 2.0 on Linux or Windows, a Tropic
+Square TROPIC01, Apple's Secure Enclave — and never exists as a file. Its account is an
+ERC-4337 smart account that verifies the chip's **P-256** signature on-chain
+through the RIP-7212 precompile. No secp256k1 key, no MPC, no custodian: the
+only on-chain owner is the public key of the chip.
+
+Why a smart account and not a plain EOA: every secure element speaks NIST
+P-256 and none speaks secp256k1, which an EOA needs. Account abstraction
+removes that wall: the chip stays a P-256 signer, and the account checks its
+signature itself.
+
 ## How one action goes
 
 1. **The AI agent** decides what to do (in AgentKit, ElizaOS, Jinn, Olas, a

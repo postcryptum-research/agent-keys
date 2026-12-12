@@ -94,17 +94,8 @@ Error: eth_estimateUserOperationGas
 
 ## In technical terms
 
-An AI agent (or any unattended process) signs its on-chain actions with a key
-that lives in a secure element — a TPM 2.0 on Linux or Windows, a Tropic
-Square TROPIC01, Apple's Secure Enclave — and never exists as a file. Its account is an
-ERC-4337 smart account that verifies the chip's **P-256** signature on-chain
-through the RIP-7212 precompile. No secp256k1 key, no MPC, no custodian: the
-only on-chain owner is the public key of the chip.
-
-Why a smart account and not a plain EOA: every secure element speaks NIST
-P-256 and none speaks secp256k1, which an EOA needs. Account abstraction
-removes that wall: the chip stays a P-256 signer, and the account checks its
-signature itself.
+The chip, the P-256 check on chain and why not a plain EOA, for an engineer:
+[`docs/HOW_IT_WORKS.md`](docs/HOW_IT_WORKS.md#in-technical-terms).
 
 ## Quick start
 
@@ -172,56 +163,13 @@ side. Its notes:
 [`audits/audit6`](audits/audit6/README.md); what changed since the tag, the fixes of findings first:
 [`CHANGELOG.md`](CHANGELOG.md).
 
-What runs today, phase by phase and backend by backend, with the transactions:
-[`docs/STATUS.md`](docs/STATUS.md).
-Where the contracts are deployed, chain by chain, with every earlier instance:
-[`docs/DEPLOYMENTS.md`](docs/DEPLOYMENTS.md). How a redeploy is done and
-recorded: [`docs/REDEPLOY.md`](docs/REDEPLOY.md). How a finding will be
-answered once contracts run on a mainnet:
-[`docs/PRODUCTION.md`](docs/PRODUCTION.md). What the project wants and
-can do about post-quantum signatures:
-[`docs/POST_QUANTUM.md`](docs/POST_QUANTUM.md). The third-party code it
-builds on, with versions and audits: [`docs/THIRD_PARTIES.md`](docs/THIRD_PARTIES.md).
-The internal audits of this repository, with what became of each finding:
-[`audits/`](audits/README.md). How releases are tagged and when a full
-audit freezes the product code: [`docs/RELEASES.md`](docs/RELEASES.md).
-What changed in each release: [`CHANGELOG.md`](CHANGELOG.md).
+Every page on what runs, where it is deployed, and how it is audited and released:
+[`docs/README.md`](docs/README.md#status-and-records).
 
 ## Docs
 
-New here? Start with [`docs/HOW_IT_WORKS.md`](docs/HOW_IT_WORKS.md) — the idea on one page. [`docs/FAQ.md`](docs/FAQ.md) walks through two setups (a Linux
-laptop with $100, a Mac with a scheduled $100k budget) and common questions;
-[`docs/AGENT_CONFIG.md`](docs/AGENT_CONFIG.md) specifies the agent config file
-and how it maps to what the contracts enforce.
-[`docs/WALKTHROUGH.md`](docs/WALKTHROUGH.md) follows one operation from the
-chip to the chain, step by step, with the bytes of a real run.
-See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the design and
-[`docs/BENCHMARK.md`](docs/BENCHMARK.md) for what each authorization method
-costs — P-256 through the precompile costs about what `ecrecover` does at
-RIP-7212's price and half again as much at Ethereum's (EIP-7951), and the
-whole agent path adds about 86k to 89k gas per operation.
-Each contract, who calls it, what it keeps and what it refuses:
-[`docs/CONTRACTS.md`](docs/CONTRACTS.md).
-What an agent can do at well-known protocols under a mandate — Aave on
-Ethereum, Base and four more networks, Compound, Morpho, Lido and other
-staking, vaults, Curve, Circle's bridge and Base's — which calls to allow,
-which need a rule for their arguments, and which never:
-[`docs/DAPPS.md`](docs/DAPPS.md).
-Circle's products under a mandate — USDC, EURC, CCTP, gas in USDC through
-Circle's paymaster, its x402 facilitator — what is in use, with its
-transactions, and what could be added:
-[`docs/CIRCLE.md`](docs/CIRCLE.md).
-A trading agent end to end — an account created by the agent, its owner key
-moved to a phone, a trading mandate approved there, and an order filled on
-CoW Swap — step by step, with every transaction:
-[`docs/TRADING_WALKTHROUGH.md`](docs/TRADING_WALKTHROUGH.md).
-How an agent's framework reaches these tools over MCP — `agent-signer
-mcp`, a server of the agent's own tools on standard input and output, with
-no owner tool; not yet released as a bundle or listed in a registry:
-[`docs/MCP_SERVER.md`](docs/MCP_SERVER.md).
-How this compares with what else exists — old-phone signers such as Cake
-Wallet's Cupcake, hosted agent-wallet platforms, passkey accounts and the
-nearest open-source projects: [`docs/related/`](docs/related/README.md).
+New here? Start with [`docs/HOW_IT_WORKS.md`](docs/HOW_IT_WORKS.md), the idea on one page. Every page, and
+what it is for: [`docs/README.md`](docs/README.md).
 
 ## Examples
 
@@ -238,30 +186,13 @@ What each one changes and what it showed on Base Sepolia:
 
 ## Reference
 
-Y. Madhwal, *Integrating Secure Elements with Account Abstraction for
-Autonomous IoT Blockchain Agents* (Skoltech research seminar, 2026) — the same
-design with an ATECC608A; this project generalizes it to the TPM / Secure
-Enclave in ordinary machines and to AI agents.
+The reference design this project generalizes, an IoT agent with an ATECC608A:
+[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
 ## License
 
-The repository is under two permissive licenses, by directory:
-
-| Path | License | Files |
-|---|---|---|
-| `signer/` — `hw-signer`, `agent-signer`, the Swift shim | Apache-2.0 | [`signer/LICENSE`](signer/LICENSE), [`signer/NOTICE`](signer/NOTICE) |
-| `mobile/` — `owner-core` and the owner apps | Apache-2.0 | [`mobile/LICENSE`](mobile/LICENSE), [`mobile/NOTICE`](mobile/NOTICE) |
-| everything else — `contracts/`, `examples/`, `scripts/`, `legacy/`, `docs/` | MIT | [`LICENSE`](LICENSE) |
-
-The signer is Apache-2.0 for its explicit patent grant and contribution
-terms, which matter for security software adopted by companies; versions
-published before the change were MIT and stay available under MIT. The
-contracts stay MIT so that any account, module or framework can import them,
-and their SPDX headers match the verified on-chain sources. Contributions are
-accepted under the license of the directory they change. Third-party code —
-the git submodules under `contracts/lib`, crates and npm packages, and the
-files under `experimental/hybrid/third_party` — keeps its own license; each
-is listed with its source in [`docs/THIRD_PARTIES.md`](docs/THIRD_PARTIES.md).
+Apache-2.0 for `signer/` and `mobile/`, MIT for the rest; by directory, with the reasons:
+[`docs/LICENSING.md`](docs/LICENSING.md).
 
 ## Contributing · Security · Contact
 

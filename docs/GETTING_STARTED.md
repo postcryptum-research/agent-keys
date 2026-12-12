@@ -2,6 +2,13 @@
 
 ## Quick start
 
+**Get the code**, with the contracts' dependencies:
+
+```sh
+git clone --recurse-submodules https://github.com/postcryptum-research/agent-keys
+cd agent-keys
+```
+
 Any platform, no hardware (software backend — dev/CI only):
 
 ```sh
