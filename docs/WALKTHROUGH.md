@@ -279,6 +279,10 @@ chain. `agent-signer` computes it locally, asks the EntryPoint for the same
 The chip receives the 32 bytes of the user operation hash, as they are: no
 prefix, no second hashing. It returns `(r, s)`, 32 bytes each
 [V `hw-signer/src/lib.rs`, `sign_digest`; `chain.rs`, `sign_op`].
+It cannot tell what the 32 bytes stand for, so it signs whatever hash it is
+handed: what holds a signature to the owner's terms is the CLI's checks
+before it and the mandate on chain after it
+([`FAQ.md`](FAQ.md#does-the-agent-sign-whatever-it-is-told)).
 
 - **Low-s.** For every valid `(r, s)` the pair `(r, n − s)` is valid too.
   Each backend replaces an `s` above `n/2` by `n − s` before returning
