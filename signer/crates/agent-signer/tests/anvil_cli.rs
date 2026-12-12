@@ -8064,7 +8064,12 @@ fn an_unfunded_account_is_told_what_it_lacks() {
     let cfg = chain.config("agent.json", &base_cfg(&owner, &agent, &counter, far_future(&chain)));
     let before = chain.rpc("eth_blockNumber", json!([]));
     let refused = chain.fails(&["demo", "--agent", &cfg]);
-    assert!(refused.contains("holds no ETH to pay for its deployment; run `account fund` first"), "{refused}");
+    // any wallet can pay for the creation: the refusal does not send the user to a gas wallet they may not have
+    assert!(
+        refused.contains("holds no ETH to pay for its deployment: send some to that address from any wallet")
+            && refused.contains("(`account fund` sends it from a gas wallet)"),
+        "{refused}"
+    );
     assert_eq!(chain.rpc("eth_blockNumber", json!([])), before, "nothing was sent");
 }
 

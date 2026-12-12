@@ -21,6 +21,10 @@ next release is prepared, from
 
 ### Changed
 
+- `agent-signer`: an account that holds nothing to pay for its creation is
+  told to receive some from any wallet, with `account fund` named as the gas
+  wallet's way; the message sent a setup with a bundler and no gas wallet to
+  a command it cannot run.
 - `agent-signer`: `permission show` (and the MCP tool `mandate_show`, which
   returns its text) says for each token whether x402 is on, on chain and in
   the config, and a token whose x402 setting differs is a `DIFF`. Its lines

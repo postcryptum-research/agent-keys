@@ -51,7 +51,8 @@ The `.env` stays outside the repository, and with a bundler it holds no key:
 `BASE_SEPOLIA_RPC_URL` and `BUNDLER_URL` (Pimlico's free endpoint,
 `https://public.pimlico.io/v2/84532/rpc`, serves Base Sepolia). The bundler
 puts each operation on chain from its own wallet and is repaid from the
-account's deposit at the EntryPoint, within the mandate's budget. To pay the
+account's balance, through the EntryPoint, within the mandate's budget: no
+deposit has to be made first. To pay the
 agent's gas in a token through another party's paymaster, add
 `GAS_TOKEN_PAYMASTER` ([`FAQ.md`](FAQ.md)). `RPC_TIMEOUT_SECS` (120 by
 default) is the most one request to the RPC or the bundler may take: an
