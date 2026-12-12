@@ -2187,11 +2187,12 @@ fn phone_owner_real_device() {
 /// settles through USDC's transferWithAuthorization (as a facilitator would)
 /// when `settle` is on, otherwise refuses. It allows `max_timeout` seconds.
 fn x402_server(chain_url: String, usdc: String, amount: u64, settle: Arc<AtomicBool>, max_timeout: u64) -> String {
-    x402_server_with(chain_url, usdc, amount, settle, max_timeout, Vec::new(), true)
+    x402_server_with(chain_url, usdc, amount, settle, max_timeout, Vec::new(), true, true)
 }
 
 /// [`x402_server`] that lists the offers `before` ahead of its own, and its
 /// own (`exact`, USDC's EIP-3009 domain) only when `standard`.
+/// With `report` off it settles and says nothing of it: no `PAYMENT-RESPONSE`.
 fn x402_server_with(
     chain_url: String,
     usdc: String,
@@ -2200,6 +2201,7 @@ fn x402_server_with(
     max_timeout: u64,
     before: Vec<Value>,
     standard: bool,
+    report: bool,
 ) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/quote", listener.local_addr().unwrap());
@@ -2263,7 +2265,8 @@ fn x402_server_with(
                     if ok {
                         let settled = B64.encode(json!({"success": true, "transaction": sent["result"]}).to_string());
                         let content = "paid content";
-                        write!(stream, "HTTP/1.1 200 OK\r\nPAYMENT-RESPONSE: {settled}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{content}", content.len()).unwrap();
+                        let header = if report { format!("PAYMENT-RESPONSE: {settled}\r\n") } else { String::new() };
+                        write!(stream, "HTTP/1.1 200 OK\r\n{header}Content-Length: {}\r\nConnection: close\r\n\r\n{content}", content.len()).unwrap();
                     } else {
                         refuse(&mut stream);
                     }
@@ -2380,12 +2383,22 @@ fn an_x402_payment_the_server_does_not_report_settled_is_said_to_be_booked() {
     assert!(out.contains("PAYMENT-RESPONSE: not base64"), "{out}");
     assert!(out.contains("with the payment registered in tx 0x") && out.contains("x402 reclaim returns it to the budget after "), "{out}");
     assert!(spent(booked));
-    // the other direction: a settlement the server reports as successful is its word, and no line is added
+    // a settlement the server reports as successful and did not make (#405): the token is asked, it
+    // does not show the authorization as used, and the line is there with that reason
     *header.lock().unwrap() = Some(b64(json!({"success": true, "transaction": "0x00"})));
     let out = chain.fails(&["x402", "fetch", "--agent", &cfg, &url]);
     booked += 100_000;
-    assert!(!out.contains("booked:"), "{out}");
+    assert!(
+        out.to_lowercase().contains(&format!(
+            "booked:         the server reported a successful settlement, and the token does not show the authorization as used yet: \
+             100000 of {usdc_lc} stay booked against the mandate"
+        )),
+        "{out}"
+    );
+    // and what not to do about it: the settlement may still arrive
+    assert!(out.contains("do not pay for this a second time"), "{out}");
     assert!(spent(booked));
+    assert_eq!(payee_balance(), U256::ZERO);
 
     // the MCP tool: the same rule, in its own field
     let max_payment = format!("{usdc}:300000");
@@ -2398,18 +2411,26 @@ fn an_x402_payment_the_server_does_not_report_settled_is_said_to_be_booked() {
     assert!(error && failed["fromServer"]["status"] == 402 && failed["fromServer"]["settlement"]["success"] == false, "{text}");
     assert!(
         failed["booked"].as_str().is_some_and(|b| b.starts_with("the server reported no successful settlement: the amount stays booked against the mandate")
-            && b.contains("x402_reclaim")),
+            && b.contains("x402_reclaim") && !b.contains("a second time")),
         "{text}"
     );
     assert!(spent(booked));
     *header.lock().unwrap() = Some(b64(json!({"success": true, "transaction": "0x00"})));
     let (text, _) = mcp.call("pay_x402", json!({"url": url, "max_amount": "100000"}));
     booked += 100_000;
-    assert!(serde_json::from_str::<Value>(&text).unwrap()["booked"].is_null(), "{text}");
+    let claimed: Value = serde_json::from_str(&text).unwrap();
+    assert!(claimed["fromServer"]["settlement"]["success"] == true && claimed["usedAtToken"] == false, "{text}");
+    assert!(
+        claimed["booked"].as_str().is_some_and(|b| b.starts_with(
+            "the server reported a successful settlement, and the token does not show the authorization as used yet: the amount stays booked"
+        ) && b.contains("Do not pay for this a second time")),
+        "{text}"
+    );
+    assert!(failed["usedAtToken"] == false, "{text}");
     assert_eq!(payee_balance(), U256::ZERO);
 
     // every one of them is a live registration: a reclaim finds each and returns none before the expiry,
-    // and all of them after it, the ones reported as settled among them, since the token never saw them
+    // and all of them after it, the ones the server reported as settled among them, since the token never saw them
     let early = chain.ok(&["x402", "reclaim", "--agent", &cfg, "--from-block", "0"]);
     assert!(early.contains("reclaimed 0 expired"), "{early}");
     assert_eq!(early.lines().filter(|l| l.starts_with("not expired:")).count() as u64, booked / 100_000, "{early}");
@@ -2417,6 +2438,24 @@ fn an_x402_payment_the_server_does_not_report_settled_is_said_to_be_booked() {
     let late = chain.ok(&["x402", "reclaim", "--agent", &cfg, "--from-block", "0"]);
     assert!(late.contains(&format!("reclaimed {} expired", booked / 100_000)), "{late}");
     assert!(spent(0));
+
+    // The other disagreement (#405): a server that settles and reports nothing. The token shows the
+    // authorization as used, so nothing is said to be booked, and the tool says it is not to be paid again.
+    // (An hour of validity: the chain's clock is 300 s ahead of this machine's by now.)
+    let quiet = x402_server_with(chain.url.clone(), usdc.clone(), 100_000, Arc::new(AtomicBool::new(true)), 3600, Vec::new(), true, false);
+    let out = chain.ok(&["x402", "fetch", "--agent", &cfg, &quiet]);
+    assert!(out.contains("paid content") && !out.contains("booked:") && !out.contains("settlement:     "), "{out}");
+    assert!(
+        out.contains("settled:        the token shows the authorization as used, though the server reported no successful settlement"),
+        "{out}"
+    );
+    assert_eq!(payee_balance(), U256::from(100_000u64));
+    let (text, error) = mcp.call("pay_x402", json!({"url": quiet, "max_amount": "100000"}));
+    let quietly: Value = serde_json::from_str(&text).unwrap();
+    assert!(!error && quietly["usedAtToken"] == true && quietly["booked"].is_null() && quietly["fromServer"]["settlement"].is_null(), "{text}");
+    assert!(quietly["settled"].as_str().is_some_and(|w| w.contains("not to be paid again")), "{text}");
+    assert_eq!(payee_balance(), U256::from(200_000u64));
+    assert!(spent(200_000));
 }
 
 /// x402: a paid request settles from the account's USDC; an unsettled
@@ -2558,7 +2597,7 @@ fn x402_pay_and_reclaim() {
     let other_domain = offer(json!({"name": "USD Coin", "version": "2"}));
     let permit2 = offer(json!({"name": "USDC", "version": "2", "assetTransferMethod": "permit2"}));
     let mixed = x402_server_with(chain.url.clone(), usdc.clone(), 250_000, settle.clone(), 3600,
-                                 vec![batched.clone(), other_domain.clone(), permit2.clone()], true);
+                                 vec![batched.clone(), other_domain.clone(), permit2.clone()], true, true);
     let paid = chain.ok(&["x402", "fetch", "--agent", &cfg, &mixed]);
     assert!(paid.contains("paid content"), "{paid}");
     // the offer paid names its domain: the note for one that names none stays away (#305)
@@ -2570,11 +2609,11 @@ fn x402_pay_and_reclaim() {
     // with nothing payable: refused, nothing registered, nothing booked
     let spent_before = chain.ok(&["permission", "show", "--agent", &cfg]);
     assert!(spent_before.contains("(spent 750000)"), "{spent_before}");
-    let only_batched = x402_server_with(chain.url.clone(), usdc.clone(), 250_000, settle.clone(), 3600, vec![batched], false);
+    let only_batched = x402_server_with(chain.url.clone(), usdc.clone(), 250_000, settle.clone(), 3600, vec![batched], false, true);
     let refused = chain.fails(&["x402", "fetch", "--agent", &cfg, &only_batched]);
     assert!(refused.contains("no payment option this account can pay; nothing was registered or signed"), "{refused}");
     assert!(refused.contains("option 0: Circle Gateway's batched settlement"), "{refused}");
-    let only_permit2 = x402_server_with(chain.url.clone(), usdc.clone(), 250_000, settle.clone(), 3600, vec![permit2], false);
+    let only_permit2 = x402_server_with(chain.url.clone(), usdc.clone(), 250_000, settle.clone(), 3600, vec![permit2], false, true);
     let refused = chain.fails(&["x402", "fetch", "--agent", &cfg, &only_permit2]);
     assert!(refused.contains("option 0: transfer method permit2; this account pays by EIP-3009 only"), "{refused}");
     assert!(chain.ok(&["permission", "show", "--agent", &cfg]).contains("(spent 750000)"));
@@ -2584,10 +2623,10 @@ fn x402_pay_and_reclaim() {
     // spaces aside; an offer that names no signing domain is paid in the token's own,
     // read from the chain, and the CLI says so
     let batched_loosely = offer(json!({"name": " gatewaywalletbatched ", "version": "1"}));
-    let loose = x402_server_with(chain.url.clone(), usdc.clone(), 250_000, settle.clone(), 3600, vec![batched_loosely], false);
+    let loose = x402_server_with(chain.url.clone(), usdc.clone(), 250_000, settle.clone(), 3600, vec![batched_loosely], false, true);
     let refused = chain.fails(&["x402", "fetch", "--agent", &cfg, &loose]);
     assert!(refused.contains("option 0: Circle Gateway's batched settlement"), "{refused}");
-    let unnamed = x402_server_with(chain.url.clone(), usdc.clone(), 250_000, settle.clone(), 3600, vec![offer(json!({}))], false);
+    let unnamed = x402_server_with(chain.url.clone(), usdc.clone(), 250_000, settle.clone(), 3600, vec![offer(json!({}))], false, true);
     let paid = chain.ok(&["x402", "fetch", "--agent", &cfg, &unnamed]);
     assert!(paid.contains("paid content"), "{paid}");
     assert!(paid.contains("the offer names no complete signing domain: the authorization is signed in the token's own (0x"), "{paid}");

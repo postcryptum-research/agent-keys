@@ -2048,14 +2048,28 @@ async fn run() -> Result<()> {
                 if let Some(r) = &paid.settlement {
                     eprintln!("settlement:     {r}");
                 }
-                // registered, and the server reported no successful settlement (#405, #417): the
-                // exit code alone does not say that the amount is booked, or what returns it
+                // registered and not known to be paid (#405, #417): the exit code alone does not
+                // say that the amount is booked, or what returns it. The token is what was asked.
+                if let Some(a) = paid.paid_unreported() {
+                    eprintln!(
+                        "settled:        the token shows the authorization as used, though the server reported no successful \
+                         settlement: for {} of {} the charge stays; nothing to reclaim, and nothing to pay again",
+                        a.value, a.token
+                    );
+                }
                 if let Some((a, why)) = paid.booked() {
                     eprintln!(
                         "booked:         {why}: {} of {} stay booked against the mandate. If the server does not settle, \
                          `x402 reclaim` returns them to the budget once the chain's time passes {}",
                         a.value, a.token, a.valid_before
                     );
+                    // a settlement reported and not shown may still arrive: paying again would pay twice
+                    if paid.reported_settled() {
+                        eprintln!(
+                            "                do not pay for this a second time: the settlement may still arrive. `x402 reclaim` \
+                             lists it as settled once the token shows it"
+                        );
+                    }
                 }
                 println!("{}", paid.body);
                 if paid.status >= 400 {

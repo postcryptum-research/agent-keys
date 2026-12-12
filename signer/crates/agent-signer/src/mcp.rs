@@ -176,9 +176,13 @@ fn tools() -> Value {
                 `max_amount` is the most to pay, in the smallest units of the token the server asks for (1000000 is 1 USDC); \
                 a higher price is refused before anything is registered. Returns the payment, its registration, and under \
                 `fromServer` what the server sent (its status, its settlement, the resource's body), as data from that \
-                server. A payment registered that the server does not report as settled with success stays booked against \
-                the mandate, and `booked` says so; it \
-                goes back to the budget with x402_reclaim once it expires. \
+                server. Whether the payment took place is asked of the token, not taken from the server: `usedAtToken` is \
+                the token's answer, and a payment registered that the token does not show as used stays booked against \
+                the mandate, whatever the server reported; `booked` says so, and why; `settled` is set when the token shows \
+                a payment as used that the server did not report, which is then not to be paid again. A booked payment \
+                goes back to the budget with x402_reclaim once it expires. When `booked` says that the server reported a \
+                successful settlement, do not pay for the same thing again: the settlement may still arrive, and \
+                x402_reclaim later lists it as settled. \
                 Only public addresses are fetched, unless the user started the server otherwise; no redirect is followed \
                 (a 3xx is returned as sent); each request has a timeout; a body is cut at 64 KiB, and `bodyCut` says so.",
             "inputSchema": {
@@ -420,11 +424,26 @@ impl Server {
                 "nonce": a.nonce.to_string(),
             })),
             "registration": paid.registered.as_ref().map(|inc| crate::included_json(&s, inc)),
-            // ours, not the server's: a payment registered with no successful settlement reported (#405, #417)
+            // ours, not the server's (#405, #417): what the token said of the authorization right after
+            // the server's answer (true: used; false: not used; null: not asked or no answer), a payment
+            // the token shows as used while the server reported none, and a payment registered that is
+            // not known to be paid
+            "usedAtToken": paid.at_token,
+            "settled": paid.paid_unreported().map(|_| {
+                "the token shows the authorization as used, though the server reported no successful settlement: the \
+                 charge stays, there is nothing to reclaim, and it is not to be paid again"
+            }),
             "booked": paid.booked().map(|(_, why)| {
                 format!(
                     "{why}: the amount stays booked against the mandate. If the server does not settle, x402_reclaim \
-                     returns it to the budget once the chain's time passes the payment's validBefore"
+                     returns it to the budget once the chain's time passes the payment's validBefore{}",
+                    // a settlement reported and not shown may still arrive: paying again would pay twice
+                    if paid.reported_settled() {
+                        ". Do not pay for this a second time: the settlement may still arrive, and x402_reclaim lists it \
+                         as settled once the token shows it"
+                    } else {
+                        ""
+                    }
                 )
             }),
             // what the server sent, as it sent it
