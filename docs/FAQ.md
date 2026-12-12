@@ -262,6 +262,9 @@ last one holds when the machine itself is taken.
    - An operation outside the mandate is refused by the account, however it
      was signed: the walkthrough shows one signed by the chip and refused
      ([`WALKTHROUGH.md`](WALKTHROUGH.md#the-same-request-outside-the-mandate)).
+     Through a bundler the refusal comes earlier, from the bundler's
+     simulation, before the chip is asked to sign
+     ([`SECURE_ENCLAVE.md`, section 14](SECURE_ENCLAVE.md#14-an-account-with-no-gas-wallet-a-public-bundler-2026-12-12)).
    - The mandate itself can never name the account, its EntryPoint, the
      project's modules, the policy beyond its own entries, or Permit2: the
      CLI refuses such a mandate before the owner signs it, and the policy
@@ -605,6 +608,10 @@ owner's and the recovery key's operations keep the node's bound. Without a
 bundler the gas wallet is the other way on such a chain.
 
 With a bundler, no gas wallet is needed: leave `GAS_WALLET_KEYFILE` unset.
+[V] On 2026-12-12 an account on Base Sepolia was created by its agent's
+first operation through Pimlico's free endpoint, with a `.env` of two
+variables, the RPC's and the bundler's, and no key of ours in any file
+([`SECURE_ENCLAVE.md`, section 14](SECURE_ENCLAVE.md#14-an-account-with-no-gas-wallet-a-public-bundler-2026-12-12)).
 It is only required to submit `handleOps` yourself and for the commands that
 send ETH from it (`account fund`, `paymaster deposit / sponsor / stake`);
 those say so when it is missing.

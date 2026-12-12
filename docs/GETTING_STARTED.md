@@ -2,6 +2,13 @@
 
 ## Quick start
 
+**Get the code**, with the contracts' dependencies:
+
+```sh
+git clone --recurse-submodules https://github.com/postcryptum-research/agent-keys
+cd agent-keys
+```
+
 Any platform, no hardware (software backend — dev/CI only):
 
 ```sh
@@ -40,11 +47,12 @@ YubiKey: `--features yubikey`, [`docs/YUBIKEY.md`](YUBIKEY.md).
 
 ## Run an agent account on Base Sepolia
 
-Secrets stay outside the repository: a `.env` with `BASE_SEPOLIA_RPC_URL`,
-and `BUNDLER_URL` and/or `GAS_WALLET_KEYFILE` (a file holding the hex key of
-a small funded EOA that submits `handleOps` itself and pays for funding
-commands; not needed when a bundler delivers the operations), and, to pay
-the agent's gas in a token through another party's paymaster,
+The `.env` stays outside the repository, and with a bundler it holds no key:
+`BASE_SEPOLIA_RPC_URL` and `BUNDLER_URL` (Pimlico's free endpoint,
+`https://public.pimlico.io/v2/84532/rpc`, serves Base Sepolia). The bundler
+puts each operation on chain from its own wallet and is repaid from the
+account's deposit at the EntryPoint, within the mandate's budget. To pay the
+agent's gas in a token through another party's paymaster, add
 `GAS_TOKEN_PAYMASTER` ([`FAQ.md`](FAQ.md)). `RPC_TIMEOUT_SECS` (120 by
 default) is the most one request to the RPC or the bundler may take: an
 endpoint that stops answering ends the command with an error instead of
@@ -60,22 +68,45 @@ B=target/debug/agent-signer; A=agent.base-sepolia.json; E=../../.env
 
 $B key create --handle 0x81010010      # owner key, stays in the TPM
 $B key create --handle 0x81010011      # agent key, stays in the TPM
-$B account status --agent $A --env-file $E   # counterfactual address
-$B account fund   --agent $A --env-file $E --wei 2000000000000000
-$B demo           --agent $A --env-file $E   # first op deploys the account
+$B account status --agent $A --env-file $E   # the address, before the account exists
+# send some ETH to that address from any wallet: the account pays its own gas
+$B demo           --agent $A --env-file $E   # the first operation creates the account, through the bundler
 $B op send --agent $A --env-file $E --target 0x... --data 0x...   # anything the mandate allows
 ```
 
+This, step by step, with the agent's key in a Secure Enclave:
+[`SECURE_ENCLAVE.md`, section 14](SECURE_ENCLAVE.md#14-an-account-with-no-gas-wallet-a-public-bundler-2026-12-12).
+An operation outside the mandate is refused in the bundler's simulation,
+before the chip signs and before any gas is spent.
+
 With `"ownerKeyOnly": true` in the config the account is created from the
 owner's key alone, so its address does not depend on the mandate; then the
-account is created first and the owner installs the first mandate before
-the agent's first operation:
+account is created first, by a plain call of the factory, and the owner
+installs the first mandate before the agent's first operation. `account
+create` sends that call from a gas wallet (below); any wallet can send the
+same call, which `account init-data` prints as `initCode` (the factory's
+address, then the call):
 
 ```sh
-$B account fund     --agent $A --env-file $E --wei 2000000000000000
 $B account create   --agent $A --env-file $E   # a plain call of the factory, from the gas wallet
 $B permission add   --agent $A --env-file $E   # the owner's first operation, or from the phone
 $B demo             --agent $A --env-file $E
+```
+
+### Without a bundler: a gas wallet
+
+`agent-signer` can put operations on chain itself, from a gas wallet:
+`GAS_WALLET_KEYFILE` in the `.env` names a file holding the hex key of a
+small funded EOA. It is an ordinary hot wallet that holds gas money only and
+is outside what agent-keys protects: keep a few dollars in it
+([`FAQ.md`](FAQ.md#do-i-need-a-bundler-or-a-gas-wallet)). With no
+`BUNDLER_URL`, operations go out from it, and `--bundler <url>` sends one
+command through a bundler anyway. A few commands send a plain transaction
+and need it whatever delivers the operations: `account fund`, `account
+create`, and the paymaster's `deposit`, `sponsor` and `stake`.
+
+```sh
+$B account fund --agent $A --env-file $E --wei 2000000000000000   # from the gas wallet
 ```
 
 `account fund` simulates the account's creation first (through the staked
@@ -87,6 +118,8 @@ an error that names it, and so it is for `paymaster deposit`, `sponsor` and
 `stake` [V `anvil_cli.rs`
 `a_transaction_included_and_reverted_is_not_reported_as_done`]. Operations
 outside the mandate are rejected during simulation, before any gas is spent.
+
+### Driving it, keys, and what the owner controls
 
 For programs driving the CLI, `op send --json` prints one JSON line
 (`account`, `userOpHash`, `nonce`, `tx`, `block`, `gasUsed`) and keeps progress
@@ -117,16 +150,9 @@ sending anything. Devices and failure modes:
 Gasless, and the owner's controls:
 
 ```sh
-$B paymaster deposit --agent $A --env-file $E --wei 3000000000000000
+$B paymaster deposit --agent $A --env-file $E --wei 3000000000000000   # the sponsor's steps, from a gas wallet
 $B paymaster sponsor --agent $A --env-file $E --budget 2000000000000000 --max-per-op 300000000000000   # gas budget and per-op cap, wei
-$B demo --agent $A --env-file $E --sponsored           # the paymaster pays
-
-$B demo --agent $A --env-file $E --bundler https://public.pimlico.io/v2/84532/rpc
-# ...or set BUNDLER_URL in .env: the bundler submits handleOps from its own
-# wallet and is paid from the account's (or the paymaster's) EntryPoint
-# deposit; the gas wallet is then only needed for deploying and funding.
-$B demo --agent $A --env-file $E --bundler https://public.pimlico.io/v2/84532/rpc --sponsored
-# ...chip signs, paymaster pays, bundler relays: no gas wallet in the path.
+$B demo --agent $A --env-file $E --sponsored           # chip signs, paymaster pays, bundler relays
 $B paymaster stake --agent $A --env-file $E --wei 100000000000000000   # if a bundler's reputation rules require it
 
 $B key create --handle 0x81010012 --pcrs 0,2,4,7       # a key sealed to the boot state

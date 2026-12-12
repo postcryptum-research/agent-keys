@@ -1,0 +1,57 @@
+# Documentation
+
+Where to start in `docs/`, and the pages on what runs, where it is deployed, and how
+it is audited and released. The repository's front page is [`README.md`](../README.md).
+
+## Where to start
+
+New here? Start with [`docs/HOW_IT_WORKS.md`](HOW_IT_WORKS.md) — the idea on one page. [`docs/FAQ.md`](FAQ.md) walks through two setups (a Linux
+laptop with $100, a Mac with a scheduled $100k budget) and common questions;
+[`docs/AGENT_CONFIG.md`](AGENT_CONFIG.md) specifies the agent config file
+and how it maps to what the contracts enforce.
+[`docs/WALKTHROUGH.md`](WALKTHROUGH.md) follows one operation from the
+chip to the chain, step by step, with the bytes of a real run.
+See [`docs/ARCHITECTURE.md`](ARCHITECTURE.md) for the design and
+[`docs/BENCHMARK.md`](BENCHMARK.md) for what each authorization method
+costs — P-256 through the precompile costs about what `ecrecover` does at
+RIP-7212's price and half again as much at Ethereum's (EIP-7951), and the
+whole agent path adds about 86k to 89k gas per operation.
+Each contract, who calls it, what it keeps and what it refuses:
+[`docs/CONTRACTS.md`](CONTRACTS.md).
+What an agent can do at well-known protocols under a mandate — Aave on
+Ethereum, Base and four more networks, Compound, Morpho, Lido and other
+staking, vaults, Curve, Circle's bridge and Base's — which calls to allow,
+which need a rule for their arguments, and which never:
+[`docs/DAPPS.md`](DAPPS.md).
+Circle's products under a mandate — USDC, EURC, CCTP, gas in USDC through
+Circle's paymaster, its x402 facilitator — what is in use, with its
+transactions, and what could be added:
+[`docs/CIRCLE.md`](CIRCLE.md).
+A trading agent end to end — an account created by the agent, its owner key
+moved to a phone, a trading mandate approved there, and an order filled on
+CoW Swap — step by step, with every transaction:
+[`docs/TRADING_WALKTHROUGH.md`](TRADING_WALKTHROUGH.md).
+How an agent's framework reaches these tools over MCP — `agent-signer
+mcp`, a server of the agent's own tools on standard input and output, with
+no owner tool; listed in the MCP Registry since 2026-12-11:
+[`docs/MCP_SERVER.md`](MCP_SERVER.md).
+How this compares with what else exists — old-phone signers such as Cake
+Wallet's Cupcake, hosted agent-wallet platforms, passkey accounts and the
+nearest open-source projects: [`docs/related/`](related/README.md).
+
+## Status and records
+
+What runs today, phase by phase and backend by backend, with the transactions:
+[`docs/STATUS.md`](STATUS.md).
+Where the contracts are deployed, chain by chain, with every earlier instance:
+[`docs/DEPLOYMENTS.md`](DEPLOYMENTS.md). How a redeploy is done and
+recorded: [`docs/REDEPLOY.md`](REDEPLOY.md). How a finding will be
+answered once contracts run on a mainnet:
+[`docs/PRODUCTION.md`](PRODUCTION.md). What the project wants and
+can do about post-quantum signatures:
+[`docs/POST_QUANTUM.md`](POST_QUANTUM.md). The third-party code it
+builds on, with versions and audits: [`docs/THIRD_PARTIES.md`](THIRD_PARTIES.md).
+The internal audits of this repository, with what became of each finding:
+[`audits/`](../audits/README.md). How releases are tagged and when a full
+audit freezes the product code: [`docs/RELEASES.md`](RELEASES.md).
+What changed in each release: [`CHANGELOG.md`](../CHANGELOG.md).
