@@ -52,11 +52,60 @@ token, on chain and in the config:
       units           a token's amounts are in its smallest units (for a token of 6 decimals, 1000000 is one)
 ```
 
-Native amounts are in wei. With `--check` the command exits with 1 when the
+Native amounts are in wei. With `--check` the command exits with 2 when the
 chain and the config differ (a `DIFF` line, or a permission that is not
 installed), for a script that reads the exit code; without it the exit code
-says only that the chain was read. A paused module is a state the owner or
-the guardian set, and is not counted as a difference.
+says only that the chain was read. An error, the chain not read among them,
+is 1 either way. A paused module is a state the owner or the guardian set,
+and is not counted as a difference.
+
+**What the chain allows and the file does not name.** The lines above start
+from the file: each of its entries is looked up on chain. The chain keeps no
+list of a mandate's entries, so an entry that is on chain and absent from
+the file is not among them. `--installed` adds that list, from the one place
+that holds it, the transaction that installed the permission:
+
+```sh
+agent-signer permission show --agent my-agent.json --env-file .env --installed
+```
+
+```
+installed:      by the transaction 0x6280514b1345518837097c7c4019b0a7dedb518291e7b2d0655dc2ccc9860965 (block 5); each entry of it is read back from the chain
+DIFF allow           0x29da894F3E456CAC92b3EC76710524E74411E99f 0xa9059cbb  — on chain, NOT in the config
+DIFF token           0x29da894F3E456CAC92b3EC76710524E74411E99f 1 per operation, 2 budget, x402 off  — on chain, NOT in the config
+DIFF payee           0x29da894F3E456CAC92b3EC76710524E74411E99f -> 0x00000000000000000000000000000000000000D1  — on chain, NOT in the config
+(every entry of that install is listed, and the policy adds none after an install. That it is the permission's last install rests on the RPC: the policy's state at earlier blocks, which puts the install in block 5, and that block's logs)
+```
+
+(From a local-chain test: a mandate of one call, one token limit and one
+payee, read with a file that names none of the three.)
+
+- **Where it reads.** The policy emits one event at an install and none for
+  the entries. The command finds the permission's last such event, takes its
+  transaction, and reads the entries from the account's own call in it: an
+  operation of the owner's (`permission add`, `permission rotate`), the first
+  operation's `initCode`, or `account create`'s call of the factory.
+- **Each entry is read back from the chain** before it is printed: every
+  allow-list entry, token limit, payee, venue, limit per token id and the
+  native token's ERC-20 face. A line is `ok` when the chain holds the entry
+  now and the file names it. It is a `DIFF` when the file does not name it,
+  or when the chain does not confirm it. A shape judge is listed from the
+  install and marked as not read back: the policy has no view of a judge's
+  pin.
+- **How it finds the install.** From the chain's earlier state: the policy
+  keeps, for each permission, a count of its uninstalls and whether it is
+  installed, so the first block where it holds the installation of now is
+  found by a binary search, some thirty reads. That needs an RPC that
+  answers for earlier blocks. For one that does not, `--from-block` reads
+  the policy's logs from that block on: the block of the transaction that
+  installed the permission, or an earlier one. Public RPCs serve logs a few
+  blocks a request, so a start far back takes many requests.
+- **When it lists nothing.** A permission whose install is not found, or
+  was made another way than the three above (through
+  another EntryPoint, or by a contract that calls the account), is an error
+  with that reason. Nothing is printed in part, since a list that may not be
+  whole would read as whole.
+- With `--check`, the `DIFF` lines of the list count with the others.
 
 (`DIFF` lines here come from a deliberately edited copy: the chain kept its
 values; the key is the software key of the local-chain tests.) A key that

@@ -26,8 +26,13 @@ next release is prepared, from
   the config, and a token whose x402 setting differs is a `DIFF`. Its lines
   name the amounts (`per operation`, `budget`) and their units (`wei` for
   native amounts; a token's smallest units). `permission show --check`
-  exits with 1 when the chain and the config differ. `owner status`
+  exits with 2 when the chain and the config differ. `owner status`
   explains `installed`, `may take root` and `is root now` (#405).
+- `agent-signer`: `permission show --installed` lists the entries the
+  permission was installed with, read from the transaction that installed
+  it and each read back from the chain: an entry the chain allows and the
+  config does not name is a `DIFF`. The closing line of `permission show`
+  (and of `mandate_show`) names the flag (#405).
 - `agent-signer --version` prints the commit the binary was built from after
   the number: `agent-signer 0.1.0 (commit <40 characters>)`. A published
   crate takes it from its manifest, a checkout from git (with

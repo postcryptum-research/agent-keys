@@ -354,11 +354,23 @@ enum PermissionCmd {
     Show {
         #[command(flatten)]
         agent: AgentArgs,
-        /// Exit with 1 when the chain and the config differ: a `DIFF` line, or
+        /// Exit with 2 when the chain and the config differ: a `DIFF` line, or
         /// a permission that is not installed. Without it the exit code says
-        /// only that the chain was read.
+        /// only that the chain was read; an error, the chain not read among
+        /// them, is 1 either way.
         #[arg(long)]
         check: bool,
+        /// Also list the entries the permission was installed with, read from
+        /// the transaction that installed it, each read back from the chain:
+        /// what is allowed on chain and absent from the config is a `DIFF`.
+        #[arg(long)]
+        installed: bool,
+        /// Look for the install in the policy's logs from this block on: the
+        /// block of the transaction that installed the permission, or an
+        /// earlier one. For an RPC that does not serve the chain's earlier
+        /// state, which is where the install's block is found without this.
+        #[arg(long, requires = "installed")]
+        from_block: Option<u64>,
     },
     /// Install the permission the config describes alongside the existing
     /// ones — e.g. one window of a schedule (`policy.validAfter` …
@@ -1906,15 +1918,21 @@ async fn run() -> Result<()> {
                 let inc = s.revoke_permission(parse_permission_id(&id)?, old.as_ref(), sponsored).await?;
                 println!("revoked permission {id}: tx {} (block {}, {} gas)", inc.tx, inc.block, inc.gas_used);
             }
-            PermissionCmd::Show { agent, check } => {
-                let text = session(&agent).await?.permission_text().await?;
+            PermissionCmd::Show { agent, check, installed, from_block } => {
+                let s = session(&agent).await?;
+                let (text, mut differ) = s.permission_text(installed).await?;
                 print!("{text}");
-                // for a script: a mismatch is a failure (#405). A pause is a state the
-                // owner or the guardian set, not a difference from the config.
-                let differ = text.lines().filter(|l| l.starts_with("DIFF ") || l.contains("NOT INSTALLED")).count();
+                if installed {
+                    let (text, more) = s.installed_text(from_block).await?;
+                    print!("{text}");
+                    differ = differ.saturating_add(more);
+                }
+                // for a script (#405): 2 says the chain was read and is not as the config says, where
+                // an error, the chain not read among them, is 1. A pause is a state the owner or the
+                // guardian set, not a difference from the config.
                 if check && differ > 0 {
                     eprintln!("check:          {differ} line(s) where the chain is not as the config says");
-                    std::process::exit(1);
+                    std::process::exit(2);
                 }
             }
             PermissionCmd::Add { agent, sponsored, dry_run } => {
