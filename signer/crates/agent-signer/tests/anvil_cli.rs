@@ -1237,7 +1237,8 @@ fn owner_rotates_its_key_on_the_root_validator() {
         &spec(&new_owner),
     ]);
     let status = chain.ok(&["owner", "status", "--agent", &old_cfg]);
-    assert!(status.contains(&validator.to_lowercase()), "root is back on the validator: {status}");
+    let checksummed = validator.parse::<Address>().unwrap().to_string();
+    assert!(status.contains(&format!("root validator: {checksummed}")), "root is back on the validator: {status}");
     assert!(status.contains("is root now = false"), "{status}");
 
     // the new key is root; the old one is refused before any signature
