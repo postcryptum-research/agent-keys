@@ -129,6 +129,33 @@ impl Paid {
     pub fn paid_unreported(&self) -> Option<&Authorization> {
         (self.at_token == Some(true) && !self.reported_settled()).then_some(self.authorization.as_ref()).flatten()
     }
+
+    /// What to say when the server refused the payment as a bad signature
+    /// (#435): an `errorReason` that names the signature, in a settlement not
+    /// reported successful, for a payment the token does not show as used.
+    /// The signature was not sent unless the account itself accepted it
+    /// (`x402_sign` asks `isValidSignature` first), so the refusal is likely
+    /// the settlement's: a token asks the account through a call that needs
+    /// more gas than a plain key's check, and a facilitator that settles with
+    /// a fixed gas limit, or on a node that has not seen the registration,
+    /// reports the failed call as an invalid signature. Found on Base Sepolia
+    /// on 2026-12-12: the same call passed with the node's gas and failed,
+    /// with the facilitator's words, at 100,000.
+    pub fn signature_refused(&self) -> Option<&'static str> {
+        let names_signature = self
+            .settlement
+            .as_ref()
+            .and_then(|s| s.get("errorReason"))
+            .and_then(Value::as_str)
+            .is_some_and(|reason| reason.to_ascii_lowercase().contains("signature"));
+        (self.authorization.is_some() && self.at_token != Some(true) && !self.reported_settled() && names_signature).then_some(
+            "the server refused the signature, and this account accepted the same signature when it was asked as a token asks \
+             (`isValidSignature`) before the payment was sent. A smart account's check needs more gas than a plain key's: a \
+             facilitator that settles with a fixed gas limit, or on a node that has not seen the registration yet, reports \
+             it as an invalid signature. The fault is likely in the settlement, not in the signature; another facilitator \
+             may settle the same kind of payment",
+        )
+    }
 }
 
 /// Why `x402 reclaim` left a registration of this permission where it is.
@@ -607,6 +634,26 @@ fn end_with_period(valid_before: u64, next: u64, chain_now: u64) -> Result<(u64,
 mod tests {
     use super::*;
     use std::cell::RefCell;
+
+    /// #435: a refusal that names the signature gets the note; nothing else does
+    #[test]
+    fn a_refused_signature_is_said_to_be_the_settlements() {
+        let refused = |reason: Value| Some(json!({"success": false, "errorReason": reason}));
+        assert!(paid(refused(json!("invalid_exact_evm_signature")), Some(false)).signature_refused().is_some());
+        assert!(paid(refused(json!("Invalid Signature")), None).signature_refused().is_some());
+        // another reason, none, or one that is no string
+        assert!(paid(refused(json!("insufficient_funds")), Some(false)).signature_refused().is_none());
+        assert!(paid(Some(json!({"success": false})), Some(false)).signature_refused().is_none());
+        assert!(paid(refused(json!(["signature"])), Some(false)).signature_refused().is_none());
+        assert!(paid(None, Some(false)).signature_refused().is_none());
+        // paid after all, by the token's word or the server's
+        assert!(paid(refused(json!("invalid_exact_evm_signature")), Some(true)).signature_refused().is_none());
+        assert!(paid(Some(json!({"success": true, "errorReason": "invalid_exact_evm_signature"})), Some(false)).signature_refused().is_none());
+        // nothing registered
+        let mut free = paid(refused(json!("invalid_exact_evm_signature")), Some(false));
+        free.authorization = None;
+        assert!(free.signature_refused().is_none());
+    }
 
     fn paid(settlement: Option<Value>, at_token: Option<bool>) -> Paid {
         let authorization = Some(Authorization {

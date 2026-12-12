@@ -1237,7 +1237,8 @@ fn owner_rotates_its_key_on_the_root_validator() {
         &spec(&new_owner),
     ]);
     let status = chain.ok(&["owner", "status", "--agent", &old_cfg]);
-    assert!(status.contains(&validator.to_lowercase()), "root is back on the validator: {status}");
+    let checksummed = validator.parse::<Address>().unwrap().to_string();
+    assert!(status.contains(&format!("root validator: {checksummed}")), "root is back on the validator: {status}");
     assert!(status.contains("is root now = false"), "{status}");
 
     // the new key is root; the old one is refused before any signature
@@ -1904,6 +1905,10 @@ fn phone_is_enrolled_then_takes_over_root() {
     assert_eq!(chain.counter(), before + U256::from(1), "root did not move");
     let status = chain.ok(&["owner", "status", "--agent", &cfg]);
     assert!(status.contains(&format!("root key:       fingerprint {}", fingerprint_of(&owner))), "{status}");
+    // checksummed, as the deployments file writes the validator
+    let validator: Address = chain.addr("p256Validator").parse().unwrap();
+    assert!(status.contains(&format!("root validator: {validator} (type 0x01)")), "{status}");
+    assert!(validator.to_string() != format!("{validator:#x}"), "a checksummed address has capitals: {validator}");
     assert!(!status.contains(&fp), "the phone's key is not root yet: {status}");
 
     // 4b. the phone holds the key and shows it: the handover goes through
@@ -2374,6 +2379,8 @@ fn an_x402_payment_the_server_does_not_report_settled_is_said_to_be_booked() {
     // the CLI: each answer that is not a successful settlement leaves the line
     let not_settled = [
         ("a failed settlement", b64(json!({"success": false, "errorReason": "insufficient_funds", "transaction": "", "network": "eip155:31337"}))),
+        // #435: a refusal that names the signature, of a payment the account itself vouched for
+        ("a signature refused", b64(json!({"success": false, "errorReason": "invalid_exact_evm_signature", "transaction": "", "network": "eip155:31337"}))),
         ("an empty object", b64(json!({}))),
         ("success that is not the boolean", b64(json!({"success": "true"}))),
         ("JSON that is no object", b64(json!(["success", true]))),
@@ -2391,6 +2398,8 @@ fn an_x402_payment_the_server_does_not_report_settled_is_said_to_be_booked() {
             "{what}\n{out}"
         );
         assert!(out.contains("`x402 reclaim` returns them to the budget once the chain's time passes "), "{what}\n{out}");
+        // #435: only the refusal that names the signature is said to be likely the settlement's
+        assert_eq!(out.contains("note:           the server refused the signature"), *what == "a signature refused", "{what}\n{out}");
         // the control: it is booked on chain, and nothing was transferred
         assert!(spent(booked), "{what}: {booked} booked");
         assert_eq!(payee_balance(), U256::ZERO, "{what}");
@@ -6841,6 +6850,12 @@ fn sponsored_and_bundled() {
     assert!(node.contains("anvil/") && node.contains("(at 127.0.0.1:") && node.contains("on this machine"), "{status}");
     assert!(!node.contains("http"), "the RPC's URL is not printed: {status}");
     assert!(status.contains("takes its gas from the deposit at the EntryPoint, not from the balance"), "{status}");
+    // the chain by its name as well, and the kind of each key: a reader who never opens the config
+    // sees that these are test keys
+    assert!(status.contains("chain:          31337 (a local test chain)"), "{status}");
+    assert!(status.contains("agent key:      software (written in the config itself: insecure, tests only)"), "{status}");
+    assert!(status.contains("owner key:      software"), "{status}");
+    assert!(!status.contains("recovery key:"), "the config names no recovery key: {status}");
 
     // through a bundler: sponsored, then paid by the account
     let bundler = fake_bundler(chain.url.clone(), chain.addr("entryPoint"));

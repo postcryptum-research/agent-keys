@@ -21,6 +21,12 @@ next release is prepared, from
 
 ### Changed
 
+- `agent-signer`: `account status` (and the MCP tool `account_status`)
+  names the chain as well as its id, and the kind of each key in the config
+  (`agent key:`, `owner key:`, `recovery key:`), so that a test key or an
+  owner key on the agent's machine shows without opening the config;
+  `owner status` writes the root validator checksummed, as the deployments
+  file does.
 - `agent-signer`: an account that holds nothing to pay for its creation is
   told to receive some from any wallet, with `account fund` named as the gas
   wallet's way; the message sent a setup with a bundler and no gas wallet to
@@ -48,6 +54,12 @@ next release is prepared, from
   and says when the RPC is on this machine, where the chain may be a fork
   with the public network's id. Under `ep deposit` it says that an
   operation's gas comes from the deposit and not from the balance (#405).
+- `agent-signer`: when a server refuses an x402 payment as an invalid
+  signature, `x402 fetch` adds a `note:` (and `pay_x402` a `note`) that
+  the account itself accepted that signature before it was sent, so the
+  fault is likely in the settlement: a facilitator that settles with too
+  little gas for a smart account's check, or on a node behind the
+  registration, reports it so (#435).
 - `agent-signer`: `x402 fetch` and the MCP tool `pay_x402` ask the token
   whether the authorization was used, right after the server's answer, and
   say `booked` by that: a server that reports a successful settlement and
