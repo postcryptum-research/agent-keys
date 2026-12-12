@@ -145,8 +145,10 @@ that would no longer package fails there.
      `crates-io` with the rules of `mcp-registry` below (it exists since 2026-12-11); and, in the
      settings of each of the three crates on crates.io, under "Trusted Publishing", a GitHub entry with
      the owner `postcryptum-research`, the repository `agent-keys`, the workflow's file name
-     `publish-crates.yml` and the environment `crates-io` (the owner's step; not done yet, so the
-     workflow cannot publish yet).
+     `publish-crates.yml` and the environment `crates-io` (the owner's step, made on 2026-12-12). The
+     workflow has not uploaded yet: only an upload asks crates.io for the token, so the next release
+     is its first use, and a mismatch between an entry and the run stops it before anything is
+     uploaded.
    - **By hand,** as the releases so far were: `cargo login` with a crates.io token made for the day
      (scope: publishing new versions of these three crates; revoked afterwards), then from a clean
      checkout of the tagged commit: `VERSION=<the release's number> scripts/publish-crates.sh` (the
