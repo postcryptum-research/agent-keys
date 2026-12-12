@@ -660,7 +660,8 @@ counter:  15 -> 16
 was sent to the EntryPoint by the bundler's own address,
 `0x43379f4e7bFDa04D9B3fA7298DB14C0D9826035a`, and the account's code appears
 in its block [V `cast tx`, `cast code`]. The account paid the gas from its
-deposit at the EntryPoint, within the mandate's budget.
+balance, through the EntryPoint (which took what its deposit there lacked),
+within the mandate's budget.
 
 **One wei to an outsider, outside the mandate:**
 
