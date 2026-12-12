@@ -21,6 +21,12 @@ next release is prepared, from
 
 ### Changed
 
+- `agent-signer`: `account status` (and the MCP tool `account_status`)
+  names the chain as well as its id, and the kind of each key in the config
+  (`agent key:`, `owner key:`, `recovery key:`), so that a test key or an
+  owner key on the agent's machine shows without opening the config;
+  `owner status` writes the root validator checksummed, as the deployments
+  file does.
 - `agent-signer`: an account that holds nothing to pay for its creation is
   told to receive some from any wallet, with `account fund` named as the gas
   wallet's way; the message sent a setup with a bundler and no gas wallet to

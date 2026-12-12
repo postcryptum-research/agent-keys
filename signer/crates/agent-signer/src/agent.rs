@@ -209,6 +209,24 @@ pub enum KeySpec {
     Keyfile(PathBuf),
 }
 
+impl KeySpec {
+    /// The kind of key, by the config's own name for it. `account status`
+    /// prints it, so that an agent that never opens the config still sees a
+    /// test key, or the owner's key on its own machine.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            KeySpec::Tpm(_) => "tpm",
+            KeySpec::SecureEnclave(_) => "secure-enclave",
+            KeySpec::WindowsTpm(_) => "windows-tpm",
+            KeySpec::Tropic01 { .. } => "tropic01",
+            KeySpec::YubiKey { .. } => "yubikey",
+            KeySpec::Phone { .. } => "phone",
+            KeySpec::Keyfile(_) => "keyfile (an encrypted file; its passphrase is asked at use)",
+            KeySpec::Software(_) => "software (written in the config itself: insecure, tests only)",
+        }
+    }
+}
+
 /// Which role a key plays. The owner's key is never needed for the agent's
 /// operations and never opened by them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -447,6 +447,19 @@ fn on_this_machine(url: &reqwest::Url) -> Option<String> {
 /// What a node says its client is (`web3_clientVersion`), as a line can
 /// carry it: the node's text is not ours, so only printable ASCII is kept
 /// and at most 80 characters of it. `None` when nothing is left.
+/// A chain's id with its name, for the chains `contracts/deployments/` holds
+/// and the local test chain: the id alone sends a reader to look it up.
+fn chain_text(id: u64) -> String {
+    let name = match id {
+        84532 => "Base Sepolia",
+        11155111 => "Sepolia",
+        5042002 => "Arc testnet",
+        31337 => "a local test chain",
+        _ => return id.to_string(),
+    };
+    format!("{id} ({name})")
+}
+
 fn node_client(said: &str) -> Option<String> {
     let kept: String = said.chars().filter(|c| c.is_ascii_graphic() || *c == ' ').take(80).collect();
     let kept = kept.trim();
@@ -772,7 +785,7 @@ impl Session {
         let mut out = String::new();
         let ep = IEntryPoint::new(self.dep.entry_point, self.provider.clone());
         let deployed = self.is_deployed().await?;
-        writeln!(out, "chain:          {}", self.dep.chain_id)?;
+        writeln!(out, "chain:          {}", chain_text(self.dep.chain_id))?;
         // which node answered (#405): a fork of a public network has that network's id, so the id
         // alone does not say whether this is the network or a copy of it on this machine
         let client = match self.provider.get_client_version().await {
@@ -791,6 +804,13 @@ impl Session {
         writeln!(out, "kernel impl:    {}", self.dep.kernel)?;
         writeln!(out, "account:        {} ({})", self.account, if self.pinned { "pinned in config" } else { "derived from keys + mandate" })?;
         writeln!(out, "deployed:       {deployed}")?;
+        // the kind of each key, so that a reader who never opens the config sees a test key or an
+        // owner key on this machine
+        writeln!(out, "agent key:      {}", self.cfg.agent.kind())?;
+        writeln!(out, "owner key:      {}", self.cfg.owner.kind())?;
+        if let Some(r) = &self.cfg.recovery {
+            writeln!(out, "recovery key:   {}", r.kind())?;
+        }
         let id = self.cfg.permission_id()?;
         // an account with no code has no permission to read
         let installed = deployed && IKernel::new(self.account, self.provider.clone()).permissionConfig(id).call().await?.signer != Address::ZERO;
@@ -2514,11 +2534,12 @@ impl Session {
     pub async fn owner_status(&self) -> Result<()> {
         let kernel = IKernel::new(self.account, self.provider.clone());
         let root = kernel.rootValidator().call().await?;
+        // checksummed, as the deployments file writes it, so the two compare as text
+        let validator = Address::from_slice(&root[1..21]);
         println!("account:        {}", self.account);
-        println!("root validator: 0x{} (type 0x{:02x})", hex::encode(&root[1..]), root[0]);
+        println!("root validator: {validator} (type 0x{:02x})", root[0]);
         // which key that is: what the owner compares with a phone's screen before a key is
         // deleted there (docs/MOBILE_OWNER_DESIGN.md §5.4)
-        let validator = Address::from_slice(&root[1..21]);
         match root[0] {
             0x01 if self.known_validators().contains(&validator) => {
                 let k = IP256ValidatorView::new(validator, self.provider.clone()).publicKeys(self.account).call().await?;

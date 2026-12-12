@@ -118,7 +118,14 @@ payee, read with a file that names none of the three.)
 values; the key is the software key of the local-chain tests.) A key that
 differs is shown twice, `chain:` and `config:`, each whole. `account status`
 and `owner status` show the account, its balances and its root / recovery
-keys the same way. `account status` also names the node that answered
+keys the same way. `account status` names the chain by its id and, for the
+chains in `contracts/deployments/` and the local test chain (31337), by name;
+and the kind of each key in the config (`agent key:`, `owner key:`,
+`recovery key:`, as the config names it: `tpm`, `secure-enclave`, `phone`,
+`software` and so on), so that an agent that never opens the config still
+sees a test key, or the owner's key on its own machine. `owner status`
+writes the root validator checksummed, as the deployments file does.
+`account status` also names the node that answered
 (`node:`, the RPC's `web3_clientVersion`): a fork of a public network has
 that network's chain id, so when the RPC is on this machine (`localhost`,
 a loopback address or `0.0.0.0`) the line says so, with the host and port and never
