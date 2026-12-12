@@ -39,6 +39,11 @@ next release is prepared, from
   `, with uncommitted changes` when the sources differ from the commit), an
   archive from `AGENT_SIGNER_COMMIT` at build time; without any it says
   `commit not recorded` (#405).
+- `agent-signer`: `account status` (and the MCP tool `account_status`,
+  which returns its text) has a `node:` line with the client the RPC names,
+  and says when the RPC is on this machine, where the chain may be a fork
+  with the public network's id. Under `ep deposit` it says that an
+  operation's gas comes from the deposit and not from the balance (#405).
 
 ## 0.1.0-pre.3, 2026-12-11
 

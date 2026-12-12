@@ -6698,6 +6698,12 @@ fn sponsored_and_bundled() {
     assert_eq!(chain.counter(), before + U256::from(1));
     let status = chain.ok(&["account", "status", "--agent", &cfg]);
     assert!(status.contains("deployed"), "{status}");
+    // #405: which node answered, and that it is on this machine (the chain's id alone is the
+    // public network's on a fork); and where an operation's gas comes from
+    let node = status.lines().find(|l| l.starts_with("node:")).unwrap_or_else(|| panic!("{status}"));
+    assert!(node.contains("anvil/") && node.contains("(at 127.0.0.1:") && node.contains("on this machine"), "{status}");
+    assert!(!node.contains("http"), "the RPC's URL is not printed: {status}");
+    assert!(status.contains("takes its gas from the deposit at the EntryPoint, not from the balance"), "{status}");
 
     // through a bundler: sponsored, then paid by the account
     let bundler = fake_bundler(chain.url.clone(), chain.addr("entryPoint"));
