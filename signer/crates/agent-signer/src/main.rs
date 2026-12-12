@@ -31,7 +31,8 @@ use crate::chain::{Env, Session};
 #[derive(Parser)]
 #[command(
     name = "agent-signer",
-    version,
+    // the release's number and the commit the binary was built from (build.rs)
+    version = concat!(env!("CARGO_PKG_VERSION"), " (", env!("AGENT_SIGNER_BUILT_FROM"), ")"),
     about = "Hardware-backed P-256 signer for ERC-4337 agent accounts"
 )]
 struct Cli {

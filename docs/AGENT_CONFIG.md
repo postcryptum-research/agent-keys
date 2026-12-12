@@ -89,9 +89,12 @@ payee, read with a file that names none of the three.)
   allow-list entry, token limit, payee, venue, limit per token id and the
   native token's ERC-20 face. A line is `ok` when the chain holds the entry
   now and the file names it. It is a `DIFF` when the file does not name it,
-  or when the chain does not confirm it. A shape judge is listed from the
-  install and marked as not read back: the policy has no view of a judge's
-  pin.
+  or when the chain does not confirm it. "Names it" is the entry itself: the
+  call, the token, the payee, the venue's decoder. Whether the file gives a
+  token the same limits, or a venue the same terms, is said in the lines
+  above the list, where a different one is a `DIFF`. A shape judge is listed
+  from the install and marked as not read back: the policy has no view of a
+  judge's pin.
 - **How it finds the install.** From the chain's earlier state: the policy
   keeps, for each permission, a count of its uninstalls and whether it is
   installed, so the first block where it holds the installation of now is
@@ -111,7 +114,13 @@ payee, read with a file that names none of the three.)
 values; the key is the software key of the local-chain tests.) A key that
 differs is shown twice, `chain:` and `config:`, each whole. `account status`
 and `owner status` show the account, its balances and its root / recovery
-keys the same way. Of the recovery module `owner status` says three things:
+keys the same way. `account status` also names the node that answered
+(`node:`, the RPC's `web3_clientVersion`): a fork of a public network has
+that network's chain id, so when the RPC is on this machine (`localhost`,
+a loopback address or `0.0.0.0`) the line says so, with the host and port and never
+the URL. Under `ep deposit` it says where gas comes from: an operation the
+account pays for takes its gas from the deposit at the EntryPoint, and the
+balance is drawn on only to refill a deposit that is short. Of the recovery module `owner status` says three things:
 `installed` (the module is on the account), `may take root` (the account
 allows it the one call that makes it the root, which is how the recovery key
 replaces a lost owner key) and `is root now` (it has made that call).

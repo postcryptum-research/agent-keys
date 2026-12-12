@@ -33,6 +33,17 @@ next release is prepared, from
   it and each read back from the chain: an entry the chain allows and the
   config does not name is a `DIFF`. The closing line of `permission show`
   (and of `mandate_show`) names the flag (#405).
+- `agent-signer --version` prints the commit the binary was built from after
+  the number: `agent-signer 0.1.0 (commit <40 characters>)`. A published
+  crate takes it from its manifest, a checkout from git (with
+  `, with uncommitted changes` when the sources differ from the commit), an
+  archive from `AGENT_SIGNER_COMMIT` at build time; without any it says
+  `commit not recorded` (#405).
+- `agent-signer`: `account status` (and the MCP tool `account_status`,
+  which returns its text) has a `node:` line with the client the RPC names,
+  and says when the RPC is on this machine, where the chain may be a fork
+  with the public network's id. Under `ep deposit` it says that an
+  operation's gas comes from the deposit and not from the balance (#405).
 - `agent-signer`: `x402 fetch` and the MCP tool `pay_x402` ask the token
   whether the authorization was used, right after the server's answer, and
   say `booked` by that: a server that reports a successful settlement and
