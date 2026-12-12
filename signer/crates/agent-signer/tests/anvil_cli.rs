@@ -651,6 +651,56 @@ fn agent_lifecycle() {
     let shown = chain.ok(&["permission", "show", "--agent", &listed]);
     assert!(shown.contains("ok payee") && shown.to_lowercase().contains("00000000000000000000000000000000000000d1"), "{shown}");
     assert!(!shown.contains("DIFF"), "{shown}");
+    // #405: what the permission was installed with, read from the transaction that installed it (here an
+    // operation of the owner's) and each entry read back from the chain: the same three, and no more
+    let shown = chain.ok(&["permission", "show", "--agent", &listed, "--installed", "--check"]).to_lowercase();
+    let (_, list) = shown.split_once("installed:      by the transaction 0x").expect(&shown);
+    for entry in [
+        format!("  ok allow           {counter} 0xa9059cbb\n"),
+        format!("  ok token           {counter} 1 per operation, 2 budget, x402 off\n"),
+        format!("  ok payee           {counter} -> 0x00000000000000000000000000000000000000d1\n"),
+    ] {
+        assert!(list.contains(&entry.to_lowercase()), "{entry}{shown}");
+    }
+    assert_eq!(list.lines().filter(|l| l.starts_with("  ok ")).count(), 3, "{shown}");
+    // the line that points to `--installed` is for a reading without it
+    assert!(!shown.contains("diff ") && !shown.contains("not listed here"), "{shown}");
+    assert!(chain.ok(&["permission", "show", "--agent", &listed]).contains("`permission show --installed` reads them"));
+    // the install's block is found from the chain's earlier state; `--from-block` reads the policy's logs
+    // instead, for an RPC without that state, and gives the same list
+    let from_logs = chain.ok(&["permission", "show", "--agent", &listed, "--installed", "--check", "--from-block", "0"]).to_lowercase();
+    let (_, logged) = from_logs.split_once("installed:      by the transaction 0x").expect(&from_logs);
+    let entries = |text: &str| text.lines().filter(|l| l.starts_with("  ok ")).map(str::to_string).collect::<Vec<_>>();
+    assert!(logged.contains("rests on the rpc: its logs for the blocks 0..") && list.contains("which puts the install in block"), "{from_logs}{shown}");
+    assert_eq!(logged.split_once(" (block").map(|(tx, _)| tx), list.split_once(" (block").map(|(tx, _)| tx), "the same transaction");
+    assert_eq!(entries(logged), entries(list));
+    // a config for the same permission that names another call and no token: what the chain allows
+    // beyond it is listed, each line a difference, and `--check` answers with 2 (an error is 1)
+    let fewer = chain.config(
+        "fewer.json",
+        &Cfg {
+            owner: &owner, agent: &agent, permission: "0x6c697374", allow: vec![(counter.clone(), INCREMENT)],
+            account: Some(account.clone()), recovery: None, valid_after: 0, valid_until: until, tokens: Value::Null,
+        },
+    );
+    let out = chain.cli(&["permission", "show", "--agent", &fewer, "--installed", "--check"]);
+    let shown = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)).to_lowercase();
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    let (above, list) = shown.split_once("installed:      by the transaction 0x").expect(&shown);
+    assert!(above.contains("diff allow") && above.contains("in the config, not allowed on chain"), "{shown}");
+    for entry in [
+        format!("diff allow           {counter} 0xa9059cbb  — on chain, not in the config\n"),
+        format!("diff token           {counter} 1 per operation, 2 budget, x402 off  — on chain, not in the config\n"),
+        format!("diff payee           {counter} -> 0x00000000000000000000000000000000000000d1  — on chain, not in the config\n"),
+    ] {
+        assert!(list.contains(&entry.to_lowercase()), "{entry}{shown}");
+    }
+    assert!(shown.contains("check:          4 line(s) where the chain is not as the config says"), "{shown}");
+    // without `--check` the differences are printed and the exit code says only that the chain was read
+    chain.ok(&["permission", "show", "--agent", &fewer, "--installed"]);
+    // an install before the blocks looked at is not found, and nothing is listed as if it were whole
+    let unread = chain.fails(&["permission", "show", "--agent", &listed, "--installed", "--from-block", "4000000000"]);
+    assert!(unread.contains("no install of the permission 0x6c697374") && unread.contains("--from-block") && !unread.contains("installed:"), "{unread}");
     // a token with limits and no word on who may be paid: the config loads
     // (status and revoke still work from it), but no mandate is installed
     let silent = chain.config(
@@ -693,6 +743,12 @@ fn agent_lifecycle() {
     let pinned = chain.config("pinned.json", &Cfg { account: Some(account.clone()), ..base });
     let shown = chain.ok(&["permission", "show", "--agent", &pinned]);
     assert!(shown.contains("ok agent key") && !shown.contains("DIFF"), "{shown}");
+    // #405: this permission came with the account's creation, in the first operation's `initCode`:
+    // its one entry is read from there
+    let installed = chain.ok(&["permission", "show", "--agent", &pinned, "--installed", "--check"]).to_lowercase();
+    let (_, list) = installed.split_once("installed:      by the transaction 0x").expect(&installed);
+    assert!(list.contains(&format!("  ok allow           {counter} {INCREMENT}\n").to_lowercase()), "{installed}");
+    assert_eq!(list.lines().filter(|l| l.starts_with("  ok ") || l.starts_with("diff ")).count(), 1, "{installed}");
     // the key is shown whole, with its fingerprint: nothing is cut (issue #115)
     let whole = |k: &Key| vec![format!("fingerprint {}", fingerprint_of(k)), format!("x = {}", k.x), format!("y = {}", k.y)];
     for part in whole(&agent) {
@@ -2428,6 +2484,10 @@ fn x402_pay_and_reclaim() {
     assert!(chain.ok(&["permission", "show", "--agent", &absent]).contains("NOT INSTALLED"));
     let failed = chain.fails(&["permission", "show", "--agent", &absent, "--check"]);
     assert!(failed.contains("NOT INSTALLED") && failed.contains("check:          1 line(s)"), "{failed}");
+    // with `--installed` there is no install to read: said, not an error, and the answer is still "differs" (2)
+    let out = chain.cli(&["permission", "show", "--agent", &absent, "--installed", "--check"]);
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.code() == Some(2) && said.contains("installed:      nothing: the permission is not installed"), "{said}");
 
     let settle = Arc::new(AtomicBool::new(true));
     let url = x402_server(chain.url.clone(), usdc.clone(), 250_000, settle.clone(), 60);
@@ -8003,6 +8063,17 @@ fn owner_key_only_account() {
     let refused = chain.fails(&["permission", "add", "--agent", &fresh]);
     assert!(refused.contains("account create"), "{refused}");
     assert_eq!(chain.rpc("eth_getCode", json!([second, "latest"])).as_str().unwrap(), "0x", "nothing created");
+
+    // #405: an account created with its first mandate by `account create`, a plain call of the factory and
+    // no operation: `permission show --installed` reads the mandate's entry from the creation
+    chain.ok(&["account", "create", "--agent", &old_form]);
+    let shown = chain.ok(&["permission", "show", "--agent", &old_form, "--installed", "--check"]).to_lowercase();
+    let (_, list) = shown.split_once("installed:      by the transaction 0x").expect(&shown);
+    assert!(list.contains(&format!("  ok allow           {counter} {INCREMENT}\n").to_lowercase()) && !shown.contains("diff "), "{shown}");
+    // the one made from the owner's key alone got its mandate in an operation
+    let shown = chain.ok(&["permission", "show", "--agent", &one, "--installed", "--check"]).to_lowercase();
+    let (_, list) = shown.split_once("installed:      by the transaction 0x").expect(&shown);
+    assert!(list.contains(&format!("  ok allow           {counter} {INCREMENT}\n").to_lowercase()) && !shown.contains("diff "), "{shown}");
 }
 
 // ---------------------------------------------------------------- the MCP server

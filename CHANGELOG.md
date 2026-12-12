@@ -26,8 +26,13 @@ next release is prepared, from
   the config, and a token whose x402 setting differs is a `DIFF`. Its lines
   name the amounts (`per operation`, `budget`) and their units (`wei` for
   native amounts; a token's smallest units). `permission show --check`
-  exits with 1 when the chain and the config differ. `owner status`
+  exits with 2 when the chain and the config differ. `owner status`
   explains `installed`, `may take root` and `is root now` (#405).
+- `agent-signer`: `permission show --installed` lists the entries the
+  permission was installed with, read from the transaction that installed
+  it and each read back from the chain: an entry the chain allows and the
+  config does not name is a `DIFF`. The closing line of `permission show`
+  (and of `mandate_show`) names the flag (#405).
 - `agent-signer`: `account status` (and the MCP tool `account_status`,
   which returns its text) has a `node:` line with the client the RPC names,
   and says when the RPC is on this machine, where the chain may be a fork
