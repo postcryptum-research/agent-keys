@@ -33,7 +33,7 @@ CoW Swap — step by step, with every transaction:
 [`docs/TRADING_WALKTHROUGH.md`](TRADING_WALKTHROUGH.md).
 How an agent's framework reaches these tools over MCP — `agent-signer
 mcp`, a server of the agent's own tools on standard input and output, with
-no owner tool; not yet released as a bundle or listed in a registry:
+no owner tool; listed in the MCP Registry since 2026-12-11:
 [`docs/MCP_SERVER.md`](MCP_SERVER.md).
 How this compares with what else exists — old-phone signers such as Cake
 Wallet's Cupcake, hosted agent-wallet platforms, passkey accounts and the
