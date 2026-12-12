@@ -7,6 +7,8 @@
 use hw_signer::enclave_blob::{check, MAX_BLOB};
 #[cfg(feature = "mldsa65")]
 use hw_signer::enclave_blob::{check_mldsa65, MLDSA65_PUBLIC_KEY_BYTES};
+#[cfg(feature = "seal")]
+use hw_signer::enclave_blob::{check_mlkem768, MLKEM768_PUBLIC_KEY_BYTES};
 
 /// What a byte of the blob is, for the tests that damage it.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -269,3 +271,44 @@ fn an_ml_dsa_key_file_is_held_to_its_form() {
     assert!(blob.len() <= MAX_BLOB);
 }
 
+/// An ML-KEM-768 key's file, the second key of a sealed secret: the same
+/// form, with the 1184 bytes of the public key as `pub` (a fresh key's file
+/// on macOS 27.2.1 is 1449 bytes, as this one is). The structure is held as
+/// for a P-256 key; of the public key only its length is, and each kind of
+/// file is refused where the other is asked for.
+#[cfg(feature = "seal")]
+#[test]
+fn an_ml_kem_key_file_is_held_to_its_form() {
+    let public: Bytes = tagged(0x04, (0..MLKEM768_PUBLIC_KEY_BYTES).map(|i| ((i % 241) as u8, Role::Point)).collect());
+    let mut fields = rk();
+    fields[1] = entry("pub", public);
+    let labelled = blob_with(fields);
+    let blob = bytes(&labelled);
+    assert_eq!(blob.len(), 1449, "the fixture has the length of a real ML-KEM-768 key file");
+    let key = check_mlkem768(&blob).expect("the fixture is well-formed");
+    assert_eq!(key, (0..MLKEM768_PUBLIC_KEY_BYTES).map(|i| (i % 241) as u8).collect::<Vec<_>>());
+    // each kind where the other is asked for
+    assert!(check(&blob).unwrap_err().contains("not an uncompressed point"));
+    assert!(check_mlkem768(&bytes(&blob_with(rk()))).unwrap_err().contains("not the 1184"));
+    // every bit of the structure and of the needed names is held; a bit of the public key is not
+    let (mut held, mut unseen) = (0, 0);
+    for (i, (_, role)) in labelled.iter().enumerate() {
+        for bit in 0..8 {
+            let mut damaged = blob.clone();
+            damaged[i] ^= 1 << bit;
+            match role {
+                Role::Structure | Role::NeededName => {
+                    assert!(check_mlkem768(&damaged).is_err(), "accepted with a bit changed at {i}, bit {bit}");
+                    held += 1;
+                }
+                Role::Point => {
+                    assert!(check_mlkem768(&damaged).is_ok(), "a public key's byte at {i} is not held, and the test says so");
+                    unseen += 1;
+                }
+                _ => {}
+            }
+        }
+    }
+    assert!(held > 8 * 60 && unseen == 8 * MLKEM768_PUBLIC_KEY_BYTES, "{held} held, {unseen} unseen");
+    assert!(blob.len() <= MAX_BLOB);
+}

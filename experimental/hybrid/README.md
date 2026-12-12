@@ -349,10 +349,18 @@ seed is a secret of the program, in one of two places:
 
 - **Sealed to an Apple Secure Enclave** (`secondKey.sealed`).
   `agent-signer key second --scheme leansphincs --out <file>` takes a seed
-  from the system's random source, has the enclave make a key-agreement key
-  of its own, encrypts the seed to it (HPKE, RFC 9180, base mode: P-256,
-  HKDF-SHA256, AES-256-GCM; macOS 14 or later), and writes the file, mode
-  0600, never over another. It prints the second key's public key and the
+  from the system's random source, has the enclave make two keys of its
+  own, a P-256 key-agreement key and an ML-KEM-768 key, encrypts the seed
+  so that opening it needs both (HPKE, RFC 9180, in its PSK mode: P-256,
+  HKDF-SHA256, AES-256-GCM, the pre-shared key the secret ML-KEM-768
+  encapsulates to the second key; macOS 26 or later), and writes the file,
+  mode 0600, never over another. A break of P-256 alone does not open a
+  copy of the file, nor a break of ML-KEM alone `[V 2026-12-13,
+  a_sealed_second_key_signs_an_agents_operations, run on an Apple M1,
+  macOS 27.2.1; the property is by construction of the PSK mode, and is not
+  tested by damaging a key]`. A file sealed before 2026-12-13 to the P-256
+  key alone (version 1 of the file) still opens, so that its key can be
+  replaced (`MIGRATION.md`, "Losing a key"). It prints the second key's public key and the
   line for the config. To sign, the CLI has the enclave open the file; the
   seed is then in the process's memory, in a buffer wiped when it is
   dropped. The copies the Swift side makes on the way are zeroed after use;
