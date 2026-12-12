@@ -98,11 +98,15 @@ payee, read with a file that names none of the three.)
 - **How it finds the install.** From the chain's earlier state: the policy
   keeps, for each permission, a count of its uninstalls and whether it is
   installed, so the first block where it holds the installation of now is
-  found by a binary search, some thirty reads. That needs an RPC that
-  answers for earlier blocks. For one that does not, `--from-block` reads
-  the policy's logs from that block on: the block of the transaction that
-  installed the permission, or an earlier one. Public RPCs serve logs a few
-  blocks a request, so a start far back takes many requests.
+  found by stepping back from the latest block in steps that double, then
+  halving: some thirty reads for an install a day old, all of blocks from
+  shortly before the install on. Many public RPCs keep only recent state
+  (Sepolia's, about the last week, on 2026-12-12), which is enough for a
+  recent install. For an older one, or an RPC that keeps no earlier state,
+  `--from-block` reads the policy's logs from that block on: the block of
+  the transaction that installed the permission, or an earlier one. Public
+  RPCs serve logs a few blocks a request, so a start far back takes many
+  requests.
 - **When it lists nothing.** A permission whose install is not found, or
   was made another way than the three above (through
   another EntryPoint, or by a contract that calls the account), is an error
