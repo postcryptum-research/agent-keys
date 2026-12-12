@@ -41,42 +41,55 @@ enforced on chain, so whoever steers it can go no further.
 ## See it work
 
 A run on Base Sepolia with the agent's key in a Mac's Secure Enclave, from the record in
-[`docs/SECURE_ENCLAVE.md`](docs/SECURE_ENCLAVE.md). Options that only name the config and the `.env` are left
-out of the commands. The run submits its own operations from a gas wallet: an ordinary hot wallet that holds
-gas money only and is outside what agent-keys protects; with a bundler there is none
-([FAQ](docs/FAQ.md#do-i-need-a-bundler-or-a-gas-wallet)).
+[`docs/SECURE_ENCLAVE.md`](docs/SECURE_ENCLAVE.md#14-an-account-with-no-gas-wallet-a-public-bundler-2026-12-12).
+The operations go through a public bundler, so the `.env` holds two addresses, the RPC's and the bundler's,
+and no key. Options that only name the config and the `.env` are left out of the commands. (A setup that
+submits its own operations uses a gas wallet instead: an ordinary hot wallet that holds gas money only and is
+outside what agent-keys protects; [FAQ](docs/FAQ.md#do-i-need-a-bundler-or-a-gas-wallet).)
 
 **1. The key is made inside the chip.** Only its public half ever comes out.
 
 ```console
-$ agent-signer key create --enclave tpm_sign-demo
+$ agent-signer key create --enclave agent-keys-bundler-demo
 {
-  "key": "tpm_sign-demo",
-  "x": "0x37b8e8aa2ca3bef1522e1b27d16c23454b3beae195562f67ac631952d95c2cd9",
-  "y": "0x3cc90d6478511e3007b6d28870ba854d9490ddf209a1ca8b455760ef17b177d3"
+  "key": "agent-keys-bundler-demo",
+  "x": "0x277e6df07dc52767e081ccaba579a0e82fead8c269a458606a89e268f64362fe",
+  "y": "0x2629041b38e7f33b8fb5aca0276bef536d33cdaa9c6df9a1e0e2a44879d683bd",
+  "fingerprint": "5PT5O-JWEO6-5J3OD-SZSSA"
 }
 ```
 
-**2. The agent acts within its mandate.** It increments a counter, and the operation is included
-([the transaction](https://sepolia.basescan.org/tx/0xc431bafe3588431c82b96aac7318c3c4340e16be784322bba5d801f3a401300c)).
+**2. The account has its address before it exists.** The owner sends it some test ETH from any wallet
+([the transfer](https://sepolia.basescan.org/tx/0xbe18e14a756e2d211691b1e0cec1344eec824fe6c993a2bc319bd03c012178d5)).
+
+```console
+$ agent-signer account status
+account:        0x6bB73920bA44155C76ff9c11bA53c54968b1BF6B (derived from keys + mandate)
+deployed:       false
+gas wallet:     (none — operations go through the bundler)
+```
+
+**3. The agent's first operation creates the account and acts within its mandate.** It increments a counter;
+the bundler puts the operation on chain from its own wallet, and the account pays the gas
+([the transaction](https://sepolia.basescan.org/tx/0xed229edb1a4ba6f1053dbe9c247ece64c2eae635a4464d097b872b38af0f3f99)).
 
 ```console
 $ agent-signer demo
 path:           permission (agent key)
 gas paid by:    the account
-userOpHash:     0x0893b341617b0b849fd55a683d8095ae544e0d7fcba92564405cf3b798f84cfc
-delivery:       self-bundled via handleOps
-included: tx 0xc431bafe3588431c82b96aac7318c3c4340e16be784322bba5d801f3a401300c (block 48414001, 664572 gas)
-counter:  26 -> 27
+userOpHash:     0xe1aece7c9176a17721c9df8d76c71f0e7af12754207d4a7470f8e22cddb2fc9f
+delivery:       bundler accepted, waiting for inclusion
+included: tx 0xed229edb1a4ba6f1053dbe9c247ece64c2eae635a4464d097b872b38af0f3f99 (block 70898315, 703756 gas)
+counter:  15 -> 16
 ```
 
-**3. A prompt injection asks for one wei to an outsider.** The policy refuses it (`PolicyFailed(0)`), and no
-gas is spent.
+**4. A prompt injection asks for one wei to an outsider.** The bundler's simulation runs the policy, which
+refuses it (`PolicyFailed(0)`): nothing is signed, and no gas is spent.
 
 ```console
 $ agent-signer op send --target 0x000000000000000000000000000000000000dEaD --wei 1
-path:           permission (agent key)
-Error: EntryPoint rejected the operation: AA23 reverted (op 0), inner revert 0x3e4983f60000000000000000000000000000000000000000000000000000000000000000
+Error: eth_estimateUserOperationGas
+    UserOperation reverted during simulation with reason: AA23 reverted 0x3e4983f60000000000000000000000000000000000000000000000000000000000000000
 ```
 
 ## In technical terms
