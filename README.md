@@ -42,7 +42,9 @@ enforced on chain, so whoever steers it can go no further.
 
 A run on Base Sepolia with the agent's key in a Mac's Secure Enclave, from the record in
 [`docs/SECURE_ENCLAVE.md`](docs/SECURE_ENCLAVE.md). Options that only name the config and the `.env` are left
-out of the commands.
+out of the commands. The run submits its own operations from a gas wallet: an ordinary hot wallet that holds
+gas money only and is outside what agent-keys protects; with a bundler there is none
+([FAQ](docs/FAQ.md#do-i-need-a-bundler-or-a-gas-wallet)).
 
 **1. The key is made inside the chip.** Only its public half ever comes out.
 
