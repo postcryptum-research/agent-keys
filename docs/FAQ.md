@@ -229,6 +229,57 @@ Enclave run and the owner device backend, once on this list, are done.)
 
 ## 3. More questions
 
+### Does the agent sign whatever it is told?
+
+The chip does: it signs any 32 bytes it is handed. What a signature can then
+do is held by three layers, each against a different failure, and only the
+last one holds when the machine itself is taken.
+
+1. **The chip keeps the key, not the judgement.** It receives the
+   operation's hash and returns the signature, and it cannot see what the
+   hash stands for ([`WALKTHROUGH.md`](WALKTHROUGH.md#what-the-chip-receives-and-returns)).
+   The one rule it can hold is about the machine: a TPM key sealed to PCRs
+   signs only while the boot state matches ([`AGENT_CONFIG.md`](AGENT_CONFIG.md),
+   the key locations). It asks no person, since the agent runs on its own.
+   What it guarantees is that the key cannot be copied.
+2. **The CLI checks what it can before it asks the chip.** These checks
+   catch a confused or prompt-injected model before anything is signed:
+   - a bundler's gas and fee figures are taken only up to twice the CLI's
+     own estimate and twice the node's fee
+     ([#148](https://github.com/postcryptum-research/agent-keys/issues/148);
+     "Do I need a bundler or a gas wallet?" below);
+   - `x402 fetch --max-amount` caps the price the agent pays;
+   - the MCP server offers a model the agent's five tools and none of the
+     owner's, caps a call's value (`--max-wei`) and a payment
+     (`--max-payment`) whatever the model asks, refuses private network
+     addresses, and takes no path ([`MCP_SERVER.md`](MCP_SERVER.md)).
+
+   The CLI does not judge a call against the mandate: that is the next
+   layer's work. And malware that runs as the agent's user can skip the CLI
+   and ask the chip directly, so these checks catch mistakes and do not stop
+   an attacker.
+3. **The chain decides what a signature can do.**
+   - An operation outside the mandate is refused by the account, however it
+     was signed: the walkthrough shows one signed by the chip and refused
+     ([`WALKTHROUGH.md`](WALKTHROUGH.md#the-same-request-outside-the-mandate)).
+   - The mandate itself can never name the account, its EntryPoint, the
+     project's modules, the policy beyond its own entries, or Permit2: the
+     CLI refuses such a mandate before the owner signs it, and the policy
+     refuses the account, the EntryPoint, itself and Permit2 at install as
+     well.
+   - The agent's key has no general ERC-1271: the policy refuses every
+     off-chain signature except an x402 payment or a trading order that was
+     registered on chain first and booked against the budget
+     ([`ERC1271.md`](ERC1271.md)). A Permit2 permit or a login "as the
+     account" signed with the agent's key binds nothing.
+   - The owner revokes the agent in one transaction (`permission revoke`),
+     and the owner or a guardian the owner names can pause one of the
+     mandate's venues or judges (`permission pause`).
+
+So the key cannot leave the chip, and whatever the chip signs can do no more
+than the mandate allows. What that leaves an attacker who holds the machine
+is the next question.
+
 ### My agent's computer was hacked. What can the attacker actually do?
 
 Assume malware can do whatever the agent's user can do — that is the
