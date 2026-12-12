@@ -336,7 +336,11 @@ fn create_enclave_key(label: &str) -> Result<()> {
     }
     #[cfg(not(all(feature = "secure-enclave", target_os = "macos")))]
     {
-        anyhow::bail!("an `mldsa65` key ({label}) is made by an Apple Secure Enclave: this build has no `secure-enclave` feature, or is not on macOS")
+        anyhow::bail!(
+            "an `mldsa65` key ({label}) is made by an Apple Secure Enclave: this build has no `secure-enclave` feature, or is not on macOS. \
+             The other scheme, `--scheme leansphincs` (a seed, cheaper to check on chain), is sealed to a Secure Enclave too: \
+             on a machine without one, only a test build takes a second key, as a seed in the config (`secondKey.software`)"
+        )
     }
 }
 
