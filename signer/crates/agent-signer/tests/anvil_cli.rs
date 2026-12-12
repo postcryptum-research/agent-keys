@@ -1237,7 +1237,8 @@ fn owner_rotates_its_key_on_the_root_validator() {
         &spec(&new_owner),
     ]);
     let status = chain.ok(&["owner", "status", "--agent", &old_cfg]);
-    assert!(status.contains(&validator.to_lowercase()), "root is back on the validator: {status}");
+    let checksummed = validator.parse::<Address>().unwrap().to_string();
+    assert!(status.contains(&format!("root validator: {checksummed}")), "root is back on the validator: {status}");
     assert!(status.contains("is root now = false"), "{status}");
 
     // the new key is root; the old one is refused before any signature
@@ -1904,6 +1905,10 @@ fn phone_is_enrolled_then_takes_over_root() {
     assert_eq!(chain.counter(), before + U256::from(1), "root did not move");
     let status = chain.ok(&["owner", "status", "--agent", &cfg]);
     assert!(status.contains(&format!("root key:       fingerprint {}", fingerprint_of(&owner))), "{status}");
+    // checksummed, as the deployments file writes the validator
+    let validator: Address = chain.addr("p256Validator").parse().unwrap();
+    assert!(status.contains(&format!("root validator: {validator} (type 0x01)")), "{status}");
+    assert!(validator.to_string() != format!("{validator:#x}"), "a checksummed address has capitals: {validator}");
     assert!(!status.contains(&fp), "the phone's key is not root yet: {status}");
 
     // 4b. the phone holds the key and shows it: the handover goes through
@@ -6772,6 +6777,12 @@ fn sponsored_and_bundled() {
     assert!(node.contains("anvil/") && node.contains("(at 127.0.0.1:") && node.contains("on this machine"), "{status}");
     assert!(!node.contains("http"), "the RPC's URL is not printed: {status}");
     assert!(status.contains("takes its gas from the deposit at the EntryPoint, not from the balance"), "{status}");
+    // the chain by its name as well, and the kind of each key: a reader who never opens the config
+    // sees that these are test keys
+    assert!(status.contains("chain:          31337 (a local test chain)"), "{status}");
+    assert!(status.contains("agent key:      software (written in the config itself: insecure, tests only)"), "{status}");
+    assert!(status.contains("owner key:      software"), "{status}");
+    assert!(!status.contains("recovery key:"), "the config names no recovery key: {status}");
 
     // through a bundler: sponsored, then paid by the account
     let bundler = fake_bundler(chain.url.clone(), chain.addr("entryPoint"));
