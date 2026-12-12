@@ -446,6 +446,8 @@ impl Server {
                     }
                 )
             }),
+            // refused as a bad signature, which the account itself accepted (#435)
+            "note": paid.signature_refused(),
             // what the server sent, as it sent it
             "fromServer": {"status": paid.status, "settlement": paid.settlement, "body": paid.body},
             // this server's own word: the body above stops at BODY_CAP bytes

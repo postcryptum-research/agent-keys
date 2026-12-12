@@ -2070,6 +2070,10 @@ async fn run() -> Result<()> {
                              lists it as settled once the token shows it"
                         );
                     }
+                    // refused as a bad signature, which the account itself accepted (#435)
+                    if let Some(note) = paid.signature_refused() {
+                        eprintln!("note:           {note}");
+                    }
                 }
                 println!("{}", paid.body);
                 if paid.status >= 400 {

@@ -2374,6 +2374,8 @@ fn an_x402_payment_the_server_does_not_report_settled_is_said_to_be_booked() {
     // the CLI: each answer that is not a successful settlement leaves the line
     let not_settled = [
         ("a failed settlement", b64(json!({"success": false, "errorReason": "insufficient_funds", "transaction": "", "network": "eip155:31337"}))),
+        // #435: a refusal that names the signature, of a payment the account itself vouched for
+        ("a signature refused", b64(json!({"success": false, "errorReason": "invalid_exact_evm_signature", "transaction": "", "network": "eip155:31337"}))),
         ("an empty object", b64(json!({}))),
         ("success that is not the boolean", b64(json!({"success": "true"}))),
         ("JSON that is no object", b64(json!(["success", true]))),
@@ -2391,6 +2393,8 @@ fn an_x402_payment_the_server_does_not_report_settled_is_said_to_be_booked() {
             "{what}\n{out}"
         );
         assert!(out.contains("`x402 reclaim` returns them to the budget once the chain's time passes "), "{what}\n{out}");
+        // #435: only the refusal that names the signature is said to be likely the settlement's
+        assert_eq!(out.contains("note:           the server refused the signature"), *what == "a signature refused", "{what}\n{out}");
         // the control: it is booked on chain, and nothing was transferred
         assert!(spent(booked), "{what}: {booked} booked");
         assert_eq!(payee_balance(), U256::ZERO, "{what}");
