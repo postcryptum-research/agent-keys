@@ -1790,10 +1790,15 @@ impl Session {
     /// where the policy holds it. An id's `epoch` counts its uninstalls and
     /// its `validUntil` is zero from an uninstall to the next install
     /// (`AgentPolicy.onUninstall`), so "this epoch, and installed" is false
-    /// before that block and true from it on: a binary search on `configs`
-    /// at earlier blocks, some thirty reads. It asks the RPC for the chain's
-    /// earlier state; one that does not serve it is an error that names
-    /// `--from-block`.
+    /// before that block and true from it on. The search steps back from the
+    /// latest block by steps that double until it is false, then halves the
+    /// last step: about twice the logarithm of how far back the install is
+    /// (some thirty reads for one a day old on a chain of two-second blocks),
+    /// and only of blocks from shortly before the install on, which a node
+    /// that keeps recent state alone still serves (#405: Sepolia's public
+    /// RPC). A step that lands before the oldest block the RPC serves is
+    /// taken back by halves; an install from before that block is an error
+    /// that names `--from-block`.
     async fn install_block(&self, policy: Address, id32: B256, latest: u64) -> Result<u64> {
         let request = self.configs_request(policy, id32);
         // (validUntil, epoch); zero where the policy has no code yet
@@ -1815,7 +1820,38 @@ impl Session {
         if until.is_zero() {
             bail!("the policy {policy} holds no installation of this permission at block {latest}");
         }
-        let (mut lo, mut hi) = (0u64, latest);
+        // Back from the latest block, by steps that double, to a block before the install. A
+        // step can overshoot past the oldest block the RPC serves while the install is inside
+        // what it serves (a node keeping recent state alone): a block it does not answer for
+        // halves the distance back to the last block known in force, until a block before the
+        // install is answered, or no block between the two is left.
+        let (mut lo, mut hi, mut step) = (0u64, latest, 1u64);
+        // the newest block the RPC did not answer for, with its error
+        let mut unserved: Option<(u64, anyhow::Error)> = None;
+        loop {
+            let floor = unserved.as_ref().map_or(0, |(b, _)| b.saturating_add(1));
+            let probe = hi.saturating_sub(step).max(floor);
+            if probe == hi {
+                match unserved {
+                    Some((_, e)) => return Err(e),
+                    None => break,
+                }
+            }
+            match at(probe).await {
+                Ok((until, then)) if !until.is_zero() && then == epoch => {
+                    hi = probe;
+                    step = step.saturating_mul(2);
+                }
+                Ok(_) => {
+                    lo = probe.checked_add(1).context("the block number is at its largest")?;
+                    break;
+                }
+                Err(e) => {
+                    step = hi.abs_diff(probe).checked_div(2).unwrap_or(0).max(1);
+                    unserved = Some((probe, e));
+                }
+            }
+        }
         while lo < hi {
             let mid = lo.midpoint(hi);
             let (until, then) = at(mid).await?;
