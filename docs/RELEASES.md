@@ -31,7 +31,12 @@ The crates and the agent skills carry one version, the agent-keys release's. In 
 first external audit, a release is a pre-release, `X.Y.Z-pre.N`, tagged `vX.Y.Z-pre.N` at the commit a full
 internal audit read, with the fixes of its findings ([below](#when-a-release-is-made)); `0.1.0-pre.1` was
 published from a recorded commit of `master` before this rule. Each published manifest names its commit
-under `[package.metadata.source]`. A pre-release is never what `cargo install` picks by default. From the
+under `[package.metadata.source]`, and `agent-signer --version` prints it after the number: `agent-signer
+0.1.0-pre.4 (commit <all 40 characters>)` `[V signer/crates/agent-signer/build.rs]`. A build from a checkout
+of this repository names the checkout's commit, and adds `, with uncommitted changes` when something the
+binary is built from differs from it; a build from an archive with neither takes the commit from
+`AGENT_SIGNER_COMMIT` in the build's environment, and without it says `commit not recorded`. The versions
+published before this (up to `0.1.0-pre.3`) print the number alone. A pre-release is never what `cargo install` picks by default. From the
 first external audit on, the tags are house rule 9's (`vX.Y.Z-pre-internal-audit`, `-pre-external-audit`,
 `-post-external-audit`, `vX.Y.Z`).
 
