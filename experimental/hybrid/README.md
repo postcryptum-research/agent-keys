@@ -409,13 +409,14 @@ breaks P-256, the agent is held by the seed and by its mandate. One key
 signs at most 2^30 messages, and nothing counts them: out of an agent's
 reach, and `key second` says it.
 
-**The seal itself rests on P-256.** The key it encrypts to is a P-256
-key-agreement key in the enclave, and the file carries HPKE's
-encapsulated key. On the day P-256 falls, a copy of the file (a backup, a
-synced folder, an old disk) opens without the enclave, and the seed signs
-anywhere `[V source, swift/SecureEnclaveShim.swift]`. A seal that the
-enclave's ML-KEM key must open as well is planned; until it is built, the
-agent's second key belongs in the chip, as an ML-DSA-65 key.
+**A seal made before 2026-12-12 rests on P-256 alone.** Its key is a
+P-256 key-agreement key in the enclave, whose blob in the file carries the
+public point in the clear, beside HPKE's encapsulated key. On the day
+P-256 falls, a copy of such a file (a backup, a synced folder, an old
+disk) opens without the enclave, and the seed signs anywhere: replace its
+key (`MIGRATION.md`, "Losing a key"). A file sealed since needs the
+enclave's ML-KEM key as well (above). The default for the agent's second
+key stays the one in the chip, an ML-DSA-65 key.
 
 Each rule was broken once on purpose and a test caught it, thirteen breaks
 `[V 2026-12-06; the thirteenth 2026-12-07]`: the second key signing another hash than the
