@@ -53,7 +53,7 @@ These limits hold for the hybrid as it is built in [`experimental/hybrid/`](../e
 - **A copy of the hash-based key's file.** The agent's hash-based key is a seed sealed to the Secure Enclave by a key agreement on P-256. If P-256 falls, a copy of the sealed file opens without the enclave. A seal that also needs an ML-KEM key of the enclave is planned. Until it is built, the agent's second key is an ML-DSA-65 key in the enclave by default, and the hash-based key is an option for small mandates.
 - **Whoever runs on the agent's machine.** A chip signs what it is asked while an attacker is there, with one key or with two. A pair changes nothing about that; the mandate is what bounds it. A hash-based seed is in the program's memory while it signs and can be taken away, so after such an incident it should be replaced.
 - **What the tools read from the chain.** If the curves that secure the connection to a public RPC fall, that connection may no longer prove which server answers, and what the command line reads is then the word of whoever sits on the line.
-- **The keys around the account.** The chain itself, every ordinary account and a bundler's key sign on secp256k1, a curve of the same size as P-256. A mandate's guardian can be a contract account, so it can stand behind a pair.
+- **The keys around the account.** The chain itself, every ordinary account and a bundler's key sign on secp256k1, a curve of the same size as P-256. A mandate's guardian does not need to be one of them: it can be a smart account whose keys are a pair, as the owner's are.
 
 ## What we promise
 
