@@ -285,7 +285,16 @@ What was checked on chain `[V 2026-12-13]`:
   `HybridSigner`'s runtime in the build. The two code hashes differ because
   the check's address is an immutable in the code.
 
-No account uses either signer yet: an agent's permission moves to it with
-the owner's `permission rotate`, with `secondKey` an ML-DSA-65 key in the
-Secure Enclave.
+An agent's permission moves to it with the owner's `permission rotate`,
+with `secondKey` an ML-DSA-65 key in the Secure Enclave. On Arc testnet the
+hybrid account of 2026-12-07, `0xAB002fbec211F6D91a51Dc5C296908E9c97CB167`,
+moved its agent's payments mandate `0x68796231` onto such a key in place,
+signed by the owner's pair, on 2026-12-13 at 19:27:49 UTC:
+[`0x526ffa8983d90794e7eb69a24d410e136320660543b417f40317e9c7000d59fa`](https://explorer.testnet.arc.io/tx/0x526ffa8983d90794e7eb69a24d410e136320660543b417f40317e9c7000d59fa)
+(block 77164533, 7,705,809 gas; run on an Apple M1, macOS 27.2.1).
+`permission show` then read `ok second key` for the new key's hash. The
+same move, rehearsed first on a fork of Arc, was followed there by an
+agent's operation with both signatures (3.78 million gas) and the old
+hash-based key refused (`AA24`). The move on Base Sepolia's signer is not
+made: no account uses it.
 
