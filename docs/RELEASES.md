@@ -160,8 +160,8 @@ that would no longer package fails there.
    public packages). Then, logged in with two-factor authentication, in each folder under
    `packaging/npm/`: `npm publish --access public` (done for `agent-signer` and `hw-signer` on 2026-11-30, UTC).
    A pointer is published again only when its text changes: `agent-signer` `0.0.2`, whose install line
-   names `--version` (no published version of the crate is picked by `cargo install` without it), waits for
-   the owner's upload; `hw-signer` names no install line and stays at `0.0.1`.
+   names `--version` (no published version of the crate is picked by `cargo install` without it), was
+   published on 2026-12-13 (UTC); `hw-signer` names no install line and stays at `0.0.1`.
 3. **The MCP Registry**, after the crates of that version are on crates.io. The environment `mcp-registry`
    has to exist with two rules before the workflow is ever run (GitHub creates a missing environment with
    no rule), and exists since 2026-12-10 (#413): required reviewers (the organisation's owners, who cannot
@@ -180,4 +180,5 @@ that would no longer package fails there.
    `packaging/pypi/`: `uv build`, then `uv publish --token <token>` (done for `agent-signer` and `hw-signer`
    on 2026-11-30, UTC). Revoke the token afterwards, and add a second owner to each project. A later
    version needs only a token scoped to that project. `0.0.2` of both, whose install line names
-   `--version`, waits for the owner's upload.
+   `--version`, was published on 2026-12-13 (UTC), each with a token scoped to its project and revoked
+   after.
