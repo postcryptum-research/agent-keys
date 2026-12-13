@@ -10,9 +10,8 @@ agent's signer over ML-DSA-65 (`hybridSignerMlDsa65`), the default for the
 agent's second key; on a network deployed before,
 [`script/AddAgentSignerMlDsa65.s.sol`](../script/AddAgentSignerMlDsa65.s.sol)
 deploys that one signer over the check already there and adds it to the
-file. **Not yet done on Base Sepolia and Arc testnet:** until it is, the
-CLI refuses an agent's ML-DSA-65 second key there, naming the missing
-`hybridSignerMlDsa65`.
+file. Done on Base Sepolia and Arc testnet on 2026-12-13
+([below](#the-agents-signer-over-ml-dsa-65-2026-12-13)).
 
 **An experiment's deployment, not the product's.** No regular build of a tool
 installs these modules: only the CLI's `hybrid-experimental` build reads
@@ -259,4 +258,34 @@ and allowed to take the root.
 
 No regular build of a tool installs these modules; the CLI's
 `hybrid-experimental` build does, from a deployments file that names them.
+
+## The agent's signer over ML-DSA-65, 2026-12-13
+
+The agent's second key in the chip, the default since 2026-12-12 (#443),
+needs `HybridSigner` over the `MlDsa65Check` each network already has.
+Deployed by [`script/AddAgentSignerMlDsa65.s.sol`](../script/AddAgentSignerMlDsa65.s.sol)
+from `master` at `5b7fda97c48d825465003a255b43118707169c81` (#443 and #445
+merged), from the gas wallet `0x52370eE170c0E2767B32687166791973a0dE7966`,
+one contract creation on each network, 981,461 gas each. Rehearsed first on
+a fork of each, as the same sender. The script added `hybridSignerMlDsa65`
+to each record and changed nothing else in it.
+
+| Network | `HybridSigner` over ML-DSA-65 | Transaction | Block (UTC) | Runtime code hash on chain |
+|---|---|---|---|---|
+| Base Sepolia (84532) | [`0x6Adfd6736f37AC88356e862B962d1737EA7104d4`](https://sepolia.basescan.org/address/0x6Adfd6736f37AC88356e862B962d1737EA7104d4) | [`0xbe1a6c7486d07e39faa612b724de26d387c83f49571a21ba1acab8686e0dad71`](https://sepolia.basescan.org/tx/0xbe1a6c7486d07e39faa612b724de26d387c83f49571a21ba1acab8686e0dad71) | 71179403 (2026-12-13 10:29:09) | `0xc020425412ae8c218df52fae2fe218682fc98e010637972b19fa5db7c97bde04` |
+| Arc testnet (5042002) | [`0x0338893fB1A1D9Df03F72CC53D8f786487d3D03E`](https://explorer.testnet.arc.io/address/0x0338893fB1A1D9Df03F72CC53D8f786487d3D03E) | [`0x6463e03632b922fbe5efcc4cbbc34a110fa9d0b67f15193a647b320af24d76b1`](https://explorer.testnet.arc.io/tx/0x6463e03632b922fbe5efcc4cbbc34a110fa9d0b67f15193a647b320af24d76b1) | 77104137 (2026-12-13 11:04:31) | `0x4ac2c247d452fee9931ec1a4a4fb804f244b358b6b30e2415e8d04a1e6391f5c` |
+
+What was checked on chain `[V 2026-12-13]`:
+
+- **Each signer's `SECOND()` is its network's `MlDsa65Check`:**
+  `0x79A469c291cF7867eba1882e9F05E84A14dC378F` on Base Sepolia and
+  `0x118173028162C1b7c6Bf8488bd5dA2abd7c30F9D` on Arc testnet, as the
+  records name them.
+- **Code size:** each signer's code is 4,272 bytes, the length of
+  `HybridSigner`'s runtime in the build. The two code hashes differ because
+  the check's address is an immutable in the code.
+
+No account uses either signer yet: an agent's permission moves to it with
+the owner's `permission rotate`, with `secondKey` an ML-DSA-65 key in the
+Secure Enclave.
 
