@@ -1,6 +1,6 @@
 # Code and test vectors of other parties, used by the hybrid test
 
-Files copied unchanged from three repositories, for the experiment in this
+Files copied unchanged from four repositories, for the experiment in this
 folder only. Nothing here is deployed by this project, and no code among
 them is audited. Each keeps its own licence, which is beside it.
 
@@ -10,6 +10,7 @@ them is audited. Each keeps its own licence, which is beside it.
 | `skale-mldsa-solidity/` | [`skalenetwork/mldsa-solidity`](https://github.com/skalenetwork/mldsa-solidity) | `088fee22dcacfc788fbf79bcc1b62daf4f26a5cf` | MIT | `src/MLDSA.sol` and the file of types it imports: a Solidity library that verifies ML-DSA, here as the second opinion on what the first accepts and refuses |
 
 | `ethereum-ethlib/` | [`ethereum/EthLib`](https://github.com/ethereum/EthLib) | `f0e41b61ed6349f7ae35e8a4528c7da847bf27a8` | CC0-1.0 | **Test vectors only**, `tests/cryptography/sphincs/`: the cases of key generation, signing and verification of leanSPHINCS, with the files that describe their format. No code is taken: the scheme's definition in its `Cryptography/Sphincs` module was read, and `src/LeanSphincsCheck.sol` and the tests' signer are written here from it |
+| `solarity-solidity-lib/` | [`dl-solarity/solidity-lib`](https://github.com/dl-solarity/solidity-lib) | `9a159ff6a8f667c736b331ed5547c57d9e676724` (release v3.4.1) | MIT | `contracts/libs/crypto/ECDSA384.sol` and the two files it imports (`bn/U512.sol`, `utils/MemoryUtils.sol`): ECDSA verification over a 384-bit curve, behind `src/P384Check.sol`, the P-384 switch. Its audit (2025-11-18) reads `U512.sol` and not this file |
 
 - **Unchanged, and checked.** `SHA256SUMS` lists every file; CI runs
   `sha256sum -c SHA256SUMS` in this folder (on a Mac: `shasum -a 256 -c
