@@ -81,12 +81,36 @@ extern "C" {
         blob: *mut u8,
         blob_cap: usize,
         blob_len: *mut usize,
+        kem_blob: *mut u8,
+        kem_blob_cap: usize,
+        kem_blob_len: *mut usize,
         enc: *mut u8,
         enc_cap: usize,
         enc_len: *mut usize,
+        kem_enc: *mut u8,
+        kem_enc_cap: usize,
+        kem_enc_len: *mut usize,
         sealed: *mut u8,
         sealed_cap: usize,
         sealed_len: *mut usize,
+        msg: *mut u8,
+        msg_cap: usize,
+    ) -> i32;
+    #[allow(clippy::too_many_arguments)]
+    fn tpmse_unseal2(
+        blob: *const u8,
+        blob_len: usize,
+        kem_blob: *const u8,
+        kem_blob_len: usize,
+        enc: *const u8,
+        enc_len: usize,
+        kem_enc: *const u8,
+        kem_enc_len: usize,
+        sealed: *const u8,
+        sealed_len: usize,
+        plain: *mut u8,
+        plain_cap: usize,
+        plain_len: *mut usize,
         msg: *mut u8,
         msg_cap: usize,
     ) -> i32;
@@ -111,17 +135,21 @@ extern "C" {
 pub const MAX_SECRET: usize = 256;
 
 /// Seals `secret` to this device's Secure Enclave (the hybrid experiment,
-/// docs/POST_QUANTUM.md): the enclave makes a key-agreement key, and the
-/// secret is encrypted to it (HPKE: P-256, HKDF-SHA256, AES-256-GCM). The
-/// answer is the file to keep (`crate::sealed`); only this device's enclave
-/// opens it, and the secret is then in the caller's memory.
+/// docs/POST_QUANTUM.md): the enclave makes a P-256 key-agreement key and an
+/// ML-KEM-768 key, and the secret is encrypted so that opening it needs both
+/// (HPKE in its PSK mode: P-256, HKDF-SHA256, AES-256-GCM, the pre-shared key
+/// encapsulated by ML-KEM-768). A break of P-256 alone does not open a copy
+/// of the file. Needs macOS 26. The answer is the file to keep
+/// (`crate::sealed`, version 2); only this device's enclave opens it, and the
+/// secret is then in the caller's memory.
 #[cfg(feature = "seal")]
 pub fn seal(secret: &[u8]) -> Result<Vec<u8>, SignerError> {
     if secret.is_empty() || secret.len() > MAX_SECRET {
         return Err(SignerError::Key(format!("a secret of {} bytes: 1 to {MAX_SECRET} are sealed", secret.len())));
     }
-    let (mut blob, mut enc, mut sealed) = (vec![0u8; MAX_BLOB], vec![0u8; 256], vec![0u8; 512]);
-    let (mut blob_len, mut enc_len, mut sealed_len) = (0usize, 0usize, 0usize);
+    let (mut blob, mut kem_blob) = (vec![0u8; MAX_BLOB], vec![0u8; MAX_BLOB]);
+    let (mut enc, mut kem_enc, mut sealed) = (vec![0u8; 256], vec![0u8; 2048], vec![0u8; 512]);
+    let (mut blob_len, mut kem_blob_len, mut enc_len, mut kem_enc_len, mut sealed_len) = (0usize, 0usize, 0usize, 0usize, 0usize);
     let mut msg = [0u8; MSG_CAP];
     // SAFETY: every pointer is valid for the capacity passed with it.
     let code = unsafe {
@@ -131,9 +159,15 @@ pub fn seal(secret: &[u8]) -> Result<Vec<u8>, SignerError> {
             blob.as_mut_ptr(),
             blob.len(),
             &mut blob_len,
+            kem_blob.as_mut_ptr(),
+            kem_blob.len(),
+            &mut kem_blob_len,
             enc.as_mut_ptr(),
             enc.len(),
             &mut enc_len,
+            kem_enc.as_mut_ptr(),
+            kem_enc.len(),
+            &mut kem_enc_len,
             sealed.as_mut_ptr(),
             sealed.len(),
             &mut sealed_len,
@@ -143,18 +177,24 @@ pub fn seal(secret: &[u8]) -> Result<Vec<u8>, SignerError> {
     };
     check(code, &msg)?;
     blob.truncate(blob_len);
+    kem_blob.truncate(kem_blob_len);
     enc.truncate(enc_len);
+    kem_enc.truncate(kem_enc_len);
     sealed.truncate(sealed_len);
     // as for a signing key: a system that writes another form of key is noticed now (#78)
-    enclave_blob::check(&blob).map_err(|why| {
+    let unknown = |why: String| {
         SignerError::Backend(format!("the enclave returned a key in a form this build does not know ({why}); nothing was sealed: update agent-signer"))
-    })?;
-    crate::sealed::encode(&blob, &enc, &sealed).ok_or_else(|| SignerError::Backend("the sealed secret does not fit its file".into()))
+    };
+    enclave_blob::check(&blob).map_err(unknown)?;
+    enclave_blob::check_mlkem768(&kem_blob).map_err(unknown)?;
+    crate::sealed::encode(&blob, &kem_blob, &enc, &kem_enc, &sealed)
+        .ok_or_else(|| SignerError::Backend("the sealed secret does not fit its file".into()))
 }
 
-/// Opens a file `seal` made. The file and the key blob in it are checked
-/// before anything reaches the enclave. The secret comes back in a buffer
-/// that is wiped when it is dropped.
+/// Opens a file `seal` made, or a file of version 1 sealed before
+/// 2026-12-12 to the P-256 key alone. The file and the key blobs in it are
+/// checked before anything reaches the enclave. The secret comes back in a
+/// buffer that is wiped when it is dropped.
 #[cfg(feature = "seal")]
 pub fn unseal(file: &[u8]) -> Result<zeroize::Zeroizing<Vec<u8>>, SignerError> {
     let parts = crate::sealed::parts(file).map_err(|why| SignerError::Key(format!("this is not a sealed secret: {why}")))?;
@@ -162,6 +202,33 @@ pub fn unseal(file: &[u8]) -> Result<zeroize::Zeroizing<Vec<u8>>, SignerError> {
     let mut plain = zeroize::Zeroizing::new(vec![0u8; MAX_SECRET]);
     let mut plain_len = 0usize;
     let mut msg = [0u8; MSG_CAP];
+    if let Some(kem) = &parts.kem {
+        enclave_blob::check_mlkem768(kem.blob)
+            .map_err(|why| SignerError::Key(format!("the sealed secret's ML-KEM key is not a Secure Enclave key: {why}")))?;
+        // SAFETY: every pointer is valid for the length or capacity passed with it.
+        let code = unsafe {
+            tpmse_unseal2(
+                parts.blob.as_ptr(),
+                parts.blob.len(),
+                kem.blob.as_ptr(),
+                kem.blob.len(),
+                parts.encapsulated.as_ptr(),
+                parts.encapsulated.len(),
+                kem.encapsulated.as_ptr(),
+                kem.encapsulated.len(),
+                parts.ciphertext.as_ptr(),
+                parts.ciphertext.len(),
+                plain.as_mut_ptr(),
+                plain.len(),
+                &mut plain_len,
+                msg.as_mut_ptr(),
+                MSG_CAP,
+            )
+        };
+        check(code, &msg)?;
+        plain.truncate(plain_len);
+        return Ok(plain);
+    }
     // SAFETY: every pointer is valid for the length or capacity passed with it.
     let code = unsafe {
         tpmse_unseal(

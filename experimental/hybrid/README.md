@@ -372,10 +372,18 @@ in one of two places:
 
 - **Sealed to an Apple Secure Enclave** (`secondKey.sealed`).
   `agent-signer key second --scheme leansphincs --out <file>` takes a seed
-  from the system's random source, has the enclave make a key-agreement key
-  of its own, encrypts the seed to it (HPKE, RFC 9180, base mode: P-256,
-  HKDF-SHA256, AES-256-GCM; macOS 14 or later), and writes the file, mode
-  0600, never over another. It prints the second key's public key and the
+  from the system's random source, has the enclave make two keys of its
+  own, a P-256 key-agreement key and an ML-KEM-768 key, encrypts the seed
+  so that opening it needs both (HPKE, RFC 9180, in its PSK mode: P-256,
+  HKDF-SHA256, AES-256-GCM, the pre-shared key the secret ML-KEM-768
+  encapsulates to the second key; macOS 26 or later), and writes the file,
+  mode 0600, never over another. A break of P-256 alone does not open a
+  copy of the file, nor a break of ML-KEM alone `[V 2026-12-12,
+  a_sealed_second_key_signs_an_agents_operations, run on an Apple M1,
+  macOS 27.2.1; the property is by construction of the PSK mode, and is not
+  tested by damaging a key]`. A file sealed before 2026-12-12 to the P-256
+  key alone (version 1 of the file) still opens, so that its key can be
+  replaced (`MIGRATION.md`, "Losing a key"). It prints the second key's public key and the
   line for the config. To sign, the CLI has the enclave open the file; the
   seed is then in the process's memory, in a buffer wiped when it is
   dropped. The copies the Swift side makes on the way are zeroed after use;
@@ -401,13 +409,14 @@ breaks P-256, the agent is held by the seed and by its mandate. One key
 signs at most 2^30 messages, and nothing counts them: out of an agent's
 reach, and `key second` says it.
 
-**The seal itself rests on P-256.** The key it encrypts to is a P-256
-key-agreement key in the enclave, and the file carries HPKE's
-encapsulated key. On the day P-256 falls, a copy of the file (a backup, a
-synced folder, an old disk) opens without the enclave, and the seed signs
-anywhere `[V source, swift/SecureEnclaveShim.swift]`. A seal that the
-enclave's ML-KEM key must open as well is planned; until it is built, the
-agent's second key belongs in the chip, as an ML-DSA-65 key.
+**A seal made before 2026-12-12 rests on P-256 alone.** Its key is a
+P-256 key-agreement key in the enclave, whose blob in the file carries the
+public point in the clear, beside HPKE's encapsulated key. On the day
+P-256 falls, a copy of such a file (a backup, a synced folder, an old
+disk) opens without the enclave, and the seed signs anywhere: replace its
+key (`MIGRATION.md`, "Losing a key"). A file sealed since needs the
+enclave's ML-KEM key as well (above). The default for the agent's second
+key stays the one in the chip, an ML-DSA-65 key.
 
 Each rule was broken once on purpose and a test caught it, thirteen breaks
 `[V 2026-12-06; the thirteenth 2026-12-07]`: the second key signing another hash than the

@@ -77,7 +77,14 @@ enum Kind {
     /// An ML-DSA-65 public key: 1952 bytes as they are (the hybrid experiment).
     #[cfg(feature = "mldsa65")]
     MlDsa65,
+    /// An ML-KEM-768 public key: 1184 bytes as they are (the second key of a sealed secret).
+    #[cfg(feature = "seal")]
+    MlKem768,
 }
+
+/// The bytes of an ML-KEM-768 public key (FIPS 203).
+#[cfg(feature = "seal")]
+pub const MLKEM768_PUBLIC_KEY_BYTES: usize = 1184;
 
 /// The bytes of an ML-DSA-65 public key (FIPS 204).
 #[cfg(feature = "mldsa65")]
@@ -105,6 +112,10 @@ fn public_of(kind: Kind, content: &[u8]) -> Result<Vec<u8>, String> {
         Kind::MlDsa65 if content.len() == MLDSA65_PUBLIC_KEY_BYTES => Ok(content.to_vec()),
         #[cfg(feature = "mldsa65")]
         Kind::MlDsa65 => Err(format!("its public key is {} bytes, not the {MLDSA65_PUBLIC_KEY_BYTES} of an ML-DSA-65 key", content.len())),
+        #[cfg(feature = "seal")]
+        Kind::MlKem768 if content.len() == MLKEM768_PUBLIC_KEY_BYTES => Ok(content.to_vec()),
+        #[cfg(feature = "seal")]
+        Kind::MlKem768 => Err(format!("its public key is {} bytes, not the {MLKEM768_PUBLIC_KEY_BYTES} of an ML-KEM-768 key", content.len())),
     }
 }
 
@@ -170,6 +181,14 @@ pub fn check(blob: &[u8]) -> Result<PublicKey, String> {
 #[cfg(feature = "mldsa65")]
 pub fn check_mldsa65(blob: &[u8]) -> Result<Vec<u8>, String> {
     check_kind(Kind::MlDsa65, blob)
+}
+
+/// The same for an ML-KEM-768 key's file, the second key of a sealed
+/// secret: well-formed from the first byte to the last, with a public key of
+/// 1184 bytes in `rk`. Returns that key.
+#[cfg(feature = "seal")]
+pub fn check_mlkem768(blob: &[u8]) -> Result<Vec<u8>, String> {
+    check_kind(Kind::MlKem768, blob)
 }
 
 fn check_kind(kind: Kind, blob: &[u8]) -> Result<Vec<u8>, String> {

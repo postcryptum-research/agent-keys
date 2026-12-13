@@ -5051,6 +5051,11 @@ fn a_sealed_second_key_signs_an_agents_operations() {
         use std::os::unix::fs::PermissionsExt;
         assert_eq!(std::fs::metadata(&sealed_file).unwrap().permissions().mode() & 0o777, 0o600);
     }
+    // sealed to both of the enclave's keys, P-256 and ML-KEM-768: version 2 of the container
+    let file = std::fs::read(&sealed_file).unwrap();
+    let parts = hw_signer::sealed::parts(&file).unwrap();
+    assert_eq!(&file[..5], b"AKSE\x02");
+    assert_eq!(parts.kem.as_ref().map(|k| k.encapsulated.len()), Some(1088), "an ML-KEM-768 ciphertext");
     let why = chain.fails(&["key", "second", "--scheme", "leansphincs", "--out", &sealed_file]);
     assert!(why.contains("is not written over another"), "{why}");
 
