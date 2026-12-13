@@ -100,3 +100,41 @@ source's history of the paths]`:
 
 What follows here: nothing to follow. `LeanSphincsCheck` takes the scheme
 of the draft's pin, and the vectors the copy here holds are unchanged.
+
+Reviewed on 2026-12-13 (UTC) `[V: the script's run that day, each source's
+history of the paths, and the draft of EIP-8141 as it reads that day]`:
+
+| Source | Its main branch that day | What had changed in the paths |
+|---|---|---|
+| `eth-act/ml-dsa-fv` | at the commit copied from | nothing |
+| `skalenetwork/mldsa-solidity` | at the commit copied from | nothing |
+| `ethereum/EthLib` | `dc1c182e240130c0a42a2890be740105758b84af` | nothing in the paths, which it removed on 2026-12-04; **the draft no longer pins it** |
+| `leanEthereum/leanVM` | `05d8a464e96ee79132fdfc3ca9323ea6b427f76f` | **a new parameter set** for leanXMSS and leanSPHINCS, its #1076 (`ae8153db6b1d4e1baa47e4921bbf64352d99e7f0`, 2026-12-11): 18-byte hash values, keys and messages of 36 bytes, signatures of 5,646 bytes (7,740 before), 143 bits (127), at most 340,000 signatures for a key (about 1.18 billion before), and earlier keys and signatures no longer verify; and the formal statement's CI (`7456d33ce9522dea8bc8d0d9f7f2cffc40241cfc`, 2026-12-12) |
+
+**The draft pins another repository now** `[V the draft read on
+2026-12-13]`: leanSPHINCS "specified in `formal/Scheme/Spec.lean` of the
+ethereum/lean-sphincs repository at commit
+`e03316dff00781c6e11a9ddaba15d3f6b63a87d5`", the new parameter set: a
+36-byte key, a 5,646-byte signature, the 32-byte hash followed by four zero
+bytes as the message, checked by a protocol verifier at 21,200 gas.
+`SOURCES` watches that repository now, and the script's third question
+reads that pin. The repository says of itself that it is under audit and
+may change; it carries the normative specification in Lean, a reference
+signer in Python and a reference verifier in Solidity, whose README gives
+at most 82,952 gas for a check `[V its README at the pinned commit]`.
+Nothing is copied from it. Between the pin and its main branch that day,
+eleven commits changed the reference verifier's generator, its tests and
+its gas record, not the specification and not the verifier's source.
+
+**What follows for the hash-based check here:** it is the superseded
+version, the one the draft pinned until 2026-12-11. It checks that version
+correctly, against that version's vectors, and checks no signature of the
+draft's present version: the key, the message and the signature are of
+other lengths, and the parameters differ. Moving the check, the signer in
+`signer/` and the CLI's `leansphincs` keys to the new version is a piece
+of work of its own, not done here. Until then the hash-based option is the
+earlier version; the agent's default second key is an ML-DSA-65 key in the
+chip (#443), which this does not touch. The new limit of 340,000
+signatures a key matters for an agent's key, which signs every operation,
+and nothing counts its signatures.
+

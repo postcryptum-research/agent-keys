@@ -667,12 +667,13 @@ already bounds.
   sealed to the machine's chip while it rests. Sealing is built for an
   Apple Secure Enclave only; a TPM, Windows' platform provider, a YubiKey
   and the phones' key stores are not.
-- **The draft's scheme may change.** The check follows the commit the draft
-  pins today; the design effort for the scheme holds no accepted one. The
-  repository that defined it removed it from its main branch on 2026-12-04,
-  its users having moved elsewhere, and the draft still pins the earlier
-  commit `[V 2026-12-06]`
+- **The draft's scheme has changed, and the check here has not.** The
+  check follows the version the draft pinned until 2026-12-11. The draft
+  now pins another repository and a new parameter set: a 36-byte key, a
+  5,646-byte signature, 143 bits, at most 340,000 signatures a key, which
+  the check here does not verify `[V 2026-12-13]`
   ([`third_party/README.md`](third_party/README.md#keeping-track-of-the-sources)).
+  Moving the check, the signer and the CLI's keys to it is not done.
 - **The second verifier with a key registered beforehand**, which its
   repository reports as much cheaper per check. It reads another contract's
   code in validation, and it is not tried here.
