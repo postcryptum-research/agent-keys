@@ -625,7 +625,7 @@ fn far_future(chain: &Chain) -> u64 {
 #[test]
 fn agent_lifecycle() {
     let chain = chain_or_skip!("lifecycle");
-    let (owner, agent, agent2) = (key(1), key(2), key(3));
+    let (owner, agent, agent2, agent3) = (key(1), key(2), key(3), key(4));
     let counter = chain.addr("demoCounter");
     let until = far_future(&chain);
     let base = Cfg {
@@ -803,6 +803,20 @@ fn agent_lifecycle() {
     let before = chain.counter();
     chain.ok(&["demo", "--agent", &rotated]);
     assert_eq!(chain.counter(), before + U256::from(1));
+
+    // rotate in place: the config's own id as `--old-id` puts a new agent key under the same
+    // permission, its spent amounts carried; the replaced key signs nothing any more
+    let in_place = chain.config(
+        "in-place.json",
+        &Cfg { agent: &agent3, permission: "0x74657332", account: Some(account.clone()), ..base_cfg(&owner, &agent, &counter, until) },
+    );
+    let replaced = chain.ok(&["permission", "rotate", "--agent", &in_place, "--old-id", "0x74657332"]);
+    assert!(replaced.contains("carried over from 0x74657332"), "{replaced}");
+    chain.fails(&["demo", "--agent", &rotated]);
+    let before = chain.counter();
+    chain.ok(&["demo", "--agent", &in_place]);
+    assert_eq!(chain.counter(), before + U256::from(1));
+    let rotated = in_place;
 
     // revoke --dry-run (#405) prints the account and the call, and sends nothing: the agent still acts
     let dry = chain.ok(&["permission", "revoke", "--agent", &rotated, "--id", "0x74657332", "--dry-run"]);
@@ -3466,6 +3480,18 @@ fn an_agent_signs_with_two_keys_under_the_hybrid_signer() {
     let via = chain.ok(&["demo", "--agent", &cfg, "--bundler", &bundler]);
     assert!(via.contains("bundler accepted") && via.contains("verification 180238 (+20% margin)"), "{via}");
     assert_eq!(chain.counter(), before + U256::from(3), "the pair's operation went through the bundler");
+
+    // the agent's second key replaced alone, after an incident or on a schedule: the owner
+    // rotates the permission onto itself with the new key. The id, the mandate and what it has
+    // spent go on; the old second key signs nothing any more
+    let replaced = chain.ok(&["permission", "rotate", "--agent", &other, "--old-id", "0x68796231"]);
+    assert!(replaced.contains("carried over from 0x68796231"), "{replaced}");
+    let shown = chain.ok(&["permission", "show", "--agent", &other]);
+    assert!(shown.contains("  ok second key") && !shown.contains("DIFF"), "{shown}");
+    chain.ok(&["demo", "--agent", &other]);
+    assert_eq!(chain.counter(), before + U256::from(4));
+    chain.fails(&["demo", "--agent", &cfg]);
+    assert_eq!(chain.counter(), before + U256::from(4), "the replaced second key moved nothing");
 }
 
 /// A message signed for the account under a pair (the hybrid experiment): an order at CoW

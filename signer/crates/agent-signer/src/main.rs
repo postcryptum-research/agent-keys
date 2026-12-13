@@ -444,6 +444,9 @@ enum PermissionCmd {
     Rotate {
         #[command(flatten)]
         agent: AgentArgs,
+        /// The permission to replace. The config's own id replaces it in
+        /// place: a new agent key, or a new second key in the hybrid
+        /// experiment, under the same id, its spent amounts carried.
         #[arg(long)]
         old_id: String,
         /// The config the old permission was installed from, when this one

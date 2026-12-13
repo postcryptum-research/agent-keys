@@ -312,7 +312,10 @@ Where each field ends up, and which signed operation puts it there:
 An installed mandate is fixed: to change it, install a new one —
 `permission rotate --old-id <old>` (replace) or `permission add` (alongside,
 e.g. a schedule window) — and remove ones you no longer want with
-`permission revoke`. The policy module a permission was installed with stays
+`permission revoke`. The config's own id as `--old-id` replaces the
+permission in place: a new agent key under the same id, the old key
+refused from then on `[V agent_lifecycle]` (in the hybrid experiment,
+likewise a new second key: `experimental/hybrid/MIGRATION.md`). The policy module a permission was installed with stays
 its module until then; `permission show` names it.
 
 A rotation keeps the spent amounts (#287). `permission rotate` starts the
