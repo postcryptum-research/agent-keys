@@ -5,7 +5,14 @@ chain, written by [`script/DeployHybrid.s.sol`](../script/DeployHybrid.s.sol):
 the owner's and the recovery's validators over ML-DSA-65
 (`hybridValidatorMlDsa65`, `hybridRecoveryValidatorMlDsa65`), the agent's
 signer over the hash-based scheme (`hybridSignerLeanSphincs`), the two checks
-and the ML-DSA-65 verifier.
+and the ML-DSA-65 verifier. Since 2026-12-12 the script also deploys the
+agent's signer over ML-DSA-65 (`hybridSignerMlDsa65`), the default for the
+agent's second key; on a network deployed before,
+[`script/AddAgentSignerMlDsa65.s.sol`](../script/AddAgentSignerMlDsa65.s.sol)
+deploys that one signer over the check already there and adds it to the
+file. **Not yet done on Base Sepolia and Arc testnet:** until it is, the
+CLI refuses an agent's ML-DSA-65 second key there, naming the missing
+`hybridSignerMlDsa65`.
 
 **An experiment's deployment, not the product's.** No regular build of a tool
 installs these modules: only the CLI's `hybrid-experimental` build reads

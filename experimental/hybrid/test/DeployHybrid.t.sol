@@ -3,6 +3,7 @@ pragma solidity ^0.8.38;
 
 import {Test} from "forge-std/Test.sol";
 import {DeployHybrid} from "../script/DeployHybrid.s.sol";
+import {AddAgentSignerMlDsa65} from "../script/AddAgentSignerMlDsa65.s.sol";
 import {MlDsa65Check} from "../src/MlDsa65Check.sol";
 import {ISecondCheck} from "../src/ISecondCheck.sol";
 import {HybridCheck} from "../src/HybridCheck.sol";
@@ -25,6 +26,14 @@ contract DeployHybridTest is Test {
         assertEq(
             address(HybridCheck(d.signer).SECOND()), d.leanSphincsCheck, "the agent's signer over the hash-based scheme"
         );
+        assertEq(address(HybridCheck(d.signerMlDsa65).SECOND()), d.mlDsa65Check, "the agent's signer over ML-DSA-65");
+
+        // the networks deployed before 2026-12-12 get the agent's ML-DSA-65 signer alone, over their check
+        AddAgentSignerMlDsa65 add = new AddAgentSignerMlDsa65();
+        address added = add.deploy(d.mlDsa65Check);
+        assertEq(address(HybridCheck(added).SECOND()), d.mlDsa65Check, "the added signer over the deployed check");
+        vm.expectRevert(bytes("no MlDsa65Check at that address"));
+        add.deploy(address(0xdead));
 
         // ML-DSA-65: the signature a hardware key store made (test/vectors/mldsa65-device)
         bytes32 message = keccak256("a message signed in a hardware key store");
