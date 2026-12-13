@@ -226,6 +226,23 @@ with its pair 489,556 ([`deployments/`](deployments/README.md#the-live-run-on-ba
   signer.
 - Whether a split is the transitional scheme is not decided here.
 
+**The agent's second key in the chip, the default since 2026-12-12.** The
+owner chose against the split's reasoning for the agent: its second key is
+an ML-DSA-65 key that the Secure Enclave makes and holds, as the owner's
+is, under `HybridSigner` over `MlDsa65Check` (`hybridSignerMlDsa65`). The
+reason is the day P-256 falls: the hash-based seed is then a key in a file
+(the seal below rests on P-256), while a key in the chip still cannot be
+carried away. The price is gas: an agent's operation costs 3,856,070 gas
+with ML-DSA-65, against 527,870 with the hash-based key and 292,312 today
+`[V test_account_movesToMlDsa65AndWorksOnBothSignatures,
+test_split_theOwnerOnMlDsa65AndTheAgentOnTheHashBasedScheme]`. `key second`
+without `--scheme` makes the ML-DSA-65 key; the hash-based key stays an
+option for small mandates, under its own name. On a device: an ML-DSA-65
+key made by `key second` with no scheme signed an agent's operations on a
+local chain, and the P-256 key alone was refused (run on an Apple M1,
+macOS 27.2.1) `[V 2026-12-12,
+the_agents_ml_dsa_key_in_the_enclave_signs_its_operations]`.
+
 ## What the tests show
 
 `forge test` in this folder: 58 tests, and one more that only writes files for the trace below and is skipped; `cargo test` in `signer/`: 3 tests [V 2026-12-06].
@@ -323,11 +340,14 @@ local-chain tests]`.
   `[V the_experiments_code_is_not_in_a_regular_build]`.
   The crates.io copy of the CLI does not carry the feature.
 - **The config names the second key:** `"secondKey": {"scheme":
-  "leansphincs", "sealed": "<file>"}`, the file `key second` made (below),
-  or in a test build `"software": "0x…"`; and the deployments file names
-  the signer module for the scheme, `hybridSignerLeanSphincs`. No
-  deployments file of the project names one; the experiment's own record
-  names those on Base Sepolia ([`deployments/`](deployments/README.md)).
+  "mldsa65", "secureEnclave": "<label>"}`, the key `key second` had the
+  enclave make (the default), or `{"scheme": "leansphincs", "sealed":
+  "<file>"}`, the file `key second --scheme leansphincs` made (below), or
+  in a test build `"software": "0x…"`; and the deployments file names the
+  signer module for the scheme, `hybridSignerMlDsa65` or
+  `hybridSignerLeanSphincs`. No deployments file of the project names one;
+  the experiment's own record names those on the test networks
+  ([`deployments/`](deployments/README.md)).
 - **The owner installs the pair on an existing account** (`permission add`
   or `rotate`, with `account` pinned). The second key signs the module's
   install digest first, and the module installs nothing without it; so the
@@ -344,8 +364,11 @@ local-chain tests]`.
   is signed `[V 2026-12-07,
   no_mandate_targets_the_hybrid_signer_of_either_scheme]`.
 
-**Where the second key is kept.** No key store signs this scheme, so the
-seed is a secret of the program, in one of two places:
+**Where the second key is kept.** An ML-DSA-65 key (the default) is made
+and held by the Secure Enclave (`secondKey.secureEnclave`, its label): it
+signs there and never leaves it, as the agent's P-256 key does. No key
+store signs the hash-based scheme, so its seed is a secret of the program,
+in one of two places:
 
 - **Sealed to an Apple Secure Enclave** (`secondKey.sealed`).
   `agent-signer key second --scheme leansphincs --out <file>` takes a seed
@@ -377,6 +400,14 @@ needed, so nothing is weaker than it is today: against an attacker who
 breaks P-256, the agent is held by the seed and by its mandate. One key
 signs at most 2^30 messages, and nothing counts them: out of an agent's
 reach, and `key second` says it.
+
+**The seal itself rests on P-256.** The key it encrypts to is a P-256
+key-agreement key in the enclave, and the file carries HPKE's
+encapsulated key. On the day P-256 falls, a copy of the file (a backup, a
+synced folder, an old disk) opens without the enclave, and the seed signs
+anywhere `[V source, swift/SecureEnclaveShim.swift]`. A seal that the
+enclave's ML-KEM key must open as well is planned; until it is built, the
+agent's second key belongs in the chip, as an ML-DSA-65 key.
 
 Each rule was broken once on purpose and a test caught it, thirteen breaks
 `[V 2026-12-06; the thirteenth 2026-12-07]`: the second key signing another hash than the

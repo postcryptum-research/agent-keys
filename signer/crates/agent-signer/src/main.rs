@@ -771,9 +771,11 @@ enum KeyCmd {
     /// Only a build with `hybrid-experimental` does; no regular build has it.
     #[cfg(feature = "hybrid-experimental")]
     Second {
-        /// The second scheme: `leansphincs` (a seed sealed into a file) or
-        /// `mldsa65` (a key the Secure Enclave holds).
-        #[arg(long)]
+        /// The second scheme: `mldsa65` (a key the Secure Enclave holds; the
+        /// default since 2026-12-12, so that the agent's second key is in the
+        /// chip as its first is) or `leansphincs` (a seed sealed into a file:
+        /// cheaper to check on chain, a key in a file on the day P-256 falls).
+        #[arg(long, default_value = "mldsa65")]
         scheme: String,
         /// `leansphincs`: the file to write the sealed key to; a file that exists is not written over.
         #[arg(long)]
