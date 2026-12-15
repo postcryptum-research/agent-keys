@@ -620,8 +620,6 @@ fn far_future(chain: &Chain) -> u64 {
 
 // ---------------------------------------------------------------- tests
 
-/// Deploy, act within the mandate, be refused outside it, inspect, rotate,
-/// revoke.
 /// After a revoke there is nothing to rotate: the CLI says so before the owner signs and names
 /// `permission add`, which installs the same id again for a new agent key (docs/FAQ.md, "My
 /// agent's computer was hacked").
@@ -636,6 +634,19 @@ fn a_revoked_permission_is_added_again_not_rotated() {
         account: None, recovery: None, valid_after: 0, valid_until: until, tokens: Value::Null,
     };
     let cfg = chain.config("agent.json", &base);
+    // before the account exists the rotation never reaches the chain's read: an unpinned config
+    // and a pinned address with nothing there are each refused in a sentence
+    let why = chain.fails(&["permission", "rotate", "--agent", &cfg, "--old-id", "0x74657331"]);
+    assert!(why.contains("pin the deployed account in the config"), "{why}");
+    let nowhere = chain.config(
+        "nowhere.json",
+        &Cfg {
+            account: Some("0x00000000000000000000000000000000000a11ce".to_string()), allow: vec![(counter.clone(), INCREMENT)],
+            tokens: Value::Null, ..base
+        },
+    );
+    let why = chain.fails(&["permission", "rotate", "--agent", &nowhere, "--old-id", "0x74657331"]);
+    assert!(why.contains("but nothing is deployed there"), "{why}");
     let account = chain.deploy(&cfg);
     chain.ok(&["permission", "revoke", "--agent", &cfg, "--id", "0x74657331"]);
     chain.fails(&["demo", "--agent", &cfg]);
@@ -656,6 +667,8 @@ fn a_revoked_permission_is_added_again_not_rotated() {
     assert_eq!(chain.counter(), before + U256::from(1), "the revoked key moved nothing");
 }
 
+/// Deploy, act within the mandate, be refused outside it, inspect, rotate,
+/// revoke.
 #[test]
 fn agent_lifecycle() {
     let chain = chain_or_skip!("lifecycle");
