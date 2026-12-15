@@ -3710,10 +3710,10 @@ fn an_x402_payment_under_a_pair_settles_on_both_signatures() {
 
 /// No mandate names a hybrid signer as a target, whichever scheme it checks (#374): an agent
 /// that could call its signer could swap its own keys. With the deployments file naming the
-/// signers of both schemes, `permission add` refuses each before anything is signed.
+/// signers of every scheme, `permission add` refuses each before anything is signed.
 #[cfg(feature = "hybrid-experimental")]
 #[test]
-fn no_mandate_targets_the_hybrid_signer_of_either_scheme() {
+fn no_mandate_targets_the_hybrid_signer_of_any_scheme() {
     let chain = chain_or_skip!("hybrid-targets");
     let (owner, agent) = (key(1), key(2));
     let counter = chain.addr("demoCounter");
@@ -3722,6 +3722,7 @@ fn no_mandate_targets_the_hybrid_signer_of_either_scheme() {
     let signers = [
         ("hybridSignerLeanSphincs", "0x1000000000000000000000000000000000000b1d"),
         ("hybridSignerMlDsa65", "0x1000000000000000000000000000000000000b1e"),
+        ("hybridSignerSlhDsaArc", "0x1000000000000000000000000000000000000b1f"),
     ];
     let dep_path = chain.dir.join("deployments.json");
     let mut dep: Value = serde_json::from_str(&std::fs::read_to_string(&dep_path).unwrap()).unwrap();
@@ -3737,6 +3738,46 @@ fn no_mandate_targets_the_hybrid_signer_of_either_scheme() {
         let refused = chain.fails(&["permission", "add", "--agent", &cfg]);
         assert!(refused.contains("never a valid target for the agent") && refused.contains("the hybrid permission signer"), "{name}: {refused}");
     }
+}
+
+/// SLH-DSA as the second scheme, for Arc only (checked there by Arc's own precompile, which
+/// no local chain of these tests has): a seed sealed to the chip, as `leansphincs`, never a
+/// key the enclave holds. The CLI names the Arc signer, and refuses a config before the
+/// deployments file names it.
+#[cfg(feature = "hybrid-experimental")]
+#[test]
+fn an_slhdsa_second_key_is_a_sealed_seed_for_arcs_signer() {
+    let chain = chain_or_skip!("hybrid-slhdsa");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    let with = |name: &str, second: Value| {
+        let path = chain.config(
+            name,
+            &Cfg { permission: "0x68796231", account: Some(account.clone()), ..base_cfg(&owner, &agent, &counter, until) },
+        );
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        v["secondKey"] = second;
+        std::fs::write(&path, v.to_string()).unwrap();
+        path
+    };
+    let seed = format!("0x{}", "5e".repeat(32));
+    // the deployments file of a chain without Arc's precompile names no SLH-DSA signer: refused, with the reason
+    let cfg = with("slh.json", json!({"scheme": "slhdsa", "software": seed}));
+    let why = chain.fails(&["permission", "show", "--agent", &cfg]);
+    assert!(why.contains("names no `hybridSignerSlhDsaArc`"), "{why}");
+    // a seed no chip signs with: never held by the enclave
+    let enclave = with("slh-enclave.json", json!({"scheme": "slhdsa", "secureEnclave": "a-label"}));
+    let why = chain.fails(&["permission", "show", "--agent", &enclave]);
+    assert!(why.contains("a `slhdsa` key is a seed no chip signs with"), "{why}");
+    // made into a sealed file only, not under a label
+    let why = chain.fails(&["key", "second", "--scheme", "slhdsa"]);
+    assert!(why.contains("a `slhdsa` key is sealed into a file: `--out <file>`"), "{why}");
+    let out = chain.dir.join("slh.sealed").to_string_lossy().into_owned();
+    let why = chain.fails(&["key", "second", "--scheme", "slhdsa", "--label", "a-label", "--out", &out]);
+    assert!(why.contains("not held under a label"), "{why}");
+    assert!(!Path::new(&out).exists(), "nothing was written");
 }
 
 /// The hybrid modules over one second scheme, deployed from the experiment's sources, and
