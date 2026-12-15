@@ -33,9 +33,21 @@ abstract contract SlhDsaVectors is Test {
     string private constant DIR = "test/vectors/slhdsa/";
     address internal constant PQ_PRECOMPILE = 0x1800000000000000000000000000000000000004;
 
-    /// Puts the stand-in where Arc has its precompile.
+    /// Whether the precompile at that address is Arc's own (Arc Foundry's EVM, a fork of Arc) or the stand-in.
+    bool internal realPrecompile;
+
+    /// Puts the stand-in where Arc has its precompile, unless Arc's own answers there: under Arc's rules
+    /// (`arc-forge test --network arc`, script/slhdsa-arc-forge.sh) the tests run against the real one.
+    /// The probe is a zero key, message and signature: Arc's precompile answers one word (false), an
+    /// address with no precompile answers nothing.
     function _standInPrecompile() internal {
-        vm.etch(PQ_PRECOMPILE, type(PqPrecompileStandIn).runtimeCode);
+        (bool ok, bytes memory answer) = PQ_PRECOMPILE.staticcall(
+            abi.encodeWithSignature(
+                "verifySlhDsaSha2128s(bytes,bytes,bytes)", new bytes(32), new bytes(32), new bytes(7856)
+            )
+        );
+        realPrecompile = ok && answer.length == 32;
+        if (!realPrecompile) vm.etch(PQ_PRECOMPILE, type(PqPrecompileStandIn).runtimeCode);
     }
 
     /// The public key of the test key `name`: 32 bytes.
@@ -52,7 +64,7 @@ abstract contract SlhDsaVectors is Test {
         string memory path = string.concat(DIR, name, "/", hexDigest, ".sig");
         if (!vm.exists(path)) _sign(name, hexDigest);
         sig = vm.parseBytes(vm.trim(vm.readFile(path)));
-        if (PQ_PRECOMPILE.code.length > 1) {
+        if (!realPrecompile && PQ_PRECOMPILE.code.length > 1) {
             PqPrecompileStandIn(PQ_PRECOMPILE).accept(_slhKey(name), abi.encodePacked(digest), sig);
         }
     }

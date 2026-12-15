@@ -85,6 +85,8 @@ contract SlhDsaArcTest is SlhDsaVectors {
     /// accepts there. So too where the address holds code that is not the precompile, as Arc's own
     /// placeholder byte is.
     function test_withoutThePrecompileItAnswersFalse() public {
+        // replacing a real precompile's code changes nothing: this case exists only with the stand-in
+        vm.skip(realPrecompile);
         bytes memory key = _slhKey("alice");
         bytes memory sig = _slhSig("alice", DIGEST);
         vm.etch(PQ_PRECOMPILE, "");
@@ -95,6 +97,7 @@ contract SlhDsaArcTest is SlhDsaVectors {
 
     /// Only one word that is exactly 1 is yes: a revert, a 2, or two words are no, and none reverts.
     function test_anAnswerOtherThanOneBooleanIsFalse() public {
+        vm.skip(realPrecompile);
         bytes memory key = _slhKey("alice");
         bytes memory sig = _slhSig("alice", DIGEST);
         vm.etch(PQ_PRECOMPILE, type(Reverts).runtimeCode);

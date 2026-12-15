@@ -48,6 +48,22 @@ jobs:
       - name: forge test
         working-directory: experimental/hybrid
         run: forge test
+      # The SLH-DSA tests again under Arc's own rules, Arc's post-quantum
+      # precompile answering instead of the stand-in: a release of Arc Foundry
+      # (circlefin/arc-foundry, Apache-2.0), its archive checked against the
+      # checksum pinned here before anything in it runs.
+      - name: SLH-DSA under Arc's rules (Arc Foundry)
+        working-directory: experimental/hybrid
+        env:
+          ARC_FOUNDRY: v0.8.0-4
+          ARC_FOUNDRY_SHA256: 78330505af7dc0d2c9b55fc1aed00d9d063581bb57054949d31ef1c1b4bdbc5e
+        run: |
+          a="arc-foundry-$ARC_FOUNDRY-x86_64-unknown-linux-gnu.tar.gz"
+          curl -sSfL -o "$RUNNER_TEMP/$a" "https://github.com/circlefin/arc-foundry/releases/download/$ARC_FOUNDRY/$a"
+          echo "$ARC_FOUNDRY_SHA256  $RUNNER_TEMP/$a" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/arc-foundry"
+          tar -xzf "$RUNNER_TEMP/$a" -C "$RUNNER_TEMP/arc-foundry"
+          ARC_FORGE="$(find "$RUNNER_TEMP/arc-foundry" -name forge -type f | head -1)" script/slhdsa-arc-forge.sh
       # The signer of the hash-based scheme outside the EVM: the
       # specification's known answers, and the files the forge tests read.
       # It prints how long a key and a signature take on this runner.
