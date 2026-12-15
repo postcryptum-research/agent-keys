@@ -67,6 +67,15 @@ contract SlhDsaArcAccountTest is AccountSetup, SlhDsaVectors {
         return _op(nonce, _call(address(counter), abi.encodeWithSelector(Counter.increment.selector)));
     }
 
+    /// Sends one operation and answers the gas the bundler's call used.
+    function _sendMeasured(PackedUserOperation memory op) internal returns (uint256 used) {
+        PackedUserOperation[] memory ops = new PackedUserOperation[](1);
+        ops[0] = op;
+        uint256 gasBefore = gasleft();
+        entryPoint.handleOps(ops, payable(makeAddr("bundler")));
+        used = gasBefore - gasleft();
+    }
+
     function _root() internal view returns (bytes21) {
         return ValidationId.unwrap(Kernel(payable(acct)).rootValidator());
     }
@@ -97,7 +106,7 @@ contract SlhDsaArcAccountTest is AccountSetup, SlhDsaVectors {
         callGas = 5_000_000;
         PackedUserOperation memory op = _op(entryPoint.getNonce(acct, 0), _batch(HybridMigration.calls(acct, _plan())));
         op.signature = _p256(OWNER, entryPoint.getUserOpHash(op));
-        _send(op);
+        uint256 migration = _sendMeasured(op);
         assertEq(_root(), ValidationId.unwrap(ValidatorLib.validatorToIdentifier(IValidator(address(slhRoot)))));
         assertTrue(slhRoot.isInitialized(acct) && slhRecovery.isInitialized(acct) && slhSigner.isInitialized(acct));
         assertFalse(rootValidator.isInitialized(acct) || signer.isInitialized(acct), "the P-256 modules hold nothing");
@@ -110,7 +119,7 @@ contract SlhDsaArcAccountTest is AccountSetup, SlhDsaVectors {
         op.signature = _bothSlh(OWNER, "agent", entryPoint.getUserOpHash(op));
         _refused(op);
         op.signature = _bothSlh(OWNER, "owner", entryPoint.getUserOpHash(op));
-        _send(op);
+        uint256 ownerOp = _sendMeasured(op);
         assertEq(counter.count(), 1);
 
         // 3. the agent under its mandate: both signatures, the policy charging as before
@@ -119,13 +128,19 @@ contract SlhDsaArcAccountTest is AccountSetup, SlhDsaVectors {
         _refused(_agentOp(AGENT_ID, address(counter), _bothSlh(AGENT, "owner", agentHash)));
         uint128 spent = _spent(AGENT_ID);
         op = _agentOp(AGENT_ID, address(counter), _bothSlh(AGENT, "agent", agentHash));
-        _send(op);
+        uint256 agentOp = _sendMeasured(op);
         assertEq(counter.count(), 2);
         assertGt(_spent(AGENT_ID), spent, "the policy counts the operation against the budget");
         // and a call the mandate does not list is refused with both signatures
         _refused(
             _agentOp(AGENT_ID, address(forbidden), _bothSlh(AGENT, "agent", _agentHash(AGENT_ID, address(forbidden))))
         );
+        // the gas is Arc's only where Arc's own precompile answered (script/slhdsa-arc-forge.sh); with the
+        // stand-in it is the stand-in's
+        emit log_named_string("the precompile", realPrecompile ? "Arc's own" : "the stand-in");
+        emit log_named_uint("the migration of three pairs, one operation (gas)", migration);
+        emit log_named_uint("the owner's operation, P-256 and SLH-DSA (gas)", ownerOp);
+        emit log_named_uint("the agent's operation, P-256 and SLH-DSA (gas)", agentOp);
         emit log_named_uint("the agent's operation's signature (bytes)", op.signature.length);
     }
 }
