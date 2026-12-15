@@ -22,7 +22,8 @@ agent's signer over it. It adds them to the file as `slhDsaArcCheck`,
 Foundry (`arc-forge script --network arc`); a standard forge's EVM has no
 such precompile, and there the script stops before it deploys anything
 `[V test/DeploySlhDsaArc.t.sol; a dry run over Arc testnet's RPC on
-2026-12-15 under each]`. Not deployed yet.
+2026-12-15 under each]`. Deployed on Arc testnet on 2026-12-15
+([below](#slh-dsa-on-arc-testnet-2026-12-15)).
 
 **An experiment's deployment, not the product's.** No regular build of a tool
 installs these modules: only the CLI's `hybrid-experimental` build reads
@@ -309,3 +310,35 @@ agent's operation with both signatures (3.78 million gas) and the old
 hash-based key refused (`AA24`). The move on Base Sepolia's signer is not
 made: no account uses it.
 
+## SLH-DSA on Arc testnet, 2026-12-15
+
+The modules over SLH-DSA, which Arc's own precompile verifies
+(`SlhDsaArcCheck`, [SLH-DSA on Arc](../README.md#slh-dsa-through-arcs-precompile-on-arc-only)).
+Deployed by [`script/DeploySlhDsaArc.s.sol`](../script/DeploySlhDsaArc.s.sol)
+from `master` at `75b57a0afa237fd15ed6b848efe99c26ef618395` (#459 merged),
+under Arc Foundry v0.8.0-4, from the gas wallet
+`0x52370eE170c0E2767B32687166791973a0dE7966`, in blocks 77540909 to
+77540920 (2026-12-15, 23:44:52 to 23:44:58 UTC). Rehearsed first by a dry
+run over Arc testnet's RPC and by a broadcast to a fork of it under Arc
+Foundry's own node, as the same sender. The script added the four keys
+below to [`5042002.json`](5042002.json) and changed nothing else in it.
+
+| Contract | Address | Transaction | Block | Gas | Runtime code hash on chain |
+|---|---|---|---|---|---|
+| `SlhDsaArcCheck` | [`0x18B658d56305E6c6509A107914d5281C6B766b5A`](https://explorer.testnet.arc.io/address/0x18B658d56305E6c6509A107914d5281C6B766b5A) | [`0xf22bb40ff5f9480f97d63360d98171e026f6b96e4770adc344eca04df7273607`](https://explorer.testnet.arc.io/tx/0xf22bb40ff5f9480f97d63360d98171e026f6b96e4770adc344eca04df7273607) | 77540909 | 248,984 | `0x0635f6bcee1f1ec4e08b4789bc27eacaaba1c1f99b88d1ad1b71fffc9c8f5c4d` |
+| `HybridValidator` (the owner) | [`0x5b03476a21e9c7cEB8dB1Bd9F24664e480FDcc43`](https://explorer.testnet.arc.io/address/0x5b03476a21e9c7cEB8dB1Bd9F24664e480FDcc43) | [`0x01f4ed9d8b657e8c8af588b2c67090bc378726fae0dc816489e84350dc5297d6`](https://explorer.testnet.arc.io/tx/0x01f4ed9d8b657e8c8af588b2c67090bc378726fae0dc816489e84350dc5297d6) | 77540914 | 910,000 | `0x8ec312288beac36e158c96e40219885e2d84e64b6532c8ff18fd7ca265c3d2f6` |
+| `HybridRecoveryValidator` | [`0xC4b5E3Ab63DaF627E40D8c68f1eF05cFaBA4929f`](https://explorer.testnet.arc.io/address/0xC4b5E3Ab63DaF627E40D8c68f1eF05cFaBA4929f) | [`0x6cac76d75fefa8af1ce794afb42bf3acf72f39069a7f3f143adf0cb8461df0f2`](https://explorer.testnet.arc.io/tx/0x6cac76d75fefa8af1ce794afb42bf3acf72f39069a7f3f143adf0cb8461df0f2) | 77540918 | 891,466 | `0xd8f09a9bf31e929bb014e8f8b6f8ebae7031b68375133ce613c2762ff36d148d` |
+| `HybridSigner` (the agent) | [`0x04A0afD079F14D539B17253Ea93563934A024165`](https://explorer.testnet.arc.io/address/0x04A0afD079F14D539B17253Ea93563934A024165) | [`0x0f5e10a35d5b15ec470f54e48cc5bcee111defda39c986cd0be2fb7bffb97152`](https://explorer.testnet.arc.io/tx/0x0f5e10a35d5b15ec470f54e48cc5bcee111defda39c986cd0be2fb7bffb97152) | 77540920 | 981,461 | `0x44ff2de81779425d07961e64b7cce1524aec2e7c97ca8ef8cb8a3a428fe54164` |
+
+What was checked on chain `[V 2026-12-15, over https://rpc.testnet.arc.io]`:
+
+- every transaction succeeded, sent by the gas wallet;
+- **the code is the build's:** `SlhDsaArcCheck`'s runtime is byte for byte
+  that of `master` at the commit above, and so is each module's once its
+  one immutable, the check's address, is filled in (three places in each);
+- **each module's `SECOND()` is `SlhDsaArcCheck`**;
+- **the deployed check asks Arc's precompile:** it accepts a standard
+  signer's signature from the tests' files (`test/vectors/slhdsa`, the key
+  `alice`) and refuses it for another hash.
+
+No account uses them yet.

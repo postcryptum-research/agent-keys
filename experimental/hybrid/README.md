@@ -371,16 +371,19 @@ contract code.
   signer/tests/slh_dsa.rs]`. The CLI names the Arc signer
   (`hybridSignerSlhDsaArc`) and refuses the config where the deployments
   file names none `[V an_slhdsa_second_key_is_a_sealed_seed_for_arcs_signer]`.
-- **Not built:** a deployment and a live account on Arc (so the gas above
-  is not yet a live chain's), and so no end-to-end run of the CLI with it:
-  the CLI's local chain has no such precompile. Not traced under the bundlers' rules
+- **Deployed on Arc testnet** on 2026-12-15: the check and the three
+  modules over it, each verified on chain to be the build's code
+  ([`deployments/`](deployments/README.md#slh-dsa-on-arc-testnet-2026-12-15)).
+- **Not built:** a live account on Arc (so the gas above is not yet a live
+  chain's), and so no end-to-end run of the CLI with it: the CLI's local
+  chain has no such precompile. Not traced under the bundlers' rules
   either: the rule checker's local chain has no such precompile. On Arc the
   precompile's address holds one byte of code, so a tracer sees a contract
   with code there, not an empty account `[V cast code on Arc testnet]`.
 
 ## What the tests show
 
-`forge test` in this folder: 72 tests, and one more that only writes files for the trace below and is skipped [V 2026-12-15]; `cargo test` in `signer/`: 3 tests [V 2026-12-06].
+`forge test` in this folder: 74 tests, and one more that only writes files for the trace below and is skipped [V 2026-12-15]; `cargo test` in `signer/`: 6 tests [V 2026-12-15].
 
 - **The migration.** An account with an owner key, a recovery key and an
   agent under a mandate, all on P-256, is moved to the hybrid by one
