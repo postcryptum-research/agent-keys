@@ -1,6 +1,6 @@
 # Code and test vectors of other parties, used by the hybrid test
 
-Files copied unchanged from three repositories, for the experiment in this
+Files copied unchanged from four repositories, for the experiment in this
 folder only. Nothing here is deployed by this project, and no code among
 them is audited. Each keeps its own licence, which is beside it.
 
@@ -10,6 +10,7 @@ them is audited. Each keeps its own licence, which is beside it.
 | `skale-mldsa-solidity/` | [`skalenetwork/mldsa-solidity`](https://github.com/skalenetwork/mldsa-solidity) | `088fee22dcacfc788fbf79bcc1b62daf4f26a5cf` | MIT | `src/MLDSA.sol` and the file of types it imports: a Solidity library that verifies ML-DSA, here as the second opinion on what the first accepts and refuses |
 
 | `ethereum-ethlib/` | [`ethereum/EthLib`](https://github.com/ethereum/EthLib) | `f0e41b61ed6349f7ae35e8a4528c7da847bf27a8` | CC0-1.0 | **Test vectors only**, `tests/cryptography/sphincs/`: the cases of key generation, signing and verification of leanSPHINCS, with the files that describe their format. No code is taken: the scheme's definition in its `Cryptography/Sphincs` module was read, and `src/LeanSphincsCheck.sol` and the tests' signer are written here from it |
+| `solarity-solidity-lib/` | [`dl-solarity/solidity-lib`](https://github.com/dl-solarity/solidity-lib) | `9a159ff6a8f667c736b331ed5547c57d9e676724` (release v3.4.1) | MIT | `contracts/libs/crypto/ECDSA384.sol` and the two files it imports (`bn/U512.sol`, `utils/MemoryUtils.sol`): ECDSA verification over a 384-bit curve, behind `src/P384Check.sol`, the P-384 switch. Its audit (2025-11-18) reads `U512.sol` and not this file |
 
 - **Unchanged, and checked.** `SHA256SUMS` lists every file; CI runs
   `sha256sum -c SHA256SUMS` in this folder (on a Mac: `shasum -a 256 -c
@@ -100,3 +101,73 @@ source's history of the paths]`:
 
 What follows here: nothing to follow. `LeanSphincsCheck` takes the scheme
 of the draft's pin, and the vectors the copy here holds are unchanged.
+
+Reviewed on 2026-12-13 (UTC) `[V: the script's run that day, each source's
+history of the paths, and the draft of EIP-8141 as it reads that day]`:
+
+| Source | Its main branch that day | What had changed in the paths |
+|---|---|---|
+| `eth-act/ml-dsa-fv` | at the commit copied from | nothing |
+| `skalenetwork/mldsa-solidity` | at the commit copied from | nothing |
+| `ethereum/EthLib` | `dc1c182e240130c0a42a2890be740105758b84af` | nothing in the paths, which it removed on 2026-12-04; **the draft no longer pins it** |
+| `leanEthereum/leanVM` | `05d8a464e96ee79132fdfc3ca9323ea6b427f76f` | **a new parameter set** for leanXMSS and leanSPHINCS, its #1076 (`ae8153db6b1d4e1baa47e4921bbf64352d99e7f0`, 2026-12-11): 18-byte hash values, keys and messages of 36 bytes, signatures of 5,646 bytes (7,740 before), 143 bits (127), at most 340,000 signatures for a key, in the one profile it keeps: the same change drops the automated profile (about 1.18 billion before), and earlier keys and signatures no longer verify; and the formal statement's CI (`7456d33ce9522dea8bc8d0d9f7f2cffc40241cfc`, 2026-12-12) |
+
+**The draft pins another repository now** `[V the draft read on
+2026-12-13]`: leanSPHINCS "specified in `formal/Scheme/Spec.lean` of the
+ethereum/lean-sphincs repository at commit
+`e03316dff00781c6e11a9ddaba15d3f6b63a87d5`", the new parameter set: a
+36-byte key, a 5,646-byte signature, the 32-byte hash followed by four zero
+bytes as the message, checked by a protocol verifier at 21,200 gas.
+`SOURCES` watches that repository now, and the script's third question
+reads that pin. The repository says of itself that it is under audit and
+may change; it carries the normative specification in Lean, a reference
+signer in Python and a reference verifier in Solidity, whose README gives
+at most 82,952 gas for a check `[V its README at the pinned commit]`.
+Nothing is copied from it. Between the pin and its main branch that day,
+eleven commits changed the reference verifier's generator, its tests and
+its gas record, not the specification and not the verifier's source.
+
+**What follows for the hash-based check here:** it is the superseded
+version, the one the draft pinned until 2026-12-11. It checks that version
+correctly, against that version's vectors, and checks no signature of the
+draft's present version: the key, the message and the signature are of
+other lengths, and the parameters differ. Moving the check, the signer in
+`signer/` and the CLI's `leansphincs` keys to the new version is a piece
+of work of its own, not done here. Until then the hash-based option is the
+earlier version; the agent's default second key is an ML-DSA-65 key in the
+chip (#443), which this does not touch.
+
+**The limit on one key's signatures** `[V the draft, and the pinned
+commit's README and formal/Scheme/Spec.lean, read on 2026-12-15]`: the
+draft gives two, by the profile fixed when the key is made, 340,000 for
+the standard profile and 32,610,000 for the automated one, and its
+verifier treats both alike. The pinned repository gives the same two, as
+"standard users" and "automated users" (`Profile.limit`). leanVM's #1076
+above gives 340,000 alone, because it keeps the standard profile only;
+the review of 2026-12-13 took that figure. Nothing counts the signatures:
+the draft leaves the count to the signer. For an agent's key, which signs
+every operation, the profile decides `[I]`: at one operation a minute the
+standard profile's 340,000 are spent in about eight months, the automated
+profile's 32,610,000 in about sixty years. A signer moved to the new
+version makes an agent's key of the automated profile.
+
+
+Reviewed on 2026-12-15 (UTC) `[V: the script's run that day, each
+source's history of the paths, and the draft of EIP-8141 as it reads that
+day]`:
+
+| Source | Its main branch that day | What had changed in the paths |
+|---|---|---|
+| `eth-act/ml-dsa-fv` | at the commit copied from | nothing |
+| `skalenetwork/mldsa-solidity` | at the commit copied from | nothing |
+| `ethereum/EthLib` | `03956647e46875290b48bd29edad8aa3c193f16a` | nothing in the paths |
+| `leanEthereum/leanVM` | `bc52cb9742ab423a57ce3322114b0e38b413270f` | nothing in the watched paths |
+| `ethereum/lean-sphincs` | `27c690a43fef4df2077002ab50bbbd0fd5c79f49` | **another parameter set**, its #90 (`b8baf1bfaf5037632236cad4cb3479dfc36985fb`, 2026-12-14), in the specification and the reference verifier: 20-byte hash values, keys and messages of 40 bytes (36 at the pin), FORS of 17 trees (16), signatures of 6,772 bytes (5,646), 159 bits (143), at most 91,330 gas for the reference verifier's check (82,952), and limits of 130,687 signatures for a key of the standard profile and 33,981,680 for one of the automated profile (340,000 and 32,610,000) |
+
+What follows here: nothing new. The draft still pins
+`e03316dff00781c6e11a9ddaba15d3f6b63a87d5`, so the scheme it specifies is
+the one the review of 2026-12-13 describes; the change is on the
+repository's main branch, which says of itself that it may change while
+under audit. The check here is of the superseded version either way.
+Moving it waits for the draft to pin a version `[I]`: the main branch has
+carried two parameter sets in four days.

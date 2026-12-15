@@ -30,6 +30,7 @@ of an audit (house rules 3 and 9). The contracts here are none of that.
 | `src/HybridMigration.sol` | the owner's one operation that moves an existing account to these modules, on to others, or back |
 | `src/MlDsa65Check.sol` | **ML-DSA-65 as the second scheme**: it asks a verifier that has the interface proposed for a built-in check |
 | `src/LeanSphincsCheck.sol` | **the hash-based scheme of Ethereum's draft as the second scheme**: a verifier of leanSPHINCS written here from its specification |
+| `src/P384Check.sol` | **P-384 as the second scheme, a switch and not a default**: ECDSA on the larger curve, through a library of another party ([P-384](#p-384-a-switch-for-one-reading)) |
 | [`third_party/`](third_party/README.md) | two ML-DSA-65 verifiers of other parties, and the test vectors of the hash-based scheme's specification: copied unchanged with their commits, licences and hashes; no code among them is audited |
 | [`MIGRATION.md`](MIGRATION.md) | **how an existing account is moved**: what the owner prepares, the operation, what must not be left behind |
 | `test/StandInCheck.sol` | **a stand-in** for the second scheme, and a faulty check |
@@ -38,6 +39,7 @@ of an audit (house rules 3 and 9). The contracts here are none of that.
 | `test/MlDsa65.t.sol`, `test/MlDsa65Account.t.sol` | the tests with ML-DSA-65: the two verifiers, the check, and an account the whole way |
 | `test/vectors/mldsa65/`, `script/mldsa65-vectors.sh` | the ML-DSA-65 keys and signatures the tests read, made by a standard signer, and the script that makes them again |
 | `test/LeanSphincs.t.sol`, `test/LeanSphincsAccount.t.sol` | the tests with the hash-based scheme: the specification's vectors, the check's rules, and an account the whole way |
+| `test/P384.t.sol`, `test/P384Account.t.sol`, `test/vectors/p384/`, `script/p384-vectors.sh` | the tests with P-384: the check's rules, an account moved one key at a time, and the keys and signatures they read, made by a standard signer |
 | `test/LeanSphincsSigner.sol` | the tests' own signer of the hash-based scheme, run inside the EVM; test code, held to the specification's known answers |
 | `signer/` | **a signer of the hash-based scheme outside the EVM**, in Rust: key generation and signing, held to the same known answers; `test/vectors/leansphincs/` is a key and a signature it made |
 | `script/DeployHybrid.s.sol`, [`deployments/`](deployments/README.md) | **the deployment for a live run on a test network**: the owner's and the recovery's validators over ML-DSA-65 (its verifier deployed from `third_party/eth-act-ml-dsa-fv` as it is), the agent's signer over the hash-based scheme; the record per chain. Installed by no regular build of a tool |
@@ -242,6 +244,51 @@ key made by `key second` with no scheme signed an agent's operations on a
 local chain, and the P-256 key alone was refused (run on an Apple M1,
 macOS 27.2.1) `[V 2026-12-12,
 the_agents_ml_dsa_key_in_the_enclave_signs_its_operations]`.
+
+### P-384, a switch for one reading
+
+A second curve instead of a post-quantum scheme: ECDSA on P-384 beside
+P-256. It is worth something under one reading only, a classical attack
+that breaks 256-bit curves and not 384-bit ones; against a quantum
+computer it gives nothing, and if every curve is counted as broken it
+gives nothing either (`docs/POST_QUANTUM.md`). Its one advantage is where
+its key can live: a YubiKey's PIV applet, many TPMs (P-384 is mandatory
+in the PC Client profile since version 1.04, and found in about four of
+ten TPM firmwares in one survey) and Android's TEE sign it today; the
+Secure Enclave, StrongBox and TROPIC01 do not `[I, the makers'
+documentation]`. So it is built as a switch, not a default.
+
+- **The check** is the `ECDSA384` library of Solarity's solidity-lib
+  (MIT, copied unchanged into `third_party/`; its audit does not cover
+  this file), behind the same interface as the other schemes. The key is
+  `x ‖ y`, the signature `r ‖ s` with `s` in the lower half, the message
+  the 32-byte hash.
+- **What it refuses:** another hash, another key, any changed bit, the
+  upper half of `s`, a malformed or short input (answered false, never a
+  revert) `[V test/P384.t.sol]`; with one of the curve's constants changed,
+  the standard signer's signature fails, which is how a test sees it.
+- **What it costs.** One check: 8,708,802 gas, on chains that price
+  MODEXP as Fusaka does. An account moved one key at a time, the agent's
+  permission first, the owner's root last `[V
+  test_account_movesToP384OneKeyAnOperation]`:
+
+| Step | Gas |
+|---|---|
+| The agent's move to its pair, the owner on P-256 | 9,319,724 |
+| The owner's move to its pair | 8,986,786 |
+| An owner's operation, P-256 and P-384 | 8,837,708 |
+| An agent's operation under its mandate, P-256 and P-384 | 8,931,161 |
+
+- **A limit that follows from the cost.** Once the owner is on P-384, its
+  operation checks one P-384 signature in validation, and an operation that
+  also installs a P-384 key checks that key's proof in execution: 17,967,908
+  gas, over the 16,777,216 one transaction may use since EIP-7825 `[V
+  test_withTheOwnerOnP384_installingAnotherP384KeyIsOverTheCap]`. So the
+  three keys cannot move in one operation, as they do with ML-DSA-65, and
+  the owner moves last; after that, a new P-384 key for the agent or the
+  recovery needs a second scheme cheaper than P-384 on the owner's side.
+- **Not built:** the CLI's side (a `p384` scheme, keys on a YubiKey or a
+  TPM) and a deployment. They wait for someone to need the switch.
 
 ## What the tests show
 
@@ -667,12 +714,15 @@ already bounds.
   sealed to the machine's chip while it rests. Sealing is built for an
   Apple Secure Enclave only; a TPM, Windows' platform provider, a YubiKey
   and the phones' key stores are not.
-- **The draft's scheme may change.** The check follows the commit the draft
-  pins today; the design effort for the scheme holds no accepted one. The
-  repository that defined it removed it from its main branch on 2026-12-04,
-  its users having moved elsewhere, and the draft still pins the earlier
-  commit `[V 2026-12-06]`
+- **The draft's scheme has changed, and the check here has not.** The
+  check follows the version the draft pinned until 2026-12-11. The draft
+  now pins another repository and a new parameter set: a 36-byte key, a
+  5,646-byte signature, 143 bits, and a limit on one key's signatures set
+  by its profile: 340,000 for the standard profile, 32,610,000 for the
+  automated one. The check here does not verify it `[V 2026-12-13; the
+  two profiles 2026-12-15]`
   ([`third_party/README.md`](third_party/README.md#keeping-track-of-the-sources)).
+  Moving the check, the signer and the CLI's keys to it is not done.
 - **The second verifier with a key registered beforehand**, which its
   repository reports as much cheaper per check. It reads another contract's
   code in validation, and it is not tried here.
