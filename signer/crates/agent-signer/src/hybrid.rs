@@ -249,6 +249,16 @@ fn unseal(path: &std::path::Path) -> Result<zeroize::Zeroizing<Vec<u8>>> {
     {
         use anyhow::Context;
         let file = std::fs::read(path).with_context(|| format!("reading the sealed second key {}", path.display()))?;
+        // a file sealed before 2026-12-12 rests on the enclave's P-256 key alone (#445): said each time it opens
+        static WARNED: std::sync::Once = std::sync::Once::new();
+        if hw_signer::sealed::parts(&file).is_ok_and(|p| p.kem.is_none()) {
+            WARNED.call_once(|| eprintln!(
+                "warning: {} is sealed to the enclave's P-256 key alone (a file made before 2026-12-12): on the day P-256 \
+                 falls, a copy of it opens without the enclave. Replace the key: `key second` for a new one, then \
+                 `permission rotate --old-id <this permission's id>` with it in the config (experimental/hybrid/MIGRATION.md)",
+                path.display()
+            ));
+        }
         hw_signer::secure_enclave::unseal(&file).with_context(|| format!("opening the sealed second key {}", path.display()))
     }
     #[cfg(not(all(feature = "secure-enclave", target_os = "macos")))]

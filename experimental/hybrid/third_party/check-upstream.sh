@@ -3,7 +3,8 @@
 #   1. Is each copied file, byte for byte, what its repository holds at the commit it was copied from?
 #   2. Has the repository changed a copied path, or one that was read to write code here, since its
 #      history was last reviewed?
-#   3. Does the draft of EIP-8141 still pin the commit the hash-based scheme is taken from?
+#   3. Does the draft of EIP-8141 still pin the commit of the hash-based scheme that SOURCES watches
+#      (ethereum/lean-sphincs since the draft's change of 2026-12-11)?
 # It ends with status 1 on a "no" to the first, or a "yes" to the second, or a "no" to the third. The
 # last two are no fault of this repository: they say that a source has moved, and that someone should
 # read what changed, write it in README.md and move "reviewed at" in SOURCES.
@@ -72,10 +73,11 @@ while IFS='|' read -r folder repo commit copied read reviewed; do
         fi
     done
 
-    # 3. the draft that pins the hash-based scheme
-    if [ "$repo" = "ethereum/EthLib" ]; then
+    # 3. the draft that pins the hash-based scheme. Until 2026-12-11 it pinned ethereum/EthLib, the
+    # version the check here was written from; it pins ethereum/lean-sphincs now (README.md)
+    if [ "$repo" = "ethereum/lean-sphincs" ]; then
         pinned=$(curl -fsSL https://raw.githubusercontent.com/ethereum/EIPs/master/EIPS/eip-8141.md \
-            | grep -o 'EthLib repository at commit [0-9a-f]\{40\}' | sort -u | sed 's/.* //')
+            | grep -o 'lean-sphincs repository at commit [0-9a-f]\{40\}' | sort -u | sed 's/.* //')
         if [ "$pinned" = "$commit" ]; then
             echo "   the draft of EIP-8141 pins this commit"
         else
