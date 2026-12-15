@@ -2996,6 +2996,14 @@ impl Session {
     pub async fn rotate_calldata(&self, old: PermissionId, old_cfg: Option<&AgentConfig>, carry: bool) -> Result<Bytes> {
         self.check_mandate_targets()?;
         self.judge_for_install()?;
+        // a permission that is not installed has nothing to uninstall, and the account reverts the
+        // whole batch: said here, with what to run, before the owner signs
+        if IKernel::new(self.account, self.provider.clone()).validationConfig(kernel::permission_vid(old)).call().await?.hook == Address::ZERO {
+            bail!(
+                "permission {old} is not installed on this account (revoked, or never added), so there is nothing to replace: \
+                 install the new one with `permission add`"
+            );
+        }
         // what the permission being replaced leaves behind and the new one does not take over
         let stale = self.stale_allowances(old, old_cfg, &self.venue_legs()?, true).await?;
         let new = self.cfg.permission_id()?;

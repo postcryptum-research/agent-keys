@@ -306,11 +306,15 @@ realistic case, and the project does not try to tell them apart
 What it cannot do: sign messages for the account (no permits, no SIWE logins
 — the policy refuses ERC-1271, except x402 payments it registered within the
 mandate's token budget), change the mandate, or act beyond it.
-What you do: revoke the agent with the owner key
-(`agent-signer permission revoke`) from another machine, then reinstall:
-a new permission, or the same one with a new agent key
-(`permission rotate --old-id <its own id>`, which keeps the permission's
-spent amounts).
+What you do: end the agent's key with the owner key, from another machine.
+`agent-signer permission revoke` does it at once and needs nothing else; a
+permission for a new agent key is then installed with `permission add`,
+under the same id or another, and its spent amounts start from zero. When a
+new agent key is already at hand, `permission rotate --old-id <its own id>`
+does both in one operation and keeps the permission's spent amounts. It
+replaces an installed permission, so it is run instead of the revoke, not
+after it: a revoked permission is refused there, with `permission add`
+named `[V a_revoked_permission_is_added_again_not_rotated]`.
 The revoke takes effect in its block, including for x402 payments the agent
 had already signed: none of them can settle any more.
 

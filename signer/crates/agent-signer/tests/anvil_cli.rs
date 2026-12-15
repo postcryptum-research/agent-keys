@@ -622,6 +622,40 @@ fn far_future(chain: &Chain) -> u64 {
 
 /// Deploy, act within the mandate, be refused outside it, inspect, rotate,
 /// revoke.
+/// After a revoke there is nothing to rotate: the CLI says so before the owner signs and names
+/// `permission add`, which installs the same id again for a new agent key (docs/FAQ.md, "My
+/// agent's computer was hacked").
+#[test]
+fn a_revoked_permission_is_added_again_not_rotated() {
+    let chain = chain_or_skip!("revoked-then-added");
+    let (owner, agent, agent2) = (key(1), key(2), key(3));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let base = Cfg {
+        owner: &owner, agent: &agent, permission: "0x74657331", allow: vec![(counter.clone(), INCREMENT)],
+        account: None, recovery: None, valid_after: 0, valid_until: until, tokens: Value::Null,
+    };
+    let cfg = chain.config("agent.json", &base);
+    let account = chain.deploy(&cfg);
+    chain.ok(&["permission", "revoke", "--agent", &cfg, "--id", "0x74657331"]);
+    chain.fails(&["demo", "--agent", &cfg]);
+
+    let again = chain.config("again.json", &Cfg { agent: &agent2, account: Some(account.clone()), ..base });
+    let why = chain.fails(&["permission", "rotate", "--agent", &again, "--old-id", "0x74657331"]);
+    assert!(why.contains("permission 0x74657331 is not installed on this account"), "{why}");
+    assert!(why.contains("`permission add`") && !why.contains("userOpHash"), "said before anything is signed: {why}");
+    // an id never added is refused the same way
+    let why = chain.fails(&["permission", "rotate", "--agent", &again, "--old-id", "0x6e657665"]);
+    assert!(why.contains("permission 0x6e657665 is not installed on this account"), "{why}");
+
+    chain.ok(&["permission", "add", "--agent", &again]);
+    let before = chain.counter();
+    chain.ok(&["demo", "--agent", &again]);
+    assert_eq!(chain.counter(), before + U256::from(1));
+    chain.fails(&["demo", "--agent", &cfg]);
+    assert_eq!(chain.counter(), before + U256::from(1), "the revoked key moved nothing");
+}
+
 #[test]
 fn agent_lifecycle() {
     let chain = chain_or_skip!("lifecycle");
