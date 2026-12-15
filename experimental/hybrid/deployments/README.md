@@ -22,7 +22,7 @@ agent's signer over it. It adds them to the file as `slhDsaArcCheck`,
 Foundry (`arc-forge script --network arc`); a standard forge's EVM has no
 such precompile, and there the script stops before it deploys anything
 `[V test/DeploySlhDsaArc.t.sol; a dry run over Arc testnet's RPC on
-2026-12-16 under each]`. Not deployed yet.
+2026-12-15 under each]`. Not deployed yet.
 
 **An experiment's deployment, not the product's.** No regular build of a tool
 installs these modules: only the CLI's `hybrid-experimental` build reads
