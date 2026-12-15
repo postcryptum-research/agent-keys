@@ -21,6 +21,10 @@ next release is prepared, from
 
 ### Changed
 
+- `agent-signer`: `permission rotate` refuses an `--old-id` that is not
+  installed (revoked, or never added) before the owner signs, and names
+  `permission add`; it failed before at the estimate, with the account's
+  bare error.
 - `agent-signer`: `account status` (and the MCP tool `account_status`)
   names the chain as well as its id, and the kind of each key in the config
   (`agent key:`, `owner key:`, `recovery key:`), so that a test key or an

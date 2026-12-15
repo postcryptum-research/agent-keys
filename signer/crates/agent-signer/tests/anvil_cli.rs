@@ -620,6 +620,53 @@ fn far_future(chain: &Chain) -> u64 {
 
 // ---------------------------------------------------------------- tests
 
+/// After a revoke there is nothing to rotate: the CLI says so before the owner signs and names
+/// `permission add`, which installs the same id again for a new agent key (docs/FAQ.md, "My
+/// agent's computer was hacked").
+#[test]
+fn a_revoked_permission_is_added_again_not_rotated() {
+    let chain = chain_or_skip!("revoked-then-added");
+    let (owner, agent, agent2) = (key(1), key(2), key(3));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let base = Cfg {
+        owner: &owner, agent: &agent, permission: "0x74657331", allow: vec![(counter.clone(), INCREMENT)],
+        account: None, recovery: None, valid_after: 0, valid_until: until, tokens: Value::Null,
+    };
+    let cfg = chain.config("agent.json", &base);
+    // before the account exists the rotation never reaches the chain's read: an unpinned config
+    // and a pinned address with nothing there are each refused in a sentence
+    let why = chain.fails(&["permission", "rotate", "--agent", &cfg, "--old-id", "0x74657331"]);
+    assert!(why.contains("pin the deployed account in the config"), "{why}");
+    let nowhere = chain.config(
+        "nowhere.json",
+        &Cfg {
+            account: Some("0x00000000000000000000000000000000000a11ce".to_string()), allow: vec![(counter.clone(), INCREMENT)],
+            tokens: Value::Null, ..base
+        },
+    );
+    let why = chain.fails(&["permission", "rotate", "--agent", &nowhere, "--old-id", "0x74657331"]);
+    assert!(why.contains("but nothing is deployed there"), "{why}");
+    let account = chain.deploy(&cfg);
+    chain.ok(&["permission", "revoke", "--agent", &cfg, "--id", "0x74657331"]);
+    chain.fails(&["demo", "--agent", &cfg]);
+
+    let again = chain.config("again.json", &Cfg { agent: &agent2, account: Some(account.clone()), ..base });
+    let why = chain.fails(&["permission", "rotate", "--agent", &again, "--old-id", "0x74657331"]);
+    assert!(why.contains("permission 0x74657331 is not installed on this account"), "{why}");
+    assert!(why.contains("`permission add`") && !why.contains("userOpHash"), "said before anything is signed: {why}");
+    // an id never added is refused the same way
+    let why = chain.fails(&["permission", "rotate", "--agent", &again, "--old-id", "0x6e657665"]);
+    assert!(why.contains("permission 0x6e657665 is not installed on this account"), "{why}");
+
+    chain.ok(&["permission", "add", "--agent", &again]);
+    let before = chain.counter();
+    chain.ok(&["demo", "--agent", &again]);
+    assert_eq!(chain.counter(), before + U256::from(1));
+    chain.fails(&["demo", "--agent", &cfg]);
+    assert_eq!(chain.counter(), before + U256::from(1), "the revoked key moved nothing");
+}
+
 /// Deploy, act within the mandate, be refused outside it, inspect, rotate,
 /// revoke.
 #[test]
