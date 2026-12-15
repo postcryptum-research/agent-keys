@@ -20,6 +20,8 @@
 
 use sha3::{Digest, Keccak256};
 
+pub mod slh_dsa;
+
 /// The secret seed `SK.seed`, the whole secret key.
 pub const SEED_BYTES: usize = 32;
 /// What is signed: 32 bytes.
@@ -65,6 +67,9 @@ pub enum Refusal {
     /// No counter of four bytes gives a codeword. Not expected of any input:
     /// about one encoding in eleven is a codeword.
     NoCodeword,
+    /// The SLH-DSA library refused to sign: only a context over 255 bytes
+    /// makes it refuse, and none is given, so not expected either.
+    Library,
 }
 
 impl std::fmt::Display for Refusal {
@@ -75,6 +80,7 @@ impl std::fmt::Display for Refusal {
                 write!(f, "the message must be {MESSAGE_BYTES} bytes, not {n}")
             }
             Refusal::NoCodeword => write!(f, "no counter gives a codeword"),
+            Refusal::Library => write!(f, "the SLH-DSA library refused to sign"),
         }
     }
 }
