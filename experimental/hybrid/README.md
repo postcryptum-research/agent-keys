@@ -670,8 +670,10 @@ already bounds.
 - **The draft's scheme has changed, and the check here has not.** The
   check follows the version the draft pinned until 2026-12-11. The draft
   now pins another repository and a new parameter set: a 36-byte key, a
-  5,646-byte signature, 143 bits, at most 340,000 signatures a key, which
-  the check here does not verify `[V 2026-12-13]`
+  5,646-byte signature, 143 bits, and a limit on one key's signatures set
+  by its profile: 340,000 for the standard profile, 32,610,000 for the
+  automated one. The check here does not verify it `[V 2026-12-13; the
+  two profiles 2026-12-15]`
   ([`third_party/README.md`](third_party/README.md#keeping-track-of-the-sources)).
   Moving the check, the signer and the CLI's keys to it is not done.
 - **The second verifier with a key registered beforehand**, which its
