@@ -13,6 +13,17 @@ deploys that one signer over the check already there and adds it to the
 file. Done on Base Sepolia and Arc testnet on 2026-12-13
 ([below](#the-agents-signer-over-ml-dsa-65-2026-12-13)).
 
+On Arc alone, [`script/DeploySlhDsaArc.s.sol`](../script/DeploySlhDsaArc.s.sol)
+deploys the modules over SLH-DSA, which Arc's own precompile verifies:
+`SlhDsaArcCheck` and the owner's validator, the recovery's validator and the
+agent's signer over it. It adds them to the file as `slhDsaArcCheck`,
+`hybridValidatorSlhDsaArc`, `hybridRecoveryValidatorSlhDsaArc` and
+`hybridSignerSlhDsaArc`, and changes nothing else in it. It runs under Arc
+Foundry (`arc-forge script --network arc`); a standard forge's EVM has no
+such precompile, and there the script stops before it deploys anything
+`[V test/DeploySlhDsaArc.t.sol; a dry run over Arc testnet's RPC on
+2026-12-16 under each]`. Not deployed yet.
+
 **An experiment's deployment, not the product's.** No regular build of a tool
 installs these modules: only the CLI's `hybrid-experimental` build reads
 them, from a deployments file that names them. They are not audited, and the
