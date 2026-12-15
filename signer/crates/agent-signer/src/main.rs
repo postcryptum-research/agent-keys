@@ -773,11 +773,13 @@ enum KeyCmd {
     Second {
         /// The second scheme: `mldsa65` (a key the Secure Enclave holds; the
         /// default since 2026-12-12, so that the agent's second key is in the
-        /// chip as its first is) or `leansphincs` (a seed sealed into a file:
-        /// cheaper to check on chain, a key in a file on the day P-256 falls).
+        /// chip as its first is), `leansphincs` (a seed sealed into a file:
+        /// cheaper to check on chain, a key in a file on the day P-256 falls)
+        /// or `slhdsa` (SLH-DSA, a seed sealed into a file, for Arc only:
+        /// checked by Arc's own precompile, the cheapest there).
         #[arg(long, default_value = "mldsa65")]
         scheme: String,
-        /// `leansphincs`: the file to write the sealed key to; a file that exists is not written over.
+        /// `leansphincs` and `slhdsa`: the file to write the sealed key to; a file that exists is not written over.
         #[arg(long)]
         out: Option<PathBuf>,
         /// `mldsa65`: the label the Secure Enclave keeps the key under.

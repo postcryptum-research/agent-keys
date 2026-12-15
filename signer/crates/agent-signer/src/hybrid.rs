@@ -9,8 +9,8 @@
 //! `secondKey`, `ownerSecondKey` or `recoverySecondKey` and refuses it with a
 //! reason; it has none of the experiment's commands.
 //!
-//! What a second key is here: for the one scheme known, a 32-byte seed. No
-//! secure chip signs that scheme, so the seed is a secret of this program:
+//! What a second key is here: for the hash-based schemes, a 32-byte seed. No
+//! secure chip signs them, so the seed is a secret of this program:
 //! sealed to the machine's chip while it rests (`secondKey.sealed`, a file
 //! `key second` makes; an Apple Secure Enclave is the one chip built), in
 //! this process's memory while it signs, wiped after. The test builds also
@@ -39,6 +39,25 @@ pub enum Scheme {
     /// (macOS 26), as the owner's second key of the split.
     #[serde(rename = "mldsa65")]
     Mldsa65,
+    /// SLH-DSA-SHA2-128s (FIPS 205), on Arc only: checked by
+    /// `SlhDsaArcCheck` through Arc's own precompile, about 230,000 gas. A key
+    /// of 32 bytes, a signature of 7856; a seed sealed to the chip, as
+    /// `leansphincs`, since no chip here signs it. One key may sign up to
+    /// 2^64 messages.
+    #[serde(rename = "slhdsa")]
+    Slhdsa,
+}
+
+#[cfg(feature = "hybrid-experimental")]
+impl Scheme {
+    /// The scheme's name in a config and on the command line.
+    pub fn name(self) -> &'static str {
+        match self {
+            Scheme::Leansphincs => "leansphincs",
+            Scheme::Mldsa65 => "mldsa65",
+            Scheme::Slhdsa => "slhdsa",
+        }
+    }
 }
 
 #[cfg(feature = "hybrid-experimental")]
@@ -46,7 +65,7 @@ impl Scheme {
     /// Every scheme, once: what holds for all of them is read from here (no
     /// mandate targets the signer of any, #374), so a scheme added above is
     /// added here too.
-    pub const ALL: [Scheme; 2] = [Scheme::Leansphincs, Scheme::Mldsa65];
+    pub const ALL: [Scheme; 3] = [Scheme::Leansphincs, Scheme::Mldsa65, Scheme::Slhdsa];
 
     /// The deployments key of the permission signer that checks P-256 and
     /// this scheme: an instance of `HybridSigner` over the scheme's check.
@@ -54,6 +73,7 @@ impl Scheme {
         match self {
             Scheme::Leansphincs => "hybridSignerLeanSphincs",
             Scheme::Mldsa65 => "hybridSignerMlDsa65",
+            Scheme::Slhdsa => "hybridSignerSlhDsaArc",
         }
     }
 
@@ -63,6 +83,7 @@ impl Scheme {
         match self {
             Scheme::Leansphincs => "hybridValidatorLeanSphincs",
             Scheme::Mldsa65 => "hybridValidatorMlDsa65",
+            Scheme::Slhdsa => "hybridValidatorSlhDsaArc",
         }
     }
 
@@ -72,6 +93,7 @@ impl Scheme {
         match self {
             Scheme::Leansphincs => "hybridRecoveryValidatorLeanSphincs",
             Scheme::Mldsa65 => "hybridRecoveryValidatorMlDsa65",
+            Scheme::Slhdsa => "hybridRecoveryValidatorSlhDsaArc",
         }
     }
 
@@ -81,17 +103,19 @@ impl Scheme {
         match self {
             Scheme::Leansphincs => 7740,
             Scheme::Mldsa65 => 3309,
+            Scheme::Slhdsa => 7856,
         }
     }
 
     /// What checking this scheme's signature adds to an operation's
     /// validation, with a margin: the checks themselves are 168,088 and
-    /// 3,552,387 gas by the experiment's tests, and the signature's bytes are
-    /// read and hashed.
+    /// 3,552,387 gas by the experiment's tests, and 230,006 for SLH-DSA by
+    /// Arc's precompile; the signature's bytes are read and hashed.
     pub fn verification_gas(self) -> u128 {
         match self {
             Scheme::Leansphincs => 500_000,
             Scheme::Mldsa65 => 4_200_000,
+            Scheme::Slhdsa => 400_000,
         }
     }
 }
@@ -146,8 +170,8 @@ impl SecondKeySpec {
             (Scheme::Mldsa65, _) if self.secure_enclave.is_none() => {
                 anyhow::bail!("an `mldsa65` key is held by the Secure Enclave: name it with `secureEnclave`, its label")
             }
-            (Scheme::Leansphincs, _) if self.secure_enclave.is_some() => {
-                anyhow::bail!("a `leansphincs` key is a seed no chip signs with: `sealed` or, for tests, `software`, not `secureEnclave`")
+            (Scheme::Leansphincs | Scheme::Slhdsa, _) if self.secure_enclave.is_some() => {
+                anyhow::bail!("a `{}` key is a seed no chip signs with: `sealed` or, for tests, `software`, not `secureEnclave`", self.scheme.name())
             }
             _ => {}
         }
@@ -198,6 +222,7 @@ impl SecondKey {
     /// The public key, as the signer module stores its hash and the check reads it.
     pub fn public_key(&self) -> Result<Vec<u8>> {
         match &self.held {
+            Held::Seed(seed) if self.scheme == Scheme::Slhdsa => Ok(leansphincs_signer::slh_dsa::public_key(seed.as_slice())?.to_vec()),
             Held::Seed(seed) => Ok(leansphincs_signer::public_key(seed.as_slice())?.to_vec()),
             #[cfg(all(feature = "secure-enclave", target_os = "macos"))]
             Held::Enclave(key) => Ok(key.public_key().to_vec()),
@@ -208,6 +233,7 @@ impl SecondKey {
     /// the digest a second key signs once before it is installed.
     pub fn sign(&self, hash: &B256) -> Result<Vec<u8>> {
         match &self.held {
+            Held::Seed(seed) if self.scheme == Scheme::Slhdsa => Ok(leansphincs_signer::slh_dsa::sign(seed.as_slice(), hash.as_slice())?),
             Held::Seed(seed) => Ok(leansphincs_signer::sign(seed.as_slice(), hash.as_slice())?),
             #[cfg(all(feature = "secure-enclave", target_os = "macos"))]
             Held::Enclave(key) => Ok(key.sign(&hash.0)?),
@@ -283,7 +309,8 @@ pub fn create_second(scheme: &str, out: Option<&std::path::Path>, label: Option<
     let scheme = match scheme {
         "leansphincs" => Scheme::Leansphincs,
         "mldsa65" => Scheme::Mldsa65,
-        other => anyhow::bail!("the scheme {other:?} is not one this build knows: `leansphincs`, `mldsa65`"),
+        "slhdsa" => Scheme::Slhdsa,
+        other => anyhow::bail!("the scheme {other:?} is not one this build knows: `leansphincs`, `mldsa65`, `slhdsa`"),
     };
     if scheme == Scheme::Mldsa65 {
         let Some(label) = label else { anyhow::bail!("an `mldsa65` key is made by the Secure Enclave under a label: `--label <label>`") };
@@ -292,9 +319,9 @@ pub fn create_second(scheme: &str, out: Option<&std::path::Path>, label: Option<
         }
         return create_enclave_key(label);
     }
-    let Some(out) = out else { anyhow::bail!("a `leansphincs` key is sealed into a file: `--out <file>`") };
+    let Some(out) = out else { anyhow::bail!("a `{}` key is sealed into a file: `--out <file>`", scheme.name()) };
     if label.is_some() {
-        anyhow::bail!("a `leansphincs` key is sealed into a file (`--out`), not held under a label");
+        anyhow::bail!("a `{}` key is sealed into a file (`--out`), not held under a label", scheme.name());
     }
     if out.exists() {
         anyhow::bail!("{} exists: a second key is not written over another", out.display());
@@ -319,8 +346,12 @@ pub fn create_second(scheme: &str, out: Option<&std::path::Path>, label: Option<
         handle.write_all(&file).with_context(|| format!("writing {}", out.display()))?;
         println!("second key:     0x{}", hex::encode(&public));
         println!("sealed in:      {}", out.display());
-        println!("config:         \"secondKey\": {{\"scheme\": \"leansphincs\", \"sealed\": \"{}\"}}", out.display());
-        eprintln!("The seed is in no other place: this file and this machine's Secure Enclave open it, while the machine is unlocked. One key signs at most 2^30 messages.");
+        println!("config:         \"secondKey\": {{\"scheme\": \"{}\", \"sealed\": \"{}\"}}", scheme.name(), out.display());
+        eprintln!("The seed is in no other place: this file and this machine's Secure Enclave open it, while the machine is unlocked.");
+        eprintln!("{}", match scheme {
+            Scheme::Slhdsa => "One key may sign up to 2^64 messages. Its signatures are checked on chain on Arc only, by Arc's own precompile (SlhDsaArcCheck).",
+            _ => "One key signs at most 2^30 messages.",
+        });
         Ok(())
     }
     #[cfg(not(all(feature = "secure-enclave", target_os = "macos")))]

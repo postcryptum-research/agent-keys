@@ -359,11 +359,21 @@ contract code.
   of a precompile that answers 2 fails; without the length check, the
   test that a malformed input is refused without asking fails, the
   precompile having been asked five times.
-- **Not built:** a deployment, a live account on Arc (so the gas above is
-  not yet a live chain's), and the CLI's side.
-  An SLH-DSA key cannot be held by the Secure Enclave, which signs ML-DSA
-  and not SLH-DSA, so its seed would be a program's secret sealed to the
-  chip, as the leanSPHINCS seed is. Not traced under the bundlers' rules
+- **The CLI's side** (`key second --scheme slhdsa`, `"secondKey":
+  {"scheme": "slhdsa", "sealed": "<file>"}`). An SLH-DSA key cannot be held
+  by the Secure Enclave, which signs ML-DSA and not SLH-DSA, so its seed is
+  a program's secret sealed to the chip, as the leanSPHINCS seed is. It
+  signs through RustCrypto's `slh-dsa` crate (`signer/src/slh_dsa.rs`: FIPS
+  205's pure mode, an empty context, no added randomness; the crate's own
+  README says it was never independently audited). From the same seeds it
+  makes, byte for byte, the public keys and signatures of the tests' files,
+  which another library made and Arc testnet's precompile accepted `[V
+  signer/tests/slh_dsa.rs]`. The CLI names the Arc signer
+  (`hybridSignerSlhDsaArc`) and refuses the config where the deployments
+  file names none `[V an_slhdsa_second_key_is_a_sealed_seed_for_arcs_signer]`.
+- **Not built:** a deployment and a live account on Arc (so the gas above
+  is not yet a live chain's), and so no end-to-end run of the CLI with it:
+  the CLI's local chain has no such precompile. Not traced under the bundlers' rules
   either: the rule checker's local chain has no such precompile. On Arc the
   precompile's address holds one byte of code, so a tracer sees a contract
   with code there, not an empty account `[V cast code on Arc testnet]`.
@@ -468,9 +478,11 @@ local-chain tests]`.
   "mldsa65", "secureEnclave": "<label>"}`, the key `key second` had the
   enclave make (the default), or `{"scheme": "leansphincs", "sealed":
   "<file>"}`, the file `key second --scheme leansphincs` made (below), or
-  in a test build `"software": "0x…"`; and the deployments file names the
-  signer module for the scheme, `hybridSignerMlDsa65` or
-  `hybridSignerLeanSphincs`. No deployments file of the project names one;
+  in a test build `"software": "0x…"`; on Arc also `{"scheme": "slhdsa",
+  "sealed": "<file>"}` ([SLH-DSA on Arc](#slh-dsa-through-arcs-precompile-on-arc-only));
+  and the deployments file names the signer module for the scheme,
+  `hybridSignerMlDsa65`, `hybridSignerLeanSphincs` or
+  `hybridSignerSlhDsaArc`. No deployments file of the project names one;
   the experiment's own record names those on the test networks
   ([`deployments/`](deployments/README.md)).
 - **The owner installs the pair on an existing account** (`permission add`
@@ -485,9 +497,9 @@ local-chain tests]`.
 - **No hybrid signer is a target of a mandate**, whichever scheme it checks,
   as the P-256 signer is not: an agent that could call it could swap its own
   keys. The CLI refuses each signer the deployments file names, one per
-  scheme (`hybridSignerLeanSphincs`, `hybridSignerMlDsa65`), before anything
-  is signed `[V 2026-12-07,
-  no_mandate_targets_the_hybrid_signer_of_either_scheme]`.
+  scheme (`hybridSignerLeanSphincs`, `hybridSignerMlDsa65`,
+  `hybridSignerSlhDsaArc`), before anything is signed `[V 2026-12-15,
+  no_mandate_targets_the_hybrid_signer_of_any_scheme]`.
 
 **Where the second key is kept.** An ML-DSA-65 key (the default) is made
 and held by the Secure Enclave (`secondKey.secureEnclave`, its label): it
@@ -772,6 +784,8 @@ The experiment stands on the work of others, kept or cited with its source
 - **Circle's `arc-node`** (Apache-2.0): the interface of Arc's post-quantum
   precompile, cited by its commit, not copied; the SLH-DSA check declares
   its one function itself.
+- **RustCrypto's `slh-dsa`** (Apache-2.0 or MIT): the CLI's SLH-DSA
+  signer; never independently audited, by its own README.
 - **Circle's Arc Foundry** (Apache-2.0): its forge runs the SLH-DSA tests
   under Arc's own rules, locally and in CI, from a release whose archive is
   checked against a pinned checksum.

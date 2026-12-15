@@ -4,10 +4,14 @@ version = "0.1.0"
 edition = "2021"
 publish = false
 license = "MIT"
-description = "A signer of the hash-based scheme of the hybrid experiment, outside the EVM (experimental/hybrid)"
+description = "The hybrid experiment's signers of its hash-based schemes, outside the EVM: leanSPHINCS, and SLH-DSA-SHA2-128s for Arc (experimental/hybrid)"
 
 [dependencies]
 sha3 = "0.11"
+# SLH-DSA (FIPS 205), RustCrypto's: the implementation Arc's precompile is reported to use
+slh-dsa = { version = "=0.2.0", features = ["zeroize"] }
+sha2 = "0.11"
+zeroize = "1"
 
 # House rule 10, as in the signer workspace: no unchecked arithmetic and no
 # narrowing cast. The crate is an experiment's, and is written as product
