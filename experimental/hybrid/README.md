@@ -31,6 +31,7 @@ of an audit (house rules 3 and 9). The contracts here are none of that.
 | `src/MlDsa65Check.sol` | **ML-DSA-65 as the second scheme**: it asks a verifier that has the interface proposed for a built-in check |
 | `src/LeanSphincsCheck.sol` | **the hash-based scheme of Ethereum's draft as the second scheme**: a verifier of leanSPHINCS written here from its specification |
 | `src/P384Check.sol` | **P-384 as the second scheme, a switch and not a default**: ECDSA on the larger curve, through a library of another party ([P-384](#p-384-a-switch-for-one-reading)) |
+| `src/SlhDsaArcCheck.sol` | **SLH-DSA through Arc's own precompile, on Arc only**: the NIST hash-based scheme, checked by the chain for about 230,000 gas ([SLH-DSA on Arc](#slh-dsa-through-arcs-precompile-on-arc-only)) |
 | [`third_party/`](third_party/README.md) | two ML-DSA-65 verifiers of other parties, and the test vectors of the hash-based scheme's specification: copied unchanged with their commits, licences and hashes; no code among them is audited |
 | [`MIGRATION.md`](MIGRATION.md) | **how an existing account is moved**: what the owner prepares, the operation, what must not be left behind |
 | `test/StandInCheck.sol` | **a stand-in** for the second scheme, and a faulty check |
@@ -40,6 +41,7 @@ of an audit (house rules 3 and 9). The contracts here are none of that.
 | `test/vectors/mldsa65/`, `script/mldsa65-vectors.sh` | the ML-DSA-65 keys and signatures the tests read, made by a standard signer, and the script that makes them again |
 | `test/LeanSphincs.t.sol`, `test/LeanSphincsAccount.t.sol` | the tests with the hash-based scheme: the specification's vectors, the check's rules, and an account the whole way |
 | `test/P384.t.sol`, `test/P384Account.t.sol`, `test/vectors/p384/`, `script/p384-vectors.sh` | the tests with P-384: the check's rules, an account moved one key at a time, and the keys and signatures they read, made by a standard signer |
+| `test/SlhDsaArc.t.sol`, `test/SlhDsaArcAccount.t.sol`, `test/SlhDsaVectors.sol`, `test/vectors/slhdsa/`, `script/slhdsa-vectors.sh`, `script/slhdsa-arc.sh` | the tests with SLH-DSA: the check's rules and an account the whole way, with Arc's precompile stood in; the keys and signatures they read, made by a standard signer; and the script that asks Arc's own precompile about the same files |
 | `test/LeanSphincsSigner.sol` | the tests' own signer of the hash-based scheme, run inside the EVM; test code, held to the specification's known answers |
 | `signer/` | **a signer of the hash-based scheme outside the EVM**, in Rust: key generation and signing, held to the same known answers; `test/vectors/leansphincs/` is a key and a signature it made |
 | `script/DeployHybrid.s.sol`, [`deployments/`](deployments/README.md) | **the deployment for a live run on a test network**: the owner's and the recovery's validators over ML-DSA-65 (its verifier deployed from `third_party/eth-act-ml-dsa-fv` as it is), the agent's signer over the hash-based scheme; the record per chain. Installed by no regular build of a tool |
@@ -290,9 +292,63 @@ documentation]`. So it is built as a switch, not a default.
 - **Not built:** the CLI's side (a `p384` scheme, keys on a YubiKey or a
   TPM) and a deployment. They wait for someone to need the switch.
 
+### SLH-DSA through Arc's precompile, on Arc only
+
+Arc verifies SLH-DSA-SHA2-128s (FIPS 205, SPHINCS+ as NIST standardized
+it) in a precompile of its own, at
+`0x1800000000000000000000000000000000000004`. Its interface in Circle's
+node calls it experimental and advises pairing it with a classical
+signature, which is what the hybrid always does `[V
+contracts/src/pq/IPQ.sol of circlefin/arc-node at
+205c9f2ef05b809e8fbf0026fae990075b122043]`. It is a hash-based scheme, so
+it rests on SHA-256 and on no curve, and the chain checks it instead of
+contract code.
+
+- **The check** asks the precompile `verifySlhDsaSha2128s(key, hash,
+  signature)`: the key SLH-DSA's 32 bytes, the signature its 7,856, the
+  message the 32-byte hash, signed in FIPS 205's pure mode with an empty
+  context. Only one word that is exactly 1 is yes. A key or a signature of
+  another length is refused before the precompile is asked; a precompile
+  that reverts, or answers 2 or two words, is no; and where there is no
+  precompile, on every chain but Arc, the check answers false and never
+  accepts `[V test/SlhDsaArc.t.sol]`.
+- **What the tests can and cannot show.** The test framework's EVM has no
+  such precompile, so the tests stand it in with a contract that answers
+  yes for exactly the key, message and signature a standard signer made
+  (the noble library, `script/slhdsa-sign.mjs`), and no for any change.
+  That holds the check's encoding to the byte. Whether Arc's own
+  precompile accepts those same signatures, `script/slhdsa-arc.sh` asks it:
+  on Arc testnet on 2026-12-15 every one of the tests' 10 signatures
+  verified as signed, and each was refused with one bit changed `[V]`.
+- **An account the whole way, with the precompile stood in:** the owner's,
+  the recovery's and the agent's keys moved to pairs of P-256 and SLH-DSA
+  in one operation; then the owner's operation passes with both signatures
+  and not with P-256 alone or another key's SLH-DSA signature; the agent's
+  passes under its mandate, charged as before, and a call the mandate does
+  not list is refused with both signatures `[V
+  test_account_movesToSlhDsaAndWorksOnBothSignatures]`.
+- **What it costs on Arc.** The precompile charges 230,000 gas plus 6 per
+  32-byte word of message: 230,006 for one hash `[V the interface]`. A call
+  of the precompile with a valid signature, sent as a transaction of its
+  own, estimates at 382,552 gas on Arc testnet, its 7,856 bytes of calldata
+  and the transaction's base included `[V cast estimate, 2026-12-15]`. The
+  ML-DSA-65 check, run as contract code, takes millions: about 4.5 million
+  gas of validation for an owner's operation above.
+- **Each rule broken once:** with any non-zero answer taken as yes, the test
+  of a precompile that answers 2 fails; without the length check, the
+  test that a malformed input is refused without asking fails, the
+  precompile having been asked five times.
+- **Not built:** a deployment, a live account on Arc, and the CLI's side.
+  An SLH-DSA key cannot be held by the Secure Enclave, which signs ML-DSA
+  and not SLH-DSA, so its seed would be a program's secret sealed to the
+  chip, as the leanSPHINCS seed is. Not traced under the bundlers' rules
+  either: the rule checker's local chain has no such precompile. On Arc the
+  precompile's address holds one byte of code, so a tracer sees a contract
+  with code there, not an empty account `[V cast code on Arc testnet]`.
+
 ## What the tests show
 
-`forge test` in this folder: 58 tests, and one more that only writes files for the trace below and is skipped; `cargo test` in `signer/`: 3 tests [V 2026-12-06].
+`forge test` in this folder: 72 tests, and one more that only writes files for the trace below and is skipped [V 2026-12-15]; `cargo test` in `signer/`: 3 tests [V 2026-12-06].
 
 - **The migration.** An account with an owner key, a recovery key and an
   agent under a mandate, all on P-256, is moved to the hybrid by one
@@ -691,6 +747,12 @@ The experiment stands on the work of others, kept or cited with its source
 - **`skalenetwork/mldsa-solidity`** (MIT): the ML-DSA library that gives
   the second opinion.
 - **OpenSSL** made the ML-DSA-65 keys and signatures of the tests.
+- **Circle's `arc-node`** (Apache-2.0): the interface of Arc's post-quantum
+  precompile, cited by its commit, not copied; the SLH-DSA check declares
+  its one function itself.
+- **`@noble/post-quantum`** (MIT), installed under `script/.noble` only when
+  the vectors are made again: it made the SLH-DSA keys and signatures of the
+  tests.
 - **ZeroDev's Kernel and the ERC-4337 EntryPoint**: the account and its
   road, as in the rest of this repository.
 
