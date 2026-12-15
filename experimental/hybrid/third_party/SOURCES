@@ -9,3 +9,4 @@ skale-mldsa-solidity | skalenetwork/mldsa-solidity | 088fee22dcacfc788fbf79bcc1b
 ethereum-ethlib | ethereum/EthLib | f0e41b61ed6349f7ae35e8a4528c7da847bf27a8 | LICENSE tests/cryptography/sphincs | EthLib/Cryptography/Sphincs | 03956647e46875290b48bd29edad8aa3c193f16a
 - | leanEthereum/leanVM | efe5a080c1738b5f2aff34677fea49957074f5aa | | crates/lean_sphincs doc/lean_sphincs formal/lean_sphincs | bc52cb9742ab423a57ce3322114b0e38b413270f
 - | ethereum/lean-sphincs | e03316dff00781c6e11a9ddaba15d3f6b63a87d5 | | formal/Scheme/Spec.lean evm/src | 27c690a43fef4df2077002ab50bbbd0fd5c79f49
+solarity-solidity-lib | dl-solarity/solidity-lib | 9a159ff6a8f667c736b331ed5547c57d9e676724 | LICENSE contracts/libs/crypto/ECDSA384.sol contracts/libs/bn/U512.sol contracts/libs/utils/MemoryUtils.sol | | 9a159ff6a8f667c736b331ed5547c57d9e676724

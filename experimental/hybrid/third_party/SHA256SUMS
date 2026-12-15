@@ -44,3 +44,7 @@ e7507b8190ba85f8427ee73a4c91aa9a983f99545b552cd4ba0cf222b2e8b0cf  ./ethereum-eth
 63a2bdb730ea001b0cf661b157b602e5235c1debac385979a581e11ac6412c54  ./skale-mldsa-solidity/LICENSE
 3287a2be876246ddb69fea3eb4e6be1464d59cfa345c948daa23393c7eda251c  ./skale-mldsa-solidity/src/IMLDSAVerifier.sol
 7aa95db2f05088da253aea7e255e673129cb0a675542032135fc81edfd0fdc31  ./skale-mldsa-solidity/src/MLDSA.sol
+541413199167b9df89801e49c92b75adbf88f755ec53c6b837d9acf88a5ace29  ./solarity-solidity-lib/LICENSE
+ebee844421310dbe8df6903e812469c4ff85e260621d3afd46ef3e254aee747d  ./solarity-solidity-lib/contracts/libs/bn/U512.sol
+f668733d1423169d11dd161cc2fea7b63a85a379a3c622fee4f4227716e842c8  ./solarity-solidity-lib/contracts/libs/crypto/ECDSA384.sol
+2a23fa20e557179807c05a2f09c58332f3ac04ba02d63c0fbcfc34402a0e0430  ./solarity-solidity-lib/contracts/libs/utils/MemoryUtils.sol
