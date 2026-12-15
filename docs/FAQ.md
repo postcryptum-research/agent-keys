@@ -307,7 +307,10 @@ What it cannot do: sign messages for the account (no permits, no SIWE logins
 — the policy refuses ERC-1271, except x402 payments it registered within the
 mandate's token budget), change the mandate, or act beyond it.
 What you do: revoke the agent with the owner key
-(`agent-signer permission revoke`) from another machine, then reinstall.
+(`agent-signer permission revoke`) from another machine, then reinstall:
+a new permission, or the same one with a new agent key
+(`permission rotate --old-id <its own id>`, which keeps the permission's
+spent amounts).
 The revoke takes effect in its block, including for x402 payments the agent
 had already signed: none of them can settle any more.
 
@@ -687,6 +690,42 @@ and stake, so keep the deposit small or keep that key off the agent's
 machine. A paymaster of your own also needs its own deployments file (as
 `contracts/deployments/84532.enclave.json` is): the deploy script reuses a
 paymaster that the file already records.
+
+### Do the contracts keep to the bundlers' validation rules (ERC-7562)?
+
+Yes, and CI holds them to it on every pull request. ERC-7562 is the set of
+rules a bundler applies to the validation step of an ERC-4337 operation: no
+clock, no storage but the account's own, no banned opcodes, and a stake for
+a factory or paymaster that keeps state. A bundler that enforces the rules
+can simulate an operation and trust the result; an operation that breaks
+them is refused, and a module that keeps breaking them is throttled. The
+validation step runs this project's code (the P-256 validator, the signer,
+the mandate's policy and the paymaster), so the rules bind these contracts
+and not only the bundlers.
+
+- **How it is held.** CI's `cli-and-erc7562` job takes every operation the
+  command line's local-chain tests get included, replays it under the
+  validation tracer of a bundler that enforces the rules (Pimlico's Alto),
+  and gives each trace to that bundler's own checker. One operation that
+  touches storage that is not the account's, or uses a banned opcode, fails
+  the job ([`scripts/erc7562/`](../scripts/erc7562/README.md#in-ci-every-operation-of-the-clis-local-chain-tests)).
+  A test policy that breaks each rule on purpose (`RuleBreaker.sol`) shows
+  the checker catches it.
+- **What it shaped.** The policy keeps its state in slots derived from the
+  account (`keccak(account ‖ x) + n`); a mandate's time window goes back to
+  the EntryPoint in the validation data instead of a read of the clock; an
+  account's first operation goes through a staked factory
+  ([#102](https://github.com/postcryptum-research/agent-keys/issues/102));
+  and a pause is set per mandate, not for every account at once.
+- **What a public bundler shows: nothing about the rules.** The keyless
+  public bundlers on Base Sepolia included operations of test policies that
+  break each rule `[V scripts/erc7562, 2026-11-20]`. That an operation went
+  through one is no evidence of conformance; the gate is.
+- **Limits.** One rule-enforcing implementation was run: Rundler, Voltaire
+  and Skandha in their strict modes were not. The checker's version treats
+  the P-256 precompile as a contract that is not deployed; ERC-7562 allows
+  the RIP-7212 precompile on networks that have it, so the gate checks with
+  it allowed ([`scripts/erc7562/`](../scripts/erc7562/README.md#limits)).
 
 ### Can it drive a Safe (Olas, Jinn)? Which AI frameworks work?
 

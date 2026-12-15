@@ -5074,9 +5074,11 @@ fn a_sealed_second_key_signs_an_agents_operations() {
     let hash = alloy::primitives::keccak256(hex::decode(public.trim_start_matches("0x")).unwrap());
     assert!(shown.contains(&hash.to_string()), "{shown}");
 
-    // the agent's operations, each signed with the seed the enclave opens
+    // the agent's operations, each signed with the seed the enclave opens; a file sealed to both
+    // keys draws no warning (one sealed to P-256 alone would)
     let before = chain.counter();
-    chain.ok(&["demo", "--agent", &path]);
+    let signed = chain.ok(&["demo", "--agent", &path]);
+    assert!(!signed.contains("P-256 key alone"), "{signed}");
     chain.ok(&["demo", "--agent", &path]);
     assert_eq!(chain.counter(), before + U256::from(2));
 }

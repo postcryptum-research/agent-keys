@@ -97,7 +97,8 @@ added [V].
 
 1. **Losing the agent key is not a problem.** The owner rotates the permission
    (`permission rotate`); the account address, funds, Safe and mandate stay [V
-   by code, §2.1].
+   by code, §2.1]. With the permission's own id as `--old-id`, the new key
+   takes the same permission, its spent amounts carried [V `agent_lifecycle`].
 2. **The owner key is the single point of failure.** Without it and without recovery
    the agent runs until `validUntil` (in the testnet config — **2027-02-19 00:00 UTC** since the rotation of 2026-11-19,
    `signer/agent.tropic01.base-sepolia.json`, [V]), and after that date the account and the Safe
