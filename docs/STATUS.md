@@ -118,7 +118,7 @@ tx [`0x785332105fd8085d50e542ff9f677eba964399bbc0d71333ddd71fed03e669bb`](https:
   ([agent-keys-skills](https://github.com/postcryptum-research/agent-keys-skills)), run on a local fork of it; the
   ElizaOS agent also pays for APIs with x402
   (tx [`0x344e94449df0a5fbb363136b8de4f02f4b78850992e7fc16352aaa10d46f1757`](https://sepolia.basescan.org/tx/0x344e94449df0a5fbb363136b8de4f02f4b78850992e7fc16352aaa10d46f1757);
-  see [Examples](../README.md#examples)).
+  see [Examples](../examples/README.md)).
 - Post-quantum, as an experiment — on Base Sepolia an account was moved
   from P-256 to pairs of P-256 and a second scheme: the owner's and the
   recovery's second keys ML-DSA-65 keys in a Secure Enclave, the agent's a
