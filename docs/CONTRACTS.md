@@ -297,12 +297,13 @@ encoded in the shortest form that holds it [V source]:
 | twelve | the eleven (`ids` may be empty), then `ShapeJudge[] shapes`, not empty | a Safe transaction or a batch on the allow-list: each needs the shape judge that reads it (#251) |
 | fourteen | the twelve (`shapes` may be empty), then `NativeFace face` inline: an ERC-20 that moves the native balance, one of the mandate's limited tokens, and its decimals (at most 18) | on a chain whose gas token is also an ERC-20 (Arc's USDC): what that token's limit charges counts against the native limits too, one budget (#251) |
 | eighteen | the fourteen (`face` may be `(0, 0)`: none), then `Predecessor carry` inline: an ended installation of this account, `(policy, codeHash, id, epoch)` | a rotation that keeps the spent amounts: the new installation starts from the predecessor's counts instead of zero (#287, below) |
+| twenty-one | the eighteen (`carry` may be `(0, 0, 0, 0)`: none), then `uint128 native, TokenTotal[] tokens, IdTotal[] ids` | a total over the mandate's life beside its budget per period, for the native budget, tokens and ids (#470, below) |
 
 `TokenCap` is `(token, maxPerOp, budget, domainSeparator)`, the token's
 EIP-712 domain separator non-zero to allow x402 payments in it;
 `TokenPayees` is `(token, payees)`; `Venue` is `(decoder, codeHash,
 configHash)`; `IdCap` is `(token, id, maxPerOp, budget)`; `ShapeJudge`
-is `(judge, codeHash)`; `NativeFace` is `(token, decimals)`, two words inline; `Predecessor` is `(policy, codeHash, id, epoch)`, four words inline. A first word that is none of the seven is refused. The
+is `(judge, codeHash)`; `NativeFace` is `(token, decimals)`, two words inline; `Predecessor` is `(policy, codeHash, id, epoch)`, four words inline; `TokenTotal` is `(token, total)` and `IdTotal` is `(token, id, total)`. A first word that is none of the eight is refused. The
 contract decodes as loosely as `abi.decode` does; that the owner sees
 exactly what is installed rests on the reviewing app, which accepts
 canonical encodings only [V source].
@@ -317,6 +318,36 @@ canonical encodings only [V source].
   code that does it is `PolicyInstall` (below), which the policy runs by
   DELEGATECALL on its own storage; the errors and the event are the
   policy's, with the same signatures.
+- **A total over the mandate's life** (#470). With a budget per period, a
+  mandate can give each budget once in every period until `validUntil`; the
+  twenty-one-word form adds a total over its whole life beside the native
+  budget, a token's or an id's:
+  - A total needs a period, and the form at least one total; each total is
+    at least its budget, a token's or an id's needs that token's or id's
+    limit, and names it once; a total of 0 in a list is refused
+    (`InvalidConfig`) `[V contracts/test/Totals.t.sol]`.
+  - Every charge that adds to a budget adds to its total as well: the native
+    value and the gas the account pays, the native face's token, a token's
+    transfers and allowances, x402 registrations, venue orders, calls a
+    decoder prices and an id's charges. Past the total it is refused where
+    a charge past the budget is, with the same result. `x402Reclaim`
+    returns to the total what it returns to the budget, in any period,
+    and never below zero.
+  - In a rotation (below), a total starts from the predecessor's count of
+    the same total, cut to the new total, where the predecessor kept one;
+    from zero otherwise, so what was spent before a total existed is not
+    counted. A new total below the carried count installs, and refuses
+    every charge: the owner's way to stop a mandate in place.
+  - Views: `total(account, id)`, `tokenTotal(account, id, token)` and
+    `idTotal(account, id, token, tokenId)` give `(total, totalSpent)`, both 0
+    without one; `totalSpentBefore(account, id, epoch)` and
+    `tokenTotalSpentBefore(account, id, epoch, token)` give the same for an
+    ended installation, as the carry asks them.
+  - Gas: a mandate without totals reads and writes nothing more. With them,
+    the native total takes one more slot and a token's total another
+    (`contracts/benchmarks/gas.json`, `totals`: an agent operation 94,250
+    gas without totals and 94,906 with them, 108,250 and 110,906 with the
+    policy's storage cold; a token transfer 96,259 and 97,431).
 - **Carrying the counts over** (#287). Without it a rotation, to a new
   policy or to the same one, gives the agent a full budget again within the
   period, since a new installation counts from zero; an owner who rotates

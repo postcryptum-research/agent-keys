@@ -33,7 +33,7 @@ BREAKS = [
     ("native-budget", "BudgetProof.check_nativeTransfer_twoOps", "checkUserOpPolicy",
      "if (spent > c.budget)", "if (spent > c.budget + 1)"),
     ("token-sum-per-operation", "BudgetProof.check_tokenBatch_twoLegs", "_movedThisOperation",
-     "total = before + amount;", "total = amount;"),
+     "moved = before + amount;", "moved = amount;"),
     ("batch-legs-summed", "BudgetProof.check_nativeBatch_twoLegs", "_judgeAccountBatch",
      "moved += legMoved;", "moved = legMoved;"),
     ("safe-inner-value", "BudgetProof.check_safe_innerValue", "_judgeSafe",
@@ -43,7 +43,7 @@ BREAKS = [
     ("call-value-counted", "BudgetProof.check_faithful_batch", "_judge",
      "return (true, value);", "return (true, 0);"),
     ("token-amount-booked-short", "BudgetProof.check_faithful_single", "_chargeToken",
-     "uint256 spent = _tokenSpent(m, token, t) + amount;", "uint256 spent = _tokenSpent(m, token, t) + amount / 2;"),
+     "uint256 spent = _tokenSpent(m, token, t, amount);", "uint256 spent = _tokenSpent(m, token, t, amount / 2);"),
     ("allowance-left-open", "BudgetProof.check_allowance_mustBeWithdrawn", "checkUserOpPolicy",
      "if (_tload(_thisOperation(OPEN_ALLOWANCES)) != 0)", "if (false)"),
     # a call a venue's decoder judged (#225)
@@ -68,6 +68,17 @@ BREAKS = [
      "t.spent = spent < t.budget ? spent : t.budget;", "t.spent = 0;", "policy/PolicyInstall.sol"),
     ("carried-native-count-ignored", "BudgetProof.check_carried_native", "_carryOver",
      "c.spent = before.spent < c.budget ? before.spent : c.budget;", "c.spent = 0;", "policy/PolicyInstall.sol"),
+    # a total over the mandate's life beside its budget per period (#470)
+    ("token-total-passed", "BudgetProof.check_total_token_twoPeriods", "_tokenSpent",
+     "if (all > most) return type(uint256).max;", "if (all > most + 1) return type(uint256).max;"),
+    ("token-total-booked-short", "BudgetProof.check_total_token_twoPeriods", "_tokenSpent",
+     "w.totalSpent = uint128(all);", "w.totalSpent = uint128(all - amount / 2);"),
+    ("native-total-passed", "BudgetProof.check_total_native_twoPeriods", "checkUserOpPolicy",
+     "if (all > c.total) return SIG_VALIDATION_FAILED_UINT;", "if (all > c.total + 1) return SIG_VALIDATION_FAILED_UINT;"),
+    ("carried-token-total-ignored", "BudgetProof.check_total_carried_token", "_installTotal",
+     "w.totalSpent = carried < total ? uint128(carried) : total;", "w.totalSpent = 0;", "policy/PolicyInstall.sol"),
+    ("carried-native-total-ignored", "BudgetProof.check_total_carried_native", "_installTotals",
+     "c.totalSpent = before.totalSpent < native ? uint128(before.totalSpent) : native;", "c.totalSpent = 0;", "policy/PolicyInstall.sol"),
 ]
 
 
