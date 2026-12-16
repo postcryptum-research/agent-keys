@@ -9002,11 +9002,12 @@ fn a_review_narrows_a_mandate_to_what_the_agent_did() {
 /// blocks, with the same range, and the review completes. Before, a rate limit was taken for
 /// a range limit: the scan halved its range, asked many more times, and gave up at 50 blocks.
 /// Over 20,000 blocks, three refusals then cost three requests more, not a range of 1,250.
-/// (`--from-block 0`: a node that mined 20,000 blocks at once keeps no state for most of them,
-/// so the install is found from the logs, a scan of its own.)
+/// A node that mined 20,000 blocks at once keeps no state for most of them: the chain is
+/// started as one that keeps recent state only, so that its operations are not replayed for the
+/// ERC-7562 traces, and the install is found from the logs (`--from-block 0`), a scan of its own.
 #[test]
 fn a_rate_limited_log_scan_waits_and_asks_again() {
-    let chain = chain_or_skip!("rate-limit");
+    let chain = chain_or_skip!("rate-limit", &["--prune-history", "200"]);
     let (owner, agent) = (key(1), key(2));
     let counter = chain.addr("demoCounter");
     let until = far_future(&chain);
