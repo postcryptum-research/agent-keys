@@ -27,9 +27,9 @@ contract TransientReader is AgentPolicy {
 /// written transiently, and that a bundler admits the operation, is what
 /// the checker run of `scripts/erc7562` shows, not this file.
 contract SenderStorage is PayeeProbes2 {
-    /// The widest struct the policy keeps (`Config`, `TokenLimit`) takes
-    /// three slots; ERC-7562 allows offsets up to 127.
-    uint256 internal constant WIDEST = 3;
+    /// The widest struct the policy keeps (`Config`, with its total, #470)
+    /// takes four slots; ERC-7562 allows offsets up to 127.
+    uint256 internal constant WIDEST = 4;
 
     function _recordFrom() internal {
         vm.startMappingRecording();
