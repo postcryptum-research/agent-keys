@@ -63,7 +63,10 @@ next release is prepared, from
   the account itself accepted that signature before it was sent, so the
   fault is likely in the settlement: a facilitator that settles with too
   little gas for a smart account's check, or on a node behind the
-  registration, reports it so (#435).
+  registration, reports it so (#435). When the facilitator reports its own
+  wallet short of gas (x402's `invalid_exact_evm_facilitator_insufficient_balance`,
+  x402-foundation/x402#4708), the note says that instead; the payer's
+  `invalid_exact_evm_insufficient_balance` gets no note.
 - `agent-signer`: `x402 fetch` and the MCP tool `pay_x402` ask the token
   whether the authorization was used, right after the server's answer, and
   say `booked` by that: a server that reports a successful settlement and
