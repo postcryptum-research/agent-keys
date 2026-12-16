@@ -150,6 +150,29 @@ fn utc(time: u64) -> String {
     civil().unwrap_or_else(|| format!("{time} (unix)"))
 }
 
+/// How many windows a budget still starts afresh in until `valid_until`, the
+/// current one included: what bounds a mandate with a window over its life
+/// (budget times this). 1 without a period (one budget for the mandate's
+/// life), 0 once the mandate has ended.
+fn windows_left(now: u64, valid_until: u64, period: u64) -> Option<u64> {
+    if valid_until < now {
+        return Some(0);
+    }
+    if period == 0 {
+        return Some(1);
+    }
+    window(valid_until, period).checked_sub(window(now, period))?.checked_add(1)
+}
+
+/// The bound in words, for a report's `bound:` line.
+fn bound_line(windows: u64, valid_until: u64, period: u64) -> String {
+    if period == 0 {
+        format!("one budget over the mandate's life, until validUntil {}", utc(valid_until))
+    } else {
+        format!("{windows} window(s) left until validUntil {}, this one included: each budget at most {windows} times over", utc(valid_until))
+    }
+}
+
 /// `part` as a whole percentage of `whole`, rounded down; `None` for a whole of 0.
 fn percent(part: U256, whole: U256) -> Option<U256> {
     part.checked_mul(U256::from(100u8))?.checked_div(whole)
@@ -501,6 +524,14 @@ impl Session {
             writeln!(t, "                {face} is the native token's face: what it is charged counts against the native budget too")?;
         }
         writeln!(t, "window:         {}", if period == 0 { "none: each budget is for the mandate's whole life".to_string() } else { format!("{period} s") })?;
+        let now = self.chain_time().await?;
+        let windows = windows_left(now, terms.valid_until, period).context("the windows left past 64 bits")?;
+        let times = |budget: U256| budget.checked_mul(U256::from(windows)).context("a bound past 2^256");
+        writeln!(t, "bound:          {}", bound_line(windows, terms.valid_until, period))?;
+        writeln!(t, "                native up to {} wei from now (less what this window spent: `permission spent`)", times(terms.budget)?)?;
+        for (token, _, budget, _) in &terms.tokens {
+            writeln!(t, "                token {token} up to {}", times(*budget)?)?;
+        }
         if usage.unread > 0 || usage.unread_inner > 0 {
             writeln!(
                 t,
@@ -581,13 +612,18 @@ impl Session {
             writeln!(t, "window:         {period} s; the current one from {} (the latest block's time)", utc(start))?;
         }
         let native = if current { U256::from(config.spent) } else { U256::ZERO };
+        let valid_until = u64::try_from(config.validUntil).context("a validUntil past 64 bits")?;
+        let windows = windows_left(now, valid_until, period).context("the windows left past 64 bits")?;
+        writeln!(t, "bound:          {}", bound_line(windows, valid_until, period))?;
         let mut most = U256::ZERO;
         let mut share = |t: &mut String, what: String, spent: U256, budget: U256| -> Result<()> {
             let p = percent(spent, budget);
             if let Some(p) = p {
                 most = most.max(p);
             }
-            writeln!(t, "  {what}: spent {spent} of {budget}{}", p.map(|p| format!(" ({p}%)")).unwrap_or_default())?;
+            // what is spent can be no more than the bound: the clamped value is the answer
+            let left = budget.checked_mul(U256::from(windows)).context("a bound past 2^256")?.saturating_sub(spent);
+            writeln!(t, "  {what}: spent {spent} of {budget}{}; at most {left} more", p.map(|p| format!(" ({p}%)")).unwrap_or_default())?;
             Ok(())
         };
         share(&mut t, "native".to_string(), native, U256::from(config.budget))?;

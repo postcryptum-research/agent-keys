@@ -311,6 +311,14 @@ notice:
   owner-core review: "up to twice a budget can be spent in a short time"]`.
   Without `period` a budget is for the mandate's whole life, and
   `validUntil` ends it.
+- **`validUntil` bounds the whole.** With a window, the most a mandate can
+  give from now is a budget in each window left until `validUntil`, the
+  current one included: a mandate of a day in windows of an hour, 24
+  budgets (25 if it starts mid-window). To lower that total, shorten the
+  mandate and install it again in place (`permission rotate --old-id <the
+  same id>`). `permission spent` and `permission review` print the number
+  for each budget `[V a_review_narrows_a_mandate_to_what_the_agent_did,
+  trading_orders_under_a_mandate]`.
 - **Give every token a payee list where you can.** With one, a run of small
   transfers can only go to addresses you named. With `"anyone"` the agent
   picks the recipient and the budget is the only bound; an agent that pays
