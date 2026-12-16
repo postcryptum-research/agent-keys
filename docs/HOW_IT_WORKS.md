@@ -12,14 +12,15 @@ file — a `.env`, a keystore, a config. Whoever can read that file owns the
 wallet: malware, a leaked backup, a poisoned dependency, a tool the agent
 was tricked into running. And the key can sign anything, forever.
 
-**After.** With agent-keys there is no key file. The agent's key is generated
-inside a chip — a TPM, an Apple Secure Enclave or a TROPIC01 — and never
-leaves it; the chip signs, the agent only asks. The agent acts through a
-smart account (ERC-4337), and every action is checked **on-chain** against
-a mandate its owner set: which contracts and functions it may call, how
-much per action, a total budget, a time window, token limits. Anything
-outside the mandate is refused by the chain itself — whatever the agent,
-or whoever controls it, asks for.
+**After.** With agent-keys there is no agent key file. The agent's key is
+generated inside a chip — a TPM, an Apple Secure Enclave or a TROPIC01 —
+and never leaves it; the chip signs, the agent only asks. The agent acts
+through a smart account (ERC-4337), and every action is checked
+**on-chain** against a mandate its owner set: which contracts and
+functions it may call, how much per action, a budget (in all or per
+period), a time window, token limits. Anything outside the mandate is
+refused by the chain itself — whatever the agent, or whoever controls it,
+asks for.
 
 ## In technical terms
 

@@ -12,7 +12,7 @@ way to act on-chain is the `agent-signer` CLI, which builds a
 UserOperation, has the hardware sign its hash, and waits for inclusion.
 
 The account enforces a **mandate** on-chain (AgentPolicy): only allow-listed
-`(contract, function)` pairs, a value cap per operation, a total budget and an
+`(contract, function)` pairs, a value cap per operation, a budget (in all or per period) and an
 expiry. Anything outside it is refused by the account itself, whatever is
 asked here — so do not try to work around a refusal.
 

@@ -14,8 +14,8 @@ The words used below:
 - **recovery key** — a cold key that can only take the owner role over if
   the owner key is lost ([`RESILIENCE.md`](RESILIENCE.md));
 - **mandate** — what the agent may do, enforced on-chain by `AgentPolicy`:
-  allowed contracts and functions, a cap per operation, a total budget,
-  per-token limits, an expiry ([`KEY_POLICY.md`](KEY_POLICY.md)).
+  allowed contracts and functions, a cap per operation, a budget (in all or
+  per period), per-token limits, an expiry ([`KEY_POLICY.md`](KEY_POLICY.md)).
 
 ---
 
