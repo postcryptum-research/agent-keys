@@ -2909,6 +2909,13 @@ fn trading_orders_under_a_mandate() {
     assert_eq!(proposal["policy"]["tokens"].as_array().unwrap().len(), 1, "{proposal}");
     assert!(proposal["policy"]["tokens"][0]["token"].as_str().unwrap().eq_ignore_ascii_case(&usd));
     assert_eq!(proposal["policy"]["venues"].as_array().unwrap().len(), 1, "the venue it used stays");
+    // what bounds the mandate over its life: a budget in each window left until validUntil
+    let windows = until / PERIOD - chain.now() / PERIOD + 1;
+    let bound = format!("bound:          {windows} window(s) left until validUntil");
+    assert!(said.contains(&bound), "{bound}:\n{said}");
+    assert!(said.contains(&format!("token {} up to {}", usd.parse::<Address>().unwrap(), 300_000_000u64 * windows)), "{said}");
+    let spent = chain.ok(&["permission", "spent", "--agent", &cfg]);
+    assert!(spent.contains(&bound), "{spent}");
     assert_eq!(balance(&usd, acct), U256::from(10_000_000_000u64 - 150_000_000));
     assert_eq!(balance(&weth, acct), U256::from(37_500_000_000_000_000u64));
 
@@ -9002,7 +9009,8 @@ fn a_review_narrows_a_mandate_to_what_the_agent_did() {
 
     // what each budget has used: 200000 of usdc's 2000000, carried over the rotation
     let spent = chain.ok(&["permission", "spent", "--agent", &out]).to_lowercase();
-    assert!(spent.contains(&format!("token {}: spent 200000 of 2000000 (10%)", lc(&usdc))), "{spent}");
+    assert!(spent.contains(&format!("token {}: spent 200000 of 2000000 (10%); at most 1800000 more", lc(&usdc))), "{spent}");
+    assert!(spent.contains("bound:          one budget over the mandate's life, until validuntil"), "{spent}");
     let alert = chain.cli(&["permission", "spent", "--agent", &out, "--alert-at", "10"]);
     assert_eq!(alert.status.code(), Some(2), "at the line: {}", String::from_utf8_lossy(&alert.stderr));
     assert!(chain.cli(&["permission", "spent", "--agent", &out, "--alert-at", "11"]).status.success(), "under the line");
