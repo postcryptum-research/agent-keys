@@ -129,6 +129,10 @@ pub struct Facts {
     /// local test chain of a development build, whose policy is the CLI's
     /// fixtures and whose hash this build does not hold.
     pub carry_policy_modules: BTreeMap<Address, Option<B256>>,
+    /// The policy modules that take the twenty-one-word form, totals over a
+    /// mandate's life beside its budgets per period (#470). An earlier
+    /// instance refuses the form at install.
+    pub total_policy_modules: Vec<Address>,
     /// The modules the project has withdrawn, each with the reason its
     /// deployments file gives (#316; #251, decision 2): a policy, a signer,
     /// a validator, a venue decoder or a shape judge found faulty. Nothing
@@ -914,8 +918,11 @@ pub struct MandateTerms {
     /// eighteen-word form, possibly none.
     pub native_face: Option<(Address, u8)>,
     /// In the eighteen-word form (#287): the ended installation whose counts
-    /// the new one starts from.
+    /// the new one starts from; in the twenty-one-word form, possibly none.
     pub carry: Option<crate::kernel::Carry>,
+    /// In the twenty-one-word form (#470): the totals over the mandate's
+    /// life, one at least; none in the other forms.
+    pub totals: crate::kernel::Totals,
 }
 
 /// Where a mandate is being installed: what `mandate_terms` needs to refuse
@@ -996,35 +1003,53 @@ pub fn mandate_terms(init: &[u8], place: &MandatePlace, name: &dyn Fn(Address) -
         Ids,
         Shapes,
     );
-    // Seven forms, told apart as the policy tells them: by the first head word,
-    // the offset of `targets` behind seven, eight, ten, eleven, twelve, fourteen or eighteen head words.
+    // Eight forms, told apart as the policy tells them: by the first head word, the offset of
+    // `targets` behind seven, eight, ten, eleven, twelve, fourteen, eighteen or twenty-one head words.
     let head = init.get(..32).map(U256::from_be_slice).ok_or("policy parameters shorter than a word; refused")?;
     let mut trading: Option<(u32, Venues)> = None;
     let mut ids: Ids = Vec::new();
     let mut shapes: Shapes = Vec::new();
     let mut native_face: Option<(Address, u8)> = None;
     let mut carry: Option<crate::kernel::Carry> = None;
+    let mut totals = crate::kernel::Totals::default();
     let (targets, selectors, max_value, budget, until, tokens, after, payees) = if head == U256::from(14 * 32)
         || head == U256::from(18 * 32)
+        || head == U256::from(21 * 32)
     {
         // the twelve-word form with the face's two words after its head and,
-        // in the eighteen-word form, the predecessor's four after them (#287):
-        // read as that form (the ABI decoders take twelve parameters at most)
+        // in the eighteen-word form, the predecessor's four after them (#287),
+        // and in the twenty-one-word form three more words after those (#470):
+        // read as the twelve (the ABI decoders take twelve parameters at most)
+        let with_totals = head == U256::from(21 * 32);
         let (twelve, face) = if head == U256::from(14 * 32) {
             let (twelve, face) = without_face(init).ok_or("policy parameters in the form for the native face, malformed; refused")?;
             (twelve, Some(face))
         } else {
-            let (twelve, face, predecessor) = without_carry(init)
+            let (twelve, face, predecessor) = without_carry(init, if with_totals { 21 * 32 } else { 18 * 32 })
                 .ok_or("policy parameters in the form that continues an ended installation, malformed; refused")?;
-            // an earlier policy refuses these parameters at install
-            if !place.carry_enforced {
-                return Err("this mandate continues an ended installation's spent amounts, and the policy module it goes to is not known to take that form; refused".into());
+            // the twenty-one-word form may name no predecessor: its four words zero
+            let none = crate::kernel::Carry { policy: Address::ZERO, code_hash: B256::ZERO, id: B256::ZERO, epoch: 0 };
+            if !with_totals || predecessor != none {
+                // an earlier policy refuses these parameters at install
+                if !place.carry_enforced {
+                    return Err("this mandate continues an ended installation's spent amounts, and the policy module it goes to is not known to take that form; refused".into());
+                }
+                carry = Some(predecessor);
             }
-            carry = Some(predecessor);
             (twelve, face)
         };
         let d = PolicyInitShapes::abi_decode_params_validate(&twelve).map_err(|e| format!("policy parameters: {e}"))?;
-        if d.abi_encode_params() != twelve {
+        if with_totals {
+            // the three words after the eighteen, as the policy decodes them
+            type PolicyInitTotals = ([B256; 18], u128, Vec<(Address, u128)>, Vec<(Address, U256, u128)>);
+            let (_, native, token_totals, id_totals) =
+                PolicyInitTotals::abi_decode_params_validate(init).map_err(|e| format!("policy parameters: {e}"))?;
+            totals = crate::kernel::Totals { native, tokens: token_totals, ids: id_totals };
+            // canonical whole: the bytes this build writes for what was read
+            if crate::kernel::totals_form(&d.abi_encode_params(), face, carry.as_ref(), &totals) != init {
+                return Err("policy parameters are not canonical; refused".into());
+            }
+        } else if d.abi_encode_params() != twelve {
             return Err("policy parameters are not canonical; refused".into());
         }
         if let Some((face, decimals)) = face {
@@ -1263,6 +1288,43 @@ pub fn mandate_terms(init: &[u8], place: &MandatePlace, name: &dyn Fn(Address) -
             return Err("a token limit for the zero address, or two for one token; refused".into());
         }
     }
+    // The totals of the twenty-one-word form (#470), held to the policy's rules: with a
+    // period, since without one each budget is for the mandate's life already; one at
+    // least; none below its budget, a smaller budget being the way to say less; and a
+    // token's or an id's for one with a limit here, once, and not zero
+    if head == U256::from(21 * 32) {
+        if trading.is_none() {
+            return Err("this mandate sets totals over its life and no budget period: each budget is for its whole life already, and the policy does not install it; refused".into());
+        }
+        if totals.is_none() {
+            return Err("policy parameters in the form for totals without one; refused".into());
+        }
+        if totals.native != 0 && U256::from(totals.native) < budget {
+            return Err("the native total of this mandate is below its native budget, and the policy does not install it; refused".into());
+        }
+        for (i, (token, total)) in totals.tokens.iter().enumerate() {
+            let Some(limit) = tokens.iter().find(|t| t.0 == *token) else {
+                return Err(format!("this mandate sets a total for {} and no limit for it, and the policy does not install it; refused", name(*token)));
+            };
+            if *total == 0 || totals.tokens[..i].iter().any(|t| t.0 == *token) {
+                return Err(format!("this mandate sets a total of zero for {}, or two totals for it, and the policy does not install it; refused", name(*token)));
+            }
+            if U256::from(*total) < limit.2 {
+                return Err(format!("the total of {} in this mandate is below its budget, and the policy does not install it; refused", name(*token)));
+            }
+        }
+        for (i, (token, id, total)) in totals.ids.iter().enumerate() {
+            let Some(limit) = ids.iter().find(|l| (l.0, l.1) == (*token, *id)) else {
+                return Err(format!("this mandate sets a total for {} id {id} and no limit for it, and the policy does not install it; refused", name(*token)));
+            };
+            if *total == 0 || totals.ids[..i].iter().any(|t| (t.0, t.1) == (*token, *id)) {
+                return Err(format!("this mandate sets a total of zero for {} id {id}, or two totals for it, and the policy does not install it; refused", name(*token)));
+            }
+            if U256::from(*total) < limit.3 {
+                return Err(format!("the total of {} id {id} in this mandate is below its budget, and the policy does not install it; refused", name(*token)));
+            }
+        }
+    }
     // What the agent must never reach: the account (it could grant itself access or act as
     // root), its EntryPoint (the account's deposit), and the policy beyond its own entries:
     // the two of x402, and `orderRegister` on a policy that holds venues.
@@ -1299,6 +1361,7 @@ pub fn mandate_terms(init: &[u8], place: &MandatePlace, name: &dyn Fn(Address) -
         shapes,
         native_face,
         carry,
+        totals,
     })
 }
 
@@ -1347,11 +1410,16 @@ type CarrySplit = (Vec<u8>, Option<(Address, u8)>, crate::kernel::Carry);
 /// word, and each offset of a dynamic parameter 192 bytes back. The face is
 /// `None` where both its words are zero. `None` where the words are not in
 /// that shape: an address word with high bits, the decimals past a byte, the
-/// epoch past 32 bits, an offset that does not point past the head.
-fn without_carry(init: &[u8]) -> Option<CarrySplit> {
-    if init.len() < 576 {
+/// epoch past 32 bits, an offset that does not point past the head. The
+/// twenty-one-word form likewise, `head` its 672 bytes (#470): its three
+/// words after the eighteen are taken out too, each offset 288 bytes back,
+/// and the totals' lists stay after the twelve's tails, where the decoder of
+/// the twelve does not read.
+fn without_carry(init: &[u8], head: usize) -> Option<CarrySplit> {
+    if init.len() < head {
         return None;
     }
+    let extra = U256::from(head.checked_sub(384)?);
     let decimals = U256::from_be_slice(&init[416..448]);
     let epoch = U256::from_be_slice(&init[544..576]);
     if init[384..396] != [0u8; 12] || decimals > U256::from(u8::MAX) || init[448..460] != [0u8; 12] || epoch > U256::from(u32::MAX) {
@@ -1368,10 +1436,10 @@ fn without_carry(init: &[u8]) -> Option<CarrySplit> {
     let mut twelve = Vec::with_capacity(init.len().checked_sub(192)?);
     for (i, word) in init[..384].chunks(32).enumerate() {
         let w = U256::from_be_slice(word);
-        let w = if crate::kernel::TWELVE_OFFSETS.contains(&i) { w.checked_sub(U256::from(192))? } else { w };
+        let w = if crate::kernel::TWELVE_OFFSETS.contains(&i) { w.checked_sub(extra)? } else { w };
         twelve.extend_from_slice(&w.to_be_bytes::<32>());
     }
-    twelve.extend_from_slice(&init[576..]);
+    twelve.extend_from_slice(&init[head..]);
     Some((twelve, face, predecessor))
 }
 
@@ -1461,7 +1529,12 @@ fn permission_rows(b: &mut Builder<'_>, s: usize, vdata: &[u8], acct: &EnrolledA
             shapes,
             native_face,
             carry,
+            totals,
         } = terms;
+        // an earlier policy refuses the twenty-one-word form at install (#470)
+        if !totals.is_none() && !b.facts.total_policy_modules.contains(&module) {
+            return Err("this mandate sets totals over its life, and the policy module it goes to is not known to take them; refused".into());
+        }
         let (targets, selectors): (Vec<Address>, Vec<FixedBytes<4>>) = allow.into_iter().unzip();
         for (t, sel) in targets.iter().zip(&selectors) {
             // with a judge, a batch is never the agent's own call, and a Safe
@@ -1480,6 +1553,9 @@ fn permission_rows(b: &mut Builder<'_>, s: usize, vdata: &[u8], acct: &EnrolledA
         let native = b.facts.native_symbol().to_string();
         b.row(s, "Max value per operation", format!("{} {native}", format_ether(max_value)));
         b.row(s, "Budget", format!("{} {native}", format_ether(budget)));
+        if totals.native != 0 {
+            b.row(s, "Total", format!("{} {native} over the mandate's whole life, across its periods", format_ether(U256::from(totals.native))));
+        }
         if let Some((face, decimals)) = native_face {
             // One budget: the face's movements count against the native limits.
             // Only the token this build knows as the chain's native face, at its
@@ -1550,11 +1626,20 @@ fn permission_rows(b: &mut Builder<'_>, s: usize, vdata: &[u8], acct: &EnrolledA
             // a rotation off a withdrawn policy is the remedy and is not refused: the screen says
             // whose count the new mandate starts from
             b.withdrawn_met(s, "this mandate continues the counts kept by", c.policy);
+            // a total is of the mandate's life: carried under any period, and from zero after none (#470)
+            if !totals.is_none() {
+                b.row(
+                    s,
+                    "Totals continue",
+                    "each total here starts from what that installation spent of its own total, where it kept one, and from zero where it kept none: what was spent before a total existed is not counted. Where that count is at or above a total here, the mandate installs and refuses every charge to that total",
+                );
+            }
         }
         if let Some((period, _)) = &trading {
             b.row(s, "Budgets renew", period_text(*period));
-            if let Some(bound) = bound_text(b.now.max(after), until, *period) {
-                b.row(s, "At most in all", bound);
+            if let Some((n, bound)) = bound_text(b.now.max(after), until, *period) {
+                let within = total_bounds(b, n, budget, &tokens, &ids, &totals, carry.is_some());
+                b.row(s, "At most in all", format!("{bound}{within}"));
             }
         }
         b.row(s, "Valid from", if after == 0 { "now".to_string() } else { format!("{} UTC ({after})", utc(after)) });
@@ -1581,6 +1666,13 @@ fn permission_rows(b: &mut Builder<'_>, s: usize, vdata: &[u8], acct: &EnrolledA
                 (false, None) => format!(", x402 payments allowed (domain {domain})"),
             };
             b.row(s, "Token cap", format!("{}: {caps}{x402}", b.name(*token)));
+            if let Some((_, total)) = totals.tokens.iter().find(|t| t.0 == *token) {
+                b.row(
+                    s,
+                    "Token total",
+                    format!("{}: {} over the mandate's whole life, across its periods", b.name(*token), b.token_amount(*token, U256::from(*total))),
+                );
+            }
             match payees.iter().find(|p| p.0 == *token) {
                 Some((_, list)) => {
                     for payee in list {
@@ -1622,6 +1714,13 @@ fn permission_rows(b: &mut Builder<'_>, s: usize, vdata: &[u8], acct: &EnrolledA
         // knows no decimals of an id. And no payee list exists for an id.
         for (token, id, max, budget) in &ids {
             b.row(s, "Token id cap", format!("{} id {id}: max {max} per operation, budget {budget} (raw units, unverified decimals)", b.name(*token)));
+            if let Some((_, _, total)) = totals.ids.iter().find(|t| (t.0, t.1) == (*token, *id)) {
+                b.row(
+                    s,
+                    "Token id total",
+                    format!("{} id {id}: {total} over the mandate's whole life, across its periods (raw units, unverified decimals)", b.name(*token)),
+                );
+            }
         }
         let mut id_contracts: Vec<Address> = ids.iter().map(|id| id.0).collect();
         id_contracts.dedup();
@@ -1688,14 +1787,53 @@ fn period_text(period: u32) -> String {
 /// The bound `Valid until` sets on a mandate whose budgets renew: each budget at most once in
 /// each period from `start` (now, or `Valid from` where that is later) to `until`, the first and
 /// the last included. The CLI's `permission spent` and `review` print the same count. `None`
-/// where the budgets do not renew, and each budget is the bound itself.
-fn bound_text(start: u64, until: u64, period: u32) -> Option<String> {
+/// where the budgets do not renew, and each budget is the bound itself. With the count.
+fn bound_text(start: u64, until: u64, period: u32) -> Option<(u64, String)> {
     let p = u64::from(period);
     let n = until.checked_div(p)?.checked_sub(start.checked_div(p)?)?.checked_add(1)?;
-    Some(format!(
-        "each budget above at most {n} times over: {n} periods from {} UTC until Valid until, the first and the last included",
-        utc(start)
+    Some((
+        n,
+        format!("each budget above at most {n} times over: {n} periods from {} UTC until Valid until, the first and the last included", utc(start)),
     ))
+}
+
+/// What the totals add to that bound (#470): for each budget with a total, the smaller of
+/// what is left of the total and `n` budgets. Nothing is spent at approval, so what is left
+/// is the total itself; where the mandate continues an installation, less what that one
+/// spent of its own total, which this one's count starts from (`carried`), and which this
+/// phone cannot read. Empty without a total.
+fn total_bounds(
+    b: &Builder<'_>,
+    n: u64,
+    budget: U256,
+    tokens: &[(Address, U256, U256, B256)],
+    ids: &[(Address, U256, U256, U256)],
+    totals: &crate::kernel::Totals,
+    carried: bool,
+) -> String {
+    if totals.is_none() {
+        return String::new();
+    }
+    // `n` budgets past 256 bits are more than any total
+    let smaller = |budget: Option<U256>, total: u128, amount: &dyn Fn(U256) -> String| match budget.and_then(|v| v.checked_mul(U256::from(n))) {
+        Some(all) if all < U256::from(total) => format!("{} ({n} budgets)", amount(all)),
+        _ => format!("{} (its total)", amount(U256::from(total))),
+    };
+    let mut parts = Vec::new();
+    if totals.native != 0 {
+        let native = b.facts.native_symbol();
+        parts.push(format!("the native budget at most {}", smaller(Some(budget), totals.native, &|v| format!("{} {native}", format_ether(v)))));
+    }
+    for (token, total) in &totals.tokens {
+        let budget = tokens.iter().find(|t| t.0 == *token).map(|t| t.2);
+        parts.push(format!("{} at most {}", b.name(*token), smaller(budget, *total, &|v| b.token_amount(*token, v))));
+    }
+    for (token, id, total) in &totals.ids {
+        let budget = ids.iter().find(|l| (l.0, l.1) == (*token, *id)).map(|l| l.3);
+        parts.push(format!("{} id {id} at most {}", b.name(*token), smaller(budget, *total, &|v| format!("{v} (raw units, unverified decimals)"))));
+    }
+    let carried = if carried { "; each total less what the installation this one continues spent of its own total, which this count starts from" } else { "" };
+    format!(". Where a total is set, the smaller of what is left of it and those budgets: {}{carried}", parts.join("; "))
 }
 
 /// A CoW Swap venue's terms as the phone reads them from the config bytes.
@@ -2552,6 +2690,7 @@ mod tests {
             guardian_policy_modules: vec![],
             face_policy_modules: vec![],
             carry_policy_modules: BTreeMap::new(),
+            total_policy_modules: vec![],
             withdrawn: BTreeMap::new(),
         }
     }

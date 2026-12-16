@@ -854,6 +854,35 @@ are not decoded and fall under the rule below. An external call the core cannot 
   earlier policy, the review refuses the form. A development build knows the local test
   chain's policy without its hash (its code is the CLI's fixtures), and
   its row says the hash was not checked.
+- **A total over the mandate's life (#470).** A mandate whose budgets renew
+  may set, in the twenty-one-word form, a total beside the native budget, a
+  token's or an id's: the most it may move over its whole life, across its
+  periods. The form is the eighteen (the face and the predecessor possibly
+  none, their words zero), then `uint128 native, TokenTotal[] tokens,
+  IdTotal[] ids`, and owner-core writes it only for a mandate with a total
+  (`kernel::permission_data_totaled`); one without keeps the bytes of the
+  earlier forms. The review reads it in its canonical encoding only, and
+  refuses what the policy refuses at install: totals without a budget
+  period, the form without a total, a total below its budget, a total of 0
+  in a list, a token's or an id's total without that token's or id's limit,
+  and a token or an id named twice. It shows a row for each total ("Total",
+  "Token total", "Token id total": the amount over the mandate's whole life,
+  in the token's units where the build knows the token), and "At most in
+  all" adds, for each budget with a total, the smaller of the total and the
+  budgets over the periods left. Where the mandate continues an installation,
+  the bound says that what is left is less what the predecessor spent of
+  its own total, which the phone cannot read, and a row "Totals continue"
+  says that each total starts from that count where the predecessor kept a
+  total and from zero where it kept none, so what was spent before a total
+  existed is not counted; and that where the count is at or above a total
+  here, the mandate installs and refuses every charge to that total
+  (owner-core `tests/totals.rs`). These rows only bound the agent further,
+  so none is emphasised. The policies a build knows to take the form are a
+  table in `facts.rs` (`TOTAL_POLICIES`); no deployed instance is in it
+  yet, so on Base Sepolia, Sepolia and Arc testnet the review refuses the
+  form, saying the policy module is not known to take totals. A
+  development build knows the local test chain's policy, the current
+  source, as taking it.
 - **The guardian (#251, decision 2).** On a policy the build knows to have
   a guardian per mandate, a root operation's `setGuardian(id, guardian)`
   and `pause(account, id, module, paused)` to it are read, in their
