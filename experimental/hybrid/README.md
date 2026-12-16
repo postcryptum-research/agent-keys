@@ -374,9 +374,14 @@ contract code.
 - **Deployed on Arc testnet** on 2026-12-15: the check and the three
   modules over it, each verified on chain to be the build's code
   ([`deployments/`](deployments/README.md#slh-dsa-on-arc-testnet-2026-12-15)).
-- **Not built:** a live account on Arc (so the gas above is not yet a live
-  chain's), and so no end-to-end run of the CLI with it: the CLI's local
-  chain has no such precompile. Not traced under the bundlers' rules
+- **Run live on Arc testnet** on 2026-12-16, with the CLI: an account's
+  owner, recovery and agent moved to pairs of P-256 and SLH-DSA, and the
+  agent paying 0.25 USDC with its pair; on the live chain the owner's move
+  took 1,058,353 gas and the agent's payment 574,246 (operations' gas); the
+  agent's P-256 key alone, or with another SLH-DSA key, is refused
+  ([`deployments/`](deployments/README.md#the-slh-dsa-live-run-on-arc-testnet-2026-12-16)).
+- **Not built:** an end-to-end run of the CLI with it in the tests: the
+  CLI's local chain has no such precompile. Not traced under the bundlers' rules
   either: the rule checker's local chain has no such precompile. On Arc the
   precompile's address holds one byte of code, so a tracer sees a contract
   with code there, not an empty account `[V cast code on Arc testnet]`.

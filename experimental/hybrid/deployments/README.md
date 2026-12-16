@@ -341,4 +341,66 @@ What was checked on chain `[V 2026-12-15, over https://rpc.testnet.arc.io]`:
   signer's signature from the tests' files (`test/vectors/slhdsa`, the key
   `alice`) and refuses it for another hash.
 
-No account uses them yet.
+One account uses them: [the live run below](#the-slh-dsa-live-run-on-arc-testnet-2026-12-16).
+
+## The SLH-DSA live run on Arc testnet, 2026-12-16
+
+An account created as the project creates accounts today, then its owner,
+its recovery and its agent each moved to a pair of a P-256 key and an
+SLH-DSA key, the second checked by Arc's own precompile through the modules
+above. The agent then paid with its pair. From 01:47:37 to 01:48:44 UTC
+(blocks 77555636 to 77555770), with the CLI built from `master` at
+`75b57a0afa237fd15ed6b848efe99c26ef618395` with the features
+`secure-enclave,hybrid-experimental` and no software keys. Each operation
+went to the EntryPoint in a transaction of the gas wallet
+`0x52370eE170c0E2767B32687166791973a0dE7966`, with no bundler; the account
+paid each operation's gas in USDC. Rehearsed first, end to end with
+software keys, on a fork of Arc testnet under Arc Foundry's node, which has
+the precompile.
+
+- **The account:** [`0xCb0d8260D4F1C2B7b12A90f69228128E3640D90A`](https://explorer.testnet.arc.io/address/0xCb0d8260D4F1C2B7b12A90f69228128E3640D90A).
+- **Its keys:** the P-256 owner, agent and recovery keys in one Secure
+  Enclave, as in the run of 2026-12-07; three SLH-DSA seeds, each sealed to
+  it (`key second --scheme slhdsa`) and opened for each signature `[V
+  2026-12-16: run on an Apple M1, macOS 27.2.1]`. The Secure Enclave does
+  not sign SLH-DSA.
+
+| Step | Signed by | Transaction | Gas of the transaction | Gas of the operation | USDC the operation cost |
+|---|---|---|---|---|---|
+| the account funded with 3 USDC, Arc's gas token | the gas wallet | [`0xa8321d599038801f04778ab509af43c683d1c21f8595230a51fe637ffd2d8caa`](https://explorer.testnet.arc.io/tx/0xa8321d599038801f04778ab509af43c683d1c21f8595230a51fe637ffd2d8caa) | 21,000 |  |  |
+| `demo`: the account created by the agent's first operation, as today | the agent's P-256 key | [`0xdc4f13501f78c6a46a198c2267756c326e4cefd76f463e0fc652c5315714d725`](https://explorer.testnet.arc.io/tx/0xdc4f13501f78c6a46a198c2267756c326e4cefd76f463e0fc652c5315714d725) | 871,151 | 938,572 | 0.495423 |
+| `owner add-recovery`: the P-256 recovery, as today | the owner's P-256 key | [`0x53013e343e7a04e7d700eef2600da0f18ac3d45bfd58edb5a09862de9896c45e`](https://explorer.testnet.arc.io/tx/0x53013e343e7a04e7d700eef2600da0f18ac3d45bfd58edb5a09862de9896c45e) | 247,489 | 303,603 | 0.178397 |
+| `owner hybrid`: the owner's and the recovery's keys moved to pairs, each second key having signed its module's install digest | the owner's P-256 key, its last operation alone | [`0xc6e53ff7cd6d2c6fcf0a675019d9461c3592a71ff58cd0c04f1a7fa333a80138`](https://explorer.testnet.arc.io/tx/0xc6e53ff7cd6d2c6fcf0a675019d9461c3592a71ff58cd0c04f1a7fa333a80138) | 1,191,219 | 1,058,353 | 0.288401 |
+| `permission rotate`: the payments mandate `0x74657331` moved to `0x68796231` on the agent's pair, its spent amounts carried over | the owner's pair | [`0x61563dc29cbe8e314b756e707adca90344a60deaae15dd2a2bd9441d6a1b9bee`](https://explorer.testnet.arc.io/tx/0x61563dc29cbe8e314b756e707adca90344a60deaae15dd2a2bd9441d6a1b9bee) | 1,463,069 | 1,326,213 | 0.799972 |
+| `op send`: the agent pays 0.25 USDC to the listed payee `0x52370eE170c0E2767B32687166791973a0dE7966` | the agent's pair | [`0xe153f216a234f62137bf97322e4bc08cf80b9f6b1d6dcf1643ef74b43d3d37c5`](https://explorer.testnet.arc.io/tx/0xe153f216a234f62137bf97322e4bc08cf80b9f6b1d6dcf1643ef74b43d3d37c5) | 634,746 | 574,246 | 0.171412 |
+
+What was checked on chain `[V 2026-12-16, over https://rpc.testnet.arc.io]`:
+
+- every transaction succeeded, sent by the gas wallet, and each
+  operation's `UserOperationEvent` says success; the gas and cost of each
+  operation above are that event's;
+- **the account's root** is `HybridValidator` over SLH-DSA,
+  `0x5b03476a21e9c7cEB8dB1Bd9F24664e480FDcc43`; the recovery pair
+  `0xC4b5E3Ab63DaF627E40D8c68f1eF05cFaBA4929f` is installed and may take
+  root; the P-256 recovery `0xb7a06e6c7B5cC9852578EF89f38d161C31218047` is
+  uninstalled;
+- **the agent's mandate** `0x68796231` has the signer
+  `0x04A0afD079F14D539B17253Ea93563934A024165` and the policy
+  `0xA093527dD217A4BA397D611F3c3F161358fEEC9c`; `0x74657331` is gone;
+- **the payment:** a USDC `Transfer` of 250,000 (0.25 USDC) from the
+  account to the payee; the calldata of each transaction carries its
+  signatures: 8,932 bytes for the agent's payment (one SLH-DSA signature
+  is 7,856), 20,004 for `owner hybrid` and 19,908 for the rotation;
+- **the money adds up:** of the 3 USDC, 0.25 went to the payee and
+  1.933605 to the five operations' gas; the account holds 0.463195 and its
+  deposit at the EntryPoint 0.353199. The mandate's native budget counts
+  1.5934855369114 USDC spent: what the agent's two operations could have
+  cost in gas at most, as the budget counts it (`docs/AGENT_CONFIG.md`,
+  `budget`), not what they cost.
+
+**What the account refuses,** on a fork of Arc testnet at block 77556018,
+under Arc Foundry's node, with the same keys and the CLI above: the agent's
+payment with its P-256 key alone, and with its P-256 key and another
+SLH-DSA key (the owner's), are each refused by the EntryPoint with `AA24`
+(signature error); the same payment with the agent's pair is included
+there, block 77556019 `[V 2026-12-16]`.

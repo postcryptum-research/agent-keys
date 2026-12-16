@@ -18,6 +18,7 @@ Test networks only: nothing here is on a mainnet, and nothing is audited
 | **Paymaster** (gas in USDC where gas is not USDC) | with `GAS_TOKEN_PAYMASTER` set, the agent's operations go with Circle's paymaster, which takes USDC from the account through an allowance the owner gave ([`FAQ.md`](FAQ.md)). No permit is sent: the agent's key cannot sign one, so the owner's allowance is all the paymaster can take, and the mandate's native budget is not touched | [V] Base Sepolia, 2026-11-27: the owner's approval of 5 USDC to the paymaster `0x31BE08D380A21fc740883c0BC434FcFc88740b58` in [`0x9a9a97137d7322590db081e1437880f9019757a7cabf4de27b6973a537fd7f60`](https://sepolia.basescan.org/tx/0x9a9a97137d7322590db081e1437880f9019757a7cabf4de27b6973a537fd7f60); then an agent's operation delivered by a bundler paid 0.006296 USDC for gas and no ETH: [`0x3d7ba1d1bbe8d28f836bd7836ce84ebab457075f6a2704e19faf3193576cae70`](https://sepolia.basescan.org/tx/0x3d7ba1d1bbe8d28f836bd7836ce84ebab457075f6a2704e19faf3193576cae70). For EntryPoint v0.7, which these accounts use, Circle lists its paymaster on Base and Arbitrum and their test networks. The owner's allowance is outside the mandate's limits, and an agent that sets its own fee and bundles its own operations can take it as the bundler's refund in a few operations ([`FAQ.md`](FAQ.md#do-i-need-a-bundler-or-a-gas-wallet)). The CLI's path has these manual runs and no automated test yet ([#291](https://github.com/postcryptum-research/agent-keys/issues/291)) |
 | **EURC**, **cirBTC** (Arc testnet) | a mandate's limits hold any ERC-20: a limit per operation and per period and a payee list for each. The phone names both there: EURC `0x89B50855Aa3bE2F677cD6303Cec089B5F319D72a` (6 decimals) and cirBTC `0xf0C4a4CE82A5746AbAAd9425360Ab04fbBA432BF` (8 decimals), each with the signing domain its name and version give | [V] Arc testnet, 2026-11-27: 0.5 EURC to the listed payee in [`0x25393df680297f3fe5969d2523a0d5eaedf4b4d3f5c25cf5b47de17ecd1487d1`](https://explorer.testnet.arc.io/tx/0x25393df680297f3fe5969d2523a0d5eaedf4b4d3f5c25cf5b47de17ecd1487d1), 0.00005 cirBTC in [`0xe2ffbf8c8640f2a69b35d4b822d50df2d9999db4edf1bc6cfd7f3e03db42c618`](https://explorer.testnet.arc.io/tx/0xe2ffbf8c8640f2a69b35d4b822d50df2d9999db4edf1bc6cfd7f3e03db42c618); EURC to an address that is not its payee was refused. Both again on 2026-12-15 ([below](#runs-on-arc-testnet-2026-12-15)) |
 | **x402 Facilitator Service** | Circle's hosted x402 facilitator is the seller's side of a payment: it verifies the buyer's EIP-3009 authorization and settles it through its own relayer. The account is the buyer: it registers the authorization under the mandate and vouches for it by ERC-1271 | [V] Arc testnet, 2026-11-27, with a seller of our own in the facilitator's keyless trial: the authorization of 0.01 USDC registered in [`0x1a634ce402cbeda626bd540781559cc493f85c20669ccddc90f98bd71e5247ef`](https://explorer.testnet.arc.io/tx/0x1a634ce402cbeda626bd540781559cc493f85c20669ccddc90f98bd71e5247ef); `/verify` answered valid with the account as payer; `/settle` settled it in [`0xbd8a9bdd9ae9e2fa44a1b8b82113d6e9afb8a8936b1b2de25fa5e210b5b5a987`](https://explorer.testnet.arc.io/tx/0xbd8a9bdd9ae9e2fa44a1b8b82113d6e9afb8a8936b1b2de25fa5e210b5b5a987), sent by Circle's relayer. Again on 2026-12-15 ([below](#runs-on-arc-testnet-2026-12-15)) |
+| **Arc's SLH-DSA precompile** (Arc testnet), `0x1800000000000000000000000000000000000004` | in the post-quantum experiment, a second key beside each P-256 key: the owner's, the recovery's and the agent's operations carry both signatures, and the account checks the SLH-DSA one through the precompile (`SlhDsaArcCheck`, about 230,000 gas a signature). Outside the regular builds of the tools | [V] an account moved to such pairs and its agent paying 0.25 USDC with both signatures, live on 2026-12-16 ([below](#slh-dsa-through-arcs-own-precompile-2026-12-16)) |
 
 **On Arc, USDC is one balance behind two doors.** [V, read from Arc testnet
 on 2026-11-27] As the native token it has 18 decimals: value sent and gas
@@ -200,6 +201,26 @@ transfer was read afterwards, the same day.
 | The hybrid account `0xAB002fbec211F6D91a51Dc5C296908E9c97CB167`: the agent pays 0.01 USDC to the listed payee with both signatures, P-256 and ML-DSA-65, each made by the Secure Enclave | [`0x0285ccddf242ac7b83775397b1b17a818157911312f67e16a488024c3b76d5af`](https://explorer.testnet.arc.io/tx/0x0285ccddf242ac7b83775397b1b17a818157911312f67e16a488024c3b76d5af) |
 | Its 0.01 USDC to an address the payee list does not hold is refused in validation (`AA23` with `PolicyFailed(0)`), and nothing was sent: the agent key's next nonce is still the refused operation's | none |
 | The owner installs the payments mandate again in place (`0x61726337` rotated onto itself), its spent amounts carried over. The phone's review showed the three calls, the caps and payees for USDC, EURC and cirBTC, and the one-budget note | [`0xcb51dabcac51479c6d65c672f9d506641221ddc22b88f1d982d40a2c856dd92c`](https://explorer.testnet.arc.io/tx/0xcb51dabcac51479c6d65c672f9d506641221ddc22b88f1d982d40a2c856dd92c) |
+
+## SLH-DSA through Arc's own precompile, 2026-12-16
+
+[V] Arc verifies SLH-DSA, the NIST hash-based signature, in a precompile of
+its own, and Circle advises pairing it with a classical signature. The
+experiment does that: an account created as the project creates accounts
+today, its owner, recovery and agent each moved to a pair of a P-256 key in
+the Secure Enclave and an SLH-DSA key, the second checked by Arc's
+precompile. The CLI built from `master` at
+`75b57a0afa237fd15ed6b848efe99c26ef618395`; the agent's payment cost the
+account 0.171412 USDC of gas. Every transaction, its gas and what was
+checked on chain, and what the account refuses:
+[`experimental/hybrid/deployments/`](../experimental/hybrid/deployments/README.md#the-slh-dsa-live-run-on-arc-testnet-2026-12-16).
+It is an experiment, outside the regular builds of the tools.
+
+| Step | Transaction |
+|---|---|
+| The owner's and the recovery key moved to P-256 and SLH-DSA pairs, in one owner operation | [`0xc6e53ff7cd6d2c6fcf0a675019d9461c3592a71ff58cd0c04f1a7fa333a80138`](https://explorer.testnet.arc.io/tx/0xc6e53ff7cd6d2c6fcf0a675019d9461c3592a71ff58cd0c04f1a7fa333a80138) |
+| The payments mandate moved to the agent's pair, signed by the owner's pair | [`0x61563dc29cbe8e314b756e707adca90344a60deaae15dd2a2bd9441d6a1b9bee`](https://explorer.testnet.arc.io/tx/0x61563dc29cbe8e314b756e707adca90344a60deaae15dd2a2bd9441d6a1b9bee) |
+| The agent pays 0.25 USDC to the listed payee with both signatures, the account paying its gas in USDC | [`0xe153f216a234f62137bf97322e4bc08cf80b9f6b1d6dcf1643ef74b43d3d37c5`](https://explorer.testnet.arc.io/tx/0xe153f216a234f62137bf97322e4bc08cf80b9f6b1d6dcf1643ef74b43d3d37c5) |
 
 ## Could be added
 
