@@ -330,6 +330,9 @@ impl Review {
 
 struct Builder<'a> {
     facts: &'a Facts,
+    /// The phone's clock when the request was opened: where the bound of a mandate whose
+    /// budgets renew starts counting.
+    now: u64,
     pins: &'a BTreeMap<Address, String>,
     /// From the laptop, unverified until matched to a hash in a mandate.
     venue_configs: &'a [Bytes],
@@ -472,6 +475,7 @@ fn open_with(
     }
     let mut b = Builder {
         facts,
+        now,
         pins: &acct.pins,
         venue_configs: &req.laptop.venue_configs,
         sections: Vec::new(),
@@ -1549,6 +1553,9 @@ fn permission_rows(b: &mut Builder<'_>, s: usize, vdata: &[u8], acct: &EnrolledA
         }
         if let Some((period, _)) = &trading {
             b.row(s, "Budgets renew", period_text(*period));
+            if let Some(bound) = bound_text(b.now.max(after), until, *period) {
+                b.row(s, "At most in all", bound);
+            }
         }
         b.row(s, "Valid from", if after == 0 { "now".to_string() } else { format!("{} UTC ({after})", utc(after)) });
         b.row(s, "Valid until", format!("{} UTC ({until})", utc(until)));
@@ -1676,6 +1683,19 @@ fn period_text(period: u32) -> String {
         p => format!("every {p} seconds, counted from 1970-01-01 00:00 UTC"),
     };
     format!("{every}. Each budget above is per period; across a renewal up to twice a budget can be spent in a short time, and no more: a payment or an order the agent registers ends with its period")
+}
+
+/// The bound `Valid until` sets on a mandate whose budgets renew: each budget at most once in
+/// each period from `start` (now, or `Valid from` where that is later) to `until`, the first and
+/// the last included. The CLI's `permission spent` and `review` print the same count. `None`
+/// where the budgets do not renew, and each budget is the bound itself.
+fn bound_text(start: u64, until: u64, period: u32) -> Option<String> {
+    let p = u64::from(period);
+    let n = until.checked_div(p)?.checked_sub(start.checked_div(p)?)?.checked_add(1)?;
+    Some(format!(
+        "each budget above at most {n} times over: {n} periods from {} UTC until Valid until, the first and the last included",
+        utc(start)
+    ))
 }
 
 /// A CoW Swap venue's terms as the phone reads them from the config bytes.
@@ -2798,8 +2818,9 @@ mod tests {
         assert!(rows.iter().any(|(l, v, bold)| l == "Token id payee" && v.contains("an id has no payee list") && *bold), "{rows:?}");
         // approve is charged to the id's limit here: not an open grant
         assert!(!rows.iter().any(|(l, _, _)| l == "Operator grant"), "{rows:?}");
-        // without a period nothing renews
+        // without a period nothing renews, and each budget is the bound itself
         assert!(!rows.iter().any(|(l, _, _)| l == "Budgets renew"), "{rows:?}");
+        assert!(!rows.iter().any(|(l, _, _)| l == "At most in all"), "{rows:?}");
         // with one, the row is there
         let r = open_trading(&params(all.clone()), &kernel::Trading { period: 86_400, ..seven.clone() }, vec![], &f);
         assert!(r.sections.iter().flat_map(|s| &s.rows).any(|r| r.label == "Budgets renew"), "{:?}", r.verdict);
@@ -3528,6 +3549,9 @@ mod tests {
         assert!(t.contains(&format!("Tokens are taken by: {} — CoW Swap vault relayer (verified in this build)", RELAYER.to_checksum(None))), "{t}");
         assert!(t.contains("Budgets renew: every day, from 00:00 UTC"), "{t}");
         assert!(t.contains("up to twice a budget can be spent in a short time"), "{t}");
+        // what Valid until bounds: a day's periods from now (1_800_000_000, in period 20833) to
+        // NOW + 30 days (period 20863), both included
+        assert!(t.contains(&format!("At most in all: each budget above at most 31 times over: 31 periods from {} UTC until Valid until", utc(NOW))), "{t}");
         assert!(t.contains("max 200 USDC per operation, budget 1000 USDC"), "{t}");
         assert!(t.contains("orderRegister (0x27ddae76)"), "{t}");
         // the order of the venue's lines: where the proceeds go comes before what may be sold
@@ -3537,7 +3561,12 @@ mod tests {
         let r = open_trading(&trading_params(), &kernel::Trading { period: 3_600, venues: vec![], ids: vec![] }, vec![], &trading_facts());
         assert_eq!(r.verdict, Verdict::Sign, "{}", r.text());
         assert!(r.text().contains("Budgets renew: every hour"), "{}", r.text());
+        assert!(r.text().contains("each budget above at most 721 times over: 721 periods"), "{}", r.text());
         assert!(!r.text().contains("Trading on"));
+        // a mandate valid only from 10 days on counts from there: periods 20843 to 20863
+        let later = kernel::PolicyParams { valid_after: NOW + 10 * 86_400, ..trading_params() };
+        let r = open_trading(&later, &kernel::Trading { period: 86_400, venues: vec![], ids: vec![] }, vec![], &trading_facts());
+        assert!(r.text().contains(&format!("at most 21 times over: 21 periods from {} UTC", utc(NOW + 10 * 86_400))), "{}", r.text());
 
         // appData the build cannot read is shown as that, with a warning
         let odd = kernel::cow_config(B256::repeat_byte(7), 1800, &[(USD, WETH, U256::from(1), U256::from(1))]);

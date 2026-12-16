@@ -1,8 +1,8 @@
 # The MCP server
 
 *Designed 2026-12-01 (UTC), with the review's answers folded in below; built 2026-12-07 (UTC): the
-`mcp` command, its five tools and its test. Not done yet: the bundles, the registry entry, an npm package
-and the signing certificate ([Not done yet](#not-done-yet)).*
+`mcp` command, its five tools and its test; listed in the MCP Registry since 2026-12-11 (UTC). Not done yet:
+the bundles, an npm package and the signing certificate ([Not done yet](#not-done-yet)).*
 
 An AI agent's framework finds tools as MCP servers more than as command lines. This page says how
 `agent-signer` serves the agent's own tools over MCP: which tools, what it never offers, how a client
@@ -192,6 +192,18 @@ install link for VS Code (`vscode:mcp/by-name/io.github.postcryptum-research/age
 **Not a channel:** a container image. The server must reach the machine's chip, which a container does not.
 Directories that refuse software moving crypto assets are not a channel either.
 
+**Other catalogues**, as read on 2026-12-16 (UTC):
+
+- **PulseMCP** takes no new servers for now, and says it picks them up from the MCP Registry when it reopens
+  `[V https://www.pulsemcp.com/submit, last updated 2026-09-03]`.
+- **Glama** shows a server in its search once it has built it in a container in its own sandbox and listed
+  its tools `[V https://glama.ai/mcp/methodology]`. A container cannot reach the chip (above), so a build
+  there would answer `tools/list` and sign nothing: a listing for discovery only. Not listed.
+- **Smithery** stopped its connection services on 2026-10-31 and keeps a curated directory with no way to
+  submit `[V https://smithery.ai/future]`.
+- **Docker's MCP Catalog** runs servers as containers, and the repository it took submissions through has
+  been archived since 2026-12-16 `[V github.com/docker/mcp-registry, read-only]`.
+
 ## Transport
 
 stdio only, no listening port. A local HTTP server for MCP is the class with the security record (DNS
@@ -253,7 +265,6 @@ with the timeout.
 ## Not done yet
 
 - **The bundles**: an `.mcpb` per platform, built by a release workflow from a release tag.
-- **The registry entry**: the `server.json` and its publication by an owner of the organisation.
 - **npm**: not in this step (decided in review, below).
 - **The signing certificate** for the bundles: the owner's decision (below).
 - **The trading tools**: the second step, above.
