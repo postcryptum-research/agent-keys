@@ -286,11 +286,20 @@ fn what_the_policy_refuses_the_review_refuses() {
     no(&daily(), Totals { tokens: vec![(USD, 9_999_999)], ..all() }, "is below its budget");
     no(&daily(), Totals { ids: vec![(POOL, U256::from(7), 7)], ..all() }, "id 7 in this mandate is below its budget");
     shown(&open_install(totaled(&daily(), None, &Totals { native: 10u128.pow(17), tokens: vec![(USD, 10_000_000)], ids: vec![(POOL, U256::from(7), 8)] }), &f));
-    // a total of zero in a list
+    // a total of zero in a list, also where the budget is zero and no total is below it
     no(&daily(), Totals { tokens: vec![(USD, 0)], ..all() }, "a total of zero for");
     no(&daily(), Totals { ids: vec![(POOL, U256::from(7), 0)], ..all() }, "a total of zero for 0x9000000000000000000000000000000000000009 id 7");
+    let nothing = PolicyParams { tokens: vec![(USD, 0, 0, B256::ZERO)], ..params() };
+    let none_a_day = Trading { ids: vec![(POOL, U256::from(7), 0, 0)], ..daily() };
+    for (totals, why) in [
+        (Totals { tokens: vec![(USD, 0)], ..all() }, "a total of zero for 0x7000000000000000000000000000000000000007"),
+        (Totals { ids: vec![(POOL, U256::from(7), 0)], ..all() }, "a total of zero for 0x9000000000000000000000000000000000000009 id 7"),
+    ] {
+        let pdata = kernel::permission_data_totaled(POLICY, &nothing, &none_a_day, &[], None, None, &totals, SIGNER, &key(2));
+        refused(&open_install(pdata, &f), why);
+    }
     // a total for a token or an id without its limit
-    no(&daily(), Totals { tokens: vec![(WETH, 100)], ..all() }, "sets a total for 0x8000000000000000000000000000000000000008 and no limit for it");
+    no(&daily(), Totals { tokens: vec![(WETH, 100_000_000)], ..all() }, "sets a total for 0x8000000000000000000000000000000000000008 and no limit for it");
     no(&daily(), Totals { ids: vec![(POOL, U256::from(8), 100)], ..all() }, "id 8 and no limit for it");
     no(&daily(), Totals { ids: vec![(USD, U256::from(7), 100)], ..all() }, "id 7 and no limit for it");
     // a token or an id named twice
