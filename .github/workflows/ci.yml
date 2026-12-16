@@ -97,6 +97,19 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
         run: scripts/source-record.sh "origin/$BASE_REF"
 
+  # A release's tag is declared by docs/releases/<tag>.md and placed by the
+  # release workflow on the merge; here the declaration is checked, and the
+  # script's own cases run (docs/RELEASES.md).
+  release-tag:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: scripts/release-tag-test.sh
+      - run: scripts/release-tag.sh        # "tag=<tag> commit=<commit>" if merging this tree would place one
+
   rust:
     runs-on: ubuntu-latest
     env:

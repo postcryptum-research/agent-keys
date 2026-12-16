@@ -58,14 +58,27 @@ it saves.
   opens a pull request with its notes (`docs/releases/<tag>.md`: the tagged
   commit, the table of the parts' numbers, the deployments) and the
   release's section of [`CHANGELOG.md`](../CHANGELOG.md), and the other
-  account merges it. The merge is the agreement to the tag,
-  and the tag is put on the commit the notes name only after it. A
-  disagreement about a tag is settled as any other, in that pull request.
+  account merges it. The merge is the agreement to the tag, and the tag is
+  placed by CI, not by hand: the file's name is the tag, the notes say
+  which commit it goes on, in the line ``**The tag** `<tag>` is on `<the commit, all 40
+  characters>` ``, and the workflow `release`, on the
+  merge to `master`, puts an annotated tag on that commit, pushes it and
+  creates the entry on the repository's
+  [Releases page](https://github.com/postcryptum-research/agent-keys/releases)
+  from the notes, marked a pre-release for a `-pre.N` tag
+  (`scripts/release-tag.sh`; CI runs its check and its cases,
+  `scripts/release-tag-test.sh`, on every pull request). The script refuses
+  a file not named for a tag, notes that name no commit or a commit the
+  merge does not descend from, and two new tags in one merge; a placed tag
+  is never moved. A disagreement about a tag is settled as any other, in
+  that pull request. The two tags before this rule (`v0.1.0-pre.2`,
+  `v0.1.0-pre.3`) were put by hand and got their entries by hand when this rule landed.
 - **No tag between full audits.** The instances on the test networks stay named by their date and commit
   ([`DEPLOYMENTS.md`](DEPLOYMENTS.md)).
-- **What a release is:** the tag; the table of the parts' numbers; the deployments it works against, by the
-  commits `DEPLOYMENTS.md` names; its notes; and its section of the changelog, which says what changed
-  ([below](#the-changelog)). No built binaries: no distribution build exists yet.
+- **What a release is:** the tag; its entry on the Releases page; the table of the parts' numbers; the
+  deployments it works against, by the commits `DEPLOYMENTS.md` names; its notes; and its section of the
+  changelog, which says what changed ([below](#the-changelog)). No built binaries: no distribution build
+  exists yet, and the entry carries none.
 - **What a user is told:** that the release was audited internally and not externally, with the report's
   place in `audits/`, and that the project runs on test networks.
 - **Experiments** (`experimental/`) are in the tree and outside what a release claims, and outside a full
