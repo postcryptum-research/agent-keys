@@ -81,7 +81,7 @@
 <text x="755" y="473" font-size="15" fill="#047857" font-weight="500">The chip signs. The key never leaves it.</text>
 <circle cx="655" cy="532" r="11" fill="#047857" fill-opacity="0.13"></circle>
 <use href="#i-check" x="648" y="525" width="14" height="14" stroke="#047857" stroke-width="2.6"></use>
-<text x="675" y="537" font-size="17" fill="#334155">No key file exists — nothing to read or copy</text>
+<text x="675" y="537" font-size="17" fill="#334155">No agent key file — nothing to read or copy</text>
 <circle cx="655" cy="566" r="11" fill="#047857" fill-opacity="0.13"></circle>
 <use href="#i-check" x="648" y="559" width="14" height="14" stroke="#047857" stroke-width="2.6"></use>
 <text x="675" y="571" font-size="17" fill="#334155">Every action is checked on-chain against</text>
@@ -147,7 +147,7 @@
 <text x="368" y="1077" font-size="16" fill="#0F172A" font-weight="600">Max per action</text>
 <rect x="70" y="1105" width="235" height="44" rx="22" fill="#B45309" fill-opacity="0.09" stroke="#B45309" stroke-opacity="0.3"></rect>
 <use href="#i-account" x="86" y="1116" width="22" height="22" stroke="#B45309" stroke-width="2"></use>
-<text x="118" y="1133" font-size="16" fill="#0F172A" font-weight="600">Total budget</text>
+<text x="118" y="1133" font-size="16" fill="#0F172A" font-weight="600">Budget</text>
 <rect x="320" y="1105" width="235" height="44" rx="22" fill="#B45309" fill-opacity="0.09" stroke="#B45309" stroke-opacity="0.3"></rect>
 <use href="#i-clock" x="336" y="1116" width="22" height="22" stroke="#B45309" stroke-width="2"></use>
 <text x="368" y="1133" font-size="16" fill="#0F172A" font-weight="600">Time window</text>

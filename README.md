@@ -23,7 +23,7 @@ enforced on chain, so whoever steers it can go no further.
 
 ## What you get
 
-- **No key file.** The agent's key is generated inside a TPM 2.0, an Apple Secure Enclave or a TROPIC01. It
+- **No agent key file.** The agent's key is generated inside a TPM 2.0, an Apple Secure Enclave or a TROPIC01. It
   cannot be read or copied: not by malware, not by you.
 - **Limits the chain enforces.** The owner sets a mandate: which contracts and functions, how much per action,
   a budget, a time window, token limits. Anything else is refused on chain, whatever the agent is told to do.

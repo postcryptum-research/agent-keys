@@ -62,7 +62,7 @@ Therefore the **smart account's policy is the containment boundary**:
 | Control | Enforced by | Protects against |
 |---|---|---|
 | Key cannot be copied or extracted | TPM / Secure Enclave | key theft, impersonating the agent from another machine |
-| Per-operation value cap and a total budget per permission (time-windowed permissions make a schedule) | account policy module | a compromised host draining the account |
+| Per-operation value cap and a budget per permission, in all or per period (time-windowed permissions make a schedule) | account policy module | a compromised host draining the account |
 | Target contract / selector allow-list | account policy module | the agent acting outside its mandate |
 | Session keys with TTL and budget | Kernel permission (`P256Signer` + `AgentPolicy`) | the agent holding root authority at all times |
 | Rotation / revocation under a separate factor | account root path | losing control when a host is retired or breached |
