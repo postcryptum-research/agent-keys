@@ -318,6 +318,18 @@ named `[V a_revoked_permission_is_added_again_not_rotated]`.
 The revoke takes effect in its block, including for x402 payments the agent
 had already signed: none of them can settle any more.
 
+### A mandate is public on chain. Isn't that a map for an attacker?
+
+Yes: whoever probes the agent can read what it may do. The limits are on
+chain because a check inside the signer runs on the machine an attacker
+reaches, and the account's check does not; the same openness lets anyone
+check what an agent may do. The cost is kept down by keeping the mandate no
+wider than what the agent does: `permission review` shows what the agent
+never used under it and writes a narrower config, installed in place with
+what was spent kept. How to choose the window, the budget and the payee
+lists, and how to be told before a budget runs out:
+[`AGENT_CONFIG.md`](AGENT_CONFIG.md#choosing-the-window-and-the-budget).
+
 ### Realistic failures — what breaks, and what happens then?
 
 The common ones, roughly from most to least likely:

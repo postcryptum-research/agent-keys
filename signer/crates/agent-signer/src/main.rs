@@ -11,6 +11,7 @@ mod mcp;
 mod phone;
 mod possession;
 mod order;
+mod review;
 mod x402;
 
 use std::path::{Path, PathBuf};
@@ -371,6 +372,42 @@ enum PermissionCmd {
         /// state, which is where the install's block is found without this.
         #[arg(long, requires = "installed")]
         from_block: Option<u64>,
+    },
+    /// Put the mandate on chain beside what the agent did under it since its
+    /// last install (read-only): each allow entry, token, payee and venue
+    /// marked used, with how often and when last, or UNUSED; the most a
+    /// token moved in one operation and in one window, against its cap and
+    /// budget. An entry nobody uses is still readable by anyone probing the
+    /// agent: `--out` writes the config without what was unused, to install
+    /// in place with `permission rotate --old-id <the same id>`.
+    Review {
+        #[command(flatten)]
+        agent: AgentArgs,
+        /// Look for the install in the policy's logs from this block on, as
+        /// `permission show --installed --from-block` does.
+        #[arg(long)]
+        from_block: Option<u64>,
+        /// Write the config without the unused entries, payees, venues and
+        /// tokens to this new file (never over one). Caps, budgets and the
+        /// window are kept; the config must be the mandate on chain.
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// With `--out`: close a token's open payee list (`"anyone"`) to the
+        /// addresses it went to. An agent that pays addresses it has not paid
+        /// before (new x402 sellers) needs the list open.
+        #[arg(long, requires = "out")]
+        close_payees: bool,
+    },
+    /// How much of each budget the current window has used (read-only): the
+    /// native budget and each token's, with the share spent. For a script
+    /// that tells the owner before a budget runs out.
+    Spent {
+        #[command(flatten)]
+        agent: AgentArgs,
+        /// Exit with 2 when a budget's share spent is at or over this
+        /// percentage (1 to 100); an error is 1 either way.
+        #[arg(long, value_parser = clap::value_parser!(u8).range(1..=100))]
+        alert_at: Option<u8>,
     },
     /// Install the permission the config describes alongside the existing
     /// ones — e.g. one window of a schedule (`policy.validAfter` …
@@ -1940,6 +1977,22 @@ async fn run() -> Result<()> {
                 if check && differ > 0 {
                     eprintln!("check:          {differ} line(s) where the chain is not as the config says");
                     std::process::exit(2);
+                }
+            }
+            PermissionCmd::Review { agent, from_block, out, close_payees } => {
+                let s = session(&agent).await?;
+                print!("{}", s.review_text(from_block, &agent.agent, out.as_deref(), close_payees).await?);
+            }
+            PermissionCmd::Spent { agent, alert_at } => {
+                let s = session(&agent).await?;
+                let (text, most) = s.spent_text().await?;
+                print!("{text}");
+                // for a script: 2 says a budget's share is at or over the line, where an error is 1
+                if let Some(at) = alert_at {
+                    if most >= alloy::primitives::U256::from(at) {
+                        eprintln!("alert:          a budget is {most}% spent, at or over {at}%");
+                        std::process::exit(2);
+                    }
                 }
             }
             PermissionCmd::Add { agent, sponsored, dry_run } => {

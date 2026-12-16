@@ -1,0 +1,726 @@
+//! `permission review` and `permission spent`: a mandate beside what its
+//! agent did under it.
+//!
+//! A mandate is public on chain. Whatever it allows and the agent never does
+//! is readable by anyone probing the agent, and of no use to the owner: the
+//! gap between the two is attack surface. The review reads the agent's
+//! operations under the permission since its last install (the EntryPoint's
+//! `UserOperationEvent`s and the transactions that carried them, the calls
+//! inside a Safe transaction as the judge the mandate pinned reads them) and
+//! says, entry by entry, what was used and what was not. With `--out` it
+//! writes the config without what was not, for the owner to install in place
+//! with `permission rotate --old-id <the same id>`. Nothing is signed or sent.
+//!
+//! `permission spent` says how much of each budget the current window has
+//! used, for a script that tells the owner before a budget runs out: the
+//! window the owner sets is worth as much as the time it takes to notice.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fmt::Write as _;
+use std::path::Path;
+
+use alloy::consensus::Transaction as _;
+use alloy::primitives::{Address, Bytes, FixedBytes, B256, U256};
+use alloy::providers::Provider;
+use alloy::sol_types::{SolCall, SolEvent};
+use anyhow::{bail, Context, Result};
+
+use crate::abi::{IAgentPolicyCarry, IAgentPolicyTrading, IAgentPolicyView, IAgentPolicyX402, IEntryPoint, IShapeJudge};
+use crate::chain::{answer, Installed, Session};
+use crate::kernel::{self, PermissionId};
+
+type Selector = FixedBytes<4>;
+
+const TRANSFER: [u8; 4] = [0xa9, 0x05, 0x9c, 0xbb];
+const TRANSFER_FROM: [u8; 4] = [0x23, 0xb8, 0x72, 0xdd];
+const APPROVE: [u8; 4] = [0x09, 0x5e, 0xa7, 0xb3];
+const INCREASE_ALLOWANCE: [u8; 4] = [0x39, 0x50, 0x93, 0x51];
+/// `Safe.execTransaction(...)`: what a mandate's wallet entry admits.
+const SAFE_EXEC: [u8; 4] = [0x6a, 0x76, 0x12, 0x02];
+/// The roles a shape judge gives its selectors (`IShapeJudge.sol`).
+const SHAPE_WALLET: u8 = 2;
+const SHAPE_BATCH: u8 = 3;
+/// Under thirty days of operations read, the review says that an action the
+/// agent takes now and then may not be among them.
+const SHORT_SPAN_SECS: u64 = 2_592_000;
+
+/// One operation of the agent under the permission.
+struct Op {
+    time: u64,
+    success: bool,
+    /// What the account paid for its gas; zero when a paymaster paid.
+    gas: U256,
+    /// Its calls, those inside a Safe transaction included, as `(target,
+    /// value, calldata)`; `None` when its calldata is not an `execute` this
+    /// reads.
+    calls: Option<Vec<(Address, U256, Bytes)>>,
+    /// A Safe transaction or batch in it that no pinned judge read.
+    unread_inner: bool,
+}
+
+#[derive(Default, Clone, Copy)]
+struct Seen {
+    count: u32,
+    last: u64,
+}
+
+impl Seen {
+    fn note(&mut self, time: u64) {
+        self.count = self.count.saturating_add(1);
+        self.last = self.last.max(time);
+    }
+}
+
+/// What the operations used, entry by entry, and what they moved per window.
+#[derive(Default)]
+struct Usage {
+    entries: HashMap<(Address, Selector), Seen>,
+    payees: HashMap<(Address, Address), Seen>,
+    venues: HashMap<Address, Seen>,
+    /// Who each token went to, payee list or not.
+    recipients: BTreeMap<Address, BTreeSet<Address>>,
+    /// A token's largest charge in one operation.
+    token_op_max: HashMap<Address, U256>,
+    /// A token's charges per window.
+    token_window: HashMap<(Address, u64), U256>,
+    /// Native value sent per window, inside a Safe transaction included.
+    native_window: HashMap<u64, U256>,
+    /// The gas the account paid per window, as the EntryPoint charged it.
+    gas_window: HashMap<u64, U256>,
+    ops: u32,
+    reverted: u32,
+    unread: u32,
+    unread_inner: u32,
+    /// An operation with a Safe transaction or an order: what it charged a
+    /// token is not read without the judge or the venue's decoder.
+    opaque: bool,
+    /// An order registered at a venue: the token it was charged to is not
+    /// read, so no token is unused for sure.
+    orders: bool,
+    first: Option<u64>,
+    last: Option<u64>,
+}
+
+fn add(map_value: &mut U256, amount: U256) -> Result<()> {
+    *map_value = map_value.checked_add(amount).context("an amount past 2^256 in the operations read")?;
+    Ok(())
+}
+
+/// The calldata's argument word `i`, after the selector.
+fn word(data: &[u8], i: usize) -> Option<&[u8]> {
+    let start = i.checked_mul(32)?.checked_add(4)?;
+    data.get(start..start.checked_add(32)?)
+}
+
+fn word_address(data: &[u8], i: usize) -> Option<Address> {
+    word(data, i).map(|w| Address::from_slice(&w[12..]))
+}
+
+fn selector_of(data: &[u8]) -> Selector {
+    data.get(..4).map(Selector::from_slice).unwrap_or_default()
+}
+
+/// The window a time falls in: its index under a period, 0 for one budget
+/// over the mandate's life.
+fn window(time: u64, period: u64) -> u64 {
+    time.checked_div(period).unwrap_or(0)
+}
+
+/// A block's time as a UTC date and minute: the civil-from-days algorithm
+/// (days since 1970-01-01, 400-year eras of 146,097 days).
+fn utc(time: u64) -> String {
+    let civil = || -> Option<String> {
+        let (days, secs) = (time.checked_div(86_400)?, time.checked_rem(86_400)?);
+        let z = days.checked_add(719_468)?;
+        let era = z.checked_div(146_097)?;
+        let doe = z.checked_sub(era.checked_mul(146_097)?)?;
+        let yoe = doe
+            .checked_sub(doe.checked_div(1_460)?)?
+            .checked_add(doe.checked_div(36_524)?)?
+            .checked_sub(doe.checked_div(146_096)?)?
+            .checked_div(365)?;
+        let doy = doe.checked_sub(yoe.checked_mul(365)?.checked_add(yoe.checked_div(4)?)?.checked_sub(yoe.checked_div(100)?)?)?;
+        let mp = doy.checked_mul(5)?.checked_add(2)?.checked_div(153)?;
+        let day = doy.checked_sub(mp.checked_mul(153)?.checked_add(2)?.checked_div(5)?)?.checked_add(1)?;
+        let month = if mp < 10 { mp.checked_add(3)? } else { mp.checked_sub(9)? };
+        let year = yoe.checked_add(era.checked_mul(400)?)?.checked_add(u64::from(month <= 2))?;
+        let (hour, minute) = (secs.checked_div(3_600)?, secs.checked_rem(3_600)?.checked_div(60)?);
+        Some(format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02} UTC"))
+    };
+    civil().unwrap_or_else(|| format!("{time} (unix)"))
+}
+
+/// `part` as a whole percentage of `whole`, rounded down; `None` for a whole of 0.
+fn percent(part: U256, whole: U256) -> Option<U256> {
+    part.checked_mul(U256::from(100u8))?.checked_div(whole)
+}
+
+impl Usage {
+    /// Counts one operation's calls against the mandate's entries. `tokens`
+    /// are the mandate's limited tokens, `policy` the policy module.
+    fn tally(&mut self, op: &Op, tokens: &BTreeSet<Address>, policy: Address, period: u64) -> Result<()> {
+        self.ops = self.ops.saturating_add(1);
+        if !op.success {
+            self.reverted = self.reverted.saturating_add(1);
+        }
+        if op.unread_inner {
+            self.unread_inner = self.unread_inner.saturating_add(1);
+        }
+        self.first = Some(self.first.map_or(op.time, |f| f.min(op.time)));
+        self.last = Some(self.last.map_or(op.time, |l| l.max(op.time)));
+        let w = window(op.time, period);
+        add(self.gas_window.entry(w).or_default(), op.gas)?;
+        let Some(calls) = &op.calls else {
+            self.unread = self.unread.saturating_add(1);
+            return Ok(());
+        };
+        // what each token was charged in this operation
+        let mut charged: HashMap<Address, U256> = HashMap::new();
+        for (target, value, data) in calls {
+            let selector = selector_of(data);
+            self.entries.entry((*target, selector)).or_default().note(op.time);
+            add(self.native_window.entry(w).or_default(), *value)?;
+            if selector.0 == SAFE_EXEC {
+                self.opaque = true;
+            }
+            if tokens.contains(target) {
+                let (who, amount) = match selector.0 {
+                    TRANSFER | APPROVE | INCREASE_ALLOWANCE => (word_address(data, 0), word(data, 1)),
+                    TRANSFER_FROM => (word_address(data, 1), word(data, 2)),
+                    _ => (None, None),
+                };
+                if let (Some(who), Some(amount)) = (who, amount) {
+                    self.payees.entry((*target, who)).or_default().note(op.time);
+                    self.recipients.entry(*target).or_default().insert(who);
+                    add(charged.entry(*target).or_default(), U256::from_be_slice(amount))?;
+                }
+            }
+            if *target == policy {
+                if let Ok(a) = IAgentPolicyX402::x402AuthorizeCall::abi_decode(data) {
+                    self.payees.entry((a.token, a.to)).or_default().note(op.time);
+                    self.recipients.entry(a.token).or_default().insert(a.to);
+                    add(charged.entry(a.token).or_default(), a.value)?;
+                } else if let Ok(o) = IAgentPolicyTrading::orderRegisterCall::abi_decode(data) {
+                    self.venues.entry(o.decoder).or_default().note(op.time);
+                    self.opaque = true;
+                    self.orders = true;
+                }
+            }
+        }
+        for (token, amount) in charged {
+            let max = self.token_op_max.entry(token).or_default();
+            *max = (*max).max(amount);
+            add(self.token_window.entry((token, w)).or_default(), amount)?;
+        }
+        Ok(())
+    }
+
+    fn most_in_a_window<K: Copy>(map: &HashMap<K, U256>) -> U256 {
+        map.values().copied().max().unwrap_or_default()
+    }
+}
+
+impl Session {
+    /// The agent's operations under the permission `id` in the blocks
+    /// `from..=to`, in order. `judges` maps a selector to the shape judge the
+    /// mandate pinned for it and its role; the calls inside a Safe
+    /// transaction are read with it.
+    async fn agent_operations(
+        &self,
+        id: PermissionId,
+        from: u64,
+        to: u64,
+        judges: &HashMap<Selector, (Address, u8)>,
+    ) -> Result<Vec<Op>> {
+        use IEntryPoint::UserOperationEvent;
+        let key = kernel::permission_nonce_key(id).to_be_bytes::<24>();
+        let base = alloy::rpc::types::Filter::new()
+            .address(self.dep.entry_point)
+            .event_signature(UserOperationEvent::SIGNATURE_HASH)
+            .topic2(B256::left_padding_from(self.account.as_slice()));
+        let (logs, _) = crate::x402::scan_in_chunks(from, to, |lo, hi| {
+            let filter = base.clone().from_block(lo).to_block(hi);
+            async move { Ok(self.provider.get_logs(&filter).await?) }
+        })
+        .await?;
+        let mut logs: Vec<_> = logs.into_iter().filter(|l| l.address() == self.dep.entry_point).collect();
+        logs.sort_by_key(|l| (l.block_number, l.log_index));
+
+        let mut txs: HashMap<B256, Vec<IEntryPoint::PackedUserOperation>> = HashMap::new();
+        let mut times: HashMap<u64, u64> = HashMap::new();
+        let mut ops = Vec::new();
+        for log in logs {
+            let Ok(ev) = UserOperationEvent::decode_log(&log.inner) else { continue };
+            // the RPC's answer is held to the question asked: this account, this permission's key
+            if ev.sender != self.account || ev.nonce.to_be_bytes::<32>()[..24] != key {
+                continue;
+            }
+            let (Some(hash), Some(block)) = (log.transaction_hash, log.block_number) else { continue };
+            if let std::collections::hash_map::Entry::Vacant(slot) = txs.entry(hash) {
+                let tx = self
+                    .provider
+                    .get_transaction_by_hash(hash)
+                    .await?
+                    .with_context(|| format!("the RPC has an operation's event and not its transaction {hash}"))?;
+                let carried = IEntryPoint::handleOpsCall::abi_decode(tx.input()).map(|c| c.ops).unwrap_or_default();
+                slot.insert(carried);
+            }
+            let time = match times.get(&block) {
+                Some(t) => *t,
+                None => {
+                    let t = self
+                        .provider
+                        .get_block_by_number(block.into())
+                        .await?
+                        .with_context(|| format!("the RPC does not serve block {block}"))?
+                        .header
+                        .timestamp;
+                    times.insert(block, t);
+                    t
+                }
+            };
+            let op = txs
+                .get(&hash)
+                .and_then(|carried| carried.iter().find(|op| op.sender == self.account && op.nonce == ev.nonce));
+            let (calls, unread_inner) = match op.and_then(|op| kernel::decode_execute(&op.callData)) {
+                Some(calls) => {
+                    let (calls, unread) = self.with_inner_calls(calls, judges).await?;
+                    (Some(calls), unread)
+                }
+                None => (None, false),
+            };
+            let gas = if ev.paymaster.is_zero() { ev.actualGasCost } else { U256::ZERO };
+            ops.push(Op { time, success: ev.success, gas, calls, unread_inner });
+        }
+        Ok(ops)
+    }
+
+    /// The calls with those inside each Safe transaction after it (and those
+    /// inside a batch the Safe delegates to), as the pinned judges read
+    /// them. Says whether a Safe transaction or batch was left unread.
+    async fn with_inner_calls(
+        &self,
+        calls: Vec<(Address, U256, Bytes)>,
+        judges: &HashMap<Selector, (Address, u8)>,
+    ) -> Result<(Vec<(Address, U256, Bytes)>, bool)> {
+        let mut out = Vec::new();
+        let mut unread = false;
+        for (target, value, data) in calls {
+            let selector = selector_of(&data);
+            let wallet = judges.get(&selector).filter(|(_, role)| *role == SHAPE_WALLET).map(|(j, _)| *j);
+            out.push((target, value, data.clone()));
+            let Some(judge) = wallet else {
+                unread |= selector.0 == SAFE_EXEC;
+                continue;
+            };
+            let Some(inner) = self.judge_read(judge, selector, &data).await? else {
+                unread = true;
+                continue;
+            };
+            for (to, v, d, delegate) in inner {
+                let batch = judges.get(&selector_of(&d)).filter(|(_, role)| *role == SHAPE_BATCH).map(|(j, _)| *j);
+                out.push((to, v, d.clone()));
+                if !delegate {
+                    continue;
+                }
+                match batch {
+                    Some(judge) => match self.judge_read(judge, selector_of(&d), &d).await? {
+                        Some(legs) => out.extend(legs.into_iter().map(|(t, v, d, _)| (t, v, d))),
+                        None => unread = true,
+                    },
+                    None => unread = true,
+                }
+            }
+        }
+        Ok((out, unread))
+    }
+
+    /// What a shape judge reads inside `data`: `(to, value, calldata,
+    /// delegate)` per call, or `None` when it does not read it.
+    async fn judge_read(&self, judge: Address, selector: Selector, data: &Bytes) -> Result<Option<Vec<(Address, U256, Bytes, bool)>>> {
+        let read = answer(IShapeJudge::new(judge, self.provider.clone()).read(selector, data.clone()).call().await)?;
+        let Some(read) = read.filter(|r| r.ok) else { return Ok(None) };
+        let mut out = Vec::new();
+        for c in read.calls {
+            let (Ok(start), Ok(end)) = (usize::try_from(c.start), usize::try_from(c.end)) else { return Ok(None) };
+            let Some(slice) = data.get(start..end) else { return Ok(None) };
+            out.push((c.to, c.value, Bytes::copy_from_slice(slice), c.delegate));
+        }
+        Ok(Some(out))
+    }
+
+    /// The selectors the mandate's pinned judges read, with each judge's role for it.
+    async fn judges(&self, installed: &Installed) -> Result<HashMap<Selector, (Address, u8)>> {
+        let mut out = HashMap::new();
+        for (judge, _) in &installed.terms.shapes {
+            if let Some(s) = answer(IShapeJudge::new(*judge, self.provider.clone()).shapes().call().await)? {
+                for (selector, role) in s.selectors.into_iter().zip(s.roles) {
+                    out.insert(selector, (*judge, role));
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// `permission review`: the mandate as installed, beside what the agent
+    /// did under it since. With `out`, the config at `config` without what
+    /// it never used is written there (`close_payees`: and an open payee
+    /// list closed to the addresses it paid).
+    pub async fn review_text(
+        &self,
+        from_block: Option<u64>,
+        config: &Path,
+        out: Option<&Path>,
+        close_payees: bool,
+    ) -> Result<String> {
+        let id = self.cfg.permission_id()?;
+        let Some(installed) = self.installed_terms(from_block).await? else {
+            bail!("the permission {id} is not installed on {}: nothing to review", self.account);
+        };
+        if let Some(path) = out {
+            // the proposal is the config narrowed: the config must be the mandate on chain
+            if path.exists() {
+                bail!("{} exists: the proposal is written to a new file only", path.display());
+            }
+            let (_, differ) = self.permission_text(true).await?;
+            let (_, more) = self.installed_text(from_block).await?;
+            if differ.saturating_add(more) > 0 {
+                bail!(
+                    "the config is not the mandate on chain ({} line(s) differ: `permission show --installed --check`): \
+                     a proposal made from it would not be the installed mandate narrowed",
+                    differ.saturating_add(more)
+                );
+            }
+        }
+        let terms = &installed.terms;
+        let period = terms.trading.as_ref().map_or(0, |(p, _)| u64::from(*p));
+        let latest = self.provider.get_block_number().await?;
+        let judges = self.judges(&installed).await?;
+        let ops = self.agent_operations(id, installed.block, latest, &judges).await?;
+        let tokens: BTreeSet<Address> = terms.tokens.iter().map(|t| t.0).collect();
+        let mut usage = Usage::default();
+        for op in &ops {
+            usage.tally(op, &tokens, installed.policy, period)?;
+        }
+
+        let mut t = String::new();
+        let install_time = self.provider.get_block_by_number(installed.block.into()).await?.map(|b| b.header.timestamp);
+        writeln!(
+            t,
+            "review:         permission {id} on the policy {}: installed by the transaction {} (block {}{})",
+            installed.policy,
+            installed.hash,
+            installed.block,
+            install_time.map(|s| format!(", {}", utc(s))).unwrap_or_default()
+        )?;
+        let span = match (usage.first, usage.last) {
+            (Some(f), Some(l)) => format!(", from {} to {}", utc(f), utc(l)),
+            _ => String::new(),
+        };
+        writeln!(
+            t,
+            "read:           {} operation(s) of the agent under it, blocks {}..{latest}{span}; {} reverted after validation: charged all the \
+             same, and what they asked for counts as used",
+            usage.ops, installed.block, usage.reverted
+        )?;
+        let line = |t: &mut String, state: &str, what: String| writeln!(t, "  {state:<13} {what}");
+        let seen = |s: Option<&Seen>| match s {
+            Some(s) => format!("{} operation(s), last {}", s.count, utc(s.last)),
+            None => String::new(),
+        };
+        let mut unused_entries = 0usize;
+        for (target, selector) in &terms.allow {
+            let s = usage.entries.get(&(*target, *selector));
+            if s.is_none() {
+                unused_entries = unused_entries.saturating_add(1);
+            }
+            line(&mut t, if s.is_some() { "used" } else { "UNUSED" }, format!("allow  {target} {selector}  {}", seen(s)))?;
+        }
+        for (token, max, budget, _) in &terms.tokens {
+            let used = usage.recipients.contains_key(token) || terms.allow.iter().any(|(a, s)| a == token && usage.entries.contains_key(&(*a, *s)));
+            let op_max = usage.token_op_max.get(token).copied().unwrap_or_default();
+            let window_max = Usage::most_in_a_window(
+                &usage.token_window.iter().filter(|((k, _), _)| k == token).map(|((_, w), v)| (*w, *v)).collect(),
+            );
+            let over = if period == 0 { "over the mandate's life" } else { "in one window" };
+            line(
+                &mut t,
+                if used { "used" } else { "UNUSED" },
+                format!("token  {token}: most in one operation {op_max} (cap {max}); most {over} {window_max} (budget {budget})"),
+            )?;
+        }
+        let mut unused_payees = 0usize;
+        for (token, list) in &terms.payees {
+            for payee in list {
+                let s = usage.payees.get(&(*token, *payee));
+                if s.is_none() {
+                    unused_payees = unused_payees.saturating_add(1);
+                }
+                line(&mut t, if s.is_some() { "used" } else { "UNUSED" }, format!("payee  {token} -> {payee}  {}", seen(s)))?;
+            }
+        }
+        let mut open_lists = 0usize;
+        for (token, ..) in &terms.tokens {
+            if terms.payees.iter().any(|(k, _)| k == token) {
+                continue;
+            }
+            let paid = usage.recipients.get(token).map(|r| r.iter().map(|a| a.to_string()).collect::<Vec<_>>()).unwrap_or_default();
+            open_lists = open_lists.saturating_add(usize::from(!paid.is_empty()));
+            line(
+                &mut t,
+                "OPEN",
+                format!(
+                    "payees {token}: anyone may be paid or approved; {}",
+                    if paid.is_empty() { "it went to nobody".to_string() } else { format!("it went to {}", paid.join(", ")) }
+                ),
+            )?;
+        }
+        let mut unused_venues = 0usize;
+        if let Some((_, venues)) = &terms.trading {
+            for (decoder, ..) in venues {
+                let s = usage.venues.get(decoder);
+                if s.is_none() {
+                    unused_venues = unused_venues.saturating_add(1);
+                }
+                line(&mut t, if s.is_some() { "used" } else { "UNUSED" }, format!("venue  {decoder}  {}", seen(s)))?;
+            }
+        }
+        if !terms.ids.is_empty() {
+            line(&mut t, "not read", format!("{} limit(s) per ERC-6909 token id: the review does not count them, and keeps them", terms.ids.len()))?;
+        }
+        writeln!(
+            t,
+            "native:         value sent, most {over}: {} wei (budget {} wei); the account's gas, most {over}: {} wei (the budget \
+             counts each operation's most gas, so more than this)",
+            Usage::most_in_a_window(&usage.native_window),
+            terms.budget,
+            Usage::most_in_a_window(&usage.gas_window),
+            over = if period == 0 { "over the mandate's life" } else { "in one window" }
+        )?;
+        if let Some((face, _)) = terms.native_face {
+            writeln!(t, "                {face} is the native token's face: what it is charged counts against the native budget too")?;
+        }
+        writeln!(t, "window:         {}", if period == 0 { "none: each budget is for the mandate's whole life".to_string() } else { format!("{period} s") })?;
+        if usage.unread > 0 || usage.unread_inner > 0 {
+            writeln!(
+                t,
+                "not read:       {} operation(s) whose calldata is not an `execute` the review reads, {} with a Safe transaction or batch \
+                 no pinned judge read: entries they used may show as UNUSED",
+                usage.unread, usage.unread_inner
+            )?;
+        }
+        let span_secs = match (usage.first, usage.last) {
+            (Some(f), Some(l)) => l.saturating_sub(f),
+            _ => 0,
+        };
+        if span_secs < SHORT_SPAN_SECS {
+            writeln!(
+                t,
+                "caution:        the operations read span {} day(s): an action the agent takes now and then (a monthly payment) may not be \
+                 among them. Read over a span its whole cycle fits in before narrowing",
+                span_secs.checked_div(86_400).unwrap_or(0)
+            )?;
+        }
+
+        let Some(path) = out else {
+            writeln!(
+                t,
+                "proposal:       unused: {unused_entries} allow entries, {unused_payees} payees, {unused_venues} venues{}; \
+                 `--out <file>` writes the config without them",
+                if open_lists > 0 { format!("; {open_lists} open payee list(s), which `--close-payees` closes to who was paid") } else { String::new() }
+            )?;
+            return Ok(t);
+        };
+        if usage.unread > 0 || usage.unread_inner > 0 {
+            bail!(
+                "{} operation(s), or a Safe transaction or batch in them, were not read: what they used would show as UNUSED and be \
+                 taken out, so no proposal is written",
+                usage.unread.saturating_add(usage.unread_inner)
+            );
+        }
+        if usage.entries.is_empty() {
+            bail!("the agent used nothing under the permission {id} in the blocks read: revoke it (`permission revoke`) rather than narrow it");
+        }
+        let text = std::fs::read_to_string(config).with_context(|| format!("reading {}", config.display()))?;
+        let mut v: serde_json::Value = serde_json::from_str(&text).with_context(|| format!("parsing {}", config.display()))?;
+        let changes = narrow(&mut v, &usage, terms, close_payees)?;
+        let body = serde_json::to_string_pretty(&v)?;
+        crate::agent::write_private(path, body.as_bytes())?;
+        writeln!(t, "proposal:       written to {}: {changes}; caps, budgets and the window as they are", path.display())?;
+        if usage.orders {
+            writeln!(t, "kept:           every token: the agent registered orders, and the token an order is charged to is not read")?;
+        }
+        writeln!(
+            t,
+            "apply:          agent-signer permission rotate --agent {} --old-id {id} (in place: the permission keeps its id and what it spent)",
+            path.display()
+        )?;
+        Ok(t)
+    }
+
+    /// `permission spent`: how much of each budget the current window has
+    /// used, and the largest share as a whole percentage.
+    pub async fn spent_text(&self) -> Result<(String, U256)> {
+        let id = self.cfg.permission_id()?;
+        let id32 = B256::right_padding_from(id.as_slice());
+        let policy = self.policy_of(id).await?;
+        let config = IAgentPolicyCarry::new(policy, self.provider.clone()).configs(self.account, id32).call().await?;
+        let (period, seen) = answer(IAgentPolicyTrading::new(policy, self.provider.clone()).period(self.account, id32).call().await)?
+            .map(|p| Ok::<_, anyhow::Error>((u64::from(p.seconds_), u64::try_from(p.seen).context("a window marker past 64 bits")?)))
+            .transpose()?
+            .unwrap_or((0, 0));
+        let now = self.chain_time().await?;
+        let mut t = String::new();
+        let index = window(now, period);
+        // under a period, the native count is this window's only when an operation was seen in it
+        let current = period == 0 || index.checked_add(1) == Some(seen);
+        let start = index.checked_mul(period).context("the window starts past any timestamp")?;
+        if period == 0 {
+            writeln!(t, "window:         none: each budget is for the mandate's whole life")?;
+        } else {
+            writeln!(t, "window:         {period} s; the current one from {} (the latest block's time)", utc(start))?;
+        }
+        let native = if current { U256::from(config.spent) } else { U256::ZERO };
+        let mut most = U256::ZERO;
+        let mut share = |t: &mut String, what: String, spent: U256, budget: U256| -> Result<()> {
+            let p = percent(spent, budget);
+            if let Some(p) = p {
+                most = most.max(p);
+            }
+            writeln!(t, "  {what}: spent {spent} of {budget}{}", p.map(|p| format!(" ({p}%)")).unwrap_or_default())?;
+            Ok(())
+        };
+        share(&mut t, "native".to_string(), native, U256::from(config.budget))?;
+
+        // A token's count moves to a new window only when the token is next charged, and the
+        // policy shows no marker of which window it counts: under a period it is this window's
+        // only if an operation in this window charged the token.
+        let tokens: Vec<Address> = self.cfg.policy.tokens.iter().map(|t| t.token).collect();
+        let charged: Option<(BTreeSet<Address>, bool)> = if period == 0 || !current {
+            None
+        } else {
+            let latest = self.provider.get_block_number().await?;
+            let from = self.first_block_at(start, latest).await?;
+            let ops = self.agent_operations(id, from, latest, &HashMap::new()).await?;
+            let mut usage = Usage::default();
+            let set: BTreeSet<Address> = tokens.iter().copied().collect();
+            for op in ops.iter().filter(|op| op.time >= start) {
+                usage.tally(op, &set, policy, period)?;
+            }
+            Some((usage.token_window.keys().map(|(k, _)| *k).collect(), usage.opaque))
+        };
+        let view = IAgentPolicyView::new(policy, self.provider.clone());
+        for token in tokens {
+            let l = view.tokenLimit(self.account, id32, token).call().await?;
+            if !l.set {
+                continue;
+            }
+            let spent = match (&charged, period == 0) {
+                (_, true) => U256::from(l.spent),
+                (None, false) => U256::ZERO,
+                (Some((set, opaque)), false) if *opaque || set.contains(&token) => U256::from(l.spent),
+                (Some(_), false) => U256::ZERO,
+            };
+            share(&mut t, format!("token {token}"), spent, U256::from(l.budget))?;
+        }
+        if matches!(charged, Some((_, true))) {
+            writeln!(
+                t,
+                "                (a Safe transaction or an order in this window: each token's count is taken as the policy's, which may \
+                 include an earlier window's)"
+            )?;
+        }
+        Ok((t, most))
+    }
+
+    /// The first block at or after `time`, by a binary search on the
+    /// blocks' times.
+    async fn first_block_at(&self, time: u64, latest: u64) -> Result<u64> {
+        let at = |n: u64| async move {
+            Ok::<u64, anyhow::Error>(
+                self.provider.get_block_by_number(n.into()).await?.with_context(|| format!("the RPC does not serve block {n}"))?.header.timestamp,
+            )
+        };
+        if at(latest).await? < time {
+            return Ok(latest);
+        }
+        let (mut lo, mut hi) = (0u64, latest);
+        while lo < hi {
+            let mid = lo.midpoint(hi);
+            if at(mid).await? >= time {
+                hi = mid;
+            } else {
+                lo = mid.checked_add(1).context("the block number is at its largest")?;
+            }
+        }
+        Ok(lo)
+    }
+}
+
+/// The config `v` without what the review saw unused: allow entries, payees
+/// and venues, and tokens the agent never touched (never the native token's
+/// face, which the mandate needs, and none at all once the agent registered
+/// an order, whose token is not read). A payee list is never emptied, which
+/// would open it; with `close_payees` an open one is closed to the addresses
+/// the token went to. Says what it took out.
+fn narrow(v: &mut serde_json::Value, usage: &Usage, terms: &owner_core::review::MandateTerms, close_payees: bool) -> Result<String> {
+    let policy = v.get_mut("policy").context("the config has no `policy`")?;
+    let parse_address = |x: &serde_json::Value| x.as_str().and_then(|s| s.parse::<Address>().ok());
+    let mut taken = (0usize, 0usize, 0usize, 0usize, 0usize);
+
+    if let Some(allow) = policy.get_mut("allow").and_then(|a| a.as_array_mut()) {
+        let before = allow.len();
+        allow.retain(|e| {
+            let target = e.get("target").and_then(parse_address);
+            let selector = e.get("selector").and_then(|s| s.as_str()).and_then(|s| s.parse::<Selector>().ok());
+            match (target, selector) {
+                (Some(t), Some(s)) => usage.entries.contains_key(&(t, s)),
+                _ => true,
+            }
+        });
+        taken.0 = before.saturating_sub(allow.len());
+    }
+    let face = terms.native_face.map(|(f, _)| f);
+    if let Some(tokens) = policy.get_mut("tokens").and_then(|a| a.as_array_mut()) {
+        let before = tokens.len();
+        tokens.retain(|e| {
+            let Some(token) = e.get("token").and_then(parse_address) else { return true };
+            // an order's token is not read: under orders every token stays
+            usage.orders || Some(token) == face || usage.recipients.contains_key(&token) || usage.entries.keys().any(|(a, _)| *a == token)
+        });
+        taken.1 = before.saturating_sub(tokens.len());
+        for e in tokens.iter_mut() {
+            let Some(token) = e.get("token").and_then(parse_address) else { continue };
+            match e.get_mut("payees") {
+                Some(serde_json::Value::Array(list)) => {
+                    let kept: Vec<serde_json::Value> = list
+                        .iter()
+                        .filter(|p| parse_address(p).is_none_or(|p| usage.payees.contains_key(&(token, p))))
+                        .cloned()
+                        .collect();
+                    // an empty list would let the token go to anyone
+                    if !kept.is_empty() {
+                        taken.2 = taken.2.saturating_add(list.len().saturating_sub(kept.len()));
+                        *list = kept;
+                    }
+                }
+                Some(serde_json::Value::String(s)) if s == "anyone" && close_payees => {
+                    if let Some(paid) = usage.recipients.get(&token).filter(|r| !r.is_empty()) {
+                        e["payees"] = serde_json::Value::Array(paid.iter().map(|a| serde_json::Value::String(a.to_string())).collect());
+                        taken.4 = taken.4.saturating_add(1);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    if let Some(venues) = policy.get_mut("venues").and_then(|a| a.as_array_mut()) {
+        let before = venues.len();
+        venues.retain(|e| e.get("decoder").and_then(parse_address).is_none_or(|d| usage.venues.contains_key(&d)));
+        taken.3 = before.saturating_sub(venues.len());
+    }
+    Ok(format!(
+        "taken out: {} allow entries, {} tokens, {} payees, {} venues; open payee lists closed: {}",
+        taken.0, taken.1, taken.2, taken.3, taken.4
+    ))
+}

@@ -588,6 +588,11 @@ pub const RECLAIM_WINDOW: u64 = 50_000;
 /// halved and retried, quietly; the size that worked is kept for the next
 /// chunks and returned when it is smaller than the first, so that the caller
 /// can say so once. Below `MIN_CHUNK` the RPC's own error is returned.
+///
+/// A rate limit is no range limit: the same chunk is asked again after a
+/// wait, up to `WAITS.len()` times in a row, and the chunk keeps its size. A
+/// public RPC (Arc testnet's) answers a long scan so after some thousands of
+/// blocks; halving the chunk on it only ends the scan sooner.
 pub async fn scan_in_chunks<T, F, Fut>(start: u64, end: u64, mut fetch: F) -> Result<(Vec<T>, Option<u64>)>
 where
     F: FnMut(u64, u64) -> Fut,
@@ -595,25 +600,44 @@ where
 {
     const FIRST_CHUNK: u64 = 10_000;
     const MIN_CHUNK: u64 = 50;
+    /// Seconds to wait before each new try after a rate limit.
+    const WAITS: [u64; 8] = [1, 2, 3, 5, 8, 13, 21, 30];
     let mut out = Vec::new();
     let mut chunk = FIRST_CHUNK;
     let mut lo = start;
+    let mut waits = WAITS.iter();
     while lo <= end {
         // `chunk` blocks from `lo`; the range's last block is never below its first
         let hi = lo.saturating_add(chunk.saturating_sub(1)).min(end);
         match fetch(lo, hi).await {
             Ok(mut logs) => {
                 out.append(&mut logs);
+                waits = WAITS.iter();
                 // the last block there can be: nothing after it to read
                 let Some(next) = hi.checked_add(1) else { break };
                 lo = next;
             }
+            Err(e) if rate_limited(&e) => match waits.next() {
+                Some(secs) => tokio::time::sleep(std::time::Duration::from_secs(*secs)).await,
+                None => return Err(e.context(format!("eth_getLogs over blocks {lo}..{hi}: still rate-limited after {} waits", WAITS.len()))),
+            },
             // a node's range limit: narrow and retry; its error text is not printed each time
-            Err(_) if chunk > MIN_CHUNK => chunk = (chunk / 2).max(MIN_CHUNK),
+            Err(_) if chunk > MIN_CHUNK => chunk = chunk.checked_div(2).unwrap_or(MIN_CHUNK).max(MIN_CHUNK),
             Err(e) => return Err(e.context(format!("eth_getLogs over blocks {lo}..{hi}"))),
         }
     }
     Ok((out, (chunk < FIRST_CHUNK).then_some(chunk)))
+}
+
+/// An RPC's "too many requests": JSON-RPC's -32005 (limit exceeded), or
+/// HTTP 429, as the error's text carries them. The status is matched with
+/// the words around it, so that a block or an amount with 429 in it is not
+/// taken for one.
+fn rate_limited(e: &anyhow::Error) -> bool {
+    let text = format!("{e:#}").to_lowercase();
+    ["code -32005", "\"code\":-32005", "rate limit", "too many requests", "http error 429", "status 429", "status code 429"]
+        .iter()
+        .any(|said| text.contains(said))
 }
 
 /// An authorization under a budget per period ends with the period it is

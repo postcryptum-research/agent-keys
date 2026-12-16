@@ -2898,6 +2898,17 @@ fn trading_orders_under_a_mandate() {
     assert_eq!(o["signingScheme"], "eip1271");
     assert_eq!(o["uid"].as_str().unwrap().len(), 2 + 2 * 56);
     chain.send_from(FACILITATOR, Some(&settlement), settle(&o));
+
+    // under this mandate the sell token is charged by orders only (the owner gave the venue's
+    // allowance): the review does not read an order's token, so its proposal keeps every token,
+    // and says why, rather than drop the one the agent trades
+    let narrowed = chain.dir.join("trading-narrowed.json").to_string_lossy().into_owned();
+    let said = chain.ok(&["permission", "review", "--agent", &cfg, "--out", &narrowed]);
+    assert!(said.contains("kept:           every token: the agent registered orders"), "{said}");
+    let proposal: Value = serde_json::from_str(&std::fs::read_to_string(&narrowed).unwrap()).unwrap();
+    assert_eq!(proposal["policy"]["tokens"].as_array().unwrap().len(), 1, "{proposal}");
+    assert!(proposal["policy"]["tokens"][0]["token"].as_str().unwrap().eq_ignore_ascii_case(&usd));
+    assert_eq!(proposal["policy"]["venues"].as_array().unwrap().len(), 1, "the venue it used stays");
     assert_eq!(balance(&usd, acct), U256::from(10_000_000_000u64 - 150_000_000));
     assert_eq!(balance(&weth, acct), U256::from(37_500_000_000_000_000u64));
 
@@ -7156,6 +7167,14 @@ fn safe_guarded() {
     assert_eq!(chain.counter(), before + U256::from(3));
     assert_eq!(U256::from_be_slice(&chain.call(&safe, nonceCall {}.abi_encode())), U256::from(2));
 
+    // `permission review` reads the calls inside the Safe transactions as the pinned judge reads
+    // them: this permission never calls the counter or the batcher itself, and both are used
+    let review = chain.ok(&["permission", "review", "--agent", &cfg]).to_lowercase();
+    for (target, selector) in [(&safe, SAFE_EXEC), (&counter, INCREMENT), (&multisend, MULTISEND)] {
+        assert!(review.contains(&format!("  used          allow  {} {selector}", target.to_lowercase())), "{target} {selector}:\n{review}");
+    }
+    assert!(!review.contains("not read:"), "every Safe transaction read:\n{review}");
+
     // #251, decision 2: the owner pauses the mandate's Safe judge. The agent's
     // Safe transactions are refused, its plain calls run, `permission show`
     // says what is paused
@@ -8866,3 +8885,177 @@ fn installed_on_a_node_that_keeps_only_recent_state() {
     assert!(logged.contains("rests on the rpc: its logs for the blocks 0.."), "{logged}");
 }
 
+
+/// `permission review` and `permission spent`: the gap between a mandate and what its agent
+/// does is surface anyone can read on chain. The agent uses one token of two, one of its two
+/// entries and one of its two listed payees, and pays through a token whose payee list is
+/// open; the review marks the rest UNUSED and the open list OPEN. `--out` writes the config
+/// without them, the open list closed with `--close-payees`, never over a file, and never
+/// from a config that is not the mandate on chain. The proposal installs in place, what was
+/// spent carried over: the agent still does what it did, and the payee it never paid, or a
+/// new one through the closed list, is refused. `permission spent` gives each budget's share
+/// and exits 2 at or over the line asked.
+#[test]
+fn a_review_narrows_a_mandate_to_what_the_agent_did() {
+    let chain = chain_or_skip!("review");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let mock = || {
+        let code = hex::decode(chain.code["mockUsdcInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap();
+        chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string()
+    };
+    let (usdc, unused, open) = (mock(), mock(), mock());
+    const TRANSFER: &str = "0xa9059cbb";
+    const APPROVE: &str = "0x095ea7b3";
+    let never_paid = "0x00000000000000000000000000000000000000d2";
+    let elsewhere = "0x00000000000000000000000000000000000000d3";
+    let cfg_for = |name: &str, account: Option<String>| {
+        chain.config(
+            name,
+            &Cfg {
+                allow: vec![
+                    (counter.clone(), INCREMENT),
+                    (usdc.clone(), TRANSFER),
+                    (usdc.clone(), APPROVE),
+                    (unused.clone(), TRANSFER),
+                    (open.clone(), TRANSFER),
+                ],
+                account,
+                tokens: json!([
+                    {"token": usdc, "maxPerOp": "1000000", "budget": "2000000", "payees": [PAYEE, never_paid]},
+                    {"token": unused, "maxPerOp": "1000000", "budget": "2000000", "payees": [PAYEE]},
+                    {"token": open, "maxPerOp": "1000000", "budget": "2000000", "payees": "anyone"}
+                ]),
+                ..base_cfg(&owner, &agent, &counter, until)
+            },
+        )
+    };
+    // the first operation, the account's creation, increments the counter
+    let account = chain.deploy(&cfg_for("agent.json", None));
+    let cfg = cfg_for("pinned.json", Some(account.clone()));
+    for token in [&usdc, &open] {
+        chain.send_from(FACILITATOR, Some(token), mintCall { to: account.parse().unwrap(), amount: U256::from(10_000_000u64) }.abi_encode());
+    }
+    let pay = |cfg: &str, token: &str, to: &str, amount: u64| {
+        let data = format!("0x{}", hex::encode(transferCall { to: to.parse().unwrap(), amount: U256::from(amount) }.abi_encode()));
+        chain.cli(&["op", "send", "--agent", cfg, "--target", token, "--data", &data])
+    };
+    assert!(pay(&cfg, &usdc, PAYEE, 100_000).status.success());
+    assert!(pay(&cfg, &open, PAYEE, 100_000).status.success());
+
+    let review = chain.ok(&["permission", "review", "--agent", &cfg]).to_lowercase();
+    let lc = |s: &str| s.to_lowercase();
+    for (state, what) in [
+        ("used", format!("allow  {} {INCREMENT}  1 operation(s)", lc(&counter))),
+        ("used", format!("allow  {} {TRANSFER}  1 operation(s)", lc(&usdc))),
+        ("unused", format!("allow  {} {APPROVE}", lc(&usdc))),
+        ("unused", format!("allow  {} {TRANSFER}", lc(&unused))),
+        ("used", format!("token  {}: most in one operation 100000 (cap 1000000)", lc(&usdc))),
+        ("unused", format!("token  {}:", lc(&unused))),
+        ("used", format!("payee  {} -> {}  1 operation(s)", lc(&usdc), lc(PAYEE))),
+        ("unused", format!("payee  {} -> {never_paid}", lc(&usdc))),
+        ("open", format!("payees {}: anyone may be paid or approved; it went to {}", lc(&open), lc(PAYEE))),
+    ] {
+        assert!(review.contains(&format!("  {state:<13} {what}")), "{state} {what}:\n{review}");
+    }
+    assert!(review.contains("read:           3 operation(s)"), "{review}");
+    assert!(review.contains("caution:        the operations read span 0 day(s)"), "{review}");
+
+    // the proposal: a new file only, from a config that is the mandate on chain
+    let out = chain.dir.join("narrowed.json").to_string_lossy().into_owned();
+    let differs = cfg_for("differs.json", Some(account.clone()));
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&differs).unwrap()).unwrap();
+    v["policy"]["allow"].as_array_mut().unwrap().pop();
+    std::fs::write(&differs, v.to_string()).unwrap();
+    let why = chain.fails(&["permission", "review", "--agent", &differs, "--out", &out]);
+    assert!(why.contains("the config is not the mandate on chain"), "{why}");
+    assert!(!Path::new(&out).exists(), "nothing written");
+    let said = chain.ok(&["permission", "review", "--agent", &cfg, "--out", &out, "--close-payees"]);
+    assert!(said.contains("taken out: 2 allow entries, 1 tokens, 1 payees, 0 venues; open payee lists closed: 1"), "{said}");
+    let why = chain.fails(&["permission", "review", "--agent", &cfg, "--out", &out]);
+    assert!(why.contains("exists: the proposal is written to a new file only"), "{why}");
+    let narrowed: Value = serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
+    let allow: Vec<(String, String)> = narrowed["policy"]["allow"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| (lc(e["target"].as_str().unwrap()), e["selector"].as_str().unwrap().to_string()))
+        .collect();
+    assert_eq!(
+        allow,
+        vec![(lc(&counter), INCREMENT.to_string()), (lc(&usdc), TRANSFER.to_string()), (lc(&open), TRANSFER.to_string())]
+    );
+    let tokens = narrowed["policy"]["tokens"].as_array().unwrap();
+    assert_eq!(tokens.len(), 2, "the token never used is out");
+    assert_eq!(tokens[0]["payees"], json!([PAYEE]), "the payee never paid is out, and the list stays a list");
+    assert_eq!(lc(&tokens[1]["payees"][0].as_str().unwrap()), lc(PAYEE), "the open list closed to who was paid");
+    assert_eq!(tokens[1]["payees"].as_array().unwrap().len(), 1);
+    assert_eq!(narrowed["policy"]["budget"], v["policy"]["budget"], "budgets as they were");
+
+    // installed in place: the same id, what was spent carried over
+    chain.ok(&["permission", "rotate", "--agent", &out, "--old-id", "0x74657331"]);
+    chain.ok(&["permission", "show", "--agent", &out, "--installed", "--check"]);
+    assert!(pay(&out, &usdc, PAYEE, 100_000).status.success(), "the agent still pays who it paid");
+    assert!(!pay(&out, &usdc, never_paid, 1).status.success(), "the payee it never paid is refused now");
+    assert!(!pay(&out, &open, elsewhere, 1).status.success(), "the closed list refuses a new payee");
+
+    // what each budget has used: 200000 of usdc's 2000000, carried over the rotation
+    let spent = chain.ok(&["permission", "spent", "--agent", &out]).to_lowercase();
+    assert!(spent.contains(&format!("token {}: spent 200000 of 2000000 (10%)", lc(&usdc))), "{spent}");
+    let alert = chain.cli(&["permission", "spent", "--agent", &out, "--alert-at", "10"]);
+    assert_eq!(alert.status.code(), Some(2), "at the line: {}", String::from_utf8_lossy(&alert.stderr));
+    assert!(chain.cli(&["permission", "spent", "--agent", &out, "--alert-at", "11"]).status.success(), "under the line");
+}
+
+/// A public RPC that answers a long log scan with "rate limit exceeded" (Arc testnet's did,
+/// after some thousands of blocks, on 2026-12-16): the scan waits and asks again for the same
+/// blocks, with the same range, and the review completes. Before, a rate limit was taken for
+/// a range limit: the scan halved its range, asked many more times, and gave up at 50 blocks.
+/// Over 20,000 blocks, three refusals then cost three requests more, not a range of 1,250.
+/// A node that mined 20,000 blocks at once keeps no state for most of them: the chain is
+/// started as one that keeps recent state only, so that its operations are not replayed for the
+/// ERC-7562 traces, and the install is found from the logs (`--from-block 0`), a scan of its own.
+#[test]
+fn a_rate_limited_log_scan_waits_and_asks_again() {
+    let chain = chain_or_skip!("rate-limit", &["--prune-history", "200"]);
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    let cfg = chain.config("pinned.json", &Cfg { account: Some(account), ..base_cfg(&owner, &agent, &counter, until) });
+    chain.rpc("anvil_mine", json!(["0x4e20"]));
+    // the scans over more than one block: the install's lookup from block 0, then the operations'
+    let logs_asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (asked, upstream) = (logs_asked.clone(), chain.url.clone());
+    let proxy = http_stub(move |body| {
+        let request: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+        let range = &request["params"][0];
+        let wide = request["method"] == "eth_getLogs" && range["fromBlock"] != range["toBlock"];
+        let answer = if wide && asked.fetch_add(1, Ordering::SeqCst) < 3 {
+            json!({"jsonrpc": "2.0", "id": request["id"], "error": {"code": -32005, "message": "rate limit exceeded"}}).to_string()
+        } else {
+            http_post(&upstream, body)
+        };
+        Some(format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",
+            answer.len()
+        ))
+    });
+    let env = chain.dir.join("limited.env");
+    std::fs::write(&env, format!("RPC_URL={proxy}\nGAS_WALLET_KEYFILE={}\n", chain.dir.join("gas.key").display())).unwrap();
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_agent-signer"));
+    cmd.args(["permission", "review", "--agent", &cfg, "--from-block", "0", "--env-file", env.to_str().unwrap()])
+        .env_remove("BASE_SEPOLIA_RPC_URL")
+        .env_remove("RPC_URL")
+        .env_remove("BUNDLER_URL")
+        .env_remove("RPC_TIMEOUT_SECS");
+    let out = output_within(cmd, std::time::Duration::from_secs(120));
+    let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)).to_lowercase();
+    assert!(out.status.success(), "{said}");
+    assert!(said.contains(&format!("  used          allow  {} {INCREMENT}  1 operation(s)", counter.to_lowercase())), "{said}");
+    let wide = logs_asked.load(Ordering::SeqCst);
+    // three refusals, then two scans of about 20,000 blocks each in chunks of 10,000; with
+    // the range halved at each refusal, the first scan alone would take seventeen requests
+    assert!((6..=10).contains(&wide), "{wide} requests");
+}
