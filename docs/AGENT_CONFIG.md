@@ -318,7 +318,10 @@ notice:
   mandate and install it again in place (`permission rotate --old-id <the
   same id>`). `permission spent` and `permission review` print the number
   for each budget `[V a_review_narrows_a_mandate_to_what_the_agent_did,
-  trading_orders_under_a_mandate]`.
+  trading_orders_under_a_mandate]`, and the phone shows it before the owner
+  approves, as "At most in all", counted from the approval (or from
+  `validAfter` where that is later) `[V owner-core review:
+  a_trading_mandate_is_shown_in_what_it_allows]`.
 - **Give every token a payee list where you can.** With one, a run of small
   transfers can only go to addresses you named. With `"anyone"` the agent
   picks the recipient and the budget is the only bound; an agent that pays
