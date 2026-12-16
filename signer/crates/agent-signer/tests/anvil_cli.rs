@@ -9019,6 +9019,12 @@ fn a_review_narrows_a_mandate_to_what_the_agent_did() {
     let spent = chain.ok(&["permission", "spent", "--agent", &out]).to_lowercase();
     assert!(spent.contains(&format!("token {}: spent 200000 of 2000000 (10%); at most 1800000 more", lc(&usdc))), "{spent}");
     assert!(spent.contains("bound:          one budget over the mandate's life, until validuntil"), "{spent}");
+    // the gas spent so far is a sliver of the native budget: shown as below 1%, never as 0%
+    let native = spent.lines().find(|l| l.trim_start().starts_with("native: spent ")).expect("a native line");
+    let words: Vec<&str> = native.split_whitespace().collect();
+    let (used, budget) = (words[2].parse::<u128>().unwrap(), words[4].parse::<u128>().unwrap());
+    assert!(used > 0 && used * 100 < budget, "the case this checks: {native}");
+    assert!(native.contains(&format!("spent {used} of {budget} (<1%); at most")), "{native}");
     let alert = chain.cli(&["permission", "spent", "--agent", &out, "--alert-at", "10"]);
     assert_eq!(alert.status.code(), Some(2), "at the line: {}", String::from_utf8_lossy(&alert.stderr));
     assert!(chain.cli(&["permission", "spent", "--agent", &out, "--alert-at", "11"]).status.success(), "under the line");
