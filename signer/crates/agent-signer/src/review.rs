@@ -94,6 +94,9 @@ struct Usage {
     /// An operation with a Safe transaction or an order: what it charged a
     /// token is not read without the judge or the venue's decoder.
     opaque: bool,
+    /// An order registered at a venue: the token it was charged to is not
+    /// read, so no token is unused for sure.
+    orders: bool,
     first: Option<u64>,
     last: Option<u64>,
 }
@@ -200,6 +203,7 @@ impl Usage {
                 } else if let Ok(o) = IAgentPolicyTrading::orderRegisterCall::abi_decode(data) {
                     self.venues.entry(o.decoder).or_default().note(op.time);
                     self.opaque = true;
+                    self.orders = true;
                 }
             }
         }
@@ -415,7 +419,8 @@ impl Session {
         };
         writeln!(
             t,
-            "read:           {} operation(s) of the agent under it, blocks {}..{latest}{span}; {} reverted after validation (charged all the same)",
+            "read:           {} operation(s) of the agent under it, blocks {}..{latest}{span}; {} reverted after validation: charged all the \
+             same, and what they asked for counts as used",
             usage.ops, installed.block, usage.reverted
         )?;
         let line = |t: &mut String, state: &str, what: String| writeln!(t, "  {state:<13} {what}");
@@ -526,6 +531,13 @@ impl Session {
             )?;
             return Ok(t);
         };
+        if usage.unread > 0 || usage.unread_inner > 0 {
+            bail!(
+                "{} operation(s), or a Safe transaction or batch in them, were not read: what they used would show as UNUSED and be \
+                 taken out, so no proposal is written",
+                usage.unread.saturating_add(usage.unread_inner)
+            );
+        }
         if usage.entries.is_empty() {
             bail!("the agent used nothing under the permission {id} in the blocks read: revoke it (`permission revoke`) rather than narrow it");
         }
@@ -535,6 +547,9 @@ impl Session {
         let body = serde_json::to_string_pretty(&v)?;
         crate::agent::write_private(path, body.as_bytes())?;
         writeln!(t, "proposal:       written to {}: {changes}; caps, budgets and the window as they are", path.display())?;
+        if usage.orders {
+            writeln!(t, "kept:           every token: the agent registered orders, and the token an order is charged to is not read")?;
+        }
         writeln!(
             t,
             "apply:          agent-signer permission rotate --agent {} --old-id {id} (in place: the permission keeps its id and what it spent)",
@@ -644,7 +659,8 @@ impl Session {
 
 /// The config `v` without what the review saw unused: allow entries, payees
 /// and venues, and tokens the agent never touched (never the native token's
-/// face, which the mandate needs). A payee list is never emptied, which
+/// face, which the mandate needs, and none at all once the agent registered
+/// an order, whose token is not read). A payee list is never emptied, which
 /// would open it; with `close_payees` an open one is closed to the addresses
 /// the token went to. Says what it took out.
 fn narrow(v: &mut serde_json::Value, usage: &Usage, terms: &owner_core::review::MandateTerms, close_payees: bool) -> Result<String> {
@@ -669,7 +685,8 @@ fn narrow(v: &mut serde_json::Value, usage: &Usage, terms: &owner_core::review::
         let before = tokens.len();
         tokens.retain(|e| {
             let Some(token) = e.get("token").and_then(parse_address) else { return true };
-            Some(token) == face || usage.recipients.contains_key(&token) || usage.entries.keys().any(|(a, _)| *a == token)
+            // an order's token is not read: under orders every token stays
+            usage.orders || Some(token) == face || usage.recipients.contains_key(&token) || usage.entries.keys().any(|(a, _)| *a == token)
         });
         taken.1 = before.saturating_sub(tokens.len());
         for e in tokens.iter_mut() {

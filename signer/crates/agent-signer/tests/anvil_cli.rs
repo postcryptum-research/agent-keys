@@ -2898,6 +2898,17 @@ fn trading_orders_under_a_mandate() {
     assert_eq!(o["signingScheme"], "eip1271");
     assert_eq!(o["uid"].as_str().unwrap().len(), 2 + 2 * 56);
     chain.send_from(FACILITATOR, Some(&settlement), settle(&o));
+
+    // under this mandate the sell token is charged by orders only (the owner gave the venue's
+    // allowance): the review does not read an order's token, so its proposal keeps every token,
+    // and says why, rather than drop the one the agent trades
+    let narrowed = chain.dir.join("trading-narrowed.json").to_string_lossy().into_owned();
+    let said = chain.ok(&["permission", "review", "--agent", &cfg, "--out", &narrowed]);
+    assert!(said.contains("kept:           every token: the agent registered orders"), "{said}");
+    let proposal: Value = serde_json::from_str(&std::fs::read_to_string(&narrowed).unwrap()).unwrap();
+    assert_eq!(proposal["policy"]["tokens"].as_array().unwrap().len(), 1, "{proposal}");
+    assert!(proposal["policy"]["tokens"][0]["token"].as_str().unwrap().eq_ignore_ascii_case(&usd));
+    assert_eq!(proposal["policy"]["venues"].as_array().unwrap().len(), 1, "the venue it used stays");
     assert_eq!(balance(&usd, acct), U256::from(10_000_000_000u64 - 150_000_000));
     assert_eq!(balance(&weth, acct), U256::from(37_500_000_000_000_000u64));
 

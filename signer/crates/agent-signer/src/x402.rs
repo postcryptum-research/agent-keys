@@ -630,10 +630,14 @@ where
 }
 
 /// An RPC's "too many requests": JSON-RPC's -32005 (limit exceeded), or
-/// HTTP 429, as the error's text carries them.
+/// HTTP 429, as the error's text carries them. The status is matched with
+/// the words around it, so that a block or an amount with 429 in it is not
+/// taken for one.
 fn rate_limited(e: &anyhow::Error) -> bool {
     let text = format!("{e:#}").to_lowercase();
-    text.contains("-32005") || text.contains("rate limit") || text.contains("429") || text.contains("too many requests")
+    ["code -32005", "\"code\":-32005", "rate limit", "too many requests", "http error 429", "status 429", "status code 429"]
+        .iter()
+        .any(|said| text.contains(said))
 }
 
 /// An authorization under a budget per period ends with the period it is
