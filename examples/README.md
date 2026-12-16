@@ -14,7 +14,7 @@ attempt, so a retry can never execute it twice.
 | Example | Stack | What changes | Status |
 |---|---|---|---|
 | [`agentkit/`](agentkit/) | Coinbase AgentKit (TS) + LangChain/Claude | a new `EvmWalletProvider` | smoke test verified on Base Sepolia |
-| [`claude-skill/`](claude-skill/) | Claude Code / OpenClaw skills | a `SKILL.md` that teaches the agent the CLI | ready |
+| [agent-keys-skills](https://github.com/postcryptum-research/agent-keys-skills) | Claude Code, and any agent that reads the Agent Skills format | four skills that teach the agent the CLI: act within the mandate, review it, pay with x402, respond to a lost device; Claude Code installs them in one line | run by fresh agents on a local fork of Base Sepolia, with test keys and with keys in the Apple Secure Enclave |
 | [`jinn/`](jinn/) | Jinn operator (Olas ecosystem) | a Safe broadcaster with a Kernel owner (`v = 1`) | adapter + demo verified on Base Sepolia; integration plan; first patch series for `Jinn-Network/mono`: Jinn's full solution loop (claim → deliver → settle) passes on its hermetic Anvil snapshot with a Kernel-owned Safe and the agent key in TROPIC01 |
 | [`olas/`](olas/) | Olas / open-autonomy (Python) | Safe owner and keeper become the Kernel; consensus key stays, without funds | `transaction_settlement_abci` path verified on Base Sepolia; upstream plan |
 | [`elizaos/`](elizaos/) | ElizaOS 1.7 (TS, Bun) + Claude | a plugin with its own wallet service instead of `plugin-evm`; `PAY_FOR_URL` pays x402 | smoke test verified on Base Sepolia (call lands, outsider refused, x402 paid) |
@@ -29,7 +29,7 @@ pass-through, and how x402 payments get a narrow ERC-1271 by registration.
 | Example | What changes | Shown on Base Sepolia |
 |---|---|---|
 | [Coinbase AgentKit](agentkit/) (TS, Claude via LangChain) | a new `EvmWalletProvider` | an allowed call lands; a transfer to an outsider — what a prompt injection asks for — is refused by `AgentPolicy` |
-| [Claude Code / OpenClaw skill](claude-skill/) | a `SKILL.md` that teaches the agent the CLI | — |
+| [Agent skills](https://github.com/postcryptum-research/agent-keys-skills) (Claude Code and other agents) | four skills that teach the agent the CLI | — (run on a local fork of it: [the record](https://github.com/postcryptum-research/agent-keys-skills#run-on)) |
 | [Jinn](jinn/) (Olas-based operator) | a Safe broadcaster whose Safe owner is the Kernel account | a claim-like call and a settlement-like MultiSend batch through the Safe execute; the Safe adding an owner is refused |
 | [Olas](olas/) (open-autonomy, Python) | Safe owner and keeper become the Kernel account; the consensus key stays, without funds | a 1-agent service's `transaction_settlement_abci` path, built with open-autonomy's own code, settles through the Kernel; a keeper retry cannot execute twice |
 | [ElizaOS](elizaos/) (1.7, Claude) | a plugin (`plugin-agent-keys`) instead of `plugin-evm`'s private key | an allowed call lands, a transfer to an outsider is refused; `PAY_FOR_URL` pays an x402 API from the mandate's USDC budget |

@@ -31,9 +31,11 @@ enforced on chain, so whoever steers it can go no further.
 - **The owner's key on a separate device.** A YubiKey today; phone apps exist as development builds. The
   agent's machine never holds it.
 - **A cold recovery key.** It can replace a lost owner key and do nothing else.
-- **On top of the agent stack you have.** Coinbase AgentKit, ElizaOS, Olas, Jinn, a Claude Code skill, x402
-  payments ([`examples/`](examples/README.md)), and any MCP client: `agent-signer mcp` serves the agent's
-  own tools, and none of the owner's ([`docs/MCP_SERVER.md`](docs/MCP_SERVER.md)).
+- **On top of the agent stack you have.** Coinbase AgentKit, ElizaOS, Olas, Jinn, x402 payments
+  ([`examples/`](examples/README.md)), agent skills for Claude Code and any agent that reads the Agent Skills
+  format ([agent-keys-skills](https://github.com/postcryptum-research/agent-keys-skills)), and any MCP client:
+  `agent-signer mcp` serves the agent's own tools, and none of the owner's
+  ([`docs/MCP_SERVER.md`](docs/MCP_SERVER.md)).
 
 **What you do not get yet:** an external audit, and a mainnet deployment. It is testnet only today: see
 [Status](#status).
@@ -150,7 +152,7 @@ New here? [How it works](docs/HOW_IT_WORKS.md), the idea on one page. Then:
 
 Open-source agent stacks whose wallet layer, a key file or a custodial wallet, is replaced by an agent-keys
 account, each through one command (`agent-signer op send --json`):
-[Coinbase AgentKit](examples/agentkit/) · [Claude Code / OpenClaw skill](examples/claude-skill/) ·
+[Coinbase AgentKit](examples/agentkit/) · [agent skills](https://github.com/postcryptum-research/agent-keys-skills) ·
 [Jinn](examples/jinn/) · [Olas](examples/olas/) · [ElizaOS](examples/elizaos/) · [x402](examples/x402/) ·
 [what each showed on Base Sepolia](examples/README.md#what-each-example-shows-on-base-sepolia)
 
