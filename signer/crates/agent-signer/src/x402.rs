@@ -137,10 +137,12 @@ impl Paid {
     /// (`x402_sign` asks `isValidSignature` first), so the refusal is likely
     /// the settlement's: a token asks the account through a call that needs
     /// more gas than a plain key's check, and a facilitator that settles with
-    /// a fixed gas limit, or on a node that has not seen the registration,
-    /// reports the failed call as an invalid signature. Found on Base Sepolia
-    /// on 2026-12-12: the same call passed with the node's gas and failed,
-    /// with the facilitator's words, at 100,000.
+    /// a fixed gas limit, or whose own wallet is short of gas, or on a node
+    /// that has not seen the registration, reports the failed call as an
+    /// invalid signature. Found on Base Sepolia on 2026-12-12: the same call
+    /// passed with the node's gas and failed, with the facilitator's words, at
+    /// 100,000; its maintainers found its wallet short of gas
+    /// (x402-foundation/x402#4702).
     pub fn signature_refused(&self) -> Option<&'static str> {
         let names_signature = self
             .settlement
@@ -152,9 +154,35 @@ impl Paid {
             "the server refused the signature, and this account accepted the same signature when it was asked as a token asks \
              (`isValidSignature`) before the payment was sent. A smart account's check needs more gas than a plain key's: a \
              facilitator that settles with a fixed gas limit, or on a node that has not seen the registration yet, reports \
-             it as an invalid signature. The fault is likely in the settlement, not in the signature; another facilitator \
-             may settle the same kind of payment",
+             it as an invalid signature, and so does one whose own wallet is short of gas. The fault is likely in the \
+             settlement, not in the signature; another facilitator may settle the same kind of payment",
         )
+    }
+
+    /// What to say when the facilitator reported that its own wallet cannot
+    /// pay the settlement's gas: x402's `invalid_exact_evm_facilitator_insufficient_balance`
+    /// (x402-foundation/x402#4708, after #4702), which is the facilitator's
+    /// shortage, not the payer's (`invalid_exact_evm_insufficient_balance`).
+    /// For a payment the token does not show as used, in a settlement not
+    /// reported successful.
+    pub fn facilitator_short(&self) -> Option<&'static str> {
+        let names_it = self
+            .settlement
+            .as_ref()
+            .and_then(|s| s.get("errorReason"))
+            .and_then(Value::as_str)
+            .is_some_and(|reason| reason.to_ascii_lowercase().contains("facilitator_insufficient_balance"));
+        (self.authorization.is_some() && self.at_token != Some(true) && !self.reported_settled() && names_it).then_some(
+            "the facilitator reported that its own wallet cannot pay the settlement's gas: the payment was not settled, and \
+             the fault is the facilitator's, not the account's or the signature's. Ask again later, or pay a seller that \
+             settles through another facilitator",
+        )
+    }
+
+    /// The note for a refused settlement, if one applies: the facilitator's
+    /// own shortage, or a refusal of a signature the account accepted.
+    pub fn note(&self) -> Option<&'static str> {
+        self.facilitator_short().or_else(|| self.signature_refused())
     }
 }
 
