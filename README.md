@@ -33,8 +33,9 @@ enforced on chain, so whoever steers it can go no further.
 - **A cold recovery key.** It can replace a lost owner key and do nothing else.
 - **On top of the agent stack you have.** Coinbase AgentKit, ElizaOS, Olas, Jinn, x402 payments
   ([`examples/`](examples/README.md)), agent skills for Claude Code and any agent that reads the Agent Skills
-  format ([agent-keys-skills](https://github.com/postcryptum-research/agent-keys-skills)), and any MCP client: `agent-signer mcp` serves the agent's
-  own tools, and none of the owner's ([`docs/MCP_SERVER.md`](docs/MCP_SERVER.md)).
+  format ([agent-keys-skills](https://github.com/postcryptum-research/agent-keys-skills)), and any MCP client:
+  `agent-signer mcp` serves the agent's own tools, and none of the owner's
+  ([`docs/MCP_SERVER.md`](docs/MCP_SERVER.md)).
 
 **What you do not get yet:** an external audit, and a mainnet deployment. It is testnet only today: see
 [Status](#status).
