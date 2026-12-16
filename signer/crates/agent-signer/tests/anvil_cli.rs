@@ -9081,3 +9081,241 @@ fn a_rate_limited_log_scan_waits_and_asks_again() {
     // the range halved at each refusal, the first scan alone would take seventeen requests
     assert!((6..=10).contains(&wide), "{wide} requests");
 }
+
+/// The views of #470 a test reads directly: a total and what was charged to it.
+mod totals_470 {
+    alloy::sol! {
+        function total(address account, bytes32 id) external view returns (uint128 limit, uint128 spent);
+        function tokenTotal(address account, bytes32 id, address token) external view returns (uint128 limit, uint128 spent);
+    }
+}
+
+/// #470 through the CLI: a total over the mandate's life beside its budget per period, for
+/// the native budget, a token and an ERC-6909 id. A config whose totals the policy would
+/// refuse is refused when it is read. The rotation into the totals continues a mandate that
+/// kept none, and says that its totals count from zero: what the agent spent before is not
+/// counted. The agent spends a token's budget in three windows until the total refuses a
+/// charge its window's budget would allow. `permission show` (and `--installed`) lists the
+/// totals beside the config's, `permission spent` and `permission review` print each with
+/// what it has spent and bound each budget by what its total has left, and `review --out`
+/// keeps the totals in the proposal. Installed in place, the proposal carries the token's
+/// count, which reaches its total: the CLI says that the mandate installs and refuses every
+/// charge to it, and it does. `permission add` says its totals count from zero, and a policy
+/// instance without the `total` view is refused before anything is signed.
+#[test]
+fn a_total_bounds_a_mandate_over_its_periods() {
+    use totals_470::*;
+    let chain = chain_or_skip!("totals");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let code = hex::decode(chain.code["mockUsdcInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap();
+    let usdc = chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string();
+    const PERIOD: u64 = 3600;
+    const TRANSFER: &str = "0xa9059cbb";
+    // an ERC-6909 contract the mandate limits one id of: the policy reads nothing of it at install
+    const POOL: &str = "0x0000000000000000000000000000000000006909";
+    const NATIVE_TOTAL: &str = "5000000000000000000";
+    let edit = |path: &str, change: &dyn Fn(&mut Value)| {
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        change(&mut v);
+        std::fs::write(path, v.to_string()).unwrap();
+    };
+    // a budget per hour; with `totals`, a total of five budgets for the native one, two and a
+    // half for the token's and 20 for the id's
+    let mandate = |name: &str, permission: &'static str, account: Option<String>, totals: bool| {
+        let path = chain.config(
+            name,
+            &Cfg {
+                permission,
+                account,
+                allow: vec![(counter.clone(), INCREMENT), (usdc.clone(), TRANSFER)],
+                tokens: json!([{"token": usdc, "maxPerOp": "1000000", "budget": "1000000", "payees": "anyone"}]),
+                ..base_cfg(&owner, &agent, &counter, until)
+            },
+        );
+        edit(&path, &|v| {
+            v["policy"]["period"] = json!(PERIOD);
+            if totals {
+                v["policy"]["total"] = json!(NATIVE_TOTAL);
+                v["policy"]["tokens"][0]["total"] = json!("2500000");
+                v["policy"]["tokenIds"] = json!([{"token": POOL, "id": "7", "maxPerOp": "5", "budget": "8", "total": "20"}]);
+            }
+        });
+        path
+    };
+    let account = chain.deploy(&mandate("agent.json", "0x74657331", None, false));
+    let acct: Address = account.parse().unwrap();
+    chain.send_from(FACILITATOR, Some(&usdc), mintCall { to: acct, amount: U256::from(10_000_000u64) }.abi_encode());
+    let pay = |cfg: &str, amount: u64| {
+        let data = Bytes::from(transferCall { to: PAYEE.parse().unwrap(), amount: U256::from(amount) }.abi_encode()).to_string();
+        chain.cli(&["op", "send", "--agent", cfg, "--target", &usdc, "--data", &data]).status.success()
+    };
+    // the start of a window, so that the test's first steps share one
+    chain.advance(PERIOD - chain.now() % PERIOD + 1);
+    // spent before there is a total: carried in its window's count, never in the total
+    assert!(pay(&mandate("old.json", "0x74657331", Some(account.clone()), false), 400_000));
+
+    // what the policy would refuse is refused when the file is read, before anything is sent
+    let new = mandate("totals.json", "0x746f7431", Some(account.clone()), true);
+    let id_below = format!("the total of {POOL} id 7 is 7, below its budget of 8");
+    let refusals: [(&str, &dyn Fn(&mut Value), &str); 5] = [
+        ("no-period.json", &|v| v["policy"]["period"] = json!(0), "policy.total is set and policy.period is not"),
+        ("native-below.json", &|v| v["policy"]["total"] = json!("999999999999999999"), "policy.total is 999999999999999999, below its budget of 1000000000000000000"),
+        ("zero.json", &|v| v["policy"]["tokens"][0]["total"] = json!("0"), "is 0: a total of 0 is none"),
+        ("token-below.json", &|v| v["policy"]["tokens"][0]["total"] = json!("999999"), "is 999999, below its budget of 1000000"),
+        ("id-below.json", &|v| v["policy"]["tokenIds"][0]["total"] = json!("7"), &id_below),
+    ];
+    for (name, change, said) in refusals {
+        let bad = chain.dir.join(name).to_string_lossy().into_owned();
+        std::fs::copy(&new, &bad).unwrap();
+        edit(&bad, change);
+        let why = chain.fails(&["permission", "add", "--agent", &bad, "--dry-run"]);
+        assert!(why.contains(said), "{name}: {said}:\n{why}");
+    }
+
+    // the rotation continues a mandate without totals: they count from zero, and it says so
+    let from_zero = format!(
+        "totals:         0x746f7431 counts the native total, the total of the token {}, the total of {POOL} id 7 from zero: \
+         0x74657331 kept no such total, so what the agent spent under it is not counted",
+        usdc.to_lowercase()
+    );
+    let dry = chain.ok(&["permission", "rotate", "--agent", &new, "--old-id", "0x74657331", "--dry-run"]).to_lowercase();
+    assert!(dry.contains(&from_zero) && dry.contains("calldata: 0x"), "{dry}");
+    let said = chain.ok(&["permission", "rotate", "--agent", &new, "--old-id", "0x74657331"]).to_lowercase();
+    assert!(said.contains(&from_zero), "{said}");
+    assert!(said.contains("spent amounts:  carried over from 0x74657331"), "{said}");
+    let shown = chain.ok(&["permission", "show", "--agent", &new, "--installed", "--check"]).to_lowercase();
+    for line in [
+        format!("  ok total           chain {NATIVE_TOTAL} wei (spent 0 wei) / config {NATIVE_TOTAL} wei"),
+        format!("  ok token total     {} chain 2500000 (spent 0) / config 2500000", usdc.to_lowercase()),
+        format!("  ok token id total  {POOL} id 7 chain 20 (spent 0) / config 20"),
+        format!("  ok total           {NATIVE_TOTAL} wei\n"),
+        format!("  ok token total     {} 2500000\n", usdc.to_lowercase()),
+        format!("  ok token id total  {POOL} id 7 20\n"),
+        "continues       the spent amounts of the permission 0x74657331".to_string(),
+    ] {
+        assert!(shown.contains(&line), "{line}:\n{shown}");
+    }
+    // a total the config states otherwise is a difference, as a budget is
+    let other = chain.dir.join("other-total.json").to_string_lossy().into_owned();
+    std::fs::copy(&new, &other).unwrap();
+    edit(&other, &|v| v["policy"]["total"] = json!("6000000000000000000"));
+    let differs = chain.cli(&["permission", "show", "--agent", &other, "--check"]);
+    let text = String::from_utf8_lossy(&differs.stdout).to_lowercase();
+    assert_eq!(differs.status.code(), Some(2), "{text}");
+    assert!(text.contains(&format!("diff total           chain {NATIVE_TOTAL} wei (spent 0 wei) / config 6000000000000000000 wei")), "{text}");
+
+    // three windows: the first holds the 400000 carried, so 600000 more; then a whole budget;
+    // then 900000 of the third window's budget reaches the total, and one unit more is refused
+    // by the total, with 100000 of the window's budget left
+    assert!(pay(&new, 600_000));
+    assert!(!pay(&new, 1), "the window's budget");
+    chain.advance(PERIOD);
+    assert!(pay(&new, 1_000_000));
+    chain.advance(PERIOD);
+    assert!(pay(&new, 900_000));
+    assert!(!pay(&new, 1), "the total");
+    let p1 = B256::right_padding_from(&[0x74, 0x6f, 0x74, 0x31]);
+    let policy = chain.addr("agentPolicy");
+    let usdc_total = || {
+        let call = tokenTotalCall { account: acct, id: p1, token: usdc.parse().unwrap() };
+        let t = tokenTotalCall::abi_decode_returns(&chain.call(&policy, call.abi_encode())).unwrap();
+        (t.limit, t.spent)
+    };
+    assert_eq!(usdc_total(), (2_500_000, 2_500_000), "the 400000 spent before the total is not in it");
+    let native = totalCall::abi_decode_returns(&chain.call(&policy, totalCall { account: acct, id: p1 }.abi_encode())).unwrap().spent;
+    assert!(native > 0, "the gas of the agent's operations counts against the native total");
+
+    // each total with what it has spent, and the bound of the budget it limits
+    let spent = chain.ok(&["permission", "spent", "--agent", &new]).to_lowercase();
+    let share = match native * 100 / 5_000_000_000_000_000_000 {
+        0 => "<1%".to_string(),
+        p => format!("{p}%"),
+    };
+    for line in [
+        format!("  token {}: spent 900000 of 1000000 (90%); at most 0 more", usdc.to_lowercase()),
+        format!("  token {} total: spent 2500000 of 2500000 (100%) over the mandate's life", usdc.to_lowercase()),
+        format!("  native total: spent {native} of {NATIVE_TOTAL} ({share}) over the mandate's life"),
+        format!("  token {POOL} id 7 total: spent 0 of 20 (0%) over the mandate's life"),
+    ] {
+        assert!(spent.contains(&line), "{line}:\n{spent}");
+    }
+    let alert = chain.cli(&["permission", "spent", "--agent", &new, "--alert-at", "100"]);
+    assert_eq!(alert.status.code(), Some(2), "a total at 100%: {}", String::from_utf8_lossy(&alert.stderr));
+    let review = chain.ok(&["permission", "review", "--agent", &new]).to_lowercase();
+    for line in [
+        format!("                token {} up to 0: what its total of 2500000 has left, 2500000 spent", usdc.to_lowercase()),
+        format!("                token {POOL} id 7 up to 20: what its total of 20 has left, 0 spent"),
+        format!(
+            "                native up to {} wei from now: what its total of {NATIVE_TOTAL} wei has left, {native} wei spent",
+            5_000_000_000_000_000_000u128 - native
+        ),
+    ] {
+        assert!(review.contains(&line), "{line}:\n{review}");
+    }
+
+    // the proposal keeps the totals as they are (the review of #470, point 6)
+    let out = chain.dir.join("narrowed.json").to_string_lossy().into_owned();
+    let said = chain.ok(&["permission", "review", "--agent", &new, "--out", &out]);
+    assert!(said.contains("caps, budgets, totals and the window as they are"), "{said}");
+    let narrowed: Value = serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
+    assert_eq!(narrowed["policy"]["allow"].as_array().unwrap().len(), 1, "the increment the agent never made under it is out");
+    assert_eq!(narrowed["policy"]["total"], json!(NATIVE_TOTAL));
+    assert_eq!(narrowed["policy"]["tokens"][0]["total"], json!("2500000"));
+    assert_eq!(narrowed["policy"]["tokenIds"][0]["total"], json!("20"));
+
+    // installed in place: the token's count is carried, and it reaches the total
+    let said = chain.ok(&["permission", "rotate", "--agent", &out, "--old-id", "0x746f7431"]).to_lowercase();
+    for line in [
+        format!(
+            "totals:         the total of the token {} of 0x746f7431 carries 2500000 from 0x746f7431, which reaches its 2500000: \
+             the mandate installs and refuses every charge to it until the owner rotates again",
+            usdc.to_lowercase()
+        ),
+        format!("totals:         the native total of 0x746f7431 carries {native} of its {NATIVE_TOTAL} from 0x746f7431"),
+        format!("totals:         the total of {POOL} id 7 of 0x746f7431 carries 0 of its 20 from 0x746f7431"),
+    ] {
+        assert!(said.contains(&line), "{line}:\n{said}");
+    }
+    assert!(!said.contains("from zero"), "{said}");
+    chain.ok(&["permission", "show", "--agent", &out, "--installed", "--check"]);
+    assert_eq!(usdc_total(), (2_500_000, 2_500_000), "carried");
+    assert!(!pay(&out, 1), "a mandate born at its total refuses every charge to it");
+    chain.advance(PERIOD);
+    assert!(!pay(&out, 1), "in a new window as well");
+
+    // `permission add` continues no installation: its totals count from zero
+    let added = mandate("added.json", "0x61646431", Some(account.clone()), true);
+    let said = chain.ok(&["permission", "add", "--agent", &added, "--dry-run"]);
+    assert!(
+        said.contains(
+            "totals:         every total of 0x61646431 counts from zero (`permission add` continues no earlier installation): \
+             what was spent before is not counted"
+        ),
+        "{said}"
+    );
+
+    // a policy instance from before totals: what would install the totals is refused before
+    // anything is signed. Its stand-in answers every call with two zero words and reverts `total`.
+    let selector = hex::encode(&alloy::primitives::keccak256("total(address,bytes32)")[..4]);
+    let older = "0x00000000000000000000000000000000000a9e17";
+    chain.rpc("anvil_setCode", json!([older, format!("0x60003560e01c63{selector}1460145760406000f35b600080fd")]));
+    let mut deployments: Value = serde_json::from_str(&std::fs::read_to_string(chain.dir.join("deployments.json")).unwrap()).unwrap();
+    deployments["agentPolicy"] = json!(older);
+    let older_file = chain.dir.join("older-deployments.json");
+    std::fs::write(&older_file, deployments.to_string()).unwrap();
+    let on_older = mandate("on-older.json", "0x6f6c6431", Some(account.clone()), true);
+    edit(&on_older, &|v| {
+        v["deployments"] = json!(older_file);
+        v["policy"].as_object_mut().unwrap().remove("tokenIds");
+    });
+    let block = chain.rpc("eth_blockNumber", json!([]));
+    let why = chain.fails(&["permission", "add", "--agent", &on_older]).to_lowercase();
+    assert!(
+        why.contains(&format!("and the agentpolicy at {older} (deployments.agentpolicy) does not answer `total`: it predates totals (#470)")),
+        "{why}"
+    );
+    assert!(!why.contains("userophash"), "said before anything is signed: {why}");
+    assert_eq!(chain.rpc("eth_blockNumber", json!([])), block, "nothing was sent");
+}

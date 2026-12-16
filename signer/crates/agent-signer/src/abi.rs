@@ -212,6 +212,19 @@ sol! {
         error NotEnded();
     }
 
+    /// AgentPolicy's totals over a mandate's life (#470): each `(total,
+    /// what was charged to it)`, both 0 without one. An AgentPolicy from
+    /// before them reverts.
+    #[sol(rpc)]
+    interface IAgentPolicyTotals {
+        function total(address account, bytes32 id) external view returns (uint128 limit, uint128 spent);
+        function tokenTotal(address account, bytes32 id, address token) external view returns (uint128 limit, uint128 spent);
+        function idTotal(address account, bytes32 id, address token, uint256 tokenId)
+            external
+            view
+            returns (uint128 limit, uint128 spent);
+    }
+
     /// AgentPolicy's x402 entry points.
     interface IAgentPolicyX402 {
         function x402Authorize(
