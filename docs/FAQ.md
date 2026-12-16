@@ -128,7 +128,8 @@ have another machine, do the owner steps (`owner add-recovery`, later
 `permission …`) there, with a copy of the config.
 
 Then point the agent at `agent-signer op send …` (or one of the
-[examples](../examples/README.md): AgentKit, a Claude Code skill).
+[examples](../examples/README.md), such as AgentKit, or the
+[agent skills](https://github.com/postcryptum-research/agent-keys-skills)).
 
 **What you get:** the agent key cannot be copied off the laptop; a hacked
 laptop can spend at most what the mandate allows; you can revoke the agent
@@ -748,8 +749,9 @@ and not only the bundlers.
 Yes: the account can own a Safe, and the mandate judges the Safe's
 transactions call by call, including MultiSend batches; replays are refused
 on-chain ([`ERC1271.md`](ERC1271.md)). Frameworks with a worked example:
-Coinbase AgentKit, ElizaOS, a Claude Code / OpenClaw skill, Jinn and Olas
-([`examples/`](../examples/README.md)). Anything else that can run a command
+Coinbase AgentKit, ElizaOS, Jinn and Olas
+([`examples/`](../examples/README.md)), and agent skills for Claude Code
+and other agents ([agent-keys-skills](https://github.com/postcryptum-research/agent-keys-skills)). Anything else that can run a command
 (`agent-signer op send --json`) or call a function that sends one transaction
 works the same way.
 

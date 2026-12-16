@@ -111,5 +111,6 @@ The longer form, with where each statement comes from, is
 - [`WALKTHROUGH.md`](WALKTHROUGH.md) — one operation followed from the chip
   to the chain, step by step, with the bytes of a real run.
 - [`ARCHITECTURE.md`](ARCHITECTURE.md) — the contracts and the signer.
-- [`examples/`](../examples/README.md) — AgentKit, ElizaOS, Jinn, Olas, a
-  Claude Code skill and x402 payments on hardware-held keys.
+- [`examples/`](../examples/README.md) — AgentKit, ElizaOS, Jinn, Olas and
+  x402 payments on hardware-held keys; the agent skills are in
+  [agent-keys-skills](https://github.com/postcryptum-research/agent-keys-skills).

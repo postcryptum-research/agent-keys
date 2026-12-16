@@ -113,8 +113,9 @@ tx [`0x785332105fd8085d50e542ff9f677eba964399bbc0d71333ddd71fed03e669bb`](https:
   Sepolia, an agent's operation whose gas was paid in USDC through
   Circle's paymaster. Each with its transaction:
   [`docs/CIRCLE.md`](CIRCLE.md).
-- Existing agent frameworks on top — Coinbase AgentKit, a Claude Code /
-  OpenClaw skill, Jinn, Olas and ElizaOS, each run on Base Sepolia; the
+- Existing agent frameworks on top — Coinbase AgentKit, Jinn, Olas and
+  ElizaOS, each run on Base Sepolia, and agent skills for Claude Code
+  ([agent-keys-skills](https://github.com/postcryptum-research/agent-keys-skills)), run on a local fork of it; the
   ElizaOS agent also pays for APIs with x402
   (tx [`0x344e94449df0a5fbb363136b8de4f02f4b78850992e7fc16352aaa10d46f1757`](https://sepolia.basescan.org/tx/0x344e94449df0a5fbb363136b8de4f02f4b78850992e7fc16352aaa10d46f1757);
   see [Examples](../README.md#examples)).
