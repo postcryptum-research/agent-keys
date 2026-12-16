@@ -623,7 +623,13 @@ impl Session {
             }
             // what is spent can be no more than the bound: the clamped value is the answer
             let left = budget.checked_mul(U256::from(windows)).context("a bound past 2^256")?.saturating_sub(spent);
-            writeln!(t, "  {what}: spent {spent} of {budget}{}; at most {left} more", p.map(|p| format!(" ({p}%)")).unwrap_or_default())?;
+            // a share rounded down to 0 reads as nothing spent: below 1% it says so
+            let shown = match p {
+                Some(p) if p.is_zero() && !spent.is_zero() => " (<1%)".to_string(),
+                Some(p) => format!(" ({p}%)"),
+                None => String::new(),
+            };
+            writeln!(t, "  {what}: spent {spent} of {budget}{shown}; at most {left} more")?;
             Ok(())
         };
         share(&mut t, "native".to_string(), native, U256::from(config.budget))?;
