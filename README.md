@@ -13,7 +13,7 @@ enforced on chain, so whoever steers it can go no further.
 [![license: MIT and Apache-2.0](https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-blue)](#license)
 [![secret scan](https://github.com/postcryptum-research/agent-keys/actions/workflows/gitleaks.yml/badge.svg)](https://github.com/postcryptum-research/agent-keys/actions/workflows/gitleaks.yml)
 ![status: testnet](https://img.shields.io/badge/status-testnet-orange)
-![chain: Base Sepolia](https://img.shields.io/badge/chain-Base%20Sepolia-0052FF)
+![test networks: Base Sepolia, Sepolia, Arc](https://img.shields.io/badge/test%20networks-Base%20Sepolia%20%C2%B7%20Sepolia%20%C2%B7%20Arc-0052FF)
 [![external audit: not yet](https://img.shields.io/badge/external%20audit-not%20yet-red)](#status)
 
 <picture>
@@ -26,15 +26,19 @@ enforced on chain, so whoever steers it can go no further.
 - **No agent key file.** The agent's key is generated inside a TPM 2.0, an Apple Secure Enclave or a TROPIC01. It
   cannot be read or copied: not by malware, not by you.
 - **Limits the chain enforces.** The owner sets a mandate: which contracts and functions, how much per action,
-  a budget, a time window, token limits. Anything else is refused on chain, whatever the agent is told to do.
+  a budget (in all or per period), a time window, token limits. Anything else is refused on chain, whatever
+  the agent is told to do.
 - **One step to stop it.** The owner revokes the agent, or replaces its key, in one transaction.
 - **The owner's key on a separate device.** A YubiKey today; phone apps exist as development builds. The
   agent's machine never holds it.
 - **A cold recovery key.** It can replace a lost owner key and do nothing else.
-- **On top of the agent stack you have.** Coinbase AgentKit, ElizaOS, Olas, Jinn, x402 payments
-  ([`examples/`](examples/README.md)), agent skills for Claude Code and any agent that reads the Agent Skills
-  format ([agent-keys-skills](https://github.com/postcryptum-research/agent-keys-skills)), and any MCP client:
-  `agent-signer mcp` serves the agent's own tools, and none of the owner's
+- **On top of the agent stack you have.** In Coinbase AgentKit, ElizaOS, Olas, Jinn and x402 payments, one
+  command (`agent-signer op send --json`) replaces the key file or the custodial wallet
+  ([`examples/`](examples/README.md), and
+  [what each showed on Base Sepolia](examples/README.md#what-each-example-shows-on-base-sepolia)). Agent
+  skills serve Claude Code and any agent that reads the Agent Skills format
+  ([agent-keys-skills](https://github.com/postcryptum-research/agent-keys-skills)), and `agent-signer mcp`
+  serves any MCP client the agent's own tools, and none of the owner's
   ([`docs/MCP_SERVER.md`](docs/MCP_SERVER.md)).
 
 **What you do not get yet:** an external audit, and a mainnet deployment. It is testnet only today: see
@@ -42,12 +46,12 @@ enforced on chain, so whoever steers it can go no further.
 
 ## See it work
 
-A run on Base Sepolia with the agent's key in a Mac's Secure Enclave, from the record in
-[`docs/SECURE_ENCLAVE.md`](docs/SECURE_ENCLAVE.md#14-an-account-with-no-gas-wallet-a-public-bundler-2026-12-12).
-The operations go through a public bundler, so the `.env` holds two addresses, the RPC's and the bundler's,
-and no key. Options that only name the config and the `.env` are left out of the commands. (A setup that
-submits its own operations uses a gas wallet instead: an ordinary hot wallet that holds gas money only and is
-outside what agent-keys protects; [FAQ](docs/FAQ.md#do-i-need-a-bundler-or-a-gas-wallet).)
+A run on Base Sepolia with the agent's key in a Mac's Secure Enclave
+([the record](docs/SECURE_ENCLAVE.md#14-an-account-with-no-gas-wallet-a-public-bundler-2026-12-12)). A public
+bundler delivers the operations, so the `.env` holds the RPC's and the bundler's addresses and no key; without
+one, a gas wallet holding only gas money sends them
+([FAQ](docs/FAQ.md#do-i-need-a-bundler-or-a-gas-wallet)). Options that only name the config and the `.env` are
+left out below.
 
 **1. The key is made inside the chip.** Only its public half ever comes out.
 
@@ -94,11 +98,6 @@ Error: eth_estimateUserOperationGas
     UserOperation reverted during simulation with reason: AA23 reverted 0x3e4983f60000000000000000000000000000000000000000000000000000000000000000
 ```
 
-## In technical terms
-
-The chip, the P-256 check on chain and why not a plain EOA, for an engineer:
-[`docs/HOW_IT_WORKS.md`](docs/HOW_IT_WORKS.md#in-technical-terms).
-
 ## Quick start
 
 No hardware is needed: a software backend stands in for the chip, for development and CI only.
@@ -131,35 +130,20 @@ More, including a stolen device: [`docs/HOW_IT_WORKS.md`](docs/HOW_IT_WORKS.md).
 > ([`docs/FAQ.md`](docs/FAQ.md#is-it-audited)). agent-keys runs on test networks (Base Sepolia, Sepolia, Arc testnet) and holds no
 > real funds. A third-party audit comes before any mainnet funds; until then, use it at your own risk.
 
-**The latest release** is `v0.1.0-pre.3` (2026-12-11): a pre-release for test networks, tagged on the
-commit the second full internal audit covered with the fix of its one finding, re-read by the auditing
-side. Its notes:
-[`docs/releases/v0.1.0-pre.3.md`](docs/releases/v0.1.0-pre.3.md); the audit's record:
-[`audits/audit6`](audits/audit6/README.md); what changed since the tag, the fixes of findings first:
-[`CHANGELOG.md`](CHANGELOG.md).
-
-Every page on what runs, where it is deployed, and how it is audited and released:
-[`docs/README.md`](docs/README.md#status-and-records).
+**The latest release** is `v0.1.0-pre.3` (2026-12-11), a pre-release for test networks on the commit the
+second full internal audit covered, with the fix of its one finding:
+[notes](docs/releases/v0.1.0-pre.3.md) · [the audit](audits/audit6/README.md) ·
+[changes since](CHANGELOG.md) · [what runs where, and how it is audited](docs/README.md#status-and-records).
 
 ## Docs
 
-New here? [How it works](docs/HOW_IT_WORKS.md), the idea on one page. Then:
+New here? [How it works](docs/HOW_IT_WORKS.md), the idea on one page, and
+[in technical terms](docs/HOW_IT_WORKS.md#in-technical-terms) for an engineer: the chip, the P-256 check on
+chain, why not a plain EOA. Then:
 [FAQ](docs/FAQ.md) · [Getting started](docs/GETTING_STARTED.md) · [The agent's config](docs/AGENT_CONFIG.md) ·
-[One operation, chip to chain](docs/WALKTHROUGH.md) · [Architecture](docs/ARCHITECTURE.md) ·
+[One operation, chip to chain](docs/WALKTHROUGH.md) ·
+[Architecture](docs/ARCHITECTURE.md), with the IoT reference design it generalizes ·
 [Contracts](docs/CONTRACTS.md) · [MCP server](docs/MCP_SERVER.md) · [Every page](docs/README.md)
-
-## Examples
-
-Open-source agent stacks whose wallet layer, a key file or a custodial wallet, is replaced by an agent-keys
-account, each through one command (`agent-signer op send --json`):
-[Coinbase AgentKit](examples/agentkit/) · [agent skills](https://github.com/postcryptum-research/agent-keys-skills) ·
-[Jinn](examples/jinn/) · [Olas](examples/olas/) · [ElizaOS](examples/elizaos/) · [x402](examples/x402/) ·
-[what each showed on Base Sepolia](examples/README.md#what-each-example-shows-on-base-sepolia)
-
-## Reference
-
-The reference design this project generalizes, an IoT agent with an ATECC608A:
-[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
 ## License
 
