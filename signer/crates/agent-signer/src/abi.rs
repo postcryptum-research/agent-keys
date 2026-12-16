@@ -294,6 +294,21 @@ sol! {
         /// in the EntryPoint (ERC-7562 reputation rules).
         function addStake(uint32 unstakeDelaySec) external payable;
     }
+    /// A shape judge the mandate pins (`IShapeJudge`, #251): it reads the
+    /// calls inside a Safe transaction or a batch, as the policy judges them.
+    /// `permission review` asks it which calls the agent made through a Safe.
+    #[sol(rpc)]
+    interface IShapeJudge {
+        struct Inner {
+            address to;
+            uint256 value;
+            uint256 start;
+            uint256 end;
+            bool delegate;
+        }
+        function shapes() external view returns (bytes4[] memory selectors, uint8[] memory roles);
+        function read(bytes4 selector, bytes calldata data) external view returns (bool ok, Inner[] memory calls);
+    }
 }
 
 // The hybrid experiment's views, in its build alone.

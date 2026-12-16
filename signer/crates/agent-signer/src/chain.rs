@@ -417,7 +417,7 @@ fn installed_line(out: &mut String, differ: &mut usize, label: &str, what: Strin
 /// A view's answer: `Some` when the contract answers, `None` when it does not
 /// have the view (the call reverts, or no data comes back). A failure to ask
 /// (the connection, the node) is an error, never `None`.
-fn answer<T>(result: std::result::Result<T, alloy::contract::Error>) -> Result<Option<T>> {
+pub(crate) fn answer<T>(result: std::result::Result<T, alloy::contract::Error>) -> Result<Option<T>> {
     match result {
         Ok(v) => Ok(Some(v)),
         Err(alloy::contract::Error::ZeroData(..)) => Ok(None),
@@ -1884,41 +1884,21 @@ impl Session {
         Ok(hi)
     }
 
-    /// The entries the permission was installed with, read from the
-    /// transaction that installed it (#405): what `permission show
-    /// --installed` adds. The policy emits one event at an install,
-    /// `AgentPolicySet`, and none for the entries, which are in the install's
-    /// calldata and nowhere else on chain. So: the last such event for this
-    /// account and id, its transaction, the account's `installValidations`
-    /// in it, and the policy's parameters as the phone's review reads them.
-    /// The event is looked for in the block the policy's state puts the
-    /// install in ([`Session::install_block`]), or, with `from_block`, in the
-    /// logs from that block on: a public RPC serves logs a few blocks a
-    /// request, so a scan of even a day's blocks takes minutes there.
-    ///
-    /// Each entry is read back from the chain before it is printed. A line
-    /// is `ok` when the chain holds the entry now and the config names it,
-    /// and a `DIFF` when the config does not name it or the chain does not
-    /// confirm it. A permission installed in a way this does not read is an
-    /// error, and nothing of it is listed: a list that may not be whole would
-    /// read as whole. Answers with the text and the number of its `DIFF`
-    /// lines.
-    pub async fn installed_text(&self, from_block: Option<u64>) -> Result<(String, usize)> {
-        use crate::abi::{IAgentPolicyEvents::AgentPolicySet, IAgentPolicyView, IFactoryStaker};
+    /// The mandate the permission was last installed with, read from the
+    /// transaction that installed it, as [`Session::installed_text`] says
+    /// how; `None` when the permission is not installed. What `permission
+    /// show --installed` lists and `permission review` holds the agent's
+    /// operations to.
+    pub async fn installed_terms(&self, from_block: Option<u64>) -> Result<Option<Installed>> {
+        use crate::abi::{IAgentPolicyEvents::AgentPolicySet, IFactoryStaker};
         use alloy::consensus::Transaction as _;
         use alloy::sol_types::SolValue as _;
         use owner_core::review::{mandate_terms, MandatePlace};
-        let mut out = String::new();
-        let mut differ = 0usize;
         let id = self.cfg.permission_id()?;
         let id32 = B256::right_padding_from(id.as_slice());
         let pc = IKernel::new(self.account, self.provider.clone()).permissionConfig(id).call().await?;
         let policy = match pc.policyData.as_slice() {
-            // said above, and counted there
-            [] => {
-                writeln!(out, "installed:      nothing: the permission is not installed")?;
-                return Ok((out, differ));
-            }
+            [] => return Ok(None),
             [one] => Address::from_slice(&one[2..]),
             more => bail!("the permission {id} has {} policy modules: `--installed` reads a permission with one", more.len()),
         };
@@ -2024,6 +2004,39 @@ impl Session {
         };
         let terms = mandate_terms(init, &place, &|a| a.to_string())
             .map_err(|why| anyhow!("{found_in}, and the policy's parameters in it are not read as a mandate: {why}"))?;
+        Ok(Some(Installed { policy, hash, block, terms, scanned: (start, end) }))
+    }
+
+    /// The entries the permission was installed with, read from the
+    /// transaction that installed it (#405): what `permission show
+    /// --installed` adds. The policy emits one event at an install,
+    /// `AgentPolicySet`, and none for the entries, which are in the install's
+    /// calldata and nowhere else on chain. So: the last such event for this
+    /// account and id, its transaction, the account's `installValidations`
+    /// in it, and the policy's parameters as the phone's review reads them.
+    /// The event is looked for in the block the policy's state puts the
+    /// install in ([`Session::install_block`]), or, with `from_block`, in the
+    /// logs from that block on: a public RPC serves logs a few blocks a
+    /// request, so a scan of even a day's blocks takes minutes there.
+    ///
+    /// Each entry is read back from the chain before it is printed. A line
+    /// is `ok` when the chain holds the entry now and the config names it,
+    /// and a `DIFF` when the config does not name it or the chain does not
+    /// confirm it. A permission installed in a way this does not read is an
+    /// error, and nothing of it is listed: a list that may not be whole would
+    /// read as whole. Answers with the text and the number of its `DIFF`
+    /// lines.
+    pub async fn installed_text(&self, from_block: Option<u64>) -> Result<(String, usize)> {
+        use crate::abi::IAgentPolicyView;
+        let mut out = String::new();
+        let mut differ = 0usize;
+        let id = self.cfg.permission_id()?;
+        let id32 = B256::right_padding_from(id.as_slice());
+        let Some(Installed { policy, hash, block, terms, scanned: (start, end) }) = self.installed_terms(from_block).await? else {
+            // said above, and counted there
+            writeln!(out, "installed:      nothing: the permission is not installed")?;
+            return Ok((out, differ));
+        };
 
         writeln!(out, "installed:      by the transaction {hash} (block {block}); each entry of it is read back from the chain")?;
         let params = self.cfg.policy_params(&self.token_domains)?;
@@ -2714,7 +2727,7 @@ impl Session {
     }
 
     /// The policy a permission of this account is installed with.
-    async fn policy_of(&self, perm: PermissionId) -> Result<Address> {
+    pub(crate) async fn policy_of(&self, perm: PermissionId) -> Result<Address> {
         match self.policy_if_installed(perm).await? {
             Some(policy) => Ok(policy),
             None => bail!("permission {perm} is not installed on {}", self.account),
@@ -3624,6 +3637,17 @@ pub struct Included {
     pub tx: B256,
     pub block: u64,
     pub gas_used: u64,
+}
+
+/// The mandate a permission was last installed with, and where: the
+/// policy module, the transaction and its block.
+pub struct Installed {
+    pub policy: Address,
+    pub hash: B256,
+    pub block: u64,
+    pub terms: owner_core::review::MandateTerms,
+    /// The blocks whose logs were read for the install event.
+    pub scanned: (u64, u64),
 }
 
 /// What AgentPolicy asks of a Safe transaction's gas words, said here with
