@@ -9082,6 +9082,91 @@ fn a_rate_limited_log_scan_waits_and_asks_again() {
     assert!((6..=10).contains(&wide), "{wide} requests");
 }
 
+/// `permission spent` under a budget per period looks for the block where the current window
+/// began, by a search over the blocks' times. A node that has dropped its old blocks
+/// (EIP-4444: error 4444) is asked for some of them on the way: they count as before the
+/// window, and the answer is the one a node that keeps everything gives. A node that does
+/// not reach back to the window's start is refused with the reason, not read short.
+#[test]
+fn spent_is_read_from_a_node_that_dropped_old_blocks() {
+    let chain = chain_or_skip!("dropped-blocks");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    // budgets that renew each hour
+    let hourly = |name: &str, account: Option<String>| {
+        let path = chain.config(name, &Cfg { account, ..base_cfg(&owner, &agent, &counter, until) });
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        v["policy"]["period"] = json!(3600);
+        std::fs::write(&path, v.to_string()).unwrap();
+        path
+    };
+    let account = chain.deploy(&hourly("agent.json", None));
+    let cfg = hourly("pinned.json", Some(account));
+    // many blocks in this hour, so that the search's first steps fall among them; then the
+    // next hour begins and the agent acts in it
+    chain.rpc("anvil_mine", json!(["0x78"]));
+    let now = chain.now();
+    let start = (now / 3600 + 1) * 3600;
+    chain.advance(start - now + 5);
+    chain.ok(&["demo", "--agent", &cfg]);
+    chain.rpc("anvil_mine", json!(["0xa"]));
+    let time_of = |n: u64| {
+        let b = chain.rpc("eth_getBlockByNumber", json!([format!("0x{n:x}"), false]));
+        u64::from_str_radix(b["timestamp"].as_str().unwrap().trim_start_matches("0x"), 16).unwrap()
+    };
+    let latest = u64::from_str_radix(chain.rpc("eth_blockNumber", json!([])).as_str().unwrap().trim_start_matches("0x"), 16).unwrap();
+    let first = (0..=latest).find(|n| time_of(*n) >= start).expect("a block in the new hour");
+    assert!(first > 20 && time_of(first - 1) < start, "the window's first block is {first}");
+
+    // the node keeps its blocks from `kept` on and answers 4444 for an earlier one
+    let spent_from = |kept: u64| {
+        let dropped = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (asked, upstream) = (dropped.clone(), chain.url.clone());
+        let proxy = http_stub(move |body| {
+            let request: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+            let block = request["params"][0].as_str().and_then(|n| u64::from_str_radix(n.trim_start_matches("0x"), 16).ok());
+            let answer = match block {
+                Some(n) if request["method"] == "eth_getBlockByNumber" && n < kept => {
+                    asked.fetch_add(1, Ordering::SeqCst);
+                    json!({"jsonrpc": "2.0", "id": request["id"], "error": {"code": 4444,
+                        "message": format!("pruned history unavailable: requested {n}, earliest available {kept}")}})
+                    .to_string()
+                }
+                _ => http_post(&upstream, body),
+            };
+            Some(format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",
+                answer.len()
+            ))
+        });
+        let env = chain.dir.join(format!("kept-{kept}.env"));
+        std::fs::write(&env, format!("RPC_URL={proxy}\nGAS_WALLET_KEYFILE={}\n", chain.dir.join("gas.key").display())).unwrap();
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_agent-signer"));
+        cmd.args(["permission", "spent", "--agent", &cfg, "--env-file", env.to_str().unwrap()])
+            .env_remove("BASE_SEPOLIA_RPC_URL")
+            .env_remove("RPC_URL")
+            .env_remove("BUNDLER_URL")
+            .env_remove("RPC_TIMEOUT_SECS");
+        let out = output_within(cmd, std::time::Duration::from_secs(120));
+        (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)), dropped.load(Ordering::SeqCst))
+    };
+    let whole = chain.ok(&["permission", "spent", "--agent", &cfg]);
+    assert!(whole.contains("  native: spent "), "{whole}");
+
+    // dropped below the window's start: the search meets dropped blocks and the answer is the same
+    let (ok, said, met) = spent_from(first - 10);
+    assert!(ok, "{said}");
+    assert!(met > 0, "the search asked for no dropped block: the case this checks");
+    assert_eq!(said.trim(), whole.trim());
+
+    // dropped past the window's start: the node cannot say what the window holds, and that is said
+    let (ok, said, _) = spent_from(first + 5);
+    assert!(!ok, "{said}");
+    assert!(said.contains(&format!("this node keeps its blocks from {} on", first + 5)), "{said}");
+    assert!(said.contains("cannot be read from it"), "{said}");
+}
+
 /// The views of #470 a test reads directly: a total and what was charged to it.
 mod totals_470 {
     alloy::sol! {
