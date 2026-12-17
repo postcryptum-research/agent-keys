@@ -1,0 +1,53 @@
+name: release
+
+# The tag is in the pull request: docs/releases/<tag>.md declares it and names the commit it goes on, the pull
+# request is agreed like any other, and this workflow places the tag on that commit when the merge reaches master,
+# then creates the entry on the repository's Releases page from the notes (a pre-release for a -pre.N tag). Nobody
+# tags by hand. An existing tag is never moved (docs/RELEASES.md, "A tag goes through a pull request").
+on:
+  push:
+    branches: [master]
+    paths: ["docs/releases/**"]
+
+permissions:
+  contents: write
+
+concurrency: release
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  tag:
+    name: place the declared tag and its release entry
+    runs-on: ubuntu-latest
+    steps:
+      # pinned by commit: this is the one workflow whose token can write (v4.4.0)
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+      - name: tag the commit the notes name
+        id: t
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # no pipe: a refusal of the script fails this step, and the run with it
+          out=$(scripts/release-tag.sh --apply "$GITHUB_SHA")
+          echo "$out"
+          echo "$out" | tr ' ' '\n' >> "$GITHUB_OUTPUT"
+      - name: push the tag
+        if: steps.t.outputs.tag != ''
+        env:
+          TAG: ${{ steps.t.outputs.tag }}
+        run: git push origin "refs/tags/$TAG"
+      - name: create the release entry (no binary is attached; a -pre.N tag is a pre-release)
+        if: steps.t.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.t.outputs.tag }}
+        run: |
+          pre=(); [[ "$TAG" == *-pre.* ]] && pre=(--prerelease)
+          { echo "The notes as a file, with working links: [\`docs/releases/$TAG.md\`](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/docs/releases/$TAG.md)."; echo; cat "docs/releases/$TAG.md"; } > "$RUNNER_TEMP/notes.md"
+          gh release create "$TAG" --verify-tag "${pre[@]}" --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md"
