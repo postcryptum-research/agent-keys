@@ -21,6 +21,8 @@ budget, one past it), with a share of damaged ones.
 | `testFuzz_differential_sourceAgainstTheDeployedInstance` | the policy in the source and the runtime code deployed to Base Sepolia on 2026-11-27 agree on every decision, every returned validation word and every view, 40 operations per seed, across uninstall and reinstall; here the operations also go through a Safe, MultiSend batches and x402 registrations. Between operations the account asks for a registered authorization back (`x402Reclaim`), as registered or with one field changed, after time has moved or the token has come to say the nonce was used: both answer alike, and as the rule says on its own (only what is registered, past its `validBefore` and not settled comes back, once, and the token's counter falls by exactly its value) |
 | `testFuzz_differential_mandatesFromTheSeed` | both install or both refuse a mandate built from the seed (it draws from everything install must refuse), and what is then readable of it is the same |
 | `testFuzz_differential_arbitraryCallData`, `…arbitraryInstallData` | the same answer from both for arbitrary bytes |
+| `testFuzz_totals_modelAcrossPeriods` | a total over the mandate's life (#470): sixty operations per seed over a few periods; the policy and the model decide and count alike, a total's count never passes the total, and for a total installed with the mandate it is never below what the current period's budget counts, so no charge path misses one of the two |
+| `testFuzz_totals_x402AndReclaims` | the same with x402 registrations among the legs and reclaims in between, now and then after the period turned: a reclaim gives the total back exactly the registration's value |
 
 The differential tests were written when the source and the deployed
 instance differed only in where they kept their state
@@ -1122,6 +1124,10 @@ bytecode needs.
 | `check_allowance_mustBeWithdrawn` | no standing allowances: an `approve` of a limited token is accepted alone only if it grants nothing; with `approve(spender, 0)` later in the same batch it is accepted within the cap per operation and booked as a transfer is |
 | `check_carried_token` | carried counts (#287): the mandate installed again in the eighteen-word form, with a predecessor answering a symbolic token count, starts from that count cut to the budget; a token `transfer` is then accepted only within the cap and what the carried count left of the budget, and booked on top of it; a refused one books nothing |
 | `check_carried_native` | the same for a symbolic native count and a plain native transfer |
+| `check_total_token_twoPeriods` | a total over the mandate's life (#470): a token transfer of a symbolic amount on each of two days; the total's count is exactly the sum of the accepted amounts, never past the total, and never below what the second day's budget counts |
+| `check_total_native_twoPeriods` | the same for a plain native transfer on each of two days |
+| `check_total_carried_token` | a predecessor answering a symbolic count of its token total: the install starts the total from it, cut to the total, and a transfer is accepted only within the cap and what the carried count left, and booked on top of it; refused, it books nothing |
+| `check_total_carried_native` | the same for a symbolic count of the native total and a plain native transfer |
 
 [V] (`contracts/test/BudgetProof.t.sol`, `contracts/lib/kernel/src/Kernel.sol:330-332`, `contracts/lib/account-abstraction/contracts/core/EntryPoint.sol:571-573`):
 - Kernel's `execute` is `ExecLib.execute(mode, data)` behind its access check. The harness's account runs exactly that on the `callData` the policy judged, so the faithfulness proofs execute what was validated.
@@ -1144,6 +1150,11 @@ bytecode needs.
 | `allowance-left-open`: an allowance left open at the end of the operation accepted | `check_allowance_mustBeWithdrawn` |
 | `carried-token-count-ignored`: the install writes 0 for a token's carried count (in `PolicyInstall.sol`) | `check_carried_token` |
 | `carried-native-count-ignored`: the install writes 0 for the carried native count (in `PolicyInstall.sol`) | `check_carried_native` |
+| `token-total-passed`: a token's total off by one | `check_total_token_twoPeriods` |
+| `token-total-booked-short`: half of a transfer's amount booked to the token's total | `check_total_token_twoPeriods` |
+| `native-total-passed`: the native total off by one | `check_total_native_twoPeriods` |
+| `carried-token-total-ignored`: the install writes 0 for a token total's carried count (in `PolicyInstall.sol`) | `check_total_carried_token` |
+| `carried-native-total-ignored`: the install writes 0 for the native total's carried count (in `PolicyInstall.sol`) | `check_total_carried_native` |
 
 Three of these fail their proof with a real counterexample, but not at the assertion the row names [V the failing nodes in the job logs of [run 46274713675](https://github.com/postcryptum-research/agent-keys/actions/runs/46274713675)]. With `batch-legs-summed` and `multisend-legs-summed` the failing node is an arithmetic overflow in the harness's own `v1 + v2`: the broken policy accepts a second leg of 1 ether with a first leg so large that the sum reaches 2^256. With `call-value-counted` it is an `assert` on a model that sends 10 ether and 1 wei, more than the harness's account holds, so the executed call fails and `assert(ok)` is the one that fails [I from the model; Kontrol's output does not name the line].
 

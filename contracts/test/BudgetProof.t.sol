@@ -51,7 +51,15 @@ import {Vm} from "forge-std/Vm.sol";
 /// - carried counts (#287): the mandate installed again with a predecessor
 ///   whose answer is symbolic starts from that answer cut to the budget, and
 ///   a token or native transfer is then accepted only within the cap and what
-///   the carried count left of the budget, and booked on top of it.
+///   the carried count left of the budget, and booked on top of it;
+/// - totals over the mandate's life (#470): under a budget per day with a
+///   total beside the native budget and the token's, a transfer in each of
+///   two days is booked to the total as to the day's budget: the total's
+///   count is exactly the sum of the accepted amounts, never past the total,
+///   and never below what the day's budget counts (a total installed with
+///   the mandate, not carried: every charge adds to both); and a total
+///   carried from a predecessor's symbolic answer starts from it cut to the
+///   total, and a transfer is then accepted only within what it left.
 ///
 /// `.github/workflows/kontrol.yml` also breaks each rule alone, in a copy of
 /// the policy, and requires its proof to fail. Timings are in
@@ -133,6 +141,34 @@ contract Answering {
     }
 }
 
+/// A predecessor whose answers are the proof's symbolic counts of its totals
+/// (#470). It answers another period than the mandate's, so that the counts
+/// per period start from zero and the proofs are about the totals alone.
+contract AnsweringTotals {
+    uint128 internal native;
+    uint128 internal tokenCount;
+
+    function set(uint128 native_, uint128 tokenCount_) external {
+        (native, tokenCount) = (native_, tokenCount_);
+    }
+
+    function spentBefore(address, bytes32, uint32) external pure returns (uint32, uint128, uint48, address, uint8) {
+        return (0, 0, 0, address(0), 0);
+    }
+
+    function tokenSpentBefore(address, bytes32, uint32, address) external pure returns (uint128, uint48) {
+        return (0, 0);
+    }
+
+    function totalSpentBefore(address, bytes32, uint32) external view returns (uint128, uint128) {
+        return (1, native);
+    }
+
+    function tokenTotalSpentBefore(address, bytes32, uint32, address) external view returns (uint128, uint128) {
+        return (1, tokenCount);
+    }
+}
+
 contract BudgetProof {
     Vm internal constant vm = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
 
@@ -161,6 +197,12 @@ contract BudgetProof {
     uint128 internal constant MAX_VALUE = 1 ether;
     uint128 internal constant BUDGET = 1.5 ether;
     uint48 internal constant UNTIL = type(uint48).max;
+    // Totals (#470): a budget per day, and a total beside each budget that
+    // two days' caps pass, so that a broken total check shows
+    uint32 internal constant DAY = 1 days;
+    uint48 internal constant P = 20_000;
+    uint128 internal constant A_TOTAL = 160;
+    uint128 internal constant TOTAL = 1.6 ether;
 
     function setUp() public {
         policy = new AgentPolicy(NONCE_ASSERT);
@@ -198,6 +240,22 @@ contract BudgetProof {
                 ShapedMandate.carrying(mandate, judge, AgentPolicy.Predecessor(predecessor, predecessor.codehash, ID, 0))
             )
         );
+    }
+
+    /// The same mandate installed again under the same id with a budget per
+    /// day and totals (#470), carrying a predecessor's answers when one is
+    /// named.
+    function _installTotals(address predecessor) internal {
+        AgentPolicy.Predecessor memory carry;
+        if (predecessor != address(0)) carry = AgentPolicy.Predecessor(predecessor, predecessor.codehash, ID, 0);
+        acct.uninstall(policy, ID);
+        acct.install(policy, abi.encodePacked(ID, ShapedMandate.totaled(mandate, judge, DAY, carry, TOTAL, token, A_TOTAL)));
+    }
+
+    /// The operation, naming the day it is for
+    function _inDay(PackedUserOperation memory op, uint48 day) internal pure returns (PackedUserOperation memory) {
+        op.signature = abi.encodePacked(day);
+        return op;
     }
 
     // --- building one fixed-shape operation, symbolic leaves only ---
@@ -266,6 +324,14 @@ contract BudgetProof {
     function _nativeSpent() internal view returns (uint128) {
         (,,,, uint128 spent,) = policy.configs(address(acct), ID);
         return spent;
+    }
+
+    function _tokenTotalSpent() internal view returns (uint128 spent) {
+        (, spent) = policy.tokenTotal(address(acct), ID, token);
+    }
+
+    function _nativeTotalSpent() internal view returns (uint128 spent) {
+        (, spent) = policy.total(address(acct), ID);
     }
 
     // --- one call ---
@@ -458,6 +524,68 @@ contract BudgetProof {
             assert(value <= MAX_VALUE);
             assert(_nativeSpent() == start + value);
             assert(_nativeSpent() <= BUDGET);
+        }
+    }
+
+    // --- totals over the mandate's life (#470) ---
+
+    /// A token transfer of a symbolic amount on each of two days: the total's
+    /// count is exactly the sum of the accepted amounts, never past the
+    /// total, and never below what the second day's budget counts.
+    function check_total_token_twoPeriods(uint256 a1, uint256 a2) public {
+        _installTotals(address(0));
+        uint256 r1 = _validate(_inDay(_single(token, 0, abi.encodeWithSelector(TRANSFER, PAYEE, a1)), P));
+        uint256 r2 = _validate(_inDay(_single(token, 0, abi.encodeWithSelector(TRANSFER, PAYEE, a2)), P + 1));
+        assert(_tokenTotalSpent() == (r1 == 1 ? 0 : a1) + (r2 == 1 ? 0 : a2));
+        assert(_tokenTotalSpent() <= A_TOTAL);
+        assert(_tokenTotalSpent() >= _tokenSpent());
+    }
+
+    /// The same for a plain native transfer on each of two days.
+    function check_total_native_twoPeriods(uint256 v1, uint256 v2) public {
+        _installTotals(address(0));
+        uint256 r1 = _validate(_inDay(_single(PAYEE, v1, ""), P));
+        uint256 r2 = _validate(_inDay(_single(PAYEE, v2, ""), P + 1));
+        assert(_nativeTotalSpent() == (r1 == 1 ? 0 : v1) + (r2 == 1 ? 0 : v2));
+        assert(_nativeTotalSpent() <= TOTAL);
+        assert(_nativeTotalSpent() >= _nativeSpent());
+    }
+
+    /// A predecessor answering a symbolic count of its token total: the
+    /// install starts the total from it cut to the total, and a transfer of a
+    /// symbolic amount is accepted only within the cap and what the carried
+    /// count left of the total, and booked on top of it; refused, it books
+    /// nothing.
+    function check_total_carried_token(uint128 carried, uint256 amount) public {
+        AnsweringTotals answering = new AnsweringTotals();
+        answering.set(0, carried);
+        _installTotals(address(answering));
+        uint256 start = carried < A_TOTAL ? carried : A_TOTAL;
+        assert(_tokenTotalSpent() == start);
+        uint256 r = _validate(_inDay(_single(token, 0, abi.encodeWithSelector(TRANSFER, PAYEE, amount)), P));
+        if (r == 1) {
+            assert(_tokenTotalSpent() == start);
+        } else {
+            assert(amount <= A_MAX);
+            assert(_tokenTotalSpent() == start + amount);
+            assert(_tokenTotalSpent() <= A_TOTAL);
+        }
+    }
+
+    /// The same for a symbolic count of the native total and a plain native transfer.
+    function check_total_carried_native(uint128 carried, uint256 value) public {
+        AnsweringTotals answering = new AnsweringTotals();
+        answering.set(carried, 0);
+        _installTotals(address(answering));
+        uint256 start = carried < TOTAL ? carried : TOTAL;
+        assert(_nativeTotalSpent() == start);
+        uint256 r = _validate(_inDay(_single(PAYEE, value, ""), P));
+        if (r == 1) {
+            assert(_nativeTotalSpent() == start);
+        } else {
+            assert(value <= MAX_VALUE);
+            assert(_nativeTotalSpent() == start + value);
+            assert(_nativeTotalSpent() <= TOTAL);
         }
     }
 }

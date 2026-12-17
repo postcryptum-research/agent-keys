@@ -876,3 +876,306 @@ contract PolicyFuzzDifferential is PolicyFuzzBase {
         emit log_named_uint("installed of 3", installed);
     }
 }
+
+/// Totals over the mandate's life beside budgets per period (#470): the
+/// mandate of the model above with a budget per day and a total for the
+/// native budget and for each of the two tokens, in the twenty-one-word form.
+/// Operations name a period, now and then the next ones. After each:
+///
+/// - the policy decides as the model does, which states the rules a second
+///   time with the totals in them, and counts what the model counts;
+/// - `totalSpent` never passes `total`, for the native budget and each token;
+/// - `totalSpent` is never below what the period's budget counts: the totals
+///   were installed with the mandate (not carried), and every charge adds to
+///   both, so a charge path that missed one counter would show here.
+///
+/// A second test adds x402 registrations and their reclaims, which the model
+/// does not cover, and holds the two invariants and the return of a reclaim.
+contract PolicyFuzzTotals is PolicyFuzzBase {
+    AgentPolicy internal policy;
+
+    uint32 internal constant DAY = 1 days;
+    uint48 internal constant W = 20_000;
+    // Budgets per day of a few caps each, and totals a little above them,
+    // so that the totals bind within a few periods
+    uint128 internal constant NATIVE_BUDGET = 2 ether;
+    uint128 internal constant A_PER_DAY = 150;
+    uint128 internal constant B_PER_DAY = 60;
+    uint128 internal constant NATIVE_TOTAL = 2.5 ether;
+    uint128 internal constant A_TOTAL = 160;
+    uint128 internal constant B_TOTAL = 70;
+
+    // the model's state: the period its counts are of, the counts, the totals' counts
+    uint48 internal period = W;
+    uint256 internal spent;
+    mapping(address => uint256) internal tokenSpent;
+    uint256 internal nativeAll;
+    mapping(address => uint256) internal tokenAll;
+    // one operation's working state
+    uint256 internal movedSeq;
+    mapping(bytes32 => uint256) internal _moved;
+    mapping(bytes32 => bool) internal _open;
+    /// Operations the model refused for a total alone: a guard that the run reaches the totals
+    uint256 internal pastATotal;
+
+    /// The twenty-one-word form's parameters, as one struct
+    struct Mandate {
+        address[] targets;
+        bytes4[] selectors;
+        uint128 maxValuePerOp;
+        uint128 budget;
+        uint48 validUntil;
+        AgentPolicy.TokenCap[] tokens;
+        uint48 validAfter;
+        AgentPolicy.TokenPayees[] payees;
+        uint32 period;
+        AgentPolicy.Venue[] venues;
+        AgentPolicy.IdCap[] ids;
+        AgentPolicy.ShapeJudge[] shapes;
+        AgentPolicy.NativeFace face;
+        AgentPolicy.Predecessor carry;
+        uint128 nativeTotal;
+        AgentPolicy.TokenTotal[] tokenTotals;
+        AgentPolicy.IdTotal[] idTotals;
+    }
+
+    function setUp() public {
+        account = new FuzzAccount();
+        bytes memory nonces = address(new SettledNonces()).code;
+        vm.etch(TOKEN_A, nonces);
+        vm.etch(TOKEN_B, nonces);
+        policy = new AgentPolicy(NONCE_ASSERT);
+        // the base's mandate, its parameters read back, with a period and totals
+        bytes memory base = _installData(policy, false);
+        Mandate memory m;
+        (m.targets, m.selectors, m.maxValuePerOp, m.budget, m.validUntil, m.tokens, m.validAfter, m.payees) = abi.decode(
+            _after(base, 32),
+            (address[], bytes4[], uint128, uint128, uint48, AgentPolicy.TokenCap[], uint48, AgentPolicy.TokenPayees[])
+        );
+        m.period = DAY;
+        m.budget = NATIVE_BUDGET;
+        (m.tokens[0].budget, m.tokens[1].budget) = (A_PER_DAY, B_PER_DAY);
+        address judge = address(new SafeShapes());
+        m.shapes = new AgentPolicy.ShapeJudge[](1);
+        m.shapes[0] = AgentPolicy.ShapeJudge(judge, judge.codehash);
+        m.nativeTotal = NATIVE_TOTAL;
+        m.tokenTotals = new AgentPolicy.TokenTotal[](2);
+        m.tokenTotals[0] = AgentPolicy.TokenTotal(TOKEN_A, A_TOTAL);
+        m.tokenTotals[1] = AgentPolicy.TokenTotal(TOKEN_B, B_TOTAL);
+        account.install(policy, abi.encodePacked(ID, _after(abi.encode(m), 32)));
+    }
+
+    /// `data` from byte `from` on
+    function _after(bytes memory data, uint256 from) internal pure returns (bytes memory out) {
+        out = new bytes(data.length - from);
+        for (uint256 i; i < out.length; i++) {
+            out[i] = data[from + i];
+        }
+    }
+
+    function _word(bytes memory data, uint256 index) internal pure returns (uint256 w) {
+        uint256 at = 4 + 32 * index;
+        assembly {
+            w := mload(add(add(data, 32), at))
+        }
+    }
+
+    function _allowed(address target, bytes4 selector) internal pure returns (bool) {
+        if (target == COUNTER) return selector == INCREMENT || selector == bytes4(0);
+        if (target == TOKEN_A) {
+            return selector == TRANSFER || selector == APPROVE || selector == TRANSFER_FROM || selector == INCREASE;
+        }
+        if (target == TOKEN_B) return selector == TRANSFER;
+        if (target == VAULT) return selector == DEPOSIT;
+        return false;
+    }
+
+    /// `PolicyFuzzModel`'s rules, with each count of period `p` and each total.
+    function _modelAccepts(Leg[] memory legs, PackedUserOperation memory op, uint48 p) internal returns (bool) {
+        movedSeq++;
+        bool fresh = p > period;
+        uint256 value;
+        uint256 open;
+        uint256 aSpent = fresh ? 0 : tokenSpent[TOKEN_A];
+        uint256 bSpent = fresh ? 0 : tokenSpent[TOKEN_B];
+        uint256 aAll = tokenAll[TOKEN_A];
+        uint256 bAll = tokenAll[TOKEN_B];
+        for (uint256 i; i < legs.length; i++) {
+            Leg memory leg = legs[i];
+            bytes4 selector = leg.data.length >= 4 ? bytes4(leg.data) : bytes4(0);
+            if (selector == bytes4(0) && leg.data.length != 0) return false;
+            if (!_allowed(leg.target, selector)) return false;
+            value += leg.value;
+            if (leg.target != TOKEN_A && leg.target != TOKEN_B) continue;
+            uint256 words = selector == TRANSFER_FROM ? 3 : 2;
+            if (leg.data.length < 4 + 32 * words) return false;
+            uint256 amount = _word(leg.data, words - 1);
+            if (leg.target == TOKEN_A) {
+                uint256 payee = _word(leg.data, words - 2);
+                if (payee != uint160(P1) && payee != uint160(P2)) return false;
+            }
+            bytes32 key = keccak256(abi.encode(movedSeq, leg.target));
+            uint256 cap = leg.target == TOKEN_A ? A_MAX : B_MAX;
+            if (amount > cap || _moved[key] + amount > cap) return false;
+            _moved[key] += amount;
+            if (leg.target == TOKEN_A) {
+                (aSpent, aAll) = (aSpent + amount, aAll + amount);
+                if (aSpent > A_PER_DAY) return false;
+                if (aAll > A_TOTAL) return _pastATotal();
+            } else {
+                (bSpent, bAll) = (bSpent + amount, bAll + amount);
+                if (bSpent > B_PER_DAY) return false;
+                if (bAll > B_TOTAL) return _pastATotal();
+            }
+            if (selector == APPROVE || (selector == INCREASE && amount != 0)) {
+                bytes32 k = keccak256(abi.encode(movedSeq, leg.target, uint160(_word(leg.data, 0))));
+                if (amount != 0 && !_open[k]) {
+                    _open[k] = true;
+                    open++;
+                } else if (amount == 0 && _open[k]) {
+                    _open[k] = false;
+                    open--;
+                }
+            }
+        }
+        if (open != 0) return false;
+        if (value > MAX_VALUE) return false;
+        uint256 charged = value + (op.paymasterAndData.length == 0 ? _maxGasCost(op) : 0);
+        uint256 nSpent = (fresh ? 0 : spent) + charged;
+        if (nSpent > NATIVE_BUDGET) return false;
+        if (nativeAll + charged > NATIVE_TOTAL) return _pastATotal();
+        (period, spent, nativeAll) = (p, nSpent, nativeAll + charged);
+        (tokenSpent[TOKEN_A], tokenSpent[TOKEN_B], tokenAll[TOKEN_A], tokenAll[TOKEN_B]) = (aSpent, bSpent, aAll, bAll);
+        return true;
+    }
+
+    function _pastATotal() internal returns (bool) {
+        pastATotal++;
+        return false;
+    }
+
+    /// What is left before a budget or a total, whichever is nearer, so that
+    /// amounts land on the last unit of either and one past it.
+    function _left(uint256 budget, uint256 periodSpent, bool fresh, uint256 total, uint256 all) internal pure returns (uint256) {
+        uint256 ofBudget = fresh ? budget : budget - periodSpent;
+        return ofBudget < total - all ? ofBudget : total - all;
+    }
+
+    /// The two invariants, for the native budget and each token.
+    function _invariants() internal view {
+        address a = address(account);
+        (,,,, uint128 nSpent,) = policy.configs(a, ID);
+        (uint128 total, uint128 all) = policy.total(a, ID);
+        assertLe(all, total, "native: totalSpent above total");
+        assertGe(all, nSpent, "native: totalSpent below the period's spent");
+        address[2] memory tokens = [TOKEN_A, TOKEN_B];
+        for (uint256 i; i < 2; i++) {
+            (total, all) = policy.tokenTotal(a, ID, tokens[i]);
+            assertLe(all, total, "token: totalSpent above total");
+            assertGe(all, policy.tokenLimit(a, ID, tokens[i]).spent, "token: totalSpent below the period's spent");
+        }
+    }
+
+    /// The next period an operation names: mostly the model's, now and then a later one
+    function _nextPeriod() internal returns (uint48) {
+        uint256 k = _below(8);
+        return k == 0 ? period + 2 : k < 3 ? period + 1 : period;
+    }
+
+    /// Sixty operations per seed over a few periods, of one or two calls so
+    /// that enough pass to reach the totals: the policy and the model decide
+    /// alike, count alike, and the invariants hold after each.
+    function testFuzz_totals_modelAcrossPeriods(uint256 seed) public {
+        rng = seed;
+        uint256 accepted;
+        for (uint256 n; n < 60; n++) {
+            uint48 p = _nextPeriod();
+            bool fresh = p > period;
+            left[address(0)] = _left(NATIVE_BUDGET, spent, fresh, NATIVE_TOTAL, nativeAll);
+            left[TOKEN_A] = _left(A_PER_DAY, tokenSpent[TOKEN_A], fresh, A_TOTAL, tokenAll[TOKEN_A]);
+            left[TOKEN_B] = _left(B_PER_DAY, tokenSpent[TOKEN_B], fresh, B_TOTAL, tokenAll[TOKEN_B]);
+            Leg[] memory legs = new Leg[](1 + _below(2));
+            for (uint256 i; i < legs.length; i++) {
+                legs[i] = _plainLeg();
+            }
+            PackedUserOperation memory op = _op(_execute(legs, _below(2) == 0));
+            op.signature = abi.encodePacked(p);
+            bool expected = _modelAccepts(legs, op, p);
+            (bool ok,) = _try(policy, op);
+            assertEq(ok, expected, "the policy and the model decide differently");
+            if (ok) accepted++;
+            (uint128 total, uint128 all) = policy.total(address(account), ID);
+            assertEq(total, NATIVE_TOTAL);
+            assertEq(all, nativeAll, "native total spent");
+            (, all) = policy.tokenTotal(address(account), ID, TOKEN_A);
+            assertEq(all, tokenAll[TOKEN_A], "token A total spent");
+            (, all) = policy.tokenTotal(address(account), ID, TOKEN_B);
+            assertEq(all, tokenAll[TOKEN_B], "token B total spent");
+            _invariants();
+        }
+        emit log_named_uint("accepted of 60", accepted);
+        emit log_named_uint("periods", period - W + 1);
+        emit log_named_uint("refused for a total alone", pastATotal);
+    }
+
+    struct Registration {
+        address token;
+        address to;
+        uint256 value;
+        uint256 validBefore;
+        bytes32 nonce;
+    }
+
+    Registration[] internal registered;
+
+    /// An x402 registration of one of the tokens, ending with period `p`
+    function _x402Leg(uint48 p) internal returns (Leg memory leg) {
+        Registration memory r;
+        r.token = _below(2) == 0 ? TOKEN_A : TOKEN_B;
+        r.to = address(uint160(_payee()));
+        r.value = _amount(r.token == TOKEN_A ? A_MAX : B_MAX, r.token);
+        r.validBefore = (uint256(p) + 1) * DAY - _below(2) * 100;
+        r.nonce = bytes32(_next());
+        leg = Leg(address(policy), 0, abi.encodeCall(AgentPolicy.x402Authorize, (r.token, address(account), r.to, r.value, 0, r.validBefore, r.nonce)));
+        registered.push(r);
+    }
+
+    function _totalOf(address token) internal view returns (uint256 all) {
+        (, all) = policy.tokenTotal(address(account), ID, token);
+    }
+
+    /// Operations with x402 registrations among their legs and reclaims of
+    /// the registrations in between, now and then after the period turned:
+    /// the invariants hold after each step, and a reclaim gives the total
+    /// back exactly the registration's value.
+    function testFuzz_totals_x402AndReclaims(uint256 seed) public {
+        rng = seed;
+        uint256 reclaimed;
+        for (uint256 n; n < 40; n++) {
+            if (registered.length != 0 && _below(4) == 0) {
+                Registration memory r = registered[_below(registered.length)];
+                if (block.timestamp < r.validBefore) vm.warp(r.validBefore);
+                uint256 before = _totalOf(r.token);
+                try account.reclaim(policy, ID, r.token, r.to, r.value, r.validBefore, r.nonce) {
+                    reclaimed++;
+                    assertEq(_totalOf(r.token), before - r.value, "the total got back another amount");
+                } catch {
+                    assertEq(_totalOf(r.token), before);
+                }
+                _invariants();
+                continue;
+            }
+            uint48 p = _nextPeriod();
+            Leg[] memory legs = new Leg[](1 + _below(3));
+            for (uint256 i; i < legs.length; i++) {
+                legs[i] = _below(2) == 0 ? _x402Leg(p) : _plainLeg();
+            }
+            PackedUserOperation memory op = _op(_execute(legs, _below(2) == 0));
+            op.signature = abi.encodePacked(p);
+            (bool ok,) = _try(policy, op);
+            if (ok) period = p;
+            _invariants();
+        }
+        emit log_named_uint("reclaimed", reclaimed);
+    }
+}

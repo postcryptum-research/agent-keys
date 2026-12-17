@@ -4,7 +4,15 @@ pragma solidity ^0.8.38;
 import {AgentPolicy} from "../AgentPolicy.sol";
 import {IVenueDecoder} from "../venues/IVenueDecoder.sol";
 import {
-    Config, NativeFacePin, PAUSED_BY_GUARDIAN, PAUSED_BY_OWNER, PolicyStorage, ShapePin, TokenLimit, VenuePin
+    Config,
+    NativeFacePin,
+    PAUSED_BY_GUARDIAN,
+    PAUSED_BY_OWNER,
+    PolicyStorage,
+    ShapePin,
+    TokenLimit,
+    TokenWindow,
+    VenuePin
 } from "./PolicyStorage.sol";
 import {IShapeJudge, SHAPE_BATCH, SHAPE_WALLET} from "../judges/IShapeJudge.sol";
 import {
@@ -127,6 +135,12 @@ contract PolicyInstall {
     /// `AgentPolicy.Predecessor carry`, four words inline: the ended
     /// installation whose spent amounts the new one starts from (#287).
     uint256 internal constant HEAD_WITH_CARRY = 18 * 32;
+    /// Twenty-one words: the eighteen (the predecessor may then be none: its
+    /// four words zero), then three more: `uint128 native`,
+    /// `AgentPolicy.TokenTotal[] tokens` and `AgentPolicy.IdTotal[] ids`, the
+    /// totals over the mandate's whole life beside its budgets per period
+    /// (#470). Only with a period, and with one total at least.
+    uint256 internal constant HEAD_WITH_TOTALS = 21 * 32;
 
     /// The gas each question to a predecessor may take (#287): its views
     /// read a few of the account's slots. Its code is the one the owner pinned.
@@ -144,6 +158,8 @@ contract PolicyInstall {
         uint48 seen;
         address face;
         uint8 shift;
+        // What it charged to its native total; 0 if it kept none (#470)
+        uint256 totalSpent;
     }
 
     /// @dev Installs a mandate under a permission of the account. Kernel calls
@@ -229,6 +245,8 @@ contract PolicyInstall {
         _installIds(m, data[32:]);
         // The native token's ERC-20 face of the fourteen-word form, one of the tokens above
         c.nativeFace = _installFace(m, data[32:]);
+        // The totals of the twenty-one-word form, once the limits they bound and the period are written
+        c.hasTotal = _installTotals(c, m, data[32:], before);
         // A token with a limit is callable through the four metered
         // functions only (`_chargeToken`). Any other entry on it would pass
         // neither its caps nor its payee list, so the limit the owner wrote
@@ -273,7 +291,7 @@ contract PolicyInstall {
     function _installShapes(bytes32 m, bytes calldata params) internal {
         if (
             uint256(bytes32(params[0:32])) != HEAD_WITH_SHAPES && uint256(bytes32(params[0:32])) != HEAD_WITH_FACE
-                && uint256(bytes32(params[0:32])) != HEAD_WITH_CARRY
+                && uint256(bytes32(params[0:32])) != HEAD_WITH_CARRY && uint256(bytes32(params[0:32])) != HEAD_WITH_TOTALS
         ) return;
         // The twelfth word: the offset of `ShapeJudge[]`, a dynamic array of
         // static tuples. Decoded on its own, as the eleventh is
@@ -281,7 +299,7 @@ contract PolicyInstall {
         if (offset > params.length || params.length - offset < 32) revert InvalidConfig();
         uint256 count = uint256(bytes32(params[offset:offset + 32]));
         // the twelve-word form exists to carry a judge: without one, use
-        // another; in the fourteen- and eighteen-word forms the list may be empty
+        // another; in the fourteen-, eighteen- and twenty-one-word forms the list may be empty
         if ((count == 0 && uint256(bytes32(params[0:32])) == HEAD_WITH_SHAPES) || count > (params.length - offset - 32) / 64) {
             revert InvalidConfig();
         }
@@ -335,11 +353,11 @@ contract PolicyInstall {
     /// @return True if the mandate names one.
     function _installFace(bytes32 m, bytes calldata params) internal returns (bool) {
         uint256 head = uint256(bytes32(params[0:32]));
-        if (head != HEAD_WITH_FACE && head != HEAD_WITH_CARRY) return false;
+        if (head != HEAD_WITH_FACE && head != HEAD_WITH_CARRY && head != HEAD_WITH_TOTALS) return false;
         uint256 tokenWord = uint256(bytes32(params[384:416]));
         uint256 decimals = uint256(bytes32(params[416:448]));
-        // the eighteen-word form may name none: both words zero
-        if (head == HEAD_WITH_CARRY && tokenWord == 0 && decimals == 0) return false;
+        // the eighteen- and twenty-one-word forms may name none: both words zero
+        if ((head == HEAD_WITH_CARRY || head == HEAD_WITH_TOTALS) && tokenWord == 0 && decimals == 0) return false;
         address token = address(uint160(tokenWord));
         if (tokenWord >> 160 != 0 || token == address(0) || decimals > 18) revert InvalidConfig();
         if (!PolicyRules.token(msg.sender, m, token).set) revert InvalidConfig();
@@ -353,7 +371,10 @@ contract PolicyInstall {
     /// @param params The mandate's parameters, after the permission id.
     function _installIds(bytes32 m, bytes calldata params) internal {
         uint256 head = uint256(bytes32(params[0:32]));
-        if (head != HEAD_WITH_IDS && head != HEAD_WITH_SHAPES && head != HEAD_WITH_FACE && head != HEAD_WITH_CARRY) return;
+        if (
+            head != HEAD_WITH_IDS && head != HEAD_WITH_SHAPES && head != HEAD_WITH_FACE && head != HEAD_WITH_CARRY
+                && head != HEAD_WITH_TOTALS
+        ) return;
         // The eleventh word: the offset of `IdCap[]`, a dynamic array of static
         // tuples. Decoded on its own: eleven types at once do not fit the stack.
         uint256 offset = uint256(bytes32(params[320:352]));
@@ -404,7 +425,7 @@ contract PolicyInstall {
             if (lists.length == 0) revert InvalidConfig();
         } else if (
             head == HEAD_WITH_TRADING || head == HEAD_WITH_IDS || head == HEAD_WITH_SHAPES || head == HEAD_WITH_FACE
-                || head == HEAD_WITH_CARRY
+                || head == HEAD_WITH_CARRY || head == HEAD_WITH_TOTALS
         ) {
             // the eleven- and twelve-word forms' first ten words are the ten-word form's
             (,,,,,,, lists,,) = abi.decode(
@@ -448,7 +469,7 @@ contract PolicyInstall {
         uint256 head = uint256(bytes32(params[0:32]));
         if (
             head != HEAD_WITH_TRADING && head != HEAD_WITH_IDS && head != HEAD_WITH_SHAPES && head != HEAD_WITH_FACE
-                && head != HEAD_WITH_CARRY
+                && head != HEAD_WITH_CARRY && head != HEAD_WITH_TOTALS
         ) return 0;
         AgentPolicy.Venue[] memory venues;
         (,,,,,,,, period_, venues) = abi.decode(
@@ -503,13 +524,21 @@ contract PolicyInstall {
     /// is carried and the counts start from zero (`_carryOver`), since a count
     /// is of a window. The phone's review says so, and cannot refuse it, since
     /// it does not read the predecessor's period: a refusal here would put on
-    /// its screen a mandate that does not install.
+    /// its screen a mandate that does not install. In the twenty-one-word
+    /// form the predecessor may be none, and its native total is asked for
+    /// too (#470).
     /// @param params The mandate's parameters, after the permission id.
     /// @return before The predecessor; a zero `policy` for the other forms.
     function _predecessor(bytes calldata params) internal view returns (Carried memory before) {
-        if (uint256(bytes32(params[0:32])) != HEAD_WITH_CARRY) return before;
+        uint256 head = uint256(bytes32(params[0:32]));
+        if (head != HEAD_WITH_CARRY && head != HEAD_WITH_TOTALS) return before;
         uint256 policyWord = uint256(bytes32(params[448:480]));
         uint256 epochWord = uint256(bytes32(params[544:576]));
+        // the twenty-one-word form may name none: its four words zero
+        if (
+            head == HEAD_WITH_TOTALS && policyWord == 0 && epochWord == 0 && bytes32(params[480:512]) == 0
+                && bytes32(params[512:544]) == 0
+        ) return before;
         address policy = address(uint160(policyWord));
         if (
             policyWord >> 160 != 0 || epochWord >> 32 != 0 || policy.code.length == 0
@@ -527,6 +556,11 @@ contract PolicyInstall {
         before.seen = seen;
         before.face = face;
         before.shift = shift;
+        // and, for a new mandate that may have a total, what it charged to its native total (#470)
+        if (head == HEAD_WITH_TOTALS) {
+            before.totalSpent =
+                _askTotal(policy, abi.encodeCall(AgentPolicy.totalSpentBefore, (msg.sender, before.id, before.epoch)));
+        }
     }
 
     /// @dev Starts the new installation's counters from the predecessor's
@@ -601,7 +635,83 @@ contract PolicyInstall {
         );
         TokenLimit storage t = PolicyRules.token(msg.sender, m, token);
         t.spent = spent < t.budget ? spent : t.budget;
-        if (seen != 0) PolicyStorage.store().tokenPeriod[keccak256(abi.encode(m, token))][msg.sender] = seen;
+        if (seen != 0) PolicyStorage.store().tokenPeriod[keccak256(abi.encode(m, token))][msg.sender].seen = seen;
+    }
+
+    /// @dev The totals of the twenty-one-word form (#470): the most the
+    /// mandate may move over its whole life, across its periods, for the
+    /// native budget, a token or an id, beside its budgets per period. Only
+    /// with a period: without one a budget is a total already. At least one
+    /// total. Each not below its budget, so that a budget and a total each
+    /// keep one meaning: a smaller budget is the way to say less. A token's
+    /// or an id's for one with a limit, once. Each starts from what the
+    /// predecessor charged to its own total, where it kept one, cut to the
+    /// new total; from zero otherwise. A total is of the mandate's life and
+    /// not of a window, so it is carried under another period too, unlike
+    /// the counts per period (`_carryOver`).
+    /// @param c The id's `Config`, its limits and period written.
+    /// @param m The mandate key.
+    /// @param params The mandate's parameters, after the permission id.
+    /// @param before The predecessor, with what it charged to its native total.
+    /// @return True if the native budget has a total.
+    function _installTotals(Config storage c, bytes32 m, bytes calldata params, Carried memory before)
+        internal
+        returns (bool)
+    {
+        if (uint256(bytes32(params[0:32])) != HEAD_WITH_TOTALS) return false;
+        // The eighteen words before are read by the rest of the install; here they are passed over
+        (, uint128 native, AgentPolicy.TokenTotal[] memory tokens, AgentPolicy.IdTotal[] memory ids) =
+            abi.decode(params, (bytes32[18], uint128, AgentPolicy.TokenTotal[], AgentPolicy.IdTotal[]));
+        if (c.period == 0 || (native == 0 && tokens.length == 0 && ids.length == 0)) revert InvalidConfig();
+        for (uint256 i; i < tokens.length; i++) {
+            _installTotal(m, tokens[i].token, tokens[i].total, before);
+        }
+        for (uint256 i; i < ids.length; i++) {
+            _installTotal(m, PolicyRules.idAsset(ids[i].token, ids[i].id), ids[i].total, before);
+        }
+        // 0: the native budget has no total
+        if (native == 0) return false;
+        if (native < c.budget) revert InvalidConfig();
+        c.total = native;
+        // written whatever it is: the id's `Config` may hold an earlier installation's
+        c.totalSpent = before.totalSpent < native ? uint128(before.totalSpent) : native;
+        return true;
+    }
+
+    /// @dev One token's or id's total (#470), and its count from the
+    /// predecessor's.
+    /// @param m The mandate key.
+    /// @param token The token, or an id's `idAsset`.
+    /// @param total The total.
+    /// @param before The predecessor; a zero `policy` for none.
+    function _installTotal(bytes32 m, address token, uint128 total, Carried memory before) internal {
+        TokenLimit storage t = PolicyRules.token(msg.sender, m, token);
+        TokenWindow storage w = PolicyStorage.store().tokenPeriod[keccak256(abi.encode(m, token))][msg.sender];
+        // a token or id with a limit, once, and a total of at least its budget
+        if (!t.set || w.total != 0 || total == 0 || total < t.budget) revert InvalidConfig();
+        w.total = total;
+        if (before.policy == address(0)) return;
+        uint256 carried = _askTotal(
+            before.policy, abi.encodeCall(AgentPolicy.tokenTotalSpentBefore, (msg.sender, before.id, before.epoch, token))
+        );
+        w.totalSpent = carried < total ? uint128(carried) : total;
+    }
+
+    /// @dev Asks a predecessor what it charged to one of its totals (#470):
+    /// `totalSpentBefore` or `tokenTotalSpentBefore`, two words. A
+    /// predecessor that kept no total, or cannot answer, gives 0: an
+    /// AgentPolicy from before the totals has neither view, and its
+    /// successor's totals start from zero, as after a predecessor without
+    /// one. Not a refusal, unlike `_ask`: no answer can refuse less than a
+    /// fresh start, which is what this gives.
+    /// @param policy The predecessor.
+    /// @param question The call.
+    /// @return What it charged to the total; 0 for none.
+    function _askTotal(address policy, bytes memory question) internal view returns (uint256) {
+        (bool ok, bytes memory answer) = policy.staticcall{gas: CARRY_GAS}(question);
+        if (!ok || answer.length != 64) return 0;
+        (uint256 total, uint256 totalSpent) = abi.decode(answer, (uint256, uint256));
+        return total == 0 ? 0 : totalSpent;
     }
 
     /// @dev Asks a predecessor (#287): a STATICCALL within `CARRY_GAS`, and an

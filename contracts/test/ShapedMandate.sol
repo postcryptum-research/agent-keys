@@ -86,6 +86,58 @@ library ShapedMandate {
         }
     }
 
+    /// The twenty-one-word form's parameters (#470), as one struct.
+    struct Totaled {
+        address[] targets;
+        bytes4[] selectors;
+        uint128 maxValuePerOp;
+        uint128 budget;
+        uint48 validUntil;
+        AgentPolicy.TokenCap[] tokens;
+        uint48 validAfter;
+        AgentPolicy.TokenPayees[] payees;
+        uint32 period;
+        AgentPolicy.Venue[] venues;
+        AgentPolicy.IdCap[] ids;
+        AgentPolicy.ShapeJudge[] shapes;
+        AgentPolicy.NativeFace face;
+        AgentPolicy.Predecessor carry;
+        uint128 nativeTotal;
+        AgentPolicy.TokenTotal[] tokenTotals;
+        AgentPolicy.IdTotal[] idTotals;
+    }
+
+    /// @dev `params` in the seven- or eight-word form, re-encoded in the
+    /// twenty-one-word form (#470): `judge` pinned as in `shaped`, a budget
+    /// per `period`, a native total, and a total for `token` (one of its
+    /// limited tokens); `carry` the predecessor, or none with its words zero.
+    function totaled(
+        bytes memory params,
+        address judge,
+        uint32 period,
+        AgentPolicy.Predecessor memory carry,
+        uint128 nativeTotal,
+        address token,
+        uint128 tokenTotal
+    ) internal view returns (bytes memory encoded) {
+        Head memory h = _head(params);
+        Totaled memory t;
+        (t.targets, t.selectors, t.maxValuePerOp, t.budget) = (h.targets, h.selectors, h.maxValuePerOp, h.budget);
+        (t.validUntil, t.tokens, t.validAfter, t.payees) = (h.validUntil, h.tokens, h.validAfter, h.payees);
+        t.shapes = new AgentPolicy.ShapeJudge[](1);
+        t.shapes[0] = AgentPolicy.ShapeJudge(judge, judge.codehash);
+        (t.period, t.carry, t.nativeTotal) = (period, carry, nativeTotal);
+        t.tokenTotals = new AgentPolicy.TokenTotal[](1);
+        t.tokenTotals[0] = AgentPolicy.TokenTotal(token, tokenTotal);
+        encoded = abi.encode(t);
+        // drop the struct's own offset word
+        assembly ("memory-safe") {
+            let len := sub(mload(encoded), 32)
+            encoded := add(encoded, 32)
+            mstore(encoded, len)
+        }
+    }
+
     function _head(bytes memory params) private pure returns (Head memory h) {
         uint256 first;
         assembly ("memory-safe") {

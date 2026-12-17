@@ -19,8 +19,10 @@ pragma solidity ^0.8.38;
 /// account innermost.
 
 /// A permission's mandate as installed, and its native-value counters.
-/// Three storage slots: (`validUntil`, `epoch`, `maxValuePerOp`),
-/// (`budget`, `spent`), (`validAfter`, `period`, `periodSeen`).
+/// Four storage slots: (`validUntil`, `epoch`, `maxValuePerOp`),
+/// (`budget`, `spent`), (`validAfter`, `period`, `periodSeen`,
+/// `nativeFace`, `hasTotal`), (`total`, `totalSpent`). The fourth is read
+/// and written only with `hasTotal`.
 struct Config {
     // The mandate's last valid second, inclusive, as EntryPoint v0.7 reads it.
     // 2^48 - 1 seconds is about 8.9 million years
@@ -51,6 +53,18 @@ struct Config {
     // third slot, with `validAfter`, `period` and `periodSeen`, which
     // validation reads already: every validation pays a warm read of it
     bool nativeFace;
+    // The native budget has a total over the mandate's life (#470): the two
+    // fields below. In the third slot too, so that a mandate without one
+    // reads nothing more
+    bool hasTotal;
+    // The most native value, plus the gas the account pays for itself, the
+    // mandate may spend over its whole life, across its periods: at least
+    // `budget`. Same range. Kept only with `hasTotal`
+    uint128 total;
+    // What has been charged to `total`; never above it. Kept only with
+    // `hasTotal`: an earlier installation's stays until one with a total
+    // writes it
+    uint128 totalSpent;
 }
 
 /// The ERC-20 face of the native token a mandate names, per (mandate,
@@ -91,6 +105,25 @@ struct TokenLimit {
     bool payeesOnly;
     // As `TokenCap.domainSeparator`: non-zero to allow x402 payments
     bytes32 domainSeparator;
+}
+
+/// What a mandate keeps beside a token's `TokenLimit`, or an id's, under a
+/// budget per period, per (mandate, token, account): two slots, (`seen`,
+/// `total`), (`totalSpent`). Beside the limit and not in it, so that what
+/// `tokenLimit()` returns keeps its shape. The total shares the slot of the
+/// window marker, which every charge under a period reads already, so that
+/// a token without a total reads nothing more (#470).
+struct TokenWindow {
+    // The window the token's `spent` counts for, plus one; 0 before the
+    // first. The operation names the window (`_enterPeriod`)
+    uint48 seen;
+    // The most of the token the mandate may move over its whole life,
+    // across its periods: at least the token's budget. Same range as
+    // `TokenCap.budget`. 0 = none; a total needs a period
+    uint128 total;
+    // What has been charged to `total`; never above it, and written only
+    // with one
+    uint128 totalSpent;
 }
 
 /// A registered x402 authorization, keyed by its EIP-712 digest. A
@@ -162,9 +195,10 @@ library PolicyStorage {
     // key: `keccak256(mandate, token, payee)`
     mapping(bytes32 key => mapping(address account => bool)) payees;
     // key: `keccak256(mandate, token)`. The window the token's `spent`
-    // counts for, plus one. Beside `TokenLimit` and not in it, so that what
-    // `tokenLimit()` returns keeps its shape.
-    mapping(bytes32 key => mapping(address account => uint48)) tokenPeriod;
+    // counts for, and the token's total over the mandate's life (#470), as
+    // `TokenWindow` holds them. Beside `TokenLimit` and not in it, so that
+    // what `tokenLimit()` returns keeps its shape.
+    mapping(bytes32 key => mapping(address account => TokenWindow)) tokenPeriod;
     // Map of key => account => whether the mandate limits ids of the
     // ERC-6909 contract. key: `keccak256(mandate, token)`. The limits
     // themselves are `TokenLimit`s in `_tokens`, under `idAsset(token, id)`.

@@ -28,6 +28,7 @@ import {
     PolicyStorage,
     ShapePin,
     TokenLimit,
+    TokenWindow,
     VenuePin
 } from "./policy/PolicyStorage.sol";
 import {PolicyInstall} from "./policy/PolicyInstall.sol";
@@ -101,7 +102,11 @@ interface IERC3009State {
 /// - optionally, with a period, trading venues (issue #80): the agent
 ///   registers an order with `orderRegister`, a decoder the owner pinned
 ///   says what the order sells and how much at most, and that is charged
-///   like a transfer of the token (`_registerOrder`).
+///   like a transfer of the token (`_registerOrder`);
+/// - optionally, with a period, a total over the mandate's whole life
+///   beside a budget per period (#470), for the native budget, a token or
+///   an id: every charge to a budget is charged to its total as well, and
+///   refused past it, whichever period it falls in.
 ///
 /// Safe pass-through: with an allow-list entry `(safe, execTransaction)`
 /// the agent drives a Safe this account owns (Olas / Jinn service Safes)
@@ -250,6 +255,30 @@ contract AgentPolicy is IPolicy {
         uint128 budget;
     }
 
+    /// Install-time total for one ERC-20 token, in the twenty-one-word form
+    /// (#470): the most of it the mandate may move over its whole life,
+    /// across its periods, beside its budget per period. What is kept is a
+    /// `TokenWindow`.
+    struct TokenTotal {
+        // The token; one with a `TokenCap`, and one total per token
+        address token;
+        // The total, in the token's smallest units: not 0, and not below
+        // the token's budget, so that a budget and a total each keep one
+        // meaning. Same range as `TokenCap.budget`
+        uint128 total;
+    }
+
+    /// Install-time total for one id of an ERC-6909 contract: what
+    /// `TokenTotal` is for an ERC-20 token, per `(token, id)`.
+    struct IdTotal {
+        // The ERC-6909 contract
+        address token;
+        // The token id; one with an `IdCap`, and one total per `(token, id)`
+        uint256 id;
+        // The total: not 0, and not below the id's budget
+        uint128 total;
+    }
+
     /// Install-time list of the only addresses a token's transfers,
     /// allowances and x402 payments may name. The token needs a `TokenCap`.
     struct TokenPayees {
@@ -264,9 +293,10 @@ contract AgentPolicy is IPolicy {
     /// @dev The install data is malformed, or breaks a rule of the mandate's
     /// form (`onInstall`, `_installPayees`, `_installTrading`).
     error InvalidConfig();
-    /// @dev `spentBefore`, `tokenSpentBefore`: the installation asked about
-    /// has not ended, or `spentBefore` was asked about one that is not the
-    /// id's last (#287).
+    /// @dev `spentBefore`, `tokenSpentBefore` and their totals' views: the
+    /// installation asked about has not ended, or `spentBefore` or
+    /// `totalSpentBefore` was asked about one that is not the id's last
+    /// (#287, #470).
     error NotEnded();
     /// @dev An allow-list entry the agent must never have (the account, its
     /// EntryPoint, this policy outside x402 and orders, Permit2, a place of
@@ -318,7 +348,8 @@ contract AgentPolicy is IPolicy {
     /// @param digest The authorization's EIP-712 digest.
     /// @param value The amount the registration charged. It returns to the
     /// token's budget only if that budget still counts the period it was
-    /// charged in (`_refund`).
+    /// charged in, and to the token's total, where it has one, always
+    /// (`_refund`).
     event X402Reclaimed(address indexed account, bytes32 indexed id, bytes32 digest, uint256 value);
     /// @dev Emitted by `orderRegister`, in the execution of the operation whose
     /// validation registered the order: a record for wallets.
@@ -504,7 +535,96 @@ contract AgentPolicy is IPolicy {
     {
         if (epoch >= _store().configs[id][account].epoch) revert NotEnded();
         bytes32 m = PolicyRules.mandate(id, epoch);
-        return (PolicyRules.token(account, m, token).spent, _store().tokenPeriod[keccak256(abi.encode(m, token))][account]);
+        return (PolicyRules.token(account, m, token).spent, _window(account, m, token).seen);
+    }
+
+    /// @notice The native total of an ended installation of a permission and
+    /// what it charged to it (#470), for a successor's install to start from:
+    /// answered as `spentBefore` is, for the id's last installation only.
+    /// @param account The account.
+    /// @param id The permission id.
+    /// @param epoch The installation: the id's epoch while it was installed.
+    /// @return total Its native total over its life; 0 if it kept none.
+    /// @return totalSpent What it charged to that total; 0 if it kept none.
+    function totalSpentBefore(address account, bytes32 id, uint32 epoch)
+        external
+        view
+        returns (uint128, uint128 totalSpent)
+    {
+        Config storage c = _store().configs[id][account];
+        if (c.validUntil != 0 || uint256(epoch) + 1 != c.epoch) revert NotEnded();
+        return c.hasTotal ? (c.total, c.totalSpent) : (0, 0);
+    }
+
+    /// @notice A token's total, or an ERC-6909 id's as `idAsset` names it,
+    /// under an ended installation of a permission, and what was charged to
+    /// it (#470): answered as `tokenSpentBefore` is, for any ended one.
+    /// @param account The account.
+    /// @param id The permission id.
+    /// @param epoch The installation: below the id's epoch now.
+    /// @param token The token, or the id's `idAsset`.
+    /// @return total The token's total over the installation's life; 0 if it had none.
+    /// @return totalSpent What it charged to that total.
+    function tokenTotalSpentBefore(address account, bytes32 id, uint32 epoch, address token)
+        external
+        view
+        returns (uint128, uint128 totalSpent)
+    {
+        if (epoch >= _store().configs[id][account].epoch) revert NotEnded();
+        TokenWindow storage w = _window(account, PolicyRules.mandate(id, epoch), token);
+        return (w.total, w.totalSpent);
+    }
+
+    /// @notice The native total of the permission's current mandate over its
+    /// whole life (#470), and what has been charged to it: the native value
+    /// and the gas the account pays for itself, as the budget counts them,
+    /// across every period.
+    /// @param account The account.
+    /// @param id The permission id.
+    /// @return total The total; 0 for none.
+    /// @return totalSpent What has been charged to it; 0 for none.
+    function total(address account, bytes32 id) external view returns (uint128, uint128 totalSpent) {
+        Config storage c = _store().configs[id][account];
+        return c.hasTotal ? (c.total, c.totalSpent) : (0, 0);
+    }
+
+    /// @notice A token's total under the permission's current mandate, over
+    /// the mandate's whole life (#470), and what has been charged to it.
+    /// @param account The account.
+    /// @param id The permission id.
+    /// @param token The token.
+    /// @return total The total; 0 for none.
+    /// @return totalSpent What has been charged to it.
+    function tokenTotal(address account, bytes32 id, address token) public view returns (uint128, uint128 totalSpent) {
+        TokenWindow storage w = _window(account, PolicyRules.mandate(id, _store().configs[id][account].epoch), token);
+        return (w.total, w.totalSpent);
+    }
+
+    /// @notice An ERC-6909 id's total under the permission's current mandate
+    /// (#470), and what has been charged to it: `tokenTotal` of its
+    /// `idAsset`.
+    /// @param account The account.
+    /// @param id The permission id.
+    /// @param token The ERC-6909 contract.
+    /// @param tokenId The token id.
+    /// @return total The total; 0 for none.
+    /// @return totalSpent What has been charged to it.
+    function idTotal(address account, bytes32 id, address token, uint256 tokenId)
+        external
+        view
+        returns (uint128, uint128 totalSpent)
+    {
+        return tokenTotal(account, id, PolicyRules.idAsset(token, tokenId));
+    }
+
+    /// @dev What a mandate keeps beside a token's limit: its window marker
+    /// and its total (`TokenWindow`).
+    /// @param account The account.
+    /// @param m The mandate key.
+    /// @param token The token, or an id's `idAsset`.
+    /// @return The `TokenWindow`.
+    function _window(address account, bytes32 m, address token) internal view returns (TokenWindow storage) {
+        return _store().tokenPeriod[keccak256(abi.encode(m, token))][account];
     }
 
     /// @notice Whether `place` is, or ever was, a venue's own contract, its
@@ -668,10 +788,14 @@ contract AgentPolicy is IPolicy {
         // Judge every call; token amounts are charged on the way
         bytes32 m = PolicyRules.mandate(id, c.epoch);
         (bool ok, uint256 value) = _judgeExecute(m, userOp.callData);
+        if (!ok) return SIG_VALIDATION_FAILED_UINT;
+        // Two flags of one slot, read together: the native face, and whether
+        // the native budget has a total (#470)
+        (bool face, bool withTotal) = (c.nativeFace, c.hasTotal);
         // An ERC-20 that moves the native balance (Arc's USDC): what its limit
         // charged in this operation is native value too, in native units (#251)
-        if (ok && c.nativeFace) value += _faceMoved(m);
-        if (!ok || value > c.maxValuePerOp) return SIG_VALIDATION_FAILED_UINT;
+        if (face) value += _faceMoved(m);
+        if (value > c.maxValuePerOp) return SIG_VALIDATION_FAILED_UINT;
         // No allowance the agent granted outlives the operation
         if (_tload(_thisOperation(OPEN_ALLOWANCES)) != 0) return SIG_VALIDATION_FAILED_UINT;
         // And no call a decoder judged is left unmade: its registration without it is refused
@@ -704,6 +828,13 @@ contract AgentPolicy is IPolicy {
         uint256 spent = c.spent + charged;
         if (spent > c.budget) return SIG_VALIDATION_FAILED_UINT;
         c.spent = uint128(spent);
+        // And its total over the mandate's life, where it has one (#470):
+        // charged the same, whichever period this is, and refused past it
+        if (withTotal) {
+            uint256 all = c.totalSpent + charged;
+            if (all > c.total) return SIG_VALIDATION_FAILED_UINT;
+            c.totalSpent = uint128(all);
+        }
 
         // an order registered in this operation says "not before" and ends
         // at its `validTo`: an order that can no longer be filled is not
@@ -785,32 +916,51 @@ contract AgentPolicy is IPolicy {
         ok = true;
     }
 
-    /// @dev What the token has spent in the period this operation is in,
-    /// starting the token's count afresh when the period is new to it.
-    /// Each token keeps its own period marker (`_tokenPeriod`), since a
-    /// token is touched only by the operations that move it.
+    /// @dev What the token's budget counts with `amount` charged, in the
+    /// period this operation is in, starting the token's count afresh when
+    /// the period is new to it; and, where the token has a total over the
+    /// mandate's life (#470), `amount` charged to that total. Each token
+    /// keeps its own period marker (`tokenPeriod`), since a token is touched
+    /// only by the operations that move it. Every charge to a token's or an
+    /// id's budget comes through here: transfers, allowances, x402
+    /// registrations, orders and the calls a decoder prices. The caller holds
+    /// the count against the budget and writes it.
     /// @param m The mandate key.
-    /// @param token The token.
+    /// @param token The token, or an id's `idAsset`.
     /// @param t The token's `TokenLimit`.
-    /// @return What has been charged to the token's budget in this period.
-    function _tokenSpent(bytes32 m, address token, TokenLimit storage t) internal returns (uint256) {
+    /// @param amount The amount to charge.
+    /// @return What the budget counts in this period with `amount` charged;
+    /// past the total, the most a `uint256` holds, which no budget admits:
+    /// the caller refuses where it refuses past the budget.
+    function _tokenSpent(bytes32 m, address token, TokenLimit storage t, uint256 amount) internal returns (uint256) {
         uint256 seen = _perOperation(PERIOD_NOW);
-        // Under a period: a period new to the token resets its count
+        // Under a period: a period new to the token resets its count. A
+        // total needs a period, so without one there is none
         if (seen != 0) {
-            bytes32 key = keccak256(abi.encode(m, token));
-            if (_store().tokenPeriod[key][msg.sender] != seen) {
-                _store().tokenPeriod[key][msg.sender] = uint48(seen);
+            TokenWindow storage w = _store().tokenPeriod[keccak256(abi.encode(m, token))][msg.sender];
+            // the marker and the total share a slot: read together
+            (uint256 marker, uint256 most) = (w.seen, w.total);
+            if (marker != seen) {
+                w.seen = uint48(seen);
                 t.spent = 0;
             }
+            // The total, whichever period this is
+            if (most != 0) {
+                uint256 all = w.totalSpent + amount;
+                if (all > most) return type(uint256).max;
+                w.totalSpent = uint128(all);
+            }
         }
-        return t.spent;
+        return t.spent + amount;
     }
 
     /// @dev Gives a registered charge back to the token's budget, if the
     /// budget still counts the period it was charged in. A charge of an
     /// earlier period is gone with that period. Without periods both markers
-    /// are 0, so the charge always returns. Deletes the registration either
-    /// way, so it is given back once.
+    /// are 0, so the charge always returns. To the token's total, where it
+    /// has one, the charge always returns: the total spans the periods, and
+    /// the registration charged it under the same installation (#470).
+    /// Deletes the registration either way, so it is given back once.
     /// @param m The mandate key.
     /// @param digest The registration's digest.
     /// @param token The token it was charged to.
@@ -818,9 +968,18 @@ contract AgentPolicy is IPolicy {
     /// @param value The amount it charged.
     function _refund(bytes32 m, bytes32 digest, address token, TokenLimit storage t, uint128 value) internal {
         bytes32 key = keccak256(abi.encode(m, digest));
+        TokenWindow storage w = _window(msg.sender, m, token);
+        (uint256 marker, uint256 most) = (w.seen, w.total);
         // Charged in the period the token's count is in: that count includes it
-        if (_store().chargedIn[key][msg.sender] == _store().tokenPeriod[keccak256(abi.encode(m, token))][msg.sender]) {
+        if (_store().chargedIn[key][msg.sender] == marker) {
             t.spent -= value;
+        }
+        // A total that holds less than the charge gives back what it holds:
+        // never below zero and never a revert, so that no reclaim that would
+        // pass without a total fails with one
+        if (most != 0) {
+            uint256 held = w.totalSpent;
+            w.totalSpent = held > value ? uint128(held - value) : 0;
         }
         delete _store().chargedIn[key][msg.sender];
         delete _store().x402[key][msg.sender];
@@ -892,7 +1051,8 @@ contract AgentPolicy is IPolicy {
     /// @dev The account calls it in the execution phase (the agent, with
     /// `(this policy, x402Reclaim)` on its allow-list, or the owner), so it
     /// may read the clock and the token. The charge returns only if the
-    /// token's budget still counts the period it was charged in (`_refund`).
+    /// token's budget still counts the period it was charged in, and to the
+    /// token's total, where it has one, always (`_refund`, #470).
     /// @param id The permission id the authorization was registered under.
     /// @param token The EIP-3009 token.
     /// @param to The payee, as registered.
@@ -1098,8 +1258,8 @@ contract AgentPolicy is IPolicy {
             if (!t.set || t.payeesOnly) return false;
             // The cap per operation, over all of the operation's calls
             if (_movedThisOperation(j.token, j.mostSold) > t.maxPerOp) return false;
-            // The token's budget, shared with transfers and x402
-            uint256 spent = _tokenSpent(m, j.token, t) + j.mostSold;
+            // The token's budget, shared with transfers and x402, and its total
+            uint256 spent = _tokenSpent(m, j.token, t, j.mostSold);
             if (spent > t.budget) return false;
             // An order's digest is recorded for `checkSignaturePolicy`; the same order registers once
             if (!call && !_recordOrder(m, j, decoder)) return false;
@@ -1223,8 +1383,8 @@ contract AgentPolicy is IPolicy {
         if (_movedThisOperation(token, value) > t.maxPerOp) return false;
         // The payee list, if the token has one
         if (t.payeesOnly && !_store().payees[PolicyRules.payeeKey(m, token, to)][msg.sender]) return false;
-        // The token's budget, shared with transfers and orders
-        uint256 spent = _tokenSpent(m, token, t) + value;
+        // The token's budget, shared with transfers and orders, and its total
+        uint256 spent = _tokenSpent(m, token, t, value);
         if (spent > t.budget) return false;
         // Record the digest the token will ask about; the same authorization registers once
         bytes32 digest = _x402Digest(t.domainSeparator, from, to, value, validAfter, validBefore, nonce);
@@ -1429,8 +1589,8 @@ contract AgentPolicy is IPolicy {
     /// is per operation, as `maxValuePerOp` is for native value.
     /// @param token The token.
     /// @param amount What the call moves, approves or registers.
-    /// @return total What the operation has moved of the token, this call included.
-    function _movedThisOperation(address token, uint256 amount) internal returns (uint256 total) {
+    /// @return moved What the operation has moved of the token, this call included.
+    function _movedThisOperation(address token, uint256 amount) internal returns (uint256 moved) {
         // The operation's counter
         uint256 seqSlot = uint256(keccak256(abi.encode(msg.sender, OPERATION_SEQ)));
         uint256 seq;
@@ -1444,9 +1604,9 @@ contract AgentPolicy is IPolicy {
             before := tload(slot)
         }
         // Add the amount; an overflow reverts, and the operation with it
-        total = before + amount;
+        moved = before + amount;
         assembly ("memory-safe") {
-            tstore(slot, total)
+            tstore(slot, moved)
         }
     }
 
@@ -1720,8 +1880,8 @@ contract AgentPolicy is IPolicy {
         if (!t.set) return false;
         // The cap per operation, over all of the operation's calls
         if (_movedThisOperation(asset, amount) > t.maxPerOp) return false;
-        // The id's budget, in the current period if there is one
-        uint256 spent = _tokenSpent(m, asset, t) + amount;
+        // The id's budget, in the current period if there is one, and its total
+        uint256 spent = _tokenSpent(m, asset, t, amount);
         if (spent > t.budget) return false;
         t.spent = uint128(spent);
         return true;
@@ -1770,8 +1930,8 @@ contract AgentPolicy is IPolicy {
         }
         // The cap per operation, over all of the operation's calls
         if (_movedThisOperation(token, amount) > t.maxPerOp) return false;
-        // The token's budget, in the current period if there is one
-        uint256 spent = _tokenSpent(m, token, t) + amount;
+        // The token's budget, in the current period if there is one, and its total
+        uint256 spent = _tokenSpent(m, token, t, amount);
         if (spent > t.budget) return false;
         // Charge it
         t.spent = uint128(spent);
