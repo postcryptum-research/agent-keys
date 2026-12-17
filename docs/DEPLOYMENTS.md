@@ -6,17 +6,21 @@ are deployed, chain by chain, with every earlier instance that is still
 recorded. How a redeploy is done and recorded: [`docs/REDEPLOY.md`](REDEPLOY.md).
 
 **An account set up before 2026-12-17 still uses instances this page lists
-as earlier ones.** A permission keeps its policy and signer, and an account
-its root validator, until the owner moves them (`REDEPLOY.md`, "After: the
-owner's steps"). Until then the phone names those instances as superseded
-and reads no mandate on them, and a config written before that date names
-them too. For an account set up since 2026-11-25 that is `AgentPolicy`
-alone: its permissions are on one of the instances that the current one
-replaced. A permission installed or moved since 2026-12-03 (on Arc testnet,
-2026-12-04) is on the instance of that day,
+as earlier ones, unless its owner has moved it since.** A permission keeps
+its policy and signer, and an account its root validator, until the owner
+moves them (`REDEPLOY.md`, "After: the owner's steps"). Until then the
+phone names those instances as superseded and reads no mandate on them,
+and a config written before that date names them too. For an account set
+up since 2026-11-25 that is `AgentPolicy` alone: its permissions are on
+one of the instances that the current one replaced. A permission installed
+or moved between 2026-12-03 (on Arc testnet, 2026-12-04) and the redeploy
+of 2026-12-17, and not moved after it, is on the instance of 2026-12-03,
 `0xA093527dD217A4BA397D611F3c3F161358fEEC9c`, which holds it to its mandate
 as before. That instance takes no total over a mandate's life; a rotation
-off it to the current one carries the spent amounts.
+off it to the current one carries the spent amounts. Four mandates of the
+test accounts were moved so on 2026-12-17, and one of them was then
+rotated into the first mandate with a total
+([`REDEPLOY.md`](REDEPLOY.md#moving-permissions-to-the-policy-of-2026-12-17)).
 
 **The current `AgentPolicy`** was deployed on 2026-12-17 on Base Sepolia,
 Sepolia and Arc testnet, from commit
