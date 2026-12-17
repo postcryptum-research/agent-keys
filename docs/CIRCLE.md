@@ -36,11 +36,12 @@ and the token's transfers, payments and orders together
 Arc testnet on 2026-11-28 (below), on the policy instance of that day,
 `0xB9028D3f62B18c2673e7139D7beCa63Dbd5c9cdF`. Every run on this page before
 2026-12-05 was made on that instance or an earlier one; the runs on the
-instance current since 2026-12-04,
-`0xA093527dD217A4BA397D611F3c3F161358fEEC9c`
-([`DEPLOYMENTS.md`](DEPLOYMENTS.md)), are in their own sections:
+instance of 2026-12-04,
+`0xA093527dD217A4BA397D611F3c3F161358fEEC9c`, are in their own sections:
 [2026-12-05](#the-policy-of-2026-12-04-on-arc-testnet-2026-12-05) and
-[2026-12-15](#runs-on-arc-testnet-2026-12-15).
+[2026-12-15](#runs-on-arc-testnet-2026-12-15). The instance current since
+2026-12-17, `0x0cE01e5dC94cCa22db64D9c846ccfb9a5F4B35Aa`
+([`DEPLOYMENTS.md`](DEPLOYMENTS.md)), has no run recorded here yet.
 
 **A payee list for USDC on Arc covers transfers, not gas.** The list holds
 the token's door: the recipient of a transfer, the spender of an approval,

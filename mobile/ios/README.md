@@ -206,7 +206,7 @@ network that day: its enrollments are for the local test chain.
 
 ## The policy of 2026-12-03 (version 0.4.10, core 0.3.11)
 
-The build knows the current `AgentPolicy`, deployed on 2026-12-03 on Base
+The build knows the `AgentPolicy` deployed on 2026-12-03 on Base
 Sepolia and Sepolia and on 2026-12-04 on Arc testnet at
 `0xA093527dD217A4BA397D611F3c3F161358fEEC9c`
 ([`docs/DEPLOYMENTS.md`](../../docs/DEPLOYMENTS.md)), with everything the
@@ -243,6 +243,29 @@ before it refused a mandate that named it.
   removing the mandate does not stop it, taking the allowance back does.
 - A collection whose highest price is below one unit of the token is
   refused: no bid could be made for it.
+
+No run of this build is recorded here yet.
+
+## The policy of 2026-12-17 (version 0.4.12, core 0.3.13)
+
+The build knows the current `AgentPolicy`, deployed on 2026-12-17 on Base
+Sepolia, Sepolia and Arc testnet at
+`0x0cE01e5dC94cCa22db64D9c846ccfb9a5F4B35Aa`
+([`docs/DEPLOYMENTS.md`](../../docs/DEPLOYMENTS.md)), with everything the
+build before it knew.
+
+- It is the first deployed policy the build knows to take totals over a
+  mandate's life (#470): a mandate with totals for it shows a row for each
+  ("Total", "Token total", "Token id total"), and "At most in all" takes
+  them into its bound. An earlier build refuses such a mandate on the
+  three networks.
+- The instance it replaced, `0xA093527dD217A4BA397D611F3c3F161358fEEC9c`,
+  is named as superseded, and a mandate for it is refused, as for every
+  superseded instance. It stays a predecessor: a mandate for the current
+  policy that continues an ended installation on it shows "Continues:
+  permission … on … (code hash …, the one this build knows)", so a
+  rotation off it is shown with its spent amounts carried, and one that
+  pins another code hash for it is refused (#287, #304).
 
 No run of this build is recorded here yet.
 

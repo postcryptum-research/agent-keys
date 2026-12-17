@@ -66,6 +66,18 @@ tx [`0x785332105fd8085d50e542ff9f677eba964399bbc0d71333ddd71fed03e669bb`](https:
   2026-12-05 the owner moved the test accounts' mandates to the instance of
   2026-12-03, and the agent ran on it, a carry of spent amounts across a
   rotation included ([`docs/REDEPLOY.md`](REDEPLOY.md), #329).
+  Redeployed on 2026-12-17 on the three networks from commit
+  `bcc8515366bd6f62193537a0f008fc70e5c269dd`, then the head of `master`: the
+  same policy with totals over a mandate's life beside its budgets per
+  period
+  ([#470](https://github.com/postcryptum-research/agent-keys/issues/470));
+  22,745 bytes as deployed, at
+  `0x0cE01e5dC94cCa22db64D9c846ccfb9a5F4B35Aa`. The CLI writes and reads
+  totals, and the phone's core shows them on these networks from 0.3.13
+  on. No mandate is installed on this instance yet [V no event of the
+  policy on any of the three chains, read on 2026-12-17 at 06:24 UTC]:
+  moving the test accounts' mandates to it is their owner's step
+  ([`docs/REDEPLOY.md`](REDEPLOY.md)).
 - Safes — `AgentPolicy` v3 lets the agent drive a Safe its account owns
   (Olas / Jinn service Safes) and still judges the Safe transaction's
   *inner* call, or every leg of a MultiSend batch, against the mandate

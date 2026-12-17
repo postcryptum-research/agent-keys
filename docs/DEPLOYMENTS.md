@@ -5,46 +5,88 @@ agent-keys runs on test networks only and has had no external audit
 are deployed, chain by chain, with every earlier instance that is still
 recorded. How a redeploy is done and recorded: [`docs/REDEPLOY.md`](REDEPLOY.md).
 
-**An account set up before 2026-12-03 (on Arc testnet, 2026-12-04) still
-uses instances this page lists as earlier ones.** A permission keeps its
-policy and signer, and an account its root validator, until the owner moves
-them (`REDEPLOY.md`, "After: the owner's steps"). Until then the phone names
-those instances as superseded and reads no mandate on them, and a config
-written before that date names them too. For an account set up since
-2026-11-25 that is `AgentPolicy` alone: its permissions are on one of the
-instances that the current one replaced.
+**An account set up before 2026-12-17 still uses instances this page lists
+as earlier ones.** A permission keeps its policy and signer, and an account
+its root validator, until the owner moves them (`REDEPLOY.md`, "After: the
+owner's steps"). Until then the phone names those instances as superseded
+and reads no mandate on them, and a config written before that date names
+them too. For an account set up since 2026-11-25 that is `AgentPolicy`
+alone: its permissions are on one of the instances that the current one
+replaced. A permission installed or moved since 2026-12-03 (on Arc testnet,
+2026-12-04) is on the instance of that day,
+`0xA093527dD217A4BA397D611F3c3F161358fEEC9c`, which holds it to its mandate
+as before. That instance takes no total over a mandate's life; a rotation
+off it to the current one carries the spent amounts.
 
-**The current `AgentPolicy`** was deployed on 2026-12-03 on Base Sepolia
-and Sepolia and on 2026-12-04 on Arc testnet, from commit
-`db685896acc99c6197cf970369921c4ba6c9011f`
-([#311](https://github.com/postcryptum-research/agent-keys/issues/311)). It
-is the divided policy (#251): a fixed policy whose install runs in
+**The current `AgentPolicy`** was deployed on 2026-12-17 on Base Sepolia,
+Sepolia and Arc testnet, from commit
+`bcc8515366bd6f62193537a0f008fc70e5c269dd`
+([#470](https://github.com/postcryptum-research/agent-keys/issues/470)), at
+`0x0cE01e5dC94cCa22db64D9c846ccfb9a5F4B35Aa` on each, with its install code at
+`0xC2e068259b443bfE291453f6762F2e8A89a1a428`:
+
+| Chain | Transaction | Block | Time (UTC) | Gas used |
+|---|---|---|---|---|
+| Base Sepolia (84532) | [`0x710f6659a51b1c2efc0bac22ac1740f113cf0c28f30f6ee31e1bd54c4f7cd8aa`](https://sepolia.basescan.org/tx/0x710f6659a51b1c2efc0bac22ac1740f113cf0c28f30f6ee31e1bd54c4f7cd8aa) | 72822168 | 2026-12-17 05:45:02 | 8,709,415 |
+| Sepolia (11155111) | [`0x92e9cb1e42dab7581bf65737d9a467d92f0a21f1eb9d8c16918c13b6c2462824`](https://sepolia.etherscan.io/tx/0x92e9cb1e42dab7581bf65737d9a467d92f0a21f1eb9d8c16918c13b6c2462824) | 12354222 | 2026-12-17 05:45:36 | 61,929,513 |
+| Arc testnet (5042002) | [`0x18983a6276a63232bcaf1f44bb64e6a40a10a33bdf1837e0126cd639dce49b3a`](https://explorer.testnet.arc.io/tx/0x18983a6276a63232bcaf1f44bb64e6a40a10a33bdf1837e0126cd639dce49b3a) | 77756987 | 2026-12-17 05:46:04 | 8,709,415 |
+
+Each was sent by the gas wallet `0x52370eE170c0E2767B32687166791973a0dE7966` to the
+CREATE2 deployer and succeeded [V each transaction, its receipt and its
+block, read from the chain on 2026-12-17].
+
+It is the divided policy (#251): a fixed policy whose install runs in
 `PolicyInstall` (which the policy creates in its constructor and runs by
 DELEGATECALL), a Safe transaction read by a shape judge the mandate pins
 (`SafeShapes`), a guardian per mandate who may pause one of its modules, a
 pause that voids a venue's orders registered before it (#259), and one
 budget where the native token is an ERC-20 too (#261)
 ([`ARCHITECTURE.md`](ARCHITECTURE.md#the-policy-on-chain-in-parts)). With
-this instance the test networks carry what the source had gained since the
-one of 2026-11-28: the judge asked with a gas bound and its answer checked
+this instance the test networks carry the totals over a mandate's life
+(#470): the twenty-one-word install form, which sets a total beside the
+native budget, a token's or an id's, and the views `total`, `tokenTotal`,
+`idTotal`, `totalSpentBefore` and `tokenTotalSpentBefore`
+([`CONTRACTS.md`](CONTRACTS.md#agentpolicy)). Read on each chain on
+2026-12-17, the instance answers `total` and `tokenTotal` with `(0, 0)` for
+an id never installed.
+
+**The instances lack nothing the source has.** At this record master's
+contracts are the deployed commit's [V `scripts/source-record.sh
+bcc8515366bd6f62193537a0f008fc70e5c269dd` on 2026-12-17: `contracts/src` and
+`foundry.toml` are as at that commit]. Against the commit of the instance
+before, only `AgentPolicy` and `PolicyInstall` build otherwise [V
+`scripts/source-record.sh db685896acc99c6197cf970369921c4ba6c9011f` on
+2026-12-17], and the deploy script found every other contract at its
+address and left it.
+
+**The instance of 2026-12-03 that it replaced,**
+`0xA093527dD217A4BA397D611F3c3F161358fEEC9c`, has what the source had
+gained by then: the judge asked with a gas bound and its answer checked
 (#263), a view of who paused a module (#264), the guards of #282 and #285
 (a decoder's call never an allowance, the EntryPoint never a venue, a
 charged token limited whatever the amount, a paymaster field naming the
 account refused, a delegated judge refused at install), and the carry of
 spent amounts at a rotation (#287: the eighteen-word install form and the
-views `spentBefore` and `tokenSpentBefore`). The instance of 2026-11-28 has
-no such views, so it cannot be a predecessor: a rotation off it to the
-current instance starts its counts from zero, this once. From then on a
-rotation carries them. The instances before the division are the whole
-policy: they read a Safe transaction themselves and have no guardian.
+views `spentBefore` and `tokenSpentBefore`). It answers for an ended
+installation, so it is a predecessor: a rotation off it to the current
+instance carries its counts [V read on each chain on 2026-12-17: it
+answers `spentBefore` with `NotEnded` for an id never installed, as the
+current instance does, and has no `total` view]. It kept no total, so a
+total of the new mandate starts from zero: what was spent before a total
+existed is not counted. The instance of 2026-11-28 has no such views, so
+it cannot be a predecessor: a rotation off it starts its counts from zero.
+The instances before the division are the whole policy: they read a Safe
+transaction themselves and have no guardian.
 
-**The earlier `AgentPolicy` instances were built before the fix of #244.**
+**The `AgentPolicy` instances from before 2026-11-28 were built before the
+fix of #244.**
 They count no gas for an operation whose paymaster field names the zero
 address, and the account pays it past its native budget
 ([`audits/audit2`](../audits/audit2/README.md), finding
-AK-2026-11-27-01). The instance of 2026-11-28 and the current one refuse
-such a field [V commits `0359e51a09c18f1e93902587fc8373c4350668da` and
-`db685896acc99c6197cf970369921c4ba6c9011f` both contain #249's head
+AK-2026-11-27-01). The instance of 2026-11-28 and the two since refuse
+such a field [V commits `0359e51a09c18f1e93902587fc8373c4350668da`,
+`db685896acc99c6197cf970369921c4ba6c9011f` and
+`bcc8515366bd6f62193537a0f008fc70e5c269dd` each contain #249's head
 `ada8939caba8671a9677279b510a510be144a96c`].
 
 The record itself is `contracts/deployments/<chainId>.json`: the CLI reads
@@ -84,15 +126,17 @@ missing from this page.
   and a fix is carried by the next redeploy, not by a version change (house
   rule 9, `CLAUDE.md`). The current instances on
   the three chains are what commit
-  `db685896acc99c6197cf970369921c4ba6c9011f` builds, every contract at
+  `bcc8515366bd6f62193537a0f008fc70e5c269dd` builds, every contract at
   `VERSION` 0.1.0. `AgentPolicy`, with the `PolicyInstall` it creates, was
-  deployed from it on 2026-12-03 (Arc testnet: 2026-12-04). Every other
+  deployed from it on 2026-12-17. Every other
   contract the deploy script builds was found at its address already,
   `SafeShapes` of 2026-11-28 among them, and CREATE2
   gives an address only to the same creation code [V the script's log on
   each chain, "already at"]; the decoders of rules, which another script
   deploys, build the same as well [V `scripts/source-record.sh
-  b11adb7cf2dcb2660b4c93c81c62f8945e246706` on 2026-11-28]. Those were
+  b11adb7cf2dcb2660b4c93c81c62f8945e246706` on 2026-11-28, and
+  `scripts/source-record.sh db685896acc99c6197cf970369921c4ba6c9011f` on
+  2026-12-17]. Those were
   deployed from earlier commits: the venue decoders on 2026-11-27 from
   `b11adb7cf2dcb2660b4c93c81c62f8945e246706`, the other seven on
   2026-11-25, on Sepolia from `60e773be7c7f071a4e5a69f84e7af3697092a4ef`
@@ -120,7 +164,8 @@ cast code <address> --rpc-url <chain's RPC>   # the chain
 ```
 
 The two are equal outside a contract's immutable slots. `AgentPolicy`'s hold
-the `SafeNonceAssert` address, `WhitelistPaymaster`'s the EntryPoint.
+the `SafeNonceAssert` address and the address of its `PolicyInstall`,
+`WhitelistPaymaster`'s the EntryPoint.
 `CowSwapDecoder`'s hold CoW's settlement, its EIP-712 domain separator and
 its vault relayer, read when the decoder is created: the domain separator
 names the chain, so the decoder has the same address and other code on each
@@ -181,7 +226,7 @@ keeps no list of mandates, so it meets a mandate still installed on a
 withdrawn module only in an operation it is shown; `permission show` is
 where an installed mandate is read.
 
-**No module is withdrawn** on any of the three networks. [V 2026-12-05:
+**No module is withdrawn** on any of the three networks. [V 2026-12-17:
 none of the three files has a `withdrawn` key]
 
 ## Base Sepolia (chain 84532)
@@ -193,8 +238,8 @@ none of the three files has a `withdrawn` key]
 | `P256Validator` | [`0x9b6f7A83e10F3360af6B34F672c0AC5295f72d63`](https://sepolia.basescan.org/address/0x9b6f7A83e10F3360af6B34F672c0AC5295f72d63) | the owner key: the account's root validator |
 | `P256RecoveryValidator` | [`0xb7a06e6c7B5cC9852578EF89f38d161C31218047`](https://sepolia.basescan.org/address/0xb7a06e6c7B5cC9852578EF89f38d161C31218047) | the cold recovery key, granted only `changeRootValidator` |
 | `P256Signer` | [`0xd88d25Ca3e042A28893781935756ee90Bc2d2769`](https://sepolia.basescan.org/address/0xd88d25Ca3e042A28893781935756ee90Bc2d2769) | the agent key, as one Kernel permission |
-| `AgentPolicy` | [`0xA093527dD217A4BA397D611F3c3F161358fEEC9c`](https://sepolia.basescan.org/address/0xA093527dD217A4BA397D611F3c3F161358fEEC9c) | the agent's mandate: targets, caps, budget, window, payees, x402, a budget per period, orders and calls through a venue's decoder, limits per ERC-6909 id, shape judges, a guardian per mandate, one budget where the native token is an ERC-20 too, and the counts of an ended installation carried to the next at a rotation (#287) |
-| `PolicyInstall` | [`0x3c47a6353D173A369436D5b8617D6AC817c86A45`](https://sepolia.basescan.org/address/0x3c47a6353D173A369436D5b8617D6AC817c86A45) | the policy's install code: the policy creates it in its constructor and runs it by DELEGATECALL; nobody calls it (`INSTALL()` on the policy answers it) |
+| `AgentPolicy` | [`0x0cE01e5dC94cCa22db64D9c846ccfb9a5F4B35Aa`](https://sepolia.basescan.org/address/0x0cE01e5dC94cCa22db64D9c846ccfb9a5F4B35Aa) | the agent's mandate: targets, caps, budget, window, payees, x402, a budget per period, orders and calls through a venue's decoder, limits per ERC-6909 id, shape judges, a guardian per mandate, one budget where the native token is an ERC-20 too, the counts of an ended installation carried to the next at a rotation (#287), and totals over a mandate's life (#470) |
+| `PolicyInstall` | [`0xC2e068259b443bfE291453f6762F2e8A89a1a428`](https://sepolia.basescan.org/address/0xC2e068259b443bfE291453f6762F2e8A89a1a428) | the policy's install code: the policy creates it in its constructor and runs it by DELEGATECALL; nobody calls it (`INSTALL()` on the policy answers it) |
 | `SafeShapes` | [`0xd1c99a6756b691F606a7B97AEF4f1cc8A4d700Ad`](https://sepolia.basescan.org/address/0xd1c99a6756b691F606a7B97AEF4f1cc8A4d700Ad) | the shape judge for Safes: where the calls inside a Safe transaction and a `multiSend` batch lie; a mandate pins it by address and code hash |
 | `SafeNonceAssert` | [`0x29f600cBcdC5221a63bD5c88F4a75E20c5CBe219`](https://sepolia.basescan.org/address/0x29f600cBcdC5221a63bD5c88F4a75E20c5CBe219) | the replay guard of an agent's Safe transaction |
 | `CowSwapDecoder` | [`0x42F62bF7134F5eF6d46d4BC07d806E77D1Df641a`](https://sepolia.basescan.org/address/0x42F62bF7134F5eF6d46d4BC07d806E77D1Df641a) | reads a CoW Swap order for the policy |
@@ -206,20 +251,19 @@ none of the three files has a `withdrawn` key]
 | `WhitelistPaymaster` | [`0x657792557C1D40f2Da031FD7aB277078D2c0a4cb`](https://sepolia.basescan.org/address/0x657792557C1D40f2Da031FD7aB277078D2c0a4cb) | a gas sponsor with a budget per account; owner [`0x52370eE170c0E2767B32687166791973a0dE7966`](https://sepolia.basescan.org/address/0x52370eE170c0E2767B32687166791973a0dE7966) |
 | `DemoCounter` | [`0x29da894F3E456CAC92b3EC76710524E74411E99f`](https://sepolia.basescan.org/address/0x29da894F3E456CAC92b3EC76710524E74411E99f) | a demo target, with no rights over anything |
 
-As commit `db685896acc99c6197cf970369921c4ba6c9011f` builds them, every contract
+As commit `bcc8515366bd6f62193537a0f008fc70e5c269dd` builds them, every contract
 at `VERSION` 0.1.0, deployed with `contracts/script/Deploy.s.sol` and
 `REDEPLOY=true`, and the two decoders of rules with
 `contracts/script/DeployCallRules.s.sol`.
 
-Deployed through the CREATE2 deployer, every transaction successful:
-`AgentPolicy` (and with it `PolicyInstall`) on 2026-12-03 by
-`0xDf52800CfeBc64951816F958c4E12fD68E4dCC22` (the address a contract takes through that deployer does not depend on who sends it, and the policy has no owner); the others
-by `0x52370eE170c0E2767B32687166791973a0dE7966`: `SafeShapes` on 2026-11-28,
-the five venue decoders on 2026-11-27, the rest on 2026-11-25.
+Deployed by `0x52370eE170c0E2767B32687166791973a0dE7966`, each through the
+CREATE2 deployer, every transaction successful: `AgentPolicy` (and with it
+`PolicyInstall`) on 2026-12-17, `SafeShapes` on 2026-11-28, the five venue
+decoders on 2026-11-27, the rest on 2026-11-25.
 
 | Contract | Built from | Transaction |
 |---|---|---|
-| `AgentPolicy` and `PolicyInstall` | `db68589` | [`0x216eca67ca520e40de4d5ee0923a16672a88708c34d357403ea8c7dedb6d55fb`](https://sepolia.basescan.org/tx/0x216eca67ca520e40de4d5ee0923a16672a88708c34d357403ea8c7dedb6d55fb) |
+| `AgentPolicy` and `PolicyInstall` | `bcc8515` | [`0x710f6659a51b1c2efc0bac22ac1740f113cf0c28f30f6ee31e1bd54c4f7cd8aa`](https://sepolia.basescan.org/tx/0x710f6659a51b1c2efc0bac22ac1740f113cf0c28f30f6ee31e1bd54c4f7cd8aa) |
 | `SafeShapes` | `0359e51` | [`0x6dd26abcd614d9ac6f1c5444f46390be09ec17f1b63cf9ba030cadfbffd9db1f`](https://sepolia.basescan.org/tx/0x6dd26abcd614d9ac6f1c5444f46390be09ec17f1b63cf9ba030cadfbffd9db1f) |
 | `P256Validator` | `772e8f1` | [`0x17b09e1bb3e937b2ebb9381be132a9c7f8191f31b486bf3cc4b381f6a56355a5`](https://sepolia.basescan.org/tx/0x17b09e1bb3e937b2ebb9381be132a9c7f8191f31b486bf3cc4b381f6a56355a5) |
 | `P256RecoveryValidator` | `772e8f1` | [`0x2c74c492e604d31ac3c0322e26c2d1150491d17a3a794e0c2cc68d6baf221598`](https://sepolia.basescan.org/tx/0x2c74c492e604d31ac3c0322e26c2d1150491d17a3a794e0c2cc68d6baf221598) |
@@ -235,19 +279,29 @@ the five venue decoders on 2026-11-27, the rest on 2026-11-25.
 | `SeaportBidDecoder` | `b11adb7` | [`0x081120f1da1344640157c28b2bc823e584512400dc89bb4b19adeafa8fe15553`](https://sepolia.basescan.org/tx/0x081120f1da1344640157c28b2bc823e584512400dc89bb4b19adeafa8fe15553) |
 
 [V] **The policy and its judge,** read on each of the three chains (the
-policy and its install code on 2026-12-03 on Base Sepolia and Sepolia and
-on 2026-12-04 on Arc testnet, `SafeShapes` on 2026-11-28): `AgentPolicy`
-has 21,695 bytes of code with the keccak hash
-`0x0216e9659b491254189203b180883fbeb70923758f428505aa9e8fe2e4dd73db`,
-`PolicyInstall` 14,761 bytes with
-`0xa46f510713265c3fe55a32303b601c227534bec9f30a7362e86b8a4201a033a2`, and
+policy and its install code on 2026-12-17, `SafeShapes` on 2026-11-28):
+`AgentPolicy` has 22,745 bytes of code with the keccak hash
+`0xd71d4d32001a03d77cadbb3884419a03584b92666f6d0ff9182114665cd584a2`,
+`PolicyInstall` 17,023 bytes with
+`0x66156e8acd2649f0b657acbe5b50a6f19e82f3b4899103f51d10cac36e697afc`, and
 `SafeShapes` 2,844 bytes with
 `0x45e87025657cb7ad918ab843712b72632308a29f59c4853a0f9881b8622bef08`, the
 same on each chain. The first two are the code of the CLI's test fixtures, which
-`scripts/test-fixtures.py` holds to the build of `db685896acc99c6197cf970369921c4ba6c9011f`
+`scripts/test-fixtures.py` holds to the build of `bcc8515366bd6f62193537a0f008fc70e5c269dd`
 with the policy's two immutables filled (the `SafeNonceAssert` above and
-its `PolicyInstall`). The policy answers `INSTALL()` with `PolicyInstall`'s
-address, and the phone's build names `SafeShapes` with that code hash.
+its `PolicyInstall`, in five places of its code): the deployed code is that
+build. The policy answers `INSTALL()` with `PolicyInstall`'s address and
+`VERSION()` with 0.1.0, and the phone's build names the policy and
+`SafeShapes` with these code hashes. The policy's transaction is in block
+72822168, of 2026-12-17 05:45:02 UTC, and used 8,709,415 gas of a limit of
+11,504,994.
+
+[V] The policy of 2026-12-03 that it replaced, read again on each of the
+three chains on 2026-12-17: 21,695 bytes of code with the keccak hash
+`0x0216e9659b491254189203b180883fbeb70923758f428505aa9e8fe2e4dd73db`, the
+hash the phone's build names for it as a predecessor; its install code,
+14,761 bytes with
+`0xa46f510713265c3fe55a32303b601c227534bec9f30a7362e86b8a4201a033a2`.
 
 [V] The other instances, compared on chain on 2026-11-27 with the build of
 `b11adb7cf2dcb2660b4c93c81c62f8945e246706`: `P256Validator`,
@@ -278,8 +332,9 @@ from here [V `git diff` of `contracts/src` between the two: only
 `AgentPolicy.sol` differs]. The three of 2026-11-28 since that day, from
 `0359e51a09c18f1e93902587fc8373c4350668da` [V the explorer's answer
 "Pass - Verified" to each submission]. For the policy of 2026-12-03 and its
-install code no source was submitted from here, and whether the explorer
-shows one was not checked.
+install code no source was submitted from here, and for those of 2026-12-17
+none was submitted with the broadcast [V the script's log]; whether the
+explorer shows one was not checked for either.
 
 `contracts/deployments/84532.enclave.json`, the variant the Secure Enclave
 runs use ([`SECURE_ENCLAVE.md`](SECURE_ENCLAVE.md)), names the same current
@@ -306,6 +361,8 @@ there: `0x05a97329397200dF8795A882da0b5b1aD894EB97`, owner
 | `agentPolicyV13` | [`0xdA16ba0d5C8aC6D5599A444c1e1e3bCD6c97c0C6`](https://sepolia.basescan.org/address/0xdA16ba0d5C8aC6D5599A444c1e1e3bCD6c97c0C6) | 2026-11-27, `b11adb7cf2dcb2660b4c93c81c62f8945e246706` (built from; transaction [`0xfd9abba93d061fe39ad0902d080706cfa4fada916665186c6eaf313a72abeb23`](https://sepolia.basescan.org/tx/0xfd9abba93d061fe39ad0902d080706cfa4fada916665186c6eaf313a72abeb23)) | the whole policy with calls a venue's decoder judges (#222). Before the fix of #244 (gas past the native budget through a paymaster field naming the zero address) and before the division (#251): no shape judges, no guardian, no one budget. Replaced on 2026-11-28 |
 | `agentPolicyV14` | [`0xB9028D3f62B18c2673e7139D7beCa63Dbd5c9cdF`](https://sepolia.basescan.org/address/0xB9028D3f62B18c2673e7139D7beCa63Dbd5c9cdF) | 2026-11-28, `0359e51a09c18f1e93902587fc8373c4350668da` (built from; transaction [`0x270e043999c0b42c926815bf583c21360215676f5d27d8c668a887f3c36c0fc8`](https://sepolia.basescan.org/tx/0x270e043999c0b42c926815bf583c21360215676f5d27d8c668a887f3c36c0fc8)) | the divided policy (#251). Before the guards of #282 and #285, the judge's gas bound (#263) and the view of who paused (#264); it has no views of its counts, so a rotation off it carries nothing (#287) |
 | `policyInstallV1` | [`0x4Ff335c1811c6cDfF6CA228f3C438175B2985218`](https://sepolia.basescan.org/address/0x4Ff335c1811c6cDfF6CA228f3C438175B2985218) | 2026-11-28, `0359e51a09c18f1e93902587fc8373c4350668da` (created by `agentPolicyV14` in its transaction) | the install code of `agentPolicyV14` |
+| `agentPolicyV15` | [`0xA093527dD217A4BA397D611F3c3F161358fEEC9c`](https://sepolia.basescan.org/address/0xA093527dD217A4BA397D611F3c3F161358fEEC9c) | 2026-12-03, `db685896acc99c6197cf970369921c4ba6c9011f` (built from; transaction [`0x216eca67ca520e40de4d5ee0923a16672a88708c34d357403ea8c7dedb6d55fb`](https://sepolia.basescan.org/tx/0x216eca67ca520e40de4d5ee0923a16672a88708c34d357403ea8c7dedb6d55fb)) | the divided policy with the guards of #282 and #285, the judge's gas bound (#263), the view of who paused (#264) and the views of its counts, so a rotation off it carries them (#287). Before the totals over a mandate's life (#470): it refuses the twenty-one-word install form. Replaced on 2026-12-17 |
+| `policyInstallV2` | [`0x3c47a6353D173A369436D5b8617D6AC817c86A45`](https://sepolia.basescan.org/address/0x3c47a6353D173A369436D5b8617D6AC817c86A45) | 2026-12-03, `db685896acc99c6197cf970369921c4ba6c9011f` (created by `agentPolicyV15` in its transaction) | the install code of `agentPolicyV15` |
 | `p256ValidatorV1` | [`0xDe1Af9b0Fcc5Dda03380b069F26EA2bfbd3c24D1`](https://sepolia.basescan.org/address/0xDe1Af9b0Fcc5Dda03380b069F26EA2bfbd3c24D1) | 2026-10-20, `2759d0e3a06505a5d5d1d44aae95ef050b7cc814` | the first owner-key validator |
 | `p256ValidatorV2` | [`0xdA4cd5c37a5B888826A7A9e09dF6A9033A1550c2`](https://sepolia.basescan.org/address/0xdA4cd5c37a5B888826A7A9e09dF6A9033A1550c2) | 2026-10-20, `96d56ada9969304afafdddc126129dd472febea0` | the fixes of the audit of 2026-10-20 |
 | `p256SignerV1` | [`0x68544284bfDbbd6bDB9F6A1D80D05C387015daA9`](https://sepolia.basescan.org/address/0x68544284bfDbbd6bDB9F6A1D80D05C387015daA9) | 2026-10-20, `2759d0e3a06505a5d5d1d44aae95ef050b7cc814` | the first agent-key signer |
@@ -319,10 +376,11 @@ there: `0x05a97329397200dF8795A882da0b5b1aD894EB97`, owner
 
 [V] First recorded: the commit that added the address to
 `contracts/deployments/84532.json` (`git log -S <address>`); for
-`agentPolicyV10` to `agentPolicyV13`, the commit each was built from. The
+`agentPolicyV10` to `agentPolicyV15`, the commit each was built from. The
 code of the first two was compared on chain on 2026-11-25 with that build,
 of the third on 2026-11-26 and of the fourth on 2026-11-27: equal outside
-the immutable slots.
+the immutable slots. That of `agentPolicyV15` has the hash given above for
+the policy of 2026-12-03.
 
 [V] The instances the redeploy replaced (`agentPolicyV9`, `p256ValidatorV2`,
 `p256RecoveryValidatorV2`, `p256SignerV2`, `safeNonceAssertV1`,
@@ -398,8 +456,8 @@ tables are written from `contracts/deployments/11155111.json`.
 | `P256Validator` | [`0x9b6f7A83e10F3360af6B34F672c0AC5295f72d63`](https://sepolia.etherscan.io/address/0x9b6f7A83e10F3360af6B34F672c0AC5295f72d63) | the owner key: the account's root validator |
 | `P256RecoveryValidator` | [`0xb7a06e6c7B5cC9852578EF89f38d161C31218047`](https://sepolia.etherscan.io/address/0xb7a06e6c7B5cC9852578EF89f38d161C31218047) | the cold recovery key, granted only `changeRootValidator` |
 | `P256Signer` | [`0xd88d25Ca3e042A28893781935756ee90Bc2d2769`](https://sepolia.etherscan.io/address/0xd88d25Ca3e042A28893781935756ee90Bc2d2769) | the agent key, as one Kernel permission |
-| `AgentPolicy` | [`0xA093527dD217A4BA397D611F3c3F161358fEEC9c`](https://sepolia.etherscan.io/address/0xA093527dD217A4BA397D611F3c3F161358fEEC9c) | the agent's mandate: targets, caps, budget, window, payees, x402, a budget per period, orders and calls through a venue's decoder, limits per ERC-6909 id, shape judges, a guardian per mandate, one budget where the native token is an ERC-20 too, and the counts of an ended installation carried to the next at a rotation (#287) |
-| `PolicyInstall` | [`0x3c47a6353D173A369436D5b8617D6AC817c86A45`](https://sepolia.etherscan.io/address/0x3c47a6353D173A369436D5b8617D6AC817c86A45) | the policy's install code: the policy creates it in its constructor and runs it by DELEGATECALL; nobody calls it (`INSTALL()` on the policy answers it) |
+| `AgentPolicy` | [`0x0cE01e5dC94cCa22db64D9c846ccfb9a5F4B35Aa`](https://sepolia.etherscan.io/address/0x0cE01e5dC94cCa22db64D9c846ccfb9a5F4B35Aa) | the agent's mandate: targets, caps, budget, window, payees, x402, a budget per period, orders and calls through a venue's decoder, limits per ERC-6909 id, shape judges, a guardian per mandate, one budget where the native token is an ERC-20 too, the counts of an ended installation carried to the next at a rotation (#287), and totals over a mandate's life (#470) |
+| `PolicyInstall` | [`0xC2e068259b443bfE291453f6762F2e8A89a1a428`](https://sepolia.etherscan.io/address/0xC2e068259b443bfE291453f6762F2e8A89a1a428) | the policy's install code: the policy creates it in its constructor and runs it by DELEGATECALL; nobody calls it (`INSTALL()` on the policy answers it) |
 | `SafeShapes` | [`0xd1c99a6756b691F606a7B97AEF4f1cc8A4d700Ad`](https://sepolia.etherscan.io/address/0xd1c99a6756b691F606a7B97AEF4f1cc8A4d700Ad) | the shape judge for Safes: where the calls inside a Safe transaction and a `multiSend` batch lie; a mandate pins it by address and code hash |
 | `CowSwapDecoder` | [`0x42F62bF7134F5eF6d46d4BC07d806E77D1Df641a`](https://sepolia.etherscan.io/address/0x42F62bF7134F5eF6d46d4BC07d806E77D1Df641a) | reads a CoW Swap order for the policy |
 | `OneInchLimitOrderDecoder` | [`0xAD754dA240f27dCe0cF79F6d323e56d5C29D08E6`](https://sepolia.etherscan.io/address/0xAD754dA240f27dCe0cF79F6d323e56d5C29D08E6) | reads a 1inch limit order for the policy |
@@ -413,7 +471,7 @@ tables are written from `contracts/deployments/11155111.json`.
 | `WhitelistPaymaster` | [`0x657792557C1D40f2Da031FD7aB277078D2c0a4cb`](https://sepolia.etherscan.io/address/0x657792557C1D40f2Da031FD7aB277078D2c0a4cb) | a gas sponsor with a budget per account; owner [`0x52370eE170c0E2767B32687166791973a0dE7966`](https://sepolia.etherscan.io/address/0x52370eE170c0E2767B32687166791973a0dE7966) |
 | `DemoCounter` | [`0x29da894F3E456CAC92b3EC76710524E74411E99f`](https://sepolia.etherscan.io/address/0x29da894F3E456CAC92b3EC76710524E74411E99f) | a demo target, with no rights over anything |
 
-As commit `db685896acc99c6197cf970369921c4ba6c9011f` builds them, every contract
+As commit `bcc8515366bd6f62193537a0f008fc70e5c269dd` builds them, every contract
 at `VERSION` 0.1.0, deployed with `contracts/script/Deploy.s.sol` and
 `REDEPLOY=true`, and the decoders of rules with
 `contracts/script/DeployCallRules.s.sol`. The same addresses as on Base
@@ -421,10 +479,9 @@ Sepolia where the creation code is the same; `SwapRouter02Decoder` and the
 decoder of rules for Aave's pool are created with this chain's router and
 pool, and have other addresses.
 
-Deployed through the CREATE2 deployer: `AgentPolicy` (and with it
-`PolicyInstall`) on 2026-12-03 from `db685896acc99c6197cf970369921c4ba6c9011f` by
-`0xDf52800CfeBc64951816F958c4E12fD68E4dCC22` (the address a contract takes through that deployer does not depend on who sends it, and the policy has no owner); the others
-by `0x52370eE170c0E2767B32687166791973a0dE7966`: `SafeShapes` on 2026-11-28
+Deployed by `0x52370eE170c0E2767B32687166791973a0dE7966`, each through the
+CREATE2 deployer: `AgentPolicy` (and with it `PolicyInstall`) on 2026-12-17
+from `bcc8515366bd6f62193537a0f008fc70e5c269dd`, `SafeShapes` on 2026-11-28
 from `0359e51a09c18f1e93902587fc8373c4350668da`, the venue decoders on 2026-11-27
 from `b11adb7cf2dcb2660b4c93c81c62f8945e246706`, the rest on 2026-11-25
 from `60e773be7c7f071a4e5a69f84e7af3697092a4ef`. Every transaction below
@@ -432,7 +489,10 @@ was successful.
 
 The chain runs Glamsterdam ([`REDEPLOY.md`](REDEPLOY.md)), which prices
 state creation higher, and the policy stores two contracts' code in
-one transaction. The deployment of 2026-12-03 used 56,805,520 gas, sent
+one transaction. The deployment of 2026-12-17 used 61,929,513 gas, sent
+with the script's limit of 81,148,839: the chain's estimate plus 30% [V the
+transaction and its receipt, block 12354222, 2026-12-17 05:45:36 UTC]. The
+one of 2026-12-03 used 56,805,520 gas, sent
 with a limit of the chain's estimate plus 30%. The one of 2026-11-28 used
 49,854,484 gas, sent with the script's limit of 65,326,718 from the
 chain's estimate. A first attempt that day failed: the public RPC it was sent through answers no estimate
@@ -444,7 +504,7 @@ It was sent again through an RPC whose estimate answered.
 
 | Contract | Transaction |
 |---|---|
-| `AgentPolicy` and `PolicyInstall` | [`0xc2eea7effbd863e22fcac849d9000064f1a7370f02bb74cf7fbf6d829166e567`](https://sepolia.etherscan.io/tx/0xc2eea7effbd863e22fcac849d9000064f1a7370f02bb74cf7fbf6d829166e567) |
+| `AgentPolicy` and `PolicyInstall` | [`0x92e9cb1e42dab7581bf65737d9a467d92f0a21f1eb9d8c16918c13b6c2462824`](https://sepolia.etherscan.io/tx/0x92e9cb1e42dab7581bf65737d9a467d92f0a21f1eb9d8c16918c13b6c2462824) |
 | `SafeShapes` | [`0x1aece8ce3b705ffa372afa9109ad2e9fbbe4eaa08d0f6bb21573dd031d22f74d`](https://sepolia.etherscan.io/tx/0x1aece8ce3b705ffa372afa9109ad2e9fbbe4eaa08d0f6bb21573dd031d22f74d) |
 | `P256Validator` | [`0xe558cd8d13e4bf3f4f384ea280c0f04ac9ac9c4a0e1fd760fbe414a23dd55e7a`](https://sepolia.etherscan.io/tx/0xe558cd8d13e4bf3f4f384ea280c0f04ac9ac9c4a0e1fd760fbe414a23dd55e7a) |
 | `P256RecoveryValidator` | [`0xc2c7d83f6f22be38668673eb72cf7af039190e1801ccb95805dd2f5ef260d051`](https://sepolia.etherscan.io/tx/0xc2c7d83f6f22be38668673eb72cf7af039190e1801ccb95805dd2f5ef260d051) |
@@ -461,8 +521,9 @@ It was sent again through an RPC whose estimate answered.
 | `CallRulesDecoder` for Uniswap v3's position manager | [`0xd0473bc3cd3596bbc1b7e500af0456c6197d27e1ccdff3a02ea6cd308d06c2b8`](https://sepolia.etherscan.io/tx/0xd0473bc3cd3596bbc1b7e500af0456c6197d27e1ccdff3a02ea6cd308d06c2b8) |
 | `SeaportBidDecoder` | [`0x65c3d31e5c84b052527053a687054edf6c308ae94605b4cc2ecbd44aa33bda8e`](https://sepolia.etherscan.io/tx/0x65c3d31e5c84b052527053a687054edf6c308ae94605b4cc2ecbd44aa33bda8e) |
 
-[V] `AgentPolicy` and `PolicyInstall` read on 2026-12-03, `SafeShapes` on
-2026-11-28: the code and hashes given for Base Sepolia.
+[V] `AgentPolicy` and `PolicyInstall` read on 2026-12-17, `SafeShapes` on
+2026-11-28: the code and hashes given for Base Sepolia, and so for the
+policy of 2026-12-03 and its install code, read again on 2026-12-17.
 
 [V] The other instances, compared on chain on 2026-11-27 with the build of
 `b11adb7cf2dcb2660b4c93c81c62f8945e246706`: the same result as on Base Sepolia, with CoW's domain separator on
@@ -495,13 +556,16 @@ from `b11adb7cf2dcb2660b4c93c81c62f8945e246706`, and the seven of
 were deployed from. The three of 2026-11-28 since that day, from
 `0359e51a09c18f1e93902587fc8373c4350668da` [V the explorer's answer
 "Pass - Verified" to each submission]. For the policy of 2026-12-03 and its
-install code no source was submitted from here, and whether the explorer
-shows one was not checked.
+install code no source was submitted from here, and for those of 2026-12-17
+none was submitted with the broadcast [V the script's log]; whether the
+explorer shows one was not checked for either.
 
 ### Earlier instances, still recorded
 
 | Key | Address | Why it was replaced |
 |---|---|---|
+| `agentPolicyV8` | [`0xA093527dD217A4BA397D611F3c3F161358fEEC9c`](https://sepolia.etherscan.io/address/0xA093527dD217A4BA397D611F3c3F161358fEEC9c) | it has no totals over a mandate's life (#470) and refuses the twenty-one-word install form. It answers for an ended installation's counts, so a rotation off it carries them (#287). Built from `db685896acc99c6197cf970369921c4ba6c9011f`, deployed on 2026-12-03 in transaction [`0xc2eea7effbd863e22fcac849d9000064f1a7370f02bb74cf7fbf6d829166e567`](https://sepolia.etherscan.io/tx/0xc2eea7effbd863e22fcac849d9000064f1a7370f02bb74cf7fbf6d829166e567) with 56,805,520 gas, replaced on 2026-12-17 |
+| `policyInstallV2` | [`0x3c47a6353D173A369436D5b8617D6AC817c86A45`](https://sepolia.etherscan.io/address/0x3c47a6353D173A369436D5b8617D6AC817c86A45) | the install code of `agentPolicyV8`, created in its transaction and replaced with it |
 | `agentPolicyV7` | [`0xB9028D3f62B18c2673e7139D7beCa63Dbd5c9cdF`](https://sepolia.etherscan.io/address/0xB9028D3f62B18c2673e7139D7beCa63Dbd5c9cdF) | it lacks the guards of #282 and #285, the judge's gas bound (#263) and the view of who paused (#264), and it has no views of its counts, so a rotation off it carries nothing (#287). The divided policy (#251), built from `0359e51a09c18f1e93902587fc8373c4350668da`, deployed on 2026-11-28 in transaction [`0x28c2467102fa5e7a7f277a18e8cadceefd480e801069aacd4cf531cbe0d95b0d`](https://sepolia.etherscan.io/tx/0x28c2467102fa5e7a7f277a18e8cadceefd480e801069aacd4cf531cbe0d95b0d) |
 | `policyInstallV1` | [`0x4Ff335c1811c6cDfF6CA228f3C438175B2985218`](https://sepolia.etherscan.io/address/0x4Ff335c1811c6cDfF6CA228f3C438175B2985218) | the install code of `agentPolicyV7`, created in its transaction and replaced with it |
 | `agentPolicyV6` | [`0xdA16ba0d5C8aC6D5599A444c1e1e3bCD6c97c0C6`](https://sepolia.etherscan.io/address/0xdA16ba0d5C8aC6D5599A444c1e1e3bCD6c97c0C6) | it is the whole policy, before the division (#251): no shape judges, no guardian, no one budget; and it lets gas pass the native budget through a paymaster field naming the zero address (#244). Built from `b11adb7cf2dcb2660b4c93c81c62f8945e246706`, deployed on 2026-11-27 in transaction [`0x3b6fbc7e258a705261084c3788ab7e755c5b3bc843a5e6dd5f561164a444681a`](https://sepolia.etherscan.io/tx/0x3b6fbc7e258a705261084c3788ab7e755c5b3bc843a5e6dd5f561164a444681a) with 37,919,850 gas, replaced on 2026-11-28 |
@@ -572,26 +636,26 @@ chains, at the same addresses. The tables are written from
 | `P256Validator` | [`0x9b6f7A83e10F3360af6B34F672c0AC5295f72d63`](https://explorer.testnet.arc.io/address/0x9b6f7A83e10F3360af6B34F672c0AC5295f72d63) | the owner key: the account's root validator |
 | `P256RecoveryValidator` | [`0xb7a06e6c7B5cC9852578EF89f38d161C31218047`](https://explorer.testnet.arc.io/address/0xb7a06e6c7B5cC9852578EF89f38d161C31218047) | the cold recovery key, granted only `changeRootValidator` |
 | `P256Signer` | [`0xd88d25Ca3e042A28893781935756ee90Bc2d2769`](https://explorer.testnet.arc.io/address/0xd88d25Ca3e042A28893781935756ee90Bc2d2769) | the agent key, as one Kernel permission |
-| `AgentPolicy` | [`0xA093527dD217A4BA397D611F3c3F161358fEEC9c`](https://explorer.testnet.arc.io/address/0xA093527dD217A4BA397D611F3c3F161358fEEC9c) | the agent's mandate, with every feature of the instance on the other two chains |
-| `PolicyInstall` | [`0x3c47a6353D173A369436D5b8617D6AC817c86A45`](https://explorer.testnet.arc.io/address/0x3c47a6353D173A369436D5b8617D6AC817c86A45) | the policy's install code: the policy creates it in its constructor and runs it by DELEGATECALL; nobody calls it |
+| `AgentPolicy` | [`0x0cE01e5dC94cCa22db64D9c846ccfb9a5F4B35Aa`](https://explorer.testnet.arc.io/address/0x0cE01e5dC94cCa22db64D9c846ccfb9a5F4B35Aa) | the agent's mandate, with every feature of the instance on the other two chains |
+| `PolicyInstall` | [`0xC2e068259b443bfE291453f6762F2e8A89a1a428`](https://explorer.testnet.arc.io/address/0xC2e068259b443bfE291453f6762F2e8A89a1a428) | the policy's install code: the policy creates it in its constructor and runs it by DELEGATECALL; nobody calls it |
 | `SafeShapes` | [`0xd1c99a6756b691F606a7B97AEF4f1cc8A4d700Ad`](https://explorer.testnet.arc.io/address/0xd1c99a6756b691F606a7B97AEF4f1cc8A4d700Ad) | the shape judge for Safes; a mandate pins it by address and code hash |
 | `CallRulesDecoder` for CCTP's messenger | [`0xC5135aC6A911B692173F2626dD57ff1D80d16F62`](https://explorer.testnet.arc.io/address/0xC5135aC6A911B692173F2626dD57ff1D80d16F62) | holds each argument of a call at Circle's `TokenMessengerV2` to the owner's rule (`callRulesCctpMessenger` in the file) |
 | `SafeNonceAssert` | [`0x29f600cBcdC5221a63bD5c88F4a75E20c5CBe219`](https://explorer.testnet.arc.io/address/0x29f600cBcdC5221a63bD5c88F4a75E20c5CBe219) | the replay guard of an agent's Safe transaction |
 | `WhitelistPaymaster` | [`0x657792557C1D40f2Da031FD7aB277078D2c0a4cb`](https://explorer.testnet.arc.io/address/0x657792557C1D40f2Da031FD7aB277078D2c0a4cb) | a gas sponsor with a budget per account; owner [`0x52370eE170c0E2767B32687166791973a0dE7966`](https://explorer.testnet.arc.io/address/0x52370eE170c0E2767B32687166791973a0dE7966) |
 | `DemoCounter` | [`0x29da894F3E456CAC92b3EC76710524E74411E99f`](https://explorer.testnet.arc.io/address/0x29da894F3E456CAC92b3EC76710524E74411E99f) | a demo target, with no rights over anything |
 
-As commit `db685896acc99c6197cf970369921c4ba6c9011f` builds them, every contract
+As commit `bcc8515366bd6f62193537a0f008fc70e5c269dd` builds them, every contract
 at `VERSION` 0.1.0, deployed with `contracts/script/Deploy.s.sol` and the
 decoder of rules with `contracts/script/DeployCallRules.s.sol`, by
 `0x52370eE170c0E2767B32687166791973a0dE7966`, each through the CREATE2
 deployer, every transaction successful: `AgentPolicy` (and with it
-`PolicyInstall`) on 2026-12-04 from that commit, `SafeShapes` on 2026-11-28
+`PolicyInstall`) on 2026-12-17 from that commit, `SafeShapes` on 2026-11-28
 from `0359e51a09c18f1e93902587fc8373c4350668da`, the others on 2026-11-27
 from `b11adb7cf2dcb2660b4c93c81c62f8945e246706`.
 
 | Contract | Transaction |
 |---|---|
-| `AgentPolicy` and `PolicyInstall` | [`0x6f9a7e9abeb88d4bcb1ab1830dbf10a7c0a2d1302ea6f092bf415725b6e26c6a`](https://explorer.testnet.arc.io/tx/0x6f9a7e9abeb88d4bcb1ab1830dbf10a7c0a2d1302ea6f092bf415725b6e26c6a) |
+| `AgentPolicy` and `PolicyInstall` | [`0x18983a6276a63232bcaf1f44bb64e6a40a10a33bdf1837e0126cd639dce49b3a`](https://explorer.testnet.arc.io/tx/0x18983a6276a63232bcaf1f44bb64e6a40a10a33bdf1837e0126cd639dce49b3a) |
 | `SafeShapes` | [`0xe61823281fe35b346cc4415c5ac99c846fb5ffe564d9b8d1550899fee4f6516a`](https://explorer.testnet.arc.io/tx/0xe61823281fe35b346cc4415c5ac99c846fb5ffe564d9b8d1550899fee4f6516a) |
 | `P256Validator` | [`0x7481603778e793e4689c7f198cfecebde5f1fa856dd9a75f0a0a741f00a53acf`](https://explorer.testnet.arc.io/tx/0x7481603778e793e4689c7f198cfecebde5f1fa856dd9a75f0a0a741f00a53acf) |
 | `P256RecoveryValidator` | [`0xf24b92cd3c6ade2b49fad64e80cd0b5f873461a42aa9ddaa17ce2f7fde9e6579`](https://explorer.testnet.arc.io/tx/0xf24b92cd3c6ade2b49fad64e80cd0b5f873461a42aa9ddaa17ce2f7fde9e6579) |
@@ -604,8 +668,11 @@ from `b11adb7cf2dcb2660b4c93c81c62f8945e246706`.
 [V] **The code is the code on Sepolia.** Read on 2026-11-27: the runtime
 code of each of the eight of that day has the same hash on this chain and
 on Sepolia, and the decoder answers CCTP's messenger for `venue()` and
-`spender()`. `AgentPolicy`, `PolicyInstall` and `SafeShapes`, read on
-2026-11-28: the code and hashes given for Base Sepolia.
+`spender()`. `AgentPolicy` and `PolicyInstall`, read on 2026-12-17, and
+`SafeShapes`, read on 2026-11-28: the code and hashes given for Base
+Sepolia, and so for the policy of 2026-12-04 and its install code, read
+again on 2026-12-17. The policy's transaction is in block 77756987, of
+2026-12-17 05:46:04 UTC, and used 8,709,415 gas of a limit of 11,504,994.
 
 **No trading venue is decoded here.** [V, read on 2026-11-27] CoW's
 settlement and 1inch's router have no code at their addresses on this
@@ -637,13 +704,16 @@ each address, compiler 0.8.38), from `b11adb7cf2dcb2660b4c93c81c62f8945e246706`,
 and since 2026-11-28 for the three of that day, from
 `0359e51a09c18f1e93902587fc8373c4350668da` (its `smart-contracts` answer
 read that day: verified, with each contract's name). For the policy of
-2026-12-04 and its install code no source was submitted from here, and
-whether the explorer shows one was not checked.
+2026-12-04 and its install code no source was submitted from here, and for
+those of 2026-12-17 none was submitted with the broadcast [V the script's
+log]; whether the explorer shows one was not checked for either.
 
 ### Earlier instances, still recorded
 
 | Key | Address | Why it was replaced |
 |---|---|---|
+| `agentPolicyV3` | [`0xA093527dD217A4BA397D611F3c3F161358fEEC9c`](https://explorer.testnet.arc.io/address/0xA093527dD217A4BA397D611F3c3F161358fEEC9c) | it has no totals over a mandate's life (#470) and refuses the twenty-one-word install form. It answers for an ended installation's counts, so a rotation off it carries them (#287). Built from `db685896acc99c6197cf970369921c4ba6c9011f`, deployed on 2026-12-04 in transaction [`0x6f9a7e9abeb88d4bcb1ab1830dbf10a7c0a2d1302ea6f092bf415725b6e26c6a`](https://explorer.testnet.arc.io/tx/0x6f9a7e9abeb88d4bcb1ab1830dbf10a7c0a2d1302ea6f092bf415725b6e26c6a), replaced on 2026-12-17 |
+| `policyInstallV2` | [`0x3c47a6353D173A369436D5b8617D6AC817c86A45`](https://explorer.testnet.arc.io/address/0x3c47a6353D173A369436D5b8617D6AC817c86A45) | the install code of `agentPolicyV3`, created in its transaction and replaced with it |
 | `agentPolicyV2` | [`0xB9028D3f62B18c2673e7139D7beCa63Dbd5c9cdF`](https://explorer.testnet.arc.io/address/0xB9028D3f62B18c2673e7139D7beCa63Dbd5c9cdF) | it lacks the guards of #282 and #285, the judge's gas bound (#263) and the view of who paused (#264), and it has no views of its counts, so a rotation off it carries nothing (#287). The divided policy (#251), built from `0359e51a09c18f1e93902587fc8373c4350668da`, deployed on 2026-11-28 in transaction [`0x1885115f436304ff9d9fa39b973c7bf8d971b2fa460907d795b270297d13fa24`](https://explorer.testnet.arc.io/tx/0x1885115f436304ff9d9fa39b973c7bf8d971b2fa460907d795b270297d13fa24) |
 | `policyInstallV1` | [`0x4Ff335c1811c6cDfF6CA228f3C438175B2985218`](https://explorer.testnet.arc.io/address/0x4Ff335c1811c6cDfF6CA228f3C438175B2985218) | the install code of `agentPolicyV2`, created in its transaction and replaced with it |
 | `agentPolicyV1` | [`0xdA16ba0d5C8aC6D5599A444c1e1e3bCD6c97c0C6`](https://explorer.testnet.arc.io/address/0xdA16ba0d5C8aC6D5599A444c1e1e3bCD6c97c0C6) | the whole policy, before the division (#251): no shape judges, no guardian, and no one budget, which this chain's two forms of USDC call for; and it lets gas pass the native budget through a paymaster field naming the zero address (#244). Built from `b11adb7cf2dcb2660b4c93c81c62f8945e246706`, deployed on 2026-11-27 in transaction [`0xb1a8064d9526827eb6c4a22e6e36a6ba9d9577375f89fe937c7a41114ae60691`](https://explorer.testnet.arc.io/tx/0xb1a8064d9526827eb6c4a22e6e36a6ba9d9577375f89fe937c7a41114ae60691), replaced on 2026-11-28 |

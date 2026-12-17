@@ -351,16 +351,20 @@ fn refused_where_the_module_does_not_take_totals() {
     shown(&open_install(totaled(&daily(), None, &Totals::default()), &older));
 }
 
-/// No deployed instance takes totals yet: the build knows none on the
-/// three chains, and the deployment that carries them adds its instance. A
+/// The policy deployed on 2026-12-17 takes totals: on the three chains the
+/// build knows it as the one module that does. The instance it replaced is
+/// from before totals: it is named as superseded and is not among them. A
 /// development build knows the local test chain's policy, the current
 /// source, as taking them.
 #[test]
-fn no_deployed_policy_takes_totals_yet() {
+fn the_deployed_policy_takes_totals_and_the_one_before_does_not() {
+    let replaced = address!("A093527dD217A4BA397D611F3c3F161358fEEC9c");
     for chain in [84532, 11155111, 5042002] {
         let f = owner_core::facts::for_chain(chain);
-        assert!(!f.policy_modules.is_empty(), "{chain}");
-        assert!(f.total_policy_modules.is_empty(), "{chain}");
+        assert_eq!(f.policy_modules, vec![address!("0cE01e5dC94cCa22db64D9c846ccfb9a5F4B35Aa")], "{chain}");
+        assert_eq!(f.total_policy_modules, f.policy_modules, "{chain}");
+        assert!(f.names[&replaced].ends_with("(superseded)"), "{chain}");
+        assert!(!f.total_policy_modules.contains(&replaced), "{chain}");
     }
     #[cfg(feature = "test-chains")]
     {

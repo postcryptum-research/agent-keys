@@ -72,8 +72,12 @@ Sepolia (11155111). What is deployed where, with every earlier instance:
    Without an RPC to ask (a run with no `--rpc-url`), forge estimates as
    before. The addresses do not change: only the compilation decides them.
    **The RPC must answer an estimate that large.** The divided policy
-   stores two contracts' code in one transaction and needs about 50 million
-   gas on Sepolia. On 2026-11-28 a public RPC that answers no estimate or
+   stores two contracts' code in one transaction, which took about 50
+   million gas on Sepolia on 2026-11-28 and takes more as the code grows:
+   on 2026-12-17 it used 61,929,513 gas, sent with a limit of 81,148,839,
+   the chain's estimate plus 30% [V transaction
+   `0x92e9cb1e42dab7581bf65737d9a467d92f0a21f1eb9d8c16918c13b6c2462824`].
+   On 2026-11-28 a public RPC that answers no estimate or
    call past about 50 million gas left the script without the chain's
    figure; it fell back to forge's 9,691,531 and the transaction ran out of
    gas and reverted, creating nothing [V transaction
@@ -119,7 +123,8 @@ address, the deployer sends `transferOwnership(<address>)` to it. Then:
    ```
 
    Equal outside the immutable slots: `AgentPolicy`'s hold the
-   `SafeNonceAssert` address, `WhitelistPaymaster`'s the EntryPoint,
+   `SafeNonceAssert` address and the address of its `PolicyInstall`,
+   `WhitelistPaymaster`'s the EntryPoint,
    `CowSwapDecoder`'s CoW's settlement, its domain separator and its vault
    relayer.
 3. **The decoder's code hash**, `cast keccak $(cast code <decoder> --rpc-url
