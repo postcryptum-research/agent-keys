@@ -27,10 +27,11 @@ contracts and the signer) and
 
 ## External audits
 
-None yet. When one is made, its report is kept here with the commit or
-tag it read, and the release's notes name it as they name the internal
-audit ([`docs/RELEASES.md`](../docs/RELEASES.md#versions), house rule 9);
-a tag's name says nothing of it.
+None yet. An external audit comes before any deployment to a mainnet.
+Its report is kept here with the commit or tag it read, and the release's
+notes name it as they name the internal audit
+([`docs/RELEASES.md`](../docs/RELEASES.md#versions), house rule 9); a
+tag's name says nothing of it.
 
 ## Full internal audits
 

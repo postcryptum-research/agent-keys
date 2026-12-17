@@ -27,7 +27,8 @@ cannot be reserved there, so the README of each such package names the official 
 
 ## Versions
 
-The crates and the agent skills carry one version, the agent-keys release's. In development, until the
+The crates and the agent skills carry one version, the agent-keys release's: for the skills it is the
+`version` of their Claude Code plugin ([Publishing](#publishing-the-owners-steps), step 5). In development, until the
 first deployment to a mainnet fixes the versions (house rule 9), a release is a pre-release, `X.Y.Z-pre.N`,
 tagged `vX.Y.Z-pre.N` at the commit a full
 internal audit read, with the fixes of its findings ([below](#when-a-release-is-made)); `0.1.0-pre.1` was
@@ -198,3 +199,12 @@ that would no longer package fails there.
    version needs only a token scoped to that project. `0.0.2` of both, whose install line names
    `--version`, was published on 2026-12-13 (UTC), each with a token scoped to its project and revoked
    after.
+5. **The agent skills.** In [agent-keys-skills](https://github.com/postcryptum-research/agent-keys-skills),
+   a pull request sets `version` in `.claude-plugin/plugin.json` to the release's number, with the skills'
+   texts as they were last run ("Run on" in that repository's README). Claude Code installs a plugin at
+   the version it computes for it and replaces the installed copy only when that version changes: with
+   `version` set, a user keeps the release they installed, however many commits follow, until the next
+   release changes the number; with none, the commit is the version and every merged commit is offered
+   `[V https://code.claude.com/docs/en/plugins/loading.md, "Versions and updates", read 2026-12-17]`. The
+   field is a plain string, not held to semver, so a pre-release's number goes in as it is. Until
+   `v0.1.0-pre.4` the plugin carries no `version`, and Claude Code takes each merged commit.
