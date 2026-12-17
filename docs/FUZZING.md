@@ -22,7 +22,7 @@ budget, one past it), with a share of damaged ones.
 | `testFuzz_differential_mandatesFromTheSeed` | both install or both refuse a mandate built from the seed (it draws from everything install must refuse), and what is then readable of it is the same |
 | `testFuzz_differential_arbitraryCallData`, `…arbitraryInstallData` | the same answer from both for arbitrary bytes |
 | `testFuzz_totals_modelAcrossPeriods` | a total over the mandate's life (#470): sixty operations per seed over a few periods; the policy and the model decide and count alike, a total's count never passes the total, and for a total installed with the mandate it is never below what the current period's budget counts, so no charge path misses one of the two |
-| `testFuzz_totals_x402AndReclaims` | the same with x402 registrations among the legs and reclaims in between, now and then after the period turned: a reclaim gives the total back exactly the registration's value |
+| `testFuzz_totals_x402AndReclaims` | the same with x402 registrations among the legs and reclaims in between, now and then after the period turned: a reclaim gives the total back exactly the registration's value. The count of the total stays at or above the period's through reclaims: a reclaim lowers the period's count only when the registration was charged in that period, and the total's by the same value; one charged in an earlier period lowers the total's alone, by what that earlier period added to it and the current period's count never held |
 
 The differential tests were written when the source and the deployed
 instance differed only in where they kept their state

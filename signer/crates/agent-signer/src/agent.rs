@@ -260,6 +260,11 @@ pub struct PolicyConfig {
     pub max_value_per_op: String,
     /// wei, decimal string
     pub budget: String,
+    /// wei, decimal string: the most the native budget may give over the
+    /// mandate's whole life, across its periods (#470). Needs a `period`,
+    /// at least `budget`, and an `AgentPolicy` that takes totals.
+    #[serde(default)]
+    pub total: Option<String>,
     /// unix seconds
     pub valid_until: u64,
     /// unix seconds; the mandate takes effect only from then (0 = at once).
@@ -313,6 +318,10 @@ pub struct TokenIdEntry {
     pub max_per_op: String,
     /// The id's units, decimal string
     pub budget: String,
+    /// The id's units, decimal string: its total over the mandate's life
+    /// (#470), as `policy.total` is the native one's
+    #[serde(default)]
+    pub total: Option<String>,
 }
 
 /// A trading venue of the mandate: its decoder contract and the terms the
@@ -528,6 +537,10 @@ pub struct TokenEntry {
     pub max_per_op: String,
     /// token units, decimal string
     pub budget: String,
+    /// token units, decimal string: the token's total over the mandate's
+    /// life (#470), as `policy.total` is the native one's
+    #[serde(default)]
+    pub total: Option<String>,
     /// Allow x402 / EIP-3009 payments in this token (the CLI reads the
     /// token's EIP-712 domain separator when installing the mandate).
     #[serde(default)]
@@ -659,6 +672,7 @@ impl AgentConfig {
             second.allowed()?;
         }
         cfg.check_listed_once()?;
+        cfg.totals()?;
         cfg.pre_verification_factor()?;
         cfg.bundler_fee_floor()?;
         Ok(cfg)
@@ -841,6 +855,49 @@ impl AgentConfig {
                 Ok((t.token, id, t.max_per_op.parse().context("tokenIds.maxPerOp")?, t.budget.parse().context("tokenIds.budget")?))
             })
             .collect()
+    }
+
+    /// The mandate's totals over its life (#470), checked as the policy
+    /// checks them at install, so that a mistake is said when the file is
+    /// read and not by a failed install: a total needs a period (without one
+    /// a budget is for the whole life, a total already), is not 0 (0 is
+    /// none: leave the field out) and is at least its budget (a smaller
+    /// budget is the way to say less). A token's or an id's total is a field
+    /// of its limit's entry, so it never lacks its limit.
+    pub fn totals(&self) -> Result<owner_core::kernel::Totals> {
+        let p = &self.policy;
+        let check = |what: &str, total: &Option<String>, budget: &str| -> Result<u128> {
+            let Some(total) = total else { return Ok(0) };
+            let total: u128 = total.parse().with_context(|| format!("{what}: {total}"))?;
+            let budget: u128 = budget.parse().with_context(|| format!("the budget beside {what}: {budget}"))?;
+            if total == 0 {
+                anyhow::bail!("{what} is 0: a total of 0 is none, and the policy refuses it; leave the field out");
+            }
+            if p.period == 0 {
+                anyhow::bail!(
+                    "{what} is set and policy.period is not: without a period a budget is for the mandate's whole life, a total already, \
+                     and the policy refuses a total without one"
+                );
+            }
+            if total < budget {
+                anyhow::bail!("{what} is {total}, below its budget of {budget}: a total is at least one budget, and a smaller budget is the way to say less");
+            }
+            Ok(total)
+        };
+        let mut totals = owner_core::kernel::Totals { native: check("policy.total", &p.total, &p.budget)?, ..Default::default() };
+        for t in &p.tokens {
+            let total = check(&format!("the total of the token {}", t.token), &t.total, &t.budget)?;
+            if total != 0 {
+                totals.tokens.push((t.token, total));
+            }
+        }
+        for t in &p.token_ids {
+            let total = check(&format!("the total of {} id {}", t.token, t.id), &t.total, &t.budget)?;
+            if total != 0 {
+                totals.ids.push((t.token, t.id.parse().with_context(|| format!("tokenIds.id: {}", t.id))?, total));
+            }
+        }
+        Ok(totals)
     }
 
     /// The venues' configs, for the phone: the mandate carries their hashes.

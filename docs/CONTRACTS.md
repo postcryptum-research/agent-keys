@@ -333,6 +333,9 @@ canonical encodings only [V source].
     a charge past the budget is, with the same result. `x402Reclaim`
     returns to the total what it returns to the budget, in any period,
     and never below zero.
+  - A token that is the native face and has a total of its own is bound
+    twice, by its own total and by the native total, as its budgets bind
+    it twice today: what moves it counts against both.
   - In a rotation (below), a total starts from the predecessor's count of
     the same total, cut to the new total, where the predecessor kept one;
     from zero otherwise, so what was spent before a total existed is not
@@ -343,6 +346,9 @@ canonical encodings only [V source].
     without one; `totalSpentBefore(account, id, epoch)` and
     `tokenTotalSpentBefore(account, id, epoch, token)` give the same for an
     ended installation, as the carry asks them.
+  - The CLI writes the form from `policy.total`, `tokens[].total` and
+    `tokenIds[].total`, and `permission show`, `spent` and `review` read
+    the views ([`AGENT_CONFIG.md`](AGENT_CONFIG.md)).
   - Gas: a mandate without totals reads and writes nothing more. With them,
     the native total takes one more slot and a token's total another
     (`contracts/benchmarks/gas.json`, `totals`: an agent operation 94,250

@@ -25,7 +25,7 @@ use alloy::providers::Provider;
 use alloy::sol_types::{SolCall, SolEvent};
 use anyhow::{bail, Context, Result};
 
-use crate::abi::{IAgentPolicyCarry, IAgentPolicyTrading, IAgentPolicyView, IAgentPolicyX402, IEntryPoint, IShapeJudge};
+use crate::abi::{IAgentPolicyCarry, IAgentPolicyTotals, IAgentPolicyTrading, IAgentPolicyView, IAgentPolicyX402, IEntryPoint, IShapeJudge};
 use crate::chain::{answer, Installed, Session};
 use crate::kernel::{self, PermissionId};
 
@@ -176,6 +176,39 @@ fn bound_line(windows: u64, valid_until: u64, period: u64) -> String {
 /// `part` as a whole percentage of `whole`, rounded down; `None` for a whole of 0.
 fn percent(part: U256, whole: U256) -> Option<U256> {
     part.checked_mul(U256::from(100u8))?.checked_div(whole)
+}
+
+/// A share as `permission spent` writes it after the amounts, ` (p%)`, and
+/// the whole percentage. A share rounded down to 0 reads as nothing spent:
+/// below 1% it says so. Nothing for a whole of 0.
+fn share_text(part: U256, whole: U256) -> (U256, String) {
+    match percent(part, whole) {
+        Some(p) if p.is_zero() && !part.is_zero() => (p, " (<1%)".to_string()),
+        Some(p) => (p, format!(" ({p}%)")),
+        None => (U256::ZERO, String::new()),
+    }
+}
+
+/// What the chain holds of a mandate's totals over its life (#470): `(total,
+/// spent)` of each that is set. Empty on a policy from before totals.
+#[derive(Default)]
+struct ChainTotals {
+    native: Option<(U256, U256)>,
+    tokens: HashMap<Address, (U256, U256)>,
+    ids: HashMap<(Address, U256), (U256, U256)>,
+}
+
+/// The most a budget can still give from now: a budget in each window left
+/// (`by_budget`, #463), or what its total has left where that is less
+/// (#470), and then which one binds.
+fn bound(by_budget: U256, total: Option<&(U256, U256)>) -> String {
+    match total {
+        None => by_budget.to_string(),
+        Some((total, spent)) if total.saturating_sub(*spent) < by_budget => {
+            format!("{}: what its total of {total} has left, {spent} spent", total.saturating_sub(*spent))
+        }
+        Some((total, spent)) => format!("{by_budget}; its total of {total} has {} left", total.saturating_sub(*spent)),
+    }
 }
 
 impl Usage {
@@ -372,6 +405,28 @@ impl Session {
         Ok(Some(out))
     }
 
+    /// The totals the permission's mandate on `policy` holds (#470), for the
+    /// native budget and for those of `tokens` and `ids` that have one.
+    async fn chain_totals(&self, policy: Address, id32: B256, tokens: &[Address], ids: &[(Address, U256)]) -> Result<ChainTotals> {
+        let view = IAgentPolicyTotals::new(policy, self.provider.clone());
+        let set = |limit: u128, spent: u128| (limit != 0).then(|| (U256::from(limit), U256::from(spent)));
+        let mut out = ChainTotals::default();
+        // a policy from before totals answers nothing
+        let Some(native) = answer(view.total(self.account, id32).call().await)? else { return Ok(out) };
+        out.native = set(native.limit, native.spent);
+        for token in tokens {
+            if let Some(t) = answer(view.tokenTotal(self.account, id32, *token).call().await)?.and_then(|r| set(r.limit, r.spent)) {
+                out.tokens.insert(*token, t);
+            }
+        }
+        for (token, id) in ids {
+            if let Some(t) = answer(view.idTotal(self.account, id32, *token, *id).call().await)?.and_then(|r| set(r.limit, r.spent)) {
+                out.ids.insert((*token, *id), t);
+            }
+        }
+        Ok(out)
+    }
+
     /// The selectors the mandate's pinned judges read, with each judge's role for it.
     async fn judges(&self, installed: &Installed) -> Result<HashMap<Selector, (Address, u8)>> {
         let mut out = HashMap::new();
@@ -528,9 +583,33 @@ impl Session {
         let windows = windows_left(now, terms.valid_until, period).context("the windows left past 64 bits")?;
         let times = |budget: U256| budget.checked_mul(U256::from(windows)).context("a bound past 2^256");
         writeln!(t, "bound:          {}", bound_line(windows, terms.valid_until, period))?;
-        writeln!(t, "                native up to {} wei from now (less what this window spent: `permission spent`)", times(terms.budget)?)?;
+        // each budget's bound is the smaller of it and what its total over the mandate's life has left (#470)
+        let id32 = B256::right_padding_from(id.as_slice());
+        let tokens: Vec<Address> = terms.tokens.iter().map(|t| t.0).collect();
+        let ids: Vec<(Address, U256)> = terms.ids.iter().map(|i| (i.0, i.1)).collect();
+        let totals = self.chain_totals(installed.policy, id32, &tokens, &ids).await?;
+        let native = times(terms.budget)?;
+        match totals.native {
+            Some((total, spent)) if total.saturating_sub(spent) < native => writeln!(
+                t,
+                "                native up to {} wei from now: what its total of {total} wei has left, {spent} wei spent",
+                total.saturating_sub(spent)
+            )?,
+            Some((total, spent)) => writeln!(
+                t,
+                "                native up to {native} wei from now (less what this window spent: `permission spent`); its total of {total} wei has {} wei left",
+                total.saturating_sub(spent)
+            )?,
+            None => writeln!(t, "                native up to {native} wei from now (less what this window spent: `permission spent`)")?,
+        }
         for (token, _, budget, _) in &terms.tokens {
-            writeln!(t, "                token {token} up to {}", times(*budget)?)?;
+            writeln!(t, "                token {token} up to {}", bound(times(*budget)?, totals.tokens.get(token)))?;
+        }
+        // a limit per id is not read here; its total, where it has one, is
+        for (token, of, _, budget) in &terms.ids {
+            if let Some(total) = totals.ids.get(&(*token, *of)) {
+                writeln!(t, "                token {token} id {of} up to {}", bound(times(*budget)?, Some(total)))?;
+            }
         }
         if usage.unread > 0 || usage.unread_inner > 0 {
             writeln!(
@@ -577,7 +656,7 @@ impl Session {
         let changes = narrow(&mut v, &usage, terms, close_payees)?;
         let body = serde_json::to_string_pretty(&v)?;
         crate::agent::write_private(path, body.as_bytes())?;
-        writeln!(t, "proposal:       written to {}: {changes}; caps, budgets and the window as they are", path.display())?;
+        writeln!(t, "proposal:       written to {}: {changes}; caps, budgets, totals and the window as they are", path.display())?;
         if usage.orders {
             writeln!(t, "kept:           every token: the agent registered orders, and the token an order is charged to is not read")?;
         }
@@ -615,29 +694,35 @@ impl Session {
         let valid_until = u64::try_from(config.validUntil).context("a validUntil past 64 bits")?;
         let windows = windows_left(now, valid_until, period).context("the windows left past 64 bits")?;
         writeln!(t, "bound:          {}", bound_line(windows, valid_until, period))?;
+        // the totals over the mandate's life (#470): what each has left bounds its budget too
+        let tokens: Vec<Address> = self.cfg.policy.tokens.iter().map(|t| t.token).collect();
+        let ids: Vec<(Address, U256)> = self.cfg.token_ids()?.into_iter().map(|i| (i.0, i.1)).collect();
+        let totals = self.chain_totals(policy, id32, &tokens, &ids).await?;
         let mut most = U256::ZERO;
-        let mut share = |t: &mut String, what: String, spent: U256, budget: U256| -> Result<()> {
-            let p = percent(spent, budget);
-            if let Some(p) = p {
+        // a budget's line, where it has one, then its total's
+        let mut share = |t: &mut String, what: String, spent: U256, budget: Option<U256>, total: Option<&(U256, U256)>| -> Result<()> {
+            if let Some(budget) = budget {
+                let (p, shown) = share_text(spent, budget);
                 most = most.max(p);
+                // what is spent can be no more than the bound: the clamped value is the answer
+                let mut left = budget.checked_mul(U256::from(windows)).context("a bound past 2^256")?.saturating_sub(spent);
+                if let Some((total, total_spent)) = total {
+                    left = left.min(total.saturating_sub(*total_spent));
+                }
+                writeln!(t, "  {what}: spent {spent} of {budget}{shown}; at most {left} more")?;
             }
-            // what is spent can be no more than the bound: the clamped value is the answer
-            let left = budget.checked_mul(U256::from(windows)).context("a bound past 2^256")?.saturating_sub(spent);
-            // a share rounded down to 0 reads as nothing spent: below 1% it says so
-            let shown = match p {
-                Some(p) if p.is_zero() && !spent.is_zero() => " (<1%)".to_string(),
-                Some(p) => format!(" ({p}%)"),
-                None => String::new(),
-            };
-            writeln!(t, "  {what}: spent {spent} of {budget}{shown}; at most {left} more")?;
+            if let Some((total, total_spent)) = total {
+                let (p, shown) = share_text(*total_spent, *total);
+                most = most.max(p);
+                writeln!(t, "  {what} total: spent {total_spent} of {total}{shown} over the mandate's life")?;
+            }
             Ok(())
         };
-        share(&mut t, "native".to_string(), native, U256::from(config.budget))?;
+        share(&mut t, "native".to_string(), native, Some(U256::from(config.budget)), totals.native.as_ref())?;
 
         // A token's count moves to a new window only when the token is next charged, and the
         // policy shows no marker of which window it counts: under a period it is this window's
         // only if an operation in this window charged the token.
-        let tokens: Vec<Address> = self.cfg.policy.tokens.iter().map(|t| t.token).collect();
         let charged: Option<(BTreeSet<Address>, bool)> = if period == 0 || !current {
             None
         } else {
@@ -663,7 +748,13 @@ impl Session {
                 (Some((set, opaque)), false) if *opaque || set.contains(&token) => U256::from(l.spent),
                 (Some(_), false) => U256::ZERO,
             };
-            share(&mut t, format!("token {token}"), spent, U256::from(l.budget))?;
+            share(&mut t, format!("token {token}"), spent, Some(U256::from(l.budget)), totals.tokens.get(&token))?;
+        }
+        // a limit per id is not counted here (`permission review` says so); its total, where it has one, is
+        for (token, id) in ids {
+            if let Some(total) = totals.ids.get(&(token, id)) {
+                share(&mut t, format!("token {token} id {id}"), U256::ZERO, None, Some(total))?;
+            }
         }
         if matches!(charged, Some((_, true))) {
             writeln!(

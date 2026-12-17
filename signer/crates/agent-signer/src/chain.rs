@@ -185,11 +185,20 @@ pub fn account_material(
     let perm = cfg.permission_id()?;
     let face = cfg.policy.native_face.map(|f| (f.token, f.decimals));
     let params = cfg.policy_params(domains)?;
-    let permission_data = match carry {
-        // a rotation that continues the old permission's spent amounts (#287)
-        Some(c) => kernel::permission_data_carrying(dep.agent_policy, &params, trading, shapes, face, c, dep.p256_signer, &agent_key),
-        None => kernel::permission_data_faced(dep.agent_policy, &params, trading, shapes, face, dep.p256_signer, &agent_key),
-    };
+    // `carry`: a rotation that continues the old permission's spent amounts (#287); with a
+    // total over the mandate's life the twenty-one-word form (#470), and without one the
+    // bytes of the earlier forms
+    let permission_data = kernel::permission_data_totaled(
+        dep.agent_policy,
+        &params,
+        trading,
+        shapes,
+        face,
+        carry,
+        &cfg.totals()?,
+        dep.p256_signer,
+        &agent_key,
+    );
     // The hybrid experiment: the signer's entry is the pair's, with the second key's
     // proof that it can sign (`crate::hybrid`). The proof names the account.
     #[cfg(feature = "hybrid-experimental")]
@@ -412,6 +421,32 @@ fn installed_line(out: &mut String, differ: &mut usize, label: &str, what: Strin
         (Some(true), true) => "",
     };
     writeln!(out, "{}{label:<16}{what}{note}", mark(differ, held != Some(false) && named))
+}
+
+/// A total over the mandate's life in `permission show` (#470): the chain's
+/// `(total, spent)`, `None` where the policy has no view of totals, beside
+/// the config's, 0 for none. No line where neither has one.
+fn total_line(
+    out: &mut String,
+    differ: &mut usize,
+    label: &str,
+    what: &str,
+    chain: Option<(u128, u128)>,
+    config: u128,
+    unit: &str,
+) -> std::fmt::Result {
+    let text = |v: u128| if v == 0 { "none".to_string() } else { format!("{v}{unit}") };
+    match chain {
+        None | Some((0, _)) if config == 0 => Ok(()),
+        None => writeln!(out, "{}{label:<16}{what}this policy version has no totals", mark(differ, false)),
+        Some((total, spent)) => writeln!(
+            out,
+            "{}{label:<16}{what}chain {} (spent {spent}{unit}) / config {}",
+            mark(differ, total == config),
+            text(total),
+            text(config)
+        ),
+    }
 }
 
 /// A view's answer: `Some` when the contract answers, `None` when it does not
@@ -638,6 +673,19 @@ impl Session {
             if answer(view.nativeFace(Address::ZERO, B256::ZERO).call().await)?.is_none() {
                 install_refusal = Some(format!(
                     "the config names the native token's ERC-20 face (policy.nativeFace), and the AgentPolicy at {} (deployments.agentPolicy) does not take one",
+                    dep.agent_policy
+                ));
+            }
+        }
+        // Totals over the mandate's life (#470), on a policy that takes them: an earlier one
+        // refuses the form at install, so what would install the mandate is refused here
+        if !cfg.totals()?.is_none() {
+            let view = crate::abi::IAgentPolicyTotals::new(dep.agent_policy, provider.clone());
+            if answer(view.total(Address::ZERO, B256::ZERO).call().await)?.is_none() {
+                install_refusal = Some(format!(
+                    "the config sets a total over the mandate's life (policy.total, tokens[].total or tokenIds[].total), and the AgentPolicy at {} \
+                     (deployments.agentPolicy) does not answer `total`: it predates totals (#470) and refuses such a mandate at install. \
+                     Without the totals the mandate installs there",
                     dep.agent_policy
                 ));
             }
@@ -1647,6 +1695,11 @@ impl Session {
             writeln!(out, "{}maxValuePerOp   chain {max} wei / config {} wei", mark(&mut differ, max.to_string() == p.max_value_per_op), p.max_value_per_op)?;
             writeln!(out, "{}budget          chain {budget} wei / config {} wei", mark(&mut differ, budget.to_string() == p.budget), p.budget)?;
             writeln!(out, "      spent           chain {spent} wei")?;
+            // the totals over the mandate's life (#470); a policy from before them answers nothing
+            let totals = crate::abi::IAgentPolicyTotals::new(policy, self.provider.clone());
+            let in_config = self.cfg.totals()?;
+            let native_total = answer(totals.total(self.account, id32).call().await)?.map(|t| (t.limit, t.spent));
+            total_line(&mut out, &mut differ, "total", "", native_total, in_config.native, " wei")?;
             let view = IAgentPolicyView::new(policy, self.provider.clone());
             let params = self.cfg.policy_params(&self.token_domains)?;
             for (target, selector) in params.targets.iter().zip(&params.selectors) {
@@ -1677,6 +1730,12 @@ impl Session {
                     }
                     Err(_) => writeln!(out, "{}token           {token}: this policy version has no token limits", mark(&mut differ, false))?,
                 }
+                let chain = match native_total {
+                    Some(_) => answer(totals.tokenTotal(self.account, id32, *token).call().await)?.map(|t| (t.limit, t.spent)),
+                    None => None,
+                };
+                let config = in_config.tokens.iter().find(|t| t.0 == *token).map_or(0, |t| t.1);
+                total_line(&mut out, &mut differ, "token total", &format!("{token} "), chain, config, "")?;
             }
             if !params.tokens.is_empty() {
                 writeln!(out, "      units           a token's amounts are in its smallest units (for a token of 6 decimals, 1000000 is one)")?;
@@ -1701,6 +1760,12 @@ impl Session {
                         writeln!(out, "{}token id        {token} id {id}: this policy version has no limits per token id", mark(&mut differ, false))?
                     }
                 }
+                let chain = match native_total {
+                    Some(_) => answer(totals.idTotal(self.account, id32, token, id).call().await)?.map(|t| (t.limit, t.spent)),
+                    None => None,
+                };
+                let config = in_config.ids.iter().find(|i| i.0 == token && i.1 == id).map_or(0, |i| i.2);
+                total_line(&mut out, &mut differ, "token id total", &format!("{token} id {id} "), chain, config, "")?;
             }
             // the period and the venues, on a policy that has them
             let trading = crate::abi::IAgentPolicyTrading::new(policy, self.provider.clone());
@@ -2102,6 +2167,23 @@ impl Session {
             let held = answer(guard.nativeFace(self.account, id32).call().await)?.is_some_and(|f| f.token == token && f.decimals == decimals);
             let named = self.cfg.policy.native_face.is_some_and(|f| f.token == token && f.decimals == decimals);
             installed_line(&mut out, &mut differ, "nativeFace", format!("{token} ({decimals} decimals)"), Some(held), named)?;
+        }
+        // the totals over the mandate's life (#470), each read back through its view
+        let on = crate::abi::IAgentPolicyTotals::new(policy, self.provider.clone());
+        let named = self.cfg.totals()?;
+        let totals = &terms.totals;
+        if totals.native != 0 {
+            let held = answer(on.total(self.account, id32).call().await)?.is_some_and(|t| t.limit == totals.native);
+            installed_line(&mut out, &mut differ, "total", format!("{} wei", totals.native), Some(held), named.native != 0)?;
+        }
+        for (token, total) in &totals.tokens {
+            let held = answer(on.tokenTotal(self.account, id32, *token).call().await)?.is_some_and(|t| t.limit == *total);
+            installed_line(&mut out, &mut differ, "token total", format!("{token} {total}"), Some(held), named.tokens.iter().any(|t| t.0 == *token))?;
+        }
+        for (token, of, total) in &totals.ids {
+            let held = answer(on.idTotal(self.account, id32, *token, *of).call().await)?.is_some_and(|t| t.limit == *total);
+            let in_config = named.ids.iter().any(|i| i.0 == *token && i.1 == *of);
+            installed_line(&mut out, &mut differ, "token id total", format!("{token} id {of} {total}"), Some(held), in_config)?;
         }
         if let Some(carry) = terms.carry {
             writeln!(
@@ -2998,12 +3080,70 @@ impl Session {
             bail!("permission {new} is already installed: give the new window its own permissionId");
         }
         let nonce = self.install_nonce(new).await?;
+        self.totals_notice(Err("`permission add` continues no earlier installation".into())).await?;
         let mut calls = vec![
             (self.account, U256::ZERO, kernel::install_permission_calldata(new, self.permission_data.clone(), nonce)),
             (self.account, U256::ZERO, kernel::grant_execute_calldata(new)),
         ];
         calls.extend(self.venue_allowances(false)?);
         Ok(kernel::execute_batch_calldata(calls))
+    }
+
+    /// What a rotation or an add says of the new mandate's totals (#470)
+    /// before the owner signs. A total counts from zero where the
+    /// installation it continues kept none, or where it continues none (`Err`,
+    /// with the reason): what was spent before is not counted then. A total
+    /// that the count carried over already reaches installs a mandate that
+    /// refuses every charge to it until the owner rotates again (the
+    /// contract's way to stop a mandate in place). The count is read now,
+    /// from the old installation still in force; the agent may add to it
+    /// before the rotation runs.
+    async fn totals_notice(&self, from: std::result::Result<(PermissionId, &kernel::Carry), String>) -> Result<()> {
+        let totals = self.cfg.totals()?;
+        if totals.is_none() {
+            return Ok(());
+        }
+        let new = self.cfg.permission_id()?;
+        let (old, c) = match from {
+            Ok(from) => from,
+            Err(why) => {
+                eprintln!("totals:         every total of {new} counts from zero ({why}): what was spent before is not counted");
+                return Ok(());
+            }
+        };
+        // what the old installation charged to each total the new one sets; `None` where it kept none
+        let before = crate::abi::IAgentPolicyTotals::new(c.policy, self.provider.clone());
+        let mut named: Vec<(String, u128, Option<u128>)> = Vec::new();
+        if totals.native != 0 {
+            let kept = answer(before.total(self.account, c.id).call().await)?.filter(|t| t.limit != 0).map(|t| t.spent);
+            named.push(("the native total".into(), totals.native, kept));
+        }
+        for (token, total) in &totals.tokens {
+            let kept = answer(before.tokenTotal(self.account, c.id, *token).call().await)?.filter(|t| t.limit != 0).map(|t| t.spent);
+            named.push((format!("the total of the token {token}"), *total, kept));
+        }
+        for (token, id, total) in &totals.ids {
+            let kept = answer(before.idTotal(self.account, c.id, *token, *id).call().await)?.filter(|t| t.limit != 0).map(|t| t.spent);
+            named.push((format!("the total of {token} id {id}"), *total, kept));
+        }
+        let from_zero: Vec<&str> = named.iter().filter(|n| n.2.is_none()).map(|n| n.0.as_str()).collect();
+        if !from_zero.is_empty() {
+            eprintln!(
+                "totals:         {new} counts {} from zero: {old} kept no such total, so what the agent spent under it is not counted",
+                from_zero.join(", ")
+            );
+        }
+        for (what, total, kept) in &named {
+            match kept {
+                Some(spent) if spent >= total => eprintln!(
+                    "totals:         {what} of {new} carries {spent} from {old}, which reaches its {total}: the mandate installs and refuses \
+                     every charge to it until the owner rotates again"
+                ),
+                Some(spent) => eprintln!("totals:         {what} of {new} carries {spent} of its {total} from {old}"),
+                None => {}
+            }
+        }
+        Ok(())
     }
 
     pub async fn rotate_calldata(&self, old: PermissionId, old_cfg: Option<&AgentConfig>, carry: bool) -> Result<Bytes> {
@@ -3027,10 +3167,12 @@ impl Session {
         let permission_data = match self.predecessor(old, carry).await? {
             Ok(c) => {
                 eprintln!("spent amounts:  carried over from {old} (its installation {} on {}) to {new}", c.epoch, c.policy);
+                self.totals_notice(Ok((old, &c))).await?;
                 account_material(&self.cfg, &self.dep, &self.token_domains, &self.trading, &self.shapes, Some(&c))?.0
             }
             Err(why) => {
                 eprintln!("spent amounts:  {new} starts from zero: {why}");
+                self.totals_notice(Err(why)).await?;
                 self.permission_data.clone()
             }
         };
