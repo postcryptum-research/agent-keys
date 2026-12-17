@@ -7,7 +7,9 @@ are from 2026-11-21, after the policy's storage was changed (#87); traces 9
 and 10 are from a run of the CI job below on 2026-11-24; trace 11 is from a
 local run of the same test suite on 2026-12-01; traces 12 and 13 are of the
 experiment in `experimental/hybrid`, from a run of its
-`script/erc7562-trace.sh` on 2026-12-06.
+`script/erc7562-trace.sh` on 2026-12-06; traces 14 and 15 are of two
+operations included on Arc testnet, each run again on 2026-12-17 on a local
+fork of the block before it.
 
 ## The result in two tables
 
@@ -54,13 +56,42 @@ traces in `traces/`:
 | 11 an operation in Kernel's enable mode that installs a permission carrying the spent amounts of an ended one over (#287), and runs under it | stops at the P-256 precompile; passes with it allowed |
 | 12 the hybrid experiment, the owner's key: an operation validated by `HybridValidator` over ML-DSA-65, whose verifier is a contract asked by STATICCALL (`experimental/hybrid`) | stops at the P-256 precompile; passes with it allowed |
 | 13 the hybrid experiment, the agent's key: an operation under a permission whose signer is `HybridSigner` over the hash-based check, beside `AgentPolicy` | stops at the P-256 precompile; passes with it allowed |
+| 14 the creation of the first account on Arc testnet, as it was included on 2026-11-27: its factory is ZeroDev's FactoryStaker, which holds no stake on that chain | refused: the factory unstaked reads its own slot `0xc971c53e8faacbe9398308973b81e1992106aec7dde936e40d53f88839fe60a4`; passes with the factory staked, which on that chain it is not |
+| 15 a new account's first operation on Arc testnet, as it was included on 2026-12-17: its factory is the FactoryStaker this project deployed and staked there | the same two verdicts; the factory was staked in the state the operation met, so the one that counts is the pass |
 
 The exact messages are in `expected.json`, each trace twice: the checker as it
-is, and with the P-256 precompile allowed (below); trace 9 a third time, with
-that and its factory staked. The checker's message says "read from" also
-where the slot is written; the branch it comes from is the one for written
-slots.
+is, and with the P-256 precompile allowed (below); traces 9, 14 and 15 a
+third time, with that and the factory staked. The checker's message says
+"read from" also where the slot is written; the branch it comes from is the
+one for written slots.
 
+- **Traces 14 and 15** come from Arc testnet (chain 5042002) and from no
+  bundler. Each is a `handleOps` call as it was included there, run again
+  on 2026-12-17 on a local fork of the state before its block (the standard
+  anvil 1.8.5 with `--fork-block-number` at the block before and
+  `--hardfork osaka`): first plainly, which succeeded, then under the
+  tracer through two forwarding contracts, as the CI job below does it.
+  Trace 14 is the creation of the first account on that chain, transaction
+  `0x9bf9be3f5d81203d1cf2310f40518cd55c0d649d995911a7e3851cf6574684fc`
+  (block 74409054, 2026-11-27), which a public bundler included; its
+  factory is ZeroDev's FactoryStaker
+  `0xd703aaE79538628d27099B8c4f621bE4CCd142d5`. Trace 15 is a new account's
+  first operation, transaction
+  `0xc587da96f40c49246a42b40e42e60c1cd4426ea4d5244fc21a4711fa04e21ecc`
+  (block 77874141, 2026-12-17), sent by the CLI's own `handleOps`; its
+  factory is the FactoryStaker this project deployed there,
+  `0x59BFDaFF5Ee421a89a03fc2Ffa8A227c47f54710`. The checker takes a
+  factory's stake as it is told, so both traces get the three verdicts of
+  trace 9. What differs is the chain: asked in the forked state, the
+  EntryPoint's `getDepositInfo` answered no stake for the factory of trace
+  14, and for the factory of trace 15 a stake of 1000000000000000000 wei
+  with an unstake delay of 86400 s. So the verdict that counts is the
+  refusal for trace 14 and the third, the pass, for trace 15.
+  [`docs/DEPLOYMENTS.md`](../../docs/DEPLOYMENTS.md#a-staker-of-this-projects-own-staked)
+  has the stake's transactions and what the pass does not show. The fork
+  runs the standard EVM on the chain's state at the end of the block
+  before, not the chain's own node: Arc's own anvil (1.7.1-dev) refuses a
+  JavaScript tracer.
 - **Trace 11** is the operation of the test
   `an_enable_mode_install_carries_the_spent_amounts`
   (`signer/crates/agent-signer/tests/anvil_cli.rs`), written by its run with
@@ -119,7 +150,7 @@ slots.
 ```sh
 cd scripts/erc7562
 npm install          # the checker comes with the bundler's package, pinned in package.json
-npm run check        # the eleven recorded traces against expected.json, then test.mjs; exit 1 on a difference
+npm run check        # the recorded traces against expected.json, then test.mjs; exit 1 on a difference
 node check-traces.mjs my-trace.json     # the verdicts for a trace of your own
 ```
 
@@ -247,4 +278,7 @@ node check-run.mjs /tmp/traces --gate
 
 One rule-enforcing implementation, and its checker run by hand on its own
 traces. Rundler, Voltaire and Skandha in their strict modes were not run, nor a
-hosted bundler that enforces the rules.
+hosted bundler that enforces the rules. Traces 14 and 15 are replays on a
+fork and no bundler's answer: on Arc testnet no bundler was run in its
+strict mode, and why not is in
+[`docs/DEPLOYMENTS.md`](../../docs/DEPLOYMENTS.md#a-staker-of-this-projects-own-staked).

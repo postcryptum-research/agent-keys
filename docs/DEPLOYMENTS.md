@@ -732,14 +732,144 @@ log]; whether the explorer shows one was not checked for either.
 | The factory in front of it | [`0xd703aaE79538628d27099B8c4f621bE4CCd142d5`](https://explorer.testnet.arc.io/address/0xd703aaE79538628d27099B8c4f621bE4CCd142d5) |
 | CCTP's `TokenMessengerV2`: the venue and the spender of its decoder of rules | [`0x8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA`](https://explorer.testnet.arc.io/address/0x8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA) |
 
-[V, read on 2026-11-27] The factory in front of Kernel's is **not staked**
+[V, read on 2026-11-27 and again on 2026-12-17] The factory ZeroDev put in
+front of Kernel's is **not staked**
 at this chain's EntryPoint (`getDepositInfo` answers no stake), unlike on
 the other two chains. A public bundler created the first account here all
 the same, so it does not enforce that rule [V the account's creation,
 [`0x9bf9be3f5d81203d1cf2310f40518cd55c0d649d995911a7e3851cf6574684fc`](https://explorer.testnet.arc.io/tx/0x9bf9be3f5d81203d1cf2310f40518cd55c0d649d995911a7e3851cf6574684fc),
 sent by `0x4337cf285a40Cb767FDC6266B3caF8578f466E38`, not a gas wallet of
 ours, read from the explorer on 2026-12-01]. A bundler that enforces the
-validation rules would refuse an account's first operation; the CLI's own
+validation rules would refuse an account's first operation that names it
+(a second one, staked, is [below](#a-staker-of-this-projects-own-staked));
+the CLI's own
 `handleOps` from a gas wallet does not ask for the stake. CCTP names this chain domain 26. The P-256
 precompile answers a valid signature at
 `0x0000000000000000000000000000000000000100`.
+
+### A staker of this project's own, staked
+
+Since 2026-12-17 a second instance of Kernel's `FactoryStaker` stands in
+front of Kernel's factory on this chain, and this one holds a stake:
+[`0x59BFDaFF5Ee421a89a03fc2Ffa8A227c47f54710`](https://explorer.testnet.arc.io/address/0x59BFDaFF5Ee421a89a03fc2Ffa8A227c47f54710).
+It is the source in `contracts/lib/kernel` (tag v3.3, commit
+`cd697c7e21715d015e0643af22310a99aa17433b`), built with this repository's
+compiler settings and deployed with
+`contracts/script/DeployFactoryStaker.s.sol` through the CREATE2 deployer
+with salt 0. Its creation code ends with its owner, the gas wallet
+`0x52370eE170c0E2767B32687166791973a0dE7966` that sent it, so the address is
+that owner's, as a paymaster's is its sponsor's. It approves Kernel's
+factory and holds 1 USDC (1000000000000000000 wei of the gas token) of
+stake at the EntryPoint, with an unstake delay of 86400 s.
+
+| Step | Transaction | Block | Time (UTC) | Gas used |
+|---|---|---|---|---|
+| The deployment | [`0x02a14fa5e94071af76c9344668d0fe4825b3b790e118377a9e5d46ba3b36baa5`](https://explorer.testnet.arc.io/tx/0x02a14fa5e94071af76c9344668d0fe4825b3b790e118377a9e5d46ba3b36baa5) | 77873814 | 2026-12-17 21:59:39 | 472,337 |
+| `approveFactory` for Kernel's factory | [`0x0d2cb9c23b85333c63e74584cecb1d52342af8e98ba7be9e649501c19202a078`](https://explorer.testnet.arc.io/tx/0x0d2cb9c23b85333c63e74584cecb1d52342af8e98ba7be9e649501c19202a078) | 77873816 | 2026-12-17 21:59:40 | 46,339 |
+| `stake` with 1 USDC and the delay | [`0xf9b5df30001040433a3c8a47c155f5aed3eae433a3b7a1378d5a0f3a4b378e66`](https://explorer.testnet.arc.io/tx/0xf9b5df30001040433a3c8a47c155f5aed3eae433a3b7a1378d5a0f3a4b378e66) | 77873819 | 2026-12-17 21:59:41 | 60,823 |
+
+[V read from the chain on 2026-12-17: each receipt is successful and from
+the gas wallet; the code at the address is 1,811 bytes with the keccak hash
+`0x0e5c954ec62f0109b0c4500c890b8c9fa3756f0d9fe0a17c8f78001dd9c583c7`, which
+is that of the build's (`forge inspect FactoryStaker deployedBytecode`);
+`owner()` answers the gas wallet; `approved` answers true for Kernel's
+factory `0x2577507b78c2008Ff367261CB6285d44ba5eF2E9`; and the EntryPoint's
+`getDepositInfo` answers no deposit, staked, 1000000000000000000 wei,
+86400 s and no withdrawal pending.]
+
+**The deployments file does not name it yet.**
+`contracts/deployments/5042002.json` still names ZeroDev's staker as
+`kernelFactoryStaker`: the phone's build embeds that file, so it stays as
+it is while the audit asked for in #486 runs
+([`audits/README.md`](../audits/README.md)), and until the file names this
+staker a config reaches it through a deployments file of its own (the
+`deployments` field, [`AGENT_CONFIG.md`](AGENT_CONFIG.md)), a copy of the
+file with this address under that key. An account's address is the same
+through either staker and through Kernel's factory itself, which creates
+the account by CREATE2 from its own address with a salt made of the init
+data [V `contracts/lib/kernel/src/factory/KernelFactory.sol`;
+`contracts/test/DeployFactoryStaker.t.sol`].
+
+**What its owner can do.** Approve another factory in it or withdraw an
+approval, add to the stake, and take the stake back: `unlockStake`, from
+which moment the staker counts as unstaked, and after the delay
+`withdrawStake`. Nobody else can do any of these, and none of them reaches
+an account [V `contracts/lib/kernel/src/factory/FactoryStaker.sol`;
+`contracts/test/DeployFactoryStaker.t.sol`].
+
+**A new account's first operation through it, and the verdict of a
+bundler's rule checker.** On 2026-12-17 an account was created at
+[`0x51BBfc4414ce38e41193362aC4eda37CD3FD6Aed`](https://explorer.testnet.arc.io/address/0x51BBfc4414ce38e41193362aC4eda37CD3FD6Aed)
+by its first operation, an increment of the demo counter whose `initCode`
+names this staker:
+
+| Step | Transaction | Block | Time (UTC) | Gas used |
+|---|---|---|---|---|
+| The account's funding, 1 USDC from the gas wallet | [`0xee486f7db92a58f886434cb690431d582040a3d09273fb0986cb63c894fdc9fa`](https://explorer.testnet.arc.io/tx/0xee486f7db92a58f886434cb690431d582040a3d09273fb0986cb63c894fdc9fa) | 77874130 | 2026-12-17 22:02:17 | 21,000 |
+| Its first operation (userOpHash `0x4d43d6eb817529169c094de01ec86f8c7acae6ab8635bab1815b9f15a0aa5808`) | [`0xc587da96f40c49246a42b40e42e60c1cd4426ea4d5244fc21a4711fa04e21ecc`](https://explorer.testnet.arc.io/tx/0xc587da96f40c49246a42b40e42e60c1cd4426ea4d5244fc21a4711fa04e21ecc) | 77874141 | 2026-12-17 22:02:22 | 700,600 |
+
+The operation was delivered by the CLI's own `handleOps` from the gas
+wallet, not by a bundler, and the account paid for it [V both receipts, the
+transaction's sender, the EntryPoint's `UserOperationEvent` and the
+account's code, read from the chain on 2026-12-17]. That `handleOps` call
+was then run again on a local fork of the state before its block, first
+plainly, which succeeded, then under the validation tracer of a bundler
+that enforces ERC-7562 (Pimlico's Alto 0.0.21), and the trace was given to
+that bundler's rule checker, as `scripts/erc7562` pins it:
+
+| The checker is told | Its verdict |
+|---|---|
+| nothing: the P-256 precompile taken for an undeployed contract, the factory unstaked | refused: "unstaked factory accessed factory slot 0xc971c53e8faacbe9398308973b81e1992106aec7dde936e40d53f88839fe60a4" |
+| the P-256 precompile allowed, the factory unstaked | refused, with the same words: the one known reason (#102) |
+| the P-256 precompile allowed, the factory staked | **passes** |
+
+The checker takes a factory's stake as it is told. In the forked state,
+that of block 77874140, the EntryPoint's `getDepositInfo` answered for this
+staker: staked, 1000000000000000000 wei, 86400 s. So the verdict that
+counts is the third [V the replay of 2026-12-17; the trace is
+`scripts/erc7562/traces/15-arc-first-operation-factory-staked.json`, and
+`npm run check` there gives the three verdicts again
+([`scripts/erc7562/README.md`](../scripts/erc7562/README.md))].
+
+The same replay of the first account's creation of 2026-11-27, whose
+`initCode` names ZeroDev's staker
+([`0x9bf9be3f5d81203d1cf2310f40518cd55c0d649d995911a7e3851cf6574684fc`](https://explorer.testnet.arc.io/tx/0x9bf9be3f5d81203d1cf2310f40518cd55c0d649d995911a7e3851cf6574684fc),
+block 74409054), gets the same three verdicts. In its forked state, that of
+block 74409053, `getDepositInfo` answered no stake for that staker, so
+there the verdict that counts is the refusal [V the replay of 2026-12-17;
+the trace is
+`scripts/erc7562/traces/14-arc-first-account-factory-unstaked.json`]. A
+public bundler included that operation, as said above; the checker would
+not have.
+
+**What this does not show.**
+
+- **No bundler accepted the operation over `eth_sendUserOperation`.** A
+  bundler in its strict mode traces an operation's validation with
+  `debug_traceCall` and a JavaScript tracer, and neither RPC of this chain
+  that was tried serves that [V on 2026-12-17: `https://rpc.testnet.arc.io`
+  answers "method not supported: debug_traceCall", and
+  `https://arc-testnet.drpc.org` "custom js tracers are not allowed on this
+  network"]. And Alto 0.0.21, the latest release on that day, has accepted
+  no EntryPoint v0.7 operation in safe mode in this project's runs: after
+  tracing one it fails on decoding the trace's last call
+  ([`scripts/erc7562/README.md`](../scripts/erc7562/README.md#asking-again),
+  "A trace of your own") [V the run of 2026-11-20 on a fork of Base
+  Sepolia]. It would do so on any node [I the decoding is the bundler's
+  own, of a call the EntryPoint makes on every chain].
+- **The replay is not this chain's node.** The fork is the standard
+  anvil's: the standard EVM with the Osaka rules, on this chain's state at
+  the end of the block before the operation's, not at the moment inside its
+  block.
+- **The stake is 1 USDC, and ERC-7562 recommends more.** It sets the least
+  unstake delay at 86400 s, which this stake has, and leaves the least
+  stake to each chain, recommending "roughly $1000 equivalent in native
+  tokens" [V the constants `MIN_UNSTAKE_DELAY` and `MIN_STAKE_VALUE` of
+  `https://eips.ethereum.org/EIPS/eip-7562`, read on 2026-12-17]. The
+  checker counts a factory as staked from 1 wei and 1 s [V
+  `TracerResultParserV07.js` of Alto 0.0.21, `isStaked`]. A bundler that
+  asks the recommended figure would count this staker as unstaked and
+  refuse a first operation that names it.
+- **The account is a demonstration account.** Its keys are software keys,
+  which only a test build of the CLI takes (`insecure-software-keys`); no
+  hardware key signed for it.

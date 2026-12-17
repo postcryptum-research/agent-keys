@@ -534,6 +534,8 @@ factory: a bundler that enforces ERC-7562 accepts an account's first
 operation only from a staked factory, because creating the account writes
 the modules' slots for it
 ([#102](https://github.com/postcryptum-research/agent-keys/issues/102)).
+On Arc testnet ZeroDev's instance holds no stake; a second instance,
+staked, is in [`DEPLOYMENTS.md`](DEPLOYMENTS.md#a-staker-of-this-projects-own-staked).
 The account and its address are the same as through Kernel's factory
 itself. The staker is ZeroDev's: if its owner withdrew the approval of
 Kernel's factory, the CLI says so and names the factory itself, which
