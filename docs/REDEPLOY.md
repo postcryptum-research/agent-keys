@@ -437,9 +437,9 @@ of `permission show --check` in the run].
 
 | Chain | Account | Permission | Signed | Transaction | Block, time (UTC) |
 |---|---|---|---|---|---|
-| Base Sepolia | `0xae7b1a3f214d27C55129896CD92B742C311C8BC8` | `0x61726341` → `0x61726343`, its guardian named again: four calls | its owner key there, in a Mac's Secure Enclave | `0x596b3497b1670554da52461ffdebd9fc54adfe1deaf17a671e4dc97c5e6cc5c7` | 72859518, 07:49:32 |
+| Base Sepolia | `0xae7b1a3f214d27C55129896CD92B742C311C8BC8` | `0x61726341` → `0x61726343`, its guardian named again: four calls | the owner's key, in secure hardware | `0x596b3497b1670554da52461ffdebd9fc54adfe1deaf17a671e4dc97c5e6cc5c7` | 72859518, 07:49:32 |
 | Base Sepolia | the same | `0x61726343` → `0x61726344` on the new policy, with a period and a total (below), its guardian named again: four calls | the same key | `0xae2139a7a3100b44340d26e3e23ac34db8bc5c8f11941dec2cb7f2c1fb278f4d` | 72861791, 07:57:07 |
-| Base Sepolia | `0xD62Dd4afD4e77cDFA6f8eaD1D2655745cF5af628` | `0x73653035` → `0x73653036`: three calls | its owner key, a hardware security key, with its PIN and a touch | `0x6886c0aea7324042f1dc39fa7b229c30b7ed5b4ae3a1e1239a7431fbb07c80e0` | 72861911, 07:57:31 |
+| Base Sepolia | `0xD62Dd4afD4e77cDFA6f8eaD1D2655745cF5af628` | `0x73653035` → `0x73653036`: three calls | the owner's key, in secure hardware | `0x6886c0aea7324042f1dc39fa7b229c30b7ed5b4ae3a1e1239a7431fbb07c80e0` | 72861911, 07:57:31 |
 | Arc testnet | `0xae7b1a3f214d27C55129896CD92B742C311C8BC8` | `0x61726337` → `0x61726342`, payments, with one budget: three calls | the phone | `0x61b37582f2ea9c359f5ef45fa8b9d5336cab64612300006781e70dd7c52b6704` | 77773423, 08:03:02 |
 | Sepolia | `0xeAb60Ce78Af6e62E268dfF4af9186b7C61c2bcEd` | `0x72637034` → `0x72637035`, six venues, its guardian named again: ten calls | the phone | `0x6c11c6d140145d5a5aeb89183b9b7d30e1ee6e7171b6d4176daeb89e91ca9543` | 12354856, 08:03:48 |
 
@@ -484,7 +484,7 @@ rotation, `total(account, id)` on the policy answered
 (2000000000000000000, 0) [V read at the rotation's block].
 
 **The agent's operations under the new mandates**, on 2026-12-17, each
-signed by the agent's key, in a Mac's Secure Enclave, and by no owner
+signed by the agent's key in the secure hardware of the machine it runs on, and by no owner
 key. Each receipt was read afterwards.
 
 | Chain | What | Result | Block, time (UTC) |
