@@ -48,7 +48,7 @@ What this means for us is small and plain. The curve these operators leave is th
 
 ## What we want
 
-To be plain: everything in this project comes down to what the chips can sign today. Everything else, the scheme, the curve, the combination, we are ready to move to, whatever it turns out to be.
+To be plain: everything in this project comes down to what the chips can sign today and what the chain can check at a price. Everything else, the scheme, the curve, the combination, we are ready to move to, whatever it turns out to be. The second bound has one way out that the first does not: a chain can put new cryptography into a precompile, as the EVM chains did with the old (see [Revisions](#revisions), 2026-12-15, for one that has).
 
 1. **An agent's key that stays in hardware and signs with a post-quantum scheme.** That is the aim. Which designs reach it, and what part a signature made outside the chip may play on the way, is a question for the research; we rule nothing out before it is done.
 2. **A move that costs the owner one signed operation.** The same account, the same address, the same funds and limits; a new key and a new check.
