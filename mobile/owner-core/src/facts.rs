@@ -169,6 +169,11 @@ const FACE_POLICIES: &[Address] = &[PREVIOUS_POLICY, CURRENT_POLICY];
 /// address, the same on every chain, so the code is the same on each.
 const CARRY_POLICIES: &[(Address, B256)] =
     &[(CURRENT_POLICY, b256!("0216e9659b491254189203b180883fbeb70923758f428505aa9e8fe2e4dd73db"))];
+/// The instances that take totals over a mandate's life, the twenty-one-word
+/// form (#470): none is deployed yet, and the deployment that carries them
+/// adds its instance here. Until then only the local test chain's policy,
+/// the current source, takes them.
+const TOTAL_POLICIES: &[Address] = &[];
 
 /// The venues this build knows, each by its decoder's address and code. CoW Swap:
 /// the decoder built from `contracts/src/venues/CowSwapDecoder.sol` at
@@ -556,6 +561,9 @@ fn from_deployments(json: &str, chain_id: u64, canonical: bool) -> Facts {
                 if let Some((_, hash)) = CARRY_POLICIES.iter().find(|(a, _)| *a == addr) {
                     f.carry_policy_modules.insert(addr, Some(*hash));
                 }
+                if TOTAL_POLICIES.contains(&addr) {
+                    f.total_policy_modules.push(addr);
+                }
                 // The local test chain runs this build's contracts at these addresses
                 // (the CLI's fixtures, held to the build by scripts/test-fixtures.py):
                 // the policy there holds everything the current source does.
@@ -567,6 +575,7 @@ fn from_deployments(json: &str, chain_id: u64, canonical: bool) -> Facts {
                         &mut f.shape_policy_modules,
                         &mut f.guardian_policy_modules,
                         &mut f.face_policy_modules,
+                        &mut f.total_policy_modules,
                     ] {
                         if !list.contains(&addr) {
                             list.push(addr);

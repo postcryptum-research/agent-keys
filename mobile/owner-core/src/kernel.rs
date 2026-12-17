@@ -386,8 +386,73 @@ pub fn permission_data_carrying(
     agent_key: &PublicKey,
 ) -> Bytes {
     let mut words = face_words(face).to_vec();
-    words.extend([B256::left_padding_from(carry.policy.as_slice()), carry.code_hash, carry.id, B256::from(U256::from(carry.epoch))]);
+    words.extend(carry_words(Some(carry)));
     permission_entries(policy, with_words(&twelve_form(params, trading, shapes), &words), signer, agent_key)
+}
+
+/// The totals over a mandate's whole life (#470), beside its budgets per
+/// period: the native budget's (0: none), each token's as `(token, total)`
+/// and each id's as `(ERC-6909 contract, token id, total)`, in the smallest
+/// units, as the budgets are.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Totals {
+    pub native: u128,
+    pub tokens: Vec<(Address, u128)>,
+    pub ids: Vec<(Address, U256, u128)>,
+}
+
+impl Totals {
+    pub fn is_none(&self) -> bool {
+        self.native == 0 && self.tokens.is_empty() && self.ids.is_empty()
+    }
+}
+
+/// The same with totals (#470): the twenty-one-word form, the eighteen (the
+/// face and the predecessor possibly none, their words zero), then `uint128
+/// native, TokenTotal[] tokens, IdTotal[] ids`. Without a total, the bytes
+/// of `permission_data_carrying` where there is a predecessor and of
+/// `permission_data_faced` where there is none.
+#[allow(clippy::too_many_arguments)]
+pub fn permission_data_totaled(
+    policy: Address,
+    params: &PolicyParams,
+    trading: &Trading,
+    shapes: &[(Address, B256)],
+    face: Option<(Address, u8)>,
+    carry: Option<&Carry>,
+    totals: &Totals,
+    signer: Address,
+    agent_key: &PublicKey,
+) -> Bytes {
+    match (totals.is_none(), carry) {
+        (true, Some(carry)) => permission_data_carrying(policy, params, trading, shapes, face, carry, signer, agent_key),
+        (true, None) => permission_data_faced(policy, params, trading, shapes, face, signer, agent_key),
+        (false, _) => {
+            permission_entries(policy, totals_form(&twelve_form(params, trading, shapes), face, carry, totals), signer, agent_key)
+        }
+    }
+}
+
+/// The twenty-one-word form from the twelve-word encoding (#470): the face's
+/// two words, the predecessor's four, the native total and the offsets of
+/// the two lists of totals after the twelfth head word, then the twelve's
+/// tails, then the lists'. The review builds it again from what it read, to
+/// accept the canonical encoding only.
+pub(crate) fn totals_form(twelve: &[u8], face: Option<(Address, u8)>, carry: Option<&Carry>, totals: &Totals) -> Vec<u8> {
+    let tokens: Vec<_> = totals.tokens.iter().map(|&(token, total)| (token, U256::from(total))).collect();
+    let ids: Vec<_> = totals.ids.iter().map(|&(token, id, total)| (token, id, U256::from(total))).collect();
+    // two offsets, then the two lists: each offset counted from `lists`' own start
+    let lists = (tokens, ids).abi_encode_params();
+    // the lists' tails come after the twenty-one head words and the twelve's
+    // tails, at `twelve.len() + 9 * 32`, where `lists` has them at 64
+    let shift = U256::from(twelve.len().checked_add(9 * 32 - 64).expect("an encoding in memory"));
+    let offset = |word: &[u8]| B256::from(U256::from_be_slice(word).checked_add(shift).expect("an offset within the encoding"));
+    let mut words = face_words(face).to_vec();
+    words.extend(carry_words(carry));
+    words.extend([B256::from(U256::from(totals.native)), offset(&lists[..32]), offset(&lists[32..64])]);
+    let mut out = with_words(twelve, &words);
+    out.extend_from_slice(&lists[64..]);
+    out
 }
 
 /// Kernel's `PermissionEnableDataFormat`: the policy entry, then the signer's.
@@ -426,6 +491,14 @@ fn twelve_form(params: &PolicyParams, trading: &Trading, shapes: &[(Address, B25
 fn face_words(face: Option<(Address, u8)>) -> [B256; 2] {
     let (token, decimals) = face.unwrap_or((Address::ZERO, 0));
     [B256::left_padding_from(token.as_slice()), B256::from(U256::from(decimals))]
+}
+
+/// The predecessor's four words: `(policy, code hash, id, epoch)`, all zero for none.
+fn carry_words(carry: Option<&Carry>) -> [B256; 4] {
+    match carry {
+        Some(c) => [B256::left_padding_from(c.policy.as_slice()), c.code_hash, c.id, B256::from(U256::from(c.epoch))],
+        None => [B256::ZERO; 4],
+    }
 }
 
 /// The head words of the twelve-word form that are offsets of dynamic
@@ -1033,6 +1106,66 @@ mod tests {
         // the widest of both fit, and stay in their own bits
         let widest = OneInchOrder { expiration: (1 << 40) - 1, nonce: (1 << 40) - 1, ..order }.traits().unwrap();
         assert_eq!(widest, (U256::from(1u8) << 255) | (((U256::from(1u8) << 80) - U256::from(1u8)) << 80));
+    }
+
+    /// The twenty-one-word form (#470) against `cast abi-encode` of the
+    /// seventeen parameters `AgentPolicy.onInstall` decodes in it, with a
+    /// predecessor and without (its four words zero), with a face and
+    /// without. And a mandate without a total keeps the bytes of the earlier
+    /// forms, byte for byte, the hashes above among them.
+    #[test]
+    fn the_totals_form_is_the_policys_and_no_total_changes_no_byte() {
+        let token = address!("00000000000000000000000000000000000000c1");
+        let pool = address!("00000000000000000000000000000000000000c2");
+        let key = PublicKey { x: [1; 32], y: [2; 32] };
+        let params = PolicyParams {
+            targets: vec![token, pool],
+            selectors: vec![FixedBytes::from([0xa9, 0x05, 0x9c, 0xbb]), FixedBytes::from([0x09, 0x5b, 0xcd, 0xb6])],
+            max_value_per_op: 7,
+            budget: 9,
+            valid_until: 1000,
+            tokens: vec![(token, 5, 50, B256::ZERO)],
+            valid_after: 3,
+            payees: vec![],
+        };
+        let trading = Trading { period: 3600, venues: vec![], ids: vec![(pool, U256::from(7), 2, 20)] };
+        let carry = Carry { policy: A, code_hash: N, id: B256::right_padding_from(&[1, 2, 3, 4]), epoch: 3 };
+        let init = |data: Bytes| Vec::<Bytes>::abi_decode(&data).unwrap()[0][22..].to_vec();
+        let all = Totals { native: 90, tokens: vec![(token, 500)], ids: vec![(pool, U256::from(7), 200)] };
+        let with = init(permission_data_totaled(A, &params, &trading, &[], None, Some(&carry), &all, B, &key));
+        assert_eq!(U256::from_be_slice(&with[..32]), U256::from(21 * 32));
+        assert_eq!(with.len(), 1504);
+        assert_eq!(alloy_primitives::keccak256(&with), b256!("61f78abf5927f99f95a662ff14e1fcd2e49d294187fd6a0ab2d1e7702f4d3a76"));
+        let one = Totals { tokens: vec![(token, 500)], ..Totals::default() };
+        let faced = init(permission_data_totaled(A, &params, &trading, &[], Some((token, 6)), None, &one, B, &key));
+        assert_eq!(faced.len(), 1408);
+        assert_eq!(alloy_primitives::keccak256(&faced), b256!("5ff4de2386fef19fbbe11246c2afb7db51fea59ed8ff428884fd9d5b174a73e9"));
+
+        // no total: the earlier forms' bytes, whatever else the mandate has
+        let none = Totals::default();
+        for face in [None, Some((token, 6))] {
+            assert_eq!(
+                permission_data_totaled(A, &params, &trading, &[], face, Some(&carry), &none, B, &key),
+                permission_data_carrying(A, &params, &trading, &[], face, &carry, B, &key)
+            );
+            assert_eq!(
+                permission_data_totaled(A, &params, &trading, &[], face, None, &none, B, &key),
+                permission_data_faced(A, &params, &trading, &[], face, B, &key)
+            );
+        }
+        let seven = PolicyParams {
+            targets: vec![token],
+            selectors: vec![FixedBytes::from([0xa9, 0x05, 0x9c, 0xbb])],
+            tokens: vec![(token, 5, 50, B256::ZERO)],
+            ..params
+        };
+        let hash = |p: &PolicyParams, t: &Trading| alloy_primitives::keccak256(init(permission_data_totaled(A, p, t, &[], None, None, &none, B, &key)));
+        assert_eq!(hash(&seven, &Trading::default()), b256!("6af2f27ba0bcd1851dc4161b2e4a9ff02f3b02f4d5bb1b48c9a5691d77ad0d6a"));
+        let listed = PolicyParams { payees: vec![(token, vec![address!("00000000000000000000000000000000000000d1")])], ..seven };
+        assert_eq!(
+            hash(&listed, &Trading { period: 3_600, venues: vec![], ids: vec![] }),
+            b256!("f93f7ce6c4f1c164c7b5679505e3cfa19809b46a575654ea843af386bb408144")
+        );
     }
 
     #[test]
