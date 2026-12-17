@@ -48,6 +48,8 @@ What this means for us is small and plain. The curve these operators leave is th
 
 ## What we want
 
+To be plain: everything in this project comes down to what the chips can sign today. Everything else, the scheme, the curve, the combination, we are ready to move to, whatever it turns out to be.
+
 1. **An agent's key that stays in hardware and signs with a post-quantum scheme.** That is the aim. Which designs reach it, and what part a signature made outside the chip may play on the way, is a question for the research; we rule nothing out before it is done.
 2. **A move that costs the owner one signed operation.** The same account, the same address, the same funds and limits; a new key and a new check.
 3. **One scheme that the chain checks cheaply and the chips sign.** We do not want to pick a scheme alone and leave users on an island.
