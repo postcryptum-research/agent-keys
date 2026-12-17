@@ -85,9 +85,9 @@ scripts/test-fixtures.py                          # the contract code in the CLI
    elsewhere gets its cut values restored from the link target or the chain.
 9. **Versions and releases.** Every deployable contract carries
    `string public constant VERSION = "x.y.z"` (semantic versioning, per
-   contract, from `0.1.0`). **In development**, until the first external
-   audit or the first deployment to a mainnet, every contract stays at
-   `0.1.0`: a fix or a refactor changes the code and not the version. The
+   contract, from `0.1.0`). **In development**, until the first deployment
+   to a mainnet, every contract stays at `0.1.0`: a fix or a refactor
+   changes the code and not the version. The
    test networks carry it with their next redeploy, which gathers what
    changed since the last one; until then `docs/DEPLOYMENTS.md` says what
    their instances lack. Code of this time never goes to a mainnet: each
@@ -95,16 +95,15 @@ scripts/test-fixtures.py                          # the contract code in the CLI
    event: the commit it covered, with its fixes re-read, is tagged
    `v0.1.0-pre.N` and fixes no version; when one is made, and the freeze
    of the product code while it runs, are in `audits/README.md` (#340).
-   **The commit given to the first external audit, or deployed
-   first to a mainnet, is tagged and fixes those versions**; from then on
-   a change to a contract's bytecode raises its version: CI's
-   `source-record` job then fails a pull request where a contract's
-   bytecode differs from the base's and its version does not. From then
-   on a release is tagged at each stage: `vX.Y.Z-pre-internal-audit`
-   where an internal audit reads it, `vX.Y.Z-pre-external-audit` (the
-   commit given to the auditors), `vX.Y.Z-post-external-audit` (after the
-   fix review), and `vX.Y.Z` (the commit deployed). Audit reports are kept
-   in `audits/` with the commit or tag they cover. What changed is in
+   **The commit deployed first to a mainnet is tagged and fixes those
+   versions**; from then on a change to a contract's bytecode raises its
+   version: CI's `source-record` job then fails a pull request where a
+   contract's bytecode differs from the base's and its version does not.
+   From then on a release is `vX.Y.Z`, and a pre-release of a version
+   `vX.Y.Z-pre.N`, as before it; an audit is a property of a release, named
+   in its notes with the report's place, never a part of a tag's name or a
+   condition of a version (#475). Audit reports are kept in `audits/` with
+   the commit or tag they cover. What changed is in
    `CHANGELOG.md`: a release's section is gathered when the release is
    prepared, and a pull request edits that file only when it fixes a
    finding or lands after a tag and alters what the tagged release does

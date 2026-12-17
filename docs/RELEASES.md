@@ -29,7 +29,8 @@ cannot be reserved there, so the README of each such package names the official 
 
 The crates and the agent skills carry one version, the agent-keys release's: for the skills it is the
 `version` of their Claude Code plugin ([Publishing](#publishing-the-owners-steps), step 5). In development, until the
-first external audit, a release is a pre-release, `X.Y.Z-pre.N`, tagged `vX.Y.Z-pre.N` at the commit a full
+first deployment to a mainnet fixes the versions (house rule 9), a release is a pre-release, `X.Y.Z-pre.N`,
+tagged `vX.Y.Z-pre.N` at the commit a full
 internal audit read, with the fixes of its findings ([below](#when-a-release-is-made)); `0.1.0-pre.1` was
 published from a recorded commit of `master` before this rule. Each published manifest names its commit
 under `[package.metadata.source]`, and `agent-signer --version` prints it after the number: `agent-signer
@@ -37,9 +38,11 @@ under `[package.metadata.source]`, and `agent-signer --version` prints it after 
 of this repository names the checkout's commit, and adds `, with uncommitted changes` when something the
 binary is built from differs from it; a build from an archive with neither takes the commit from
 `AGENT_SIGNER_COMMIT` in the build's environment, and without it says `commit not recorded`. The versions
-published before this (up to `0.1.0-pre.3`) print the number alone. A pre-release is never what `cargo install` picks by default. From the
-first external audit on, the tags are house rule 9's (`vX.Y.Z-pre-internal-audit`, `-pre-external-audit`,
-`-post-external-audit`, `vX.Y.Z`).
+published before this (up to `0.1.0-pre.3`) print the number alone. A pre-release is never what `cargo install` picks by default. Once
+the versions are fixed, a release is `vX.Y.Z` and a pre-release of a version `vX.Y.Z-pre.N`: the same two
+shapes, which `scripts/release-tag.sh` accepts and nothing else. Which audits a release had is in its
+notes, with each report's place in `audits/`, and on its entry on the Releases page; it is not in the
+tag's name ([#475](https://github.com/postcryptum-research/agent-keys/issues/475)).
 
 The parts keep their own numbers: each contract its `VERSION` (house rule 9), the phone's core and the
 owner apps theirs. A release lists them in one table, which says what works with what.
