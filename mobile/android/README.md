@@ -340,7 +340,39 @@ build before it knew.
   rotation off it is shown with its spent amounts carried, and one that
   pins another code hash for it is refused (#287, #304).
 
-No run of this build is recorded here yet.
+[V] 0.4.12 with core 0.3.13 on a phone, 2026-12-17, the regular build,
+updated in place over 0.4.11 (the enrollments were kept: its keys signed
+both operations below). It approved two owner operations, each the
+rotation of a mandate off the instance of 2026-12-03 to the current
+policy:
+
+- on Arc testnet the payments mandate, `0x61726337` → `0x61726342`, in
+  three calls:
+  [`0x61b37582f2ea9c359f5ef45fa8b9d5336cab64612300006781e70dd7c52b6704`](https://explorer.testnet.arc.io/tx/0x61b37582f2ea9c359f5ef45fa8b9d5336cab64612300006781e70dd7c52b6704)
+  (block 77773423, 08:03:02 UTC);
+- on Sepolia the mandate with six venues and a guardian, `0x72637034` →
+  `0x72637035`, in ten calls:
+  [`0x6c11c6d140145d5a5aeb89183b9b7d30e1ee6e7171b6d4176daeb89e91ca9543`](https://sepolia.etherscan.io/tx/0x6c11c6d140145d5a5aeb89183b9b7d30e1ee6e7171b6d4176daeb89e91ca9543)
+  (block 12354856, 08:03:48 UTC).
+
+What its review showed for each:
+
+- the new policy by name, "AgentPolicy (verified in this build)";
+- the row "Continues" for the permission left behind, "on
+  0xA093527dD217A4BA397D611F3c3F161358fEEC9c — AgentPolicy v3
+  (superseded) (verified in this build) (code hash
+  0x0216e9659b491254189203b180883fbeb70923758f428505aa9e8fe2e4dd73db, the
+  one this build knows)", with "v8" for "v3" on Sepolia;
+- the row "At most in all: each budget above at most 15 times over: 15
+  periods from … until Valid until, the first and the last included"
+  (#468).
+
+On Sepolia the laptop printed the warning that the agent picks some
+arguments at three venues and that some calls are charged to no budget.
+The rows of a total were not met on the phone: neither of these mandates
+has one. The whole run, with the agent's operations under the new
+mandates, is on
+[`docs/REDEPLOY.md`](../../docs/REDEPLOY.md#moving-permissions-to-the-policy-of-2026-12-17).
 
 ### A chain whose gas token is not ether (versions 0.4.5 to 0.4.7)
 

@@ -41,7 +41,9 @@ instance of 2026-12-04,
 [2026-12-05](#the-policy-of-2026-12-04-on-arc-testnet-2026-12-05) and
 [2026-12-15](#runs-on-arc-testnet-2026-12-15). The instance current since
 2026-12-17, `0x0cE01e5dC94cCa22db64D9c846ccfb9a5F4B35Aa`
-([`DEPLOYMENTS.md`](DEPLOYMENTS.md)), has no run recorded here yet.
+([`DEPLOYMENTS.md`](DEPLOYMENTS.md)), has the payments mandate since that
+day, and a payment under it:
+[2026-12-17](#the-policy-of-2026-12-17-on-arc-testnet).
 
 **A payee list for USDC on Arc covers transfers, not gas.** The list holds
 the token's door: the recipient of a transfer, the spender of an approval,
@@ -222,6 +224,25 @@ It is an experiment, outside the regular builds of the tools.
 | The owner's and the recovery key moved to P-256 and SLH-DSA pairs, in one owner operation | [`0xc6e53ff7cd6d2c6fcf0a675019d9461c3592a71ff58cd0c04f1a7fa333a80138`](https://explorer.testnet.arc.io/tx/0xc6e53ff7cd6d2c6fcf0a675019d9461c3592a71ff58cd0c04f1a7fa333a80138) |
 | The payments mandate moved to the agent's pair, signed by the owner's pair | [`0x61563dc29cbe8e314b756e707adca90344a60deaae15dd2a2bd9441d6a1b9bee`](https://explorer.testnet.arc.io/tx/0x61563dc29cbe8e314b756e707adca90344a60deaae15dd2a2bd9441d6a1b9bee) |
 | The agent pays 0.25 USDC to the listed payee with both signatures, the account paying its gas in USDC | [`0xe153f216a234f62137bf97322e4bc08cf80b9f6b1d6dcf1643ef74b43d3d37c5`](https://explorer.testnet.arc.io/tx/0xe153f216a234f62137bf97322e4bc08cf80b9f6b1d6dcf1643ef74b43d3d37c5) |
+
+## The policy of 2026-12-17 on Arc testnet
+
+[V] The payments account, moved on 2026-12-17 to the policy instance
+deployed that day ([`DEPLOYMENTS.md`](DEPLOYMENTS.md); the steps of that
+day on the other two networks, and each block and time, are in
+[`REDEPLOY.md`](REDEPLOY.md#moving-permissions-to-the-policy-of-2026-12-17)).
+The owner approved the step on the phone (the Android owner app 0.4.12,
+core 0.3.13); the agent's operation went through a bundler, the account
+paying its gas in USDC. Each receipt was read afterwards, the same day.
+
+| Step | Transaction |
+|---|---|
+| The payments mandate moves (permission `0x61726337` removed, `0x61726342` installed), its counts carried from the old permission's installation 1 | [`0x61b37582f2ea9c359f5ef45fa8b9d5336cab64612300006781e70dd7c52b6704`](https://explorer.testnet.arc.io/tx/0x61b37582f2ea9c359f5ef45fa8b9d5336cab64612300006781e70dd7c52b6704) |
+| The agent pays 0.01 USDC to the listed payee `0x52370eE170c0E2767B32687166791973a0dE7966` under `0x61726342` | [`0xced766c7caa9208a5ce1dbaf8749d64d9311285c6ebc484bd53043364f158c88`](https://explorer.testnet.arc.io/tx/0xced766c7caa9208a5ce1dbaf8749d64d9311285c6ebc484bd53043364f158c88) |
+| The agent's transfer of 1 unit of USDC to `0x000000000000000000000000000000000000dEaD`, which the payee list does not hold, is refused in validation: the bundler's simulation answered `AA23` with Kernel's `PolicyFailed(0)`. Nothing was sent | none |
+
+This mandate has no total over its life: the first one with a total is on
+Base Sepolia (`REDEPLOY.md`, the same section).
 
 ## Could be added
 

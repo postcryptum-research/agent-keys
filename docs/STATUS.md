@@ -74,10 +74,18 @@ tx [`0x785332105fd8085d50e542ff9f677eba964399bbc0d71333ddd71fed03e669bb`](https:
   22,745 bytes as deployed, at
   `0x0cE01e5dC94cCa22db64D9c846ccfb9a5F4B35Aa`. The CLI writes and reads
   totals, and the phone's core shows them on these networks from 0.3.13
-  on. No mandate is installed on this instance yet [V no event of the
-  policy on any of the three chains, read on 2026-12-17 at 06:24 UTC]:
-  moving the test accounts' mandates to it is their owner's step
-  ([`docs/REDEPLOY.md`](REDEPLOY.md)).
+  on. The same day the owner moved four mandates of the test accounts to
+  it, and the agent ran under each: the counter under the two on Base
+  Sepolia, a payment on Arc testnet, a supply to Compound and a withdrawal
+  on Sepolia. One of them, rotated once more into permission `0x61726344`
+  of the account `0xae7b1a3f214d27C55129896CD92B742C311C8BC8` on Base
+  Sepolia, is the first mandate on a test network with a total over its
+  life
+  (tx [`0xae2139a7a3100b44340d26e3e23ac34db8bc5c8f11941dec2cb7f2c1fb278f4d`](https://sepolia.basescan.org/tx/0xae2139a7a3100b44340d26e3e23ac34db8bc5c8f11941dec2cb7f2c1fb278f4d)):
+  2000000000000000000 wei, of which its first operation charged
+  6050000000000. No run has shown a total refusing a charge; the tests
+  and proofs of #473 and #478 cover that
+  ([`docs/REDEPLOY.md`](REDEPLOY.md#moving-permissions-to-the-policy-of-2026-12-17)).
 - Safes — `AgentPolicy` v3 lets the agent drive a Safe its account owns
   (Olas / Jinn service Safes) and still judges the Safe transaction's
   *inner* call, or every leg of a MultiSend batch, against the mandate
