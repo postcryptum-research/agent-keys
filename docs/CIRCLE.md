@@ -244,6 +244,60 @@ paying its gas in USDC. Each receipt was read afterwards, the same day.
 This mandate has no total over its life: the first one with a total is on
 Base Sepolia (`REDEPLOY.md`, the same section).
 
+## A service listed in Circle's Agent Stack marketplace, 2026-12-17
+
+[V] The marketplace's list of x402 services is public
+(`https://api.circle.com/v2/x402/discovery/resources`, read on 2026-12-17):
+3857 listings. On Base Sepolia 132 of them offer a payment that is not
+Circle's batched settlement, and all 132 are one service: Quicknode's RPC
+through x402 (`x402.quicknode.com`, a listing for each network it serves),
+at 1000 units, 0.001 USDC, a request. On Arc testnet 134 of the 135
+listings take the batched settlement alone, which asks for a plain key's
+signature and not a smart account's ([`ERC1271.md`](ERC1271.md)); the
+one other names a scheme the CLI does not speak.
+
+[V] The account `0xD62Dd4afD4e77cDFA6f8eaD1D2655745cF5af628` on Base
+Sepolia paid that service three times under its permission `0x73653036`
+(USDC: 100000 units an operation, a budget of 1000000, x402 payments on,
+any payee), each time 1000 units to the seller
+`0xF46394adDdA95A3d5bCC1124605E3d15D204623C` for one `eth_blockNumber`.
+The CLI was the build of `18f0a53094fb1c71bbe71b4e1f62c99ced7d3d06`, whose
+x402 code is the same as at this record's `master`. The operations were
+delivered by our gas wallet, the account paying its gas. The transactions
+are of 21:50 UTC; each receipt and each token transfer was read
+afterwards, the same day, and the token answers `authorizationState` true
+for each of the three authorizations. After them the mandate's count for
+USDC stood at 4000 of 1000000 (1000 before the run).
+
+| Step | Transaction |
+|---|---|
+| The agent registers the first authorization under the mandate: 1000 units to the seller | [`0xc8041cb34804b66a876b3d54b6407a4288e0068e453d9f7578a7ab38966a73d6`](https://sepolia.basescan.org/tx/0xc8041cb34804b66a876b3d54b6407a4288e0068e453d9f7578a7ab38966a73d6) |
+| The seller's settler `0x17b709Ed7d8786A6A8d32a33A57177D24DD81de2` sends it to the token, which asks the account (ERC-1271) and moves 1000 units from the account to the seller: 133077 gas under a limit of 162360. The service answers with Base Sepolia's block number | [`0x3f66c3905b87f1e205b5442c5210dc14597bef905a0f19205874df3418d1c192`](https://sepolia.basescan.org/tx/0x3f66c3905b87f1e205b5442c5210dc14597bef905a0f19205874df3418d1c192) |
+| The second authorization registered, for Sepolia's block number | [`0x99e75b7e484c5bef31fc314880f31b1de3768222be7c2a9118c6443b65c046ca`](https://sepolia.basescan.org/tx/0x99e75b7e484c5bef31fc314880f31b1de3768222be7c2a9118c6443b65c046ca) |
+| Settled the same way: 133101 gas under a limit of 162390 | [`0x91078838cf6b3603dd64606073808b6e9da883aae2a74c2f8f7b6465adc50ab2`](https://sepolia.basescan.org/tx/0x91078838cf6b3603dd64606073808b6e9da883aae2a74c2f8f7b6465adc50ab2) |
+| The third authorization registered, for Arc testnet's block number | [`0xfa4e97fbe7dfb0a64519c42e4caeca9ade865ee73659f8531d49cb3d7cd6ce72`](https://sepolia.basescan.org/tx/0xfa4e97fbe7dfb0a64519c42e4caeca9ade865ee73659f8531d49cb3d7cd6ce72) |
+| Settled the same way: 133101 gas under a limit of 162390 | [`0x9a145758cd3b7f3f5c6adbeb51a4d815129eebb61a4a919ab2e3049c9a00b77b`](https://sepolia.basescan.org/tx/0x9a145758cd3b7f3f5c6adbeb51a4d815129eebb61a4a919ab2e3049c9a00b77b) |
+
+**What the run needed, and what it does not show.**
+
+- **A stand-in between the CLI and the service.** Of the options a seller
+  offers the CLI takes the first it could pay, here a purchase of credits
+  for 1 USDC that goes with a sign-in, and it asks with GET where this
+  service takes POST
+  ([#488](https://github.com/postcryptum-research/agent-keys/issues/488)).
+  A program on the same machine turned the request into the service's
+  form and handed the CLI the service's own option of 1000 units alone,
+  and nothing when that option was not the one pinned (the seller, the
+  token, the amount). It holds no key: the registration, the signature
+  and the account's ERC-1271 answer are the CLI's.
+- **Circle's facilitator is not in this path.** The seller settles through
+  a settler of its own; who runs it was not established. Its gas limit
+  follows the settlement (about 1.2 times what was used), where the public
+  x402.org facilitator's fixed limit refused such a payment on 2026-12-12
+  ([#435](https://github.com/postcryptum-research/agent-keys/issues/435)).
+- **One seller.** Every listing on a test network that a smart account can
+  pay is this one service.
+
 ## Could be added
 
 | Product | How it would fit | What it takes |
@@ -251,7 +305,7 @@ Base Sepolia (`REDEPLOY.md`, the same section).
 | **CCTP into Arc** | the same rules with Arc as the destination | a sender account whose own address exists on Arc: the Arc account's counterpart on Sepolia or Base Sepolia |
 | **Gateway** | a balance of USDC, EURC or cirBTC spendable on many chains. Depositing and withdrawing are calls with a rule for each argument, as they are. Spending is a signed transfer intent, and Gateway's documentation says it validates a smart account's signature directly | for spending: a decoder that reads an intent and registers it, as for an order, so that the account vouches only for intents inside the mandate; a CLI command; the phone's wording. A new contract. Not started |
 | **USYC** | its Teller has `deposit(assets, receiver)` and `redeem(shares, receiver, account)`: the rules already shown for ERC-4626 vaults ([`DAPPS.md`](DAPPS.md)) | the issuer's permission for the account's address, on the test network too [V: a deposit simulated from the Arc account on 2026-11-27 reverts with `NotPermissioned`]. The fund is for qualified investors outside the United States |
-| **StableFX** | USDC against EURC on Arc: a venue with a decoder of its own, like an order book's | admission: it is a permissioned platform for vetted institutions. Nothing can be run before that |
+| **StableFX** | USDC against EURC on Arc: a venue with a decoder of its own, like an order book's. What a taker signs is a Permit2 transfer with the trade as its witness (the two tokens, both amounts, the fee, the deadline, the recipient): each a field a decoder can hold | admission (it is a permissioned platform for vetted institutions), and a change on Circle's side: its [technical guide](https://developers.circle.com/stablefx/concepts/technical-guide) says "Trade and funding signatures must come from an externally owned account (EOA). Smart contract wallets (EIP-1271) are not supported" [V read 2026-12-17]. The code behind its escrow on Arc testnet ([`0xd68256f4D69C6BbEcB873D8588AE0Dc6B8E22E10`](https://explorer.testnet.arc.io/address/0xd68256f4D69C6BbEcB873D8588AE0Dc6B8E22E10), a proxy to [`0xa9fF42a8Bd70E73012AE4777Ad0d192F72021958`](https://explorer.testnet.arc.io/address/0xa9fF42a8Bd70E73012AE4777Ad0d192F72021958)) holds no `isValidSignature` selector, while Permit2 there does [V the code of both, read 2026-12-17]. So an agent-keys account cannot be a taker until that changes, and nothing is built before it |
 | **App Kits** | Circle's SDKs over CCTP and Gateway drive a signer | an adapter that lets them drive an agent-keys account |
 
 **Each product is a module of a mandate.** CCTP's rules and a venue's
