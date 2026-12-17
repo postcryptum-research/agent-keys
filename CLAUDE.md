@@ -58,7 +58,8 @@ scripts/test-fixtures.py                          # the contract code in the CLI
    (`docs/FUZZING.md` shows how). Docs change in the same pull request; where
    a doc has a Russian original (`*_ru.md`), both do.
 3. **A deployed contract's source is the release it was built from.**
-   Nothing is deployed to a mainnet but an audited release tag. Instances
+   Nothing is deployed to a mainnet but a release tag an external audit
+   has read (`audits/README.md`, "External audits"; #475). Instances
    on test networks are pre-audit and are recorded with the commit they
    were built from: `contracts/deployments/<chainId>.json` lists them,
    earlier ones under a versioned name, and `docs/DEPLOYMENTS.md` names the
