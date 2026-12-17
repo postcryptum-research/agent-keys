@@ -104,8 +104,8 @@ so it was divided (#251), step by step, each step measured. The goal:
 one policy at one address for good, and every part that may change, or be
 switched off, outside it. This section describes the division as it
 stands in the source. The test networks run it since 2026-11-28; the instance
-they run now was deployed on 2026-12-03 (on Arc testnet, 2026-12-04) from
-commit `db685896acc99c6197cf970369921c4ba6c9011f`
+they run now was deployed on 2026-12-17 from
+commit `bcc8515366bd6f62193537a0f008fc70e5c269dd`
 ([`DEPLOYMENTS.md`](DEPLOYMENTS.md)). Contract by contract:
 [`CONTRACTS.md`](CONTRACTS.md).
 

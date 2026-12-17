@@ -623,6 +623,16 @@ chain, with the commands exactly as this page gives them, it gave the same
 addresses, hashes and signatures [V the commands below: the transaction
 hashes repeat, and they cover the signatures].
 
+The fixture was then as commit `226e396d0cb9b0a1698b829b1007c01e93bac88b`
+left it: the policy at `0xA093527dD217A4BA397D611F3c3F161358fEEC9c`, the
+address and the code of the instance then current on the test networks.
+The fixture now holds the policy of 2026-12-17, at
+`0x0cE01e5dC94cCa22db64D9c846ccfb9a5F4B35Aa`
+([`DEPLOYMENTS.md`](DEPLOYMENTS.md)). The mandate names its policy and the
+account's address follows from the mandate, so with the fixture as it is
+now the same commands give another account address and other hashes [I].
+The values below are those of the run of 2026-12-10.
+
 ### The chain and the config
 
 From the repository's root; needs `anvil` and `cast` (Foundry 1.8 or
