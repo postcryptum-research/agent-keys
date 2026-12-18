@@ -379,6 +379,24 @@ Waystone, with why the experiment's bigger curve is P-384 (#491).
 Tag `v0.1.0-pre.3`. Notes: [`docs/releases/v0.1.0-pre.3.md`](docs/releases/v0.1.0-pre.3.md).
 Audit: [`audits/audit6`](audits/audit6/README.md).
 
+### Known after the release
+
+Fixed in `0.1.0-pre.4`.
+
+- **2026-12-18: a finding in the rule that bounds what a mandate may name,
+  not fixed in this tag (the third finding of
+  [`audits/audit7`](audits/audit7/README.md), TODO(pre.4): the severity as
+  audits/audit7 gives it; fixed in #495).** A mandate could name as a
+  target one of the account's validators, or a module's `onInstall` or
+  `onUninstall`, on its allow-list or as a venue's place or spender. Signed
+  by the owner, such a mandate would let the agent change the keys the
+  account's modules hold for it. The CLI refused the project's modules on
+  the allow-list; nothing refused the hooks, or a validator as a venue's
+  place, and no contract held either; the phone showed such an allow-list
+  row as an ordinary one, and refuses a venue's decoder its build does not
+  know. The instances of `AgentPolicy` deployed on 2026-12-18 hold the
+  rule; the ones this tag's notes name do not.
+
 ### For a user, in short
 
 - **The two findings known after `0.1.0-pre.2` are fixed in a release:**
@@ -479,7 +497,7 @@ Audit: [`audits/audit5`](audits/audit5/README.md).
 
 ### Known after the release
 
-Both are fixed in `0.1.0-pre.3`.
+The first two are fixed in `0.1.0-pre.3`, the third in `0.1.0-pre.4`.
 
 - **2026-12-10: the tag's lock files pin `serde_json` 1.0.154, for which
   advisories were published on 2026-12-06 (#402).** A JSON text built for
@@ -499,6 +517,19 @@ Both are fixed in `0.1.0-pre.3`.
   [`audits/audit5`](audits/audit5/README.md#correction-2026-12-09-a-low-found-after-the-report-and-fixed-in-397).
   On this tag, `key check` shows such a file: it signs with the key and
   fails.
+- **2026-12-18: a finding in the rule that bounds what a mandate may name,
+  not fixed in this tag (the third finding of
+  [`audits/audit7`](audits/audit7/README.md), TODO(pre.4): the severity as
+  audits/audit7 gives it; fixed in #495).** A mandate could name as a
+  target one of the account's validators, or a module's `onInstall` or
+  `onUninstall`, on its allow-list or as a venue's place or spender. Signed
+  by the owner, such a mandate would let the agent change the keys the
+  account's modules hold for it. The CLI refused the project's modules on
+  the allow-list; nothing refused the hooks, or a validator as a venue's
+  place, and no contract held either; the phone showed such an allow-list
+  row as an ordinary one, and refuses a venue's decoder its build does not
+  know. The instances of `AgentPolicy` deployed on 2026-12-18 hold the
+  rule; the ones this tag's notes name do not.
 
 ### For a user, in short
 
