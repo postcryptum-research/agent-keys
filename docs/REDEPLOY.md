@@ -76,7 +76,10 @@ Sepolia (11155111). What is deployed where, with every earlier instance:
    million gas on Sepolia on 2026-11-28 and takes more as the code grows:
    on 2026-12-17 it used 61,929,513 gas, sent with a limit of 81,148,839,
    the chain's estimate plus 30% [V transaction
-   `0x92e9cb1e42dab7581bf65737d9a467d92f0a21f1eb9d8c16918c13b6c2462824`].
+   `0x92e9cb1e42dab7581bf65737d9a467d92f0a21f1eb9d8c16918c13b6c2462824`],
+   and on 2026-12-18 63,040,363 gas, sent with a limit of 82,604,406 [V
+   transaction
+   `0xc98f1953cae42abaedb96e418513525482a0f817838c148410e49ae213e84390`].
    On 2026-11-28 a public RPC that answers no estimate or
    call past about 50 million gas left the script without the chain's
    figure; it fell back to forge's 9,691,531 and the transaction ran out of
@@ -525,6 +528,51 @@ Each rotation removed its predecessor, so these accounts have no mandate
 left on `0xA093527dD217A4BA397D611F3c3F161358fEEC9c` [V
 `usedIds(account)` there is 0 for each account on its chain, read on
 2026-12-17].
+
+### After the redeploy of 2026-12-18: what is still to move
+
+The redeploy of 2026-12-18 (#495) replaced `AgentPolicy` alone once more,
+with its `PolicyInstall`: `0x1fCc37F0227046d939cccb04D7Fb89C1774603B4` in place
+of `0x0cE01e5dC94cCa22db64D9c846ccfb9a5F4B35Aa`. So each account again needs one
+step, `permission rotate`, and none for its root, its recovery key or the
+paymaster. **None has been made at this record.** The four mandates moved
+on 2026-12-17 are on the instance of that day, which the deployments files
+now keep under a versioned name [V read on 2026-12-18 at 07:04 UTC: for
+each permission below Kernel's `permissionConfig` names
+`0x0cE01e5dC94cCa22db64D9c846ccfb9a5F4B35Aa` as its policy, and
+`usedIds(account)` is 1 there and 0 on the current instance]:
+
+| Chain | Account | Permission | On |
+|---|---|---|---|
+| Arc testnet | `0xae7b1a3f214d27C55129896CD92B742C311C8BC8` | `0x61726342`, payments | `agentPolicyV4` |
+| Base Sepolia | the same | `0x61726344`, with a period and a total | `agentPolicyV16` |
+| Sepolia | `0xeAb60Ce78Af6e62E268dfF4af9186b7C61c2bcEd` | `0x72637035`, six venues | `agentPolicyV9` |
+| Base Sepolia | `0xD62Dd4afD4e77cDFA6f8eaD1D2655745cF5af628` | `0x73653036` | `agentPolicyV16` |
+
+- **Until it is moved, a mandate is held by the instance it is on.** That
+  instance holds every term of the mandate and lacks the target rule of
+  #495 on chain; the CLI and the owner app refuse a mandate that breaks the
+  rule before anything is signed, on any instance
+  ([`DEPLOYMENTS.md`](DEPLOYMENTS.md)).
+- **The phone signs a move only from the owner app 0.4.14 (core 0.3.15).**
+  That is the first build whose facts name the current policy. An earlier
+  build names the instance of 2026-12-17 as current, does not know the
+  policy a move installs on, and refuses the mandate outside expert mode
+  [V `module_known` in `mobile/owner-core/src/review.rs`], so the two
+  moves the phone signed on 2026-12-17 (Arc testnet, Sepolia) wait for it.
+  No run of that build is recorded yet
+  ([`mobile/android/README.md`](../mobile/android/README.md#the-policy-of-2026-12-18-version-0414-core-0315)).
+- **The CLI takes the policy from the deployments file** its config names:
+  from this record on, those files name the current instance, and a
+  rotation installs there.
+- **The counts move with a mandate, and so does a total.** The instance of
+  2026-12-17 answers for an ended installation's counts and totals, so a
+  rotation off it carries the spent amounts, and for `0x61726344` what its
+  total was charged. It would be the first total carried from one instance
+  to another [I from the source: `_predecessor` in
+  `contracts/src/policy/PolicyInstall.sol`; no run yet].
+- Permissions that were on an earlier instance before this redeploy stay
+  where they were, as the sections above say of each.
 
 ## Withdrawing a module
 

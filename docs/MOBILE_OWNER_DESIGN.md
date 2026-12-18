@@ -849,11 +849,12 @@ are not decoded and fall under the rule below. An external call the core cannot 
   more than a fresh start, so the row is not emphasised. The policies a
   build knows to take the form are a table in `facts.rs`
   (`CARRY_POLICIES`), each with its runtime code hash. The policy deployed
-  on 2026-12-03 (on Arc testnet, 2026-12-04) was the first there, and the
-  one deployed on 2026-12-17 followed it, each with the hash read from the
-  chain. The earlier of the two is superseded and no mandate is read on
-  it, and it stays in the table as a predecessor, so that a rotation off it
-  to the current policy is shown with its counts carried (core 0.3.13 on).
+  on 2026-12-03 (on Arc testnet, 2026-12-04) was the first there, the one
+  deployed on 2026-12-17 followed it, and the one deployed on 2026-12-18 is
+  the third, each with the hash read from the chain. The earlier two are
+  superseded and no mandate is read on them, and they stay in the table as
+  predecessors, so that a rotation off either to the current policy is
+  shown with its counts carried (core 0.3.15 on).
   On an earlier build, or for a predecessor on an
   earlier policy, the review refuses the form. A development build knows the local test
   chain's policy without its hash (its code is the CLI's fixtures), and
@@ -883,8 +884,9 @@ are not decoded and fall under the rule below. An external call the core cannot 
   (owner-core `tests/totals.rs`). These rows only bound the agent further,
   so none is emphasised. The policies a build knows to take the form are a
   table in `facts.rs` (`TOTAL_POLICIES`): the policy deployed on
-  2026-12-17 on Base Sepolia, Sepolia and Arc testnet is the first in it
-  (core 0.3.13 on). For any other module, and on an earlier build, the
+  2026-12-17 on Base Sepolia, Sepolia and Arc testnet was the first in it
+  (core 0.3.13 on), and the one deployed on 2026-12-18, which replaced it,
+  is the second (core 0.3.15 on). For any other module, and on an earlier build, the
   review refuses the form, saying the policy module is not known to take
   totals. A development build knows the local test chain's policy, the
   current source, as taking it.

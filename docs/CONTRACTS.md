@@ -13,8 +13,8 @@ contract in development, until the commit given to the first external
 audit or deployed first to a mainnet is tagged; from then on a change to a
 contract's bytecode raises it (house rule 9). The instances listed are as
 commit `0359e51a09c18f1e93902587fc8373c4350668da` builds them, but
-`AgentPolicy` and its `PolicyInstall`, redeployed on 2026-12-17 as commit
-`bcc8515366bd6f62193537a0f008fc70e5c269dd`
+`AgentPolicy` and its `PolicyInstall`, redeployed on 2026-12-18 as commit
+`a6315cf4c74c4d297c589c1c4ceb3a4ce9e37495`
 builds them; every contract is at 0.1.0, and Sepolia and Arc testnet have
 them at the same addresses
 ([`docs/DEPLOYMENTS.md`](DEPLOYMENTS.md)).
@@ -24,14 +24,14 @@ them at the same addresses
 | `P256Validator` | the owner key, as the account's root | Kernel, from the account | `0x9b6f7A83e10F3360af6B34F672c0AC5295f72d63` |
 | `P256RecoveryValidator` | the recovery key, granted only `changeRootValidator` | Kernel, from the account | `0xb7a06e6c7B5cC9852578EF89f38d161C31218047` |
 | `P256Signer` | the agent key, as one Kernel permission | Kernel, from the account | `0xd88d25Ca3e042A28893781935756ee90Bc2d2769` |
-| `AgentPolicy` | the agent's mandate, as that permission's policy | Kernel, from the account; the account, for x402 and orders | `0x0cE01e5dC94cCa22db64D9c846ccfb9a5F4B35Aa` |
+| `AgentPolicy` | the agent's mandate, as that permission's policy | Kernel, from the account; the account, for x402 and orders | `0x1fCc37F0227046d939cccb04D7Fb89C1774603B4` |
 | `P256Point` | the on-curve check (library) | the key modules, at install | none: compiled into them |
 | `SafeNonceAssert` | the replay guard of an agent's Safe transaction | the account, in a batch | `0x29f600cBcdC5221a63bD5c88F4a75E20c5CBe219` |
 | `IShapeJudge` | what a shape judge is to the policy (interface, #251) | the policy; `PolicyInstall` | none: an interface |
 | `SafeShapes` | the shape judge for Safes: where the calls inside a Safe transaction and a `multiSend` batch lie (#251) | the policy, in validation; `PolicyInstall`, at install | `0xd1c99a6756b691F606a7B97AEF4f1cc8A4d700Ad` |
 | `PolicyStorage` | the policy's storage, one layout (library) | the policy and its fixed parts | none: compiled into them |
 | `PolicyRules` | the keys and rules the policy's validation and its install share (library) | the policy and `PolicyInstall` | none: compiled into them |
-| `PolicyInstall` | the install of a mandate, as fixed code of the policy (#251) | the policy, by DELEGATECALL, in the owner's operation | `0xC2e068259b443bfE291453f6762F2e8A89a1a428`: created by the policy's constructor, at its CREATE address |
+| `PolicyInstall` | the install of a mandate, as fixed code of the policy (#251) | the policy, by DELEGATECALL, in the owner's operation | `0xdaf2F1FE1793A7c551F09dCe6b9731A99c90913b`: created by the policy's constructor, at its CREATE address |
 | `WhitelistPaymaster` | a gas sponsor with a budget per account | the EntryPoint; its owner | `0x657792557C1D40f2Da031FD7aB277078D2c0a4cb` |
 | `IVenueDecoder` | what a trading venue is to the policy (interface) | the policy; the owner's tools | none: an interface |
 | `CowSwapDecoder` | CoW Protocol's orders under that interface | the policy; the owner's tools | `0x42F62bF7134F5eF6d46d4BC07d806E77D1Df641a` |
@@ -351,8 +351,9 @@ canonical encodings only [V source].
     `tokenIds[].total`, and `permission show`, `spent` and `review` read
     the views ([`AGENT_CONFIG.md`](AGENT_CONFIG.md)).
   - Deployed: the instance of 2026-12-17 on Base Sepolia, Sepolia and Arc
-    testnet is the first with totals. An earlier instance refuses the form
-    at install and has none of these views
+    testnet was the first with totals, and the current one, which replaced
+    it on 2026-12-18, has them. An instance from before 2026-12-17 refuses
+    the form at install and has none of these views
     ([`DEPLOYMENTS.md`](DEPLOYMENTS.md)).
   - Gas: a mandate without totals reads and writes nothing more. With them,
     the native total takes one more slot and a token's total another
@@ -853,25 +854,36 @@ which refuses the operation all the same [I].
   the CLI builds the plain form only; a hook needs those two, not a new
   policy.
 
-**Instances.** The current one, `0x0cE01e5dC94cCa22db64D9c846ccfb9a5F4B35Aa`,
+**Instances.** The current one, `0x1fCc37F0227046d939cccb04D7Fb89C1774603B4`,
 is `agentPolicy` on the three chains: the divided policy (#251), built
-from commit `bcc8515366bd6f62193537a0f008fc70e5c269dd` and deployed on
-2026-12-17, with every rule of this section,
+from commit `a6315cf4c74c4d297c589c1c4ceb3a4ce9e37495` and deployed on
+2026-12-18, with every rule of this section,
 its install in `PolicyInstall` at
-`0xC2e068259b443bfE291453f6762F2e8A89a1a428` [V
+`0xdaf2F1FE1793A7c551F09dCe6b9731A99c90913b` [V
 `contracts/deployments/84532.json`, `contracts/deployments/11155111.json`,
 `contracts/deployments/5042002.json`, `docs/DEPLOYMENTS.md`]. The
 instances it replaced stay recorded, each with the commit named in
 `docs/DEPLOYMENTS.md`.
 
+- On the three chains: `0x0cE01e5dC94cCa22db64D9c846ccfb9a5F4B35Aa`
+  (`agentPolicyV16` on Base Sepolia, `agentPolicyV9` on Sepolia,
+  `agentPolicyV4` on Arc testnet), built from
+  `bcc8515366bd6f62193537a0f008fc70e5c269dd`: the instance of 2026-12-17,
+  which the instance above replaced. It has every rule of this section but
+  one: it does not refuse, among a mandate's targets or a venue's places,
+  a validator the account has installed, nor a module's `onInstall` and
+  `onUninstall` (#495); the CLI and the phone refuse such a mandate before
+  anything is signed. It answers for an ended installation's counts and
+  totals, so a rotation off it carries them; its install code is
+  `0xC2e068259b443bfE291453f6762F2e8A89a1a428` (`policyInstallV3`).
 - On the three chains: `0xA093527dD217A4BA397D611F3c3F161358fEEC9c`
   (`agentPolicyV15` on Base Sepolia, `agentPolicyV8` on Sepolia,
   `agentPolicyV3` on Arc testnet), built from
   `db685896acc99c6197cf970369921c4ba6c9011f`: the instance of 2026-12-03 (on
-  Arc testnet, 2026-12-04), which the instance above replaced. It has every
-  rule of this section but the totals over a mandate's life (#470), and it
-  answers for an ended installation's counts, so a rotation off it carries
-  them; its install code is
+  Arc testnet, 2026-12-04), replaced on 2026-12-17. It has every rule of
+  this section but the target rule of #495 and the totals over a mandate's
+  life (#470), and it answers for an ended installation's counts, so a
+  rotation off it carries them; its install code is
   `0x3c47a6353D173A369436D5b8617D6AC817c86A45` (`policyInstallV2`).
 - On the three chains: `0xB9028D3f62B18c2673e7139D7beCa63Dbd5c9cdF`
   (`agentPolicyV14` on Base Sepolia, `agentPolicyV7` on Sepolia,

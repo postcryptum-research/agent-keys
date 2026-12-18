@@ -208,35 +208,45 @@ fn words_out_of_their_widths_are_refused() {
 }
 
 /// On the chains this build knows, the deployed policy takes the form, and
-/// the review accepts two predecessors, each with the code hash read from
-/// the chain: the deployed policy, and the one it replaced on 2026-12-17,
-/// which answers for an ended installation too, so that a rotation off it
-/// carries its counts. A mandate that continues an installation must pin
-/// the hash of the policy it names (#304). The local test chain's policy
-/// takes the form too.
+/// the review accepts three predecessors, each with the code hash read from
+/// the chain: the deployed policy, the one it replaced on 2026-12-18 and
+/// the one that one replaced on 2026-12-17, which answer for an ended
+/// installation too, so that a rotation off either carries its counts. A
+/// mandate that continues an installation must pin the hash of the policy
+/// it names (#304). The local test chain's policy takes the form too.
 #[test]
 fn the_deployed_policy_takes_the_form_with_its_code_hash() {
-    let current = B256::from(alloy_primitives::hex!("d71d4d32001a03d77cadbb3884419a03584b92666f6d0ff9182114665cd584a2"));
-    let replaced = address!("A093527dD217A4BA397D611F3c3F161358fEEC9c");
-    let replaced_code = B256::from(alloy_primitives::hex!("0216e9659b491254189203b180883fbeb70923758f428505aa9e8fe2e4dd73db"));
+    let current = B256::from(alloy_primitives::hex!("d5db1d6ce1ad43fef4de69de6074a064a8f2e53c216c3f23994acde5a11a2f73"));
+    let replaced = address!("0cE01e5dC94cCa22db64D9c846ccfb9a5F4B35Aa");
+    let replaced_code = B256::from(alloy_primitives::hex!("d71d4d32001a03d77cadbb3884419a03584b92666f6d0ff9182114665cd584a2"));
+    let earlier = address!("A093527dD217A4BA397D611F3c3F161358fEEC9c");
+    let earlier_code = B256::from(alloy_primitives::hex!("0216e9659b491254189203b180883fbeb70923758f428505aa9e8fe2e4dd73db"));
     for chain in [84532, 11155111, 5042002] {
         let f = owner_core::facts::for_chain(chain);
         let policy = f.policy_modules[0];
         assert_eq!(f.policy_modules.len(), 1, "{chain}");
-        assert_ne!(policy, replaced, "{chain}: no mandate is read on the replaced policy");
-        assert_eq!(f.carry_policy_modules, BTreeMap::from([(policy, Some(current)), (replaced, Some(replaced_code))]), "{chain}");
-        // A rotation off the replaced policy onto the deployed one is shown with the
-        // replaced policy's code hash, and refused where it pins another
-        let predecessor = Carry { policy: replaced, code_hash: replaced_code, ..carry_of(replaced) };
-        let onto = |c: &Carry| {
-            let daily = Trading { period: 86_400, ..Trading::default() };
-            kernel::permission_data_carrying(policy, &params(), &daily, &[], None, c, f.signer_modules[0], &key(2))
-        };
-        let r = open_install(onto(&predecessor), &f);
-        assert!(!matches!(r.verdict, Verdict::Refuse(_)), "{chain}: {:?}", r.verdict);
-        assert!(r.text().contains(&format!("(code hash {replaced_code}, the one this build knows)")), "{chain}: {}", r.text());
-        let other = Carry { code_hash: current, ..predecessor };
-        refused(&open_install(onto(&other), &f), &format!("whose code this build knows as {replaced_code}"));
+        assert_eq!(
+            f.carry_policy_modules,
+            BTreeMap::from([(policy, Some(current)), (replaced, Some(replaced_code)), (earlier, Some(earlier_code))]),
+            "{chain}"
+        );
+        // A rotation off either superseded policy onto the deployed one is shown with that
+        // policy's own code hash, and refused where it pins another's
+        for (predecessor, code, others) in [(replaced, replaced_code, earlier_code), (earlier, earlier_code, replaced_code)] {
+            assert_ne!(policy, predecessor, "{chain}: no mandate is read on a replaced policy");
+            let carry = Carry { policy: predecessor, code_hash: code, ..carry_of(predecessor) };
+            let onto = |c: &Carry| {
+                let daily = Trading { period: 86_400, ..Trading::default() };
+                kernel::permission_data_carrying(policy, &params(), &daily, &[], None, c, f.signer_modules[0], &key(2))
+            };
+            let r = open_install(onto(&carry), &f);
+            assert!(!matches!(r.verdict, Verdict::Refuse(_)), "{chain}: {:?}", r.verdict);
+            assert!(r.text().contains(&format!("(code hash {code}, the one this build knows)")), "{chain}: {}", r.text());
+            for wrong in [current, others] {
+                let other = Carry { code_hash: wrong, ..carry };
+                refused(&open_install(onto(&other), &f), &format!("whose code this build knows as {code}"));
+            }
+        }
     }
     #[cfg(feature = "test-chains")]
     {

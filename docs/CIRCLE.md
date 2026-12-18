@@ -39,11 +39,12 @@ Arc testnet on 2026-11-28 (below), on the policy instance of that day,
 instance of 2026-12-04,
 `0xA093527dD217A4BA397D611F3c3F161358fEEC9c`, are in their own sections:
 [2026-12-05](#the-policy-of-2026-12-04-on-arc-testnet-2026-12-05) and
-[2026-12-15](#runs-on-arc-testnet-2026-12-15). The instance current since
-2026-12-17, `0x0cE01e5dC94cCa22db64D9c846ccfb9a5F4B35Aa`
-([`DEPLOYMENTS.md`](DEPLOYMENTS.md)), has the payments mandate since that
-day, and a payment under it:
-[2026-12-17](#the-policy-of-2026-12-17-on-arc-testnet).
+[2026-12-15](#runs-on-arc-testnet-2026-12-15). The instance of
+2026-12-17, `0x0cE01e5dC94cCa22db64D9c846ccfb9a5F4B35Aa`, has the payments
+mandate since that day, and a payment under it:
+[2026-12-17](#the-policy-of-2026-12-17-on-arc-testnet). The instance
+current since 2026-12-18, `0x1fCc37F0227046d939cccb04D7Fb89C1774603B4`
+([`DEPLOYMENTS.md`](DEPLOYMENTS.md)), has no run recorded here yet.
 
 **A payee list for USDC on Arc covers transfers, not gas.** The list holds
 the token's door: the recipient of a transfer, the spender of an approval,
