@@ -416,4 +416,29 @@ contract PayeeProbes2 is PayeeProbes {
         vm.store(address(policy), _allowedSlot(id, neighbour, PERMIT2_APPROVE), bytes32(uint256(1)));
         _send(_agentOp(neighbour, 0, call_));
     }
+
+    /// Validation holds the module-hook rule on its own: `onInstall` of a
+    /// module written straight into the mandate's storage is refused on the
+    /// plain path and in a batch, as Permit2 is above. The validator rule is
+    /// install-time only, like the EntryPoint's: a validator planted with an
+    /// ordinary function passes validation, which is why install reads the
+    /// account for it.
+    function test_probe2_moduleHookPlantedInStorageIsRefusedOnEveryPath() public {
+        bytes4 onInstall = bytes4(keccak256("onInstall(bytes)"));
+        bytes memory call_ = abi.encodeWithSelector(onInstall, abi.encode(bytes32(0), bytes32(0)));
+        bytes32 id = bytes32(PermissionId.unwrap(AGENT_ID));
+        vm.store(address(policy), _allowedSlot(id, address(forbidden), onInstall), bytes32(uint256(1)));
+        assertTrue(policy.isAllowed(acct, id, address(forbidden), onInstall), "not planted where the policy reads");
+        _expectRefused(_agentOp(address(forbidden), 0, call_));
+        Execution[] memory calls = new Execution[](2);
+        calls[0] = Execution(address(counter), 0, abi.encodeWithSelector(Counter.increment.selector));
+        calls[1] = Execution(address(forbidden), 0, call_);
+        _expectRefused(_agentBatchWith(AGENT, AGENT_ID, calls));
+        assertEq(counter.count(), 0);
+
+        // the same slot under an ordinary function is read as allowed
+        bytes4 any = bytes4(0x12345678);
+        vm.store(address(policy), _allowedSlot(id, address(forbidden), any), bytes32(uint256(1)));
+        assertTrue(policy.isAllowed(acct, id, address(forbidden), any));
+    }
 }

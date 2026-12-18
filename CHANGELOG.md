@@ -19,6 +19,26 @@ changes the behaviour of the tagged release; the rest is gathered when the
 next release is prepared, from
 `git log --merges --first-parent v0.1.0-pre.3..master`.
 
+### Security
+
+Fixes of the findings of the internal audit that follows `v0.1.0-pre.3`;
+its record is added under `audits/` when all are closed.
+
+- `contracts`, `agent-signer`, `owner app`: a mandate may not name as a
+  target a validator the account has installed, under any function, nor a
+  module's `onInstall` or `onUninstall` on any target. `AgentPolicy`
+  refuses both at install, reading the account's validators from it, and
+  the hooks again in validation; the CLI refuses the hooks before anything
+  is signed, as it refused the project's modules already; the owner app
+  refuses both and signs no such install. Before, only the CLI held the
+  rule for the modules, and the hooks were held by nothing: a mandate
+  prepared elsewhere could name them, and the phone showed its rows as
+  ordinary allow-list entries.
+- `contracts`: the proof of the native total over a mandate's life is now
+  also required to fail when a charge is booked short to that total
+  (`native-total-booked-short` in `scripts/kontrol-break.py`), as the
+  token total's proof was (#493).
+
 ### Changed
 
 - `agent-signer`: `permission rotate` refuses an `--old-id` that is not

@@ -3189,6 +3189,58 @@ contract AgentPermissionTest is Test {
         assertFalse(policy.isAllowed(acct, id, acct, Kernel.grantAccess.selector));
     }
 
+    /// A validator the account has installed is refused as an allow-list
+    /// target whatever the function, read from the account at install; and a
+    /// module's `onInstall`/`onUninstall` are refused on any target, at
+    /// install and in validation. A validator the account does not hold is
+    /// an address like any other, under an ordinary function.
+    function test_policy_install_refusesTheAccountsValidatorsAndModuleHooks() public {
+        bytes32 id = bytes32(uint256(0x5e20));
+        bytes4 any = bytes4(0x12345678);
+
+        // the root validator, under any function: it holds the owner's key for this account
+        _installRefusedTarget(id, address(rootValidator), MODULE_ON_INSTALL);
+        _installRefusedTarget(id, address(rootValidator), MODULE_ON_UNINSTALL);
+        _installRefusedTarget(id, address(rootValidator), any);
+
+        // a recovery validator the account has installed, likewise
+        (P256Validator recovery,) = _withRecovery();
+        _installRefusedTarget(id, address(recovery), any);
+
+        // the module hooks on any other target: the permission signer, an ordinary contract
+        _installRefusedTarget(id, address(signer), MODULE_ON_INSTALL);
+        _installRefusedTarget(id, address(signer), MODULE_ON_UNINSTALL);
+        _installRefusedTarget(id, address(forbidden), MODULE_ON_INSTALL);
+        _installRefusedTarget(id, address(forbidden), MODULE_ON_UNINSTALL);
+
+        // a validator this account never installed, under an ordinary function: no rule of this policy
+        P256Validator stranger = new P256Validator();
+        vm.prank(acct);
+        policy.onInstall(_oneTargetMandate(id, address(stranger), any));
+        assertTrue(policy.isAllowed(acct, id, address(stranger), any));
+        assertFalse(policy.isAllowed(acct, id, address(stranger), MODULE_ON_INSTALL));
+        assertFalse(policy.isAllowed(acct, id, address(rootValidator), any));
+    }
+
+    bytes4 internal constant MODULE_ON_INSTALL = bytes4(keccak256("onInstall(bytes)"));
+    bytes4 internal constant MODULE_ON_UNINSTALL = bytes4(keccak256("onUninstall(bytes)"));
+
+    /// A mandate of one allow-list entry and no token limits.
+    function _oneTargetMandate(bytes32 id, address target, bytes4 selector) internal view returns (bytes memory) {
+        address[] memory targets = new address[](1);
+        bytes4[] memory selectors = new bytes4[](1);
+        (targets[0], selectors[0]) = (target, selector);
+        AgentPolicy.TokenCap[] memory caps = new AgentPolicy.TokenCap[](0);
+        return abi.encodePacked(id, abi.encode(targets, selectors, MAX_VALUE, BUDGET, expiry, caps, uint48(0)));
+    }
+
+    /// The account's install of a mandate with that entry reverts `ForbiddenTarget` for it.
+    function _installRefusedTarget(bytes32 id, address target, bytes4 selector) internal {
+        vm.prank(acct);
+        vm.expectRevert(abi.encodeWithSelector(AgentPolicy.ForbiddenTarget.selector, target, selector));
+        policy.onInstall(_oneTargetMandate(id, target, selector));
+    }
+
     // --- x402: pre-registered EIP-3009 authorizations, scoped ERC-1271 ---
 
     PermissionId internal constant PAY_ID = PermissionId.wrap(0x70617931); // "pay1"

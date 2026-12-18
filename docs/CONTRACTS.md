@@ -770,12 +770,20 @@ which refuses the operation all the same [I].
 - *Forbidden targets.* The account itself (Kernel's `grantAccess`,
   `installValidations`, `changeRootValidator`, `execute`: the mandate
   would widen or replace itself), its EntryPoint (read from the account at
-  install, so that the deposit's `withdrawTo` can never be allowed), this
+  install, so that the deposit's `withdrawTo` can never be allowed), a
+  validator the account has installed (read from the account's
+  `validationConfig` at install, whatever the function: it holds the
+  account's keys), a module's `onInstall` and `onUninstall` on any target
+  (a module keys them on the calling account: through them the account's
+  own modules would take a new key or lose theirs), this
   policy except `x402Authorize`, `x402Reclaim` and `orderRegister`,
   Permit2 at `0x000000000022D473030F116dDEE9F6B43aC78BA3`, and the venue
-  places. All are refused at install, and all but the EntryPoint again in
-  validation, where checking it would cost a call per operation
+  places. All are refused at install, and all but the EntryPoint and the
+  account's validators again in validation, where reading the account
+  would cost a call per operation
   (`test_policy_install_refusesSelfTargets`,
+  `test_policy_install_refusesTheAccountsValidatorsAndModuleHooks`,
+  `test_probe2_moduleHookPlantedInStorageIsRefusedOnEveryPath`,
   `test_probe2_installRefusesPermit2WhateverTheFunction`,
   `test_probe2_permit2PlantedInStorageIsRefusedOnEveryPath`). Permit2
   holds one allowance per token and its own `approve` names who may pull

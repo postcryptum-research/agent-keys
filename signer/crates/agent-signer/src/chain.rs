@@ -36,6 +36,12 @@ pub const PERMIT2: Address = alloy::primitives::address!("000000000022D473030F11
 pub fn forbidden_target(dep: &Deployments, account: Address, target: Address, selector: [u8; 4]) -> Option<String> {
     use crate::abi::IAgentPolicyTrading::orderRegisterCall;
     use crate::abi::IAgentPolicyX402::{x402AuthorizeCall, x402ReclaimCall};
+    // a module's install hooks, on any target: a module keys what they do on
+    // `msg.sender`, the account, so through them the account's own modules
+    // would take a new key or lose theirs (`AgentPolicy` refuses them too)
+    if selector == MODULE_ON_INSTALL || selector == MODULE_ON_UNINSTALL {
+        return Some("a module's install hook (`onInstall`/`onUninstall`): through it the account's own modules would take a new key or lose theirs".into());
+    }
     let mut modules: Vec<(Option<Address>, &str)> = vec![
         (Some(dep.p256_validator), "the root validator: the agent could replace the owner key"),
         (dep.p256_recovery_validator, "the recovery validator: the agent could replace the recovery key"),
@@ -77,6 +83,10 @@ pub fn forbidden_target(dep: &Deployments, account: Address, target: Address, se
     }
     modules.iter().find(|(a, _)| *a == Some(target)).map(|(_, why)| why.to_string())
 }
+
+/// `onInstall(bytes)` and `onUninstall(bytes)` of an ERC-7579 module.
+pub const MODULE_ON_INSTALL: [u8; 4] = [0x6d, 0x61, 0xfe, 0x70];
+pub const MODULE_ON_UNINSTALL: [u8; 4] = [0x8a, 0x91, 0xb0, 0xe3];
 
 /// Why an allow-list entry is a place of one of the config's venues: the
 /// venue's own contract or its decoder (there the agent could sign any
@@ -4284,8 +4294,10 @@ mod forbidden_target_tests {
         assert!(forbidden_target(&dep, account, dep.agent_policy, any).is_some());
         assert!(forbidden_target(&dep, account, dep.agent_policy, x402AuthorizeCall::SELECTOR).is_none());
         assert!(forbidden_target(&dep, account, dep.agent_policy, x402ReclaimCall::SELECTOR).is_none());
-        // an ordinary contract is fine
+        // an ordinary contract is fine, but not a module's install hooks on it
         assert!(forbidden_target(&dep, account, dep.demo_counter, any).is_none());
+        assert!(forbidden_target(&dep, account, dep.demo_counter, MODULE_ON_INSTALL).unwrap().contains("install hook"));
+        assert!(forbidden_target(&dep, account, dep.demo_counter, MODULE_ON_UNINSTALL).unwrap().contains("install hook"));
     }
 
     #[test]

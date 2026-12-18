@@ -85,6 +85,9 @@ pub struct Facts {
     /// Paymasters without a `postOp` (§6.4): the only ones accepted.
     pub sponsoring_paymasters: Vec<Address>,
     pub recovery_validators: Vec<Address>,
+    /// The project's root validators, current and superseded: a mandate may
+    /// name none of them as a target, nor a recovery validator or a signer.
+    pub validator_modules: Vec<Address>,
     /// The project's demo counter: `increment()` is recognised there only.
     pub demo_counter: Option<Address>,
     /// Policy modules whose init data this build can read, and signer
@@ -1536,6 +1539,26 @@ fn permission_rows(b: &mut Builder<'_>, s: usize, vdata: &[u8], acct: &EnrolledA
             return Err("this mandate sets totals over its life, and the policy module it goes to is not known to take them; refused".into());
         }
         let (targets, selectors): (Vec<Address>, Vec<FixedBytes<4>>) = allow.into_iter().unzip();
+        // A module's install hooks on any target, and a module that holds a key of this
+        // account under any function: through them the account's own modules would take a
+        // new key or lose theirs. AgentPolicy refuses both at install, and an earlier
+        // AgentPolicy would let them through, so they are refused here for either
+        for (t, sel) in targets.iter().zip(&selectors) {
+            if sel.0 == SELECTOR_MODULE_ON_INSTALL || sel.0 == SELECTOR_MODULE_ON_UNINSTALL {
+                return Err(format!(
+                    "this mandate allows {} on {}: a module's install hook, through which the account's own modules would take a new key or lose theirs; refused",
+                    selector_name(sel.0),
+                    b.name(*t)
+                ));
+            }
+            let holds_a_key = Some(*t) == acct.validator
+                || b.facts.validator_modules.contains(t)
+                || b.facts.recovery_validators.contains(t)
+                || b.facts.signer_modules.contains(t);
+            if holds_a_key {
+                return Err(format!("this mandate lets the agent call {}, a module that holds a key of this account; refused", b.name(*t)));
+            }
+        }
         for (t, sel) in targets.iter().zip(&selectors) {
             // with a judge, a batch is never the agent's own call, and a Safe
             // transaction is judged by the calls inside it: the row says so
@@ -2547,6 +2570,9 @@ const SELECTOR_ERC6909_TRANSFER: [u8; 4] = [0x09, 0x5b, 0xcd, 0xb6];
 const SELECTOR_ERC6909_TRANSFER_FROM: [u8; 4] = [0xfe, 0x99, 0x04, 0x9a];
 /// `authorizeOperator(address)` of ERC-777: no mandate lists it.
 const SELECTOR_AUTHORIZE_OPERATOR: [u8; 4] = [0x95, 0x9b, 0x8c, 0x3f];
+/// `onInstall(bytes)` and `onUninstall(bytes)` of an ERC-7579 module.
+const SELECTOR_MODULE_ON_INSTALL: [u8; 4] = [0x6d, 0x61, 0xfe, 0x70];
+const SELECTOR_MODULE_ON_UNINSTALL: [u8; 4] = [0x8a, 0x91, 0xb0, 0xe3];
 
 fn selector_name(sel: [u8; 4]) -> String {
     let name = match sel {
@@ -2555,6 +2581,8 @@ fn selector_name(sel: [u8; 4]) -> String {
         s if s == IKernel::installValidationsCall::SELECTOR => Some("installValidations"),
         s if s == IKernel::uninstallValidationCall::SELECTOR => Some("uninstallValidation"),
         s if s == IKernel::grantAccessCall::SELECTOR => Some("grantAccess"),
+        SELECTOR_MODULE_ON_INSTALL => Some("onInstall"),
+        SELECTOR_MODULE_ON_UNINSTALL => Some("onUninstall"),
         SELECTOR_INCREMENT => Some("increment"),
         SELECTOR_ERC20_TRANSFER => Some("transfer"),
         SELECTOR_ERC20_APPROVE => Some("approve"),
@@ -2653,6 +2681,8 @@ mod tests {
     const RECOVERY: Address = address!("3000000000000000000000000000000000000003");
     const POLICY: Address = address!("4000000000000000000000000000000000000004");
     const SIGNER: Address = address!("5000000000000000000000000000000000000005");
+    /// A stand-in ERC-20 for the tests that name a token on an allow-list.
+    const TOKEN: Address = address!("7000000000000000000000000000000000000007");
     const PAYMASTER: Address = address!("6000000000000000000000000000000000000006");
     const NOW: u64 = 1_800_000_000;
 
@@ -2674,6 +2704,7 @@ mod tests {
             names,
             sponsoring_paymasters: vec![PAYMASTER],
             recovery_validators: vec![RECOVERY],
+            validator_modules: vec![VALIDATOR],
             demo_counter: Some(COUNTER),
             policy_modules: vec![POLICY],
             payee_policy_modules: vec![POLICY],
@@ -4133,7 +4164,7 @@ mod tests {
             max_value_per_op: 1000,
             budget: 10u128.pow(18),
             valid_until: NOW + 86_400,
-            tokens: vec![(SIGNER, 5, 50, B256::repeat_byte(1))],
+            tokens: vec![(TOKEN, 5, 50, B256::repeat_byte(1))],
             valid_after: 0, payees: vec![],
         };
         let perm = FixedBytes::from([0x74, 0x65, 0x73, 0x31]);
@@ -4164,7 +4195,7 @@ mod tests {
                 max_value_per_op: 1000,
                 budget: 10u128.pow(18),
                 valid_until: NOW + 86_400,
-                tokens: vec![(SIGNER, 5, 50, domain)],
+                tokens: vec![(TOKEN, 5, 50, domain)],
                 valid_after: 0,
                 payees: vec![],
             };
@@ -4191,12 +4222,12 @@ mod tests {
         assert!(row.contains("none — the mandate lists no function of this token") && !row.contains("anyone"), "{row}");
         // a function of the token on the allow-list, with x402 or without: the agent picks
         for domain in [x402, B256::ZERO] {
-            let row = payee_row(vec![COUNTER, SIGNER], domain);
+            let row = payee_row(vec![COUNTER, TOKEN], domain);
             assert!(row.contains("anyone — the agent picks the recipient and the spender"), "{row}");
         }
 
         // the same mandate with a payee list for its token
-        let listed = kernel::PolicyParams { payees: vec![(SIGNER, vec![COUNTER, RECOVERY])], ..params };
+        let listed = kernel::PolicyParams { payees: vec![(TOKEN, vec![COUNTER, RECOVERY])], ..params };
         let install = |p: &kernel::PolicyParams, module_facts: &Facts| {
             let pdata = kernel::permission_data(POLICY, p, SIGNER, &key(2));
             let mut o = op(kernel::execute_batch_calldata(vec![
@@ -4219,20 +4250,20 @@ mod tests {
         assert!(matches!(install(&listed, &older).verdict, Verdict::Refuse(ref m) if m.contains("not known to enforce")));
         // lists the policy itself would refuse
         for bad in [
-            vec![(SIGNER, vec![])],
-            vec![(SIGNER, vec![COUNTER, COUNTER])],
-            vec![(SIGNER, vec![Address::ZERO])],
+            vec![(TOKEN, vec![])],
+            vec![(TOKEN, vec![COUNTER, COUNTER])],
+            vec![(TOKEN, vec![Address::ZERO])],
             vec![(COUNTER, vec![RECOVERY])],
-            vec![(SIGNER, vec![COUNTER]), (SIGNER, vec![RECOVERY])],
+            vec![(TOKEN, vec![COUNTER]), (TOKEN, vec![RECOVERY])],
         ] {
             let p = kernel::PolicyParams { payees: bad, ..kernel::PolicyParams { payees: vec![], ..clone_params(&listed) } };
             assert!(matches!(install(&p, &facts()).verdict, Verdict::Refuse(_)));
         }
         // a limited token with an entry its limits are not checked on (permit, a plain
         // transfer to it): refused, with a payee list and without; `transfer` is fine
-        for payees in [vec![], vec![(SIGNER, vec![COUNTER])]] {
+        for payees in [vec![], vec![(TOKEN, vec![COUNTER])]] {
             let with = |selector: [u8; 4]| kernel::PolicyParams {
-                targets: vec![COUNTER, SIGNER],
+                targets: vec![COUNTER, TOKEN],
                 selectors: vec![FixedBytes::from(SELECTOR_INCREMENT), FixedBytes::from(selector)],
                 payees: payees.clone(),
                 ..clone_params(&listed)
@@ -4253,6 +4284,27 @@ mod tests {
         };
         let r = install(&permit2, &facts());
         assert!(matches!(r.verdict, Verdict::Refuse(ref m) if m.contains("Permit2")), "{}", r.text());
+        // a module's install hooks on any target, and a module holding a key of the account under any function
+        for hook in [SELECTOR_MODULE_ON_INSTALL, SELECTOR_MODULE_ON_UNINSTALL] {
+            let hooked = kernel::PolicyParams {
+                targets: vec![COUNTER],
+                selectors: vec![FixedBytes::from(hook)],
+                payees: vec![],
+                ..clone_params(&listed)
+            };
+            let r = install(&hooked, &facts());
+            assert!(matches!(r.verdict, Verdict::Refuse(ref m) if m.contains("install hook")), "{}", r.text());
+        }
+        for module in [VALIDATOR, RECOVERY, SIGNER] {
+            let on_module = kernel::PolicyParams {
+                targets: vec![module],
+                selectors: vec![FixedBytes::from(SELECTOR_INCREMENT)],
+                payees: vec![],
+                ..clone_params(&listed)
+            };
+            let r = install(&on_module, &facts());
+            assert!(matches!(r.verdict, Verdict::Refuse(ref m) if m.contains("holds a key of this account")), "{}", r.text());
+        }
         let mut o = op(kernel::uninstall_permission_calldata(perm));
         o.gas_fees = kernel::pack_gas(1, 1);
         let r = open(&o);

@@ -44,6 +44,12 @@ bytes4 constant ORDER_REGISTER = 0x27ddae76;
 // a plain call (`AgentPolicy.SAFE_EXEC_TRANSACTION` and `MULTI_SEND`)
 bytes4 constant SAFE_EXEC_TRANSACTION = 0x6a761202;
 bytes4 constant MULTI_SEND = 0x8d80ff0a;
+// `onInstall(bytes)` and `onUninstall(bytes)` of an ERC-7579 module: the
+// hooks an account calls when it installs or removes a validator, a signer,
+// a policy, a hook or an executor. A module keys what they do on
+// `msg.sender`, the account. An agent never needs them, on any target.
+bytes4 constant MODULE_ON_INSTALL = 0x6d61fe70;
+bytes4 constant MODULE_ON_UNINSTALL = 0x8a91b0e3;
 
 /// @title PolicyRules - the keys and rules the policy's validation and its install share
 /// @notice Internal functions only, compiled into `AgentPolicy` and
@@ -160,6 +166,9 @@ library PolicyRules {
     /// @return True if the target may be on an allow-list.
     function targetAllowed(address target, bytes4 selector) internal view returns (bool) {
         if (target == msg.sender || target == PERMIT2) return false;
+        // a module's install hooks: through them the account's own modules
+        // would take a new key or lose theirs, whichever module the target is
+        if (selector == MODULE_ON_INSTALL || selector == MODULE_ON_UNINSTALL) return false;
         if (PolicyStorage.store().venuePlaces[target][msg.sender]) return false;
         if (target == address(this)) return selector == X402_AUTHORIZE || selector == X402_RECLAIM || selector == ORDER_REGISTER;
         return true;

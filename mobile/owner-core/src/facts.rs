@@ -616,6 +616,9 @@ fn from_deployments(json: &str, chain_id: u64, canonical: bool) -> Facts {
                 }
             }
             "p256Signer" => f.signer_modules.push(addr),
+            // every validator of this project, current or superseded: each holds a key of the
+            // accounts on it, and no mandate may name one as a target
+            k if k.starts_with("p256Validator") => f.validator_modules.push(addr),
             "demoCounter" => f.demo_counter = Some(addr),
             // no `postOp`, so it cannot charge the account (§6.4); the current instance only
             "whitelistPaymaster" => f.sponsoring_paymasters.push(addr),
