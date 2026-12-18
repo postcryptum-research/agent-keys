@@ -217,6 +217,24 @@ struct ChainTotals {
     ids: HashMap<(Address, U256), (U256, U256)>,
 }
 
+/// Where the counts the policy holds for a permission's installation of now
+/// come from, as a window sees them (#497). An installation starts from the
+/// counts of the one it continues (#287), each with the window it is of.
+enum Carried {
+    /// The installation was there before the window began: a count that no
+    /// operation of the window made is an earlier window's.
+    Earlier,
+    /// It began in this window and continues none: all it counts was charged
+    /// in this window.
+    Nothing,
+    /// It began in this window and continues this ended installation, which
+    /// says for each token which window its count is of.
+    From(kernel::Carry),
+    /// It began in this window, or may have, and what it continues is not
+    /// read: why.
+    Unknown(String),
+}
+
 /// The most a budget can still give from now: a budget in each window left
 /// (`by_budget`, #463), or what its total has left where that is less
 /// (#470), and then which one binds.
@@ -449,6 +467,42 @@ impl Session {
             }
         }
         Ok(out)
+    }
+
+    /// Where the counts of the permission's installation `epoch` come from,
+    /// for the window whose first block is `from` (#497).
+    ///
+    /// The policy keeps no time of an install. Whether the installation was
+    /// there before the window is asked of the policy's state in the block
+    /// before the window's first, which a node answers or refuses and cannot
+    /// leave out. A node that says the same of the chain's first block does
+    /// not read the block it is asked for (no installation is that old), and
+    /// its word is not taken. Where that state does not hold the
+    /// installation, or the node does not serve it, the install is looked
+    /// for in the policy's logs of the window's blocks, and what it
+    /// continues is read from its transaction. Logs that show no install are
+    /// taken for "before the window" only where the state did not say
+    /// otherwise; a log read that fails is an error.
+    async fn carried_into(&self, policy: Address, id32: B256, epoch: u32, from: u64, latest: u64) -> Result<Carried> {
+        let before = match from.checked_sub(1) {
+            Some(block) => self.installed_at(policy, id32, epoch, block).await,
+            None => None,
+        };
+        if before == Some(true) && self.installed_at(policy, id32, epoch, 0).await != Some(true) {
+            return Ok(Carried::Earlier);
+        }
+        Ok(match self.last_install(policy, id32, from, latest).await? {
+            Some((hash, block)) => match self.read_install(policy, hash, block, (from, latest)).await {
+                Ok(installed) => installed.terms.carry.map_or(Carried::Nothing, Carried::From),
+                Err(why) => Carried::Unknown(format!(
+                    "the permission was installed in this window by the transaction {hash}, and what that install continues is not read ({why:#})"
+                )),
+            },
+            None if before == Some(false) => Carried::Unknown(format!(
+                "the policy's state puts the permission's install in this window, and its logs of the blocks {from}..{latest} do not show it"
+            )),
+            None => Carried::Earlier,
+        })
     }
 
     /// The selectors the mandate's pinned judges read, with each judge's role for it.
@@ -705,7 +759,10 @@ impl Session {
     /// window: under a period it is taken as this window's when an operation
     /// read in this window charged the token, and as an earlier window's,
     /// so nothing spent in this one, when every operation of this window
-    /// was read and none did. Where an operation of this window holds a
+    /// was read and none did, unless the installation of now began in this
+    /// window: then the count is the one it started from, and the ended
+    /// installation it continues says which window that count is of
+    /// ([`Carried`], #497). Where an operation of this window holds a
     /// Safe transaction or an order, what it charged a token is not read,
     /// and each token's count is given as the policy's. Where one was not
     /// read at all, what it charged is not known either: the count of a
@@ -772,11 +829,14 @@ impl Session {
         // window's only if an operation read in this window charged the token. The tokens such
         // operations charged, whether one of them holds a Safe transaction or an order, and the
         // transactions of this window's operations that were not read.
+        // the window's first block and the latest, once found
+        let mut blocks: Option<(u64, u64)> = None;
         let charged: Option<(BTreeSet<Address>, bool, Vec<B256>)> = if period == 0 || !current {
             None
         } else {
             let latest = self.provider.get_block_number().await?;
             let from = self.first_block_at(start, latest).await?;
+            blocks = Some((from, latest));
             let ops = self.agent_operations(id, from, latest, &HashMap::new()).await?;
             let mut usage = Usage::default();
             let set: BTreeSet<Address> = tokens.iter().copied().collect();
@@ -786,21 +846,68 @@ impl Session {
             Some((usage.token_window.keys().map(|(k, _)| *k).collect(), usage.opaque, usage.unread))
         };
         let view = IAgentPolicyView::new(policy, self.provider.clone());
+        let mut limits = Vec::new();
         for token in tokens {
             let l = view.tokenLimit(self.account, id32, token).call().await?;
-            if !l.set {
-                continue;
+            if l.set {
+                limits.push((token, l));
             }
-            let (spent, up_to) = match &charged {
-                _ if period == 0 => (U256::from(l.spent), false),
-                // no operation in this window
-                None => (U256::ZERO, false),
-                Some((set, ..)) if set.contains(&token) => (U256::from(l.spent), false),
-                // An operation of this window that was not read may have charged the token: never
-                // taken for no charge (#492). The policy's count is this window's or an earlier one's
-                Some((_, _, unread)) if !unread.is_empty() => (U256::from(l.spent), true),
-                Some((_, opaque, _)) if *opaque => (U256::from(l.spent), false),
-                Some(_) => (U256::ZERO, false),
+        }
+        // What the window's operations settle of a token's count, as `(spent, up to)`. `None`
+        // where they do not: no operation of this window charged the token and all were read (or
+        // there was none), so its count is an earlier window's, unless the installation of now
+        // began in this window and started from it (#497)
+        let settled = |token: &Address, count: u128| match &charged {
+            _ if period == 0 => Some((U256::from(count), false)),
+            Some((set, ..)) if set.contains(token) => Some((U256::from(count), false)),
+            // An operation of this window that was not read may have charged the token: never
+            // taken for no charge (#492). The policy's count is this window's or an earlier one's
+            Some((_, _, unread)) if !unread.is_empty() => Some((U256::from(count), true)),
+            Some((_, opaque, _)) if *opaque => Some((U256::from(count), false)),
+            // a count of 0 is nothing spent, whichever window it is of
+            _ if count == 0 => Some((U256::ZERO, false)),
+            _ => None,
+        };
+        // asked once, and only where a count depends on it
+        let carried = if limits.iter().any(|(token, l)| settled(token, l.spent).is_none()) {
+            let (from, latest) = match blocks {
+                Some(found) => found,
+                None => {
+                    let latest = self.provider.get_block_number().await?;
+                    (self.first_block_at(start, latest).await?, latest)
+                }
+            };
+            self.carried_into(policy, id32, config.epoch, from, latest).await?
+        } else {
+            Carried::Earlier
+        };
+        // why a count the installation started from is written "up to"
+        let mut not_told: Option<String> = None;
+        for (token, l) in limits {
+            let (spent, up_to) = match (settled(&token, l.spent), &carried) {
+                (Some(known), _) => known,
+                (None, Carried::Earlier) => (U256::ZERO, false),
+                (None, Carried::Nothing) => (U256::from(l.spent), false),
+                (None, Carried::From(before)) => {
+                    let then = IAgentPolicyCarry::new(before.policy, self.provider.clone());
+                    // the window the count it started from is of, plus one
+                    match answer(then.tokenSpentBefore(self.account, before.id, before.epoch, token).call().await)? {
+                        Some(was) if u64::try_from(was.seen).ok() == index.checked_add(1) => (U256::from(l.spent), false),
+                        Some(_) => (U256::ZERO, false),
+                        None => {
+                            not_told = Some(format!(
+                                "the permission began in this window from the counts of an installation on the policy {}, which does \
+                                 not say which window they are of",
+                                before.policy
+                            ));
+                            (U256::from(l.spent), true)
+                        }
+                    }
+                }
+                (None, Carried::Unknown(why)) => {
+                    not_told = Some(why.clone());
+                    (U256::from(l.spent), true)
+                }
             };
             share(&mut t, format!("token {token}"), spent, up_to, Some(U256::from(l.budget)), totals.tokens.get(&token))?;
         }
@@ -829,6 +936,13 @@ impl Session {
                     transactions(unread)
                 )?;
             }
+        }
+        if let Some(why) = not_told {
+            writeln!(
+                t,
+                "carried:        {why}. A count written \"up to\" is the policy's own, the one the permission started from: this \
+                 window's or an earlier one's, never less than what this window spent"
+            )?;
         }
         Ok((t, most))
     }

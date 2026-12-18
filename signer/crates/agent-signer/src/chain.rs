@@ -1871,6 +1871,17 @@ impl Session {
         TransactionRequest::default().with_to(policy).with_input(Bytes::from(call))
     }
 
+    /// Whether the policy held the permission's installation `epoch` at the
+    /// block `block` ("this epoch, and installed", as [`Session::install_block`]
+    /// reads it); `None` where the node does not answer for that block's
+    /// state. For `permission spent` (#497): an installation that was there
+    /// before a window began carried nothing into it.
+    pub(crate) async fn installed_at(&self, policy: Address, id32: B256, epoch: u32, block: u64) -> Option<bool> {
+        let raw = self.provider.call(self.configs_request(policy, id32)).block(BlockId::number(block)).await.ok()?;
+        let word = |i: usize| raw.chunks_exact(32).nth(i).map(U256::from_be_slice).unwrap_or_default();
+        Some(!word(0).is_zero() && word(1) == U256::from(epoch))
+    }
+
     /// The block the permission's installation of now was made in: the first
     /// where the policy holds it. An id's `epoch` counts its uninstalls and
     /// its `validUntil` is zero from an uninstall to the next install
@@ -1955,10 +1966,6 @@ impl Session {
     /// show --installed` lists and `permission review` holds the agent's
     /// operations to.
     pub async fn installed_terms(&self, from_block: Option<u64>) -> Result<Option<Installed>> {
-        use crate::abi::{IAgentPolicyEvents::AgentPolicySet, IFactoryStaker};
-        use alloy::consensus::Transaction as _;
-        use alloy::sol_types::SolValue as _;
-        use owner_core::review::{mandate_terms, MandatePlace};
         let id = self.cfg.permission_id()?;
         let id32 = B256::right_padding_from(id.as_slice());
         let pc = IKernel::new(self.account, self.provider.clone()).permissionConfig(id).call().await?;
@@ -1978,20 +1985,7 @@ impl Session {
                 (at, at)
             }
         };
-        let topics = [AgentPolicySet::SIGNATURE_HASH, B256::left_padding_from(self.account.as_slice()), id32];
-        let base = alloy::rpc::types::Filter::new().address(policy).event_signature(topics[0]).topic1(topics[1]).topic2(topics[2]);
-        let (logs, _) = crate::x402::scan_in_chunks(start, end, |lo, hi| {
-            let filter = base.clone().from_block(lo).to_block(hi);
-            async move { Ok(self.provider.get_logs(&filter).await?) }
-        })
-        .await?;
-        // the RPC's answer is held to the question asked
-        let last = logs
-            .iter()
-            .filter(|l| l.address() == policy && l.topics().get(..3) == Some(&topics[..]))
-            .max_by_key(|l| (l.block_number, l.log_index))
-            .and_then(|l| Some((l.transaction_hash?, l.block_number?)));
-        let Some((hash, block)) = last else {
+        let Some((hash, block)) = self.last_install(policy, id32, start, end).await? else {
             bail!(
                 "no install of the permission {id} on the policy {policy} in the logs of the blocks {start}..{end}: its entries \
                  cannot be listed{}",
@@ -2002,6 +1996,39 @@ impl Session {
                 }
             );
         };
+        Ok(Some(self.read_install(policy, hash, block, (start, end)).await?))
+    }
+
+    /// The last install of the permission `id32` on `policy` for this account
+    /// in the policy's logs of the blocks `start..=end`: its transaction and
+    /// its block. `None` when those logs hold none; a log read that fails is
+    /// an error, never `None`.
+    pub(crate) async fn last_install(&self, policy: Address, id32: B256, start: u64, end: u64) -> Result<Option<(B256, u64)>> {
+        use crate::abi::IAgentPolicyEvents::AgentPolicySet;
+        let topics = [AgentPolicySet::SIGNATURE_HASH, B256::left_padding_from(self.account.as_slice()), id32];
+        let base = alloy::rpc::types::Filter::new().address(policy).event_signature(topics[0]).topic1(topics[1]).topic2(topics[2]);
+        let (logs, _) = crate::x402::scan_in_chunks(start, end, |lo, hi| {
+            let filter = base.clone().from_block(lo).to_block(hi);
+            async move { Ok(self.provider.get_logs(&filter).await?) }
+        })
+        .await?;
+        // the RPC's answer is held to the question asked
+        Ok(logs
+            .iter()
+            .filter(|l| l.address() == policy && l.topics().get(..3) == Some(&topics[..]))
+            .max_by_key(|l| (l.block_number, l.log_index))
+            .and_then(|l| Some((l.transaction_hash?, l.block_number?))))
+    }
+
+    /// The mandate the config's permission was installed with on `policy` by
+    /// the transaction `hash` of the block `block`, read from that
+    /// transaction; `scanned` are the blocks whose logs gave the install.
+    pub(crate) async fn read_install(&self, policy: Address, hash: B256, block: u64, scanned: (u64, u64)) -> Result<Installed> {
+        use crate::abi::IFactoryStaker;
+        use alloy::consensus::Transaction as _;
+        use alloy::sol_types::SolValue as _;
+        use owner_core::review::{mandate_terms, MandatePlace};
+        let id = self.cfg.permission_id()?;
         let tx = self
             .provider
             .get_transaction_by_hash(hash)
@@ -2069,7 +2096,7 @@ impl Session {
         };
         let terms = mandate_terms(init, &place, &|a| a.to_string())
             .map_err(|why| anyhow!("{found_in}, and the policy's parameters in it are not read as a mandate: {why}"))?;
-        Ok(Some(Installed { policy, hash, block, terms, scanned: (start, end) }))
+        Ok(Installed { policy, hash, block, terms, scanned })
     }
 
     /// The entries the permission was installed with, read from the
