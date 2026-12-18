@@ -7622,7 +7622,8 @@ fn a_rotation_carries_the_spent_amounts() {
     assert!(said.contains("spent amounts:  0x66726531 starts from zero: --no-carry"), "{said}");
     assert_eq!(spent([0x66, 0x72, 0x65, 0x31]), (0, 0), "--no-carry: from zero");
 
-    // another budget period: the policy would carry nothing, so the plain form goes, and one line says why
+    // another budget period and no total: the policy would carry nothing, so the plain form goes, and one
+    // line says why (with a total, `a_total_is_carried_across_a_change_of_period`)
     let daily = mandate("daily.json", "0x64617931", Some(account.to_string()));
     let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&daily).unwrap()).unwrap();
     v["policy"]["period"] = json!(86400);
@@ -9465,6 +9466,153 @@ fn a_total_bounds_a_mandate_over_its_periods() {
     );
     assert!(!why.contains("userophash"), "said before anything is signed: {why}");
     assert_eq!(chain.rpc("eth_blockNumber", json!([])), block, "nothing was sent");
+}
+
+/// #487: a rotation that changes the budget period carries the totals, and no count per
+/// period. The old mandate renews its budgets each hour, with a native total and a token's,
+/// and the agent pays 400000 of the token under it. The new one renews them each day, with
+/// the same totals. `permission rotate` names the old installation for the totals and says,
+/// before the owner signs, that each budget per period starts from zero and what each total
+/// carries. Installed, the new permission's counts per period are 0 and its totals hold what
+/// was charged before the rotation: the token's total then refuses a charge its day's budget
+/// would allow. Two wrong predecessors, written by hand into the same batch, are refused by
+/// the policy with nothing sent: another account's ended permission, and a contract whose
+/// code is not the one the batch pins.
+#[test]
+fn a_total_is_carried_across_a_change_of_period() {
+    use carry_287::*;
+    use totals_470::*;
+    let chain = chain_or_skip!("totals-period");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let code = hex::decode(chain.code["mockUsdcInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap();
+    let usdc = chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string();
+    const HOURLY: u64 = 3600;
+    const DAILY: u64 = 86_400;
+    const NATIVE_TOTAL: u128 = 5_000_000_000_000_000_000;
+    // the counter and a budget of 1000000 of the token a period; totals of five native
+    // budgets and two and a half of the token's
+    let mandate = |name: &str, permission: &'static str, account: Option<String>, period: u64| {
+        let path = chain.config(
+            name,
+            &Cfg {
+                permission,
+                account,
+                allow: vec![(counter.clone(), INCREMENT), (usdc.clone(), "0xa9059cbb")],
+                tokens: json!([{"token": usdc, "maxPerOp": "1000000", "budget": "1000000", "total": "2500000", "payees": "anyone"}]),
+                ..base_cfg(&owner, &agent, &counter, until)
+            },
+        );
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        v["policy"]["period"] = json!(period);
+        v["policy"]["total"] = json!(NATIVE_TOTAL.to_string());
+        std::fs::write(&path, v.to_string()).unwrap();
+        path
+    };
+    // the deploy and the payment are agent operations under the hourly budget: never in an hour's last seconds
+    chain.to_period_start(HOURLY);
+    let account = chain.deploy(&mandate("hourly.json", "0x686f7531", None, HOURLY));
+    let acct: Address = account.parse().unwrap();
+    let hourly = mandate("hourly-pinned.json", "0x686f7531", Some(account.clone()), HOURLY);
+    chain.send_from(FACILITATOR, Some(&usdc), mintCall { to: acct, amount: U256::from(10_000_000u64) }.abi_encode());
+    let pay = |cfg: &str, amount: u64| {
+        let data = Bytes::from(transferCall { to: PAYEE.parse().unwrap(), amount: U256::from(amount) }.abi_encode()).to_string();
+        chain.cli(&["op", "send", "--agent", cfg, "--target", &usdc, "--data", &data]).status.success()
+    };
+    assert!(pay(&hourly, 400_000));
+    let policy = chain.addr("agentPolicy");
+    let token: Address = usdc.parse().unwrap();
+    // of the native budget and of the token's: (the count of the window, the total, what was charged to it)
+    let counts = |id: &[u8; 4]| {
+        let id = B256::right_padding_from(id);
+        let native = configsCall::abi_decode_returns(&chain.call(&policy, configsCall { account: acct, id }.abi_encode())).unwrap().spent;
+        let tokens = tokenLimitCall::abi_decode_returns(&chain.call(&policy, tokenLimitCall { account: acct, id, token }.abi_encode())).unwrap().spent;
+        let n = totalCall::abi_decode_returns(&chain.call(&policy, totalCall { account: acct, id }.abi_encode())).unwrap();
+        let t = tokenTotalCall::abi_decode_returns(&chain.call(&policy, tokenTotalCall { account: acct, id, token }.abi_encode())).unwrap();
+        ((native, n.limit, n.spent), (tokens, t.limit, t.spent))
+    };
+    let ((_, _, native_charged), usdc_before) = counts(b"hou1");
+    assert!(native_charged > 0, "the gas of the agent's operations counts against the native total");
+    assert_eq!(usdc_before, (400_000, 2_500_000, 400_000));
+
+    // another account, whose permission 0x6f746831 has ended
+    let other = chain.config("other.json", &Cfg { permission: "0x6f746831", ..base_cfg(&key(3), &agent, &counter, until) });
+    chain.deploy(&other);
+    chain.ok(&["permission", "revoke", "--agent", &other, "--id", "0x6f746831"]);
+
+    // the rotation to a daily period: what it says before the owner signs
+    let daily = mandate("daily.json", "0x64617931", Some(account.clone()), DAILY);
+    let lines = [
+        format!(
+            "spent amounts:  0x64617931 starts each budget per period from zero: the budgets renew otherwise than before (3600 s, now 86400 s), \
+             and the policy carries a count only within its window; its totals continue from 0x686f7531 (its installation 0 on {policy}), \
+             a total being over the mandate's life"
+        ),
+        format!("totals:         the native total of 0x64617931 carries {native_charged} of its {NATIVE_TOTAL} from 0x686f7531"),
+        format!("totals:         the total of the token {token} of 0x64617931 carries 400000 of its 2500000 from 0x686f7531"),
+    ];
+    let dry = chain.ok(&["permission", "rotate", "--agent", &daily, "--old-id", "0x686f7531", "--dry-run"]);
+    for line in &lines {
+        assert!(dry.contains(line.as_str()), "{line}:\n{dry}");
+    }
+    assert!(!dry.contains("carried over") && !dry.contains("counts from zero"), "{dry}");
+
+    // the batch names the hourly installation, `(policy, code hash, id, epoch)`, once
+    let call_data = dry.lines().find_map(|l| l.strip_prefix("callData: ")).unwrap().trim().trim_start_matches("0x").to_string();
+    let code = chain.rpc("eth_getCode", json!([policy, "latest"]));
+    let code_hash = alloy::primitives::keccak256(hex::decode(code.as_str().unwrap().trim_start_matches("0x")).unwrap());
+    let words = |at: &str, id: &[u8; 4]| {
+        let at: Address = at.parse().unwrap();
+        hex::encode([at.into_word().as_slice(), code_hash.as_slice(), B256::right_padding_from(id).as_slice(), B256::ZERO.as_slice()].concat())
+    };
+    let named = words(&policy, b"hou1");
+    assert_eq!(call_data.matches(&named).count(), 1, "{call_data}");
+    let installed = |id: &[u8; 4]| {
+        let id = B256::right_padding_from(id);
+        configsCall::abi_decode_returns(&chain.call(&policy, configsCall { account: acct, id }.abi_encode())).unwrap().validUntil
+    };
+    let signer = chain.addr("p256Signer");
+    for (wrong, what) in [(words(&policy, b"oth1"), "another account's ended permission"), (words(&signer, b"hou1"), "a contract of other code")] {
+        let altered = hex::decode(call_data.replace(&named, &wrong)).unwrap();
+        let calls: Vec<String> = owner_core::kernel::decode_execute(&altered)
+            .unwrap()
+            .into_iter()
+            .map(|(to, value, data)| format!("{to}:{value}:{data}"))
+            .collect();
+        let mut args = vec!["op", "batch", "--agent", daily.as_str(), "--root"];
+        for call in &calls {
+            args.extend(["--call", call.as_str()]);
+        }
+        let block = chain.rpc("eth_blockNumber", json!([]));
+        let refused = chain.fails(&args);
+        // `InvalidConfig()`, the policy's refusal at install
+        assert!(refused.contains("custom error 0x35be3ac8"), "{what}:\n{refused}");
+        assert_eq!(chain.rpc("eth_blockNumber", json!([])), block, "{what}: nothing was sent:\n{refused}");
+        assert!(installed(b"hou1") > alloy::primitives::aliases::U48::ZERO, "{what}: the hourly permission stays");
+        assert_eq!(installed(b"day1"), alloy::primitives::aliases::U48::ZERO, "{what}: the daily one is not installed");
+    }
+
+    let said = chain.ok(&["permission", "rotate", "--agent", &daily, "--old-id", "0x686f7531"]);
+    for line in &lines {
+        assert!(said.contains(line.as_str()), "{line}:\n{said}");
+    }
+    // the counts per period start from zero; each total from what was charged to it before
+    assert_eq!(counts(b"day1"), ((0, NATIVE_TOTAL, native_charged), (0, 2_500_000, 400_000)));
+    chain.ok(&["permission", "show", "--agent", &daily, "--installed", "--check"]);
+
+    // a whole day's budget twice; then 100000 of the total is left, and the day's budget of
+    // 1000000 would allow more: the total refuses it
+    chain.to_period_start(DAILY);
+    assert!(pay(&daily, 1_000_000));
+    assert!(!pay(&daily, 1), "the day's budget");
+    chain.advance(DAILY);
+    assert!(pay(&daily, 1_000_000));
+    chain.advance(DAILY);
+    assert!(!pay(&daily, 100_001), "the total, which holds the 400000 paid under the hourly mandate");
+    assert!(pay(&daily, 100_000));
+    assert_eq!(counts(b"day1").1, (100_000, 2_500_000, 2_500_000));
+    assert!(!pay(&daily, 1), "the total, with 900000 of the day's budget left");
 }
 
 // ---------------------------------------------------------------- #492: an operation, however it reached the EntryPoint

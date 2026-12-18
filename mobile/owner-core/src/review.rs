@@ -1649,12 +1649,13 @@ fn permission_rows(b: &mut Builder<'_>, s: usize, vdata: &[u8], acct: &EnrolledA
             // a rotation off a withdrawn policy is the remedy and is not refused: the screen says
             // whose count the new mandate starts from
             b.withdrawn_met(s, "this mandate continues the counts kept by", c.policy);
-            // a total is of the mandate's life: carried under any period, and from zero after none (#470)
+            // a total is of the mandate's life: carried under any period, and from zero after none (#470);
+            // the phone does not read the predecessor's period, so the row says both cases (#487)
             if !totals.is_none() {
                 b.row(
                     s,
                     "Totals continue",
-                    "each total here starts from what that installation spent of its own total, where it kept one, and from zero where it kept none: what was spent before a total existed is not counted. Where that count is at or above a total here, the mandate installs and refuses every charge to that total",
+                    "each total here starts from what that installation spent of its own total, where it kept one, and from zero where it kept none: what was spent before a total existed is not counted. A total is of the mandate's life, so it continues also where that installation's budgets renewed by another period, where each budget per period here starts from zero. Where that count is at or above a total here, the mandate installs and refuses every charge to that total",
                 );
             }
         }

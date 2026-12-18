@@ -33,6 +33,17 @@ next release is prepared, from
 - `agent-signer`: a replaced staker of the account factory
   (`kernelFactoryStakerV<n>`) is refused as a mandate's target, as the
   current one is.
+- `agent-signer`: `permission rotate` carries the totals over a mandate's
+  life across a change of the budget period (#487). It names the old
+  installation where the new mandate sets a total, so each total starts
+  from what the old one charged to it, while each budget per period
+  starts from zero; before, both started from zero. The `spent amounts:`
+  line says which count starts from zero and which is carried. Without a
+  total, a change of period carries nothing, as before.
+- `owner app`: the review's "Totals continue" row says that a total
+  continues also where the predecessor renewed its budgets by another
+  period, where each budget per period starts from zero (#487), from the
+  next build of the app.
 
 ## 0.1.0-pre.4, 2026-12-18
 

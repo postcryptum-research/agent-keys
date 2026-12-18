@@ -477,14 +477,34 @@ a_total_bounds_a_mandate_over_its_periods]`.
 - **Rotation and add.** A total starts from what the installation the new
   one continues charged to the same total (`permission rotate`, which
   carries the counts, #287), cut to the new total; from zero where that one
-  kept none, where nothing is carried (`--no-carry`, another budget period,
-  a policy from before #287), and for `permission add`, which continues no
-  installation. The command says which before the owner signs, with
-  `--dry-run` too:
+  kept none, where nothing is carried (`--no-carry`, a policy from before
+  #287), and for `permission add`, which continues no installation. The
+  command says which before the owner signs, with `--dry-run` too:
 
   ```
   totals:         0x746f7431 counts the native total, the total of the token 0x948B3c65b89DF0B4894ABE91E6D02FE579834F8F, the total of 0x0000000000000000000000000000000000006909 id 7 from zero: 0x74657331 kept no such total, so what the agent spent under it is not counted
   ```
+
+  A total is carried under another budget period too
+  ([#487](https://github.com/postcryptum-research/agent-keys/issues/487)):
+  it is of the mandate's life, not of a window, so what the old
+  installation charged to it means the same whatever the new period. The
+  counts per period are not carried then, since each is of a window of
+  the old period: each budget per period starts from zero. So a rotation
+  that changes the period names the old installation where the new
+  mandate sets a total, and the `spent amounts:` line says which count
+  starts from zero and which is carried, before the `totals:` lines
+  `[V a_total_is_carried_across_a_change_of_period]`:
+
+  ```
+  spent amounts:  0x64617931 starts each budget per period from zero: the budgets renew otherwise than before (3600 s, now 86400 s), and the policy carries a count only within its window; its totals continue from 0x686f7531 (its installation 0 on 0x1fCc37F0227046d939cccb04D7Fb89C1774603B4), a total being over the mandate's life
+  totals:         the native total of 0x64617931 carries 5191948996900000 of its 5000000000000000000 from 0x686f7531
+  totals:         the total of the token 0x948B3c65b89DF0B4894ABE91E6D02FE579834F8F of 0x64617931 carries 400000 of its 2500000 from 0x686f7531
+  ```
+
+  Where the new mandate sets no total, nothing is carried under another
+  period, and the rotation names no installation: its line says that the
+  new permission starts from zero, with the reason.
 
   A total the carried count already reaches installs a mandate that
   refuses every charge to it until the owner rotates again: the way to stop
@@ -542,13 +562,16 @@ earlier do not, so a rotation off one of them starts the new permission
 from zero, as before, and the line says why.
 The policy carries a count only under the same budget period, and the
 native count only with the same native face; where the period changes,
-the rotation sends the plain form and the line says that every budget
-starts from zero. A failure to ask the node (a dropped connection, a rate
-limit) stops the rotation, before anything is signed, rather than start
-the new permission from zero. `--no-carry` starts the new permission from
-zero on purpose, and asks nothing. A total over the mandate's life is
-carried with the counts, and a `totals:` line says which count each total
-starts from ([a total](#a-total-over-the-mandates-life)).
+every budget starts from zero, and the line says so. A total over the
+mandate's life is carried with the counts, and under another period too,
+where it is all that is carried: a rotation that changes the period names
+the old installation only for a mandate with a total, and sends the plain
+form otherwise. A `totals:` line says which count each total starts from
+([a total](#a-total-over-the-mandates-life)). A failure to ask the node (a
+dropped connection, a rate limit) stops the rotation, before anything is
+signed, rather than start the new permission from zero. `--no-carry`
+starts the new permission's budgets and totals from zero on purpose, and
+asks nothing.
 
 ## Which commands read what, and what they change
 

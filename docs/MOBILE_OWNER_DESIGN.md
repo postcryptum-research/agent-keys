@@ -879,7 +879,12 @@ are not decoded and fall under the rule below. An external call the core cannot 
   its own total, which the phone cannot read, and a row "Totals continue"
   says that each total starts from that count where the predecessor kept a
   total and from zero where it kept none, so what was spent before a total
-  existed is not counted; and that where the count is at or above a total
+  existed is not counted; that a total, being of the mandate's life,
+  continues also where the predecessor renewed its budgets by another
+  period, where each budget per period here starts from zero (#487: the
+  phone does not read the predecessor's period, so the row says both
+  cases, and the "Continues" row says that a count is carried only where
+  the budgets renew alike); and that where the count is at or above a total
   here, the mandate installs and refuses every charge to that total
   (owner-core `tests/totals.rs`). These rows only bound the agent further,
   so none is emphasised. The policies a build knows to take the form are a
