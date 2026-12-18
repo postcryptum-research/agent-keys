@@ -38,6 +38,27 @@ contract DeploymentsRecordTest is Test {
         assertGt(checked, 0, "no deployments file was checked");
     }
 
+    /// @dev Every chain's file names as `kernelFactoryStaker` the staker the
+    /// deploy script writes for that chain, so that a run of the script
+    /// leaves it where it is: on Arc testnet this project's staked instance,
+    /// ZeroDev's holding no stake there (docs/DEPLOYMENTS.md).
+    function test_eachFileNamesTheStakerTheScriptWrites() public {
+        Deploy script = new Deploy();
+        uint256 checked;
+        for (uint256 i; i < chains.length; ++i) {
+            string memory path = string.concat("deployments/", vm.toString(chains[i]), ".json");
+            if (!vm.exists(path)) continue;
+            vm.chainId(chains[i]);
+            assertEq(
+                vm.parseJsonAddress(vm.readFile(path), ".kernelFactoryStaker"),
+                script.kernelFactoryStaker(),
+                string.concat(path, ": kernelFactoryStaker")
+            );
+            ++checked;
+        }
+        assertEq(checked, chains.length, "a chain's deployments file is missing");
+    }
+
     /// @dev Every address a chain's deployments file records is on
     /// docs/DEPLOYMENTS.md, written as the file writes it (checksummed), so
     /// the page cannot fall behind a deployment.
