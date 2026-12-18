@@ -227,10 +227,12 @@ in the policy's logs of the window's blocks) and asks the installation it
 continues which window each count is of, through the view the policy itself
 asks at install; a count carried inside its window is shown and alerted on,
 one carried from an earlier window is nothing spent in this one, and what
-cannot be read is written `spent up to` with a `carried:` line. Tests on the
-local chain (`a_rotation_carries_the_spent_amounts`,
-`a_failure_to_ask_the_predecessor_stops_the_rotation`,
-`spent_is_read_from_a_node_that_dropped_old_blocks`) `[V]`.
+cannot be read is written `spent up to` with a `carried:` line. One test on
+the local chain, `a_carried_count_is_shown_in_the_window_it_is_of`, failing on
+the code before the fix, with nine deliberate breaks of the fix each caught;
+the older tests of the carry (`a_rotation_carries_the_spent_amounts`,
+`a_failure_to_ask_the_predecessor_stops_the_rotation`) and of a node that
+dropped its blocks still pass `[V]`.
 
 ## What was read, file by file
 
