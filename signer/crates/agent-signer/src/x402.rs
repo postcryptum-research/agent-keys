@@ -35,8 +35,14 @@ use crate::kernel;
 /// `isValidSignature` magic value.
 const ERC1271_MAGIC: [u8; 4] = [0x16, 0x26, 0xba, 0x7e];
 /// Shortest authorization lifetime we sign, whatever the server asks: the
-/// registration has to be included before the payment can be presented.
-const MIN_LIFETIME_SECS: u64 = 120;
+/// registration has to be included before the payment can be presented. A
+/// minute, the bound `end_with_period` keeps too (it refuses a minute or
+/// less). An option that asks less than the two minutes signed before is
+/// followed down to it (#488;
+/// Quicknode's asks 60 s): its seller may refuse an authorization that
+/// outlives its `maxTimeoutSeconds`, and an unsettled one is reclaimable
+/// sooner.
+const MIN_LIFETIME_SECS: u64 = 60;
 /// Longest, whatever the server asks (issue #151): the amount stays booked
 /// against the budget until `validBefore`, and `x402 reclaim` can return an
 /// unsettled one only after it. Servers ask minutes (`@x402/core` 2.28, which
@@ -45,8 +51,9 @@ const MIN_LIFETIME_SECS: u64 = 120;
 /// most.
 const MAX_LIFETIME_SECS: u64 = 3600;
 
-/// The lifetime to sign for a server's `maxTimeoutSeconds`. The server's
-/// number is the most it waits, so a shorter authorization still pays.
+/// The lifetime to sign for a server's `maxTimeoutSeconds`: the server's
+/// own, within a minute and an hour. The server's number is the most it
+/// waits, so a shorter authorization still pays.
 fn lifetime(max_timeout_secs: u64) -> u64 {
     max_timeout_secs.clamp(MIN_LIFETIME_SECS, MAX_LIFETIME_SECS)
 }
@@ -60,6 +67,70 @@ pub struct Authorization {
     pub valid_after: U256,
     pub valid_before: U256,
     pub nonce: B256,
+}
+
+/// The request `x402 fetch` and `pay_x402` send, the same way twice: first to
+/// learn the price, then with the payment (#488).
+pub struct Request {
+    pub url: String,
+    pub method: reqwest::Method,
+    /// JSON, sent as `application/json`.
+    pub body: Option<String>,
+}
+
+impl Request {
+    /// `method` one of GET, POST, PUT, PATCH and DELETE, case aside: what a
+    /// paid resource is asked with. Without one, GET, or POST with a body. A
+    /// body must be JSON, the one type sent. Refused before anything is fetched.
+    pub fn new(url: &str, method: Option<&str>, body: Option<String>) -> Result<Self> {
+        use reqwest::Method;
+        let method = match method.map(|m| m.trim().to_ascii_uppercase()) {
+            None if body.is_some() => Method::POST,
+            None => Method::GET,
+            Some(m) => match m.as_str() {
+                "GET" => Method::GET,
+                "POST" => Method::POST,
+                "PUT" => Method::PUT,
+                "PATCH" => Method::PATCH,
+                "DELETE" => Method::DELETE,
+                _ => bail!("the method {m:?} is not one of GET, POST, PUT, PATCH and DELETE; nothing was fetched"),
+            },
+        };
+        if let Some(body) = &body {
+            serde_json::from_str::<Value>(body).context("the body is sent as application/json and must be JSON; nothing was fetched")?;
+        }
+        Ok(Self { url: url.to_string(), method, body })
+    }
+
+    fn send(&self, http: &reqwest::Client) -> reqwest::RequestBuilder {
+        let asked = http.request(self.method.clone(), &self.url);
+        match &self.body {
+            Some(body) => asked.header(reqwest::header::CONTENT_TYPE, "application/json").body(body.clone()),
+            None => asked,
+        }
+    }
+}
+
+/// What an option the account can pay asks: the token, the payee, the amount.
+struct Terms {
+    token: Address,
+    to: Address,
+    value: U256,
+}
+
+/// The option to pay when the caller names none (#488): the cheapest the
+/// account can pay within the caller's limits. Amounts of different tokens
+/// are not compared, since their units differ: the token is that of the
+/// first such option in the server's order, and of its options the smallest
+/// amount is taken, the server's order deciding a tie.
+fn cheapest(judged: &[Result<Terms, String>]) -> Option<usize> {
+    let token = judged.iter().find_map(|j| j.as_ref().ok())?.token;
+    judged
+        .iter()
+        .enumerate()
+        .filter_map(|(i, j)| j.as_ref().ok().filter(|t| t.token == token).map(|t| (i, t.value)))
+        .min_by_key(|(_, value)| *value)
+        .map(|(i, _)| i)
 }
 
 /// A `PAYMENT-RESPONSE` that reports a successful settlement: `success` the
@@ -86,6 +157,8 @@ pub struct Paid {
     /// The decoded `PAYMENT-RESPONSE` header (settlement), if any.
     pub settlement: Option<Value>,
     pub authorization: Option<Authorization>,
+    /// The option paid: its index in the server's `accepts`.
+    pub option: Option<usize>,
     /// The operation that registered the authorization under the mandate.
     pub registered: Option<crate::chain::Included>,
     /// What the token said of the authorization right after the server's
@@ -233,12 +306,13 @@ fn header_json(resp: &reqwest::Response, name: &str) -> Result<Option<Value>> {
     Ok(Some(serde_json::from_slice(&raw).with_context(|| format!("{name}: not JSON"))?))
 }
 
-/// Why the agent account cannot pay an x402 offer, or `None` when it can. The
-/// account pays one way only: an EIP-3009 `TransferWithAuthorization` of a
-/// token this mandate pays x402 in, signed under that token's own EIP-712
-/// domain and vouched for through ERC-1271. An offer that wants anything else
-/// would have the mandate register and book an authorization the server
-/// cannot use, so it is passed over before anything is signed:
+/// What an x402 offer asks, when the agent account can pay it, or why it
+/// cannot. The account pays one way only: an EIP-3009
+/// `TransferWithAuthorization` of a token this mandate pays x402 in, signed
+/// under that token's own EIP-712 domain and vouched for through ERC-1271.
+/// An offer that wants anything else would have the mandate register and
+/// book an authorization the server cannot use, or that the mandate refuses,
+/// so it is passed over before anything is signed:
 /// - another scheme or network;
 /// - a token the mandate does not pay x402 in;
 /// - another transfer method than EIP-3009 (`extra.assetTransferMethod`);
@@ -246,38 +320,60 @@ fn header_json(resp: &reqwest::Response, name: &str) -> Result<Option<Value>> {
 ///   `extra.version`, when the offer states them, must give the token's
 ///   `DOMAIN_SEPARATOR`. Circle Gateway's batched settlement
 ///   (`GatewayWalletBatched`, its Nanopayments) is such a domain, and takes
-///   signatures of a plain key only, not a smart account's.
-fn offer_refusal(offer: &Value, network: &str, chain_id: u64, token_domains: &std::collections::HashMap<Address, B256>) -> Option<String> {
+///   signatures of a plain key only, not a smart account's;
+/// - a payee off the token's payee list, where the config gives one, or an
+///   amount that is not a whole number above 0 (#488: with the cheapest
+///   taken, such an offer would otherwise be chosen and refused on chain,
+///   and a payable one never tried).
+fn offer_terms(
+    offer: &Value,
+    network: &str,
+    chain_id: u64,
+    token_domains: &std::collections::HashMap<Address, B256>,
+    payees: &[(Address, Vec<Address>)],
+) -> Result<Terms, String> {
     if offer.get("scheme").and_then(Value::as_str) != Some("exact") {
-        return Some("not the `exact` scheme".into());
+        return Err("not the `exact` scheme".into());
     }
     if offer.get("network").and_then(Value::as_str) != Some(network) {
-        return Some(format!("not on {network}"));
+        return Err(format!("not on {network}"));
     }
     let Some(token) = offer.get("asset").and_then(Value::as_str).and_then(|s| s.parse::<Address>().ok()) else {
-        return Some("no token address".into());
+        return Err("no token address".into());
     };
     let Some(domain) = token_domains.get(&token) else {
-        return Some(format!("{token} is not a token this mandate pays x402 in"));
+        return Err(format!("{token} is not a token this mandate pays x402 in"));
     };
     let extra = offer.get("extra");
     if let Some(method) = extra.and_then(|e| e.get("assetTransferMethod")).and_then(Value::as_str) {
         if !method.trim().eq_ignore_ascii_case("eip3009") {
-            return Some(format!("transfer method {method}; this account pays by EIP-3009 only"));
+            return Err(format!("transfer method {method}; this account pays by EIP-3009 only"));
         }
     }
     let name = extra.and_then(|e| e.get("name")).and_then(Value::as_str);
     let version = extra.and_then(|e| e.get("version")).and_then(Value::as_str);
     // as a server may write it: case and spaces aside (#305)
     if name.is_some_and(|n| n.trim().eq_ignore_ascii_case("GatewayWalletBatched")) {
-        return Some("Circle Gateway's batched settlement (GatewayWalletBatched), which takes a plain key's signature, not a smart account's".into());
+        return Err("Circle Gateway's batched settlement (GatewayWalletBatched), which takes a plain key's signature, not a smart account's".into());
     }
     if let (Some(name), Some(version)) = (name, version) {
         if eip712_domain(name, version, chain_id, token) != *domain {
-            return Some(format!("its signing domain (name {name:?}, version {version:?}) is not the token's"));
+            return Err(format!("its signing domain (name {name:?}, version {version:?}) is not the token's"));
         }
     }
-    None
+    let Some(to) = offer.get("payTo").and_then(Value::as_str).and_then(|s| s.parse::<Address>().ok()) else {
+        return Err("no payee address (`payTo`)".into());
+    };
+    if let Some((_, list)) = payees.iter().find(|(t, _)| *t == token) {
+        if !list.contains(&to) {
+            return Err(format!("{to} is not on this mandate's payee list for {token}"));
+        }
+    }
+    let value = match offer.get("amount").and_then(Value::as_str).map(str::parse::<U256>) {
+        Some(Ok(value)) if !value.is_zero() => value,
+        _ => return Err(format!("its amount ({}) is not a whole number above 0", offer.get("amount").unwrap_or(&Value::Null))),
+    };
+    Ok(Terms { token, to, value })
 }
 
 /// The EIP-712 domain separator of `name`, `version`, `chain_id` and
@@ -293,10 +389,6 @@ fn eip712_domain(name: &str, version: &str, chain_id: u64, verifying_contract: A
     keccak256(&encoded)
 }
 
-fn str_field<'a>(v: &'a Value, key: &str) -> Result<&'a str> {
-    v.get(key).and_then(Value::as_str).with_context(|| format!("payment requirement without `{key}`"))
-}
-
 impl Session {
     /// The AgentPolicy module this file's permission was installed with.
     pub async fn installed_policy(&self) -> Result<Address> {
@@ -308,32 +400,37 @@ impl Session {
         Ok(Address::from_slice(&data[2..]))
     }
 
-    /// GET `url`; on `402`, pay with one of the mandate's x402 tokens and
-    /// retry. `within(token, amount)` is the caller's local guard on top of
-    /// the on-chain `maxPerOp` (`--max-amount`, or the MCP server's limits):
-    /// an error from it refuses the price before anything is registered.
-    /// Both requests go through `http`, the caller's client (its timeout, and
-    /// the MCP server's guard on addresses), and no body is read beyond
-    /// `body_cap`.
+    /// Send `request`; on `402`, pay one of the server's options with one of
+    /// the mandate's x402 tokens and send it again with the payment: the
+    /// option the caller names (`option`, its index in the server's
+    /// `accepts`), or else the cheapest the account can pay (#488).
+    /// `within(token, amount)` is the caller's local guard on top of the
+    /// on-chain `maxPerOp` (`--max-amount`, or the MCP server's limits): an
+    /// option it refuses is passed over with its error, before anything is
+    /// registered. Both requests go through `http`, the caller's client (its
+    /// timeout, and the MCP server's guard on addresses), and no body is
+    /// read beyond `body_cap`.
     pub async fn x402_fetch(
         &self,
         http: &reqwest::Client,
         body_cap: Option<usize>,
-        url: &str,
+        request: &Request,
+        option: Option<usize>,
         within: impl Fn(Address, U256) -> Result<()>,
         sponsored: bool,
     ) -> Result<Paid> {
-        let first = http.get(url).send().await.with_context(|| format!("GET {url}"))?;
+        let asked = format!("{} {}", request.method, request.url);
+        let first = request.send(http).send().await.with_context(|| asked.clone())?;
         if first.status().as_u16() != 402 {
             let status = first.status().as_u16();
-            let (body, body_cut) = body(first, body_cap).await.with_context(|| format!("GET {url}"))?;
-            return Ok(Paid { status, body, body_cut, settlement: None, authorization: None, registered: None, at_token: None });
+            let (body, body_cut) = body(first, body_cap).await.with_context(|| asked.clone())?;
+            return Ok(Paid { status, body, body_cut, settlement: None, authorization: None, option: None, registered: None, at_token: None });
         }
         // v2 carries the requirements in a header; v1 servers in the body.
         let required = match header_json(&first, "PAYMENT-REQUIRED")? {
             Some(v) => v,
             None => {
-                let (text, _) = body(first, body_cap).await.with_context(|| format!("GET {url}"))?;
+                let (text, _) = body(first, body_cap).await.with_context(|| asked.clone())?;
                 serde_json::from_str(&text).context("402 without PAYMENT-REQUIRED and without a JSON body")?
             }
         };
@@ -342,31 +439,52 @@ impl Session {
         }
         let network = format!("eip155:{}", self.dep.chain_id);
         let accepts = required.get("accepts").and_then(Value::as_array).context("402 without `accepts`")?;
-        let refusals: Vec<Option<String>> =
-            accepts.iter().map(|a| offer_refusal(a, &network, self.dep.chain_id, &self.token_domains)).collect();
-        let Some(accepted) = accepts.iter().zip(&refusals).find(|(_, why)| why.is_none()).map(|(a, _)| a.clone()) else {
-            let reasons: Vec<String> =
-                refusals.iter().flatten().enumerate().map(|(i, why)| format!("option {i}: {why}")).collect();
-            bail!("no payment option this account can pay; nothing was registered or signed ({})", reasons.join("; "));
+        // each option's terms, or why the account cannot pay it within the caller's limits
+        let payees = self.cfg.payees()?;
+        let judged: Vec<Result<Terms, String>> = accepts
+            .iter()
+            .map(|a| {
+                let terms = offer_terms(a, &network, self.dep.chain_id, &self.token_domains, &payees)?;
+                within(terms.token, terms.value).map_err(|e| format!("{e:#}"))?;
+                Ok(terms)
+            })
+            .collect();
+        let chosen = match option {
+            Some(n) => match judged.get(n) {
+                Some(Ok(_)) => n,
+                Some(Err(why)) => bail!("option {n}, the one named, cannot be paid: {why}; nothing was registered or signed"),
+                None => bail!("there is no option {n}: the server lists {} option(s), counted from 0; nothing was registered or signed", accepts.len()),
+            },
+            None => {
+                let passed = judged.iter().enumerate().filter_map(|(i, j)| j.as_ref().err().map(|why| format!("option {i}: {why}")));
+                let Some(i) = cheapest(&judged) else {
+                    bail!("no payment option this account can pay; nothing was registered or signed ({})", passed.collect::<Vec<_>>().join("; "));
+                };
+                for line in passed {
+                    eprintln!("x402:           passed over {line}");
+                }
+                i
+            }
         };
-        for why in refusals.iter().flatten() {
-            eprintln!("x402:           passed over an option: {why}");
-        }
+        let (Some(accepted), Some(Ok(Terms { token, to, value }))) = (accepts.get(chosen), judged.get(chosen)) else {
+            bail!("option {chosen}: not in the server's list");
+        };
+        let (accepted, token, to, value) = (accepted.clone(), *token, *to, *value);
+        let how = if option.is_some() { "the one named" } else { "the cheapest this account can pay within the limits given" };
+        eprintln!("x402:           option {chosen} of {}: {how}", accepts.len());
         // An offer that names no whole signing domain has none to compare with
         // the token's: the authorization is signed in the token's own, read from
         // the chain, and the line says so (#305)
         let named = |key: &str| accepted.get("extra").and_then(|e| e.get(key)).and_then(Value::as_str).is_some();
         if !(named("name") && named("version")) {
-            if let Some(domain) = str_field(&accepted, "asset").ok().and_then(|t| t.parse::<Address>().ok()).and_then(|t| self.token_domains.get(&t)) {
+            if let Some(domain) = self.token_domains.get(&token) {
                 eprintln!("x402:           the offer names no complete signing domain: the authorization is signed in the token's own ({domain})");
             }
         }
 
-        let token: Address = str_field(&accepted, "asset")?.parse()?;
-        let to: Address = str_field(&accepted, "payTo")?.parse()?;
-        let value: U256 = str_field(&accepted, "amount")?.parse().context("`amount`")?;
-        within(token, value)?;
-        let timeout = accepted.get("maxTimeoutSeconds").and_then(Value::as_u64).unwrap_or(0);
+        // as the option gives it; anything but a whole number of seconds is read as none
+        let allowed = accepted.get("maxTimeoutSeconds").cloned().unwrap_or(Value::Null);
+        let timeout = allowed.as_u64().unwrap_or(0);
         let mut nonce = [0u8; 32];
         OsRng.fill_bytes(&mut nonce);
         // Under a budget per period an authorization ends with the period it
@@ -374,6 +492,11 @@ impl Session {
         // before `validBefore`, so that is the next period's first second at most.
         if timeout > MAX_LIFETIME_SECS {
             eprintln!("x402:           the server allows {timeout} s; the authorization lives {MAX_LIFETIME_SECS} s, the most this CLI signs");
+        }
+        if timeout < MIN_LIFETIME_SECS {
+            eprintln!(
+                "x402:           the option's maxTimeoutSeconds is {allowed}: the authorization lives {MIN_LIFETIME_SECS} s, the least this CLI signs, since its registration goes first"
+            );
         }
         let mut valid_before = now().saturating_add(lifetime(timeout));
         if let Some(next) = self.period_next().await? {
@@ -432,11 +555,12 @@ impl Session {
         // among them) leaves a payment the server may not have settled
         let paying = || {
             format!(
-                "GET {url} with the payment registered in tx {}; if the server did not settle it, x402 reclaim returns it to the budget after {}",
+                "{asked} with the payment registered in tx {}; if the server did not settle it, x402 reclaim returns it to the budget after {}",
                 inc.tx, auth.valid_before
             )
         };
-        let resp = http.get(url).header("PAYMENT-SIGNATURE", header).send().await.with_context(paying)?;
+        // the same request again, its method and body as before: only the payment is added
+        let resp = request.send(http).header("PAYMENT-SIGNATURE", header).send().await.with_context(paying)?;
         let status = resp.status().as_u16();
         // a header that does not decode is no settlement: the error says what is registered (#417)
         let settlement = header_json(&resp, "PAYMENT-RESPONSE").with_context(paying)?;
@@ -464,7 +588,7 @@ impl Session {
                 }
             }
         }
-        Ok(Paid { status, body, body_cut, settlement, authorization: Some(auth), registered: Some(inc), at_token })
+        Ok(Paid { status, body, body_cut, settlement, authorization: Some(auth), option: Some(chosen), registered: Some(inc), at_token })
     }
 
     /// The agent's ERC-1271 signature for `auth`, checked on-chain the way
@@ -716,7 +840,7 @@ mod tests {
             valid_before: U256::from(1_000u64),
             nonce: B256::repeat_byte(3),
         });
-        Paid { status: 200, body: String::new(), body_cut: false, settlement, authorization, registered: None, at_token }
+        Paid { status: 200, body: String::new(), body_cut: false, settlement, authorization, option: None, registered: None, at_token }
     }
 
     /// #405, #417: the token decides; the server's header only words the line,
@@ -797,12 +921,13 @@ mod tests {
     }
 
     #[test]
-    fn a_lifetime_is_the_servers_within_two_minutes_and_an_hour() {
-        // what servers ask is signed as asked
+    fn a_lifetime_is_the_servers_within_a_minute_and_an_hour() {
+        // what servers ask is signed as asked, a minute among it (#488)
         assert_eq!(lifetime(300), 300);
+        assert_eq!(lifetime(60), 60);
         assert_eq!(lifetime(MAX_LIFETIME_SECS), MAX_LIFETIME_SECS);
         // too short for the registration to land first, or not said
-        assert_eq!(lifetime(60), MIN_LIFETIME_SECS);
+        assert_eq!(lifetime(59), MIN_LIFETIME_SECS);
         assert_eq!(lifetime(0), MIN_LIFETIME_SECS);
         // a giant one neither wraps nor panics, and keeps the budget booked an hour at most
         assert_eq!(lifetime(MAX_LIFETIME_SECS + 1), MAX_LIFETIME_SECS);

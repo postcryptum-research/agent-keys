@@ -19,6 +19,23 @@ changes the behaviour of the tagged release; the rest is gathered when the
 next release is prepared, from
 `git log --merges --first-parent v0.1.0-pre.4..master`.
 
+### Changed
+
+- `agent-signer`: `x402 fetch` and the MCP tool `pay_x402` pay the
+  cheapest of a server's options the account can pay within the caller's
+  cap, or the one named by its index in the server's list (`--option`,
+  `option`), and nothing else. Before, they took the first option the
+  account could pay, whatever its price, and stopped when the cap refused
+  it (#488). An option above the cap, to a payee off the token's payee
+  list, or of no amount is now passed over with its reason, and each line
+  names the option's index. They send the request with a method and a
+  JSON body (`--method`, `--data`, `--data-file`; `method`, `data`), the
+  same again with the payment; GET without a body as before, and
+  `pay_x402`'s reach is the same for every method. The authorization
+  lives as long as the option's `maxTimeoutSeconds` down to a minute,
+  where it was two minutes at least, so an unsettled payment can be
+  reclaimed sooner.
+
 ## 0.1.0-pre.4, 2026-12-18
 
 Tag `v0.1.0-pre.4`. Notes: [`docs/releases/v0.1.0-pre.4.md`](docs/releases/v0.1.0-pre.4.md).
