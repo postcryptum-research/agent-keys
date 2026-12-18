@@ -19,7 +19,7 @@ changes the behaviour of the tagged release; the rest is gathered when the
 next release is prepared, from
 `git log --merges --first-parent v0.1.0-pre.4..master`.
 
-## 0.1.0-pre.4, TODO(pre.4): the date of the tag (UTC)
+## 0.1.0-pre.4, 2026-12-18
 
 Tag `v0.1.0-pre.4`. Notes: [`docs/releases/v0.1.0-pre.4.md`](docs/releases/v0.1.0-pre.4.md).
 Audit: [`audits/audit7`](audits/audit7/README.md).
@@ -62,8 +62,7 @@ Audit: [`audits/audit7`](audits/audit7/README.md).
 
 Fixes of the four findings of [`audits/audit7`](audits/audit7/README.md),
 all in the tagged commit: #492 and #497 (Medium), #493 (Low), and the
-third, on what a mandate may name (TODO(pre.4): the severity as
-audits/audit7 gives it), fixed in #495.
+third, on what a mandate may name (#502, High), fixed in #495.
 
 - `contracts`, `agent-signer`, `owner app`: a mandate may not name as a
   target a validator the account has installed, under any function, nor a
@@ -78,7 +77,7 @@ audits/audit7 gives it), fixed in #495.
   0.4.13) refuses both and signs no such install. Before, only the CLI
   held the rule for the modules, and the hooks were held by nothing: a
   mandate prepared elsewhere could name them, and the phone showed its
-  rows as ordinary allow-list entries.
+  rows as ordinary allow-list entries (#502, High; fixed in #495).
 - `agent-signer`: `permission spent` and `permission review` read an
   operation from its transaction's call of the EntryPoint in either form,
   `handleOps` or `handleAggregatedOps`, and only where it hashes to the hash
@@ -385,17 +384,16 @@ Fixed in `0.1.0-pre.4`.
 
 - **2026-12-18: a finding in the rule that bounds what a mandate may name,
   not fixed in this tag (the third finding of
-  [`audits/audit7`](audits/audit7/README.md), TODO(pre.4): the severity as
-  audits/audit7 gives it; fixed in #495).** A mandate could name as a
-  target one of the account's validators, or a module's `onInstall` or
-  `onUninstall`, on its allow-list or as a venue's place or spender. Signed
-  by the owner, such a mandate would let the agent change the keys the
-  account's modules hold for it. The CLI refused the project's modules on
-  the allow-list; nothing refused the hooks, or a validator as a venue's
-  place, and no contract held either; the phone showed such an allow-list
-  row as an ordinary one, and refuses a venue's decoder its build does not
-  know. The instances of `AgentPolicy` deployed on 2026-12-18 hold the
-  rule; the ones this tag's notes name do not.
+  [`audits/audit7`](audits/audit7/README.md), #502, High; fixed in #495).**
+  A mandate could name as a target one of the account's validators, or a
+  module's `onInstall` or `onUninstall`, on its allow-list or as a venue's
+  place or spender. Signed by the owner, such a mandate would let the agent
+  change the keys the account's modules hold for it. The CLI refused the
+  project's modules on the allow-list; nothing refused the hooks, or a
+  validator as a venue's place, and no contract held either; the phone
+  showed such an allow-list row as an ordinary one, and refuses a venue's
+  decoder its build does not know. The instances of `AgentPolicy` deployed
+  on 2026-12-18 hold the rule; the ones this tag's notes name do not.
 
 ### For a user, in short
 
@@ -519,17 +517,16 @@ The first two are fixed in `0.1.0-pre.3`, the third in `0.1.0-pre.4`.
   fails.
 - **2026-12-18: a finding in the rule that bounds what a mandate may name,
   not fixed in this tag (the third finding of
-  [`audits/audit7`](audits/audit7/README.md), TODO(pre.4): the severity as
-  audits/audit7 gives it; fixed in #495).** A mandate could name as a
-  target one of the account's validators, or a module's `onInstall` or
-  `onUninstall`, on its allow-list or as a venue's place or spender. Signed
-  by the owner, such a mandate would let the agent change the keys the
-  account's modules hold for it. The CLI refused the project's modules on
-  the allow-list; nothing refused the hooks, or a validator as a venue's
-  place, and no contract held either; the phone showed such an allow-list
-  row as an ordinary one, and refuses a venue's decoder its build does not
-  know. The instances of `AgentPolicy` deployed on 2026-12-18 hold the
-  rule; the ones this tag's notes name do not.
+  [`audits/audit7`](audits/audit7/README.md), #502, High; fixed in #495).**
+  A mandate could name as a target one of the account's validators, or a
+  module's `onInstall` or `onUninstall`, on its allow-list or as a venue's
+  place or spender. Signed by the owner, such a mandate would let the agent
+  change the keys the account's modules hold for it. The CLI refused the
+  project's modules on the allow-list; nothing refused the hooks, or a
+  validator as a venue's place, and no contract held either; the phone
+  showed such an allow-list row as an ordinary one, and refuses a venue's
+  decoder its build does not know. The instances of `AgentPolicy` deployed
+  on 2026-12-18 hold the rule; the ones this tag's notes name do not.
 
 ### For a user, in short
 

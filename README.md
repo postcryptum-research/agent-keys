@@ -130,7 +130,7 @@ More, including a stolen device: [`docs/HOW_IT_WORKS.md`](docs/HOW_IT_WORKS.md).
 > ([`docs/FAQ.md`](docs/FAQ.md#is-it-audited)). agent-keys runs on test networks (Base Sepolia, Sepolia, Arc testnet) and holds no
 > real funds. A third-party audit comes before any mainnet funds; until then, use it at your own risk.
 
-**The latest release** is `v0.1.0-pre.4` (TODO(pre.4): the date of the tag, UTC), a pre-release for test
+**The latest release** is `v0.1.0-pre.4` (2026-12-18, UTC), a pre-release for test
 networks on the commit the third full internal audit covered, with the fixes of its four findings:
 [notes](docs/releases/v0.1.0-pre.4.md) · [the audit](audits/audit7/README.md) ·
 [changes since](CHANGELOG.md) · [what runs where, and how it is audited](docs/README.md#status-and-records).
