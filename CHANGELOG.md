@@ -34,10 +34,6 @@ its record is added under `audits/` when all are closed.
   rule for the modules, and the hooks were held by nothing: a mandate
   prepared elsewhere could name them, and the phone showed its rows as
   ordinary allow-list entries.
-- `contracts`: the proof of the native total over a mandate's life is now
-  also required to fail when a charge is booked short to that total
-  (`native-total-booked-short` in `scripts/kontrol-break.py`), as the
-  token total's proof was (#493).
 
 ### Changed
 
