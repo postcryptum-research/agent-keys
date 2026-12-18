@@ -179,13 +179,15 @@ tx [`0x785332105fd8085d50e542ff9f677eba964399bbc0d71333ddd71fed03e669bb`](https:
   local chain by its test; listed in the MCP Registry as
   `io.github.postcryptum-research/agent-keys` since 2026-12-11 (UTC):
   [`docs/MCP_SERVER.md`](MCP_SERVER.md).
-- Releases: `v0.1.0-pre.3` (2026-12-11) is the latest, a pre-release for
-  test networks, tagged on the commit the second full internal audit
-  covered with the fix of its one finding, re-read by the auditing side:
-  [`docs/releases/v0.1.0-pre.3.md`](releases/v0.1.0-pre.3.md),
-  [`audits/audit6`](../audits/audit6/README.md). Before it,
-  `v0.1.0-pre.2` (2026-12-08), after the first such audit. What changed
-  since the tag: [`CHANGELOG.md`](../CHANGELOG.md).
+- Releases: `v0.1.0-pre.4` (2026-12-18, UTC) is the
+  latest, a pre-release for test networks, tagged on the commit the third
+  full internal audit covered with the fixes of its four findings, re-read
+  by the auditing side:
+  [`docs/releases/v0.1.0-pre.4.md`](releases/v0.1.0-pre.4.md),
+  [`audits/audit7`](../audits/audit7/README.md). Before it,
+  `v0.1.0-pre.3` (2026-12-11), after the second such audit, and
+  `v0.1.0-pre.2` (2026-12-08), after the first. What changed since the
+  tag: [`CHANGELOG.md`](../CHANGELOG.md).
 
 ## Backends
 

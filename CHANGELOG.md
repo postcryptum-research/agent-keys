@@ -14,15 +14,55 @@ reach it and a release claims nothing about it. Its dated list is in
 
 ## Unreleased
 
-Since `v0.1.0-pre.3`. This section holds the fixes of findings and what
+Since `v0.1.0-pre.4`. This section holds the fixes of findings and what
 changes the behaviour of the tagged release; the rest is gathered when the
 next release is prepared, from
-`git log --merges --first-parent v0.1.0-pre.3..master`.
+`git log --merges --first-parent v0.1.0-pre.4..master`.
+
+## 0.1.0-pre.4, 2026-12-18
+
+Tag `v0.1.0-pre.4`. Notes: [`docs/releases/v0.1.0-pre.4.md`](docs/releases/v0.1.0-pre.4.md).
+Audit: [`audits/audit7`](audits/audit7/README.md).
+
+### For a user, in short
+
+- **A mandate can carry a total over its whole life,** beside its budget
+  per period: for the native token, a token and a token id. The policy
+  refuses a charge past it, the phone shows it before the owner approves,
+  and the command line installs, shows and counts it. It needs a policy
+  deployed on the test networks since 2026-12-17.
+- **The policy on the three test networks is a new instance,** of
+  2026-12-18. A permission on an earlier instance keeps working, held to
+  its mandate, until its owner rotates it; the rotation carries what was
+  spent, and off the instance of 2026-12-17 what each total was charged.
+  The phone signs for the new instance from the owner app 0.4.14.
+- **A mandate may not name the account's own validators, nor a module's
+  `onInstall` or `onUninstall`.** The policy and the phone's review refuse
+  both, and the command line the hooks and the project's own modules.
+- **`permission spent` no longer shows 0 for what the policy counted.** An
+  operation it cannot read, or a count carried by a rotation whose window
+  it cannot settle, is written `spent up to` the policy's own count, and
+  `--alert-at` goes by it.
+- **A mandate can be read beside what its agent did.** `permission review`
+  marks what the agent never used and can write a narrower config;
+  `permission spent` gives each budget's share spent and exits with 2 at a
+  line the owner sets, for a scheduler.
+- **`permission show` says more, and a script can go by it:** x402 for each
+  token, the units, `--check` with an exit code, and `--installed`, which
+  lists what the permission was installed with.
+- **Whether an x402 payment took place is asked of the token,** not taken
+  from the server, and a refusal that is likely the settlement's fault is
+  said to be.
+- **The binary and the account say more about themselves.**
+  `agent-signer --version` names the commit it was built from;
+  `account status` names the chain, the node that answered and the kind of
+  each key.
 
 ### Security
 
-Fixes of the findings of the internal audit that follows `v0.1.0-pre.3`;
-its record is added under `audits/` when all are closed.
+Fixes of the four findings of [`audits/audit7`](audits/audit7/README.md),
+all in the tagged commit: #492 and #497 (Medium), #493 (Low), and the
+third, on what a mandate may name (#502, High), fixed in #495.
 
 - `contracts`, `agent-signer`, `owner app`: a mandate may not name as a
   target a validator the account has installed, under any function, nor a
@@ -37,7 +77,7 @@ its record is added under `audits/` when all are closed.
   0.4.13) refuses both and signs no such install. Before, only the CLI
   held the rule for the modules, and the hooks were held by nothing: a
   mandate prepared elsewhere could name them, and the phone showed its
-  rows as ordinary allow-list entries.
+  rows as ordinary allow-list entries (#502, High; fixed in #495).
 - `agent-signer`: `permission spent` and `permission review` read an
   operation from its transaction's call of the EntryPoint in either form,
   `handleOps` or `handleAggregatedOps`, and only where it hashes to the hash
@@ -80,6 +120,87 @@ its record is added under `audits/` when all are closed.
 
 ### Changed
 
+- `contracts`: `AgentPolicy` takes a total over a mandate's life beside its
+  budget per period: one for the native budget, one for a token and one for
+  a token id (#470). The install data has a twenty-one-word form that sets
+  them, and every earlier form decodes as before. Refused at install: a
+  total without a period, the form with no total in it, a total below its
+  budget, a total of 0, a token's or an id's total without that limit, and
+  a token or an id named twice. Every charge that adds to a budget adds to
+  its total, and past the total it is refused as past the budget;
+  `x402Reclaim` returns to the total what it returns to the budget. At a
+  rotation a total starts from what the predecessor charged to the same
+  total, cut to the new one, and from zero where the predecessor kept none;
+  a carried count that reaches the new total installs a mandate that
+  refuses every charge to it. New views: `total`, `tokenTotal`, `idTotal`,
+  `totalSpentBefore` and `tokenTotalSpentBefore`. `VERSION` stays `0.1.0`
+  (house rule 9) (#473).
+- `contracts`: on Base Sepolia, Sepolia and Arc testnet the current
+  `AgentPolicy` is a new instance,
+  `0x1fCc37F0227046d939cccb04D7Fb89C1774603B4`, with its install code at
+  `0xdaf2F1FE1793A7c551F09dCe6b9731A99c90913b`, deployed on 2026-12-18 from
+  `a6315cf4c74c4d297c589c1c4ceb3a4ce9e37495`: the totals of #473 and the
+  rule of #495 on what a mandate may name. Every other contract is where
+  it was. The two instances before it hold the permissions on them to
+  their mandates as before. That of 2026-12-17,
+  `0x0cE01e5dC94cCa22db64D9c846ccfb9a5F4B35Aa`, with its install code at
+  `0xC2e068259b443bfE291453f6762F2e8A89a1a428`, is recorded as
+  `agentPolicyV16` (Base Sepolia), `agentPolicyV9` (Sepolia),
+  `agentPolicyV4` (Arc testnet) and `policyInstallV3`: it takes totals and
+  lacks that rule. That of 2026-12-03 (2026-12-04 on Arc testnet),
+  `0xA093527dD217A4BA397D611F3c3F161358fEEC9c`, is recorded as
+  `agentPolicyV15`, `agentPolicyV8` and `agentPolicyV3`: it takes no total
+  (#481, #500).
+- `agent-signer`: a config takes a total over the mandate's life:
+  `policy.total` (wei), `tokens[].total` and `tokenIds[].total` (the
+  token's smallest units). A file whose total has no `period`, is 0 or is
+  below its budget is refused at every command. With a total,
+  `permission add` and `permission rotate` write the twenty-one-word
+  install form; without one the bytes are those of before, so a file
+  without totals installs the same mandate and derives the same account.
+  Where the config sets a total and the policy its deployments file names
+  does not answer `total`, `add`, `rotate` and the account's derivation are
+  refused before anything is signed. `permission show` lists `total`,
+  `token total` and `token id total`, chain against config, and a
+  difference is a `DIFF` that counts for `--check`. `permission rotate` and
+  `add` say, with `--dry-run` too, which count each total starts from. A
+  rotation that changes the period carries nothing, as before, so its
+  totals start from zero (#478).
+- `agent-signer`: `permission review`, a new command that sends nothing. It
+  reads the agent's operations under the permission since its last install,
+  the calls inside a Safe transaction with the shape judge the mandate
+  pins, and marks each allow entry, token, payee and venue `used` (how
+  often, when last) or `UNUSED`, and a token without a payee list `OPEN`,
+  with who it went to. Each token's most in one operation and in one window
+  stands beside its cap and budget. `--out <file>` writes the config
+  without what was unused, to install in place with
+  `permission rotate --old-id <the same id>`, which keeps what was spent:
+  it writes a new file only, and only from a config that is the mandate on
+  chain; it never empties a payee list, keeps every token once the agent
+  has registered an order, keeps the totals, and writes nothing while an
+  operation was not read. `--close-payees` closes an open list to the
+  addresses paid (#462, #478).
+- `agent-signer`: `permission spent`, a new command that sends nothing:
+  each budget's share spent in the current window and each total's share
+  over the mandate's life, by the latest block's time, in whole per cent
+  (`<1%` for a share above none and below one). With
+  `--alert-at <percent>` it exits with 2 at or over the line, for a
+  scheduler that tells the owner. On a node that has dropped its old blocks
+  (EIP-4444) it reads from the blocks the node keeps, and refuses with the
+  reason where they do not reach back to the window's start (#462, #465,
+  #478, #482).
+- `agent-signer`: `permission spent` and `permission review` print the
+  bound `validUntil` sets on a mandate with a window: from now it can give
+  at most one budget in each window left until `validUntil`, the current
+  one included. `spent` adds to each budget the most it can still give,
+  which with a total is the smaller of that and what the total has left;
+  `review` says which of the two binds (#463, #478).
+- `agent-signer`: a scan of logs that meets an RPC's rate limit (JSON-RPC
+  `-32005`, HTTP 429) waits and asks for the same range again, up to eight
+  times. Before, it was taken for a limit on the range: the range was
+  halved down to 50 blocks and the scan gave up. `x402 reclaim`,
+  `permission show --installed --from-block` and `permission review` scan
+  so (#462).
 - `agent-signer`: `permission rotate` refuses an `--old-id` that is not
   installed (revoked, or never added) before the owner signs, and names
   `permission add`; it failed before at the estimate, with the account's
@@ -106,6 +227,11 @@ its record is added under `audits/` when all are closed.
   it and each read back from the chain: an entry the chain allows and the
   config does not name is a `DIFF`. The closing line of `permission show`
   (and of `mandate_show`) names the flag (#405).
+- `agent-signer`: `permission show --installed` finds the block of the
+  install by stepping back from the latest block, so it lists an install
+  through an RPC that keeps only recent state, where the install is within
+  what that RPC keeps. An older install is an error that names
+  `--from-block` (#434).
 - `agent-signer --version` prints the commit the binary was built from after
   the number: `agent-signer 0.1.0 (commit <40 characters>)`. A published
   crate takes it from its manifest, a checkout from git (with
@@ -135,11 +261,139 @@ its record is added under `audits/` when all are closed.
   noted with #417). A payment the token shows as used while the server
   reported none is said as `settled`. `pay_x402` returns the token's
   answer as `usedAtToken` (#405).
+- `agent-signer`: `permission rotate --help` says what the config's own id
+  as `--old-id` does: it replaces the permission in place, a new agent key
+  under the same id with its spent amounts carried. The behaviour is not
+  new; a test holds it now (#444).
+- `owner app`, `owner-core`: the review of a mandate whose budgets renew
+  has a row "At most in all": each budget at most N times over, N being the
+  periods left until "Valid until", counted from the phone's clock when the
+  request is opened, or from `validAfter` where that is later (#468). With
+  a total the row gives the smaller of the total and N budgets (#477).
+- `owner app`, `owner-core`: a mandate with totals is shown with a row for
+  each ("Total", "Token total", "Token id total"), and with "Totals
+  continue" where it continues a predecessor. The review refuses what the
+  policy refuses at install, an encoding that is not the one it would
+  write, and totals for a policy instance that does not take them (#477).
+- `owner app`, `owner-core`: the apps know the current policy on the three
+  test networks, the instance of 2026-12-18, which takes totals as the one
+  of 2026-12-17 did; an earlier build refuses a mandate for it, as for any
+  policy module it does not know. The instances of 2026-12-17 and
+  2026-12-03 are superseded, and the build pins each by address and code
+  hash as a known predecessor of a carry, so a rotation off either to the
+  current one is shown with its spent amounts carried ("Continues");
+  before, only the current policy was one, and such a rotation was
+  refused. A new mandate for a superseded instance is refused as before.
+  Core 0.3.15, apps 0.4.14 (#481, #500).
+- The name holders on npm and PyPI (`agent-signer` 0.0.2 on both,
+  `hw-signer` 0.0.2 on PyPI, published on 2026-12-13): the install line
+  they print names `--version <a release's number>`, without which
+  `cargo install` picks no pre-release (#442).
+
+### By pull request
+
+**The fixes of the audit's findings.** `permission spent` and
+`permission review` read `handleAggregatedOps`, and an operation they
+cannot read is never taken for no charge (#496, for #492). A count a
+rotation carried is shown in the window it is of (#498, for #497). The
+break for the native total's booking (#494, for #493). The account's
+validators and a module's install hooks refused as a mandate's targets, in
+the policy, the command line and the phone's review (#495, the third
+finding).
+
+**The policy and its proofs.** A total over a mandate's life beside its
+budget per period: the install form, the charges, the carry and the views,
+with their tests, two fuzz invariants and four proofs (#473).
+
+**The command line.** `permission show`: x402 for each token, the units and
+`--check` (#424); `--installed` (#428), its install found from recent
+blocks (#434). `--version` names the commit (#425). `account status`: the
+node that answered and where an operation's gas comes from (#426), the
+chain's name and each key's kind (#441). x402: whether a payment took
+place is asked of the token (#427); a refusal as an invalid signature is
+said to be likely the settlement's (#436), and a facilitator short of gas
+is said so (#464). An account with nothing to pay for its creation is told
+to fund it from any wallet (#440). `permission rotate` refuses a permission
+that is not installed (#452), and replaces one in place under its own id,
+now tested and in `--help` (#444). `permission review` and
+`permission spent` (#462), with the bound `validUntil` sets (#463), `<1%`
+for a share below one per cent (#465) and a node that dropped its old
+blocks (#482). Totals over a mandate's life (#478).
+
+**The phone.** "At most in all" (#468). Totals encoded and reviewed (#477).
+The policy of 2026-12-17 and the one before it as a predecessor, with core
+0.3.13 and the apps 0.4.12 (#481). The policy of 2026-12-18 and the two
+before it as predecessors, with core 0.3.15 and the apps 0.4.14 (#500).
+
+**The test networks.** The redeploy of `AgentPolicy` with totals recorded
+(#481); four mandates moved to it, and the runs under them (#485). The
+redeploy with the rule on what a mandate may name recorded (#500); eight
+mandates moved to it and a ninth added, each until 2027-03-31, and three
+transfers by CCTP into Arc testnet (#501). The runs on Arc testnet of
+2026-12-15 (#453). Three x402 payments to a service listed in Circle's
+Agent Stack marketplace (#489). A staked factory of the project's own on
+Arc testnet, its deploy script, and a first operation through it (#490).
+
+**Packaging, publishing and CI.** The published README names the version
+being published, and an upload needs its number (#420). The crates
+published as `0.1.0-pre.3`: the install lines and the pages (#421). A
+workflow that publishes a release's tag to crates.io with no stored token
+(#422), the token held by a step that builds nothing (#423), and the
+crates' entries for it set (#430). The name holders' install line names
+`--version` (#442), published as 0.0.2 (#449). `source-record` takes a
+pre-release tag as fixing no version (#472). Release tags placed by CI
+from the notes, with an entry on the Releases page (#476). The skills'
+plugin carries the release's number (#480).
+
+**Rules and pages.** House rule 9: versions are fixed at the first mainnet
+deployment only (#479); house rule 3: the audit a mainnet deployment needs
+is an external one (#483). The README: the problem said first (#431), the
+gas wallet where the page introduces its run (#432), long sections moved
+into the docs (#438), the top rewritten short (#439), tighter and accurate
+on budgets and networks (#469). The bundler first, with a recorded run
+with no gas wallet (#437). The FAQ: what the agent's chip signs (#433), how
+the contracts keep to the bundlers' validation rules (#446). What `ok` says
+on a line of `permission show --installed` (#429). The pages after the
+changes of 2026-12-12 (#447). No agent key file, and a budget in all or
+per period (#466). The agent skills' repository linked, and the example
+skill gives way to it (#467). The MCP server's page: the registry entry is
+done, and the other catalogues (#471). The record of `audit6` (#416), and
+the notes of `v0.1.0-pre.3` (#419).
+
+**The post-quantum experiment** (`experimental/hybrid/`, and the CLI's
+`hybrid-experimental` feature). In the tree and **outside what this release
+claims**: no regular build compiles it. The agent's second key in the chip
+by default (#443), replaced alone (#444), its hash-based seed sealed to two
+enclave keys (#445), with a warning for a seed sealed the earlier way
+(#447). P-384 as a second scheme (#450). SLH-DSA through Arc's own
+precompile: the check (#455), its tests under Arc's rules (#457), in the
+CLI (#458), the deploy script (#459). Its deployments and live runs
+recorded (#448, #460, #461). Its third-party sources reviewed again (#451).
+The page on what the project wants: Arc's precompile (#454), what the
+web's operators did about P-256 (#484), and Bitcoin's proposal reworked as
+Waystone, with why the experiment's bigger curve is P-384 (#491).
 
 ## 0.1.0-pre.3, 2026-12-11
 
 Tag `v0.1.0-pre.3`. Notes: [`docs/releases/v0.1.0-pre.3.md`](docs/releases/v0.1.0-pre.3.md).
 Audit: [`audits/audit6`](audits/audit6/README.md).
+
+### Known after the release
+
+Fixed in `0.1.0-pre.4`.
+
+- **2026-12-18: a finding in the rule that bounds what a mandate may name,
+  not fixed in this tag (the third finding of
+  [`audits/audit7`](audits/audit7/README.md), #502, High; fixed in #495).**
+  A mandate could name as a target one of the account's validators, or a
+  module's `onInstall` or `onUninstall`, on its allow-list or as a venue's
+  place or spender. Signed by the owner, such a mandate would let the agent
+  change the keys the account's modules hold for it. The CLI refused the
+  project's modules on the allow-list; nothing refused the hooks, or a
+  validator as a venue's place, and no contract held either; the phone
+  showed such an allow-list row as an ordinary one, and refuses a venue's
+  decoder its build does not know. The instances of `AgentPolicy` deployed
+  on 2026-12-18 hold the rule; the ones this tag's notes name do not.
 
 ### For a user, in short
 
@@ -241,7 +495,7 @@ Audit: [`audits/audit5`](audits/audit5/README.md).
 
 ### Known after the release
 
-Both are fixed in `0.1.0-pre.3`.
+The first two are fixed in `0.1.0-pre.3`, the third in `0.1.0-pre.4`.
 
 - **2026-12-10: the tag's lock files pin `serde_json` 1.0.154, for which
   advisories were published on 2026-12-06 (#402).** A JSON text built for
@@ -261,6 +515,18 @@ Both are fixed in `0.1.0-pre.3`.
   [`audits/audit5`](audits/audit5/README.md#correction-2026-12-09-a-low-found-after-the-report-and-fixed-in-397).
   On this tag, `key check` shows such a file: it signs with the key and
   fails.
+- **2026-12-18: a finding in the rule that bounds what a mandate may name,
+  not fixed in this tag (the third finding of
+  [`audits/audit7`](audits/audit7/README.md), #502, High; fixed in #495).**
+  A mandate could name as a target one of the account's validators, or a
+  module's `onInstall` or `onUninstall`, on its allow-list or as a venue's
+  place or spender. Signed by the owner, such a mandate would let the agent
+  change the keys the account's modules hold for it. The CLI refused the
+  project's modules on the allow-list; nothing refused the hooks, or a
+  validator as a venue's place, and no contract held either; the phone
+  showed such an allow-list row as an ordinary one, and refuses a venue's
+  decoder its build does not know. The instances of `AgentPolicy` deployed
+  on 2026-12-18 hold the rule; the ones this tag's notes name do not.
 
 ### For a user, in short
 
