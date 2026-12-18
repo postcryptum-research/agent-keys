@@ -3141,6 +3141,24 @@ contract AgentPermissionTest is Test {
 
     // --- the agent is never let loose on its own account ---
 
+    /// An account that answers `entrypoint()` and not `validationConfig`
+    /// cannot say which validators it holds: the install reverts
+    /// `UnreadValidators` rather than take the target for none. The venue
+    /// loop asks through the same function, so this holds it for a venue's
+    /// place and spender as well.
+    function test_policy_install_refusesAnAccountThatDoesNotAnswerForItsValidators() public {
+        EntryPointOnlyAccount mute = new EntryPointOnlyAccount(address(entryPoint));
+        address[] memory targets = new address[](1);
+        bytes4[] memory selectors = new bytes4[](1);
+        (targets[0], selectors[0]) = (address(counter), Counter.increment.selector);
+        bytes memory data = abi.encodePacked(
+            bytes32(uint256(0x5e21)),
+            abi.encode(targets, selectors, MAX_VALUE, BUDGET, expiry, new AgentPolicy.TokenCap[](0), uint48(0))
+        );
+        vm.expectRevert(AgentPolicy.UnreadValidators.selector);
+        mute.install(policy, data);
+    }
+
     /// The account itself, its EntryPoint and the policy (outside x402) are
     /// refused as allow-list targets at install, whatever the selector; the
     /// x402 entry points on the policy stay allowed.
@@ -4121,5 +4139,23 @@ contract AgentPermissionTest is Test {
         );
         vm.expectRevert(AgentPolicy.InvalidConfig.selector);
         policy.onInstall(nine);
+    }
+}
+
+/// An account stand-in that answers `entrypoint()` and nothing else: what
+/// `PolicyInstall` must refuse to read the validators of.
+contract EntryPointOnlyAccount {
+    address internal immutable ENTRY_POINT;
+
+    constructor(address entryPoint_) {
+        ENTRY_POINT = entryPoint_;
+    }
+
+    function entrypoint() external view returns (address) {
+        return ENTRY_POINT;
+    }
+
+    function install(AgentPolicy policy, bytes calldata data) external {
+        policy.onInstall(data);
     }
 }

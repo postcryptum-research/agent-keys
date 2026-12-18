@@ -793,6 +793,7 @@ which refuses the operation all the same [I].
   before the mandate, or by a new mandate
   (`test_policy_install_refusesSelfTargets`,
   `test_policy_install_refusesTheAccountsValidatorsAndModuleHooks`,
+  `test_policy_install_refusesAnAccountThatDoesNotAnswerForItsValidators`,
   `test_probe2_moduleHookPlantedInStorageIsRefusedOnEveryPath`,
   `test_probe2_installRefusesPermit2WhateverTheFunction`,
   `test_probe2_permit2PlantedInStorageIsRefusedOnEveryPath`). Permit2
