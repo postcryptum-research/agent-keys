@@ -321,7 +321,7 @@ No run of this build on a phone is recorded here yet.
 
 ### The policy of 2026-12-17 (version 0.4.12, core 0.3.13)
 
-The build knows the current `AgentPolicy`, deployed on 2026-12-17 on Base
+The build knows the `AgentPolicy` deployed on 2026-12-17 on Base
 Sepolia, Sepolia and Arc testnet at
 `0x0cE01e5dC94cCa22db64D9c846ccfb9a5F4B35Aa`
 ([`docs/DEPLOYMENTS.md`](../../docs/DEPLOYMENTS.md)), with everything the
@@ -343,8 +343,8 @@ build before it knew.
 [V] 0.4.12 with core 0.3.13 on a phone, 2026-12-17, the regular build,
 updated in place over 0.4.11 (the enrollments were kept: its keys signed
 both operations below). It approved two owner operations, each the
-rotation of a mandate off the instance of 2026-12-03 to the current
-policy:
+rotation of a mandate off the instance of 2026-12-03 to the policy of
+2026-12-17:
 
 - on Arc testnet the payments mandate, `0x61726337` → `0x61726342`, in
   three calls:
@@ -373,6 +373,31 @@ The rows of a total were not met on the phone: neither of these mandates
 has one. The whole run, with the agent's operations under the new
 mandates, is on
 [`docs/REDEPLOY.md`](../../docs/REDEPLOY.md#moving-permissions-to-the-policy-of-2026-12-17).
+
+### The policy of 2026-12-18 (version 0.4.14, core 0.3.15)
+
+The build knows the current `AgentPolicy`, deployed on 2026-12-18 on Base
+Sepolia, Sepolia and Arc testnet at
+`0x1fCc37F0227046d939cccb04D7Fb89C1774603B4`
+([`docs/DEPLOYMENTS.md`](../../docs/DEPLOYMENTS.md)), with everything the
+build before it knew.
+
+- The policy holds on chain what the review has refused since core 0.3.14
+  (#495): a mandate that names a validator of the account as a target, or
+  a module's `onInstall` or `onUninstall` on any target. The review
+  refuses such a mandate whichever policy it is for.
+- It takes totals over a mandate's life (#470), as the instance it
+  replaced did: a mandate with totals for it shows the rows of a total.
+- The instance it replaced, `0x0cE01e5dC94cCa22db64D9c846ccfb9a5F4B35Aa`,
+  is named as superseded, and a mandate for it is refused, as for every
+  superseded instance. It stays a predecessor, and so does the one before
+  it, `0xA093527dD217A4BA397D611F3c3F161358fEEC9c`: a mandate for the current
+  policy that continues an ended installation on either shows "Continues:
+  permission … on … (code hash …, the one this build knows)", so a
+  rotation off either is shown with its spent amounts carried, and one
+  that pins another code hash for it is refused (#287, #304).
+
+No run of this build is recorded here yet.
 
 ### A chain whose gas token is not ether (versions 0.4.5 to 0.4.7)
 

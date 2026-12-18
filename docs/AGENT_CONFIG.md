@@ -440,10 +440,11 @@ a_total_bounds_a_mandate_over_its_periods]`.
   file names for its `total` view, and where it does not answer, refuses
   what would install the mandate before anything is signed ("does not
   answer `total`: it predates totals (#470)"). The file's other commands
-  run. The instance deployed on 2026-12-17 on Base Sepolia, Sepolia and Arc
-  testnet, `0x0cE01e5dC94cCa22db64D9c846ccfb9a5F4B35Aa`, takes the form, and
-  the owner's phone shows a mandate with totals for it from its core 0.3.13
-  on; the instances before it do not
+  run. The instance current on Base Sepolia, Sepolia and Arc testnet since
+  2026-12-18, `0x1fCc37F0227046d939cccb04D7Fb89C1774603B4`, takes the form, as
+  the one of 2026-12-17 that it replaced did, and the owner's phone shows a
+  mandate with totals for it from its core 0.3.15 on; the instances from
+  before 2026-12-17 do not
   ([`DEPLOYMENTS.md`](DEPLOYMENTS.md)).
 - **`permission show`** lists each total beside the file's, with what was
   charged to it, and a total the two state otherwise is a `DIFF`, as a
@@ -531,11 +532,12 @@ within its period. It prints `spent amounts:  carried over from <old> (its
 installation <n> on <policy>) to <new>`, and the owner's phone shows the
 same as a "Continues" row. This takes both policies to answer for an
 ended installation: the old permission's, and the one the deployments file
-names for the new one. The current instances do (deployed on 2026-12-17),
-and so do the ones they replaced (deployed on 2026-12-03, on Arc testnet
-2026-12-04, at `0xA093527dD217A4BA397D611F3c3F161358fEEC9c`): a rotation off
-one of those to the current instance carries the spent amounts, and the
-phone shows it from its core 0.3.13 on. The instances of 2026-11-28 and
+names for the new one. The current instances do (deployed on 2026-12-18),
+and so do the two before them (deployed on 2026-12-17 at
+`0x0cE01e5dC94cCa22db64D9c846ccfb9a5F4B35Aa`, and on 2026-12-03, on Arc
+testnet 2026-12-04, at `0xA093527dD217A4BA397D611F3c3F161358fEEC9c`): a
+rotation off one of those to the current instance carries the spent
+amounts, and the phone shows it from its core 0.3.15 on. The instances of 2026-11-28 and
 earlier do not, so a rotation off one of them starts the new permission
 from zero, as before, and the line says why.
 The policy carries a count only under the same budget period, and the

@@ -86,6 +86,18 @@ tx [`0x785332105fd8085d50e542ff9f677eba964399bbc0d71333ddd71fed03e669bb`](https:
   6050000000000. No run has shown a total refusing a charge; the tests
   and proofs of #473 and #478 cover that
   ([`docs/REDEPLOY.md`](REDEPLOY.md#moving-permissions-to-the-policy-of-2026-12-17)).
+  Redeployed on 2026-12-18 on the three networks from commit
+  `a6315cf4c74c4d297c589c1c4ceb3a4ce9e37495`: the same policy with the target
+  rule of #495, under which a mandate may name neither a validator the
+  account has installed nor a module's `onInstall` or `onUninstall`, on its
+  allow-list or through a venue; 22,858 bytes as deployed, at
+  `0x1fCc37F0227046d939cccb04D7Fb89C1774603B4`. No mandate is installed on this
+  instance yet [V no event of the policy on any of the three chains, read
+  on 2026-12-18 at 07:05 UTC]: the test accounts' mandates are on the
+  instance of 2026-12-17 until their owner moves them, and the phone signs
+  such a move from the owner app 0.4.14 (core 0.3.15) on, of which no run
+  is recorded yet
+  ([`docs/REDEPLOY.md`](REDEPLOY.md#after-the-redeploy-of-2026-12-18-what-is-still-to-move)).
 - Safes — `AgentPolicy` v3 lets the agent drive a Safe its account owns
   (Olas / Jinn service Safes) and still judges the Safe transaction's
   *inner* call, or every leg of a MultiSend batch, against the mandate
