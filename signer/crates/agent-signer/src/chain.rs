@@ -2226,7 +2226,10 @@ impl Session {
         if let Some(carry) = terms.carry {
             writeln!(
                 out,
-                "      continues       the spent amounts of the permission {} on the policy {} (epoch {}), as the install names it",
+                // the install names the predecessor; the policy carries its counts per period only
+                // under the same period, and its totals under any (#487)
+                "      continues       the permission {} on the policy {} (epoch {}), as the install names it: \
+                 its spent amounts where the budget period is the same, its totals whatever the period",
                 carry.id, carry.policy, carry.epoch
             )?;
         }
