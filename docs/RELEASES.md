@@ -163,17 +163,18 @@ that would no longer package fails there.
      `crates-io` with the rules of `mcp-registry` below (it exists since 2026-12-11); and, in the
      settings of each of the three crates on crates.io, under "Trusted Publishing", a GitHub entry with
      the owner `postcryptum-research`, the repository `agent-keys`, the workflow's file name
-     `publish-crates.yml` and the environment `crates-io` (the owner's step, made on 2026-12-12). The
-     workflow has not uploaded yet: only an upload asks crates.io for the token, so the next release
-     is its first use, and a mismatch between an entry and the run stops it before anything is
-     uploaded.
+     `publish-crates.yml` and the environment `crates-io` (the owner's step, made on 2026-12-12). Its
+     first upload was `0.1.0-pre.4`, on 2026-12-18 (UTC): started by one owner, approved by the other,
+     and crates.io records each of the three as published by the workflow `[V the crates.io API, read
+     on 2026-12-18]`. A mismatch between an entry and the run stops it before anything is uploaded.
    - **By hand,** as the releases so far were: `cargo login` with a crates.io token made for the day
      (scope: publishing new versions of these three crates; revoked afterwards), then from a clean
      checkout of the tagged commit: `VERSION=<the release's number> scripts/publish-crates.sh` (the
      check), then the same with `--publish`, which refuses to run without the number. Then make the crates owned by a team of the organisation, not by one person:
    `for c in hw-signer agent-keys agent-signer; do cargo owner --add github:postcryptum-research:devs "$c"; done`
    (`cargo owner` takes one crate at a time). Published as `0.1.0-pre.1` on 2026-11-30 and as `0.1.0-pre.3`
-   on 2026-12-11 (UTC, crates.io), the second from its tag.
+   on 2026-12-11 (UTC, crates.io), the second from its tag; `0.1.0-pre.4` was published by the workflow
+   on 2026-12-18.
 2. **npm.** Create the organisations `agent-keys`, `agent-signer` and `hw-signer` on npmjs.com (free for
    public packages). Then, logged in with two-factor authentication, in each folder under
    `packaging/npm/`: `npm publish --access public` (done for `agent-signer` and `hw-signer` on 2026-11-30, UTC).
@@ -192,7 +193,8 @@ that would no longer package fails there.
    its README, and then publishes `packaging/mcp-registry/server.json` under
    `io.github.postcryptum-research/agent-keys`, signed in with the run's own identity. `agent-signer`
    `0.1.0-pre.3` is the first published version that carries the name in its README, and the registry
-   lists the server with it since 2026-12-11 (UTC).
+   lists the server with it since 2026-12-11 (UTC); with `0.1.0-pre.4` as its latest version since
+   2026-12-18, 19:43 UTC.
 4. **PyPI.** With a PyPI account (two-factor authentication) and an API token whose scope is the whole
    account (a new project cannot be named in a token before it exists), in each folder under
    `packaging/pypi/`: `uv build`, then `uv publish --token <token>` (done for `agent-signer` and `hw-signer`
