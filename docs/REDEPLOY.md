@@ -410,9 +410,9 @@ on. Each receipt was read afterwards.
 | Base Sepolia | the counter on `0xD62Dd4afD4e77cDFA6f8eaD1D2655745cF5af628` under `0x73653035` | `0xe23f696a3ab093266708729dd0d098aeb9e3c6c101b2c9e1ab25bbd19bbf0077` |
 
 Not run: a transfer by CCTP out of Arc testnet under the moved bridge
-mandate. That account's root key has changed since its creation, and for
-such an account the bridge recipe is not offered
-([`DAPPS.md`](DAPPS.md#with-a-rule-for-each-argument-deployed-for-two-contracts-and-run-on-sepolia)).
+mandate. That account's root key had changed since its creation, and for
+such an account the bridge recipe was not offered then (what decides it:
+[`DAPPS.md`](DAPPS.md#with-a-rule-for-each-argument-deployed-for-two-contracts-and-run-on-sepolia)).
 So the owner removed that mandate the same day, by `permission revoke` on
 the phone: one operation that removes permission `0x61726338` and sets the
 allowance it had given CCTP's messenger back to zero,
@@ -529,50 +529,197 @@ left on `0xA093527dD217A4BA397D611F3c3F161358fEEC9c` [V
 `usedIds(account)` there is 0 for each account on its chain, read on
 2026-12-17].
 
-### After the redeploy of 2026-12-18: what is still to move
+### Moving permissions to the policy of 2026-12-18
 
 The redeploy of 2026-12-18 (#495) replaced `AgentPolicy` alone once more,
 with its `PolicyInstall`: `0x1fCc37F0227046d939cccb04D7Fb89C1774603B4` in place
-of `0x0cE01e5dC94cCa22db64D9c846ccfb9a5F4B35Aa`. So each account again needs one
-step, `permission rotate`, and none for its root, its recovery key or the
-paymaster. **None has been made at this record.** The four mandates moved
-on 2026-12-17 are on the instance of that day, which the deployments files
-now keep under a versioned name [V read on 2026-12-18 at 07:04 UTC: for
-each permission below Kernel's `permissionConfig` names
-`0x0cE01e5dC94cCa22db64D9c846ccfb9a5F4B35Aa` as its policy, and
-`usedIds(account)` is 1 there and 0 on the current instance]:
+of `0x0cE01e5dC94cCa22db64D9c846ccfb9a5F4B35Aa`. So each account again needed
+one step, `permission rotate`, and none for its root, its recovery key or
+the paymaster, and its owner made it the same day, between 07:37 and 07:43
+UTC. Eight mandates moved. Four are those moved on 2026-12-17, off the
+instance of that day. Four had stayed on earlier instances: the first
+mandates of the accounts on Arc testnet and on Sepolia, installed with
+those accounts on 2026-11-27 and 2026-11-26 and moved by no round since [V
+the `AgentPolicySet` event of each on its instance, read on 2026-12-17],
+and the mandates of two accounts created on Base Sepolia on 2026-12-12, on
+the instance of 2026-12-03 [V their first operations,
+`0xed229edb1a4ba6f1053dbe9c247ece64c2eae635a4464d097b872b38af0f3f99` and
+`0xe8a515047348130287edcc95de58a0dff7d006036a1b6dc14c10ed6e99da2388`, each
+with the policy's `AgentPolicySet` event, read on 2026-12-18]. A ninth step
+added a mandate, for transfers by CCTP into Arc testnet. Each new mandate
+is valid until 2027-03-31 00:00 UTC (`validUntil` 1806451200), where seven
+of the old ones ended on 2026-12-31 and one on 2027-02-19. The other terms
+are the old ones, the budget period among them: a rotation that changes
+the period carries no count (#487).
 
-| Chain | Account | Permission | On |
+The CLI was built from the sources of commit
+`f10a22b12744660948b4b98809a0f4247a852a6e`: `signer`, `mobile/owner-core`
+and `contracts/deployments` as they are there. The phone's steps used the
+Android owner app 0.4.14 (core 0.3.15), the first build whose facts name
+the current policy. Each step is one operation signed by the account's
+owner key, delivered through the CLI's own `handleOps`. A rotation removes
+the old permission, installs the new one and allows it `execute`, names
+the mandate's guardian again where it had one, and on Sepolia gives the
+six venue allowances again; the added mandate is installed, allowed
+`execute` and given its venue's allowance. Every transaction succeeded,
+and `permission show --check` with each new config answers `ok` on every
+line, with exit 0 [V each receipt, its block, the calls of its operation
+and the policy's `AgentPolicySet` event, read from the chain on 2026-12-18
+at 08:52 UTC; `permission show --check` of the nine, run at 08:59 UTC].
+
+| Chain | Account | Permission | Signed | Transaction | Block, time (UTC) |
+|---|---|---|---|---|---|
+| Base Sepolia | `0xae7b1a3f214d27C55129896CD92B742C311C8BC8` | `0x61726344` → `0x61726346`, with its period and its total, its guardian named again: four calls | the owner's key, in secure hardware | `0xdd7ae5263c347f0777f893569e22ea4c0a0e1e03133e759c6de51ff2218e714b` | 73287828, 07:37:14 |
+| Base Sepolia | `0x6bB73920bA44155C76ff9c11bA53c54968b1BF6B` | `0x64656d32` → `0x64656d33`: three calls | the same key | `0x93c495d41e62f02f2e35759a9893ac0b6e4837a53f3a0f02a36d272fe30101cf` | 73287888, 07:37:26 |
+| Base Sepolia | `0x2F8bcBc474d842B69b97f6E85e13a7Cf8E0A7CB6` | `0x6b6c7331` → `0x6b6c7332`: three calls | the same key | `0x9b1ac6883f13fce87d98f4a2109ad8ffd49dd7d1982f752871f16c85c4e44222` | 73287953, 07:37:39 |
+| Base Sepolia | `0xae7b1a3f214d27C55129896CD92B742C311C8BC8` | `0x61726348` added beside `0x61726346`: CCTP into Arc testnet by rules (below), with an allowance of one budget to CCTP's messenger: three calls | the same key | `0x40c2e2713aa943adc6e42743a5889fae2ea7c981f95f8e3bfb3f9a3532ed3b92` | 73288004, 07:37:49 |
+| Base Sepolia | `0xD62Dd4afD4e77cDFA6f8eaD1D2655745cF5af628` | `0x73653036` → `0x73653037`: three calls | its owner key, in secure hardware | `0xcd2205bb1e0e93ea7a83738d4a58fde93b75c50d30fdbe17dcb18b15842bac60` | 73288308, 07:38:50 |
+| Arc testnet | `0xae7b1a3f214d27C55129896CD92B742C311C8BC8` | `0x61726342` → `0x61726345`, payments, with one budget: three calls | the phone (the Android owner app 0.4.14, core 0.3.15) | `0x04c7c8fd83834e250ad3214924b760205b7eb5b04fdfe04efd22d3cc6096940f` | 77943533, 07:41:05 |
+| Arc testnet | the same | `0x61726330` → `0x61726347`, the first mandate: three calls | the phone, the same app | `0x2971ad5e9664efba756ed422ac60cdb5bfd6b61351ff2e9a32f3a960d3098a23` | 77943622, 07:41:50 |
+| Sepolia | `0xeAb60Ce78Af6e62E268dfF4af9186b7C61c2bcEd` | `0x72637035` → `0x72637036`, six venues, its guardian named again: ten calls | the phone, the same app | `0x524f34cbc0feafd4c9f437e504b09ed8ed55ba776b2f67b147a07690907aa0f3` | 12361441, 07:42:36 |
+| Sepolia | the same | `0x636f7730` → `0x636f7732`, the first mandate: three calls | the phone, the same app | `0x399e02a8c41d6ee8b3a6d9f75da0ba778e1d1302cb7e7c1de350a6ecfdb44d4e` | 12361443, 07:43:12 |
+
+- **The counts moved with each mandate whose instance answers for them
+  (#287).** The instances of 2026-12-17 and 2026-12-03 answer for an ended
+  installation, so each of the six installs off them names its
+  predecessor: the old permission, its installation 0, and the code hash of
+  the policy that kept it. On Base Sepolia `0x61726346` started from the
+  6050000000000 wei that `0x61726344` had spent, `0x64656d33` from
+  8190200550000 wei, `0x6b6c7332` from 8190590100000 wei, and `0x73653037`
+  from 74734301200000 wei and from 4000 units of USDC
+  `0x036CbD53842c5426634e7929541eC2318f3dCF7e`. On Arc testnet
+  `0x61726345` started from 63365349405668040 wei and from 10000 units of
+  USDC, 10000 of EURC and 1000 of cirBTC; on Sepolia `0x72637036` from
+  45735465522 wei, 200000000000000 units of WETH and 1000000 of USDC [V
+  read on 2026-12-18 at each rotation's block: `configs` and `tokenLimit`
+  on the new policy, `spentBefore` and `tokenSpentBefore` on the old one].
+  Three of these mandates renew their budgets each day, and there a count
+  is carried with its day: the native counts and the USDC counts were of
+  2026-12-17, those of EURC and cirBTC of 2026-12-15, that of WETH of
+  2026-12-05, so the agent's first charge of 2026-12-18 begins that day's
+  count [V the window each count is of, in the same views; after the
+  agent's three operations on Arc testnet that day, `configs` and `period`
+  there read 65707476450000000 wei, for the window of 2026-12-18 alone].
+- **A total moved with its mandate, the first from one instance to another
+  (#470).** `0x61726344` had a total of 2000000000000000000 wei over its
+  life, of which 6050000000000 were charged. Before the owner signed, the
+  CLI said what the new mandate takes over: "totals: the native total of
+  0x61726346 carries 6050000000000 of its 2000000000000000000 from
+  0x61726344". At the rotation's block `total(account, id)` on the new
+  policy answered (2000000000000000000, 6050000000000) for `0x61726346`,
+  and `totalSpentBefore` on the instance of 2026-12-17 the same for the
+  installation that ended [V read at block 73287828]. A total has no
+  window: it arrived whole, though the count beside it was of the day
+  before.
+- **The two first mandates start from zero.** The instances they left,
+  `0xdA16ba0d5C8aC6D5599A444c1e1e3bCD6c97c0C6` on Arc testnet (2026-11-27)
+  and `0x530DD3C000b3939294072409834c4c4dd160BCd9` on Sepolia (2026-11-26),
+  are from before #287 and answer for no ended installation. The CLI said
+  so before the phone was asked: "0x61726347 starts from zero: the policy
+  0xdA16ba0d5C8aC6D5599A444c1e1e3bCD6c97c0C6 of 0x61726330 predates #287: it
+  answers for no ended installation", and the same of `0x636f7732`. The
+  67596507431250000 wei spent under `0x61726330` and the 1900060800000 wei
+  under `0x636f7730` are not counted under their successors [V `permission
+  show` of the two old permissions at 07:14 UTC, before the steps;
+  `configs` on the new policy at each rotation's block: spent 0].
+- **A guardian moves with its mandate.** Two of the eight rotations name
+  one, `0x52370eE170c0E2767B32687166791973a0dE7966`, in the same operation:
+  the first row's and the trading mandate's on Sepolia [V the
+  `setGuardian` call in each; `guardian` on the new policy].
+- **Each mandate installed under the target rule of #495.** The current
+  instance refuses, at install, a mandate that names a validator of the
+  account or a module's `onInstall` or `onUninstall`. None of the nine
+  does, and each installed [V the nine `AgentPolicySet` events of the
+  current policy].
+- **The phone signed four rotations.** Before each, the CLI printed the
+  review that core 0.3.15 gives for the operation: the new policy as
+  "AgentPolicy (verified in this build)"; for the two that carry counts, a
+  "Continues" row that names the instance of 2026-12-17 as superseded,
+  with the code hash the build knows for it,
+  `0xd71d4d32001a03d77cadbb3884419a03584b92666f6d0ff9182114665cd584a2`; the
+  row "At most in all", at 104 periods until 2027-03-31; and on Sepolia
+  the warning that the agent picks some arguments at three venues and that
+  some calls are charged to no budget. The phone answered each with a
+  signature, which the CLI checked against the account's owner key before
+  it delivered the operation [V the run's output]. What the phone's screen
+  showed was not captured in this run; the app takes its review from the
+  same core [I]. An earlier build refuses, outside its expert mode, a
+  mandate on a policy it does not know, as the current one is to it [V
+  `module_known` in `mobile/owner-core/src/review.rs`].
+
+**The mandate added for CCTP.** Permission `0x61726348` of the first
+account on Base Sepolia, beside `0x61726346`, lets the agent do one thing:
+burn USDC at CCTP's messenger for the account's own address on Arc
+testnet. Its allow-list holds the policy's own `orderRegister` and no
+function of the token; it sends no value; its gas is bounded by
+500000000000000 wei a day and 1000000000000000 wei over its life; USDC
+`0x036CbD53842c5426634e7929541eC2318f3dCF7e` by 1000000 units an
+operation, 5000000 a day and 5000000 over its life. Its one venue is
+CCTP's messenger `0x8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA` through the
+rules' decoder `0xC5135aC6A911B692173F2626dD57ff1D80d16F62`:
+`depositForBurn` with the amount charged, the destination exactly 26 (Arc
+testnet), the recipient the account, the token exactly USDC, no caller
+named for the other side, no fee, standard finality. The operation that
+installed it approved the messenger for 5000000 units, one budget [V
+`permission show --check` of its config; the token's `Approval` event in
+the transaction]. Why this account may send to its own address on Arc
+testnet, and the transfers with what each event says:
+[`CIRCLE.md`](CIRCLE.md#cctp-into-arc-testnet-2026-12-18).
+
+**The agent's operations under the new mandates**, on 2026-12-18, each
+signed by the agent's key and by no owner key. Each receipt was read
+afterwards.
+
+| Chain | What | Result | Block, time (UTC) |
 |---|---|---|---|
-| Arc testnet | `0xae7b1a3f214d27C55129896CD92B742C311C8BC8` | `0x61726342`, payments | `agentPolicyV4` |
-| Base Sepolia | the same | `0x61726344`, with a period and a total | `agentPolicyV16` |
-| Sepolia | `0xeAb60Ce78Af6e62E268dfF4af9186b7C61c2bcEd` | `0x72637035`, six venues | `agentPolicyV9` |
-| Base Sepolia | `0xD62Dd4afD4e77cDFA6f8eaD1D2655745cF5af628` | `0x73653036` | `agentPolicyV16` |
+| Base Sepolia | 1000000 units of USDC (1 USDC) burned at CCTP's messenger for the account's own address on Arc testnet, under `0x61726348`, through the rules' decoder; charged to the token's budget and to its total | `0xa46866edc1950ec1adaa0330751101a50a392b0008fa9960efde5791d1563000` | 73289860, 07:44:00 |
+| Arc testnet | its mint: the agent delivers Circle's attestation to CCTP's MessageTransmitterV2 `0xE737e5cEBEEBa77EFE34D4aa090756590b1CE275` under `0x61726345`, through a bundler, the account paying the gas in USDC; 1000000 units minted to the account | `0xb036259453ee71d63614a94a1f2292978e4f57176199cdc9daa98d1c37dc9cd8` | 77946136, 08:02:47 |
+| Base Sepolia | the second burn, the same | `0xb4f0e5cd27467007800b205f2c837ce2b019cf74c2776a8cf1e7ddeae50cc5f4` | 73296678, 08:06:44 |
+| Arc testnet | its mint, delivered the same way | `0x6eee329644ee62746d1e07deb910e5a2c5aba50b0fc55327d32ed13e8b3d0985` | 77949177, 08:28:07 |
+| Base Sepolia | the third burn, the same | `0xfcf84b44b5df305230945dfc63d641fe8e28a176730a1774b763eedcd8755a7e` | 73303194, 08:28:27 |
+| Arc testnet | its mint, delivered the same way | `0x80c0227b0e2a1a5769c243f9cec6c2f3e8aea59fe6eb63603e0b0e82b49fe2bf` | 77951749, 08:49:33 |
+| Base Sepolia | the same burn for another recipient, `0x52370eE170c0E2767B32687166791973a0dE7966` | refused by the venue's rules before anything was signed: the decoder answered `0xd5de82780000000000000000000000000000000000000000000000000000000000000002`, its `WordRefused(2)`, the third argument not being the account | none |
+| Base Sepolia | that call sent straight to the messenger, outside the rules | signed by the agent's key and refused in validation, at `handleOps`: `AA23 reverted`, inner revert `0x3e4983f60000000000000000000000000000000000000000000000000000000000000000`, Kernel's `PolicyFailed(0)`; nothing included | none |
 
-- **Until it is moved, a mandate is held by the instance it is on.** That
-  instance holds every term of the mandate and lacks the target rule of
-  #495 on chain; the CLI and the owner app refuse a mandate that breaks the
-  rule before anything is signed, on any instance
-  ([`DEPLOYMENTS.md`](DEPLOYMENTS.md)).
-- **The phone signs a move only from the owner app 0.4.14 (core 0.3.15).**
-  That is the first build whose facts name the current policy. An earlier
-  build names the instance of 2026-12-17 as current, does not know the
-  policy a move installs on, and refuses the mandate outside expert mode
-  [V `module_known` in `mobile/owner-core/src/review.rs`], so the two
-  moves the phone signed on 2026-12-17 (Arc testnet, Sepolia) wait for it.
-  No run of that build is recorded yet
-  ([`mobile/android/README.md`](../mobile/android/README.md#the-policy-of-2026-12-18-version-0414-core-0315)).
-- **The CLI takes the policy from the deployments file** its config names:
-  from this record on, those files name the current instance, and a
-  rotation installs there.
-- **The counts move with a mandate, and so does a total.** The instance of
-  2026-12-17 answers for an ended installation's counts and totals, so a
-  rotation off it carries the spent amounts, and for `0x61726344` what its
-  total was charged. It would be the first total carried from one instance
-  to another [I from the source: `_predecessor` in
-  `contracts/src/policy/PolicyInstall.sol`; no run yet].
-- Permissions that were on an earlier instance before this redeploy stay
-  where they were, as the sections above say of each.
+After the three burns the mandate's count for USDC read 3000000 of its
+budget of 5000000 and 3000000 of its total of 5000000, and CCTP's
+messenger had 2000000 units of its allowance left [V `tokenLimit`,
+`tokenTotal` and the token's `allowance`, read on 2026-12-18 at 08:58
+UTC]. The second refusal is the allow-list's: the messenger is no target
+of this mandate, whoever the recipient is. That the recipient's rule
+refuses in validation too, when an operation carries such a call past the
+CLI's question, is shown by the contracts' test of the recipe [V
+`test_recipe_cctp_whatTheRulesRefuse` in
+`contracts/test/ProtocolRecipes.t.sol`, on a fork of Base Sepolia:
+[`DAPPS.md`](DAPPS.md)], and by no live run.
+
+Not shown by these runs:
+
+- **An operation under the other seven mandates since their move.** The
+  agent ran under the bridge mandate and under the payments mandate on Arc
+  testnet.
+- **A total refusing a charge.** No total was reached: the bridge
+  mandate's stands at 3000000 of 5000000 units of USDC, the first
+  account's at 6050000000000 of 2000000000000000000 wei. That refusal is
+  covered by the tests and proofs of #473 and #478, and by no live run.
+- **The iOS owner app.** No run of it with these facts is recorded
+  ([`mobile/ios/README.md`](../mobile/ios/README.md)).
+
+Each rotation removed its predecessor, so these six accounts have no
+mandate left on an earlier instance [V `usedIds(account)` is 0 on every
+earlier instance the deployments files name, for each account on its
+chain, and each new permission's policy is the current one by Kernel's
+`permissionConfig`, read on 2026-12-18 at 08:58 UTC]. One test account is
+left as it is, by its owner's decision:
+`0xEdB645B14e2f952C5784e34949b58F0826fBc9E9` on Base Sepolia keeps its
+mandates on the instances of 2026-11-21 and 2026-10-20 [V the same read:
+`0x74727334` and `0x78347031` on `agentPolicyV9`, `0x77696e31` on
+`agentPolicyV5`]. The accounts of the experiment in `experimental/hybrid`
+and the throwaway accounts of the bundler tests were not part of these
+moves: the first have their mandates on the instance of 2026-12-03, and of
+the second, `0x51BBfc4414ce38e41193362aC4eda37CD3FD6Aed` on Arc testnet
+has one on the instance of 2026-12-17, valid until 2026-12-24 [V the same
+read, and `configs` on that instance].
 
 ## Withdrawing a module
 

@@ -91,13 +91,21 @@ tx [`0x785332105fd8085d50e542ff9f677eba964399bbc0d71333ddd71fed03e669bb`](https:
   rule of #495, under which a mandate may name neither a validator the
   account has installed nor a module's `onInstall` or `onUninstall`, on its
   allow-list or through a venue; 22,858 bytes as deployed, at
-  `0x1fCc37F0227046d939cccb04D7Fb89C1774603B4`. No mandate is installed on this
-  instance yet [V no event of the policy on any of the three chains, read
-  on 2026-12-18 at 07:05 UTC]: the test accounts' mandates are on the
-  instance of 2026-12-17 until their owner moves them, and the phone signs
-  such a move from the owner app 0.4.14 (core 0.3.15) on, of which no run
-  is recorded yet
-  ([`docs/REDEPLOY.md`](REDEPLOY.md#after-the-redeploy-of-2026-12-18-what-is-still-to-move)).
+  `0x1fCc37F0227046d939cccb04D7Fb89C1774603B4`. The same day the owner moved
+  eight mandates of the test accounts to it, each until 2027-03-31: the
+  four of the instance of 2026-12-17 and four that earlier instances still
+  held, four of the eight signed on the phone, from the owner app 0.4.14
+  (core 0.3.15). The mandate with a total kept what its total had been
+  charged, the first total carried from one instance to another
+  (tx [`0xdd7ae5263c347f0777f893569e22ea4c0a0e1e03133e759c6de51ff2218e714b`](https://sepolia.basescan.org/tx/0xdd7ae5263c347f0777f893569e22ea4c0a0e1e03133e759c6de51ff2218e714b)).
+  A ninth mandate, added on Base Sepolia, holds the agent to one kind of
+  call, a transfer of USDC by CCTP to the account's own address on Arc
+  testnet, and the agent made three, delivering each mint on Arc itself
+  ([`docs/CIRCLE.md`](CIRCLE.md#cctp-into-arc-testnet-2026-12-18)). The
+  account of the first operation,
+  `0xEdB645B14e2f952C5784e34949b58F0826fBc9E9`, is left as it is, by its
+  owner's decision: its mandates stay on the earlier instances
+  ([`docs/REDEPLOY.md`](REDEPLOY.md#moving-permissions-to-the-policy-of-2026-12-18)).
 - Safes — `AgentPolicy` v3 lets the agent drive a Safe its account owns
   (Olas / Jinn service Safes) and still judges the Safe transaction's
   *inner* call, or every leg of a MultiSend batch, against the mandate
@@ -140,9 +148,9 @@ tx [`0x785332105fd8085d50e542ff9f677eba964399bbc0d71333ddd71fed03e669bb`](https:
   contracts on Arc testnet; an account created there by the agent's own
   operation through a public bundler, paying its gas in USDC; payments in
   USDC, EURC and cirBTC to listed payees under a mandate approved on a
-  phone; a CCTP transfer out of Arc, burned and minted; an x402 payment
-  verified and settled by Circle's hosted facilitator; and, on Base
-  Sepolia, an agent's operation whose gas was paid in USDC through
+  phone; CCTP transfers out of Arc and into it, burned and minted; an x402
+  payment verified and settled by Circle's hosted facilitator; and, on
+  Base Sepolia, an agent's operation whose gas was paid in USDC through
   Circle's paymaster. Each with its transaction:
   [`docs/CIRCLE.md`](CIRCLE.md).
 - Existing agent frameworks on top — Coinbase AgentKit, Jinn, Olas and

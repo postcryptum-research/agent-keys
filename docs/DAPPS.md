@@ -409,16 +409,22 @@ finality [V `ProtocolRecipes.t.sol` `CctpRecipeTest`, on a fork of Base
 Sepolia on 2026-11-26: 50 USDC leave the account and the token's supply,
 and are charged; another recipient, another chain, a fee, a caller for the
 other side, the form with a hook and an amount over the cap are refused].
-The recipient "the account" is the same address on the other chain. A
-transfer out of Arc testnet to the account's own address on Base Sepolia,
-burned and minted, is on [`CIRCLE.md`](CIRCLE.md).
+The recipient "the account" is the same address on the other chain.
+Transfers out of Arc testnet to the account's own address on Base Sepolia,
+and three from Base Sepolia into Arc testnet, each burned and minted, are
+on [`CIRCLE.md`](CIRCLE.md#cctp-into-arc-testnet-2026-12-18).
 
-**The account's own address on another chain is the account as it was
-created, not as it is now.** An account created on the other chain from
-the same creation data starts there with the **first** root key and the
-**first** mandate for the **first** agent key, whatever was changed since
-on the chain the funds come from. After a root handover, a key rotation or
-a revoke on the source chain:
+**What stands at the account's own address on the other chain decides.**
+Two cases, and the owner reads which one holds before putting a bridge on
+a mandate: the code at the address on the destination chain, and the key
+of its root validator there.
+
+**No account there yet: the address is the account as it was created, not
+as it is now.** An account created on the other chain from the same
+creation data starts there with the **first** root key and the **first**
+mandate for the **first** agent key, whatever was changed since on the
+chain the funds come from. After a root handover, a key rotation or a
+revoke on the source chain:
 
 - the bridged funds sit under the root key of creation time, not the
   current one;
@@ -434,13 +440,29 @@ does not remove it [I, for this paragraph and the list above: read from
 what the creation data holds; no test creates a counterpart after a
 change].
 
-**So a bridge recipe is for an account as it was created.** For an account
-whose root or mandate has changed since its creation it is not offered:
-leave the bridge out of such a mandate. Its recipient on the other chain
-would be an account under the root key of creation time, with the first
-mandate live. A rule that held the recipient to another address the owner
-names was weighed and is not built
+**So towards a chain where the account does not exist, a bridge recipe is
+for an account as it was created.** For an account whose root or mandate
+has changed since its creation it is not offered: leave the bridge out of
+such a mandate. Its recipient on the other chain would be an account under
+the root key of creation time, with the first mandate live. A rule that
+held the recipient to another address the owner names was weighed and is
+not built
 ([#283](https://github.com/postcryptum-research/agent-keys/issues/283)).
+
+**The account exists there: the funds arrive in it as it is on that
+chain.** An address that holds code is not created again, so the creation
+data decides nothing any more [I: the factory deploys by CREATE2, which
+fails at an address that holds code]. The funds sit under the root key the
+account has on the destination chain, and the agent can do with them what
+the mandates installed there allow; a mandate rotated or a root handed
+over on the source chain does not move where they land. The condition is
+then the destination's root: it must be a key of the owner. Where it is,
+the recipe is offered whatever has changed on the source chain since the
+account's creation. Run so on 2026-12-18: an account on Base Sepolia whose
+mandate had been rotated since its creation sent USDC three times to its
+own address on Arc testnet, where the account has stood since 2026-11-27
+with its root on the owner's phone [V
+[`CIRCLE.md`](CIRCLE.md#cctp-into-arc-testnet-2026-12-18)].
 
 ```json
 {"selector": "0x8e0250ee", "words": [{"charged": "<USDC>"}, {"is": "<destination domain>"}, "account",
@@ -515,10 +537,11 @@ each also with what the rules refuse].
   (`0x3154Cf16ccdb4C6d922629664174b904d80F2C35`): `bridgeERC20To` with both
   tokens set, the recipient the account's own address on Base, a bound on
   the gas for the other side and no extra data; the amount charged. As
-  with CCTP above, that address on Base is the account as it was created:
-  its first root key and its first mandate, whatever changed since on
-  Ethereum [I, as for CCTP above]. The test sees the token locked in the
-  bridge on Ethereum; the mint on Base was not run.
+  with CCTP above, where no account stands at that address on Base yet, it
+  is the account as it was created: its first root key and its first
+  mandate, whatever changed since on Ethereum [I, as for CCTP above]. The
+  test sees the token locked in the bridge on Ethereum; the mint on Base
+  was not run.
 
 ```json
 {"selector": "0x540abf73", "words": [{"is": "<token here>"}, {"is": "<token on Base>"}, "account",

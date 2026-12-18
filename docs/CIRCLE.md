@@ -14,7 +14,7 @@ Test networks only: nothing here is on a mainnet, and nothing is audited
 |---|---|---|
 | **USDC** | limits per operation and per period, payee lists, and x402 payments: an EIP-3009 authorization is registered and charged by the policy before the account vouches for it | [V] x402 payments on Base Sepolia ([`STATUS.md`](STATUS.md)); on Arc testnet, 2026-11-27: 0.5 USDC to a listed payee in [`0xde0a3e9931fb731155008e1bdbe5d4d351ed3178dccf3cfd7900398565e09d99`](https://explorer.testnet.arc.io/tx/0xde0a3e9931fb731155008e1bdbe5d4d351ed3178dccf3cfd7900398565e09d99), and refused in validation: another recipient, more than the cap, an approval |
 | **USDC as gas** (Arc) | on Arc the gas token is USDC. An account pays its own gas in it, and a mandate bounds it by its native budget | [V] the first account on Arc testnet was created by the agent's own operation, its gas paid in USDC: [`0x9bf9be3f5d81203d1cf2310f40518cd55c0d649d995911a7e3851cf6574684fc`](https://explorer.testnet.arc.io/tx/0x9bf9be3f5d81203d1cf2310f40518cd55c0d649d995911a7e3851cf6574684fc) (2026-11-27) |
-| **CCTP** (V2) | `depositForBurn` by rules: the recipient is the account's own address on the other chain, the destination, the token, the fee and the finality are set, the amount is charged ([`DAPPS.md`](DAPPS.md)) | [V] Sepolia to Base Sepolia under a mandate on 2026-11-27: burn [`0xfd8b7209986aed74d7cee6a0534c3af83e6f4033a05c77fb583043ce42c35be9`](https://sepolia.etherscan.io/tx/0xfd8b7209986aed74d7cee6a0534c3af83e6f4033a05c77fb583043ce42c35be9), mint [`0xa145a77742a009b57bb24e51530d22b2c1aae0a9e65fbf40e40a5dfd46d084a5`](https://sepolia.basescan.org/tx/0xa145a77742a009b57bb24e51530d22b2c1aae0a9e65fbf40e40a5dfd46d084a5). Out of Arc testnet to Base Sepolia the same day: burn [`0xdbf8dd582909f0d8f3617125b29fb36e9142d567c94ca0b713ae61a010f80d95`](https://explorer.testnet.arc.io/tx/0xdbf8dd582909f0d8f3617125b29fb36e9142d567c94ca0b713ae61a010f80d95), attested by Circle, mint on Base Sepolia [`0x5b7e5d0e4d158877f12638f6b22443f51a9c6da4c37d1f44ee4069040b42113e`](https://sepolia.basescan.org/tx/0x5b7e5d0e4d158877f12638f6b22443f51a9c6da4c37d1f44ee4069040b42113e) (delivered by our gas wallet, as anyone may): 1 USDC at the account's own address there. The rules decoder for the messenger is deployed on Sepolia, Base Sepolia and Arc testnet ([`DEPLOYMENTS.md`](DEPLOYMENTS.md)) |
+| **CCTP** (V2) | `depositForBurn` by rules: the recipient is the account's own address on the other chain, the destination, the token, the fee and the finality are set, the amount is charged ([`DAPPS.md`](DAPPS.md)) | [V] Sepolia to Base Sepolia under a mandate on 2026-11-27: burn [`0xfd8b7209986aed74d7cee6a0534c3af83e6f4033a05c77fb583043ce42c35be9`](https://sepolia.etherscan.io/tx/0xfd8b7209986aed74d7cee6a0534c3af83e6f4033a05c77fb583043ce42c35be9), mint [`0xa145a77742a009b57bb24e51530d22b2c1aae0a9e65fbf40e40a5dfd46d084a5`](https://sepolia.basescan.org/tx/0xa145a77742a009b57bb24e51530d22b2c1aae0a9e65fbf40e40a5dfd46d084a5). Out of Arc testnet to Base Sepolia the same day: burn [`0xdbf8dd582909f0d8f3617125b29fb36e9142d567c94ca0b713ae61a010f80d95`](https://explorer.testnet.arc.io/tx/0xdbf8dd582909f0d8f3617125b29fb36e9142d567c94ca0b713ae61a010f80d95), attested by Circle, mint on Base Sepolia [`0x5b7e5d0e4d158877f12638f6b22443f51a9c6da4c37d1f44ee4069040b42113e`](https://sepolia.basescan.org/tx/0x5b7e5d0e4d158877f12638f6b22443f51a9c6da4c37d1f44ee4069040b42113e) (delivered by our gas wallet, as anyone may): 1 USDC at the account's own address there. Into Arc testnet from Base Sepolia on 2026-12-18, three times, 1 USDC each: every burn the agent's operation under a mandate, every mint delivered on Arc by the agent itself, the account paying the gas in USDC; the first, burn [`0xa46866edc1950ec1adaa0330751101a50a392b0008fa9960efde5791d1563000`](https://sepolia.basescan.org/tx/0xa46866edc1950ec1adaa0330751101a50a392b0008fa9960efde5791d1563000), mint [`0xb036259453ee71d63614a94a1f2292978e4f57176199cdc9daa98d1c37dc9cd8`](https://explorer.testnet.arc.io/tx/0xb036259453ee71d63614a94a1f2292978e4f57176199cdc9daa98d1c37dc9cd8), and the others [below](#cctp-into-arc-testnet-2026-12-18). The rules decoder for the messenger is deployed on Sepolia, Base Sepolia and Arc testnet ([`DEPLOYMENTS.md`](DEPLOYMENTS.md)) |
 | **Paymaster** (gas in USDC where gas is not USDC) | with `GAS_TOKEN_PAYMASTER` set, the agent's operations go with Circle's paymaster, which takes USDC from the account through an allowance the owner gave ([`FAQ.md`](FAQ.md)). No permit is sent: the agent's key cannot sign one, so the owner's allowance is all the paymaster can take, and the mandate's native budget is not touched | [V] Base Sepolia, 2026-11-27: the owner's approval of 5 USDC to the paymaster `0x31BE08D380A21fc740883c0BC434FcFc88740b58` in [`0x9a9a97137d7322590db081e1437880f9019757a7cabf4de27b6973a537fd7f60`](https://sepolia.basescan.org/tx/0x9a9a97137d7322590db081e1437880f9019757a7cabf4de27b6973a537fd7f60); then an agent's operation delivered by a bundler paid 0.006296 USDC for gas and no ETH: [`0x3d7ba1d1bbe8d28f836bd7836ce84ebab457075f6a2704e19faf3193576cae70`](https://sepolia.basescan.org/tx/0x3d7ba1d1bbe8d28f836bd7836ce84ebab457075f6a2704e19faf3193576cae70). For EntryPoint v0.7, which these accounts use, Circle lists its paymaster on Base and Arbitrum and their test networks. The owner's allowance is outside the mandate's limits, and an agent that sets its own fee and bundles its own operations can take it as the bundler's refund in a few operations ([`FAQ.md`](FAQ.md#do-i-need-a-bundler-or-a-gas-wallet)). The CLI's path has these manual runs and no automated test yet ([#291](https://github.com/postcryptum-research/agent-keys/issues/291)) |
 | **EURC**, **cirBTC** (Arc testnet) | a mandate's limits hold any ERC-20: a limit per operation and per period and a payee list for each. The phone names both there: EURC `0x89B50855Aa3bE2F677cD6303Cec089B5F319D72a` (6 decimals) and cirBTC `0xf0C4a4CE82A5746AbAAd9425360Ab04fbBA432BF` (8 decimals), each with the signing domain its name and version give | [V] Arc testnet, 2026-11-27: 0.5 EURC to the listed payee in [`0x25393df680297f3fe5969d2523a0d5eaedf4b4d3f5c25cf5b47de17ecd1487d1`](https://explorer.testnet.arc.io/tx/0x25393df680297f3fe5969d2523a0d5eaedf4b4d3f5c25cf5b47de17ecd1487d1), 0.00005 cirBTC in [`0xe2ffbf8c8640f2a69b35d4b822d50df2d9999db4edf1bc6cfd7f3e03db42c618`](https://explorer.testnet.arc.io/tx/0xe2ffbf8c8640f2a69b35d4b822d50df2d9999db4edf1bc6cfd7f3e03db42c618); EURC to an address that is not its payee was refused. Both again on 2026-12-15 ([below](#runs-on-arc-testnet-2026-12-15)) |
 | **x402 Facilitator Service** | Circle's hosted x402 facilitator is the seller's side of a payment: it verifies the buyer's EIP-3009 authorization and settles it through its own relayer. The account is the buyer: it registers the authorization under the mandate and vouches for it by ERC-1271 | [V] Arc testnet, 2026-11-27, with a seller of our own in the facilitator's keyless trial: the authorization of 0.01 USDC registered in [`0x1a634ce402cbeda626bd540781559cc493f85c20669ccddc90f98bd71e5247ef`](https://explorer.testnet.arc.io/tx/0x1a634ce402cbeda626bd540781559cc493f85c20669ccddc90f98bd71e5247ef); `/verify` answered valid with the account as payer; `/settle` settled it in [`0xbd8a9bdd9ae9e2fa44a1b8b82113d6e9afb8a8936b1b2de25fa5e210b5b5a987`](https://explorer.testnet.arc.io/tx/0xbd8a9bdd9ae9e2fa44a1b8b82113d6e9afb8a8936b1b2de25fa5e210b5b5a987), sent by Circle's relayer. Again on 2026-12-15 ([below](#runs-on-arc-testnet-2026-12-15)) |
@@ -40,11 +40,13 @@ instance of 2026-12-04,
 `0xA093527dD217A4BA397D611F3c3F161358fEEC9c`, are in their own sections:
 [2026-12-05](#the-policy-of-2026-12-04-on-arc-testnet-2026-12-05) and
 [2026-12-15](#runs-on-arc-testnet-2026-12-15). The instance of
-2026-12-17, `0x0cE01e5dC94cCa22db64D9c846ccfb9a5F4B35Aa`, has the payments
-mandate since that day, and a payment under it:
+2026-12-17, `0x0cE01e5dC94cCa22db64D9c846ccfb9a5F4B35Aa`, had the payments
+mandate for a day, and a payment under it:
 [2026-12-17](#the-policy-of-2026-12-17-on-arc-testnet). The instance
 current since 2026-12-18, `0x1fCc37F0227046d939cccb04D7Fb89C1774603B4`
-([`DEPLOYMENTS.md`](DEPLOYMENTS.md)), has no run recorded here yet.
+([`DEPLOYMENTS.md`](DEPLOYMENTS.md)), has it since that day, as permission
+`0x61726345`, and the agent's three deliveries of CCTP's messages under
+it: [2026-12-18](#cctp-into-arc-testnet-2026-12-18).
 
 **A payee list for USDC on Arc covers transfers, not gas.** The list holds
 the token's door: the recipient of a transfer, the spender of an approval,
@@ -62,26 +64,58 @@ same addresses and it is created from the same keys and first mandate, or
 from the same owner key alone with `ownerKeyOnly`
 ([`AGENT_CONFIG.md`](AGENT_CONFIG.md)) [V: the first Arc account has the address
 `0xae7b1a3f214d27C55129896CD92B742C311C8BC8` on Arc testnet and on Base
-Sepolia, where it was created on 2026-11-27]. That address is the account
-as it was created, not as it is now: an account created on the other chain
-from the same creation data starts there with the **first** root key and
-the **first** mandate for the **first** agent key, whatever was changed
-since on the chain the funds come from. After a root handover, a key
-rotation or a revoke on the source chain, the bridged funds sit under the
-root key of creation time, and the first mandate is live there with fresh
-budgets: the first agent key alone can deploy the account there and act in
-it. The loss is bounded by what the source chain's token limit lets the
-agent bridge in a period [I, for the creation-time root and first mandate:
-read from what the creation data holds; no test creates a counterpart
-after a change]. So a bridge recipe is for an account as it was created;
-for an account whose root or mandate has changed since its creation it is
-not offered
-([#283](https://github.com/postcryptum-research/agent-keys/issues/283);
-[`DAPPS.md`](DAPPS.md#with-a-rule-for-each-argument-deployed-for-two-contracts-and-run-on-sepolia)).
-The account below had its root handed to a phone after it was created, so
-it is such a case: the run was made before this was settled, and it stays
-here as the record of what the mandate holds, not as a recipe to repeat on
-an account that has changed.
+Sepolia, where it was created on 2026-11-27]. Whether an account may be
+given a bridge recipe depends on what stands at that address on the
+destination chain: whether the account exists there, and whose root it
+has.
+
+- **No account there yet.** Then the address is the account as it was
+  created, not as it is now. An account created on the other chain from
+  the same creation data starts there with the **first** root key and the
+  **first** mandate for the **first** agent key, whatever was changed
+  since on the chain the funds come from. After a root handover, a key
+  rotation or a revoke on the source chain, the bridged funds sit under
+  the root key of creation time, and the first mandate is live there with
+  fresh budgets: the first agent key alone can deploy the account there
+  and act in it. The loss is bounded by what the source chain's token
+  limit lets the agent bridge in a period [I, for the creation-time root
+  and first mandate: read from what the creation data holds; no test
+  creates a counterpart after a change]. So towards a chain where the
+  account does not exist, a bridge recipe is for an account as it was
+  created; for an account whose root or mandate has changed since its
+  creation it is not offered
+  ([#283](https://github.com/postcryptum-research/agent-keys/issues/283);
+  [`DAPPS.md`](DAPPS.md#with-a-rule-for-each-argument-deployed-for-two-contracts-and-run-on-sepolia)).
+- **The account exists there.** An address that holds code is not created
+  again, so the creation data decides nothing any more: the funds arrive in
+  the account as it is on that chain, under the root key it has there, and
+  the agent can do with them what the mandates installed there allow. What
+  was changed since on the chain the funds come from, a mandate rotated or
+  the root handed over, does not move where they land. The condition is
+  the destination's root: it must be a key of the owner. The owner checks
+  it before giving the recipe, by the account's code and its root
+  validator's key on the destination chain [I that an address with code
+  cannot be created anew: the factory deploys by CREATE2, which fails at
+  an address that holds code; V for the transfers of 2026-12-18,
+  [below](#cctp-into-arc-testnet-2026-12-18)].
+
+The transfers between Arc testnet and Base Sepolia on this page each went
+to an account that existed. Out of Arc testnet, the burns of 2026-11-27
+(19:22:12 UTC) and of 2026-11-28 went to the counterpart on Base Sepolia,
+created at 18:17:01 UTC on 2026-11-27 under the owner key of its creation,
+which is its root still [V
+[`0x9a9a97137d7322590db081e1437880f9019757a7cabf4de27b6973a537fd7f60`](https://sepolia.basescan.org/tx/0x9a9a97137d7322590db081e1437880f9019757a7cabf4de27b6973a537fd7f60),
+whose data holds that key, and the first burn, each with its block's time;
+the root validator's key for the account on Base Sepolia, read on
+2026-12-18]. Into Arc testnet on 2026-12-18, the sender was that
+counterpart, whose mandate has been rotated since its creation, and the
+recipient the account below, which has existed since 2026-11-27 with its
+root on the owner's phone. The transfer of the trading account from
+Sepolia to Base Sepolia, in the table above, is the other case: no account
+stands at its address there, and the 5 USDC wait at it [V no code at the
+address and 5000000 units of USDC, read on 2026-12-18]. What that means
+for them is in
+[`DAPPS.md`](DAPPS.md#on-a-chain-the-runs-on-sepolia-of-2026-11-27).
 
 ## The account these runs used on Arc testnet
 
@@ -151,12 +185,16 @@ the account paying its gas in USDC. Each receipt was read afterwards.
 | The owner removes the bridge mandate (`0x61726338`) and takes back the allowance it gave CCTP's messenger | [`0x5dae3b4cb395c168e4bfd248f40372ef8f80e8d340e3adc34283fa648a2f212d`](https://explorer.testnet.arc.io/tx/0x5dae3b4cb395c168e4bfd248f40372ef8f80e8d340e3adc34283fa648a2f212d) |
 
 No transfer by CCTP was made under the moved bridge mandate. The account's
-root key has changed since its creation, and for such an account the
-bridge recipe is not offered (above, and
+root key had changed since its creation, and for such an account the
+bridge recipe was not offered then (what decides it is above, and in
 [`DAPPS.md`](DAPPS.md#with-a-rule-for-each-argument-deployed-for-two-contracts-and-run-on-sepolia)).
 So the owner removed the mandate, in the last row above: since then the
-account on Arc testnet has the payments mandate alone, and CCTP's messenger
-has no allowance from it [V read on 2026-12-05].
+account on Arc testnet has no bridge mandate, and CCTP's messenger has no
+allowance from it [V read on 2026-12-05, and again on 2026-12-18]. Beside
+the payments mandate it kept the first mandate of its creation,
+`0x61726330`, the demo counter alone, which stayed on the policy of
+2026-11-27 until 2026-12-18
+([`REDEPLOY.md`](REDEPLOY.md#moving-permissions-to-the-policy-of-2026-12-18)).
 
 ## The hybrid experiment on Arc testnet, 2026-12-07
 
@@ -243,7 +281,9 @@ paying its gas in USDC. Each receipt was read afterwards, the same day.
 | The agent's transfer of 1 unit of USDC to `0x000000000000000000000000000000000000dEaD`, which the payee list does not hold, is refused in validation: the bundler's simulation answered `AA23` with Kernel's `PolicyFailed(0)`. Nothing was sent | none |
 
 This mandate has no total over its life: the first one with a total is on
-Base Sepolia (`REDEPLOY.md`, the same section).
+Base Sepolia (`REDEPLOY.md`, the same section). On 2026-12-18 it moved to
+the instance deployed that day, as `0x61726345`
+([below](#cctp-into-arc-testnet-2026-12-18)).
 
 ## A service listed in Circle's Agent Stack marketplace, 2026-12-17
 
@@ -268,7 +308,10 @@ delivered by our gas wallet, the account paying its gas. The transactions
 are of 21:50 UTC; each receipt and each token transfer was read
 afterwards, the same day, and the token answers `authorizationState` true
 for each of the three authorizations. After them the mandate's count for
-USDC stood at 4000 of 1000000 (1000 before the run).
+USDC stood at 4000 of 1000000 (1000 before the run). On 2026-12-18 the
+mandate moved to the policy instance of that day as `0x73653037`, with
+that count
+([`REDEPLOY.md`](REDEPLOY.md#moving-permissions-to-the-policy-of-2026-12-18)).
 
 | Step | Transaction |
 |---|---|
@@ -299,11 +342,81 @@ USDC stood at 4000 of 1000000 (1000 before the run).
 - **One seller.** Every listing on a test network that a smart account can
   pay is this one service.
 
+## CCTP into Arc testnet, 2026-12-18
+
+[V] Three transfers of 1 USDC from Base Sepolia into Arc testnet, between
+the two instances of the account
+`0xae7b1a3f214d27C55129896CD92B742C311C8BC8`, on the policy instance
+deployed that day ([`DEPLOYMENTS.md`](DEPLOYMENTS.md)). Both sides of each
+transfer are the agent's own operations, each under a mandate. The burn on
+Base Sepolia runs under a bridge mandate added that day; our gas wallet
+delivered it and the account paid its gas. The mint on Arc testnet runs
+under the payments mandate, whose allow-list holds `receiveMessage` at
+CCTP's MessageTransmitterV2
+`0xE737e5cEBEEBa77EFE34D4aa090756590b1CE275`; it went through a bundler,
+the account paying its gas in USDC, with no gas wallet of ours and no
+owner key in its path. The CLI was built from the sources of commit
+`f10a22b12744660948b4b98809a0f4247a852a6e`. The owner approved the Arc
+account's two steps on the phone (the Android owner app 0.4.14, core
+0.3.15) and signed the counterpart's two with its owner key there. Each
+receipt and each event named below was read afterwards, the same day;
+each block and time is in
+[`REDEPLOY.md`](REDEPLOY.md#moving-permissions-to-the-policy-of-2026-12-18).
+
+| Step | Transaction |
+|---|---|
+| On Arc testnet the payments mandate moves to the instance of that day (permission `0x61726342` removed, `0x61726345` installed), its counts carried, valid until 2027-03-31 00:00 UTC | [`0x04c7c8fd83834e250ad3214924b760205b7eb5b04fdfe04efd22d3cc6096940f`](https://explorer.testnet.arc.io/tx/0x04c7c8fd83834e250ad3214924b760205b7eb5b04fdfe04efd22d3cc6096940f) |
+| The account's first mandate there, the demo counter alone, moves too (`0x61726330` removed, `0x61726347` installed) | [`0x2971ad5e9664efba756ed422ac60cdb5bfd6b61351ff2e9a32f3a960d3098a23`](https://explorer.testnet.arc.io/tx/0x2971ad5e9664efba756ed422ac60cdb5bfd6b61351ff2e9a32f3a960d3098a23) |
+| On Base Sepolia the counterpart's own mandate moves (`0x61726344` removed, `0x61726346` installed), its count, its total and its guardian carried | [`0xdd7ae5263c347f0777f893569e22ea4c0a0e1e03133e759c6de51ff2218e714b`](https://sepolia.basescan.org/tx/0xdd7ae5263c347f0777f893569e22ea4c0a0e1e03133e759c6de51ff2218e714b) |
+| A bridge mandate is added beside it, `0x61726348`: `depositForBurn` at CCTP's messenger by rules, the destination exactly 26 (Arc testnet), the recipient the account, the token USDC, no caller named for the other side, no fee, standard finality; 1 USDC an operation, 5 a day and 5 over the mandate's life; and an allowance of 5 USDC to the messenger | [`0x40c2e2713aa943adc6e42743a5889fae2ea7c981f95f8e3bfb3f9a3532ed3b92`](https://sepolia.basescan.org/tx/0x40c2e2713aa943adc6e42743a5889fae2ea7c981f95f8e3bfb3f9a3532ed3b92) |
+| The agent burns 1 USDC under `0x61726348`. The messenger's event names the account as depositor and as recipient, destination 26, no fee, finality 2000 | [`0xa46866edc1950ec1adaa0330751101a50a392b0008fa9960efde5791d1563000`](https://sepolia.basescan.org/tx/0xa46866edc1950ec1adaa0330751101a50a392b0008fa9960efde5791d1563000) |
+| Circle attests it, and the agent delivers the message and the attestation on Arc testnet under `0x61726345`, 18 minutes 47 seconds after the burn. The transmitter's event names the account as the caller and source domain 6; 1 USDC is minted to the account, no fee taken | [`0xb036259453ee71d63614a94a1f2292978e4f57176199cdc9daa98d1c37dc9cd8`](https://explorer.testnet.arc.io/tx/0xb036259453ee71d63614a94a1f2292978e4f57176199cdc9daa98d1c37dc9cd8) |
+| The second burn, the same | [`0xb4f0e5cd27467007800b205f2c837ce2b019cf74c2776a8cf1e7ddeae50cc5f4`](https://sepolia.basescan.org/tx/0xb4f0e5cd27467007800b205f2c837ce2b019cf74c2776a8cf1e7ddeae50cc5f4) |
+| Its mint, delivered the same way, 21 minutes 23 seconds after | [`0x6eee329644ee62746d1e07deb910e5a2c5aba50b0fc55327d32ed13e8b3d0985`](https://explorer.testnet.arc.io/tx/0x6eee329644ee62746d1e07deb910e5a2c5aba50b0fc55327d32ed13e8b3d0985) |
+| The third burn, the same | [`0xfcf84b44b5df305230945dfc63d641fe8e28a176730a1774b763eedcd8755a7e`](https://sepolia.basescan.org/tx/0xfcf84b44b5df305230945dfc63d641fe8e28a176730a1774b763eedcd8755a7e) |
+| Its mint, delivered the same way, 21 minutes 6 seconds after | [`0x80c0227b0e2a1a5769c243f9cec6c2f3e8aea59fe6eb63603e0b0e82b49fe2bf`](https://explorer.testnet.arc.io/tx/0x80c0227b0e2a1a5769c243f9cec6c2f3e8aea59fe6eb63603e0b0e82b49fe2bf) |
+| The same burn for another recipient, `0x52370eE170c0E2767B32687166791973a0dE7966`, is refused by the venue's decoder, which the CLI asks before the operation is signed: `WordRefused(2)`, `0xd5de82780000000000000000000000000000000000000000000000000000000000000002`. Nothing was signed or sent | none |
+| That call sent straight to the messenger, outside the rules, is signed by the agent's key and refused in validation, at `handleOps`: `AA23` with Kernel's `PolicyFailed(0)`, `0x3e4983f60000000000000000000000000000000000000000000000000000000000000000`. Nothing was included | none |
+
+After the three, the bridge mandate had charged 3000000 units of USDC to
+its budget of the day and 3000000 to its total, of 5000000 each; the
+account held 18093704 units on Base Sepolia, 3000000 fewer than before;
+and the three mints had cost it 0.0085, 0.0080 and 0.0080 USDC of gas on
+Arc testnet [V `tokenLimit` and `tokenTotal` on the policy and the token's
+balance, read at 08:58 UTC, the balance also at 07:22 UTC; `actualGasCost`
+in each mint's `UserOperationEvent`].
+
+**Why this account may send to its own address on Arc.** The sender's
+mandate has been rotated since its creation, and towards a chain where the
+account did not exist the rule above would refuse it the recipe. On Arc
+testnet the account exists: the address holds its code, and its root
+validator holds the key of the owner's phone, the one that signed the two
+steps above [V the code at the address and `accountId()`, `rootValidator()`
+and the key that validator holds for the account, read at 08:58 UTC; the
+handover to that key is
+[`0x4c413b8fd76ea601799182f3b6c808cc1aa8142352123806ffbdaa3b830f7a81`](https://explorer.testnet.arc.io/tx/0x4c413b8fd76ea601799182f3b6c808cc1aa8142352123806ffbdaa3b830f7a81)].
+So the USDC arrived under the owner's root, in an account where the agent
+is held by the mandates installed there: under payments, 1 USDC an
+operation and 5 a day to the listed payees, inside one budget of 7 USDC a
+day with the gas.
+
+**What the run does not show.**
+
+- **The recipient's rule refusing in validation.** The CLI asks the
+  decoder first, so the operation for another recipient was never signed.
+  The refusal that reached validation is the allow-list's: the messenger is
+  no target of the bridge mandate, whoever the recipient is. That the
+  policy asks the same decoder in validation is shown by the contracts'
+  test of the recipe ([`DAPPS.md`](DAPPS.md)), and by no live run.
+- **Circle's timing beyond these three.** Each mint followed its burn by
+  19 to 22 minutes, at standard finality.
+- **One pair of accounts, small amounts,** and a total that was not
+  reached.
+
 ## Could be added
 
 | Product | How it would fit | What it takes |
 |---|---|---|
-| **CCTP into Arc** | the same rules with Arc as the destination | a sender account whose own address exists on Arc: the Arc account's counterpart on Sepolia or Base Sepolia |
 | **Gateway** | a balance of USDC, EURC or cirBTC spendable on many chains. Depositing and withdrawing are calls with a rule for each argument, as they are. Spending is a signed transfer intent, and Gateway's documentation says it validates a smart account's signature directly | for spending: a decoder that reads an intent and registers it, as for an order, so that the account vouches only for intents inside the mandate; a CLI command; the phone's wording. A new contract. Not started |
 | **USYC** | its Teller has `deposit(assets, receiver)` and `redeem(shares, receiver, account)`: the rules already shown for ERC-4626 vaults ([`DAPPS.md`](DAPPS.md)) | the issuer's permission for the account's address, on the test network too [V: a deposit simulated from the Arc account on 2026-11-27 reverts with `NotPermissioned`]. The fund is for qualified investors outside the United States |
 | **StableFX** | USDC against EURC on Arc: a venue with a decoder of its own, like an order book's. What a taker signs is a Permit2 transfer with the trade as its witness (the two tokens, both amounts, the fee, the deadline, the recipient): each a field a decoder can hold | admission (it is a permissioned platform for vetted institutions), and a change on Circle's side: its [technical guide](https://developers.circle.com/stablefx/concepts/technical-guide) says "Trade and funding signatures must come from an externally owned account (EOA). Smart contract wallets (EIP-1271) are not supported" [V read 2026-12-17]. The code behind its escrow on Arc testnet ([`0xd68256f4D69C6BbEcB873D8588AE0Dc6B8E22E10`](https://explorer.testnet.arc.io/address/0xd68256f4D69C6BbEcB873D8588AE0Dc6B8E22E10), a proxy to [`0xa9fF42a8Bd70E73012AE4777Ad0d192F72021958`](https://explorer.testnet.arc.io/address/0xa9fF42a8Bd70E73012AE4777Ad0d192F72021958)) holds no `isValidSignature` selector, while Permit2 there does [V the code of both, read 2026-12-17]. So an agent-keys account cannot be a taker until that changes, and nothing is built before it |
@@ -326,7 +439,8 @@ Circle Contracts and Circle Mint.
 ## What this page does not show
 
 - **No mainnet and no audit.** Every address above is on a test network.
-- **One run of each.** The transactions are single runs with small amounts.
+- **One run of each, three of CCTP into Arc.** The transactions are single
+  runs with small amounts.
 - **Circle's side is read, not tested by us beyond what is stated.** Where
   a row cites Circle's documentation, the claim is theirs [I] until a run
   here confirms it.

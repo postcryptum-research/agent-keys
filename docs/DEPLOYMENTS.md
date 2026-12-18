@@ -27,15 +27,25 @@ spent amounts. Four mandates of the test accounts were moved to the
 instance of 2026-12-17 on that day, and one of them was then rotated into
 the first mandate with a total
 ([`REDEPLOY.md`](REDEPLOY.md#moving-permissions-to-the-policy-of-2026-12-17)).
-**They are still on that instance,** now `agentPolicyV16` on Base Sepolia,
-`agentPolicyV9` on Sepolia and `agentPolicyV4` on Arc testnet, and no
-mandate is installed on the current one yet [V no event of the current
-policy on any of the three chains, and `usedIds(account)` there 0 for each
-of the four accounts, read on 2026-12-18 between 07:04 and 07:05 UTC].
-Moving them is their owner's step, and the phone signs such a move only
-from the owner app 0.4.14 (core 0.3.15), the first build that names the
-current policy
-([`REDEPLOY.md`](REDEPLOY.md#after-the-redeploy-of-2026-12-18-what-is-still-to-move)).
+**On 2026-12-18 their owner moved them to the current instance,** and with
+them four mandates that earlier instances still held, each until
+2027-03-31 00:00 UTC, and added a ninth there. Six test accounts now have
+every mandate on the current instance:
+`0xae7b1a3f214d27C55129896CD92B742C311C8BC8` on Arc testnet and on Base
+Sepolia, `0xeAb60Ce78Af6e62E268dfF4af9186b7C61c2bcEd` on Sepolia, and
+`0xD62Dd4afD4e77cDFA6f8eaD1D2655745cF5af628`,
+`0x6bB73920bA44155C76ff9c11bA53c54968b1BF6B` and
+`0x2F8bcBc474d842B69b97f6E85e13a7Cf8E0A7CB6` on Base Sepolia [V Kernel's
+`permissionConfig` names the current policy for each of their nine
+permissions, and `usedIds(account)` is 0 on every earlier instance, read
+on 2026-12-18 at 08:58 UTC]. The phone signed its four moves from the
+owner app 0.4.14 (core 0.3.15), the first build that names the current
+policy. One test account is left as it is, by its owner's decision:
+`0xEdB645B14e2f952C5784e34949b58F0826fBc9E9` on Base Sepolia keeps its
+mandates on the earlier instances `agentPolicyV9` and `agentPolicyV5`
+there. The accounts of the experiment in `experimental/hybrid` were not
+moved either: their mandates are on the instance of 2026-12-03
+([`REDEPLOY.md`](REDEPLOY.md#moving-permissions-to-the-policy-of-2026-12-18)).
 
 **The current `AgentPolicy`** was deployed on 2026-12-18 on Base Sepolia,
 Sepolia and Arc testnet, from commit
