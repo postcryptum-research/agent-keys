@@ -5,6 +5,7 @@ import {Test} from "forge-std/Test.sol";
 import {TradingTest} from "./Trading.t.sol";
 import {MockToken} from "./AgentPermission.t.sol";
 import {AgentPolicy} from "../src/AgentPolicy.sol";
+import {P256Validator} from "../src/P256Validator.sol";
 import {CallRulesDecoder} from "../src/venues/CallRulesDecoder.sol";
 import {Kernel} from "kernel/src/Kernel.sol";
 import {PackedUserOperation} from "kernel/src/interfaces/PackedUserOperation.sol";
@@ -649,6 +650,53 @@ contract CallRulesTradingTest is TradingTest {
         bytes memory limited = abi.encodeWithSelector(PoolRules.WITHDRAW, address(usd), uint256(0), acct);
         _send(_batch(_legsWith(config, address(pool), limited)));
         assertEq(_usdSpent(), 0);
+    }
+
+    // --- the target rule by the venue path (#486, the third finding) ---
+
+    /// A venue that is a validator the account has installed is refused at
+    /// install, as the allow-list refuses it: a decoder's word would name the
+    /// validator's functions. The root validator as the venue, and as the
+    /// spender; a validator the account never installed passes, the control.
+    function test_poolRules_theAccountsValidatorIsNeverAVenue() public {
+        _world();
+        CallRulesDecoder.Function[] memory fs = new CallRulesDecoder.Function[](1);
+        fs[0] = _any(PoolStandIn.claim.selector, 0);
+        bytes memory config = abi.encode(CallRulesDecoder.Config(fs));
+        pool = new PoolStandIn();
+        CallRulesDecoder atRoot = new CallRulesDecoder(address(rootValidator), address(pool));
+        AgentPolicy.Venue[] memory v = new AgentPolicy.Venue[](1);
+        v[0] = AgentPolicy.Venue(address(atRoot), address(atRoot).codehash, keccak256(config));
+        _refusedInstall(_params(DAY, v));
+        CallRulesDecoder spendsAtRoot = new CallRulesDecoder(address(pool), address(rootValidator));
+        v[0] = AgentPolicy.Venue(address(spendsAtRoot), address(spendsAtRoot).codehash, keccak256(config));
+        _refusedInstall(_params(DAY, v));
+        P256Validator stranger = new P256Validator();
+        CallRulesDecoder atStranger = new CallRulesDecoder(address(stranger), address(pool));
+        v[0] = AgentPolicy.Venue(address(atStranger), address(atStranger).codehash, keccak256(config));
+        _install(TRD_ID, _params(DAY, v));
+    }
+
+    /// A decoder's word never admits a module's `onInstall` or `onUninstall`,
+    /// whatever the venue: validation refuses the judged call by its
+    /// selector, as the allow-list may not name them on any target.
+    function test_poolRules_neverAModulesInstallHook() public {
+        _world();
+        pool = new PoolStandIn();
+        rules = new CallRulesDecoder(address(pool), address(pool));
+        bytes4[2] memory hooks = [bytes4(keccak256("onInstall(bytes)")), bytes4(keccak256("onUninstall(bytes)"))];
+        CallRulesDecoder.Function[] memory fs = new CallRulesDecoder.Function[](3);
+        // `hook(bytes)` with empty bytes: the offset word and the length word
+        fs[0] = _any(hooks[0], 2);
+        fs[1] = _any(hooks[1], 2);
+        fs[2] = _any(PoolStandIn.claim.selector, 0);
+        bytes memory config = abi.encode(CallRulesDecoder.Config(fs));
+        _withConfig(rules, config);
+        // the plain call passes: the control
+        _send(_batch(_legsWith(config, address(pool), abi.encodeWithSelector(PoolStandIn.claim.selector))));
+        for (uint256 i; i < 2; i++) {
+            _expectRefused(_batch(_legsWith(config, address(pool), abi.encodeWithSelector(hooks[i], bytes("")))));
+        }
     }
 }
 

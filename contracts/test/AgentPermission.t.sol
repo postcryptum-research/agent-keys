@@ -3634,6 +3634,12 @@ contract AgentPermissionTest is Test {
         return address(entryPoint);
     }
 
+    /// Kernel's `validationConfig`, as `PolicyInstall` reads it for the
+    /// account's validators: this stand-in holds none.
+    function validationConfig(bytes21) external pure returns (uint32, address) {
+        return (0, address(0));
+    }
+
     /// An account that does not name its EntryPoint gets no mandate: the
     /// policy could not keep that EntryPoint out of the allow-list.
     function test_install_refusedWithoutAnEntryPoint() public {

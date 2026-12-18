@@ -26,14 +26,18 @@ its record is added under `audits/` when all are closed.
 
 - `contracts`, `agent-signer`, `owner app`: a mandate may not name as a
   target a validator the account has installed, under any function, nor a
-  module's `onInstall` or `onUninstall` on any target. `AgentPolicy`
-  refuses both at install, reading the account's validators from it, and
-  the hooks again in validation; the CLI refuses the hooks before anything
-  is signed, as it refused the project's modules already; the owner app
-  refuses both and signs no such install. Before, only the CLI held the
-  rule for the modules, and the hooks were held by nothing: a mandate
-  prepared elsewhere could name them, and the phone showed its rows as
-  ordinary allow-list entries.
+  module's `onInstall` or `onUninstall` on any target; nor may a venue's
+  decoder open either, so a venue whose place or spender is one of the
+  account's validators is refused at install, and a judged call of a hook
+  in validation. `AgentPolicy` refuses both at install, reading the
+  account's validators from it (an account that does not answer the read
+  reverts the install, `UnreadValidators`), and the hooks again in
+  validation; the CLI refuses the hooks before anything is signed, as it
+  refused the project's modules already; the owner app (core 0.3.14, apps
+  0.4.13) refuses both and signs no such install. Before, only the CLI
+  held the rule for the modules, and the hooks were held by nothing: a
+  mandate prepared elsewhere could name them, and the phone showed its
+  rows as ordinary allow-list entries.
 
 ### Changed
 

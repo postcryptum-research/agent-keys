@@ -41,6 +41,8 @@ import {
     ERC6909_APPROVE,
     ERC6909_TRANSFER,
     ERC6909_TRANSFER_FROM,
+    MODULE_ON_INSTALL,
+    MODULE_ON_UNINSTALL,
     PERMIT2,
     PolicyRules
 } from "./policy/PolicyRules.sol";
@@ -309,6 +311,8 @@ contract AgentPolicy is IPolicy {
     /// @dev The account did not say which EntryPoint it uses, so the policy
     /// cannot keep that EntryPoint out of the allow-list.
     error UnknownEntryPoint();
+    /// @notice The account did not answer `validationConfig` at install (`PolicyInstall`).
+    error UnreadValidators();
     /// @dev `x402Reclaim`: no authorization with these terms is registered under
     /// the permission's current installation, or it was registered for
     /// another token.
@@ -1736,11 +1740,14 @@ contract AgentPolicy is IPolicy {
         // Never an allowance or an operator grant: on the allow-list such a
         // call must be withdrawn in the same operation, and a decoder's word
         // carries no withdrawal (#282)
+        // Nor a module's install hooks: a decoder's word does not open what
+        // the allow-list may not name on any target (`targetAllowed`)
         if (data.length >= 4) {
             bytes4 s = bytes4(data[0:4]);
             if (
                 s == ERC20_APPROVE || s == ERC20_INCREASE_ALLOWANCE || s == SET_APPROVAL_FOR_ALL || s == SET_OPERATOR
-                    || s == ERC6909_APPROVE || s == AUTHORIZE_OPERATOR
+                    || s == ERC6909_APPROVE || s == AUTHORIZE_OPERATOR || s == MODULE_ON_INSTALL
+                    || s == MODULE_ON_UNINSTALL
             ) return false;
         }
         _tstore(slot, 0);
