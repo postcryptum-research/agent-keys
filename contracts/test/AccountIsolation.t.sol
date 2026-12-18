@@ -20,6 +20,12 @@ contract OtherAccount {
         return ENTRY_POINT;
     }
 
+    /// Kernel's `validationConfig`, as `PolicyInstall` reads it for the
+    /// account's validators: this stand-in holds none.
+    function validationConfig(bytes21) external pure returns (uint32, address) {
+        return (0, address(0));
+    }
+
     function ask(address policy, bytes calldata data) external returns (bytes memory) {
         (bool ok, bytes memory ret) = policy.call(data);
         if (!ok) {

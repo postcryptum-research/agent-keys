@@ -312,7 +312,8 @@ canonical encodings only [V source].
 
 - `onInstall(data)`: installs the mandate. Reverts `AlreadyInitialized` if
   the id has one for the account, `UnknownEntryPoint` if the account does
-  not answer `entrypoint()`, `ForbiddenTarget` for an entry no agent may
+  not answer `entrypoint()`, `UnreadValidators` if it does not answer
+  `validationConfig`, `ForbiddenTarget` for an entry no agent may
   have, `InvalidConfig` for malformed data or a broken rule. Emits
   `AgentPolicySet(account, id, validUntil, maxValuePerOp, budget)`. The
   code that does it is `PolicyInstall` (below), which the policy runs by
@@ -515,7 +516,7 @@ address: an indexer filters these events by the policy's address (#285).
 `msg.sender`, so an account can only emit them for itself; `X402Reclaimed`.
 Errors: `InvalidConfig`, `ForbiddenTarget(target, selector)` (selector 0
 for a target refused as a place of the mandate's own venues),
-`UnknownEntryPoint`, `X402NotRegistered`, `X402StillLive`, `X402Settled`,
+`UnknownEntryPoint`, `UnreadValidators`, `X402NotRegistered`, `X402StillLive`, `X402Settled`,
 and Kernel's `AlreadyInitialized` and `NotInitialized` [V source]. In
 validation a refusal is the result `1` where the policy can return one;
 input that `abi.decode` or Solady's batch decoder cannot read reverts,
@@ -770,12 +771,30 @@ which refuses the operation all the same [I].
 - *Forbidden targets.* The account itself (Kernel's `grantAccess`,
   `installValidations`, `changeRootValidator`, `execute`: the mandate
   would widen or replace itself), its EntryPoint (read from the account at
-  install, so that the deposit's `withdrawTo` can never be allowed), this
+  install, so that the deposit's `withdrawTo` can never be allowed), a
+  validator the account has installed (read from the account's
+  `validationConfig` at install, whatever the function: it holds the
+  account's keys), a module's `onInstall` and `onUninstall` on any target
+  (a module keys them on the calling account: through them the account's
+  own modules would take a new key or lose theirs), this
   policy except `x402Authorize`, `x402Reclaim` and `orderRegister`,
   Permit2 at `0x000000000022D473030F116dDEE9F6B43aC78BA3`, and the venue
-  places. All are refused at install, and all but the EntryPoint again in
-  validation, where checking it would cost a call per operation
+  places. The hooks are refused on the venue path as well, where a
+  decoder's call is judged by its selector, and a venue whose place or
+  spender is one of the account's validators is refused at install
+  (`test_poolRules_theAccountsValidatorIsNeverAVenue`,
+  `test_poolRules_neverAModulesInstallHook`). All are refused at install,
+  and all but the EntryPoint and the account's validators again in
+  validation, where reading the account would cost a call per operation.
+  So a validator installed after the mandate is not seen by it: of this
+  project's validators that costs nothing, since they have no function
+  beside the hooks, which are refused on any target; a validator of
+  another party with more functions is kept off a mandate by installing it
+  before the mandate, or by a new mandate
   (`test_policy_install_refusesSelfTargets`,
+  `test_policy_install_refusesTheAccountsValidatorsAndModuleHooks`,
+  `test_policy_install_refusesAnAccountThatDoesNotAnswerForItsValidators`,
+  `test_probe2_moduleHookPlantedInStorageIsRefusedOnEveryPath`,
   `test_probe2_installRefusesPermit2WhateverTheFunction`,
   `test_probe2_permit2PlantedInStorageIsRefusedOnEveryPath`). Permit2
   holds one allowance per token and its own `approve` names who may pull

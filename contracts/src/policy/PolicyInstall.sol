@@ -38,6 +38,13 @@ interface IKernelEntryPoint {
     /// @dev Gets the EntryPoint the account answers to.
     /// @return The EntryPoint's address.
     function entrypoint() external view returns (address);
+    /// @dev Gets what the account holds for a validation id: Kernel's
+    /// `validationConfig`. The hook is zero where nothing is installed under
+    /// the id, and `address(1)` where a validator is installed with no hook.
+    /// @param vId The validation id: for a validator, `0x01` and its address.
+    /// @return nonce The validation nonce it was installed at.
+    /// @return hook The hook, or `address(1)` for none, or zero for not installed.
+    function validationConfig(bytes21 vId) external view returns (uint32 nonce, address hook);
 }
 
 /// @title PolicyInstall - the install of a mandate, as fixed code of AgentPolicy
@@ -69,6 +76,8 @@ contract PolicyInstall {
     error ForbiddenTarget(address target, bytes4 selector);
     /// @dev The account does not answer `entrypoint()`, so its EntryPoint cannot be kept out.
     error UnknownEntryPoint();
+    /// @notice The account did not answer `validationConfig`, so whether a target is one of its validators is unknown.
+    error UnreadValidators();
 
     /// @dev Kernel's: the permission id has no mandate.
     /// @param smartAccount The account.
@@ -222,9 +231,14 @@ contract PolicyInstall {
             if (entryPoint == address(0)) revert UnknownEntryPoint();
             // The shape judges of the twelve-word form, before the allow-list that names their calls
             _installShapes(m, data[32:]);
-            // Allow-list each (target, selector), refusing the targets no agent may have
+            // Allow-list each (target, selector), refusing the targets no agent may
+            // have: the shared rules, the EntryPoint, and a validator the account
+            // has installed, whichever function of it is named
             for (uint256 i; i < targets.length; i++) {
-                if (!PolicyRules.targetAllowed(targets[i], selectors[i]) || targets[i] == entryPoint) {
+                if (
+                    !PolicyRules.targetAllowed(targets[i], selectors[i]) || targets[i] == entryPoint
+                        || _isValidatorOf(msg.sender, targets[i])
+                ) {
                     revert ForbiddenTarget(targets[i], selectors[i]);
                 }
                 PolicyStorage.store().allowed[PolicyRules.allowedKey(m, targets[i], selectors[i])][msg.sender] =
@@ -508,6 +522,9 @@ contract PolicyInstall {
                 place == msg.sender || place == address(this) || decoder == address(this) || spender == msg.sender
                     || spender == address(this) || place == entryPoint || spender == entryPoint
             ) revert InvalidConfig();
+            // nor a validator the account has installed: a decoder's word would
+            // name its functions, as the allow-list may not (`_isValidatorOf`)
+            if (_isValidatorOf(msg.sender, place) || _isValidatorOf(msg.sender, spender)) revert InvalidConfig();
             // Out of the agent's reach under every mandate of the account, for good
             PolicyStorage.store().venuePlaces[place][msg.sender] = true;
             PolicyStorage.store().venuePlaces[decoder][msg.sender] = true;
@@ -751,6 +768,26 @@ contract PolicyInstall {
         (bool ok, bytes memory ret) = account.staticcall(abi.encodeWithSelector(IKernelEntryPoint.entrypoint.selector));
         if (!ok || ret.length < 32) return address(0);
         return abi.decode(ret, (address));
+    }
+
+    /// @dev Whether `target` is a validator the account has installed: its
+    /// root validator, a recovery validator or any other, read from the
+    /// account's `validationConfig` under the validator's id. A validator
+    /// keys the account's key on `msg.sender`, so a call to it from the
+    /// account, whatever the function, is the account's own business and no
+    /// agent's. An account that does not answer the read reverts the
+    /// install (`UnreadValidators`): a rule about the account's keys is not
+    /// held on a guess, as `UnknownEntryPoint` does not guess the EntryPoint.
+    /// @param account The account.
+    /// @param target An allow-list target, or a venue's place or spender.
+    /// @return True if the account holds a validation config for it.
+    function _isValidatorOf(address account, address target) internal view returns (bool) {
+        bytes21 vId = bytes21(abi.encodePacked(bytes1(0x01), target));
+        (bool ok, bytes memory ret) =
+            account.staticcall(abi.encodeWithSelector(IKernelEntryPoint.validationConfig.selector, vId));
+        if (!ok || ret.length < 64) revert UnreadValidators();
+        (, address hook) = abi.decode(ret, (uint32, address));
+        return hook != address(0);
     }
 
     /// @notice Names the guardian of the permission's current mandate (#251,

@@ -54,8 +54,14 @@ native budget, a token's or an id's, and the views `total`, `tokenTotal`,
 2026-12-17, the instance answers `total` and `tokenTotal` with `(0, 0)` for
 an id never installed.
 
-**The instances lack nothing the source has.** At this record master's
-contracts are the deployed commit's [V `scripts/source-record.sh
+**The instances lack one rule the source has.** The policy of 2026-12-17
+does not refuse, as a mandate's target or as a venue's place, a validator
+the account has installed, nor a module's `onInstall` and `onUninstall` on
+any target (the third finding of the audit of #486; `AgentPolicy` and
+`PolicyInstall` hold it from the pull request that fixed it). Until the
+next redeploy the CLI and the owner app hold the rule before anything is
+signed. At the record of 2026-12-17 master's
+contracts were the deployed commit's [V `scripts/source-record.sh
 bcc8515366bd6f62193537a0f008fc70e5c269dd` on 2026-12-17: `contracts/src` and
 `foundry.toml` are as at that commit]. Against the commit of the instance
 before, only `AgentPolicy` and `PolicyInstall` build otherwise [V

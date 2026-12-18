@@ -269,9 +269,15 @@ Never valid `allow` targets, refused by the CLI before anything is signed and
 by `AgentPolicy` at install (`ForbiddenTarget`): the **account itself**
 (Kernel's `grantAccess`, `installValidations`, `changeRootValidator`,
 `execute`: the mandate would widen or replace itself), its **EntryPoint**
-(`withdrawTo` on the deposit), the project's **validators, signer, Kernel
-implementation and factory** (CLI only: they could replace the owner,
-recovery or agent key), the **policy itself** except its two x402 entry
+(`withdrawTo` on the deposit), **a validator the account has installed**
+(its root and recovery validators, read from the account by `AgentPolicy`
+at install, whatever the function: they hold the account's keys), the
+project's **validators, signer, Kernel implementation and factory** (the
+CLI and the phone, by the deployments file: they could replace the owner,
+recovery or agent key), **a module's `onInstall` and `onUninstall` on any
+target** (`AgentPolicy`, the CLI and the phone: a module keys them on the
+calling account, so through them the account's own modules would take a
+new key or lose theirs), the **policy itself** except its two x402 entry
 points and its order entry point (`x402Authorize`, `x402Reclaim`,
 `orderRegister`), a **venue's own contract and its decoder** (there the
 agent could sign any order, past the terms) and **its spender** (it holds
@@ -281,8 +287,9 @@ own `approve` would hand a token's allowance to any address, a call the
 policy does not read; refused by `AgentPolicy`, the CLI and the phone;
 metering it is part of
 [#80](https://github.com/postcryptum-research/agent-keys/issues/80)).
-`AgentPolicy` refuses the account, the policy, a venue's places and Permit2
-again at validation (the EntryPoint at install only). The Circle Agent Wallets case is why
+`AgentPolicy` refuses the account, the policy, a venue's places, Permit2
+and the module hooks again at validation (the EntryPoint and the account's
+validators at install only, where reading the account costs a call). The Circle Agent Wallets case is why
 (`related/INCIDENTS.md`).
 
 Special `allow` entries:

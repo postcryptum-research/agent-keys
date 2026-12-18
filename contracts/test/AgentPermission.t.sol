@@ -3141,6 +3141,24 @@ contract AgentPermissionTest is Test {
 
     // --- the agent is never let loose on its own account ---
 
+    /// An account that answers `entrypoint()` and not `validationConfig`
+    /// cannot say which validators it holds: the install reverts
+    /// `UnreadValidators` rather than take the target for none. The venue
+    /// loop asks through the same function, so this holds it for a venue's
+    /// place and spender as well.
+    function test_policy_install_refusesAnAccountThatDoesNotAnswerForItsValidators() public {
+        EntryPointOnlyAccount mute = new EntryPointOnlyAccount(address(entryPoint));
+        address[] memory targets = new address[](1);
+        bytes4[] memory selectors = new bytes4[](1);
+        (targets[0], selectors[0]) = (address(counter), Counter.increment.selector);
+        bytes memory data = abi.encodePacked(
+            bytes32(uint256(0x5e21)),
+            abi.encode(targets, selectors, MAX_VALUE, BUDGET, expiry, new AgentPolicy.TokenCap[](0), uint48(0))
+        );
+        vm.expectRevert(AgentPolicy.UnreadValidators.selector);
+        mute.install(policy, data);
+    }
+
     /// The account itself, its EntryPoint and the policy (outside x402) are
     /// refused as allow-list targets at install, whatever the selector; the
     /// x402 entry points on the policy stay allowed.
@@ -3187,6 +3205,58 @@ contract AgentPermissionTest is Test {
         policy.onInstall(abi.encodePacked(id, abi.encode(targets, selectors, MAX_VALUE, BUDGET, expiry, caps, uint48(0))));
         assertTrue(policy.isAllowed(acct, id, address(policy), AgentPolicy.x402Reclaim.selector));
         assertFalse(policy.isAllowed(acct, id, acct, Kernel.grantAccess.selector));
+    }
+
+    /// A validator the account has installed is refused as an allow-list
+    /// target whatever the function, read from the account at install; and a
+    /// module's `onInstall`/`onUninstall` are refused on any target, at
+    /// install and in validation. A validator the account does not hold is
+    /// an address like any other, under an ordinary function.
+    function test_policy_install_refusesTheAccountsValidatorsAndModuleHooks() public {
+        bytes32 id = bytes32(uint256(0x5e20));
+        bytes4 any = bytes4(0x12345678);
+
+        // the root validator, under any function: it holds the owner's key for this account
+        _installRefusedTarget(id, address(rootValidator), MODULE_ON_INSTALL);
+        _installRefusedTarget(id, address(rootValidator), MODULE_ON_UNINSTALL);
+        _installRefusedTarget(id, address(rootValidator), any);
+
+        // a recovery validator the account has installed, likewise
+        (P256Validator recovery,) = _withRecovery();
+        _installRefusedTarget(id, address(recovery), any);
+
+        // the module hooks on any other target: the permission signer, an ordinary contract
+        _installRefusedTarget(id, address(signer), MODULE_ON_INSTALL);
+        _installRefusedTarget(id, address(signer), MODULE_ON_UNINSTALL);
+        _installRefusedTarget(id, address(forbidden), MODULE_ON_INSTALL);
+        _installRefusedTarget(id, address(forbidden), MODULE_ON_UNINSTALL);
+
+        // a validator this account never installed, under an ordinary function: no rule of this policy
+        P256Validator stranger = new P256Validator();
+        vm.prank(acct);
+        policy.onInstall(_oneTargetMandate(id, address(stranger), any));
+        assertTrue(policy.isAllowed(acct, id, address(stranger), any));
+        assertFalse(policy.isAllowed(acct, id, address(stranger), MODULE_ON_INSTALL));
+        assertFalse(policy.isAllowed(acct, id, address(rootValidator), any));
+    }
+
+    bytes4 internal constant MODULE_ON_INSTALL = bytes4(keccak256("onInstall(bytes)"));
+    bytes4 internal constant MODULE_ON_UNINSTALL = bytes4(keccak256("onUninstall(bytes)"));
+
+    /// A mandate of one allow-list entry and no token limits.
+    function _oneTargetMandate(bytes32 id, address target, bytes4 selector) internal view returns (bytes memory) {
+        address[] memory targets = new address[](1);
+        bytes4[] memory selectors = new bytes4[](1);
+        (targets[0], selectors[0]) = (target, selector);
+        AgentPolicy.TokenCap[] memory caps = new AgentPolicy.TokenCap[](0);
+        return abi.encodePacked(id, abi.encode(targets, selectors, MAX_VALUE, BUDGET, expiry, caps, uint48(0)));
+    }
+
+    /// The account's install of a mandate with that entry reverts `ForbiddenTarget` for it.
+    function _installRefusedTarget(bytes32 id, address target, bytes4 selector) internal {
+        vm.prank(acct);
+        vm.expectRevert(abi.encodeWithSelector(AgentPolicy.ForbiddenTarget.selector, target, selector));
+        policy.onInstall(_oneTargetMandate(id, target, selector));
     }
 
     // --- x402: pre-registered EIP-3009 authorizations, scoped ERC-1271 ---
@@ -3580,6 +3650,12 @@ contract AgentPermissionTest is Test {
     /// account would: the policy asks its caller for its EntryPoint.
     function entrypoint() external view returns (address) {
         return address(entryPoint);
+    }
+
+    /// Kernel's `validationConfig`, as `PolicyInstall` reads it for the
+    /// account's validators: this stand-in holds none.
+    function validationConfig(bytes21) external pure returns (uint32, address) {
+        return (0, address(0));
     }
 
     /// An account that does not name its EntryPoint gets no mandate: the
@@ -4063,5 +4139,23 @@ contract AgentPermissionTest is Test {
         );
         vm.expectRevert(AgentPolicy.InvalidConfig.selector);
         policy.onInstall(nine);
+    }
+}
+
+/// An account stand-in that answers `entrypoint()` and nothing else: what
+/// `PolicyInstall` must refuse to read the validators of.
+contract EntryPointOnlyAccount {
+    address internal immutable ENTRY_POINT;
+
+    constructor(address entryPoint_) {
+        ENTRY_POINT = entryPoint_;
+    }
+
+    function entrypoint() external view returns (address) {
+        return ENTRY_POINT;
+    }
+
+    function install(AgentPolicy policy, bytes calldata data) external {
+        policy.onInstall(data);
     }
 }
