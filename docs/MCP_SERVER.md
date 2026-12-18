@@ -67,7 +67,7 @@ is the command's output or its `--json` object, and a refusal is the command's e
 | `account_status` | `account status` | `readOnlyHint` | the text the command prints: the chain (its id and name), the node that answered (and whether the RPC is on this machine), the account and whether it is deployed, the kind of each key in the config, whether the config's permission is installed, its balance and EntryPoint deposit, the gas wallet, the paymaster's budget left |
 | `mandate_show` | `permission show` | `readOnlyHint` | the text the command prints: the mandate as installed on chain next to the config: the agent's key, targets, caps, budgets and what is spent (each amount with its unit), whether x402 is on for each token, payees, venues, the guardian and what is paused. It starts from the config's entries; what the chain allows beyond them is listed by the command's `--installed`, which the tool does not run |
 | `send_call` | `op send` on the agent's path: `target`, `value` in wei (0 when left out), `data` (empty when left out), `sponsored` | `destructiveHint`, `requiresUserInteraction` | `op send --json`'s object: the account, the operation's hash, its nonce, the transaction, its block and gas; or the refusal |
-| `pay_x402` | `x402 fetch`: `url` (http or https only), `max_amount` (required), `sponsored` | `destructiveHint`, `requiresUserInteraction` | an object: the account, the URL, the payment (token, payee, amount, `validBefore`, nonce), its registration (as `op send --json`), and under `fromServer` the server's status, settlement and body as it sent them, the body cut at 64 KiB, with `bodyCut` saying whether it was; `usedAtToken`, what the token said of the authorization right after the server's answer (`true`: used; `false`: not used; `null`: nothing to ask, or the token did not answer); `note`, set when the server refused the payment as an invalid signature, which the account itself had accepted: the fault is then likely in the settlement ([`docs/ERC1271.md`](ERC1271.md)); `settled`, set when the token shows the authorization as used while the server reported no successful settlement: the charge stays and it is not to be paid again; `booked`, set when a payment was registered and is not known to be paid, with the reason: the token does not show it as used (whatever the server reported; with `success: true` reported the token is asked again for a few seconds first, and `booked` then says not to pay a second time, since the settlement may still arrive), or the token could not be asked and the server reported no successful settlement, or reported one that could then not be confirmed. The amount stays booked against the mandate until the server settles or `x402_reclaim` returns it; or why no offer could be paid, or why the URL was refused. A status of 400 or more is the tool's error, as the command exits with 1 on it |
+| `pay_x402` | `x402 fetch`: `url` (http or https only), `max_amount` (required), `method` (`GET`, `POST`, `PUT`, `PATCH` or `DELETE`; GET when left out, POST when `data` is given), `data` (the body, JSON, sent as `application/json` with both requests), `option` (the index of the option to pay in the server's list, counted from 0; the cheapest the account can pay when left out), `sponsored` | `destructiveHint`, `requiresUserInteraction` | an object: the account, the URL, the payment (the option paid, token, payee, amount, `validBefore`, nonce), its registration (as `op send --json`), and under `fromServer` the server's status, settlement and body as it sent them, the body cut at 64 KiB, with `bodyCut` saying whether it was; `usedAtToken`, what the token said of the authorization right after the server's answer (`true`: used; `false`: not used; `null`: nothing to ask, or the token did not answer); `note`, set when the server refused the payment as an invalid signature, which the account itself had accepted: the fault is then likely in the settlement ([`docs/ERC1271.md`](ERC1271.md)); `settled`, set when the token shows the authorization as used while the server reported no successful settlement: the charge stays and it is not to be paid again; `booked`, set when a payment was registered and is not known to be paid, with the reason: the token does not show it as used (whatever the server reported; with `success: true` reported the token is asked again for a few seconds first, and `booked` then says not to pay a second time, since the settlement may still arrive), or the token could not be asked and the server reported no successful settlement, or reported one that could then not be confirmed. The amount stays booked against the mandate until the server settles or `x402_reclaim` returns it; or why no offer could be paid, or why the URL was refused. A status of 400 or more is the tool's error, as the command exits with 1 on it |
 | `x402_reclaim` | `x402 reclaim`: `from_block`, `sponsored` | `readOnlyHint: false`, `destructiveHint: false`, `idempotentHint: true` | the expired registrations returned to the budget (token, payee, amount, nonce, transaction); under `left` the registrations found and not returned, each with `why`: `settled` (the token says the authorization was used or cancelled: the charge stays) or `not expired` (the time of the chain's latest block, `chainTime`, has not passed its `validBefore`); and the blocks looked at (it sends an operation and spends gas from the budget, so it is not a read) |
 
 A Safe transaction (`execTransaction` calldata) goes through `send_call` only with the nonce of its
@@ -91,10 +91,13 @@ on the owner's device (house rule 5).
   that reads the field `[I]`; other clients show their own approval for a destructive tool `[I]`.
 - The prompt is the second line of defence; the mandate is the first. Whatever a user approves, the policy
   on chain refuses what the mandate does not allow, and the key cannot leave its chip.
-- `pay_x402` requires `max_amount`: the model states the most it will pay, and a higher price is refused
-  before anything is registered. The model chooses that number, so an injected model chooses a large one:
-  the server's `--max-payment`, fixed at start, caps it whatever the model asks. `--max-wei` does the
-  same for a call's value.
+- `pay_x402` requires `max_amount`: the model states the most it will pay, and an option at a higher price
+  is passed over before anything is registered; with none left, nothing is registered and the error names
+  each option's reason. Of the options left, the cheapest is paid, or the one `option` names, or nothing
+  (#488; how the cheapest is found is in [`ERC1271.md`](ERC1271.md#x402--registered-authorizations-implemented-since-agentpolicy-v6)).
+  The model chooses that number, so an injected model chooses a large one:
+  the server's `--max-payment`, fixed at start, caps it whatever the model asks, and an option in a token
+  it does not name is passed over. `--max-wei` does the same for a call's value.
 - `send_call` is the agent's path only. A tool takes only the arguments its schema names, so an owner
   operation cannot be expressed: an argument `root` is refused, as is any other the schema does not name
   (`agent`, `config` and every path among them). `pay_x402` takes an http or https URL only, never a file
@@ -145,9 +148,15 @@ The server therefore holds this tool tighter than the CLI's `x402 fetch`, whose 
   name itself.
 - **No redirect.** A 3xx is returned as the server sent it, with its status, and is not followed, so a
   public address cannot send the request on to a private one.
+- **The method and the body widen nothing.** `method` and `data` (#488) shape the request and not where
+  it goes: the address is the URL's, checked and pinned as above, for every method, and the body goes to
+  that address only. The reach set at start has no notion of method, and none was added: the tool sends
+  GET, POST, PUT, PATCH and DELETE, what a paid resource is asked with, and refuses any other (CONNECT,
+  TRACE, OPTIONS, HEAD) before anything is fetched. A body must be JSON, sent as `application/json`; the
+  tool takes no path, so there is no file form here.
 - **A timeout on each request**, its body included: 30 s, or `--fetch-timeout <seconds>`. Past it the
   tool returns the timeout as its error, and the server answers the next request. Both requests of a
-  payment, the first `GET` and the paid retry, are bounded so; a paid retry that times out says that the
+  payment, the first and the paid one, are bounded so; a paid retry that times out says that the
   payment was registered, and `x402_reclaim` returns it to the budget once it expires unsettled.
 - **A body of 64 KiB at most.** The body is read chunk by chunk up to 64 KiB, the rest is left unread,
   and the result's `bodyCut` says whether it was cut.
@@ -165,7 +174,7 @@ With tool search on (the default), Claude Code loads only tool names and server 
 start, and searches them. It cuts server instructions and upfront tool descriptions at 4,096 characters,
 and a description loaded through tool search at 16,384; both are configurable. `[V]`
 [Claude Code, MCP](https://code.claude.com/docs/en/mcp), read 2026-12-01. So what the tools are for comes
-first. The server's instructions (about 1,900 characters; a test holds them within 4,096) therefore open
+first. The server's instructions (about 2,000 characters; a test holds them within 4,096) therefore open
 with what no other listed server offers: an agent's key held in hardware (a TPM, the Secure Enclave, a
 YubiKey or another secure element), its limits enforced on chain by the owner's mandate; then when to use
 each tool.
@@ -225,8 +234,8 @@ harness), driven over its standard input and output with JSON-RPC, and every lin
   a message without the version; protocol version negotiation, a version the server speaks and one it
   does not; a notification left unanswered; an unknown method; the instructions' opening and length;
 - `tools/list`: exactly the five tools, in order, the annotations as above, no owner tool, and
-  `send_call`'s four fields; a tool added later fails this test until the list is updated on purpose; an
-  owner's command called by name is a protocol error;
+  `send_call`'s four fields and `pay_x402`'s six; a tool added later fails this test until the list is
+  updated on purpose; an owner's command called by name is a protocol error;
 - each tool called; a refusal by the mandate returned as the tool's error; a call naming a path refused; a
   `root`-shaped argument to `send_call` refused; a `file:` URL refused; a value above `--max-wei` refused,
   and nothing signed for any of these; a price above `max_amount`, above `--max-payment`, and in a token
@@ -261,6 +270,21 @@ harness), driven over its standard input and output with JSON-RPC, and every lin
 
 The CLI's `--timeout` is held by `x402_pay_and_reclaim`: a server that never answers ends `x402 fetch`
 with the timeout.
+
+The choice of an option, the request and the lifetime (#488) are held by
+`x402_pays_the_option_chosen_with_the_request_asked`, for `x402 fetch` and `pay_x402`, against a stand-in
+seller that records each request's method and body: of seven options, the cheapest the account can pay
+within the cap is paid, not the first, while the cheaper ones on another network, in a token the mandate
+does not limit, to a payee off the token's list and of amount 0 are passed over by name; an option named
+is paid, or refused with its reason (above the cap or `--max-payment`, off the payee list, not in the
+list); the paid request carries the first one's method and body (POST, PUT from `--data-file`, GET);
+a method other than the five and a body that is not JSON are refused with nothing fetched; a seller that
+echoes the body's payee, amount or token into a cheaper option ahead of its own, and answers the paid
+request with a dearer list to another payee, gets its own option paid, and nothing else, and when it does
+not settle, one registration stays booked and no third request is made; an option of 60 s gets an
+authorization of 60 s, and one of 0 s or of `"3600"` (a string) a minute, with the line saying so; and a
+server started without `--allow-private-urls` refuses a POST with a body to the loopback stand-in as it
+refuses a GET.
 
 ## Not done yet
 

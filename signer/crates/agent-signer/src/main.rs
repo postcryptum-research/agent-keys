@@ -298,14 +298,33 @@ enum OrderCmd {
 
 #[derive(Subcommand)]
 enum X402Cmd {
-    /// GET a URL; on 402, register an authorization under the mandate, sign
-    /// it with the agent key and retry with the payment.
+    /// Request a URL; on 402, pay the cheapest option the account can pay
+    /// (or the one --option names): register an authorization under the
+    /// mandate, sign it with the agent key and send the same request again
+    /// with the payment.
     Fetch {
         #[command(flatten)]
         agent: AgentArgs,
         url: String,
-        /// Refuse to pay more than this many base units (on top of the
-        /// mandate's own per-op cap).
+        /// The request's method: GET, POST, PUT, PATCH or DELETE. GET by
+        /// default, POST with a body.
+        #[arg(long)]
+        method: Option<String>,
+        /// The request's body, JSON, sent as application/json with both
+        /// requests: the first and the paid one.
+        #[arg(long, conflicts_with = "data_file")]
+        data: Option<String>,
+        /// The body from a file, as --data.
+        #[arg(long)]
+        data_file: Option<PathBuf>,
+        /// Pay this option of the server's list (its `accepts`, counted from
+        /// 0) or nothing. Without it, the cheapest option the account can
+        /// pay within --max-amount; each one it cannot pay is passed over
+        /// with its reason.
+        #[arg(long)]
+        option: Option<usize>,
+        /// Pay no more than this many base units (on top of the mandate's
+        /// own per-op cap): a dearer option is passed over.
         #[arg(long)]
         max_amount: Option<String>,
         /// Let the paymaster pay the registration's gas.
@@ -2092,7 +2111,12 @@ async fn run() -> Result<()> {
             }
         },
         Cmd::X402 { cmd } => match cmd {
-            X402Cmd::Fetch { agent, url, max_amount, sponsored, timeout } => {
+            X402Cmd::Fetch { agent, url, method, data, data_file, option, max_amount, sponsored, timeout } => {
+                let data = match data_file {
+                    Some(file) => Some(std::fs::read_to_string(&file).with_context(|| format!("--data-file {}", file.display()))?),
+                    None => data,
+                };
+                let request = x402::Request::new(&url, method.as_deref(), data)?;
                 let s = session(&agent).await?;
                 let max = max_amount.map(|m| m.parse::<U256>()).transpose().context("--max-amount")?;
                 let within = |token: Address, value: U256| match max {
@@ -2104,7 +2128,7 @@ async fn run() -> Result<()> {
                     .timeout(std::time::Duration::from_secs(timeout))
                     .build()
                     .context("building the HTTP client")?;
-                let paid = s.x402_fetch(&http, None, &url, within, sponsored).await?;
+                let paid = s.x402_fetch(&http, None, &request, option, within, sponsored).await?;
                 eprintln!("status:         {}", paid.status);
                 if let Some(a) = &paid.authorization {
                     eprintln!("authorization:  nonce {} (valid before {})", a.nonce, a.valid_before);

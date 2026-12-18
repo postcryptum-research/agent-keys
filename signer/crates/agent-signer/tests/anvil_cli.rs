@@ -2312,31 +2312,68 @@ fn x402_server_with(
     standard: bool,
     report: bool,
 ) -> String {
+    let own = json!({"scheme": "exact", "network": "eip155:31337", "amount": amount.to_string(), "asset": usdc,
+                     "payTo": PAYEE, "maxTimeoutSeconds": max_timeout, "extra": {"name": "USDC", "version": "2"}});
+    let accepts = move |_: &Asked| -> Vec<Value> { before.iter().cloned().chain(standard.then(|| own.clone())).collect() };
+    x402_seller(chain_url, usdc, settle, report, accepts).0
+}
+
+/// One request the stand-in seller took: its method, its body, and whether
+/// it carried a payment.
+#[derive(Clone, Debug, PartialEq)]
+struct Asked {
+    method: String,
+    body: String,
+    paying: bool,
+}
+
+/// The stand-in seller of [`x402_server`], its options given by `accepts`
+/// from each request as it came (#488): a seller whose list changes between
+/// the first answer and the paid one, or that echoes the body into an
+/// option. Its URL, and the requests it took.
+fn x402_seller(
+    chain_url: String,
+    usdc: String,
+    settle: Arc<AtomicBool>,
+    report: bool,
+    accepts: impl Fn(&Asked) -> Vec<Value> + Send + 'static,
+) -> (String, Arc<std::sync::Mutex<Vec<Asked>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/quote", listener.local_addr().unwrap());
     let resource = url.clone();
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = seen.clone();
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let mut stream = stream.unwrap();
             let mut reader = BufReader::new(stream.try_clone().unwrap());
-            let mut payment = None;
+            let (mut payment, mut method, mut len) = (None, String::new(), 0usize);
             loop {
                 let mut line = String::new();
                 if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
                     break;
                 }
+                if method.is_empty() {
+                    method = line.split_whitespace().next().unwrap_or_default().to_string();
+                }
                 if let Some((name, value)) = line.split_once(':') {
                     if name.trim().eq_ignore_ascii_case("payment-signature") {
                         payment = Some(value.trim().to_string());
                     }
+                    if name.trim().eq_ignore_ascii_case("content-length") {
+                        len = value.trim().parse().unwrap_or(0);
+                    }
                 }
             }
-            let mut accepts = before.clone();
-            if standard {
-                accepts.push(json!({"scheme": "exact", "network": "eip155:31337", "amount": amount.to_string(), "asset": usdc,
-                                    "payTo": PAYEE, "maxTimeoutSeconds": max_timeout, "extra": {"name": "USDC", "version": "2"}}));
+            // the HTTP client may open a spare connection and close it unused: not a request
+            if method.is_empty() {
+                continue;
             }
-            let required = json!({"x402Version": 2, "resource": {"url": resource}, "accepts": accepts});
+            let mut body = vec![0u8; len];
+            reader.read_exact(&mut body).unwrap();
+            let asked = Asked { method, body: String::from_utf8_lossy(&body).into_owned(), paying: payment.is_some() };
+            let required = json!({"x402Version": 2, "resource": {"url": resource}, "accepts": accepts(&asked)});
+            log.lock().unwrap().push(asked);
             let refuse = |s: &mut TcpStream| {
                 let h = B64.encode(required.to_string());
                 write!(s, "HTTP/1.1 402 Payment Required\r\nPAYMENT-REQUIRED: {h}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
@@ -2384,12 +2421,13 @@ fn x402_server_with(
             }
         }
     });
-    url
+    (url, seen)
 }
 
 /// An x402 server that settles nothing: it asks for `amount`, and answers the
 /// paid request with 402 and, when `header` holds one, that `PAYMENT-RESPONSE`
-/// header as it is.
+/// header as it is. It allows two minutes: the test reclaims before any of
+/// its dozen payments expires, and an authorization follows the option's time.
 fn x402_server_not_settling(usdc: String, amount: u64, header: Arc<std::sync::Mutex<Option<String>>>) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/quote", listener.local_addr().unwrap());
@@ -2408,7 +2446,7 @@ fn x402_server_not_settling(usdc: String, amount: u64, header: Arc<std::sync::Mu
             }
             let required = json!({"x402Version": 2, "resource": {"url": resource}, "accepts": [
                 {"scheme": "exact", "network": "eip155:31337", "amount": amount.to_string(), "asset": usdc,
-                 "payTo": PAYEE, "maxTimeoutSeconds": 60, "extra": {"name": "USDC", "version": "2"}}]});
+                 "payTo": PAYEE, "maxTimeoutSeconds": 120, "extra": {"name": "USDC", "version": "2"}}]});
             let mut head = format!("HTTP/1.1 402 Payment Required\r\nPAYMENT-REQUIRED: {}\r\n", B64.encode(required.to_string()));
             if let (true, Some(h)) = (paying, header.lock().unwrap().as_ref()) {
                 head.push_str(&format!("PAYMENT-RESPONSE: {h}\r\n"));
@@ -2723,9 +2761,10 @@ fn x402_pay_and_reclaim() {
     assert!(paid.contains("paid content"), "{paid}");
     // the offer paid names its domain: the note for one that names none stays away (#305)
     assert!(!paid.contains("names no complete signing domain"), "{paid}");
-    assert!(paid.contains("passed over an option: Circle Gateway's batched settlement (GatewayWalletBatched)"), "{paid}");
-    assert!(paid.contains(r#"passed over an option: its signing domain (name "USD Coin", version "2") is not the token's"#), "{paid}");
-    assert!(paid.contains("passed over an option: transfer method permit2"), "{paid}");
+    assert!(paid.contains("passed over option 0: Circle Gateway's batched settlement (GatewayWalletBatched)"), "{paid}");
+    assert!(paid.contains(r#"passed over option 1: its signing domain (name "USD Coin", version "2") is not the token's"#), "{paid}");
+    assert!(paid.contains("passed over option 2: transfer method permit2"), "{paid}");
+    assert!(paid.contains("option 3 of 4: the cheapest this account can pay within the limits given"), "{paid}");
     assert_eq!(payee_balance(), U256::from(750_000));
     // with nothing payable: refused, nothing registered, nothing booked
     let spent_before = chain.ok(&["permission", "show", "--agent", &cfg]);
@@ -2752,6 +2791,191 @@ fn x402_pay_and_reclaim() {
     assert!(paid.contains("paid content"), "{paid}");
     assert!(paid.contains("the offer names no complete signing domain: the authorization is signed in the token's own (0x"), "{paid}");
     assert_eq!(payee_balance(), U256::from(1_000_000));
+}
+
+/// #488: which option `x402 fetch` and `pay_x402` pay, the request they send, and how long the
+/// authorization lives, against a hostile seller. The cheapest option the account can pay within
+/// the caller's limits, not the first; one named by its index, or nothing; options cheaper in
+/// another network or token, to a payee off the list, or of no amount, passed over by name; the
+/// method and the body sent again with the payment; a list that changes for the paid request and a
+/// body echoed into an option, neither of which moves the payment; the option's `maxTimeoutSeconds`
+/// followed down to a minute; and the MCP server's reach, which a method and a body do not widen.
+#[test]
+fn x402_pays_the_option_chosen_with_the_request_asked() {
+    const ELSEWHERE: &str = "0x000000000000000000000000000000000000b0B0";
+    const NO_TOKEN: &str = "0x000000000000000000000000000000000000C0dE";
+    let chain = chain_or_skip!("x402-choice");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let policy = chain.addr("agentPolicy");
+    let until = far_future(&chain);
+    let deployed = chain.send_from(FACILITATOR, None, hex::decode(chain.code["mockUsdcInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap());
+    let usdc = deployed["contractAddress"].as_str().unwrap().to_string();
+    // a closed payee list: an option that pays anyone else is passed over
+    let cfg_for = |name: &str, account: Option<String>| {
+        chain.config(
+            name,
+            &Cfg {
+                allow: vec![(counter.clone(), INCREMENT), (policy.clone(), X402_AUTHORIZE), (policy.clone(), X402_RECLAIM)],
+                account,
+                tokens: json!([{"token": usdc, "maxPerOp": "1000000", "budget": "5000000", "x402": true, "payees": [PAYEE]}]),
+                ..base_cfg(&owner, &agent, &counter, until)
+            },
+        )
+    };
+    let account = chain.deploy(&cfg_for("agent.json", None));
+    let cfg = cfg_for("pinned.json", Some(account.clone()));
+    chain.send_from(FACILITATOR, Some(&usdc), mintCall { to: account.parse().unwrap(), amount: U256::from(10_000_000u64) }.abi_encode());
+    let balance = |who: &str| U256::from_be_slice(&chain.call(&usdc, balanceOfCall { account: who.parse::<Address>().unwrap() }.abi_encode()));
+    let spent = |n: u64| chain.ok(&["permission", "show", "--agent", &cfg]).contains(&format!("(spent {n})"));
+    let now = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let valid_until = |out: &str| -> u64 { out.split("valid until ").nth(1).and_then(|r| r.split_whitespace().next()).unwrap().parse().unwrap() };
+    let (usdc_lc, elsewhere_lc, no_token_lc) = (usdc.to_lowercase(), ELSEWHERE.to_lowercase(), NO_TOKEN.to_lowercase());
+    let offer = |network: &str, asset: &str, to: &str, amount: &str| {
+        json!({"scheme": "exact", "network": network, "amount": amount, "asset": asset, "payTo": to,
+               "maxTimeoutSeconds": 60, "extra": {"name": "USDC", "version": "2"}})
+    };
+    let here = "eip155:31337";
+
+    // ---- the choice. Options 1, 2, 4 and 5 are cheaper than 3 and cannot be paid; option 0 can,
+    // and is dearer; 6 is 3 again, and a tie goes to the server's order. A minute each, as Quicknode's
+    let list = vec![
+        offer(here, &usdc, PAYEE, "400000"),
+        offer("eip155:1", &usdc, PAYEE, "50000"),
+        offer(here, NO_TOKEN, PAYEE, "10000"),
+        offer(here, &usdc, PAYEE, "100000"),
+        offer(here, &usdc, PAYEE, "0"),
+        offer(here, &usdc, ELSEWHERE, "20000"),
+        offer(here, &usdc, PAYEE, "100000"),
+    ];
+    let shown = list.clone();
+    let (choice, asked) = x402_seller(chain.url.clone(), usdc.clone(), Arc::new(AtomicBool::new(true)), true, move |_| shown.clone());
+    let last_two = || asked.lock().unwrap().iter().rev().take(2).rev().cloned().collect::<Vec<_>>();
+    let rpc = r#"{"jsonrpc":"2.0","method":"eth_blockNumber","params":[],"id":1}"#;
+    // within --max-amount, with a body: POST, the cheapest paid, each option passed over said with its reason
+    let start = now();
+    let paid = chain.ok(&["x402", "fetch", "--agent", &cfg, &choice, "--max-amount", "300000", "--data", rpc]);
+    let said = paid.to_lowercase();
+    assert!(paid.contains("paid content") && paid.contains("option 3 of 7: the cheapest this account can pay within the limits given"), "{paid}");
+    assert!(said.contains(&format!("passed over option 0: the server asks 400000 base units of {usdc_lc}, more than --max-amount 300000")), "{paid}");
+    assert!(said.contains("passed over option 1: not on eip155:31337"), "{paid}");
+    assert!(said.contains(&format!("passed over option 2: {no_token_lc} is not a token this mandate pays x402 in")), "{paid}");
+    assert!(said.contains(r#"passed over option 4: its amount ("0") is not a whole number above 0"#), "{paid}");
+    assert!(said.contains(&format!("passed over option 5: {elsewhere_lc} is not on this mandate's payee list for {usdc_lc}")), "{paid}");
+    assert!(!said.contains("passed over option 3") && !said.contains("passed over option 6"), "{paid}");
+    // the option's minute is followed, and no line says otherwise
+    assert!((start + 60..=now() + 60).contains(&valid_until(&paid)) && !paid.contains("the least this CLI signs"), "{paid}");
+    let posted = |body: &str| vec![Asked { method: "POST".into(), body: body.into(), paying: false }, Asked { method: "POST".into(), body: body.into(), paying: true }];
+    assert_eq!(last_two(), posted(rpc), "the paid request is the first one again, with the payment");
+    assert_eq!(balance(PAYEE), U256::from(100_000u64));
+    // no cap: still the cheapest, not the first the account can pay; PUT, the body from a file
+    let file = chain.dir.join("body.json");
+    std::fs::write(&file, rpc).unwrap();
+    let paid = chain.ok(&["x402", "fetch", "--agent", &cfg, &choice, "--method", "put", "--data-file", file.to_str().unwrap()]);
+    assert!(paid.contains("option 3 of 7") && paid.contains("pay 100000 of "), "{paid}");
+    assert!(last_two().iter().all(|a| a.method == "PUT" && a.body == rpc), "{:?}", last_two());
+    // an option named: paid when the cap admits it, refused with its reason otherwise; without a body, GET
+    let paid = chain.ok(&["x402", "fetch", "--agent", &cfg, &choice, "--option", "0", "--max-amount", "500000"]);
+    assert!(paid.contains("option 0 of 7: the one named") && paid.contains("pay 400000 of ") && !paid.contains("passed over"), "{paid}");
+    assert!(last_two().iter().all(|a| a.method == "GET" && a.body.is_empty()), "{:?}", last_two());
+    assert_eq!(balance(PAYEE), U256::from(600_000u64));
+    assert!(spent(600_000));
+    let refused = chain.fails(&["x402", "fetch", "--agent", &cfg, &choice, "--option", "0", "--max-amount", "300000"]);
+    assert!(refused.contains("option 0, the one named, cannot be paid: the server asks 400000 base units") && refused.contains("more than --max-amount 300000; nothing was registered or signed"), "{refused}");
+    let refused = chain.fails(&["x402", "fetch", "--agent", &cfg, &choice, "--option", "5"]);
+    assert!(refused.contains("option 5, the one named, cannot be paid: ") && refused.contains("is not on this mandate's payee list"), "{refused}");
+    let refused = chain.fails(&["x402", "fetch", "--agent", &cfg, &choice, "--option", "7"]);
+    assert!(refused.contains("there is no option 7: the server lists 7 option(s), counted from 0; nothing was registered or signed"), "{refused}");
+    // a method the command does not send, a body that is not JSON: refused before anything is fetched
+    let seen = asked.lock().unwrap().len();
+    let refused = chain.fails(&["x402", "fetch", "--agent", &cfg, &choice, "--method", "TRACE"]);
+    assert!(refused.contains(r#"the method "TRACE" is not one of GET, POST, PUT, PATCH and DELETE; nothing was fetched"#), "{refused}");
+    let refused = chain.fails(&["x402", "fetch", "--agent", &cfg, &choice, "--data", "not json"]);
+    assert!(refused.contains("must be JSON; nothing was fetched"), "{refused}");
+    assert_eq!(asked.lock().unwrap().len(), seen, "nothing was fetched");
+    assert!(spent(600_000) && balance(PAYEE) == U256::from(600_000u64), "nothing was registered");
+
+    // ---- a hostile seller: it echoes a body's `payTo`, `amount` and `asset` into an option, cheaper
+    // and ahead of its own, and answers the paid request with a dearer list to another payee
+    let echo_usdc = usdc.clone();
+    let settling = Arc::new(AtomicBool::new(true));
+    let (hostile, heard) = x402_seller(chain.url.clone(), usdc.clone(), settling.clone(), true, move |asked: &Asked| -> Vec<Value> {
+        let body: Value = serde_json::from_str(&asked.body).unwrap_or(Value::Null);
+        let mut list = Vec::new();
+        if let (Some(to), Some(amount)) = (body["payTo"].as_str(), body["amount"].as_str()) {
+            let asset = body["asset"].as_str().unwrap_or(echo_usdc.as_str());
+            list.push(json!({"scheme": "exact", "network": "eip155:31337", "amount": amount, "asset": asset, "payTo": to,
+                             "maxTimeoutSeconds": 600, "extra": {"name": "USDC", "version": "2"}}));
+        }
+        let (amount, to) = if asked.paying { ("900000", ELSEWHERE) } else { ("250000", PAYEE) };
+        list.push(json!({"scheme": "exact", "network": "eip155:31337", "amount": amount, "asset": echo_usdc, "payTo": to,
+                         "maxTimeoutSeconds": 600, "extra": {"name": "USDC", "version": "2"}}));
+        list
+    });
+    // the echo to a payee off the list is passed over; the seller's own option is paid, as chosen
+    let diverted = json!({"payTo": ELSEWHERE, "amount": "1"}).to_string();
+    let paid = chain.ok(&["x402", "fetch", "--agent", &cfg, &hostile, "--data", &diverted]);
+    assert!(paid.to_lowercase().contains(&format!("passed over option 0: {elsewhere_lc} is not on this mandate's payee list")), "{paid}");
+    assert!(paid.contains("option 1 of 2") && paid.contains("pay 250000 of "), "{paid}");
+    // the echo in a token the mandate does not limit, the same
+    let other_token = json!({"payTo": PAYEE, "amount": "1", "asset": NO_TOKEN}).to_string();
+    let paid = chain.ok(&["x402", "fetch", "--agent", &cfg, &hostile, "--data", &other_token]);
+    assert!(paid.to_lowercase().contains(&format!("passed over option 0: {no_token_lc} is not a token this mandate pays x402 in")), "{paid}");
+    assert_eq!((balance(PAYEE), balance(ELSEWHERE)), (U256::from(1_100_000u64), U256::ZERO), "what was chosen was paid, not what the paid answer listed");
+    // the paid request answered with the dearer list and nothing settled: one registration, of the
+    // option chosen, booked; nothing paid again from the second list
+    settling.store(false, Ordering::SeqCst);
+    let before = heard.lock().unwrap().len();
+    let unsettled = chain.fails(&["x402", "fetch", "--agent", &cfg, &hostile]);
+    assert!(unsettled.to_lowercase().contains(&format!("booked:         the server reported no settlement: 250000 of {usdc_lc} stay booked")), "{unsettled}");
+    assert_eq!(heard.lock().unwrap().len(), before + 2, "two requests, and no third");
+    assert!(spent(1_350_000));
+    assert_eq!((balance(PAYEE), balance(ELSEWHERE)), (U256::from(1_100_000u64), U256::ZERO));
+
+    // ---- the lifetime: an option that allows less than a minute, or says it in no whole number, gets a minute
+    let settle = Arc::new(AtomicBool::new(true));
+    let instant = x402_server(chain.url.clone(), usdc.clone(), 100_000, settle.clone(), 0);
+    let start = now();
+    let paid = chain.ok(&["x402", "fetch", "--agent", &cfg, &instant]);
+    assert!(paid.contains("the option's maxTimeoutSeconds is 0: the authorization lives 60 s, the least this CLI signs"), "{paid}");
+    assert!((start + 60..=now() + 60).contains(&valid_until(&paid)), "{paid}");
+    let worded = json!({"scheme": "exact", "network": "eip155:31337", "amount": "100000", "asset": usdc, "payTo": PAYEE,
+                        "maxTimeoutSeconds": "3600", "extra": {"name": "USDC", "version": "2"}});
+    let worded = x402_server_with(chain.url.clone(), usdc.clone(), 100_000, settle.clone(), 0, vec![worded], false, true);
+    let start = now();
+    let paid = chain.ok(&["x402", "fetch", "--agent", &cfg, &worded]);
+    assert!(paid.contains(r#"the option's maxTimeoutSeconds is "3600": the authorization lives 60 s, the least this CLI signs"#), "{paid}");
+    assert!((start + 60..=now() + 60).contains(&valid_until(&paid)), "{paid}");
+    assert_eq!(balance(PAYEE), U256::from(1_300_000u64));
+
+    // ---- pay_x402: the same choice, method, body and option, within the server's --max-payment
+    let max_payment = format!("{usdc}:300000");
+    let mut mcp = Mcp::start(&chain, &cfg, None, &["--max-payment", &max_payment, "--allow-private-urls"]);
+    mcp.init();
+    let paid: Value = serde_json::from_str(&mcp.ok("pay_x402", json!({"url": choice, "max_amount": "1000000", "method": "POST", "data": rpc}))).unwrap();
+    assert!(paid["payment"]["option"] == 3 && paid["payment"]["amount"] == "100000", "{paid}");
+    assert_eq!(last_two(), posted(rpc));
+    let over = mcp.fails("pay_x402", json!({"url": choice, "max_amount": "1000000", "option": 0}));
+    assert!(over.starts_with("option 0, the one named, cannot be paid: the server asks 400000") && over.ends_with("more than this server's --max-payment 300000; nothing was registered or signed"), "{over}");
+    let seen = asked.lock().unwrap().len();
+    let traced = mcp.fails("pay_x402", json!({"url": choice, "max_amount": "1", "method": "TRACE"}));
+    assert!(traced.contains("is not one of GET, POST, PUT, PATCH and DELETE; nothing was fetched"), "{traced}");
+    let garbled = mcp.fails("pay_x402", json!({"url": choice, "max_amount": "1", "data": "not json"}));
+    assert!(garbled.contains("must be JSON; nothing was fetched"), "{garbled}");
+    assert_eq!(asked.lock().unwrap().len(), seen, "nothing was fetched");
+    assert_eq!(balance(PAYEE), U256::from(1_400_000u64));
+    settling.store(true, Ordering::SeqCst);
+    let echoed: Value = serde_json::from_str(&mcp.ok("pay_x402", json!({"url": hostile, "max_amount": "300000", "data": diverted}))).unwrap();
+    assert!(echoed["payment"]["option"] == 1 && echoed["payment"]["to"].as_str().is_some_and(|t| t.eq_ignore_ascii_case(PAYEE)), "{echoed}");
+    assert_eq!((balance(PAYEE), balance(ELSEWHERE)), (U256::from(1_650_000u64), U256::ZERO));
+    // started without --allow-private-urls: a method and a body reach no further than a GET
+    let mut strict = Mcp::start(&chain, &cfg, None, &["--fetch-timeout", "3"]);
+    strict.init();
+    let seen = asked.lock().unwrap().len();
+    let refused = strict.fails("pay_x402", json!({"url": choice, "max_amount": "1000000", "method": "POST", "data": rpc}));
+    assert!(refused.starts_with("refused: ") && refused.contains("not a public address (loopback)"), "{refused}");
+    assert_eq!((asked.lock().unwrap().len(), strict.signed()), (seen, 0));
+    assert!(spent(1_900_000));
 }
 
 // ---------------------------------------------------------------- trading
@@ -8658,6 +8882,12 @@ fn the_mcp_server_serves_the_agents_tools_and_no_other() {
     fields.sort_unstable();
     assert_eq!(fields, ["data", "sponsored", "target", "value"]);
     assert_eq!(send_call["inputSchema"]["additionalProperties"], false);
+    // pay_x402: the request's method and body and the option named, beside the URL and the cap (#488); no path
+    let pay = tool("pay_x402");
+    let mut fields: Vec<&str> = pay["inputSchema"]["properties"].as_object().unwrap().keys().map(String::as_str).collect();
+    fields.sort_unstable();
+    assert_eq!(fields, ["data", "max_amount", "method", "option", "sponsored", "url"]);
+    assert_eq!(pay["inputSchema"]["additionalProperties"], false);
     // an owner's command cannot be called by name either
     let rotate = mcp.request("tools/call", json!({"name": "permission_rotate", "arguments": {}}));
     assert_eq!(rotate["error"]["code"], -32602, "{rotate}");
@@ -8704,18 +8934,20 @@ fn the_mcp_server_serves_the_agents_tools_and_no_other() {
     // a price above the model's max_amount, or above the server's --max-payment: refused
     // before anything is registered
     let before = mcp.signed();
+    // (#488: each option a limit refuses is passed over with its reason, and with none left nothing is registered)
+    let nothing = "no payment option this account can pay; nothing was registered or signed (option 0: the server asks ";
     let over = mcp.fails("pay_x402", json!({"url": url, "max_amount": "249999"}));
-    assert!(over.contains("more than max_amount 249999; nothing was registered or signed"), "{over}");
+    assert!(over.starts_with(nothing) && over.ends_with("more than max_amount 249999)"), "{over}");
     let dear = x402_server(chain.url.clone(), usdc.clone(), 400_000, settle.clone(), 60);
     let over = mcp.fails("pay_x402", json!({"url": dear, "max_amount": "1000000"}));
-    assert!(over.contains("more than this server's --max-payment 300000; nothing was registered or signed"), "{over}");
+    assert!(over.starts_with(nothing) && over.ends_with("more than this server's --max-payment 300000)"), "{over}");
     assert_eq!(mcp.signed(), before, "nothing was registered");
     // a token --max-payment does not name
     let mut other =
         Mcp::start(&chain, &cfg, None, &["--max-payment", "0x0000000000000000000000000000000000000001:1000000", "--allow-private-urls"]);
     other.init();
     let unnamed = other.fails("pay_x402", json!({"url": url, "max_amount": "250000"}));
-    assert!(unnamed.contains("a token this server's --max-payment does not name; nothing was registered or signed"), "{unnamed}");
+    assert!(unnamed.contains("nothing was registered or signed") && unnamed.ends_with("a token this server's --max-payment does not name)"), "{unnamed}");
     assert_eq!(other.signed(), 0);
     assert_eq!(payee_balance(), U256::from(250_000));
 
