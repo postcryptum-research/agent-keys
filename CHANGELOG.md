@@ -19,6 +19,15 @@ changes the behaviour of the tagged release; the rest is gathered when the
 next release is prepared, from
 `git log --merges --first-parent v0.1.0-pre.3..master`.
 
+### Security
+
+- `contracts`, the proofs: the list of rules broken one at a time, each to
+  see its proof fail, gains the booking of the native total over a
+  mandate's life (`native-total-booked-short`). The token total had this
+  break and the native one did not, so nothing showed that
+  `check_total_native_twoPeriods` fails when the native total is booked
+  short (#493, Low). No contract changes.
+
 ### Changed
 
 - `agent-signer`: `permission rotate` refuses an `--old-id` that is not
