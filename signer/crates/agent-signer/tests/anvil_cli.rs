@@ -50,6 +50,12 @@ sol! {
         bytes signature;
     }
     function handleOps(PackedUserOperation[] ops, address beneficiary) external;
+    struct UserOpsPerAggregator {
+        PackedUserOperation[] userOps;
+        address aggregator;
+        bytes signature;
+    }
+    function handleAggregatedOps(UserOpsPerAggregator[] opsPerAggregator, address beneficiary) external;
     function getUserOpHash(PackedUserOperation op) external view returns (bytes32);
     event UserOperationEvent(
         bytes32 indexed userOpHash, address indexed sender, address indexed paymaster,
@@ -4757,13 +4763,12 @@ fn tracing_proxy(chain_url: String, rewrite: Option<fn(&mut Value)>) -> String {
     })
 }
 
-#[cfg(feature = "hybrid-experimental")]
 impl Chain {
-    /// The CLI through the RPC `rpc` in place of the chain's: whether it succeeded, and all it said.
-    fn through(&self, rpc: &str, args: &[&str]) -> (bool, String) {
+    /// The CLI through the RPC `rpc` in place of the chain's.
+    fn output_through(&self, rpc: &str, args: &[&str]) -> Output {
         let env = self.dir.join("through.env");
         std::fs::write(&env, format!("RPC_URL={rpc}\nGAS_WALLET_KEYFILE={}\n", self.dir.join("gas.key").display())).unwrap();
-        let out = Command::new(env!("CARGO_BIN_EXE_agent-signer"))
+        Command::new(env!("CARGO_BIN_EXE_agent-signer"))
             .args(args)
             .args(["--env-file", env.to_str().unwrap()])
             .env_remove("BASE_SEPOLIA_RPC_URL")
@@ -4772,7 +4777,13 @@ impl Chain {
             .env_remove("GAS_TOKEN_PAYMASTER")
             .env_remove("RPC_TIMEOUT_SECS")
             .output()
-            .unwrap();
+            .unwrap()
+    }
+
+    /// The same: whether it succeeded, and all it said.
+    #[cfg(feature = "hybrid-experimental")]
+    fn through(&self, rpc: &str, args: &[&str]) -> (bool, String) {
+        let out = self.output_through(rpc, args);
         (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
     }
 }
@@ -6602,7 +6613,17 @@ enum FakeBundler {
     /// Broken: includes the operation, then reports its gas used wider than
     /// 64 bits.
     OversizedReceipt,
+    /// Delivers nothing (#492): estimates what the operation itself asks,
+    /// with a placeholder of any length (under a period the policy's part of
+    /// the signature names the period), keeps the signed operation in `HELD`
+    /// and reports it included. The test delivers it its own way:
+    /// `handleAggregatedOps`, through another contract, or beside other
+    /// operations.
+    Holds,
 }
+
+/// What a `FakeBundler::Holds` took and did not deliver, each with its chain's URL.
+static HELD: std::sync::Mutex<Vec<(String, PackedUserOperation)>> = std::sync::Mutex::new(Vec::new());
 
 fn fake_bundler(chain_url: String, entry_point: String) -> String {
     fake_bundler_with(chain_url, entry_point, FakeBundler::Plain)
@@ -6680,7 +6701,7 @@ fn fake_bundler_with(chain_url: String, entry_point: String, mode: FakeBundler) 
                     let measures = mode == FakeBundler::MeasuresPlaceholder;
                     #[cfg(not(feature = "hybrid-experimental"))]
                     let measures = false;
-                    if !measures && sig_len != 64 && sig_len != 65 {
+                    if !measures && mode != FakeBundler::Holds && sig_len != 64 && sig_len != 65 {
                         Err(format!("estimate expects a 64- or 65-byte placeholder signature, got {sig_len} bytes"))
                     } else {
                         // what the CLI sets for a deployed account and Pimlico's
@@ -6696,6 +6717,11 @@ fn fake_bundler_with(chain_url: String, entry_point: String, mode: FakeBundler) 
                         }
                         if measures {
                             est["verificationGasLimit"] = json!(format!("{:#x}", 180_238u64));
+                        }
+                        if mode == FakeBundler::Holds {
+                            for limit in ["preVerificationGas", "verificationGasLimit", "callGasLimit"] {
+                                est[limit] = req["params"][0][limit].clone();
+                            }
                         }
                         Ok(est)
                     }
@@ -6719,7 +6745,7 @@ fn fake_bundler_with(chain_url: String, entry_point: String, mode: FakeBundler) 
                         }
                     ))
                 }
-                "eth_sendUserOperation" => {
+                "eth_sendUserOperation" => 'sent: {
                     let op = &req["params"][0];
                     let hex_bytes = |k: &str| -> Vec<u8> {
                         op.get(k).and_then(Value::as_str).map(|s| hex::decode(s.trim_start_matches("0x")).unwrap()).unwrap_or_default()
@@ -6753,6 +6779,12 @@ fn fake_bundler_with(chain_url: String, entry_point: String, mode: FakeBundler) 
                         signature: hex_bytes("signature").into(),
                     };
                     let hash = rpc("eth_call", json!([{"to": entry_point, "data": Bytes::from(getUserOpHashCall { op: packed.clone() }.abi_encode()).to_string()}, "latest"]))["result"].clone();
+                    if mode == FakeBundler::Holds {
+                        HELD.lock().unwrap().push((chain_url.clone(), packed));
+                        let nowhere = json!({"transactionHash": B256::ZERO, "blockNumber": "0x0"});
+                        receipts.insert(hash.as_str().unwrap().to_string(), json!({"success": true, "actualGasUsed": "0x0", "receipt": nowhere}));
+                        break 'sent Ok(hash);
+                    }
                     let data = handleOpsCall { ops: vec![packed], beneficiary: BUNDLER_WALLET.parse().unwrap() }.abi_encode();
                     let sent = rpc("eth_sendTransaction", json!([{"from": BUNDLER_WALLET, "to": entry_point, "data": Bytes::from(data).to_string(), "gas": "0x1c9c380"}]));
                     match sent.get("result") {
@@ -9403,4 +9435,304 @@ fn a_total_bounds_a_mandate_over_its_periods() {
     );
     assert!(!why.contains("userophash"), "said before anything is signed: {why}");
     assert_eq!(chain.rpc("eth_blockNumber", json!([])), block, "nothing was sent");
+}
+
+// ---------------------------------------------------------------- #492: an operation, however it reached the EntryPoint
+
+/// A contract that is not the EntryPoint and passes its calldata on to it (`forwarder`).
+const VIA_492: &str = "0x00000000000000000000000000000000000c0492";
+const HOUR: u64 = 3600;
+
+/// Two mock tokens, deployed.
+fn two_tokens(chain: &Chain) -> [String; 2] {
+    let code = hex::decode(chain.code["mockUsdcInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap();
+    [(); 2].map(|_| chain.send_from(FACILITATOR, None, code.clone())["contractAddress"].as_str().unwrap().to_string())
+}
+
+/// A mandate of the keys `(owner, agent)` with a budget of 2,000,000 an hour for each of two
+/// tokens, at most 1,000,000 an operation, to any payee, and the counter: the config's path.
+fn hourly_mandate(chain: &Chain, name: &str, keys: (&Key, &Key), permission: &str, account: Option<String>, tokens: &[String; 2], until: u64) -> String {
+    const TRANSFER: &str = "0xa9059cbb";
+    let counter = chain.addr("demoCounter");
+    let limit = |token: &String| json!({"token": token, "maxPerOp": "1000000", "budget": "2000000", "payees": "anyone"});
+    let path = chain.config(
+        name,
+        &Cfg {
+            permission,
+            account,
+            allow: vec![(counter.clone(), INCREMENT), (tokens[0].clone(), TRANSFER), (tokens[1].clone(), TRANSFER)],
+            tokens: json!([limit(&tokens[0]), limit(&tokens[1])]),
+            ..base_cfg(keys.0, keys.1, &counter, until)
+        },
+    );
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    v["policy"]["period"] = json!(HOUR);
+    std::fs::write(&path, v.to_string()).unwrap();
+    path
+}
+
+/// What the holding bundler took for this chain, taken out of it.
+fn held(chain: &Chain) -> Vec<PackedUserOperation> {
+    let mut all = HELD.lock().unwrap();
+    let (mine, others): (Vec<_>, Vec<_>) = std::mem::take(&mut *all).into_iter().partition(|(url, _)| *url == chain.url);
+    *all = others;
+    mine.into_iter().map(|(_, op)| op).collect()
+}
+
+/// The agent's transfer of `amount` of `token` to the payee, signed and left with the holding
+/// bundler `hold`: the operation, for the test to deliver. `nonce` as `op send --nonce` takes it.
+fn signed_payment(chain: &Chain, hold: &str, cfg: &str, token: &str, amount: u64, nonce: Option<U256>) -> PackedUserOperation {
+    let data = Bytes::from(transferCall { to: PAYEE.parse().unwrap(), amount: U256::from(amount) }.abi_encode()).to_string();
+    let nonce = nonce.map(|n| format!("{n:#x}"));
+    let mut args = vec!["op", "send", "--agent", cfg, "--bundler", hold, "--target", token, "--data", &data];
+    if let Some(n) = &nonce {
+        args.extend(["--nonce", n.as_str()]);
+    }
+    chain.ok(&args);
+    held(chain).pop().expect("the bundler holds the operation")
+}
+
+/// `data` sent to `to` by the stand-in facilitator, with `ops` operations in it, each of which
+/// ran: the transaction's hash.
+fn delivered(chain: &Chain, to: &str, data: Vec<u8>, ops: usize) -> String {
+    use alloy::sol_types::SolEvent;
+    let receipt = chain.send_from(FACILITATOR, Some(to), data);
+    let events: Vec<&Value> =
+        receipt["logs"].as_array().unwrap().iter().filter(|l| l["topics"][0] == json!(UserOperationEvent::SIGNATURE_HASH)).collect();
+    assert_eq!(events.len(), ops, "the operations in {receipt}");
+    for event in events {
+        // nonce, success, actualGasCost, actualGasUsed
+        let data = hex::decode(event["data"].as_str().unwrap().trim_start_matches("0x")).unwrap();
+        assert_eq!(data[63], 1, "an operation reverted: {receipt}");
+    }
+    receipt["transactionHash"].as_str().unwrap().to_string()
+}
+
+/// `permission spent` with `more` arguments through the RPC `rpc`: its exit code, and all it
+/// said in lower case.
+fn spent(chain: &Chain, rpc: &str, cfg: &str, more: &[&str]) -> (Option<i32>, String) {
+    let out = chain.output_through(rpc, &[&["permission", "spent", "--agent", cfg], more].concat());
+    (out.status.code(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)).to_lowercase())
+}
+
+/// A node in front of the chain that serves the transaction `hash` with `input` as its input,
+/// and everything else as the chain does.
+fn serving_input(chain: &Chain, hash: &str, input: String) -> String {
+    let (upstream, hash) = (chain.url.clone(), hash.to_lowercase());
+    http_stub(move |body| {
+        let request: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+        let mut answer = http_post(&upstream, body);
+        if request["method"] == "eth_getTransactionByHash" && request["params"][0].as_str().map(str::to_lowercase).as_deref() == Some(&hash) {
+            let mut served: Value = serde_json::from_str(&answer).unwrap();
+            served["result"]["input"] = json!(input);
+            answer = served.to_string();
+        }
+        Some(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}", answer.len()))
+    })
+}
+
+/// #492: `permission spent` and `permission review` read an operation from the call that
+/// handed it to the EntryPoint, `handleOps` or `handleAggregatedOps`. EntryPoint v0.7 takes
+/// operations without an aggregator in a group of the aggregator `address(0)`, so a bundler
+/// may deliver any operation that way. Read as `handleOps` alone, such an operation was not
+/// read, and a token it alone charged in the window showed as `spent 0`, under any
+/// `--alert-at`. Here the mandate is installed, and every operation of the agent delivered,
+/// through `handleAggregatedOps`: the install is listed (`permission show --installed`, by the
+/// same reader), the charge is shown and alerts at its share, and the review counts it. Then
+/// one transaction of two groups, with another account's operation beside two of this one's:
+/// each event is read from the operation it is of, so the other account's larger payment is
+/// not counted here, and each of this account's two charges its own token.
+#[test]
+fn an_operation_through_handle_aggregated_ops_is_read() {
+    const TRANSFER: &str = "0xa9059cbb";
+    let chain = chain_or_skip!("aggregated");
+    let (entry_point, counter) = (chain.addr("entryPoint"), chain.addr("demoCounter"));
+    let until = far_future(&chain);
+    let tokens = two_tokens(&chain);
+    let [usdc, other] = &tokens;
+    let (lc_usdc, lc_other) = (usdc.to_lowercase(), other.to_lowercase());
+    let beneficiary: Address = FACILITATOR.parse().unwrap();
+    let hold = fake_bundler_with(chain.url.clone(), entry_point.clone(), FakeBundler::Holds);
+    // each inner list a group under no aggregator: the transaction's hash
+    let aggregated = |groups: Vec<Vec<PackedUserOperation>>| {
+        let ops = groups.iter().map(Vec::len).sum();
+        let groups = groups.into_iter().map(|ops| UserOpsPerAggregator { userOps: ops, aggregator: Address::ZERO, signature: Bytes::new() });
+        delivered(&chain, &entry_point, handleAggregatedOpsCall { opsPerAggregator: groups.collect(), beneficiary }.abi_encode(), ops)
+    };
+
+    // The account, created under another permission. The mandate is added by an operation of
+    // the owner's, delivered through `handleAggregatedOps`, and read from there
+    let (owner, agent) = (key(1), key(2));
+    let account = chain.deploy(&chain.config("first.json", &base_cfg(&owner, &agent, &counter, until)));
+    let cfg = hourly_mandate(&chain, "agent.json", (&owner, &agent), "0x61676731", Some(account.clone()), &tokens, until);
+    chain.ok(&["permission", "add", "--agent", &cfg, "--bundler", &hold]);
+    let install = aggregated(vec![held(&chain)]);
+    let shown = chain.ok(&["permission", "show", "--agent", &cfg, "--installed", "--check"]);
+    assert!(shown.contains(&format!("installed:      by the transaction {install}")), "{shown}");
+    // another account, under a mandate of the same terms
+    let (owner_b, agent_b) = (key(3), key(4));
+    let account_b = chain.deploy(&hourly_mandate(&chain, "b-first.json", (&owner_b, &agent_b), "0x61676731", None, &tokens, until));
+    let cfg_b = hourly_mandate(&chain, "b.json", (&owner_b, &agent_b), "0x61676731", Some(account_b.clone()), &tokens, until);
+    for (token, to) in [(usdc, &account), (other, &account), (usdc, &account_b)] {
+        chain.send_from(FACILITATOR, Some(token), mintCall { to: to.parse().unwrap(), amount: U256::from(10_000_000u64) }.abi_encode());
+    }
+    // the start of an hour, so that the operations below share a window
+    chain.advance(HOUR - chain.now() % HOUR + 1);
+
+    // one payment of 300000, 15% of the token's budget for the hour, in a group of no aggregator
+    let first = signed_payment(&chain, &hold, &cfg, usdc, 300_000, None);
+    aggregated(vec![vec![first]]);
+    let windows = until / HOUR - chain.now() / HOUR + 1;
+    let (code, said) = spent(&chain, &chain.url, &cfg, &[]);
+    assert_eq!(code, Some(0), "{said}");
+    for line in [
+        format!("  token {lc_usdc}: spent 300000 of 2000000 (15%); at most {} more", 2_000_000 * windows - 300_000),
+        format!("  token {lc_other}: spent 0 of 2000000 (0%); at most {} more", 2_000_000 * windows),
+    ] {
+        assert!(said.contains(&line), "{line}:\n{said}");
+    }
+    assert!(!said.contains("not read") && !said.contains("up to"), "every operation was read:\n{said}");
+    assert_eq!(spent(&chain, &chain.url, &cfg, &["--alert-at", "10"]).0, Some(2), "over the line:\n{said}");
+    assert_eq!(spent(&chain, &chain.url, &cfg, &["--alert-at", "16"]).0, Some(0), "under the line:\n{said}");
+    let review = chain.ok(&["permission", "review", "--agent", &cfg]).to_lowercase();
+    for line in [
+        "read:           1 operation(s)".to_string(),
+        format!("  used          allow  {lc_usdc} {TRANSFER}  1 operation(s)"),
+        format!("  used          token  {lc_usdc}: most in one operation 300000 (cap 1000000); most in one window 300000 (budget 2000000)"),
+    ] {
+        assert!(review.contains(&line), "{line}:\n{review}");
+    }
+    assert!(!review.contains("not read:"), "{review}");
+
+    // One transaction, two groups: the other account's payment of 700000 of the same token and
+    // this account's of 100000, then this account's of 50000 of the second token
+    let theirs = signed_payment(&chain, &hold, &cfg_b, usdc, 700_000, None);
+    let second = signed_payment(&chain, &hold, &cfg, usdc, 100_000, None);
+    let third = signed_payment(&chain, &hold, &cfg, other, 50_000, Some(second.nonce + U256::from(1)));
+    aggregated(vec![vec![theirs, second], vec![third]]);
+    let (code, said) = spent(&chain, &chain.url, &cfg, &[]);
+    assert_eq!(code, Some(0), "{said}");
+    for line in [
+        format!("  token {lc_usdc}: spent 400000 of 2000000 (20%); at most {} more", 2_000_000 * windows - 400_000),
+        format!("  token {lc_other}: spent 50000 of 2000000 (2%); at most {} more", 2_000_000 * windows - 50_000),
+    ] {
+        assert!(said.contains(&line), "{line}:\n{said}");
+    }
+    assert!(!said.contains("not read") && !said.contains("up to"), "every operation was read:\n{said}");
+    let review = chain.ok(&["permission", "review", "--agent", &cfg]).to_lowercase();
+    for line in [
+        "read:           3 operation(s)".to_string(),
+        format!("  used          allow  {lc_usdc} {TRANSFER}  2 operation(s)"),
+        format!("  used          allow  {lc_other} {TRANSFER}  1 operation(s)"),
+        // 700000 in one operation would be the other account's payment, and 500000 in the window
+        // one of this account's two read twice
+        format!("  used          token  {lc_usdc}: most in one operation 300000 (cap 1000000); most in one window 400000 (budget 2000000)"),
+        format!("  used          token  {lc_other}: most in one operation 50000 (cap 1000000); most in one window 50000 (budget 2000000)"),
+    ] {
+        assert!(review.contains(&line), "{line}:\n{review}");
+    }
+    assert!(!review.contains("not read:"), "{review}");
+}
+
+/// #492, the other half: an operation `permission spent` does not read is never taken for
+/// one that charged nothing. Where one is not read, each token's count that no read operation
+/// confirms is given as the policy's own, written "up to": this window's or an earlier one's,
+/// so never less than what was spent, and `--alert-at` goes by it. The operations not read are
+/// named by their transactions, and `permission review` writes no proposal from them.
+///
+/// First the RPC serves a transaction with an input that is not what the chain holds: cut
+/// short, with an offset that points outside it, or with other calldata under the operation's
+/// sender and nonce. None is a panic, and none is read as the operation: an operation is read
+/// only where it hashes to the hash of the EntryPoint's event. Then, in the next hour, an
+/// operation is delivered through a contract that passes its calldata on to the EntryPoint:
+/// the transaction is not a call of the EntryPoint, and the operation is not read from it.
+#[test]
+fn an_operation_not_read_is_never_taken_for_no_charge() {
+    let chain = chain_or_skip!("not-read");
+    let entry_point = chain.addr("entryPoint");
+    let until = far_future(&chain);
+    let tokens = two_tokens(&chain);
+    let [usdc, other] = &tokens;
+    let (lc_usdc, lc_other) = (usdc.to_lowercase(), other.to_lowercase());
+    let beneficiary: Address = FACILITATOR.parse().unwrap();
+    let hold = fake_bundler_with(chain.url.clone(), entry_point.clone(), FakeBundler::Holds);
+    let (owner, agent) = (key(1), key(2));
+    let account = chain.deploy(&hourly_mandate(&chain, "first.json", (&owner, &agent), "0x74657331", None, &tokens, until));
+    let cfg = hourly_mandate(&chain, "agent.json", (&owner, &agent), "0x74657331", Some(account.clone()), &tokens, until);
+    for token in &tokens {
+        chain.send_from(FACILITATOR, Some(token), mintCall { to: account.parse().unwrap(), amount: U256::from(10_000_000u64) }.abi_encode());
+    }
+    chain.advance(HOUR - chain.now() % HOUR + 1);
+
+    // the calldata of an operation that pays nothing, never delivered: what the decoy carries
+    chain.ok(&["demo", "--agent", &cfg, "--bundler", &hold]);
+    let pays_nothing = held(&chain).pop().expect("the bundler holds the operation").callData;
+    // a payment of 400000 of the second token, 20% of its budget, delivered by `handleOps`
+    let paid = signed_payment(&chain, &hold, &cfg, other, 400_000, None);
+    let input = handleOpsCall { ops: vec![paid.clone()], beneficiary }.abi_encode();
+    let tx = delivered(&chain, &entry_point, input.clone(), 1);
+    let windows = until / HOUR - chain.now() / HOUR + 1;
+    let read = format!("  token {lc_other}: spent 400000 of 2000000 (20%); at most {} more", 2_000_000 * windows - 400_000);
+    let not_read = [
+        format!("  token {lc_other}: spent up to 400000 of 2000000 (20%); at most {} more", 2_000_000 * windows),
+        format!("not read:       1 operation(s) of this window, in the transaction(s) {tx}: "),
+    ];
+    let (code, said) = spent(&chain, &chain.url, &cfg, &["--alert-at", "21"]);
+    assert!(code == Some(0) && said.contains(&read) && !said.contains("not read"), "{said}");
+
+    // the word `i` of the call's arguments, written over
+    let hex_input = Bytes::from(input.clone()).to_string();
+    let with_word = |i: usize, word: String| format!("{}{word}{}", &hex_input[..10 + 64 * i], &hex_input[10 + 64 * (i + 1)..]);
+    let decoy = handleOpsCall { ops: vec![PackedUserOperation { callData: pays_nothing, ..paid }], beneficiary }.abi_encode();
+    for (what, served) in [
+        ("as the chain holds it", hex_input.clone()),
+        ("the selector alone", hex_input[..10].to_string()),
+        ("cut short", hex_input[..10 + 64 * 6].to_string()),
+        ("the operations' offset at the input's end", with_word(0, format!("{:064x}", input.len()))),
+        ("the operations' offset past any input", with_word(0, "f".repeat(64))),
+        // the head of `ops[0]` begins at word 4: sender, nonce, the offset of initCode, of callData
+        ("the calldata's offset past any input", with_word(7, "f".repeat(64))),
+        ("other calldata under the operation's sender and nonce", Bytes::from(decoy).to_string()),
+    ] {
+        let (code, said) = spent(&chain, &serving_input(&chain, &tx, served), &cfg, &["--alert-at", "20"]);
+        assert!(!said.contains("panicked"), "{what}:\n{said}");
+        assert_eq!(code, Some(2), "{what}: the charge alerts, read or not:\n{said}");
+        if what == "as the chain holds it" {
+            assert!(said.contains(&read) && !said.contains("not read"), "{what}:\n{said}");
+        } else {
+            assert!(not_read.iter().all(|line| said.contains(line)), "{what}: {not_read:?}\n{said}");
+        }
+    }
+
+    // The next hour: a payment of 300000 of the first token, 15% of its budget, handed to a
+    // contract that passes it on to the EntryPoint
+    chain.advance(HOUR);
+    chain.rpc("anvil_setCode", json!([VIA_492, forwarder(&entry_point)]));
+    let through = signed_payment(&chain, &hold, &cfg, usdc, 300_000, None);
+    let tx = delivered(&chain, VIA_492, handleOpsCall { ops: vec![through], beneficiary }.abi_encode(), 1);
+    let windows = until / HOUR - chain.now() / HOUR + 1;
+    let (code, said) = spent(&chain, &chain.url, &cfg, &["--alert-at", "10"]);
+    assert_eq!(code, Some(2), "the charge that was not read alerts:\n{said}");
+    for line in [
+        // the policy's count, which this hour's operation made
+        format!("  token {lc_usdc}: spent up to 300000 of 2000000 (15%); at most {} more", 2_000_000 * windows),
+        // the policy's count of the hour before: too high, never too low
+        format!("  token {lc_other}: spent up to 400000 of 2000000 (20%); at most {} more", 2_000_000 * windows),
+        format!("not read:       1 operation(s) of this window, in the transaction(s) {tx}: "),
+    ] {
+        assert!(said.contains(&line), "{line}:\n{said}");
+    }
+    // the native count is the policy's own, of this window: the gas of the operation not read
+    let native = said.lines().find(|l| l.starts_with("  native: spent ")).expect("a native line");
+    assert!(!native.contains("up to") && !native.starts_with("  native: spent 0 "), "{native}");
+    assert_eq!(spent(&chain, &chain.url, &cfg, &["--alert-at", "21"]).0, Some(0), "under the line:\n{said}");
+
+    // the review names it, and writes no proposal from it
+    let review = chain.ok(&["permission", "review", "--agent", &cfg]).to_lowercase();
+    assert!(review.contains("not read:       1 operation(s) not read from a call of the entrypoint"), "{review}");
+    assert!(review.contains(&format!("their transaction(s): {tx}")), "{review}");
+    let out = chain.dir.join("narrowed.json").to_string_lossy().into_owned();
+    let why = chain.fails(&["permission", "review", "--agent", &cfg, "--out", &out]).to_lowercase();
+    assert!(why.contains(&format!("were not read (transaction(s) {tx})")), "{why}");
+    assert!(!Path::new(&out).exists(), "no proposal from an operation that was not read");
 }

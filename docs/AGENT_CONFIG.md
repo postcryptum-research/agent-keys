@@ -84,7 +84,10 @@ payee, read with a file that names none of the three.)
   the entries. The command finds the permission's last such event, takes its
   transaction, and reads the entries from the account's own call in it: an
   operation of the owner's (`permission add`, `permission rotate`), the first
-  operation's `initCode`, or `account create`'s call of the factory.
+  operation's `initCode`, or `account create`'s call of the factory. An
+  operation is read from the transaction's own call of the EntryPoint,
+  `handleOps` or `handleAggregatedOps`: a bundler may deliver an operation
+  either way `[V an_operation_through_handle_aggregated_ops_is_read]`.
 - **Each entry is read back from the chain** before it is printed: every
   allow-list entry, token limit, payee, venue, limit per token id and the
   native token's ERC-20 face. A line is `ok` when the chain holds the entry
@@ -340,6 +343,36 @@ notice:
   mandate's life, is at or over the line: run it from
   a scheduler and have that tell you `[V
   a_review_narrows_a_mandate_to_what_the_agent_did]`.
+- **What it goes by, and what it does with an operation it cannot read.**
+  Every count `permission spent` prints is the policy's own. The native
+  count and the totals need nothing more. A token's count does not say which
+  window it is of, so under a period the command reads the agent's
+  operations of the current window, each from its transaction's own call of
+  the EntryPoint, `handleOps` or `handleAggregatedOps`: a token one of them
+  charged is shown with the policy's count, and a token none of them charged
+  with nothing spent `[V an_operation_through_handle_aggregated_ops_is_read]`.
+  An operation is read only where it hashes to the hash in the EntryPoint's
+  event for it. One that reached the EntryPoint through another contract,
+  or whose calldata is not an `execute` the command reads, is not read, and
+  what it charged is then not known. It is never taken for no charge
+  ([#492](https://github.com/postcryptum-research/agent-keys/issues/492)):
+  a token that no read operation charged is written `spent up to` with the
+  policy's count as it stands, this window's or an earlier one's, so never
+  less than what the window spent; its `at most … more` takes nothing off
+  for that count; and a `not read:` line names the operations by their
+  transactions. `--alert-at` goes by the counts as written: it may alert
+  early, and it does not stay silent for a charge the command could not
+  read `[V an_operation_not_read_is_never_taken_for_no_charge]`:
+
+  ```
+    token 0x948B3c65b89DF0B4894ABE91E6D02FE579834F8F: spent up to 300000 of 2000000 (15%); at most 17518000000 more
+    token 0x712516e61C8B383dF4A63CFe83d7701Bce54B03e: spent up to 400000 of 2000000 (20%); at most 17518000000 more
+  not read:       1 operation(s) of this window, in the transaction(s) 0x09e7fb3ce17f9d872b2eed5bd352279ceade5e452cff04d8b7a07a836e580e41: not read from a call of the EntryPoint (`handleOps`, `handleAggregatedOps`), or their calldata is not an `execute` this reads. What they charged a token is not known, so a count written "up to" is the policy's own, which may be an earlier window's: never less than what this window spent. The native count and the totals are the policy's own
+  ```
+
+  (From a local-chain test: the first token was paid in this window by an
+  operation delivered through another contract, 300000; the second token's
+  400000 is the count of the window before.)
 - **Keep the mandate no wider than what the agent does.** A mandate is
   public on chain: what it allows and the agent never does is readable by
   whoever probes the agent, and of no use to you. `permission review` marks
@@ -348,7 +381,11 @@ notice:
   place with `permission rotate --old-id <the same id>`, which keeps what was
   spent `[V a_review_narrows_a_mandate_to_what_the_agent_did]`. Read it over
   a span the agent's whole cycle fits in: a monthly payment looks unused
-  after three weeks, and the review says so under thirty days.
+  after three weeks, and the review says so under thirty days. It reads the
+  operations as `permission spent` does. One it cannot read is named by its
+  transaction in a `not read:` line: what it used may show as `UNUSED`, and
+  what it moved is not in the amounts, so `--out` writes no proposal while
+  there is one `[V an_operation_not_read_is_never_taken_for_no_charge]`.
 
 ### A total over the mandate's life
 
@@ -497,8 +534,8 @@ starts from ([a total](#a-total-over-the-mandates-life)).
 | `order call` | same, + a venue of kind `rules` | makes a call at the venue's contract in one operation of two calls: the call's registration with the policy, and the call (`--data` its calldata, `0x` hex: the selector and the arguments). The venue's decoder is asked first, so a call the rules refuse costs nothing; the policy asks it again. Prints the transaction and what was charged. A call that is included and then reverts was charged to the budget all the same, until the period turns. For a function that pulls a token its rules do not charge (a position's second token), `--allow <token>:<spender>:<amount>` opens that allowance before the registration and takes it back after the call, in the same operation; the mandate must limit the token and list its `approve`, and charges the amount under that token's limit. Repeatable | agent key |
 | `mcp` | everything, read once when the server starts | serves the agent's own commands to an AI agent's framework as five MCP tools, on standard input and output with no listening port: `account status`, `permission show`, `op send` on the agent's path, `x402 fetch` and `x402 reclaim` ([`MCP_SERVER.md`](MCP_SERVER.md)). No owner tool is served. The config and the env file are read once when the server starts and kept (a change to either needs a restart), and no tool takes a path. `--max-wei` caps a call's value, in wei; `--max-payment <token>:<amount>` caps a payment in that token, in its smallest units, one per token, and refuses a payment in a token none names. A payment's URL reaches globally routable unicast addresses only, follows no redirect, and has its body cut at 64 KiB; each request ends after `--fetch-timeout` seconds (30 by default); `--allow-private-urls` lifts the refusal of addresses | agent key |
 | `account status`, `owner status`, `permission show`, `account init-data` | everything | nothing (`init-data` prints the account's `initialize` calldata and initCode, for debugging) | — |
-| `permission review` (`--out <file>`, `--close-payees`, `--from-block <n>`) | everything | nothing: reads the agent's operations under the permission since its last install (the calls inside a Safe transaction as the mandate's pinned judge reads them) and marks each allow entry, token, payee and venue `used`, with how often and when last, or `UNUSED`, and a token without a payee list `OPEN` with who it went to. `--out` writes the config without what was unused, to a new file only (mode 0600), and only from a config that is the mandate on chain; `--close-payees` also closes an open payee list to the addresses paid. Caps, budgets, totals and the window are kept, and limits per ERC-6909 id are not counted and kept ([choosing the window](#choosing-the-window-and-the-budget)); the bound of a budget with a total is the smaller of the two ([a total](#a-total-over-the-mandates-life)) | — |
-| `permission spent` (`--alert-at <percent>`) | everything | nothing: each budget's share spent in the current window (the native budget and each token's), and each total's share over the mandate's life, by the latest block's time, in whole per cent and `<1%` for a share above none and below one; with `--alert-at`, exits with 2 when a share, a total's among them, is at or over that percentage, for a scheduler that tells the owner Under a period it finds the block where the current window began by the blocks' times: a node that has dropped its old blocks (EIP-4444, error 4444) is fine as long as it reaches back to that block, and one that does not is refused with the reason `[V spent_is_read_from_a_node_that_dropped_old_blocks]` | — |
+| `permission review` (`--out <file>`, `--close-payees`, `--from-block <n>`) | everything | nothing: reads the agent's operations under the permission since its last install, each from its transaction's call of the EntryPoint, `handleOps` or `handleAggregatedOps` (the calls inside a Safe transaction as the mandate's pinned judge reads them), and marks each allow entry, token, payee and venue `used`, with how often and when last, or `UNUSED`, and a token without a payee list `OPEN` with who it went to. `--out` writes the config without what was unused, to a new file only (mode 0600), and only from a config that is the mandate on chain; `--close-payees` also closes an open payee list to the addresses paid. Caps, budgets, totals and the window are kept, and limits per ERC-6909 id are not counted and kept ([choosing the window](#choosing-the-window-and-the-budget)); the bound of a budget with a total is the smaller of the two ([a total](#a-total-over-the-mandates-life)). An operation it cannot read is named by its transaction (`not read:`), and `--out` then writes no proposal | — |
+| `permission spent` (`--alert-at <percent>`) | everything | nothing: each budget's share spent in the current window (the native budget and each token's), and each total's share over the mandate's life, by the latest block's time, in whole per cent and `<1%` for a share above none and below one; with `--alert-at`, exits with 2 when a share, a total's among them, is at or over that percentage, for a scheduler that tells the owner. Every count is the policy's own; under a period the agent's operations of the current window, read from their transactions' calls of the EntryPoint (`handleOps` or `handleAggregatedOps`), say which tokens were charged in it, and where one cannot be read a token's count is written `spent up to` and the operation named, never taken for no charge ([choosing the window](#choosing-the-window-and-the-budget)). Under a period it finds the block where the current window began by the blocks' times: a node that has dropped its old blocks (EIP-4444, error 4444) is fine as long as it reaches back to that block, and one that does not is refused with the reason `[V spent_is_read_from_a_node_that_dropped_old_blocks]` | — |
 | `permission rotate` / `add` | `agent`, `permissionId`, `policy`, `account`, `deployments` | installs this file's permission (rotate: and removes `--old-id`, starts the new permission from what the old one spent where both policies take that (#287; `--no-carry` starts from zero), says of each total which count it starts from (#470), names the old permission's guardian, if any, for the new one, and pauses there, as the owner's pause, each module the old mandate had paused and the new one pins; refused where the new permission's policy has no guardian, until the old guardian is removed and the pauses lifted). A config that allows a Safe transaction or a batch pins the `safeShapes` judge only where the policy takes judges; where it does and the deployments file names none, only the commands that would install the mandate are refused | owner key |
 | `permission revoke --id` | `account` | removes a permission (`--dry-run` prints the account and the call, and sends nothing) | owner key |
 | `permission guardian --guardian <address or none>` | `permissionId` (or `--id`), `account` | names the guardian of the permission's mandate, or removes it ([#251](https://github.com/postcryptum-research/agent-keys/issues/251)): the guardian may pause a shape judge or a venue of that mandate and lift the pause; it cannot widen the mandate, move funds or lift a pause the owner set. `permission rotate` carries the old permission's guardian over to the new one, in the same operation; `permission add` starts with none. The call is tried from the account first, so a policy from before the guardian (the instances before 2026-11-28) is refused before the owner signs. `permission show` names the guardian | owner key |

@@ -38,6 +38,15 @@ sol! {
         function getNonce(address sender, uint192 key) external view returns (uint256 nonce);
         function getUserOpHash(PackedUserOperation calldata userOp) external view returns (bytes32);
         function handleOps(PackedUserOperation[] calldata ops, address beneficiary) external;
+        /// One group of `handleAggregatedOps`: an aggregator's operations.
+        /// EntryPoint v0.7 takes operations without an aggregator in a group
+        /// of the aggregator `address(0)` (#492).
+        struct UserOpsPerAggregator {
+            PackedUserOperation[] userOps;
+            address aggregator;
+            bytes signature;
+        }
+        function handleAggregatedOps(UserOpsPerAggregator[] calldata opsPerAggregator, address beneficiary) external;
         function balanceOf(address account) external view returns (uint256);
     }
 
