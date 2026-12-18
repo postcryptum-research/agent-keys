@@ -21,6 +21,18 @@ next release is prepared, from
 
 ### Changed
 
+- `contracts`: on Arc testnet the deployments file names as
+  `kernelFactoryStaker` the `FactoryStaker` this project deployed and
+  staked there (#490), `0x59BFDaFF5Ee421a89a03fc2Ffa8A227c47f54710`, in
+  place of ZeroDev's, `0xd703aaE79538628d27099B8c4f621bE4CCd142d5`, which
+  holds no stake there and is kept as `kernelFactoryStakerV1`;
+  `Deploy.s.sol` writes it for that chain. The `initCode` of a new
+  account's first operation there names a staked factory, as on the other
+  two networks, so that a bundler that enforces ERC-7562 can take it. The
+  account's address does not change.
+- `agent-signer`: a replaced staker of the account factory
+  (`kernelFactoryStakerV<n>`) is refused as a mandate's target, as the
+  current one is.
 - `agent-signer`: `x402 fetch` and the MCP tool `pay_x402` pay the
   cheapest of a server's options the account can pay within the caller's
   cap, or the one named by its index in the server's list (`--option`,

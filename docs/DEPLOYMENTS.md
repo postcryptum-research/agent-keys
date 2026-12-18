@@ -801,21 +801,24 @@ any of them.
 | EntryPoint v0.7 | [`0x0000000071727De22E5E9d8BAf0edAc6f37da032`](https://explorer.testnet.arc.io/address/0x0000000071727De22E5E9d8BAf0edAc6f37da032) |
 | Kernel v3.3 | [`0xd6CEDDe84be40893d153Be9d467CD6aD37875b28`](https://explorer.testnet.arc.io/address/0xd6CEDDe84be40893d153Be9d467CD6aD37875b28) |
 | Kernel's factory | [`0x2577507b78c2008Ff367261CB6285d44ba5eF2E9`](https://explorer.testnet.arc.io/address/0x2577507b78c2008Ff367261CB6285d44ba5eF2E9) |
-| The factory in front of it | [`0xd703aaE79538628d27099B8c4f621bE4CCd142d5`](https://explorer.testnet.arc.io/address/0xd703aaE79538628d27099B8c4f621bE4CCd142d5) |
+| The factory ZeroDev put in front of it, not staked here; the file keeps it as `kernelFactoryStakerV1` and names [this project's](#a-staker-of-this-projects-own-staked) as `kernelFactoryStaker` | [`0xd703aaE79538628d27099B8c4f621bE4CCd142d5`](https://explorer.testnet.arc.io/address/0xd703aaE79538628d27099B8c4f621bE4CCd142d5) |
 | CCTP's `TokenMessengerV2`: the venue and the spender of its decoder of rules | [`0x8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA`](https://explorer.testnet.arc.io/address/0x8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA) |
 
-[V, read on 2026-11-27 and again on 2026-12-17] The factory ZeroDev put in
+[V, read on 2026-11-27, 2026-12-17 and 2026-12-18] The factory ZeroDev put in
 front of Kernel's is **not staked**
 at this chain's EntryPoint (`getDepositInfo` answers no stake), unlike on
-the other two chains. A public bundler created the first account here all
-the same, so it does not enforce that rule [V the account's creation,
+the other two chains, and only its owner,
+`0x9775137314fE595c943712B0b336327dfa80aE8A` (`owner()`), can stake it
+[V `contracts/lib/kernel/src/factory/FactoryStaker.sol`, `onlyOwner`]. A
+public bundler created the first account here all the same, so it does not enforce that rule [V the account's creation,
 [`0x9bf9be3f5d81203d1cf2310f40518cd55c0d649d995911a7e3851cf6574684fc`](https://explorer.testnet.arc.io/tx/0x9bf9be3f5d81203d1cf2310f40518cd55c0d649d995911a7e3851cf6574684fc),
 sent by `0x4337cf285a40Cb767FDC6266B3caF8578f466E38`, not a gas wallet of
 ours, read from the explorer on 2026-12-01]. A bundler that enforces the
-validation rules would refuse an account's first operation that names it
-(a second one, staked, is [below](#a-staker-of-this-projects-own-staked));
-the CLI's own
-`handleOps` from a gas wallet does not ask for the stake. CCTP names this chain domain 26. The P-256
+validation rules would refuse an account's first operation that names it.
+The deployments file names a second one, staked,
+[below](#a-staker-of-this-projects-own-staked), and an account's first
+operation names that one; the CLI's own
+`handleOps` from a gas wallet does not ask for a stake. CCTP names this chain domain 26. The P-256
 precompile answers a valid signature at
 `0x0000000000000000000000000000000000000100`.
 
@@ -849,18 +852,37 @@ factory `0x2577507b78c2008Ff367261CB6285d44ba5eF2E9`; and the EntryPoint's
 `getDepositInfo` answers no deposit, staked, 1000000000000000000 wei,
 86400 s and no withdrawal pending.]
 
-**The deployments file does not name it yet.**
-`contracts/deployments/5042002.json` still names ZeroDev's staker as
-`kernelFactoryStaker`: the phone's build embeds that file, so it stays as
-it is while the audit asked for in #486 runs
-([`audits/README.md`](../audits/README.md)), and until the file names this
-staker a config reaches it through a deployments file of its own (the
-`deployments` field, [`AGENT_CONFIG.md`](AGENT_CONFIG.md)), a copy of the
-file with this address under that key. An account's address is the same
-through either staker and through Kernel's factory itself, which creates
-the account by CREATE2 from its own address with a salt made of the init
-data [V `contracts/lib/kernel/src/factory/KernelFactory.sol`;
-`contracts/test/DeployFactoryStaker.t.sol`].
+**The deployments file names it.**
+`contracts/deployments/5042002.json` names this staker as
+`kernelFactoryStaker` and keeps ZeroDev's as `kernelFactoryStakerV1`, as
+the file keeps a replaced entry (`<name>V<n>`).
+`contracts/script/Deploy.s.sol` writes this staker for this chain, so a run
+of the script leaves it there [V a run of the script against this chain on
+2026-12-18, without broadcast: from the file before the change it wrote
+this change and nothing else, and a second run changed nothing;
+`contracts/test/DeploymentsRecord.t.sol`,
+`test_eachFileNamesTheStakerTheScriptWrites`].
+
+What changes for a user: the CLI creates a new account on this chain
+through this staker, so its first operation names a staked factory, and a
+bundler that enforces ERC-7562 accepts it, with the P-256 precompile
+allowed, as on the other two chains [I from the checker's verdict on
+trace 15 below; no bundler was asked, and one that asks the stake ERC-7562
+recommends would refuse it, both under "What this does not show"]. The
+phone's build embeds the file and reads no staker from it: it signs for
+existing accounts only. The tagged releases up to `v0.1.0-pre.4` carry the
+file that names ZeroDev's; a config of theirs reaches this staker through
+this repository's file or a copy of it (the `deployments` field,
+[`AGENT_CONFIG.md`](AGENT_CONFIG.md)).
+
+An account's address is the same through either staker and through
+Kernel's factory itself, which creates the account by CREATE2 from its own
+address with a salt made of the init data [V
+`contracts/lib/kernel/src/factory/KernelFactory.sol`;
+`contracts/test/DeployFactoryStaker.t.sol`; read from the chain on
+2026-12-18 with the init data and salt of the account below: Kernel's
+factory's `getAddress`, and `deployWithFactory` called on each staker,
+answer `0x51BBfc4414ce38e41193362aC4eda37CD3FD6Aed`].
 
 **What its owner can do.** Approve another factory in it or withdraw an
 approval, add to the stake, and take the stake back: `unlockStake`, from

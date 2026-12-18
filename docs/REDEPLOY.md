@@ -190,7 +190,9 @@ deployed.
   cannot name). The CLI reads every `<name>V<n>` of the file by itself
   (`Deployments::superseded` in `agent-signer`): the earlier validators,
   recovery validators and signers stay refused as targets, and their keys
-  readable for the checks before a root operation.
+  readable for the checks before a root operation; so does a replaced
+  staker of the account factory (`kernelFactoryStakerV1` on Arc testnet)
+  as a target.
 - **The CLI's fixtures**, `chain-code.json` and `trading-code.json` in
   `signer/crates/agent-signer/tests/fixtures/`: each project contract's
   `address` in `chain-code.json` set to its new one, then

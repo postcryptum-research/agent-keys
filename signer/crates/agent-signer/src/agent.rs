@@ -20,8 +20,9 @@ pub struct Deployments {
     pub entry_point: Address,
     pub kernel: Address,
     pub kernel_factory: Address,
-    /// ZeroDev's staked `FactoryStaker`, through which an account's first
-    /// operation creates it (issue #102). Absent: Kernel's factory is named
+    /// A staked `FactoryStaker`, through which an account's first operation
+    /// creates it (issue #102): ZeroDev's, and on Arc testnet this project's
+    /// own instance of its source. Absent: Kernel's factory is named
     /// directly, which a bundler that enforces ERC-7562 refuses.
     #[serde(default)]
     pub kernel_factory_staker: Option<Address>,

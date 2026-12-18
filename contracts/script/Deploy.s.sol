@@ -51,6 +51,10 @@ contract Deploy is Script {
     // through Kernel's factory, so that an account's first operation names a
     // staked factory (ERC-7562 STO-022, issue #102). Recorded where it has code.
     address internal constant KERNEL_FACTORY_STAKER = 0xd703aaE79538628d27099B8c4f621bE4CCd142d5;
+    // Arc testnet's: ZeroDev's holds no stake there, and only its owner can
+    // stake it. This project's instance of the same source, deployed and staked
+    // there on 2026-12-17 by DeployFactoryStaker.s.sol (docs/DEPLOYMENTS.md).
+    address internal constant ARC_TESTNET_FACTORY_STAKER = 0x59BFDaFF5Ee421a89a03fc2Ffa8A227c47f54710;
 
     // CoW Protocol's settlement (GPv2Settlement), the same address on every
     // chain CoW runs on. The decoder is deployed only where it has code.
@@ -91,6 +95,12 @@ contract Deploy is Script {
         if (block.chainid == 11155111) return 0x3bFA4769FB09eefC5a80d6E87c3B9C650f7Ae48E;
         if (block.chainid == 84532) return 0x94cC0AaC535CCDB3C01d6787D6413C739ae12bc4;
         return address(0);
+    }
+
+    /// @dev The staker an account's first operation names on this chain.
+    /// @return This project's staked instance on Arc testnet, ZeroDev's elsewhere.
+    function kernelFactoryStaker() public view returns (address) {
+        return block.chainid == 5042002 ? ARC_TESTNET_FACTORY_STAKER : KERNEL_FACTORY_STAKER;
     }
 
     // The compiler settings this script is built with, as foundry.toml sets
@@ -209,8 +219,10 @@ contract Deploy is Script {
         vm.serializeAddress(json, "entryPoint", ENTRY_POINT);
         vm.serializeAddress(json, "kernel", KERNEL);
         vm.serializeAddress(json, "kernelFactory", KERNEL_FACTORY);
-        if (KERNEL_FACTORY_STAKER.code.length > 0) {
-            vm.serializeAddress(json, "kernelFactoryStaker", KERNEL_FACTORY_STAKER);
+        if (kernelFactoryStaker().code.length > 0) {
+            // a staker the file recorded before is kept as `kernelFactoryStakerV<n>`
+            _supersede(json, recorded, "kernelFactoryStaker", kernelFactoryStaker());
+            vm.serializeAddress(json, "kernelFactoryStaker", kernelFactoryStaker());
         }
         vm.serializeAddress(json, "p256Validator", validator);
         vm.serializeAddress(json, "p256RecoveryValidator", recoveryValidator);

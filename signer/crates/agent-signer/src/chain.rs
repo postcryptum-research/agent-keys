@@ -63,6 +63,7 @@ pub fn forbidden_target(dep: &Deployments, account: Address, target: Address, se
         ("p256Validator", "an earlier root validator: the agent could replace the owner key"),
         ("p256RecoveryValidator", "an earlier recovery validator: the agent could replace the recovery key"),
         ("p256Signer", "an earlier permission signer: the agent could swap the key of a permission on it"),
+        ("kernelFactoryStaker", "an earlier staker of the account factory"),
     ] {
         modules.extend(dep.superseded(name).into_iter().map(|a| (Some(a), why)));
     }
@@ -965,7 +966,7 @@ impl Session {
     /// The staked factory an account is created through (issue #102): the
     /// deployments file's `kernelFactoryStaker`, when it has code and still
     /// approves Kernel's factory. Otherwise `None`, with a line saying why:
-    /// the staker is ZeroDev's, and its owner can withdraw the approval.
+    /// the staker's owner, not the account's, can withdraw the approval.
     pub async fn factory_staker(&self) -> Result<Option<Address>> {
         let Some(staker) = self.dep.kernel_factory_staker else { return Ok(None) };
         if self.provider.get_code_at(staker).await?.is_empty() {
@@ -4263,6 +4264,8 @@ mod forbidden_target_tests {
             "p256RecoveryValidatorV2": "0x100000000000000000000000000000000000000a",
             "p256SignerV2": "0x100000000000000000000000000000000000000b",
             "agentPolicyV9": "0x100000000000000000000000000000000000000c",
+            "kernelFactoryStaker": "0x100000000000000000000000000000000000000d",
+            "kernelFactoryStakerV1": "0x100000000000000000000000000000000000000e",
             "solc": "0.8.38"
         }))
         .unwrap()
@@ -4325,8 +4328,9 @@ mod forbidden_target_tests {
         assert!(forbidden_target(&dep, account, account, any).unwrap().contains("the account itself"));
         assert!(forbidden_target(&dep, account, dep.entry_point, any).unwrap().contains("EntryPoint"));
         assert!(forbidden_target(&dep, account, dep.p256_validator, any).unwrap().contains("root validator"));
-        // every earlier validator, recovery validator and signer: accounts and permissions not moved yet use them
-        for earlier in ["p256Validator", "p256RecoveryValidator", "p256Signer"] {
+        // every earlier validator, recovery validator and signer: accounts and permissions not moved yet use them;
+        // and a staker the file replaced (ZeroDev's on Arc testnet), refused as the current one is
+        for earlier in ["p256Validator", "p256RecoveryValidator", "p256Signer", "kernelFactoryStaker"] {
             let all = dep.superseded(earlier);
             assert!(!all.is_empty(), "{earlier}");
             for a in all {
@@ -4339,6 +4343,7 @@ mod forbidden_target_tests {
         assert!(forbidden_target(&dep, account, dep.p256_signer, any).is_some());
         assert!(forbidden_target(&dep, account, dep.kernel, any).is_some());
         assert!(forbidden_target(&dep, account, dep.kernel_factory, any).is_some());
+        assert!(forbidden_target(&dep, account, dep.kernel_factory_staker.unwrap(), any).unwrap().contains("staker"));
         // the policy: only its x402 entry points
         assert!(forbidden_target(&dep, account, dep.agent_policy, any).is_some());
         assert!(forbidden_target(&dep, account, dep.agent_policy, x402AuthorizeCall::SELECTOR).is_none());

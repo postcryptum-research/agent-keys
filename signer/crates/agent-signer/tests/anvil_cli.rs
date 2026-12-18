@@ -415,6 +415,18 @@ impl Chain {
         self.rpc("evm_mine", json!([]));
     }
 
+    /// The chain's clock to a second into the next budget period of `period` seconds, so
+    /// that the steps after it share a period and none is near its end, wherever in a period
+    /// the machine's clock stands (#499). anvil's clock is the machine's until a test moves
+    /// it, and its latest block stands still until a transaction comes. An agent operation
+    /// built in a period's last 20 seconds waits for the latest block to enter the next
+    /// period; on anvil none comes, so the CLI stops waiting 30 s after the period's end by
+    /// the machine's clock and names the period of that block, which has ended when the
+    /// operation is mined: `AA22 expired or not due`.
+    fn to_period_start(&self, period: u64) {
+        self.advance(period - self.now() % period + 1);
+    }
+
     /// Send a transaction from an anvil-unlocked account and wait for it.
     fn send_from(&self, from: &str, to: Option<&str>, data: Vec<u8>) -> Value {
         let mut tx = json!({"from": from, "data": Bytes::from(data).to_string(), "gas": "0x989680"});
@@ -3029,6 +3041,8 @@ fn trading_orders_under_a_mandate() {
     let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
     // the trading mandate: 200 a time, 300 a period, never under 0.0002 WETH for a USD
     const PERIOD: u64 = 30 * 86_400;
+    // what the agent does below starts a second into a budget period, never near its end (#499)
+    chain.to_period_start(PERIOD);
     let decoder_code = chain.rpc("eth_getCode", json!([decoder, "latest"]));
     let decoder_hash = alloy::primitives::keccak256(hex::decode(decoder_code.as_str().unwrap().trim_start_matches("0x")).unwrap());
     let trading = |name: &str, permission: &'static str, code_hash: Option<String>| {
@@ -3317,6 +3331,8 @@ fn one_inch_orders_under_a_mandate() {
 
     let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
     const PERIOD: u64 = 30 * 86_400;
+    // what the agent does below starts a second into a budget period, never near its end (#499)
+    chain.to_period_start(PERIOD);
     // the trading mandate: 200 a time, 300 a period, never under 0.0002 WETH for a USD
     let mandate = |name: &str, change: &dyn Fn(&mut Value)| {
         let path = chain.config(
@@ -3563,6 +3579,8 @@ fn a_seaport_mandate_is_made_shown_and_revoked() {
     let decoder_hash = alloy::primitives::keccak256(hex::decode(decoder_code.as_str().unwrap().trim_start_matches("0x")).unwrap());
 
     let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    // what the agent does below starts a second into a budget period, never near its end (#499)
+    chain.to_period_start(30 * 86_400);
     // the mandate: 200 a time, 300 a period, one item of the collection for at most 25
     let mandate = |name: &str, change: &dyn Fn(&mut Value)| {
         let path = chain.config(
@@ -3834,6 +3852,8 @@ fn an_order_under_a_pair_is_settled_on_both_signatures() {
     std::fs::write(&dep_path, dep.to_string()).unwrap();
 
     let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    // what the agent does below starts a second into a budget period, never near its end (#499)
+    chain.to_period_start(30 * 86_400);
     let mandate = |name: &str, second: bool| {
         let path = chain.config(
             name,
@@ -5577,6 +5597,8 @@ fn swaps_under_a_mandate() {
 
     let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
     const PERIOD: u64 = 30 * 86_400;
+    // what the agent does below starts a second into a budget period, never near its end (#499)
+    chain.to_period_start(PERIOD);
     // the trading mandate: 200 a time, 300 a period, never under 0.0002 WETH for a USD
     let mandate = |name: &str, change: &dyn Fn(&mut Value)| {
         let path = chain.config(
@@ -5754,6 +5776,8 @@ fn calls_with_rules_under_a_mandate() {
 
     let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
     const PERIOD: u64 = 30 * 86_400;
+    // what the agent does below starts a second into a budget period, never near its end (#499)
+    chain.to_period_start(PERIOD);
     // the mandate: 200 a time, 300 a period; a supply of the token for the account, charged,
     // and a withdrawal of it to the account
     let mandate = |name: &str, change: &dyn Fn(&mut Value)| {
@@ -5935,6 +5959,8 @@ fn a_call_with_rules_brings_the_allowance_of_a_token_it_does_not_charge() {
     let decoder_hash = alloy::primitives::keccak256(hex::decode(decoder_code.as_str().unwrap().trim_start_matches("0x")).unwrap());
 
     let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    // what the agent does below starts a second into a budget period, never near its end (#499)
+    chain.to_period_start(30 * 86_400);
     // the mandate: the token limited to 200 a time and 300 a period, and the agent may approve it;
     // a supply of that token for the account, of at most 200, which the rules do not charge
     let path = chain.config(
@@ -9365,6 +9391,8 @@ fn spent_is_read_from_a_node_that_dropped_old_blocks() {
         std::fs::write(&path, v.to_string()).unwrap();
         path
     };
+    // the deploy is an agent operation under the hourly budget: never in an hour's last seconds
+    chain.to_period_start(3600);
     let account = chain.deploy(&hourly("agent.json", None));
     let cfg = hourly("pinned.json", Some(account));
     // many blocks in this hour, so that the search's first steps fall among them; then the
@@ -9493,6 +9521,8 @@ fn a_total_bounds_a_mandate_over_its_periods() {
         });
         path
     };
+    // the deploy is an agent operation under the hourly budget: never in an hour's last seconds
+    chain.to_period_start(PERIOD);
     let account = chain.deploy(&mandate("agent.json", "0x74657331", None, false));
     let acct: Address = account.parse().unwrap();
     chain.send_from(FACILITATOR, Some(&usdc), mintCall { to: acct, amount: U256::from(10_000_000u64) }.abi_encode());
@@ -9501,7 +9531,7 @@ fn a_total_bounds_a_mandate_over_its_periods() {
         chain.cli(&["op", "send", "--agent", cfg, "--target", &usdc, "--data", &data]).status.success()
     };
     // the start of a window, so that the test's first steps share one
-    chain.advance(PERIOD - chain.now() % PERIOD + 1);
+    chain.to_period_start(PERIOD);
     // spent before there is a total: carried in its window's count, never in the total
     assert!(pay(&mandate("old.json", "0x74657331", Some(account.clone()), false), 400_000));
 
@@ -9801,15 +9831,17 @@ fn an_operation_through_handle_aggregated_ops_is_read() {
     let install = aggregated(vec![held(&chain)]);
     let shown = chain.ok(&["permission", "show", "--agent", &cfg, "--installed", "--check"]);
     assert!(shown.contains(&format!("installed:      by the transaction {install}")), "{shown}");
-    // another account, under a mandate of the same terms
+    // another account, under a mandate of the same terms; its deploy is an agent operation
+    // under the hourly budget: never in an hour's last seconds
     let (owner_b, agent_b) = (key(3), key(4));
+    chain.to_period_start(HOUR);
     let account_b = chain.deploy(&hourly_mandate(&chain, "b-first.json", (&owner_b, &agent_b), "0x61676731", None, &tokens, until));
     let cfg_b = hourly_mandate(&chain, "b.json", (&owner_b, &agent_b), "0x61676731", Some(account_b.clone()), &tokens, until);
     for (token, to) in [(usdc, &account), (other, &account), (usdc, &account_b)] {
         chain.send_from(FACILITATOR, Some(token), mintCall { to: to.parse().unwrap(), amount: U256::from(10_000_000u64) }.abi_encode());
     }
     // the start of an hour, so that the operations below share a window
-    chain.advance(HOUR - chain.now() % HOUR + 1);
+    chain.to_period_start(HOUR);
 
     // one payment of 300000, 15% of the token's budget for the hour, in a group of no aggregator
     let first = signed_payment(&chain, &hold, &cfg, usdc, 300_000, None);
@@ -9889,12 +9921,14 @@ fn an_operation_not_read_is_never_taken_for_no_charge() {
     let beneficiary: Address = FACILITATOR.parse().unwrap();
     let hold = fake_bundler_with(chain.url.clone(), entry_point.clone(), FakeBundler::Holds);
     let (owner, agent) = (key(1), key(2));
+    // the deploy is an agent operation under the hourly budget: never in an hour's last seconds
+    chain.to_period_start(HOUR);
     let account = chain.deploy(&hourly_mandate(&chain, "first.json", (&owner, &agent), "0x74657331", None, &tokens, until));
     let cfg = hourly_mandate(&chain, "agent.json", (&owner, &agent), "0x74657331", Some(account.clone()), &tokens, until);
     for token in &tokens {
         chain.send_from(FACILITATOR, Some(token), mintCall { to: account.parse().unwrap(), amount: U256::from(10_000_000u64) }.abi_encode());
     }
-    chain.advance(HOUR - chain.now() % HOUR + 1);
+    chain.to_period_start(HOUR);
 
     // the calldata of an operation that pays nothing, never delivered: what the decoy carries
     chain.ok(&["demo", "--agent", &cfg, "--bundler", &hold]);
@@ -10026,6 +10060,8 @@ fn a_carried_count_is_shown_in_the_window_it_is_of() {
     let (lc_usdc, lc_other) = (usdc.to_lowercase(), other.to_lowercase());
     let policy = chain.addr("agentPolicy");
     let (owner, agent) = (key(1), key(2));
+    // the deploy is an agent operation under the hourly budget: never in an hour's last seconds
+    chain.to_period_start(HOUR);
     let account = chain.deploy(&hourly_mandate(&chain, "first.json", (&owner, &agent), "0x74657331", None, &tokens, until));
     let acct: Address = account.parse().unwrap();
     let mandate = |name: &str, permission: &str| hourly_mandate(&chain, name, (&owner, &agent), permission, Some(account.clone()), &tokens, until);
@@ -10048,7 +10084,7 @@ fn a_carried_count_is_shown_in_the_window_it_is_of() {
     // the policy's own count of the first token, as `permission show` prints it
     let holds = |cfg: &str, count: u64| shown(cfg).to_lowercase().contains(&format!("{lc_usdc} chain 1000000 per operation, 2000000 budget (spent {count}),"));
     // the start of an hour, so that the steps below share a window
-    chain.advance(HOUR - chain.now() % HOUR + 1);
+    chain.to_period_start(HOUR);
 
     // 800000 of the token's 2000000 for the hour, then a rotation to a new id in the same hour
     assert!(pay(&first, 800_000));
@@ -10174,4 +10210,39 @@ fn a_carried_count_is_shown_in_the_window_it_is_of() {
         let (code, said) = spent(&chain, &chain.url, cfg, &["--alert-at", "1"]);
         assert!(code == Some(0) && said.contains(&line(&lc_usdc, "0", "0%", 2_000_000 * windows())) && !said.contains("up to"), "{said}");
     }
+}
+
+/// #499: an agent operation built in a budget period's last 20 seconds waits for the next
+/// period by the chain's clock, the latest block's time, which the policy and the EntryPoint
+/// judge by, and not by the machine's, which this test does not set. With the latest block
+/// 10 s before an hour's end the CLI says the period ends in 10 s and waits; a block in the
+/// next hour ends the wait, well before the CLI's own limit of those 10 s and 30 more, and
+/// the operation names that hour and is mined in it.
+#[test]
+fn an_operation_at_a_periods_end_waits_for_the_chains_next_period() {
+    let chain = chain_or_skip!("period-edge");
+    let until = far_future(&chain);
+    let tokens = two_tokens(&chain);
+    let (owner, agent) = (key(1), key(2));
+    chain.to_period_start(HOUR);
+    let account = chain.deploy(&hourly_mandate(&chain, "first.json", (&owner, &agent), "0x74657331", None, &tokens, until));
+    let cfg = hourly_mandate(&chain, "agent.json", (&owner, &agent), "0x74657331", Some(account), &tokens, until);
+    let end = (chain.now() / HOUR + 1) * HOUR;
+    chain.rpc("evm_setNextBlockTimestamp", json!([end - 10]));
+    chain.rpc("evm_mine", json!([]));
+    let before = chain.counter();
+
+    let mut demo = chain.command(&["demo", "--agent", &cfg]).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
+    let mut stderr = BufReader::new(demo.stderr.take().unwrap());
+    let mut said = String::new();
+    while !said.contains("waiting for the next one") && stderr.read_line(&mut said).unwrap() > 0 {}
+    assert!(said.contains("period:         this budget period ends in 10 s; waiting for the next one"), "{said}");
+    let mined = Instant::now();
+    chain.rpc("evm_setNextBlockTimestamp", json!([end]));
+    chain.rpc("evm_mine", json!([]));
+    let status = demo.wait().unwrap();
+    stderr.read_to_string(&mut said).unwrap();
+    assert!(status.success(), "{said}");
+    assert!(mined.elapsed() < Duration::from_secs(30), "the wait ended on the chain's block, not on the CLI's limit");
+    assert_eq!(chain.counter(), before + U256::from(1));
 }
