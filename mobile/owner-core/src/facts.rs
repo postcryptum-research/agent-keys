@@ -709,6 +709,7 @@ const CONTRACTS: &[(&str, &str, bool)] = &[
     ("callRulesCctpMessenger", "CCTP messenger rules decoder", false),
     ("callRulesCompoundV3Usdc", "Compound v3 USDC market rules decoder", false),
     ("callRulesUniswapV3Positions", "Uniswap v3 position manager rules decoder", false),
+    ("callRulesUsycTeller", "USYC Teller rules decoder", false),
     ("entryPoint", "EntryPoint v0.7", false),
 ];
 
@@ -1239,6 +1240,8 @@ mod tests {
         assert_eq!(contract_name("callRulesAaveV3Pool"), Some(("Aave V3 pool rules decoder".to_string(), false)));
         assert_eq!(contract_name("callRulesAaveV3PoolV1"), None);
         assert_eq!(contract_name("callRulesSomethingElse"), None);
+        // USYC's Teller on Arc testnet: the key its decoder is recorded under
+        assert_eq!(contract_name("callRulesUsycTeller"), Some(("USYC Teller rules decoder".to_string(), false)));
         // the names a laptop's pin may not carry
         for reserved in ["AgentPolicy", "agentpolicy", " P256Validator ", "P256Validator v1", "AgentPolicy v6 (superseded)", "demo counter", "USDC", "EntryPoint", "EntryPoint v0.7", "1inch router", "Uniswap router", "Aave V3 pool", "CCTP messenger", "Seaport bid decoder"] {
             assert!(is_build_name(reserved), "{reserved:?}");

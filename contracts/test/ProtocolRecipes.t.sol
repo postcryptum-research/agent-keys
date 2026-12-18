@@ -504,3 +504,152 @@ contract VaultRecipeTest is RulesRecipe {
         assertEq(_shares(acct), 0);
     }
 }
+
+/// USYC on Arc testnet: Circle's tokenized money-market fund, bought and
+/// sold at its Teller, whose `deposit(assets, receiver)` and
+/// `redeem(shares, receiver, account)` are an ERC-4626 vault's. The rules
+/// of the vault above: the deposit charged in USDC with the receiver held to
+/// the account; the redemption with both the receiver and the account held
+/// to it; nothing else of the Teller.
+///
+/// Arc moves USDC through a precompile of its own, so these tests run under
+/// Arc's Foundry, not the standard one:
+///
+///   FORK_ARC_TESTNET_RPC_URL=https://rpc.testnet.arc.io \
+///     arc-forge test --network arc --evm-version osaka --match-contract UsycRecipeTest
+contract UsycRecipeTest is RulesRecipe {
+    address internal constant TELLER = 0x9fdF14c5B14173D74C08Af27AebFf39240dC105A;
+    /// USDC, the Teller's asset: the ERC-20 face of Arc's gas token, 6 decimals.
+    ITokenForRecipes internal constant USDC = ITokenForRecipes(0x3600000000000000000000000000000000000000);
+    /// USYC, the Teller's share, 6 decimals.
+    ITokenForRecipes internal constant USYC = ITokenForRecipes(0xe9185F0c5F296Ed1797AaE4238D26CCaBEadb86C);
+    /// The issuer's allowlist, which the Teller and the share ask: `canCall(user, target, selector)`.
+    address internal constant ENTITLEMENTS = 0xCC205224862C7641930c87679E98999d23C26113;
+    bytes4 internal constant DEPOSIT = 0x6e553f65; // deposit(uint256,address)
+    bytes4 internal constant REDEEM = 0xba087652; // redeem(uint256,address,address)
+    bytes4 internal constant WITHDRAW = 0xb460af94; // withdraw(uint256,address,address)
+    bytes4 internal constant MINT = 0x94bf804d; // mint(uint256,address)
+
+    function _onArcTestnet() internal returns (bool) {
+        if (!_fork("FORK_ARC_TESTNET_RPC_URL", 5042002)) return false;
+        (bool ok, bytes memory data) = TELLER.staticcall(abi.encodeWithSignature("asset()"));
+        require(ok && abi.decode(data, (address)) == address(USDC), "not the Teller of USDC");
+        (ok, data) = TELLER.staticcall(abi.encodeWithSignature("share()"));
+        require(ok && abi.decode(data, (address)) == address(USYC), "not the Teller of USYC");
+        // The issuer admits an address at a time; the account of a test is new, so here the
+        // allowlist answers yes for it, as it does on chain for an account the issuer admitted
+        _admit(acct);
+        CallRulesDecoder.Function[] memory fs = new CallRulesDecoder.Function[](2);
+        fs[0].selector = DEPOSIT;
+        fs[0].words = new CallRulesDecoder.Word[](2);
+        fs[0].words[0] = _word(3, uint256(uint160(address(USDC)))); // the assets, charged in USDC
+        fs[0].words[1] = _word(0, 0); // the shares to the account
+        fs[1].selector = REDEEM;
+        fs[1].words = new CallRulesDecoder.Word[](3);
+        fs[1].words[0] = _word(4, 0); // any number of shares
+        fs[1].words[1] = _word(0, 0); // the USDC to the account
+        fs[1].words[2] = _word(0, 0); // the account's own shares
+        _installRules(TELLER, fs, address(USDC), 1e6, 3e6);
+        // on Arc the token's balance is the native one, in 18 decimals: 100 USDC
+        vm.deal(acct, 100 ether);
+        return true;
+    }
+
+    /// The allowlist's two questions: may `who` call a function of a contract, and may shares
+    /// go from `who` to `who` (the second form names both ends of a share's move).
+    function _admit(address who) internal {
+        vm.mockCall(ENTITLEMENTS, abi.encodeWithSignature("canCall(address,address,bytes4)", who), abi.encode(true));
+        _admitMove(who, who);
+    }
+
+    function _admitMove(address from, address to) internal {
+        vm.mockCall(
+            ENTITLEMENTS, abi.encodeWithSignature("canCall(address,address,address,bytes4)", from, to), abi.encode(true)
+        );
+    }
+
+    function test_recipe_usyc_theAgentDepositsAndRedeems() public {
+        if (!_onArcTestnet()) return;
+        uint256 before = USDC.balanceOf(acct);
+        _send(_call(abi.encodeWithSelector(DEPOSIT, uint256(1e6), acct)));
+        uint256 shares = USYC.balanceOf(acct);
+        assertGt(shares, 0, "the shares are the account's");
+        assertEq(_spent(), 1e6, "charged");
+        assertEq(USDC.allowance(acct, TELLER), 3e6 - 1e6, "the owner's allowance, less the deposit");
+        // all the shares back, to the account: nothing is charged
+        _send(_call(abi.encodeWithSelector(REDEEM, shares, acct, acct)));
+        assertEq(USYC.balanceOf(acct), 0);
+        // what comes back is the fund's price, less any fee, and the account paid the gas of two operations
+        assertApproxEqAbs(USDC.balanceOf(acct), before, 0.1e6, "the deposit is back, about");
+        assertEq(_spent(), 1e6);
+    }
+
+    function test_recipe_usyc_whatTheRulesRefuse() public {
+        if (!_onArcTestnet()) return;
+        // another address the issuer admitted: the Teller would credit it, so a refusal is the rules'
+        address other = makeAddr("other");
+        _admit(other);
+        _admitMove(acct, other);
+        _send(_call(abi.encodeWithSelector(DEPOSIT, uint256(1e6), acct)));
+        uint256 shares = USYC.balanceOf(acct);
+        // a deposit for somebody else; over the cap of an operation
+        _expectRefused(_call(abi.encodeWithSelector(DEPOSIT, uint256(1e6), other)));
+        _expectRefused(_call(abi.encodeWithSelector(DEPOSIT, uint256(1e6) + 1, acct)));
+        // the account's shares redeemed to somebody else; the shares of another account
+        _expectRefused(_call(abi.encodeWithSelector(REDEEM, shares, other, acct)));
+        _expectRefused(_call(abi.encodeWithSelector(REDEEM, shares, acct, other)));
+        // other functions of the Teller: not listed
+        _expectRefused(_call(abi.encodeWithSelector(WITHDRAW, uint256(1e5), acct, acct)));
+        _expectRefused(_call(abi.encodeWithSelector(MINT, shares, acct)));
+        _expectRefused(_call(abi.encodeWithSignature("approve(address,uint256)", other, shares)));
+        // and the Teller or the share called past the rules
+        _expectRefused(_periodOp(TRD_ID, _today(), TELLER, 0, abi.encodeWithSelector(DEPOSIT, uint256(1e6), acct)));
+        _expectRefused(
+            _periodOp(
+                TRD_ID, _today(), address(USYC), 0, abi.encodeWithSignature("transfer(address,uint256)", other, shares)
+            )
+        );
+        assertEq(USYC.balanceOf(acct), shares);
+        assertEq(USYC.balanceOf(other), 0);
+        assertEq(_spent(), 1e6);
+    }
+
+    /// Why both receivers are held: the Teller credits, and pays, whoever the caller names among the admitted.
+    function test_real_usyc_theTellerCreditsWhoeverIsNamed() public {
+        if (!_onArcTestnet()) return;
+        address other = makeAddr("other");
+        _admit(other);
+        _admitMove(acct, other);
+        vm.prank(acct);
+        (bool ok,) = TELLER.call(abi.encodeWithSelector(DEPOSIT, uint256(1e6), other));
+        assertTrue(ok);
+        assertGt(USYC.balanceOf(other), 0, "credited to the named address");
+        assertEq(USYC.balanceOf(acct), 0);
+        // the account's own shares, redeemed for another receiver
+        vm.prank(acct);
+        (ok,) = TELLER.call(abi.encodeWithSelector(DEPOSIT, uint256(1e6), acct));
+        assertTrue(ok);
+        (uint256 had, uint256 mine) = (USDC.balanceOf(other), USYC.balanceOf(acct));
+        vm.prank(acct);
+        (ok,) = TELLER.call(abi.encodeWithSelector(REDEEM, mine, other, acct));
+        assertTrue(ok);
+        assertGt(USDC.balanceOf(other), had, "paid to the named address");
+    }
+
+    /// And the issuer's own gate: an address it did not admit is refused, as the receiver or as the caller.
+    function test_real_usyc_theTellerRefusesWhomTheIssuerDidNotAdmit() public {
+        if (!_onArcTestnet()) return;
+        address stranger = makeAddr("stranger");
+        vm.prank(acct);
+        (bool ok, bytes memory ret) = TELLER.call(abi.encodeWithSelector(DEPOSIT, uint256(1e6), stranger));
+        assertFalse(ok);
+        assertEq(bytes4(ret), bytes4(keccak256("NotPermissioned()")), "the receiver is not admitted");
+        vm.deal(stranger, 10 ether);
+        vm.startPrank(stranger);
+        USDC.approve(TELLER, 1e6);
+        (ok, ret) = TELLER.call(abi.encodeWithSelector(DEPOSIT, uint256(1e6), stranger));
+        vm.stopPrank();
+        assertFalse(ok);
+        assertEq(bytes4(ret), bytes4(keccak256("NotPermissioned()")), "nor the caller");
+    }
+}

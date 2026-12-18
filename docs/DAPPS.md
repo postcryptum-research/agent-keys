@@ -401,6 +401,66 @@ that test failed].
 {"selector": "0xb460af94", "words": ["any", "account", "account"]}
 ```
 
+**USYC, the same rules at a fund's Teller, verified on a fork.** USYC,
+the tokenized money-market fund Circle issues, is bought and sold on Arc
+testnet at its Teller (`0x9fdF14c5B14173D74C08Af27AebFf39240dC105A`),
+whose two functions are the vault's: `deposit(assets, receiver)` takes
+USDC and mints USYC (`0xe9185F0c5F296Ed1797AaE4238D26CCaBEadb86C`) to the
+receiver, and `redeem(shares, receiver, account)` burns the account's
+USYC and pays USDC to the receiver [V the Teller's `asset()` and
+`share()`, read on 2026-12-18]. The recipe is the vault's without
+`withdraw`: the deposit charged in USDC with the receiver the account; the
+redemption of any number of shares, with the receiver and the account the
+account. The Teller's other functions, `withdraw` and `mint` among them,
+are left out
+[V `ProtocolRecipes.t.sol` `UsycRecipeTest`, on a fork of Arc testnet on
+2026-12-18: the agent deposits 1 USDC, the shares are the account's and
+the deposit is charged, and the redemption brings the USDC back with
+nothing charged; a deposit for somebody else, one over the cap, a
+redemption to somebody else or of another account's shares, `withdraw`,
+`mint`, the Teller called past the rules and the share's own `transfer`
+are refused. With the receiver of the deposit, the receiver of the
+redemption and its account each loosened once on purpose, that test
+failed].
+
+```json
+{"selector": "0x6e553f65", "words": [{"charged": "<USDC>"}, "account"]},
+{"selector": "0xba087652", "words": ["any", "account", "account"]}
+```
+
+What sets the fund apart from a vault is that its issuer admits whom it
+deals with. The Teller asks Circle's list of permissions
+(`0xCC205224862C7641930c87679E98999d23C26113`) about the caller and about
+the receiver, and refuses an address it has not admitted with
+`NotPermissioned`. On chain the issuer has admitted the address of the Arc account
+`0xae7b1a3f214d27C55129896CD92B742C311C8BC8` [V a deposit simulated from
+it on 2026-12-18 stops only at the missing allowance of USDC, where on
+2026-11-27 it reverted with `NotPermissioned`; from an address never
+admitted, and from that account for a receiver never admitted, it reverts
+with `NotPermissioned`; and
+`test_real_usyc_theTellerRefusesWhomTheIssuerDidNotAdmit`]. That gate does
+not replace the receiver's rule: among the addresses the issuer admitted,
+the Teller credits and pays whichever one the caller names
+[V `test_real_usyc_theTellerCreditsWhoeverIsNamed`]. The test's account
+is new, so in the test the list answers yes for it, and for a second
+address. The fund is for qualified investors outside the United States; this
+recipe says what an agent can do once an account is admitted, not who may
+hold it.
+
+The allowance goes as for CCTP below: the owner's install approves the
+Teller for one budget of USDC, and the agent approves nothing. Arc moves
+USDC through a precompile of its own, so the test runs under Arc's
+Foundry, not the standard one:
+
+```sh
+cd contracts
+FORK_ARC_TESTNET_RPC_URL=https://rpc.testnet.arc.io \
+    arc-forge test --network arc --evm-version osaka --match-contract UsycRecipeTest --match-test 'test_recipe|test_real'
+```
+
+On Arc testnet, the decoder for the Teller, the mandate and the agent's
+runs are prepared and not yet made: [`CIRCLE.md`](CIRCLE.md#usyc-at-its-teller-on-arc-testnet).
+
 **Circle's CCTP, verified.** `depositForBurn` at the V2 messenger on Base
 Sepolia (`0x8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA`): the amount charged,
 the destination chain set, the recipient the account's own address there,
