@@ -484,6 +484,8 @@ impl Chain {
         said.lines().find(|l| l.starts_with("tpmsign-handover-proof:1:")).unwrap_or_else(|| panic!("no proof in: {said}")).to_string()
     }
 
+    // a failure names the test's own line, not this helper's (#509: a step was taken for another)
+    #[track_caller]
     fn ok(&self, args: &[&str]) -> String {
         let out = self.cli(args);
         let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
@@ -491,6 +493,7 @@ impl Chain {
         format!("{stdout}{stderr}")
     }
 
+    #[track_caller]
     fn fails(&self, args: &[&str]) -> String {
         let out = self.cli(args);
         let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
@@ -6845,8 +6848,9 @@ enum FakeBundler {
     /// 23 times the node's.
     FixedFloor,
     /// Honest, on a chain under its floor, and publishing no prices: names
-    /// its floor, fifty times the fee sent, only when it refuses the first
-    /// submission; accepts the repriced resend.
+    /// its floor, fifty times the maxFeePerGas sent, only when it refuses the
+    /// first submission; accepts the repriced resend. Fifty times the priority
+    /// fee sent was under the CLI's bound where the node's tip is 1 wei (#509).
     HighFeeFloor,
     /// Honest, measuring what it is sent (the hybrid experiment): it estimates a
     /// placeholder of any length, and its verification figure is what the
@@ -6981,16 +6985,19 @@ fn fake_bundler_with(chain_url: String, entry_point: String, mode: FakeBundler) 
                         && !refused_once =>
                 {
                     refused_once = true;
-                    let current = req["params"][0]["maxPriorityFeePerGas"]
-                        .as_str()
-                        .map(|s| u128::from_str_radix(s.trim_start_matches("0x"), 16).unwrap())
-                        .unwrap_or(0);
+                    let sent = |k: &str| {
+                        req["params"][0][k]
+                            .as_str()
+                            .map(|s| u128::from_str_radix(s.trim_start_matches("0x"), 16).unwrap())
+                            .unwrap_or(0)
+                    };
+                    let current = sent("maxPriorityFeePerGas");
                     Err(format!(
                         "error code -32602: maxPriorityFeePerGas must be at least {} (current maxPriorityFeePerGas: {current}) - \
                          use pimlico_getUserOperationGasPrice to get the current gas price",
                         match mode {
                             FakeBundler::FeeFloor => current + 1,
-                            FakeBundler::HighFeeFloor => current * 50 + 1,
+                            FakeBundler::HighFeeFloor => sent("maxFeePerGas") * 50 + 1,
                             _ => 10u128.pow(27),
                         }
                     ))
@@ -7353,7 +7360,10 @@ fn sponsored_and_bundled() {
     // A bundler that publishes no prices and names its high floor only when it
     // refuses: without the floor the repriced fee is refused; with it the
     // operation is repriced up to the floor, and the lifted bound is said there
-    // too (#275's review)
+    // too (#275's review). Ten empty blocks first leave no tip in the fee history the CLI
+    // prices from, so the node's maxPriorityFeePerGas is 1 wei, as on the run of #509,
+    // where a floor of fifty times that was under the bound and the operation went through
+    chain.rpc("anvil_mine", json!(["0xa"]));
     let named = fake_bundler_with(chain.url.clone(), chain.addr("entryPoint"), FakeBundler::HighFeeFloor);
     let said = chain.fails(&["demo", "--agent", &cfg, "--bundler", &named]);
     assert!(said.contains("the bundler's maxPriorityFeePerGas floor") && said.contains("refusing to sign it"), "{said}");
