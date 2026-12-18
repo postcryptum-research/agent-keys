@@ -749,13 +749,16 @@ mod tests {
     use super::*;
 
     /// Keys of the deployments file that are deliberately not facts: the
-    /// chain id; an EOA; the Kernel implementation and factory, which no
-    /// owner operation addresses — a name would only make value sent there
-    /// look like a parameter instead of a payment; and the compiler settings
-    /// the instances were built with, which are no addresses (issue #123);
-    /// and the marks of withdrawn modules, read by `withdrawn_marks` (#316).
-    const NOT_FACTS: &[&str] =
-        &["chainId", "paymasterOwner", "kernel", "kernelFactory", "kernelFactoryStaker", "solc", "evmVersion", "withdrawn"];
+    /// chain id; an EOA; the Kernel implementation and factory and the
+    /// staker in front of it (on Arc testnet ZeroDev's, replaced, is kept as
+    /// `kernelFactoryStakerV1`), which no owner operation addresses — a name
+    /// would only make value sent there look like a parameter instead of a
+    /// payment; and the compiler settings the instances were built with,
+    /// which are no addresses (issue #123); and the marks of withdrawn
+    /// modules, read by `withdrawn_marks` (#316).
+    const NOT_FACTS: &[&str] = &[
+        "chainId", "paymasterOwner", "kernel", "kernelFactory", "kernelFactoryStaker", "kernelFactoryStakerV1", "solc", "evmVersion", "withdrawn",
+    ];
 
     /// The table cannot lag the file silently: every key is either named or
     /// listed as not a fact, so a new kind of contract fails here until it

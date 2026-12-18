@@ -151,7 +151,9 @@ There are two ways, and the address is the same either way [V `chain.rs`,
    salt)`. The EntryPoint runs it at the start of that operation's
    validation, so the account has code a moment before it is asked to
    validate the operation that created it. The `FactoryStaker` is ZeroDev's
-   contract that holds a stake at the EntryPoint and calls Kernel's factory:
+   contract (on Arc testnet an instance of this project's own,
+   [`DEPLOYMENTS.md`](DEPLOYMENTS.md#a-staker-of-this-projects-own-staked))
+   that holds a stake at the EntryPoint and calls Kernel's factory:
    ERC-7562 lets a first operation write the modules' storage only when the
    factory it names is staked ([section 6](#6-what-validation-runs-and-under-which-rules-erc-7562)).
    Where no approved staker is deployed, `initCode` names Kernel's factory
@@ -491,7 +493,7 @@ that shape this project, as that checker applies them to recorded traces
 | No banned opcode, and the one that reads the block's time is banned: a test policy that reads `TIMESTAMP` is refused as "banned opcode" | No module reads the clock in validation. The mandate's window is *returned* to the EntryPoint, which enforces it. Under a budget period the operation names its period in the policy's part of the signature, and the policy answers with that period's window [V `AgentPolicy.sol`, `_enterPeriod`] |
 | A contract called in validation may touch only storage that belongs to the account: slots of the form `keccak(account ‖ x) + n` with a small `n`. Transient storage counts as storage | Every mapping of the modules has the account as its innermost key, so every slot has that form [V `contracts/src/policy/PolicyStorage.sol`; `P256Signer.sol`; `P256Validator.sol`]. The policy's sums per operation are in transient storage under the same form |
 | So nothing global may be read: no registry, no switch for everyone | A judge or a venue decoder is pinned in each mandate by address and code hash, asked by `STATICCALL`, and reads no storage; a module is paused per account ([`ARCHITECTURE.md`](ARCHITECTURE.md#storage-and-what-validation-may-read)) |
-| In an operation with `initCode`, the modules' writes for the new account are allowed only when the factory it names is staked (STO-022) | The first operation names ZeroDev's staked `FactoryStaker`, not Kernel's factory [V `kernel.rs`, `init_code_staked`] |
+| In an operation with `initCode`, the modules' writes for the new account are allowed only when the factory it names is staked (STO-022) | The first operation names the staked `FactoryStaker` of the deployments file (ZeroDev's; on Arc testnet the project's own), not Kernel's factory [V `kernel.rs`, `init_code_staked`] |
 | An unstaked paymaster may touch only the sender's storage | `WhitelistPaymaster` keeps one slot per account, `sponsorships[account]`, and runs no `postOp` [V `contracts/src/WhitelistPaymaster.sol`] |
 
 This is checked, not assumed. `scripts/erc7562/` holds recorded traces with

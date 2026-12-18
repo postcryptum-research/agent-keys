@@ -527,17 +527,19 @@ CREATE address: same policy, same `PolicyInstall`, on every chain (#251).
 
 What each user gets is their **account**: a Kernel proxy created by ZeroDev's
 factory, automatically, by the user's first operation (it carries the
-`initCode`) — no separate step. The `initCode` names ZeroDev's
+`initCode`) — no separate step. The `initCode` names a
 `FactoryStaker` (`kernelFactoryStaker` in the deployments file), which
 holds a stake at the EntryPoint and creates the account through Kernel's
 factory: a bundler that enforces ERC-7562 accepts an account's first
 operation only from a staked factory, because creating the account writes
 the modules' slots for it
 ([#102](https://github.com/postcryptum-research/agent-keys/issues/102)).
-On Arc testnet ZeroDev's instance holds no stake; a second instance,
-staked, is in [`DEPLOYMENTS.md`](DEPLOYMENTS.md#a-staker-of-this-projects-own-staked).
+It is ZeroDev's on Base Sepolia and Sepolia. On Arc testnet ZeroDev's
+instance holds no stake, and the file names an instance of the same source
+that this project deployed and staked
+([`DEPLOYMENTS.md`](DEPLOYMENTS.md#a-staker-of-this-projects-own-staked)).
 The account and its address are the same as through Kernel's factory
-itself. The staker is ZeroDev's: if its owner withdrew the approval of
+itself. The staker is not the account's: if its owner withdrew the approval of
 Kernel's factory, the CLI says so and names the factory itself, which
 bundlers that do not enforce the rule still take.
 

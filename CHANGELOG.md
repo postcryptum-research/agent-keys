@@ -19,6 +19,21 @@ changes the behaviour of the tagged release; the rest is gathered when the
 next release is prepared, from
 `git log --merges --first-parent v0.1.0-pre.4..master`.
 
+### Changed
+
+- `contracts`: on Arc testnet the deployments file names as
+  `kernelFactoryStaker` the `FactoryStaker` this project deployed and
+  staked there (#490), `0x59BFDaFF5Ee421a89a03fc2Ffa8A227c47f54710`, in
+  place of ZeroDev's, `0xd703aaE79538628d27099B8c4f621bE4CCd142d5`, which
+  holds no stake there and is kept as `kernelFactoryStakerV1`;
+  `Deploy.s.sol` writes it for that chain. The `initCode` of a new
+  account's first operation there names a staked factory, as on the other
+  two networks, so that a bundler that enforces ERC-7562 can take it. The
+  account's address does not change.
+- `agent-signer`: a replaced staker of the account factory
+  (`kernelFactoryStakerV<n>`) is refused as a mandate's target, as the
+  current one is.
+
 ## 0.1.0-pre.4, 2026-12-18
 
 Tag `v0.1.0-pre.4`. Notes: [`docs/releases/v0.1.0-pre.4.md`](docs/releases/v0.1.0-pre.4.md).
