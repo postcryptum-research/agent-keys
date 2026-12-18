@@ -218,6 +218,13 @@ sol! {
             external
             view
             returns (uint32 seconds_, uint128 spent, uint48 seen, address face, uint8 shift);
+        /// What a token spent under an ended installation, and the window
+        /// that count is of, plus one (0 without a period, or before the
+        /// first charge): what a successor's count of the token starts from.
+        function tokenSpentBefore(address account, bytes32 id, uint32 epoch, address token)
+            external
+            view
+            returns (uint128 spent, uint48 seen);
         error NotEnded();
     }
 

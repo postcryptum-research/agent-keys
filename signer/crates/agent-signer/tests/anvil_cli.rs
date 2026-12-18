@@ -9736,3 +9736,210 @@ fn an_operation_not_read_is_never_taken_for_no_charge() {
     assert!(why.contains(&format!("were not read (transaction(s) {tx})")), "{why}");
     assert!(!Path::new(&out).exists(), "no proposal from an operation that was not read");
 }
+
+// ---------------------------------------------------------------- #497: a count an installation started from
+
+/// The view of #287 a test reads directly: what a token spent under an ended installation,
+/// and the window that count is of, plus one.
+mod carried_497 {
+    alloy::sol! {
+        function tokenSpentBefore(address account, bytes32 id, uint32 epoch, address token) external view returns (uint128 spent, uint48 seen);
+    }
+}
+
+/// A node in front of the chain that answers the requests `other` picks with what it gives
+/// (the whole JSON-RPC answer but its `jsonrpc` and `id`), and the rest as the chain does.
+fn node_with(chain: &Chain, other: impl Fn(&Value) -> Option<Value> + Send + 'static) -> String {
+    let upstream = chain.url.clone();
+    http_stub(move |body| {
+        let request: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+        let answer = match other(&request) {
+            Some(mut said) => {
+                said["jsonrpc"] = json!("2.0");
+                said["id"] = request["id"].clone();
+                said.to_string()
+            }
+            None => http_post(&upstream, body),
+        };
+        Some(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}", answer.len()))
+    })
+}
+
+/// #497: a permission's installation starts from the counts of the one it continues (#287),
+/// each with the window it is of, and `permission spent` took a token's count for this
+/// window's only when an operation of this permission, in this window, charged the token. So
+/// right after a rotation to a new id, a count carried inside its window showed as `spent 0`,
+/// under any `--alert-at`. Now the command asks whether the installation began in this
+/// window, and then asks the ended installation it continues which window the count is of.
+///
+/// Held to the chain's own numbers throughout: what `permission show` prints of the policy's
+/// count, what the ended installation answers, and what the policy then admits and refuses.
+/// A rotation to a new id inside the window: the carried count is shown and alerts at its
+/// share, from a node that keeps no earlier state too, and from one that answers for an
+/// earlier block from its latest state; where the node's logs do not show the install, or
+/// the install cannot be read, the count is written "up to", never 0, and a log read that
+/// fails is an error. An operation of the new id adds to it; a rotation in place
+/// keeps it. The same rotation in the next window: the carried count is the window's before,
+/// nothing is spent, and the policy admits a whole payment at once. A rotation whose native
+/// face differs carries no native count, so the window shows no operation of the new
+/// installation, and the token's count is carried all the same. A rotation that carries
+/// nothing, and a permission added beside, start from 0.
+#[test]
+fn a_carried_count_is_shown_in_the_window_it_is_of() {
+    use carried_497::*;
+    let chain = chain_or_skip!("carried");
+    let until = far_future(&chain);
+    let tokens = two_tokens(&chain);
+    let [usdc, other] = &tokens;
+    let (lc_usdc, lc_other) = (usdc.to_lowercase(), other.to_lowercase());
+    let policy = chain.addr("agentPolicy");
+    let (owner, agent) = (key(1), key(2));
+    let account = chain.deploy(&hourly_mandate(&chain, "first.json", (&owner, &agent), "0x74657331", None, &tokens, until));
+    let acct: Address = account.parse().unwrap();
+    let mandate = |name: &str, permission: &str| hourly_mandate(&chain, name, (&owner, &agent), permission, Some(account.clone()), &tokens, until);
+    let first = mandate("agent.json", "0x74657331");
+    chain.send_from(FACILITATOR, Some(usdc), mintCall { to: acct, amount: U256::from(10_000_000u64) }.abi_encode());
+    let pay = |cfg: &str, amount: u64| {
+        let data = Bytes::from(transferCall { to: PAYEE.parse().unwrap(), amount: U256::from(amount) }.abi_encode()).to_string();
+        chain.cli(&["op", "send", "--agent", cfg, "--target", usdc, "--data", &data]).status.success()
+    };
+    // the rotation's output and its transaction
+    let rotate = |new: &str, old: &str, more: &[&str]| {
+        let said = chain.ok(&[&["permission", "rotate", "--agent", new, "--old-id", old], more].concat());
+        let tx = said.lines().find(|l| l.starts_with("rotated ")).and_then(|l| l.split("tx ").nth(1)).and_then(|l| l.split(' ').next());
+        (said.clone(), tx.unwrap_or_else(|| panic!("no transaction in: {said}")).to_string())
+    };
+    let windows = || until / HOUR - chain.now() / HOUR + 1;
+    // a token's line: what is spent, its share, and what is left of `windows` budgets
+    let line = |token: &str, spent: &str, share: &str, left: u64| format!("  token {token}: spent {spent} of 2000000 ({share}); at most {left} more");
+    let shown = |cfg: &str| chain.ok(&["permission", "show", "--agent", cfg]);
+    // the policy's own count of the first token, as `permission show` prints it
+    let holds = |cfg: &str, count: u64| shown(cfg).to_lowercase().contains(&format!("{lc_usdc} chain 1000000 per operation, 2000000 budget (spent {count}),"));
+    // the start of an hour, so that the steps below share a window
+    chain.advance(HOUR - chain.now() % HOUR + 1);
+
+    // 800000 of the token's 2000000 for the hour, then a rotation to a new id in the same hour
+    assert!(pay(&first, 800_000));
+    let second = mandate("second.json", "0x63617232");
+    let (said, installed_by) = rotate(&second, "0x74657331", &[]);
+    assert!(said.contains("spent amounts:  carried over from 0x74657331"), "{said}");
+    assert!(holds(&second, 800_000), "the policy's count, carried");
+    let carried = [line(&lc_usdc, "800000", "40%", 2_000_000 * windows() - 800_000), line(&lc_other, "0", "0%", 2_000_000 * windows())];
+    let (code, said) = spent(&chain, &chain.url, &second, &["--alert-at", "40"]);
+    assert_eq!(code, Some(2), "the carried count alerts at its share:\n{said}");
+    assert!(carried.iter().all(|l| said.contains(l)), "{carried:?}\n{said}");
+    assert!(!said.contains("up to") && !said.contains("carried:"), "the count is the window's, and said so:\n{said}");
+    assert_eq!(spent(&chain, &chain.url, &second, &["--alert-at", "41"]).0, Some(0), "under the line");
+
+    // A node that keeps no earlier state: the install is found in the policy's logs, the same answer
+    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let earlier = asked.clone();
+    let recent_state_only = node_with(&chain, move |request| {
+        let old = request["method"] == "eth_call" && request["params"][1].as_str().is_some_and(|block| block.starts_with("0x"));
+        old.then(|| {
+            earlier.fetch_add(1, Ordering::SeqCst);
+            json!({"error": {"code": -32000, "message": "missing trie node"}})
+        })
+    });
+    let (code, said) = spent(&chain, &recent_state_only, &second, &["--alert-at", "40"]);
+    assert!(asked.load(Ordering::SeqCst) > 0, "no earlier state was asked for: the case this checks");
+    assert!(code == Some(2) && carried.iter().all(|l| said.contains(l)) && !said.contains("up to"), "{said}");
+    // ... and one that answers a call for an earlier block from its latest state: it says that
+    // the installation was there before the window, and of the chain's first block too, so its
+    // word is not taken, and the logs give the same answer again
+    let upstream = chain.url.clone();
+    let latest_state_always = node_with(&chain, move |request| {
+        let old = request["method"] == "eth_call" && request["params"][1].as_str().is_some_and(|block| block.starts_with("0x"));
+        old.then(|| {
+            let mut asked = request.clone();
+            asked["params"][1] = json!("latest");
+            serde_json::from_str(&http_post(&upstream, &asked.to_string())).unwrap()
+        })
+    });
+    let (code, said) = spent(&chain, &latest_state_always, &second, &["--alert-at", "40"]);
+    assert!(code == Some(2) && carried.iter().all(|l| said.contains(l)) && !said.contains("up to"), "{said}");
+    // A node whose logs do not show the install the policy's state puts in this window: never 0
+    let up_to = line(&lc_usdc, "up to 800000", "40%", 2_000_000 * windows());
+    let policy_lc = policy.to_lowercase();
+    let policy_logs = move |request: &Value| request["method"] == "eth_getLogs" && request["params"][0]["address"].to_string().to_lowercase().contains(&policy_lc);
+    let none_of = policy_logs.clone();
+    let (code, said) = spent(&chain, &node_with(&chain, move |request| none_of(request).then(|| json!({"result": []}))), &second, &["--alert-at", "40"]);
+    assert_eq!(code, Some(2), "{said}");
+    assert!(said.contains(&up_to) && said.contains("carried:        the policy's state puts the permission's install in this window"), "{said}");
+    // ... and one that fails the read of those logs: an error, not a figure
+    let failing = node_with(&chain, move |request| policy_logs(request).then(|| json!({"error": {"code": -32000, "message": "internal error"}})));
+    let (code, said) = spent(&chain, &failing, &second, &["--alert-at", "40"]);
+    assert!(code == Some(1) && !said.contains("token ") && !said.contains("panicked"), "{said}");
+    // An install whose transaction is not read: the count is the policy's, written "up to"
+    let (code, said) = spent(&chain, &serving_input(&chain, &installed_by, "0x765e827f".into()), &second, &["--alert-at", "40"]);
+    assert_eq!(code, Some(2), "{said}");
+    let unread = format!("carried:        the permission was installed in this window by the transaction {installed_by}, and what that install continues is not read");
+    assert!(said.contains(&up_to) && said.contains(&unread), "{said}");
+
+    // an operation of the new id adds to what it started from
+    assert!(pay(&second, 200_000));
+    let (code, said) = spent(&chain, &chain.url, &second, &["--alert-at", "50"]);
+    assert!(code == Some(2) && said.contains(&line(&lc_usdc, "1000000", "50%", 2_000_000 * windows() - 1_000_000)), "{said}");
+    assert_eq!(spent(&chain, &chain.url, &second, &["--alert-at", "51"]).0, Some(0), "under the line");
+    // a rotation in place keeps the count, and the policy holds the window's budget to it: a
+    // payment up to the budget passes and one unit more does not
+    rotate(&second, "0x63617232", &[]);
+    let (_, said) = spent(&chain, &chain.url, &second, &[]);
+    assert!(said.contains(&line(&lc_usdc, "1000000", "50%", 2_000_000 * windows() - 1_000_000)), "{said}");
+    assert!(pay(&second, 1_000_000), "up to the budget");
+    assert!(!pay(&second, 1), "the policy counts what was carried in this window");
+    let (_, said) = spent(&chain, &chain.url, &second, &[]);
+    assert!(said.contains(&line(&lc_usdc, "2000000", "100%", 2_000_000 * windows() - 2_000_000)), "{said}");
+
+    // The next hour: the same rotation. The count the new permission starts from is the hour
+    // before's, as the ended installation says, so nothing is spent in this one
+    let hour_before = chain.now() / HOUR;
+    chain.advance(HOUR);
+    let third = mandate("third.json", "0x63617233");
+    let (said, _) = rotate(&third, "0x63617232", &[]);
+    let ended: u32 = said.split("(its installation ").nth(1).and_then(|l| l.split(' ').next()).and_then(|n| n.parse().ok()).unwrap_or_else(|| panic!("{said}"));
+    let before = tokenSpentBeforeCall { account: acct, id: B256::right_padding_from(&[0x63, 0x61, 0x72, 0x32]), epoch: ended, token: usdc.parse().unwrap() };
+    let before = tokenSpentBeforeCall::abi_decode_returns(&chain.call(&policy, before.abi_encode())).unwrap();
+    assert_eq!((before.spent, u64::try_from(before.seen).unwrap()), (2_000_000, hour_before + 1), "the count of the hour before");
+    assert_eq!(chain.now() / HOUR, hour_before + 1, "the next hour");
+    assert!(holds(&third, 2_000_000), "the policy's count as it stands, of the hour before");
+    let (code, said) = spent(&chain, &chain.url, &third, &["--alert-at", "1"]);
+    assert_eq!(code, Some(0), "nothing spent in this hour:\n{said}");
+    assert!(said.contains(&line(&lc_usdc, "0", "0%", 2_000_000 * windows())) && !said.contains("up to"), "{said}");
+    assert!(pay(&third, 1_000_000), "the policy counts nothing of it in this hour");
+    let (_, said) = spent(&chain, &chain.url, &third, &[]);
+    assert!(said.contains(&line(&lc_usdc, "1000000", "50%", 2_000_000 * windows() - 1_000_000)), "{said}");
+
+    // A rotation to a mandate with another native face: the policy carries no native count, so
+    // the new installation shows no operation in this hour; the token's count is carried
+    let faced = mandate("faced.json", "0x63617234");
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&faced).unwrap()).unwrap();
+    v["policy"]["nativeFace"] = json!({"token": usdc, "decimals": 6});
+    v["policy"]["maxValuePerOp"] = json!("1000000000000000000");
+    v["policy"]["budget"] = json!("10000000000000000000");
+    std::fs::write(&faced, v.to_string()).unwrap();
+    let (said, _) = rotate(&faced, "0x63617233", &[]);
+    assert!(said.contains("spent amounts:  carried over from 0x63617233"), "{said}");
+    assert!(shown(&faced).contains("      spent           chain 0 wei") && holds(&faced, 1_000_000), "no native count carried, the token's carried");
+    let (code, said) = spent(&chain, &chain.url, &faced, &["--alert-at", "50"]);
+    assert_eq!(code, Some(2), "the carried count alerts at its share:\n{said}");
+    assert!(said.contains("  native: spent 0 of 10000000000000000000 (0%)"), "no native count was carried:\n{said}");
+    assert!(said.contains(&line(&lc_usdc, "1000000", "50%", 2_000_000 * windows() - 1_000_000)) && !said.contains("up to"), "{said}");
+    assert_eq!(spent(&chain, &chain.url, &faced, &["--alert-at", "51"]).0, Some(0), "under the line");
+    assert!(pay(&faced, 1_000_000), "up to the budget");
+    assert!(!pay(&faced, 1), "the policy counts what was carried in this hour");
+    let (_, said) = spent(&chain, &chain.url, &faced, &[]);
+    assert!(said.contains(&line(&lc_usdc, "2000000", "100%", 2_000_000 * windows() - 2_000_000)), "{said}");
+
+    // what carries nothing starts from 0: a rotation with `--no-carry`, and a permission added beside
+    let afresh = mandate("afresh.json", "0x63617235");
+    let (said, _) = rotate(&afresh, "0x63617234", &["--no-carry"]);
+    assert!(said.contains("starts from zero: --no-carry"), "{said}");
+    let beside = mandate("beside.json", "0x63617236");
+    chain.ok(&["permission", "add", "--agent", &beside]);
+    for cfg in [&afresh, &beside] {
+        assert!(holds(cfg, 0), "the policy's count");
+        let (code, said) = spent(&chain, &chain.url, cfg, &["--alert-at", "1"]);
+        assert!(code == Some(0) && said.contains(&line(&lc_usdc, "0", "0%", 2_000_000 * windows())) && !said.contains("up to"), "{said}");
+    }
+}
