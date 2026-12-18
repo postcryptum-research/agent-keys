@@ -177,7 +177,8 @@ tx [`0x785332105fd8085d50e542ff9f677eba964399bbc0d71333ddd71fed03e669bb`](https:
   account, the mandate, a call, an x402 payment and its reclaim) to an MCP
   client over standard input and output, and none of the owner's. Run on a
   local chain by its test; listed in the MCP Registry as
-  `io.github.postcryptum-research/agent-keys` since 2026-12-11 (UTC):
+  `io.github.postcryptum-research/agent-keys` since 2026-12-11 (UTC), with
+  `0.1.0-pre.4` as its latest version since 2026-12-18:
   [`docs/MCP_SERVER.md`](MCP_SERVER.md).
 - Releases: `v0.1.0-pre.4` (2026-12-18, UTC) is the
   latest, a pre-release for test networks, tagged on the commit the third
