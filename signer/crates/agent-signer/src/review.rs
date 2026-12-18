@@ -7,7 +7,11 @@
 //! operations under the permission since its last install (the EntryPoint's
 //! `UserOperationEvent`s and the transactions that carried them, the calls
 //! inside a Safe transaction as the judge the mandate pinned reads them) and
-//! says, entry by entry, what was used and what was not. With `--out` it
+//! says, entry by entry, what was used and what was not. An operation is
+//! read from its transaction's own call of the EntryPoint, `handleOps` or
+//! `handleAggregatedOps`, and only where it hashes to the event's
+//! `userOpHash`; one that is not read is named by its transaction and never
+//! taken for an operation that did nothing (#492). With `--out` it
 //! writes the config without what was not, for the owner to install in place
 //! with `permission rotate --old-id <the same id>`. Nothing is signed or sent.
 //!
@@ -26,7 +30,7 @@ use alloy::sol_types::{SolCall, SolEvent};
 use anyhow::{bail, Context, Result};
 
 use crate::abi::{IAgentPolicyCarry, IAgentPolicyTotals, IAgentPolicyTrading, IAgentPolicyView, IAgentPolicyX402, IEntryPoint, IShapeJudge};
-use crate::chain::{answer, Installed, Session};
+use crate::chain::{answer, handed_operations, Installed, Session};
 use crate::kernel::{self, PermissionId};
 
 type Selector = FixedBytes<4>;
@@ -46,13 +50,17 @@ const SHORT_SPAN_SECS: u64 = 2_592_000;
 
 /// One operation of the agent under the permission.
 struct Op {
+    /// The transaction that carried it.
+    tx: B256,
     time: u64,
     success: bool,
     /// What the account paid for its gas; zero when a paymaster paid.
     gas: U256,
     /// Its calls, those inside a Safe transaction included, as `(target,
-    /// value, calldata)`; `None` when its calldata is not an `execute` this
-    /// reads.
+    /// value, calldata)`; `None` when it is not read: its transaction is not
+    /// a call of the EntryPoint that hands it over
+    /// ([`crate::chain::handed_operations`]), or its calldata is not an
+    /// `execute` this reads.
     calls: Option<Vec<(Address, U256, Bytes)>>,
     /// A Safe transaction or batch in it that no pinned judge read.
     unread_inner: bool,
@@ -89,8 +97,12 @@ struct Usage {
     gas_window: HashMap<u64, U256>,
     ops: u32,
     reverted: u32,
-    unread: u32,
-    unread_inner: u32,
+    /// The transaction of each operation whose calls were not read: what it
+    /// used or charged is not known, and is never taken for nothing (#492).
+    unread: Vec<B256>,
+    /// The transaction of each operation with a Safe transaction or batch
+    /// in it that no pinned judge read.
+    unread_inner: Vec<B256>,
     /// An operation with a Safe transaction or an order: what it charged a
     /// token is not read without the judge or the venue's decoder.
     opaque: bool,
@@ -189,6 +201,13 @@ fn share_text(part: U256, whole: U256) -> (U256, String) {
     }
 }
 
+/// The transactions of the operations a report did not read, each once and
+/// in full, for the line that names them (#492).
+fn transactions(of: &[B256]) -> String {
+    let mut seen = BTreeSet::new();
+    of.iter().filter(|hash| seen.insert(**hash)).map(B256::to_string).collect::<Vec<_>>().join(", ")
+}
+
 /// What the chain holds of a mandate's totals over its life (#470): `(total,
 /// spent)` of each that is set. Empty on a policy from before totals.
 #[derive(Default)]
@@ -220,14 +239,14 @@ impl Usage {
             self.reverted = self.reverted.saturating_add(1);
         }
         if op.unread_inner {
-            self.unread_inner = self.unread_inner.saturating_add(1);
+            self.unread_inner.push(op.tx);
         }
         self.first = Some(self.first.map_or(op.time, |f| f.min(op.time)));
         self.last = Some(self.last.map_or(op.time, |l| l.max(op.time)));
         let w = window(op.time, period);
         add(self.gas_window.entry(w).or_default(), op.gas)?;
         let Some(calls) = &op.calls else {
-            self.unread = self.unread.saturating_add(1);
+            self.unread.push(op.tx);
             return Ok(());
         };
         // what each token was charged in this operation
@@ -318,8 +337,7 @@ impl Session {
                     .get_transaction_by_hash(hash)
                     .await?
                     .with_context(|| format!("the RPC has an operation's event and not its transaction {hash}"))?;
-                let carried = IEntryPoint::handleOpsCall::abi_decode(tx.input()).map(|c| c.ops).unwrap_or_default();
-                slot.insert(carried);
+                slot.insert(handed_operations(tx.to(), tx.input(), self.dep.entry_point));
             }
             let time = match times.get(&block) {
                 Some(t) => *t,
@@ -335,9 +353,15 @@ impl Session {
                     t
                 }
             };
-            let op = txs
-                .get(&hash)
-                .and_then(|carried| carried.iter().find(|op| op.sender == self.account && op.nonce == ev.nonce));
+            // The event's operation among those the transaction handed over: the one that hashes
+            // to the event's `userOpHash`, which binds its sender, its nonce and its calldata. So
+            // an operation of another sender, another of ours, or calldata that is not what the
+            // EntryPoint ran is never read in its place (#492)
+            let op = txs.get(&hash).and_then(|carried| {
+                carried
+                    .iter()
+                    .find(|op| owner_core::user_op::user_op_hash(&Self::packed(op), self.dep.entry_point, self.dep.chain_id) == ev.userOpHash)
+            });
             let (calls, unread_inner) = match op.and_then(|op| kernel::decode_execute(&op.callData)) {
                 Some(calls) => {
                     let (calls, unread) = self.with_inner_calls(calls, judges).await?;
@@ -346,7 +370,7 @@ impl Session {
                 None => (None, false),
             };
             let gas = if ev.paymaster.is_zero() { ev.actualGasCost } else { U256::ZERO };
-            ops.push(Op { time, success: ev.success, gas, calls, unread_inner });
+            ops.push(Op { tx: hash, time, success: ev.success, gas, calls, unread_inner });
         }
         Ok(ops)
     }
@@ -611,12 +635,16 @@ impl Session {
                 writeln!(t, "                token {token} id {of} up to {}", bound(times(*budget)?, Some(total)))?;
             }
         }
-        if usage.unread > 0 || usage.unread_inner > 0 {
+        let not_read: Vec<B256> = usage.unread.iter().chain(&usage.unread_inner).copied().collect();
+        if !not_read.is_empty() {
             writeln!(
                 t,
-                "not read:       {} operation(s) whose calldata is not an `execute` the review reads, {} with a Safe transaction or batch \
-                 no pinned judge read: entries they used may show as UNUSED",
-                usage.unread, usage.unread_inner
+                "not read:       {} operation(s) not read from a call of the EntryPoint (`handleOps`, `handleAggregatedOps`) or whose \
+                 calldata is not an `execute` the review reads, {} with a Safe transaction or batch no pinned judge read: entries they \
+                 used may show as UNUSED, and what they moved is not in the amounts above. Their transaction(s): {}",
+                usage.unread.len(),
+                usage.unread_inner.len(),
+                transactions(&not_read)
             )?;
         }
         let span_secs = match (usage.first, usage.last) {
@@ -641,11 +669,12 @@ impl Session {
             )?;
             return Ok(t);
         };
-        if usage.unread > 0 || usage.unread_inner > 0 {
+        if !not_read.is_empty() {
             bail!(
-                "{} operation(s), or a Safe transaction or batch in them, were not read: what they used would show as UNUSED and be \
-                 taken out, so no proposal is written",
-                usage.unread.saturating_add(usage.unread_inner)
+                "{} operation(s), or a Safe transaction or batch in them, were not read (transaction(s) {}): what they used would \
+                 show as UNUSED and be taken out, so no proposal is written",
+                not_read.len(),
+                transactions(&not_read)
             );
         }
         if usage.entries.is_empty() {
@@ -670,6 +699,21 @@ impl Session {
 
     /// `permission spent`: how much of each budget the current window has
     /// used, and the largest share as a whole percentage.
+    ///
+    /// Every count is the policy's own. The native count carries the window
+    /// it is of, and the totals have none. A token's count does not say its
+    /// window: under a period it is taken as this window's when an operation
+    /// read in this window charged the token, and as an earlier window's,
+    /// so nothing spent in this one, when every operation of this window
+    /// was read and none did. Where an operation of this window holds a
+    /// Safe transaction or an order, what it charged a token is not read,
+    /// and each token's count is given as the policy's. Where one was not
+    /// read at all, what it charged is not known either: the count of a
+    /// token no read operation charged is then the policy's, written "up
+    /// to", which is this window's or an earlier one's, so never less than
+    /// what this window spent, and the operations not read are named
+    /// (#492). The share `--alert-at` goes by is therefore never too low
+    /// for an operation that was not read.
     pub async fn spent_text(&self) -> Result<(String, U256)> {
         let id = self.cfg.permission_id()?;
         let id32 = B256::right_padding_from(id.as_slice());
@@ -699,17 +743,20 @@ impl Session {
         let ids: Vec<(Address, U256)> = self.cfg.token_ids()?.into_iter().map(|i| (i.0, i.1)).collect();
         let totals = self.chain_totals(policy, id32, &tokens, &ids).await?;
         let mut most = U256::ZERO;
-        // a budget's line, where it has one, then its total's
-        let mut share = |t: &mut String, what: String, spent: U256, budget: Option<U256>, total: Option<&(U256, U256)>| -> Result<()> {
+        // a budget's line, where it has one, then its total's. `up_to`: `spent` is the most this
+        // window can have spent, a count that may be an earlier window's
+        let mut share = |t: &mut String, what: String, spent: U256, up_to: bool, budget: Option<U256>, total: Option<&(U256, U256)>| -> Result<()> {
             if let Some(budget) = budget {
                 let (p, shown) = share_text(spent, budget);
                 most = most.max(p);
-                // what is spent can be no more than the bound: the clamped value is the answer
-                let mut left = budget.checked_mul(U256::from(windows)).context("a bound past 2^256")?.saturating_sub(spent);
+                // what is spent can be no more than the bound: the clamped value is the answer. A
+                // count that may be an earlier window's takes nothing from what is left
+                let counted = if up_to { U256::ZERO } else { spent };
+                let mut left = budget.checked_mul(U256::from(windows)).context("a bound past 2^256")?.saturating_sub(counted);
                 if let Some((total, total_spent)) = total {
                     left = left.min(total.saturating_sub(*total_spent));
                 }
-                writeln!(t, "  {what}: spent {spent} of {budget}{shown}; at most {left} more")?;
+                writeln!(t, "  {what}: spent {}{spent} of {budget}{shown}; at most {left} more", if up_to { "up to " } else { "" })?;
             }
             if let Some((total, total_spent)) = total {
                 let (p, shown) = share_text(*total_spent, *total);
@@ -718,12 +765,14 @@ impl Session {
             }
             Ok(())
         };
-        share(&mut t, "native".to_string(), native, Some(U256::from(config.budget)), totals.native.as_ref())?;
+        share(&mut t, "native".to_string(), native, false, Some(U256::from(config.budget)), totals.native.as_ref())?;
 
         // A token's count moves to a new window only when the token is next charged, and the
-        // policy shows no marker of which window it counts: under a period it is this window's
-        // only if an operation in this window charged the token.
-        let charged: Option<(BTreeSet<Address>, bool)> = if period == 0 || !current {
+        // policy shows no marker of which window it counts: under a period it is taken as this
+        // window's only if an operation read in this window charged the token. The tokens such
+        // operations charged, whether one of them holds a Safe transaction or an order, and the
+        // transactions of this window's operations that were not read.
+        let charged: Option<(BTreeSet<Address>, bool, Vec<B256>)> = if period == 0 || !current {
             None
         } else {
             let latest = self.provider.get_block_number().await?;
@@ -734,7 +783,7 @@ impl Session {
             for op in ops.iter().filter(|op| op.time >= start) {
                 usage.tally(op, &set, policy, period)?;
             }
-            Some((usage.token_window.keys().map(|(k, _)| *k).collect(), usage.opaque))
+            Some((usage.token_window.keys().map(|(k, _)| *k).collect(), usage.opaque, usage.unread))
         };
         let view = IAgentPolicyView::new(policy, self.provider.clone());
         for token in tokens {
@@ -742,26 +791,44 @@ impl Session {
             if !l.set {
                 continue;
             }
-            let spent = match (&charged, period == 0) {
-                (_, true) => U256::from(l.spent),
-                (None, false) => U256::ZERO,
-                (Some((set, opaque)), false) if *opaque || set.contains(&token) => U256::from(l.spent),
-                (Some(_), false) => U256::ZERO,
+            let (spent, up_to) = match &charged {
+                _ if period == 0 => (U256::from(l.spent), false),
+                // no operation in this window
+                None => (U256::ZERO, false),
+                Some((set, ..)) if set.contains(&token) => (U256::from(l.spent), false),
+                // An operation of this window that was not read may have charged the token: never
+                // taken for no charge (#492). The policy's count is this window's or an earlier one's
+                Some((_, _, unread)) if !unread.is_empty() => (U256::from(l.spent), true),
+                Some((_, opaque, _)) if *opaque => (U256::from(l.spent), false),
+                Some(_) => (U256::ZERO, false),
             };
-            share(&mut t, format!("token {token}"), spent, Some(U256::from(l.budget)), totals.tokens.get(&token))?;
+            share(&mut t, format!("token {token}"), spent, up_to, Some(U256::from(l.budget)), totals.tokens.get(&token))?;
         }
         // a limit per id is not counted here (`permission review` says so); its total, where it has one, is
         for (token, id) in ids {
             if let Some(total) = totals.ids.get(&(token, id)) {
-                share(&mut t, format!("token {token} id {id}"), U256::ZERO, None, Some(total))?;
+                share(&mut t, format!("token {token} id {id}"), U256::ZERO, false, None, Some(total))?;
             }
         }
-        if matches!(charged, Some((_, true))) {
-            writeln!(
-                t,
-                "                (a Safe transaction or an order in this window: each token's count is taken as the policy's, which may \
-                 include an earlier window's)"
-            )?;
+        if let Some((_, opaque, unread)) = &charged {
+            if *opaque {
+                writeln!(
+                    t,
+                    "                (a Safe transaction or an order in this window: each token's count is taken as the policy's, which may \
+                     include an earlier window's)"
+                )?;
+            }
+            if !unread.is_empty() {
+                writeln!(
+                    t,
+                    "not read:       {} operation(s) of this window, in the transaction(s) {}: not read from a call of the EntryPoint \
+                     (`handleOps`, `handleAggregatedOps`), or their calldata is not an `execute` this reads. What they charged a token \
+                     is not known, so a count written \"up to\" is the policy's own, which may be an earlier window's: never less than \
+                     what this window spent. The native count and the totals are the policy's own",
+                    unread.len(),
+                    transactions(unread)
+                )?;
+            }
         }
         Ok((t, most))
     }

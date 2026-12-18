@@ -400,7 +400,9 @@ enum PermissionCmd {
     },
     /// How much of each budget the current window has used (read-only): the
     /// native budget and each token's, with the share spent. For a script
-    /// that tells the owner before a budget runs out.
+    /// that tells the owner before a budget runs out. Where an operation of
+    /// the window cannot be read, a token's count is written `up to`: the
+    /// policy's own count, never less than what the window spent.
     Spent {
         #[command(flatten)]
         agent: AgentArgs,
