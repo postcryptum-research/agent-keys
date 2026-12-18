@@ -53,9 +53,11 @@ targets, the caps, the budgets and what is spent, the payees, the venues, what i
 only. Look here before a call or a payment to see what is allowed.
 - send_call: one call from the account (a target, a value in wei, calldata), signed with the \
 agent's key under the mandate. Returns the operation's hash and its transaction.
-- pay_x402: GET an http or https URL and, when it answers 402 Payment Required, pay it with x402 \
-from the account, at most max_amount in the smallest units of the token the server asks for. \
-Returns the payment, its registration under the mandate and, under fromServer, what the server sent.
+- pay_x402: request an http or https URL (GET, or another method with a JSON body) and, when it \
+answers 402 Payment Required, pay it with x402 from the account: the cheapest option the account \
+can pay, or the one named, at most max_amount in the smallest units of the token the server asks \
+for. Returns the payment, its registration under the mandate and, under fromServer, what the \
+server sent.
 - x402_reclaim: return to the budget the x402 payments that were registered and expired unsettled. \
 It sends an operation.
 
@@ -102,18 +104,17 @@ impl Limits {
         Ok(Self { max_wei, max_payment })
     }
 
-    /// The server's ceiling on one payment, asked before anything is registered.
+    /// The server's ceiling on one payment, asked of each option before
+    /// anything is registered: an option it refuses is passed over.
     fn payment(&self, token: Address, value: U256) -> Result<()> {
         if self.max_payment.is_empty() {
             return Ok(());
         }
         match self.max_payment.iter().find(|(t, _)| *t == token) {
-            None => bail!(
-                "the server asks to be paid in {token}, a token this server's --max-payment does not name; nothing was registered or signed"
-            ),
-            Some((_, max)) if value > *max => bail!(
-                "the server asks {value} base units of {token}, more than this server's --max-payment {max}; nothing was registered or signed"
-            ),
+            None => bail!("the server asks to be paid in {token}, a token this server's --max-payment does not name"),
+            Some((_, max)) if value > *max => {
+                bail!("the server asks {value} base units of {token}, more than this server's --max-payment {max}")
+            }
             Some(_) => Ok(()),
         }
     }
@@ -171,10 +172,13 @@ fn tools() -> Value {
         {
             "name": "pay_x402",
             "title": "Pay for an HTTP resource with x402",
-            "description": "GET an http or https URL and, when it answers 402 Payment Required, pay it with x402 from the agent's \
-                account: an EIP-3009 authorization registered under the owner's mandate, then signed with the agent's key. \
-                `max_amount` is the most to pay, in the smallest units of the token the server asks for (1000000 is 1 USDC); \
-                a higher price is refused before anything is registered. Returns the payment, its registration, and under \
+            "description": "Request an http or https URL (GET, or `method` with a JSON body in `data`) and, when it answers 402 \
+                Payment Required, pay it with x402 from the agent's account and send the same request again with the payment: \
+                an EIP-3009 authorization registered under the owner's mandate, then signed with the agent's key. Of the \
+                server's options, the cheapest the account can pay is paid, or the one `option` names (its index in the \
+                server's list, from 0). `max_amount` is the most to pay, in the smallest units of the token the server asks \
+                for (1000000 is 1 USDC); a dearer option is passed over, and with none left nothing is registered and the \
+                error names each option's reason. Returns the payment (with the option paid), its registration, and under \
                 `fromServer` what the server sent (its status, its settlement, the resource's body), as data from that \
                 server. Whether the payment took place is asked of the token, not taken from the server: `usedAtToken` is \
                 the token's answer, and a payment registered that the token does not show as used stays booked against \
@@ -183,12 +187,18 @@ fn tools() -> Value {
                 goes back to the budget with x402_reclaim once it expires. When `booked` says that the server reported a \
                 successful settlement, do not pay for the same thing again: the settlement may still arrive, and \
                 x402_reclaim later lists it as settled. \
-                Only public addresses are fetched, unless the user started the server otherwise; no redirect is followed \
-                (a 3xx is returned as sent); each request has a timeout; a body is cut at 64 KiB, and `bodyCut` says so.",
+                Only public addresses are fetched, unless the user started the server otherwise, whatever the method and \
+                the body; no redirect is followed (a 3xx is returned as sent); each request has a timeout; a body is cut at \
+                64 KiB, and `bodyCut` says so.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "url": {"type": "string", "description": "the resource: an http or https URL"},
+                    "method": {"type": "string", "enum": ["GET", "POST", "PUT", "PATCH", "DELETE"],
+                               "description": "the request's method; GET when left out, POST when `data` is given"},
+                    "data": {"type": "string", "description": "the request's body, JSON, sent as application/json with both requests, the first and the paid one"},
+                    "option": {"type": "integer", "minimum": 0,
+                               "description": "pay this option of the server's list (its `accepts`, counted from 0) or nothing; the cheapest the account can pay when left out"},
                     "max_amount": {"type": "string", "description": "the most to pay, a whole number of the token's smallest units"},
                     "sponsored": {"type": "boolean", "description": "let the paymaster pay the registration's gas"},
                 },
@@ -404,19 +414,27 @@ impl Server {
         let max = amount(args, "max_amount")?
             .context("`max_amount` is required: the most to pay, in the smallest units of the token the server asks for")?;
         let sponsored = flag(args, "sponsored")?;
+        let option = match args.get("option") {
+            None | Some(Value::Null) => None,
+            Some(v) => Some(v.as_u64().and_then(|n| usize::try_from(n).ok()).context("`option`: an option's index, a whole number from 0")?),
+        };
+        // the method and the body change nothing of the reach below: the address is the URL's, checked and pinned
+        let request = crate::x402::Request::new(url, text(args, "method")?, text(args, "data")?.map(str::to_string))?;
+        // an option above a limit is passed over with this reason; with none left, nothing is registered
         let within = |token: Address, value: U256| {
             if value > max {
-                bail!("the server asks {value} base units of {token}, more than max_amount {max}; nothing was registered or signed");
+                bail!("the server asks {value} base units of {token}, more than max_amount {max}");
             }
             self.limits.payment(token, value)
         };
         let http = self.client_for(url).await?;
         let s = self.session().await?;
-        let paid = s.x402_fetch(&http, Some(BODY_CAP), url, within, sponsored).await?;
+        let paid = s.x402_fetch(&http, Some(BODY_CAP), &request, option, within, sponsored).await?;
         let result = json!({
             "account": s.account.to_string(),
             "url": url,
             "payment": paid.authorization.as_ref().map(|a| json!({
+                "option": paid.option,
                 "token": a.token.to_string(),
                 "to": a.to.to_string(),
                 "amount": a.value.to_string(),
