@@ -53,7 +53,7 @@ next release is prepared, from
   it, and one carried from an earlier window is nothing spent in this one.
   Where the install cannot be read, the count is written `spent up to` and
   a `carried:` line says why; a log read that fails is an error
-  (#497, Medium; fixed in #NNN).
+  (#497, Medium; fixed in #498).
 
 ### Changed
 
