@@ -1195,7 +1195,7 @@ impl Session {
         Ok(signer.sign_user_op(&ctx)?)
     }
 
-    fn packed(op: &IEntryPoint::PackedUserOperation) -> owner_core::user_op::PackedUserOp {
+    pub(crate) fn packed(op: &IEntryPoint::PackedUserOperation) -> owner_core::user_op::PackedUserOp {
         owner_core::user_op::PackedUserOp {
             sender: op.sender,
             nonce: op.nonce,
@@ -2023,7 +2023,7 @@ impl Session {
         };
         let mut calls: Vec<Bytes> = Vec::new();
         if tx.to() == Some(self.dep.entry_point) {
-            let ops = IEntryPoint::handleOpsCall::abi_decode(tx.input()).map(|c| c.ops).unwrap_or_default();
+            let ops = handed_operations(tx.to(), tx.input(), self.dep.entry_point);
             for op in ops.iter().filter(|op| op.sender == self.account) {
                 match kernel::decode_execute(&op.callData) {
                     Some(batch) => calls.extend(batch.into_iter().filter(|c| c.0 == self.account).map(|c| c.2)),
@@ -3732,6 +3732,28 @@ impl Session {
             gas_used: receipt.gas_used,
         })
     }
+}
+
+/// The operations a transaction handed the EntryPoint (#492): those of its
+/// own call of `handleOps`, or of `handleAggregatedOps`, every group's in the
+/// order they ran. EntryPoint v0.7 takes operations without an aggregator in
+/// a group of the aggregator `address(0)`, so a bundler may deliver any
+/// operation either way. None when the transaction is not a call of
+/// `entry_point` itself, or is a call of neither function: an operation that
+/// reached the EntryPoint through another contract is not read from the
+/// transaction that carried it, whatever that transaction's input looks like.
+/// The one reader of a carrying transaction, for `permission show
+/// --installed`, `permission review` and `permission spent`.
+pub(crate) fn handed_operations(to: Option<Address>, input: &[u8], entry_point: Address) -> Vec<IEntryPoint::PackedUserOperation> {
+    if to != Some(entry_point) {
+        return Vec::new();
+    }
+    if let Ok(call) = IEntryPoint::handleOpsCall::abi_decode(input) {
+        return call.ops;
+    }
+    IEntryPoint::handleAggregatedOpsCall::abi_decode(input)
+        .map(|call| call.opsPerAggregator.into_iter().flat_map(|group| group.userOps).collect())
+        .unwrap_or_default()
 }
 
 /// The hybrid experiment (#381): the selectors the transaction input `input`

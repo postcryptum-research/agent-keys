@@ -19,6 +19,25 @@ changes the behaviour of the tagged release; the rest is gathered when the
 next release is prepared, from
 `git log --merges --first-parent v0.1.0-pre.3..master`.
 
+### Security
+
+- `agent-signer`: `permission spent` and `permission review` read an
+  operation from its transaction's call of the EntryPoint in either form,
+  `handleOps` or `handleAggregatedOps`, and only where it hashes to the hash
+  in the EntryPoint's event; `permission show --installed` reads an install
+  from either form too. They read `handleOps` alone before, so an operation a
+  bundler delivered through `handleAggregatedOps`, or through another
+  contract, was not read, and `permission spent` took it for no charge:
+  under a budget per period, a token that only such operations charged in
+  the current window showed as `spent 0`, and `--alert-at` did not alert.
+  The policy's counts on chain were right; the report was not. Now a token
+  that no read operation charged, in a window with an operation the command
+  could not read, is written `spent up to` with the policy's own count,
+  which is never less than what the window spent, `--alert-at` goes by it,
+  and a `not read:` line names the operations by their transactions; the
+  review names them the same way and still writes no proposal from them
+  (#492, Medium).
+
 ### Changed
 
 - `agent-signer`: `permission rotate` refuses an `--old-id` that is not
