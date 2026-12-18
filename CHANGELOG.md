@@ -54,6 +54,12 @@ next release is prepared, from
   Where the install cannot be read, the count is written `spent up to` and
   a `carried:` line says why; a log read that fails is an error
   (#497, Medium; fixed in #498).
+- `contracts`, the proofs: the list of rules broken one at a time, each to
+  see its proof fail, gains the booking of the native total over a
+  mandate's life (`native-total-booked-short`). The token total had this
+  break and the native one did not, so nothing showed that
+  `check_total_native_twoPeriods` fails when the native total is booked
+  short (#493, Low; fixed in #494). No contract changes.
 
 ### Changed
 

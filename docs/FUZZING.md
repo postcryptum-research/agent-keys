@@ -1153,6 +1153,7 @@ bytecode needs.
 | `token-total-passed`: a token's total off by one | `check_total_token_twoPeriods` |
 | `token-total-booked-short`: half of a transfer's amount booked to the token's total | `check_total_token_twoPeriods` |
 | `native-total-passed`: the native total off by one | `check_total_native_twoPeriods` |
+| `native-total-booked-short`: half of an operation's charge booked to the native total | `check_total_native_twoPeriods` |
 | `carried-token-total-ignored`: the install writes 0 for a token total's carried count (in `PolicyInstall.sol`) | `check_total_carried_token` |
 | `carried-native-total-ignored`: the install writes 0 for the native total's carried count (in `PolicyInstall.sol`) | `check_total_carried_native` |
 

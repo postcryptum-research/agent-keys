@@ -75,6 +75,8 @@ BREAKS = [
      "w.totalSpent = uint128(all);", "w.totalSpent = uint128(all - amount / 2);"),
     ("native-total-passed", "BudgetProof.check_total_native_twoPeriods", "checkUserOpPolicy",
      "if (all > c.total) return SIG_VALIDATION_FAILED_UINT;", "if (all > c.total + 1) return SIG_VALIDATION_FAILED_UINT;"),
+    ("native-total-booked-short", "BudgetProof.check_total_native_twoPeriods", "checkUserOpPolicy",
+     "c.totalSpent = uint128(all);", "c.totalSpent = uint128(all - charged / 2);"),
     ("carried-token-total-ignored", "BudgetProof.check_total_carried_token", "_installTotal",
      "w.totalSpent = carried < total ? uint128(carried) : total;", "w.totalSpent = 0;", "policy/PolicyInstall.sol"),
     ("carried-native-total-ignored", "BudgetProof.check_total_carried_native", "_installTotals",
