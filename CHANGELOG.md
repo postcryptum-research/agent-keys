@@ -36,7 +36,24 @@ next release is prepared, from
   which is never less than what the window spent, `--alert-at` goes by it,
   and a `not read:` line names the operations by their transactions; the
   review names them the same way and still writes no proposal from them
-  (#492, Medium).
+  (#492, Medium; fixed in #496).
+- `agent-signer`: `permission spent` shows a count a permission started
+  from in the window that count is of. A rotation starts the new permission
+  from what the old one spent (#287), and the command took a token's count
+  for the current window's only when an operation of this permission, in
+  this window, had charged the token. So right after `permission rotate` to
+  a new id, a count carried inside its window showed as `spent 0`, and
+  `--alert-at` did not alert; after a rotation that changes the native
+  token's face it was so for every token. The policy's counts on chain were
+  right; the report was not. Now the command asks whether the permission's
+  installation began in the current window (the policy's state in the block
+  before the window, then the install in the policy's logs of the window's
+  blocks) and asks the installation it continues which window each count is
+  of: a count carried inside its window is shown and `--alert-at` goes by
+  it, and one carried from an earlier window is nothing spent in this one.
+  Where the install cannot be read, the count is written `spent up to` and
+  a `carried:` line says why; a log read that fails is an error
+  (#497, Medium; fixed in #NNN).
 
 ### Changed
 
