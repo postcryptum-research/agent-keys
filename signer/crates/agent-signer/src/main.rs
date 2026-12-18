@@ -512,9 +512,11 @@ enum PermissionCmd {
         /// mandate does not take over are taken back in the same operation.
         #[arg(long)]
         old_config: Option<PathBuf>,
-        /// Start the new permission's budgets from zero. By default it
-        /// starts from what the old one spent, where both policies take
-        /// that (#287): a rotation does not refill a budget within its period.
+        /// Start the new permission's budgets and totals from zero. By
+        /// default it starts from what the old one spent, where both
+        /// policies take that (#287): a rotation does not refill a budget
+        /// within its period. Under another period only the totals are
+        /// carried (#487).
         #[arg(long)]
         no_carry: bool,
         /// Let the paymaster pay the gas.

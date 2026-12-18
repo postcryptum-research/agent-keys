@@ -264,7 +264,15 @@ rule 5).
   moves it onto the new `P256Signer` and `AgentPolicy`, with the config's
   allow-list already on the new instances; `--old-config` when the config no
   longer holds the venue terms the permission was installed with.
-  `permission show` afterwards: every field `ok`.
+  `permission show` afterwards: every field `ok`. The rotation carries what
+  was spent where the old instance answers for an ended installation
+  (#287): each count per period where the budget period stays the same,
+  and each total over the mandate's life whatever the period, since a
+  total has no window (#487). A rotation that changes the period therefore
+  starts each budget per period from zero and carries the totals, where
+  the old mandate kept them; its `spent amounts:` and `totals:` lines say
+  which, before the owner signs
+  ([`AGENT_CONFIG.md`](AGENT_CONFIG.md#a-total-over-the-mandates-life)).
 - **The phone apps**, rebuilt so that they embed the new facts, and
   installed in place (`adb install -r`, `mobile/ios/install-phone.sh`);
   never uninstalled, since the app holds key handles
@@ -480,11 +488,14 @@ of `permission show --check` in the run].
 **The first mandate with a total on a test network (#470).** The first
 account on Base Sepolia was then rotated once more, on the new instance:
 `0x61726343` → `0x61726344`, which adds a period of 86400 s and a total of
-2000000000000000000 wei over the mandate's life. The CLI sends no carry
-across a change of period, so the counts start from zero, and it says
-so before the owner signs: its "spent amounts:" line says that
+2000000000000000000 wei over the mandate's life. The CLI of that day sent
+no carry across a change of period, so the counts started from zero, and
+it said so before the owner signed: its "spent amounts:" line said that
 `0x61726344` "starts from zero", and its "totals:" line that "every total
-of 0x61726344 counts from zero", each with the reason. Read after the
+of 0x61726344 counts from zero", each with the reason. Since #487 the CLI
+names the old installation for the totals across a change of period; this
+one kept no total, so the new total would have started from zero all the
+same. Read after the
 rotation, `total(account, id)` on the policy answered
 (2000000000000000000, 0) [V read at the rotation's block].
 
@@ -552,7 +563,8 @@ added a mandate, for transfers by CCTP into Arc testnet. Each new mandate
 is valid until 2027-03-31 00:00 UTC (`validUntil` 1806451200), where seven
 of the old ones ended on 2026-12-31 and one on 2027-02-19. The other terms
 are the old ones, the budget period among them: a rotation that changes
-the period carries no count (#487).
+the period carries no count per period (and, by the CLI of that day, no
+total either, #487).
 
 The CLI was built from the sources of commit
 `f10a22b12744660948b4b98809a0f4247a852a6e`: `signer`, `mobile/owner-core`
