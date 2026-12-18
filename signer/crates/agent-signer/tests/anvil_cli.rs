@@ -9573,7 +9573,8 @@ fn a_total_bounds_a_mandate_over_its_periods() {
         format!("  ok total           {NATIVE_TOTAL} wei\n"),
         format!("  ok token total     {} 2500000\n", usdc.to_lowercase()),
         format!("  ok token id total  {POOL} id 7 20\n"),
-        "continues       the spent amounts of the permission 0x74657331".to_string(),
+        "continues       the permission 0x74657331".to_string(),
+        "its spent amounts where the budget period is the same, its totals whatever the period".to_string(),
     ] {
         assert!(shown.contains(&line), "{line}:\n{shown}");
     }
@@ -9831,7 +9832,14 @@ fn a_total_is_carried_across_a_change_of_period() {
     }
     // the counts per period start from zero; each total from what was charged to it before
     assert_eq!(counts(b"day1"), ((0, NATIVE_TOTAL, native_charged), (0, 2_500_000, 400_000)));
-    chain.ok(&["permission", "show", "--agent", &daily, "--installed", "--check"]);
+    // the installed view names the predecessor without saying its counts per period went on
+    let shown = chain.ok(&["permission", "show", "--agent", &daily, "--installed", "--check"]);
+    assert!(
+        shown.contains("continues       the permission 0x686f7531")
+            && shown.contains("its spent amounts where the budget period is the same, its totals whatever the period"),
+        "{shown}"
+    );
+    assert!(!shown.contains("the spent amounts of the permission"), "{shown}");
 
     // a whole day's budget twice; then 100000 of the total is left, and the day's budget of
     // 1000000 would allow more: the total refuses it
