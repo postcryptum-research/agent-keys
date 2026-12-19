@@ -5116,6 +5116,18 @@ mod tests {
         ] {
             assert!(t.contains(line), "{line}\n{t}");
         }
+        // each function's rules, read under its own "May call" row: the receiver of a deposit,
+        // and the receiver and the account of a redemption, are this account (#516's review)
+        let under = |selector: &str| -> String {
+            let at = t.find(&format!("May call: {selector}")).unwrap_or_else(|| panic!("May call: {selector}\n{t}"));
+            let rest = &t[at..];
+            let end = rest.get(1..).and_then(|r| r.find("May call: ")).map_or(rest.len(), |e| e.saturating_add(1));
+            rest[..end].to_string()
+        };
+        let deposit = under("0x6e553f65");
+        assert!(deposit.contains("Argument 2: this account"), "{deposit}");
+        let redeem = under("0xba087652");
+        assert!(redeem.contains("Argument 2: this account") && redeem.contains("Argument 3: this account"), "{redeem}");
         let other = show(B256::repeat_byte(7));
         assert!(matches!(&other.verdict, Verdict::Refuse(m) if m.contains("pins other code")), "{:?}", other.verdict);
     }
