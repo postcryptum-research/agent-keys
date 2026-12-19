@@ -218,5 +218,9 @@ tests against a local chain or a fork, and this one has none either.
 
 ## Status
 
-Built and tested as above (2026-12-19 UTC). The live bridge into Arc testnet
-through the kit has not been run yet.
+Built, tested as above, and run on 2026-12-19 (UTC): 1 USDC from Base Sepolia
+into Arc testnet through the kit, the burn in
+`0xc05b08db34b606648928aa2306b5fd21a2a15de992efb2db36ad56a16fc51076` and the mint in
+`0x85dc65cdad80f53dbda75bd1f135bc733b16325b30859aae2cbc1d968fcd9870`, after the same
+bridge to another recipient was declined by the signer with nothing sent
+([`docs/CIRCLE.md`](../../docs/CIRCLE.md), the row "App Kit").
