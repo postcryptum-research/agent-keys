@@ -386,9 +386,10 @@ error: owner-core was built with test-chains: run ./build-core.sh without OWNER_
 ## Run record — the loop on an iPhone (2026-11-13, app 0.4.0)
 
 A development build under a free personal team, the phone on the same
-Wi-Fi as the laptop. Session addresses, tokens and paths are masked. A
-first run stopped at the first signature, because Face ID did not
-recognise the owner:
+Wi-Fi as the laptop. Session addresses, tokens and paths are masked. The
+transaction hashes were on the test's local chain, which was not kept,
+and are left out. A first run stopped at the first signature, because
+Face ID did not recognise the owner:
 
 ```
 waiting up to 180s for the phone…
@@ -399,8 +400,8 @@ The second run:
 
 ```
 enrolled phone owner key "owner-phone" for account 0x2e13d3d04D09a38c6F3f7D735c6071F36a69B729 (chain 31337)
-  public key     x = 0x1ae9…7194
-                 y = 0x57d3…10a1
+  public key     x = 0x1ae9a2ba487af015d3e9c1864cf310d79f2e9f6b8ca8057182aee15038977194
+                 y = 0x57d32b8a40abc29a733e08adf57a0d2c78f3f0cd4d1188188f37e642108910a1
   fingerprint    6SQSW-VSOWR-SSGGR-EG3LE   ← not confirmed here (--phone-skip-fingerprint): the phone shows the same one
   security level secure-enclave (the phone's own word)
   attestation    none — the laptop cannot place this key in hardware
@@ -414,7 +415,7 @@ phone:          signed, signature verified against the owner key
 path:           root (owner key)
 gas paid by:    the account
 userOpHash:     0x003f58dead0c9a1c09e3983f6f76f199458d173810f5a726f8b5e4cdec010729
-added permission 0x74657332 (valid 0 … 1826095043): tx 0x58b1…f1d5 (block 5, 399078 gas)
+added permission 0x74657332 (valid 0 … 1826095043): tx <not kept> (block 5, 399078 gas)
 the permission the phone installed is on-chain; the agent runs under it:
 
 Now the phone signs a change of the root key, to 36YE2-V45UT-KFLGX-7H5BF: scan the QR below. The review shows the new
@@ -422,7 +423,7 @@ key's fingerprint in bold, and Sign asks a second time.
 …
 phone:          signed, signature verified against the owner key
 userOpHash:     0x523a482a732d34823afd0b5d3516a75e16091a68b39b262f1ec72045404d5edf
-root handed to 0xdA4cd5c37a5B888826A7A9e09dF6A9033A1550c2: tx 0x05e5…97c3 (block 8, 171252 gas)
+root handed to 0xdA4cd5c37a5B888826A7A9e09dF6A9033A1550c2: tx <not kept> (block 8, 171252 gas)
 test phone_owner_real_device ... ok
 ```
 
@@ -448,7 +449,9 @@ simulator, by the robot; nobody recorded the phone's screen.
 The same test with `TPMSIGN_PHONE_PATH_ATTACKER=1` and four QR codes: a
 stand-in for a host on the network shows its own QR in place of the
 laptop's, forwards the phone's requests untouched and replaces the
-laptop's reply to the enrollment answer. Private values are masked.
+laptop's reply to the enrollment answer. Private values are masked. The
+transaction hashes were on the test's local chain, which was not kept,
+and are left out.
 
 ```
 (this QR leads to a host on the path, not to the laptop; waiting for the phone…)
@@ -460,7 +463,7 @@ enrolled phone owner key "owner-phone" for account 0xa0EC41e400ae606C4068Dd56509
   app            ios 0.4.1 (core 0.3.0+test-chains)
 
 Nothing changed on-chain. Next, signed by the current owner key:
-  agent-signer owner set-root --agent …/owner.json --validator <P256Validator> --public-key 0xde7c…2853,0x0a90…b18d --expect-fingerprint P7ZGR-UAU3G-X6J5U-64J74 --to-phone owner-phone [--retire <validator>]
+  agent-signer owner set-root --agent …/owner.json --validator <P256Validator> --public-key 0xde7c16ff3f1f6ab6d32b337a8594ed8fedbc803c091d8ac554ccf82a00e12853,0x0a9088f811c85e1848c0940bf5be0a4c3578d139e4a518b6dfcc8c965620b18d --expect-fingerprint P7ZGR-UAU3G-X6J5U-64J74 --to-phone owner-phone [--retire <validator>]
 --to-phone makes the handover wait for the phone: one more QR, on which the phone shows that it holds this key.
 Do not hand root to a phone key without it: if the phone did not keep the key, the account goes with it.
 …
@@ -476,15 +479,15 @@ waiting up to 180s for the phone…
 phone:          holds the key P7ZGR-UAU3G-X6J5U-64J74 (signed a fresh digest)
 nonce:          0x1
 …
-root handed to 0xdA4cd5c37a5B888826A7A9e09dF6A9033A1550c2: tx 0x07ba…69f1 (block 4, 171180 gas)
+root handed to 0xdA4cd5c37a5B888826A7A9e09dF6A9033A1550c2: tx <not kept> (block 4, 171180 gas)
 
 root handed to the phone key P7ZGR-UAU3G-X6J5U-64J74.
 …
 phone:          signed, signature verified against the owner key
-added permission 0x74657332 (valid 0 … 1826113854): tx 0xa00f…d275 (block 5, 399042 gas)
+added permission 0x74657332 (valid 0 … 1826113854): tx <not kept> (block 5, 399042 gas)
 …
 phone:          signed, signature verified against the owner key
-root handed to 0xdA4cd5c37a5B888826A7A9e09dF6A9033A1550c2: tx 0xd236…3bae (block 8, 171192 gas)
+root handed to 0xdA4cd5c37a5B888826A7A9e09dF6A9033A1550c2: tx <not kept> (block 8, 171192 gas)
 test phone_owner_real_device ... ok
 ```
 
@@ -497,8 +500,8 @@ new key: tier secure-enclave
 enrollment NOT confirmed (HTTP 200 without the laptop's confirmation — not the laptop's answer). The key is kept, unconfirmed: …
 PROOF asked: key P7ZGR-UAU3G-X6J5U-64J74, account 0xa0EC41e400ae606C4068Dd56509a4a37E83Efb31
 showed the key P7ZGR-UAU3G-X6J5U-64J74 and posted: confirmed by the laptop
-signed 0x9f61814b…db8f27 and posted: confirmed by the laptop
-signed 0x29f2cdd2…388947 and posted: confirmed by the laptop
+signed 0x9f61814b069f2319c066695bdfa9858560d67db5c5d941a36cb6e78015db8f27 and posted: confirmed by the laptop
+signed 0x29f2cdd2cdf37ebcd60482d4097072f198186d6a8a755040c67ed7ed4a388947 and posted: confirmed by the laptop
 ```
 
 So the Secure Enclave key that the app kept without the laptop's
@@ -510,7 +513,8 @@ two signatures. Creating the key asks for none.
 
 The run without the host on the path, right after it (app 0.4.1): the
 first QR is the laptop's own, the laptop's confirmation reaches the app,
-and the handover still waits for the phone to show the key.
+and the handover still waits for the phone to show the key. Its
+transaction hashes are left out for the same reason.
 
 ```
 enrolled phone owner key "owner-phone" for account 0x202c2962d06Fd7c1B68c279eB42b584c1BF20C6D (chain 31337)
@@ -527,15 +531,15 @@ waiting up to 180s for the phone…
 phone:          holds the key VT4SN-YQ5KF-WARDA-IUKSP (signed a fresh digest)
 nonce:          0x1
 …
-root handed to 0xdA4cd5c37a5B888826A7A9e09dF6A9033A1550c2: tx 0x8134…98c3 (block 4, 171252 gas)
+root handed to 0xdA4cd5c37a5B888826A7A9e09dF6A9033A1550c2: tx <not kept> (block 4, 171252 gas)
 
 root handed to the phone key VT4SN-YQ5KF-WARDA-IUKSP.
 …
 phone:          signed, signature verified against the owner key
-added permission 0x74657332 (valid 0 … 1826114247): tx 0x6cba…60ce (block 5, 399078 gas)
+added permission 0x74657332 (valid 0 … 1826114247): tx <not kept> (block 5, 399078 gas)
 …
 phone:          signed, signature verified against the owner key
-root handed to 0xdA4cd5c37a5B888826A7A9e09dF6A9033A1550c2: tx 0x8fb6…b610 (block 8, 171240 gas)
+root handed to 0xdA4cd5c37a5B888826A7A9e09dF6A9033A1550c2: tx <not kept> (block 8, 171240 gas)
 test phone_owner_real_device ... ok
 ```
 
@@ -547,8 +551,8 @@ new key: tier secure-enclave
 enrollment confirmed by the laptop. Next there: owner set-root … --expect-fingerprint VT4SN-YQ5KF-WARDA-IUKSP --to-phone owner-phone
 PROOF asked: key VT4SN-YQ5KF-WARDA-IUKSP, account 0x202c2962d06Fd7c1B68c279eB42b584c1BF20C6D
 showed the key VT4SN-YQ5KF-WARDA-IUKSP and posted: confirmed by the laptop
-signed 0xef95eae4…e15697 and posted: confirmed by the laptop
-signed 0x5769afe1…5d9b5e and posted: confirmed by the laptop
+signed 0xef95eae466decb421490ddb4e1f7abd4a849f824c65375b2b3cf4b6074e15697 and posted: confirmed by the laptop
+signed 0x5769afe1759e6756915ce1958c621d88b4511f590e44a38ed8949983d45d9b5e and posted: confirmed by the laptop
 ```
 
 In both runs the handover back to the software key carried
@@ -557,12 +561,14 @@ In both runs the handover back to the software key carried
 ## Run record — the loop in the simulator (2026-11-13, app 0.4.0)
 
 `./run-simulator.sh` on an Apple-silicon Mac, Xcode 27.2, the iPhone 17e
-simulator on iOS 27.2. Session addresses and tokens are masked.
+simulator on iOS 27.2. Session addresses and tokens are masked. The
+simulator's public key and the transaction hashes, on the test's local
+chain, were not kept, and are left out.
 
 ```
 enrolled phone owner key "owner-phone" for account 0xF62A4511Dc19C4CDBb7e8b1614D3e9A5B455d02E (chain 31337)
-  public key     x = 0xfba5…808c
-                 y = 0x354f…f976
+  public key     x = <not kept>
+                 y = <not kept>
   fingerprint    KLZCW-O3BAT-P6PX5-CWWNK   ← not confirmed here (--phone-skip-fingerprint): the phone shows the same one
   security level simulator (the phone's own word)
   attestation    none — the laptop cannot place this key in hardware
@@ -574,14 +580,14 @@ tpmsign:1?u=http://192.168.x.x:57499/s/<token>&h=<commitment>&k=<in the QR only>
 waiting up to 180s for the phone…
 phone:          signed, signature verified against the owner key
 path:           root (owner key)
-added permission 0x74657332 (valid 0 … 1826083215): tx 0x8c52…54b0 (block 5, 399066 gas)
+added permission 0x74657332 (valid 0 … 1826083215): tx <not kept> (block 5, 399066 gas)
 the permission the phone installed is on-chain; the agent runs under it:
 …
 Now the phone signs a change of the root key, to 36YE2-V45UT-KFLGX-7H5BF: scan the QR below. The review shows the new
 key's fingerprint in bold, and Sign asks a second time.
 …
 phone:          signed, signature verified against the owner key
-root handed to 0xdA4cd5c37a5B888826A7A9e09dF6A9033A1550c2: tx 0x6e70…1bf6 (block 8, 171252 gas)
+root handed to 0xdA4cd5c37a5B888826A7A9e09dF6A9033A1550c2: tx <not kept> (block 8, 171252 gas)
 test phone_owner_real_device ... ok
 the robot's checks passed; the screens it saw are in mobile/ios/build/robot-screens
 ```

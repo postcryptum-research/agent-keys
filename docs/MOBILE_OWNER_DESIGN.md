@@ -339,7 +339,7 @@ integers that can exceed 2^53 are decimal strings.
     "sender": "0xD62Dd4afD4e77cDFA6f8eaD1D2655745cF5af628",
     "nonce": "4",
     "initCode": "0x",
-    "callData": "0xe9ae5c53…",
+    "callData": "0xe9ae5c53<the rest of the execute call>",
     "accountGasLimits": "0x…",
     "preVerificationGas": "100000",
     "gasFees": "0x…",

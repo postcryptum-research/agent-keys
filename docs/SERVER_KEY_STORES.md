@@ -337,19 +337,22 @@ test tpm::tests::sealed_key_follows_pcr16 ... ok
 test tpm::tests::tpm_key_signs_and_verifies ... ok
 test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.05s
 == the CLI: a plain key, a key sealed to PCRs 0,2,4,7, a key behind an authValue
-OK: 0x8101ff01 signs (0xd359ff6e…)
+OK: 0x8101ff01 signs (<key A>)
 sealed to PCRs [0, 2, 4, 7]: reference it as {"tpm": {"handle": "0x8101ff02", "pcrs": [0, 2, 4, 7]}}
-OK: 0x8101ff03 signs (0x4ea81f92…)
+OK: 0x8101ff03 signs (<key B>)
 evicted 0x8101ff02
 evicted 0x8101ff03
 failed authorizations counted now: 0
 == a copy of the state directory, opened by a second TPM
-OK: 0x8101ff01 signs (0xd359ff6e…)
-the copy signs with the same key as the original: {"key":"0x8101ff01","x":"0xd359ff6e…","y":"0x8185abd1…"}
+OK: 0x8101ff01 signs (<key A>)
+the copy signs with the same key as the original: {"key":"0x8101ff01","x":"<key A's x>","y":"<key A's y>"}
 ```
 
-Left out above: the PCR values (all zero), the build's warnings, the
-keys' JSON, and the tail of the two long public-key values.
+Left out above: the PCR values (all zero), the build's warnings and the
+keys' JSON. The keys' public values are not given: the run's full output,
+on a throwaway software TPM, was not kept. `<key A>` is the key at
+`0x8101ff01`, the same in the original and in the copy, and `<key B>` the
+one at `0x8101ff03`.
 
 That is the run as it was on that day. Since the change for #43 the
 refusal reads "no storage parent at 0x81000001: persist one there

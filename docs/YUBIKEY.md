@@ -229,8 +229,13 @@ Enclave test account** `0xD62Dd4afD4e77cDFA6f8eaD1D2655745cF5af628`
    is the YubiKey's `(x, y)`; `owner status`: root validator unchanged,
    recovery still `installed = true, may take root = true`.
 3. **The old owner is refused before any signature.** A config still naming
-   the enclave key: `the key about to sign (0x6b12ddff…) is not the
-   account's root key (0x3c34687f… in validator 0xdA4cd5c37a5B888826A7A9e09dF6A9033A1550c2)`. No PIN, no
+   the enclave key: `the key about to sign
+   (0x6b12ddff426f46e98ede8323d1a5ea32171c107647cce025c81aedad607c293c,
+   0x200835b1a8dbb33ebac5ec4656ce95154961a90599e24d6cb801e6787af91c6f) is not
+   the account's root key
+   (0x3c34687f6c294ff7ab76e54cd5f77b39b144682cb7b725abe878e28474e69348,
+   0x854f3bb1d6d56e00ef7403f880bcc04100e0691f1c118fec8dd01d09a84c3746 in
+   validator 0xdA4cd5c37a5B888826A7A9e09dF6A9033A1550c2)`. No PIN, no
    touch, nothing sent — the check from this PR, on macOS.
 4. **The YubiKey is root.** `op send --root` to `DemoCounter.increment`,
    PIN + touch — tx
