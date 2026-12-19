@@ -39,6 +39,62 @@ const DEPOSIT_FOR_BURN_WORDS = [
   "the finality threshold",
 ];
 
+/**
+ * Lines the CLI prints on its way to the chain (`signer/crates/agent-signer/src/chain.rs`,
+ * `send_raw_at`): the user operation's hash once the key has signed it, just before it
+ * goes to a bundler, then `delivery: bundler accepted, waiting for inclusion`, or
+ * `delivery: self-bundled via handleOps` just before `handleOps` is sent.
+ */
+const SIGNED = /^userOpHash:\s+(0x[0-9a-fA-F]{64})\s*$/gm;
+const SELF_BUNDLED = /^delivery:\s+self-bundled via handleOps/m;
+/** The EntryPoint's simulation refused `handleOps` (AA1x, AA2x, AA3x): nothing was sent. */
+const ENTRY_POINT_REJECTED = /EntryPoint rejected the operation: AA\d\d/;
+/** A bundler that answered with an error, at the estimate or at the submission: it took nothing. */
+const bundlerRefused = (method: string, stderr: string) => stderr.includes(method) && stderr.includes("server returned an error response");
+/**
+ * The CLI's own refusals before the key signs, as `order call` and the send path word
+ * them (`order.rs` `order_call` and `venue`, `chain.rs` `send_raw_at`).
+ */
+const REFUSED_BEFORE_SIGNING = [
+  /refuse this call: its function is not listed/,
+  /is not a venue decoder of this config/,
+  /is not a venue of rules/,
+  /less than this call is charged/,
+  /is not in this path's nonce space/,
+];
+
+/**
+ * Whether a failed run of the CLI leaves nothing on its way to the chain: refused by the
+ * mandate in validation, by the venue's rules, by a bundler before it accepted the
+ * operation, or by the CLI's own checks before signing. Anything else is an unknown
+ * outcome: once signed, only the EntryPoint's simulation of `handleOps` or a bundler's
+ * error answer to the submission settles it, so a failure after a bundler accepted the
+ * operation, or after `handleOps` went out, never does. A retry (`retried`) is never
+ * settled by its own refusal: the attempt it repeats may be the one that was included.
+ */
+export function refusedForGood(stderr: string, retried: boolean): boolean {
+  if (retried) return false;
+  if (SELF_BUNDLED.test(stderr)) return ENTRY_POINT_REJECTED.test(stderr);
+  if (stderr.match(SIGNED)) return bundlerRefused("eth_sendUserOperation", stderr);
+  return (
+    stderr.includes(POLICY_FAILED) ||
+    WORD_REFUSED.test(stderr) ||
+    bundlerRefused("eth_estimateUserOperationGas", stderr) ||
+    REFUSED_BEFORE_SIGNING.some((r) => r.test(stderr))
+  );
+}
+
+/** What an unknown outcome says, and how to find out. */
+function mayBeIncluded(why: string, stderr: string, nonce: string | undefined): string {
+  const hash = [...stderr.matchAll(SIGNED)].pop()?.[1];
+  const which = [hash && `user operation ${hash}`, nonce && `EntryPoint nonce ${nonce}`].filter(Boolean).join(", ");
+  return (
+    `${why}. The operation may still be included${which ? ` (${which})` : ""}: read whether it was before anything new is tried, ` +
+    "with `agent-signer permission review --agent <config>`, which lists the agent's operations since the mandate's install, " +
+    "or the bundler's eth_getUserOperationReceipt for the hash. A retry through this adapter reuses the nonce, so it is made once at most"
+  );
+}
+
 /** The operation was not made, or its outcome is not known. */
 export class AgentSignerError extends Error {
   constructor(
@@ -46,8 +102,13 @@ export class AgentSignerError extends Error {
     readonly stderr: string,
     /** The EntryPoint nonce the CLI chose before it sent, if it got that far. */
     readonly nonce: string | undefined,
-    /** True when the CLI ended with its own answer; false when it was stopped or never ran. */
-    readonly answered: boolean,
+    /**
+     * True only when nothing is on its way: a refusal by the mandate, the venue's
+     * rules, a bundler before it accepted, or the CLI before signing
+     * ({@link refusedForGood}). False when the operation may be included, and when
+     * the CLI never ran.
+     */
+    readonly definite: boolean,
   ) {
     super(reason);
     this.name = "AgentSignerError";
@@ -94,11 +155,12 @@ function run(opts: AgentSignerOptions, args: string[], nonce: string | undefined
     child.on("close", (code) => {
       clearTimeout(timer);
       if (code === null) {
-        reject(new AgentSignerError("agent-signer was stopped before it answered: the operation may or may not be included", stderr, chosen(), false));
+        reject(new AgentSignerError(mayBeIncluded("agent-signer was stopped before it answered", stderr, chosen()), stderr, chosen(), false));
         return;
       }
       if (code !== 0) {
-        reject(new AgentSignerError(explain(stderr), stderr, chosen(), true));
+        const definite = refusedForGood(stderr, nonce !== undefined);
+        reject(new AgentSignerError(definite ? explain(stderr) : mayBeIncluded(explain(stderr), stderr, chosen()), stderr, chosen(), definite));
         return;
       }
       try {
@@ -106,7 +168,8 @@ function run(opts: AgentSignerOptions, args: string[], nonce: string | undefined
         if (!/^0x[0-9a-fA-F]{64}$/.test(out.tx)) throw new Error("no transaction hash");
         resolve(out);
       } catch {
-        reject(new AgentSignerError(`unexpected agent-signer output: ${stdout}`, stderr, chosen(), true));
+        // the CLI exits with 0 only once the operation is included
+        reject(new AgentSignerError(mayBeIncluded(`unexpected agent-signer output: ${stdout}`, stderr, chosen()), stderr, chosen(), false));
       }
     });
   });

@@ -42,8 +42,10 @@ const result = await kit.bridge({
   config: { transferSpeed: "SLOW" },
 });
 
+// a decline carries the CLI's reason in its trace; any other error says itself whether the operation may be included
+const reason = (e: unknown) => (e as { cause?: { trace?: { reason?: string } } }).cause?.trace?.reason;
 for (const s of result.steps) {
-  const why = s.error ? ` (${isSigningRejected(s.error) ? "declined by the signer: " : ""}${s.errorMessage ?? String(s.error)})` : "";
+  const why = s.error ? ` (${isSigningRejected(s.error) ? `declined by the signer: ${reason(s.error)}` : (s.errorMessage ?? String(s.error))})` : "";
   console.log(`${s.name.padEnd(18)} ${s.state.padEnd(8)} ${s.txHash ?? ""}${why}`);
 }
 console.log(`state: ${result.state}`);

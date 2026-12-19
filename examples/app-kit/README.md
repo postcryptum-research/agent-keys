@@ -48,18 +48,36 @@ kit.bridge(...) ──▶ AgentKeysAdapter (viem adapter, /next, externalSigning
   refused.
 - **Each chain has its own agent config** and `.env`; all of them pin the
   same `account`, or the adapter refuses to start.
-- **A refusal reaches the app as the kit's "signer declined"**: the failed
-  step's error is Circle's `createSigningRejectedError`
-  (`isSigningRejected(error)` is true), with the CLI's reason in
-  `error.cause.trace.reason`. A CLI that was stopped before it answered
-  (the adapter's timeout) is not a refusal: its outcome is not known.
+- **"Signer declined" means nothing is on its way.** The failed step's
+  error is Circle's `createSigningRejectedError` (`isSigningRejected(error)`
+  is true), with the CLI's reason in `error.cause.trace.reason`, only for a
+  refusal that leaves nothing on its way to the chain: by the mandate in
+  validation (`PolicyFailed`, the EntryPoint's or a bundler's simulation
+  answering `AA23`), by the venue's rules (`WordRefused`), by a bundler
+  that answered the submission with an error before it accepted the
+  operation, or by the CLI's own checks before the key signs (a function or
+  word the rules refuse, an allowance or balance short of the charge).
+- **Anything else is an unknown outcome, never "declined".** A CLI that
+  failed after a bundler accepted the operation (`delivery: bundler
+  accepted, waiting for inclusion`) or after it sent `handleOps` (`delivery:
+  self-bundled via handleOps`), a CLI stopped by the adapter's timeout, an
+  answer the adapter cannot read, and any failure it cannot classify, fail
+  the step with a plain error that says the operation may still be
+  included, with its user operation hash and EntryPoint nonce where the CLI
+  printed them, and how to find out: `agent-signer permission review
+  --agent <config>` lists the agent's operations since the mandate's
+  install; a bundler's `eth_getUserOperationReceipt` reads the hash. A
+  "declined" there would invite a new attempt with a new nonce, and so a
+  second burn.
 - **A retry cannot burn twice.** The adapter keeps the EntryPoint nonce the
-  CLI printed for a step that did not finish, and gives a retry of the
+  CLI printed for a step whose outcome is unknown, and gives a retry of the
   same calls that nonce (`--nonce`, for `op send` and `order call`): the
   operation is then the same one, included once at most, and refused as
-  `already used` once it was. A step that finished forgets its nonce, so the
-  next transfer of the same amount is a new one. The nonces live as long as
-  the adapter object.
+  `already used` once it was. A retry's own failure is an unknown outcome
+  too, whatever it says, since the attempt it repeats may be the one that
+  was included. A step that finished, or was declined, forgets its nonce,
+  so the next transfer of the same amount is a new one. The nonces live as
+  long as the adapter object: a new process does not know them.
 - **No typed data.** The strategy declares none, so the kit refuses a
   permit, an ERC-3009 authorization or a Gateway burn intent at dispatch,
   before anything reaches the CLI. A standard bridge asks for none.
@@ -82,7 +100,10 @@ kit.bridge(...) ──▶ AgentKeysAdapter (viem adapter, /next, externalSigning
 3. **The kit's telemetry off:** `new AppKit({ disableAnalytics: true,
    disableErrorReporting: true })`. Otherwise the kit posts the chains, the
    amount and the burn's hash to Circle's `api.circle.com/v1/stablecoinKits/logs`,
-   and error reports.
+   and error reports. Even with telemetry off, the kit fetches Circle's
+   public list of CCTPx tokens (`/v2/cctpx/tokens`) from both the sandbox
+   and the mainnet API, for its other provider; nothing about the account
+   is in those requests.
 
 Batching stays on (the kit's default): with it, the approval arrives with
 the burn, as one operation.
@@ -148,9 +169,13 @@ CLI's hashes; the kit reaches no telemetry and no fee API; the approval is
 dropped only when it is exact; a fast transfer, the kit's own bridge
 contract, a lone approval, another sender and a chain without a config are
 refused before the CLI is started; the CLI's refusals (the recipient's word,
-`PolicyFailed`) reach the kit as "signer declined" with their reason; a
-retry carries the nonce of its unfinished attempt. Each of the adapter's
-rules was broken once on purpose to see a test fail (house rule 2).
+`PolicyFailed` from the EntryPoint's or a bundler's simulation) reach the
+kit as "signer declined" with their reason and leave no nonce behind; an
+exit after a bundler accepted the operation, or after a timeout, is an
+unknown outcome and not "declined", and its retries carry its nonce and
+are never "declined" either, an `already used` among them. Each of the
+adapter's rules was broken once on purpose to see a test fail (house
+rule 2).
 
 What they do not show: the mandate itself. The stand-in CLI judges nothing.
 That the CLI refuses another recipient before signing, and the policy in
@@ -178,8 +203,9 @@ tests against a local chain or a fork, and this one has none either.
 - **The kit's gas estimates are low** for an operation: it estimates a plain
   call from the account, without the operation's own validation.
 - **The kit reads Circle's public list of CCTPx tokens** for its other
-  provider, and the attestation of the burn. Neither carries the account
-  in the request; the attestation request carries the burn's hash.
+  provider, from the sandbox and the mainnet API alike, telemetry off or
+  on, and the attestation of the burn. Neither carries the account in the
+  request; the attestation request carries the burn's hash.
 - **The kit takes the first message** Circle lists for the burn's
   transaction. A shared bundle with another CCTP burn could make it the
   wrong one; the kit's own check then fails the mint, and the funds stay at

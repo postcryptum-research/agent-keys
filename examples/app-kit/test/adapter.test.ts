@@ -19,6 +19,7 @@ import { AppKit } from "@circle-fin/app-kit";
 import { ArcTestnet, BaseSepolia, EthereumSepolia } from "@circle-fin/app-kit/chains";
 import { isSigningRejected } from "@circle-fin/adapter-viem-v2/next";
 import { agentKeysSigning, createAgentKeysAdapter, direct } from "../src/adapter.js";
+import { refusedForGood } from "../src/agentSigner.js";
 
 const ACCOUNT = "0x000000000000000000000000000000000000acc1";
 const OUTSIDER = "0x000000000000000000000000000000000000dead";
@@ -28,6 +29,7 @@ const TRANSMITTER = "0xe737e5cebeeba77efe34d4aa090756590b1ce275";
 const KIT_BRIDGE = "0xc5567a5e3370d4dbfb0540025078e283e36a363d";
 const BURN_TX = `0x${"b1".repeat(32)}` as Hex;
 const MINT_TX = `0x${"a7".repeat(32)}` as Hex;
+const USER_OP = `0x${"0e".repeat(32)}`;
 
 const CCTP = parseAbi([
   "function depositForBurn(uint256 amount, uint32 destinationDomain, bytes32 mintRecipient, address burnToken, bytes32 destinationCaller, uint256 maxFee, uint32 minFinalityThreshold)",
@@ -299,6 +301,19 @@ describe("a bridge through App Kit", () => {
     assert.equal(args[2], word(OUTSIDER));
   });
 
+  it("fails the step without 'signer declined' when the burn may be on its way", async () => {
+    answer({
+      code: 1,
+      stderr: `nonce:          0x9\nuserOpHash:     ${USER_OP}\ndelivery:       bundler accepted, waiting for inclusion\nError: the call was not made\n\nCaused by:\n    operation ${USER_OP} not included within 120s\n`,
+    });
+    const adapter = createAgentKeysAdapter({ bin, chains: chains() });
+    const r = await kit().bridge({ from: { adapter, chain: direct(BaseSepolia) }, to: { adapter, chain: direct(ArcTestnet) }, amount: "1.00", config: { transferSpeed: "SLOW" } });
+    assert.equal(r.state, "error");
+    const failed = r.steps.find((s) => s.state === "error")!;
+    assert.ok(!isSigningRejected(failed.error), String(failed.error));
+    assert.ok((failed.errorMessage ?? "").includes(`may still be included (user operation ${USER_OP}, EntryPoint nonce 0x9)`), failed.errorMessage);
+  });
+
   it("refuses the kit's default, a fast transfer, before the CLI is started", async () => {
     const adapter = createAgentKeysAdapter({ bin, chains: chains() });
     const r = await kit().bridge({ from: { adapter, chain: direct(BaseSepolia) }, to: { adapter, chain: direct(ArcTestnet) }, amount: "1.00" });
@@ -368,13 +383,59 @@ describe("the strategy", () => {
     await refused({ ...payload([{ to: MESSENGER, data: burn() }]), chain: EthereumSepolia as never }, /no agent config for chain 11155111/);
   });
 
-  it("names the mandate's refusal in validation", async () => {
-    answer({ code: 1, stderr: `nonce:          0x7\nError: the call was not made\n\nCaused by:\n    AA23 reverted 0x3e4983f6${"0".repeat(64)}\n` });
-    await assert.rejects(strategy().execute(payload([{ to: MESSENGER, data: burn() }]), ctx), (e: unknown) => {
-      assert.ok(isSigningRejected(e));
-      assert.match(JSON.stringify((e as { cause?: unknown }).cause), /refused by the account's on-chain mandate \(AgentPolicy\) in validation/);
-      return true;
-    });
+  // the lines agent-signer prints on its way to the chain, as on Base Sepolia on 2026-12-18
+  const signedAndSent = (nonce: string, delivery: string) =>
+    `nonce:          ${nonce}\ngas limits:     verification 300000, call 173719\npath:           permission (agent key)\ngas paid by:    the account\n` +
+    `userOpHash:     ${USER_OP}\ndelivery:       ${delivery}\n`;
+
+  it("declines what the mandate refused in validation, and forgets its nonce", async () => {
+    const s = strategy();
+    const refusal = `AA23 reverted (op 0), inner revert 0x3e4983f6${"0".repeat(64)}`;
+    answer(
+      // the EntryPoint's simulation of handleOps refused it: nothing was sent
+      { code: 1, stderr: `${signedAndSent("0x7", "self-bundled via handleOps")}Error: EntryPoint rejected the operation: ${refusal}\n` },
+      // a bundler's simulation refused it at the submission, before it accepted anything
+      { code: 1, stderr: `${signedAndSent("0x7", "").replace(/delivery:.*\n/, "")}Error: the call was not made\n\nCaused by:\n    0: eth_sendUserOperation\n    1: server returned an error response: error code -32500: ${refusal}\n` },
+      included(BURN_TX, "0x7"),
+    );
+    for (let i = 0; i < 2; i++) {
+      await assert.rejects(s.execute(payload([{ to: MESSENGER, data: burn() }]), ctx), (e: unknown) => {
+        assert.ok(isSigningRejected(e), `refusal ${i}: ${String(e)}`);
+        assert.match(JSON.stringify((e as { cause?: unknown }).cause), /refused by the account's on-chain mandate \(AgentPolicy\) in validation/);
+        return true;
+      });
+    }
+    // nothing is on its way, so the next attempts are new ones
+    await s.execute(payload([{ to: MESSENGER, data: burn() }]), ctx);
+    assert.ok(started().every((run) => !run.includes("--nonce")));
+  });
+
+  it("does not decline an exit after a bundler accepted the operation: its outcome is unknown, and every retry reuses the nonce", async () => {
+    const s = strategy();
+    const p = payload([{ to: BaseSepolia.usdcAddress, data: approve(MESSENGER) }, { to: MESSENGER, data: burn() }]);
+    answer(
+      // accepted, then the receipt was not read in time: the operation may be included
+      { code: 1, stderr: `${signedAndSent("0x9", "bundler accepted, waiting for inclusion")}Error: the call was not made. If nothing was sent (the calls were run first and one reverted, or the mandate refused), nothing was charged\n\nCaused by:\n    operation ${USER_OP} not included within 120s\n` },
+      // its retry, refused by the venue's rules (paused since, say): not a decline either, the first attempt may stand
+      { code: 1, stderr: `Error: the rules of the venue ${DECODER} refuse this call: its function is not listed, it is not as long as its rules, or an argument does not pass its rule\n\nCaused by:\n    server returned an error response: error code 3: execution reverted, data: "0xd5de8278${"0".repeat(63)}5"\n` },
+      // and refused because the nonce was used: the first attempt was included
+      { code: 1, stderr: "Error: the call was not made\n\nCaused by:\n    nonce 0x9 is already used: an operation with it was included (next is 0xa)\n" },
+    );
+    for (let i = 0; i < 3; i++) {
+      await assert.rejects(s.execute(p, ctx), (e: unknown) => {
+        assert.ok(!isSigningRejected(e), `attempt ${i}: declined: ${String(e)}`);
+        assert.match(String(e), /The operation may still be included/);
+        if (i === 0) assert.match(String(e), new RegExp(`user operation ${USER_OP}, EntryPoint nonce 0x9.*permission review`));
+        return true;
+      });
+    }
+    const runs = started();
+    assert.ok(!runs[0].includes("--nonce"));
+    assert.deepEqual(runs[1].slice(8, 10), ["--nonce", "0x9"]);
+    assert.deepEqual(runs[2].slice(8, 10), ["--nonce", "0x9"]);
+    // whatever the error after the acceptance names, a refusal's data among it, the operation went out
+    const reverted = `${signedAndSent("0x9", "bundler accepted, waiting for inclusion")}Error: operation ${USER_OP} was included in tx ${BURN_TX} but its execution reverted: 0x3e4983f6${"0".repeat(64)}\n`;
+    assert.equal(refusedForGood(reverted, false), false);
   });
 
   it("gives a retry of the same payload the nonce of its unfinished attempt, and a new payload none", async () => {

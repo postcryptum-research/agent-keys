@@ -163,9 +163,12 @@ export function agentKeysSigning(o: AgentKeysOptions, account: `0x${string}`) {
         }
       } catch (e) {
         if (!(e instanceof AgentSignerError)) throw e;
-        if (e.nonce !== undefined) pending.set(key, e.nonce);
-        // stopped or never started: the outcome is not known, so not a refusal; a retry pins the nonce
-        if (!e.answered) throw e;
+        if (!e.definite) {
+          // the operation may be on its way: not a refusal, which would invite a new attempt
+          // with a new nonce; a retry of the same calls here reuses this one
+          if (e.nonce !== undefined) pending.set(key, e.nonce);
+          throw e;
+        }
         throw refuse(e.reason, { stderr: e.stderr, nonce: e.nonce });
       }
       pending.delete(key);
