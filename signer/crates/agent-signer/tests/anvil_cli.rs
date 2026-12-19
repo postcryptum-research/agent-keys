@@ -10895,3 +10895,123 @@ fn gateway_transfers_under_a_mandate() {
     let why = try_mint(&spec_with(6, zero, 3), 1);
     assert!(why.contains("the attestation expired at block 1"), "{why}");
 }
+
+/// What the phone reads of a Gateway config (`owner_core::review::gateway_terms`)
+/// and what `GatewayIntentDecoder` takes are held together. 300 configs from
+/// a seed, mostly within the rules and near them (no lifetime or more than an
+/// hour, no route or seventeen, a route twice, no minter or token on the
+/// destination, a token the wallet does not take), each read by the phone
+/// and put to the decoder's `checkConfig` on a local chain:
+///
+/// - every config the decoder takes, the phone reads, as the same routes;
+/// - the phone reads none the decoder refuses, but for a token the wallet
+///   does not take, which a phone cannot see and the CLI asks the chain
+///   about before a mandate is made (`gateway_transfers_under_a_mandate`);
+/// - under each config both take, an intent along its first route at the fee
+///   cap the phone shows is judged and charged its value and that fee, and
+///   one unit more of fee is refused.
+#[test]
+fn the_phone_reads_a_gateway_config_as_the_decoder_does() {
+    use owner_core::kernel::{gateway_config, GatewayRoute};
+    use owner_core::review::gateway_terms;
+    let chain = chain_or_skip!("gateway-config");
+    let fixture: Value = serde_json::from_str(
+        &std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/trading-code.json")).unwrap(),
+    )
+    .unwrap();
+    let deploy = |name: &str, args: Vec<u8>| {
+        let mut code = hex::decode(fixture[name].as_str().unwrap().trim_start_matches("0x")).unwrap();
+        code.extend(args);
+        chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string()
+    };
+    let separator: B256 = "0x23a37920eca61226c76d13c4462857a362147e4b18da665dba894fa297ae4f34".parse().unwrap();
+    let wallet = deploy("gatewayWalletStandInInitCode", (26u32, separator).abi_encode());
+    // two tokens the wallet takes, a third it does not
+    let tokens: Vec<Address> = (1u8..=3).map(Address::repeat_byte).collect();
+    for token in &tokens[..2] {
+        chain.send_from(FACILITATOR, Some(&wallet), gateway_abi::supportCall { token: *token }.abi_encode());
+    }
+    let decoder = deploy("gatewayIntentDecoderInitCode", wallet.parse::<Address>().unwrap().abi_encode());
+    let ask = |signature: &str, args: Vec<u8>| -> Option<Vec<u8>> {
+        let mut data = alloy::primitives::keccak256(signature)[..4].to_vec();
+        data.extend(args);
+        let body = json!({"jsonrpc": "2.0", "id": 1, "method": "eth_call", "params": [{"to": decoder, "data": Bytes::from(data).to_string()}, "latest"]});
+        let v: Value = serde_json::from_str(&http_post(&chain.url, &body.to_string())).unwrap();
+        v.get("result").and_then(|r| r.as_str()).map(|r| hex::decode(r.trim_start_matches("0x")).unwrap())
+    };
+    let account: Address = "0x00000000000000000000000000000000000acc01".parse().unwrap();
+    let (minter, there, listed) = (Address::repeat_byte(0x22), Address::repeat_byte(0x71), Address::repeat_byte(0x57));
+    let word = |a: Address| B256::left_padding_from(a.as_slice());
+
+    let mut rng = Seeded(0x6761_7465_7761_7931);
+    let (mut both, mut neither, mut phone_only) = (0, 0, 0);
+    for _ in 0..300 {
+        let max_life = rng.pick(&[0u32, 1, 900, 3600, 3600, 3600, 3601, 7200]);
+        let count = match rng.below(20) {
+            0 => 0,
+            1 => 17,
+            _ => 1 + rng.below(3) as usize,
+        };
+        let mut routes: Vec<GatewayRoute> = Vec::new();
+        for _ in 0..count {
+            let r = if !routes.is_empty() && rng.one_in(10) {
+                // a route listed again, its fee cap another
+                GatewayRoute { max_fee: U256::from(rng.below(3_000_000)), ..routes[routes.len() - 1].clone() }
+            } else {
+                GatewayRoute {
+                    source_token: if rng.one_in(15) { tokens[2] } else { tokens[rng.below(2) as usize] },
+                    destination_domain: rng.pick(&[0u32, 6, 6, 26]),
+                    destination_contract: if rng.one_in(25) { Address::ZERO } else { minter },
+                    destination_token: if rng.one_in(25) { Address::ZERO } else { there },
+                    recipient: if rng.one_in(3) { listed } else { Address::ZERO },
+                    max_fee: U256::from(rng.below(3_000_000)),
+                }
+            };
+            routes.push(r);
+        }
+        let config = gateway_config(max_life, rng.one_in(2), &routes);
+        let phone = gateway_terms(&config);
+        let decoder_takes = ask("checkConfig(bytes)", (config.clone(),).abi_encode_params()).is_some();
+        match (&phone, decoder_takes) {
+            (Ok(read), true) => {
+                both += 1;
+                assert_eq!(read.routes, routes, "the phone reads the routes the decoder takes");
+                // an intent along the first route at the fee cap shown: judged, and charged value and fee
+                let r = &read.routes[0];
+                let intent = |fee: U256| gateway_abi::Intent {
+                    maxBlockHeight: U256::from(90_000_000u64),
+                    maxFee: fee,
+                    version: 1,
+                    sourceDomain: 26,
+                    destinationDomain: r.destination_domain,
+                    sourceContract: word(wallet.parse().unwrap()),
+                    destinationContract: word(r.destination_contract),
+                    sourceToken: word(r.source_token),
+                    destinationToken: word(r.destination_token),
+                    sourceDepositor: word(account),
+                    destinationRecipient: word(if r.recipient.is_zero() { account } else { r.recipient }),
+                    sourceSigner: word(account),
+                    destinationCaller: B256::ZERO,
+                    value: U256::from(1u8),
+                    salt: B256::repeat_byte(5),
+                    vouchUntil: alloy::primitives::aliases::U48::from(1_900_000_000u64),
+                };
+                let judged = ask("judge(address,bytes,bytes)", (account, config.clone(), Bytes::from(intent(r.max_fee).abi_encode())).abi_encode_params())
+                    .unwrap_or_else(|| panic!("the decoder refuses an intent at the fee cap the phone shows: {read:?}"));
+                assert_eq!(U256::from_be_slice(&judged[32..64]), r.max_fee + U256::from(1u8), "charged the value and the fee cap");
+                assert!(
+                    ask("judge(address,bytes,bytes)", (account, config.clone(), Bytes::from(intent(r.max_fee + U256::from(1u8)).abi_encode())).abi_encode_params()).is_none(),
+                    "a unit of fee above the cap the phone shows is refused"
+                );
+            }
+            (Err(why), true) => panic!("the decoder takes a config the phone does not read ({why}): {routes:?}"),
+            (Ok(_), false) => {
+                phone_only += 1;
+                assert!(routes.iter().any(|r| r.source_token == tokens[2]), "the phone reads a config the decoder refuses for another reason than the wallet's tokens: {routes:?}");
+            }
+            (Err(_), false) => neither += 1,
+        }
+    }
+    eprintln!("both {both}, the phone only (a token the wallet does not take) {phone_only}, neither {neither}");
+    assert!(both > 60 && phone_only > 5 && neither > 30, "the seed reaches each case: {both} {phone_only} {neither}");
+}

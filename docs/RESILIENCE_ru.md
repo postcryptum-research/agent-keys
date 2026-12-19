@@ -356,6 +356,14 @@ https://man.archlinux.org/man/extra/tpm2-tools/tpm2_clearcontrol.1.en].
   - Если агент и owner в одном fTPM (тестнет на момент исследования; его
     owner-ключ теперь на YubiKey, §0), они умирают **вместе**, и
     §2.1 не помогает.
+  - То, что агент положил в кошелёк Circle Gateway (`gateway deposit`),
+    принадлежит аккаунту, а не ключу, и переживает rotate. Без API Circle
+    (недоступен или отказывает) это возвращается только собственным
+    выводом аккаунта из кошелька: `initiateWithdrawal(token, value)`, затем
+    `withdraw(token)`, когда пройдёт задержка кошелька, около семи дней;
+    обе — root-операции владельца (`op send --root`) [V `Withdrawals.sol`
+    Gateway; задержка прочитана в трёх тестовых сетях 2026-12-19,
+    [`CIRCLE.md`](CIRCLE.md#being-built)].
 
 ### 2.2 Потерян owner-ключ, агент работает
 

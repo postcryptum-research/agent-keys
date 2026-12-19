@@ -599,8 +599,10 @@ impl VenueEntry {
     /// the venue's spender is of these.
     pub fn sold_tokens(&self) -> Vec<Address> {
         let mut tokens: Vec<Address> = self.pairs.iter().map(|p| p.sell_token).collect();
-        // a Gateway venue takes a route's token by a deposit into the wallet
-        tokens.extend(self.routes.iter().map(|r| r.source_token));
+        // a Gateway venue takes a route's token by the agent's deposit into the wallet
+        if self.deposits {
+            tokens.extend(self.routes.iter().map(|r| r.source_token));
+        }
         for f in &self.functions {
             tokens.extend(f.words.iter().filter_map(|w| match w {
                 WordEntry::Charged(token) => Some(*token),

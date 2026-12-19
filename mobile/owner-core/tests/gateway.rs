@@ -1,0 +1,205 @@
+//! The phone's review of a mandate with a venue of transfers at Circle's
+//! Gateway (`GatewayIntentDecoder`): each route with its destination, its
+//! recipient (in bold where it is not the account) and Circle's fee cap, the
+//! deposits and their allowance, and what Circle's way of asking means for
+//! the owner. Refused: a minter or a destination this build does not know, a
+//! fee cap above the token's cap on an operation, a token the mandate does
+//! not limit or limits with a payee list, and a config the decoder's
+//! `checkConfig` refuses as far as bytes show.
+
+use std::collections::BTreeMap;
+
+use alloy_primitives::{address, keccak256, Address, Bytes, FixedBytes, B256, U256};
+use alloy_sol_types::SolValue;
+use hw_signer::PublicKey;
+use owner_core::kernel::{self, GatewayRoute, PolicyParams, Trading};
+use owner_core::request::{commitment, SignRequest};
+use owner_core::review::{gateway_terms, open_request, EnrolledAccount, Facts, Review, Token, Venue, VenueKind, Verdict};
+use owner_core::user_op::PackedUserOp;
+
+const ENTRY: Address = address!("0000000071727De22E5E9d8BAf0edAc6f37da032");
+const ACCOUNT: Address = address!("D62Dd4afD4e77cDFA6f8eaD1D2655745cF5af628");
+const VALIDATOR: Address = address!("2000000000000000000000000000000000000002");
+const POLICY: Address = address!("4000000000000000000000000000000000000004");
+const SIGNER: Address = address!("5000000000000000000000000000000000000005");
+const USD: Address = address!("7000000000000000000000000000000000000007");
+const USD_THERE: Address = address!("7100000000000000000000000000000000000071");
+const DECODER: Address = address!("9000000000000000000000000000000000000009");
+const WALLET: Address = address!("0077777d7EBA4688BDeF3E311b846F25870A19B9");
+const MINTER: Address = address!("0022222ABE238Cc2C7Bb1f21003F0a260052475B");
+const LISTED: Address = address!("52370eE170c0E2767B32687166791973a0dE7966");
+const CODE: B256 = B256::repeat_byte(0xc6);
+const NOW: u64 = 1_800_000_000;
+const ORDER_REGISTER: [u8; 4] = [0x27, 0xdd, 0xae, 0x76];
+const APPROVE: [u8; 4] = [0x09, 0x5e, 0xa7, 0xb3];
+
+fn key(n: u8) -> PublicKey {
+    let sk = p256::ecdsa::SigningKey::from_bytes(&[n; 32].into()).unwrap();
+    let p = sk.verifying_key().to_sec1_point(false);
+    PublicKey { x: p.x().unwrap().as_slice().try_into().unwrap(), y: p.y().unwrap().as_slice().try_into().unwrap() }
+}
+
+/// A build that knows the policy, USDC, the decoder at its wallet, Gateway's minter and two destinations.
+fn facts() -> Facts {
+    let mut names = BTreeMap::new();
+    names.insert(VALIDATOR, "P256Validator".to_string());
+    names.insert(POLICY, "AgentPolicy".to_string());
+    names.insert(SIGNER, "P256Signer".to_string());
+    names.insert(USD, "USDC".to_string());
+    names.insert(WALLET, "Circle Gateway wallet".to_string());
+    names.insert(MINTER, "Circle Gateway minter".to_string());
+    let mut f = Facts {
+        names,
+        validator_modules: vec![VALIDATOR],
+        policy_modules: vec![POLICY],
+        payee_policy_modules: vec![POLICY],
+        signer_modules: vec![SIGNER],
+        trading_policy_modules: vec![POLICY],
+        gateway_minters: vec![MINTER],
+        gateway_domains: BTreeMap::from([(6, "Base Sepolia".to_string()), (26, "Arc testnet".to_string())]),
+        ..Facts::default()
+    };
+    f.tokens.insert(USD, Token { symbol: "USDC".into(), decimals: 6, domain: B256::repeat_byte(9) });
+    f.venues.insert(DECODER, Venue { name: "Circle Gateway".into(), kind: VenueKind::GatewayIntent, code_hash: CODE, place: WALLET, spender: WALLET });
+    f
+}
+
+fn route(recipient: Address) -> GatewayRoute {
+    GatewayRoute { source_token: USD, destination_domain: 6, destination_contract: MINTER, destination_token: USD_THERE, recipient, max_fee: U256::from(2_010_000) }
+}
+
+/// To the account itself and to one listed recipient, at most 2.01 USDC of fee, an hour's vouching, deposits.
+fn config() -> Bytes {
+    kernel::gateway_config(3600, true, &[route(Address::ZERO), route(LISTED)])
+}
+
+/// 4 USDC an operation, 10 a period.
+fn params() -> PolicyParams {
+    PolicyParams {
+        targets: vec![POLICY],
+        selectors: vec![FixedBytes::from(ORDER_REGISTER)],
+        max_value_per_op: 0,
+        budget: 10u128.pow(16),
+        valid_until: NOW + 30 * 86_400,
+        tokens: vec![(USD, 4_000_000, 10_000_000, B256::ZERO)],
+        valid_after: 0,
+        payees: vec![],
+    }
+}
+
+fn approve(spender: Address, amount: u64) -> (Address, U256, Bytes) {
+    (USD, U256::ZERO, [&APPROVE[..], &(spender, U256::from(amount)).abi_encode()].concat().into())
+}
+
+/// The owner's operation that installs the mandate with `config` pinned (the laptop sends `sent` beside it), and `more` calls after it.
+fn open_with(p: &PolicyParams, config: &Bytes, sent: Bytes, more: Vec<(Address, U256, Bytes)>, f: &Facts) -> Review {
+    let perm = FixedBytes::from([0x67, 0x77, 0x70, 0x31]);
+    let trading = Trading { period: 86_400, venues: vec![(DECODER, CODE, keccak256(config))], ids: vec![] };
+    let pdata = kernel::permission_data_with_trading(POLICY, p, &trading, SIGNER, &key(2));
+    let mut calls = vec![
+        (ACCOUNT, U256::ZERO, kernel::install_permission_calldata(perm, pdata, 1)),
+        (ACCOUNT, U256::ZERO, kernel::grant_execute_calldata(perm)),
+    ];
+    calls.extend(more);
+    let op = PackedUserOp {
+        sender: ACCOUNT,
+        nonce: U256::from(7),
+        init_code: Bytes::new(),
+        call_data: kernel::execute_batch_calldata(calls),
+        account_gas_limits: kernel::pack_gas(300_000, 150_000),
+        pre_verification_gas: U256::from(60_000),
+        gas_fees: kernel::pack_gas(1, 1),
+        paymaster_and_data: Bytes::new(),
+    };
+    let bytes = SignRequest::new(&op, ENTRY, 31337, NOW + 120, None, BTreeMap::new(), None).with_venue_configs(vec![sent]).to_bytes();
+    let mut enrolled = EnrolledAccount::new(31337, ENTRY, ACCOUNT);
+    enrolled.validator = Some(VALIDATOR);
+    open_request(&bytes, &commitment(&bytes), NOW, &[enrolled], f)
+}
+
+fn open(config: Bytes) -> Review {
+    open_with(&params(), &config, config.clone(), vec![approve(WALLET, 10_000_000)], &facts())
+}
+
+fn refused(r: &Review, why: &str) {
+    assert!(matches!(&r.verdict, Verdict::Refuse(m) if m.contains(why)), "{why}: {:?}", r.verdict);
+}
+
+/// Each route with its destination by name, its recipient, Circle's fee cap;
+/// the account's word for an hour at most, the charge, the deposits with
+/// their allowance to the wallet, and the two facts of Circle's side in bold.
+#[test]
+fn a_gateway_mandate_is_shown_route_by_route() {
+    let r = open(config());
+    let t = r.text();
+    let Verdict::SignWithWarnings(warnings) = &r.verdict else { panic!("{:?}\n{t}", r.verdict) };
+    assert!(t.contains(&format!("Transfers at: Circle Gateway (decoder {} verified in this build)", DECODER.to_checksum(None))), "{t}");
+    let there = format!(
+        "{} — USDC (verified in this build) to Base Sepolia (Circle's domain 6), as {} there",
+        USD.to_checksum(None),
+        USD_THERE.to_checksum(None)
+    );
+    assert!(t.contains(&format!("May transfer: {there}, to this account's own address there")), "{t}");
+    assert!(t.contains(&format!("! May transfer: {there}, to {}", LISTED.to_checksum(None))), "the listed recipient in bold: {t}");
+    assert!(t.contains("Circle's fee: at most 2.01 USDC a transfer"), "{t}");
+    assert!(t.contains("Vouches: for a transfer at most 60 minutes after it is registered"), "{t}");
+    assert!(t.contains("A transfer is charged: its amount and its fee cap when it is registered"), "{t}");
+    assert!(t.contains("Deposits: the agent may deposit the tokens above into"), "{t}");
+    assert!(t.contains("Allowance to the venue") && t.contains("may take 10 USDC for deposits at Circle Gateway: at most one budget"), "{t}");
+    assert!(t.contains("! Circle asks once: Circle asks this account once, when the agent asks for a transfer, and may read the chain up to 5 minutes late. A transfer Circle has accepted completes even if you revoke or pause this mandate"), "{t}");
+    assert!(t.contains("! Money in Gateway: comes back by a Gateway transfer or by a withdrawal that waits about 7 days"), "{t}");
+    assert!(warnings.iter().any(|w| w == "a transfer to Base Sepolia reaches this account only if the account exists there with your key as its root"), "{warnings:?}");
+    assert!(warnings.iter().any(|w| w.contains("completes even if this mandate is revoked or paused")), "{warnings:?}");
+
+    // without deposits the agent puts nothing into the wallet, and an allowance to it is no venue's
+    let none = kernel::gateway_config(3600, false, &[route(Address::ZERO)]);
+    let t = open(none).text();
+    assert!(t.contains("Deposits: none by the agent"), "{t}");
+    assert!(!t.contains("Allowance to the venue") && t.contains("ERC-20 approve"), "{t}");
+}
+
+/// A route to a minter or a chain this build does not know, a fee cap above
+/// what one operation may spend of the token, a token the mandate does not
+/// limit or limits with a payee list: each refused.
+#[test]
+fn a_route_the_build_cannot_vouch_for_is_refused() {
+    let with = |r: GatewayRoute| kernel::gateway_config(3600, true, &[r]);
+    refused(&open(with(GatewayRoute { destination_contract: USD_THERE, ..route(Address::ZERO) })), "which this build does not know");
+    refused(&open(with(GatewayRoute { destination_domain: 7, ..route(Address::ZERO) })), "sends to Circle's domain 7, which this build cannot name");
+    refused(&open(with(GatewayRoute { max_fee: U256::from(4_000_001), ..route(Address::ZERO) })), "more fee on one transfer");
+    // at the cap it passes
+    let at_cap = open(with(GatewayRoute { max_fee: U256::from(4_000_000), ..route(Address::ZERO) }));
+    assert!(!matches!(at_cap.verdict, Verdict::Refuse(_)), "{:?}", at_cap.verdict);
+    let mut p = params();
+    p.tokens = vec![];
+    refused(&open_with(&p, &config(), config(), vec![], &facts()), "spends a token this mandate does not limit");
+    let mut p = params();
+    p.payees = vec![(USD, vec![LISTED])];
+    refused(&open_with(&p, &config(), config(), vec![], &facts()), "spends a token whose payees this mandate lists");
+}
+
+/// The config's bytes as the decoder's `checkConfig` takes them: canonical,
+/// an hour at most, one to sixteen routes, each once, each with a minter and
+/// a token on its destination.
+#[test]
+fn a_config_the_decoder_refuses_is_refused() {
+    let ok = gateway_terms(&config()).unwrap();
+    assert_eq!((ok.max_life, ok.deposits, ok.routes.len()), (3600, true, 2));
+    let err = |c: Bytes| gateway_terms(&c).unwrap_err();
+    assert!(err(kernel::gateway_config(3601, true, &[route(Address::ZERO)])).contains("more than an hour"));
+    assert!(err(kernel::gateway_config(0, true, &[route(Address::ZERO)])).contains("for no time"));
+    assert!(err(kernel::gateway_config(3600, true, &[])).contains("no route or more than sixteen"));
+    let many: Vec<GatewayRoute> = (1..=17u8).map(|n| route(Address::repeat_byte(n))).collect();
+    assert!(err(kernel::gateway_config(3600, true, &many)).contains("no route or more than sixteen"));
+    assert!(gateway_terms(&kernel::gateway_config(3600, true, &many[..16])).is_ok(), "sixteen pass");
+    assert!(err(kernel::gateway_config(3600, true, &[route(LISTED), GatewayRoute { max_fee: U256::from(1), ..route(LISTED) }])).contains("lists a route twice"));
+    assert!(err(kernel::gateway_config(3600, true, &[GatewayRoute { destination_token: Address::ZERO, ..route(LISTED) }])).contains("without a minter or a token"));
+    assert!(err(kernel::gateway_config(3600, true, &[GatewayRoute { destination_contract: Address::ZERO, ..route(LISTED) }])).contains("without a minter or a token"));
+    let mut longer = config().to_vec();
+    longer.push(0);
+    let e = err(longer.into());
+    assert!(e.contains("is not canonical") || e.contains("does not decode"), "{e}");
+    // and on the screen: the review refuses what the reader refuses
+    let bad = kernel::gateway_config(3601, true, &[route(Address::ZERO)]);
+    refused(&open(bad), "more than an hour");
+}

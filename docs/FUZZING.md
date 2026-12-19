@@ -962,6 +962,28 @@ Its ten operations, the registrations of the transfers and the deposit
 among them, pass the gate of `check-run.mjs` with the P-256 precompile
 allowed [V `--gate` on the test's traces, 2026-12-19].
 
+**The phone's review of the same venue.** `mobile/owner-core/tests/gateway.rs`
+holds the rows and the refusals, and
+`the_phone_reads_a_gateway_config_as_the_decoder_does` (`anvil_cli`) puts
+300 configs from a seed to the phone's reader (`gateway_terms`) and to the
+decoder's `checkConfig` on a local chain: 92 are taken by both, 22 by the
+phone alone, each with a token the wallet does not take (which a phone
+cannot see and the CLI asks the chain about), 186 by neither, and none by
+the decoder alone. Under each config both take, an intent along its first
+route at the fee cap the phone shows is judged and charged its value and
+that fee, and one unit more of fee is refused [V 2026-12-19]. Each rule of
+the review was broken once, alone, and a test failed each time [V
+2026-12-19]: a minter, a chain, a token the mandate does not limit, a
+token with a payee list, and a fee cap above the token's `maxPerOp`, each
+let through (`a_route_the_build_cannot_vouch_for_is_refused`); a lifetime
+above an hour, seventeen routes, a route without a minter or a token
+there, a route twice, and bytes that are not the canonical encoding, each
+read (`a_config_the_decoder_refuses_is_refused`); the listed recipient not
+in bold, no allowance row for the deposits, no warning that an accepted
+transfer completes, none on the account's own address on the destination,
+and the zero recipient shown as an address
+(`a_gateway_mandate_is_shown_route_by_route`).
+
 **What it does not cover.** Circle's real API, enclave and attestation
 signer: the request and the answer are as Circle's OpenAPI and its
 ERC-1271 how-to give them, and no live request was made, so whether

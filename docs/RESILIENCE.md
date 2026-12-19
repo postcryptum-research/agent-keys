@@ -358,6 +358,14 @@ protects against file deletion, but not against erasing the Mac or replacing the
   - If the agent and the owner are in one fTPM (the testnet at the time of
     the study; its owner key is on a YubiKey now, §0), they die **together**, and
     §2.1 does not help.
+  - What the agent deposited in Circle's Gateway wallet (`gateway deposit`)
+    is the account's, not the key's, and stays through a rotation. Without
+    Circle's API (down, or refusing) it comes back only by the account's
+    own withdrawal from the wallet: `initiateWithdrawal(token, value)`, then
+    `withdraw(token)` once the wallet's delay has passed, about seven days,
+    each a root operation of the owner (`op send --root`) [V Gateway's
+    `Withdrawals.sol`; the delay read on the three test networks on
+    2026-12-19, [`CIRCLE.md`](CIRCLE.md#being-built)].
 
 ### 2.2 Owner key lost, agent still running
 

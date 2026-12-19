@@ -1698,8 +1698,9 @@ order. It also judges one call, a deposit into the wallet. **Not deployed
 yet.** `script/Deploy.s.sol` deploys it where the wallet is, on Sepolia,
 Base Sepolia and Arc testnet (`0x0077777d7EBA4688BDeF3E311b846F25870A19B9`
 on each), and records it as `gatewayIntentDecoder`. The CLI's `gateway`
-commands use it ([`AGENT_CONFIG.md`](AGENT_CONFIG.md)); no phone review
-knows it yet. What Circle does with the account's answer is on
+commands use it ([`AGENT_CONFIG.md`](AGENT_CONFIG.md)); the phone's core
+reads its config from 0.3.17 on, and its build facts name no instance
+before one is deployed. What Circle does with the account's answer is on
 [`CIRCLE.md`](CIRCLE.md#being-built).
 
 **State.** None: no storage, no upgrade path, no `delegatecall`, no
