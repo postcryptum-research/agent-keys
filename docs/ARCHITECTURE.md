@@ -72,6 +72,97 @@ can be this agent. The policy guarantees that even this agent, compromised,
 cannot exceed what it was allowed to do. Together they provide what MPC
 providers sell as a service, without the provider.
 
+### The policy is the attack surface
+
+The account's funds are protected by nothing but the policy: the validators
+on chain and the mandate's rules. So the policy's own soundness is what an
+attacker tests, and a rule that is unsound protects nothing, however well the
+chip holds the key. A policy is sound when it has five properties; the one
+test that covers them is: *state the policy, then exhibit the operation that
+satisfies it and drains the account*. Where such an operation exists, the
+policy is vacuous, incomplete, inconsistent or unenforced on that path. This
+is how the five stand for agent-keys, with the mechanism each rests on and
+what is not fully met. The frame is the owner's, written for every project of
+his after a review of a sibling project found a rule of that kind (2026-12-19).
+
+1. **Non-vacuity: no rule permits effectively any spend to any address.**
+   Native value and calls go to the `(target, selector)` allow-list only, the
+   zero selector standing for a plain transfer; a target is a listed address,
+   never "any" `[V AgentPolicy.sol, PolicyRules.targetAllowed]`. A token with
+   a payee list pays listed addresses only, by `transfer`, `transferFrom` and
+   a registered x402 authorization alike `[V AgentPolicy.sol, `_registerX402`,
+   the `payeesOnly` check]`. **Not fully met:** a token's `"payees": "anyone"`
+   ([`AGENT_CONFIG.md`](AGENT_CONFIG.md)) is a rule of exactly the kind this
+   property forbids: the agent, or whoever holds its machine, picks the
+   recipient and the limits are the only bound. It exists for two uses: x402,
+   where the seller's address comes from the server's 402 answer and is not
+   known when the mandate is written, and a venue's mandate, where the venue
+   takes what it charges and no payee is paid. The loss it allows is bounded
+   (`maxPerOp`, the budget per period, the total over the mandate's life) and
+   ends with a revoke, and `permission review --close-payees` writes the
+   list of the addresses the agent did pay, so that a mandate can start open
+   and close after a run; what is missing is a rule under which an x402
+   mandate never needs `"anyone"`. That is a work item
+   ([#514](https://github.com/postcryptum-research/agent-keys/issues/514)).
+2. **Completeness: every spend path runs through the policy.** The paths an
+   account's value can leave by, and where each is held: a native transfer or
+   a call, by the allow-list, the value cap and the budget; an ERC-20 or
+   ERC-6909 transfer, by the token's limits and its payee list; the agent's
+   own `approve`, `increaseAllowance` and Permit2, refused, since an
+   allowance would let a spender move the token wherever it likes; an order
+   at a venue, by the venue's decoder and the charge of what it sells to the
+   token's limits; an x402 payment, by registration against the token's
+   budget and payee list, the one ERC-1271 answer the account gives for the
+   agent's key; any other off-chain signature (permits, orders, logins),
+   refused ([`ERC1271.md`](ERC1271.md)); the gas of an operation the account
+   pays for itself, counted against the native budget. A total over the
+   mandate's life bounds the native budget, each token and each id across
+   every period ([`AGENT_CONFIG.md`](AGENT_CONFIG.md#a-total-over-the-mandates-life)),
+   and a venue's charge and an x402 payment are charged to the token they
+   spend, so the total covers them. An unlisted path is a silent hole:
+   `scripts/erc7562/` holds the validation's reads, and the review of a
+   mandate on the phone reads every rule from the install data, not from the
+   config ([`MOBILE_OWNER_DESIGN.md`](MOBILE_OWNER_DESIGN.md)).
+3. **Consistency: two rules together permit no more than either, and a
+   change of mandate cannot loosen it silently.** Two permissions of one
+   account are two mandates, and their budgets add: the design uses that on
+   purpose (one mandate for payments with payee lists, one for a venue with
+   `"anyone"` and no transfer function of the token on its allow-list), and
+   the owner's phone refuses a mandate where a venue charges a token whose
+   payees are a list, so that the two rules cannot be mixed in one
+   ([`AGENT_CONFIG.md`](AGENT_CONFIG.md)). Across a renewal the agent can
+   spend one period's budget just before it and the next one's just after,
+   twice a budget in a short time, which the phone states. A rotation
+   carries what was spent, so that a new mandate does not refill a budget
+   within its period, and carries a total across a change of period
+   (#287, #487). **Not fully met:** the phone shows the new mandate whole,
+   from its install data, and not what differs from the mandate it replaces;
+   a loosening is visible to an owner who reads, and is not named as one.
+   A work item ([#514](https://github.com/postcryptum-research/agent-keys/issues/514)).
+4. **Enforceability: enforced on chain, on every operation, fail-closed.**
+   The policy runs in the EntryPoint's validation of every operation of the
+   agent's key, reads the account's own storage only and no clock but the
+   block's (ERC-7562, [storage](#storage-and-what-validation-may-read)), and
+   refuses on any doubt: a malformed install reverts with `InvalidConfig`, a
+   call it cannot judge is refused, a judge or a decoder is pinned by its
+   code hash. Nothing of it runs on the agent's machine, so nothing of it is
+   reached by whoever holds that machine ([`FAQ.md`](FAQ.md#my-agents-computer-was-hacked-what-can-the-attacker-actually-do)).
+5. **Authority: only the account's own keys change who signs and what the
+   mandate allows.** `P256Validator` has no owner and no admin function; a
+   mandate is installed, rotated or revoked by a root operation the owner
+   key signs, after the phone's review of the install data; the recovery key
+   is granted one selector, `changeRootValidator`, and signs no message
+   (`P256RecoveryValidator.sol`). No backend, no admin key, no pause of ours
+   stands above the account: an installed mandate holds whatever happens to
+   this project. This is the property the design rests on, and it is met.
+
+The table above says what each control protects against; this list says
+whether the controls, together, leave an operation that passes them and
+drains the account. Today one does, within the limits: a transfer of a token
+whose payees are `"anyone"`, to an address of the attacker's choosing, for
+`maxPerOp` at a time, until the budget, the total or the owner's revoke stops
+it. The other four properties hold as stated.
+
 ## System
 
 ```
