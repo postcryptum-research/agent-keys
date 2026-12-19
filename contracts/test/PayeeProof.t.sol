@@ -2,6 +2,8 @@
 pragma solidity ^0.8.38;
 
 import {AgentPolicy} from "../src/AgentPolicy.sol";
+import {deployPolicy} from "./PolicyParts.sol";
+import {IAgentPolicy} from "../src/policy/IAgentPolicy.sol";
 import {Kernel} from "kernel/src/Kernel.sol";
 import {PackedUserOperation} from "kernel/src/interfaces/PackedUserOperation.sol";
 import {ExecLib} from "kernel/src/utils/ExecLib.sol";
@@ -40,7 +42,7 @@ import {Acct, Recorder} from "./BudgetProof.t.sol";
 contract PayeeProof {
     Vm internal constant vm = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
 
-    AgentPolicy internal policy;
+    IAgentPolicy internal policy;
     Acct internal acct;
     address internal token;
 
@@ -57,7 +59,7 @@ contract PayeeProof {
     uint48 internal constant UNTIL = type(uint48).max;
 
     function setUp() public {
-        policy = new AgentPolicy(NONCE_ASSERT);
+        policy = deployPolicy(NONCE_ASSERT);
         acct = new Acct();
         token = address(new Recorder());
         // One mandate: transfers of one token, with a cap, a budget and a

@@ -2,6 +2,7 @@
 pragma solidity ^0.8.38;
 
 import {AgentPolicy} from "../AgentPolicy.sol";
+import {IAgentPolicy} from "./IAgentPolicy.sol";
 import {IVenueDecoder} from "../venues/IVenueDecoder.sol";
 import {
     Config,
@@ -49,10 +50,11 @@ interface IKernelEntryPoint {
 }
 
 /// @title PolicyInstall - the install of a mandate, as fixed code of AgentPolicy
-/// @notice The code that installs a mandate (issue #251). `AgentPolicy`
-/// creates it in its constructor and runs it by DELEGATECALL from
-/// `onInstall`, on the policy's own storage (`PolicyStorage`), with the
-/// account as the caller. It runs in the execution phase of the owner's
+/// @notice The code that installs a mandate (issue #251). Deployed on its
+/// own; `AgentPolicy` is constructed with its address, held to its code
+/// hash, and runs it by DELEGATECALL from `onInstall`, and from its fallback
+/// for `setGuardian` and `pause`, on the policy's own storage
+/// (`PolicyStorage`), with the account as the caller. It runs in the execution phase of the owner's
 /// operation, or in the validation of an account's first operation, whose
 /// `initCode` installs its first mandate through a staked factory; there it
 /// touches only the account's slots of the policy, and calls code by STATICCALL
@@ -626,7 +628,7 @@ contract PolicyInstall {
         before.id = bytes32(params[512:544]);
         before.epoch = uint32(epochWord);
         // `spentBefore`'s five words, as `Carried` holds them after the first three
-        bytes memory answer = _ask(policy, abi.encodeCall(AgentPolicy.spentBefore, (msg.sender, before.id, before.epoch)), 160);
+        bytes memory answer = _ask(policy, abi.encodeCall(IAgentPolicy.spentBefore, (msg.sender, before.id, before.epoch)), 160);
         (uint32 period_, uint128 spent, uint48 seen, address face, uint8 shift) =
             abi.decode(answer, (uint32, uint128, uint48, address, uint8));
         before.period = period_;
@@ -637,7 +639,7 @@ contract PolicyInstall {
         // and, for a new mandate that may have a total, what it charged to its native total (#470)
         if (head >= HEAD_WITH_TOTALS) {
             before.totalSpent =
-                _askTotal(policy, abi.encodeCall(AgentPolicy.totalSpentBefore, (msg.sender, before.id, before.epoch)));
+                _askTotal(policy, abi.encodeCall(IAgentPolicy.totalSpentBefore, (msg.sender, before.id, before.epoch)));
         }
     }
 
@@ -708,7 +710,7 @@ contract PolicyInstall {
     /// @param token The token, or an id's `idAsset`; it has a limit in the new mandate.
     function _carryToken(bytes32 m, Carried memory before, address token) internal {
         (uint128 spent, uint48 seen) = abi.decode(
-            _ask(before.policy, abi.encodeCall(AgentPolicy.tokenSpentBefore, (msg.sender, before.id, before.epoch, token)), 64),
+            _ask(before.policy, abi.encodeCall(IAgentPolicy.tokenSpentBefore, (msg.sender, before.id, before.epoch, token)), 64),
             (uint128, uint48)
         );
         TokenLimit storage t = PolicyRules.token(msg.sender, m, token);
@@ -840,7 +842,7 @@ contract PolicyInstall {
         w.total = total;
         if (before.policy == address(0)) return;
         uint256 carried = _askTotal(
-            before.policy, abi.encodeCall(AgentPolicy.tokenTotalSpentBefore, (msg.sender, before.id, before.epoch, token))
+            before.policy, abi.encodeCall(IAgentPolicy.tokenTotalSpentBefore, (msg.sender, before.id, before.epoch, token))
         );
         w.totalSpent = carried < total ? uint128(carried) : total;
     }
@@ -919,19 +921,6 @@ contract PolicyInstall {
         if (!ok || ret.length < 64) revert UnreadValidators();
         (, address hook) = abi.decode(ret, (uint32, address));
         return hook != address(0);
-    }
-
-    /// @notice A paymaster the permission's current mandate names (#514), and
-    /// what it may bill; `named` false for any other. Read through the
-    /// policy, which runs this by DELEGATECALL on its storage; called on this
-    /// contract directly it reads storage that holds no mandate.
-    /// @param account The account.
-    /// @param id The permission id.
-    /// @param paymaster_ The paymaster.
-    /// @return The `PaymasterPin`.
-    function paymaster(address account, bytes32 id, address paymaster_) external view returns (PaymasterPin memory) {
-        bytes32 m = PolicyRules.mandate(id, PolicyStorage.store().configs[id][account].epoch);
-        return PolicyStorage.store().paymasters[keccak256(abi.encode(m, paymaster_))][account];
     }
 
     /// @notice Names the guardian of the permission's current mandate (#251,

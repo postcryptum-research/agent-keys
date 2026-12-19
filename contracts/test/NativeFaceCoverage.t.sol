@@ -4,6 +4,8 @@ pragma solidity ^0.8.38;
 import {Test} from "forge-std/Test.sol";
 
 import {AgentPolicy} from "../src/AgentPolicy.sol";
+import {deployPolicy} from "./PolicyParts.sol";
+import {IAgentPolicy} from "../src/policy/IAgentPolicy.sol";
 import {PayeesFor} from "./PayeesFor.sol";
 import {SafeShapes} from "../src/judges/SafeShapes.sol";
 import {SafeNonceAssert} from "../src/SafeNonceAssert.sol";
@@ -56,14 +58,14 @@ contract NativeFaceCoverageTest is Test {
     /// One unit of a six-decimal face in native units
     uint256 internal constant SCALE = 1e12;
 
-    AgentPolicy internal policy;
+    IAgentPolicy internal policy;
     SafeNonceAssert internal nonceAssert;
     FuzzAccount internal account;
     SixDecimalFace internal face;
 
     function setUp() public {
         nonceAssert = new SafeNonceAssert();
-        policy = new AgentPolicy(address(nonceAssert));
+        policy = deployPolicy(address(nonceAssert));
         account = new FuzzAccount();
         face = new SixDecimalFace();
     }

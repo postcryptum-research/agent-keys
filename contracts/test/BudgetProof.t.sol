@@ -2,6 +2,8 @@
 pragma solidity ^0.8.38;
 
 import {AgentPolicy} from "../src/AgentPolicy.sol";
+import {deployPolicy} from "./PolicyParts.sol";
+import {IAgentPolicy} from "../src/policy/IAgentPolicy.sol";
 import {ShapedMandate} from "./ShapedMandate.sol";
 import {SafeShapes} from "../src/judges/SafeShapes.sol";
 import {Kernel} from "kernel/src/Kernel.sol";
@@ -92,15 +94,15 @@ contract Acct {
         return (0, address(0));
     }
 
-    function install(AgentPolicy p, bytes calldata d) external {
+    function install(IAgentPolicy p, bytes calldata d) external {
         p.onInstall(d);
     }
 
-    function uninstall(AgentPolicy p, bytes32 id) external {
+    function uninstall(IAgentPolicy p, bytes32 id) external {
         p.onUninstall(abi.encodePacked(id));
     }
 
-    function validate(AgentPolicy p, bytes32 id, PackedUserOperation calldata op) external returns (uint256) {
+    function validate(IAgentPolicy p, bytes32 id, PackedUserOperation calldata op) external returns (uint256) {
         return p.checkUserOpPolicy(id, op);
     }
 
@@ -178,7 +180,7 @@ contract AnsweringTotals {
 contract BudgetProof {
     Vm internal constant vm = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
 
-    AgentPolicy internal policy;
+    IAgentPolicy internal policy;
     Acct internal acct;
     address internal token;
     // the mandate's parameters before the judge is pinned, and the judge
@@ -211,7 +213,7 @@ contract BudgetProof {
     uint128 internal constant TOTAL = 1.6 ether;
 
     function setUp() public {
-        policy = new AgentPolicy(NONCE_ASSERT);
+        policy = deployPolicy(NONCE_ASSERT);
         acct = new Acct();
         token = address(new Recorder());
         vm.deal(address(acct), 10 ether);

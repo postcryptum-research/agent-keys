@@ -4,6 +4,8 @@ pragma solidity ^0.8.38;
 import {Test} from "forge-std/Test.sol";
 import {Deploy} from "../script/Deploy.s.sol";
 import {AgentPolicy} from "../src/AgentPolicy.sol";
+import {deployPolicy} from "./PolicyParts.sol";
+import {IAgentPolicy} from "../src/policy/IAgentPolicy.sol";
 import {SafeNonceAssert} from "../src/SafeNonceAssert.sol";
 import {GatewayIntentDecoder} from "../src/venues/GatewayIntentDecoder.sol";
 
@@ -40,7 +42,7 @@ contract DeployScriptTest is Test {
     /// recorded policy from before the division (#251), whose `INSTALL` reverts.
     function test_theInstallCodeIsReadOnlyFromAPolicyThatHasIt() public {
         address nonceAssert = address(new SafeNonceAssert());
-        AgentPolicy policy = new AgentPolicy(nonceAssert);
+        IAgentPolicy policy = deployPolicy(nonceAssert);
         assertEq(script.installOf(address(policy)), policy.INSTALL());
         assertTrue(policy.INSTALL() != address(0));
         // code without `INSTALL`, as an earlier, whole policy is

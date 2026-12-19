@@ -4,6 +4,8 @@ pragma solidity ^0.8.38;
 import {Test} from "forge-std/Test.sol";
 
 import {AgentPolicy} from "../src/AgentPolicy.sol";
+import {deployPolicy} from "./PolicyParts.sol";
+import {IAgentPolicy} from "../src/policy/IAgentPolicy.sol";
 import {PayeesFor} from "./PayeesFor.sol";
 import {SafeNonceAssert} from "../src/SafeNonceAssert.sol";
 import {VenueCalls} from "../src/venues/VenueCalls.sol";
@@ -85,15 +87,15 @@ contract TotalsTest is Test {
     bytes4 internal constant ERC20_APPROVE = 0x095ea7b3;
     bytes4 internal constant ERC6909_TRANSFER = 0x095bcdb6;
 
-    AgentPolicy internal first;
-    AgentPolicy internal second;
+    IAgentPolicy internal first;
+    IAgentPolicy internal second;
     FuzzAccount internal account;
     SayingDecoder internal decoder;
 
     function setUp() public {
         SafeNonceAssert nonceAssert = new SafeNonceAssert();
-        first = new AgentPolicy(address(nonceAssert));
-        second = new AgentPolicy(address(nonceAssert));
+        first = deployPolicy(address(nonceAssert));
+        second = deployPolicy(address(nonceAssert));
         account = new FuzzAccount();
         decoder = new SayingDecoder(VENUE, SPENDER);
         // x402Reclaim asks the token whether a nonce was used
@@ -159,7 +161,7 @@ contract TotalsTest is Test {
     /// Value to the counter, the token's `transfer` and `approve`, the id's
     /// `transfer`, x402 and orders on `p`, a venue; and a total for each of
     /// the three budgets.
-    function _mandate(AgentPolicy p) internal view returns (Mandate memory m) {
+    function _mandate(IAgentPolicy p) internal view returns (Mandate memory m) {
         m.targets = new address[](6);
         m.selectors = new bytes4[](6);
         (m.targets[0], m.selectors[0]) = (COUNTER, bytes4(0));
@@ -193,7 +195,7 @@ contract TotalsTest is Test {
     /// `_mandate` with its token paid to nobody (#514): no transfer of it and
     /// no x402 in it, so no payee list, and a venue may sell it and a spender
     /// it approves may take it, as a venue's mandate has it.
-    function _paidToNobody(AgentPolicy p) internal view returns (Mandate memory m) {
+    function _paidToNobody(IAgentPolicy p) internal view returns (Mandate memory m) {
         m = _mandate(p);
         // the id keeps its list
         AgentPolicy.TokenPayees memory id = m.payees[1];
@@ -251,17 +253,17 @@ contract TotalsTest is Test {
         );
     }
 
-    function _install(AgentPolicy p, bytes32 id, bytes memory params) internal {
+    function _install(IAgentPolicy p, bytes32 id, bytes memory params) internal {
         account.install(p, abi.encodePacked(id, params));
     }
 
-    function _installs(AgentPolicy p, bytes32 id, bytes memory params) internal returns (bool ok) {
+    function _installs(IAgentPolicy p, bytes32 id, bytes memory params) internal returns (bool ok) {
         try account.install(p, abi.encodePacked(id, params)) {
             ok = true;
         } catch {}
     }
 
-    function _refused(AgentPolicy p, bytes32 id, bytes memory params) internal {
+    function _refused(IAgentPolicy p, bytes32 id, bytes memory params) internal {
         vm.expectRevert(AgentPolicy.InvalidConfig.selector);
         account.install(p, abi.encodePacked(id, params));
     }
@@ -311,7 +313,7 @@ contract TotalsTest is Test {
         return (uint256(period) + 1) * DAY;
     }
 
-    function _x402(AgentPolicy p, uint48 period, uint256 value, bytes32 nonce) internal view returns (PackedUserOperation memory) {
+    function _x402(IAgentPolicy p, uint48 period, uint256 value, bytes32 nonce) internal view returns (PackedUserOperation memory) {
         return _single(
             period,
             address(p),
@@ -321,7 +323,7 @@ contract TotalsTest is Test {
     }
 
     /// An order the saying decoder prices at `mostSold` of the token
-    function _order(AgentPolicy p, uint48 period, uint256 mostSold, bytes32 digest)
+    function _order(IAgentPolicy p, uint48 period, uint256 mostSold, bytes32 digest)
         internal
         view
         returns (PackedUserOperation memory)
@@ -332,7 +334,7 @@ contract TotalsTest is Test {
 
     /// A call at the venue the saying decoder prices at `mostSold`: the
     /// registration, then the call itself
-    function _pricedCall(AgentPolicy p, uint48 period, uint256 mostSold) internal view returns (PackedUserOperation memory) {
+    function _pricedCall(IAgentPolicy p, uint48 period, uint256 mostSold) internal view returns (PackedUserOperation memory) {
         bytes memory call = hex"c0ffee00";
         bytes memory order = abi.encode(uint256(0), call, TOKEN, mostSold, uint48(0), uint48(0), bytes32(0));
         Execution[] memory legs = new Execution[](2);
@@ -341,13 +343,13 @@ contract TotalsTest is Test {
         return _batch(period, legs);
     }
 
-    function _accepts(AgentPolicy p, bytes32 id, PackedUserOperation memory op) internal returns (bool ok) {
+    function _accepts(IAgentPolicy p, bytes32 id, PackedUserOperation memory op) internal returns (bool ok) {
         try account.validate(p, id, op) {
             ok = true;
         } catch {}
     }
 
-    function _reclaims(AgentPolicy p, bytes32 id, uint48 period, uint256 value, bytes32 nonce) internal returns (bool ok) {
+    function _reclaims(IAgentPolicy p, bytes32 id, uint48 period, uint256 value, bytes32 nonce) internal returns (bool ok) {
         try account.reclaim(p, id, TOKEN, PAYEE, value, _end(period), nonce) {
             ok = true;
         } catch {}
@@ -355,19 +357,19 @@ contract TotalsTest is Test {
 
     // --- what the views read ---
 
-    function _nativeTotalSpent(AgentPolicy p, bytes32 id) internal view returns (uint128 s) {
+    function _nativeTotalSpent(IAgentPolicy p, bytes32 id) internal view returns (uint128 s) {
         (, s) = p.total(address(account), id);
     }
 
-    function _tokenTotalSpent(AgentPolicy p, bytes32 id) internal view returns (uint128 s) {
+    function _tokenTotalSpent(IAgentPolicy p, bytes32 id) internal view returns (uint128 s) {
         (, s) = p.tokenTotal(address(account), id, TOKEN);
     }
 
-    function _idTotalSpent(AgentPolicy p, bytes32 id) internal view returns (uint128 s) {
+    function _idTotalSpent(IAgentPolicy p, bytes32 id) internal view returns (uint128 s) {
         (, s) = p.idTotal(address(account), id, IDS, ID);
     }
 
-    function _tokenSpent(AgentPolicy p, bytes32 id) internal view returns (uint128) {
+    function _tokenSpent(IAgentPolicy p, bytes32 id) internal view returns (uint128) {
         return p.tokenLimit(address(account), id, TOKEN).spent;
     }
 
@@ -699,7 +701,7 @@ contract TotalsTest is Test {
     /// The `totalSpent` of a token's `TokenWindow`: the second slot of the
     /// value at `tokenPeriod[keccak(mandate, token)][account]`, the seventh
     /// mapping of the layout at slot 0 (`PolicyStorage`).
-    function _setTokenTotalSpent(AgentPolicy p, bytes32 id, uint128 value) internal {
+    function _setTokenTotalSpent(IAgentPolicy p, bytes32 id, uint128 value) internal {
         (, uint32 epoch,,,,) = p.configs(address(account), id);
         bytes32 key = keccak256(abi.encode(keccak256(abi.encode(id, epoch)), TOKEN));
         bytes32 slot = keccak256(abi.encode(address(account), keccak256(abi.encode(key, uint256(6)))));
@@ -779,7 +781,7 @@ contract TotalsTest is Test {
         account.uninstall(first, OLD);
     }
 
-    function _carrying(AgentPolicy p, address predecessor, uint32 epoch) internal view returns (Mandate memory m) {
+    function _carrying(IAgentPolicy p, address predecessor, uint32 epoch) internal view returns (Mandate memory m) {
         m = _mandate(p);
         m.carry = AgentPolicy.Predecessor(predecessor, predecessor.codehash, OLD, epoch);
     }

@@ -6,6 +6,8 @@ import {Test, console} from "forge-std/Test.sol";
 import {P256Validator} from "../src/P256Validator.sol";
 import {P256Signer} from "../src/P256Signer.sol";
 import {AgentPolicy} from "../src/AgentPolicy.sol";
+import {deployPolicy} from "./PolicyParts.sol";
+import {IAgentPolicy} from "../src/policy/IAgentPolicy.sol";
 import {SafeShapes} from "../src/judges/SafeShapes.sol";
 import {SafeNonceAssert} from "../src/SafeNonceAssert.sol";
 import {WhitelistPaymaster} from "../src/WhitelistPaymaster.sol";
@@ -69,7 +71,7 @@ contract GasBenchmarkTest is Test {
 
     // the totals' lines (#470): one account per mandate, the same policy
     MockToken internal token;
-    AgentPolicy internal dayPolicy;
+    IAgentPolicy internal dayPolicy;
     address internal acctPerDay;
     address internal acctWithTotals;
 
@@ -199,7 +201,7 @@ contract GasBenchmarkTest is Test {
     /// The agent's mandate: `Logger.log` only, no value.
     function _permissionData() internal returns (bytes memory) {
         P256Signer signer = new P256Signer();
-        AgentPolicy policy = new AgentPolicy(address(new SafeNonceAssert()));
+        IAgentPolicy policy = deployPolicy(address(new SafeNonceAssert()));
         (uint256 ax, uint256 ay) = vm.publicKeyP256(AGENT);
         Totaled memory m;
         m.targets = new address[](1);
@@ -360,7 +362,7 @@ contract GasBenchmarkTest is Test {
     /// and with the policy's storage cold.
     function _totals() internal returns (string memory json) {
         token = new MockToken();
-        dayPolicy = new AgentPolicy(address(new SafeNonceAssert()));
+        dayPolicy = deployPolicy(address(new SafeNonceAssert()));
         acctPerDay = _deployAccount(_dayPermissionData(false), bytes32(uint256(1)));
         acctWithTotals = _deployAccount(_dayPermissionData(true), bytes32(uint256(2)));
         token.mint(acctPerDay, 1000e6);

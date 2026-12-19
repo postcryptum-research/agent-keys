@@ -21,6 +21,7 @@ on:
       - contracts/test/PayeeProof.t.sol
       - contracts/test/PayeeWitness.t.sol
       - contracts/test/ShapedMandate.sol
+      - contracts/test/PolicyParts.sol
       - scripts/kontrol-break.py
       - contracts/foundry.toml
       - .github/workflows/kontrol.yml
@@ -53,7 +54,7 @@ jobs:
           dir="$RUNNER_TEMP/proof"
           mkdir -p "$dir/test"
           cp -R contracts/src contracts/lib contracts/foundry.toml "$dir/"
-          cp contracts/test/BudgetProof.t.sol contracts/test/VenueCallProof.t.sol contracts/test/PayeeProof.t.sol contracts/test/ShapedMandate.sol "$dir/test/"
+          cp contracts/test/BudgetProof.t.sol contracts/test/VenueCallProof.t.sol contracts/test/PayeeProof.t.sol contracts/test/ShapedMandate.sol contracts/test/PolicyParts.sol "$dir/test/"
           # the image runs as its own user, which must write out/ and kout/
           chmod -R a+rwX "$dir"
       - name: kontrol build and kontrol prove
@@ -97,7 +98,7 @@ jobs:
           dir="$RUNNER_TEMP/proof"
           mkdir -p "$dir/test"
           cp -R contracts/src contracts/lib contracts/foundry.toml "$dir/"
-          cp contracts/test/BudgetProof.t.sol contracts/test/ShapedMandate.sol contracts/test/PayeeProof.t.sol contracts/test/PayeeWitness.t.sol "$dir/test/"
+          cp contracts/test/BudgetProof.t.sol contracts/test/ShapedMandate.sol contracts/test/PayeeProof.t.sol contracts/test/PayeeWitness.t.sol contracts/test/PolicyParts.sol "$dir/test/"
           chmod -R a+rwX "$dir"
       - name: The witnesses
         run: |
@@ -157,7 +158,7 @@ jobs:
           dir="$RUNNER_TEMP/proof"
           mkdir -p "$dir/test"
           cp -R contracts/src contracts/lib contracts/foundry.toml "$dir/"
-          cp contracts/test/BudgetProof.t.sol contracts/test/VenueCallProof.t.sol contracts/test/PayeeProof.t.sol contracts/test/ShapedMandate.sol "$dir/test/"
+          cp contracts/test/BudgetProof.t.sol contracts/test/VenueCallProof.t.sol contracts/test/PayeeProof.t.sol contracts/test/ShapedMandate.sol contracts/test/PolicyParts.sol "$dir/test/"
           proof="$(python3 scripts/kontrol-break.py "$BREAK" "$dir/src/AgentPolicy.sol")"
           [[ "$proof" =~ ^[A-Za-z]+Proof\.check_[A-Za-z0-9_]+$ ]] || { echo "not a proof name: $proof"; exit 1; }
           git diff --no-index contracts/src "$dir/src" || true

@@ -8,6 +8,8 @@ import {Execution} from "kernel/src/types/Structs.sol";
 import {ExecMode} from "kernel/src/types/Types.sol";
 import {ExecLib} from "kernel/src/utils/ExecLib.sol";
 import {AgentPolicy} from "../src/AgentPolicy.sol";
+import {deployPolicy} from "./PolicyParts.sol";
+import {IAgentPolicy} from "../src/policy/IAgentPolicy.sol";
 import {TokenLimit} from "../src/policy/PolicyStorage.sol";
 import {SafeShapes} from "../src/judges/SafeShapes.sol";
 import {CowSwapDecoder} from "../src/venues/CowSwapDecoder.sol";
@@ -28,14 +30,14 @@ contract TradeAccount {
         return (0, address(0));
     }
 
-    function install(AgentPolicy policy, bytes calldata data) external {
+    function install(IAgentPolicy policy, bytes calldata data) external {
         policy.onInstall(data);
     }
 
     /// Reverts unless the policy says yes and the clock is inside its
     /// window, both ends included, as EntryPoint v0.7 reads them. A revert
     /// undoes what the policy wrote, as a refused operation does on chain.
-    function validate(AgentPolicy policy, bytes32 id, PackedUserOperation calldata op) external {
+    function validate(IAgentPolicy policy, bytes32 id, PackedUserOperation calldata op) external {
         uint256 r = policy.checkUserOpPolicy(id, op);
         if (uint160(r) != 0) revert Refused();
         uint256 until = uint48(r >> 160);
@@ -45,13 +47,13 @@ contract TradeAccount {
     }
 
     /// Any call on the policy as the account, for what it no longer offers.
-    function ask(AgentPolicy policy, bytes calldata data) external returns (bool ok) {
+    function ask(IAgentPolicy policy, bytes calldata data) external returns (bool ok) {
         (ok,) = address(policy).call(data);
     }
 
     /// Whether the account would vouch for `digest` now (ERC-1271 through
     /// the policy: its yes, and the clock inside the window it names).
-    function vouches(AgentPolicy policy, bytes32 id, bytes32 digest) external view returns (bool) {
+    function vouches(IAgentPolicy policy, bytes32 id, bytes32 digest) external view returns (bool) {
         uint256 r = policy.checkSignaturePolicy(id, address(0), digest, "");
         if (uint160(r) != 0) return false;
         uint256 until = uint48(r >> 160);
@@ -127,7 +129,7 @@ contract TradingFuzzModel is Test {
     bytes32 internal constant KIND_BUY = keccak256("buy");
     bytes32 internal constant ERC20 = keccak256("erc20");
 
-    AgentPolicy internal policy;
+    IAgentPolicy internal policy;
     CowSwapDecoder internal decoder;
     FuzzSettlement internal settlement;
     TradeAccount internal account;
@@ -167,7 +169,7 @@ contract TradingFuzzModel is Test {
 
     function setUp() public {
         vm.warp(START);
-        policy = new AgentPolicy(NONCE_ASSERT);
+        policy = deployPolicy(NONCE_ASSERT);
         settlement = new FuzzSettlement();
         decoder = new CowSwapDecoder(address(settlement));
         account = new TradeAccount();

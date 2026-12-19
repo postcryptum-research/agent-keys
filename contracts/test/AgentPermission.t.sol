@@ -7,6 +7,8 @@ import {P256Validator} from "../src/P256Validator.sol";
 import {P256RecoveryValidator} from "../src/P256RecoveryValidator.sol";
 import {P256Signer} from "../src/P256Signer.sol";
 import {AgentPolicy} from "../src/AgentPolicy.sol";
+import {deployPolicy} from "./PolicyParts.sol";
+import {IAgentPolicy} from "../src/policy/IAgentPolicy.sol";
 import {IShapeJudge, SHAPE_BATCH, SHAPE_WALLET} from "../src/judges/IShapeJudge.sol";
 import {ShapedMandate} from "./ShapedMandate.sol";
 import {PayeesFor} from "./PayeesFor.sol";
@@ -453,7 +455,7 @@ contract AgentPermissionTest is Test {
     IEntryPoint internal entryPoint;
     P256Validator internal rootValidator;
     P256Signer internal signer;
-    AgentPolicy internal policy;
+    IAgentPolicy internal policy;
     /// The Safe shape judge every test mandate with a Safe on it pins (#251)
     SafeShapes internal shapesJudge;
     SafeNonceAssert internal nonceAssert;
@@ -476,7 +478,7 @@ contract AgentPermissionTest is Test {
         rootValidator = new P256Validator();
         signer = new P256Signer();
         nonceAssert = new SafeNonceAssert();
-        policy = new AgentPolicy(address(nonceAssert));
+        policy = deployPolicy(address(nonceAssert));
         shapesJudge = new SafeShapes();
         token = new MockToken();
         counter = new Counter();
@@ -1573,8 +1575,8 @@ contract AgentPermissionTest is Test {
         vm.expectRevert(abi.encodeWithSignature("NotInitialized(address)", acct));
         policy.setGuardian(bytes32(bytes4(0x6e6f6e65)), makeAddr("guardian"));
         // the agent: the policy is no target of its, but for its x402 and order entries
-        _expectRefused(_agentOpWith(AGENT, SAFE_ID, address(policy), 0, abi.encodeCall(AgentPolicy.pause, (acct, id, address(shapesJudge), false))));
-        _expectRefused(_agentOpWith(AGENT, SAFE_ID, address(policy), 0, abi.encodeCall(AgentPolicy.setGuardian, (id, address(0)))));
+        _expectRefused(_agentOpWith(AGENT, SAFE_ID, address(policy), 0, abi.encodeCall(IAgentPolicy.pause, (acct, id, address(shapesJudge), false))));
+        _expectRefused(_agentOpWith(AGENT, SAFE_ID, address(policy), 0, abi.encodeCall(IAgentPolicy.setGuardian, (id, address(0)))));
         assertEq(address(safe).code.length > 0, true);
     }
 
@@ -1615,12 +1617,13 @@ contract AgentPermissionTest is Test {
         assertTrue(policy.isAllowed(acct, bytes32(bytes4(0x6d656173)), address(counter), Counter.increment.selector));
     }
 
-    /// The install code is the policy's own (#251): created by its
-    /// constructor, run by its DELEGATECALL on its storage. Called directly
-    /// it writes its own storage, which installs no mandate anyone reads.
+    /// The install code is the policy's own (#251): deployed on its own, held
+    /// to its code hash by the policy's constructor, run by the policy's
+    /// DELEGATECALL on its storage. Called directly it writes its own
+    /// storage, which installs no mandate anyone reads.
     function test_install_theInstallCodeWritesThePolicysStorageOnlyThroughThePolicy() public {
         PolicyInstall install = PolicyInstall(policy.INSTALL());
-        assertGt(address(install).code.length, 0, "created with the policy");
+        assertGt(address(install).code.length, 0, "deployed before the policy");
         bytes32 id = bytes32(bytes4(0x64697263));
         address[] memory targets = new address[](1);
         bytes4[] memory selectors = new bytes4[](1);
@@ -4369,7 +4372,7 @@ contract EntryPointOnlyAccount {
         return ENTRY_POINT;
     }
 
-    function install(AgentPolicy policy, bytes calldata data) external {
+    function install(IAgentPolicy policy, bytes calldata data) external {
         policy.onInstall(data);
     }
 }
