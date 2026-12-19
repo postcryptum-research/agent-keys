@@ -1,0 +1,25 @@
+{
+  "name": "agent-keys-app-kit-example",
+  "private": true,
+  "type": "module",
+  "description": "Circle's App Kit bridging USDC through a hardware-signed ERC-4337 agent account under the owner's mandate (agent-keys)",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "bridge": "tsx src/bridge.ts",
+    "test": "tsx --test test/*.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@circle-fin/adapter-viem-v2": "1.20.7",
+    "@circle-fin/app-kit": "1.24.2",
+    "viem": "2.38.3"
+  },
+  "devDependencies": {
+    "@types/node": "22.19.3",
+    "tsx": "4.21.0",
+    "typescript": "5.9.3"
+  }
+}

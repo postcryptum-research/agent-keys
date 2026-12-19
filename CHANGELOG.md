@@ -60,6 +60,17 @@ next release is prepared, from
   continues also where the predecessor renewed its budgets by another
   period, where each budget per period starts from zero (#487), from the
   next build of the app.
+- `agent-signer`: `order call` takes `--nonce`, the EntryPoint nonce an
+  earlier attempt printed, as `op send` and `op batch` do: a call at a
+  venue of rules retried after a timeout, a CCTP burn say, is then the
+  same operation, made once at most and refused as `already used` once it
+  was. Its JSON gives the operation's `nonce` and `userOpHash`. Before, a
+  retried `order call` was a new operation, charged and made again. When
+  an operation went out (a bundler took it, or `handleOps` was sent) and
+  its inclusion was not seen, every command that sends one says that it
+  may still be included, with its user operation hash, its nonce, how to
+  read whether it was, and the `--nonce` a retry passes; `order call` and
+  `order swap` said "not made" there, as before a refusal.
 
 ## 0.1.0-pre.4, 2026-12-18
 
