@@ -522,9 +522,12 @@ another's. They go through the canonical CREATE2 deployer
 (`0x4e59b44847b379578588920cA78FbF26c0B4956C`) with salt 0, so their
 addresses depend only on their bytecode — the same on every chain, whoever
 deploys them; anyone may run `contracts/script/Deploy.s.sol`, and the first
-run makes them available to all. `AgentPolicy` creates its
-install code, `PolicyInstall`, in its constructor, at the policy's own
-CREATE address: same policy, same `PolicyInstall`, on every chain (#251).
+run makes them available to all. `AgentPolicy`'s two fixed parts,
+`PolicyInstall` and `PolicyViews`, go the same way, before the policy,
+which is constructed with their addresses and code hashes: same parts,
+same policy, on every chain (#251). The instances on the test networks
+predate that step: each created its `PolicyInstall` in its constructor,
+at the policy's own CREATE address, and answers its views itself.
 
 What each user gets is their **account**: a Kernel proxy created by ZeroDev's
 factory, automatically, by the user's first operation (it carries the

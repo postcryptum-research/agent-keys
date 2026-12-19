@@ -253,7 +253,12 @@ switched off, outside it. This section describes the division as it
 stands in the source. The test networks run it since 2026-11-28; the instance
 they run now was deployed on 2026-12-18 from
 commit `a6315cf4c74c4d297c589c1c4ceb3a4ce9e37495`
-([`DEPLOYMENTS.md`](DEPLOYMENTS.md)). Contract by contract:
+([`DEPLOYMENTS.md`](DEPLOYMENTS.md)). The source has gone one step further
+since, which the next redeploy carries: the policy's views, and `setGuardian`
+and `pause`, are reached through its fallback in fixed parts, and
+`PolicyInstall` is deployed on its own instead of by the policy's
+constructor. The instances on the test networks answer their views
+themselves and create their install code. Contract by contract:
 [`CONTRACTS.md`](CONTRACTS.md).
 
 ### The parts and who calls them
@@ -263,26 +268,43 @@ flowchart LR
     EP["EntryPoint v0.7"] -->|"validateUserOp"| K["Kernel v3.3 account"]
     K -->|"checkUserOpPolicy<br/>checkSignaturePolicy<br/>(validation)"| AP["AgentPolicy<br/>the fixed address"]
     K -->|"onInstall / onUninstall<br/>(the owner's operation)"| AP
-    AP -->|"DELEGATECALL<br/>install only"| PI["PolicyInstall<br/>created by AgentPolicy"]
+    AP -->|"DELEGATECALL<br/>onInstall; setGuardian, pause<br/>through the fallback"| PI["PolicyInstall<br/>deployed on its own"]
+    AP -->|"fallback, DELEGATECALL<br/>the views"| PV["PolicyViews<br/>deployed on its own"]
     AP -. "STATICCALL read()<br/>the pin of the mandate" .-> SJ["shape judges<br/>SafeShapes"]
     AP -. "STATICCALL judge()<br/>the pin of the mandate" .-> VD["venue decoders<br/>CoW, 1inch, SwapRouter02,<br/>Seaport, call rules, Gateway"]
     PI -. "shapes(), at install" .-> SJ
     AP --- ST[("PolicyStorage<br/>one layout")]
     PI --- ST
+    PV --- ST
     G["the mandate's guardian<br/>named by the owner"] -->|"pause(account, id, module)"| AP
+    R["a reader: eth_call, a contract's<br/>static call, a successor's carry"] -->|"configs, tokenLimit, …"| AP
 ```
 
 | Part | What it is | Called | Changes how |
 |---|---|---|---|
-| `AgentPolicy` | the policy Kernel knows: validation, the ERC-1271 answer, x402 and orders, the ERC-20 and ERC-6909 rules, the native budget, periods, the per-operation sums | by the account | a new policy at a new address, which every owner rotates to; the part kept small and stable for that reason |
-| `PolicyInstall` | the install of a mandate: its five forms, the judges' pins, the allow-list and its kinds, the limits; naming a guardian and pausing a module | by `AgentPolicy`, by DELEGATECALL, in the owner's or the guardian's call | with the policy, which creates it in its constructor |
-| `PolicyStorage`, `PolicyRules` | one storage layout, and the keys and rules both of the above apply; libraries, compiled into both | — | with them |
+| `AgentPolicy` | the policy Kernel knows: validation, the ERC-1271 answer, x402 and orders, the ERC-20 and ERC-6909 rules, the native budget, periods, the per-operation sums; a fallback whose table, in its code, sends each of its other functions to the part that holds it | by the account; anyone, for a view | a new policy at a new address, which every owner rotates to; the part kept small and stable for that reason |
+| `PolicyInstall` | the install of a mandate: its forms, the judges' pins, the allow-list and its kinds, the limits; naming a guardian and pausing a module | by `AgentPolicy`, by DELEGATECALL, in the owner's or the guardian's call | deployed on its own, before the policy, whose constructor holds it to the code hash the deployment pins: a new one means a new policy |
+| `PolicyViews` | the twenty-two views of a mandate: its limits and counters, allow-list, payee lists, venues, registrations, guardian and pauses, and what an ended installation spent | by `AgentPolicy`'s fallback, by DELEGATECALL, for anyone who asks the policy; never in validation | as `PolicyInstall` |
+| `PolicyStorage`, `PolicyRules` | one storage layout, and the keys and rules the above apply; libraries, compiled into each | — | with them |
+| `IAgentPolicy` | the whole interface at the policy's address, its own functions and the parts' (interface) | by whoever binds to the policy: the tests, a successor's carry | with them |
 | shape judges (`IShapeJudge`; `SafeShapes`) | where the calls inside a wallet transaction or a batch lie | by `AgentPolicy`, static call, in validation | a new judge is a new contract; a mandate pins it; the policy does not change |
 | venue decoders (`IVenueDecoder`) | what an order or a call at a venue costs and its digest | by `AgentPolicy`, static call, in validation | the same |
 
 No part is reached through an address in storage that someone could
-change: the policy's own parts are fixed in its code, and every judge is
-pinned by the owner in the mandate, by address and code hash.
+change: the policy's own parts are fixed in its code, each held at its
+construction to the code hash the deployment pins, and every judge is
+pinned by the owner in the mandate, by address and code hash. The fallback's
+table is code too: two selectors to `PolicyInstall`, the twenty-two views to
+`PolicyViews`, any other a revert, and no entry point of validation or of
+install among them. Validation never reaches the fallback [V
+`testFuzz_parts_validationReachesNoPart`; the CLI's local-chain tests
+traced and gated by `scripts/erc7562/check-run.mjs --gate`, 2026-12-20];
+the one place a part's code runs
+in a bundle's validation is an install in Kernel's enable mode, as before:
+`PolicyInstall` for the install, and, where the new installation carries
+counts over, the predecessor's views, asked by STATICCALL, through its
+fallback when the predecessor is of this shape (trace 11 of
+[`scripts/erc7562`](../scripts/erc7562/README.md)).
 
 ### Validation of one operation
 
@@ -363,9 +385,9 @@ sequenceDiagram
     participant AP as AgentPolicy
     participant PI as PolicyInstall
     O->>AP: setGuardian(id, guardian), in the install's operation or later
-    AP->>PI: DELEGATECALL: the guardian kept for this mandate
+    AP->>PI: fallback, DELEGATECALL: the guardian kept for this mandate
     G->>AP: pause(account, id, module, true)
-    AP->>PI: DELEGATECALL: the guardian or the account only
+    AP->>PI: fallback, DELEGATECALL: the guardian or the account only
     PI->>PI: the caller's bit set for this mandate (the owner's or the guardian's): a shape judge's in each pin recorded at install, a venue decoder's beside its pin (the module itself is not called)
     Note over AP: validation: a paused module's calls are refused, the rest of the mandate runs
     G->>AP: pause(account, id, module, false): clears the guardian's bit only
@@ -453,6 +475,33 @@ a slot, a cold call and the copy of the calldata, paid only by the
 mandates that use it. Every operation pays about 150 gas for the check of
 whether its mandate names the native token's ERC-20 face (the next
 section); one that names it pays a slot more.
+
+The second step, the views behind the fallback and `PolicyInstall` on its
+own, measured on the source against the build of commit
+`39b936962895995936d4bf9e7963c3692041c213` (#531) [V `forge build --sizes`,
+`test_measure_*` in `contracts/test/AgentPermission.t.sol` and
+`test_measure_aViewThroughTheFallback` in `contracts/test/PolicyFuzz.t.sol`,
+2026-12-20]:
+
+| | Before | Now |
+|---|---|---|
+| `AgentPolicy` runtime | 23,950 bytes | 19,647 |
+| `AgentPolicy` creation code (EIP-3860 allows 49,152) | 43,980, holding `PolicyInstall`'s | 20,060 |
+| `PolicyInstall` runtime | 19,775 | 19,410 (its `paymaster` view moved out) |
+| `PolicyViews` runtime | — | 5,481 |
+| validation: a plain call | 35,075 gas | 35,097 |
+| a token transfer | 45,680 | 45,702 |
+| a Safe transaction | 50,858 | 50,881 |
+| a Safe `multiSend` of two legs | 79,444 | 79,468 |
+| an install of two entries and a token limit | 440,407 | 440,323 |
+| a view (`tokenLimit`), the policy and its storage cold | 13,568 | 17,069 |
+
+Validation's code did not change; the 22 to 24 gas are the function
+dispatcher's, which with fewer functions finds `checkUserOpPolicy` one
+comparison later [I: one comparison of the dispatcher costs 22 gas]. A
+view pays a cold DELEGATECALL and the table, which an `eth_call` does not
+pay for; a successor's install pays it for each of the two to four
+questions it asks a predecessor of this shape.
 
 ### One budget where the native token is an ERC-20 too
 
