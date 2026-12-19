@@ -508,7 +508,9 @@ impl Session {
             bail!("Circle's estimate answered {status}: {} (--max-fee sets the fee cap without it)", said(&text));
         }
         let answer: Value = serde_json::from_str(&text).context("Circle's estimate is not JSON")?;
-        let fee = answer["body"][0]["burnIntent"]["maxFee"].as_str().context("Circle's estimate names no maxFee (--max-fee sets one)")?;
+        // the testnet API answers a bare list (read on 2026-12-19); its OpenAPI names the list `body` beside `fees`
+        let first = if answer.is_array() { &answer[0] } else { &answer["body"][0] };
+        let fee = first["burnIntent"]["maxFee"].as_str().context("Circle's estimate names no maxFee (--max-fee sets one)")?;
         fee.parse::<U256>().with_context(|| format!("Circle's estimated maxFee {fee:?} is not a number"))
     }
 

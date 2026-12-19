@@ -10555,7 +10555,11 @@ fn gateway_api(chain_url: String, wallet: String, mode: Mode, attested: Attested
         if path == "/v1/estimate" {
             let mut asked: Value = serde_json::from_str(body).unwrap();
             asked[0]["maxFee"] = json!(if now == "estimate-high" { "2010001" } else { "10000" });
-            return reply("200 OK", json!({"body": [{"burnIntent": asked[0]}], "fees": {"total": "0.01", "token": "USDC", "perIntent": []}}).to_string());
+            // the testnet API answers a bare list (read on 2026-12-19); its OpenAPI wraps it in `body` beside `fees`: one of each
+            if now == "estimate-high" {
+                return reply("200 OK", json!({"body": [{"burnIntent": asked[0]}], "fees": {"total": "0.01", "token": "USDC", "perIntent": []}}).to_string());
+            }
+            return reply("200 OK", json!([{"burnIntent": asked[0]}]).to_string());
         }
         if path == "/v1/balances" {
             let asked: Value = serde_json::from_str(body).unwrap();
