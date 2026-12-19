@@ -14,13 +14,14 @@ import {CowSwapDecoder} from "../src/venues/CowSwapDecoder.sol";
 import {OneInchLimitOrderDecoder} from "../src/venues/OneInchLimitOrderDecoder.sol";
 import {SwapRouter02Decoder} from "../src/venues/SwapRouter02Decoder.sol";
 import {SeaportBidDecoder, ISeaport, IConduitController} from "../src/venues/SeaportBidDecoder.sol";
+import {GatewayIntentDecoder} from "../src/venues/GatewayIntentDecoder.sol";
 import {WhitelistPaymaster} from "../src/WhitelistPaymaster.sol";
 import {DemoCounter} from "../src/demo/DemoCounter.sol";
 import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
 
 /// Deploys the modules, the demo target and, where a venue runs, its
-/// decoder (CoW Protocol, 1inch, Uniswap's SwapRouter02, Seaport)
-/// deterministically through
+/// decoder (CoW Protocol, 1inch, Uniswap's SwapRouter02, Seaport, Circle's
+/// Gateway) deterministically through
 /// the canonical CREATE2 deployer (salt 0), so addresses match on every
 /// chain. Kernel v3.3 itself is ZeroDev's canonical deployment. Re-running
 /// is a no-op for anything already deployed.
@@ -97,6 +98,19 @@ contract Deploy is Script {
         return address(0);
     }
 
+    /// @dev Circle's Gateway wallet, the same address on Sepolia, Base
+    /// Sepolia and Arc testnet (Circle's table of testnet contracts, and the
+    /// wallet's `domain()` and `domainSeparator()` read on each, 2026-12-18).
+    /// Its mainnet address is another, not named here until a mainnet
+    /// deployment is prepared.
+    /// @return The wallet on this chain, or zero where this script names none.
+    function gatewayWallet() public view returns (address) {
+        if (block.chainid == 11155111 || block.chainid == 84532 || block.chainid == 5042002) {
+            return 0x0077777d7EBA4688BDeF3E311b846F25870A19B9;
+        }
+        return address(0);
+    }
+
     /// @dev The staker an account's first operation names on this chain.
     /// @return This project's staked instance on Arc testnet, ZeroDev's elsewhere.
     function kernelFactoryStaker() public view returns (address) {
@@ -149,8 +163,8 @@ contract Deploy is Script {
         );
         // The decoder reads the settlement's domain separator and spender when
         // it is created, so on each chain it is that chain's venue and no other.
-        // The venues' decoders, CoW Swap's, 1inch's, the swap router's and Seaport's: zero where the venue is not on this chain
-        address[4] memory decoders;
+        // The venues' decoders, CoW Swap's, 1inch's, the swap router's, Seaport's and Gateway's: zero where the venue is not on this chain
+        address[5] memory decoders;
         if (COW_SETTLEMENT.code.length > 0) {
             decoders[0] = _reuseOrDeploy(
                 recorded,
@@ -190,6 +204,17 @@ contract Deploy is Script {
                 abi.encodePacked(type(SeaportBidDecoder).creationCode, abi.encode(SEAPORT, SEAPORT_CONDUIT_KEY))
             );
         }
+        // A transfer intent at Circle's Gateway: the decoder reads the wallet's
+        // domain when it is created, so on each chain it is that chain's, and
+        // its constructor reverts unless the wallet signs in Gateway's domain.
+        if (gatewayWallet().code.length > 0) {
+            decoders[4] = _reuseOrDeploy(
+                recorded,
+                "gatewayIntentDecoder",
+                "GatewayIntentDecoder",
+                abi.encodePacked(type(GatewayIntentDecoder).creationCode, abi.encode(gatewayWallet()))
+            );
+        }
         vm.stopBroadcast();
 
         string memory json = "deployment";
@@ -213,6 +238,7 @@ contract Deploy is Script {
         if (decoders[1] != address(0)) _supersede(json, recorded, "oneInchLimitOrderDecoder", decoders[1]);
         if (decoders[2] != address(0)) _supersede(json, recorded, "swapRouter02Decoder", decoders[2]);
         if (decoders[3] != address(0)) _supersede(json, recorded, "seaportBidDecoder", decoders[3]);
+        if (decoders[4] != address(0)) _supersede(json, recorded, "gatewayIntentDecoder", decoders[4]);
         vm.serializeUint(json, "chainId", block.chainid);
         vm.serializeString(json, "solc", SOLC);
         vm.serializeString(json, "evmVersion", EVM_VERSION);
@@ -237,6 +263,7 @@ contract Deploy is Script {
         if (decoders[1] != address(0)) vm.serializeAddress(json, "oneInchLimitOrderDecoder", decoders[1]);
         if (decoders[2] != address(0)) vm.serializeAddress(json, "swapRouter02Decoder", decoders[2]);
         if (decoders[3] != address(0)) vm.serializeAddress(json, "seaportBidDecoder", decoders[3]);
+        if (decoders[4] != address(0)) vm.serializeAddress(json, "gatewayIntentDecoder", decoders[4]);
         string memory out = vm.serializeAddress(json, "demoCounter", counter);
         vm.writeJson(out, path);
         console.log("wrote", path);
