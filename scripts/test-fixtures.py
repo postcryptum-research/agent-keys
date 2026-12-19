@@ -62,6 +62,9 @@ CREATION = {
         "seaportReadsStandInInitCode": "SeaportBidDecoder.t.sol/SeaportReadsStandIn",
         "conduitControllerStandInInitCode": "SeaportBidDecoder.t.sol/ConduitControllerStandIn",
         "mockNftInitCode": "SeaportTrading.t.sol/MockNft",
+        "gatewayIntentDecoderInitCode": "GatewayIntentDecoder.sol/GatewayIntentDecoder",
+        "gatewayWalletStandInInitCode": "GatewayIntentDecoder.t.sol/GatewayWalletStandIn",
+        "gatewayMinterStandInInitCode": "GatewayMinterStandIn.t.sol/GatewayMinterStandIn",
     },
 }
 

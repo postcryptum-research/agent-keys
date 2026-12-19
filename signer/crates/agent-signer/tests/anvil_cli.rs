@@ -236,6 +236,11 @@ fn http_post_with(url: &str, body: &str, headers: &str) -> String {
 /// request's body goes to `answer`, which gives the whole response, or `None`
 /// to hold the connection open and never answer.
 fn http_stub(answer: impl Fn(&str) -> Option<String> + Send + 'static) -> String {
+    http_route(move |_, body| answer(body))
+}
+
+/// The same, with the request's first line (`POST /v1/transfer HTTP/1.1`) beside its body.
+fn http_route(answer: impl Fn(&str, &str) -> Option<String> + Send + 'static) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     std::thread::spawn(move || {
@@ -245,10 +250,14 @@ fn http_stub(answer: impl Fn(&str) -> Option<String> + Send + 'static) -> String
             let mut reader = BufReader::new(stream.try_clone().unwrap());
             let mut len = 0usize;
             let mut request_line = false;
+            let mut first = String::new();
             loop {
                 let mut line = String::new();
                 if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
                     break;
+                }
+                if !request_line {
+                    first = line.trim_end().to_string();
                 }
                 request_line = true;
                 if let Some((k, v)) = line.split_once(':') {
@@ -265,7 +274,7 @@ fn http_stub(answer: impl Fn(&str) -> Option<String> + Send + 'static) -> String
             if reader.read_exact(&mut body).is_err() {
                 continue;
             }
-            match answer(&String::from_utf8_lossy(&body)) {
+            match answer(&first, &String::from_utf8_lossy(&body)) {
                 Some(reply) => {
                     let _ = stream.write_all(reply.as_bytes());
                 }
@@ -10447,4 +10456,566 @@ fn an_operation_at_a_periods_end_waits_for_the_chains_next_period() {
     assert!(status.success(), "{said}");
     assert!(mined.elapsed() < Duration::from_secs(30), "the wait ended on the chain's block, not on the CLI's limit");
     assert_eq!(chain.counter(), before + U256::from(1));
+}
+
+// ---------------------------------------------------------------- Circle's Gateway
+
+mod gateway_abi {
+    alloy::sol! {
+        struct Intent {
+            uint256 maxBlockHeight;
+            uint256 maxFee;
+            uint32 version;
+            uint32 sourceDomain;
+            uint32 destinationDomain;
+            bytes32 sourceContract;
+            bytes32 destinationContract;
+            bytes32 sourceToken;
+            bytes32 destinationToken;
+            bytes32 sourceDepositor;
+            bytes32 destinationRecipient;
+            bytes32 sourceSigner;
+            bytes32 destinationCaller;
+            uint256 value;
+            bytes32 salt;
+            uint48 vouchUntil;
+        }
+        function accept(Intent i, bytes signature) external;
+        function support(address token) external;
+        function availableBalance(address token, address depositor) external view returns (uint256);
+        function isTransferSpecHashUsed(bytes32 transferSpecHash) external view returns (bool);
+    }
+}
+
+/// `gatewayMint(bytes,bytes)` of Gateway's minter.
+const GATEWAY_MINT: &str = "0x9fb01cc5";
+/// The signing key of the stand-in's attestations: Circle's attestation signer.
+const ATTESTER_KEY: [u8; 32] = [0xa7; 32];
+
+/// An attestation of Circle's for `spec` (`Attestations.sol`): the magic, the
+/// destination's block height, the spec's length and the spec; and the
+/// attestation signer's signature over its hash, as the minter checks it.
+fn attest(magic: [u8; 4], height: u64, spec: &[u8]) -> (Vec<u8>, Vec<u8>) {
+    use alloy::signers::SignerSync;
+    let mut a = magic.to_vec();
+    a.extend_from_slice(&U256::from(height).to_be_bytes::<32>());
+    a.extend_from_slice(&u32::try_from(spec.len()).unwrap().to_be_bytes());
+    a.extend_from_slice(spec);
+    let signer = alloy::signers::local::PrivateKeySigner::from_bytes(&B256::from(ATTESTER_KEY)).unwrap();
+    let sig = signer.sign_message_sync(alloy::primitives::keccak256(&a).as_slice()).unwrap();
+    (a, sig.as_bytes().to_vec())
+}
+
+/// The spec's byte encoding (`TransferSpec.sol`) from a burn intent as Circle's API takes it.
+fn spec_of(intent: &Value) -> Vec<u8> {
+    let s = &intent["spec"];
+    let mut out = vec![0xca, 0x85, 0xde, 0xf7];
+    for k in ["version", "sourceDomain", "destinationDomain"] {
+        out.extend_from_slice(&u32::try_from(s[k].as_u64().unwrap()).unwrap().to_be_bytes());
+    }
+    for k in [
+        "sourceContract",
+        "destinationContract",
+        "sourceToken",
+        "destinationToken",
+        "sourceDepositor",
+        "destinationRecipient",
+        "sourceSigner",
+        "destinationCaller",
+    ] {
+        out.extend_from_slice(s[k].as_str().unwrap().parse::<B256>().unwrap().as_slice());
+    }
+    out.extend_from_slice(&s["value"].as_str().unwrap().parse::<U256>().unwrap().to_be_bytes::<32>());
+    out.extend_from_slice(s["salt"].as_str().unwrap().parse::<B256>().unwrap().as_slice());
+    out.extend_from_slice(&0u32.to_be_bytes());
+    out
+}
+
+/// What the stand-in of Circle's API does: honest, or one of the hostile modes.
+type Mode = Arc<std::sync::Mutex<&'static str>>;
+/// What it signed last: the attestation and its signature.
+type Attested = Arc<std::sync::Mutex<Option<(Vec<u8>, Vec<u8>)>>>;
+
+/// A stand-in of Circle's Gateway API on the local chain. `/v1/transfer` asks
+/// the account as Circle's enclave does, through the wallet stand-in's
+/// `accept` (`isValidSignature` for the intent's digest, by `eth_call`), and
+/// answers with an attestation signed by `ATTESTER_KEY`. The hostile modes:
+/// `other-recipient` and `other-amount` attest another spec than the one
+/// asked for, `set` answers a set of attestations, `refuse-once` refuses the
+/// signature once and then answers, `refuse` answers 400 for another reason,
+/// `estimate-high` estimates a fee above any cap.
+fn gateway_api(chain_url: String, wallet: String, mode: Mode, attested: Attested) -> String {
+    let reply = |status: &str, body: String| {
+        Some(format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()))
+    };
+    let transfers = std::sync::Mutex::new(Vec::<(String, String)>::new());
+    http_route(move |line, body| {
+        let path = line.split_whitespace().nth(1).unwrap_or_default().to_string();
+        let now = *mode.lock().unwrap();
+        if path == "/v1/estimate" {
+            let mut asked: Value = serde_json::from_str(body).unwrap();
+            asked[0]["maxFee"] = json!(if now == "estimate-high" { "2010001" } else { "10000" });
+            // the testnet API answers a bare list (read on 2026-12-19); its OpenAPI wraps it in `body` beside `fees`: one of each
+            if now == "estimate-high" {
+                return reply("200 OK", json!({"body": [{"burnIntent": asked[0]}], "fees": {"total": "0.01", "token": "USDC", "perIntent": []}}).to_string());
+            }
+            return reply("200 OK", json!([{"burnIntent": asked[0]}]).to_string());
+        }
+        if path == "/v1/balances" {
+            let asked: Value = serde_json::from_str(body).unwrap();
+            let source = &asked["sources"][0];
+            let balances = json!([{"domain": source["domain"], "depositor": source["depositor"], "balance": "5"}]);
+            return reply("200 OK", json!({"token": asked["token"], "balances": balances}).to_string());
+        }
+        if let Some(id) = path.strip_prefix("/v1/transfer/") {
+            let found = transfers.lock().unwrap().iter().find(|t| t.0 == id).cloned();
+            return match found {
+                Some((_, hash)) => {
+                    reply("200 OK", json!({"status": "confirmed", "burnIntents": [{"transferSpecHash": hash, "maxBlockHeight": "1", "maxFee": "1"}]}).to_string())
+                }
+                None => reply("404 Not Found", json!({"code": 404, "message": "not found"}).to_string()),
+            };
+        }
+        if path != "/v1/transfer" {
+            return reply("404 Not Found", "{}".into());
+        }
+        let asked: Value = serde_json::from_str(body).unwrap();
+        assert_eq!(asked[0]["contractSigner"], json!(true), "the request names the account as a contract signer");
+        if now == "refuse" {
+            return reply("400 Bad Request", json!({"code": 400, "message": "insufficient balance"}).to_string());
+        }
+        if now == "refuse-once" {
+            *mode.lock().unwrap() = "";
+            return reply("400 Bad Request", json!({"code": 400, "message": "invalid signature"}).to_string());
+        }
+        let b = &asked[0]["burnIntent"];
+        let s = &b["spec"];
+        let w = |k: &str| s[k].as_str().unwrap().parse::<B256>().unwrap();
+        let n = |k: &str| u32::try_from(s[k].as_u64().unwrap()).unwrap();
+        let intent = gateway_abi::Intent {
+            maxBlockHeight: b["maxBlockHeight"].as_str().unwrap().parse().unwrap(),
+            maxFee: b["maxFee"].as_str().unwrap().parse().unwrap(),
+            version: n("version"),
+            sourceDomain: n("sourceDomain"),
+            destinationDomain: n("destinationDomain"),
+            sourceContract: w("sourceContract"),
+            destinationContract: w("destinationContract"),
+            sourceToken: w("sourceToken"),
+            destinationToken: w("destinationToken"),
+            sourceDepositor: w("sourceDepositor"),
+            destinationRecipient: w("destinationRecipient"),
+            sourceSigner: w("sourceSigner"),
+            destinationCaller: w("destinationCaller"),
+            value: s["value"].as_str().unwrap().parse().unwrap(),
+            salt: w("salt"),
+            vouchUntil: alloy::primitives::aliases::U48::ZERO,
+        };
+        let signature: Bytes = asked[0]["signature"].as_str().unwrap().parse().unwrap();
+        // the enclave: the account asked once, for this intent's digest
+        let call = gateway_abi::acceptCall { i: intent, signature }.abi_encode();
+        let rpc = json!({"jsonrpc": "2.0", "id": 1, "method": "eth_call", "params": [{"to": wallet, "data": Bytes::from(call).to_string()}, "latest"]});
+        let answer: Value = serde_json::from_str(&http_post(&chain_url, &rpc.to_string())).unwrap();
+        if answer.get("error").is_some() {
+            return reply("400 Bad Request", json!({"code": 400, "message": "invalid signature"}).to_string());
+        }
+        let mut spec = spec_of(b);
+        match now {
+            "other-recipient" => spec[176..208].copy_from_slice(B256::left_padding_from(&[0xba, 0xd0]).as_slice()),
+            "other-amount" => spec[303] ^= 1,
+            _ => {}
+        }
+        let magic = if now == "set" { [0x1e, 0x12, 0xdb, 0x71] } else { [0xff, 0x6f, 0xb3, 0x34] };
+        let (a, sig) = attest(magic, 1_000_000, &spec);
+        *attested.lock().unwrap() = Some((a.clone(), sig.clone()));
+        let id = format!("00000000-0000-0000-0000-{:012x}", transfers.lock().unwrap().len());
+        transfers.lock().unwrap().push((id.clone(), alloy::primitives::keccak256(&spec).to_string()));
+        let fees = json!({"total": "0.01", "token": "USDC", "perIntent": []});
+        let attested = json!({
+            "transferId": id, "attestation": Bytes::from(a).to_string(), "signature": Bytes::from(sig).to_string(),
+            "fees": fees, "expirationBlock": "1000000",
+        });
+        reply("201 Created", attested.to_string())
+    })
+}
+
+/// Transfers at Circle's Gateway under a mandate, end to end on the local
+/// chain: the decoder of this source, stand-ins of Circle's wallet and minter
+/// (`contracts/test`) and of Circle's API. The owner installs a mandate of
+/// one Gateway venue with its allowance to the wallet; the agent deposits,
+/// transfers to the account itself (registered, charged its value and fee
+/// cap, signed, attested) and mints on the destination as its own
+/// operation. Refused before anything is signed: an unlisted recipient, a fee
+/// above the route's cap (given, or Circle's estimate), a vouching time above
+/// the venue's life, a balance in the wallet short of the transfer. Refused
+/// before a mint: an attestation of another recipient or amount, a set, one
+/// of another spec, domain or caller, an expired or used one.
+#[test]
+fn gateway_transfers_under_a_mandate() {
+    let chain = chain_or_skip!("gateway");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let policy = chain.addr("agentPolicy");
+    let until = far_future(&chain);
+    let fixture: Value = serde_json::from_str(
+        &std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/trading-code.json")).unwrap(),
+    )
+    .unwrap();
+    let deploy = |name: &str, args: Vec<u8>| {
+        let mut code = hex::decode(fixture[name].as_str().unwrap().trim_start_matches("0x")).unwrap();
+        code.extend(args);
+        chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string()
+    };
+    let word = |a: &str| a.parse::<Address>().unwrap().abi_encode();
+
+    // the policy of this source in the place of the deployed one
+    let built = deploy("agentPolicyInitCode", word(&chain.addr("safeNonceAssert")));
+    let code = chain.rpc("eth_getCode", json!([built, "latest"]));
+    chain.rpc("anvil_setCode", json!([policy, code]));
+
+    // Circle's side: the wallet here (Arc testnet's domain 26), the minter "there" (Base
+    // Sepolia's domain 6, on this same chain), its attestation signer
+    let separator: B256 = "0x23a37920eca61226c76d13c4462857a362147e4b18da665dba894fa297ae4f34".parse().unwrap();
+    let (usd, usd_there) = (deploy("mockTokenInitCode", vec![]), deploy("mockTokenInitCode", vec![]));
+    let wallet = deploy("gatewayWalletStandInInitCode", (26u32, separator).abi_encode());
+    chain.send_from(FACILITATOR, Some(&wallet), gateway_abi::supportCall { token: usd.parse().unwrap() }.abi_encode());
+    let attester = alloy::signers::local::PrivateKeySigner::from_bytes(&B256::from(ATTESTER_KEY)).unwrap().address();
+    let minter = deploy("gatewayMinterStandInInitCode", (6u32, attester).abi_encode());
+    let decoder = deploy("gatewayIntentDecoderInitCode", word(&wallet));
+    let decoder_code = chain.rpc("eth_getCode", json!([decoder, "latest"]));
+    let decoder_hash = alloy::primitives::keccak256(hex::decode(decoder_code.as_str().unwrap().trim_start_matches("0x")).unwrap());
+
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    const PERIOD: u64 = 30 * 86_400;
+    chain.to_period_start(PERIOD);
+    let listed = "0x00000000000000000000000000000000000057ed";
+    // the mandate: 4 a time, 10 a period; transfers to the account itself and to one listed
+    // recipient, at most 2.01 of fee each; the agent's own mint at the minter
+    let mandate = |name: &str, change: &dyn Fn(&mut Value)| {
+        let path = chain.config(
+            name,
+            &Cfg {
+                permission: "0x67777031",
+                allow: vec![(counter.clone(), INCREMENT), (policy.clone(), ORDER_REGISTER), (minter.clone(), GATEWAY_MINT)],
+                account: Some(account.clone()),
+                tokens: json!([{"token": usd, "maxPerOp": "4000000", "budget": "10000000", "payees": "anyone"}]),
+                ..base_cfg(&owner, &agent, &counter, until)
+            },
+        );
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        v["policy"]["period"] = json!(PERIOD);
+        let route = |recipient: &str| {
+            json!({"sourceToken": usd, "destinationDomain": 6, "destinationContract": minter, "destinationToken": usd_there, "recipient": recipient, "maxFee": "2010000"})
+        };
+        v["policy"]["venues"] = json!([{
+            "kind": "gateway", "decoder": decoder, "codeHash": decoder_hash.to_string(), "maxLife": 3600, "deposits": true,
+            "routes": [route("account"), route(listed)],
+        }]);
+        change(&mut v);
+        std::fs::write(&path, v.to_string()).unwrap();
+        path
+    };
+    let cfg = mandate("gateway.json", &|_| {});
+
+    // the terms go to the decoder's own `checkConfig`: no vouching for more than an hour
+    let long = mandate("long.json", &|v| v["policy"]["venues"][0]["maxLife"] = json!(3601));
+    let why = chain.fails(&["permission", "show", "--agent", &long]);
+    assert!(why.contains("refuses this config's terms") && why.contains("one above an hour"), "{why}");
+    // routes belong to a Gateway venue only
+    let rules = mandate("rules.json", &|v| v["policy"]["venues"][0]["kind"] = json!("rules"));
+    let why = chain.fails(&["permission", "show", "--agent", &rules]);
+    assert!(why.contains("only a venue of kind `gateway` has them"), "{why}");
+    // the deployments file's decoder is taken without its code hash, any other only with it
+    let unpinned = mandate("unpinned.json", &|v| {
+        v["policy"]["venues"][0].as_object_mut().unwrap().remove("codeHash");
+    });
+    let why = chain.fails(&["permission", "show", "--agent", &unpinned]);
+    assert!(why.contains("state its `codeHash`") && why.contains("gatewayIntentDecoder"), "{why}");
+    let dep_path = chain.dir.join("deployments.json");
+    let mut dep: Value = serde_json::from_str(&std::fs::read_to_string(&dep_path).unwrap()).unwrap();
+    dep["gatewayIntentDecoder"] = json!(decoder);
+    std::fs::write(&dep_path, dep.to_string()).unwrap();
+    chain.ok(&["permission", "show", "--agent", &unpinned]);
+
+    let acct: Address = account.parse().unwrap();
+    let (usd_a, wallet_a): (Address, Address) = (usd.parse().unwrap(), wallet.parse().unwrap());
+    let balance = |token: &str, who: Address| U256::from_be_slice(&chain.call(token, balanceOfCall { account: who }.abi_encode()));
+    let in_wallet = || U256::from_be_slice(&chain.call(&wallet, gateway_abi::availableBalanceCall { token: usd_a, depositor: acct }.abi_encode()));
+    let allowance = || U256::from_be_slice(&chain.call(&usd, trading_abi::allowanceCall { owner: acct, spender: wallet_a }.abi_encode()));
+    let spent = |n: u64| chain.ok(&["permission", "show", "--agent", &cfg]).contains(&format!("(spent {n})"));
+    chain.send_from(FACILITATOR, Some(&usd), mintCall { to: acct, amount: U256::from(100_000_000u64) }.abi_encode());
+
+    // the owner's one operation: the old permission out, this one in, the wallet's allowance given
+    chain.ok(&["permission", "rotate", "--agent", &cfg, "--old-id", "0x74657331"]);
+    assert_eq!(allowance(), U256::from(10_000_000u64), "one budget, to the wallet");
+    let shown = chain.ok(&["permission", "show", "--agent", &cfg, "--check"]);
+    assert!(shown.contains("ok venue") && !shown.contains("DIFF"), "{shown}");
+
+    let mode: Mode = Arc::new(std::sync::Mutex::new(""));
+    let attested: Attested = Arc::new(std::sync::Mutex::new(None));
+    let api = gateway_api(chain.url.clone(), wallet.clone(), mode.clone(), attested.clone());
+    let transfer = |more: &[&str]| -> Vec<String> {
+        let mut args: Vec<String> =
+            ["gateway", "transfer", "--agent", &cfg, "--api", &api, "--to-domain", "6", "--amount", "1000000"].iter().map(|s| s.to_string()).collect();
+        args.extend(more.iter().map(|s| s.to_string()));
+        args
+    };
+    let run = |args: &[String]| chain.cli(&args.iter().map(String::as_str).collect::<Vec<_>>());
+    let done = |args: &[String]| -> Value {
+        let out = run(args);
+        let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(out.status.success(), "{args:?} failed:\n{stderr}\n{stdout}");
+        serde_json::from_str(stdout.lines().find(|l| l.starts_with('{')).unwrap_or_else(|| panic!("no JSON in: {stdout}"))).unwrap()
+    };
+    let refused = |args: &[String]| -> String {
+        let out = run(args);
+        let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(!out.status.success(), "{args:?} was expected to be refused:\n{text}");
+        text
+    };
+
+    // nothing in Circle's wallet yet: refused before anything is signed
+    let why = refused(&transfer(&["--max-fee", "10000"]));
+    assert!(why.contains("`gateway deposit` first"), "{why}");
+    assert!(spent(0));
+
+    // the agent's deposit: through the decoder, uncharged, out of the owner's allowance
+    let d = done(&["gateway", "deposit", "--agent", &cfg, "5000000"].map(String::from));
+    assert_eq!(d["deposited"], "5000000");
+    assert_eq!(in_wallet(), U256::from(5_000_000u64));
+    assert_eq!(allowance(), U256::from(5_000_000u64));
+    assert!(spent(0), "a deposit is not charged");
+    // where the owner allows no deposits, the agent makes none
+    let no_deposits = mandate("no-deposits.json", &|v| v["policy"]["venues"][0]["deposits"] = json!(false));
+    let why = refused(&["gateway", "deposit", "--agent", &no_deposits, "1000000"].map(String::from));
+    assert!(why.contains("the owner allows no deposits under this mandate"), "{why}");
+
+    // a dry run: the intent and the request, nothing registered, signed or sent
+    let dry = done(&transfer(&["--max-fee", "10000", "--dry-run"]));
+    assert_eq!(dry["sent"], json!(false));
+    let request = &dry["request"][0];
+    assert_eq!(request["contractSigner"], json!(true));
+    let spec = &request["burnIntent"]["spec"];
+    let padded = |a: &str| B256::left_padding_from(a.parse::<Address>().unwrap().as_slice()).to_string();
+    assert_eq!(spec["destinationRecipient"], json!(padded(&account)), "to the account itself");
+    assert_eq!(spec["sourceDepositor"], json!(padded(&account)));
+    assert_eq!(spec["sourceSigner"], json!(padded(&account)));
+    assert_eq!(spec["destinationCaller"], json!(B256::ZERO.to_string()));
+    assert_eq!((spec["sourceDomain"].clone(), spec["destinationDomain"].clone(), spec["hookData"].clone()), (json!(26), json!(6), json!("0x")));
+    assert_eq!(request["burnIntent"]["maxFee"], "10000");
+    assert_eq!(dry["charged"], "1010000");
+    assert!(spent(0), "a dry run charges nothing");
+
+    // refused before anything is signed: an unlisted recipient, a fee above the cap (given,
+    // or Circle's estimate), a vouching time above the venue's life
+    let why = refused(&transfer(&["--max-fee", "10000", "--to", "0x0000000000000000000000000000000000000bad"]));
+    assert!(why.contains("no route of this mandate to domain 6 pays") && why.contains("Nothing was signed"), "{why}");
+    let why = refused(&transfer(&["--max-fee", "2010001"]));
+    assert!(why.contains("a fee cap of 2010001 is above the 2010000 this route allows Circle"), "{why}");
+    *mode.lock().unwrap() = "estimate-high";
+    let why = refused(&transfer(&[]));
+    assert!(why.contains("a fee cap of 2010001 is above") && why.contains("Circle's estimate"), "{why}");
+    *mode.lock().unwrap() = "";
+    let why = refused(&transfer(&["--max-fee", "10000", "--vouch-for", "3601"]));
+    assert!(why.contains("at most 3600 s"), "{why}");
+    assert!(spent(0), "nothing refused was charged");
+
+    // the transfer: Circle's estimated fee, registered and charged, vouched for, attested
+    let t = done(&transfer(&[]));
+    assert_eq!(t["charged"], "1010000");
+    assert!(spent(1_010_000));
+    let (attestation, signature, spec_hash) =
+        (t["attestation"].as_str().unwrap().to_string(), t["signature"].as_str().unwrap().to_string(), t["transferSpecHash"].as_str().unwrap().to_string());
+    // the account's signature for the registered intent again, by `order vouch`
+    let vouched = done(&["order", "vouch", "--agent", &cfg, "--order", t["order"].as_str().unwrap()].map(String::from));
+    assert_eq!(vouched["digest"], t["digest"]);
+    assert_eq!(vouched["signature"].as_str().unwrap().len(), 2 + 2 * 70, "the permission's 70 bytes");
+    // an intent never registered: the agent's key does not sign it
+    let mut other = hex::decode(t["order"].as_str().unwrap().trim_start_matches("0x")).unwrap();
+    other[14 * 32 + 31] ^= 1;
+    let why = refused(&["order", "vouch", "--agent", &cfg, "--order", &Bytes::from(other).to_string()].map(String::from));
+    assert!(why.contains("is not registered under this permission"), "{why}");
+
+    // the mint, as the agent's own operation on the destination
+    let mint = |a: &str, s: &str, h: &str| -> Vec<String> {
+        ["gateway", "mint", "--agent", &cfg, "--attestation", a, "--signature", s, "--spec-hash", h].iter().map(|s| s.to_string()).collect()
+    };
+    let m = done(&mint(&attestation, &signature, &spec_hash));
+    assert_eq!(m["value"], "1000000");
+    assert_eq!(balance(&usd_there, acct), U256::from(1_000_000u64));
+    let why = refused(&mint(&attestation, &signature, &spec_hash));
+    assert!(why.contains("is minted already"), "{why}");
+    // Circle's record of it, and the wallet's: not burned yet
+    let status = done(&["gateway", "status", "--agent", &cfg, "--api", &api, "--id", t["transferId"].as_str().unwrap()].map(String::from));
+    assert_eq!(status["circle"]["status"], "confirmed");
+    assert_eq!(status["burned"][0], json!({"transferSpecHash": spec_hash, "burnedHere": false}));
+    let b = done(&["gateway", "balance", "--agent", &cfg, "--api", &api].map(String::from));
+    assert_eq!(b["balances"][0]["inTheWallet"], "5000000");
+    assert_eq!(b["balances"][0]["circle"]["balances"][0]["domain"], json!(26));
+
+    // a hostile API: an attestation of another recipient, or another amount, or a set, is
+    // refused before a mint; the transfer stays charged, as a registered order does
+    *mode.lock().unwrap() = "other-recipient";
+    let why = refused(&transfer(&["--max-fee", "10000"]));
+    assert!(why.contains("Circle's attestation is of another transfer") && why.contains("not minted"), "{why}");
+    let ours = why.split("the one the account vouched for (spec ").nth(1).unwrap()[..66].to_string();
+    assert!(spent(2_020_000));
+    let (hostile, hostile_sig) = attested.lock().unwrap().clone().unwrap();
+    let why = refused(&mint(&Bytes::from(hostile).to_string(), &Bytes::from(hostile_sig).to_string(), &ours));
+    assert!(why.contains(&format!("not of {ours}, the transfer the account vouched for: not minted")), "{why}");
+    assert!(balance(&usd_there, "0x000000000000000000000000000000000000bad0".parse().unwrap()).is_zero());
+    *mode.lock().unwrap() = "other-amount";
+    let why = refused(&transfer(&["--max-fee", "10000"]));
+    assert!(why.contains("Circle's attestation is of another transfer"), "{why}");
+    *mode.lock().unwrap() = "set";
+    let why = refused(&transfer(&["--max-fee", "10000"]));
+    assert!(why.contains("a set of attestations"), "{why}");
+    *mode.lock().unwrap() = "refuse";
+    let why = refused(&transfer(&["--max-fee", "10000"]));
+    assert!(why.contains("booked, not delivered: Circle answered 400") && why.contains("charged to the budget until the period turns"), "{why}");
+    assert!(spent(5_050_000));
+    // Circle reads the chain late: a refusal of the signature is asked again
+    *mode.lock().unwrap() = "refuse-once";
+    let t = done(&transfer(&["--max-fee", "10000"]));
+    assert!(t["attestation"].as_str().is_some(), "{t}");
+
+    // the mint's own checks, on attestations signed by Circle's signer: of the spec asked,
+    // for this chain's domain, for a caller this account may be, before its height
+    let spec_with = |domain: u32, caller: &str, salt: u8| {
+        let mut s = spec_of(&t["intent"]);
+        s[12..16].copy_from_slice(&domain.to_be_bytes());
+        s[240..272].copy_from_slice(B256::left_padding_from(caller.parse::<Address>().unwrap().as_slice()).as_slice());
+        s[335] = salt;
+        s
+    };
+    let try_mint = |spec: &[u8], height: u64| {
+        let (a, sig) = attest([0xff, 0x6f, 0xb3, 0x34], height, spec);
+        refused(&mint(&Bytes::from(a).to_string(), &Bytes::from(sig).to_string(), &alloy::primitives::keccak256(spec).to_string()))
+    };
+    let zero = "0x0000000000000000000000000000000000000000";
+    let why = try_mint(&spec_with(7, zero, 1), 1_000_000);
+    assert!(why.contains("is of Circle's domain 6, and the transfer goes to domain 7"), "{why}");
+    let why = try_mint(&spec_with(6, "0x000000000000000000000000000000000000bEEF", 2), 1_000_000);
+    assert!(why.contains("only 0x000000000000000000000000000000000000bEEF may submit this mint"), "{why}");
+    let why = try_mint(&spec_with(6, zero, 3), 1);
+    assert!(why.contains("the attestation expired at block 1"), "{why}");
+}
+
+/// What the phone reads of a Gateway config (`owner_core::review::gateway_terms`)
+/// and what `GatewayIntentDecoder` takes are held together. 300 configs from
+/// a seed, mostly within the rules and near them (no lifetime or more than an
+/// hour, no route or seventeen, a route twice, no minter or token on the
+/// destination, a token the wallet does not take), each read by the phone
+/// and put to the decoder's `checkConfig` on a local chain:
+///
+/// - every config the decoder takes, the phone reads, as the same routes;
+/// - the phone reads none the decoder refuses, but for a token the wallet
+///   does not take, which a phone cannot see and the CLI asks the chain
+///   about before a mandate is made (`gateway_transfers_under_a_mandate`);
+/// - under each config both take, an intent along its first route at the fee
+///   cap the phone shows is judged and charged its value and that fee, and
+///   one unit more of fee is refused.
+#[test]
+fn the_phone_reads_a_gateway_config_as_the_decoder_does() {
+    use owner_core::kernel::{gateway_config, GatewayRoute};
+    use owner_core::review::gateway_terms;
+    let chain = chain_or_skip!("gateway-config");
+    let fixture: Value = serde_json::from_str(
+        &std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/trading-code.json")).unwrap(),
+    )
+    .unwrap();
+    let deploy = |name: &str, args: Vec<u8>| {
+        let mut code = hex::decode(fixture[name].as_str().unwrap().trim_start_matches("0x")).unwrap();
+        code.extend(args);
+        chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string()
+    };
+    let separator: B256 = "0x23a37920eca61226c76d13c4462857a362147e4b18da665dba894fa297ae4f34".parse().unwrap();
+    let wallet = deploy("gatewayWalletStandInInitCode", (26u32, separator).abi_encode());
+    // two tokens the wallet takes, a third it does not
+    let tokens: Vec<Address> = (1u8..=3).map(Address::repeat_byte).collect();
+    for token in &tokens[..2] {
+        chain.send_from(FACILITATOR, Some(&wallet), gateway_abi::supportCall { token: *token }.abi_encode());
+    }
+    let decoder = deploy("gatewayIntentDecoderInitCode", wallet.parse::<Address>().unwrap().abi_encode());
+    let ask = |signature: &str, args: Vec<u8>| -> Option<Vec<u8>> {
+        let mut data = alloy::primitives::keccak256(signature)[..4].to_vec();
+        data.extend(args);
+        let body = json!({"jsonrpc": "2.0", "id": 1, "method": "eth_call", "params": [{"to": decoder, "data": Bytes::from(data).to_string()}, "latest"]});
+        let v: Value = serde_json::from_str(&http_post(&chain.url, &body.to_string())).unwrap();
+        v.get("result").and_then(|r| r.as_str()).map(|r| hex::decode(r.trim_start_matches("0x")).unwrap())
+    };
+    let account: Address = "0x00000000000000000000000000000000000acc01".parse().unwrap();
+    let (minter, there, listed) = (Address::repeat_byte(0x22), Address::repeat_byte(0x71), Address::repeat_byte(0x57));
+    let word = |a: Address| B256::left_padding_from(a.as_slice());
+
+    let mut rng = Seeded(0x6761_7465_7761_7931);
+    let (mut both, mut neither, mut phone_only) = (0, 0, 0);
+    for _ in 0..300 {
+        let max_life = rng.pick(&[0u32, 1, 900, 3600, 3600, 3600, 3601, 7200]);
+        let count = match rng.below(20) {
+            0 => 0,
+            1 => 17,
+            _ => 1 + rng.below(3) as usize,
+        };
+        let mut routes: Vec<GatewayRoute> = Vec::new();
+        for _ in 0..count {
+            let r = if !routes.is_empty() && rng.one_in(10) {
+                // a route listed again, its fee cap another
+                GatewayRoute { max_fee: U256::from(rng.below(3_000_000)), ..routes[routes.len() - 1].clone() }
+            } else {
+                GatewayRoute {
+                    source_token: if rng.one_in(15) { tokens[2] } else { tokens[rng.below(2) as usize] },
+                    destination_domain: rng.pick(&[0u32, 6, 6, 26]),
+                    destination_contract: if rng.one_in(25) { Address::ZERO } else { minter },
+                    destination_token: if rng.one_in(25) { Address::ZERO } else { there },
+                    recipient: if rng.one_in(3) { listed } else { Address::ZERO },
+                    max_fee: U256::from(rng.below(3_000_000)),
+                }
+            };
+            routes.push(r);
+        }
+        let config = gateway_config(max_life, rng.one_in(2), &routes);
+        let phone = gateway_terms(&config);
+        let decoder_takes = ask("checkConfig(bytes)", (config.clone(),).abi_encode_params()).is_some();
+        match (&phone, decoder_takes) {
+            (Ok(read), true) => {
+                both += 1;
+                assert_eq!(read.routes, routes, "the phone reads the routes the decoder takes");
+                // an intent along the first route at the fee cap shown: judged, and charged value and fee
+                let r = &read.routes[0];
+                let intent = |fee: U256| gateway_abi::Intent {
+                    maxBlockHeight: U256::from(90_000_000u64),
+                    maxFee: fee,
+                    version: 1,
+                    sourceDomain: 26,
+                    destinationDomain: r.destination_domain,
+                    sourceContract: word(wallet.parse().unwrap()),
+                    destinationContract: word(r.destination_contract),
+                    sourceToken: word(r.source_token),
+                    destinationToken: word(r.destination_token),
+                    sourceDepositor: word(account),
+                    destinationRecipient: word(if r.recipient.is_zero() { account } else { r.recipient }),
+                    sourceSigner: word(account),
+                    destinationCaller: B256::ZERO,
+                    value: U256::from(1u8),
+                    salt: B256::repeat_byte(5),
+                    vouchUntil: alloy::primitives::aliases::U48::from(1_900_000_000u64),
+                };
+                let judged = ask("judge(address,bytes,bytes)", (account, config.clone(), Bytes::from(intent(r.max_fee).abi_encode())).abi_encode_params())
+                    .unwrap_or_else(|| panic!("the decoder refuses an intent at the fee cap the phone shows: {read:?}"));
+                assert_eq!(U256::from_be_slice(&judged[32..64]), r.max_fee + U256::from(1u8), "charged the value and the fee cap");
+                assert!(
+                    ask("judge(address,bytes,bytes)", (account, config.clone(), Bytes::from(intent(r.max_fee + U256::from(1u8)).abi_encode())).abi_encode_params()).is_none(),
+                    "a unit of fee above the cap the phone shows is refused"
+                );
+            }
+            (Err(why), true) => panic!("the decoder takes a config the phone does not read ({why}): {routes:?}"),
+            (Ok(_), false) => {
+                phone_only += 1;
+                assert!(routes.iter().any(|r| r.source_token == tokens[2]), "the phone reads a config the decoder refuses for another reason than the wallet's tokens: {routes:?}");
+            }
+            (Err(_), false) => neither += 1,
+        }
+    }
+    eprintln!("both {both}, the phone only (a token the wallet does not take) {phone_only}, neither {neither}");
+    assert!(both > 60 && phone_only > 5 && neither > 30, "the seed reaches each case: {both} {phone_only} {neither}");
 }

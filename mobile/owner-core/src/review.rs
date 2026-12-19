@@ -112,6 +112,11 @@ pub struct Facts {
     pub wrapped_native: Vec<Address>,
     /// The venue decoders this build can read, by address.
     pub venues: BTreeMap<Address, Venue>,
+    /// Circle's Gateway minters this build knows: a Gateway route must name one.
+    pub gateway_minters: Vec<Address>,
+    /// The chains a Gateway route may go to, by Circle's domain: a route to
+    /// a domain this build cannot name is refused.
+    pub gateway_domains: BTreeMap<u32, String>,
     /// The chain's gas token where it is not ether. `None`: ether.
     pub native: Option<Native>,
     /// The policy modules that take shape judges (#251): on their allow-lists
@@ -204,6 +209,10 @@ pub enum VenueKind {
     /// `SeaportBidDecoder`: a bid at Seaport, an amount of one token offered
     /// for one item of a collection, filled by whoever holds such an item.
     SeaportBid,
+    /// `GatewayIntentDecoder`: a transfer at Circle's Gateway, a burn intent
+    /// the account vouches for once, along a route the owner listed; and the
+    /// agent's deposit into Gateway's wallet, where the owner allows it.
+    GatewayIntent,
 }
 
 impl VenueKind {
@@ -215,6 +224,7 @@ impl VenueKind {
             VenueKind::SwapRouter02 => "swaps",
             VenueKind::CallRules => "calls",
             VenueKind::SeaportBid => "bids",
+            VenueKind::GatewayIntent => "deposits",
         }
     }
 
@@ -226,6 +236,7 @@ impl VenueKind {
             VenueKind::SwapRouter02 => "where it could swap at any price and send what it buys to anyone",
             VenueKind::CallRules => "where it could make any call, past the rule for each argument",
             VenueKind::SeaportBid => "where it could fill, validate or cancel any order",
+            VenueKind::GatewayIntent => "where it could name a delegate who spends this account's balance there outside the mandate, or move that balance",
         }
     }
 }
@@ -1771,8 +1782,9 @@ fn permission_rows(b: &mut Builder<'_>, s: usize, vdata: &[u8], acct: &EnrolledA
         }
         if let Some((_, venues)) = &trading {
             let capped: Vec<(Address, U256)> = tokens.iter().map(|t| (t.0, t.2)).collect();
+            let per_op: Vec<(Address, U256)> = tokens.iter().map(|t| (t.0, t.1)).collect();
             let listed: Vec<Address> = payees.iter().map(|p| p.0).collect();
-            venue_rows(b, s, venues, &targets, &capped, &listed)?;
+            venue_rows(b, s, venues, &targets, &capped, &per_op, &listed)?;
         }
     }
     if signer.len() < 22 {
@@ -1942,6 +1954,55 @@ pub fn seaport_terms(config: &[u8]) -> Result<SeaportTerms, String> {
         }
     }
     Ok(SeaportTerms { max_life, bids })
+}
+
+/// The terms of a `GatewayIntentDecoder` config: the transfers the agent may make.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GatewayTerms {
+    /// The longest the account vouches for one transfer, seconds.
+    pub max_life: u32,
+    /// Whether the agent may deposit a route's token into the wallet.
+    pub deposits: bool,
+    pub routes: Vec<crate::kernel::GatewayRoute>,
+}
+
+/// The longest a Gateway config may let the account vouch for a transfer:
+/// the decoder's `MAX_LIFE`, one hour.
+const GATEWAY_MAX_LIFE: u32 = 3600;
+/// The most routes a Gateway config may list: the decoder's `MAX_ROUTES`.
+const GATEWAY_MAX_ROUTES: usize = 16;
+
+/// Reads a `GatewayIntentDecoder` config, or says what is wrong with it,
+/// under the same rule as `cow_terms`: only bytes that are the one
+/// canonical encoding of what it returns, and only a config the decoder's
+/// own `checkConfig` allows as far as bytes can show (it also asks the
+/// wallet whether it takes each token, which the phone cannot see: the
+/// laptop asks the chain).
+pub fn gateway_terms(config: &[u8]) -> Result<GatewayTerms, String> {
+    type Config = (u32, bool, Vec<(Address, u32, Address, Address, Address, U256)>);
+    let (max_life, deposits, raw) = Config::abi_decode_validate(config).map_err(|e| format!("does not decode: {e}"))?;
+    if (max_life, deposits, raw.clone()).abi_encode() != config {
+        return Err("is not canonical".into());
+    }
+    if max_life == 0 || max_life > GATEWAY_MAX_LIFE {
+        return Err("lets the account vouch for a transfer for no time or for more than an hour".into());
+    }
+    if raw.is_empty() || raw.len() > GATEWAY_MAX_ROUTES {
+        return Err("lists no route or more than sixteen".into());
+    }
+    let mut routes: Vec<crate::kernel::GatewayRoute> = Vec::with_capacity(raw.len());
+    for (source_token, destination_domain, destination_contract, destination_token, recipient, max_fee) in raw {
+        if destination_contract.is_zero() || destination_token.is_zero() {
+            return Err("has a route without a minter or a token on its destination".into());
+        }
+        let route = crate::kernel::GatewayRoute { source_token, destination_domain, destination_contract, destination_token, recipient, max_fee };
+        let key = |r: &crate::kernel::GatewayRoute| (r.source_token, r.destination_domain, r.destination_contract, r.destination_token, r.recipient);
+        if routes.iter().any(|r| key(r) == key(&route)) {
+            return Err("lists a route twice".into());
+        }
+        routes.push(route);
+    }
+    Ok(GatewayTerms { max_life, deposits, routes })
 }
 
 /// The terms of a `SwapRouter02Decoder` config: the pairs alone. A swap is
@@ -2206,6 +2267,92 @@ fn seaport_rows(
     Ok(())
 }
 
+/// A venue of transfers at Circle's Gateway: each route, its recipient in
+/// bold where it is not the account, Circle's fee cap, the deposits, and
+/// what Circle's way of asking means for the owner. A route's token is one
+/// the mandate limits without a payee list, its minter one this build knows,
+/// its destination a chain this build can name, and its fee cap within the
+/// token's cap on an operation.
+fn gateway_rows(
+    b: &mut Builder<'_>,
+    s: usize,
+    venue: &Venue,
+    decoder: &Address,
+    terms: &GatewayTerms,
+    limits: &[(Address, U256, U256)],
+    listed: &[Address],
+) -> Result<(), String> {
+    b.not_withdrawn("venue decoder", *decoder)?;
+    b.row(s, "Transfers at", format!("{} (decoder {} verified in this build)", venue.name, decoder.to_checksum(None)));
+    let mut deposited: Vec<Address> = Vec::new();
+    for r in &terms.routes {
+        let Some((_, per_op, budget)) = limits.iter().find(|l| l.0 == r.source_token) else {
+            return Err(format!("the config for {} spends a token this mandate does not limit; refused", venue.name));
+        };
+        if listed.contains(&r.source_token) {
+            return Err(format!("the config for {} spends a token whose payees this mandate lists; a transfer goes where its route says; refused", venue.name));
+        }
+        if !b.facts.gateway_minters.contains(&r.destination_contract) {
+            return Err(format!(
+                "the config for {} names {} as Gateway's minter on its destination, which this build does not know; refused",
+                venue.name,
+                r.destination_contract.to_checksum(None)
+            ));
+        }
+        let Some(chain) = b.facts.gateway_domains.get(&r.destination_domain).cloned() else {
+            return Err(format!("the config for {} sends to Circle's domain {}, which this build cannot name; refused", venue.name, r.destination_domain));
+        };
+        if r.max_fee > *per_op {
+            return Err(format!(
+                "the config for {} lets Circle take more fee on one transfer than this mandate lets one operation spend of the token; refused",
+                venue.name
+            ));
+        }
+        let what = format!("{} to {chain} (Circle's domain {}), as {} there", b.name(r.source_token), r.destination_domain, r.destination_token.to_checksum(None));
+        if r.recipient.is_zero() {
+            b.row(s, "May transfer", format!("{what}, to this account's own address there"));
+            b.warnings.push(format!("a transfer to {chain} reaches this account only if the account exists there with your key as its root"));
+        } else {
+            b.bold(s, "May transfer", format!("{what}, to {}", b.name(r.recipient)));
+        }
+        b.row(s, "Circle's fee", format!("at most {} a transfer", b.token_amount(r.source_token, r.max_fee)));
+        if terms.deposits && !deposited.contains(&r.source_token) {
+            deposited.push(r.source_token);
+            b.sold.push((r.source_token, venue.spender, *budget, venue.name.clone(), venue.kind.noun()));
+        }
+    }
+    b.row(
+        s,
+        "Vouches",
+        if terms.max_life.is_multiple_of(60) {
+            format!("for a transfer at most {} minutes after it is registered", terms.max_life / 60)
+        } else {
+            format!("for a transfer at most {} seconds after it is registered", terms.max_life)
+        },
+    );
+    b.row(s, "A transfer is charged", "its amount and its fee cap when it is registered; the charge is not given back, it returns when budgets renew");
+    if terms.deposits {
+        b.row(
+            s,
+            "Deposits",
+            format!(
+                "the agent may deposit the tokens above into {}, up to the allowance below (one budget). A deposit is not charged: the funds stay this account's, held in Circle's wallet",
+                b.name(venue.place)
+            ),
+        );
+    } else {
+        b.row(s, "Deposits", "none by the agent");
+    }
+    b.bold(
+        s,
+        "Circle asks once",
+        "Circle asks this account once, when the agent asks for a transfer, and may read the chain up to 5 minutes late. A transfer Circle has accepted completes even if you revoke or pause this mandate",
+    );
+    b.bold(s, "Money in Gateway", "comes back by a Gateway transfer or by a withdrawal that waits about 7 days; the wallet is Circle's, and Circle can upgrade it");
+    b.warnings.push(format!("a transfer {} has accepted completes even if this mandate is revoked or paused", venue.name));
+    Ok(())
+}
+
 /// The venues of a trading mandate (issue #80), in the order of what can
 /// hurt most. A venue is shown only when the build knows its decoder by
 /// address and code, the laptop sent the config the mandate's hash names,
@@ -2217,6 +2364,7 @@ fn venue_rows(
     venues: &[(Address, B256, B256)],
     targets: &[Address],
     capped: &[(Address, U256)],
+    per_op: &[(Address, U256)],
     listed: &[Address],
 ) -> Result<(), String> {
     for (i, (decoder, code_hash, config_hash)) in venues.iter().enumerate() {
@@ -2258,6 +2406,16 @@ fn venue_rows(
             VenueKind::SeaportBid => {
                 let terms = seaport_terms(config).map_err(refused)?;
                 seaport_rows(b, s, &venue, decoder, &terms, capped, listed)?;
+                continue;
+            }
+            // transfers along routes, in rows of their own
+            VenueKind::GatewayIntent => {
+                let terms = gateway_terms(config).map_err(refused)?;
+                let limits: Vec<(Address, U256, U256)> = capped
+                    .iter()
+                    .map(|(token, budget)| (*token, per_op.iter().find(|p| p.0 == *token).map_or(U256::ZERO, |p| p.1), *budget))
+                    .collect();
+                gateway_rows(b, s, &venue, decoder, &terms, &limits, listed)?;
                 continue;
             }
         };
@@ -2716,6 +2874,8 @@ mod tests {
             id_policy_modules: vec![POLICY],
             wrapped_native: vec![],
             venues: BTreeMap::new(),
+            gateway_minters: vec![],
+            gateway_domains: BTreeMap::new(),
             native: None,
             shape_policy_modules: vec![],
             shape_judges: BTreeMap::new(),

@@ -7,6 +7,7 @@ use owner_core::kernel;
 mod keyfile;
 mod attestation;
 mod der;
+mod gateway;
 mod mcp;
 mod phone;
 mod possession;
@@ -171,6 +172,11 @@ enum Cmd {
         #[command(subcommand)]
         cmd: OrderCmd,
     },
+    /// Transfers at Circle's Gateway, within the mandate's routes.
+    Gateway {
+        #[command(subcommand)]
+        cmd: GatewayCmd,
+    },
     /// Demo: the agent increments the deployed counter.
     Demo {
         #[command(flatten)]
@@ -298,6 +304,131 @@ enum OrderCmd {
         /// can then never make it twice (see `op send --nonce`).
         #[arg(long)]
         nonce: Option<String>,
+    },
+    /// The account's signature for an order registered earlier (a bid at
+    /// Seaport, a Gateway intent): the decoder gives its digest, the policy
+    /// must hold it registered and not ended, and the account must vouch for
+    /// it. Prints the digest and the signature; sends nothing.
+    Vouch {
+        #[command(flatten)]
+        agent: AgentArgs,
+        /// The venue's decoder, when the config has several venues.
+        #[arg(long)]
+        venue: Option<Address>,
+        /// The order as registered, 0x hex: the bytes `orderRegister` carried.
+        #[arg(long)]
+        order: Bytes,
+    },
+}
+
+/// Circle's Gateway API, and the timeout of each request to it.
+#[derive(Args)]
+struct GatewayApi {
+    /// Circle's Gateway API (no key).
+    #[arg(long, default_value = gateway::TESTNET_API)]
+    api: String,
+    /// Seconds each request to it may take.
+    #[arg(long, default_value_t = 60, value_parser = clap::value_parser!(u64).range(1..))]
+    timeout: u64,
+}
+
+#[derive(Subcommand)]
+enum GatewayCmd {
+    /// Deposit a route's token into Circle's Gateway wallet on this chain:
+    /// one operation that registers the deposit and makes it. Not charged;
+    /// the owner's allowance to the wallet bounds it.
+    Deposit {
+        #[command(flatten)]
+        agent: AgentArgs,
+        /// The venue's decoder, when the config has several venues.
+        #[arg(long)]
+        venue: Option<Address>,
+        /// The token, when the routes spend several.
+        #[arg(long)]
+        token: Option<Address>,
+        /// Base units deposited.
+        amount: String,
+        #[arg(long)]
+        sponsored: bool,
+    },
+    /// Transfer along one of the mandate's routes: register the burn intent
+    /// (charged its amount and fee cap), sign it as the account, and ask
+    /// Circle's API for the attestation, which must carry exactly that
+    /// intent. Prints the attestation and its spec hash for `gateway mint`.
+    Transfer {
+        #[command(flatten)]
+        agent: AgentArgs,
+        #[command(flatten)]
+        circle: GatewayApi,
+        /// The venue's decoder, when the config has several venues.
+        #[arg(long)]
+        venue: Option<Address>,
+        /// The token spent here, when the routes to the domain spend several.
+        #[arg(long)]
+        token: Option<Address>,
+        /// Circle's domain of the destination (0 Sepolia, 6 Base Sepolia, 26 Arc testnet).
+        #[arg(long)]
+        to_domain: u32,
+        /// The recipient there: the account itself by default, or a route's recipient.
+        #[arg(long)]
+        to: Option<Address>,
+        /// Base units sent.
+        #[arg(long)]
+        amount: String,
+        /// The most fee Circle may take, base units, within the route's cap.
+        /// Without it, the fee of Circle's estimate.
+        #[arg(long)]
+        max_fee: Option<String>,
+        /// Seconds the account vouches for the intent, within the venue's
+        /// `maxLife`: Circle asks the account once, within them.
+        #[arg(long, default_value_t = 900)]
+        vouch_for: u32,
+        /// Build the intent and the request, ask the decoder and print them:
+        /// nothing is registered, signed or sent.
+        #[arg(long)]
+        dry_run: bool,
+        #[arg(long)]
+        sponsored: bool,
+    },
+    /// Mint on the destination what an attestation carries, as the agent's
+    /// operation there (the config is the destination's): only the
+    /// attestation of the spec hash `gateway transfer` printed.
+    Mint {
+        #[command(flatten)]
+        agent: AgentArgs,
+        /// The attestation, 0x hex.
+        #[arg(long)]
+        attestation: Bytes,
+        /// Circle's signature of it, 0x hex.
+        #[arg(long)]
+        signature: Bytes,
+        /// The transfer spec hash `gateway transfer` printed.
+        #[arg(long)]
+        spec_hash: alloy::primitives::B256,
+        #[arg(long)]
+        sponsored: bool,
+    },
+    /// The account's balance in Circle's Gateway wallet on this chain, as
+    /// the wallet holds it and as Circle's API counts it.
+    Balance {
+        #[command(flatten)]
+        agent: AgentArgs,
+        #[command(flatten)]
+        circle: GatewayApi,
+        #[arg(long)]
+        venue: Option<Address>,
+    },
+    /// Circle's record of a transfer, and whether this chain's wallet burned its intents.
+    Status {
+        #[command(flatten)]
+        agent: AgentArgs,
+        #[command(flatten)]
+        circle: GatewayApi,
+        #[arg(long)]
+        venue: Option<Address>,
+        /// The transfer's id, as `gateway transfer` printed it.
+        #[arg(long)]
+        id: String,
     },
 }
 
@@ -2227,6 +2358,60 @@ async fn run() -> Result<()> {
                     eprintln!("charged to the token's budget: {} of {}; the charge returns when the budget period turns", called.charged, called.token);
                 }
                 println!("{}", called.json());
+            }
+            OrderCmd::Vouch { agent, venue, order } => {
+                let s = session(&agent).await?;
+                let (digest, signature) = s.order_vouch(venue, order).await?;
+                println!("{}", serde_json::json!({"digest": digest.to_string(), "signature": signature.to_string()}));
+            }
+        },
+        Cmd::Gateway { cmd } => match cmd {
+            GatewayCmd::Deposit { agent, venue, token, amount, sponsored } => {
+                let s = session(&agent).await?;
+                let amount = amount.parse::<U256>().context("the amount")?;
+                let done = s.gateway_deposit(venue, token, amount, sponsored).await?;
+                eprintln!("deposited:      tx {}; not charged: the funds stay the account's, in Circle's wallet", done["tx"].as_str().unwrap_or_default());
+                eprintln!("counted:        {}", done["counted"].as_str().unwrap_or_default());
+                println!("{done}");
+            }
+            GatewayCmd::Transfer { agent, circle, venue, token, to_domain, to, amount, max_fee, vouch_for, dry_run, sponsored } => {
+                let s = session(&agent).await?;
+                let asked = gateway::TransferAsked {
+                    decoder: venue,
+                    token,
+                    to_domain,
+                    to,
+                    amount: amount.parse::<U256>().context("--amount")?,
+                    max_fee: max_fee.map(|f| f.parse::<U256>()).transpose().context("--max-fee")?,
+                    vouch_for,
+                    dry_run,
+                    sponsored,
+                };
+                let http = gateway::client(std::time::Duration::from_secs(circle.timeout))?;
+                let done = s.gateway_transfer(&http, &circle.api, &asked).await?;
+                if dry_run {
+                    eprintln!("dry run:        nothing registered, signed or sent");
+                } else {
+                    eprintln!("attested:       transfer {} (spec {}); mint it on the destination with `gateway mint`", done["transferId"], done["transferSpecHash"].as_str().unwrap_or_default());
+                    eprintln!("charged to the token's budget: the amount and the fee cap; the charge returns when the budget period turns");
+                }
+                println!("{done}");
+            }
+            GatewayCmd::Mint { agent, attestation, signature, spec_hash, sponsored } => {
+                let s = session(&agent).await?;
+                let done = s.gateway_mint(attestation, signature, spec_hash, sponsored).await?;
+                eprintln!("minted:         tx {}", done["tx"].as_str().unwrap_or_default());
+                println!("{done}");
+            }
+            GatewayCmd::Balance { agent, circle, venue } => {
+                let s = session(&agent).await?;
+                let http = gateway::client(std::time::Duration::from_secs(circle.timeout))?;
+                println!("{}", s.gateway_balance(&http, &circle.api, venue).await?);
+            }
+            GatewayCmd::Status { agent, circle, venue, id } => {
+                let s = session(&agent).await?;
+                let http = gateway::client(std::time::Duration::from_secs(circle.timeout))?;
+                println!("{}", s.gateway_status(&http, &circle.api, venue, &id).await?);
             }
         },
         Cmd::Demo { agent, sponsored } => {

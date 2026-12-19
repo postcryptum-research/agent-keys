@@ -37,6 +37,8 @@ contract GatewayWalletStandIn {
     mapping(address token => mapping(address depositor => uint256)) public availableBalance;
     mapping(address token => mapping(address depositor => mapping(address delegate => bool))) public isDelegate;
     mapping(bytes32 digest => bool) public accepted;
+    /// Blocks a withdrawal waits, Sepolia's figure: the least `maxBlockHeight` Circle's API takes is this past the head.
+    uint256 public withdrawalDelay = 50_400;
 
     constructor(uint32 domain_, bytes32 separator) {
         (domain, domainSeparator) = (domain_, separator);

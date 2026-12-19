@@ -434,6 +434,7 @@ fn place_name(kind: VenueKind, venue: &str) -> String {
         VenueKind::OneInchLimitOrder | VenueKind::SwapRouter02 => format!("{venue} router"),
         // a venue of rules is named after the one contract it is, and so is Seaport
         VenueKind::CallRules | VenueKind::SeaportBid => venue.to_string(),
+        VenueKind::GatewayIntent => format!("{venue} wallet"),
     }
 }
 
@@ -695,9 +696,23 @@ fn from_deployments(json: &str, chain_id: u64, canonical: bool) -> Facts {
         }
         f.native =
             NATIVE.iter().find(|n| n.0 == chain_id).map(|(_, symbol, token)| Native { symbol: symbol.to_string(), token: *token });
+        // Circle's Gateway: its minter, the same address on the three test networks, and the chains
+        // a route may go to (Circle's table of testnet contracts, read on 2026-12-18)
+        if GATEWAY_TESTNETS.contains(&chain_id) {
+            f.gateway_minters.push(GATEWAY_MINTER);
+            f.names.insert(GATEWAY_MINTER, "Circle Gateway minter".to_string());
+            f.gateway_domains = GATEWAY_DOMAINS.iter().map(|(d, name)| (*d, name.to_string())).collect();
+        }
     }
     f
 }
+
+/// The test networks Circle's Gateway runs on, its minter there, and the
+/// names of the chains by Circle's domain [Circle's table of testnet
+/// contracts and the minter's code, read on 2026-12-18].
+const GATEWAY_TESTNETS: [u64; 3] = [11155111, 84532, 5042002];
+const GATEWAY_MINTER: Address = address!("0022222ABE238Cc2C7Bb1f21003F0a260052475B");
+const GATEWAY_DOMAINS: [(u32, &str); 3] = [(0, "Sepolia"), (6, "Base Sepolia"), (26, "Arc testnet")];
 
 /// The keys of a deployments file the review names: `(key, display name,
 /// whether superseded instances follow as key + "V<n>")`. A key that is not
@@ -719,6 +734,7 @@ const CONTRACTS: &[(&str, &str, bool)] = &[
     // the policy's install code: the policy runs it by DELEGATECALL, nobody calls it
     ("policyInstall", "AgentPolicy install code", true),
     ("seaportBidDecoder", "Seaport bid decoder", true),
+    ("gatewayIntentDecoder", "Circle Gateway intent decoder", true),
     // a decoder of rules is one per contract, each under a key of its own
     ("callRulesAaveV3Pool", "Aave V3 pool rules decoder", false),
     ("callRulesCctpMessenger", "CCTP messenger rules decoder", false),

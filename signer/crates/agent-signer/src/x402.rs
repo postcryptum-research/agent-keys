@@ -286,7 +286,7 @@ fn now() -> u64 {
 
 /// A response's body: whole (the CLI), or at most `cap` bytes read chunk by
 /// chunk and the rest left unread (the MCP server), with whether it was cut.
-async fn body(mut resp: reqwest::Response, cap: Option<usize>) -> Result<(String, bool)> {
+pub(crate) async fn body(mut resp: reqwest::Response, cap: Option<usize>) -> Result<(String, bool)> {
     let Some(cap) = cap else { return Ok((resp.text().await?, false)) };
     let mut kept = Vec::new();
     while let Some(chunk) = resp.chunk().await? {

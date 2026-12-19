@@ -181,6 +181,29 @@ sol! {
         function balanceOf(address owner) external view returns (uint256);
     }
 
+    /// Circle's Gateway wallet on the source chain: what `gateway` reads and the deposit it makes.
+    #[sol(rpc)]
+    interface IGatewayWallet {
+        function domain() external view returns (uint32);
+        function withdrawalDelay() external view returns (uint256);
+        function availableBalance(address token, address depositor) external view returns (uint256);
+        function isTransferSpecHashUsed(bytes32 transferSpecHash) external view returns (bool);
+        function deposit(address token, uint256 value) external;
+    }
+
+    /// Circle's Gateway minter on the destination chain.
+    #[sol(rpc)]
+    interface IGatewayMinter {
+        function domain() external view returns (uint32);
+        function isTransferSpecHashUsed(bytes32 transferSpecHash) external view returns (bool);
+        function gatewayMint(bytes attestationPayload, bytes signature) external;
+    }
+
+    #[sol(rpc)]
+    interface IErc20Symbol {
+        function symbol() external view returns (string);
+    }
+
     /// The EIP-3009 side of a token (USDC FiatToken v2.2).
     #[sol(rpc)]
     interface IEip3009Token {

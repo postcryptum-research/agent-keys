@@ -206,6 +206,35 @@ pub fn seaport_config(max_life: u32, pairs: &[(Address, Address, U256, U256)]) -
     (max_life, pairs.to_vec()).abi_encode().into()
 }
 
+/// A transfer at Circle's Gateway a mandate lists (`GatewayIntentDecoder.Route`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GatewayRoute {
+    /// The token spent on this chain.
+    pub source_token: Address,
+    /// Circle's domain of the destination.
+    pub destination_domain: u32,
+    /// The Gateway minter there.
+    pub destination_contract: Address,
+    /// The token minted there.
+    pub destination_token: Address,
+    /// Who receives the mint: zero for the account itself.
+    pub recipient: Address,
+    /// The most fee one transfer may allow Circle, in the source token's units.
+    pub max_fee: U256,
+}
+
+/// A Gateway venue's config, as `GatewayIntentDecoder` reads it:
+/// `abi.encode((uint32 maxLife, bool deposits, (address sourceToken, uint32
+/// destinationDomain, address destinationContract, address destinationToken,
+/// address recipient, uint256 maxFee)[] routes))`.
+pub fn gateway_config(max_life: u32, deposits: bool, routes: &[GatewayRoute]) -> Bytes {
+    let raw: Vec<(Address, u32, Address, Address, Address, U256)> = routes
+        .iter()
+        .map(|r| (r.source_token, r.destination_domain, r.destination_contract, r.destination_token, r.recipient, r.max_fee))
+        .collect();
+    (max_life, deposits, raw).abi_encode().into()
+}
+
 /// A swap venue's config, as `SwapRouter02Decoder` reads it:
 /// `abi.encode(((address sellToken, address buyToken, uint256 minBuy,
 /// uint256 perSell)[] pairs))`: a struct of one list.
