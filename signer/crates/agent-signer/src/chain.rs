@@ -3709,11 +3709,13 @@ impl Session {
                     None => return Err(e),
                 },
             };
+            // from here the bundler has taken an operation: a failure leaves its outcome open
+            let went_out = MayBeIncluded { user_op_hash, nonce };
             if sent != user_op_hash {
-                bail!("bundler reports userOpHash {sent}, we computed {user_op_hash}");
+                return Err(anyhow!("bundler reports userOpHash {sent}, we computed {user_op_hash}").context(went_out));
             }
             eprintln!("delivery:       bundler accepted, waiting for inclusion");
-            let receipt = bundler.wait(user_op_hash, Duration::from_secs(120)).await?;
+            let receipt = bundler.wait(user_op_hash, Duration::from_secs(120)).await.context(went_out)?;
             if !receipt.success {
                 bail!(
                     "operation {user_op_hash} was included in tx {} but its execution reverted: {}",
@@ -3750,10 +3752,13 @@ impl Session {
                     };
                     bail!("EntryPoint rejected the operation: {reason}");
                 }
-                return Err(e).context("sending handleOps");
+                // the node's own answer refused it; a failure of the transport may come after it was sent
+                let answered = matches!(&e, alloy::contract::Error::TransportError(t) if t.is_error_resp());
+                let failed = anyhow::Error::from(e).context("sending handleOps");
+                return Err(if answered { failed } else { failed.context(MayBeIncluded { user_op_hash, nonce }) });
             }
         };
-        let receipt = pending.get_receipt().await?;
+        let receipt = pending.get_receipt().await.context(MayBeIncluded { user_op_hash, nonce })?;
         if !receipt.status() {
             bail!("handleOps transaction {} reverted", receipt.transaction_hash);
         }
@@ -3859,6 +3864,29 @@ pub struct Included {
     pub tx: B256,
     pub block: u64,
     pub gas_used: u64,
+}
+
+/// An operation that went out, taken by a bundler or sent in `handleOps`,
+/// whose inclusion was not seen: it may still be included. Set as the
+/// context of the error, so that a command can tell it from a failure
+/// before anything left this machine (`order::not_made`).
+#[derive(Debug, Clone, Copy)]
+pub struct MayBeIncluded {
+    pub user_op_hash: B256,
+    pub nonce: U256,
+}
+
+impl std::fmt::Display for MayBeIncluded {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "operation {} (EntryPoint nonce {:#x}) went out and was not seen included: it may still be included. \
+             Read whether it was before anything new is tried: the EntryPoint's UserOperationEvent for that hash \
+             (a bundler's eth_getUserOperationReceipt), or `permission review` for the agent's operations. \
+             A retry passes `--nonce {:#x}` (op send, op batch, order call), so that it cannot run twice",
+            self.user_op_hash, self.nonce, self.nonce
+        )
+    }
 }
 
 /// The mandate a permission was last installed with, and where: the
