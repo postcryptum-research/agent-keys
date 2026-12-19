@@ -1569,8 +1569,9 @@ Seaport: the address the owner's allowance is given to) and
 `domainSeparator`.
 
 **The constructor asks Seaport three things** [V source;
-`test_aSeparatorOfAnotherChain_orAnotherAddress`,
-`test_aKeyWithoutAConduit`, `test_aSeaportThatHashesOtherwise`]:
+`test_aSeparatorOfAnotherChain`, `test_aSeparatorOfAnotherVersion`,
+`test_aSeparatorOfAnotherAddress`, `test_aKeyWithoutAConduit`,
+`test_aSeaportThatHashesOtherwise`]:
 
 - its domain separator (`information()`), which must be the one of the
   name `Seaport`, Seaport's own version, this chain and Seaport's address,
