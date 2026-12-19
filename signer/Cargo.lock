@@ -3496,7 +3496,7 @@ checksum = "7c87def4c32ab89d880effc9e097653c8da5d6ef28e6b539d313baaacfbafcbe"
 
 [[package]]
 name = "owner-core"
-version = "0.3.17"
+version = "0.3.18"
 dependencies = [
  "alloy-primitives",
  "alloy-sol-types",

@@ -10,6 +10,7 @@
   "demoCounter": "0x29da894F3E456CAC92b3EC76710524E74411E99f",
   "entryPoint": "0x0000000071727De22E5E9d8BAf0edAc6f37da032",
   "evmVersion": "cancun",
+  "gatewayIntentDecoder": "0x2404898Ca32b6c05EB3F0f33cA6a034F69661099",
   "kernel": "0xd6CEDDe84be40893d153Be9d467CD6aD37875b28",
   "kernelFactory": "0x2577507b78c2008Ff367261CB6285d44ba5eF2E9",
   "kernelFactoryStaker": "0x59BFDaFF5Ee421a89a03fc2Ffa8A227c47f54710",

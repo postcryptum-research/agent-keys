@@ -24,6 +24,7 @@
   "demoCounterV1": "0xD2Adc331B867435b82Ceba1D4f7f715eeF9FdbC1",
   "entryPoint": "0x0000000071727De22E5E9d8BAf0edAc6f37da032",
   "evmVersion": "cancun",
+  "gatewayIntentDecoder": "0x2404898Ca32b6c05EB3F0f33cA6a034F69661099",
   "kernel": "0xd6CEDDe84be40893d153Be9d467CD6aD37875b28",
   "kernelFactory": "0x2577507b78c2008Ff367261CB6285d44ba5eF2E9",
   "kernelFactoryStaker": "0xd703aaE79538628d27099B8c4f621bE4CCd142d5",

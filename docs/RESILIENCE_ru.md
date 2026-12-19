@@ -363,7 +363,7 @@ https://man.archlinux.org/man/extra/tpm2-tools/tpm2_clearcontrol.1.en].
     `withdraw(token)`, когда пройдёт задержка кошелька, около семи дней;
     обе — root-операции владельца (`op send --root`) [V `Withdrawals.sol`
     Gateway; задержка прочитана в трёх тестовых сетях 2026-12-19,
-    [`CIRCLE.md`](CIRCLE.md#being-built)].
+    [`CIRCLE.md`](CIRCLE.md#gateway-from-base-sepolia-into-arc-testnet-2026-12-19)].
 
 ### 2.2 Потерян owner-ключ, агент работает
 

@@ -307,18 +307,24 @@ none of the three files has a `withdrawn` key]
 | `CallRulesDecoder` for Aave V3's pool | [`0x14b82e2cBF35926B6221d008e5A89DB1BD5D4887`](https://sepolia.basescan.org/address/0x14b82e2cBF35926B6221d008e5A89DB1BD5D4887) | holds each argument of a call at the pool to the owner's rule (`callRulesAaveV3Pool` in the file) |
 | `CallRulesDecoder` for CCTP's messenger | [`0xC5135aC6A911B692173F2626dD57ff1D80d16F62`](https://sepolia.basescan.org/address/0xC5135aC6A911B692173F2626dD57ff1D80d16F62) | the same for Circle's `TokenMessengerV2` (`callRulesCctpMessenger` in the file) |
 | `SeaportBidDecoder` | [`0x713165a6157a4B2952A775A9D1C9948D9a703128`](https://sepolia.basescan.org/address/0x713165a6157a4B2952A775A9D1C9948D9a703128) | reads a bid for an NFT at Seaport for the policy; a mandate of bids is made and revoked by the CLI and shown by the phone (core 0.3.12 on); no tool of ours builds a bid ([#322](https://github.com/postcryptum-research/agent-keys/issues/322)) |
+| `GatewayIntentDecoder` | [`0x2404898Ca32b6c05EB3F0f33cA6a034F69661099`](https://sepolia.basescan.org/address/0x2404898Ca32b6c05EB3F0f33cA6a034F69661099) | judges a transfer at Circle's Gateway (a burn intent of the account) and a deposit into its wallet for the policy (`gatewayIntentDecoder` in the file); the phone shows its mandates from core 0.3.18 on |
 | `WhitelistPaymaster` | [`0x657792557C1D40f2Da031FD7aB277078D2c0a4cb`](https://sepolia.basescan.org/address/0x657792557C1D40f2Da031FD7aB277078D2c0a4cb) | a gas sponsor with a budget per account; owner [`0x52370eE170c0E2767B32687166791973a0dE7966`](https://sepolia.basescan.org/address/0x52370eE170c0E2767B32687166791973a0dE7966) |
 | `DemoCounter` | [`0x29da894F3E456CAC92b3EC76710524E74411E99f`](https://sepolia.basescan.org/address/0x29da894F3E456CAC92b3EC76710524E74411E99f) | a demo target, with no rights over anything |
 
 As commit `a6315cf4c74c4d297c589c1c4ceb3a4ce9e37495` builds them, every contract
 at `VERSION` 0.1.0, deployed with `contracts/script/Deploy.s.sol` and
 `REDEPLOY=true`, and the two decoders of rules with
-`contracts/script/DeployCallRules.s.sol`.
+`contracts/script/DeployCallRules.s.sol`. `GatewayIntentDecoder` is
+not in that commit: it is the build of
+`3630cd648b3997e4dd52773f757c4cb44c30619f`, the merge of #518, deployed
+with `contracts/script/Deploy.s.sol` without `REDEPLOY`, which found every
+other contract recorded and deployed nothing else.
 
 Deployed by `0x52370eE170c0E2767B32687166791973a0dE7966`, each through the
-CREATE2 deployer, every transaction successful: `AgentPolicy` (and with it
-`PolicyInstall`) on 2026-12-18, `SafeShapes` on 2026-11-28, the five venue
-decoders on 2026-11-27, the rest on 2026-11-25.
+CREATE2 deployer, every transaction successful: `GatewayIntentDecoder` on
+2026-12-19, `AgentPolicy` (and with it `PolicyInstall`) on 2026-12-18,
+`SafeShapes` on 2026-11-28, the five venue decoders on 2026-11-27, the
+rest on 2026-11-25.
 
 | Contract | Built from | Transaction |
 |---|---|---|
@@ -336,6 +342,7 @@ decoders on 2026-11-27, the rest on 2026-11-25.
 | `CallRulesDecoder` for Aave V3's pool | `b11adb7` | [`0xfebd467d74a117af218586b2b3a8ad2d0a109763486879d6042e742f10906320`](https://sepolia.basescan.org/tx/0xfebd467d74a117af218586b2b3a8ad2d0a109763486879d6042e742f10906320) |
 | `CallRulesDecoder` for CCTP's messenger | `b11adb7` | [`0x117b3c7a5b47c05bda5cca9ab15a7a4d29c35597bd849c5d31544140b1f3f687`](https://sepolia.basescan.org/tx/0x117b3c7a5b47c05bda5cca9ab15a7a4d29c35597bd849c5d31544140b1f3f687) |
 | `SeaportBidDecoder` | `b11adb7` | [`0x081120f1da1344640157c28b2bc823e584512400dc89bb4b19adeafa8fe15553`](https://sepolia.basescan.org/tx/0x081120f1da1344640157c28b2bc823e584512400dc89bb4b19adeafa8fe15553) |
+| `GatewayIntentDecoder` | `3630cd6` | [`0x0f9590a658e1310470f2b228d737f7c20a74e6db596987d4bc8036fdb11c4fbd`](https://sepolia.basescan.org/tx/0x0f9590a658e1310470f2b228d737f7c20a74e6db596987d4bc8036fdb11c4fbd) |
 
 [V] **The policy and its judge,** read on each of the three chains (the
 policy and its install code on 2026-12-18, `SafeShapes` on 2026-11-28):
@@ -385,6 +392,31 @@ rules for Aave's pool
 `0x9573c5a426dc99b7897b4ea34e3657bf513e1efd8af85cde845c3bbd4325bf26`, the
 rules for CCTP's messenger
 `0x225c3d4bd0bd706e394b6341124c19430e7e5ee807bd249e1687664a89aef79b`.
+
+[V] **The Gateway intent decoder.** Read from the chain on 2026-12-19:
+its transaction is in block 73778070, of 2026-12-19 10:51:22 UTC, sent by
+the gas wallet to the CREATE2 deployer, and used 1,257,806 gas of a limit
+of 1,664,139 (the chain's estimate, as the script took it); the receipt is
+successful. The code at the address is 5,463 bytes with the keccak hash
+`0x4377ac63cec36dd886588beee0a02e3614e9651a5816516128913df2df27ffee`, the
+hash a rehearsal of the same deployment on a fork of this chain had that
+day, and the hash the phone's build names for it from core 0.3.18 on.
+`venue()` and `spender()` answer Circle's Gateway wallet
+`0x0077777d7EBA4688BDeF3E311b846F25870A19B9`, `domain()` 6 (Circle's
+domain of this chain, an immutable), `VERSION()` 0.1.0, `MAX_LIFE()` 3600,
+`DOMAIN_SEPARATOR()` Gateway's
+`0x23a37920eca61226c76d13c4462857a362147e4b18da665dba894fa297ae4f34`, and
+`checkConfig` takes the config of the mandate the live probe ran under
+(one route: USDC into Arc testnet, Circle's domain 26, at Gateway's minter,
+to the account itself, at most 2.01 USDC of fee; an hour; deposits),
+whose hash is
+`0xf68baedf65a85b3b0ab0c31797d4bff76342ae582a28f421effdc041887e7253`
+([`CIRCLE.md`](CIRCLE.md#gateway-from-base-sepolia-into-arc-testnet-2026-12-19)).
+The contract sources of `3630cd648b3997e4dd52773f757c4cb44c30619f` are
+those of `bea2be51ba5be70d5e212ff704bc81d0b5d5fed4`, the master this record
+was written on [V `git diff` of `contracts/src`, `contracts/script`,
+`contracts/lib`, `foundry.toml` and `remappings.txt` between the two:
+none]. No source was submitted to the explorer with it.
 
 [V] **Sources on the explorer.** Since 2026-11-27 the explorer shows
 verified source for the instances of that day and of 2026-11-25 (its
@@ -509,6 +541,7 @@ refused as a target (#149), and then:
 | Aave V3's pool | [`0x8bAB6d1b75f19e9eD9fCe8b9BD338844fF79aE27`](https://sepolia.basescan.org/address/0x8bAB6d1b75f19e9eD9fCe8b9BD338844fF79aE27) | Aave; it takes what is supplied itself [V as above] |
 | CCTP's `TokenMessengerV2` | [`0x8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA`](https://sepolia.basescan.org/address/0x8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA) | Circle; it takes the USDC it burns itself [V as above] |
 | Seaport 1.6 | [`0x0000000000000068F116a894984e2DB1123eB395`](https://sepolia.basescan.org/address/0x0000000000000068F116a894984e2DB1123eB395) | the marketplace protocol; a bid's tokens are taken by the conduit [`0x1E0049783F008A0085193E00003D00cd54003c71`](https://sepolia.basescan.org/address/0x1E0049783F008A0085193E00003D00cd54003c71) (OpenSea's) [V the decoder's `venue()` and `spender()`, 2026-11-27] |
+| Circle's Gateway wallet | [`0x0077777d7EBA4688BDeF3E311b846F25870A19B9`](https://sepolia.basescan.org/address/0x0077777d7EBA4688BDeF3E311b846F25870A19B9) | Circle; it takes a deposit itself, and Circle burns there, on its own signature, what it has attested [V the decoder's `venue()` and `spender()`, and Circle's burn of the probe's transfer, 2026-12-19] |
 
 ## Sepolia (chain 11155111)
 
@@ -713,6 +746,7 @@ chains, at the same addresses. The tables are written from
 | `SafeShapes` | [`0xd1c99a6756b691F606a7B97AEF4f1cc8A4d700Ad`](https://explorer.testnet.arc.io/address/0xd1c99a6756b691F606a7B97AEF4f1cc8A4d700Ad) | the shape judge for Safes; a mandate pins it by address and code hash |
 | `CallRulesDecoder` for CCTP's messenger | [`0xC5135aC6A911B692173F2626dD57ff1D80d16F62`](https://explorer.testnet.arc.io/address/0xC5135aC6A911B692173F2626dD57ff1D80d16F62) | holds each argument of a call at Circle's `TokenMessengerV2` to the owner's rule (`callRulesCctpMessenger` in the file) |
 | `CallRulesDecoder` for USYC's Teller | [`0x98E846cf22F0Cbe3485C633e44f0A04d67CC1438`](https://explorer.testnet.arc.io/address/0x98E846cf22F0Cbe3485C633e44f0A04d67CC1438) | the same for the Teller where USYC is bought and sold (`callRulesUsycTeller` in the file) |
+| `GatewayIntentDecoder` | [`0x2404898Ca32b6c05EB3F0f33cA6a034F69661099`](https://explorer.testnet.arc.io/address/0x2404898Ca32b6c05EB3F0f33cA6a034F69661099) | judges a transfer at Circle's Gateway (a burn intent of the account) and a deposit into its wallet for the policy (`gatewayIntentDecoder` in the file); the phone shows its mandates from core 0.3.18 on |
 | `SafeNonceAssert` | [`0x29f600cBcdC5221a63bD5c88F4a75E20c5CBe219`](https://explorer.testnet.arc.io/address/0x29f600cBcdC5221a63bD5c88F4a75E20c5CBe219) | the replay guard of an agent's Safe transaction |
 | `WhitelistPaymaster` | [`0x657792557C1D40f2Da031FD7aB277078D2c0a4cb`](https://explorer.testnet.arc.io/address/0x657792557C1D40f2Da031FD7aB277078D2c0a4cb) | a gas sponsor with a budget per account; owner [`0x52370eE170c0E2767B32687166791973a0dE7966`](https://explorer.testnet.arc.io/address/0x52370eE170c0E2767B32687166791973a0dE7966) |
 | `DemoCounter` | [`0x29da894F3E456CAC92b3EC76710524E74411E99f`](https://explorer.testnet.arc.io/address/0x29da894F3E456CAC92b3EC76710524E74411E99f) | a demo target, with no rights over anything |
@@ -724,7 +758,10 @@ decoders of rules with `contracts/script/DeployCallRules.s.sol`, by
 deployer, every transaction successful: `AgentPolicy` (and with it
 `PolicyInstall`) on 2026-12-18 from that commit, `SafeShapes` on 2026-11-28
 from `0359e51a09c18f1e93902587fc8373c4350668da`, the decoder for USYC's
-Teller on 2026-12-19 from `8a55776138ee75169d5d2335f7ec1dec4dac60da`, the
+Teller on 2026-12-19 from `8a55776138ee75169d5d2335f7ec1dec4dac60da`,
+`GatewayIntentDecoder` on 2026-12-19 from
+`3630cd648b3997e4dd52773f757c4cb44c30619f` (with `Deploy.s.sol`, which
+found every other contract recorded and deployed nothing else), the
 others on 2026-11-27 from `b11adb7cf2dcb2660b4c93c81c62f8945e246706`.
 `CallRulesDecoder.sol` is the same source at the three commits.
 
@@ -737,6 +774,7 @@ others on 2026-11-27 from `b11adb7cf2dcb2660b4c93c81c62f8945e246706`.
 | `P256Signer` | [`0xf3306255854ee15e4b8aa0eaacebde088974ed35d377cfff53362ac1935648cd`](https://explorer.testnet.arc.io/tx/0xf3306255854ee15e4b8aa0eaacebde088974ed35d377cfff53362ac1935648cd) |
 | `CallRulesDecoder` for CCTP's messenger | [`0xc6dd90aa8fe64fa33d098f62ba6ec678bf6260f7389f290a6a32e92a887c4879`](https://explorer.testnet.arc.io/tx/0xc6dd90aa8fe64fa33d098f62ba6ec678bf6260f7389f290a6a32e92a887c4879) |
 | `CallRulesDecoder` for USYC's Teller | [`0xe59bb93e9ebf26e9b7ff0d78fd8df16b39fd35e9830286218411d05d65863310`](https://explorer.testnet.arc.io/tx/0xe59bb93e9ebf26e9b7ff0d78fd8df16b39fd35e9830286218411d05d65863310) |
+| `GatewayIntentDecoder` | [`0xccfdf6813da72c5ccbe6d97e3b3703671720d75735186afe1fc3db8211b8f396`](https://explorer.testnet.arc.io/tx/0xccfdf6813da72c5ccbe6d97e3b3703671720d75735186afe1fc3db8211b8f396) |
 | `SafeNonceAssert` | [`0xec36e3e72fca5defac613370ed621c26a8f5bf21965917d6adce746e033c436a`](https://explorer.testnet.arc.io/tx/0xec36e3e72fca5defac613370ed621c26a8f5bf21965917d6adce746e033c436a) |
 | `WhitelistPaymaster` | [`0x9c6f164af34b4b04eea3ed7b7ddf8297abda12b6e948d642a5df10f637faefcc`](https://explorer.testnet.arc.io/tx/0x9c6f164af34b4b04eea3ed7b7ddf8297abda12b6e948d642a5df10f637faefcc) |
 | `DemoCounter` | [`0xa680890f1d76a45303e96a390c6c59ec88ca934348f09fc8e7aaff53e512d6bd`](https://explorer.testnet.arc.io/tx/0xa680890f1d76a45303e96a390c6c59ec88ca934348f09fc8e7aaff53e512d6bd) |
@@ -764,11 +802,33 @@ this chain had it; `venue()` and `spender()` answer the Teller,
 `0xb284ecdf09af85e9b532e1fb278f8cb0c4044c50ae674b0a376ca7f3bac314d4`). No
 source was submitted to the explorer with it.
 
+[V] **The Gateway intent decoder.** Read from the chain on 2026-12-19:
+its transaction is in block 78139490, of 2026-12-19 10:54:28 UTC, sent by
+the gas wallet to the CREATE2 deployer, and used 1,257,806 gas of a limit
+of 1,664,139 (the chain's estimate, as the script took it); the receipt is
+successful. The address is the one on Base Sepolia, since the creation code
+and its argument, Circle's Gateway wallet, are the same. The code is 5,463
+bytes with the keccak hash
+`0x448d9a0e21013426322fbc6f370705c15c9174e2950b92a767f32e9b45d5f457`, the
+hash a rehearsal on a fork of this chain had that day and the one the
+phone's build names from core 0.3.18 on; it differs from Base Sepolia's
+code in two bytes, the wallet's Circle domain (26 here, 6 there) in its two
+places. `venue()` and `spender()` answer the wallet
+`0x0077777d7EBA4688BDeF3E311b846F25870A19B9`, `domain()` 26, `VERSION()`
+0.1.0, `MAX_LIFE()` 3600, `DOMAIN_SEPARATOR()`
+`0x23a37920eca61226c76d13c4462857a362147e4b18da665dba894fa297ae4f34`, and
+`checkConfig` takes the probe's route the other way (USDC into Base
+Sepolia, Circle's domain 6, at Gateway's minter, to the account itself, at
+most 2.01 USDC of fee; an hour; deposits), whose hash is
+`0x72b8ece56898136475b29bb759311aab8299cdd33aba526d75fccb1dbe6c4fa5`. No
+source was submitted to the explorer with it.
+
 **No trading venue is decoded here.** [V, read on 2026-11-27] CoW's
 settlement and 1inch's router have no code at their addresses on this
 chain, so the deploy script deployed no decoder for them. Seaport is
 there; the conduit the bid decoder is built for is not, so that decoder
-was not deployed either.
+was not deployed either. The deploy script's one venue decoder here is
+Circle's Gateway's, above, since 2026-12-19.
 
 **The gas token is USDC, and it has two forms over one balance.** [V, read
 on 2026-11-27] As the native token it has 18 decimals: value sent and gas
@@ -822,6 +882,8 @@ any of them.
 | CCTP's `TokenMessengerV2`: the venue and the spender of its decoder of rules | [`0x8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA`](https://explorer.testnet.arc.io/address/0x8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA) |
 | USYC's Teller: the venue and the spender of its decoder of rules | [`0x9fdF14c5B14173D74C08Af27AebFf39240dC105A`](https://explorer.testnet.arc.io/address/0x9fdF14c5B14173D74C08Af27AebFf39240dC105A) |
 | USYC, the share the Teller mints and burns | [`0xe9185F0c5F296Ed1797AaE4238D26CCaBEadb86C`](https://explorer.testnet.arc.io/address/0xe9185F0c5F296Ed1797AaE4238D26CCaBEadb86C) |
+| Circle's Gateway wallet: the venue and the spender of its decoder | [`0x0077777d7EBA4688BDeF3E311b846F25870A19B9`](https://explorer.testnet.arc.io/address/0x0077777d7EBA4688BDeF3E311b846F25870A19B9) |
+| Circle's Gateway minter: where the agent mints what Circle attested (`gatewayMint`) | [`0x0022222ABE238Cc2C7Bb1f21003F0a260052475B`](https://explorer.testnet.arc.io/address/0x0022222ABE238Cc2C7Bb1f21003F0a260052475B) |
 
 [V, read on 2026-11-27, 2026-12-17 and 2026-12-18] The factory ZeroDev put in
 front of Kernel's is **not staked**
