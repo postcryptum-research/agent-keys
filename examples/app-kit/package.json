@@ -4,6 +4,9 @@
   "type": "module",
   "description": "Circle's App Kit bridging USDC through a hardware-signed ERC-4337 agent account under the owner's mandate (agent-keys)",
   "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "bridge": "tsx src/bridge.ts",
     "test": "tsx --test test/*.test.ts",

@@ -135,6 +135,10 @@ under the owner's root; [`docs/CIRCLE.md`](../../docs/CIRCLE.md) says why.
 
 ## Run
 
+Node 22 or later (`engines` in `package.json`). On Node 20 the tests fail: it reads `--env-file`
+past `--` in the stand-in CLI's command line, and the kit's read of the token through the stand-in RPC
+then fails with `INPUT_UNSUPPORTED_TOKEN`.
+
 ```sh
 cd signer && cargo build --release -p agent-signer --features secure-enclave && cd -   # the backend that holds the agent's key
 cd examples/app-kit && npm ci --ignore-scripts
