@@ -6,6 +6,8 @@ import {Deploy} from "../script/Deploy.s.sol";
 import {AgentPolicy} from "../src/AgentPolicy.sol";
 import {deployPolicy} from "./PolicyParts.sol";
 import {IAgentPolicy} from "../src/policy/IAgentPolicy.sol";
+import {PolicyInstall} from "../src/policy/PolicyInstall.sol";
+import {PolicyViews} from "../src/policy/PolicyViews.sol";
 import {SafeNonceAssert} from "../src/SafeNonceAssert.sol";
 import {GatewayIntentDecoder} from "../src/venues/GatewayIntentDecoder.sol";
 
@@ -39,15 +41,97 @@ contract DeployScriptTest is Test {
     }
 
     /// The install code is recorded for a policy that has one, and not for a
-    /// recorded policy from before the division (#251), whose `INSTALL` reverts.
+    /// recorded policy from before the division (#251), whose `INSTALL` reverts;
+    /// the view code likewise, which the instances on the test networks lack.
     function test_theInstallCodeIsReadOnlyFromAPolicyThatHasIt() public {
         address nonceAssert = address(new SafeNonceAssert());
         IAgentPolicy policy = deployPolicy(nonceAssert);
         assertEq(script.installOf(address(policy)), policy.INSTALL());
         assertTrue(policy.INSTALL() != address(0));
+        assertEq(script.viewsOf(address(policy)), policy.VIEWS());
+        assertTrue(policy.VIEWS() != address(0));
         // code without `INSTALL`, as an earlier, whole policy is
         assertEq(script.installOf(nonceAssert), address(0));
         assertEq(script.installOf(makeAddr("nothing here")), address(0));
+        // a policy from before the division answers neither
+        vm.etch(address(0xDE9107ED), vm.parseBytes(vm.readFile(WHOLE_POLICY)));
+        assertEq(script.installOf(address(0xDE9107ED)), address(0));
+        assertEq(script.viewsOf(address(0xDE9107ED)), address(0));
+        // a policy of the kind the test networks run, which created its install
+        // code, answers `INSTALL` and not `VIEWS`
+        bytes memory creation =
+            abi.encodePacked(vm.parseBytes(vm.readFile(POLICY_BEFORE_VIEWS)), abi.encode(nonceAssert));
+        address before;
+        assembly {
+            before := create(0, add(creation, 0x20), mload(creation))
+        }
+        assertTrue(script.installOf(before) != address(0));
+        assertEq(script.viewsOf(before), address(0));
+    }
+
+    /// The runtime code of the policy deployed to Base Sepolia on 2026-11-27,
+    /// a whole one, before the division.
+    string internal constant WHOLE_POLICY =
+        "test/vectors/agent-policy-84532-0xdA16ba0d5C8aC6D5599A444c1e1e3bCD6c97c0C6.hex";
+    /// The creation code of the policy as commit
+    /// `39b936962895995936d4bf9e7963c3692041c213` builds it: it creates its
+    /// install code and answers its views itself.
+    string internal constant POLICY_BEFORE_VIEWS =
+        "test/vectors/agent-policy-39b936962895995936d4bf9e7963c3692041c213-initcode.hex";
+
+    /// The canonical CREATE2 deployer's runtime code, where a test chain lacks it.
+    bytes internal constant CREATE2_DEPLOYER_CODE =
+        hex"7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe03601600081602082378035828234f58015156039578182fd5b8082525050506014600cf3";
+
+    /// The policy and its parts as the script deploys them: `PolicyInstall`,
+    /// then `PolicyViews`, then `AgentPolicy`, each at the CREATE2 address of
+    /// its creation code through the canonical deployer (salt 0), the
+    /// policy's with the parts' addresses and this build's code hashes for
+    /// them. The policy names its parts and answers a view and its own
+    /// functions at its address. Deployed before its parts, the policy is
+    /// refused: its constructor finds no code where they go.
+    function test_thePolicyIsDeployedAfterItsPartsAtTheirAddresses() public {
+        address deployer = 0x4e59b44847b379578588920cA78FbF26c0B4956C;
+        if (deployer.code.length == 0) vm.etch(deployer, CREATE2_DEPLOYER_CODE);
+        address nonceAssert = address(new SafeNonceAssert());
+        address install = vm.computeCreate2Address(0, keccak256(type(PolicyInstall).creationCode));
+        address views = vm.computeCreate2Address(0, keccak256(type(PolicyViews).creationCode));
+        bytes memory creation = script.policyCreationCode(nonceAssert, install, views);
+        address policy = vm.computeCreate2Address(0, keccak256(creation));
+        assertEq(
+            creation,
+            abi.encodePacked(
+                type(AgentPolicy).creationCode,
+                abi.encode(
+                    nonceAssert,
+                    install,
+                    keccak256(type(PolicyInstall).runtimeCode),
+                    views,
+                    keccak256(type(PolicyViews).runtimeCode)
+                )
+            )
+        );
+
+        // the policy first: its parts have no code yet, and its creation fails
+        (bool ok, bytes memory ret) = deployer.call(abi.encodePacked(bytes32(0), creation));
+        assertTrue(!ok || ret.length != 20, "the policy was created before its parts");
+        assertEq(policy.code.length, 0);
+
+        (address i, address v, address p) = script.deployPolicyAndParts(nonceAssert);
+        assertEq(i, install, "PolicyInstall");
+        assertEq(v, views, "PolicyViews");
+        assertEq(p, policy, "AgentPolicy");
+        assertEq(install.codehash, keccak256(type(PolicyInstall).runtimeCode));
+        assertEq(views.codehash, keccak256(type(PolicyViews).runtimeCode));
+        assertEq(IAgentPolicy(policy).INSTALL(), install);
+        assertEq(IAgentPolicy(policy).VIEWS(), views);
+        assertEq(IAgentPolicy(policy).NONCE_ASSERT(), nonceAssert);
+        // a view, through the fallback, and the policy's own answer
+        assertEq(IAgentPolicy(policy).usedIds(address(this)), 0);
+        assertFalse(IAgentPolicy(policy).isInitialized(address(this)));
+        // a second run finds all three where they are
+        (i, v, p) = script.deployPolicyAndParts(nonceAssert);
+        assertEq(abi.encode(i, v, p), abi.encode(install, views, policy));
     }
 
     /// The bid decoder is deployed where Seaport is, with the conduit its orders name.
