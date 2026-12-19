@@ -294,14 +294,28 @@ impl Chain {
     /// The same, with more arguments for anvil (`--prune-history`, for a node
     /// that keeps only recent state).
     fn start_with(test: &str, more: &[&str]) -> Option<Chain> {
+        Self::start_from("anvil", test, more)
+    }
+
+    /// The same, with the anvil binary named: a stand-in in the test of #525.
+    fn start_from(bin: &str, test: &str, more: &[&str]) -> Option<Chain> {
         let port = free_port();
+        let code: Value = serde_json::from_str(
+            &std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/chain-code.json")).unwrap(),
+        )
+        .unwrap();
         // Base has the RIP-7212 P-256 precompile; give anvil the same, so P-256
         // costs what it costs there (~3.5k gas, not the Solidity verifier's
         // ~300k). Older anvils call it --odyssey, newer ones ship it with Osaka;
         // a plain anvil still works through the VERIFIER in the fixture.
+        // A set is kept when the port answers and left when the process exits,
+        // however long either takes: anvil 1.11.0 rejects --odyssey, on a cold
+        // start later than any fixed wait (#525).
+        let started = Instant::now();
+        let mut ended = Vec::new();
         let mut anvil = None;
-        for extra in [&["--odyssey"][..], &["--hardfork", "osaka"][..], &[][..]] {
-            let mut child = Command::new("anvil")
+        'sets: for extra in [&["--odyssey"][..], &["--hardfork", "osaka"][..], &[][..]] {
+            let mut child = Command::new(bin)
                 .args(["--port", &port.to_string(), "--silent"])
                 .args(extra)
                 .args(more)
@@ -309,26 +323,29 @@ impl Chain {
                 .stderr(Stdio::null())
                 .spawn()
                 .ok()?;
-            std::thread::sleep(Duration::from_millis(300));
-            if child.try_wait().ok().flatten().is_none() {
-                anvil = Some(child);
-                break;
+            loop {
+                if TcpStream::connect(format!("127.0.0.1:{port}")).is_ok() {
+                    anvil = Some(child);
+                    break 'sets;
+                }
+                if let Ok(Some(status)) = child.try_wait() {
+                    ended.push(format!("{extra:?}: {status}"));
+                    break;
+                }
+                if started.elapsed() > Duration::from_secs(20) {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    ended.push(format!("{extra:?}: no port in 20 s, killed"));
+                    break 'sets;
+                }
+                std::thread::sleep(Duration::from_millis(50));
             }
         }
-        let anvil = anvil?;
+        let Some(anvil) = anvil else { panic!("anvil did not start: {}", ended.join("; ")) };
         let dir = std::env::temp_dir().join(format!("agent-signer-it-{test}-{}-{port}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let code: Value = serde_json::from_str(
-            &std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/chain-code.json")).unwrap(),
-        )
-        .unwrap();
         let pruned = more.contains(&"--prune-history");
         let chain = Chain { anvil, url: format!("http://127.0.0.1:{port}"), dir, code, test: test.to_string(), pruned };
-        let started = Instant::now();
-        while TcpStream::connect(format!("127.0.0.1:{port}")).is_err() {
-            assert!(started.elapsed() < Duration::from_secs(20), "anvil did not start");
-            std::thread::sleep(Duration::from_millis(100));
-        }
+        std::fs::create_dir_all(&chain.dir).unwrap();
         chain.install();
         Some(chain)
     }
@@ -649,6 +666,23 @@ fn far_future(chain: &Chain) -> u64 {
 }
 
 // ---------------------------------------------------------------- tests
+
+/// anvil 1.11.0 rejects `--odyssey`, and on a cold start says so later than the 300 ms the
+/// harness once waited: it kept the dying process and waited for a port that never opened (#525).
+/// The stand-in says so after 500 ms and runs the anvil on PATH otherwise; the chain starts on the
+/// next set. It is named to this chain alone, so the tests beside it keep their anvil.
+#[cfg(unix)]
+#[test]
+fn a_late_refusal_of_odyssey_moves_on_to_the_next_set() {
+    if Command::new("anvil").arg("--version").output().is_err() {
+        eprintln!("skipping: anvil (Foundry) is not on PATH");
+        return;
+    }
+    let stand_in = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/anvil-late-odyssey.sh");
+    let chain = Chain::start_from(stand_in, "late-odyssey", &[]).expect("the stand-in runs");
+    assert_eq!(chain.rpc("eth_chainId", json!([])), "0x7a69");
+    assert_eq!(chain.counter(), U256::ZERO, "the fixture is installed");
+}
 
 /// After a revoke there is nothing to rotate: the CLI says so before the owner signs and names
 /// `permission add`, which installs the same id again for a new agent key (docs/FAQ.md, "My
