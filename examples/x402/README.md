@@ -19,7 +19,8 @@ cd examples/x402
 npm install
 PAY_TO=0x<your address> npm run server
 
-# 2. the owner installs a mandate that may pay x402 (once)
+# 2. the owner installs a mandate that may pay x402 (once); the token's
+#    "payees" in the config lists the sellers it may pay: put PAY_TO there
 cd signer
 agent-signer permission add --agent agent.x402.base-sepolia.json --env-file ../../.env
 
@@ -31,6 +32,11 @@ python3 scripts/testnet_usdc.py --to 0x<account> --eth 0.0005
 agent-signer x402 fetch --agent agent.x402.base-sepolia.json --env-file ../../.env \
     http://localhost:4021/quote
 ```
+
+A seller the mandate does not list is not paid: `x402 fetch` passes over
+its option and names the owner's command that adds it, `agent-signer
+permission rotate --agent agent.x402.base-sepolia.json --old-id 0x78347031
+--add-payee <token> <seller>` ([`docs/AGENT_CONFIG.md`](../../docs/AGENT_CONFIG.md#who-a-token-may-be-paid-to)).
 
 `x402 fetch` prints the progress on stderr and the paid response on stdout
 (a real run on Base Sepolia, 2026-10-21, agent key in TROPIC01):

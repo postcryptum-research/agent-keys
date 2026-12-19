@@ -19,6 +19,7 @@ const POLICY: Address = address!("4000000000000000000000000000000000000004");
 const SIGNER: Address = address!("5000000000000000000000000000000000000005");
 const USD: Address = address!("7000000000000000000000000000000000000007");
 const PAYEE: Address = address!("000000000000000000000000000000000000bEEF");
+const OTHER: Address = address!("3000000000000000000000000000000000000003");
 const NOW: u64 = 1_800_000_000;
 const CLAUSE: &str = "The payee list for that token holds its transfers, approvals and x402 payments only: the gas is paid from the same balance to whoever bundles the operation, within the native budget above, and no payee list holds that";
 
@@ -45,10 +46,14 @@ fn arc() -> Facts {
     }
 }
 
+/// `transfer` of USD with its payee list; without a list, no function of it,
+/// paid to nobody (#514), and a call of another contract.
 fn params(payees: Vec<(Address, Vec<Address>)>) -> PolicyParams {
+    let (target, selector) = if payees.is_empty() { (OTHER, [0xd0, 0x9d, 0xe0, 0x8a]) } else { (USD, [0xa9, 0x05, 0x9c, 0xbb]) };
+    let (targets, selectors) = (vec![target], vec![FixedBytes::from(selector)]);
     PolicyParams {
-        targets: vec![USD],
-        selectors: vec![FixedBytes::from([0xa9, 0x05, 0x9c, 0xbb])],
+        targets,
+        selectors,
         max_value_per_op: 10u128.pow(17),
         budget: 10u128.pow(18),
         valid_until: NOW + 30 * 86_400,

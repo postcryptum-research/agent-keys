@@ -325,6 +325,20 @@ with this build or a later one
 
 No run of this build is recorded here yet.
 
+## A token paid to a list or to nobody (version 0.4.17, core 0.3.19)
+
+A token is paid to a list of addresses or to nobody (#514). The core
+refuses an install whose token has no payee list beside a `transfer` or
+`transferFrom` of it on the allow-list, or beside x402 payments in it: the
+agent would pick who is paid. The refusal names the function or the x402
+payment and the token. A token without a list that the agent can neither
+transfer nor pay x402 in, a venue's token, reads "none — paid to nobody",
+with what an approval of it reaches where the mandate lists one. An
+earlier build showed the refused mandates with a "Token payee: anyone"
+row ([`docs/AGENT_CONFIG.md`](../../docs/AGENT_CONFIG.md#who-a-token-may-be-paid-to)).
+
+No run of this build is recorded here yet.
+
 ## A chain whose gas token is not ether (version 0.4.7)
 
 The core this app is built on knows Arc testnet (chain 5042002), where the

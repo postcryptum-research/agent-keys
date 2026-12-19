@@ -24,6 +24,7 @@ const SIGNER: Address = address!("5000000000000000000000000000000000000005");
 const USD: Address = address!("7000000000000000000000000000000000000007");
 const WETH: Address = address!("8000000000000000000000000000000000000008");
 const POOL: Address = address!("9000000000000000000000000000000000000009");
+const PAYEE: Address = address!("000000000000000000000000000000000000bEEF");
 const NOW: u64 = 1_800_000_000;
 const KNOWN_CODE: B256 = B256::repeat_byte(0xc0);
 const INCREMENT: [u8; 4] = [0xd0, 0x9d, 0xe0, 0x8a];
@@ -62,7 +63,7 @@ fn facts() -> Facts {
     }
 }
 
-/// Value to the counter, USDC's `transfer` and an id's `transfer`: 0.1 ETH,
+/// Value to the counter, USDC's `transfer` to its one payee and an id's `transfer`: 0.1 ETH,
 /// 10 USDC and 8 of the id a day, for 30 days from `NOW`.
 fn params() -> PolicyParams {
     PolicyParams {
@@ -73,7 +74,7 @@ fn params() -> PolicyParams {
         valid_until: NOW + 30 * 86_400,
         tokens: vec![(USD, 1_000_000, 10_000_000, B256::ZERO)],
         valid_after: 0,
-        payees: vec![],
+        payees: vec![(USD, vec![PAYEE])],
     }
 }
 

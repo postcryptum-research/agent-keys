@@ -40,7 +40,7 @@
         "maxPerOp": "100000",
         "budget": "1000000",
         "x402": true,
-        "payees": "anyone"
+        "payees": ["0xDf52800CfeBc64951816F958c4E12fD68E4dCC22"]
       }
     ]
   }

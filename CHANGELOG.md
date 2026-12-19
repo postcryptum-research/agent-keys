@@ -71,6 +71,26 @@ next release is prepared, from
   may still be included, with its user operation hash, its nonce, how to
   read whether it was, and the `--nonce` a retry passes; `order call` and
   `order swap` said "not made" there, as before a refusal.
+- `agent-signer`: a mandate cannot say "pay anyone" (#514). A token's
+  `payees` is a list or `"none"`, paid to nobody, which a venue may charge
+  and the agent can neither transfer nor pay x402 in; the CLI refuses
+  `"none"` beside a `transfer` or `transferFrom` of the token on the
+  allow-list or `"x402": true`. `permission add`, `permission rotate` and
+  an account's first operation refuse `"anyone"`, which they installed
+  before as an open list, and a token without `payees`, now with a message
+  that names the token, the two forms and how a mandate installed open is
+  closed, and that does not offer `"anyone"`. Such a
+  mandate keeps working on chain until it is rotated, and `permission
+  show` names it `OPEN`. `permission rotate --add-payee <token> <address>`
+  rotates in place to the config with that address on the token's list
+  and writes it; `x402 fetch` and `pay_x402` name the seller off the list
+  and that command for an option they pass over. `permission review
+  --close-payees` closes an open list to `"none"` where the agent paid
+  nobody, and `--out` refuses a config with an open list without it.
+- `owner app`: the review refuses an install whose token has no payee list
+  beside a `transfer` or `transferFrom` of it or x402 in it, and shows a
+  token without a list as "none — paid to nobody" (core 0.3.19, apps
+  0.4.17).
 
 ## 0.1.0-pre.4, 2026-12-18
 

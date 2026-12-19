@@ -29,6 +29,7 @@ const VALIDATION_TYPE_PERMISSION: u8 = 0x02;
 const SELECTOR_INCREMENT: [u8; 4] = [0xd0, 0x9d, 0xe0, 0x8a];
 const SELECTOR_ERC20_TRANSFER: [u8; 4] = [0xa9, 0x05, 0x9c, 0xbb];
 const SELECTOR_ERC20_APPROVE: [u8; 4] = [0x09, 0x5e, 0xa7, 0xb3];
+const SELECTOR_ERC20_TRANSFER_FROM: [u8; 4] = [0x23, 0xb8, 0x72, 0xdd];
 /// `deposit()` and `withdraw(uint256)` of wrapped ether (WETH9).
 const SELECTOR_WETH_DEPOSIT: [u8; 4] = [0xd0, 0xe3, 0x0d, 0xb0];
 const SELECTOR_WETH_WITHDRAW: [u8; 4] = [0x2e, 0x1a, 0x7d, 0x4d];
@@ -1679,6 +1680,10 @@ fn permission_rows(b: &mut Builder<'_>, s: usize, vdata: &[u8], acct: &EnrolledA
         }
         b.row(s, "Valid from", if after == 0 { "now".to_string() } else { format!("{} UTC ({after})", utc(after)) });
         b.row(s, "Valid until", format!("{} UTC ({until})", utc(until)));
+        // `transfer` or `transferFrom` of a token on the allow-list: the agent names the recipient (#514)
+        let transfer_of = |token: Address| {
+            targets.iter().zip(&selectors).find(|(t, s)| **t == token && [SELECTOR_ERC20_TRANSFER, SELECTOR_ERC20_TRANSFER_FROM].contains(&s.0)).map(|(_, s)| s.0)
+        };
         for (token, max, budget, domain) in &tokens {
             let known = b.facts.tokens.get(token);
             let caps = match known {
@@ -1714,32 +1719,45 @@ fn permission_rows(b: &mut Builder<'_>, s: usize, vdata: &[u8], acct: &EnrolledA
                         b.row(s, "Token payee", format!("{}: only to {}", b.name(*token), b.name(*payee)));
                     }
                 }
-                // No payee list (#214). What the agent can make a recipient depends on
-                // what the mandate gives it for this token.
-                // A function of the token is on the allow-list: the agent calls it
-                // with the recipient or the spender it chooses.
-                None if targets.contains(token) => {
-                    b.row(s, "Token payee", format!("{}: anyone — the agent picks the recipient and the spender", b.name(*token)))
+                // No payee list (#214). An open list, under which the agent picks who
+                // is paid, is refused (#514): a mandate names its payees, or pays the
+                // token to nobody. `transfer` or `transferFrom` of the token on the
+                // allow-list is called with the recipient the agent chooses.
+                None if transfer_of(*token).is_some() => {
+                    return Err(format!(
+                        "this mandate lets the agent call {} on {} without a payee list: the agent would pick who gets it; a mandate names the token's payees, or pays it to nobody; refused",
+                        selector_name(transfer_of(*token).unwrap_or_default()),
+                        b.name(*token)
+                    ));
                 }
                 // No function of the token, but a signing domain: the agent signs an
-                // x402 payment to an address it chooses, and without a list the
+                // x402 payment to the seller the server names, and without a list the
                 // policy binds no recipient for it.
-                None if !domain.is_zero() => b.row(
+                None if !domain.is_zero() => {
+                    return Err(format!(
+                        "this mandate lets the agent pay x402 in {} without a payee list: the agent would pay any seller a server names; a mandate lists the sellers; refused",
+                        b.name(*token)
+                    ));
+                }
+                // Neither, with the token's `approve` or `increaseAllowance`: "none". The
+                // agent names no recipient; an allowance it gives is withdrawn in the same
+                // operation, so only what that operation calls can take the token.
+                None if targets.contains(token) => b.row(
                     s,
                     "Token payee",
                     format!(
-                        "{}: anyone, by x402 payment — the agent picks who is paid; the mandate lists no function of this token, so it cannot transfer or approve it by a call",
+                        "{}: none — paid to nobody: the mandate lists no transfer of this token and no x402 payment in it. The agent may approve it to a spender for one operation only, withdrawn in that operation, so that only what the operation calls can take it, within the cap",
                         b.name(*token)
                     ),
                 ),
-                // Neither: the agent has no recipient to pick. The cap then bounds
-                // what a registered order takes, and an order pays only the account,
-                // through the spender the owner approved.
+                // Neither: "none", paid to nobody. The agent has no recipient to pick:
+                // the cap bounds what a venue takes, and an order pays only the
+                // account, through the spender the owner approved.
                 None => b.row(
                     s,
                     "Token payee",
                     format!(
-                        "{}: none — the mandate lists no function of this token and no x402 payment in it: the agent cannot transfer or approve it, and the cap bounds what its registered orders take",
+                        "{}: none — paid to nobody: the mandate lists no function of this token and no x402 payment in it, so the agent cannot transfer or approve it, and the cap bounds what a venue takes",
                         b.name(*token)
                     ),
                 ),
@@ -3015,15 +3033,16 @@ mod tests {
         let mut arc = trading_facts();
         arc.native = Some(Native { symbol: "USDC".into(), token: USD });
         arc.face_policy_modules.push(POLICY);
+        // a token the agent transfers has a payee list (#514)
         let mk = |targets: Vec<Address>, selector: [u8; 4], tokens: Vec<(Address, u128, u128, B256)>| kernel::PolicyParams {
             selectors: vec![FixedBytes::from(selector); targets.len()],
+            payees: tokens.iter().filter(|t| targets.contains(&t.0)).map(|t| (t.0, vec![COUNTER])).collect(),
             targets,
             max_value_per_op: 10u128.pow(17),
             budget: 10u128.pow(18),
             valid_until: NOW + 30 * 86_400,
             tokens,
             valid_after: 0,
-            payees: vec![],
         };
         let params = mk(vec![USD], SELECTOR_ERC20_TRANSFER, vec![(USD, 1_000_000, 10_000_000, B256::ZERO)]);
         let refused = |r: &Review, why: &str| assert!(matches!(&r.verdict, Verdict::Refuse(m) if m.contains(why)), "{why}: {:?}", r.verdict);
@@ -4326,7 +4345,7 @@ mod tests {
             budget: 10u128.pow(18),
             valid_until: NOW + 86_400,
             tokens: vec![(TOKEN, 5, 50, B256::repeat_byte(1))],
-            valid_after: 0, payees: vec![],
+            valid_after: 0, payees: vec![(TOKEN, vec![RECOVERY])],
         };
         let perm = FixedBytes::from([0x74, 0x65, 0x73, 0x31]);
         let pdata = kernel::permission_data(POLICY, &params, SIGNER, &key(2));
@@ -4345,9 +4364,9 @@ mod tests {
         assert!(t.contains("x402 payments allowed"), "{t}");
         assert!(t.contains("Allow permission 0x74657331 to call: execute"), "{t}");
         assert!(!r.needs_second_confirmation(), "{t}");
-        // No payee list (#214). What the row says depends on what the mandate
-        // gives the agent for this token: a function of it, x402 payments in
-        // it, or neither.
+        // No payee list (#214). What the review does depends on what the mandate
+        // gives the agent for this token: a function of it or x402 payments in
+        // it, refused as an open list (#514), or neither, "none".
         let payee_row = |targets: Vec<Address>, domain: B256| {
             let p = kernel::PolicyParams {
                 // one function for each target: the counter's increment(), the token's transfer
@@ -4368,23 +4387,27 @@ mod tests {
             o.gas_fees = kernel::pack_gas(1, 1);
             let r = open(&o);
             let t = r.text();
-            assert_eq!(r.verdict, Verdict::Sign, "{t}");
-            let rows: Vec<&str> = t.lines().filter(|l| l.contains("Token payee: ")).collect();
-            assert_eq!(rows.len(), 1, "{t}");
-            rows[0].to_string()
+            match r.verdict {
+                Verdict::Refuse(why) => Err(why),
+                _ => {
+                    let rows: Vec<&str> = t.lines().filter(|l| l.contains("Token payee: ")).collect();
+                    assert_eq!(rows.len(), 1, "{t}");
+                    Ok(rows[0].to_string())
+                }
+            }
         };
         let x402 = B256::repeat_byte(1);
-        // x402 payments in the token and no function of it: the agent signs a
-        // payment to whom it chooses, and the screen must not say "none"
-        let row = payee_row(vec![COUNTER], x402);
-        assert!(row.contains("anyone, by x402 payment — the agent picks who is paid"), "{row}");
+        // x402 payments in the token and no function of it: the agent would pay
+        // any seller, refused
+        let why = payee_row(vec![COUNTER], x402).unwrap_err();
+        assert!(why.contains("pay x402 in") && why.contains("without a payee list"), "{why}");
         // neither a function of the token nor x402: no recipient for the agent to pick
-        let row = payee_row(vec![COUNTER], B256::ZERO);
-        assert!(row.contains("none — the mandate lists no function of this token") && !row.contains("anyone"), "{row}");
-        // a function of the token on the allow-list, with x402 or without: the agent picks
+        let row = payee_row(vec![COUNTER], B256::ZERO).unwrap();
+        assert!(row.contains("none — paid to nobody") && !row.contains("anyone"), "{row}");
+        // a function of the token on the allow-list, with x402 or without: the agent would pick, refused
         for domain in [x402, B256::ZERO] {
-            let row = payee_row(vec![COUNTER, TOKEN], domain);
-            assert!(row.contains("anyone — the agent picks the recipient and the spender"), "{row}");
+            let why = payee_row(vec![COUNTER, TOKEN], domain).unwrap_err();
+            assert!(why.contains("call transfer (0xa9059cbb)") && why.contains("without a payee list"), "{why}");
         }
 
         // the same mandate with a payee list for its token
@@ -4433,8 +4456,13 @@ mod tests {
                 let r = install(&with(other), &facts());
                 assert!(matches!(r.verdict, Verdict::Refuse(ref m) if m.contains("past its limits")), "{}", r.text());
             }
+            // `transfer` with a payee list; without one it is an open list (#514)
             let r = install(&with([0xa9, 0x05, 0x9c, 0xbb]), &facts());
-            assert_eq!(r.verdict, Verdict::Sign, "{}", r.text());
+            if payees.is_empty() {
+                assert!(matches!(r.verdict, Verdict::Refuse(ref m) if m.contains("without a payee list")), "{}", r.text());
+            } else {
+                assert_eq!(r.verdict, Verdict::Sign, "{}", r.text());
+            }
         }
         // Permit2 as a target, whatever the function
         let permit2 = kernel::PolicyParams {
@@ -4702,7 +4730,8 @@ mod tests {
             let perm = FixedBytes::from([0x74, 0x65, 0x73, 0x31]);
             let params = kernel::PolicyParams {
                 targets: vec![COUNTER], selectors: vec![FixedBytes::from(SELECTOR_INCREMENT)], max_value_per_op: 1000,
-                budget: 10u128.pow(18), valid_until: NOW + 86_400, tokens: vec![(SIGNER, 5, 50, B256::repeat_byte(1))], valid_after: 0, payees: vec![],
+                budget: 10u128.pow(18), valid_until: NOW + 86_400, tokens: vec![(SIGNER, 5, 50, B256::repeat_byte(1))], valid_after: 0,
+                payees: vec![(SIGNER, vec![PAYMASTER])],
             };
             let mut transfer = SELECTOR_ERC20_TRANSFER.to_vec();
             transfer.extend_from_slice(&[0u8; 12]);
@@ -4950,7 +4979,7 @@ mod tests {
                 budget: 0,
                 valid_until: NOW + 10,
                 tokens: vec![(token, 20_000_000, 100_000_000, token_domain)],
-                valid_after: 0, payees: vec![],
+                valid_after: 0, payees: vec![(token, vec![PAYMASTER])],
             };
             let pdata = kernel::permission_data(POLICY, &params, SIGNER, &key(2));
             open_f(kernel::execute_calldata(me, U256::ZERO, &kernel::install_permission_calldata(FixedBytes::from([1, 2, 3, 4]), pdata, 1)))
@@ -5390,7 +5419,7 @@ mod tests {
             budget: 0,
             valid_until: NOW + 10,
             tokens: vec![(usdc, 20_000_000, 100_000_000, f.tokens[&usdc].domain)],
-            valid_after: 0, payees: vec![],
+            valid_after: 0, payees: vec![(usdc, vec![Address::repeat_byte(0x77)])],
         };
         let pdata = kernel::permission_data(policy, &params, signer, &key(2));
         let mut o = op(kernel::execute_calldata(me, U256::ZERO, &kernel::install_permission_calldata(FixedBytes::from([1, 2, 3, 4]), pdata, 1)));

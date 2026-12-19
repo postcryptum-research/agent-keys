@@ -1013,6 +1013,59 @@ that a route's account exists on the destination with the owner's root
 (#283) is not made by the CLI. The period's margin (an intent ends 15
 minutes before the period) runs in the test only far from a period's end.
 
+### Who a token may be paid to (#514)
+
+A token's `payees` are a list or `"none"`, and no new mandate says "pay
+anyone" ([`AGENT_CONFIG.md`](AGENT_CONFIG.md#who-a-token-may-be-paid-to)).
+No contract changed: `"none"` is the policy's token without a payee list.
+Four tests of the CLI's local-chain suite hold the rules:
+`agent_lifecycle` (the refusals of `"anyone"` and of a token without
+`payees`, at an install and a rotation, with the message),
+`a_token_paid_to_nobody_is_moved_by_no_call_of_the_agents` (`"none"`
+beside a transfer, a `transferFrom` and x402 refused, beside an approval
+taken, and installed: the agent's transfer of the token and its x402
+registration in it refused by the policy), `x402_pays_the_option_chosen_with_the_request_asked`
+(a seller off the list passed over by `x402 fetch` and `pay_x402` with
+the owner's command, `--add-payee` and the seller then paid), and
+`a_review_narrows_a_mandate_to_what_the_agent_did` (a mandate installed
+open by a root operation the test builds, since the CLI installs none so:
+`permission show` names it, `--close-payees` closes it, the CLI rotates to
+the result). The phone's are `mobile/owner-core/tests/payees.rs`. Each
+rule was broken once, alone, on 2026-12-19 (UTC), and a test failed each
+time [V]:
+
+| The rule, broken | Where | Caught by |
+|---|---|---|
+| `"anyone"` installed | `agent.rs` | `agent_lifecycle` |
+| a token without `payees` installed | `agent.rs` | `agent_lifecycle` |
+| `"none"` installed beside a `transfer` or `transferFrom` of the token | `agent.rs` | `agent_lifecycle`, `a_token_paid_to_nobody_is_moved_by_no_call_of_the_agents` |
+| `"none"` installed beside x402 in the token | `agent.rs` | `a_token_paid_to_nobody_is_moved_by_no_call_of_the_agents` |
+| `"none"` refused beside an approval, too | `agent.rs` | `a_token_paid_to_nobody_is_moved_by_no_call_of_the_agents`, `a_review_narrows_a_mandate_to_what_the_agent_did` |
+| a seller off the list passed over without the owner's command | `x402.rs` | `x402_pays_the_option_chosen_with_the_request_asked` |
+| `permission show` names no token installed open | `chain.rs` | `a_review_narrows_a_mandate_to_what_the_agent_did` |
+| `permission show --installed` names none | `chain.rs` | `a_review_narrows_a_mandate_to_what_the_agent_did` |
+| an approval read as a transfer by `permission show` and `permission review` | `chain.rs` | `a_review_narrows_a_mandate_to_what_the_agent_did` |
+| `--add-payee` writes no config after the rotation | `main.rs` | `x402_pays_the_option_chosen_with_the_request_asked` |
+| `--add-payee` does not carry the counts | `main.rs` | `x402_pays_the_option_chosen_with_the_request_asked` |
+| `--add-payee` takes a token paid to nobody | `agent.rs` | `a_token_paid_to_nobody_is_moved_by_no_call_of_the_agents` |
+| `--add-payee` takes a token the mandate does not limit | `agent.rs` | `x402_pays_the_option_chosen_with_the_request_asked` |
+| `--close-payees` closes a token the agent only approved to its spenders | `review.rs` | `a_review_narrows_a_mandate_to_what_the_agent_did` |
+| `--close-payees` leaves a token without `payees` open | `review.rs` | `a_review_narrows_a_mandate_to_what_the_agent_did` |
+| `--out` writes a proposal with an open list without `--close-payees` | `review.rs` | `a_review_narrows_a_mandate_to_what_the_agent_did` |
+| the phone shows a token without a list beside its `transfer` or `transferFrom` | `owner-core/src/review.rs` | `an_open_list_beside_a_transfer_of_the_token_is_refused` |
+| the phone shows a token without a list beside x402 in it | `owner-core/src/review.rs` | `an_open_list_beside_x402_is_refused` |
+| the phone refuses an approval without a list as a transfer | `owner-core/src/review.rs` | `a_token_nothing_reaches_reads_as_paid_to_nobody` |
+| the phone does not say "paid to nobody" | `owner-core/src/review.rs` | `a_token_nothing_reaches_reads_as_paid_to_nobody` |
+
+The MCP tool's answer is the error of the code `x402 fetch` runs, held by
+the same test; the break of the message is caught there for both. The
+policy's side, that a token without a list is reached by no call of the
+agent's but a transfer listed on it, and by no x402 registration without
+its domain, is the contracts' own (`test_payees_*`, the x402 tests) and the
+installed run above; the phone's review against the policy's install,
+open lists among the reasons it refuses more, is in
+[the section below](#the-phones-review-against-the-policys-install).
+
 ### Fuzzing
 
 Coverage-guided fuzzing with `cargo-fuzz` (libFuzzer, a nightly toolchain)
@@ -1171,11 +1224,14 @@ same bytes; Kernel's `installValidations` is not run here.
   data (the fourteen-word form, with the native token's ERC-20 face, the
   review refuses on the local chain, whose gas token is ether and has no
   face; its install is held by `test_face_*` and the CLI's
-  `the_native_face_counts_as_native_value`): a normal run of 400 has 62 mandates shown and installed, 8 of them
-  in the ten-word form, 10 in the eleven-word one and 5 in the
-  twelve-word one, and a run of 2,000 has 32 in the twelve-word form [V
-  the runs of 2026-11-28]; a venue it does not reach, since the local
-  chain has none. The twelve-word form comes from a seed of its own, one
+  `the_native_face_counts_as_native_value`): a normal run of 400 has 65 mandates shown and installed, 14 of them
+  in the ten-word form, 15 in the eleven-word one and 4 in the
+  twelve-word one, and a run of 2,000 has 342, 41 in the twelve-word form [V
+  the runs of 2026-12-19]; a venue it does not reach, since the local
+  chain has none. Since #514 a token without a payee list beside a
+  transfer of it or x402 in it gets a list seven times in eight, from a
+  seed of its own: the review refuses the open list, and without the
+  steer the share shown and installed fell to 33 of 400. The twelve-word form comes from a seed of its own, one
   mandate in six: a Safe's transaction, perhaps its batch, and the shape
   judge mostly as pinned, now and then the form without a judge, a judge
   the build does not know, other code, the judge twice, or a shorter form
@@ -1184,18 +1240,22 @@ same bytes; Kernel's `installValidations` is not run here.
   reads the eleven-word form's last word and its array by hand, so one
   such mandate in six is damaged there: the word replaced by another
   array's offset, or the count of limits one more or one less.
-- The review refuses a mandate the policy installs for one reason only:
+- The review refuses a mandate the policy installs for two reasons only:
   bytes the policy decodes although they are not the one encoding of
-  their values. Any other reason fails the test, so a review that refuses
-  too much is caught as well.
+  their values, and an open payee list, a token without a list beside a
+  `transfer` or `transferFrom` of it or x402 in it, which the policy still
+  installs for the mandates installed so before #514 and the review
+  refuses since (7 of the 15 such mandates in a run of 400, 24 of 53 in
+  one of 2,000). Any other reason fails the test, so a review that
+  refuses too much is caught as well.
 - The generator reaches all three outcomes, or the test fails: at least a
   seventh shown and installed, a fifth refused by both, one in a hundred
   installed and not shown. The first floor guards the generator and not
-  the rule: every mandate is compared whatever the share. Runs give 18.8
-  to 20.0 percent shown and installed (75 of 400, 3,990 of 20,000), so a
-  floor of a sixth (16.7 percent) left about two points and one of a
-  seventh (14.3) leaves room for a seed's luck while a generator that stops producing
-  installable mandates still fails.
+  the rule: every mandate is compared whatever the share. Runs gave 18.8
+  to 20.0 percent shown and installed before #514 (75 of 400, 3,990 of
+  20,000) and give 16.3 and 17.1 since (65 of 400, 342 of 2,000), so a
+  floor of a seventh (14.3) leaves room for a seed's luck while a
+  generator that stops producing installable mandates still fails.
 
 **That it bites.** Sixteen rules were broken in the review's reader one at
 a time: fourteen refusals (the account or its EntryPoint as a target; the

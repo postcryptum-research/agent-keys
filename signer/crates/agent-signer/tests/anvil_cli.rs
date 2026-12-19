@@ -837,27 +837,44 @@ fn agent_lifecycle() {
     // an install before the blocks looked at is not found, and nothing is listed as if it were whole
     let unread = chain.fails(&["permission", "show", "--agent", &listed, "--installed", "--from-block", "4000000000"]);
     assert!(unread.contains("no install of the permission 0x6c697374") && unread.contains("--from-block") && !unread.contains("installed:"), "{unread}");
-    // a token with limits and no word on who may be paid: the config loads
-    // (status and revoke still work from it), but no mandate is installed
-    let silent = chain.config(
-        "silent.json",
-        &Cfg {
-            owner: &owner, agent: &agent, permission: "0x73696c65", allow: vec![(counter.clone(), "0xa9059cbb")],
-            account: Some(account.clone()), recovery: None, valid_after: 0, valid_until: until,
-            tokens: json!([{"token": counter, "maxPerOp": "1", "budget": "2"}]),
-        },
-    );
+    // a token with limits and no word on who may be paid, or the word "anyone" (#514): the config
+    // loads (status and revoke still work from it), but no mandate is installed, and the refusal
+    // names the token, its two forms and how a mandate installed open is closed
+    let payees_as = |name: &str, permission: &str, payees: Option<Value>| {
+        let mut token = json!({"token": counter, "maxPerOp": "1", "budget": "2"});
+        if let Some(p) = payees {
+            token["payees"] = p;
+        }
+        chain.config(
+            name,
+            &Cfg {
+                owner: &owner, agent: &agent, permission, allow: vec![(counter.clone(), "0xa9059cbb")],
+                account: Some(account.clone()), recovery: None, valid_after: 0, valid_until: until, tokens: json!([token]),
+            },
+        )
+    };
+    let forms = [
+        "Give it \"payees\": [\"<address>\", …], the only addresses it may be transferred to".to_string(),
+        "or \"payees\": \"none\", paid to nobody".to_string(),
+        "`permission review --out <file> --close-payees` writes its config with the addresses the agent paid".to_string(),
+        format!("`permission rotate --old-id <id> --add-payee {} <address>`", counter.parse::<Address>().unwrap()),
+    ];
+    let silent = payees_as("silent.json", "0x73696c65", None);
     chain.ok(&["account", "status", "--agent", &silent]);
     let refused = chain.fails(&["permission", "add", "--agent", &silent]);
-    assert!(refused.contains("does not say who may be paid"), "{refused}");
-    let stated = chain.config(
-        "stated.json",
-        &Cfg {
-            owner: &owner, agent: &agent, permission: "0x73746174", allow: vec![(counter.clone(), "0xa9059cbb")],
-            account: Some(account.clone()), recovery: None, valid_after: 0, valid_until: until,
-            tokens: json!([{"token": counter, "maxPerOp": "1", "budget": "2", "payees": "anyone"}]),
-        },
-    );
+    assert!(refused.contains("does not say who may be paid") && refused.contains("is not read as \"none\""), "{refused}");
+    assert!(forms.iter().all(|f| refused.contains(f.as_str())), "{refused}");
+    let open = payees_as("open.json", "0x6f70656e", Some(json!("anyone")));
+    let refused = chain.fails(&["permission", "add", "--agent", &open]);
+    assert!(refused.contains("says \"payees\": \"anyone\", under which the agent picks who is paid, and no new mandate says so"), "{refused}");
+    assert!(forms.iter().all(|f| refused.contains(f.as_str())), "{refused}");
+    // nor a rotation to it
+    let refused = chain.fails(&["permission", "rotate", "--agent", &open, "--old-id", "0x6c697374", "--dry-run"]);
+    assert!(refused.contains("says \"payees\": \"anyone\""), "{refused}");
+    // "none" beside a transfer of the token, which would name the recipient: refused
+    let refused = chain.fails(&["permission", "add", "--agent", &payees_as("none.json", "0x6e6f6e65", Some(json!("none")))]);
+    assert!(refused.contains("is paid to nobody (\"payees\": \"none\"), and `allow` lists 0xa9059cbb on it"), "{refused}");
+    let stated = payees_as("stated.json", "0x73746174", Some(json!(["0x00000000000000000000000000000000000000d1"])));
     chain.ok(&["permission", "add", "--agent", &stated]);
 
     // outside the mandate: a transfer to an outsider is refused, nothing moves
@@ -2522,7 +2539,7 @@ fn an_x402_payment_the_server_does_not_report_settled_is_said_to_be_booked() {
             &Cfg {
                 allow: vec![(counter.clone(), INCREMENT), (policy.clone(), X402_AUTHORIZE), (policy.clone(), X402_RECLAIM)],
                 account,
-                tokens: json!([{"token": usdc, "maxPerOp": "1000000", "budget": "2000000", "x402": true, "payees": "anyone"}]),
+                tokens: json!([{"token": usdc, "maxPerOp": "1000000", "budget": "2000000", "x402": true, "payees": [PAYEE]}]),
                 ..base_cfg(&owner, &agent, &counter, until)
             },
         )
@@ -2683,7 +2700,7 @@ fn x402_pay_and_reclaim() {
             &Cfg {
                 allow: vec![(counter.clone(), INCREMENT), (policy.clone(), X402_AUTHORIZE), (policy.clone(), X402_RECLAIM)],
                 account,
-                tokens: json!([{"token": usdc, "maxPerOp": "1000000", "budget": "2000000", "x402": true, "payees": "anyone"}]),
+                tokens: json!([{"token": usdc, "maxPerOp": "1000000", "budget": "2000000", "x402": true, "payees": [PAYEE]}]),
                 ..base_cfg(&owner, &agent, &counter, until)
             },
         )
@@ -2709,7 +2726,7 @@ fn x402_pay_and_reclaim() {
         &Cfg {
             allow: vec![(counter.clone(), INCREMENT)],
             account: Some(account.clone()),
-            tokens: json!([{"token": usdc, "maxPerOp": "1000000", "budget": "2000000", "payees": "anyone"}]),
+            tokens: json!([{"token": usdc, "maxPerOp": "1000000", "budget": "2000000", "payees": [PAYEE]}]),
             ..base_cfg(&owner, &agent, &counter, until)
         },
     );
@@ -2907,7 +2924,10 @@ fn x402_pays_the_option_chosen_with_the_request_asked() {
     assert!(said.contains("passed over option 1: not on eip155:31337"), "{paid}");
     assert!(said.contains(&format!("passed over option 2: {no_token_lc} is not a token this mandate pays x402 in")), "{paid}");
     assert!(said.contains(r#"passed over option 4: its amount ("0") is not a whole number above 0"#), "{paid}");
-    assert!(said.contains(&format!("passed over option 5: {elsewhere_lc} is not on this mandate's payee list for {usdc_lc}")), "{paid}");
+    // #514: the seller off the list is named, with the owner's command that adds it
+    let add_elsewhere = format!("agent-signer permission rotate --agent {cfg} --old-id 0x74657331 --add-payee {usdc} {ELSEWHERE}").to_lowercase();
+    let off_list = format!("the seller {elsewhere_lc} is not on the mandate's payee list for {usdc_lc}; the owner adds it with `{add_elsewhere}`");
+    assert!(said.contains(&format!("passed over option 5: {off_list}")), "{paid}");
     assert!(!said.contains("passed over option 3") && !said.contains("passed over option 6"), "{paid}");
     // the option's minute is followed, and no line says otherwise
     assert!((start + 60..=now() + 60).contains(&valid_until(&paid)) && !paid.contains("the least this CLI signs"), "{paid}");
@@ -2929,7 +2949,7 @@ fn x402_pays_the_option_chosen_with_the_request_asked() {
     let refused = chain.fails(&["x402", "fetch", "--agent", &cfg, &choice, "--option", "0", "--max-amount", "300000"]);
     assert!(refused.contains("option 0, the one named, cannot be paid: the server asks 400000 base units") && refused.contains("more than --max-amount 300000; nothing was registered or signed"), "{refused}");
     let refused = chain.fails(&["x402", "fetch", "--agent", &cfg, &choice, "--option", "5"]);
-    assert!(refused.contains("option 5, the one named, cannot be paid: ") && refused.contains("is not on this mandate's payee list"), "{refused}");
+    assert!(refused.contains("option 5, the one named, cannot be paid: ") && refused.to_lowercase().contains(&off_list), "{refused}");
     let refused = chain.fails(&["x402", "fetch", "--agent", &cfg, &choice, "--option", "7"]);
     assert!(refused.contains("there is no option 7: the server lists 7 option(s), counted from 0; nothing was registered or signed"), "{refused}");
     // a method the command does not send, a body that is not JSON: refused before anything is fetched
@@ -2961,7 +2981,7 @@ fn x402_pays_the_option_chosen_with_the_request_asked() {
     // the echo to a payee off the list is passed over; the seller's own option is paid, as chosen
     let diverted = json!({"payTo": ELSEWHERE, "amount": "1"}).to_string();
     let paid = chain.ok(&["x402", "fetch", "--agent", &cfg, &hostile, "--data", &diverted]);
-    assert!(paid.to_lowercase().contains(&format!("passed over option 0: {elsewhere_lc} is not on this mandate's payee list")), "{paid}");
+    assert!(paid.to_lowercase().contains(&format!("passed over option 0: {off_list}")), "{paid}");
     assert!(paid.contains("option 1 of 2") && paid.contains("pay 250000 of "), "{paid}");
     // the echo in a token the mandate does not limit, the same
     let other_token = json!({"payTo": PAYEE, "amount": "1", "asset": NO_TOKEN}).to_string();
@@ -3022,6 +3042,136 @@ fn x402_pays_the_option_chosen_with_the_request_asked() {
     assert!(refused.starts_with("refused: ") && refused.contains("not a public address (loopback)"), "{refused}");
     assert_eq!((asked.lock().unwrap().len(), strict.signed()), (seen, 0));
     assert!(spent(1_900_000));
+
+    // ---- #514: a seller the owner has not approved. Its only option is passed over, nothing is
+    // registered, and the refusal, the CLI's and the MCP tool's alike, names the owner's command
+    let seller = x402_server_with(chain.url.clone(), usdc.clone(), 0, settle.clone(), 60, vec![offer(here, &usdc, ELSEWHERE, "20000")], false, true);
+    let refused = chain.fails(&["x402", "fetch", "--agent", &cfg, &seller]).to_lowercase();
+    assert!(refused.contains(&format!("no payment option this account can pay; nothing was registered or signed (option 0: {off_list})")), "{refused}");
+    let told = mcp.fails("pay_x402", json!({"url": seller, "max_amount": "300000"})).to_lowercase();
+    assert!(told.contains(&off_list), "{told}");
+    assert!(spent(1_900_000) && balance(ELSEWHERE).is_zero(), "nothing registered, nothing paid");
+    // the owner's step: `--dry-run` prints the batch and leaves the config as it was
+    let before = std::fs::read_to_string(&cfg).unwrap();
+    let add: [&str; 9] = ["permission", "rotate", "--agent", &cfg, "--old-id", "0x74657331", "--add-payee", &usdc, ELSEWHERE];
+    let dry = chain.ok(&[&add[..], &["--dry-run"][..]].concat());
+    assert!(dry.contains("callData: 0x"), "{dry}");
+    assert_eq!(std::fs::read_to_string(&cfg).unwrap(), before, "a dry run writes nothing");
+    // refused: a token the mandate does not limit, an address listed already
+    let why = chain.fails(&["permission", "rotate", "--agent", &cfg, "--old-id", "0x74657331", "--add-payee", NO_TOKEN, ELSEWHERE]);
+    assert!(why.to_lowercase().contains(&format!("the mandate does not limit {no_token_lc}")), "{why}");
+    let why = chain.fails(&["permission", "rotate", "--agent", &cfg, "--old-id", "0x74657331", "--add-payee", &usdc, PAYEE]);
+    assert!(why.contains("is on the payee list of") && why.contains("already; nothing to rotate"), "{why}");
+    // the rotation: the list widened by the one address, written to the config, the counts carried
+    let rotated = chain.ok(&add);
+    assert!(rotated.contains("rotated 0x74657331 -> 0x74657331") && rotated.contains("written: "), "{rotated}");
+    let widened: Value = serde_json::from_str(&std::fs::read_to_string(&cfg).unwrap()).unwrap();
+    let listed: Vec<String> = widened["policy"]["tokens"][0]["payees"].as_array().unwrap().iter().map(|a| a.as_str().unwrap().to_lowercase()).collect();
+    assert_eq!(listed, vec![PAYEE.to_lowercase(), elsewhere_lc.clone()]);
+    let shown = chain.ok(&["permission", "show", "--agent", &cfg, "--check"]);
+    assert!(shown.to_lowercase().contains(&format!("  ok payee           {usdc_lc} -> {elsewhere_lc}")) && spent(1_900_000), "{shown}");
+    // and the seller passed over before is paid
+    let paid = chain.ok(&["x402", "fetch", "--agent", &cfg, &seller]);
+    assert!(paid.contains("paid content") && !paid.contains("passed over"), "{paid}");
+    assert_eq!(balance(ELSEWHERE), U256::from(20_000u64));
+    assert!(spent(1_920_000));
+}
+
+mod none_514 {
+    alloy::sol! {
+        function x402Authorize(address token, address from, address to, uint256 value, uint256 validAfter, uint256 validBefore, bytes32 nonce) external;
+    }
+}
+
+/// #514: a token paid to nobody (`"payees": "none"`). The CLI refuses it beside a transfer of the
+/// token or x402 in it, and takes it beside an approval, which the policy has withdrawn in the
+/// same operation. Installed, it is the policy's token without a payee list, and the agent can
+/// neither transfer it nor register an x402 payment in it: the policy refuses both, while the
+/// same registration in the mandate's other token, whose sellers are listed, goes through.
+/// `permission show` says "none" for it, from the chain and from the install, and `--add-payee`
+/// is refused for it.
+#[test]
+fn a_token_paid_to_nobody_is_moved_by_no_call_of_the_agents() {
+    use none_514::x402AuthorizeCall;
+    let chain = chain_or_skip!("payees-none");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let policy = chain.addr("agentPolicy");
+    let until = far_future(&chain);
+    let mock = || {
+        let code = hex::decode(chain.code["mockUsdcInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap();
+        chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string()
+    };
+    let (kept, paid) = (mock(), mock());
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    let none_with = |name: &str, extra: Vec<(String, &'static str)>, x402: bool| {
+        let mut allow = vec![(counter.clone(), INCREMENT), (policy.clone(), X402_AUTHORIZE)];
+        allow.extend(extra);
+        chain.config(
+            name,
+            &Cfg {
+                permission: "0x6e6f6e65",
+                allow,
+                account: Some(account.clone()),
+                tokens: json!([
+                    {"token": kept, "maxPerOp": "1000000", "budget": "2000000", "x402": x402, "payees": "none"},
+                    {"token": paid, "maxPerOp": "1000000", "budget": "2000000", "x402": true, "payees": [PAYEE]}
+                ]),
+                ..base_cfg(&owner, &agent, &counter, until)
+            },
+        )
+    };
+    let kept_a: Address = kept.parse().unwrap();
+    // refused by the CLI: beside `transfer`, `transferFrom`, x402
+    for (selector, name) in [("0xa9059cbb", "transfer.json"), ("0x23b872dd", "transfer-from.json")] {
+        let refused = chain.fails(&["permission", "add", "--agent", &none_with(name, vec![(kept.clone(), selector)], false)]);
+        assert!(refused.contains(&format!("tokens: {kept_a} is paid to nobody (\"payees\": \"none\"), and `allow` lists {selector} on it")), "{refused}");
+    }
+    let refused = chain.fails(&["permission", "add", "--agent", &none_with("x402.json", vec![], true)]);
+    assert!(refused.contains(&format!("tokens: {kept_a} is paid to nobody (\"payees\": \"none\") and pays x402 (\"x402\": true)")), "{refused}");
+    // taken beside an approval
+    let dry = chain.ok(&["permission", "add", "--agent", &none_with("approve.json", vec![(kept.clone(), "0x095ea7b3")], false), "--dry-run"]);
+    assert!(dry.contains("callData: 0x"), "{dry}");
+
+    // installed: "none" from the chain and from the install, and no OPEN line
+    let cfg = none_with("none.json", vec![], false);
+    chain.ok(&["permission", "add", "--agent", &cfg]);
+    let shown = chain.ok(&["permission", "show", "--agent", &cfg, "--installed", "--check"]);
+    assert!(shown.contains(&format!("  ok payees          {kept_a} chain none / config none")), "{shown}");
+    assert!(shown.contains(&format!("     payees          {kept_a}: none, paid to nobody")), "{shown}");
+    assert!(!shown.contains("OPEN"), "{shown}");
+    // the owner cannot widen it by a payee
+    let refused = chain.fails(&["permission", "rotate", "--agent", &cfg, "--old-id", "0x6e6f6e65", "--add-payee", &kept, PAYEE]);
+    assert!(refused.contains("is paid to nobody (\"payees\": \"none\"); a payee there needs a transfer of the token or x402"), "{refused}");
+
+    // the agent: a transfer of it, and an x402 registration in it, refused by the policy
+    let acct: Address = account.parse().unwrap();
+    for token in [&kept, &paid] {
+        chain.send_from(FACILITATOR, Some(token), mintCall { to: acct, amount: U256::from(10_000_000u64) }.abi_encode());
+    }
+    let balance = |token: &str, who: &str| U256::from_be_slice(&chain.call(token, balanceOfCall { account: who.parse().unwrap() }.abi_encode()));
+    let transfer = Bytes::from(transferCall { to: PAYEE.parse().unwrap(), amount: U256::from(1u64) }.abi_encode()).to_string();
+    let refused = chain.fails(&["op", "send", "--agent", &cfg, "--target", &kept, "--data", &transfer]);
+    assert!(refused.contains("3e4983f6") || refused.to_lowercase().contains("policy"), "{refused}");
+    let register = |token: &str, nonce: u8| {
+        let call = x402AuthorizeCall {
+            token: token.parse().unwrap(),
+            from: acct,
+            to: PAYEE.parse().unwrap(),
+            value: U256::from(1_000u64),
+            validAfter: U256::ZERO,
+            validBefore: U256::from(until),
+            nonce: B256::repeat_byte(nonce),
+        };
+        chain.cli(&["op", "send", "--agent", &cfg, "--target", &policy, "--data", &Bytes::from(call.abi_encode()).to_string()])
+    };
+    let out = register(&kept, 1);
+    assert!(!out.status.success(), "an x402 payment in the token paid to nobody: {}", String::from_utf8_lossy(&out.stderr));
+    let out = register(&paid, 2);
+    assert!(out.status.success(), "the same in the token with its sellers listed: {}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(balance(&kept, PAYEE), U256::ZERO);
+    let spent = chain.ok(&["permission", "show", "--agent", &cfg]);
+    assert!(spent.contains(&format!("{kept_a} chain 1000000 per operation, 2000000 budget (spent 0)")), "{spent}");
 }
 
 // ---------------------------------------------------------------- trading
@@ -3098,7 +3248,7 @@ fn trading_orders_under_a_mandate() {
                 permission,
                 allow: vec![(counter.clone(), INCREMENT), (policy.clone(), ORDER_REGISTER)],
                 account: Some(account.clone()),
-                tokens: json!([{"token": usd, "maxPerOp": "200000000", "budget": "300000000", "payees": "anyone"}]),
+                tokens: json!([{"token": usd, "maxPerOp": "200000000", "budget": "300000000", "payees": "none"}]),
                 ..base_cfg(&owner, &agent, &counter, until)
             },
         );
@@ -3292,7 +3442,7 @@ fn trading_orders_under_a_mandate() {
         &Cfg {
             permission: "0x706c6e31",
             account: Some(account.clone()),
-            tokens: json!([{"token": usd, "maxPerOp": "1", "budget": "1", "payees": "anyone"}]),
+            tokens: json!([{"token": usd, "maxPerOp": "1", "budget": "1", "payees": "none"}]),
             ..base_cfg(&owner, &agent, &counter, until)
         },
     );
@@ -3387,7 +3537,7 @@ fn one_inch_orders_under_a_mandate() {
                 permission: "0x6c696d31",
                 allow: vec![(counter.clone(), INCREMENT), (policy.clone(), ORDER_REGISTER)],
                 account: Some(account.clone()),
-                tokens: json!([{"token": usd, "maxPerOp": "200000000", "budget": "300000000", "payees": "anyone"}]),
+                tokens: json!([{"token": usd, "maxPerOp": "200000000", "budget": "300000000", "payees": "none"}]),
                 ..base_cfg(&owner, &agent, &counter, until)
             },
         );
@@ -3635,7 +3785,7 @@ fn a_seaport_mandate_is_made_shown_and_revoked() {
                 permission: "0x62696431",
                 allow: vec![(counter.clone(), INCREMENT), (policy.clone(), ORDER_REGISTER)],
                 account: Some(account.clone()),
-                tokens: json!([{"token": usd, "maxPerOp": "200000000", "budget": "300000000", "payees": "anyone"}]),
+                tokens: json!([{"token": usd, "maxPerOp": "200000000", "budget": "300000000", "payees": "none"}]),
                 ..base_cfg(&owner, &agent, &counter, until)
             },
         );
@@ -3707,7 +3857,7 @@ fn a_seaport_mandate_is_made_shown_and_revoked() {
         &Cfg {
             permission: "0x706c6e31",
             account: Some(account.clone()),
-            tokens: json!([{"token": usd, "maxPerOp": "1", "budget": "1", "payees": "anyone"}]),
+            tokens: json!([{"token": usd, "maxPerOp": "1", "budget": "1", "payees": "none"}]),
             ..base_cfg(&owner, &agent, &counter, until)
         },
     );
@@ -3907,7 +4057,7 @@ fn an_order_under_a_pair_is_settled_on_both_signatures() {
                 permission: "0x68796f31",
                 allow: vec![(counter.clone(), INCREMENT), (policy.clone(), ORDER_REGISTER)],
                 account: Some(account.clone()),
-                tokens: json!([{"token": usd, "maxPerOp": "200000000", "budget": "300000000", "payees": "anyone"}]),
+                tokens: json!([{"token": usd, "maxPerOp": "200000000", "budget": "300000000", "payees": "none"}]),
                 ..base_cfg(&owner, &agent, &counter, until)
             },
         );
@@ -3999,7 +4149,7 @@ fn an_x402_payment_under_a_pair_settles_on_both_signatures() {
                 permission: "0x78343032",
                 allow: vec![(counter.clone(), INCREMENT), (policy.clone(), X402_AUTHORIZE), (policy.clone(), X402_RECLAIM)],
                 account,
-                tokens: json!([{"token": usdc, "maxPerOp": "1000000", "budget": "2000000", "x402": true, "payees": "anyone"}]),
+                tokens: json!([{"token": usdc, "maxPerOp": "1000000", "budget": "2000000", "x402": true, "payees": [PAYEE]}]),
                 ..base_cfg(&owner, &agent, &counter, until)
             },
         );
@@ -5540,7 +5690,7 @@ fn a_batch_gives_an_allowance_for_one_operation() {
             // the token's `approve` is named like any other call; the limit below is what bounds it
             allow: vec![(counter.clone(), INCREMENT), (pool.clone(), PULL), (token.clone(), "0x095ea7b3")],
             account: Some(account.clone()),
-            tokens: json!([{"token": token, "maxPerOp": "100", "budget": "250", "payees": "anyone"}]),
+            tokens: json!([{"token": token, "maxPerOp": "100", "budget": "250", "payees": [pool]}]),
             ..base_cfg(&owner, &agent, &counter, until)
         },
     );
@@ -5653,7 +5803,7 @@ fn swaps_under_a_mandate() {
                 permission: "0x73776170",
                 allow: vec![(counter.clone(), INCREMENT), (policy.clone(), ORDER_REGISTER)],
                 account: Some(account.clone()),
-                tokens: json!([{"token": usd, "maxPerOp": "200000000", "budget": "300000000", "payees": "anyone"}]),
+                tokens: json!([{"token": usd, "maxPerOp": "200000000", "budget": "300000000", "payees": "none"}]),
                 ..base_cfg(&owner, &agent, &counter, until)
             },
         );
@@ -5834,7 +5984,7 @@ fn calls_with_rules_under_a_mandate() {
                 permission: "0x72756c65",
                 allow: vec![(counter.clone(), INCREMENT), (policy.clone(), ORDER_REGISTER)],
                 account: Some(account.clone()),
-                tokens: json!([{"token": usd, "maxPerOp": "200000000", "budget": "300000000", "payees": "anyone"}]),
+                tokens: json!([{"token": usd, "maxPerOp": "200000000", "budget": "300000000", "payees": "none"}]),
                 ..base_cfg(&owner, &agent, &counter, until)
             },
         );
@@ -6050,7 +6200,7 @@ fn a_call_with_rules_brings_the_allowance_of_a_token_it_does_not_charge() {
             permission: "0x72756c32",
             allow: vec![(counter.clone(), INCREMENT), (policy.clone(), ORDER_REGISTER), (second.clone(), "0x095ea7b3")],
             account: Some(account.clone()),
-            tokens: json!([{"token": second, "maxPerOp": "200000000", "budget": "300000000", "payees": "anyone"}]),
+            tokens: json!([{"token": second, "maxPerOp": "200000000", "budget": "300000000", "payees": "none"}]),
             ..base_cfg(&owner, &agent, &counter, until)
         },
     );
@@ -7648,7 +7798,7 @@ fn the_native_face_counts_as_native_value() {
             &Cfg {
                 permission, account,
                 allow: vec![(counter.clone(), INCREMENT), (usdc.clone(), "0xa9059cbb")],
-                tokens: json!([{"token": usdc, "maxPerOp": "100000000", "budget": "1000000000", "payees": "anyone"}]),
+                tokens: json!([{"token": usdc, "maxPerOp": "100000000", "budget": "1000000000", "payees": [PAYEE]}]),
                 ..base_cfg(&owner, &agent, &counter, until)
             },
         )
@@ -7737,7 +7887,7 @@ fn an_enable_mode_install_carries_the_spent_amounts() {
         &Cfg {
             permission: "0x6f6c6431",
             allow: vec![(counter.clone(), INCREMENT), (usdc.clone(), "0xa9059cbb")],
-            tokens: json!([{"token": usdc, "maxPerOp": "100000000", "budget": "1000000000", "payees": "anyone"}]),
+            tokens: json!([{"token": usdc, "maxPerOp": "100000000", "budget": "1000000000", "payees": [PAYEE]}]),
             ..base_cfg(&owner, &agent, &counter, until)
         },
     );
@@ -7765,7 +7915,7 @@ fn an_enable_mode_install_carries_the_spent_amounts() {
         validUntil: alloy::primitives::aliases::U48::from(until),
         tokens: vec![TokenCap { token: usdc.parse().unwrap(), maxPerOp: 100_000_000, budget: 1_000_000_000, domainSeparator: B256::ZERO }],
         validAfter: alloy::primitives::aliases::U48::ZERO,
-        payees: vec![],
+        payees: vec![TokenPayees { token: usdc.parse().unwrap(), payees: vec![PAYEE.parse().unwrap()] }],
         period: 0,
         venues: vec![],
         ids: vec![],
@@ -7796,7 +7946,7 @@ fn an_enable_mode_install_carries_the_spent_amounts() {
             valid_until: until,
             tokens: vec![(usdc.parse().unwrap(), 100_000_000, 1_000_000_000, B256::ZERO)],
             valid_after: 0,
-            payees: vec![],
+            payees: vec![(usdc.parse().unwrap(), vec![PAYEE.parse().unwrap()])],
         },
         &owner_core::kernel::Trading::default(),
         &[],
@@ -7901,7 +8051,7 @@ fn a_rotation_carries_the_spent_amounts() {
                 permission,
                 account,
                 allow: vec![(counter.clone(), INCREMENT), (usdc.clone(), "0xa9059cbb")],
-                tokens: json!([{"token": usdc, "maxPerOp": "100000000", "budget": "1000000000", "payees": "anyone"}]),
+                tokens: json!([{"token": usdc, "maxPerOp": "100000000", "budget": "1000000000", "payees": [PAYEE]}]),
                 ..base_cfg(&owner, &agent, &counter, until)
             },
         )
@@ -8297,11 +8447,14 @@ fn the_phone_reads_a_mandate_as_the_policy_installs_it() {
     // the twelve-word form (#251), from a seed of its own: a Safe transaction
     // and perhaps a batch, with the shape judge, mostly well pinned
     let mut shapes_rng = Seeded(0x7368_6170_6573); // "shapes"
+    let mut payees_rng = Seeded(0x7061_7965_6573); // "payees"
     let judge: Address = chain.addr("safeShapes").parse().unwrap();
     let judge_code = hex::decode(chain.rpc("eth_getCode", json!([judge.to_string(), "latest"])).as_str().unwrap().trim_start_matches("0x")).unwrap();
     let judge_hash = alloy::primitives::keccak256(&judge_code);
     let (safe_exec, multi_send) = (alloy::primitives::FixedBytes::<4>::from([0x6a, 0x76, 0x12, 0x02]), alloy::primitives::FixedBytes::<4>::from([0x8d, 0x80, 0xff, 0x0a]));
     let (mut both, mut chain_only, mut neither) = (0u64, 0u64, 0u64);
+    // of those installed and not shown: an open payee list (#514)
+    let mut open_lists = 0u64;
     // of those shown and installed: in the ten-, eleven- and twelve-word forms
     let (mut with_period, mut with_ids, mut with_shapes) = (0u64, 0u64, 0u64);
 
@@ -8412,6 +8565,17 @@ fn the_phone_reads_a_mandate_as_the_policy_installs_it() {
             }
             if rng.one_in(20) {
                 lists.push((rng.pick(&tokens[..3]), vec![]));
+            }
+        }
+        // #514: a token without a list beside a transfer of it or x402 in it is an open list,
+        // which the policy installs and the review refuses. Seven times in eight such a token
+        // gets a list, from a seed of its own, so that the mandates both sides take stay many
+        if !payees_rng.one_in(8) {
+            for cap in &caps {
+                let reached = !cap.3.is_zero() || allow.iter().any(|(t, s)| *t == cap.0 && [selectors[1], selectors[4]].contains(&s.0));
+                if reached && !lists.iter().any(|l| l.0 == cap.0) {
+                    lists.push((cap.0, vec![payees_rng.pick(&payee_pool[..3])]));
+                }
             }
         }
         let until = match rng.below(12) {
@@ -8562,16 +8726,19 @@ fn the_phone_reads_a_mandate_as_the_policy_installs_it() {
 
         match (shown, installed) {
             (false, false) => neither += 1,
-            // Installed, and not shown. The one known reason: bytes the policy decodes
-            // although they are not the one encoding of their values. Any other reason
-            // is a review that refuses a mandate it should show.
+            // Installed, and not shown. The two known reasons: bytes the policy decodes
+            // although they are not the one encoding of their values, and an open payee
+            // list, a token without one beside its transfer or x402 in it, which the
+            // policy still takes for the mandates installed so before #514. Any other
+            // reason is a review that refuses a mandate it should show.
             (false, true) => {
                 chain_only += 1;
                 assert!(
-                    matches!(&review.verdict, Verdict::Refuse(why) if why.contains("not canonical")),
+                    matches!(&review.verdict, Verdict::Refuse(why) if why.contains("not canonical") || why.contains("without a payee list")),
                     "case {case}: the review refuses a mandate the policy installs: {:?}",
                     review.verdict
                 );
+                open_lists += u64::from(matches!(&review.verdict, Verdict::Refuse(why) if why.contains("without a payee list")));
             }
             // Shown, and the install fails: nothing would be granted, but the owner would have
             // signed for a screen that did not come true. The review refuses whatever the
@@ -8660,7 +8827,7 @@ fn the_phone_reads_a_mandate_as_the_policy_installs_it() {
         }
     }
     eprintln!(
-        "mandates: {cases}; shown and installed {both} ({with_period} with a period, {with_ids} with limits per id, {with_shapes} with a shape judge), installed and not shown {chain_only}, neither {neither}"
+        "mandates: {cases}; shown and installed {both} ({with_period} with a period, {with_ids} with limits per id, {with_shapes} with a shape judge), installed and not shown {chain_only} ({open_lists} for an open payee list), neither {neither}"
     );
     // the twelve-word form is shown and installed too, once there are cases enough
     assert!(cases < 200 || with_shapes > 0, "no mandate with a shape judge was shown and installed");
@@ -8884,7 +9051,7 @@ fn the_mcp_server_serves_the_agents_tools_and_no_other() {
             &Cfg {
                 allow: vec![(counter.clone(), INCREMENT), (policy.clone(), X402_AUTHORIZE), (policy.clone(), X402_RECLAIM)],
                 account,
-                tokens: json!([{"token": usdc, "maxPerOp": "1000000", "budget": "2000000", "x402": true, "payees": "anyone"}]),
+                tokens: json!([{"token": usdc, "maxPerOp": "1000000", "budget": "2000000", "x402": true, "payees": [PAYEE]}]),
                 ..base_cfg(&owner, &agent, &counter, until)
             },
         )
@@ -9281,54 +9448,106 @@ fn installed_on_a_node_that_keeps_only_recent_state() {
 }
 
 
+/// A mandate as its config writes it, a token with `"payees": "anyone"` (or none) installed
+/// open, put on the account by an owner's root operation built here: the CLI installs such a
+/// mandate no more (#514), and one installed open before is what `permission show` names and
+/// `permission review --close-payees` closes. The plain fields only: the allow-list, the native
+/// limits, the window, and tokens without x402.
+fn install_as_written(chain: &Chain, cfg: &str) {
+    use alloy::primitives::FixedBytes;
+    use carry_287::{currentNonceCall, validationConfigCall};
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(cfg).unwrap()).unwrap();
+    let p = &v["policy"];
+    let address = |x: &Value| x.as_str().unwrap().parse::<Address>().unwrap();
+    let number = |x: &Value| x.as_str().unwrap().parse::<u128>().unwrap();
+    let allow = p["allow"].as_array().unwrap();
+    let tokens = p["tokens"].as_array().unwrap();
+    let params = owner_core::kernel::PolicyParams {
+        targets: allow.iter().map(|e| address(&e["target"])).collect(),
+        selectors: allow.iter().map(|e| e["selector"].as_str().unwrap().parse().unwrap()).collect(),
+        max_value_per_op: number(&p["maxValuePerOp"]),
+        budget: number(&p["budget"]),
+        valid_until: p["validUntil"].as_u64().unwrap(),
+        tokens: tokens.iter().map(|t| (address(&t["token"]), number(&t["maxPerOp"]), number(&t["budget"]), B256::ZERO)).collect(),
+        valid_after: p["validAfter"].as_u64().unwrap_or(0),
+        payees: tokens.iter().filter_map(|t| Some((address(&t["token"]), t["payees"].as_array()?.iter().map(address).collect()))).collect(),
+    };
+    let half = |k: &str| hex::decode(v["agentPublicKey"][k].as_str().unwrap().trim_start_matches("0x")).unwrap().try_into().unwrap();
+    let key = hw_signer::PublicKey { x: half("x"), y: half("y") };
+    let perm: FixedBytes<4> = v["permissionId"].as_str().unwrap().parse().unwrap();
+    let account = v["account"].as_str().unwrap();
+    let data = owner_core::kernel::permission_data(chain.addr("agentPolicy").parse().unwrap(), &params, chain.addr("p256Signer").parse().unwrap(), &key);
+    let vid = owner_core::kernel::permission_vid(perm);
+    let current = currentNonceCall::abi_decode_returns(&chain.call(account, currentNonceCall {}.abi_encode())).unwrap();
+    let stored = validationConfigCall::abi_decode_returns(&chain.call(account, validationConfigCall { vId: vid }.abi_encode())).unwrap().nonce;
+    let nonce = if stored == current { current + 1 } else { current };
+    let call = |data: Bytes| format!("{account}:0:{data}");
+    let install = call(owner_core::kernel::install_permission_calldata(perm, data, nonce));
+    let grant = call(owner_core::kernel::grant_execute_calldata(perm));
+    chain.ok(&["op", "batch", "--agent", cfg, "--root", "--call", &install, "--call", &grant]);
+}
+
 /// `permission review` and `permission spent`: the gap between a mandate and what its agent
-/// does is surface anyone can read on chain. The agent uses one token of two, one of its two
-/// entries and one of its two listed payees, and pays through a token whose payee list is
-/// open; the review marks the rest UNUSED and the open list OPEN. `--out` writes the config
-/// without them, the open list closed with `--close-payees`, never over a file, and never
-/// from a config that is not the mandate on chain. The proposal installs in place, what was
-/// spent carried over: the agent still does what it did, and the payee it never paid, or a
-/// new one through the closed list, is refused. `permission spent` gives each budget's share
-/// and exits 2 at or over the line asked.
+/// does is surface anyone can read on chain. The agent uses one token of three, one of its two
+/// entries and one of its two listed payees, pays through a token whose payee list is open and
+/// approves a spender of a third, open too, for one operation; the review marks the rest UNUSED,
+/// the open list OPEN and the token it paid nobody in "none". The mandate was installed open
+/// (by hand: the CLI does so no more, #514), and `permission show` names the open token and
+/// how to close it. `--out` writes the config without what was unused, the open lists closed
+/// with `--close-payees` (to who was paid, and to "none" where nobody was), and without it is
+/// refused; never over a file, and never from a config that is not the mandate on chain. The
+/// proposal installs in place, what was spent carried over: the agent still does what it did,
+/// and the payee it never paid, or a new one through the closed list, is refused. `permission
+/// spent` gives each budget's share and exits 2 at or over the line asked.
 #[test]
 fn a_review_narrows_a_mandate_to_what_the_agent_did() {
     let chain = chain_or_skip!("review");
     let (owner, agent) = (key(1), key(2));
     let counter = chain.addr("demoCounter");
     let until = far_future(&chain);
-    let mock = || {
-        let code = hex::decode(chain.code["mockUsdcInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap();
+    let deploy = |code: &Value| {
+        let code = hex::decode(code.as_str().unwrap().trim_start_matches("0x")).unwrap();
         chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string()
     };
-    let (usdc, unused, open) = (mock(), mock(), mock());
+    let mock = || deploy(&chain.code["mockUsdcInitCode"]);
+    // a token with `approve`, from the trading fixture
+    let trading: Value =
+        serde_json::from_str(&std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/trading-code.json")).unwrap()).unwrap();
+    let (usdc, unused, open, lent) = (mock(), mock(), mock(), deploy(&trading["mockTokenInitCode"]));
     const TRANSFER: &str = "0xa9059cbb";
     const APPROVE: &str = "0x095ea7b3";
     let never_paid = "0x00000000000000000000000000000000000000d2";
     let elsewhere = "0x00000000000000000000000000000000000000d3";
+    let spender = "0x00000000000000000000000000000000000000d4";
     let cfg_for = |name: &str, account: Option<String>| {
         chain.config(
             name,
             &Cfg {
+                permission: "0x6f70656e",
                 allow: vec![
                     (counter.clone(), INCREMENT),
                     (usdc.clone(), TRANSFER),
                     (usdc.clone(), APPROVE),
                     (unused.clone(), TRANSFER),
                     (open.clone(), TRANSFER),
+                    (lent.clone(), APPROVE),
                 ],
                 account,
                 tokens: json!([
                     {"token": usdc, "maxPerOp": "1000000", "budget": "2000000", "payees": [PAYEE, never_paid]},
                     {"token": unused, "maxPerOp": "1000000", "budget": "2000000", "payees": [PAYEE]},
-                    {"token": open, "maxPerOp": "1000000", "budget": "2000000", "payees": "anyone"}
+                    {"token": open, "maxPerOp": "1000000", "budget": "2000000", "payees": "anyone"},
+                    {"token": lent, "maxPerOp": "1000000", "budget": "2000000"}
                 ]),
                 ..base_cfg(&owner, &agent, &counter, until)
             },
         )
     };
-    // the first operation, the account's creation, increments the counter
-    let account = chain.deploy(&cfg_for("agent.json", None));
+    // the account, made by its first operation under a mandate of the counter alone, and the
+    // open mandate beside it
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
     let cfg = cfg_for("pinned.json", Some(account.clone()));
+    install_as_written(&chain, &cfg);
     for token in [&usdc, &open] {
         chain.send_from(FACILITATOR, Some(token), mintCall { to: account.parse().unwrap(), amount: U256::from(10_000_000u64) }.abi_encode());
     }
@@ -9338,6 +9557,23 @@ fn a_review_narrows_a_mandate_to_what_the_agent_did() {
     };
     assert!(pay(&cfg, &usdc, PAYEE, 100_000).status.success());
     assert!(pay(&cfg, &open, PAYEE, 100_000).status.success());
+    // the counter, with an allowance of `lent` for the operation: approved, and withdrawn in it
+    chain.ok(&["op", "batch", "--agent", &cfg, "--allow", &format!("{lent}:{spender}:5"), "--call", &format!("{counter}:0:{INCREMENT}")]);
+
+    // #514: `permission show` names the token installed open, and the two ways to close it; the
+    // token the agent can only approve is "none" on chain
+    let (open_a, lent_a): (Address, Address) = (open.parse().unwrap(), lent.parse().unwrap());
+    let shown = chain.ok(&["permission", "show", "--agent", &cfg, "--installed"]);
+    let named = format!(
+        "  OPEN            payees of {open_a}: installed open, anyone the agent picks may be paid. It keeps working, and no new mandate says so (#514). \
+         To close it: `agent-signer permission review --agent {cfg} --out <file> --close-payees` writes the config with the addresses the agent \
+         paid as the list (\"none\" where it paid nobody), to rotate to with `agent-signer permission rotate --agent <file> --old-id 0x6f70656e`; \
+         or `agent-signer permission rotate --agent {cfg} --old-id 0x6f70656e --add-payee {open_a} <address>` closes it to that address"
+    );
+    assert_eq!(shown.matches(&named).count(), 2, "once from the chain, once from the install:\n{shown}");
+    assert!(shown.contains(&format!("  ok payees          {open_a} chain anyone / config anyone")), "{shown}");
+    assert!(shown.contains(&format!("  ok payees          {lent_a} chain none / config not stated")), "{shown}");
+    assert!(shown.contains(&format!("     payees          {lent_a}: none, paid to nobody")), "{shown}");
 
     let review = chain.ok(&["permission", "review", "--agent", &cfg]).to_lowercase();
     let lc = |s: &str| s.to_lowercase();
@@ -9351,6 +9587,7 @@ fn a_review_narrows_a_mandate_to_what_the_agent_did() {
         ("used", format!("payee  {} -> {}  1 operation(s)", lc(&usdc), lc(PAYEE))),
         ("unused", format!("payee  {} -> {never_paid}", lc(&usdc))),
         ("open", format!("payees {}: anyone may be paid or approved; it went to {}", lc(&open), lc(PAYEE))),
+        ("none", format!("payees {}: paid to nobody; a venue may charge it", lc(&lent))),
     ] {
         assert!(review.contains(&format!("  {state:<13} {what}")), "{state} {what}:\n{review}");
     }
@@ -9366,8 +9603,12 @@ fn a_review_narrows_a_mandate_to_what_the_agent_did() {
     let why = chain.fails(&["permission", "review", "--agent", &differs, "--out", &out]);
     assert!(why.contains("the config is not the mandate on chain"), "{why}");
     assert!(!Path::new(&out).exists(), "nothing written");
+    // #514: a proposal that keeps an open list could not be rotated to: refused without `--close-payees`
+    let why = chain.fails(&["permission", "review", "--agent", &cfg, "--out", &out]);
+    assert!(why.contains(&format!("the payees of {open_a} are open in the config")) && why.contains("add `--close-payees`"), "{why}");
+    assert!(!Path::new(&out).exists(), "nothing written");
     let said = chain.ok(&["permission", "review", "--agent", &cfg, "--out", &out, "--close-payees"]);
-    assert!(said.contains("taken out: 2 allow entries, 1 tokens, 1 payees, 0 venues; open payee lists closed: 1"), "{said}");
+    assert!(said.contains("taken out: 2 allow entries, 1 tokens, 1 payees, 0 venues; open payee lists closed: 2"), "{said}");
     let why = chain.fails(&["permission", "review", "--agent", &cfg, "--out", &out]);
     assert!(why.contains("exists: the proposal is written to a new file only"), "{why}");
     let narrowed: Value = serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
@@ -9379,18 +9620,25 @@ fn a_review_narrows_a_mandate_to_what_the_agent_did() {
         .collect();
     assert_eq!(
         allow,
-        vec![(lc(&counter), INCREMENT.to_string()), (lc(&usdc), TRANSFER.to_string()), (lc(&open), TRANSFER.to_string())]
+        vec![
+            (lc(&counter), INCREMENT.to_string()),
+            (lc(&usdc), TRANSFER.to_string()),
+            (lc(&open), TRANSFER.to_string()),
+            (lc(&lent), APPROVE.to_string())
+        ]
     );
     let tokens = narrowed["policy"]["tokens"].as_array().unwrap();
-    assert_eq!(tokens.len(), 2, "the token never used is out");
+    assert_eq!(tokens.len(), 3, "the token never used is out");
     assert_eq!(tokens[0]["payees"], json!([PAYEE]), "the payee never paid is out, and the list stays a list");
     assert_eq!(lc(&tokens[1]["payees"][0].as_str().unwrap()), lc(PAYEE), "the open list closed to who was paid");
     assert_eq!(tokens[1]["payees"].as_array().unwrap().len(), 1);
+    assert_eq!(tokens[2]["payees"], json!("none"), "the open list of a token paid to nobody, the approval aside, closed to none");
     assert_eq!(narrowed["policy"]["budget"], v["policy"]["budget"], "budgets as they were");
 
-    // installed in place: the same id, what was spent carried over
-    chain.ok(&["permission", "rotate", "--agent", &out, "--old-id", "0x74657331"]);
-    chain.ok(&["permission", "show", "--agent", &out, "--installed", "--check"]);
+    // installed in place by the CLI, which takes the closed config (#514): the same id, what was spent carried over
+    chain.ok(&["permission", "rotate", "--agent", &out, "--old-id", "0x6f70656e"]);
+    let shown = chain.ok(&["permission", "show", "--agent", &out, "--installed", "--check"]);
+    assert!(!shown.contains("OPEN") && shown.contains(&format!("  ok payees          {lent_a} chain none / config none")), "{shown}");
     assert!(pay(&out, &usdc, PAYEE, 100_000).status.success(), "the agent still pays who it paid");
     assert!(!pay(&out, &usdc, never_paid, 1).status.success(), "the payee it never paid is refused now");
     assert!(!pay(&out, &open, elsewhere, 1).status.success(), "the closed list refuses a new payee");
@@ -9597,7 +9845,7 @@ fn a_total_bounds_a_mandate_over_its_periods() {
                 permission,
                 account,
                 allow: vec![(counter.clone(), INCREMENT), (usdc.clone(), TRANSFER)],
-                tokens: json!([{"token": usdc, "maxPerOp": "1000000", "budget": "1000000", "payees": "anyone"}]),
+                tokens: json!([{"token": usdc, "maxPerOp": "1000000", "budget": "1000000", "payees": [PAYEE]}]),
                 ..base_cfg(&owner, &agent, &counter, until)
             },
         );
@@ -9822,7 +10070,7 @@ fn a_total_is_carried_across_a_change_of_period() {
                 permission,
                 account,
                 allow: vec![(counter.clone(), INCREMENT), (usdc.clone(), "0xa9059cbb")],
-                tokens: json!([{"token": usdc, "maxPerOp": "1000000", "budget": "1000000", "total": "2500000", "payees": "anyone"}]),
+                tokens: json!([{"token": usdc, "maxPerOp": "1000000", "budget": "1000000", "total": "2500000", "payees": [PAYEE]}]),
                 ..base_cfg(&owner, &agent, &counter, until)
             },
         );
@@ -9957,11 +10205,11 @@ fn two_tokens(chain: &Chain) -> [String; 2] {
 }
 
 /// A mandate of the keys `(owner, agent)` with a budget of 2,000,000 an hour for each of two
-/// tokens, at most 1,000,000 an operation, to any payee, and the counter: the config's path.
+/// tokens, at most 1,000,000 an operation, to `PAYEE`, and the counter: the config's path.
 fn hourly_mandate(chain: &Chain, name: &str, keys: (&Key, &Key), permission: &str, account: Option<String>, tokens: &[String; 2], until: u64) -> String {
     const TRANSFER: &str = "0xa9059cbb";
     let counter = chain.addr("demoCounter");
-    let limit = |token: &String| json!({"token": token, "maxPerOp": "1000000", "budget": "2000000", "payees": "anyone"});
+    let limit = |token: &String| json!({"token": token, "maxPerOp": "1000000", "budget": "2000000", "payees": [PAYEE]});
     let path = chain.config(
         name,
         &Cfg {
@@ -10731,7 +10979,7 @@ fn gateway_transfers_under_a_mandate() {
                 permission: "0x67777031",
                 allow: vec![(counter.clone(), INCREMENT), (policy.clone(), ORDER_REGISTER), (minter.clone(), GATEWAY_MINT)],
                 account: Some(account.clone()),
-                tokens: json!([{"token": usd, "maxPerOp": "4000000", "budget": "10000000", "payees": "anyone"}]),
+                tokens: json!([{"token": usd, "maxPerOp": "4000000", "budget": "10000000", "payees": "none"}]),
                 ..base_cfg(&owner, &agent, &counter, until)
             },
         );

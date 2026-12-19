@@ -637,9 +637,12 @@ pub struct TokenEntry {
     pub x402: bool,
     /// Who this token may go to: a list of the only addresses it may be
     /// transferred to, approved for, or pay through x402 (needs an
-    /// `AgentPolicy` that knows payee lists), or the word `"anyone"` — the
-    /// agent picks. Absent, the config still loads, but no mandate is
-    /// installed from it: the owner has to say which.
+    /// `AgentPolicy` that knows payee lists), or the word `"none"`: paid to
+    /// nobody, a token a venue may charge and the agent can neither transfer
+    /// nor pay x402 in (#514). `"anyone"`, the agent
+    /// picks, is still read, for a mandate installed so before #514, and a
+    /// token without the field loads too; no mandate is installed or
+    /// rotated to from either: the owner names the payees or says `"none"`.
     #[serde(default)]
     pub payees: Option<Payees>,
 }
@@ -647,13 +650,16 @@ pub struct TokenEntry {
 #[derive(Debug, Deserialize)]
 #[serde(untagged)]
 pub enum Payees {
-    Anyone(Anyone),
+    Word(PayeeWord),
     Only(Vec<Address>),
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
-pub enum Anyone {
+pub enum PayeeWord {
+    /// paid to nobody
+    None,
+    /// the agent picks: read, never installed (#514)
     Anyone,
 }
 
@@ -1054,7 +1060,7 @@ impl AgentConfig {
         for t in &self.policy.tokens {
             let Some(Payees::Only(list)) = &t.payees else { continue };
             if list.is_empty() {
-                anyhow::bail!("tokens: the payee list of {} is empty; name the payees, or write \"payees\": \"anyone\"", t.token);
+                anyhow::bail!("tokens: the payee list of {} is empty; name the payees, or write \"payees\": \"none\" for a token paid to nobody", t.token);
             }
             for (i, payee) in list.iter().enumerate() {
                 if payee.is_zero() || list[..i].contains(payee) {
@@ -1066,14 +1072,54 @@ impl AgentConfig {
         Ok(lists)
     }
 
-    /// Before a mandate is installed: every token in it must say who may be
-    /// paid. A cap without that reads as a bound and is not one.
+    /// Before a mandate is installed or rotated to: every token in it says
+    /// who may be paid, as a list or as `"none"` (#514). A cap without that
+    /// reads as a bound and is not one, and `"anyone"` lets the agent pick
+    /// the recipient, which no new mandate may say: one installed so before
+    /// keeps working on chain until it is rotated. `"none"` is installed as
+    /// the policy's token without a payee list, so it holds only while the
+    /// agent names no recipient of the token: no `transfer` or
+    /// `transferFrom` of it on the allow-list and no x402 in it. Its
+    /// `approve` may stay: the policy has the agent withdraw an allowance in
+    /// the operation that gives it, so only what that operation calls can
+    /// take the token.
     pub fn check_payees_stated(&self) -> Result<()> {
-        if let Some(t) = self.policy.tokens.iter().find(|t| t.payees.is_none()) {
-            anyhow::bail!(
-                "tokens: {} has limits but does not say who may be paid; add \"payees\": [\"0x…\"] (only these addresses) or \"payees\": \"anyone\" (the agent picks) to its entry",
-                t.token
-            );
+        // transfer, transferFrom: the two that name a recipient
+        const TRANSFERS: [&str; 2] = ["a9059cbb", "23b872dd"];
+        for t in &self.policy.tokens {
+            match &t.payees {
+                Some(Payees::Only(_)) => {}
+                Some(Payees::Word(PayeeWord::None)) => {
+                    if let Some(a) = self.policy.allow.iter().find(|a| {
+                        a.target == t.token && TRANSFERS.contains(&a.selector.trim_start_matches("0x").to_lowercase().as_str())
+                    }) {
+                        anyhow::bail!(
+                            "tokens: {} is paid to nobody (\"payees\": \"none\"), and `allow` lists {} on it, a transfer whose recipient the \
+                             agent would name; remove the entry, or give the token a payee list (\"payees\": [\"<address>\", …])",
+                            t.token,
+                            a.selector
+                        );
+                    }
+                    if t.x402 {
+                        anyhow::bail!(
+                            "tokens: {} is paid to nobody (\"payees\": \"none\") and pays x402 (\"x402\": true), whose seller the server \
+                             names; give the token the list of the sellers it may pay (\"payees\": [\"<address>\", …]), or leave x402 out",
+                            t.token
+                        );
+                    }
+                }
+                Some(Payees::Word(PayeeWord::Anyone)) => anyhow::bail!(
+                    "tokens: {} says \"payees\": \"anyone\", under which the agent picks who is paid, and no new mandate says so (#514). {}",
+                    t.token,
+                    payee_forms(t.token)
+                ),
+                None => anyhow::bail!(
+                    "tokens: {} has limits but does not say who may be paid; a token without `payees` was open before #514, and is \
+                     not read as \"none\". {}",
+                    t.token,
+                    payee_forms(t.token)
+                ),
+            }
         }
         // transfer, approve, increaseAllowance, transferFrom: what a token's
         // limits and payee list are checked on. Anything else on that token
@@ -1149,6 +1195,55 @@ impl AgentConfig {
         }
         Ok(())
     }
+}
+
+/// The two forms a token's `payees` may take, and how a mandate installed
+/// open is closed: what a refusal of `"anyone"` or of a missing field says.
+fn payee_forms(token: Address) -> String {
+    format!(
+        "Give it \"payees\": [\"<address>\", …], the only addresses it may be transferred to, approved for or paid by x402, \
+         or \"payees\": \"none\", paid to nobody: a venue may charge it, and the agent can neither transfer it nor pay x402 in \
+         it. A mandate installed open stays so on chain until it is rotated: `permission review --out <file> \
+         --close-payees` writes its config with the addresses the agent paid as the list, and `permission rotate --old-id <id> \
+         --add-payee {token} <address>` closes it to one"
+    )
+}
+
+/// `permission rotate --add-payee` (#514): the config's text with `payee`
+/// added to `token`'s payee list, the rest as it was. A token the mandate
+/// does not limit, or one paid to nobody, is refused: a payee there would
+/// need a transfer of the token or x402 beside it, a new mandate's terms
+/// rather than one more payee. An open token (`"anyone"`, or no field)
+/// is closed to the one address.
+pub fn with_payee(text: &[u8], token: Address, payee: Address) -> Result<Vec<u8>> {
+    let cfg = AgentConfig::parse(text)?;
+    if payee.is_zero() {
+        anyhow::bail!("--add-payee: the zero address is no payee");
+    }
+    let Some(entry) = cfg.policy.tokens.iter().find(|t| t.token == token) else {
+        anyhow::bail!("--add-payee: the mandate does not limit {token} (no entry in `policy.tokens`), so it has no payee list to add to");
+    };
+    let list = match &entry.payees {
+        Some(Payees::Word(PayeeWord::None)) => anyhow::bail!(
+            "--add-payee: {token} is paid to nobody (\"payees\": \"none\"); a payee there needs a transfer of the token or x402 in \
+             the mandate as well: write the new terms in the config and rotate to it"
+        ),
+        Some(Payees::Only(list)) if list.contains(&payee) => {
+            anyhow::bail!("--add-payee: {payee} is on the payee list of {token} already; nothing to rotate")
+        }
+        Some(Payees::Only(list)) => list.iter().chain([&payee]).map(|a| serde_json::Value::String(a.to_string())).collect(),
+        Some(Payees::Word(PayeeWord::Anyone)) | None => vec![serde_json::Value::String(payee.to_string())],
+    };
+    let mut v: serde_json::Value = serde_json::from_slice(text).context("parsing agent config")?;
+    let tokens = v.pointer_mut("/policy/tokens").and_then(serde_json::Value::as_array_mut).context("the config has no `policy.tokens`")?;
+    let entry = tokens
+        .iter_mut()
+        .find(|e| e.get("token").and_then(serde_json::Value::as_str).and_then(|s| s.parse::<Address>().ok()) == Some(token))
+        .context("the token's entry in `policy.tokens`")?;
+    entry["payees"] = serde_json::Value::Array(list);
+    let mut out = serde_json::to_vec_pretty(&v)?;
+    out.push(b'\n');
+    Ok(out)
 }
 
 pub fn parse_hex_u32(s: &str) -> Result<u32> {
@@ -1377,7 +1472,7 @@ mod payee_tests {
     use super::*;
 
     /// The tracked x402 config with a transfer entry on its token, and the
-    /// token moved to a payee list or left to anyone.
+    /// token's payee list another or the file's own.
     fn config_with(listed: bool, extra_allow: Option<&str>) -> AgentConfig {
         let text = include_str!("../../../agent.x402.base-sepolia.json");
         let mut v: serde_json::Value = serde_json::from_str(text).unwrap();
