@@ -82,8 +82,12 @@ test that covers them is: *state the policy, then exhibit the operation that
 satisfies it and drains the account*. Where such an operation exists, the
 policy is vacuous, incomplete, inconsistent or unenforced on that path. This
 is how the five stand for agent-keys, with the mechanism each rests on and
-what is not fully met. The frame is the owner's, written for every project of
-his after a review of a sibling project found a rule of that kind (2026-12-19).
+what is not fully met. What a sound policy keeps is this claim: *nothing
+leaves the account but to a destination the owner's key named, and no more
+than the owner's limits.* Whoever holds the agent's machine can still spend
+within those limits to those destinations, for answers worth nothing; the
+claim is about where value can go and how much, not that the agent's machine
+is trusted.
 
 1. **Non-vacuity: no rule permits effectively any spend to any address.**
    Native value and calls go to the `(target, selector)` allow-list only, the
@@ -102,9 +106,9 @@ his after a review of a sibling project found a rule of that kind (2026-12-19).
    ends with a revoke, and `permission review --close-payees` writes the
    list of the addresses the agent did pay, so that a mandate can start open
    and close after a run. The aim is a mandate grammar that cannot say
-   "pay anyone", as it cannot say "call anyone": a bounded loss is still a
-   loss the model admits, and the project's claim is that an owner within
-   the model loses nothing. The work item is
+   "pay anyone", as it cannot say "call anyone": a bounded loss to an
+   address nobody named is a loss the model admits, and the claim above
+   does not. The work item is
    [#514](https://github.com/postcryptum-research/agent-keys/issues/514).
 2. **Completeness: every spend path runs through the policy.** The paths an
    account's value can leave by, and where each is held: a native transfer or
@@ -117,7 +121,22 @@ his after a review of a sibling project found a rule of that kind (2026-12-19).
    budget and payee list, the one ERC-1271 answer the account gives for the
    agent's key; any other off-chain signature (permits, orders, logins),
    refused ([`ERC1271.md`](ERC1271.md)); the gas of an operation the account
-   pays for itself, counted against the native budget. A total over the
+   pays for itself, counted against the native budget at the operation's own
+   price per gas. **Not fully met:** gas through a paymaster. With a
+   paymaster named, the policy counts nothing for gas and accepts any
+   paymaster but the account itself `[V AgentPolicy.sol, the paymaster
+   field's check]`. Our own `WhitelistPaymaster` pays from its sponsor's
+   deposit under a budget and a cap per operation that the sponsor set, so
+   nothing of the account's leaves. A token paymaster the owner gave an
+   allowance (Circle's takes USDC so, [`CIRCLE.md`](CIRCLE.md)) bills the
+   account's token at the operation's price per gas, and the fee goes to the
+   beneficiary the bundler names: an address of the attacker's choosing
+   where the agent's machine runs its own bundler. That path is bounded by
+   the allowance, outside the mandate's limits. What would close it: a
+   ceiling on the price per gas in the mandate, and the paymaster named in
+   the mandate with its cost charged to the token's budget, both policy
+   changes ([#514](https://github.com/postcryptum-research/agent-keys/issues/514)).
+   A total over the
    mandate's life bounds the native budget, each token and each id across
    every period ([`AGENT_CONFIG.md`](AGENT_CONFIG.md#a-total-over-the-mandates-life)),
    and a venue's charge and an x402 payment are charged to the token they
@@ -160,10 +179,14 @@ his after a review of a sibling project found a rule of that kind (2026-12-19).
 
 The table above says what each control protects against; this list says
 whether the controls, together, leave an operation that passes them and
-drains the account. Today one does, within the limits: a transfer of a token
-whose payees are `"anyone"`, to an address of the attacker's choosing, for
-`maxPerOp` at a time, until the budget, the total or the owner's revoke stops
-it. The other four properties hold as stated.
+drains the account. Today two do, within bounds the mandate does not set: a
+transfer of a token whose payees are `"anyone"`, to an address of the
+attacker's choosing, for `maxPerOp` at a time, until the budget, the total or
+the owner's revoke stops it; and gas billed by a token paymaster at a price
+of the attacker's choosing, to a beneficiary of his, within the allowance the
+owner gave that paymaster. Enforceability and authority hold as stated;
+completeness and non-vacuity hold once #514 lands, and consistency once the
+review names what a rotation loosens.
 
 ## System
 
