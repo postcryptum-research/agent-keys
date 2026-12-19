@@ -115,7 +115,7 @@ FSM: `RandomnessTransactionSubmissionRound → SelectKeeperTransactionSubmission
 
 **1-of-1 (all Pearl services, `threshold = len(agent_addresses) = 1`, see §5) — valid.**
 - `signatures = r=Kernel ‖ s=0 ‖ v=1` and `msg.sender == Kernel` — exactly what agent-keys already does for Jinn.
-- Verified by a run (§6): `get_raw_safe_transaction(sender=Kernel, signatures_by_owner={Kernel: v1})` from open-autonomy builds the calldata. `eth_estimateGas` **from the Kernel** passes (63 733 gas). The same signature from `0x…dEaD` reverts (estimate 0) **[V run]**.
+- Verified by a run (§6): `get_raw_safe_transaction(sender=Kernel, signatures_by_owner={Kernel: v1})` from open-autonomy builds the calldata. `eth_estimateGas` **from the Kernel** passes (63 733 gas). The same signature from `0x000000000000000000000000000000000000dEaD` reverts (estimate 0) **[V run]**.
 - Signature order does not matter in 1-of-1.
 
 **n-of-m with one Kernel among EOAs — valid, with caveats:**
@@ -317,7 +317,7 @@ Safe 0xd0b972a8ee7D8AB91a2e3381Eb6F10550B80E52A owners=('0xEdB645B14e2f952C5784e
 2. hash_payload_to_hex -> 648 hex chars; decoded to=0xD2Adc331B867435b82Ceba1D4f7f715eeF9FdbC1 op=0
 3. participant_to_signature[0xEdB645B14e2f952C5784e34949b58F0826fBc9E9] = 000…edb645b14e2f952c5784e34949b58f0826fbc9e9 000…000 01
 4. execTransaction calldata 516 bytes, eth_estimateGas from Kernel = 63733 (accepted)
-   control: same v=1 signature, sender 0x…dEaD -> gas 0 (0 = estimate reverted, as expected)
+   control: same v=1 signature, sender 0x000000000000000000000000000000000000dEaD -> gas 0 (0 = estimate reverted, as expected)
 5. keeper send: agent-signer op send --agent … --target 0xd0b972a8ee7D8AB91a2e3381Eb6F10550B80E52A --wei 0 --data 0x… --sponsored --json
 ```
 Verifier check on an existing Jinn demo tx (Kernel → Safe, v=1):

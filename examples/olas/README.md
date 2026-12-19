@@ -54,15 +54,15 @@ Safe 0xd0b972a8ee7D8AB91a2e3381Eb6F10550B80E52A owners=('0xEdB645B14e2f952C5784e
 2. hash_payload_to_hex -> 648 hex chars; decoded to=0xD2Adc331B867435b82Ceba1D4f7f715eeF9FdbC1 op=0
 3. participant_to_signature[0xEdB645B14e2f952C5784e34949b58F0826fBc9E9] = 000…edb645b14e2f952c5784e34949b58f0826fbc9e9 000…000 01
 4. execTransaction calldata 516 bytes, eth_estimateGas from Kernel = 63733 (accepted)
-   control: same v=1 signature, sender 0x…dEaD -> gas 0 (0 = estimate reverted, as expected)
+   control: same v=1 signature, sender 0x000000000000000000000000000000000000dEaD -> gas 0 (0 = estimate reverted, as expected)
 5. keeper send: agent-signer op send --agent … --target 0xd0b972a8ee7D8AB91a2e3381Eb6F10550B80E52A --wei 0 --data 0x… --sponsored --json
-   userOpHash 0xe0b6e0be05b8b1148b8904a03bec813db3fc82acd1a872411b41127a569756de nonce 0x27472733300…0002
+   userOpHash 0xe0b6e0be05b8b1148b8904a03bec813db3fc82acd1a872411b41127a569756de nonce 0x2747273330000000000000000000000000000000000000000000000000002
    tx 0xd8bcb257868000bf3159dd84199cfcbc35e6e8cd972c3a4ec14bd6c38958d0a2
   outer tx: from 0x433735F12Bc7C3729BeE7B2338445D38FBb81b62 (bundler) to 0x0000000071727De22E5E9d8BAf0edAc6f37da032 (EntryPoint v0.7)
   upstream GnosisSafeContract.verify_tx -> verified=False status=1
   event-based verify (proposed)          -> {'verified': True, 'success': True, 'failure': False}
    Safe nonce now 5 (staking activity = Safe nonce delta)
-7. keeper retry with the recorded nonce -> exit 1: nonce 0x27472733300…0002 is already used: an operation with it was included
+7. keeper retry with the recorded nonce -> exit 1: nonce 0x2747273330000000000000000000000000000000000000000000000000002 is already used: an operation with it was included
 ```
 
 Since the audit fixes (AgentPolicy v4) the Safe transaction goes out as a
