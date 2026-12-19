@@ -101,9 +101,11 @@ his after a review of a sibling project found a rule of that kind (2026-12-19).
    (`maxPerOp`, the budget per period, the total over the mandate's life) and
    ends with a revoke, and `permission review --close-payees` writes the
    list of the addresses the agent did pay, so that a mandate can start open
-   and close after a run; what is missing is a rule under which an x402
-   mandate never needs `"anyone"`. That is a work item
-   ([#514](https://github.com/postcryptum-research/agent-keys/issues/514)).
+   and close after a run. The aim is a mandate grammar that cannot say
+   "pay anyone", as it cannot say "call anyone": a bounded loss is still a
+   loss the model admits, and the project's claim is that an owner within
+   the model loses nothing. The work item is
+   [#514](https://github.com/postcryptum-research/agent-keys/issues/514).
 2. **Completeness: every spend path runs through the policy.** The paths an
    account's value can leave by, and where each is held: a native transfer or
    a call, by the allow-list, the value cap and the budget; an ERC-20 or
