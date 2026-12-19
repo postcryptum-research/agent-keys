@@ -39,7 +39,7 @@ them at the same addresses
 | `OneInchLimitOrderDecoder` | plain 1inch limit orders under that interface | the policy; the owner's tools | `0xAD754dA240f27dCe0cF79F6d323e56d5C29D08E6` |
 | `VenueCalls` | how a call is named between a decoder and the policy (library) | the policy; the swap decoder | none: compiled into them |
 | `SwapRouter02Decoder` | a swap at Uniswap's SwapRouter02, as a call the account makes | the policy; the owner's tools | `0xB29a80662d989c1C0E73dB824cD82d5890e795bC` |
-| `CallRulesDecoder` | calls at one contract, each argument word held to a rule | the policy; the owner's tools | one per contract it speaks for: `0x14b82e2cBF35926B6221d008e5A89DB1BD5D4887` for Aave V3's pool, `0xC5135aC6A911B692173F2626dD57ff1D80d16F62` for CCTP's messenger |
+| `CallRulesDecoder` | calls at one contract, each argument word held to a rule | the policy; the owner's tools | one per contract it speaks for: `0x14b82e2cBF35926B6221d008e5A89DB1BD5D4887` for Aave V3's pool, `0xC5135aC6A911B692173F2626dD57ff1D80d16F62` for CCTP's messenger, `0x98E846cf22F0Cbe3485C633e44f0A04d67CC1438` for USYC's Teller (Arc testnet) |
 | `SeaportBidDecoder` | a bid for one NFT at Seaport 1.6 under that interface | the policy; the owner's tools | `0x713165a6157a4B2952A775A9D1C9948D9a703128` |
 | `GatewayIntentDecoder` | a transfer at Circle's Gateway (a burn intent), and a deposit into its wallet, under that interface | the policy; the owner's tools | not deployed yet |
 | `DemoCounter` | a demo target | anyone; the agent in demos | `0x29da894F3E456CAC92b3EC76710524E74411E99f` |

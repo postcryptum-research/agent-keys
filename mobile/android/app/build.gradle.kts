@@ -15,8 +15,8 @@ android {
         applicationId = "dev.tpmsign.owner.spike"
         minSdk = 30          // Android 11: setUserAuthenticationParameters (design D7)
         targetSdk = 34
-        versionCode = 24
-        versionName = "0.4.14"
+        versionCode = 25
+        versionName = "0.4.15"
     }
     buildTypes {
         release { isMinifyEnabled = false }

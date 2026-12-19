@@ -712,18 +712,21 @@ chains, at the same addresses. The tables are written from
 | `PolicyInstall` | [`0xdaf2F1FE1793A7c551F09dCe6b9731A99c90913b`](https://explorer.testnet.arc.io/address/0xdaf2F1FE1793A7c551F09dCe6b9731A99c90913b) | the policy's install code: the policy creates it in its constructor and runs it by DELEGATECALL; nobody calls it |
 | `SafeShapes` | [`0xd1c99a6756b691F606a7B97AEF4f1cc8A4d700Ad`](https://explorer.testnet.arc.io/address/0xd1c99a6756b691F606a7B97AEF4f1cc8A4d700Ad) | the shape judge for Safes; a mandate pins it by address and code hash |
 | `CallRulesDecoder` for CCTP's messenger | [`0xC5135aC6A911B692173F2626dD57ff1D80d16F62`](https://explorer.testnet.arc.io/address/0xC5135aC6A911B692173F2626dD57ff1D80d16F62) | holds each argument of a call at Circle's `TokenMessengerV2` to the owner's rule (`callRulesCctpMessenger` in the file) |
+| `CallRulesDecoder` for USYC's Teller | [`0x98E846cf22F0Cbe3485C633e44f0A04d67CC1438`](https://explorer.testnet.arc.io/address/0x98E846cf22F0Cbe3485C633e44f0A04d67CC1438) | the same for the Teller where USYC is bought and sold (`callRulesUsycTeller` in the file) |
 | `SafeNonceAssert` | [`0x29f600cBcdC5221a63bD5c88F4a75E20c5CBe219`](https://explorer.testnet.arc.io/address/0x29f600cBcdC5221a63bD5c88F4a75E20c5CBe219) | the replay guard of an agent's Safe transaction |
 | `WhitelistPaymaster` | [`0x657792557C1D40f2Da031FD7aB277078D2c0a4cb`](https://explorer.testnet.arc.io/address/0x657792557C1D40f2Da031FD7aB277078D2c0a4cb) | a gas sponsor with a budget per account; owner [`0x52370eE170c0E2767B32687166791973a0dE7966`](https://explorer.testnet.arc.io/address/0x52370eE170c0E2767B32687166791973a0dE7966) |
 | `DemoCounter` | [`0x29da894F3E456CAC92b3EC76710524E74411E99f`](https://explorer.testnet.arc.io/address/0x29da894F3E456CAC92b3EC76710524E74411E99f) | a demo target, with no rights over anything |
 
 As commit `a6315cf4c74c4d297c589c1c4ceb3a4ce9e37495` builds them, every contract
 at `VERSION` 0.1.0, deployed with `contracts/script/Deploy.s.sol` and the
-decoder of rules with `contracts/script/DeployCallRules.s.sol`, by
+decoders of rules with `contracts/script/DeployCallRules.s.sol`, by
 `0x52370eE170c0E2767B32687166791973a0dE7966`, each through the CREATE2
 deployer, every transaction successful: `AgentPolicy` (and with it
 `PolicyInstall`) on 2026-12-18 from that commit, `SafeShapes` on 2026-11-28
-from `0359e51a09c18f1e93902587fc8373c4350668da`, the others on 2026-11-27
-from `b11adb7cf2dcb2660b4c93c81c62f8945e246706`.
+from `0359e51a09c18f1e93902587fc8373c4350668da`, the decoder for USYC's
+Teller on 2026-12-19 from `8a55776138ee75169d5d2335f7ec1dec4dac60da`, the
+others on 2026-11-27 from `b11adb7cf2dcb2660b4c93c81c62f8945e246706`.
+`CallRulesDecoder.sol` is the same source at the three commits.
 
 | Contract | Transaction |
 |---|---|
@@ -733,6 +736,7 @@ from `b11adb7cf2dcb2660b4c93c81c62f8945e246706`.
 | `P256RecoveryValidator` | [`0xf24b92cd3c6ade2b49fad64e80cd0b5f873461a42aa9ddaa17ce2f7fde9e6579`](https://explorer.testnet.arc.io/tx/0xf24b92cd3c6ade2b49fad64e80cd0b5f873461a42aa9ddaa17ce2f7fde9e6579) |
 | `P256Signer` | [`0xf3306255854ee15e4b8aa0eaacebde088974ed35d377cfff53362ac1935648cd`](https://explorer.testnet.arc.io/tx/0xf3306255854ee15e4b8aa0eaacebde088974ed35d377cfff53362ac1935648cd) |
 | `CallRulesDecoder` for CCTP's messenger | [`0xc6dd90aa8fe64fa33d098f62ba6ec678bf6260f7389f290a6a32e92a887c4879`](https://explorer.testnet.arc.io/tx/0xc6dd90aa8fe64fa33d098f62ba6ec678bf6260f7389f290a6a32e92a887c4879) |
+| `CallRulesDecoder` for USYC's Teller | [`0xe59bb93e9ebf26e9b7ff0d78fd8df16b39fd35e9830286218411d05d65863310`](https://explorer.testnet.arc.io/tx/0xe59bb93e9ebf26e9b7ff0d78fd8df16b39fd35e9830286218411d05d65863310) |
 | `SafeNonceAssert` | [`0xec36e3e72fca5defac613370ed621c26a8f5bf21965917d6adce746e033c436a`](https://explorer.testnet.arc.io/tx/0xec36e3e72fca5defac613370ed621c26a8f5bf21965917d6adce746e033c436a) |
 | `WhitelistPaymaster` | [`0x9c6f164af34b4b04eea3ed7b7ddf8297abda12b6e948d642a5df10f637faefcc`](https://explorer.testnet.arc.io/tx/0x9c6f164af34b4b04eea3ed7b7ddf8297abda12b6e948d642a5df10f637faefcc) |
 | `DemoCounter` | [`0xa680890f1d76a45303e96a390c6c59ec88ca934348f09fc8e7aaff53e512d6bd`](https://explorer.testnet.arc.io/tx/0xa680890f1d76a45303e96a390c6c59ec88ca934348f09fc8e7aaff53e512d6bd) |
@@ -746,6 +750,19 @@ Sepolia, and so for the policies of 2026-12-17 and of 2026-12-04 and their
 install code, read again on 2026-12-18. The policy's transaction is in
 block 77938464, of 2026-12-18 06:58:51 UTC, and used 8,865,187 gas of a
 limit of 11,710,712.
+
+[V] **The decoder for USYC's Teller.** Read from the chain on 2026-12-19:
+its transaction is in block 78105150, of 2026-12-19 06:07:54 UTC, sent by
+the gas wallet to the CREATE2 deployer, and used 826,737 gas of a limit of
+1,094,854 (the chain's estimate and 30%); the receipt is successful. The
+code at the address is 3,539 bytes with the keccak hash
+`0xd493f0f8975180cd1db63eb7b55ae0369b2fb1976946b4b7914b0dfe4d3cad90`, the
+build's with the Teller as both immutables, as a rehearsal on a fork of
+this chain had it; `venue()` and `spender()` answer the Teller,
+`VERSION()` 0.1.0, and `checkConfig` takes the rules of the recipe in
+[`DAPPS.md`](DAPPS.md) (their hash
+`0xb284ecdf09af85e9b532e1fb278f8cb0c4044c50ae674b0a376ca7f3bac314d4`). No
+source was submitted to the explorer with it.
 
 **No trading venue is decoded here.** [V, read on 2026-11-27] CoW's
 settlement and 1inch's router have no code at their addresses on this
@@ -803,6 +820,8 @@ any of them.
 | Kernel's factory | [`0x2577507b78c2008Ff367261CB6285d44ba5eF2E9`](https://explorer.testnet.arc.io/address/0x2577507b78c2008Ff367261CB6285d44ba5eF2E9) |
 | The factory ZeroDev put in front of it, not staked here; the file keeps it as `kernelFactoryStakerV1` and names [this project's](#a-staker-of-this-projects-own-staked) as `kernelFactoryStaker` | [`0xd703aaE79538628d27099B8c4f621bE4CCd142d5`](https://explorer.testnet.arc.io/address/0xd703aaE79538628d27099B8c4f621bE4CCd142d5) |
 | CCTP's `TokenMessengerV2`: the venue and the spender of its decoder of rules | [`0x8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA`](https://explorer.testnet.arc.io/address/0x8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA) |
+| USYC's Teller: the venue and the spender of its decoder of rules | [`0x9fdF14c5B14173D74C08Af27AebFf39240dC105A`](https://explorer.testnet.arc.io/address/0x9fdF14c5B14173D74C08Af27AebFf39240dC105A) |
+| USYC, the share the Teller mints and burns | [`0xe9185F0c5F296Ed1797AaE4238D26CCaBEadb86C`](https://explorer.testnet.arc.io/address/0xe9185F0c5F296Ed1797AaE4238D26CCaBEadb86C) |
 
 [V, read on 2026-11-27, 2026-12-17 and 2026-12-18] The factory ZeroDev put in
 front of Kernel's is **not staked**
