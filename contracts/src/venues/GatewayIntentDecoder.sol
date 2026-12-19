@@ -66,7 +66,7 @@ contract GatewayIntentDecoder is IVenueDecoder {
     /// The owner's choice for this venue. `config` is `abi.encode(Config)`.
     struct Config {
         /// An intent's `vouchUntil` is at most this many seconds after the
-        /// operation that registers it.
+        /// operation that registers it; at most `MAX_LIFE`.
         uint32 maxLife;
         /// Whether the agent may deposit a route's token into the wallet.
         bool deposits;
@@ -194,6 +194,11 @@ contract GatewayIntentDecoder is IVenueDecoder {
     uint256 internal constant DEPOSIT_LENGTH = 4 + 2 * 32;
     /// The most routes a config may list: `judge` reads them all, inside a gas bound.
     uint256 public constant MAX_ROUTES = 16;
+    /// The longest a config may let the account vouch for an intent: one
+    /// hour. Circle asks the account once, on a block up to about five
+    /// minutes old, so minutes are all a transfer needs; a longer word only
+    /// leaves a signed intent acceptable for longer.
+    uint32 public constant MAX_LIFE = 1 hours;
 
     /// The Gateway wallet: the venue, and the spender of a deposit.
     address public immutable override venue;
@@ -221,7 +226,9 @@ contract GatewayIntentDecoder is IVenueDecoder {
     /// @dev An intent: applies the rules listed for the contract. `notBefore`
     /// is `vouchUntil - maxLife` (zero when `vouchUntil` is not above
     /// `maxLife`): an intent registered no earlier than that is vouched for
-    /// at most `maxLife` seconds. `mostSold` is `value + maxFee`.
+    /// at most `maxLife` seconds, and a config whose `maxLife` is above
+    /// `MAX_LIFE` allows nothing: the policy's install pins the config
+    /// without asking `checkConfig`. `mostSold` is `value + maxFee`.
     /// A deposit (`order` of sixty-eight bytes): a call the account makes in
     /// the next leg (`VenueCalls`), charged nothing, in a route's token.
     /// Neither rests on `checkConfig` having been asked, but for the wallet's
@@ -233,8 +240,8 @@ contract GatewayIntentDecoder is IVenueDecoder {
         returns (address sellToken, uint256 mostSold, uint48 notBefore, uint48 validTo, bytes32 digest)
     {
         Config memory c = abi.decode(config, (Config));
-        // Bound the loops below
-        if (c.routes.length > MAX_ROUTES) revert InvalidConfig();
+        // Bound the loops below, and the account's word: a config past the hour allows nothing
+        if (c.routes.length > MAX_ROUTES || c.maxLife > MAX_LIFE) revert InvalidConfig();
         if (order.length == DEPOSIT_LENGTH) return _deposit(c, order);
         Intent memory i = _intent(order);
 
@@ -281,7 +288,7 @@ contract GatewayIntentDecoder is IVenueDecoder {
     }
 
     /// @notice Whether `config` is one `judge` can read and an owner can be
-    /// shown: a lifetime, one to `MAX_ROUTES` routes, none twice, each with
+    /// shown: a lifetime of at most `MAX_LIFE`, one to `MAX_ROUTES` routes, none twice, each with
     /// a minter and a token on the destination, and a source token the
     /// wallet supports.
     /// @dev The wallet is asked here because `judge` may not ask it: it runs
@@ -291,7 +298,9 @@ contract GatewayIntentDecoder is IVenueDecoder {
     /// `InvalidConfig`, so it never returns false.
     function checkConfig(bytes calldata config) external view returns (bool) {
         Config memory c = abi.decode(config, (Config));
-        if (c.maxLife == 0 || c.routes.length == 0 || c.routes.length > MAX_ROUTES) revert InvalidConfig();
+        if (c.maxLife == 0 || c.maxLife > MAX_LIFE || c.routes.length == 0 || c.routes.length > MAX_ROUTES) {
+            revert InvalidConfig();
+        }
         for (uint256 k; k < c.routes.length; k++) {
             Route memory r = c.routes[k];
             if (r.destinationContract == address(0) || r.destinationToken == address(0)) revert InvalidConfig();

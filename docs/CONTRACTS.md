@@ -1725,6 +1725,13 @@ destination's Circle domain (0 is Ethereum's, no sentinel), Gateway's
 minter and the token there, the recipient (zero: the account itself, at
 its own address on the destination; otherwise exactly that address), and
 the most fee one intent may allow Circle. There is no route to "anyone".
+`maxLife` is the most seconds the account vouches for an intent after the
+operation that registers it, and at most `MAX_LIFE`, one hour: Circle asks
+the account once, on a block up to about five minutes old, so a transfer
+needs minutes, and a longer word only leaves a signed intent acceptable
+for longer. A config above the hour allows nothing in `judge`, as well as
+being refused by `checkConfig`, since the policy's install pins a config
+without asking `checkConfig` [V source; `test_theLongestLifeIsAnHour`].
 **The order** is `abi.encode(Intent)`, sixteen words: Gateway's burn
 intent and transfer spec field by field (`maxBlockHeight`, `maxFee`,
 `version`, the three domains and contracts, the tokens, the depositor, the
@@ -1738,6 +1745,7 @@ sixty-eight bytes of `deposit(token, value)`.
 
 | Rule | Refused with |
 |---|---|
+| the config lists at most sixteen routes and a `maxLife` of at most an hour | `InvalidConfig` |
 | it is sixteen words, each in canonical form | `NotAnIntent`, or the decoding's revert |
 | its spec is version 1 | `OtherVersion` |
 | it spends from this chain's wallet: `sourceDomain` is `domain`, `sourceContract` the wallet | `NotThisWallet` |
@@ -1801,10 +1809,11 @@ the mandate.
 has not burned the intent's spec (`isTransferSpecHashUsed`, the hash of
 the spec's byte encoding); an untouched intent may have been minted
 already. For a deposit it is false. `checkConfig(config)` returns true or
-reverts `InvalidConfig`: a lifetime, one to sixteen routes, none twice,
-a minter and a token on each destination, and a source token the wallet
-supports (`isTokenSupported`, which `judge` may not ask in validation).
-`judge` reads all sixteen routes in 27,901 gas, of the 150,000 the policy
+reverts `InvalidConfig`: a lifetime of one second to an hour, one to
+sixteen routes, none twice, a minter and a token on each destination, and
+a source token the wallet supports (`isTokenSupported`, which `judge` may
+not ask in validation).
+`judge` reads all sixteen routes in 27,916 gas, of the 150,000 the policy
 gives a decoder [V `test_theJudgmentAtTheLimits_isInsideTheGasBound`].
 
 ## DemoCounter

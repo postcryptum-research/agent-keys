@@ -653,6 +653,29 @@ contract GatewayIntentDecoderTest is Test {
         c.routes[n - 1] = _config().routes[0];
     }
 
+    /// The account vouches for an intent at most an hour (the owner's answer
+    /// of 2026-12-19): a config of 3600 s passes `checkConfig` and is judged,
+    /// one of 3601 s is refused by both, since the policy's install pins a
+    /// config without asking `checkConfig`.
+    function test_theLongestLifeIsAnHour() public {
+        assertEq(decoder.MAX_LIFE(), 3600);
+        GatewayIntentDecoder.Config memory c = _config();
+        c.maxLife = 3600;
+        assertTrue(decoder.checkConfig(abi.encode(c)));
+        (,, uint48 notBefore,,) = decoder.judge(ACCOUNT, abi.encode(c), abi.encode(_intent()));
+        assertEq(notBefore, UNTIL - 3600);
+        decoder.judge(ACCOUNT, abi.encode(c), _deposit(ARC_USDC, 5e6));
+
+        c.maxLife = 3601;
+        _badConfig(c);
+        vm.expectRevert(GatewayIntentDecoder.InvalidConfig.selector);
+        decoder.judge(ACCOUNT, abi.encode(c), abi.encode(_intent()));
+        vm.expectRevert(GatewayIntentDecoder.InvalidConfig.selector);
+        decoder.judge(ACCOUNT, abi.encode(c), _deposit(ARC_USDC, 5e6));
+        c.maxLife = type(uint32).max;
+        _badConfig(c);
+    }
+
     function test_checkConfig() public {
         assertTrue(decoder.checkConfig(abi.encode(_config())));
         assertTrue(decoder.checkConfig(abi.encode(_manyRoutes(16))));

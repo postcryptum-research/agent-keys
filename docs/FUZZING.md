@@ -679,7 +679,8 @@ account and a mandate of one Gateway venue.
 | one test for each rule of `judge` | the rule's refusal, with its boundary where it has one (a fee at the cap passes, a unit more does not; a recipient of one route is not one of another) |
 | `test_deposit_*` | a deposit of a route's token is answered as that call, uncharged; another token, zero, a dirty token word, deposits not allowed; the wallet's `addDelegate`, `removeDelegate`, `initiateWithdrawal`, `depositFor` and `withdraw` refused |
 | `test_judge_doesNotRestOnCheckConfig`, `test_checkConfig` | a route twice (also the account named beside a route of no recipient), seventeen routes; no lifetime, no routes, no minter or token there, a token the wallet does not take |
-| `test_theJudgmentAtTheLimits_isInsideTheGasBound` | sixteen routes, the matching one last: 27,901 gas, of the 150,000 the policy gives a decoder |
+| `test_theLongestLifeIsAnHour` | a `maxLife` of 3600 s passes `checkConfig` and is judged; one of 3601 s is refused by `checkConfig` and allows nothing in `judge`, an intent or a deposit |
+| `test_theJudgmentAtTheLimits_isInsideTheGasBound` | sixteen routes, the matching one last: 27,916 gas, of the 150,000 the policy gives a decoder |
 | `test_theJudgmentReadsNoStorageAndNoClock` | ERC-7562: judging touches no storage of the decoder or of the wallet, and the decoder's code has no opcode that reads the clock, the block, storage or another account, and no call but a static one |
 | `testFuzz_judge_acceptedMeansEveryRuleHolds` | for an intent with any one field the fuzzer's: accepted means every rule holds, and the answer is its value and fee, its time and the wallet's digest |
 | `testFuzz_theDigestIsGateways` | for any height, fee, value, salt, end, recipient and caller within the rules: the digest is the one the wallet's stand-in builds from the fields |
@@ -696,10 +697,10 @@ FORK_ARC_TESTNET_RPC_URL=<an RPC of Arc testnet> \
 
 The last builds the decoder for the deployed wallet on a fork of Arc
 testnet and holds its digest to the wallet's own `getTypedDataHash`. Run
-on 2026-12-19: 30, 13 and 1 pass. Without the variable the fork test is
+on 2026-12-19: 31, 13 and 1 pass. Without the variable the fork test is
 skipped, so CI runs the first two.
 
-**That it bites.** 53 breaks, one at a time, on 2026-12-19: 51 of the
+**That it bites.** 56 breaks, one at a time, on 2026-12-19: 54 of the
 decoder and 2 of the deploy script's table of wallets. Each rule of
 `judge` dropped, and the fee cap moved by one; the answer changed (the
 charge without the fee, `notBefore` zero, `validTo` a second later); each
@@ -712,7 +713,9 @@ admitted beside it, deposits without the owner's word, any token, zero,
 a charge, an answer as an order, its hash with a value, no token named;
 `untouched` over the wrong bytes and a deposit read as untouched; each
 check of the constructor and of `checkConfig`, `spender()`; the wallet
-named on Ethereum, or not on Arc testnet. Each fails a test. The first run
+named on Ethereum, or not on Arc testnet; the hour raised by a second,
+and its check dropped from `checkConfig` and from `judge`. Each fails a
+test. The first run
 left one unfound, the signing-domain check of the constructor: its test
 expected the constructor's revert on a `new`, and forge (1.8.5) ends a
 test at such a revert, so the rest of the test never ran; the test now
