@@ -399,6 +399,18 @@ build before it knew.
 
 No run of this build is recorded here yet.
 
+### USYC's Teller on Arc testnet (version 0.4.15, core 0.3.16)
+
+The build knows the decoder of rules for USYC's Teller on Arc testnet,
+`0x98E846cf22F0Cbe3485C633e44f0A04d67CC1438`, deployed on 2026-12-19
+([`docs/DEPLOYMENTS.md`](../../docs/DEPLOYMENTS.md)), with everything the
+build before it knew. A mandate with calls at the Teller shows "Calls at:
+USYC Teller", each function with the rule for each of its arguments, and
+the owner's allowance of USDC to the Teller as "Allowance to the venue". An
+earlier build refuses such a mandate: the decoder is not one it knows.
+
+No run of this build is recorded here yet.
+
 ### A chain whose gas token is not ether (versions 0.4.5 to 0.4.7)
 
 The build knows Arc testnet (chain 5042002), where the gas token is USDC,

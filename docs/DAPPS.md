@@ -458,7 +458,9 @@ FORK_ARC_TESTNET_RPC_URL=https://rpc.testnet.arc.io \
     arc-forge test --network arc --evm-version osaka --match-contract UsycRecipeTest --match-test 'test_recipe|test_real'
 ```
 
-On Arc testnet, the decoder for the Teller, the mandate and the agent's
+On Arc testnet the decoder for the Teller is deployed since 2026-12-19,
+`0x98E846cf22F0Cbe3485C633e44f0A04d67CC1438` ([`DEPLOYMENTS.md`](DEPLOYMENTS.md)),
+and the phone's core names it from 0.3.16 on; the mandate and the agent's
 runs are prepared and not yet made: [`CIRCLE.md`](CIRCLE.md#usyc-at-its-teller-on-arc-testnet).
 
 **Circle's CCTP, verified.** `depositForBurn` at the V2 messenger on Base
@@ -906,8 +908,8 @@ of #80, and a rule for one has to count the amount itself.
 
 A mandate names contracts and functions; the phone shows a contract it
 knows by name and any other by its address. Under a venue of rules the phone
-names Aave V3's pool, CCTP's messenger, Compound v3's USDC market and
-Uniswap's position manager and router, on the chains whose deployments
+names Aave V3's pool, CCTP's messenger, Compound v3's USDC market,
+Uniswap's position manager and router, and USYC's Teller, on the chains whose deployments
 file has their decoders (`mobile/owner-core/src/facts.rs`). On a plain
 allow-list their calls still appear as an address and a selector, with the
 token's limit in the token's units when the build knows the token.
