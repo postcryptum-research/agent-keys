@@ -742,28 +742,52 @@ contract SeaportBidDecoderTest is SeaportBidBase {
         assertEq(decoder.MAX_CONSIDERATION(), 8);
     }
 
-    function test_aKeyWithoutAConduit() public {
-        vm.expectRevert(abi.encodeWithSelector(SeaportBidDecoder.NoSuchConduit.selector));
-        new SeaportBidDecoder(SEAPORT, bytes32(uint256(1)));
+    /// A deployment as a call of its own: an expected revert of a direct
+    /// `new` would end the test where it stands, and what follows would not run (#519).
+    function build(address seaport_, bytes32 conduitKey_) external returns (SeaportBidDecoder) {
+        return new SeaportBidDecoder(seaport_, conduitKey_);
     }
 
-    function test_aSeparatorOfAnotherChain_orAnotherAddress() public {
-        // the same Seaport read on another chain than the one its separator was built for
-        bytes32 here = decoder.domainSeparator();
-        vm.mockCall(
-            SEAPORT, abi.encodeWithSignature("information()"), abi.encode("1.6", bytes32(uint256(here) ^ 1), address(0))
-        );
+    function test_aKeyWithoutAConduit() public {
+        vm.expectRevert(abi.encodeWithSelector(SeaportBidDecoder.NoSuchConduit.selector));
+        this.build(SEAPORT, bytes32(uint256(1)));
+    }
+
+    /// Seaport's separator as the next chain has it is refused here; on that
+    /// chain the same Seaport gets its decoder.
+    function test_aSeparatorOfAnotherChain() public {
+        SeaportOfAnotherChain other = new SeaportOfAnotherChain();
+        bytes32 next = other.informationElsewhere();
+        vm.mockCall(address(other), abi.encodeWithSignature("information()"), abi.encode("1.6", next, address(0)));
         vm.expectRevert(abi.encodeWithSelector(SeaportBidDecoder.NotSeaportsDomain.selector));
-        new SeaportBidDecoder(SEAPORT, bytes32(0));
-        // another version than the one the separator names
+        this.build(address(other), bytes32(0));
+        vm.clearMockedCalls();
+        vm.chainId(block.chainid + 1);
+        assertEq(this.build(address(other), bytes32(0)).domainSeparator(), next);
+    }
+
+    /// Seaport's separator with another version named than the one it was
+    /// built for is refused; with that version named it gets a decoder.
+    function test_aSeparatorOfAnotherVersion() public {
+        bytes32 here = decoder.domainSeparator();
         vm.mockCall(SEAPORT, abi.encodeWithSignature("information()"), abi.encode("1.5", here, address(0)));
         vm.expectRevert(abi.encodeWithSelector(SeaportBidDecoder.NotSeaportsDomain.selector));
-        new SeaportBidDecoder(SEAPORT, bytes32(0));
-        vm.clearMockedCalls();
-        // a Seaport at another address has another separator, and a decoder for it holds that one
+        this.build(SEAPORT, bytes32(0));
+        vm.mockCall(SEAPORT, abi.encodeWithSignature("information()"), abi.encode("1.6", here, address(0)));
+        assertEq(this.build(SEAPORT, bytes32(0)).domainSeparator(), here);
+    }
+
+    /// The separator of a Seaport at another address, given at Seaport's, is
+    /// refused; the Seaport at that address gets a decoder, which holds it.
+    function test_aSeparatorOfAnotherAddress() public {
         SeaportReadsStandIn elsewhere = new SeaportReadsStandIn(address(0));
-        SeaportBidDecoder there = new SeaportBidDecoder(address(elsewhere), bytes32(0));
-        assertTrue(there.domainSeparator() != here);
+        (, bytes32 theirs,) = elsewhere.information();
+        assertTrue(theirs != decoder.domainSeparator());
+        vm.mockCall(SEAPORT, abi.encodeWithSignature("information()"), abi.encode("1.6", theirs, address(0)));
+        vm.expectRevert(abi.encodeWithSelector(SeaportBidDecoder.NotSeaportsDomain.selector));
+        this.build(SEAPORT, bytes32(0));
+        vm.clearMockedCalls();
+        assertEq(this.build(address(elsewhere), bytes32(0)).domainSeparator(), theirs);
     }
 
     function test_aSeaportThatHashesOtherwise() public {
@@ -771,6 +795,6 @@ contract SeaportBidDecoderTest is SeaportBidBase {
             SEAPORT, abi.encodeWithSelector(SeaportReadsStandIn.getOrderHash.selector), abi.encode(bytes32(uint256(1)))
         );
         vm.expectRevert(abi.encodeWithSelector(SeaportBidDecoder.NotSeaportsHash.selector));
-        new SeaportBidDecoder(SEAPORT, bytes32(0));
+        this.build(SEAPORT, bytes32(0));
     }
 }

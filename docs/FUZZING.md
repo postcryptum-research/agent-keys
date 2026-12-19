@@ -629,6 +629,7 @@ Kernel account and a mandate of two venues
 | one test for each rule of `judge` | the rule's refusal, with its boundary where it has one (fees equal to the price pass, a wei more does not; eight things asked for pass, nine do not) |
 | `test_checkConfig_aCollectionSaysItIsOne` | a token, a contract that answers no, an answer of two words or of one byte, and a failed call whose data reads like a yes are no collection |
 | `test_theJudgmentAtTheLimits_isInsideTheGasBound` | sixteen pairs and eight things asked for: under half of the gas the policy gives a decoder |
+| `test_aSeparatorOfAnotherChain`, `test_aSeparatorOfAnotherVersion`, `test_aSeparatorOfAnotherAddress`, `test_aKeyWithoutAConduit`, `test_aSeaportThatHashesOtherwise` | the constructor: Seaport's separator as the next chain has it, with another version named than the one it was built for, or of a Seaport at another address is refused, and on that chain, with that version, at that address Seaport gets its decoder; a key without a conduit, and a Seaport that hashes the probe otherwise, are refused. Each decoder is built by a call of its own, `build()`, so every part of a test runs |
 | `test_seaport_*` (nine) | under the policy: a bid is charged when registered, vouched for, filled once for its price; it ends; the refusals; one budget with CoW Swap; the owner cancels at Seaport; a validated order; Seaport and its conduit are no targets |
 
 **Seaport is a stand-in, and Seaport itself.** The stand-in is written
@@ -655,6 +656,21 @@ are skipped, so CI runs the first two.
 removed, a boundary moved by one, a field left out of the hash, an answer
 replaced): each fails a test. The first run left one unfound, a failed
 call to a collection whose data reads like a yes; its test was added.
+The constructor's checks were broken again, one at a time, on 2026-12-19
+(#519). Two had been found by no test of this file: the separator's test
+expected the constructor's revert on a `new`, and forge (1.8.5) ends a
+test at such a revert, so its parts on the version and the address never
+ran. With each decoder built by a call of its own, each break fails a
+test of the file: the refusal of another separator dropped fails the
+three separator tests; the version read replaced by `"1.6"` fails
+`test_aSeparatorOfAnotherVersion`; Seaport's address replaced by
+`0x0000000000000068F116a894984e2DB1123eB395` fails
+`test_aSeparatorOfAnotherAddress` and `test_aSeparatorOfAnotherChain`;
+the chain replaced by 31337 fails `test_aSeparatorOfAnotherChain` and
+`test_theRecordedOrder`; the refusal of a key without a conduit dropped
+fails `test_aKeyWithoutAConduit`; the probe's hash not compared fails
+`test_aSeaportThatHashesOtherwise` [V 2026-12-19, the file's tests under
+each break; 31 pass without one].
 
 **What it does not cover.** The stand-in models one way of filling;
 the others are held only by the fork run. Bulk signatures, ERC-1155 items
