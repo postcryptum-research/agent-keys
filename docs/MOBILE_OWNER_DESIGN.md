@@ -339,7 +339,7 @@ integers that can exceed 2^53 are decimal strings.
     "sender": "0xD62Dd4afD4e77cDFA6f8eaD1D2655745cF5af628",
     "nonce": "4",
     "initCode": "0x",
-    "callData": "0xe9ae5c53…",
+    "callData": "0xe9ae5c53<the rest of the execute call>",
     "accountGasLimits": "0x…",
     "preVerificationGas": "100000",
     "gasFees": "0x…",
@@ -1180,7 +1180,7 @@ hold (I). A stop is preferred to a wrong screen.
      accepted, one signature, included (tx
      `0x15a5fcf916b2dd0f3516a5eca2bdb0aebf075909e8e895c08c00ec6f7751ff65`);
    - the precompile is present on Base Sepolia (V, 2026-10-28: a call to
-     `0x…0100` with the committed enclave vector returns 1, a tampered copy
+     `0x0000000000000000000000000000000000000100` with the committed enclave vector returns 1, a tampered copy
      returns nothing). A direct call estimates at 30,811 gas, which after
      the base cost and calldata fits EIP-7951's price of 6,900 rather than
      RIP-7212's 3,450 (I). The spec records the verification gas the

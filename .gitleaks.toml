@@ -12,4 +12,8 @@ regexes = [
   '''0xfFf9976782d46CC05630D1f6eBAb18b2324d6B14''',            # Sepolia WETH token address (public)
   '''0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238''',            # Sepolia USDC token address (public)
   '''0xC92E8bdf79f0507f65a392b0ab4667716BFE0110''',            # CoW Protocol's vault relayer (public)
+  # Phone owner keys' public x coordinates in the mobile run records, 2026-12-19 UTC: the rule fires on "public key x ="
+  '''0x1ae9a2ba487af015d3e9c1864cf310d79f2e9f6b8ca8057182aee15038977194''', # mobile/ios/README.md, the iPhone loop (public key)
+  '''0x5665946ca9f042d38f9b1484ce35cbb36954f3f0700a8fe4dbe967892a5f1dff''', # mobile/android/README.md, the key shown before the handover (public key)
+  '''0x7e5d97fdb4db9426b8b7b2701fcf09ea68ceb26a5a909bfaf97a1af07f03ac2b''', # mobile/android/README.md, the P3 enrollment (public key)
 ]

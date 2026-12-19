@@ -498,7 +498,7 @@ the owner key replaced the old permission with it in one root operation:
 $ $B permission rotate --agent … --old-id 0x73653031
 rotated 0x73653031 -> 0x73653032: tx 0xb6c0e4aa79ca841abb1e8ed099bb7d152987858a5cda634db004041901696a1b (block 48414696, 541243 gas)
 $ $B permission show --agent …
-  ok agent key       chain 0xb0ec1a68… / config 0xb0ec1a68…
+  ok agent key       chain 0xb0ec1a6819dfdfc72179067fe96e61dd9ce99c8046470720382d3ded6a8ec5a8, 0x73243d56c5393556b59530341526a0506e611aa2c535a8bb92d791d04048c710 / config 0xb0ec1a6819dfdfc72179067fe96e61dd9ce99c8046470720382d3ded6a8ec5a8, 0x73243d56c5393556b59530341526a0506e611aa2c535a8bb92d791d04048c710
   ok allow           0xD2Adc331B867435b82Ceba1D4f7f715eeF9FdbC1 0xd09de08a
   ok allow           0x8347dBC3d7A71DAFDeED5975ce85638494865F73 0x4993d616
   ok allow           0x8347dBC3d7A71DAFDeED5975ce85638494865F73 0xf3ea183e

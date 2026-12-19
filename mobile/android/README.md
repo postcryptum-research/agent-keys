@@ -74,7 +74,7 @@ Laptop side (a scratch script, not in the repository):
 | Check | Result |
 |---|---|
 | `agent-signer verify --file p0-vector.json` | `OK` |
-| the vector through the RIP-7212 precompile (`cast call 0x…0100`, Base Sepolia) | returns 1 |
+| the vector through the RIP-7212 precompile (`cast call 0x0000000000000000000000000000000000000100`, Base Sepolia) | returns 1 |
 | low-s | true (normalized on the phone) |
 | attestation chain | 5 certificates: `Android Keystore Key ← <TEE CA> ← Droid CA3 ← Droid CA2 ← Key Attestation CA1`; `openssl verify` against Google's published root → `OK`; the root is byte-identical to the second entry of `https://android.googleapis.com/attestation/root` (the remote-provisioning root) |
 | attestation extension | `attestationVersion 400`, `attestationSecurityLevel TrustedEnvironment`, `keyMintVersion 400`, `keyMintSecurityLevel TrustedEnvironment`; `attestationChallenge` = `sha256("TPM_sign/P0/enroll")` |
@@ -528,12 +528,14 @@ owner does not compare with the status of another account.
 
 The real-device test on the same TEE-only phone, three QR codes: the
 enrollment, the phone showing the key, a signature. Private values are
-masked. The enrollment, now with the boot state and the handover's flag:
+masked. The transaction hashes were on the test's local chain, which was
+not kept, and are left out. The enrollment, now with the boot state and
+the handover's flag:
 
 ```
 enrolled phone owner key "owner-phone" for account 0x38c09e253D5351767D6A512b3ed7dEd10B049A29 (chain 31337)
-  public key     x = 0x5665…1dff
-                 y = 0x181d…d8a7
+  public key     x = 0x5665946ca9f042d38f9b1484ce35cbb36954f3f0700a8fe4dbe967892a5f1dff
+                 y = 0x181dce8fd06132f05b5eea1e91ceeeacd61bdb562f18f196bb3591352001d8a7
   fingerprint    2V7PJ-3M6BV-TAXVQ-7TH6L   ← not confirmed here (--phone-skip-fingerprint): the phone shows the same one
   security level tee — the processor's trusted mode, not a separate secure chip (attested)
   attestation    verified: 5 certificates to Google's remote-provisioning root (P-384); made for this request; the key is the one above; generated in the hardware, signs only after a biometric check
@@ -544,7 +546,7 @@ enrolled phone owner key "owner-phone" for account 0x38c09e253D5351767D6A512b3ed
   app            android 0.4.0-p4 (core 0.3.0+test-chains)
 
 Nothing changed on-chain. Next, signed by the current owner key:
-  agent-signer owner set-root --agent …/owner.json --validator <P256Validator> --public-key 0x5665…1dff,0x181d…d8a7 --expect-fingerprint 2V7PJ-3M6BV-TAXVQ-7TH6L --to-phone owner-phone [--retire <validator>]
+  agent-signer owner set-root --agent …/owner.json --validator <P256Validator> --public-key 0x5665946ca9f042d38f9b1484ce35cbb36954f3f0700a8fe4dbe967892a5f1dff,0x181dce8fd06132f05b5eea1e91ceeeacd61bdb562f18f196bb3591352001d8a7 --expect-fingerprint 2V7PJ-3M6BV-TAXVQ-7TH6L --to-phone owner-phone [--retire <validator>]
 --to-phone makes the handover wait for the phone: one more QR, on which the phone shows that it holds this key.
 Do not hand root to a phone key without it: if the phone did not keep the key, the account goes with it.
 then point the config's owner at the phone (ownerPublicKey stays the account's creation key):
@@ -564,12 +566,12 @@ waiting up to 180s for the phone…
 phone:          holds the key 2V7PJ-3M6BV-TAXVQ-7TH6L (signed a fresh digest)
 nonce:          0x1
 …
-root handed to 0xdA4cd5c37a5B888826A7A9e09dF6A9033A1550c2: tx 0x556c…546d (block 4, 171228 gas)
+root handed to 0xdA4cd5c37a5B888826A7A9e09dF6A9033A1550c2: tx <not kept> (block 4, 171228 gas)
 
 root handed to the phone key 2V7PJ-3M6BV-TAXVQ-7TH6L.
 …
 phone:          signed, signature verified against the owner key
-added permission 0x74657332 (valid 0 … 1826105903): tx 0x21f7…f564 (block 5, 399078 gas)
+added permission 0x74657332 (valid 0 … 1826105903): tx <not kept> (block 5, 399078 gas)
 the permission the phone installed is on-chain; the agent runs under it:
 test phone_owner_real_device ... ok
 ```
@@ -584,7 +586,9 @@ The same test with `TPMSIGN_PHONE_PATH_ATTACKER=1`: a stand-in for a host
 on the network shows its own QR in place of the laptop's, forwards the
 phone's requests to the laptop untouched and replaces the laptop's reply
 to the enrollment answer. The laptop accepted the enrollment; the phone
-got no confirmation, so its key stayed unconfirmed.
+got no confirmation, so its key stayed unconfirmed. The transaction
+hashes were on the test's local chain, which was not kept, and are left
+out.
 
 ```
 (this QR leads to a host on the path, not to the laptop; waiting for the phone…)
@@ -607,12 +611,12 @@ tpmsign:1?u=http://192.168.x.x:58687/s/<token>&h=<commitment>&k=<in the QR only>
 waiting up to 180s for the phone…
 phone:          holds the key 2GIQE-7OPFS-4IGNR-I23XP (signed a fresh digest)
 …
-root handed to 0xdA4cd5c37a5B888826A7A9e09dF6A9033A1550c2: tx 0x4bdf…d8a6 (block 4, 171240 gas)
+root handed to 0xdA4cd5c37a5B888826A7A9e09dF6A9033A1550c2: tx <not kept> (block 4, 171240 gas)
 
 root handed to the phone key 2GIQE-7OPFS-4IGNR-I23XP.
 …
 phone:          signed, signature verified against the owner key
-added permission 0x74657332 (valid 0 … 1826106472): tx 0xa404…4d86 (block 5, 399078 gas)
+added permission 0x74657332 (valid 0 … 1826106472): tx <not kept> (block 5, 399078 gas)
 test phone_owner_real_device ... ok
 ```
 
@@ -698,8 +702,8 @@ for the fingerprint. The enrollment:
 tpmsign:1?u=http://192.168.x.x:52726/s/<token>&h=<commitment>&k=<in the QR only>
 waiting up to 180s for the phone…
 enrolled phone owner key "owner-phone" for account 0x90aB6a48975CE55297c9A35CBC77F63f049E9716 (chain 31337)
-  public key     x = 0x7e5d…ac2b
-                 y = 0x45cc…b1ba
+  public key     x = 0x7e5d97fdb4db9426b8b7b2701fcf09ea68ceb26a5a909bfaf97a1af07f03ac2b
+                 y = 0x45cc5cd1414d4774fa92adebd592d02b02672821b8c88d84c0fff6b915cab1ba
   fingerprint    DKIWB-JLPIT-FGQ6T-MQYZA   ← not confirmed here (--phone-skip-fingerprint): the phone shows the same one
   security level tee — the processor's trusted mode, not a separate secure chip (attested)
   attestation    verified: 5 certificates to Google's remote-provisioning root (P-384); made for this request; the key is the one above; generated in the hardware, signs only after a biometric check
@@ -709,7 +713,7 @@ enrolled phone owner key "owner-phone" for account 0x90aB6a48975CE55297c9A35CBC7
   app            android 0.3.1-p3 (core 0.2.0+test-chains)
 
 Nothing changed on-chain. Next, signed by the current owner key:
-  agent-signer owner set-root --agent …/owner.json --validator <P256Validator> --public-key 0x7e5d…ac2b,0x45cc…b1ba --expect-fingerprint DKIWB-JLPIT-FGQ6T-MQYZA [--retire <validator>]
+  agent-signer owner set-root --agent …/owner.json --validator <P256Validator> --public-key 0x7e5d97fdb4db9426b8b7b2701fcf09ea68ceb26a5a909bfaf97a1af07f03ac2b,0x45cc5cd1414d4774fa92adebd592d02b02672821b8c88d84c0fff6b915cab1ba --expect-fingerprint DKIWB-JLPIT-FGQ6T-MQYZA [--retire <validator>]
 then point the config's owner at the phone (ownerPublicKey stays the account's creation key):
 { "owner": { "phone": { "label": "owner-phone", "platform": "android", "attestation": "tee", "deviceCredential": false,
                         "publicKey": { … }, "fingerprint": "DKIWB-JLPIT-FGQ6T-MQYZA" } } }
