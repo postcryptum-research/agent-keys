@@ -32,13 +32,14 @@ RUNTIME = {
     "agentPolicy": "AgentPolicy.sol/AgentPolicy",
     "safeNonceAssert": "SafeNonceAssert.sol/SafeNonceAssert",
     "safeShapes": "SafeShapes.sol/SafeShapes",
-    # AgentPolicy's install code, which its constructor creates at its CREATE address (nonce 1)
+    # AgentPolicy's two fixed parts (#251), each deployed on its own; the policy names them
     "policyInstall": "PolicyInstall.sol/PolicyInstall",
+    "policyViews": "PolicyViews.sol/PolicyViews",
     "demoCounter": "DemoCounter.sol/DemoCounter",
 }
 # runtime code has no constructor run: an immutable is written in by hand.
-# AgentPolicy's one immutable is the SafeNonceAssert address it is deployed with.
-IMMUTABLES = {"agentPolicy": {"NONCE_ASSERT": "safeNonceAssert", "INSTALL": "policyInstall"}}
+# AgentPolicy's immutables are the SafeNonceAssert it is deployed with and its two parts.
+IMMUTABLES = {"agentPolicy": {"NONCE_ASSERT": "safeNonceAssert", "INSTALL": "policyInstall", "VIEWS": "policyViews"}}
 # creation code, by file and key
 CREATION = {
     "chain-code.json": {
