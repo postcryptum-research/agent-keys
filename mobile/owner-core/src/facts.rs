@@ -425,6 +425,33 @@ const VENUES: &[(u64, VenueKind, Address, &str, B256, Address, Address, &str, &s
         "USYC Teller",
         "callRulesUsycTeller",
     ),
+    // Circle's Gateway: its intent decoder, deployed on 2026-12-19 from commit
+    // `3630cd648b3997e4dd52773f757c4cb44c30619f` at one address on both chains.
+    // Its code differs by chain: the wallet's Circle domain (6, 26) is an
+    // immutable. Each hash is the code read from that chain that day, and the
+    // venue and the spender the wallet, as `venue()` and `spender()` answer
+    (
+        84532,
+        VenueKind::GatewayIntent,
+        address!("2404898Ca32b6c05EB3F0f33cA6a034F69661099"),
+        "Circle Gateway",
+        b256!("4377ac63cec36dd886588beee0a02e3614e9651a5816516128913df2df27ffee"),
+        address!("0077777d7EBA4688BDeF3E311b846F25870A19B9"),
+        address!("0077777d7EBA4688BDeF3E311b846F25870A19B9"),
+        "Circle Gateway wallet",
+        "gatewayIntentDecoder",
+    ),
+    (
+        5042002,
+        VenueKind::GatewayIntent,
+        address!("2404898Ca32b6c05EB3F0f33cA6a034F69661099"),
+        "Circle Gateway",
+        b256!("448d9a0e21013426322fbc6f370705c15c9174e2950b92a767f32e9b45d5f457"),
+        address!("0077777d7EBA4688BDeF3E311b846F25870A19B9"),
+        address!("0077777d7EBA4688BDeF3E311b846F25870A19B9"),
+        "Circle Gateway wallet",
+        "gatewayIntentDecoder",
+    ),
 ];
 
 /// The name of a venue's own contract.
@@ -940,11 +967,11 @@ mod tests {
             f.entry_point,
             Some(address!("0000000071727De22E5E9d8BAf0edAc6f37da032"))
         );
-        // two venues: the rules decoder for CCTP's messenger, the code that is on the other chains,
-        // and the one for USYC's Teller, deployed on 2026-12-19
+        // three venues: the rules decoder for CCTP's messenger, the code that is on the other chains,
+        // the one for USYC's Teller and Circle's Gateway (tests/gateway.rs), both deployed on 2026-12-19
         let messenger = address!("8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA");
         let decoder = address!("C5135aC6A911B692173F2626dD57ff1D80d16F62");
-        assert_eq!(f.venues.len(), 2);
+        assert_eq!(f.venues.len(), 3);
         let v = &f.venues[&decoder];
         assert_eq!(
             (v.name.as_str(), v.kind, v.place, v.spender),
@@ -1210,8 +1237,9 @@ mod tests {
             for (addr, name) in [(seaport, "Seaport bid decoder"), (market, "Seaport"), (conduit, "Seaport conduit")] {
                 assert_eq!(f.names[&addr], name, "{chain} {addr}");
             }
-            // Sepolia has two decoders of rules more, for the recipes run there
-            assert_eq!(f.venues.len(), if chain == 11155111 { 8 } else { 6 }, "{chain}");
+            // Sepolia has two decoders of rules more, for the recipes run there; Base Sepolia
+            // has Circle's Gateway (tests/gateway.rs), which Sepolia has not
+            assert_eq!(f.venues.len(), if chain == 11155111 { 8 } else { 7 }, "{chain}");
         }
         // one decoder's code is the same on both chains only where nothing in it names the chain
         let code = |chain: u64, decoder: Address| for_chain(chain).venues[&decoder].code_hash;

@@ -411,6 +411,25 @@ earlier build refuses such a mandate: the decoder is not one it knows.
 
 No run of this build is recorded here yet.
 
+### Circle's Gateway on Base Sepolia and Arc testnet (version 0.4.16, core 0.3.18)
+
+The build knows Circle's Gateway intent decoder,
+`0x2404898Ca32b6c05EB3F0f33cA6a034F69661099`, deployed on 2026-12-19 on
+Base Sepolia and on Arc testnet, each with that chain's code
+([`docs/DEPLOYMENTS.md`](../../docs/DEPLOYMENTS.md)), with everything the
+build before it knew; it reads a Gateway mandate as core 0.3.17 does. A
+mandate with transfers at Gateway shows "Transfers at: Circle Gateway",
+each route with the chain it goes to, its recipient and Circle's fee cap,
+how long the account vouches for a transfer, the deposits and the owner's
+allowance of USDC to Circle's Gateway wallet as "Allowance to the venue",
+and in bold that Circle asks the account once. An earlier build refuses
+such a mandate: the decoder is not one it knows. The transfers from Arc
+testnet into Base Sepolia need a Gateway mandate on Arc testnet approved
+with this build or a later one
+([`docs/CIRCLE.md`](../../docs/CIRCLE.md#gateway-from-base-sepolia-into-arc-testnet-2026-12-19)).
+
+No run of this build is recorded here yet.
+
 ### A chain whose gas token is not ether (versions 0.4.5 to 0.4.7)
 
 The build knows Arc testnet (chain 5042002), where the gas token is USDC,

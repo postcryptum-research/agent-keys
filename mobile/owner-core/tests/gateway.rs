@@ -9,7 +9,7 @@
 
 use std::collections::BTreeMap;
 
-use alloy_primitives::{address, keccak256, Address, Bytes, FixedBytes, B256, U256};
+use alloy_primitives::{address, b256, keccak256, Address, Bytes, FixedBytes, B256, U256};
 use alloy_sol_types::SolValue;
 use hw_signer::PublicKey;
 use owner_core::kernel::{self, GatewayRoute, PolicyParams, Trading};
@@ -202,4 +202,62 @@ fn a_config_the_decoder_refuses_is_refused() {
     // and on the screen: the review refuses what the reader refuses
     let bad = kernel::gateway_config(3601, true, &[route(Address::ZERO)]);
     refused(&open(bad), "more than an hour");
+}
+
+/// The deployed decoder, read from the build's facts (`facts.rs`, the
+/// deployments files): on Base Sepolia the mandate the owner installed there
+/// on 2026-12-19 for transfers into Arc testnet (permission 0x67777031), and
+/// on Arc testnet the same terms the other way, into Base Sepolia, which the
+/// phone approves there. Shown and signable with the code read from each
+/// chain; with another code hash for the decoder, refused.
+#[test]
+fn the_deployed_decoder_is_read_from_the_build_facts() {
+    use owner_core::review::open_request_with_build_facts;
+    let decoder = address!("2404898Ca32b6c05EB3F0f33cA6a034F69661099");
+    let (base_usdc, arc_usdc) = (address!("036CbD53842c5426634e7929541eC2318f3dCF7e"), address!("3600000000000000000000000000000000000000"));
+    for (chain, usdc, there, there_usdc, there_name, code) in [
+        (84532, base_usdc, 26, arc_usdc, "Arc testnet", b256!("4377ac63cec36dd886588beee0a02e3614e9651a5816516128913df2df27ffee")),
+        (5042002, arc_usdc, 6, base_usdc, "Base Sepolia", b256!("448d9a0e21013426322fbc6f370705c15c9174e2950b92a767f32e9b45d5f457")),
+    ] {
+        let f = owner_core::facts::for_chain(chain);
+        let (policy, signer) = (f.trading_policy_modules[0], f.signer_modules[0]);
+        assert_eq!(policy, address!("1fCc37F0227046d939cccb04D7Fb89C1774603B4"));
+        let r = GatewayRoute { source_token: usdc, destination_domain: there, destination_contract: MINTER, destination_token: there_usdc, recipient: Address::ZERO, max_fee: U256::from(2_010_000) };
+        let config = kernel::gateway_config(3600, true, &[r]);
+        let show = |code_hash: B256| {
+            let p = PolicyParams { targets: vec![policy], budget: 10u128.pow(15), tokens: vec![(usdc, 4_000_000, 10_000_000, B256::ZERO)], ..params() };
+            let trading = Trading { period: 86_400, venues: vec![(decoder, code_hash, keccak256(&config))], ids: vec![] };
+            let totals = kernel::Totals { native: 3 * 10u128.pow(15), tokens: vec![(usdc, 20_000_000)], ids: vec![] };
+            let pdata = kernel::permission_data_totaled(policy, &p, &trading, &[], None, None, &totals, signer, &key(2));
+            let perm = FixedBytes::from([0x67, 0x77, 0x70, 0x31]);
+            let approve = (usdc, U256::ZERO, [&APPROVE[..], &(WALLET, U256::from(10_000_000u64)).abi_encode()].concat().into());
+            let op = PackedUserOp {
+                sender: ACCOUNT,
+                nonce: U256::from(7),
+                init_code: Bytes::new(),
+                call_data: kernel::execute_batch_calldata(vec![
+                    (ACCOUNT, U256::ZERO, kernel::install_permission_calldata(perm, pdata, 1)),
+                    (ACCOUNT, U256::ZERO, kernel::grant_execute_calldata(perm)),
+                    approve,
+                ]),
+                account_gas_limits: kernel::pack_gas(300_000, 150_000),
+                pre_verification_gas: U256::from(60_000),
+                gas_fees: kernel::pack_gas(1, 1),
+                paymaster_and_data: Bytes::new(),
+            };
+            let bytes = SignRequest::new(&op, ENTRY, chain, NOW + 120, None, BTreeMap::new(), None).with_venue_configs(vec![config.clone()]).to_bytes();
+            open_request_with_build_facts(&bytes, &commitment(&bytes), NOW, &[EnrolledAccount::new(chain, ENTRY, ACCOUNT)])
+        };
+        let r = show(code);
+        let t = r.text();
+        assert!(matches!(r.verdict, Verdict::Sign | Verdict::SignWithWarnings(_)), "{chain}: {:?}\n{t}", r.verdict);
+        for line in [
+            format!("Transfers at: Circle Gateway (decoder {} verified in this build)", decoder.to_checksum(None)),
+            format!("May transfer: {} — USDC (verified in this build) to {there_name} (Circle's domain {there}), as {} there, to this account's own address there", usdc.to_checksum(None), there_usdc.to_checksum(None)),
+            format!("{} — Circle Gateway wallet (verified in this build) may take 10 USDC for deposits at Circle Gateway", WALLET.to_checksum(None)),
+        ] {
+            assert!(t.contains(&line), "{chain}: {line}\n{t}");
+        }
+        refused(&show(B256::repeat_byte(7)), "pins other code");
+    }
 }

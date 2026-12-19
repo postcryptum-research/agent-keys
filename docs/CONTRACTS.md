@@ -41,7 +41,7 @@ them at the same addresses
 | `SwapRouter02Decoder` | a swap at Uniswap's SwapRouter02, as a call the account makes | the policy; the owner's tools | `0xB29a80662d989c1C0E73dB824cD82d5890e795bC` |
 | `CallRulesDecoder` | calls at one contract, each argument word held to a rule | the policy; the owner's tools | one per contract it speaks for: `0x14b82e2cBF35926B6221d008e5A89DB1BD5D4887` for Aave V3's pool, `0xC5135aC6A911B692173F2626dD57ff1D80d16F62` for CCTP's messenger, `0x98E846cf22F0Cbe3485C633e44f0A04d67CC1438` for USYC's Teller (Arc testnet) |
 | `SeaportBidDecoder` | a bid for one NFT at Seaport 1.6 under that interface | the policy; the owner's tools | `0x713165a6157a4B2952A775A9D1C9948D9a703128` |
-| `GatewayIntentDecoder` | a transfer at Circle's Gateway (a burn intent), and a deposit into its wallet, under that interface | the policy; the owner's tools | not deployed yet |
+| `GatewayIntentDecoder` | a transfer at Circle's Gateway (a burn intent), and a deposit into its wallet, under that interface | the policy; the owner's tools | `0x2404898Ca32b6c05EB3F0f33cA6a034F69661099` (Base Sepolia and Arc testnet) |
 | `DemoCounter` | a demo target | anyone; the agent in demos | `0x29da894F3E456CAC92b3EC76710524E74411E99f` |
 
 The addresses are the file's current entries [V `contracts/deployments/84532.json`].
@@ -1694,14 +1694,23 @@ transfer at Circle's Gateway: a burn intent of the account, which the
 Gateway wallet of this chain debits and Gateway's minter on another chain
 mints [V source]. It judges an order: the account vouches for the intent's
 EIP-712 digest when Circle asks (ERC-1271), as for a CoW or a Seaport
-order. It also judges one call, a deposit into the wallet. **Not deployed
-yet.** `script/Deploy.s.sol` deploys it where the wallet is, on Sepolia,
-Base Sepolia and Arc testnet (`0x0077777d7EBA4688BDeF3E311b846F25870A19B9`
-on each), and records it as `gatewayIntentDecoder`. The CLI's `gateway`
+order. It also judges one call, a deposit into the wallet. **Deployed on
+Base Sepolia and Arc testnet** on 2026-12-19, at
+`0x2404898Ca32b6c05EB3F0f33cA6a034F69661099` on both, from
+`3630cd648b3997e4dd52773f757c4cb44c30619f`
+([`DEPLOYMENTS.md`](DEPLOYMENTS.md)); not on Sepolia yet.
+`script/Deploy.s.sol` deploys it where the wallet is, on Sepolia, Base
+Sepolia and Arc testnet (`0x0077777d7EBA4688BDeF3E311b846F25870A19B9` on
+each), and records it as `gatewayIntentDecoder`. The CLI's `gateway`
 commands use it ([`AGENT_CONFIG.md`](AGENT_CONFIG.md)); the phone's core
-reads its config from 0.3.17 on, and its build facts name no instance
-before one is deployed. What Circle does with the account's answer is on
-[`CIRCLE.md`](CIRCLE.md#being-built).
+reads its config from 0.3.17 on and knows the two deployed instances, each
+by its code hash, from 0.3.18 on. Circle's service takes the account's
+70-byte signature for an intent the policy registered, and attests exactly
+that intent [V the live transfer from Base Sepolia into Arc testnet of
+2026-12-19: Circle's attestation, the mint and Circle's burn of the
+registered spec]. What Circle does with the account's answer, and that
+run, are on
+[`CIRCLE.md`](CIRCLE.md#gateway-from-base-sepolia-into-arc-testnet-2026-12-19).
 
 **State.** None: no storage, no upgrade path, no `delegatecall`, no
 `selfdestruct`. Immutables: `venue` (the wallet, which is also `spender()`:
