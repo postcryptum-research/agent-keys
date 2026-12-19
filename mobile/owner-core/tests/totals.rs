@@ -227,8 +227,11 @@ fn the_bound_is_the_smaller_of_a_total_and_the_budgets() {
 }
 
 /// A mandate that continues an installation and has a total: one sentence
-/// says where the totals start (review points 2 and 4), and the bound says
-/// that what is left is less what the predecessor spent of its total.
+/// says where the totals start (review points 2 and 4), also where the
+/// predecessor renewed its budgets by another period, whose counts per
+/// period are not carried and its totals are (#487: the phone does not read
+/// that period, so the row says both), and the bound says that what is left
+/// is less what the predecessor spent of its total.
 #[test]
 fn a_continued_mandate_says_where_its_totals_start() {
     let predecessor = carry_of(POLICY);
@@ -239,7 +242,7 @@ fn a_continued_mandate_says_where_its_totals_start() {
     assert!(row(&t, "Continues").is_some(), "{t}");
     assert_eq!(
         row(&t, "Totals continue"),
-        Some("each total here starts from what that installation spent of its own total, where it kept one, and from zero where it kept none: what was spent before a total existed is not counted. Where that count is at or above a total here, the mandate installs and refuses every charge to that total"),
+        Some("each total here starts from what that installation spent of its own total, where it kept one, and from zero where it kept none: what was spent before a total existed is not counted. A total is of the mandate's life, so it continues also where that installation's budgets renewed by another period, where each budget per period here starts from zero. Where that count is at or above a total here, the mandate installs and refuses every charge to that total"),
         "{t}"
     );
     assert!(t.find("Continues").unwrap() < t.find("Totals continue").unwrap(), "{t}");

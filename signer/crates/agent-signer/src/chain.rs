@@ -2226,7 +2226,10 @@ impl Session {
         if let Some(carry) = terms.carry {
             writeln!(
                 out,
-                "      continues       the spent amounts of the permission {} on the policy {} (epoch {}), as the install names it",
+                // the install names the predecessor; the policy carries its counts per period only
+                // under the same period, and its totals under any (#487)
+                "      continues       the permission {} on the policy {} (epoch {}), as the install names it: \
+                 its spent amounts where the budget period is the same, its totals whatever the period",
                 carry.id, carry.policy, carry.epoch
             )?;
         }
@@ -2878,12 +2881,16 @@ impl Session {
     /// The ended installation a rotation's new permission continues (#287):
     /// the old permission's, where its policy answers for an ended
     /// installation's counts and the policy the new one goes to takes the
-    /// form that names it, and the budgets renew alike (under another period
-    /// the policy carries nothing, so the plain form is sent). Otherwise the
-    /// reason, which the rotation prints; the new permission then starts from
-    /// zero. A failure to ask is an error that stops the rotation: read as
-    /// "no such view", it would start the new permission from zero.
-    async fn predecessor(&self, old: PermissionId, wanted: bool) -> Result<std::result::Result<kernel::Carry, String>> {
+    /// form that names it. Under another budget period the policy carries no
+    /// count, since a count is of a window, and still carries a total, which
+    /// is of the mandate's life (#487): where the new mandate sets a total,
+    /// the predecessor comes with the reason its counts per period start from
+    /// zero; where it sets none, the plain form is sent, since the form that
+    /// names the predecessor would carry nothing. Otherwise the reason, which
+    /// the rotation prints; the new permission then starts from zero. A
+    /// failure to ask is an error that stops the rotation: read as "no such
+    /// view", it would start the new permission from zero.
+    async fn predecessor(&self, old: PermissionId, wanted: bool) -> Result<std::result::Result<(kernel::Carry, Option<String>), String>> {
         use crate::abi::IAgentPolicyCarry::IAgentPolicyCarryErrors as E;
         if !wanted {
             return Ok(Err("--no-carry".into()));
@@ -2916,18 +2923,23 @@ impl Session {
             )));
         }
         // A count is of a window: under another period the policy carries
-        // nothing, and the form that names the predecessor would do nothing
+        // none, and a total alone (#487)
         let trading = crate::abi::IAgentPolicyTrading::new(policy, self.provider.clone());
+        let mut counts = None;
         if let Some(p) = answer(trading.period(self.account, old32).call().await)? {
             if p.seconds_ != self.trading.period {
-                return Ok(Err(format!(
+                let why = format!(
                     "the budgets renew otherwise than before ({} s, now {} s), and the policy carries a count only within its window",
                     p.seconds_, self.trading.period
-                )));
+                );
+                if self.cfg.totals()?.is_none() {
+                    return Ok(Err(why));
+                }
+                counts = Some(why);
             }
         }
         let code = self.provider.get_code_at(policy).await?;
-        Ok(Ok(kernel::Carry { policy, code_hash: alloy::primitives::keccak256(&code), id: old32, epoch: config.epoch }))
+        Ok(Ok((kernel::Carry { policy, code_hash: alloy::primitives::keccak256(&code), id: old32, epoch: config.epoch }, counts)))
     }
 
     /// Root operation signed by the owner key: replace permission `old` with
@@ -3203,8 +3215,16 @@ impl Session {
         // the old one's policy answers for an ended installation: the old one
         // ends in this batch, uninstalled before the install reads it
         let permission_data = match self.predecessor(old, carry).await? {
-            Ok(c) => {
-                eprintln!("spent amounts:  carried over from {old} (its installation {} on {}) to {new}", c.epoch, c.policy);
+            Ok((c, counts)) => {
+                match counts {
+                    None => eprintln!("spent amounts:  carried over from {old} (its installation {} on {}) to {new}", c.epoch, c.policy),
+                    // the totals alone (#487): each `totals:` line below says what it starts from
+                    Some(why) => eprintln!(
+                        "spent amounts:  {new} starts each budget per period from zero: {why}; its totals continue from {old} \
+                         (its installation {} on {}), a total being over the mandate's life",
+                        c.epoch, c.policy
+                    ),
+                }
                 self.totals_notice(Ok((old, &c))).await?;
                 account_material(&self.cfg, &self.dep, &self.token_domains, &self.trading, &self.shapes, Some(&c))?.0
             }
