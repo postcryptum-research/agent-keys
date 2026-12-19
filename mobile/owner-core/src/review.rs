@@ -147,6 +147,10 @@ pub struct Facts {
     /// `transfer` or `transferFrom` (#514). An earlier instance refuses such
     /// a list at install.
     pub id_payee_policy_modules: Vec<Address>,
+    /// The policy modules that take the twenty-two-word form, a ceiling on
+    /// the price per gas (#514). An earlier instance refuses the form at
+    /// install.
+    pub gas_policy_modules: Vec<Address>,
     /// The modules the project has withdrawn, each with the reason its
     /// deployments file gives (#316; #251, decision 2): a policy, a signer,
     /// a validator, a venue decoder or a shape judge found faulty. Nothing
@@ -941,8 +945,12 @@ pub struct MandateTerms {
     /// the new one starts from; in the twenty-one-word form, possibly none.
     pub carry: Option<crate::kernel::Carry>,
     /// In the twenty-one-word form (#470): the totals over the mandate's
-    /// life, one at least; none in the other forms.
+    /// life, one at least; in the twenty-two-word form, possibly none; none
+    /// in the other forms.
     pub totals: crate::kernel::Totals,
+    /// In the twenty-two-word form (#514): the most an operation may offer
+    /// per gas, in wei, never 0; 0 in the other forms, which name none.
+    pub max_fee_per_gas: u64,
 }
 
 /// Where a mandate is being installed: what `mandate_terms` needs to refuse
@@ -1032,20 +1040,24 @@ pub fn mandate_terms(init: &[u8], place: &MandatePlace, name: &dyn Fn(Address) -
     let mut native_face: Option<(Address, u8)> = None;
     let mut carry: Option<crate::kernel::Carry> = None;
     let mut totals = crate::kernel::Totals::default();
+    let mut max_fee_per_gas = 0u64;
     let (targets, selectors, max_value, budget, until, tokens, after, payees) = if head == U256::from(14 * 32)
         || head == U256::from(18 * 32)
         || head == U256::from(21 * 32)
+        || head == U256::from(22 * 32)
     {
         // the twelve-word form with the face's two words after its head and,
         // in the eighteen-word form, the predecessor's four after them (#287),
         // and in the twenty-one-word form three more words after those (#470):
         // read as the twelve (the ABI decoders take twelve parameters at most)
-        let with_totals = head == U256::from(21 * 32);
+        // the twenty-one-word form, or the twenty-two-word one with its gas word after it (#514)
+        let with_totals = head == U256::from(21 * 32) || head == U256::from(22 * 32);
+        let with_gas = head == U256::from(22 * 32);
         let (twelve, face) = if head == U256::from(14 * 32) {
             let (twelve, face) = without_face(init).ok_or("policy parameters in the form for the native face, malformed; refused")?;
             (twelve, Some(face))
         } else {
-            let (twelve, face, predecessor) = without_carry(init, if with_totals { 21 * 32 } else { 18 * 32 })
+            let (twelve, face, predecessor) = without_carry(init, if with_gas { 22 * 32 } else if with_totals { 21 * 32 } else { 18 * 32 })
                 .ok_or("policy parameters in the form that continues an ended installation, malformed; refused")?;
             // the twenty-one-word form may name no predecessor: its four words zero
             let none = crate::kernel::Carry { policy: Address::ZERO, code_hash: B256::ZERO, id: B256::ZERO, epoch: 0 };
@@ -1065,8 +1077,18 @@ pub fn mandate_terms(init: &[u8], place: &MandatePlace, name: &dyn Fn(Address) -
             let (_, native, token_totals, id_totals) =
                 PolicyInitTotals::abi_decode_params_validate(init).map_err(|e| format!("policy parameters: {e}"))?;
             totals = crate::kernel::Totals { native, tokens: token_totals, ids: id_totals };
+            // the gas price ceiling (#514): a word within 64 bits, not 0, as the policy takes it
+            let gas = if with_gas {
+                let word = U256::from_be_slice(init.get(672..704).ok_or("policy parameters shorter than their form; refused")?);
+                max_fee_per_gas = u64::try_from(word).ok().filter(|f| *f != 0).ok_or(
+                    "a gas price ceiling of 0 or past 64 bits, which the policy does not install; refused",
+                )?;
+                Some(crate::kernel::Gas { max_fee_per_gas })
+            } else {
+                None
+            };
             // canonical whole: the bytes this build writes for what was read
-            if crate::kernel::totals_form(&d.abi_encode_params(), face, carry.as_ref(), &totals) != init {
+            if crate::kernel::long_form(&d.abi_encode_params(), face, carry.as_ref(), &totals, gas.as_ref()) != init {
                 return Err("policy parameters are not canonical; refused".into());
             }
         } else if d.abi_encode_params() != twelve {
@@ -1314,7 +1336,8 @@ pub fn mandate_terms(init: &[u8], place: &MandatePlace, name: &dyn Fn(Address) -
     // period, since without one each budget is for the mandate's life already; one at
     // least; none below its budget, a smaller budget being the way to say less; and a
     // token's or an id's for one with a limit here, once, and not zero
-    if head == U256::from(21 * 32) {
+    // the twenty-two-word form may carry none (#514), and the rules hold for any it carries
+    if head == U256::from(21 * 32) || (head == U256::from(22 * 32) && !totals.is_none()) {
         if trading.is_none() {
             return Err("this mandate sets totals over its life and no budget period: each budget is for its whole life already, and the policy does not install it; refused".into());
         }
@@ -1384,6 +1407,7 @@ pub fn mandate_terms(init: &[u8], place: &MandatePlace, name: &dyn Fn(Address) -
         native_face,
         carry,
         totals,
+        max_fee_per_gas,
     })
 }
 
@@ -1552,10 +1576,15 @@ fn permission_rows(b: &mut Builder<'_>, s: usize, vdata: &[u8], acct: &EnrolledA
             native_face,
             carry,
             totals,
+            max_fee_per_gas,
         } = terms;
         // an earlier policy refuses the twenty-one-word form at install (#470)
         if !totals.is_none() && !b.facts.total_policy_modules.contains(&module) {
             return Err("this mandate sets totals over its life, and the policy module it goes to is not known to take them; refused".into());
+        }
+        // and the twenty-two-word form (#514)
+        if max_fee_per_gas != 0 && !b.facts.gas_policy_modules.contains(&module) {
+            return Err("this mandate sets a ceiling on the price per gas, and the policy module it goes to is not known to take one; refused".into());
         }
         let (targets, selectors): (Vec<Address>, Vec<FixedBytes<4>>) = allow.into_iter().unzip();
         // A module's install hooks on any target, and a module that holds a key of this
@@ -1687,6 +1716,19 @@ fn permission_rows(b: &mut Builder<'_>, s: usize, vdata: &[u8], acct: &EnrolledA
         }
         b.row(s, "Valid from", if after == 0 { "now".to_string() } else { format!("{} UTC ({after})", utc(after)) });
         b.row(s, "Valid until", format!("{} UTC ({until})", utc(until)));
+        // The ceiling on the price per gas (#514): the most an operation may offer
+        if max_fee_per_gas != 0 {
+            b.row(
+                s,
+                "Gas price",
+                format!(
+                    "at most {} gwei per gas ({max_fee_per_gas} wei): an operation offering more is refused, and the gas the account pays itself is counted at the operation's own price",
+                    format_units(U256::from(max_fee_per_gas), 9)
+                ),
+            );
+        } else {
+            b.row(s, "Gas price", "no ceiling: an operation may offer any price per gas, and the native budget bounds what the account pays itself");
+        }
         // `transfer` or `transferFrom` of a token on the allow-list: the agent names the recipient (#514)
         let transfer_of = |token: Address| {
             targets.iter().zip(&selectors).find(|(t, s)| **t == token && [SELECTOR_ERC20_TRANSFER, SELECTOR_ERC20_TRANSFER_FROM].contains(&s.0)).map(|(_, s)| s.0)
@@ -2935,6 +2977,7 @@ mod tests {
             carry_policy_modules: BTreeMap::new(),
             total_policy_modules: vec![],
             id_payee_policy_modules: vec![],
+            gas_policy_modules: vec![],
             withdrawn: BTreeMap::new(),
         }
     }

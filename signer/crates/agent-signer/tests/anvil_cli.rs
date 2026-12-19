@@ -603,6 +603,8 @@ impl Chain {
                 "allow": c.allow.iter().map(|(t, s)| json!({"target": t, "selector": s})).collect::<Vec<_>>(),
                 "maxValuePerOp": "1000",
                 "budget": "1000000000000000000",
+                // the gas price ceiling every new mandate has (#514): far above the local chain's fees
+                "maxFeePerGas": "100000000000",
                 "validAfter": c.valid_after,
                 "validUntil": c.valid_until,
             },
@@ -795,10 +797,12 @@ fn agent_lifecycle() {
         format!("  ok allow           {counter} 0xa9059cbb\n"),
         format!("  ok token           {counter} 1 per operation, 2 budget, x402 off\n"),
         format!("  ok payee           {counter} -> 0x00000000000000000000000000000000000000d1\n"),
+        // the gas price ceiling every new mandate has (#514)
+        "  ok maxfeepergas    100000000000 wei\n".to_string(),
     ] {
         assert!(list.contains(&entry.to_lowercase()), "{entry}{shown}");
     }
-    assert_eq!(list.lines().filter(|l| l.starts_with("  ok ")).count(), 3, "{shown}");
+    assert_eq!(list.lines().filter(|l| l.starts_with("  ok ")).count(), 4, "{shown}");
     // the line that points to `--installed` is for a reading without it
     assert!(!shown.contains("diff ") && !shown.contains("not listed here"), "{shown}");
     assert!(chain.ok(&["permission", "show", "--agent", &listed]).contains("`permission show --installed` reads them"));
@@ -901,7 +905,9 @@ fn agent_lifecycle() {
     let installed = chain.ok(&["permission", "show", "--agent", &pinned, "--installed", "--check"]).to_lowercase();
     let (_, list) = installed.split_once("installed:      by the transaction 0x").expect(&installed);
     assert!(list.contains(&format!("  ok allow           {counter} {INCREMENT}\n").to_lowercase()), "{installed}");
-    assert_eq!(list.lines().filter(|l| l.starts_with("  ok ") || l.starts_with("diff ")).count(), 1, "{installed}");
+    // and the gas price ceiling every new mandate has (#514)
+    assert!(list.contains("  ok maxfeepergas    100000000000 wei\n"), "{installed}");
+    assert_eq!(list.lines().filter(|l| l.starts_with("  ok ") || l.starts_with("diff ")).count(), 2, "{installed}");
     // the key is shown whole, with its fingerprint: nothing is cut (issue #115)
     let whole = |k: &Key| vec![format!("fingerprint {}", fingerprint_of(k)), format!("x = {}", k.x), format!("y = {}", k.y)];
     for part in whole(&agent) {
@@ -3244,6 +3250,60 @@ fn an_id_is_paid_to_a_list_or_to_nobody() {
     let named = format!("  OPEN            payees of {pool} id 7: installed open, anyone the agent picks may receive it.");
     assert_eq!(shown.matches(&named).count(), 2, "from the chain and from the install:\n{shown}");
     assert!(shown.contains(&format!("  ok payees          {pool} id 7 chain anyone / config anyone")), "{shown}");
+}
+
+/// A ceiling on the price per gas in every new mandate (#514). An account created with its
+/// first mandate needs it stated, its address following from the mandate; `permission add`
+/// proposes one from the chain's fees where the config states none, says so, and installs it
+/// in the twenty-two-word form, which `permission show` reads back from the chain and from the
+/// install. Under a ceiling below the chain's fee the CLI offers the ceiling, which the policy
+/// takes, and the operation is made; the policy's own refusal of a price above it is the
+/// contracts' (`test_gas_*`). Every operation here goes through the ERC-7562 tracer of CI.
+#[test]
+fn a_mandate_holds_a_ceiling_on_the_price_per_gas() {
+    let chain = chain_or_skip!("gas-ceiling");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let without_ceiling = |name: &str, permission: &'static str, account: Option<String>| {
+        let path = chain.config(name, &Cfg { permission, account, ..base_cfg(&owner, &agent, &counter, until) });
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        v["policy"].as_object_mut().unwrap().remove("maxFeePerGas");
+        std::fs::write(&path, v.to_string()).unwrap();
+        path
+    };
+    // created with its first mandate: stated, or refused before anything is sent
+    let refused = chain.fails(&["account", "status", "--agent", &without_ceiling("unborn.json", "0x67617331", None)]);
+    assert!(refused.contains("state policy.maxFeePerGas in the config") && refused.contains("ten times it"), "{refused}");
+    let created = chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until));
+    let account = chain.deploy(&created);
+    let shown = chain.ok(&["permission", "show", "--agent", &created, "--installed", "--check"]);
+    assert!(shown.contains("  ok maxFeePerGas    chain 100000000000 wei / config 100000000000 wei"), "{shown}");
+    assert!(shown.contains("100000000000 wei"), "from the install too:\n{shown}");
+
+    // added without one: proposed from the chain's fees, said, and installed
+    let proposed = without_ceiling("proposed.json", "0x67617332", Some(account.clone()));
+    let added = chain.ok(&["permission", "add", "--agent", &proposed]);
+    let line = added.lines().find(|l| l.starts_with("gas ceiling:")).unwrap_or_else(|| panic!("no gas ceiling line:\n{added}"));
+    assert!(line.contains("proposed: ten times the chain's fee estimate of"), "{line}");
+    let figure: u64 = line.split_whitespace().nth(2).unwrap().parse().unwrap();
+    assert!(figure > 0);
+    let shown = chain.ok(&["permission", "show", "--agent", &proposed, "--check"]);
+    assert!(shown.contains(&format!("      maxFeePerGas    chain {figure} wei / config not stated (proposed at the install)")), "{shown}");
+
+    // a ceiling of 1 wei per gas, below the chain's fee: the agent's operation offers 1 and is made
+    let low = chain.config("low.json", &Cfg { permission: "0x67617333", account: Some(account.clone()), ..base_cfg(&owner, &agent, &counter, until) });
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&low).unwrap()).unwrap();
+    v["policy"]["maxFeePerGas"] = json!("1");
+    std::fs::write(&low, v.to_string()).unwrap();
+    chain.ok(&["permission", "add", "--agent", &low]);
+    let sent = chain.ok(&["demo", "--agent", &low]);
+    assert!(sent.contains("is above the mandate's ceiling: offered 1, its maxFeePerGas"), "{sent}");
+    // and a config that states 0 is refused when it is read
+    v["policy"]["maxFeePerGas"] = json!("0");
+    std::fs::write(&low, v.to_string()).unwrap();
+    let refused = chain.fails(&["account", "status", "--agent", &low]);
+    assert!(refused.contains("policy.maxFeePerGas is \"0\""), "{refused}");
 }
 
 // ---------------------------------------------------------------- trading
@@ -8289,6 +8349,10 @@ fn the_judge_is_pinned_only_where_the_policy_takes_it() {
         d["agentPolicy"] = stand_in;
         d.as_object_mut().unwrap().remove("safeShapes");
     });
+    // which predates the gas price ceiling too (#514): its config states none
+    let mut c: Value = serde_json::from_str(&std::fs::read_to_string(&older).unwrap()).unwrap();
+    c["policy"].as_object_mut().unwrap().remove("maxFeePerGas");
+    std::fs::write(&older, c.to_string()).unwrap();
     chain.ok(&["account", "status", "--agent", &older]);
 }
 
@@ -8413,6 +8477,7 @@ mod mandate_abi {
         function payeeAllowed(address account, bytes32 id, address token, address payee) external view returns (bool);
         function period(address account, bytes32 id) external view returns (uint32 seconds_, uint48 seen);
         function idAsset(address token, uint256 id) external pure returns (address);
+        function maxFeePerGas(address account, bytes32 id) external view returns (uint64);
     }
 }
 
@@ -8520,13 +8585,15 @@ fn the_phone_reads_a_mandate_as_the_policy_installs_it() {
     // and perhaps a batch, with the shape judge, mostly well pinned
     let mut shapes_rng = Seeded(0x7368_6170_6573); // "shapes"
     let mut payees_rng = Seeded(0x7061_7965_6573); // "payees"
+    // the twenty-two-word form (#514), from a seed of its own: a gas price ceiling
+    let mut gas_rng = Seeded(0x6761_735f_6365_696c); // "gas_ceil"
     let judge: Address = chain.addr("safeShapes").parse().unwrap();
     let judge_code = hex::decode(chain.rpc("eth_getCode", json!([judge.to_string(), "latest"])).as_str().unwrap().trim_start_matches("0x")).unwrap();
     let judge_hash = alloy::primitives::keccak256(&judge_code);
     let (safe_exec, multi_send) = (alloy::primitives::FixedBytes::<4>::from([0x6a, 0x76, 0x12, 0x02]), alloy::primitives::FixedBytes::<4>::from([0x8d, 0x80, 0xff, 0x0a]));
     let (mut both, mut chain_only, mut neither) = (0u64, 0u64, 0u64);
     // of those shown and installed: in the ten-, eleven- and twelve-word forms
-    let (mut with_period, mut with_ids, mut with_shapes) = (0u64, 0u64, 0u64);
+    let (mut with_period, mut with_ids, mut with_shapes, mut with_gas) = (0u64, 0u64, 0u64, 0u64);
 
     for case in 0..cases {
         // ---- a mandate from the seed
@@ -8691,6 +8758,7 @@ fn the_phone_reads_a_mandate_as_the_policy_installs_it() {
             ss.pop(); // a function short of the targets
         }
         let seven = (ts, ss, max_value, budget, until, caps.clone(), after);
+        let seven_for_gas = seven.clone();
         // The eleven-word form when there are limits per id (seldom without any, or
         // the limits dropped into a shorter form); the ten-word form one time in five
         let mut init = if let Some(sh) = &shapes {
@@ -8708,6 +8776,20 @@ fn the_phone_reads_a_mandate_as_the_policy_installs_it() {
             let (a, b, c, d, e, f, g) = seven;
             (a, b, c, d, e, f, g, lists.clone()).abi_encode_params()
         };
+        // One mandate in four in the twenty-two-word form (#514): the same terms with a gas price
+        // ceiling, mostly a price, now and then 0 or past 64 bits, which both sides refuse
+        if gas_rng.one_in(4) {
+            let (a, b, c, d, e, f, g) = seven_for_gas;
+            let twelve = (a, b, c, d, e, f, g, lists.clone(), period, venues.clone(), ids.clone(), shapes.clone().unwrap_or_default())
+                .abi_encode_params();
+            init = owner_core::kernel::long_form(&twelve, None, None, &owner_core::kernel::Totals::default(), Some(&owner_core::kernel::Gas { max_fee_per_gas: 1 }));
+            let fee = match gas_rng.below(10) {
+                0 => U256::ZERO,
+                1 => U256::from(u64::MAX) + U256::from(1),
+                _ => U256::from(1 + gas_rng.below(1 << 40)),
+            };
+            init[672..704].copy_from_slice(&fee.to_be_bytes::<32>());
+        }
         // ---- damaged, one time in four
         if rng.one_in(4) {
             match rng.below(4) {
@@ -8823,12 +8905,16 @@ fn the_phone_reads_a_mandate_as_the_policy_installs_it() {
             (true, true) => {
                 both += 1;
                 let t = terms.unwrap();
-                match init[31] {
-                    0x40 => with_period += 1,
-                    0x60 => with_ids += 1,
-                    0x80 => with_shapes += 1,
+                match u64::try_from(U256::from_be_slice(&init[..32])).unwrap_or(0) / 32 {
+                    10 => with_period += 1,
+                    11 => with_ids += 1,
+                    12 => with_shapes += 1,
+                    22 => with_gas += 1,
                     _ => {}
                 }
+                // the gas price ceiling: the one the review read, or none
+                let ceiling = maxFeePerGasCall::abi_decode_returns(&chain.call(&chain.addr("agentPolicy"), maxFeePerGasCall { account: acct, id }.abi_encode())).unwrap();
+                assert_eq!(ceiling, t.max_fee_per_gas, "case {case}: the gas price ceiling");
                 let c = configsCall::abi_decode_returns(&chain.call(&chain.addr("agentPolicy"), configsCall { account: acct, id }.abi_encode())).unwrap();
                 assert_eq!(
                     (U256::from(c.validUntil), U256::from(c.validAfter), U256::from(c.maxValuePerOp), U256::from(c.budget), c.spent),
@@ -8913,10 +8999,11 @@ fn the_phone_reads_a_mandate_as_the_policy_installs_it() {
         }
     }
     eprintln!(
-        "mandates: {cases}; shown and installed {both} ({with_period} with a period, {with_ids} with limits per id, {with_shapes} with a shape judge), installed and not shown {chain_only}, neither {neither}"
+        "mandates: {cases}; shown and installed {both} ({with_period} with a period, {with_ids} with limits per id, {with_shapes} with a shape judge, {with_gas} with a gas price ceiling), installed and not shown {chain_only}, neither {neither}"
     );
     // the twelve-word form is shown and installed too, once there are cases enough
     assert!(cases < 200 || with_shapes > 0, "no mandate with a shape judge was shown and installed");
+    assert!(cases < 200 || with_gas > 0, "no mandate with a gas price ceiling was shown and installed");
     // the generator reaches each side's yes and no, and the one-way difference between them
     assert!(both * 7 >= cases && neither * 5 >= cases && chain_only * 100 >= cases, "the generator has drifted: {both} / {chain_only} / {neither}");
 }
@@ -9622,7 +9709,7 @@ fn a_review_narrows_a_mandate_to_what_the_agent_did() {
     let elsewhere = "0x00000000000000000000000000000000000000d3";
     let spender = "0x00000000000000000000000000000000000000d4";
     let cfg_for = |name: &str, account: Option<String>| {
-        chain.config(
+        let path = chain.config(
             name,
             &Cfg {
                 permission: "0x6f70656e",
@@ -9643,7 +9730,12 @@ fn a_review_narrows_a_mandate_to_what_the_agent_did() {
                 ]),
                 ..base_cfg(&owner, &agent, &counter, until)
             },
-        )
+        );
+        // a mandate installed before #514 has no gas price ceiling, and its config states none
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        v["policy"].as_object_mut().unwrap().remove("maxFeePerGas");
+        std::fs::write(&path, v.to_string()).unwrap();
+        path
     };
     // the account, made by its first operation under a mandate of the counter alone, and the
     // open mandate beside it

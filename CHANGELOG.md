@@ -116,6 +116,19 @@ next release is prepared, from
 - `owner app`: the review shows a token id's payee list, and refuses an id
   without one beside its contract's transfer, and a list on a policy not
   known to take one (core 0.3.20, apps 0.4.18).
+- `contracts`: a mandate may hold a ceiling on the price per gas (#514), a
+  fixed `maxFeePerGas` in a twenty-two-word install form, compared in
+  validation with the operation's own `gasFees`; an operation above it is
+  refused. `PolicyInstall` refuses an install whose first word names no
+  form before anything is read. A change of a deployed contract's source,
+  which the next redeploy carries.
+- `agent-signer`: every new mandate on a policy that takes it has a gas
+  price ceiling, `policy.maxFeePerGas`, or one `permission add` and
+  `permission rotate` propose from the chain's fees and print; an account
+  created with its first mandate needs it stated. The agent's operations
+  offer at most the installed ceiling, and `permission show` reads it back.
+- `owner app`: the review shows a mandate's gas price ceiling, or that it
+  has none, and refuses one for a policy not known to take it.
 
 ## 0.1.0-pre.4, 2026-12-18
 

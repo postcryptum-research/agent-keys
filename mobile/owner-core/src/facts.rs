@@ -215,6 +215,9 @@ const TOTAL_POLICIES: &[Address] = &[PREVIOUS_POLICY, CURRENT_POLICY];
 /// redeploy's instance is added here; until then only the local test chain's
 /// policy, this build's, takes them.
 const ID_PAYEE_POLICIES: &[Address] = &[];
+/// The instances that take the twenty-two-word form, a ceiling on the price
+/// per gas (#514): none yet, as `ID_PAYEE_POLICIES`.
+const GAS_POLICIES: &[Address] = &[];
 
 /// The venues this build knows, each by its decoder's address and code. CoW Swap:
 /// the decoder built from `contracts/src/venues/CowSwapDecoder.sol` at
@@ -651,6 +654,9 @@ fn from_deployments(json: &str, chain_id: u64, canonical: bool) -> Facts {
                 if ID_PAYEE_POLICIES.contains(&addr) {
                     f.id_payee_policy_modules.push(addr);
                 }
+                if GAS_POLICIES.contains(&addr) {
+                    f.gas_policy_modules.push(addr);
+                }
                 // The local test chain runs this build's contracts at these addresses
                 // (the CLI's fixtures, held to the build by scripts/test-fixtures.py):
                 // the policy there holds everything the current source does.
@@ -664,6 +670,7 @@ fn from_deployments(json: &str, chain_id: u64, canonical: bool) -> Facts {
                         &mut f.face_policy_modules,
                         &mut f.total_policy_modules,
                         &mut f.id_payee_policy_modules,
+                        &mut f.gas_policy_modules,
                     ] {
                         if !list.contains(&addr) {
                             list.push(addr);

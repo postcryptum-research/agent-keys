@@ -150,6 +150,13 @@ contract PolicyInstall {
     /// totals over the mandate's whole life beside its budgets per period
     /// (#470). Only with a period, and with one total at least.
     uint256 internal constant HEAD_WITH_TOTALS = 21 * 32;
+    /// Twenty-two words: the twenty-one (the totals may then be none, and
+    /// the period 0 without them), then `uint64 maxFeePerGas`, not 0: the
+    /// most an operation may offer per gas (#514).
+    uint256 internal constant HEAD_WITH_GAS = 22 * 32;
+    /// The forms above, a bit for each number of head words.
+    uint256 internal constant FORMS = (1 << 7) | (1 << 8) | (1 << 10) | (1 << 11) | (1 << 12) | (1 << 14) | (1 << 18)
+        | (1 << 21) | (1 << 22);
 
     /// The gas each question to a predecessor may take (#287): its views
     /// read a few of the account's slots. Its code is the one the owner pinned.
@@ -192,6 +199,10 @@ contract PolicyInstall {
         // One mandate per id at a time: an installed one is uninstalled first
         Config storage c = PolicyStorage.store().configs[id][msg.sender];
         if (c.validUntil != 0) revert AlreadyInitialized(msg.sender);
+        // One of the forms, told by the first word; each step below reads the
+        // words its form has, the longer forms holding the shorter ones' words
+        uint256 head = uint256(bytes32(data[32:64]));
+        if (head % 32 != 0 || head > HEAD_WITH_GAS || (FORMS >> (head / 32)) & 1 == 0) revert InvalidConfig();
         // The predecessor of the eighteen-word form, asked before the id's `Config` is written
         Carried memory before = _predecessor(data[32:]);
         address[] memory targets;
@@ -269,6 +280,9 @@ contract PolicyInstall {
         c.nativeFace = _installFace(m, data[32:]);
         // The totals of the twenty-one-word form, once the limits they bound and the period are written
         c.hasTotal = _installTotals(c, m, data[32:], before);
+        // The gas price ceiling of the twenty-two-word form; none before it.
+        // Written whatever it is: the id's `Config` may hold an earlier installation's
+        c.maxFeePerGas = _installGas(data[32:]);
         // A token with a limit is callable through the four metered
         // functions only (`_chargeToken`). Any other entry on it would pass
         // neither its caps nor its payee list, so the limit the owner wrote
@@ -327,17 +341,14 @@ contract PolicyInstall {
     /// @param m The mandate key.
     /// @param params The mandate's parameters, after the permission id.
     function _installShapes(bytes32 m, bytes calldata params) internal {
-        if (
-            uint256(bytes32(params[0:32])) != HEAD_WITH_SHAPES && uint256(bytes32(params[0:32])) != HEAD_WITH_FACE
-                && uint256(bytes32(params[0:32])) != HEAD_WITH_CARRY && uint256(bytes32(params[0:32])) != HEAD_WITH_TOTALS
-        ) return;
+        if (uint256(bytes32(params[0:32])) < HEAD_WITH_SHAPES) return;
         // The twelfth word: the offset of `ShapeJudge[]`, a dynamic array of
         // static tuples. Decoded on its own, as the eleventh is
         uint256 offset = uint256(bytes32(params[352:384]));
         if (offset > params.length || params.length - offset < 32) revert InvalidConfig();
         uint256 count = uint256(bytes32(params[offset:offset + 32]));
         // the twelve-word form exists to carry a judge: without one, use
-        // another; in the fourteen-, eighteen- and twenty-one-word forms the list may be empty
+        // another; in the longer forms the list may be empty
         if ((count == 0 && uint256(bytes32(params[0:32])) == HEAD_WITH_SHAPES) || count > (params.length - offset - 32) / 64) {
             revert InvalidConfig();
         }
@@ -391,11 +402,11 @@ contract PolicyInstall {
     /// @return True if the mandate names one.
     function _installFace(bytes32 m, bytes calldata params) internal returns (bool) {
         uint256 head = uint256(bytes32(params[0:32]));
-        if (head != HEAD_WITH_FACE && head != HEAD_WITH_CARRY && head != HEAD_WITH_TOTALS) return false;
+        if (head < HEAD_WITH_FACE) return false;
         uint256 tokenWord = uint256(bytes32(params[384:416]));
         uint256 decimals = uint256(bytes32(params[416:448]));
-        // the eighteen- and twenty-one-word forms may name none: both words zero
-        if ((head == HEAD_WITH_CARRY || head == HEAD_WITH_TOTALS) && tokenWord == 0 && decimals == 0) return false;
+        // the eighteen-word form and the longer ones may name none: both words zero
+        if (head >= HEAD_WITH_CARRY && tokenWord == 0 && decimals == 0) return false;
         address token = address(uint160(tokenWord));
         if (tokenWord >> 160 != 0 || token == address(0) || decimals > 18) revert InvalidConfig();
         if (!PolicyRules.token(msg.sender, m, token).set) revert InvalidConfig();
@@ -409,10 +420,7 @@ contract PolicyInstall {
     /// @param params The mandate's parameters, after the permission id.
     function _installIds(bytes32 m, bytes calldata params) internal {
         uint256 head = uint256(bytes32(params[0:32]));
-        if (
-            head != HEAD_WITH_IDS && head != HEAD_WITH_SHAPES && head != HEAD_WITH_FACE && head != HEAD_WITH_CARRY
-                && head != HEAD_WITH_TOTALS
-        ) return;
+        if (head < HEAD_WITH_IDS) return;
         // The eleventh word: the offset of `IdCap[]`, a dynamic array of static
         // tuples. Decoded on its own: eleven types at once do not fit the stack.
         uint256 offset = uint256(bytes32(params[320:352]));
@@ -482,11 +490,8 @@ contract PolicyInstall {
                 abi.decode(params, (address[], bytes4[], uint128, uint128, uint48, AgentPolicy.TokenCap[], uint48, AgentPolicy.TokenPayees[]));
             // the eight-word form exists to carry a list: without one, use the other
             if (lists.length == 0) revert InvalidConfig();
-        } else if (
-            head == HEAD_WITH_TRADING || head == HEAD_WITH_IDS || head == HEAD_WITH_SHAPES || head == HEAD_WITH_FACE
-                || head == HEAD_WITH_CARRY || head == HEAD_WITH_TOTALS
-        ) {
-            // the eleven- and twelve-word forms' first ten words are the ten-word form's
+        } else if (head >= HEAD_WITH_TRADING) {
+            // the longer forms' first ten words are the ten-word form's
             (,,,,,,, lists,,) = abi.decode(
                 params,
                 (address[], bytes4[], uint128, uint128, uint48, AgentPolicy.TokenCap[], uint48, AgentPolicy.TokenPayees[], uint32, AgentPolicy.Venue[])
@@ -526,10 +531,7 @@ contract PolicyInstall {
     {
         // Only the ten- and eleven-word forms carry a period and venues
         uint256 head = uint256(bytes32(params[0:32]));
-        if (
-            head != HEAD_WITH_TRADING && head != HEAD_WITH_IDS && head != HEAD_WITH_SHAPES && head != HEAD_WITH_FACE
-                && head != HEAD_WITH_CARRY && head != HEAD_WITH_TOTALS
-        ) return 0;
+        if (head < HEAD_WITH_TRADING) return 0;
         AgentPolicy.Venue[] memory venues;
         (,,,,,,,, period_, venues) = abi.decode(
             params, (address[], bytes4[], uint128, uint128, uint48, AgentPolicy.TokenCap[], uint48, AgentPolicy.TokenPayees[], uint32, AgentPolicy.Venue[])
@@ -593,12 +595,12 @@ contract PolicyInstall {
     /// @return before The predecessor; a zero `policy` for the other forms.
     function _predecessor(bytes calldata params) internal view returns (Carried memory before) {
         uint256 head = uint256(bytes32(params[0:32]));
-        if (head != HEAD_WITH_CARRY && head != HEAD_WITH_TOTALS) return before;
+        if (head < HEAD_WITH_CARRY) return before;
         uint256 policyWord = uint256(bytes32(params[448:480]));
         uint256 epochWord = uint256(bytes32(params[544:576]));
-        // the twenty-one-word form may name none: its four words zero
+        // the twenty-one-word form and the longer ones may name none: its four words zero
         if (
-            head == HEAD_WITH_TOTALS && policyWord == 0 && epochWord == 0 && bytes32(params[480:512]) == 0
+            head >= HEAD_WITH_TOTALS && policyWord == 0 && epochWord == 0 && bytes32(params[480:512]) == 0
                 && bytes32(params[512:544]) == 0
         ) return before;
         address policy = address(uint160(policyWord));
@@ -619,7 +621,7 @@ contract PolicyInstall {
         before.face = face;
         before.shift = shift;
         // and, for a new mandate that may have a total, what it charged to its native total (#470)
-        if (head == HEAD_WITH_TOTALS) {
+        if (head >= HEAD_WITH_TOTALS) {
             before.totalSpent =
                 _askTotal(policy, abi.encodeCall(AgentPolicy.totalSpentBefore, (msg.sender, before.id, before.epoch)));
         }
@@ -720,11 +722,17 @@ contract PolicyInstall {
         internal
         returns (bool)
     {
-        if (uint256(bytes32(params[0:32])) != HEAD_WITH_TOTALS) return false;
+        uint256 head = uint256(bytes32(params[0:32]));
+        if (head < HEAD_WITH_TOTALS) return false;
         // The eighteen words before are read by the rest of the install; here they are passed over
         (, uint128 native, AgentPolicy.TokenTotal[] memory tokens, AgentPolicy.IdTotal[] memory ids) =
             abi.decode(params, (bytes32[18], uint128, AgentPolicy.TokenTotal[], AgentPolicy.IdTotal[]));
-        if (c.period == 0 || (native == 0 && tokens.length == 0 && ids.length == 0)) revert InvalidConfig();
+        // the twenty-one-word form exists to carry a total; in the longer forms there may be none
+        if (native == 0 && tokens.length == 0 && ids.length == 0) {
+            if (head == HEAD_WITH_TOTALS) revert InvalidConfig();
+            return false;
+        }
+        if (c.period == 0) revert InvalidConfig();
         for (uint256 i; i < tokens.length; i++) {
             _installTotal(m, tokens[i].token, tokens[i].total, before);
         }
@@ -738,6 +746,20 @@ contract PolicyInstall {
         // written whatever it is: the id's `Config` may hold an earlier installation's
         c.totalSpent = before.totalSpent < native ? uint128(before.totalSpent) : native;
         return true;
+    }
+
+    /// @dev The gas price ceiling of the twenty-two-word form (#514): the most
+    /// an operation may offer per gas, its `maxFeePerGas`, not 0, within 64
+    /// bits. Validation compares the operation's own `gasFees` with it: the
+    /// block's base fee is no reading for validation (ERC-7562), so a fixed
+    /// figure, raised by a rotation, is the bound.
+    /// @param params The mandate's parameters, after the permission id.
+    /// @return The ceiling; 0 for none, in the shorter forms.
+    function _installGas(bytes calldata params) internal pure returns (uint64) {
+        if (uint256(bytes32(params[0:32])) < HEAD_WITH_GAS) return 0;
+        uint256 fee = uint256(bytes32(params[672:704]));
+        if (fee == 0 || fee > type(uint64).max) revert InvalidConfig();
+        return uint64(fee);
     }
 
     /// @dev One token's or id's total (#470), and its count from the

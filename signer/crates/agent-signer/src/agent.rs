@@ -299,6 +299,13 @@ pub struct PolicyConfig {
     /// `AgentPolicy` that takes it.
     #[serde(default)]
     pub native_face: Option<NativeFaceEntry>,
+    /// wei per gas, decimal string: the most an operation of the agent's may
+    /// offer per gas, its `maxFeePerGas` (#514). On a policy that takes it
+    /// every new mandate has one: absent, `permission add` and `rotate`
+    /// propose one from the chain's fees, and an account created with its
+    /// first mandate needs it stated, its address following from the mandate.
+    #[serde(default)]
+    pub max_fee_per_gas: Option<String>,
 }
 
 /// The native token's ERC-20 face: the token and its decimals.
@@ -778,7 +785,21 @@ impl AgentConfig {
         cfg.totals()?;
         cfg.pre_verification_factor()?;
         cfg.bundler_fee_floor()?;
+        cfg.max_fee_per_gas()?;
         Ok(cfg)
+    }
+
+    /// `policy.maxFeePerGas` (#514), where the config states it: a whole
+    /// number of wei per gas from 1 to 2^64 - 1, as the policy holds it.
+    pub fn max_fee_per_gas(&self) -> Result<Option<u64>> {
+        let Some(text) = &self.policy.max_fee_per_gas else { return Ok(None) };
+        match text.parse::<u64>() {
+            Ok(fee) if fee != 0 => Ok(Some(fee)),
+            _ => anyhow::bail!(
+                "policy.maxFeePerGas is {text:?}: a whole number of wei per gas from 1 to {} (docs/AGENT_CONFIG.md)",
+                u64::MAX
+            ),
+        }
     }
 
     /// A token or a venue listed twice is refused here. The phone's review

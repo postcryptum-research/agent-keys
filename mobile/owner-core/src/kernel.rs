@@ -445,6 +445,42 @@ impl Totals {
     }
 }
 
+/// The gas terms of a mandate (#514): the most an operation may offer per
+/// gas, its `maxFeePerGas`, in wei. Never 0: a mandate without a ceiling is
+/// encoded in the shorter forms.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Gas {
+    pub max_fee_per_gas: u64,
+}
+
+/// The same with the gas terms (#514): the twenty-two-word form, the
+/// twenty-one (the face, the predecessor and the totals possibly none), then
+/// `uint64 maxFeePerGas`. Without gas terms, the bytes of
+/// `permission_data_totaled`.
+#[allow(clippy::too_many_arguments)]
+pub fn permission_data_gassed(
+    policy: Address,
+    params: &PolicyParams,
+    trading: &Trading,
+    shapes: &[(Address, B256)],
+    face: Option<(Address, u8)>,
+    carry: Option<&Carry>,
+    totals: &Totals,
+    gas: Option<&Gas>,
+    signer: Address,
+    agent_key: &PublicKey,
+) -> Bytes {
+    match gas {
+        None => permission_data_totaled(policy, params, trading, shapes, face, carry, totals, signer, agent_key),
+        Some(gas) => permission_entries(
+            policy,
+            long_form(&twelve_form(params, trading, shapes), face, carry, totals, Some(gas)),
+            signer,
+            agent_key,
+        ),
+    }
+}
+
 /// The same with totals (#470): the twenty-one-word form, the eighteen (the
 /// face and the predecessor possibly none, their words zero), then `uint128
 /// native, TokenTotal[] tokens, IdTotal[] ids`. Without a total, the bytes
@@ -477,17 +513,29 @@ pub fn permission_data_totaled(
 /// tails, then the lists'. The review builds it again from what it read, to
 /// accept the canonical encoding only.
 pub(crate) fn totals_form(twelve: &[u8], face: Option<(Address, u8)>, carry: Option<&Carry>, totals: &Totals) -> Vec<u8> {
+    long_form(twelve, face, carry, totals, None)
+}
+
+/// The twenty-one-word form, or with `gas` the twenty-two-word form (#514):
+/// the gas words after the twenty-one head words, the lists' tails after the
+/// twelve's as before. The review builds it again from what it read.
+pub fn long_form(twelve: &[u8], face: Option<(Address, u8)>, carry: Option<&Carry>, totals: &Totals, gas: Option<&Gas>) -> Vec<u8> {
     let tokens: Vec<_> = totals.tokens.iter().map(|&(token, total)| (token, U256::from(total))).collect();
     let ids: Vec<_> = totals.ids.iter().map(|&(token, id, total)| (token, id, U256::from(total))).collect();
     // two offsets, then the two lists: each offset counted from `lists`' own start
     let lists = (tokens, ids).abi_encode_params();
-    // the lists' tails come after the twenty-one head words and the twelve's
-    // tails, at `twelve.len() + 9 * 32`, where `lists` has them at 64
-    let shift = U256::from(twelve.len().checked_add(9 * 32 - 64).expect("an encoding in memory"));
+    // the head words after the twelve: nine for the twenty-one-word form, one more with gas
+    let extra: usize = if gas.is_some() { 10 } else { 9 };
+    // the lists' tails come after the head words and the twelve's tails, at
+    // `twelve.len() + extra * 32`, where `lists` has them at 64
+    let shift = U256::from(twelve.len().checked_add(extra * 32 - 64).expect("an encoding in memory"));
     let offset = |word: &[u8]| B256::from(U256::from_be_slice(word).checked_add(shift).expect("an offset within the encoding"));
     let mut words = face_words(face).to_vec();
     words.extend(carry_words(carry));
     words.extend([B256::from(U256::from(totals.native)), offset(&lists[..32]), offset(&lists[32..64])]);
+    if let Some(gas) = gas {
+        words.push(B256::from(U256::from(gas.max_fee_per_gas)));
+    }
     let mut out = with_words(twelve, &words);
     out.extend_from_slice(&lists[64..]);
     out

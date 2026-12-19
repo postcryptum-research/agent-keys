@@ -188,6 +188,7 @@ pub fn account_material(
     trading: &kernel::Trading,
     shapes: &[(Address, B256)],
     carry: Option<&kernel::Carry>,
+    gas: Option<&kernel::Gas>,
 ) -> Result<(Bytes, Option<Bytes>)> {
     let agent_key = match &cfg.agent_public_key {
         Some(pk) => pk.parse()?,
@@ -197,9 +198,9 @@ pub fn account_material(
     let face = cfg.policy.native_face.map(|f| (f.token, f.decimals));
     let params = cfg.policy_params(domains)?;
     // `carry`: a rotation that continues the old permission's spent amounts (#287); with a
-    // total over the mandate's life the twenty-one-word form (#470), and without one the
-    // bytes of the earlier forms
-    let permission_data = kernel::permission_data_totaled(
+    // total over the mandate's life the twenty-one-word form (#470), with a gas price ceiling
+    // the twenty-two-word one (#514), and without either the bytes of the earlier forms
+    let permission_data = kernel::permission_data_gassed(
         dep.agent_policy,
         &params,
         trading,
@@ -207,6 +208,7 @@ pub fn account_material(
         face,
         carry,
         &cfg.totals()?,
+        gas,
         dep.p256_signer,
         &agent_key,
     );
@@ -301,6 +303,11 @@ pub struct Session {
     /// carries the spent amounts over builds it again with them (#287).
     trading: kernel::Trading,
     shapes: Vec<(Address, B256)>,
+    /// The gas terms the mandate is built with (#514), on a policy that takes
+    /// them, and where the ceiling was proposed from the chain's fees rather
+    /// than stated, the figure and the fee it was proposed from.
+    gas: Option<kernel::Gas>,
+    gas_proposed: Option<(u64, u128)>,
     /// The config's file, as the owner's commands a refusal prints name it
     /// (`--agent`).
     pub config_file: PathBuf,
@@ -537,6 +544,16 @@ fn chain_text(id: u64) -> String {
     format!("{id} ({name})")
 }
 
+/// The gas price ceiling `permission add` and `rotate` propose where the
+/// config states none (#514): ten times the chain's fee estimate now, room
+/// for its fees to rise over the mandate's life, and at least the config's
+/// `bundlerFeeFloorWei`, which the agent's operations may pay; within 64
+/// bits and never 0. The owner raises it by a rotation.
+pub fn propose_gas_ceiling(now: u128, floor: u128) -> u64 {
+    let proposed = now.saturating_mul(10).max(floor).max(1);
+    u64::try_from(proposed).unwrap_or(u64::MAX)
+}
+
 /// What a node says its client is (`web3_clientVersion`), as a line can
 /// carry it: the node's text is not ours, so only printable ASCII is kept
 /// and at most 80 characters of it. `None` when nothing is left.
@@ -751,7 +768,40 @@ impl Session {
                 ));
             }
         }
-        let (permission_data, init_data) = account_material(&cfg, &dep, &token_domains, &trading, &shapes, None)?;
+        // The gas price ceiling (#514), on a policy that takes it: the config's, or one proposed
+        // from the chain's fees. An earlier policy refuses the form at install
+        let takes_gas = answer(crate::abi::IAgentPolicyGas::new(dep.agent_policy, provider.clone()).maxFeePerGas(Address::ZERO, B256::ZERO).call().await)?
+            .is_some();
+        let mut gas_proposed = None;
+        let gas = match (takes_gas, cfg.max_fee_per_gas()?) {
+            (true, Some(stated)) => Some(kernel::Gas { max_fee_per_gas: stated }),
+            (true, None) => {
+                let now = provider.estimate_eip1559_fees().await?.max_fee_per_gas;
+                let proposed = propose_gas_ceiling(now, cfg.bundler_fee_floor()?);
+                // an account created with its first mandate has its address from that mandate:
+                // a figure read from the chain would move it from one command to the next
+                if cfg.account.is_none() && !cfg.owner_key_only() {
+                    bail!(
+                        "state policy.maxFeePerGas in the config, the most an operation of the agent's may offer per gas (#514): \
+                         the account's address follows from its first mandate, which holds it, so it is not proposed here. The \
+                         chain's fee estimate is {now} wei per gas now; ten times it, {proposed}, is what `permission add` would propose"
+                    );
+                }
+                gas_proposed = Some((proposed, now));
+                Some(kernel::Gas { max_fee_per_gas: proposed })
+            }
+            (false, Some(_)) => {
+                install_refusal = Some(format!(
+                    "the config sets a gas price ceiling (policy.maxFeePerGas), and the AgentPolicy at {} (deployments.agentPolicy) does \
+                     not answer `maxFeePerGas`: it predates the ceiling (#514) and refuses such a mandate at install. Without it the \
+                     mandate installs there, with no ceiling",
+                    dep.agent_policy
+                ));
+                None
+            }
+            (false, None) => None,
+        };
+        let (permission_data, init_data) = account_material(&cfg, &dep, &token_domains, &trading, &shapes, None, gas.as_ref())?;
         // #316: nothing is installed with a withdrawn module; the judge is named here, the others by the config
         let withdrawn_install = cfg
             .modules_named(&dep)
@@ -798,6 +848,8 @@ impl Session {
             withdrawn_install,
             trading,
             shapes,
+            gas,
+            gas_proposed,
             config_file: file.to_path_buf(),
         };
         // #316, the notice at every command: the modules the config names were said when the file
@@ -1762,6 +1814,23 @@ impl Session {
             let in_config = self.cfg.totals()?;
             let native_total = answer(totals.total(self.account, id32).call().await)?.map(|t| (t.limit, t.spent));
             total_line(&mut out, &mut differ, "total", "", native_total, in_config.native, " wei")?;
+            // the gas price ceiling (#514); a policy from before it answers nothing
+            let gas = crate::abi::IAgentPolicyGas::new(policy, self.provider.clone());
+            let stated = self.cfg.max_fee_per_gas()?;
+            match (answer(gas.maxFeePerGas(self.account, id32).call().await)?, stated) {
+                (Some(0), Some(config)) => writeln!(out, "{}maxFeePerGas    chain none / config {config} wei", mark(&mut differ, false))?,
+                (Some(chain), Some(config)) => {
+                    writeln!(out, "{}maxFeePerGas    chain {chain} wei / config {config} wei", mark(&mut differ, chain == config))?
+                }
+                (Some(0), None) => writeln!(out, "      maxFeePerGas    chain none / config not stated")?,
+                (Some(chain), None) => {
+                    writeln!(out, "      maxFeePerGas    chain {chain} wei / config not stated (proposed at the install)")?
+                }
+                (None, Some(_)) => {
+                    writeln!(out, "{}maxFeePerGas    this policy version has no gas price ceiling", mark(&mut differ, false))?
+                }
+                (None, None) => {}
+            }
             let view = IAgentPolicyView::new(policy, self.provider.clone());
             let params = self.cfg.policy_params(&self.token_domains)?;
             for (target, selector) in params.targets.iter().zip(&params.selectors) {
@@ -2336,6 +2405,13 @@ impl Session {
             // the policy has no view of a judge's pin
             let named = self.shapes.iter().any(|s| s.0 == *judge);
             installed_line(&mut out, &mut differ, "shape judge", format!("{judge} code {code}"), None, named)?;
+        }
+        // the gas price ceiling the install named (#514)
+        if terms.max_fee_per_gas != 0 {
+            let gas = crate::abi::IAgentPolicyGas::new(policy, self.provider.clone());
+            let held = answer(gas.maxFeePerGas(self.account, id32).call().await)?.is_some_and(|c| c == terms.max_fee_per_gas);
+            let named = self.cfg.max_fee_per_gas()?.is_none_or(|c| c == terms.max_fee_per_gas);
+            installed_line(&mut out, &mut differ, "maxFeePerGas", format!("{} wei", terms.max_fee_per_gas), Some(held), named)?;
         }
         if let Some((token, decimals)) = terms.native_face {
             let guard = crate::abi::IAgentPolicyGuardian::new(policy, self.provider.clone());
@@ -3268,6 +3344,7 @@ impl Session {
         }
         let nonce = self.install_nonce(new).await?;
         self.totals_notice(Err("`permission add` continues no earlier installation".into())).await?;
+        self.gas_notice();
         let mut calls = vec![
             (self.account, U256::ZERO, kernel::install_permission_calldata(new, self.permission_data.clone(), nonce)),
             (self.account, U256::ZERO, kernel::grant_execute_calldata(new)),
@@ -3285,6 +3362,30 @@ impl Session {
     /// contract's way to stop a mandate in place). The count is read now,
     /// from the old installation still in force; the agent may add to it
     /// before the rotation runs.
+    fn gas_notice(&self) {
+        match (&self.gas, self.gas_proposed) {
+            (Some(gas), Some((_, now))) => eprintln!(
+                "gas ceiling:    {} wei per gas, proposed: ten times the chain's fee estimate of {now} wei (policy.maxFeePerGas in the \
+                 config sets it). An operation of the agent's that offers more is refused; a rotation raises it",
+                gas.max_fee_per_gas
+            ),
+            (Some(gas), None) => eprintln!(
+                "gas ceiling:    {} wei per gas (policy.maxFeePerGas): an operation of the agent's that offers more is refused",
+                gas.max_fee_per_gas
+            ),
+            (None, _) => {}
+        }
+    }
+
+    /// The gas price ceiling of the mandate installed under the config's
+    /// permission on `deployments.agentPolicy` (#514); `None` where the policy
+    /// predates it or the mandate names none.
+    async fn installed_gas_ceiling(&self) -> Result<Option<u128>> {
+        let id32 = B256::right_padding_from(self.cfg.permission_id()?.as_slice());
+        let view = crate::abi::IAgentPolicyGas::new(self.dep.agent_policy, self.provider.clone());
+        Ok(answer(view.maxFeePerGas(self.account, id32).call().await)?.filter(|c| *c != 0).map(u128::from))
+    }
+
     async fn totals_notice(&self, from: std::result::Result<(PermissionId, &kernel::Carry), String>) -> Result<()> {
         let totals = self.cfg.totals()?;
         if totals.is_none() {
@@ -3348,6 +3449,7 @@ impl Session {
         let stale = self.stale_allowances(old, old_cfg, &self.venue_legs()?, true).await?;
         let new = self.cfg.permission_id()?;
         let nonce = self.install_nonce(new).await?;
+        self.gas_notice();
         // The new permission starts from what the old one spent (#287), where
         // the old one's policy answers for an ended installation: the old one
         // ends in this batch, uninstalled before the install reads it
@@ -3363,7 +3465,7 @@ impl Session {
                     ),
                 }
                 self.totals_notice(Ok((old, &c))).await?;
-                account_material(&self.cfg, &self.dep, &self.token_domains, &self.trading, &self.shapes, Some(&c))?.0
+                account_material(&self.cfg, &self.dep, &self.token_domains, &self.trading, &self.shapes, Some(&c), self.gas.as_ref())?.0
             }
             Err(why) => {
                 eprintln!("spent amounts:  {new} starts from zero: {why}");
@@ -3637,6 +3739,19 @@ impl Session {
             }
             None => (fees.max_priority_fee_per_gas, fees.max_fee_per_gas),
         };
+        // The agent's operation offers at most its mandate's ceiling (#514), which the policy
+        // holds it to: a price above it is cut to it, the priority with it
+        let ceiling = match sign_as {
+            SignAs::Agent if self.is_deployed().await? => self.installed_gas_ceiling().await?,
+            _ => None,
+        };
+        let (max_priority_fee, max_fee) = match ceiling {
+            Some(ceiling) if max_fee > ceiling => {
+                eprintln!("gas prices:     {max_fee} wei per gas is above the mandate's ceiling: offered {ceiling}, its maxFeePerGas");
+                (max_priority_fee.min(ceiling), ceiling)
+            }
+            _ => (max_priority_fee, max_fee),
+        };
         let verification_gas: u128 = if deployed { 300_000 } else { 1_500_000 };
         // The hybrid experiment: once the root is the owner's hybrid validator the owner signs with
         // both keys, and so does the recovery once its pair is installed or root
@@ -3830,6 +3945,13 @@ impl Session {
                             node_max_fee,
                             fee_floor,
                         )?;
+                        if let Some(ceiling) = ceiling.filter(|c| max_fee > *c) {
+                            bail!(
+                                "the bundler wants {max_fee} wei per gas, above the mandate's ceiling of {ceiling} (#514), which the policy \
+                                 holds the agent's operations to: nothing is signed. The owner raises it with a rotation to a config \
+                                 whose policy.maxFeePerGas is higher"
+                            );
+                        }
                         op.gasFees = kernel::pack_gas(floor, max_fee);
                         if floor_lifts && !floor_said {
                             eprintln!("bundler:        fees are taken up to {fee_floor} wei (bundlerFeeFloorWei in the agent config)");
@@ -4329,14 +4451,14 @@ mod tests {
         let owner = r#"{"software": "0x0000000000000000000000000000000000000000000000000000000000000001"}"#;
         let cfg = config(owner, &format!(r#""ownerPublicKey": {{"x": "{X}", "y": "{Y}"}},"#));
         let none = std::collections::HashMap::new();
-        let (_, init_data) = account_material(&cfg, &dep, &none, &kernel::Trading::default(), &[], None).unwrap();
+        let (_, init_data) = account_material(&cfg, &dep, &none, &kernel::Trading::default(), &[], None, None).unwrap();
         assert!(init_data.is_some(), "the owner's public key from the config derives initData");
         assert_eq!(open_signer(&cfg.owner, Role::Owner).is_err(), !cfg!(feature = "insecure-software-keys"));
 
         // without the owner's public key there is simply no initData — not a
         // fallback to opening the owner's key
         let cfg = config(owner, "");
-        let (_, init_data) = account_material(&cfg, &dep, &none, &kernel::Trading::default(), &[], None).unwrap();
+        let (_, init_data) = account_material(&cfg, &dep, &none, &kernel::Trading::default(), &[], None, None).unwrap();
         assert!(init_data.is_none());
     }
 

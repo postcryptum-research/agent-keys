@@ -299,12 +299,13 @@ encoded in the shortest form that holds it [V source]:
 | fourteen | the twelve (`shapes` may be empty), then `NativeFace face` inline: an ERC-20 that moves the native balance, one of the mandate's limited tokens, and its decimals (at most 18) | on a chain whose gas token is also an ERC-20 (Arc's USDC): what that token's limit charges counts against the native limits too, one budget (#251) |
 | eighteen | the fourteen (`face` may be `(0, 0)`: none), then `Predecessor carry` inline: an ended installation of this account, `(policy, codeHash, id, epoch)` | a rotation that keeps the spent amounts: the new installation starts from the predecessor's counts instead of zero (#287, below) |
 | twenty-one | the eighteen (`carry` may be `(0, 0, 0, 0)`: none), then `uint128 native, TokenTotal[] tokens, IdTotal[] ids` | a total over the mandate's life beside its budget per period, for the native budget, tokens and ids (#470, below) |
+| twenty-two | the twenty-one (the totals may be none, and `period` 0 without them), then `uint64 maxFeePerGas`, not 0 | a ceiling on the price per gas (#514, below) |
 
 `TokenCap` is `(token, maxPerOp, budget, domainSeparator)`, the token's
 EIP-712 domain separator non-zero to allow x402 payments in it;
 `TokenPayees` is `(token, payees)`; `Venue` is `(decoder, codeHash,
 configHash)`; `IdCap` is `(token, id, maxPerOp, budget)`; `ShapeJudge`
-is `(judge, codeHash)`; `NativeFace` is `(token, decimals)`, two words inline; `Predecessor` is `(policy, codeHash, id, epoch)`, four words inline; `TokenTotal` is `(token, total)` and `IdTotal` is `(token, id, total)`. A first word that is none of the eight is refused. The
+is `(judge, codeHash)`; `NativeFace` is `(token, decimals)`, two words inline; `Predecessor` is `(policy, codeHash, id, epoch)`, four words inline; `TokenTotal` is `(token, total)` and `IdTotal` is `(token, id, total)`. A first word that is none of the nine is refused before anything is read (`test_gas_aHeadOfNoFormIsRefused`). The
 contract decodes as loosely as `abi.decode` does; that the owner sees
 exactly what is installed rests on the reviewing app, which accepts
 canonical encodings only [V source].
@@ -676,6 +677,15 @@ which refuses the operation all the same [I].
   widely used ones do. The same is assumed of an allow-listed contract's
   `setApprovalForAll(operator, false)`. [I: no such token is known to us; the requirement
   is on the owner's choice of tokens]
+- *Gas price.* With a ceiling (the twenty-two-word form, #514), an
+  operation whose `maxFeePerGas` is above it is refused; the priority fee
+  is not held apart, since the EntryPoint charges at most `maxFeePerGas`
+  per gas. The gas the account pays itself is counted at the operation's
+  own price, at most the ceiling. The ceiling is in the `Config`'s third
+  slot, which validation reads already, and is written at every install,
+  0 in the shorter forms (`test_gas_aPriceAboveTheCeilingIsRefused`,
+  `test_gas_theAccountsGasIsCountedAtTheOperationsPrice`,
+  `test_gas_installRules`). View: `maxFeePerGas(account, id)`.
 - *Window.* The operation is valid from `validAfter` up to and at
   `validUntil`; the policy returns the window and the EntryPoint enforces
   it (`test_schedule_windowIsEnforced`). The window `checkUserOpPolicy`

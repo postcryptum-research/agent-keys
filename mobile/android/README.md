@@ -440,7 +440,9 @@ would pick who receives it. An id with `approve` alone reads "none — paid
 to nobody". A list for an id goes only to a policy module the build knows
 to take one, which no deployed instance is yet; the local test chain's is.
 An earlier build showed every id contract with a bold "Token id payee:
-anyone" row.
+anyone" row. The same build shows a mandate's ceiling on the price per
+gas, `maxFeePerGas`, in gwei and in wei, or "no ceiling", and refuses a
+ceiling for a policy module it does not know to hold one (#514).
 
 No run of this build is recorded here yet.
 

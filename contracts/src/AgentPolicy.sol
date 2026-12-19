@@ -498,6 +498,15 @@ contract AgentPolicy is IPolicy {
         return (c.period, c.periodSeen);
     }
 
+    /// @notice The most an operation of the permission's mandate may offer per
+    /// gas, its `maxFeePerGas` (#514); 0 for none.
+    /// @param account The account.
+    /// @param id The permission id.
+    /// @return The ceiling, in wei per gas.
+    function maxFeePerGas(address account, bytes32 id) external view returns (uint64) {
+        return _store().configs[id][account].maxFeePerGas;
+    }
+
     /// @notice What an ended installation of a permission spent in native
     /// value, for a successor's install to start from (#287). An
     /// installation's native counters stay in the id's `Config` until the
@@ -793,6 +802,8 @@ contract AgentPolicy is IPolicy {
         bytes32 m = PolicyRules.mandate(id, c.epoch);
         (bool ok, uint256 value) = _judgeExecute(m, userOp.callData);
         if (!ok) return SIG_VALIDATION_FAILED_UINT;
+        // The most the operation may offer per gas (#514)
+        if (_pastTheCeiling(c, userOp)) return SIG_VALIDATION_FAILED_UINT;
         // Two flags of one slot, read together: the native face, and whether
         // the native budget has a total (#470)
         (bool face, bool withTotal) = (c.nativeFace, c.hasTotal);
@@ -1621,6 +1632,19 @@ contract AgentPolicy is IPolicy {
     function _faceMoved(bytes32 m) internal returns (uint256) {
         NativeFacePin memory face = _store().nativeFaces[m][msg.sender];
         return _movedThisOperation(face.token, 0) * 10 ** face.shift;
+    }
+
+    /// @dev Whether the operation offers more per gas than the mandate's
+    /// ceiling, where it names one (#514): its own `maxFeePerGas`, which
+    /// validation may read. The block's base fee, which it may not
+    /// (ERC-7562), is no bound. The gas the account pays is then counted at
+    /// the operation's own price (`_maxGasCost`), at most the ceiling.
+    /// @param c The permission's `Config`.
+    /// @param userOp The user operation.
+    /// @return True if the operation is refused for its price.
+    function _pastTheCeiling(Config storage c, PackedUserOperation calldata userOp) internal view returns (bool) {
+        uint256 ceiling = c.maxFeePerGas;
+        return ceiling != 0 && uint128(uint256(userOp.gasFees)) > ceiling;
     }
 
     /// @dev `(verificationGasLimit + callGasLimit + preVerificationGas) *

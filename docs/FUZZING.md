@@ -163,6 +163,36 @@ was broken once, alone, on 2026-12-19 (UTC), and a test failed each time
 | `permission show` names no id installed open, from the chain | `chain.rs` | `an_id_is_paid_to_a_list_or_to_nobody` |
 | `permission show --installed` names none, from the install | `chain.rs` | `an_id_is_paid_to_a_list_or_to_nobody` |
 
+### A ceiling on the price per gas (#514)
+
+The twenty-two-word form carries `maxFeePerGas`; validation refuses an
+operation offering more (`_pastTheCeiling`), and install refuses a ceiling
+of 0 or past 64 bits, writes it at every install (0 in the shorter
+forms), and refuses a first word that names no form. The contracts' tests
+are `test_gas_*` (`GasPaymaster.t.sol`, through a Kernel account and the
+EntryPoint); the CLI's, `a_mandate_holds_a_ceiling_on_the_price_per_gas`;
+the phone's, `mobile/owner-core/tests/gas.rs`. The review against the
+install (below) puts one mandate in four in the twenty-two-word form,
+from a seed of its own, the ceiling now and then 0 or past 64 bits, and
+probes `maxFeePerGas` on chain. Each rule was broken once, alone, on
+2026-12-20 (UTC), and a test failed each time [V]:
+
+| The rule, broken | Where | Caught by |
+|---|---|---|
+| a price above the ceiling taken | `AgentPolicy.sol`, `_pastTheCeiling` | `test_gas_aPriceAboveTheCeilingIsRefused` |
+| a ceiling of 0 installed | `PolicyInstall.sol`, `_installGas` | `test_gas_installRules` |
+| an earlier installation's ceiling kept by a shorter form | `PolicyInstall.sol`, `onInstall` | `test_gas_installRules` |
+| the twenty-one-word form installed without a total | `PolicyInstall.sol`, `_installTotals` | `test_refusesTheFormWithoutATotal` |
+| a first word that names no form read on | `PolicyInstall.sol`, `onInstall` | `test_gas_aHeadOfNoFormIsRefused` (the data then reverts on a slice past its end, not with `InvalidConfig`) |
+| the phone takes a ceiling to a module not known to hold one | `owner-core/src/review.rs` | `the_ceiling_is_shown_and_goes_to_a_policy_that_holds_it` |
+| the phone reads a ceiling of 0 | `owner-core/src/review.rs` | `what_the_policy_refuses_in_the_form_the_review_refuses` |
+| the phone shows no ceiling row | `owner-core/src/review.rs` | `the_ceiling_is_shown_and_goes_to_a_policy_that_holds_it` |
+| the CLI proposes no ceiling | `chain.rs` | `a_mandate_holds_a_ceiling_on_the_price_per_gas` |
+| the CLI takes an unborn account without a stated ceiling | `chain.rs` | `a_mandate_holds_a_ceiling_on_the_price_per_gas` |
+| the agent's operation offers above the ceiling | `chain.rs` | `a_mandate_holds_a_ceiling_on_the_price_per_gas` |
+| `permission show` names no proposed ceiling | `chain.rs` | `a_mandate_holds_a_ceiling_on_the_price_per_gas` |
+| the CLI takes a ceiling of 0 in the config | `agent.rs` | `a_mandate_holds_a_ceiling_on_the_price_per_gas` |
+
 ### Carried counts at a rotation (#287)
 
 `contracts/test/CarryOver.t.sol` drives the eighteen-word install form at

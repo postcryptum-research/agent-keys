@@ -21,8 +21,8 @@ pragma solidity ^0.8.38;
 /// A permission's mandate as installed, and its native-value counters.
 /// Four storage slots: (`validUntil`, `epoch`, `maxValuePerOp`),
 /// (`budget`, `spent`), (`validAfter`, `period`, `periodSeen`,
-/// `nativeFace`, `hasTotal`), (`total`, `totalSpent`). The fourth is read
-/// and written only with `hasTotal`.
+/// `nativeFace`, `hasTotal`, `maxFeePerGas`), (`total`, `totalSpent`). The
+/// fourth is read and written only with `hasTotal`.
 struct Config {
     // The mandate's last valid second, inclusive, as EntryPoint v0.7 reads it.
     // 2^48 - 1 seconds is about 8.9 million years
@@ -57,6 +57,11 @@ struct Config {
     // fields below. In the third slot too, so that a mandate without one
     // reads nothing more
     bool hasTotal;
+    // The most an operation may offer per gas, its `maxFeePerGas` (#514): an
+    // operation above it is refused. 0 for none, in the install forms from
+    // before it. In the third slot too, which validation reads already.
+    // 2^64 - 1 wei is over 18 ether per gas
+    uint64 maxFeePerGas;
     // The most native value, plus the gas the account pays for itself, the
     // mandate may spend over its whole life, across its periods: at least
     // `budget`. Same range. Kept only with `hasTotal`
