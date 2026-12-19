@@ -401,7 +401,7 @@ that test failed].
 {"selector": "0xb460af94", "words": ["any", "account", "account"]}
 ```
 
-**USYC, the same rules at a fund's Teller, verified on a fork.** USYC,
+**USYC, the same rules at a fund's Teller, verified on a fork and run on Arc testnet.** USYC,
 the tokenized money-market fund Circle issues, is bought and sold on Arc
 testnet at its Teller (`0x9fdF14c5B14173D74C08Af27AebFf39240dC105A`),
 whose two functions are the vault's: `deposit(assets, receiver)` takes
@@ -421,7 +421,9 @@ redemption to somebody else or of another account's shares, `withdraw`,
 `mint`, the Teller called past the rules and the share's own `transfer`
 are refused. With the receiver of the deposit, the receiver of the
 redemption and its account each loosened once on purpose, that test
-failed].
+failed]. On Arc testnet on 2026-12-19 the agent of the Arc account deposited 1 USDC under these rules and
+redeemed the 871245 units it got for 999660 units of USDC, and a deposit for another receiver was refused
+([`CIRCLE.md`](CIRCLE.md#usyc-at-its-teller-on-arc-testnet), with each transaction).
 
 ```json
 {"selector": "0x6e553f65", "words": [{"charged": "<USDC>"}, "account"]},
