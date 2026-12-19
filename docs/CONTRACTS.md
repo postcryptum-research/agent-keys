@@ -1697,8 +1697,9 @@ EIP-712 digest when Circle asks (ERC-1271), as for a CoW or a Seaport
 order. It also judges one call, a deposit into the wallet. **Not deployed
 yet.** `script/Deploy.s.sol` deploys it where the wallet is, on Sepolia,
 Base Sepolia and Arc testnet (`0x0077777d7EBA4688BDeF3E311b846F25870A19B9`
-on each), and records it as `gatewayIntentDecoder`. No CLI command and no
-phone review know it yet. What Circle does with the account's answer is on
+on each), and records it as `gatewayIntentDecoder`. The CLI's `gateway`
+commands use it ([`AGENT_CONFIG.md`](AGENT_CONFIG.md)); no phone review
+knows it yet. What Circle does with the account's answer is on
 [`CIRCLE.md`](CIRCLE.md#being-built).
 
 **State.** None: no storage, no upgrade path, no `delegatecall`, no
@@ -1769,7 +1770,8 @@ are the agent's to choose: both are in the digest. `maxBlockHeight` is a
 block number of this chain, which validation may not read (ERC-7562), so
 the decoder holds no bound on it; Circle's service requires it to be at
 least the wallet's withdrawal delay ahead [V Circle's technical guide for
-Gateway, read on 2026-12-18], and the CLI is to set it a margin above that.
+Gateway, read on 2026-12-18], and the CLI sets it a fiftieth of the delay
+above that.
 
 **A deposit is allowed only if** it is exactly `deposit(token, value)` at
 the wallet (`NotADeposit` for any other selector of its length: the

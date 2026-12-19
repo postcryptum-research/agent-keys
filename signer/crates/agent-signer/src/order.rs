@@ -179,7 +179,7 @@ impl Placed {
 
 impl Session {
     /// The config's venue: the named one, or the only one.
-    fn venue(&self, decoder: Option<Address>) -> Result<(&VenueEntry, &VenueOnChain)> {
+    pub(crate) fn venue(&self, decoder: Option<Address>) -> Result<(&VenueEntry, &VenueOnChain)> {
         let venues = &self.cfg.policy.venues;
         let v = match decoder {
             Some(d) => venues.iter().find(|v| v.decoder == d).with_context(|| format!("{d} is not a venue decoder of this config"))?,
@@ -265,6 +265,7 @@ impl Session {
             VenueKind::Rules => bail!("the venue {} takes calls, not swaps: `order call`", v.decoder),
             VenueKind::Cowswap | VenueKind::OneInch => bail!("the venue {} takes orders, not swaps: `order sell`", v.decoder),
             VenueKind::Seaport => bail!("the venue {} takes bids at Seaport, which this CLI does not build: an agent builds the order with its own tooling and registers it under the mandate", v.decoder),
+            VenueKind::Gateway => bail!("the venue {} takes transfers at Circle's Gateway: `gateway deposit`, `gateway transfer`", v.decoder),
         }
         let config = v.config()?;
         self.check_sale(v, on, "swap", sell_token, buy_token, sell_amount, buy_amount).await?;
@@ -392,6 +393,7 @@ impl Session {
             VenueKind::Uniswap => bail!("the venue {} takes swaps, not orders: `order swap`", v.decoder),
             VenueKind::Rules => bail!("the venue {} takes calls, not orders: `order call`", v.decoder),
             VenueKind::Seaport => bail!("the venue {} takes bids at Seaport, which this CLI does not build: an agent builds the order with its own tooling and registers it under the mandate", v.decoder),
+            VenueKind::Gateway => bail!("the venue {} takes transfers at Circle's Gateway: `gateway deposit`, `gateway transfer`", v.decoder),
             VenueKind::Cowswap | VenueKind::OneInch => {}
         }
         self.check_sale(v, on, "order", sell_token, buy_token, sell_amount, buy_amount).await?;
@@ -458,22 +460,54 @@ impl Session {
             VenueKind::Uniswap => bail!("the venue {} takes swaps, not orders: `order swap`", v.decoder),
             VenueKind::Rules => bail!("the venue {} takes calls, not orders: `order call`", v.decoder),
             VenueKind::Seaport => bail!("the venue {} takes bids at Seaport, which this CLI does not build: an agent builds the order with its own tooling and registers it under the mandate", v.decoder),
+            VenueKind::Gateway => bail!("the venue {} takes transfers at Circle's Gateway: `gateway deposit`, `gateway transfer`", v.decoder),
         };
         eprintln!("order:          sell {sell_amount} of {sell_token} for at least {buy_amount} of {buy_token}, until {valid_to}");
 
         let policy = self.installed_policy().await?;
         // An order is its digest: the same amounts until the same second are
         // the same order, and the policy registers one once.
+        if self.registered_until(policy, digest).await?.is_some() {
+            bail!("this order (the same tokens and amounts, until {valid_to}) is already registered under the mandate: an order differs by an amount or by its lifetime (--valid-for)");
+        }
+        // 1. sign it under the permission first: the signature does not depend on
+        // the registration, and a signer that fails then has charged nothing
+        let signature = self.sign_for_account(digest)?;
+
+        // 2. register: the mandate judges it like any other operation
+        let call = kernel::order_register_calldata(v.decoder, &config, &encoded);
+        let inc = self.send_op(policy, U256::ZERO, call, false, sponsored, None).await?;
+        eprintln!("registered:     tx {} (block {})", inc.tx, inc.block);
+
+        // 3. ask the account the way the venue will
+        if let Some(magic) = self.refused_by_account(digest, &signature).await? {
+            bail!("the account does not vouch for this order (isValidSignature = {magic}), although it is registered (tx {}) and charged to the budget: it comes back with `order reclaim` after its end ({valid_to})", inc.tx);
+        }
+        Ok(Placed { order, digest, signature, tx: inc.tx, account: self.account })
+    }
+
+    /// The last second the account vouches for `digest` under this
+    /// permission on `policy` (`x402Pending`: its `validBefore`, up to and at
+    /// which the policy vouches), `None` when it is not registered: an
+    /// order, an x402 payment or a Gateway transfer.
+    pub(crate) async fn registered_until(&self, policy: Address, digest: B256) -> Result<Option<U256>> {
         let mut q = alloy::primitives::keccak256("x402Pending(address,bytes32,bytes32)")[..4].to_vec();
         q.extend_from_slice(&B256::left_padding_from(self.account.as_slice()).0);
         q.extend_from_slice(&B256::right_padding_from(self.cfg.permission_id()?.as_slice()).0);
         q.extend_from_slice(&digest.0);
         let pending = self.provider.call(TransactionRequest::default().to(policy).input(Bytes::from(q).into())).await?;
-        if pending.len() >= 32 && !U256::from_be_slice(&pending[..32]).is_zero() {
-            bail!("this order (the same tokens and amounts, until {valid_to}) is already registered under the mandate: an order differs by an amount or by its lifetime (--valid-for)");
+        // `Pending`: the charged value (zero: no registration), then `validBefore`
+        if pending.get(..32).is_none_or(|v| U256::from_be_slice(v).is_zero()) {
+            return Ok(None);
         }
-        // 1. sign it under the permission first: the signature does not depend on
-        // the registration, and a signer that fails then has charged nothing
+        Ok(Some(U256::from_be_slice(pending.get(32..64).context("the policy's x402Pending answer ends before its validBefore")?)))
+    }
+
+    /// The account's ERC-1271 signature over `digest` under this permission:
+    /// the agent key over Kernel's wrapped hash, as the permission's 70 bytes
+    /// (`0x02 ‖ permissionId ‖ 0xff ‖ r ‖ s`). It holds only for a digest the
+    /// mandate registered, until the registration's end.
+    pub(crate) fn sign_for_account(&self, digest: B256) -> Result<Bytes> {
         let wrapped = kernel::kernel_wrapped_hash(self.account, self.dep.chain_id, digest);
         let sig = open_signer(&self.cfg.agent, Role::Agent)?.sign_digest(&wrapped.0)?;
         #[cfg(not(feature = "hybrid-experimental"))]
@@ -481,14 +515,14 @@ impl Session {
         // with a second key, both signatures of the wrapped hash (the hybrid experiment)
         #[cfg(feature = "hybrid-experimental")]
         let signature = crate::hybrid::message_signature(self.cfg.second_key.as_ref(), self.cfg.permission_id()?, &sig, &wrapped)?;
+        Ok(signature)
+    }
 
-        // 2. register: the mandate judges it like any other operation
-        let call = kernel::order_register_calldata(v.decoder, &config, &encoded);
-        let inc = self.send_op(policy, U256::ZERO, call, false, sponsored, None).await?;
-        eprintln!("registered:     tx {} (block {})", inc.tx, inc.block);
-
-        // 3. ask the account the way the venue will; a refusal is asked again
-        // for a while, since the node that answers may not have the block yet
+    /// The account asked as a venue asks it (`isValidSignature`): `None`
+    /// when it vouches, else its answer. A refusal is asked again for a
+    /// while, since the node that answers may not have the registration's
+    /// block yet.
+    pub(crate) async fn refused_by_account(&self, digest: B256, signature: &Bytes) -> Result<Option<alloy::primitives::FixedBytes<4>>> {
         let erc1271 = IErc1271::new(self.account, self.provider.clone());
         let magic = ask_again(
             || {
@@ -501,9 +535,38 @@ impl Session {
         )
         .await
         .context("isValidSignature reverted")?;
-        if magic.0 != ERC1271_MAGIC {
-            bail!("the account does not vouch for this order (isValidSignature = {magic}), although it is registered (tx {}) and charged to the budget: it comes back with `order reclaim` after its end ({valid_to})", inc.tx);
+        Ok((magic.0 != ERC1271_MAGIC).then_some(magic))
+    }
+
+    /// The account's signature for an order registered earlier at a venue
+    /// whose orders this CLI does not build (a bid at Seaport, a transfer at
+    /// Gateway sent by other tooling): the venue's decoder gives the order's
+    /// digest, the policy must hold it registered under this permission and
+    /// not yet ended, and the account must vouch for it with the signature
+    /// before it is given out. Nothing is sent.
+    pub async fn order_vouch(&self, decoder: Option<Address>, order: Bytes) -> Result<(B256, Bytes)> {
+        let (v, _) = self.venue(decoder)?;
+        let d = crate::abi::IVenueDecoder::new(v.decoder, self.provider.clone());
+        let judged = d
+            .judge(self.account, v.config()?, order)
+            .call()
+            .await
+            .with_context(|| format!("the venue's decoder {} refuses this order under the config's terms", v.decoder))?;
+        if judged.validTo.is_zero() {
+            bail!("the decoder {} reads this as a call, which the account makes itself, not an order it vouches for", v.decoder);
         }
-        Ok(Placed { order, digest, signature, tx: inc.tx, account: self.account })
+        let policy = self.installed_policy().await?;
+        let Some(until) = self.registered_until(policy, judged.digest).await? else {
+            bail!("the order (digest {}) is not registered under this permission: the agent's key signs only what the mandate holds registered", judged.digest);
+        };
+        let now = self.chain_time().await?;
+        if until < U256::from(now) {
+            bail!("the order (digest {}) was registered until {until}, and the chain's time is {now}: the account no longer vouches for it", judged.digest);
+        }
+        let signature = self.sign_for_account(judged.digest)?;
+        if let Some(magic) = self.refused_by_account(judged.digest, &signature).await? {
+            bail!("the account does not vouch for the order (digest {}; isValidSignature = {magic}): nothing is given out", judged.digest);
+        }
+        Ok((judged.digest, signature))
     }
 }

@@ -602,6 +602,7 @@ impl Session {
                     VenueKind::Rules => "no function or more than eight, a function twice, more than sixteen words, a rule it does not know, two charged words, or a charged token address without code",
                     VenueKind::Cowswap | VenueKind::OneInch | VenueKind::Uniswap => "a pair without two tokens or a price, a pair twice, no order lifetime, or a token address without code",
                     VenueKind::Seaport => "a pair without a token, a collection or a price, a pair twice, no order lifetime, a token address without code, or a collection that does not say it is an ERC-721",
+                    VenueKind::Gateway => "no lifetime or one above an hour, no route or more than sixteen, a route twice, a route without a minter or a token there, or a token the Gateway wallet does not take",
                 };
                 bail!("the venue decoder {} refuses this config's terms for it (`checkConfig`): {what} ({e})", v.decoder);
             }
@@ -612,9 +613,9 @@ impl Session {
                     code_hash,
                     place: d.venue().call().await.with_context(|| ctx("venue"))?,
                     spender: d.spender().call().await.with_context(|| ctx("spender"))?,
-                    // a venue of swaps signs nothing: it has no domain
+                    // a venue of swaps signs nothing: it has no domain; Gateway's decoder answers each digest itself
                     domain: match v.kind {
-                        VenueKind::Uniswap | VenueKind::Rules => B256::ZERO,
+                        VenueKind::Uniswap | VenueKind::Rules | VenueKind::Gateway => B256::ZERO,
                         VenueKind::Cowswap | VenueKind::OneInch | VenueKind::Seaport => d.domainSeparator().call().await.with_context(|| ctx("domainSeparator"))?,
                     },
                 },

@@ -729,8 +729,8 @@ the digest and the views to the deployed wallet, and no intent was sent to
 Circle's API, so whether the API accepts the account's 70-byte signature
 is not shown here. No ERC-7562 trace of a registration was taken: the
 traces of `scripts/erc7562` come from a bundler or from the CLI's
-local-chain tests, and the CLI has no Gateway command yet. Nothing was
-deployed or sent to a chain.
+local-chain tests; the CLI's Gateway test below now gives them (see
+there). Nothing was deployed or sent to a chain.
 
 ## Contracts: recipes against the protocols' own code
 
@@ -919,6 +919,57 @@ Each assertion was broken once on 2026-12-01 (UTC), and the test failed each tim
 Its four operations get the gate's verdicts with the P-256 precompile
 allowed; the two through the stand-in pass unstaked [V `check-run.mjs
 --gate` on the test's traces, 2026-12-01].
+
+### Transfers at Circle's Gateway (`gateway`)
+
+`gateway_transfers_under_a_mandate`, in the CLI's local-chain suite, runs
+the `gateway` commands and `order vouch` against the decoder built from
+this repository and three stand-ins: Circle's wallet
+(`GatewayWalletStandIn`, `contracts/test/GatewayIntentDecoder.t.sol`), its
+minter (`GatewayMinterStandIn`, `contracts/test/GatewayMinterStandIn.t.sol`,
+written from Gateway's `Mints.sol` and `Attestations.sol`), and its API, a
+local HTTP server in the test that asks the account `isValidSignature`
+through the wallet stand-in, as Circle's enclave asks it, and signs its
+attestations with a key of its own, which the minter stand-in takes. The
+API stand-in turns hostile on demand: an attestation of another recipient
+or another amount, a set of attestations, a 400 that is not about the
+signature, a fee estimate above any cap, and a refusal of the signature
+once before an answer. Each new rule of the CLI was broken once, alone, on
+2026-12-19 (UTC), and the test failed each time [V]:
+
+| The rule, broken | Where | The assertion that failed |
+|---|---|---|
+| a transfer to a recipient no route names goes on to the decoder | `gateway.rs` | the CLI's refusal before signing; the decoder's `RecipientNotListed` came instead |
+| a fee cap above the route's goes on | `gateway.rs` | the CLI's refusal of `--max-fee 2010001`; the decoder's `FeeAboveTheCap` came instead |
+| `--vouch-for` above the venue's `maxLife` taken | `gateway.rs` | the refusal of `--vouch-for 3601`: the transfer went through, since the policy counts the life from the registration's block, a second after the CLI read the chain's time |
+| Circle's attestation not compared with the registered spec | `gateway.rs` | the refusal of an attestation of another recipient: it was printed for a mint |
+| a set of attestations not refused as one | `gateway.rs` | the refusal naming a set; the magic was refused as not Gateway's instead |
+| `gateway mint` takes an attestation of any spec | `gateway.rs` | the refusal of the hostile attestation: it was minted to the other recipient |
+| the minter's domain not compared with the spec's | `gateway.rs` | the refusal of another domain; the minter's own revert came instead |
+| the mint's caller not checked | `gateway.rs` | the refusal of a mint another caller holds; the minter's revert came instead |
+| the attestation's block height not checked | `gateway.rs` | the refusal of an expired attestation; the minter's revert came instead |
+| a minted spec not found before the mint | `gateway.rs` | the second mint's refusal; the minter's revert came instead |
+| a deposit where the owner allows none goes on to the decoder | `gateway.rs` | the CLI's refusal; the decoder's `DepositsNotAllowed` came instead |
+| `--dry-run` ignored | `gateway.rs` | the dry run's `sent: false`: it registered and sent |
+| `order vouch` signs an order the policy does not hold registered | `order.rs` | the refusal before the agent's key signs; the account's no came after it |
+| no second request after Circle refuses the signature | `gateway.rs` | the transfer after one refusal of the signature failed |
+| the routes' tokens not among the venue's sold tokens | `agent.rs` | the allowance to the wallet at install: 0, not one budget |
+| `routes` taken on a venue of another kind | `agent.rs` | the refusal of `routes` on a venue of rules |
+| the wallet's balance not checked before signing | `gateway.rs` | the refusal with nothing in the wallet: the transfer was registered and charged |
+| the deployments file's `gatewayIntentDecoder` not taken without a code hash | `agent.rs` | the decoder the file names still asked for its `codeHash` |
+
+Its ten operations, the registrations of the transfers and the deposit
+among them, pass the gate of `check-run.mjs` with the P-256 precompile
+allowed [V `--gate` on the test's traces, 2026-12-19].
+
+**What it does not cover.** Circle's real API, enclave and attestation
+signer: the request and the answer are as Circle's OpenAPI and its
+ERC-1271 how-to give them, and no live request was made, so whether
+Circle takes the account's 70 bytes is the live probe's to show. The
+destination is the same local chain, under the same mandate; the check
+that a route's account exists on the destination with the owner's root
+(#283) is not made by the CLI. The period's margin (an intent ends 15
+minutes before the period) runs in the test only far from a period's end.
 
 ### Fuzzing
 

@@ -42,6 +42,9 @@ pub struct Deployments {
     /// The chain's decoder of bids at Seaport, where Seaport is.
     #[serde(default)]
     pub seaport_bid_decoder: Option<Address>,
+    /// The chain's decoder of transfers at Circle's Gateway, where Gateway's wallet is.
+    #[serde(default)]
+    pub gateway_intent_decoder: Option<Address>,
     /// Present once `Deploy.s.sol` has deployed the paymaster for this chain.
     #[serde(default)]
     pub whitelist_paymaster: Option<Address>,
@@ -355,6 +358,55 @@ pub struct VenueEntry {
     /// with a rule for every argument word.
     #[serde(default)]
     pub functions: Vec<FunctionEntry>,
+    /// `gateway` only: whether the agent may deposit a route's token into
+    /// Circle's Gateway wallet, out of the owner's allowance to it.
+    #[serde(default)]
+    pub deposits: bool,
+    /// `gateway` only: the transfers the agent may make.
+    #[serde(default)]
+    pub routes: Vec<RouteEntry>,
+}
+
+/// A transfer at Circle's Gateway the agent may make: from this chain's
+/// wallet in `sourceToken`, to the minter `destinationContract` of Circle's
+/// domain `destinationDomain`, as `destinationToken`, to `recipient`, with
+/// at most `maxFee` for Circle (`GatewayIntentDecoder.Route`).
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RouteEntry {
+    pub source_token: Address,
+    pub destination_domain: u32,
+    pub destination_contract: Address,
+    pub destination_token: Address,
+    /// `"account"`: the account itself, at its own address on the
+    /// destination; or exactly this address.
+    pub recipient: Recipient,
+    /// The source token's units, decimal string
+    pub max_fee: String,
+}
+
+/// A route's recipient: the account itself, or one address.
+#[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(untagged)]
+pub enum Recipient {
+    Account(AccountWord),
+    Only(Address),
+}
+
+#[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum AccountWord {
+    Account,
+}
+
+impl Recipient {
+    /// The address the decoder's route holds: zero for the account itself.
+    pub fn word(self) -> Address {
+        match self {
+            Recipient::Account(_) => Address::ZERO,
+            Recipient::Only(a) => a,
+        }
+    }
 }
 
 /// A function the agent may call at a venue of rules, and the rule for each
@@ -403,6 +455,10 @@ pub enum VenueKind {
     /// listed collection (`SeaportBidDecoder`). The mandate can be made,
     /// reviewed and revoked here; the CLI builds no bid (#322).
     Seaport,
+    /// Transfers at Circle's Gateway, each a burn intent the account vouches
+    /// for once, to a route the owner listed (`GatewayIntentDecoder`), and
+    /// the agent's deposits into Gateway's wallet where the owner allows them.
+    Gateway,
 }
 
 impl VenueKind {
@@ -413,6 +469,7 @@ impl VenueKind {
             VenueKind::OneInch => "oneInchLimitOrderDecoder",
             VenueKind::Uniswap => "swapRouter02Decoder",
             VenueKind::Seaport => "seaportBidDecoder",
+            VenueKind::Gateway => "gatewayIntentDecoder",
             // one decoder a contract: no key names them
             VenueKind::Rules => "no key: a decoder of rules is named by its `codeHash`",
         }
@@ -450,7 +507,17 @@ impl VenueEntry {
         if self.kind != VenueKind::Rules && !self.functions.is_empty() {
             anyhow::bail!("the venue {} names `functions`: only a venue of kind `rules` has them", self.decoder);
         }
+        if self.kind != VenueKind::Gateway && (!self.routes.is_empty() || self.deposits) {
+            anyhow::bail!("the venue {} names `routes` or `deposits`: only a venue of kind `gateway` has them", self.decoder);
+        }
         match (self.kind, self.app_data) {
+            (VenueKind::Gateway, None) if self.max_life != 0 && self.pairs.is_empty() => {
+                Ok(owner_core::kernel::gateway_config(self.max_life, self.deposits, &self.gateway_routes()?))
+            }
+            (VenueKind::Gateway, _) => anyhow::bail!(
+                "the Gateway venue {} names `pairs`, an `appData` or no `maxLife`: it has `routes`, `deposits` and the longest the account vouches for a transfer (`maxLife`, seconds)",
+                self.decoder
+            ),
             (VenueKind::Rules, None) if self.max_life == 0 && self.pairs.is_empty() => {
                 Ok(owner_core::kernel::call_rules_config(&self.ruled_functions()?))
             }
@@ -480,8 +547,26 @@ impl VenueEntry {
             VenueKind::OneInch => dep.one_inch_limit_order_decoder,
             VenueKind::Uniswap => dep.swap_router02_decoder,
             VenueKind::Seaport => dep.seaport_bid_decoder,
+            VenueKind::Gateway => dep.gateway_intent_decoder,
             VenueKind::Rules => None,
         }
+    }
+
+    /// The routes of a Gateway venue, as the decoder's config names them.
+    pub fn gateway_routes(&self) -> Result<Vec<owner_core::kernel::GatewayRoute>> {
+        self.routes
+            .iter()
+            .map(|r| {
+                Ok(owner_core::kernel::GatewayRoute {
+                    source_token: r.source_token,
+                    destination_domain: r.destination_domain,
+                    destination_contract: r.destination_contract,
+                    destination_token: r.destination_token,
+                    recipient: r.recipient.word(),
+                    max_fee: r.max_fee.parse::<U256>().context("venues.routes.maxFee")?,
+                })
+            })
+            .collect()
     }
 
     /// The functions of a venue of rules, as the decoder's config names them.
@@ -514,6 +599,8 @@ impl VenueEntry {
     /// the venue's spender is of these.
     pub fn sold_tokens(&self) -> Vec<Address> {
         let mut tokens: Vec<Address> = self.pairs.iter().map(|p| p.sell_token).collect();
+        // a Gateway venue takes a route's token by a deposit into the wallet
+        tokens.extend(self.routes.iter().map(|r| r.source_token));
         for f in &self.functions {
             tokens.extend(f.words.iter().filter_map(|w| match w {
                 WordEntry::Charged(token) => Some(*token),
