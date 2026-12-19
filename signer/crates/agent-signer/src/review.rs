@@ -30,6 +30,7 @@ use alloy::sol_types::{SolCall, SolEvent};
 use anyhow::{bail, Context, Result};
 
 use crate::abi::{IAgentPolicyCarry, IAgentPolicyTotals, IAgentPolicyTrading, IAgentPolicyView, IAgentPolicyX402, IEntryPoint, IShapeJudge};
+use crate::agent::{PayeeWord, Payees};
 use crate::chain::{answer, handed_operations, Installed, Session};
 use crate::kernel::{self, PermissionId};
 
@@ -87,6 +88,9 @@ struct Usage {
     venues: HashMap<Address, Seen>,
     /// Who each token went to, payee list or not.
     recipients: BTreeMap<Address, BTreeSet<Address>>,
+    /// The tokens paid to a recipient the agent named: by `transfer`,
+    /// `transferFrom` or x402, not by an approval alone (#514).
+    transferred: BTreeSet<Address>,
     /// A token's largest charge in one operation.
     token_op_max: HashMap<Address, U256>,
     /// A token's charges per window.
@@ -285,6 +289,9 @@ impl Usage {
                 if let (Some(who), Some(amount)) = (who, amount) {
                     self.payees.entry((*target, who)).or_default().note(op.time);
                     self.recipients.entry(*target).or_default().insert(who);
+                    if matches!(selector.0, TRANSFER | TRANSFER_FROM) {
+                        self.transferred.insert(*target);
+                    }
                     add(charged.entry(*target).or_default(), U256::from_be_slice(amount))?;
                 }
             }
@@ -292,6 +299,7 @@ impl Usage {
                 if let Ok(a) = IAgentPolicyX402::x402AuthorizeCall::abi_decode(data) {
                     self.payees.entry((a.token, a.to)).or_default().note(op.time);
                     self.recipients.entry(a.token).or_default().insert(a.to);
+                    self.transferred.insert(a.token);
                     add(charged.entry(a.token).or_default(), a.value)?;
                 } else if let Ok(o) = IAgentPolicyTrading::orderRegisterCall::abi_decode(data) {
                     self.venues.entry(o.decoder).or_default().note(op.time);
@@ -616,12 +624,17 @@ impl Session {
             }
         }
         let mut open_lists = 0usize;
-        for (token, ..) in &terms.tokens {
+        for (token, _, _, domain) in &terms.tokens {
             if terms.payees.iter().any(|(k, _)| k == token) {
                 continue;
             }
+            // without a list, and with no transfer of it and no x402 in it, a token is paid to nobody (#514)
+            if domain.is_zero() && !terms.allow.iter().any(|(a, s)| a == token && crate::chain::TRANSFERS.contains(&s.0)) {
+                line(&mut t, "none", format!("payees {token}: paid to nobody; a venue may charge it"))?;
+                continue;
+            }
             let paid = usage.recipients.get(token).map(|r| r.iter().map(|a| a.to_string()).collect::<Vec<_>>()).unwrap_or_default();
-            open_lists = open_lists.saturating_add(usize::from(!paid.is_empty()));
+            open_lists = open_lists.saturating_add(1);
             line(
                 &mut t,
                 "OPEN",
@@ -719,10 +732,27 @@ impl Session {
                 t,
                 "proposal:       unused: {unused_entries} allow entries, {unused_payees} payees, {unused_venues} venues{}; \
                  `--out <file>` writes the config without them",
-                if open_lists > 0 { format!("; {open_lists} open payee list(s), which `--close-payees` closes to who was paid") } else { String::new() }
+                if open_lists > 0 {
+                    format!(
+                        "; {open_lists} open payee list(s), which no new install or rotation takes (#514) and `--close-payees` closes \
+                         to who was paid, or to \"none\" where nobody was"
+                    )
+                } else {
+                    String::new()
+                }
             )?;
             return Ok(t);
         };
+        // a proposal with an open list could not be rotated to (#514)
+        if let Some(open) = self.cfg.policy.tokens.iter().find(|t| matches!(t.payees, None | Some(Payees::Word(PayeeWord::Anyone)))) {
+            if !close_payees {
+                bail!(
+                    "the payees of {} are open in the config (\"anyone\", or not stated), and a config with an open list is installed \
+                     and rotated to no more (#514): add `--close-payees`, which closes it to the addresses the agent paid",
+                    open.token
+                );
+            }
+        }
         if !not_read.is_empty() {
             bail!(
                 "{} operation(s), or a Safe transaction or batch in them, were not read (transaction(s) {}): what they used would \
@@ -1017,7 +1047,8 @@ fn history_dropped(e: &anyhow::Error) -> bool {
 /// face, which the mandate needs, and none at all once the agent registered
 /// an order, whose token is not read). A payee list is never emptied, which
 /// would open it; with `close_payees` an open one is closed to the addresses
-/// the token went to. Says what it took out.
+/// the token went to, or to `"none"` where it went to nobody. Says what it
+/// took out.
 fn narrow(v: &mut serde_json::Value, usage: &Usage, terms: &owner_core::review::MandateTerms, close_payees: bool) -> Result<String> {
     let policy = v.get_mut("policy").context("the config has no `policy`")?;
     let parse_address = |x: &serde_json::Value| x.as_str().and_then(|s| s.parse::<Address>().ok());
@@ -1059,12 +1090,9 @@ fn narrow(v: &mut serde_json::Value, usage: &Usage, terms: &owner_core::review::
                         *list = kept;
                     }
                 }
-                Some(serde_json::Value::String(s)) if s == "anyone" && close_payees => {
-                    if let Some(paid) = usage.recipients.get(&token).filter(|r| !r.is_empty()) {
-                        e["payees"] = serde_json::Value::Array(paid.iter().map(|a| serde_json::Value::String(a.to_string())).collect());
-                        taken.4 = taken.4.saturating_add(1);
-                    }
-                }
+                // open: "anyone", or no field, which was open before #514
+                None if close_payees => close(e, usage, token, &mut taken.4),
+                Some(serde_json::Value::String(s)) if s == "anyone" && close_payees => close(e, usage, token, &mut taken.4),
                 _ => {}
             }
         }
@@ -1078,4 +1106,22 @@ fn narrow(v: &mut serde_json::Value, usage: &Usage, terms: &owner_core::review::
         "taken out: {} allow entries, {} tokens, {} payees, {} venues; open payee lists closed: {}",
         taken.0, taken.1, taken.2, taken.3, taken.4
     ))
+}
+
+/// A token's open payee list closed (#514): where the agent paid it to a
+/// recipient it named (a transfer, an x402 payment), to everyone it went to,
+/// the spenders it approved among them, whom a list must name too; where it
+/// paid nobody so, to `"none"`, beside which an approval may stay and x402
+/// may not, as none was paid.
+fn close(e: &mut serde_json::Value, usage: &Usage, token: Address, closed: &mut usize) {
+    match usage.recipients.get(&token).filter(|_| usage.transferred.contains(&token)) {
+        Some(paid) => e["payees"] = serde_json::Value::Array(paid.iter().map(|a| serde_json::Value::String(a.to_string())).collect()),
+        None => {
+            e["payees"] = serde_json::Value::String("none".into());
+            if let Some(entry) = e.as_object_mut() {
+                entry.remove("x402");
+            }
+        }
+    }
+    *closed = closed.saturating_add(1);
 }

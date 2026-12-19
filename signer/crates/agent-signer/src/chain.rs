@@ -3,7 +3,7 @@
 //! wallet — so no third party sits between the agent and the chain.
 
 use std::fmt::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use alloy::eips::BlockId;
@@ -301,6 +301,9 @@ pub struct Session {
     /// carries the spent amounts over builds it again with them (#287).
     trading: kernel::Trading,
     shapes: Vec<(Address, B256)>,
+    /// The config's file, as the owner's commands a refusal prints name it
+    /// (`--agent`).
+    pub config_file: PathBuf,
 }
 
 /// A venue decoder as read from the chain when the session opens.
@@ -408,6 +411,24 @@ pub fn native_face_for_chain(chain_id: u64, face: (Address, u8)) -> Result<()> {
     }
 }
 
+/// `transfer` and `transferFrom`: the functions of a token in which the agent
+/// names the recipient. Without a payee list, either, or x402 in the token,
+/// leaves the token open to anyone the agent picks (#514).
+pub(crate) const TRANSFERS: [[u8; 4]; 2] = [[0xa9, 0x05, 0x9c, 0xbb], [0x23, 0xb8, 0x72, 0xdd]];
+
+/// What `permission show` says of a token installed open (#514): who may be
+/// paid, and the owner's two ways to close it.
+fn open_payees(token: Address, config: &Path, id: impl std::fmt::Display) -> String {
+    format!(
+        "payees of {token}: installed open, anyone the agent picks may be paid. It keeps working, and no new mandate says so \
+         (#514). To close it: `agent-signer permission review --agent {config} --out <file> --close-payees` writes the config with \
+         the addresses the agent paid as the list (\"none\" where it paid nobody), to rotate to with `agent-signer permission rotate \
+         --agent <file> --old-id {id}`; or `agent-signer permission rotate --agent {config} --old-id {id} --add-payee {token} \
+         <address>` closes it to that address",
+        config = config.display()
+    )
+}
+
 /// A line's mark in `permission show`: `ok`, or `DIFF` with one more counted
 /// in `differ`.
 fn mark(differ: &mut usize, same: bool) -> &'static str {
@@ -513,7 +534,10 @@ fn node_client(said: &str) -> Option<String> {
 }
 
 impl Session {
-    pub async fn open(env: &Env, cfg: AgentConfig, base: &Path) -> Result<Self> {
+    /// A session on `cfg`, read from `file` (or to be written there), whose
+    /// paths are read against the file's folder.
+    pub async fn open(env: &Env, cfg: AgentConfig, file: &Path) -> Result<Self> {
+        let base = file.parent().unwrap_or(Path::new(""));
         // each request to the RPC and to the bundler ends after `RPC_TIMEOUT_SECS` (issue #370)
         let http = reqwest::Client::builder().timeout(env.rpc_timeout).build().context("building the RPC's HTTP client")?;
         let rpc_url: reqwest::Url = env.rpc_url.parse().context("the RPC URL is not a URL")?;
@@ -749,6 +773,7 @@ impl Session {
             withdrawn_install,
             trading,
             shapes,
+            config_file: file.to_path_buf(),
         };
         // #316, the notice at every command: the modules the config names were said when the file
         // was read; here those the account has installed for the permission, where they are others
@@ -1814,12 +1839,28 @@ impl Session {
                     continue;
                 };
                 if list.is_empty() {
-                    writeln!(
-                        out,
-                        "{}payees          {token} chain {} / config anyone",
-                        mark(&mut differ, open),
-                        if open { "anyone" } else { "a list" }
-                    )?;
+                    // Without a list a token is paid to nobody while the agent names no recipient of it,
+                    // and to anyone the agent picks once a transfer of it is allowed or x402 is on (#514)
+                    let mut reached = open && !self.token_limit_domain(policy, id32, *token).await?.is_zero();
+                    for selector in TRANSFERS {
+                        reached = reached || (open && view.isAllowed(self.account, id32, *token, selector.into()).call().await?);
+                    }
+                    let chain = if !open {
+                        "a list"
+                    } else if reached {
+                        "anyone"
+                    } else {
+                        "none"
+                    };
+                    let config = match self.cfg.policy.tokens.iter().find(|t| t.token == *token).and_then(|t| t.payees.as_ref()) {
+                        Some(crate::agent::Payees::Word(crate::agent::PayeeWord::None)) => "none",
+                        Some(crate::agent::Payees::Word(crate::agent::PayeeWord::Anyone)) => "anyone",
+                        _ => "not stated",
+                    };
+                    writeln!(out, "{}payees          {token} chain {chain} / config {config}", mark(&mut differ, open))?;
+                    if reached {
+                        writeln!(out, "  OPEN            {}", open_payees(*token, &self.config_file, id))?;
+                    }
                 }
                 for payee in list {
                     let listed = view.payeeAllowed(self.account, id32, *token, *payee).call().await?;
@@ -2171,6 +2212,17 @@ impl Session {
             for payee in list {
                 let held = closed && answer(view.payeeAllowed(self.account, id32, *token, *payee).call().await)? == Some(true);
                 installed_line(&mut out, &mut differ, "payee", format!("{token} -> {payee}"), Some(held), in_config.contains(payee))?;
+            }
+        }
+        // a token installed without a list: paid to nobody, or open where a transfer of it or x402 is allowed (#514)
+        for (token, _, _, domain) in &terms.tokens {
+            if terms.payees.iter().any(|p| p.0 == *token) {
+                continue;
+            }
+            if !domain.is_zero() || terms.allow.iter().any(|(t, s)| t == token && TRANSFERS.contains(&s.0)) {
+                writeln!(out, "  OPEN            {}", open_payees(*token, &self.config_file, id))?;
+            } else {
+                writeln!(out, "     {:<16}{token}: none, paid to nobody: the install lists no transfer of it and no x402 in it", "payees")?;
             }
         }
         if let Some((period, venues)) = &terms.trading {

@@ -76,7 +76,7 @@ As the config says it ([`AGENT_CONFIG.md`](AGENT_CONFIG.md)):
   "budget": "2000000000000000",
   "validUntil": 1798675200,
   "tokens": [{"token": "0xfFf9976782d46CC05630D1f6eBAb18b2324d6B14",
-              "maxPerOp": "1000000000000000", "budget": "2000000000000000", "payees": "anyone"}],
+              "maxPerOp": "1000000000000000", "budget": "2000000000000000", "payees": "none"}],
   "period": 86400,
   "venues": [{"kind": "cowswap", "decoder": "0x42F62bF7134F5eF6d46d4BC07d806E77D1Df641a",
               "appData": "0x0000000000000000000000000000000000000000000000000000000000000000",
@@ -86,6 +86,11 @@ As the config says it ([`AGENT_CONFIG.md`](AGENT_CONFIG.md)):
                          "minBuy": "20000000", "perSell": "1000000000000000"}]}]
 }
 ```
+
+WETH is paid to nobody (`"payees": "none"`): the venue charges it, and no
+transfer of it is on the allow-list. The run's config said `"anyone"`,
+the word before [#514](https://github.com/postcryptum-research/agent-keys/issues/514),
+which installs the same: a token without a payee list.
 
 ## The run
 

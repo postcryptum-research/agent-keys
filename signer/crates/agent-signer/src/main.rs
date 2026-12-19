@@ -547,9 +547,10 @@ enum PermissionCmd {
         /// window are kept; the config must be the mandate on chain.
         #[arg(long)]
         out: Option<PathBuf>,
-        /// With `--out`: close a token's open payee list (`"anyone"`) to the
-        /// addresses it went to. An agent that pays addresses it has not paid
-        /// before (new x402 sellers) needs the list open.
+        /// With `--out`: close a token's open payee list (`"anyone"`, or no
+        /// `payees`) to the addresses it went to, or to `"none"` where it went
+        /// to nobody. A config with an open list is installed and rotated to
+        /// no more (#514), so a proposal from one needs this.
         #[arg(long, requires = "out")]
         close_payees: bool,
     },
@@ -655,6 +656,14 @@ enum PermissionCmd {
         /// carried (#487).
         #[arg(long)]
         no_carry: bool,
+        /// Add one payee to a token's payee list (#514): the config with the
+        /// token's list and this address is rotated to, and written over the
+        /// config once the rotation is included (not with `--dry-run`). The
+        /// owner's step for an x402 seller the agent may not pay yet, which
+        /// `x402 fetch` and `pay_x402` name. Refused for a token the mandate
+        /// does not limit and for one paid to nobody (`"none"`).
+        #[arg(long, num_args = 2, value_names = ["TOKEN", "ADDRESS"])]
+        add_payee: Option<Vec<Address>>,
         /// Let the paymaster pay the gas.
         #[arg(long)]
         sponsored: bool,
@@ -1811,10 +1820,15 @@ fn enclave_key(label: &str, _: KeyOp) -> Result<()> {
 }
 
 async fn session(args: &AgentArgs) -> Result<Session> {
+    session_with(args, AgentConfig::load(&args.agent)?.0).await
+}
+
+/// A session on `cfg` in place of the file's config, its paths read against
+/// the file's folder.
+async fn session_with(args: &AgentArgs, cfg: AgentConfig) -> Result<Session> {
     args.phone.configure();
     let env = Env::load(args.env_file.as_deref(), args.bundler.as_deref())?;
-    let (cfg, base) = AgentConfig::load(&args.agent)?;
-    Session::open(&env, cfg, &base).await
+    Session::open(&env, cfg, &args.agent).await
 }
 
 /// `Safe.execTransaction(...)` selector.
@@ -2198,9 +2212,21 @@ async fn run() -> Result<()> {
                 let done = if lift { "pause lifted" } else { "paused" };
                 println!("{module} in {perm}: {done}: tx {} (block {}, {} gas)", inc.tx, inc.block, inc.gas_used);
             }
-            PermissionCmd::Rotate { agent, old_id, old_config, no_carry, sponsored, dry_run } => {
+            PermissionCmd::Rotate { agent, old_id, old_config, no_carry, add_payee, sponsored, dry_run } => {
                 let old = old_config.as_deref().map(AgentConfig::load).transpose()?.map(|c| c.0);
-                let s = session(&agent).await?;
+                // `--add-payee`: the widened config is what is rotated to, and written once that is on chain
+                let widened = match add_payee.as_deref() {
+                    Some([token, payee]) => {
+                        let text = std::fs::read(&agent.agent).with_context(|| format!("reading {}", agent.agent.display()))?;
+                        Some((agent::with_payee(&text, *token, *payee)?, *token, *payee))
+                    }
+                    Some(_) => bail!("--add-payee takes a token and an address"),
+                    None => None,
+                };
+                let s = match &widened {
+                    Some((text, ..)) => session_with(&agent, AgentConfig::parse(text)?).await?,
+                    None => session(&agent).await?,
+                };
                 // An unpinned config derives the account from its mandate, which
                 // then is not the account's: pin it first. An account made from
                 // the owner's key alone is derived from that key only.
@@ -2217,6 +2243,15 @@ async fn run() -> Result<()> {
                     "rotated {old_id} -> {}: tx {} (block {}, {} gas)",
                     s.cfg.permission_id, inc.tx, inc.block, inc.gas_used
                 );
+                if let Some((text, token, payee)) = widened {
+                    std::fs::write(&agent.agent, text).with_context(|| {
+                        format!(
+                            "the rotation is on chain, and writing {} failed: add {payee} to the payee list of {token} there by hand",
+                            agent.agent.display()
+                        )
+                    })?;
+                    println!("config:         {} written: {payee} added to the payee list of {token}", agent.agent.display());
+                }
             }
         },
         Cmd::Paymaster { cmd } => match cmd {

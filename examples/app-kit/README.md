@@ -116,7 +116,7 @@ permission of its own, since a venue and a payee list do not share a token
 [`docs/DAPPS.md`](../../docs/DAPPS.md) unchanged:
 
 ```json
-"tokens": [{ "token": "<USDC>", "maxPerOp": "1000000", "budget": "5000000", "total": "5000000", "payees": "anyone" }],
+"tokens": [{ "token": "<USDC>", "maxPerOp": "1000000", "budget": "5000000", "total": "5000000", "payees": "none" }],
 "venues": [{ "kind": "rules", "decoder": "0xC5135aC6A911B692173F2626dD57ff1D80d16F62", "codeHash": "<its code hash>",
   "functions": [{ "selector": "0x8e0250ee", "words": [{"charged": "<USDC>"}, {"is": "<destination domain>"}, "account",
                   {"is": "<USDC>"}, {"is": "0"}, {"atMost": "0"}, {"is": "2000"}] }] }],

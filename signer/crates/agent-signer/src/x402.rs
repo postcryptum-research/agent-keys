@@ -324,13 +324,16 @@ fn header_json(resp: &reqwest::Response, name: &str) -> Result<Option<Value>> {
 /// - a payee off the token's payee list, where the config gives one, or an
 ///   amount that is not a whole number above 0 (#488: with the cheapest
 ///   taken, such an offer would otherwise be chosen and refused on chain,
-///   and a payable one never tried).
+///   and a payable one never tried). A seller off the list is named with
+///   the owner's step that adds it: `rotate`, the command that rotates the
+///   permission in place, with `--add-payee` (#514).
 fn offer_terms(
     offer: &Value,
     network: &str,
     chain_id: u64,
     token_domains: &std::collections::HashMap<Address, B256>,
     payees: &[(Address, Vec<Address>)],
+    rotate: &str,
 ) -> Result<Terms, String> {
     if offer.get("scheme").and_then(Value::as_str) != Some("exact") {
         return Err("not the `exact` scheme".into());
@@ -366,7 +369,9 @@ fn offer_terms(
     };
     if let Some((_, list)) = payees.iter().find(|(t, _)| *t == token) {
         if !list.contains(&to) {
-            return Err(format!("{to} is not on this mandate's payee list for {token}"));
+            return Err(format!(
+                "the seller {to} is not on the mandate's payee list for {token}; the owner adds it with `{rotate} --add-payee {token} {to}`"
+            ));
         }
     }
     let value = match offer.get("amount").and_then(Value::as_str).map(str::parse::<U256>) {
@@ -441,10 +446,12 @@ impl Session {
         let accepts = required.get("accepts").and_then(Value::as_array).context("402 without `accepts`")?;
         // each option's terms, or why the account cannot pay it within the caller's limits
         let payees = self.cfg.payees()?;
+        // the owner's in-place rotation, which `--add-payee` widens by a seller off the list (#514)
+        let rotate = format!("agent-signer permission rotate --agent {} --old-id {}", self.config_file.display(), self.cfg.permission_id);
         let judged: Vec<Result<Terms, String>> = accepts
             .iter()
             .map(|a| {
-                let terms = offer_terms(a, &network, self.dep.chain_id, &self.token_domains, &payees)?;
+                let terms = offer_terms(a, &network, self.dep.chain_id, &self.token_domains, &payees, &rotate)?;
                 within(terms.token, terms.value).map_err(|e| format!("{e:#}"))?;
                 Ok(terms)
             })

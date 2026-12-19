@@ -95,21 +95,32 @@ is trusted.
    never "any" `[V AgentPolicy.sol, PolicyRules.targetAllowed]`. A token with
    a payee list pays listed addresses only, by `transfer`, `transferFrom` and
    a registered x402 authorization alike `[V AgentPolicy.sol, `_registerX402`,
-   the `payeesOnly` check]`. **Not fully met:** a token's `"payees": "anyone"`
-   ([`AGENT_CONFIG.md`](AGENT_CONFIG.md)) is a rule of exactly the kind this
-   property forbids: the agent, or whoever holds its machine, picks the
-   recipient and the limits are the only bound. It exists for two uses: x402,
-   where the seller's address comes from the server's 402 answer and is not
-   known when the mandate is written, and a venue's mandate, where the venue
-   takes what it charges and no payee is paid. The loss it allows is bounded
-   (`maxPerOp`, the budget per period, the total over the mandate's life) and
-   ends with a revoke, and `permission review --close-payees` writes the
-   list of the addresses the agent did pay, so that a mandate can start open
-   and close after a run. The aim is a mandate grammar that cannot say
-   "pay anyone", as it cannot say "call anyone": a bounded loss to an
-   address nobody named is a loss the model admits, and the claim above
-   does not. The work item is
-   [#514](https://github.com/postcryptum-research/agent-keys/issues/514).
+   the `payeesOnly` check]`. A new mandate cannot say "pay anyone", as it
+   cannot say "call anyone" ([#514](https://github.com/postcryptum-research/agent-keys/issues/514)):
+   a token's `payees` are a list or `"none"`, paid to nobody
+   ([`AGENT_CONFIG.md`](AGENT_CONFIG.md#who-a-token-may-be-paid-to)). The
+   CLI refuses `"anyone"` and a token without `payees` at every install and
+   rotation, and `"none"` beside a transfer of the token or x402 in it; the
+   owner's phone refuses an install with a token without a list beside
+   either `[V anvil_cli: agent_lifecycle,
+   a_token_paid_to_nobody_is_moved_by_no_call_of_the_agents;
+   mobile/owner-core/tests/payees.rs]`. The two uses the open form had keep
+   their place: a venue's token is `"none"`, the venue-only install of
+   before; an x402 seller comes from the server's 402 answer, so the owner
+   approves each by a reviewed rotation, `permission rotate --add-payee`,
+   which `x402 fetch` and `pay_x402` name, with the seller's address, for
+   an option they pass over `[V x402_pays_the_option_chosen_with_the_request_asked]`.
+   The destination is chosen by the owner's key, never by the agent's
+   machine; the cost is an owner's step before a new seller's first
+   payment. **Not fully met:** the policy's install form still takes a
+   token without a list beside its transfer, which the CLI and the phone
+   refuse, so a mandate installed open before #514 keeps working until it
+   is rotated, bounded by `maxPerOp`, the budget and the total, and ends
+   with a revoke. `permission show` names such a token as `OPEN` with the
+   two ways to close it, `permission review --close-payees` and
+   `--add-payee` `[V a_review_narrows_a_mandate_to_what_the_agent_did]`.
+   And an ERC-6909 id has no payee list in the policy: the agent names the
+   receiver of an id it may transfer, which the phone states in bold.
 2. **Completeness: every spend path runs through the policy.** The paths an
    account's value can leave by, and where each is held: a native transfer or
    a call, by the allow-list, the value cap and the budget; an ERC-20 or
@@ -148,7 +159,7 @@ is trusted.
    change of mandate cannot loosen it silently.** Two permissions of one
    account are two mandates, and their budgets add: the design uses that on
    purpose (one mandate for payments with payee lists, one for a venue with
-   `"anyone"` and no transfer function of the token on its allow-list), and
+   `"none"` and no transfer of the token on its allow-list), and
    the owner's phone refuses a mandate where a venue charges a token whose
    payees are a list, so that the two rules cannot be mixed in one
    ([`AGENT_CONFIG.md`](AGENT_CONFIG.md)). Across a renewal the agent can
@@ -179,15 +190,17 @@ is trusted.
 
 The table above says what each control protects against; this list says
 whether the controls, together, leave an operation that passes them and
-drains the account. Today two do: a transfer of a token whose payees are
-`"anyone"`, to an address of the attacker's choosing, for `maxPerOp` at a
-time, until the budget, the total or the owner's revoke stops it, within the
-mandate's limits; and gas billed by a token paymaster at a price of the
-attacker's choosing, to a beneficiary of the attacker's choosing, within the
-allowance the owner gave that paymaster, outside the mandate. Enforceability
-and authority hold as stated;
-completeness and non-vacuity hold once #514 lands, and consistency once the
-review names what a rotation loosens.
+drains the account. For a mandate the CLI or the phone installs now, one
+does: gas billed by a token paymaster at a price of the attacker's choosing,
+to a beneficiary of the attacker's choosing, within the allowance the owner
+gave that paymaster, outside the mandate. A mandate installed open before
+#514 adds a second until it is rotated: a transfer of a token whose payees
+were `"anyone"`, to an address of the attacker's choosing, for `maxPerOp` at
+a time, until the budget, the total or the owner's revoke stops it, within
+the mandate's limits; `permission show` names it. Enforceability and
+authority hold as stated; non-vacuity holds for new mandates of ERC-20
+tokens, completeness once the paymaster is named in the mandate (#514), and
+consistency once the review names what a rotation loosens.
 
 ## System
 

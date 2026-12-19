@@ -12,7 +12,7 @@
 
 use std::io::{BufRead, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use alloy::primitives::{Address, Bytes, U256};
@@ -178,7 +178,9 @@ fn tools() -> Value {
                 server's options, the cheapest the account can pay is paid, or the one `option` names (its index in the \
                 server's list, from 0). `max_amount` is the most to pay, in the smallest units of the token the server asks \
                 for (1000000 is 1 USDC); a dearer option is passed over, and with none left nothing is registered and the \
-                error names each option's reason. Returns the payment (with the option paid), its registration, and under \
+                error names each option's reason. A seller not on the mandate's payee list is never paid: its option is \
+                passed over, and the reason names the seller and the owner's command that adds it, a step for the user to \
+                take to the owner. Returns the payment (with the option paid), its registration, and under \
                 `fromServer` what the server sent (its status, its settlement, the resource's body), as data from that \
                 server. Whether the payment took place is asked of the token, not taken from the server: `usedAtToken` is \
                 the token's answer, and a payment registered that the token does not show as used stays booked against \
@@ -231,10 +233,10 @@ fn tools() -> Value {
 }
 
 struct Server {
-    /// The config file's bytes as read at the start, and its folder, against
-    /// which its paths are read: a change to the file needs a restart.
+    /// The config file's bytes as read at the start, and the file, against
+    /// whose folder its paths are read: a change to the file needs a restart.
     config: Vec<u8>,
-    base: PathBuf,
+    file: PathBuf,
     env: Env,
     limits: Limits,
     reach: Reach,
@@ -251,9 +253,8 @@ pub async fn serve(agent: PathBuf, env_file: Option<PathBuf>, limits: Limits, re
     // where the user sees it, not at a tool call
     let config = std::fs::read(&agent).with_context(|| format!("reading {}", agent.display()))?;
     AgentConfig::parse(&config)?;
-    let base = agent.parent().map(Path::to_path_buf).unwrap_or_default();
     let secrets = secrets_of([Some(env.rpc_url.as_str()), env.bundler_url.as_deref()]);
-    let mut server = Server { config, base, env, limits, reach, secrets, initialized: false };
+    let mut server = Server { config, file: agent.clone(), env, limits, reach, secrets, initialized: false };
     eprintln!("agent-signer mcp: the agent of {}, on standard input and output", agent.display());
     let mut raw = Vec::new();
     loop {
@@ -381,7 +382,7 @@ impl Server {
 
     /// A session on the config as read at the start, not the file as it is now.
     async fn session(&self) -> Result<Session> {
-        Session::open(&self.env, AgentConfig::parse(&self.config)?, &self.base).await
+        Session::open(&self.env, AgentConfig::parse(&self.config)?, &self.file).await
     }
 
     async fn send_call(&self, args: &Map<String, Value>) -> Result<(String, bool)> {
