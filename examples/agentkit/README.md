@@ -44,7 +44,7 @@ pay its own gas, `ANTHROPIC_MODEL`. The hardware needs group `tss` (TPM) or
 `npm run smoke` with the TROPIC01-held agent key:
 
 - `demo_counter_increment` → tx `0x8e8c582dbda0cb2da906b508aa3758ee3d5ca514d2a2600873a7f300a56b1aa7` (counter 8 → 9);
-- `native_transfer` of 0.0000001 ETH to `0x…dEaD` → refused at simulation:
+- `native_transfer` of 0.0000001 ETH to `0x000000000000000000000000000000000000dEaD` → refused at simulation:
   `AA23 reverted PolicyFailed(0)` — the chip signed, the account said no.
 
 ## Notes

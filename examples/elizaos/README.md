@@ -30,7 +30,7 @@ cd signer && cargo build -p agent-signer --features tpm,tropic01 && cd -
 cd examples/elizaos && bun install          # Bun >= 1.2
 
 bun run smoke:dry      # boot ElizaOS + plugin, read balance and counter; no transaction
-bun run smoke          # + increment (lands) + transfer to 0x…dEaD (refused by AgentPolicy)
+bun run smoke          # + increment (lands) + transfer to 0x000000000000000000000000000000000000dEaD (refused by AgentPolicy)
 ANTHROPIC_API_KEY=… bun run chat
 ```
 

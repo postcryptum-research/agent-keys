@@ -74,7 +74,7 @@ Laptop side (a scratch script, not in the repository):
 | Check | Result |
 |---|---|
 | `agent-signer verify --file p0-vector.json` | `OK` |
-| the vector through the RIP-7212 precompile (`cast call 0x…0100`, Base Sepolia) | returns 1 |
+| the vector through the RIP-7212 precompile (`cast call 0x0000000000000000000000000000000000000100`, Base Sepolia) | returns 1 |
 | low-s | true (normalized on the phone) |
 | attestation chain | 5 certificates: `Android Keystore Key ← <TEE CA> ← Droid CA3 ← Droid CA2 ← Key Attestation CA1`; `openssl verify` against Google's published root → `OK`; the root is byte-identical to the second entry of `https://android.googleapis.com/attestation/root` (the remote-provisioning root) |
 | attestation extension | `attestationVersion 400`, `attestationSecurityLevel TrustedEnvironment`, `keyMintVersion 400`, `keyMintSecurityLevel TrustedEnvironment`; `attestationChallenge` = `sha256("TPM_sign/P0/enroll")` |
