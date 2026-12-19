@@ -32,6 +32,20 @@ use crate::kernel::{self, CowSellOrder, OneInchOrder, SwapOrder};
 
 const ERC1271_MAGIC: [u8; 4] = [0x16, 0x26, 0xba, 0x7e];
 
+/// A venue's operation that failed, said as `said` (not made, nothing
+/// charged; or included and reverted, charged). An operation that went out
+/// and was not seen included says so itself ([`MayBeIncluded`]) and is passed
+/// on as it is: "not made" would be wrong for it.
+///
+/// [`MayBeIncluded`]: crate::chain::MayBeIncluded
+fn not_made(e: anyhow::Error, said: &'static str) -> anyhow::Error {
+    if e.downcast_ref::<crate::chain::MayBeIncluded>().is_some() {
+        e
+    } else {
+        e.context(said)
+    }
+}
+
 /// An order in its venue's own form.
 pub enum VenueOrder {
     Cow(CowSellOrder),
@@ -275,7 +289,7 @@ impl Session {
         let inc = self
             .send_batch(batch, false, sponsored, None)
             .await
-            .context("the swap was not made. If nothing was sent (the calls were run first and one reverted, or the mandate refused), nothing was charged. If the operation was included and its execution reverted, the amount sold was charged to the token's budget all the same, and returns when the budget period turns")?;
+            .map_err(|e| not_made(e, "the swap was not made. If nothing was sent (the calls were run first and one reverted, or the mandate refused), nothing was charged. If the operation was included and its execution reverted, the amount sold was charged to the token's budget all the same, and returns when the budget period turns"))?;
         // the receipt's node has the block; another may lag behind it
         let mut after = None;
         for _ in 0..15 {
@@ -354,7 +368,7 @@ impl Session {
         let inc = self
             .send_batch(batch, false, sponsored, pinned)
             .await
-            .context("the call was not made. If nothing was sent (the calls were run first and one reverted, or the mandate refused), nothing was charged. If the operation was included and its execution reverted, what the call is charged was charged to the token's budget all the same, and returns when the budget period turns")?;
+            .map_err(|e| not_made(e, "the call was not made. If nothing was sent (the calls were run first and one reverted, or the mandate refused), nothing was charged. If the operation was included and its execution reverted, what the call is charged was charged to the token's budget all the same, and returns when the budget period turns"))?;
         Ok(Called { tx: inc.tx, block: inc.block, venue: on.place, token: judged.sellToken, charged: judged.mostSold, nonce: inc.nonce, user_op_hash: inc.user_op_hash })
     }
 

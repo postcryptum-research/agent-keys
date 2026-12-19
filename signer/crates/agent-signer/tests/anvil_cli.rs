@@ -5928,6 +5928,28 @@ fn calls_with_rules_under_a_mandate() {
     assert!(credit(acct).is_zero());
     assert!(credit(other).is_zero() && balance(other).is_zero());
 
+    // a bundler that takes the operation and never says whether it was included: the CLI does
+    // not say the call was not made, but that it may still be included, with the operation's
+    // hash and nonce and the `--nonce` a retry passes; that retry is refused, the call made once
+    let silent = fake_bundler_with(chain.url.clone(), chain.addr("entryPoint"), FakeBundler::SilentReceipt);
+    let mut args = call(&withdraw(0, acct));
+    args.extend(["--bundler".to_string(), silent]);
+    let mut cmd = chain.command(&args.iter().map(String::as_str).collect::<Vec<_>>());
+    cmd.env("RPC_TIMEOUT_SECS", "2");
+    let out = output_within(cmd, Duration::from_secs(90));
+    let said = String::from_utf8_lossy(&out.stderr).to_string();
+    assert!(!out.status.success(), "{said}");
+    let line = |name: &str| said.lines().find_map(|l| l.strip_prefix(name)).map(|v| v.trim().to_string()).unwrap_or_else(|| panic!("no {name} in {said}"));
+    let (hash, nonce) = (line("userOpHash:"), line("nonce:"));
+    let error = &said[said.find("Error: ").unwrap_or_else(|| panic!("{said}"))..];
+    assert!(error.contains(&format!("operation {hash} (EntryPoint nonce {nonce}) went out and was not seen included: it may still be included")), "{said}");
+    assert!(error.contains(&format!("A retry passes `--nonce {nonce}`")) && error.contains("permission review"), "{said}");
+    assert!(!error.contains("was not made"), "{said}");
+    let mut again = call(&withdraw(0, acct));
+    again.extend(["--nonce".to_string(), nonce]);
+    assert!(refused(&again).contains("already used"));
+    assert!(spent(300_000_000));
+
     // revoking takes the pool's allowance back with the mandate
     assert!(allowance().is_zero());
     chain.ok(&["permission", "revoke", "--agent", &cfg, "--id", "0x72756c65"]);
@@ -6872,8 +6894,9 @@ enum FakeBundler {
     /// Sepolia did on 2026-12-07.
     #[cfg(feature = "hybrid-experimental")]
     MeasuresPlaceholder,
-    /// Stalled (issue #370): accepts an operation and never answers the
-    /// question whether it was included.
+    /// Stalled (issue #370): accepts an operation, delivers it, and never
+    /// answers the question whether it was included. It estimates a
+    /// placeholder of any length, as under a period.
     SilentReceipt,
     /// Broken (issue #150): a gas limit wider than 128 bits.
     Oversized,
@@ -6968,7 +6991,7 @@ fn fake_bundler_with(chain_url: String, entry_point: String, mode: FakeBundler) 
                     let measures = mode == FakeBundler::MeasuresPlaceholder;
                     #[cfg(not(feature = "hybrid-experimental"))]
                     let measures = false;
-                    if !measures && mode != FakeBundler::Holds && sig_len != 64 && sig_len != 65 {
+                    if !measures && !matches!(mode, FakeBundler::Holds | FakeBundler::SilentReceipt) && sig_len != 64 && sig_len != 65 {
                         Err(format!("estimate expects a 64- or 65-byte placeholder signature, got {sig_len} bytes"))
                     } else {
                         // what the CLI sets for a deployed account and Pimlico's
