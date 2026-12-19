@@ -5043,6 +5043,95 @@ mod tests {
         }
     }
 
+    /// The USYC mandate of the Arc account (`permission add`, beside its
+    /// payments mandate): calls at USYC's Teller by rules, read from the
+    /// build's facts for Arc testnet, where its decoder was deployed on
+    /// 2026-12-19. The deposit charged in USDC and held to the account, the
+    /// redemption held to the account on both sides; USDC with a total, which
+    /// the agent can pay to nobody (no transfer or approval of it on the
+    /// allow-list, no x402), the token as the native token's face, and the
+    /// owner's allowance of one budget to the Teller. Shown and signable;
+    /// with another code for the decoder, refused.
+    #[test]
+    fn the_usyc_mandate_on_arc_is_read_from_the_build_facts() {
+        let f = crate::facts::for_chain(5042002);
+        let policy = f.trading_policy_modules[0];
+        assert_eq!(policy, address!("1fCc37F0227046d939cccb04D7Fb89C1774603B4"));
+        let signer = f.signer_modules[0];
+        let usdc = address!("3600000000000000000000000000000000000000");
+        let teller = address!("9fdF14c5B14173D74C08Af27AebFf39240dC105A");
+        let decoder = address!("98E846cf22F0Cbe3485C633e44f0A04d67CC1438");
+        // deposit(assets, receiver) and redeem(shares, receiver, account)
+        let rules = kernel::call_rules_config(&[
+            (FixedBytes::from([0x6e, 0x55, 0x3f, 0x65]), vec![kernel::WordRule::Charged(usdc), kernel::WordRule::IsAccount]),
+            (
+                FixedBytes::from([0xba, 0x08, 0x76, 0x52]),
+                vec![kernel::WordRule::Any, kernel::WordRule::IsAccount, kernel::WordRule::IsAccount],
+            ),
+        ]);
+        let show = |code_hash: B256| {
+            let usdc_wei = 10u128.pow(18);
+            let params = kernel::PolicyParams {
+                targets: vec![policy],
+                selectors: vec![FixedBytes::from([0x27, 0xdd, 0xae, 0x76])],
+                max_value_per_op: usdc_wei,
+                budget: 3 * usdc_wei,
+                valid_until: NOW + 30 * 86_400,
+                tokens: vec![(usdc, 1_000_000, 2_000_000, B256::ZERO)],
+                valid_after: 0,
+                payees: vec![],
+            };
+            let trading = kernel::Trading { period: 86_400, venues: vec![(decoder, code_hash, alloy_primitives::keccak256(&rules))], ids: vec![] };
+            let totals = kernel::Totals { native: 10 * usdc_wei, tokens: vec![(usdc, 5_000_000)], ids: vec![] };
+            let perm = FixedBytes::from([0x75, 0x73, 0x79, 0x63]);
+            let pdata = kernel::permission_data_totaled(policy, &params, &trading, &[], Some((usdc, 6)), None, &totals, signer, &key(2));
+            let mut approve = SELECTOR_ERC20_APPROVE.to_vec();
+            approve.extend_from_slice(&[0u8; 12]);
+            approve.extend_from_slice(teller.as_slice());
+            approve.extend_from_slice(&U256::from(2_000_000u64).to_be_bytes::<32>());
+            let mut o = op(kernel::execute_batch_calldata(vec![
+                (ACCOUNT, U256::ZERO, kernel::install_permission_calldata(perm, pdata, 1)),
+                (ACCOUNT, U256::ZERO, kernel::grant_execute_calldata(perm)),
+                (usdc, U256::ZERO, approve.into()),
+            ]));
+            o.gas_fees = kernel::pack_gas(1, 1);
+            let bytes = SignRequest::new(&o, ENTRY, 5042002, NOW + 120, None, BTreeMap::new(), None)
+                .with_venue_configs(vec![rules.clone()])
+                .to_bytes();
+            open_request_with_build_facts(&bytes, &commitment(&bytes), NOW, &[EnrolledAccount::new(5042002, ENTRY, ACCOUNT)])
+        };
+        // the code read from the chain on 2026-12-19, as the deployments page records it
+        let r = show(alloy_primitives::b256!("d493f0f8975180cd1db63eb7b55ae0369b2fb1976946b4b7914b0dfe4d3cad90"));
+        let t = r.text();
+        assert!(matches!(r.verdict, Verdict::Sign | Verdict::SignWithWarnings(_)), "{:?}\n{t}", r.verdict);
+        for line in [
+            "Calls at: USYC Teller (decoder 0x98E846cf22F0Cbe3485C633e44f0A04d67CC1438 verified in this build)",
+            "0x9fdF14c5B14173D74C08Af27AebFf39240dC105A — USYC Teller (verified in this build)",
+            "0x6e553f65",
+            "0xba087652",
+            "Allowance to the venue: 0x9fdF14c5B14173D74C08Af27AebFf39240dC105A — USYC Teller (verified in this build) may take 2 USDC for calls at USYC Teller",
+            "! One budget: USDC is this chain's gas token",
+            "Token total: 0x3600000000000000000000000000000000000000 — USDC (verified in this build): 5 USDC",
+            "the agent cannot transfer or approve it",
+        ] {
+            assert!(t.contains(line), "{line}\n{t}");
+        }
+        // each function's rules, read under its own "May call" row: the receiver of a deposit,
+        // and the receiver and the account of a redemption, are this account (#516's review)
+        let under = |selector: &str| -> String {
+            let at = t.find(&format!("May call: {selector}")).unwrap_or_else(|| panic!("May call: {selector}\n{t}"));
+            let rest = &t[at..];
+            let end = rest.get(1..).and_then(|r| r.find("May call: ")).map_or(rest.len(), |e| e.saturating_add(1));
+            rest[..end].to_string()
+        };
+        let deposit = under("0x6e553f65");
+        assert!(deposit.contains("Argument 2: this account"), "{deposit}");
+        let redeem = under("0xba087652");
+        assert!(redeem.contains("Argument 2: this account") && redeem.contains("Argument 3: this account"), "{redeem}");
+        let other = show(B256::repeat_byte(7));
+        assert!(matches!(&other.verdict, Verdict::Refuse(m) if m.contains("pins other code")), "{:?}", other.verdict);
+    }
+
     /// What `AgentPolicy.onInstall` refuses, the review refuses first: a
     /// mandate the owner is shown is one that installs. One case for each
     /// rule; the differential test of the CLI's local-chain tests holds the

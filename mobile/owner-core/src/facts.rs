@@ -410,6 +410,21 @@ const VENUES: &[(u64, VenueKind, Address, &str, B256, Address, Address, &str, &s
         "CCTP messenger",
         "callRulesCctpMessenger",
     ),
+    // Arc testnet: USYC's Teller, its decoder of rules deployed on 2026-12-19
+    // from commit `8a55776138ee75169d5d2335f7ec1dec4dac60da`; the hash is the
+    // code read from the chain that day, and the venue and the spender what
+    // the decoder answers there (`venue()`, `spender()`)
+    (
+        5042002,
+        VenueKind::CallRules,
+        address!("98E846cf22F0Cbe3485C633e44f0A04d67CC1438"),
+        "USYC Teller",
+        b256!("d493f0f8975180cd1db63eb7b55ae0369b2fb1976946b4b7914b0dfe4d3cad90"),
+        address!("9fdF14c5B14173D74C08Af27AebFf39240dC105A"),
+        address!("9fdF14c5B14173D74C08Af27AebFf39240dC105A"),
+        "USYC Teller",
+        "callRulesUsycTeller",
+    ),
 ];
 
 /// The name of a venue's own contract.
@@ -709,6 +724,7 @@ const CONTRACTS: &[(&str, &str, bool)] = &[
     ("callRulesCctpMessenger", "CCTP messenger rules decoder", false),
     ("callRulesCompoundV3Usdc", "Compound v3 USDC market rules decoder", false),
     ("callRulesUniswapV3Positions", "Uniswap v3 position manager rules decoder", false),
+    ("callRulesUsycTeller", "USYC Teller rules decoder", false),
     ("entryPoint", "EntryPoint v0.7", false),
 ];
 
@@ -908,10 +924,11 @@ mod tests {
             f.entry_point,
             Some(address!("0000000071727De22E5E9d8BAf0edAc6f37da032"))
         );
-        // one venue: the rules decoder for CCTP's messenger, the code that is on the other chains
+        // two venues: the rules decoder for CCTP's messenger, the code that is on the other chains,
+        // and the one for USYC's Teller, deployed on 2026-12-19
         let messenger = address!("8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA");
         let decoder = address!("C5135aC6A911B692173F2626dD57ff1D80d16F62");
-        assert_eq!(f.venues.len(), 1);
+        assert_eq!(f.venues.len(), 2);
         let v = &f.venues[&decoder];
         assert_eq!(
             (v.name.as_str(), v.kind, v.place, v.spender),
@@ -919,6 +936,14 @@ mod tests {
         );
         assert_eq!(v.code_hash, for_chain(11155111).venues[&decoder].code_hash);
         assert_eq!(f.names[&decoder], "CCTP messenger rules decoder");
+        let teller = address!("9fdF14c5B14173D74C08Af27AebFf39240dC105A");
+        let usyc = address!("98E846cf22F0Cbe3485C633e44f0A04d67CC1438");
+        let v = &f.venues[&usyc];
+        assert_eq!((v.name.as_str(), v.kind, v.place, v.spender), ("USYC Teller", VenueKind::CallRules, teller, teller));
+        assert_eq!(v.code_hash, b256!("d493f0f8975180cd1db63eb7b55ae0369b2fb1976946b4b7914b0dfe4d3cad90"));
+        assert_eq!((f.names[&usyc].as_str(), f.names[&teller].as_str()), ("USYC Teller rules decoder", "USYC Teller"));
+        // known on Arc testnet only: the other two chains' files name no such decoder
+        assert!(!for_chain(84532).venues.contains_key(&usyc) && !for_chain(11155111).venues.contains_key(&usyc));
         // USDC: the token, with the domain its name and version give on this chain
         let usdc_at = address!("3600000000000000000000000000000000000000");
         let usdc = &f.tokens[&usdc_at];
@@ -1239,6 +1264,8 @@ mod tests {
         assert_eq!(contract_name("callRulesAaveV3Pool"), Some(("Aave V3 pool rules decoder".to_string(), false)));
         assert_eq!(contract_name("callRulesAaveV3PoolV1"), None);
         assert_eq!(contract_name("callRulesSomethingElse"), None);
+        // USYC's Teller on Arc testnet: the key its decoder is recorded under
+        assert_eq!(contract_name("callRulesUsycTeller"), Some(("USYC Teller rules decoder".to_string(), false)));
         // the names a laptop's pin may not carry
         for reserved in ["AgentPolicy", "agentpolicy", " P256Validator ", "P256Validator v1", "AgentPolicy v6 (superseded)", "demo counter", "USDC", "EntryPoint", "EntryPoint v0.7", "1inch router", "Uniswap router", "Aave V3 pool", "CCTP messenger", "Seaport bid decoder"] {
             assert!(is_build_name(reserved), "{reserved:?}");

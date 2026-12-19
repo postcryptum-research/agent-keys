@@ -18,6 +18,7 @@ Test networks only: nothing here is on a mainnet, and nothing is audited
 | **Paymaster** (gas in USDC where gas is not USDC) | with `GAS_TOKEN_PAYMASTER` set, the agent's operations go with Circle's paymaster, which takes USDC from the account through an allowance the owner gave ([`FAQ.md`](FAQ.md)). No permit is sent: the agent's key cannot sign one, so the owner's allowance is all the paymaster can take, and the mandate's native budget is not touched | [V] Base Sepolia, 2026-11-27: the owner's approval of 5 USDC to the paymaster `0x31BE08D380A21fc740883c0BC434FcFc88740b58` in [`0x9a9a97137d7322590db081e1437880f9019757a7cabf4de27b6973a537fd7f60`](https://sepolia.basescan.org/tx/0x9a9a97137d7322590db081e1437880f9019757a7cabf4de27b6973a537fd7f60); then an agent's operation delivered by a bundler paid 0.006296 USDC for gas and no ETH: [`0x3d7ba1d1bbe8d28f836bd7836ce84ebab457075f6a2704e19faf3193576cae70`](https://sepolia.basescan.org/tx/0x3d7ba1d1bbe8d28f836bd7836ce84ebab457075f6a2704e19faf3193576cae70). For EntryPoint v0.7, which these accounts use, Circle lists its paymaster on Base and Arbitrum and their test networks. The owner's allowance is outside the mandate's limits, and an agent that sets its own fee and bundles its own operations can take it as the bundler's refund in a few operations ([`FAQ.md`](FAQ.md#do-i-need-a-bundler-or-a-gas-wallet)). The CLI's path has these manual runs and no automated test yet ([#291](https://github.com/postcryptum-research/agent-keys/issues/291)) |
 | **EURC**, **cirBTC** (Arc testnet) | a mandate's limits hold any ERC-20: a limit per operation and per period and a payee list for each. The phone names both there: EURC `0x89B50855Aa3bE2F677cD6303Cec089B5F319D72a` (6 decimals) and cirBTC `0xf0C4a4CE82A5746AbAAd9425360Ab04fbBA432BF` (8 decimals), each with the signing domain its name and version give | [V] Arc testnet, 2026-11-27: 0.5 EURC to the listed payee in [`0x25393df680297f3fe5969d2523a0d5eaedf4b4d3f5c25cf5b47de17ecd1487d1`](https://explorer.testnet.arc.io/tx/0x25393df680297f3fe5969d2523a0d5eaedf4b4d3f5c25cf5b47de17ecd1487d1), 0.00005 cirBTC in [`0xe2ffbf8c8640f2a69b35d4b822d50df2d9999db4edf1bc6cfd7f3e03db42c618`](https://explorer.testnet.arc.io/tx/0xe2ffbf8c8640f2a69b35d4b822d50df2d9999db4edf1bc6cfd7f3e03db42c618); EURC to an address that is not its payee was refused. Both again on 2026-12-15 ([below](#runs-on-arc-testnet-2026-12-15)) |
 | **x402 Facilitator Service** | Circle's hosted x402 facilitator is the seller's side of a payment: it verifies the buyer's EIP-3009 authorization and settles it through its own relayer. The account is the buyer: it registers the authorization under the mandate and vouches for it by ERC-1271 | [V] Arc testnet, 2026-11-27, with a seller of our own in the facilitator's keyless trial: the authorization of 0.01 USDC registered in [`0x1a634ce402cbeda626bd540781559cc493f85c20669ccddc90f98bd71e5247ef`](https://explorer.testnet.arc.io/tx/0x1a634ce402cbeda626bd540781559cc493f85c20669ccddc90f98bd71e5247ef); `/verify` answered valid with the account as payer; `/settle` settled it in [`0xbd8a9bdd9ae9e2fa44a1b8b82113d6e9afb8a8936b1b2de25fa5e210b5b5a987`](https://explorer.testnet.arc.io/tx/0xbd8a9bdd9ae9e2fa44a1b8b82113d6e9afb8a8936b1b2de25fa5e210b5b5a987), sent by Circle's relayer. Again on 2026-12-15 ([below](#runs-on-arc-testnet-2026-12-15)) |
+| **USYC** (Arc testnet) | buying the fund at its Teller with the account's USDC and selling it back to the account, by rules: the receiver of a deposit, and the receiver and the account of a redemption, are the account ([`DAPPS.md`](DAPPS.md)) | [V] on a fork of Arc testnet, 2026-12-18; the decoder for the Teller deployed on Arc testnet on 2026-12-19, [`0xe59bb93e9ebf26e9b7ff0d78fd8df16b39fd35e9830286218411d05d65863310`](https://explorer.testnet.arc.io/tx/0xe59bb93e9ebf26e9b7ff0d78fd8df16b39fd35e9830286218411d05d65863310); pending: the owner's mandate and the agent's runs are prepared, not made ([below](#usyc-at-its-teller-on-arc-testnet)) |
 | **Arc's SLH-DSA precompile** (Arc testnet), `0x1800000000000000000000000000000000000004` | in the post-quantum experiment, a second key beside each P-256 key: the owner's, the recovery's and the agent's operations carry both signatures, and the account checks the SLH-DSA one through the precompile (`SlhDsaArcCheck`, about 230,000 gas a signature). Outside the regular builds of the tools | [V] an account moved to such pairs and its agent paying 0.25 USDC with both signatures, live on 2026-12-16 ([below](#slh-dsa-through-arcs-own-precompile-2026-12-16)) |
 
 **On Arc, USDC is one balance behind two doors.** [V, read from Arc testnet
@@ -413,12 +414,75 @@ day with the gas.
 - **One pair of accounts, small amounts,** and a total that was not
   reached.
 
+## USYC at its Teller on Arc testnet
+
+Built, its decoder deployed, and the mandate and the runs still to be
+made. USYC, the tokenized money-market
+fund Circle issues, is bought at its Teller
+`0x9fdF14c5B14173D74C08Af27AebFf39240dC105A` with USDC and sold back there
+for USDC. Its `deposit(assets, receiver)` and `redeem(shares, receiver,
+account)` take the rules of an ERC-4626 vault: the deposit charged in USDC
+with the receiver the account; the redemption of any number of shares, with
+the receiver and the account the account; nothing else of the Teller
+([`DAPPS.md`](DAPPS.md#with-a-rule-for-each-argument-deployed-for-two-contracts-and-run-on-sepolia),
+where the test of the recipe is). The issuer admits an address at a time,
+and has admitted the account
+`0xae7b1a3f214d27C55129896CD92B742C311C8BC8` [V a deposit simulated from it
+on 2026-12-18 stops only at the missing allowance of USDC, where on
+2026-11-27 it reverted with `NotPermissioned`]. The fund is for qualified
+investors outside the United States.
+
+**The decoder, and what is prepared for this account.** A decoder of
+rules for the Teller,
+[`0x98E846cf22F0Cbe3485C633e44f0A04d67CC1438`](https://explorer.testnet.arc.io/address/0x98E846cf22F0Cbe3485C633e44f0A04d67CC1438),
+deployed on 2026-12-19 like the one for CCTP's messenger
+(`contracts/script/DeployCallRules.s.sol`, its source unchanged since that
+one; [`DEPLOYMENTS.md`](DEPLOYMENTS.md)); the phone's core knows it from
+0.3.16 on. And a mandate of its own beside the payments mandate, since
+the phone does not let a venue charge a token whose payees a mandate lists
+([above](#the-account-these-runs-used-on-arc-testnet)): the Teller by those
+rules and nothing else; USDC 1 an operation, 2 a day and 5 over the
+mandate's life, which the agent can pay to nobody, since no transfer or
+approval of the token is on the mandate's allow-list and its x402 payments
+are off, so that what these limits bound is what the Teller takes; the
+token named as the native token's face, so that one budget of 3 USDC a day
+holds the deposits and the gas; and, in the owner's step, an allowance of
+one budget of USDC to the Teller, as the bridge mandate gives CCTP's
+messenger.
+
+**Rehearsed on a local fork of Arc testnet on 2026-12-18** [V, with no key
+of ours: the agent's operations were asked of the account's validation as
+the EntryPoint asks it, with a placeholder for the agent's signature]: the
+decoder deployed through the CREATE2 deployer; the owner's batch installed
+the mandate exactly as its config says, with the allowance of 2 USDC; the
+deposit of 1 USDC gave the account 871245 units of USYC and charged 1 USDC
+to the token's budget and, through the face, to the one budget; the
+redemption of all of them paid back 999660 units of USDC and charged
+nothing; a deposit or a redemption for another address, another account's
+shares, more than the cap of an operation, `withdraw`, and the Teller or
+USYC called past the rules were each refused in validation with Kernel's
+`PolicyFailed(0)`.
+
+| Step | Transaction |
+|---|---|
+| The decoder for the Teller is deployed, by the gas wallet `0x52370eE170c0E2767B32687166791973a0dE7966` through the CREATE2 deployer: block 78105150, 2026-12-19 06:07:54 UTC, 826,737 gas | [`0xe59bb93e9ebf26e9b7ff0d78fd8df16b39fd35e9830286218411d05d65863310`](https://explorer.testnet.arc.io/tx/0xe59bb93e9ebf26e9b7ff0d78fd8df16b39fd35e9830286218411d05d65863310) |
+| The owner adds the mandate, approved on the phone | pending |
+| The agent deposits 1 USDC for the account | pending |
+| The agent redeems the shares, the USDC to the account | pending |
+| A deposit for another receiver: refused by the decoder before anything is signed; the same deposit sent straight to the Teller: refused in validation | pending |
+
+**What this does not show yet.** The mandate and the agent on Arc
+testnet: each step after the deployment waits for its run, and the phone
+shows the mandate only from a build that knows the decoder (core 0.3.16,
+apps 0.4.15), of which no build or run is recorded yet. The fund's own terms,
+its price, fees and hours, are the issuer's: one fork's figures are no
+quote.
+
 ## Could be added
 
 | Product | How it would fit | What it takes |
 |---|---|---|
 | **Gateway** | a balance of USDC, EURC or cirBTC spendable on many chains. Depositing and withdrawing are calls with a rule for each argument, as they are. Spending is a signed transfer intent, and Gateway's documentation says it validates a smart account's signature directly | for spending: a decoder that reads an intent and registers it, as for an order, so that the account vouches only for intents inside the mandate; a CLI command; the phone's wording. A new contract. Not started |
-| **USYC** | its Teller has `deposit(assets, receiver)` and `redeem(shares, receiver, account)`: the rules already shown for ERC-4626 vaults ([`DAPPS.md`](DAPPS.md)) | the issuer's permission for the account's address, on the test network too [V: a deposit simulated from the Arc account on 2026-11-27 reverts with `NotPermissioned`]. The fund is for qualified investors outside the United States |
 | **StableFX** | USDC against EURC on Arc: a venue with a decoder of its own, like an order book's. What a taker signs is a Permit2 transfer with the trade as its witness (the two tokens, both amounts, the fee, the deadline, the recipient): each a field a decoder can hold | admission (it is a permissioned platform for vetted institutions), and a change on Circle's side: its [technical guide](https://developers.circle.com/stablefx/concepts/technical-guide) says "Trade and funding signatures must come from an externally owned account (EOA). Smart contract wallets (EIP-1271) are not supported" [V read 2026-12-17]. The code behind its escrow on Arc testnet ([`0xd68256f4D69C6BbEcB873D8588AE0Dc6B8E22E10`](https://explorer.testnet.arc.io/address/0xd68256f4D69C6BbEcB873D8588AE0Dc6B8E22E10), a proxy to [`0xa9fF42a8Bd70E73012AE4777Ad0d192F72021958`](https://explorer.testnet.arc.io/address/0xa9fF42a8Bd70E73012AE4777Ad0d192F72021958)) holds no `isValidSignature` selector, while Permit2 there does [V the code of both, read 2026-12-17]. So an agent-keys account cannot be a taker until that changes, and nothing is built before it |
 | **App Kits** | Circle's SDKs over CCTP and Gateway drive a signer | an adapter that lets them drive an agent-keys account |
 
