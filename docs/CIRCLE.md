@@ -1,8 +1,9 @@
 # Circle's products under a mandate
 
 What of Circle's stack an agent-keys account uses today, each with the
-transaction that shows it, and what could be added, with what each would
-take. One page, so that the claims have one place to be checked.
+transaction that shows it, what is being built, and what could be added,
+with what each would take. One page, so that the claims have one place to
+be checked.
 
 `[V]` is verified with the source given, `[I]` is inferred. Dates are UTC.
 Test networks only: nothing here is on a mainnet, and nothing is audited
@@ -413,11 +414,37 @@ day with the gas.
 - **One pair of accounts, small amounts,** and a total that was not
   reached.
 
+## Being built
+
+| Product | How it fits | State |
+|---|---|---|
+| **Gateway** | a balance of USDC (EURC later) in Circle's Gateway wallet, spendable on other chains. A transfer is a burn intent the account signs: the agent registers it with the policy, `GatewayIntentDecoder` judges it against the owner's routes (the destination's domain, minter and token, and the recipient: the account itself or an address the owner listed for that route; no open recipient), the policy charges its value and its fee cap, and the account then vouches for exactly that intent's digest until the intent's own `vouchUntil`, which is at most the mandate's `maxLife` after the registration (the CLI is to ask for 15 minutes; the planned mandates allow at most an hour). The agent may also deposit into the wallet, through the same decoder: a deposit is not charged, and the owner's allowance to the wallet bounds it. The mint on the destination is to be the agent's own operation there | the decoder, its tests and its deploy script are in the repository ([`CONTRACTS.md`](CONTRACTS.md#gatewayintentdecoder)) [V `contracts/test/GatewayIntentDecoder.t.sol`, `GatewayTrading.t.sol`]; its digest equals the one the deployed wallet on Arc testnet computes [V `getTypedDataHash`, read on 2026-12-19]. Not deployed; no CLI command and no phone review yet; no live run. Runs are planned between Arc testnet and Base Sepolia only |
+
+**What Circle's Gateway does with the account's answer.** Circle asks the
+account once: when the agent requests a transfer, Circle's service checks
+the account's signature (`isValidSignature`) against a recent block, up to
+about five minutes old, and from then on signs the burn with its own key
+and does not ask the account again [V Circle's documentation of ERC-1271
+for Gateway, read on 2026-12-18]. So **a revoke or a pause of the mandate
+does not stop a transfer Circle has already accepted**: it stops the
+intents Circle has not accepted yet. This differs from x402, where USDC
+asks the account again at settlement. **Deposits sit in Circle's
+upgradeable wallet** (an EIP-1967 proxy with an owner [V its
+implementation slot and `owner()`, read on Arc testnet on 2026-12-19]),
+and come back by a Gateway transfer or by a withdrawal of the depositor's
+own that waits about seven days [V the wallet's `withdrawalDelay()` read
+on the three test networks on 2026-12-19: 3,024,000 blocks on Base
+Sepolia, 50,400 on Sepolia, 1,209,600 on Arc testnet; I for the days,
+from the chains' block times]. Each transfer's charge, its value and its
+fee cap, is not given back: it returns when the mandate's period turns, as
+an order's does [I: whether an intent was used cannot be read for good
+from the source chain, since Gateway mints on the destination before it
+burns here].
+
 ## Could be added
 
 | Product | How it would fit | What it takes |
 |---|---|---|
-| **Gateway** | a balance of USDC, EURC or cirBTC spendable on many chains. Depositing and withdrawing are calls with a rule for each argument, as they are. Spending is a signed transfer intent, and Gateway's documentation says it validates a smart account's signature directly | for spending: a decoder that reads an intent and registers it, as for an order, so that the account vouches only for intents inside the mandate; a CLI command; the phone's wording. A new contract. Not started |
 | **USYC** | its Teller has `deposit(assets, receiver)` and `redeem(shares, receiver, account)`: the rules already shown for ERC-4626 vaults ([`DAPPS.md`](DAPPS.md)) | the issuer's permission for the account's address, on the test network too [V: a deposit simulated from the Arc account on 2026-11-27 reverts with `NotPermissioned`]. The fund is for qualified investors outside the United States |
 | **StableFX** | USDC against EURC on Arc: a venue with a decoder of its own, like an order book's. What a taker signs is a Permit2 transfer with the trade as its witness (the two tokens, both amounts, the fee, the deadline, the recipient): each a field a decoder can hold | admission (it is a permissioned platform for vetted institutions), and a change on Circle's side: its [technical guide](https://developers.circle.com/stablefx/concepts/technical-guide) says "Trade and funding signatures must come from an externally owned account (EOA). Smart contract wallets (EIP-1271) are not supported" [V read 2026-12-17]. The code behind its escrow on Arc testnet ([`0xd68256f4D69C6BbEcB873D8588AE0Dc6B8E22E10`](https://explorer.testnet.arc.io/address/0xd68256f4D69C6BbEcB873D8588AE0Dc6B8E22E10), a proxy to [`0xa9fF42a8Bd70E73012AE4777Ad0d192F72021958`](https://explorer.testnet.arc.io/address/0xa9fF42a8Bd70E73012AE4777Ad0d192F72021958)) holds no `isValidSignature` selector, while Permit2 there does [V the code of both, read 2026-12-17]. So an agent-keys account cannot be a taker until that changes, and nothing is built before it |
 | **App Kits** | Circle's SDKs over CCTP and Gateway drive a signer | an adapter that lets them drive an agent-keys account |

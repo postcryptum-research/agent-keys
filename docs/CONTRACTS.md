@@ -41,6 +41,7 @@ them at the same addresses
 | `SwapRouter02Decoder` | a swap at Uniswap's SwapRouter02, as a call the account makes | the policy; the owner's tools | `0xB29a80662d989c1C0E73dB824cD82d5890e795bC` |
 | `CallRulesDecoder` | calls at one contract, each argument word held to a rule | the policy; the owner's tools | one per contract it speaks for: `0x14b82e2cBF35926B6221d008e5A89DB1BD5D4887` for Aave V3's pool, `0xC5135aC6A911B692173F2626dD57ff1D80d16F62` for CCTP's messenger |
 | `SeaportBidDecoder` | a bid for one NFT at Seaport 1.6 under that interface | the policy; the owner's tools | `0x713165a6157a4B2952A775A9D1C9948D9a703128` |
+| `GatewayIntentDecoder` | a transfer at Circle's Gateway (a burn intent), and a deposit into its wallet, under that interface | the policy; the owner's tools | not deployed yet |
 | `DemoCounter` | a demo target | anyone; the agent in demos | `0x29da894F3E456CAC92b3EC76710524E74411E99f` |
 
 The addresses are the file's current entries [V `contracts/deployments/84532.json`].
@@ -1685,6 +1686,126 @@ record for good. `checkConfig(config)` returns true or reverts
 `InvalidConfig`: a lifetime, one to sixteen pairs, none twice, a price for
 each, code at each token, and at each collection a contract that answers
 ERC-165 that it is an ERC-721 (one word, true).
+
+## GatewayIntentDecoder
+
+`contracts/src/venues/GatewayIntentDecoder.sol`. `IVenueDecoder` for a
+transfer at Circle's Gateway: a burn intent of the account, which the
+Gateway wallet of this chain debits and Gateway's minter on another chain
+mints [V source]. It judges an order: the account vouches for the intent's
+EIP-712 digest when Circle asks (ERC-1271), as for a CoW or a Seaport
+order. It also judges one call, a deposit into the wallet. **Not deployed
+yet.** `script/Deploy.s.sol` deploys it where the wallet is, on Sepolia,
+Base Sepolia and Arc testnet (`0x0077777d7EBA4688BDeF3E311b846F25870A19B9`
+on each), and records it as `gatewayIntentDecoder`. No CLI command and no
+phone review know it yet. What Circle does with the account's answer is on
+[`CIRCLE.md`](CIRCLE.md#being-built).
+
+**State.** None: no storage, no upgrade path, no `delegatecall`, no
+`selfdestruct`. Immutables: `venue` (the wallet, which is also `spender()`:
+it takes a deposit itself) and `domain`, the wallet's Circle domain: 0 on
+Sepolia, 6 on Base Sepolia, 26 on Arc testnet [V `domain()` read on each,
+2026-12-19]. So the code hash differs by chain.
+
+**The constructor** [V source; `test_constructor_*`]:
+
+- refuses an address without code (`NotAContract`);
+- asks the wallet its `domainSeparator()`, which must be Gateway's:
+  the EIP-712 domain `{name: "GatewayWallet", version: "1"}`, with no chain
+  id and no contract, so that an intent reads the same on every chain:
+  `0x23a37920eca61226c76d13c4462857a362147e4b18da665dba894fa297ae4f34`
+  (`NotGatewaysDomain`) [V the same on the three test networks, read on
+  2026-12-19];
+- reads `domain()`.
+
+**The config** is `abi.encode(Config{maxLife, deposits, routes})`. A route
+is `{sourceToken, destinationDomain, destinationContract,
+destinationToken, recipient, maxFee}`: a token of this chain, the
+destination's Circle domain (0 is Ethereum's, no sentinel), Gateway's
+minter and the token there, the recipient (zero: the account itself, at
+its own address on the destination; otherwise exactly that address), and
+the most fee one intent may allow Circle. There is no route to "anyone".
+**The order** is `abi.encode(Intent)`, sixteen words: Gateway's burn
+intent and transfer spec field by field (`maxBlockHeight`, `maxFee`,
+`version`, the three domains and contracts, the tokens, the depositor, the
+recipient, the signer, the destination caller, `value`, `salt`), without
+`hookData`, which is always empty, and then `vouchUntil`, the decoder's
+own: the last second the account vouches for the intent. Or a deposit: the
+sixty-eight bytes of `deposit(token, value)`.
+
+**`judge` allows an intent only if** [V source; one test for each in
+`GatewayIntentDecoder.t.sol`]:
+
+| Rule | Refused with |
+|---|---|
+| it is sixteen words, each in canonical form | `NotAnIntent`, or the decoding's revert |
+| its spec is version 1 | `OtherVersion` |
+| it spends from this chain's wallet: `sourceDomain` is `domain`, `sourceContract` the wallet | `NotThisWallet` |
+| it debits the account's balance and is signed by the account (`sourceDepositor`, `sourceSigner`): not a delegate's | `NotTheAccountsIntent` |
+| its mint may be submitted by anyone or by the account only (`destinationCaller` zero or the account) | `MintHeldByAnother` |
+| it sends something, and the account's word ends (`vouchUntil` above zero) | `NothingToMove`, `NeverEnds` |
+| a route lists its source token, destination domain, minter and destination token | `RouteNotListed` |
+| that route's recipient is its recipient, and only one route matches | `RecipientNotListed`, `RouteListedTwice` |
+| its `maxFee` is at most the route's | `FeeAboveTheCap` |
+
+It answers: the source token; `value + maxFee` as the most the intent can
+take, since the wallet deducts the value and a fee of at most `maxFee`
+[V Gateway's contract source, `Burns.sol`, as read on 2026-12-18];
+`vouchUntil` as `validTo`; `vouchUntil` less `maxLife` as the earliest
+time it may be registered; and the digest Gateway asks the account about:
+the burn intent's EIP-712 hash in Gateway's domain, with `hookData` empty
+[V equal to the one the deployed wallet on Arc testnet computes,
+`test_theWalletOnArcHashesAsTheDecoder`, and to forge's EIP-712,
+`test_digest_agreesWithAnIndependentEip712`]. `maxBlockHeight` and `salt`
+are the agent's to choose: both are in the digest. `maxBlockHeight` is a
+block number of this chain, which validation may not read (ERC-7562), so
+the decoder holds no bound on it; Circle's service requires it to be at
+least the wallet's withdrawal delay ahead [V Circle's technical guide for
+Gateway, read on 2026-12-18], and the CLI is to set it a margin above that.
+
+**A deposit is allowed only if** it is exactly `deposit(token, value)` at
+the wallet (`NotADeposit` for any other selector of its length: the
+wallet's `addDelegate`, `removeDelegate`, `initiateWithdrawal`), the owner
+allowed deposits (`DepositsNotAllowed`), its token is a route's source
+token (`TokenNotListed`) and its value is above zero. It is answered as a
+call (`VenueCalls`): the policy admits exactly that call at the wallet as
+the next leg of the same operation and charges nothing; the token must
+still have a limit and no payee list in the mandate. What bounds the
+deposits is the owner's allowance to the wallet (one budget, as for every
+venue's spender). Every other function of the wallet is out of the
+agent's reach: the decoder answers none of them, and the wallet is a venue
+place, which no mandate of the account may name [V
+`test_gateway_theWalletsOtherCallsAreOutOfReach`,
+`test_gateway_aMandateNamingTheWalletIsRefused`]. That holds `addDelegate`
+in particular: a delegate signs intents over the whole balance, outside
+the mandate.
+
+**What the decoder cannot hold:**
+
+- **Circle asks once.** Circle's service asks the account
+  `isValidSignature` once, when the agent requests the transfer, on a
+  block up to about five minutes old; then it signs the burn with its own
+  key. A revoke or a pause of the mandate stops only the intents Circle has
+  not accepted yet [V Circle's documentation of ERC-1271 for Gateway, read
+  on 2026-12-18; `test_gateway_aPauseOrARevokeStopsOnlyWhatCircleHasNotAccepted`
+  against the stand-in].
+- **The charge is not given back.** The mint comes first, on the
+  destination; the burn here may come up to `maxBlockHeight`. Whether an
+  intent was used cannot be read for good from this chain, so its charge
+  returns with the next period, as an order's does [I].
+- **The deposited balance** is held in Circle's upgradeable wallet and
+  comes back by a transfer or by the depositor's withdrawal, which waits
+  about seven days.
+
+**Other functions.** `untouched(account, order)` is true while the wallet
+has not burned the intent's spec (`isTransferSpecHashUsed`, the hash of
+the spec's byte encoding); an untouched intent may have been minted
+already. For a deposit it is false. `checkConfig(config)` returns true or
+reverts `InvalidConfig`: a lifetime, one to sixteen routes, none twice,
+a minter and a token on each destination, and a source token the wallet
+supports (`isTokenSupported`, which `judge` may not ask in validation).
+`judge` reads all sixteen routes in 27,901 gas, of the 150,000 the policy
+gives a decoder [V `test_theJudgmentAtTheLimits_isInsideTheGasBound`].
 
 ## DemoCounter
 
