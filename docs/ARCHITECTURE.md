@@ -179,12 +179,13 @@ is trusted.
 
 The table above says what each control protects against; this list says
 whether the controls, together, leave an operation that passes them and
-drains the account. Today two do, within bounds the mandate does not set: a
-transfer of a token whose payees are `"anyone"`, to an address of the
-attacker's choosing, for `maxPerOp` at a time, until the budget, the total or
-the owner's revoke stops it; and gas billed by a token paymaster at a price
-of the attacker's choosing, to a beneficiary of his, within the allowance the
-owner gave that paymaster. Enforceability and authority hold as stated;
+drains the account. Today two do: a transfer of a token whose payees are
+`"anyone"`, to an address of the attacker's choosing, for `maxPerOp` at a
+time, until the budget, the total or the owner's revoke stops it, within the
+mandate's limits; and gas billed by a token paymaster at a price of the
+attacker's choosing, to a beneficiary of the attacker's choosing, within the
+allowance the owner gave that paymaster, outside the mandate. Enforceability
+and authority hold as stated;
 completeness and non-vacuity hold once #514 lands, and consistency once the
 review names what a rotation loosens.
 
