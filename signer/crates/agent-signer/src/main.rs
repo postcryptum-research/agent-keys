@@ -293,6 +293,11 @@ enum OrderCmd {
         /// Let the paymaster pay the gas.
         #[arg(long)]
         sponsored: bool,
+        /// Use this EntryPoint nonce (as printed in `nonce` of an earlier
+        /// attempt) instead of the next free one: retrying the same call
+        /// can then never make it twice (see `op send --nonce`).
+        #[arg(long)]
+        nonce: Option<String>,
     },
 }
 
@@ -2213,9 +2218,10 @@ async fn run() -> Result<()> {
                 eprintln!("charged to the token's budget: the amount sold; the charge returns when the budget period turns");
                 println!("{}", swapped.json());
             }
-            OrderCmd::Call { agent, venue, data, allowances, sponsored } => {
+            OrderCmd::Call { agent, venue, data, allowances, sponsored, nonce } => {
                 let s = session(&agent).await?;
-                let called = s.order_call(venue, data, &allowances, sponsored).await?;
+                let nonce = nonce.map(|n| n.parse::<U256>()).transpose().context("--nonce")?;
+                let called = s.order_call(venue, data, &allowances, sponsored, nonce).await?;
                 eprintln!("called:         tx {} (block {})", called.tx, called.block);
                 if !called.charged.is_zero() {
                     eprintln!("charged to the token's budget: {} of {}; the charge returns when the budget period turns", called.charged, called.token);

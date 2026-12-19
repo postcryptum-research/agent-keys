@@ -5744,7 +5744,8 @@ mod pool_abi {
 /// lending pool whose two functions name a beneficiary, as Aave's do. The
 /// owner installs the mandate with the pool's allowance; `order call`
 /// registers a call and makes it in one operation; a supply for the account
-/// is made and charged, a withdrawal to it is not charged; the same for
+/// is made and charged, and its retry with the same `--nonce` is refused, a
+/// withdrawal to it is not charged; the same for
 /// somebody else, a function the owner did not list and an amount past the
 /// limits go nowhere; revoking takes the allowance back.
 #[test]
@@ -5875,6 +5876,18 @@ fn calls_with_rules_under_a_mandate() {
     assert_eq!(c["venue"].as_str().unwrap().to_lowercase(), pool.to_lowercase());
     assert_eq!(credit(acct), U256::from(150_000_000u64));
     assert_eq!(balance(acct), U256::from(10_000_000_000u64 - 150_000_000));
+    assert!(spent(150_000_000));
+    assert_eq!(allowance(), U256::from(150_000_000u64));
+
+    // a retry with the first attempt's nonce, as after a timeout, is that operation again:
+    // refused once it was included, so nothing is supplied or charged twice
+    let first = c["nonce"].as_str().unwrap().to_string();
+    assert!(c["userOpHash"].as_str().is_some_and(|h| h.len() == 66), "{c}");
+    let mut again = call(&supply(150_000_000, acct));
+    again.extend(["--nonce".to_string(), first]);
+    let why = refused(&again);
+    assert!(why.contains("already used"), "{why}");
+    assert_eq!(credit(acct), U256::from(150_000_000u64));
     assert!(spent(150_000_000));
     assert_eq!(allowance(), U256::from(150_000_000u64));
 

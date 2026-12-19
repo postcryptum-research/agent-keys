@@ -75,6 +75,9 @@ pub struct Called {
     pub token: Address,
     /// The amount charged to that token's budget.
     pub charged: U256,
+    /// The operation's EntryPoint nonce, for `--nonce` of a retry.
+    pub nonce: U256,
+    pub user_op_hash: B256,
 }
 
 impl Called {
@@ -85,6 +88,8 @@ impl Called {
             "venue": self.venue.to_string(),
             "chargedToken": self.token.to_string(),
             "charged": self.charged.to_string(),
+            "nonce": format!("{:#x}", self.nonce),
+            "userOpHash": self.user_op_hash.to_string(),
         })
     }
 }
@@ -302,7 +307,11 @@ impl Session {
     /// the registration and takes it back after the call. The mandate judges
     /// those legs by the allow-list, so the token is one it limits and lets
     /// the agent approve, and the amount is charged under that token's limit.
-    pub async fn order_call(&self, decoder: Option<Address>, data: Bytes, allowances: &[String], sponsored: bool) -> Result<Called> {
+    ///
+    /// `pinned` is the EntryPoint nonce of an earlier attempt of the same
+    /// call (`--nonce`, as for `op send`): a retry after a timeout is then
+    /// that operation again, included once at most, and refused once it was.
+    pub async fn order_call(&self, decoder: Option<Address>, data: Bytes, allowances: &[String], sponsored: bool, pinned: Option<U256>) -> Result<Called> {
         let (v, on) = self.venue(decoder)?;
         if v.kind != VenueKind::Rules {
             bail!("the venue {} is not a venue of rules: `order sell` places an order, `order swap` makes a swap", v.decoder);
@@ -343,10 +352,10 @@ impl Session {
         batch.push((on.place, U256::ZERO, data));
         batch.extend(closing);
         let inc = self
-            .send_batch(batch, false, sponsored, None)
+            .send_batch(batch, false, sponsored, pinned)
             .await
             .context("the call was not made. If nothing was sent (the calls were run first and one reverted, or the mandate refused), nothing was charged. If the operation was included and its execution reverted, what the call is charged was charged to the token's budget all the same, and returns when the budget period turns")?;
-        Ok(Called { tx: inc.tx, block: inc.block, venue: on.place, token: judged.sellToken, charged: judged.mostSold })
+        Ok(Called { tx: inc.tx, block: inc.block, venue: on.place, token: judged.sellToken, charged: judged.mostSold, nonce: inc.nonce, user_op_hash: inc.user_op_hash })
     }
 
     /// Register a sell order under the mandate and sign it. Checked here
