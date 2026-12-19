@@ -728,7 +728,7 @@ digest) each fail one of them.
 the digest and the views to the deployed wallet, and no intent was sent to
 Circle's API, so whether the API accepts the account's 70-byte signature
 is not shown here; the live transfer of 2026-12-19 shows that it does
-[V [`CIRCLE.md`](CIRCLE.md#gateway-from-base-sepolia-into-arc-testnet-2026-12-19)].
+[V [`CIRCLE.md`](CIRCLE.md#gateway-both-ways-between-base-sepolia-and-arc-testnet-2026-12-19)].
 No ERC-7562 trace of a registration was taken: the
 traces of `scripts/erc7562` come from a bundler or from the CLI's
 local-chain tests; the CLI's Gateway test below now gives them (see
@@ -991,7 +991,7 @@ signer: the request and the answer are as Circle's OpenAPI and its
 ERC-1271 how-to give them, and the test makes no live request. That
 Circle takes the account's 70 bytes is shown by the live transfer of
 2026-12-19, made with these commands
-[V [`CIRCLE.md`](CIRCLE.md#gateway-from-base-sepolia-into-arc-testnet-2026-12-19)]. The
+[V [`CIRCLE.md`](CIRCLE.md#gateway-both-ways-between-base-sepolia-and-arc-testnet-2026-12-19)]. The
 destination is the same local chain, under the same mandate; the check
 that a route's account exists on the destination with the owner's root
 (#283) is not made by the CLI. The period's margin (an intent ends 15

@@ -365,7 +365,7 @@ protects against file deletion, but not against erasing the Mac or replacing the
     `withdraw(token)` once the wallet's delay has passed, about seven days,
     each a root operation of the owner (`op send --root`) [V Gateway's
     `Withdrawals.sol`; the delay read on the three test networks on
-    2026-12-19, [`CIRCLE.md`](CIRCLE.md#gateway-from-base-sepolia-into-arc-testnet-2026-12-19)].
+    2026-12-19, [`CIRCLE.md`](CIRCLE.md#gateway-both-ways-between-base-sepolia-and-arc-testnet-2026-12-19)].
 
 ### 2.2 Owner key lost, agent still running
 

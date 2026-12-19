@@ -426,7 +426,7 @@ and in bold that Circle asks the account once. An earlier build refuses
 such a mandate: the decoder is not one it knows. The transfers from Arc
 testnet into Base Sepolia need a Gateway mandate on Arc testnet approved
 with this build or a later one
-([`docs/CIRCLE.md`](../../docs/CIRCLE.md#gateway-from-base-sepolia-into-arc-testnet-2026-12-19)).
+([`docs/CIRCLE.md`](../../docs/CIRCLE.md#gateway-both-ways-between-base-sepolia-and-arc-testnet-2026-12-19)).
 
 No run of this build is recorded here yet.
 

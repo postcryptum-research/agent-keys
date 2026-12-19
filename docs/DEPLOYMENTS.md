@@ -411,7 +411,7 @@ domain of this chain, an immutable), `VERSION()` 0.1.0, `MAX_LIFE()` 3600,
 to the account itself, at most 2.01 USDC of fee; an hour; deposits),
 whose hash is
 `0xf68baedf65a85b3b0ab0c31797d4bff76342ae582a28f421effdc041887e7253`
-([`CIRCLE.md`](CIRCLE.md#gateway-from-base-sepolia-into-arc-testnet-2026-12-19)).
+([`CIRCLE.md`](CIRCLE.md#gateway-both-ways-between-base-sepolia-and-arc-testnet-2026-12-19)).
 The contract sources of `3630cd648b3997e4dd52773f757c4cb44c30619f` are
 those of `bea2be51ba5be70d5e212ff704bc81d0b5d5fed4`, the master this record
 was written on [V `git diff` of `contracts/src`, `contracts/script`,
@@ -542,6 +542,7 @@ refused as a target (#149), and then:
 | CCTP's `TokenMessengerV2` | [`0x8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA`](https://sepolia.basescan.org/address/0x8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA) | Circle; it takes the USDC it burns itself [V as above] |
 | Seaport 1.6 | [`0x0000000000000068F116a894984e2DB1123eB395`](https://sepolia.basescan.org/address/0x0000000000000068F116a894984e2DB1123eB395) | the marketplace protocol; a bid's tokens are taken by the conduit [`0x1E0049783F008A0085193E00003D00cd54003c71`](https://sepolia.basescan.org/address/0x1E0049783F008A0085193E00003D00cd54003c71) (OpenSea's) [V the decoder's `venue()` and `spender()`, 2026-11-27] |
 | Circle's Gateway wallet | [`0x0077777d7EBA4688BDeF3E311b846F25870A19B9`](https://sepolia.basescan.org/address/0x0077777d7EBA4688BDeF3E311b846F25870A19B9) | Circle; it takes a deposit itself, and Circle burns there, on its own signature, what it has attested [V the decoder's `venue()` and `spender()`, and Circle's burn of the probe's transfer, 2026-12-19] |
+| Circle's Gateway minter | [`0x0022222ABE238Cc2C7Bb1f21003F0a260052475B`](https://sepolia.basescan.org/address/0x0022222ABE238Cc2C7Bb1f21003F0a260052475B) | Circle; where the agent mints what Circle attested for a transfer from another chain (`gatewayMint`) [V the agent's two mints of 2026-12-19, [`CIRCLE.md`](CIRCLE.md#gateway-both-ways-between-base-sepolia-and-arc-testnet-2026-12-19)] |
 
 ## Sepolia (chain 11155111)
 
