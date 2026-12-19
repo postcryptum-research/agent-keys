@@ -21,7 +21,7 @@ Test networks only: nothing here is on a mainnet, and nothing is audited
 | **EURC**, **cirBTC** (Arc testnet) | a mandate's limits hold any ERC-20: a limit per operation and per period and a payee list for each. The phone names both there: EURC `0x89B50855Aa3bE2F677cD6303Cec089B5F319D72a` (6 decimals) and cirBTC `0xf0C4a4CE82A5746AbAAd9425360Ab04fbBA432BF` (8 decimals), each with the signing domain its name and version give | [V] Arc testnet, 2026-11-27: 0.5 EURC to the listed payee in [`0x25393df680297f3fe5969d2523a0d5eaedf4b4d3f5c25cf5b47de17ecd1487d1`](https://explorer.testnet.arc.io/tx/0x25393df680297f3fe5969d2523a0d5eaedf4b4d3f5c25cf5b47de17ecd1487d1), 0.00005 cirBTC in [`0xe2ffbf8c8640f2a69b35d4b822d50df2d9999db4edf1bc6cfd7f3e03db42c618`](https://explorer.testnet.arc.io/tx/0xe2ffbf8c8640f2a69b35d4b822d50df2d9999db4edf1bc6cfd7f3e03db42c618); EURC to an address that is not its payee was refused. Both again on 2026-12-15 ([below](#runs-on-arc-testnet-2026-12-15)) |
 | **x402 Facilitator Service** | Circle's hosted x402 facilitator is the seller's side of a payment: it verifies the buyer's EIP-3009 authorization and settles it through its own relayer. The account is the buyer: it registers the authorization under the mandate and vouches for it by ERC-1271 | [V] Arc testnet, 2026-11-27, with a seller of our own in the facilitator's keyless trial: the authorization of 0.01 USDC registered in [`0x1a634ce402cbeda626bd540781559cc493f85c20669ccddc90f98bd71e5247ef`](https://explorer.testnet.arc.io/tx/0x1a634ce402cbeda626bd540781559cc493f85c20669ccddc90f98bd71e5247ef); `/verify` answered valid with the account as payer; `/settle` settled it in [`0xbd8a9bdd9ae9e2fa44a1b8b82113d6e9afb8a8936b1b2de25fa5e210b5b5a987`](https://explorer.testnet.arc.io/tx/0xbd8a9bdd9ae9e2fa44a1b8b82113d6e9afb8a8936b1b2de25fa5e210b5b5a987), sent by Circle's relayer. Again on 2026-12-15 ([below](#runs-on-arc-testnet-2026-12-15)) |
 | **USYC** (Arc testnet) | buying the fund at its Teller with the account's USDC and selling it back to the account, by rules: the receiver of a deposit, and the receiver and the account of a redemption, are the account ([`DAPPS.md`](DAPPS.md)) | [V] on a fork of Arc testnet, 2026-12-18; the decoder for the Teller deployed on Arc testnet on 2026-12-19, [`0xe59bb93e9ebf26e9b7ff0d78fd8df16b39fd35e9830286218411d05d65863310`](https://explorer.testnet.arc.io/tx/0xe59bb93e9ebf26e9b7ff0d78fd8df16b39fd35e9830286218411d05d65863310); run on Arc testnet on 2026-12-19: the owner's mandate approved on the phone, a deposit of 1 USDC and its redemption by the agent, and the two refusals ([below](#usyc-at-its-teller-on-arc-testnet)) |
-| **Gateway** | a balance of USDC in Circle's Gateway wallet, spendable on other chains: the agent registers each transfer, a burn intent, with the policy, `GatewayIntentDecoder` judges it against the owner's routes, the policy charges its value and its fee cap, and the account vouches for exactly that intent until it ends; the agent deposits through the same decoder, uncharged, within the owner's allowance to the wallet, and mints on the destination as its own operation ([below](#gateway-from-base-sepolia-into-arc-testnet-2026-12-19)) | [V] Base Sepolia into Arc testnet, 2026-12-19, the account `0xae7b1a3f214d27C55129896CD92B742C311C8BC8` on both chains, every operation after the owner's mandates the agent's: 5 USDC deposited in [`0x4e2a541647d6e915375944585afb7d926831f1f9d60ca6abb1bce242c128d8c9`](https://sepolia.basescan.org/tx/0x4e2a541647d6e915375944585afb7d926831f1f9d60ca6abb1bce242c128d8c9); a transfer of 1 USDC registered in [`0x79b7a40b242346d83bd498a1b1112f4073277d89b390fa77296ed02529ac1670`](https://sepolia.basescan.org/tx/0x79b7a40b242346d83bd498a1b1112f4073277d89b390fa77296ed02529ac1670), attested by Circle on the account's 70-byte signature for a fee of 0.01 USDC, minted to the account on Arc testnet in [`0x12ec987033e27c1c00f342bc9562e82521c9f301944581d789199a8e2ac6c69b`](https://explorer.testnet.arc.io/tx/0x12ec987033e27c1c00f342bc9562e82521c9f301944581d789199a8e2ac6c69b) and burned by Circle on Base Sepolia in [`0x37c93ccb9638212cafbbc6d3eff87f812b95faac26804fd938e0c35eefd6e6be`](https://sepolia.basescan.org/tx/0x37c93ccb9638212cafbbc6d3eff87f812b95faac26804fd938e0c35eefd6e6be). The decoder is deployed on both chains ([`DEPLOYMENTS.md`](DEPLOYMENTS.md)); the other way, out of Arc testnet, waits for a mandate there approved with the phone's core 0.3.18 |
+| **Gateway** | a balance of USDC in Circle's Gateway wallet, spendable on other chains: the agent registers each transfer, a burn intent, with the policy, `GatewayIntentDecoder` judges it against the owner's routes, the policy charges its value and its fee cap, and the account vouches for exactly that intent until it ends; the agent deposits through the same decoder, uncharged, within the owner's allowance to the wallet, and mints on the destination as its own operation ([below](#gateway-both-ways-between-base-sepolia-and-arc-testnet-2026-12-19)) | [V] both ways between Base Sepolia and Arc testnet, 2026-12-19, five transfers of 1 USDC, the account `0xae7b1a3f214d27C55129896CD92B742C311C8BC8` on both chains, every operation after the owner's mandates the agent's, each attested by Circle on the account's 70-byte signature. Three from Base Sepolia into Arc testnet: the first after 5 USDC deposited in [`0x4e2a541647d6e915375944585afb7d926831f1f9d60ca6abb1bce242c128d8c9`](https://sepolia.basescan.org/tx/0x4e2a541647d6e915375944585afb7d926831f1f9d60ca6abb1bce242c128d8c9), registered in [`0x79b7a40b242346d83bd498a1b1112f4073277d89b390fa77296ed02529ac1670`](https://sepolia.basescan.org/tx/0x79b7a40b242346d83bd498a1b1112f4073277d89b390fa77296ed02529ac1670) for a fee of 0.01 USDC, minted to the account on Arc testnet in [`0x12ec987033e27c1c00f342bc9562e82521c9f301944581d789199a8e2ac6c69b`](https://explorer.testnet.arc.io/tx/0x12ec987033e27c1c00f342bc9562e82521c9f301944581d789199a8e2ac6c69b) and burned by Circle on Base Sepolia in [`0x37c93ccb9638212cafbbc6d3eff87f812b95faac26804fd938e0c35eefd6e6be`](https://sepolia.basescan.org/tx/0x37c93ccb9638212cafbbc6d3eff87f812b95faac26804fd938e0c35eefd6e6be). Two from Arc testnet into Base Sepolia under a mandate approved on the phone: the first deposited in [`0xa34394d1f6dd926dd96c2af5f0803d52c6fb6460781165a6acaefc7698724c9a`](https://explorer.testnet.arc.io/tx/0xa34394d1f6dd926dd96c2af5f0803d52c6fb6460781165a6acaefc7698724c9a) and counted by Circle within seconds, registered in [`0x64334bf079b01fc6e20448120fb90c5e1e864779a4bd67368561a1181cf1ec99`](https://explorer.testnet.arc.io/tx/0x64334bf079b01fc6e20448120fb90c5e1e864779a4bd67368561a1181cf1ec99) for a fee of 0.0035 USDC and minted by the agent on Base Sepolia in [`0x4d201a1815ebf09ac5deccd11dfef55c300c9f1d3a43bcc0d58458c27b1e958b`](https://sepolia.basescan.org/tx/0x4d201a1815ebf09ac5deccd11dfef55c300c9f1d3a43bcc0d58458c27b1e958b), burned by Circle on Arc testnet in [`0xe6490c8cac566122f265f4d6b853ea13e101a4952c3bd165be28302387a80588`](https://explorer.testnet.arc.io/tx/0xe6490c8cac566122f265f4d6b853ea13e101a4952c3bd165be28302387a80588). The others [below](#gateway-both-ways-between-base-sepolia-and-arc-testnet-2026-12-19). The decoder is deployed on both chains ([`DEPLOYMENTS.md`](DEPLOYMENTS.md)) |
 | **Arc's SLH-DSA precompile** (Arc testnet), `0x1800000000000000000000000000000000000004` | in the post-quantum experiment, a second key beside each P-256 key: the owner's, the recovery's and the agent's operations carry both signatures, and the account checks the SLH-DSA one through the precompile (`SlhDsaArcCheck`, about 230,000 gas a signature). Outside the regular builds of the tools | [V] an account moved to such pairs and its agent paying 0.25 USDC with both signatures, live on 2026-12-16 ([below](#slh-dsa-through-arcs-own-precompile-2026-12-16)) |
 
 **On Arc, USDC is one balance behind two doors.** [V, read from Arc testnet
@@ -502,10 +502,12 @@ took the operations at its own price); more than one account and one
 small round trip; and the fund's own terms, its price, fees and hours,
 which are the issuer's: one day's figures are no quote.
 
-## Gateway from Base Sepolia into Arc testnet, 2026-12-19
+## Gateway both ways between Base Sepolia and Arc testnet, 2026-12-19
 
-Built, deployed on Base Sepolia and Arc testnet, and run once, from Base
-Sepolia into Arc testnet. Circle's Gateway keeps a balance of USDC (EURC
+Built, deployed on Base Sepolia and Arc testnet, and run five times on
+2026-12-19, 1 USDC each: three transfers from Base Sepolia into Arc testnet
+and two from Arc testnet into Base Sepolia, every one under a mandate of
+the account's owner. Circle's Gateway keeps a balance of USDC (EURC
 later) in its Gateway wallet, spendable on other chains. A transfer is a
 burn intent the account signs: the agent registers it with the policy,
 `GatewayIntentDecoder` judges it against the owner's routes (the
@@ -522,7 +524,7 @@ operation there, under a mandate that lists Gateway's minter. The CLI's
 commands are `gateway deposit`, `transfer`, `mint`, `balance` and `status`
 ([`AGENT_CONFIG.md`](AGENT_CONFIG.md#which-commands-read-what-and-what-they-change)).
 
-**Before the run.** The decoder, its tests and its deploy script are in
+**Before the runs.** The decoder, its tests and its deploy script are in
 the repository ([`CONTRACTS.md`](CONTRACTS.md#gatewayintentdecoder)) [V
 `contracts/test/GatewayIntentDecoder.t.sol`, `GatewayTrading.t.sol`]; its
 digest equals the one the deployed wallet on Arc testnet computes [V
@@ -539,7 +541,12 @@ differs by chain only in the wallet's Circle domain, an immutable (6 on
 Base Sepolia, 26 on Arc testnet), so the phone's build knows it by two code
 hashes ([`DEPLOYMENTS.md`](DEPLOYMENTS.md)). The phone's core reads a
 Gateway mandate from 0.3.17 on and knows the deployed decoder from 0.3.18
-on (apps 0.4.16), of which no build or run is recorded yet.
+on (apps 0.4.16): the owner approved the Gateway mandate on Arc testnet
+below with the app 0.4.16. A first request of the same mandate went to an
+app 0.4.15, which refused it, the decoder being "not one this build
+knows": a build reviews only the decoders its facts name, and that one
+named none of Gateway's [V the app's answer during the run; nothing was
+signed or sent].
 
 **The mandates.** On the account
 `0xae7b1a3f214d27C55129896CD92B742C311C8BC8` on both chains, each beside
@@ -566,24 +573,74 @@ the account's other mandates, on the policy
   mandate's life. It names no venue, so a build that knows no Gateway
   decoder reviews it.
 
+For the way back, two more, added after the second transfer:
+
+- On Arc testnet, the Gateway mandate `0x67777031`, approved on the phone
+  (the owner app 0.4.16, core 0.3.18): one allowed call, the policy's
+  `orderRegister`; no value sent, 1 USDC a day for gas and 4 over the
+  mandate's life; USDC (the token
+  `0x3600000000000000000000000000000000000000`) 1.05 an operation, 3 a day
+  and 6 over its life, with no payee list and no native face; one venue,
+  the decoder pinned by its code hash on Arc testnet, with one route: USDC
+  to Base Sepolia (Circle's domain 6) at Gateway's minter
+  `0x0022222ABE238Cc2C7Bb1f21003F0a260052475B`, as USDC
+  `0x036CbD53842c5426634e7929541eC2318f3dCF7e` there, to the account
+  itself, at most 0.05 USDC of Circle's fee a transfer; the account vouches
+  for a transfer at most an hour; deposits allowed. In the same operation
+  the account approved the wallet for 3 USDC, one budget. A transfer is
+  charged its amount and its fee cap, so 1.05 an operation holds a
+  transfer of 1 USDC with any fee up to the route's cap. The phone's review
+  named the decoder as one its build knows, the route with its chain,
+  recipient and fee cap, the allowance to Circle's wallet, and that Circle
+  asks the account once; it warned that a transfer to Base Sepolia reaches
+  the account only if the account exists there with the owner's key as its
+  root, as it does.
+- On Base Sepolia, the mint mandate `0x67776d31`, signed with the account's
+  owner key there: one allow-list entry, `gatewayMint` (`0x9fb01cc5`) at
+  the minter, and 0.001 ETH a day of gas, 0.003 over the mandate's life.
+
 [V read from the chains on 2026-12-19: on Base Sepolia the policy's
 `tokenLimit`, `tokenTotal`, `period`, `isAllowed` and `venue`, whose pin is
 the decoder's code hash and the hash of the config above,
 `0xf68baedf65a85b3b0ab0c31797d4bff76342ae582a28f421effdc041887e7253`,
 which the decoder's `checkConfig` takes; on Arc testnet `isAllowed` of
 `gatewayMint` at the minter; and the CLI's `permission show --check` of
-each mandate after its install, every line as the config says.]
+each mandate after its install, every line as the config says. For the
+two added later: on Arc testnet `isAllowed` of `orderRegister`, `total`,
+the allowance of 3000000 units in the install's `Approval`, and `venue`,
+whose pin is the decoder's code hash there,
+`0x448d9a0e21013426322fbc6f370705c15c9174e2950b92a767f32e9b45d5f457`, and
+the config's hash
+`0xa4bdfddca30eda3a78543f76f2fe19d66204a7918ce3f392c20935a6362335ed`; on
+Base Sepolia `isAllowed` of `gatewayMint` at the minter and `total`;
+`permission show --check` after each install, 13 lines and 9, every one as
+the config says; the review as the CLI printed it before the phone's QR,
+from the same core 0.3.18.]
 
-**The run.** Every operation after the two mandates is the agent's, signed
-by its key in the secure hardware of the machine it runs on, with the CLI
-built from the sources of `bea2be51ba5be70d5e212ff704bc81d0b5d5fed4`. On
-Base Sepolia our gas wallet delivered the agent's operations and the
-account paid their gas; on Arc testnet the mint went through Arc's bundler,
-the account paying its gas in USDC. [V each receipt, block and event read
-from the two chains on 2026-12-19, every one successful; Circle's answers
-as the CLI recorded them, and Circle's record of the transfer
+**The runs.** Every operation after the owner's mandates is the agent's,
+signed by its key in the secure hardware of the machine it runs on. The
+first transfer ran with the CLI built from the sources of
+`bea2be51ba5be70d5e212ff704bc81d0b5d5fed4`, the other four with the CLI
+built from `f00d8fff7f854e807a435286fe10cd1b4c0c88cc`, the merge of #524,
+whose signer differs only in the phone's core it links, 0.3.18, so that
+the review the CLI prints before the phone's QR is the phone's own [V `git
+diff` of `signer/` between the two commits: the lock file's version of
+`owner-core`]. On Base Sepolia our gas wallet delivered the agent's
+operations and the owner's, and the account paid their gas in ETH; on Arc
+testnet the agent's operations, the mints, the deposits and the
+registrations, went through Arc's bundler, the account paying its gas in
+USDC, and the owner's went by the gas wallet. The gas each step cost the
+account is the EntryPoint's `actualGasCost`; the policy charges an
+operation's gas to the mandate at the most it could cost, which is more.
+[V each receipt, block, event and `UserOperationEvent` read from the two
+chains on 2026-12-19, every one successful; Circle's answers as the CLI
+recorded them, and Circle's record of the first transfer
 (`/v1/transfer/75e354d6-519b-4f87-87a7-7b333570d557`) read again after the
-run: finalized, with the mint's transaction and the fee below.]
+run: finalized, with the mint's transaction and the fee below; the records
+of the other four read from 13:39 UTC on, until each said finalized, with
+its mint's transaction and its fee.]
+
+**The first transfer, Base Sepolia into Arc testnet.**
 
 | Step | Transaction |
 |---|---|
@@ -598,48 +655,153 @@ run: finalized, with the mint's transaction and the fee below.]
 | The agent mints on Arc testnet under `0x67776d31` (`gateway mint`), through Arc's bundler: block 78143565, 11:28:25 UTC; 1000000 units of USDC to the account, the minter's `AttestationUsed` naming that spec hash; 0.008004 USDC of gas | [`0x12ec987033e27c1c00f342bc9562e82521c9f301944581d789199a8e2ac6c69b`](https://explorer.testnet.arc.io/tx/0x12ec987033e27c1c00f342bc9562e82521c9f301944581d789199a8e2ac6c69b) |
 | Circle burns the spec on Base Sepolia on its own signature, sent by `0x7e2829F91Af5d5211f5Bd1143E21fd158aA9A8Aa`, not by us: block 73789215, 11:28:31 UTC; the wallet's `GatewayBurned` takes 1000000 units and a fee of 10000 from the account's balance | [`0x37c93ccb9638212cafbbc6d3eff87f812b95faac26804fd938e0c35eefd6e6be`](https://sepolia.basescan.org/tx/0x37c93ccb9638212cafbbc6d3eff87f812b95faac26804fd938e0c35eefd6e6be) |
 
-**What the run showed.**
+**The owner's mandates for the way back.**
+
+| Step | Transaction |
+|---|---|
+| The owner adds the Gateway mandate `0x67777031` on Arc testnet, with the allowance of 3 USDC to the wallet, approved on the phone and sent by the gas wallet: block 78157288, 13:22:47 UTC, 714,206 gas; 0.046584 USDC of gas, the account's | [`0xe9d6fdb7dd6cf5d9df159edf71a9adcc0e41ee918232d9570fd2f170e61093ed`](https://explorer.testnet.arc.io/tx/0xe9d6fdb7dd6cf5d9df159edf71a9adcc0e41ee918232d9570fd2f170e61093ed) |
+| The owner adds the mint mandate `0x67776d31` on Base Sepolia, signed with the account's owner key and sent by the gas wallet: block 73824162, 13:25:01 UTC, 493,326 gas; 0.0000033 ETH of gas, the account's | [`0x4f2fe8d86a9b9c704775a2f1e35285fe6fcd26e047cae82e1e2024f61fa987fa`](https://sepolia.basescan.org/tx/0x4f2fe8d86a9b9c704775a2f1e35285fe6fcd26e047cae82e1e2024f61fa987fa) |
+
+**The second transfer, Base Sepolia into Arc testnet,** out of the balance
+the first deposit left in the wallet, with no deposit of its own.
+
+| Step | Transaction |
+|---|---|
+| The agent registers a transfer of 1 USDC to the account on Arc testnet under `0x67777031`, with at most 0.011 USDC of Circle's fee, Circle's estimate; the policy charges 1011000 units: block 73821683, 13:16:45 UTC; 0.0000022 ETH of gas | [`0x56f965862278e6bf7875202095aba505a8e88d8c80c7152abcf637e8377ae252`](https://sepolia.basescan.org/tx/0x56f965862278e6bf7875202095aba505a8e88d8c80c7152abcf637e8377ae252) |
+| The CLI asks Circle's API with the account's 70-byte signature: a 400 first, the signature not yet seen; 15 seconds later Circle attests it, transfer `0159f779-82e0-4b9c-a503-829705d07dda`, spec hash `0x828a62430803b3a1cf2d4f9b1dd603cdf678cbc75e94ea8b3df7f17f39ed2409`, fee 0.01 USDC | none: Circle's API (`/v1/transfer`) |
+| The agent mints on Arc testnet under `0x67776d31`, through Arc's bundler: block 78156645, 13:17:25 UTC; 1000000 units of USDC to the account, the minter's `AttestationUsed` naming that spec hash; 0.007665 USDC of gas | [`0x2657c22e75f8626fdaccf3c82fd525a69840465f15cf58ca275955735e5a11f9`](https://explorer.testnet.arc.io/tx/0x2657c22e75f8626fdaccf3c82fd525a69840465f15cf58ca275955735e5a11f9) |
+| Circle burns the spec on Base Sepolia, sent by `0x7e2829F91Af5d5211f5Bd1143E21fd158aA9A8Aa`: block 73821914, 13:17:31 UTC; `GatewayBurned` takes 1000000 units and a fee of 10000 | [`0xf79df2eb50c9db0fe6d9c43989c363b73a96ae233f628fce65b1becc21fb8002`](https://sepolia.basescan.org/tx/0xf79df2eb50c9db0fe6d9c43989c363b73a96ae233f628fce65b1becc21fb8002) |
+
+**The third transfer, the same way.**
+
+| Step | Transaction |
+|---|---|
+| The agent registers a transfer of 1 USDC to the account on Arc testnet, as the second; the policy charges 1011000 units: block 73823865, 13:24:01 UTC; 0.0000022 ETH of gas | [`0x1a283e5d5e3e1b1722819c2eaaab209098e92aa8ecdb267772926ac20b71bb40`](https://sepolia.basescan.org/tx/0x1a283e5d5e3e1b1722819c2eaaab209098e92aa8ecdb267772926ac20b71bb40) |
+| Circle's API: a 400 first, then, 15 seconds later, the attestation: transfer `40f9221f-2cbc-4e6c-b203-1d9c4e6c67ce`, spec hash `0x88fb7bf3b005af15aa71145b65de35ff3f9169bf628aba1708795ebc50431ff3`, fee 0.01 USDC | none: Circle's API (`/v1/transfer`) |
+| The agent mints on Arc testnet under `0x67776d31`, through Arc's bundler: block 78157486, 13:24:26 UTC; 1000000 units to the account, the minter's `AttestationUsed` naming that spec hash; 0.007490 USDC of gas | [`0xf400a921b570c4395f3a7f9a593c60c47d04a3eabc8d8e8f07b71d1fbc5ffcdd`](https://explorer.testnet.arc.io/tx/0xf400a921b570c4395f3a7f9a593c60c47d04a3eabc8d8e8f07b71d1fbc5ffcdd) |
+| Circle burns the spec on Base Sepolia, sent by another key of Circle's, `0x32311BA582D6F4864a47f5ef9AA41c7D5e63f9aE`: block 73824015, 13:24:31 UTC; `GatewayBurned` takes 1000000 units and a fee of 10000 | [`0xd80f0e77711f568e173b7e3a40df6532dbe903f5be100e3425fea5b5d8e957f4`](https://sepolia.basescan.org/tx/0xd80f0e77711f568e173b7e3a40df6532dbe903f5be100e3425fea5b5d8e957f4) |
+
+**The fourth transfer, Arc testnet into Base Sepolia,** the first with Arc
+testnet as the source.
+
+| Step | Transaction |
+|---|---|
+| The agent deposits 1.05 USDC into the wallet on Arc testnet (`gateway deposit`) by the token `0x3600000000000000000000000000000000000000`, the amount and the route's fee cap, not charged, through Arc's bundler: block 78157640, 13:25:43 UTC; the wallet's `Deposited` names the account; 0.007927 USDC of gas | [`0xa34394d1f6dd926dd96c2af5f0803d52c6fb6460781165a6acaefc7698724c9a`](https://explorer.testnet.arc.io/tx/0xa34394d1f6dd926dd96c2af5f0803d52c6fb6460781165a6acaefc7698724c9a) |
+| Circle counts the deposit: its API gives the account 1.05 USDC on Arc testnet at the CLI's first ask, by 13:25:49 UTC, six seconds after the deposit's block | none: Circle's API (`/v1/balances`) |
+| The agent registers a transfer of 1 USDC to the account on Base Sepolia under `0x67777031` on Arc testnet, with at most 0.00385 USDC of Circle's fee, Circle's estimate; the policy charges 1003850 units: block 78157682, 13:26:04 UTC, through Arc's bundler; 0.007992 USDC of gas | [`0x64334bf079b01fc6e20448120fb90c5e1e864779a4bd67368561a1181cf1ec99`](https://explorer.testnet.arc.io/tx/0x64334bf079b01fc6e20448120fb90c5e1e864779a4bd67368561a1181cf1ec99) |
+| Circle attests it at the first ask, with the account's 70-byte signature checked against Arc testnet: transfer `0f5386db-61a3-4738-8891-431deeb358cf`, spec hash `0x0a2192b2832fbe44f7d87c762d2063a8549035b5d441491055e340faa1f295ae`, fee 0.0035 USDC | none: Circle's API (`/v1/transfer`) |
+| The agent mints on Base Sepolia under `0x67776d31`, delivered by the gas wallet, the account paying the gas in ETH: block 73824521, 13:26:13 UTC; 1000000 units of USDC (`0x036CbD53842c5426634e7929541eC2318f3dCF7e`) to the account, the minter's `AttestationUsed` naming that spec hash; 0.0000022 ETH of gas | [`0x4d201a1815ebf09ac5deccd11dfef55c300c9f1d3a43bcc0d58458c27b1e958b`](https://sepolia.basescan.org/tx/0x4d201a1815ebf09ac5deccd11dfef55c300c9f1d3a43bcc0d58458c27b1e958b) |
+| Circle burns the spec on Arc testnet, sent by `0x32311BA582D6F4864a47f5ef9AA41c7D5e63f9aE`: block 78160258, 13:47:32 UTC, 21 minutes after the mint; `GatewayBurned` takes 1000000 units and a fee of 3500 from the account's balance | [`0xe6490c8cac566122f265f4d6b853ea13e101a4952c3bd165be28302387a80588`](https://explorer.testnet.arc.io/tx/0xe6490c8cac566122f265f4d6b853ea13e101a4952c3bd165be28302387a80588) |
+
+**The fifth transfer, the same way.**
+
+| Step | Transaction |
+|---|---|
+| The agent deposits 1.05 USDC into the wallet on Arc testnet, as the fourth: block 78158019, 13:28:52 UTC; 0.006984 USDC of gas | [`0xbbd843e304a7a393622135350b9229cc1d61d4c75aa205bf456f0c1f3e985f75`](https://explorer.testnet.arc.io/tx/0xbbd843e304a7a393622135350b9229cc1d61d4c75aa205bf456f0c1f3e985f75) |
+| Circle counts it at the CLI's first ask, by 13:29:00 UTC, eight seconds after the block: 1.0965 USDC of the account's on Arc testnet, the 0.0465 the fourth transfer left and this deposit | none: Circle's API (`/v1/balances`) |
+| The agent registers a transfer of 1 USDC to the account on Base Sepolia, as the fourth; the policy charges 1003850 units: block 78158067, 13:29:16 UTC; 0.007699 USDC of gas | [`0x2922f9650d2884b589a7627ae2485fdef90ef2bcbf00804254481b260ea1d3ab`](https://explorer.testnet.arc.io/tx/0x2922f9650d2884b589a7627ae2485fdef90ef2bcbf00804254481b260ea1d3ab) |
+| Circle attests it at the first ask: transfer `f84dca7a-8766-493f-aae5-c892b0c90faa`, spec hash `0x146bcaa32588e822ca0f827112f0bd8add471e61ce7317e553feccbde539a3a7`, fee 0.0035 USDC | none: Circle's API (`/v1/transfer`) |
+| The agent mints on Base Sepolia under `0x67776d31`, delivered by the gas wallet: block 73825488, 13:29:26 UTC; 1000000 units of USDC to the account, the minter's `AttestationUsed` naming that spec hash; 0.0000021 ETH of gas | [`0x50b0f7387c6e86ca739d7b69704fdffeec3f24d2e022bab86efb1ccae0a76972`](https://sepolia.basescan.org/tx/0x50b0f7387c6e86ca739d7b69704fdffeec3f24d2e022bab86efb1ccae0a76972) |
+| Circle burns the spec on Arc testnet, sent by `0x7e2829F91Af5d5211f5Bd1143E21fd158aA9A8Aa`: block 78160297, 13:47:51 UTC, 18 minutes after the mint; `GatewayBurned` takes 1000000 units and a fee of 3500 | [`0xc4cfbbbccdb445551356ef90f49fd744e6965c630fd51593e9486998161d9885`](https://explorer.testnet.arc.io/tx/0xc4cfbbbccdb445551356ef90f49fd744e6965c630fd51593e9486998161d9885) |
+
+**What the runs showed.**
 
 - **Circle's service takes the account's 70-byte Kernel signature for a
-  registered intent.** The account is a contract and holds no key of its
-  own: what Circle was given is the permission's signature
-  (`0x02 ‖ permissionId ‖ 0xff ‖ r ‖ s`) over the intent's digest, for
-  which the account answers `isValidSignature` with yes only while the
-  policy holds that intent registered and not yet ended
+  registered intent, with either chain as the source.** The account is a
+  contract and holds no key of its own: what Circle was given is the
+  permission's signature (`0x02 ‖ permissionId ‖ 0xff ‖ r ‖ s`) over the
+  intent's digest, for which the account answers `isValidSignature` with
+  yes only while the policy holds that intent registered and not yet ended
   ([`ERC1271.md`](ERC1271.md#gateway--a-registered-burn-intent)). Circle
-  attested the transfer on it, and burned it on Base Sepolia. Until this
-  run that was inferred.
-- **Circle reads a block a little behind.** Its first answer, a moment
-  after the registration's block, was that it had not seen the signature;
-  the second, 15 seconds later, the attestation: within about 16 seconds of
-  the block.
-- **Circle attested exactly what the policy registered.** The transfer
-  spec inside Circle's attestation is byte for byte the one in the intent
-  the policy registered (the order in the policy's `OrderRegistered`
-  event of the registration), with the hash
-  `0xaff4a662b98659def4947fcbc5607b079ed7822f6930c78fd792dfc3ccd16944`;
-  Gateway's minter on Arc testnet and the wallet on Base Sepolia each mark
-  that hash used [V the bytes compared, and `isTransferSpecHashUsed` on
-  both, on 2026-12-19].
-- **What it cost, and what it charged.** Circle's fee was 0.01 USDC, under
-  the 0.011 the intent allowed. The account's balance in the wallet is now
-  3990000 units: the 5 USDC deposited less the 1 transferred and the fee.
-  The mandate charged 1011000 units to the day's budget and to its total,
-  of 10000000 and 20000000, and nothing for the deposit; the allowance to
-  the wallet is down to 5000000 units [V the wallet's `availableBalance`,
-  the policy's `tokenLimit` and `tokenTotal`, and the token's `allowance`,
-  read after the run]. The fee cap's part of the charge is not given back:
-  it returns when the period turns.
-- **The mint came before the burn,** six seconds apart, as Gateway's design
-  has it: whether an intent was used cannot be read for good from the
-  source chain until Circle burns it there.
+  attested all five transfers on it: the three registered on Base Sepolia
+  and the two registered on Arc testnet, where Circle checked the
+  signature against Arc's state. Until the first run that was inferred,
+  and until the fourth for Arc testnet.
+- **Circle sees a registration on Base Sepolia a moment late, on Arc
+  testnet at once.** For each of the three transfers from Base Sepolia,
+  Circle's first answer, a moment after the registration's block, was that
+  it had not seen the signature; the second, 15 seconds later, the
+  attestation: within 16 to 17 seconds of the block. For the two from Arc
+  testnet, the first answer was the attestation, within about three
+  seconds of the block [V the blocks' times and the times the CLI wrote
+  Circle's answers].
+- **Circle counts a deposit on Arc testnet within seconds,** against about
+  17 minutes on Base Sepolia: both deposits on Arc testnet were counted at
+  the CLI's first ask, six and eight seconds after their blocks (it asks
+  every 5 seconds), the first deposit on Base Sepolia after about 17
+  minutes. Circle's own table of confirmation times gives about one block
+  on Arc and about 13 to 19 minutes on Base [I: Circle's documentation,
+  read on 2026-12-19].
+- **Circle attested exactly what the policy registered.** For the first
+  transfer the spec inside Circle's attestation is byte for byte the one in
+  the intent the policy registered (the order in the policy's
+  `OrderRegistered` event of the registration), with the hash
+  `0xaff4a662b98659def4947fcbc5607b079ed7822f6930c78fd792dfc3ccd16944`.
+  For each of the five, the order in the `OrderRegistered` event is the one
+  the CLI recorded, and Gateway's minter on the destination names in its
+  `AttestationUsed` the hash of that intent's spec and marks it used [V
+  the bytes compared, the events, and `isTransferSpecHashUsed` on both
+  minters, read on 2026-12-19, the last at 13:33 UTC].
+- **Circle's fee depends on the source chain.** From Base Sepolia (domain
+  6) 0.01 USDC a transfer, under the 0.011 each intent allowed; from Arc
+  testnet (domain 26) 0.0035, under the 0.00385 allowed. Each is the
+  source domain's base fee in Circle's record of the transfer, with no
+  transfer fee on top [V `/v1/transfer/<id>` of the five].
+- **Each mint was the agent's own operation.** Into Arc testnet under the
+  mint mandate there, through Arc's bundler, the account paying 0.0075 to
+  0.0080 USDC of gas; into Base Sepolia under the mint mandate added there,
+  delivered by the gas wallet, the account paying 0.0000021 to 0.0000022
+  ETH. The gas wallet's key signed only the transactions that carried the
+  agent's operations: no key but the agent's signed a mint.
+- **The mint came before the burn, every time,** as Gateway's design has
+  it: whether an intent was used cannot be read for good from the source
+  chain until Circle burns it there. Into Arc testnet, Circle burned on
+  Base Sepolia five to six seconds after each mint; into Base Sepolia, it
+  burned on Arc testnet 21 and 18 minutes after the mints, within twenty
+  seconds of each other. Circle burned from two addresses of its own,
+  `0x7e2829F91Af5d5211f5Bd1143E21fd158aA9A8Aa` and
+  `0x32311BA582D6F4864a47f5ef9AA41c7D5e63f9aE`, on both chains.
+- **Circle works on Base Sepolia's blocks about 20 minutes late.** Its
+  `/v1/info` gave Base Sepolia's processed height as the chain's block of
+  13:18:27 UTC when read at 13:39:48, of 13:29:03 at 13:47:44, and of
+  13:31:47 at 13:52:19: 19 to 21 minutes behind; for Arc testnet, at the
+  first reading, a block two seconds old. At the first reading Circle's
+  records of the fourth and the fifth transfer said `pending`, with no
+  mint, though both mints were on chain. By the second, the fourth's block
+  was processed, its record said `finalized`, and its burn had come at
+  13:47:32; the fifth's block was not processed yet, and its burn came at
+  13:47:51. So Circle marks a transfer done, and burns on the
+  source, once it has processed the destination's block of the mint, as it
+  counts a deposit on Base Sepolia once it has processed that block [I from
+  these readings and the 17 minutes of the first deposit]. Until it burns,
+  the wallet's `availableBalance` on the source keeps the transferred
+  amount and the fee, while Circle no longer counts them as the account's
+  [V on Arc testnet: 2100000 units at 13:35 UTC against Circle's 0.093
+  USDC, and 93000 units, as Circle counts, at 13:52 UTC].
+- **What it cost, and what it charged.** Read at 13:35 UTC, after the
+  five: on Base Sepolia the Gateway mandate has charged 3033000 units, the
+  three transfers' amounts and fee caps, to the day's budget and to its
+  total, of 10000000 and 20000000, and nothing for the deposit; the
+  account's balance in the wallet is 1970000 units, the 5 USDC deposited
+  less three transfers and their fees, as Circle counts it too; the
+  allowance to the wallet is 5000000. On Arc testnet the Gateway mandate
+  has charged 2007700 units, of 3000000 a day and 6000000 in all, and
+  0.0889 USDC of gas of its 1 a day and 4 in all, against 0.0306 the four
+  operations cost; the allowance to the wallet is down to 900000 units;
+  after Circle's burns the account's balance in the wallet there is 93000
+  units, the 2.1 USDC deposited less two transfers and their fees, as
+  Circle counts it [V the policy's `tokenLimit`, `tokenTotal`, `configs`
+  and `total`, the wallet's `availableBalance`, the token's `allowance` and
+  Circle's `/v1/balances`, read again at 13:52 UTC, unchanged but for the
+  burns]. The fee cap's part of a charge is not given back: it returns
+  when the period turns.
 
 **What Circle's Gateway does with the account's answer.** Circle asks the
 account once: when the agent requests a transfer, Circle's service checks
 the account's signature (`isValidSignature`) against a recent block, up to
 about five minutes old, and from then on signs the burn with its own key
 and does not ask the account again [V Circle's documentation of ERC-1271
-for Gateway, read on 2026-12-18; the run above: Circle burned on its own
+for Gateway, read on 2026-12-18; the runs above: Circle burned on its own
 signature]. So **a revoke or a pause of the mandate does not stop a
 transfer Circle has already accepted**: it stops the intents Circle has
 not accepted yet. This differs from x402, where USDC asks the account
@@ -657,12 +819,14 @@ Gateway mints on the destination before it burns here].
 
 **What this does not show yet.**
 
-- **More than one transfer, and the other way.** One transfer of 1 USDC,
-  one account, Base Sepolia into Arc testnet. From Arc testnet into Base
-  Sepolia the account needs a Gateway mandate on Arc testnet, where its
-  owner key is on the phone: approved with an owner app of core 0.3.18
-  (apps 0.4.16), the first build that knows the decoder there, of which no
-  build or run is recorded yet.
+- **More accounts, larger amounts.** Five transfers of 1 USDC each, one
+  account, between two chains, on one day.
+- **A strict bundler.** On Arc testnet the deposits and the registrations
+  went through Arc's bundler, and on Base Sepolia through our gas wallet;
+  whether a bundler that holds every rule of ERC-7562 takes a registration,
+  whose validation asks the decoder, is not shown by these runs, and no
+  ERC-7562 trace of a registration was taken
+  ([`FUZZING.md`](FUZZING.md)).
 - **Circle's refusal.** No intent the policy did not register, and no
   signature that is not the account's, was put to Circle's API: the CLI
   signs no such intent. That the account's "no" stops a transfer is shown
@@ -670,9 +834,11 @@ Gateway mints on the destination before it burns here].
   `gateway_transfers_under_a_mandate`].
 - **EURC, forwarding by Circle, and Sepolia**, where no decoder is
   deployed.
-- **Circle's timing beyond this one transfer:** the deposit counted after
-  about 17 minutes, the attestation within about 16 seconds of the
-  registration.
+- **Circle's timing beyond these five transfers on one day:** a deposit
+  counted after about 17 minutes on Base Sepolia and within seconds on Arc
+  testnet, an attestation within about 17 seconds of a registration on
+  Base Sepolia and 3 on Arc testnet, a burn on the source seconds after a
+  mint on Arc testnet and about 20 minutes after one on Base Sepolia.
 
 ## Could be added
 
@@ -698,8 +864,8 @@ Circle Contracts and Circle Mint.
 ## What this page does not show
 
 - **No mainnet and no audit.** Every address above is on a test network.
-- **One run of each, three of CCTP into Arc.** The transactions are single
-  runs with small amounts.
+- **One run of each, three of CCTP into Arc, five of Gateway.** The
+  transactions are single runs with small amounts.
 - **Circle's side is read, not tested by us beyond what is stated.** Where
   a row cites Circle's documentation, the claim is theirs [I] until a run
   here confirms it.

@@ -1710,7 +1710,7 @@ that intent [V the live transfer from Base Sepolia into Arc testnet of
 2026-12-19: Circle's attestation, the mint and Circle's burn of the
 registered spec]. What Circle does with the account's answer, and that
 run, are on
-[`CIRCLE.md`](CIRCLE.md#gateway-from-base-sepolia-into-arc-testnet-2026-12-19).
+[`CIRCLE.md`](CIRCLE.md#gateway-both-ways-between-base-sepolia-and-arc-testnet-2026-12-19).
 
 **State.** None: no storage, no upgrade path, no `delegatecall`, no
 `selfdestruct`. Immutables: `venue` (the wallet, which is also `spender()`:
