@@ -9,6 +9,7 @@ import {P256Signer} from "../src/P256Signer.sol";
 import {AgentPolicy} from "../src/AgentPolicy.sol";
 import {IShapeJudge, SHAPE_BATCH, SHAPE_WALLET} from "../src/judges/IShapeJudge.sol";
 import {ShapedMandate} from "./ShapedMandate.sol";
+import {PayeesFor} from "./PayeesFor.sol";
 import {PolicyInstall} from "../src/policy/PolicyInstall.sol";
 import {ORDER_REGISTER, X402_AUTHORIZE, X402_RECLAIM} from "../src/policy/PolicyRules.sol";
 import {TokenLimit} from "../src/policy/PolicyStorage.sol";
@@ -529,11 +530,7 @@ contract AgentPermissionTest is Test {
         view
         returns (bytes memory)
     {
-        return abi.encodePacked(
-            bytes2(0),
-            address(policy),
-            ShapedMandate.shaped(abi.encode(targets, selectors, MAX_VALUE, BUDGET, expiry, caps, uint48(0)), address(shapesJudge))
-        );
+        return abi.encodePacked(bytes2(0), address(policy), ShapedMandate.shaped(_params(targets, selectors, caps), address(shapesJudge)));
     }
 
     function _policyEntry(address[] memory targets, bytes4[] memory selectors, AgentPolicy.TokenCap[] memory caps)
@@ -541,9 +538,20 @@ contract AgentPermissionTest is Test {
         view
         returns (bytes memory)
     {
-        return abi.encodePacked(
-            bytes2(0), address(policy), abi.encode(targets, selectors, MAX_VALUE, BUDGET, expiry, caps, uint48(0))
-        );
+        return abi.encodePacked(bytes2(0), address(policy), _params(targets, selectors, caps));
+    }
+
+    /// The seven-word form, or the eight-word one where a token needs a
+    /// payee list: since #514 a token the agent transfers, or pays x402 in,
+    /// has one, and the test mandates give it `_testPayees`.
+    function _params(address[] memory targets, bytes4[] memory selectors, AgentPolicy.TokenCap[] memory caps)
+        internal
+        view
+        returns (bytes memory)
+    {
+        AgentPolicy.TokenPayees[] memory lists = PayeesFor.reached(targets, selectors, caps);
+        if (lists.length == 0) return abi.encode(targets, selectors, MAX_VALUE, BUDGET, expiry, caps, uint48(0));
+        return abi.encode(targets, selectors, MAX_VALUE, BUDGET, expiry, caps, uint48(0), lists);
     }
 
     /// The agent's mandate with a given signer key: increment the counter,
@@ -1243,6 +1251,7 @@ contract AgentPermissionTest is Test {
         f.tokens[0] = AgentPolicy.TokenCap(address(token), 1e30, 1e30, bytes32(0));
         (f.maxValuePerOp, f.budget, f.validUntil) = (maxValue, budget, expiry);
         f.face = AgentPolicy.NativeFace(face, decimals);
+        f.payees = PayeesFor.reached(f.targets, f.selectors, f.tokens);
         bytes memory params = abi.encode(f);
         // drop the struct's own offset word
         assembly ("memory-safe") {
@@ -1284,7 +1293,7 @@ contract AgentPermissionTest is Test {
     /// The same mandate without a face: the transfer charges the token's limit
     /// only, and the native budget the gas only.
     function test_face_withoutOneTheTokenIsNotNative() public {
-        // the seven-word form: the same limits, no face
+        // the eight-word form: the same limits and payees, no face
         bytes memory data;
         address[] memory targets = new address[](1);
         bytes4[] memory selectors = new bytes4[](1);
@@ -1293,7 +1302,7 @@ contract AgentPermissionTest is Test {
         caps[0] = AgentPolicy.TokenCap(address(token), 1e30, 1e30, bytes32(0));
         data = abi.encodePacked(
             bytes32(PermissionId.unwrap(FACE_ID)),
-            abi.encode(targets, selectors, uint128(0.1 ether), uint128(0.15 ether), expiry, caps, uint48(0))
+            abi.encode(targets, selectors, uint128(0.1 ether), uint128(0.15 ether), expiry, caps, uint48(0), PayeesFor.reached(targets, selectors, caps))
         );
         this.installFor(data);
         assertTrue(_verdictOf(FACE_ID, _faceTransfer(1e5 + 1)) != 1, "no cap on it but the token's");
@@ -1317,7 +1326,7 @@ contract AgentPermissionTest is Test {
         this.installFor(
             abi.encodePacked(
                 bytes32(PermissionId.unwrap(FACE_ID)),
-                abi.encode(targets, selectors, uint128(0.1 ether), uint128(0.15 ether), expiry, caps, uint48(0))
+                abi.encode(targets, selectors, uint128(0.1 ether), uint128(0.15 ether), expiry, caps, uint48(0), PayeesFor.reached(targets, selectors, caps))
             )
         );
         (address face, uint8 decimals) = policy.nativeFace(acct, bytes32(PermissionId.unwrap(FACE_ID)));
@@ -1597,9 +1606,7 @@ contract AgentPermissionTest is Test {
         bytes4[] memory selectors = new bytes4[](2);
         (targets[0], selectors[0]) = (address(counter), Counter.increment.selector);
         (targets[1], selectors[1]) = (address(token), MockToken.transfer.selector);
-        bytes memory data = abi.encodePacked(
-            bytes32(bytes4(0x6d656173)), abi.encode(targets, selectors, MAX_VALUE, BUDGET, expiry, _tokenCaps(), uint48(0))
-        );
+        bytes memory data = abi.encodePacked(bytes32(bytes4(0x6d656173)), _params(targets, selectors, _tokenCaps()));
         vm.cool(address(policy));
         vm.prank(acct);
         uint256 before = gasleft();
@@ -3284,9 +3291,7 @@ contract AgentPermissionTest is Test {
         caps[0] = AgentPolicy.TokenCap(address(usdc), 1e6, 2_500_000, usdc.DOMAIN_SEPARATOR());
         caps[1] = AgentPolicy.TokenCap(address(token), 1e6, 2_500_000, bytes32(0)); // limits, but no x402
         bytes[] memory entries = new bytes[](2);
-        entries[0] = abi.encodePacked(
-            bytes2(0), address(policy), abi.encode(targets, selectors, MAX_VALUE, BUDGET, expiry, caps, uint48(0))
-        );
+        entries[0] = _policyEntry(targets, selectors, caps);
         entries[1] = abi.encodePacked(bytes2(0), address(signer), abi.encode(agentX, agentY));
         ValidationId vId = ValidatorLib.permissionToIdentifier(PAY_ID);
         Execution[] memory batch = new Execution[](2);
@@ -3619,11 +3624,7 @@ contract AgentPermissionTest is Test {
         AgentPolicy.TokenCap[] memory caps = new AgentPolicy.TokenCap[](1);
         caps[0] = AgentPolicy.TokenCap(address(usdc), 1e6, 2_500_000, usdc.DOMAIN_SEPARATOR());
         bytes[] memory entries = new bytes[](2);
-        entries[0] = abi.encodePacked(
-            bytes2(0),
-            address(policy),
-            ShapedMandate.shaped(abi.encode(targets, selectors, MAX_VALUE, BUDGET, expiry, caps, uint48(0)), address(shapesJudge))
-        );
+        entries[0] = _shapedEntry(targets, selectors, caps);
         entries[1] = abi.encodePacked(bytes2(0), address(signer), abi.encode(agentX, agentY));
         ValidationId vId = ValidatorLib.permissionToIdentifier(both);
         Execution[] memory batch = new Execution[](2);
@@ -3886,7 +3887,8 @@ contract AgentPermissionTest is Test {
             lists[0] = _list(address(token), PAYEE, address(0));
             params = abi.encode(targets, selectors, MAX_VALUE, BUDGET, expiry, _tokenCaps(), uint48(0), lists);
         } else {
-            params = abi.encode(targets, selectors, MAX_VALUE, BUDGET, expiry, _tokenCaps(), uint48(0));
+            // no list: refused at install since #514, so the test's list of payees
+            params = abi.encode(targets, selectors, MAX_VALUE, BUDGET, expiry, _tokenCaps(), uint48(0), PayeesFor.reached(targets, selectors, _tokenCaps()));
         }
         bytes[] memory entries = new bytes[](2);
         entries[0] = abi.encodePacked(bytes2(0), address(policy), ShapedMandate.shaped(params, address(shapesJudge)));
@@ -3965,16 +3967,11 @@ contract AgentPermissionTest is Test {
         _expectRefused(_pull(third, PAYEE, TOKEN_MAX + 1));
         _expectRefused(_pullViaSafe(safe, third, PAYEE, TOKEN_MAX + 1));
 
-        // the recipient: a listed payee only, where the token has a list
-        if (listed) {
-            _expectRefused(_pull(third, STRANGER, 1 ether));
-            _expectRefused(_pullViaSafe(safe, third, STRANGER, 1 ether));
-            assertEq(token.balanceOf(STRANGER), 0);
-        } else {
-            _send(_pull(third, STRANGER, 1 ether));
-            _send(_pullViaSafe(safe, third, STRANGER, 1 ether));
-            assertEq(token.balanceOf(STRANGER), 2 ether);
-        }
+        // the recipient: a listed payee only. Every token the agent transfers has a
+        // list since #514, the test's own where the case says "unlisted"
+        _expectRefused(_pull(third, STRANGER, 1 ether));
+        _expectRefused(_pullViaSafe(safe, third, STRANGER, 1 ether));
+        assertEq(token.balanceOf(STRANGER), 0);
     }
 
     /// A token reads the low 160 bits of an address word. The same word must
@@ -4008,7 +4005,10 @@ contract AgentPermissionTest is Test {
         (targets[2], selectors[2]) = (address(token), fn);
         AgentPolicy.TokenCap[] memory caps = new AgentPolicy.TokenCap[](1);
         caps[0] = usdcCap;
-        policy.onInstall(abi.encodePacked(id, abi.encode(targets, selectors, MAX_VALUE, BUDGET, expiry, caps, uint48(0))));
+        // usdc pays x402 and is transferred: a payee list (#514)
+        AgentPolicy.TokenPayees[] memory lists = new AgentPolicy.TokenPayees[](1);
+        lists[0] = _list(address(usdc), PAYEE, address(0));
+        policy.onInstall(abi.encodePacked(id, abi.encode(targets, selectors, MAX_VALUE, BUDGET, expiry, caps, uint48(0), lists)));
     }
 
     function test_token_otherFunctionsOfACappedTokenAreRefusedAtInstall() public {
@@ -4019,14 +4019,18 @@ contract AgentPermissionTest is Test {
             (targets[3], selectors[3]) = (address(token), careless[k]);
             AgentPolicy.TokenCap[] memory caps = _payeeCaps();
             bytes32 id = bytes32((uint256(0x30) + k) << 224);
-            // capped, with a payee list on it
-            AgentPolicy.TokenPayees[] memory lists = new AgentPolicy.TokenPayees[](1);
+            // capped, with a payee list on it (and on usdc, which pays x402: #514)
+            AgentPolicy.TokenPayees[] memory lists = new AgentPolicy.TokenPayees[](2);
             lists[0] = _list(address(token), PAYEE, address(0));
+            lists[1] = _list(address(usdc), PAYEE, address(0));
             bytes memory data =
                 abi.encodePacked(id, abi.encode(targets, selectors, MAX_VALUE, BUDGET, expiry, caps, uint48(0), lists));
             vm.expectRevert(AgentPolicy.InvalidConfig.selector);
             policy.onInstall(data);
-            // capped, the list on the other token
+            // capped, the list on the other token only (refused for the open list as well, #514)
+            assembly ("memory-safe") {
+                mstore(lists, 1)
+            }
             lists[0] = _list(address(usdc), PAYEE, address(0));
             data = abi.encodePacked(id, abi.encode(targets, selectors, MAX_VALUE, BUDGET, expiry, caps, uint48(0), lists));
             vm.expectRevert(AgentPolicy.InvalidConfig.selector);
@@ -4077,28 +4081,87 @@ contract AgentPermissionTest is Test {
         assertFalse(policy.payeeAllowed(acct, id, address(usdc), PAYEE_2));
         assertFalse(policy.payeeAllowed(acct, id, address(token), STRANGER));
         assertTrue(policy.tokenLimit(acct, id, address(token)).payeesOnly);
-        // the first permission has no list for its token: anyone, as before
+        // the first permission transfers its token, so it has a list too:
+        // no mandate pays anyone (#514)
         bytes32 agentId = bytes32(PermissionId.unwrap(AGENT_ID));
-        assertTrue(policy.payeeAllowed(acct, agentId, address(token), STRANGER));
-        assertFalse(policy.tokenLimit(acct, agentId, address(token)).payeesOnly);
+        assertFalse(policy.payeeAllowed(acct, agentId, address(token), STRANGER));
+        assertTrue(policy.tokenLimit(acct, agentId, address(token)).payeesOnly);
     }
 
-    /// A mandate installed without lists is encoded as before lists existed,
-    /// and a reinstall without them forgets the old ones.
+    /// A reinstall forgets the old lists. One without lists, the seven-word
+    /// form, is refused for a mandate that transfers its tokens (#514); one
+    /// with other lists holds those only.
     function test_payees_reinstallWithoutListsForgetsThem() public {
         usdc = new MockUSDC();
         bytes32 id = bytes32(uint256(1) << 224);
-        AgentPolicy.TokenPayees[] memory lists = new AgentPolicy.TokenPayees[](1);
+        AgentPolicy.TokenPayees[] memory lists = new AgentPolicy.TokenPayees[](2);
         lists[0] = _list(address(token), PAYEE, address(0));
+        lists[1] = _list(address(usdc), PAYEE, address(0));
         policy.onInstall(abi.encodePacked(id, _payeeParams(lists)));
         assertFalse(policy.payeeAllowed(address(this), id, address(token), STRANGER));
         policy.onUninstall(abi.encodePacked(id));
         (address[] memory targets, bytes4[] memory selectors) = _payeeTargets();
-        policy.onInstall(
-            abi.encodePacked(id, abi.encode(targets, selectors, MAX_VALUE, BUDGET, expiry, _payeeCaps(), uint48(0)))
-        );
-        assertTrue(policy.payeeAllowed(address(this), id, address(token), STRANGER));
+        bytes memory open = abi.encodePacked(id, abi.encode(targets, selectors, MAX_VALUE, BUDGET, expiry, _payeeCaps(), uint48(0)));
+        vm.expectRevert(AgentPolicy.InvalidConfig.selector);
+        policy.onInstall(open);
+        lists[0] = _list(address(token), PAYEE_2, address(0));
+        policy.onInstall(abi.encodePacked(id, _payeeParams(lists)));
+        assertFalse(policy.payeeAllowed(address(this), id, address(token), PAYEE), "the old list is forgotten");
+        assertTrue(policy.payeeAllowed(address(this), id, address(token), PAYEE_2));
         assertTrue(policy.tokenLimit(address(this), id, address(token)).set);
+    }
+
+    /// No mandate says "pay anyone" (#514). A token without a payee list
+    /// beside its `transfer`, its `transferFrom`, or x402 in it, is refused
+    /// at install, in the shortest form and a longer one alike: the agent
+    /// would pick who is paid. With a list it installs; and without one where
+    /// the agent names no recipient, `"none"`: beside its `approve` alone,
+    /// which the agent withdraws in the operation that gives it, or with no
+    /// entry on it at all, a venue's token.
+    function test_payees_anOpenListIsRefusedAtInstall() public {
+        usdc = new MockUSDC();
+        // 0: transfer, 1: transferFrom, 2: x402, 3: approve alone, 4: nothing on the token
+        for (uint256 k; k < 5; k++) {
+            bytes32 id = bytes32((uint256(0x40) + k) << 224);
+            (bytes memory seven, bytes memory ten, bytes memory withList) = _openForms(k);
+            if (k < 3) {
+                vm.expectRevert(AgentPolicy.InvalidConfig.selector);
+                policy.onInstall(abi.encodePacked(id, seven));
+                vm.expectRevert(AgentPolicy.InvalidConfig.selector);
+                policy.onInstall(abi.encodePacked(id, ten));
+                policy.onInstall(abi.encodePacked(id, withList));
+                assertTrue(policy.tokenLimit(address(this), id, address(token)).payeesOnly, "with a list");
+                assertFalse(policy.payeeAllowed(address(this), id, address(token), STRANGER));
+            } else {
+                policy.onInstall(abi.encodePacked(id, seven));
+                assertFalse(policy.tokenLimit(address(this), id, address(token)).payeesOnly, "none: no list");
+                policy.onUninstall(abi.encodePacked(id));
+                policy.onInstall(abi.encodePacked(id, ten));
+            }
+        }
+    }
+
+    /// The mandate of case `k` of `test_payees_anOpenListIsRefusedAtInstall`:
+    /// its token without a list in the seven-word form and in the ten-word
+    /// one, and with a list in the eight-word one.
+    function _openForms(uint256 k) internal view returns (bytes memory seven, bytes memory ten, bytes memory withList) {
+        address[] memory targets = new address[](2);
+        bytes4[] memory selectors = new bytes4[](2);
+        (targets[0], selectors[0]) = (address(counter), Counter.increment.selector);
+        if (k == 0) (targets[1], selectors[1]) = (address(token), MockToken.transfer.selector);
+        if (k == 1) (targets[1], selectors[1]) = (address(token), MockToken.transferFrom.selector);
+        if (k == 2) (targets[1], selectors[1]) = (address(policy), AgentPolicy.x402Authorize.selector);
+        if (k == 3) (targets[1], selectors[1]) = (address(token), MockToken.approve.selector);
+        if (k == 4) (targets[1], selectors[1]) = (address(counter), bytes4(0));
+        AgentPolicy.TokenCap[] memory caps = new AgentPolicy.TokenCap[](1);
+        caps[0] = AgentPolicy.TokenCap(address(token), TOKEN_MAX, TOKEN_BUDGET, k == 2 ? usdc.DOMAIN_SEPARATOR() : bytes32(0));
+        seven = abi.encode(targets, selectors, MAX_VALUE, BUDGET, expiry, caps, uint48(0));
+        ten = abi.encode(
+            targets, selectors, MAX_VALUE, BUDGET, expiry, caps, uint48(0), new AgentPolicy.TokenPayees[](0), uint32(1 days), new AgentPolicy.Venue[](0)
+        );
+        AgentPolicy.TokenPayees[] memory listed = new AgentPolicy.TokenPayees[](1);
+        listed[0] = _list(address(token), PAYEE, address(0));
+        withList = abi.encode(targets, selectors, MAX_VALUE, BUDGET, expiry, caps, uint48(0), listed);
     }
 
     function _refusedInstall(bytes32 id, AgentPolicy.TokenPayees[] memory lists) internal {

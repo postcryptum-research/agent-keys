@@ -170,6 +170,11 @@ contract TotalsTest is Test {
         (m.maxValuePerOp, m.budget, m.validUntil, m.period) = (CAP, BUDGET, UNTIL, DAY);
         m.tokens = new AgentPolicy.TokenCap[](1);
         m.tokens[0] = AgentPolicy.TokenCap(TOKEN, TOKEN_CAP, TOKEN_BUDGET, DOMAIN);
+        // the agent transfers the token: it is paid to a list (#514)
+        m.payees = new AgentPolicy.TokenPayees[](1);
+        m.payees[0].token = TOKEN;
+        m.payees[0].payees = new address[](1);
+        m.payees[0].payees[0] = PAYEE;
         m.ids = new AgentPolicy.IdCap[](1);
         m.ids[0] = AgentPolicy.IdCap(IDS, ID, ID_CAP, ID_BUDGET);
         m.venues = new AgentPolicy.Venue[](1);
@@ -179,6 +184,17 @@ contract TotalsTest is Test {
         m.tokenTotals[0] = AgentPolicy.TokenTotal(TOKEN, TOKEN_TOTAL);
         m.idTotals = new AgentPolicy.IdTotal[](1);
         m.idTotals[0] = AgentPolicy.IdTotal(IDS, ID, ID_TOTAL);
+    }
+
+    /// `_mandate` with its token paid to nobody (#514): no transfer of it and
+    /// no x402 in it, so no payee list, and a venue may sell it and a spender
+    /// it approves may take it, as a venue's mandate has it.
+    function _paidToNobody(AgentPolicy p) internal view returns (Mandate memory m) {
+        m = _mandate(p);
+        m.payees = new AgentPolicy.TokenPayees[](0);
+        m.tokens[0].domainSeparator = bytes32(0);
+        (m.targets[1], m.selectors[1]) = (COUNTER, bytes4(0xd09de08a));
+        (m.targets[4], m.selectors[4]) = (address(p), AgentPolicy.x402Reclaim.selector);
     }
 
     /// `abi.encode` of a struct is an offset word and then its parameters
@@ -567,7 +583,7 @@ contract TotalsTest is Test {
 
     /// An allowance granted (and withdrawn) is charged as a transfer is: to the total too.
     function test_anAllowanceIsChargedToTheTotal() public {
-        Mandate memory m = _mandate(first);
+        Mandate memory m = _paidToNobody(first);
         m.tokenTotals[0].total = TOKEN_BUDGET;
         _install(first, NEW, _as21(m));
         assertTrue(_accepts(first, NEW, _allowance(W, TOKEN_CAP)));
@@ -685,7 +701,7 @@ contract TotalsTest is Test {
 
     /// A venue's order is charged to the token's total, and stays charged.
     function test_anOrderIsChargedToTheTotal() public {
-        Mandate memory m = _mandate(first);
+        Mandate memory m = _paidToNobody(first);
         m.tokenTotals[0].total = TOKEN_BUDGET;
         _install(first, NEW, _as21(m));
         assertTrue(_accepts(first, NEW, _order(first, W, TOKEN_CAP, keccak256("order 1"))));
@@ -697,7 +713,7 @@ contract TotalsTest is Test {
 
     /// A call a decoder prices is charged as an order is.
     function test_aCallADecoderPricesIsChargedToTheTotal() public {
-        Mandate memory m = _mandate(first);
+        Mandate memory m = _paidToNobody(first);
         m.tokenTotals[0].total = TOKEN_BUDGET;
         _install(first, NEW, _as21(m));
         assertTrue(_accepts(first, NEW, _pricedCall(first, W, TOKEN_CAP)));

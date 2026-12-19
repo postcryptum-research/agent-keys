@@ -112,15 +112,18 @@ is trusted.
    an option they pass over `[V x402_pays_the_option_chosen_with_the_request_asked]`.
    The destination is chosen by the owner's key, never by the agent's
    machine; the cost is an owner's step before a new seller's first
-   payment. **Not fully met:** the policy's install form still takes a
-   token without a list beside its transfer, which the CLI and the phone
-   refuse, so a mandate installed open before #514 keeps working until it
-   is rotated, bounded by `maxPerOp`, the budget and the total, and ends
-   with a revoke. `permission show` names such a token as `OPEN` with the
-   two ways to close it, `permission review --close-payees` and
-   `--add-payee` `[V a_review_narrows_a_mandate_to_what_the_agent_did]`.
-   And an ERC-6909 id has no payee list in the policy: the agent names the
-   receiver of an id it may transfer, which the phone states in bold.
+   payment. The policy holds the grammar too: its install refuses a token
+   without a list beside a `transfer` or `transferFrom` of it or x402 in
+   it, in every form, so a hand-built mandate cannot say it either `[V
+   PolicyInstall.sol, onInstall; test_payees_anOpenListIsRefusedAtInstall]`.
+   **Not fully met:** a mandate installed open on an instance from before
+   that rule keeps working until it is rotated, bounded by `maxPerOp`, the
+   budget and the total, and ends with a revoke. `permission show` names
+   such a token as `OPEN` with the two ways to close it, `permission review
+   --close-payees` and `--add-payee` `[V
+   a_review_narrows_a_mandate_to_what_the_agent_did]`. And an ERC-6909 id
+   has no payee list in the policy: the agent names the receiver of an id
+   it may transfer, which the phone states in bold.
 2. **Completeness: every spend path runs through the policy.** The paths an
    account's value can leave by, and where each is held: a native transfer or
    a call, by the allow-list, the value cap and the budget; an ERC-20 or

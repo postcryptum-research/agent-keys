@@ -217,7 +217,7 @@ contract BudgetProof {
         vm.deal(address(acct), 10 ether);
         // One mandate: plain native transfers to PAYEE (value capped per op
         // and by the budget), token transfers (amount capped per op and by
-        // the token budget), a Safe's transactions and its multiSend.
+        // the token budget, to PAYEE and SPENDER), a Safe's transactions and its multiSend.
         address[] memory targets = new address[](5);
         bytes4[] memory selectors = new bytes4[](5);
         (targets[0], selectors[0]) = (PAYEE, bytes4(0)); // plain value transfer
@@ -227,7 +227,12 @@ contract BudgetProof {
         (targets[4], selectors[4]) = (token, APPROVE);
         AgentPolicy.TokenCap[] memory tokens = new AgentPolicy.TokenCap[](1);
         tokens[0] = AgentPolicy.TokenCap(token, A_MAX, A_BUDGET, bytes32(0));
-        mandate = abi.encode(targets, selectors, MAX_VALUE, BUDGET, UNTIL, tokens, uint48(0));
+        // a token the agent transfers is paid to a list (#514): the payee and the spender
+        address[] memory listed = new address[](2);
+        (listed[0], listed[1]) = (PAYEE, SPENDER);
+        AgentPolicy.TokenPayees[] memory payees = new AgentPolicy.TokenPayees[](1);
+        payees[0] = AgentPolicy.TokenPayees(token, listed);
+        mandate = abi.encode(targets, selectors, MAX_VALUE, BUDGET, UNTIL, tokens, uint48(0), payees);
         judge = address(new SafeShapes());
         acct.install(policy, abi.encodePacked(ID, ShapedMandate.shaped(mandate, judge)));
     }

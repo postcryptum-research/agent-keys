@@ -303,7 +303,13 @@ or a registered order, whose decoder the mandate pins. An empty list is no
 encoding of it: the policy refuses one, and a token with a list cannot be
 sold at a venue. `a_token_paid_to_nobody_is_moved_by_no_call_of_the_agents`
 installs one and has the agent's transfer of it and its x402 registration
-refused by the policy `[V anvil_cli]`.
+refused by the policy `[V anvil_cli]`. The policy refuses the open form
+itself as well: its install takes no token without a list beside a
+`transfer` or `transferFrom` of it or x402 in it, so a mandate built by
+hand, past the CLI and the phone, cannot say "pay anyone" either `[V
+PolicyInstall.sol; test_payees_anOpenListIsRefusedAtInstall]`. An instance
+deployed before that rule still installs one; `docs/DEPLOYMENTS.md` says
+which.
 
 **`"anyone"` and a token without `payees` are refused** for a new install
 and a rotation (`permission add`, `rotate`, the account's first

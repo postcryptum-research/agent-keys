@@ -174,6 +174,11 @@ contract CarryOverTest is Test {
         (m.maxValuePerOp, m.budget, m.validUntil, m.period) = (CAP, budget, UNTIL, period);
         m.tokens = new AgentPolicy.TokenCap[](1);
         m.tokens[0] = AgentPolicy.TokenCap(TOKEN, TOKEN_CAP, TOKEN_BUDGET, bytes32(0));
+        // the agent transfers the token: it is paid to a list (#514)
+        m.payees = new AgentPolicy.TokenPayees[](1);
+        m.payees[0].token = TOKEN;
+        m.payees[0].payees = new address[](1);
+        m.payees[0].payees[0] = PAYEE;
         m.ids = new AgentPolicy.IdCap[](1);
         m.ids[0] = AgentPolicy.IdCap(IDS, ID, ID_CAP, ID_BUDGET);
     }

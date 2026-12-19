@@ -253,6 +253,13 @@ contract PolicyInstall {
         }
         // The payee lists of the eight- and ten-word forms
         _installPayees(m, data[32:]);
+        // x402 pays the seller the server names: a token without a payee list
+        // would pay whoever the agent's server picks. Its sellers are listed (#514)
+        for (uint256 i; i < tokens.length; i++) {
+            if (tokens[i].domainSeparator != 0 && !PolicyRules.token(msg.sender, m, tokens[i].token).payeesOnly) {
+                revert InvalidConfig();
+            }
+        }
         // The period and venues of the ten-word form; no period otherwise
         c.period = _installTrading(m, data[32:], targets);
         // The id limits of the eleven-word form
@@ -276,6 +283,16 @@ contract PolicyInstall {
             // An ERC-777 operator grant stands until `revokeOperator`, which
             // this policy does not pair with it: no mandate lists it
             if (selectors[i] == AUTHORIZE_OPERATOR) revert InvalidConfig();
+            // `transfer` and `transferFrom` name their recipient: on a token
+            // without a payee list the agent would pick who is paid. No
+            // mandate says "pay anyone" (#514): a token is paid to a list, or
+            // to nobody, with neither of the two on its allow-list. Its
+            // `approve` may stay: the agent withdraws an allowance in the
+            // operation that gives it
+            if (
+                (selectors[i] == ERC20_TRANSFER || selectors[i] == ERC20_TRANSFER_FROM)
+                    && !PolicyRules.token(msg.sender, m, targets[i]).payeesOnly
+            ) revert InvalidConfig();
         }
         // The counters from the predecessor's, once the limits they are cut to are written
         if (before.policy != address(0)) _carryOver(c, m, before, tokens, data[32:]);

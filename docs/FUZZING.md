@@ -19,8 +19,8 @@ budget, one past it), with a share of damaged ones.
 | `testFuzz_model_arbitraryCallDataIsRefused` | bytes that are no `execute` call are never let through |
 | `testFuzz_model_arbitraryExecuteBodyStaysWithinLimits` | an `execute` with arbitrary bytes behind it moves no counter past one operation's limits |
 | `testFuzz_differential_sourceAgainstTheDeployedInstance` | the policy in the source and the runtime code deployed to Base Sepolia on 2026-11-27 agree on every decision, every returned validation word and every view, 40 operations per seed, across uninstall and reinstall; here the operations also go through a Safe, MultiSend batches and x402 registrations. Between operations the account asks for a registered authorization back (`x402Reclaim`), as registered or with one field changed, after time has moved or the token has come to say the nonce was used: both answer alike, and as the rule says on its own (only what is registered, past its `validBefore` and not settled comes back, once, and the token's counter falls by exactly its value) |
-| `testFuzz_differential_mandatesFromTheSeed` | both install or both refuse a mandate built from the seed (it draws from everything install must refuse), and what is then readable of it is the same |
-| `testFuzz_differential_arbitraryCallData`, `…arbitraryInstallData` | the same answer from both for arbitrary bytes |
+| `testFuzz_differential_mandatesFromTheSeed` | both install or both refuse a mandate built from the seed (it draws from everything install must refuse), and what is then readable of it is the same; but for an open payee list, which the source refuses and the instance installs since #514, the one difference held as such |
+| `testFuzz_differential_arbitraryCallData`, `…arbitraryInstallData` | the same answer from both for arbitrary bytes, the open payee list aside as above |
 | `testFuzz_totals_modelAcrossPeriods` | a total over the mandate's life (#470): sixty operations per seed over a few periods; the policy and the model decide and count alike, a total's count never passes the total, and for a total installed with the mandate it is never below what the current period's budget counts, so no charge path misses one of the two |
 | `testFuzz_totals_x402AndReclaims` | the same with x402 registrations among the legs and reclaims in between, now and then after the period turned: a reclaim gives the total back exactly the registration's value. The count of the total stays at or above the period's through reclaims: a reclaim lowers the period's count only when the registration was charged in that period, and the total's by the same value; one charged in an earlier period lowers the total's alone, by what that earlier period added to it and the current period's count never held |
 
@@ -100,6 +100,35 @@ from validation, all eight fail [V 2026-12-01].
   the whole path through them end to end, on examples.
 - A generator finds what it can reach. These reach the limits by aiming at
   them; a rule nobody aimed at may go unvisited.
+
+### No open payee list at install (#514)
+
+`PolicyInstall` refuses a token without a payee list beside a `transfer`
+or `transferFrom` of it on the allow-list, or with x402 in it (a domain
+separator), in every install form; a token without a list where the agent
+names no recipient, `"none"`, installs. `test_payees_anOpenListIsRefusedAtInstall`
+(`AgentPermission.t.sol`) holds the five cases in the seven- and ten-word
+forms, and the differential tests above hold the difference from the
+deployed instance, which installs the open form, as the only one: a
+mandate the instance installs and the source refuses must hold an open
+list (`openListOf` decodes it). Since every token the agent transfers or
+pays x402 in now has a list, the test mandates give them one
+(`contracts/test/PayeesFor.sol`); a venue's token in `TradingFuzz.t.sol`
+is paid to nobody, its transfers off the allow-list and refused, so what
+leaves in a period is the venue's fills. The CLI's test of a mandate
+installed open puts the instances' install code of 2026-12-18 at the
+policy's install address for that one install
+(`policyInstallBefore514Code` in the fixtures). Each rule was broken once,
+alone, on 2026-12-19 (UTC), and tests failed each time [V]:
+
+| The rule, broken | Where | Caught by |
+|---|---|---|
+| a `transfer` or `transferFrom` of a token without a list installed | `PolicyInstall.sol`, `onInstall` | `test_payees_anOpenListIsRefusedAtInstall`, `testFuzz_differential_mandatesFromTheSeed`, `test_probe_headWordCannotDropTheLists` |
+| x402 in a token without a list installed | `PolicyInstall.sol`, `onInstall` | `test_payees_anOpenListIsRefusedAtInstall`, `testFuzz_differential_mandatesFromTheSeed` |
+
+The phone's review against the policy's install now refuses more than the
+policy for one reason only, as before #514
+([below](#the-phones-review-against-the-policys-install)).
 
 ### Carried counts at a rotation (#287)
 
@@ -1230,7 +1259,7 @@ same bytes; Kernel's `installValidations` is not run here.
   the runs of 2026-12-19]; a venue it does not reach, since the local
   chain has none. Since #514 a token without a payee list beside a
   transfer of it or x402 in it gets a list seven times in eight, from a
-  seed of its own: the review refuses the open list, and without the
+  seed of its own: both sides refuse the open list, and without the
   steer the share shown and installed fell to 33 of 400. The twelve-word form comes from a seed of its own, one
   mandate in six: a Safe's transaction, perhaps its batch, and the shape
   judge mostly as pinned, now and then the form without a judge, a judge
@@ -1240,14 +1269,13 @@ same bytes; Kernel's `installValidations` is not run here.
   reads the eleven-word form's last word and its array by hand, so one
   such mandate in six is damaged there: the word replaced by another
   array's offset, or the count of limits one more or one less.
-- The review refuses a mandate the policy installs for two reasons only:
+- The review refuses a mandate the policy installs for one reason only:
   bytes the policy decodes although they are not the one encoding of
-  their values, and an open payee list, a token without a list beside a
-  `transfer` or `transferFrom` of it or x402 in it, which the policy still
-  installs for the mandates installed so before #514 and the review
-  refuses since (7 of the 15 such mandates in a run of 400, 24 of 53 in
-  one of 2,000). Any other reason fails the test, so a review that
-  refuses too much is caught as well.
+  their values. An open payee list, a token without a list beside a
+  `transfer` or `transferFrom` of it or x402 in it, both refuse since the
+  policy's install rule of #514; between item 1 of #514 and that rule the
+  policy installed it and the review refused it. Any other reason fails
+  the test, so a review that refuses too much is caught as well.
 - The generator reaches all three outcomes, or the test fails: at least a
   seventh shown and installed, a fifth refused by both, one in a hundred
   installed and not shown. The first floor guards the generator and not

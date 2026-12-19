@@ -91,6 +91,14 @@ next release is prepared, from
   beside a `transfer` or `transferFrom` of it or x402 in it, and shows a
   token without a list as "none — paid to nobody" (core 0.3.19, apps
   0.4.17).
+- `contracts`: `PolicyInstall`, the install code of `AgentPolicy`, refuses
+  a token without a payee list beside a `transfer` or `transferFrom` of it
+  on the allow-list or with x402 in it (`InvalidConfig`), in every install
+  form (#514): a hand-built mandate cannot say "pay anyone" either. A
+  token paid to nobody, beside its `approve` alone or with no entry on it,
+  installs as before. A change of a deployed contract's source, which the
+  next redeploy carries: the instances on the test networks install such a
+  mandate until then, and one installed so keeps working until rotated.
 
 ## 0.1.0-pre.4, 2026-12-18
 

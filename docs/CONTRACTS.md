@@ -680,7 +680,15 @@ which refuses the operation all the same [I].
   only; an address word with bits above its 160 is refused
   (`test_payees_transferOnlyToAListedAddress`,
   `test_payees_dirtyAddressWordIsRefused`). A listed spender can move its
-  allowance wherever it likes.
+  allowance wherever it likes. No mandate says "pay anyone" (#514): install
+  refuses a token without a list beside a `transfer` or `transferFrom` of
+  it on the allow-list, or with a domain separator (x402 in it), in every
+  form. A token without a list where the agent names no recipient of it is
+  `"none"`, paid to nobody, and installs: beside its `approve` alone, which
+  the agent withdraws in the operation that gives it, or with no entry on
+  it, a venue's token (`test_payees_anOpenListIsRefusedAtInstall`). A
+  mandate installed open on an earlier instance keeps working there until
+  it is rotated; `permission show` names it.
 - *x402.* `x402Authorize` in an operation registers an EIP-3009
   authorization: the account's own call (not from a Safe), paying from the
   account, in a token with a limit and a domain separator, judged like a

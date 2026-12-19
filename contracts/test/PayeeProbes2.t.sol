@@ -263,7 +263,7 @@ contract PayeeProbes2 is PayeeProbes {
             );
             // the control: the same entry with a limit for that target
             bytes32 ok = bytes32((0xb000 + k) << 224);
-            this.installForProbe(abi.encodePacked(ok, abi.encode(targets, selectors, MAX_VALUE, BUDGET, expiry, capped, uint48(0))));
+            this.installForProbe(abi.encodePacked(ok, _params(targets, selectors, capped)));
             assertTrue(policy.isAllowed(address(this), ok, address(forbidden), metered[k]));
         }
     }
@@ -298,7 +298,7 @@ contract PayeeProbes2 is PayeeProbes {
         bytes4[] memory selectors = new bytes4[](2);
         (targets[0], selectors[0]) = (address(counter), Counter.increment.selector);
         (targets[1], selectors[1]) = (address(token), MockToken.transfer.selector);
-        policy.onInstall(abi.encodePacked(id, abi.encode(targets, selectors, MAX_VALUE, BUDGET, expiry, _tokenCaps(), uint48(0))));
+        policy.onInstall(abi.encodePacked(id, _params(targets, selectors, _tokenCaps())));
         assertTrue(policy.tokenLimit(address(this), id, address(token)).set);
         policy.onUninstall(abi.encodePacked(id));
         // the token has no limit now, and `mint` on it is an ordinary entry
@@ -314,7 +314,7 @@ contract PayeeProbes2 is PayeeProbes {
         // and with the limit back, the same entry is refused
         policy.onUninstall(abi.encodePacked(id));
         vm.expectRevert(AgentPolicy.InvalidConfig.selector);
-        policy.onInstall(abi.encodePacked(id, abi.encode(targets, selectors, MAX_VALUE, BUDGET, expiry, _tokenCaps(), uint48(0))));
+        policy.onInstall(abi.encodePacked(id, _params(targets, selectors, _tokenCaps())));
     }
 
     /// The slot the policy reads for `allowed[target][selector]` of the account's mandate.

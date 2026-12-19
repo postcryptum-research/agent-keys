@@ -162,6 +162,11 @@ contract GasBenchmarkTest is Test {
         (m.maxValuePerOp, m.budget, m.validUntil, m.period) = (1 ether, 1 ether, uint48(block.timestamp + 365 days), 1 days);
         m.tokens = new AgentPolicy.TokenCap[](1);
         m.tokens[0] = AgentPolicy.TokenCap(address(token), 100e6, 500e6, bytes32(0));
+        // the token is transferred: paid to a list (#514), the benchmark's payee
+        m.payees = new AgentPolicy.TokenPayees[](1);
+        m.payees[0].token = address(token);
+        m.payees[0].payees = new address[](1);
+        m.payees[0].payees[0] = address(0xB0B);
         bytes memory params;
         if (withTotals) {
             m.nativeTotal = 10 ether;
