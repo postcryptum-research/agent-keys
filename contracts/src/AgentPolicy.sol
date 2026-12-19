@@ -1677,12 +1677,13 @@ contract AgentPolicy is IPolicy {
     function _billedByAPaymaster(bytes32 m, PackedUserOperation calldata userOp) internal returns (bool) {
         bytes calldata field = userOp.paymasterAndData;
         if (field.length < 52) return false;
-        PaymasterPin storage pin = _store().paymasters[keccak256(abi.encode(m, address(bytes20(field[0:20]))))][msg.sender];
+        PaymasterPin storage pin =
+            _store().paymasters[keccak256(abi.encode(m, address(bytes20(field[0:20]))))][msg.sender];
         if (!pin.named) return false;
         if (pin.token == address(0)) return true;
         // the paymaster's verification and postOp gas limits beside the operation's three
-        uint256 cost = _maxGasCost(userOp)
-            + (uint256(uint128(bytes16(field[20:36]))) + uint128(bytes16(field[36:52]))) * uint128(uint256(userOp.gasFees));
+        uint256 cost = _maxGasCost(userOp) + (uint256(uint128(bytes16(field[20:36]))) + uint128(bytes16(field[36:52])))
+            * uint128(uint256(userOp.gasFees));
         uint256 bill = (cost * pin.price + 1e18 - 1) / 1e18;
         TokenLimit storage t = PolicyRules.token(msg.sender, m, pin.token);
         if (_movedThisOperation(pin.token, bill) > t.maxPerOp) return false;
@@ -1959,7 +1960,10 @@ contract AgentPolicy is IPolicy {
         // its low 160 bits, so anything above them is refused
         if (t.payeesOnly) {
             uint256 payee = uint256(bytes32(data[end - 96:end - 64]));
-            if (payee >> 160 != 0 || !_store().payees[PolicyRules.payeeKey(m, asset, address(uint160(payee)))][msg.sender]) {
+            if (
+                payee >> 160 != 0
+                    || !_store().payees[PolicyRules.payeeKey(m, asset, address(uint160(payee)))][msg.sender]
+            ) {
                 return false;
             }
         }

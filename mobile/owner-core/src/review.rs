@@ -1064,16 +1064,16 @@ pub fn mandate_terms(init: &[u8], place: &MandatePlace, name: &dyn Fn(Address) -
             let (twelve, face) = without_face(init).ok_or("policy parameters in the form for the native face, malformed; refused")?;
             (twelve, Some(face))
         } else {
-            let words = if with_paymasters {
-                23
+            let head_bytes = if with_paymasters {
+                23 * 32
             } else if with_gas {
-                22
+                22 * 32
             } else if with_totals {
-                21
+                21 * 32
             } else {
-                18
+                18 * 32
             };
-            let (twelve, face, predecessor) = without_carry(init, words * 32)
+            let (twelve, face, predecessor) = without_carry(init, head_bytes)
                 .ok_or("policy parameters in the form that continues an ended installation, malformed; refused")?;
             // the twenty-one-word form may name no predecessor: its four words zero
             let none = crate::kernel::Carry { policy: Address::ZERO, code_hash: B256::ZERO, id: B256::ZERO, epoch: 0 };

@@ -542,7 +542,12 @@ pub fn long_form(twelve: &[u8], face: Option<(Address, u8)>, carry: Option<&Carr
     };
     // the lists' tails come after the head words and the twelve's tails, at
     // `twelve.len() + extra * 32`, where `lists` has them after its offsets
-    let shift = U256::from(twelve.len().checked_add(extra * 32 - lists_head).expect("an encoding in memory"));
+    let shift = extra
+        .checked_mul(32)
+        .and_then(|words| words.checked_sub(lists_head))
+        .and_then(|after| twelve.len().checked_add(after))
+        .expect("an encoding in memory");
+    let shift = U256::from(shift);
     let offset = |word: &[u8]| B256::from(U256::from_be_slice(word).checked_add(shift).expect("an offset within the encoding"));
     let mut words = face_words(face).to_vec();
     words.extend(carry_words(carry));

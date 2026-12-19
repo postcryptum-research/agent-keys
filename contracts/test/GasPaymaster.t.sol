@@ -89,7 +89,11 @@ contract GasPaymasterTest is AgentPermissionTest {
         }
     }
 
-    function _one(address paymaster, address token, uint256 price) internal pure returns (AgentPolicy.GasPaymaster[] memory p) {
+    function _one(address paymaster, address token, uint256 price)
+        internal
+        pure
+        returns (AgentPolicy.GasPaymaster[] memory p)
+    {
         p = new AgentPolicy.GasPaymaster[](1);
         p[0] = AgentPolicy.GasPaymaster(paymaster, token, price);
     }
@@ -100,7 +104,9 @@ contract GasPaymasterTest is AgentPermissionTest {
         view
         returns (PackedUserOperation memory op)
     {
-        op = _op(_permissionNonce(id), _singleCall(address(counter), 0, abi.encodeWithSelector(Counter.increment.selector)));
+        op = _op(
+            _permissionNonce(id), _singleCall(address(counter), 0, abi.encodeWithSelector(Counter.increment.selector))
+        );
         op.paymasterAndData = field;
         op.preVerificationGas = preVerificationGas;
         op.signature = abi.encodePacked(bytes1(0xff), _sign(AGENT, entryPoint.getUserOpHash(op)));
@@ -114,7 +120,8 @@ contract GasPaymasterTest is AgentPermissionTest {
         sponsor.deposit{value: 1 ether}();
         sponsor.setSponsored(acct, 1 ether, 0.1 ether);
         _installIdMandateWith(GAS_ID, _named(_one(address(sponsor), address(0), 0), address(0)));
-        PaymasterPin memory pin = PolicyInstall(address(policy)).paymaster(acct, bytes32(PermissionId.unwrap(GAS_ID)), address(sponsor));
+        PaymasterPin memory pin =
+            PolicyInstall(address(policy)).paymaster(acct, bytes32(PermissionId.unwrap(GAS_ID)), address(sponsor));
         assertTrue(pin.named);
         assertEq(pin.token, address(0));
         uint256 ether_ = acct.balance + entryPoint.balanceOf(acct);
@@ -127,7 +134,9 @@ contract GasPaymasterTest is AgentPermissionTest {
         other.deposit{value: 1 ether}();
         other.setSponsored(acct, 1 ether, 0.1 ether);
         _expectRefused(_through(GAS_ID, abi.encodePacked(address(other), uint128(100_000), uint128(0)), 100_000));
-        assertFalse(PolicyInstall(address(policy)).paymaster(acct, bytes32(PermissionId.unwrap(GAS_ID)), address(other)).named);
+        assertFalse(
+            PolicyInstall(address(policy)).paymaster(acct, bytes32(PermissionId.unwrap(GAS_ID)), address(other)).named
+        );
         assertEq(counter.count(), 1);
     }
 
@@ -179,7 +188,9 @@ contract GasPaymasterTest is AgentPermissionTest {
         bytes memory whole = abi.encodePacked(named, uint128(1), uint128(1));
         for (uint256 length = 1; length < 52; length++) {
             bytes memory field = new bytes(length);
-            for (uint256 i; i < length; i++) field[i] = whole[i];
+            for (uint256 i; i < length; i++) {
+                field[i] = whole[i];
+            }
             assertEq(_gasVerdict(field), 1, "a cut field");
         }
         assertTrue(_gasVerdict(whole) != 1, "the whole field of the named one");
@@ -197,7 +208,9 @@ contract GasPaymasterTest is AgentPermissionTest {
         address[3] memory start = [named, address(0), acct];
         if (field.length >= 20 && which % 2 == 0) {
             bytes20 a = bytes20(start[(which / 2) % 3]);
-            for (uint256 i; i < 20; i++) field[i] = a[i];
+            for (uint256 i; i < 20; i++) {
+                field[i] = a[i];
+            }
         }
         bool namesTheSponsor = field.length >= 52 && address(bytes20(_head20(field))) == named;
         uint256 verdict = _gasVerdict(field);
@@ -220,8 +233,10 @@ contract GasPaymasterTest is AgentPermissionTest {
 
     /// The policy asked directly, as Kernel asks it for `GAS_ID`.
     function _gasVerdict(bytes memory field) internal returns (uint256) {
-        PackedUserOperation memory op =
-            _op(_permissionNonce(GAS_ID), _singleCall(address(counter), 0, abi.encodeWithSelector(Counter.increment.selector)));
+        PackedUserOperation memory op = _op(
+            _permissionNonce(GAS_ID),
+            _singleCall(address(counter), 0, abi.encodeWithSelector(Counter.increment.selector))
+        );
         op.paymasterAndData = field;
         vm.prank(acct);
         return policy.checkUserOpPolicy(bytes32(PermissionId.unwrap(GAS_ID)), op);
@@ -245,7 +260,11 @@ contract GasPaymasterTest is AgentPermissionTest {
         _gasRefused(_named(_one(address(this), address(0), 0), address(0)));
         _gasRefused(_named(_one(address(policy), address(0), 0), address(0)));
         AgentPolicy.GasPaymaster[] memory twice = new AgentPolicy.GasPaymaster[](2);
-        (twice[0], twice[1]) = (AgentPolicy.GasPaymaster(address(0xbeef), address(0), 0), AgentPolicy.GasPaymaster(address(0xbeef), address(0), 0));
+        (twice[0], twice[1]) =
+        (
+            AgentPolicy.GasPaymaster(address(0xbeef), address(0), 0),
+            AgentPolicy.GasPaymaster(address(0xbeef), address(0), 0)
+        );
         _gasRefused(_named(twice, address(0)));
         _gasRefused(_named(_one(address(0xbeef), address(0), 1), address(0)));
         _gasRefused(_named(_one(address(0xbeef), token, 0), token));
@@ -254,7 +273,11 @@ contract GasPaymasterTest is AgentPermissionTest {
         // a token with a payee list: the paymaster off it refused, on it installed
         _gasRefused(_listed(address(0xCAFE)));
         this.installForGas(_listed(address(0xbeef)));
-        assertTrue(PolicyInstall(address(policy)).paymaster(address(this), bytes32(PermissionId.unwrap(GAS_ID)), address(0xbeef)).named);
+        assertTrue(
+            PolicyInstall(address(policy))
+            .paymaster(address(this), bytes32(PermissionId.unwrap(GAS_ID)), address(0xbeef))
+            .named
+        );
         // four, the most, install
         policy.onUninstall(abi.encodePacked(bytes32(PermissionId.unwrap(GAS_ID))));
         AgentPolicy.GasPaymaster[] memory four = new AgentPolicy.GasPaymaster[](4);
@@ -311,8 +334,14 @@ contract GasPaymasterTest is AgentPermissionTest {
 
     /// The counter's `increment` under `id`, offering `fee` per gas at most
     /// and `priority` to the bundler.
-    function _priced(PermissionId id, uint256 fee, uint256 priority) internal view returns (PackedUserOperation memory op) {
-        op = _op(_permissionNonce(id), _singleCall(address(counter), 0, abi.encodeWithSelector(Counter.increment.selector)));
+    function _priced(PermissionId id, uint256 fee, uint256 priority)
+        internal
+        view
+        returns (PackedUserOperation memory op)
+    {
+        op = _op(
+            _permissionNonce(id), _singleCall(address(counter), 0, abi.encodeWithSelector(Counter.increment.selector))
+        );
         op.gasFees = bytes32((priority << 128) | fee);
         op.signature = abi.encodePacked(bytes1(0xff), _sign(AGENT, entryPoint.getUserOpHash(op)));
     }
@@ -359,7 +388,9 @@ contract GasPaymasterTest is AgentPermissionTest {
         address[] memory targets = new address[](1);
         bytes4[] memory selectors = new bytes4[](1);
         (targets[0], selectors[0]) = (address(counter), Counter.increment.selector);
-        this.installForGas(abi.encode(targets, selectors, MAX_VALUE, BUDGET, expiry, new AgentPolicy.TokenCap[](0), uint48(0)));
+        this.installForGas(
+            abi.encode(targets, selectors, MAX_VALUE, BUDGET, expiry, new AgentPolicy.TokenCap[](0), uint48(0))
+        );
         assertEq(policy.maxFeePerGas(address(this), id), 0, "none in the seven-word form");
         assertTrue(policy.isAllowed(address(this), id, address(counter), Counter.increment.selector));
     }

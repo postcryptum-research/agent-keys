@@ -467,7 +467,10 @@ contract PolicyInstall {
         uint256 end = pos + 32 + 128 * uint256(bytes32(params[pos:pos + 32]));
         for (pos += 32; pos < end; pos += 128) {
             if (address(uint160(uint256(bytes32(params[pos:pos + 32])))) != token) continue;
-            if (!PolicyRules.token(msg.sender, m, PolicyRules.idAsset(token, uint256(bytes32(params[pos + 32:pos + 64])))).payeesOnly) {
+            if (!PolicyRules.token(
+                    msg.sender, m, PolicyRules.idAsset(token, uint256(bytes32(params[pos + 32:pos + 64])))
+                )
+                .payeesOnly) {
                 revert InvalidConfig();
             }
         }
@@ -810,7 +813,11 @@ contract PolicyInstall {
         if (token != address(0)) {
             TokenLimit storage t = PolicyRules.token(msg.sender, m, token);
             // the bill is a payment to the paymaster: on the token's list where it has one
-            if (!t.set || (t.payeesOnly && !PolicyStorage.store().payees[PolicyRules.payeeKey(m, token, paymaster)][msg.sender])) {
+            if (
+                !t.set
+                    || (t.payeesOnly
+                        && !PolicyStorage.store().payees[PolicyRules.payeeKey(m, token, paymaster)][msg.sender])
+            ) {
                 revert InvalidConfig();
             }
         }

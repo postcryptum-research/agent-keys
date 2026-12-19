@@ -40,11 +40,12 @@ library PayeesFor {
 
     /// The same with one payee, `payee`, for a test whose install writes
     /// few slots.
-    function reachedTo(address[] memory targets, bytes4[] memory selectors, AgentPolicy.TokenCap[] memory caps, address payee)
-        internal
-        pure
-        returns (AgentPolicy.TokenPayees[] memory)
-    {
+    function reachedTo(
+        address[] memory targets,
+        bytes4[] memory selectors,
+        AgentPolicy.TokenCap[] memory caps,
+        address payee
+    ) internal pure returns (AgentPolicy.TokenPayees[] memory) {
         address[] memory one = new address[](1);
         one[0] = payee;
         return reachedBy(targets, selectors, caps, one);
@@ -97,7 +98,9 @@ library PayeesFor {
         for (uint256 i; i < ids.length; i++) {
             bool reach;
             for (uint256 j; j < targets.length; j++) {
-                if (targets[j] == ids[i].token && (selectors[j] == ID_TRANSFER || selectors[j] == ID_TRANSFER_FROM)) reach = true;
+                if (targets[j] == ids[i].token && (selectors[j] == ID_TRANSFER || selectors[j] == ID_TRANSFER_FROM)) {
+                    reach = true;
+                }
             }
             if (reach) out[n++] = AgentPolicy.TokenPayees(idAsset(ids[i].token, ids[i].id), payees);
         }
