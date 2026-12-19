@@ -663,6 +663,75 @@ Seaport. The conduit's owner and its channels are a chain's state, not
 read here. No order was posted to a marketplace, and nothing was sent to
 a chain.
 
+## Contracts: the Gateway intent decoder
+
+`contracts/test/GatewayIntentDecoder.t.sol` holds `GatewayIntentDecoder`
+on its own, against a stand-in of Circle's Gateway wallet written from
+Gateway's documentation and the views of the deployed wallet; and
+`contracts/test/GatewayTrading.t.sol` under the policy, with a Kernel
+account and a mandate of one Gateway venue.
+
+| Test | What must hold |
+|---|---|
+| `test_theVectorReadFromTheArcWallet` | the intent of a vector the deployed wallet on Arc testnet hashed (`getTypedDataHash`): the decoder's digest is `0x295c29a5fee14dde6e6b27c3d7e5f527de0d9f7ff8e60eb8688e296ee117256e`, over the wallet's struct hash `0xef8b16ef90995a9700e341f60d9fbcfdea1e0325e17793e8e81bf52a18bcf514`; the stand-in's spec hash is `0x4731cdd18308114183d6acb81aab637b3cf13f555f4ec5a9f07bf50b2ee2c963` |
+| `test_digest_agreesWithAnIndependentEip712` | the digest against forge's EIP-712, with the transfer spec as a nested type and an empty `hookData` |
+| `test_everyFieldOfTheIntentIsInTheDigest` | each of Gateway's fifteen words changed: the digest changes; `vouchUntil`, the decoder's own, is not in it |
+| one test for each rule of `judge` | the rule's refusal, with its boundary where it has one (a fee at the cap passes, a unit more does not; a recipient of one route is not one of another) |
+| `test_deposit_*` | a deposit of a route's token is answered as that call, uncharged; another token, zero, a dirty token word, deposits not allowed; the wallet's `addDelegate`, `removeDelegate`, `initiateWithdrawal`, `depositFor` and `withdraw` refused |
+| `test_judge_doesNotRestOnCheckConfig`, `test_checkConfig` | a route twice (also the account named beside a route of no recipient), seventeen routes; no lifetime, no routes, no minter or token there, a token the wallet does not take |
+| `test_theLongestLifeIsAnHour` | a `maxLife` of 3600 s passes `checkConfig` and is judged; one of 3601 s is refused by `checkConfig` and allows nothing in `judge`, an intent or a deposit |
+| `test_theJudgmentAtTheLimits_isInsideTheGasBound` | sixteen routes, the matching one last: 27,916 gas, of the 150,000 the policy gives a decoder |
+| `test_theJudgmentReadsNoStorageAndNoClock` | ERC-7562: judging touches no storage of the decoder or of the wallet, and the decoder's code has no opcode that reads the clock, the block, storage or another account, and no call but a static one |
+| `testFuzz_judge_acceptedMeansEveryRuleHolds` | for an intent with any one field the fuzzer's: accepted means every rule holds, and the answer is its value and fee, its time and the wallet's digest |
+| `testFuzz_theDigestIsGateways` | for any height, fee, value, salt, end, recipient and caller within the rules: the digest is the one the wallet's stand-in builds from the fields |
+| `testFuzz_aCallOfTheDepositsLengthIsADepositOrNothing` | any call of sixty-eight bytes: allowed only as a deposit of a listed token above zero, answered as that call |
+| `test_gateway_*` (13) | under the policy: an intent is charged its value and fee cap when registered, vouched for exactly until its `vouchUntil` (inclusive) and not after, nor inside a set of intents; registered once; the refusals; the cap, the budget, and a total over periods (#470); `vouchUntil` within `maxLife` of the registration, not already over, not past the period; a pause or a revoke stops what Circle has not accepted and not what it has; the agent's deposit exactly the judged call, uncharged, bounded by the owner's allowance; every other wallet call and a mandate naming the wallet refused; the registration touches neither the decoder's storage nor the wallet's |
+
+```sh
+cd contracts
+forge test --evm-version osaka --match-path test/GatewayIntentDecoder.t.sol
+forge test --evm-version osaka --match-contract GatewayTradingTest --match-test test_gateway
+FORK_ARC_TESTNET_RPC_URL=<an RPC of Arc testnet> \
+    forge test --evm-version osaka --match-contract GatewayOnArcTest
+```
+
+The last builds the decoder for the deployed wallet on a fork of Arc
+testnet and holds its digest to the wallet's own `getTypedDataHash`. Run
+on 2026-12-19: 31, 13 and 1 pass. Without the variable the fork test is
+skipped, so CI runs the first two.
+
+**That it bites.** 56 breaks, one at a time, on 2026-12-19: 54 of the
+decoder and 2 of the deploy script's table of wallets. Each rule of
+`judge` dropped, and the fee cap moved by one; the answer changed (the
+charge without the fee, `notBefore` zero, `validTo` a second later); each
+field of a route not compared, the recipient not compared or a route of no
+recipient taking anyone, a route listed twice not caught, no bound on the
+routes; each type hash, the empty `hookData` hash and the domain separator
+replaced, the salt and the block height left out of the digest, an intent
+of any length; for the deposit, any selector of its length, `addDelegate`
+admitted beside it, deposits without the owner's word, any token, zero,
+a charge, an answer as an order, its hash with a value, no token named;
+`untouched` over the wrong bytes and a deposit read as untouched; each
+check of the constructor and of `checkConfig`, `spender()`; the wallet
+named on Ethereum, or not on Arc testnet; the hour raised by a second,
+and its check dropped from `checkConfig` and from `judge`. Each fails a
+test. The first run
+left one unfound, the signing-domain check of the constructor: its test
+expected the constructor's revert on a `new`, and forge (1.8.5) ends a
+test at such a revert, so the rest of the test never ran; the test now
+builds the decoder through a call of its own, and the break is caught.
+Four breaks run against the fuzz tests alone (any caller, the charge
+without the fee, any selector of a deposit's length, the salt out of the
+digest) each fail one of them.
+
+**What it does not cover.** The wallet is a stand-in: the fork test holds
+the digest and the views to the deployed wallet, and no intent was sent to
+Circle's API, so whether the API accepts the account's 70-byte signature
+is not shown here. No ERC-7562 trace of a registration was taken: the
+traces of `scripts/erc7562` come from a bundler or from the CLI's
+local-chain tests, and the CLI has no Gateway command yet. Nothing was
+deployed or sent to a chain.
+
 ## Contracts: recipes against the protocols' own code
 
 `contracts/test/ProtocolRecipes.t.sol` runs four recipes of

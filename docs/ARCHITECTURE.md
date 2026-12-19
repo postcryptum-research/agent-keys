@@ -235,7 +235,7 @@ flowchart LR
     K -->|"onInstall / onUninstall<br/>(the owner's operation)"| AP
     AP -->|"DELEGATECALL<br/>install only"| PI["PolicyInstall<br/>created by AgentPolicy"]
     AP -. "STATICCALL read()<br/>the pin of the mandate" .-> SJ["shape judges<br/>SafeShapes"]
-    AP -. "STATICCALL judge()<br/>the pin of the mandate" .-> VD["venue decoders<br/>CoW, 1inch, SwapRouter02,<br/>Seaport, call rules"]
+    AP -. "STATICCALL judge()<br/>the pin of the mandate" .-> VD["venue decoders<br/>CoW, 1inch, SwapRouter02,<br/>Seaport, call rules, Gateway"]
     PI -. "shapes(), at install" .-> SJ
     AP --- ST[("PolicyStorage<br/>one layout")]
     PI --- ST

@@ -5,12 +5,14 @@ import {Test} from "forge-std/Test.sol";
 import {Deploy} from "../script/Deploy.s.sol";
 import {AgentPolicy} from "../src/AgentPolicy.sol";
 import {SafeNonceAssert} from "../src/SafeNonceAssert.sol";
+import {GatewayIntentDecoder} from "../src/venues/GatewayIntentDecoder.sol";
 
 /// @dev How the deploy script names a superseded instance when a redeploy
 /// replaces it (`REDEPLOY=true`, house rule 9): `<name>V<n>`, one above the
 /// highest version the file records, so that live accounts can still be
 /// found and moved.
 import {ConduitStandIn} from "./SeaportTrading.t.sol";
+import {GatewayWalletStandIn} from "./GatewayIntentDecoder.t.sol";
 
 contract DeployScriptTest is Test {
     Deploy internal script = new Deploy();
@@ -58,6 +60,32 @@ contract DeployScriptTest is Test {
         assertFalse(script.seaportIsHere(), "no conduit behind the key");
         deployCodeTo("SeaportTrading.t.sol:SeaportStandIn", abi.encode(key, new ConduitStandIn()), seaport);
         assertTrue(script.seaportIsHere());
+    }
+
+    /// The Gateway decoder is deployed on the three test networks, for the
+    /// wallet at the same address on each, and nowhere else yet: a run on any
+    /// other chain records no `gatewayIntentDecoder`.
+    function test_theGatewayWalletIsNamedOnTheTestNetworksOnly() public {
+        address wallet = 0x0077777d7EBA4688BDeF3E311b846F25870A19B9;
+        uint256[3] memory named = [uint256(11155111), 84532, 5042002];
+        for (uint256 i; i < named.length; i++) {
+            vm.chainId(named[i]);
+            assertEq(script.gatewayWallet(), wallet);
+        }
+        uint256[5] memory others = [uint256(1), 8453, 42161, 56, 31337];
+        for (uint256 i; i < others.length; i++) {
+            vm.chainId(others[i]);
+            assertEq(script.gatewayWallet(), address(0));
+        }
+        // where the wallet is, the decoder is built for it; where it has no code, the script deploys none
+        vm.chainId(5042002);
+        assertEq(script.gatewayWallet().code.length, 0);
+        // the stand-in's domain and signing domain are immutables: its code carries them
+        bytes32 separator = 0x23a37920eca61226c76d13c4462857a362147e4b18da665dba894fa297ae4f34;
+        vm.etch(wallet, address(new GatewayWalletStandIn(26, separator)).code);
+        GatewayIntentDecoder decoder = new GatewayIntentDecoder(script.gatewayWallet());
+        assertEq(decoder.venue(), wallet);
+        assertEq(decoder.domain(), 26);
     }
 
     /// A decoder of rules has a key of its own, which a rewrite of the file keeps.
