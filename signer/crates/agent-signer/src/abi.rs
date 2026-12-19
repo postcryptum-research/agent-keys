@@ -269,6 +269,8 @@ sol! {
     #[sol(rpc)]
     interface IAgentPolicyGas {
         function maxFeePerGas(address account, bytes32 id) external view returns (uint64);
+        struct PaymasterPin { address token; uint88 price; bool named; }
+        function paymaster(address account, bytes32 id, address paymaster) external view returns (PaymasterPin memory);
     }
 
     /// AgentPolicy's x402 entry points.

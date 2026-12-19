@@ -8,6 +8,7 @@ import {
     NativeFacePin,
     PAUSED_BY_GUARDIAN,
     PAUSED_BY_OWNER,
+    PaymasterPin,
     PolicyStorage,
     ShapePin,
     TokenLimit,
@@ -154,9 +155,16 @@ contract PolicyInstall {
     /// the period 0 without them), then `uint64 maxFeePerGas`, not 0: the
     /// most an operation may offer per gas (#514).
     uint256 internal constant HEAD_WITH_GAS = 22 * 32;
+    /// Twenty-three words: the twenty-two, then `AgentPolicy.GasPaymaster[]
+    /// paymasters`, not empty: the paymasters the mandate accepts, each a
+    /// sponsor or one billing a limited token (#514). In the shorter forms
+    /// the mandate names none, and an operation through any is refused.
+    uint256 internal constant HEAD_WITH_PAYMASTERS = 23 * 32;
+    /// The most paymasters a mandate names.
+    uint256 internal constant MAX_PAYMASTERS = 4;
     /// The forms above, a bit for each number of head words.
     uint256 internal constant FORMS = (1 << 7) | (1 << 8) | (1 << 10) | (1 << 11) | (1 << 12) | (1 << 14) | (1 << 18)
-        | (1 << 21) | (1 << 22);
+        | (1 << 21) | (1 << 22) | (1 << 23);
 
     /// The gas each question to a predecessor may take (#287): its views
     /// read a few of the account's slots. Its code is the one the owner pinned.
@@ -202,7 +210,7 @@ contract PolicyInstall {
         // One of the forms, told by the first word; each step below reads the
         // words its form has, the longer forms holding the shorter ones' words
         uint256 head = uint256(bytes32(data[32:64]));
-        if (head % 32 != 0 || head > HEAD_WITH_GAS || (FORMS >> (head / 32)) & 1 == 0) revert InvalidConfig();
+        if (head % 32 != 0 || head > HEAD_WITH_PAYMASTERS || (FORMS >> (head / 32)) & 1 == 0) revert InvalidConfig();
         // The predecessor of the eighteen-word form, asked before the id's `Config` is written
         Carried memory before = _predecessor(data[32:]);
         address[] memory targets;
@@ -267,6 +275,9 @@ contract PolicyInstall {
         _installIds(m, data[32:]);
         // The payee lists of the eight- and ten-word forms
         _installPayees(m, data[32:]);
+        // The paymasters of the twenty-three-word form, once the limits and
+        // lists of the tokens they bill are written
+        _installPaymasters(m, data[32:]);
         // x402 pays the seller the server names: a token without a payee list
         // would pay whoever the agent's server picks. Its sellers are listed (#514)
         for (uint256 i; i < tokens.length; i++) {
@@ -762,6 +773,52 @@ contract PolicyInstall {
         return uint64(fee);
     }
 
+    /// @dev The paymasters of the twenty-three-word form (#514): one to four,
+    /// each named once, none the zero address, the account or this policy.
+    /// A sponsor, with no token and no price, bills the account nothing. One
+    /// that bills a token names a token with a limit in this mandate and a
+    /// price, the most of it per native coin of gas; where the token has a
+    /// payee list the paymaster is on it, since the bill is a payment to it.
+    /// A token paid to nobody may be billed by the paymaster the owner
+    /// names, as a venue the owner names may charge it.
+    /// @param m The mandate key.
+    /// @param params The mandate's parameters, after the permission id.
+    function _installPaymasters(bytes32 m, bytes calldata params) internal {
+        if (uint256(bytes32(params[0:32])) < HEAD_WITH_PAYMASTERS) return;
+        // The twenty-third word: the offset of `GasPaymaster[]`, three words each
+        uint256 offset = uint256(bytes32(params[704:736]));
+        if (offset > params.length || params.length - offset < 32) revert InvalidConfig();
+        uint256 count = uint256(bytes32(params[offset:offset + 32]));
+        if (count == 0 || count > MAX_PAYMASTERS || count > (params.length - offset - 32) / 96) revert InvalidConfig();
+        for (uint256 i; i < count; i++) {
+            _installPaymaster(m, params[offset + 32 + 96 * i:offset + 128 + 96 * i]);
+        }
+    }
+
+    /// @dev One `GasPaymaster` of the twenty-three-word form, its three words.
+    /// @param m The mandate key.
+    /// @param entry `(paymaster, token, price)`, each a word.
+    function _installPaymaster(bytes32 m, bytes calldata entry) internal {
+        uint256 price = uint256(bytes32(entry[64:96]));
+        address paymaster = address(uint160(uint256(bytes32(entry[0:32]))));
+        address token = address(uint160(uint256(bytes32(entry[32:64]))));
+        if (
+            (uint256(bytes32(entry[0:32])) | uint256(bytes32(entry[32:64]))) >> 160 != 0 || price > type(uint88).max
+                || paymaster == address(0) || paymaster == msg.sender || paymaster == address(this)
+                || (token == address(0)) != (price == 0)
+        ) revert InvalidConfig();
+        if (token != address(0)) {
+            TokenLimit storage t = PolicyRules.token(msg.sender, m, token);
+            // the bill is a payment to the paymaster: on the token's list where it has one
+            if (!t.set || (t.payeesOnly && !PolicyStorage.store().payees[PolicyRules.payeeKey(m, token, paymaster)][msg.sender])) {
+                revert InvalidConfig();
+            }
+        }
+        PaymasterPin storage pin = PolicyStorage.store().paymasters[keccak256(abi.encode(m, paymaster))][msg.sender];
+        if (pin.named) revert InvalidConfig();
+        (pin.token, pin.price, pin.named) = (token, uint88(price), true);
+    }
+
     /// @dev One token's or id's total (#470), and its count from the
     /// predecessor's.
     /// @param m The mandate key.
@@ -855,6 +912,19 @@ contract PolicyInstall {
         if (!ok || ret.length < 64) revert UnreadValidators();
         (, address hook) = abi.decode(ret, (uint32, address));
         return hook != address(0);
+    }
+
+    /// @notice A paymaster the permission's current mandate names (#514), and
+    /// what it may bill; `named` false for any other. Read through the
+    /// policy, which runs this by DELEGATECALL on its storage; called on this
+    /// contract directly it reads storage that holds no mandate.
+    /// @param account The account.
+    /// @param id The permission id.
+    /// @param paymaster_ The paymaster.
+    /// @return The `PaymasterPin`.
+    function paymaster(address account, bytes32 id, address paymaster_) external view returns (PaymasterPin memory) {
+        bytes32 m = PolicyRules.mandate(id, PolicyStorage.store().configs[id][account].epoch);
+        return PolicyStorage.store().paymasters[keccak256(abi.encode(m, paymaster_))][account];
     }
 
     /// @notice Names the guardian of the permission's current mandate (#251,

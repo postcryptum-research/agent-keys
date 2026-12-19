@@ -544,6 +544,15 @@ fn chain_text(id: u64) -> String {
     format!("{id} ({name})")
 }
 
+/// A paymaster's terms as `permission show` says them (#514).
+fn paymaster_text(token: Address, price: u128) -> String {
+    if token.is_zero() {
+        "a sponsor, billing nothing".to_string()
+    } else {
+        format!("billing {token} at {price} per native coin")
+    }
+}
+
 /// The gas price ceiling `permission add` and `rotate` propose where the
 /// config states none (#514): ten times the chain's fee estimate now, room
 /// for its fees to rise over the mandate's life, and at least the config's
@@ -773,8 +782,9 @@ impl Session {
         let takes_gas = answer(crate::abi::IAgentPolicyGas::new(dep.agent_policy, provider.clone()).maxFeePerGas(Address::ZERO, B256::ZERO).call().await)?
             .is_some();
         let mut gas_proposed = None;
+        let paymasters = cfg.paymasters()?;
         let gas = match (takes_gas, cfg.max_fee_per_gas()?) {
-            (true, Some(stated)) => Some(kernel::Gas { max_fee_per_gas: stated }),
+            (true, Some(stated)) => Some(kernel::Gas { max_fee_per_gas: stated, paymasters }),
             (true, None) => {
                 let now = provider.estimate_eip1559_fees().await?.max_fee_per_gas;
                 let proposed = propose_gas_ceiling(now, cfg.bundler_fee_floor()?);
@@ -788,18 +798,19 @@ impl Session {
                     );
                 }
                 gas_proposed = Some((proposed, now));
-                Some(kernel::Gas { max_fee_per_gas: proposed })
+                Some(kernel::Gas { max_fee_per_gas: proposed, paymasters })
             }
-            (false, Some(_)) => {
+            (false, stated) if stated.is_some() || !paymasters.is_empty() => {
                 install_refusal = Some(format!(
-                    "the config sets a gas price ceiling (policy.maxFeePerGas), and the AgentPolicy at {} (deployments.agentPolicy) does \
-                     not answer `maxFeePerGas`: it predates the ceiling (#514) and refuses such a mandate at install. Without it the \
-                     mandate installs there, with no ceiling",
+                    "the config sets a gas price ceiling or names paymasters (policy.maxFeePerGas, policy.paymasters), and the \
+                     AgentPolicy at {} (deployments.agentPolicy) does not answer `maxFeePerGas`: it predates them (#514) and refuses \
+                     such a mandate at install. Without them the mandate installs there, with no ceiling, and that policy takes any \
+                     paymaster but the account",
                     dep.agent_policy
                 ));
                 None
             }
-            (false, None) => None,
+            (false, _) => None,
         };
         let (permission_data, init_data) = account_material(&cfg, &dep, &token_domains, &trading, &shapes, None, gas.as_ref())?;
         // #316: nothing is installed with a withdrawn module; the judge is named here, the others by the config
@@ -1831,6 +1842,18 @@ impl Session {
                 }
                 (None, None) => {}
             }
+            // the paymasters the config names (#514), each as the chain holds it
+            for (pm, token, price) in self.cfg.paymasters()? {
+                let config = paymaster_text(token, price);
+                match answer(gas.paymaster(self.account, id32, pm).call().await)? {
+                    Some(pin) if pin.named => {
+                        let chain = paymaster_text(pin.token, u128::try_from(pin.price).unwrap_or(u128::MAX));
+                        writeln!(out, "{}paymaster       {pm} chain {chain} / config {config}", mark(&mut differ, chain == config))?
+                    }
+                    Some(_) => writeln!(out, "{}paymaster       {pm} chain not named / config {config}", mark(&mut differ, false))?,
+                    None => writeln!(out, "{}paymaster       {pm}: this policy version names no paymasters", mark(&mut differ, false))?,
+                }
+            }
             let view = IAgentPolicyView::new(policy, self.provider.clone());
             let params = self.cfg.policy_params(&self.token_domains)?;
             for (target, selector) in params.targets.iter().zip(&params.selectors) {
@@ -2405,6 +2428,15 @@ impl Session {
             // the policy has no view of a judge's pin
             let named = self.shapes.iter().any(|s| s.0 == *judge);
             installed_line(&mut out, &mut differ, "shape judge", format!("{judge} code {code}"), None, named)?;
+        }
+        // the paymasters the install named (#514)
+        let gas_view = crate::abi::IAgentPolicyGas::new(policy, self.provider.clone());
+        let in_config = self.cfg.paymasters()?;
+        for (pm, token, price) in &terms.paymasters {
+            let held = answer(gas_view.paymaster(self.account, id32, *pm).call().await)?
+                .is_some_and(|pin| pin.named && pin.token == *token && u128::try_from(pin.price).ok() == Some(*price));
+            let named = in_config.contains(&(*pm, *token, *price));
+            installed_line(&mut out, &mut differ, "paymaster", format!("{pm} {}", paymaster_text(*token, *price)), Some(held), named)?;
         }
         // the gas price ceiling the install named (#514)
         if terms.max_fee_per_gas != 0 {
@@ -3377,6 +3409,15 @@ impl Session {
         }
     }
 
+    /// A paymaster as the mandate installed under the config's permission on
+    /// `deployments.agentPolicy` names it (#514); `None` where the policy
+    /// predates the names.
+    async fn installed_paymaster(&self, pm: Address) -> Result<Option<crate::abi::IAgentPolicyGas::PaymasterPin>> {
+        let id32 = B256::right_padding_from(self.cfg.permission_id()?.as_slice());
+        let view = crate::abi::IAgentPolicyGas::new(self.dep.agent_policy, self.provider.clone());
+        answer(view.paymaster(self.account, id32, pm).call().await)
+    }
+
     /// The gas price ceiling of the mandate installed under the config's
     /// permission on `deployments.agentPolicy` (#514); `None` where the policy
     /// predates it or the mandate names none.
@@ -3661,6 +3702,24 @@ impl Session {
         } else {
             Bytes::new()
         };
+        // The agent's operation through a paymaster: one the mandate names, which the policy holds
+        // it to (#514), read from the chain once the mandate is installed and from the config's
+        // mandate in the first operation that installs it. A policy from before it answers nothing
+        if sign_as == SignAs::Agent && paymaster_and_data.len() >= 20 {
+            let pm = Address::from_slice(&paymaster_and_data[..20]);
+            let named = if deployed {
+                self.installed_paymaster(pm).await?.map(|pin| pin.named)
+            } else {
+                self.gas.as_ref().map(|g| g.paymasters.iter().any(|p| p.0 == pm))
+            };
+            if named == Some(false) {
+                bail!(
+                    "the mandate does not name the paymaster {pm} (#514), and the policy refuses an agent's operation through any \
+                     other: nothing is signed. The owner names it in policy.paymasters ({{\"paymaster\": \"{pm}\"}} for a sponsor, \
+                     with \"token\" and \"price\" for one that bills a token) and rotates to the config"
+                );
+            }
+        }
         let init_code = if deployed {
             Bytes::new()
         } else if self.cfg.owner_key_only() {

@@ -7532,11 +7532,15 @@ mod token_paymaster_291 {
 /// account for gas within the owner's allowance
 /// (`contracts/test/TokenPaymasterStandIn.t.sol`). The CLI refuses before
 /// signing while the owner has given no allowance, naming the paymaster and
-/// the token; the owner's operation and a sponsored one go without it; an
-/// agent's operation goes with it, with the terms it read (the token, the
-/// allowance left, `postOp` gas of the paymaster's `additionalGasCharge` and
-/// the CLI's margin), and then the token leaves the account within the
-/// allowance while its ether and the mandate's native budget stay as they were.
+/// the token, and while the mandate does not name the paymaster (#514); the
+/// owner's operation and a sponsored one go without it; an agent's operation
+/// under a mandate that names it goes with it, with the terms it read (the
+/// token, the allowance left, `postOp` gas of the paymaster's
+/// `additionalGasCharge` and the CLI's margin), and then the token leaves the
+/// account within the allowance while its ether and the mandate's native
+/// budget stay as they were. The policy charges the token's limit the most
+/// the operation can cost at the mandate's price, which is what the
+/// stand-in, at that price, takes.
 #[test]
 fn a_token_paymaster_takes_the_gas_in_its_token() {
     use token_paymaster_291::*;
@@ -7584,6 +7588,23 @@ fn a_token_paymaster_takes_the_gas_in_its_token() {
     assert!(said.contains("gas paid by:    the account\n") && !said.contains("gas in a token"), "{said}");
     assert_eq!(taken(), U256::ZERO);
 
+    // the mandate names no paymaster (#514): the agent's operation through it is refused before signing
+    let before = block();
+    let (ok, said) = with_pm(&["demo", "--agent", &cfg]);
+    assert!(!ok && said.contains(&format!("the mandate does not name the paymaster {pm} (#514)")), "{said}");
+    assert_eq!(block(), before, "nothing was sent");
+    // the owner names it, billing its own token at one unit per gwei, and the sponsor beside it
+    let sponsor = chain.with_paymaster();
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&cfg).unwrap()).unwrap();
+    v["policy"]["tokens"] = json!([{"token": pm.to_string(), "maxPerOp": "10000000", "budget": "50000000", "payees": "none"}]);
+    v["policy"]["paymasters"] = json!([{"paymaster": pm.to_string(), "token": pm.to_string(), "price": "1000000000"}, {"paymaster": sponsor}]);
+    std::fs::write(&cfg, v.to_string()).unwrap();
+    let perm = base_cfg(&owner, &agent, &counter, until).permission;
+    chain.ok(&["permission", "rotate", "--agent", &cfg, "--old-id", perm]);
+    let shown = chain.ok(&["permission", "show", "--agent", &cfg, "--check"]);
+    assert!(shown.contains(&format!("  ok paymaster       {pm} chain billing {pm} at 1000000000 per native coin")), "{shown}");
+    assert!(shown.to_lowercase().contains(&format!("  ok paymaster       {} chain a sponsor, billing nothing", sponsor.to_lowercase())), "{shown}");
+
     // an agent's operation: the token pays for the gas, within the allowance
     let ether = chain.rpc("eth_getBalance", json!([account, "latest"]));
     let spent = |c: &Chain| configsCall::abi_decode_returns(&c.call(&chain.addr("agentPolicy"), configsCall { account, id }.abi_encode())).unwrap().spent;
@@ -7608,9 +7629,14 @@ fn a_token_paymaster_takes_the_gas_in_its_token() {
     assert_eq!(read(allowanceCall { owner: account, spender: pm }.abi_encode(), &pm.to_string()), U256::from(10_000_000u64) - took);
     assert_eq!(chain.rpc("eth_getBalance", json!([account, "latest"])), ether, "the account's ether did not move");
     assert_eq!(spent(&chain), spent_before, "the mandate's native budget does not count gas paid in a token");
+    // the policy charged the token the most the operation could cost, at the mandate's price: what the stand-in took
+    let limit = mandate_abi::tokenLimitCall::abi_decode_returns(
+        &chain.call(&chain.addr("agentPolicy"), mandate_abi::tokenLimitCall { account, id, token: pm }.abi_encode()),
+    )
+    .unwrap();
+    assert_eq!(U256::from(limit.spent), took, "the bill the mandate counted");
 
     // a sponsored operation: the sponsoring paymaster, not the token one
-    chain.with_paymaster();
     chain.ok(&["paymaster", "deposit", "--agent", &cfg, "--wei", "1000000000000000000"]);
     chain.ok(&["paymaster", "sponsor", "--agent", &cfg, "--budget", "100000000000000000", "--max-per-op", "10000000000000000"]);
     let (ok, said) = with_pm(&["demo", "--agent", &cfg, "--sponsored"]);
@@ -7628,8 +7654,12 @@ fn sponsored_and_bundled() {
     let (owner, agent) = (key(1), key(2));
     let counter = chain.addr("demoCounter");
     let until = far_future(&chain);
-    chain.with_paymaster();
+    let sponsor = chain.with_paymaster();
     let cfg = chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until));
+    // the mandate names the sponsor it accepts (#514): the account's first one, in its initCode
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&cfg).unwrap()).unwrap();
+    v["policy"]["paymasters"] = json!([{"paymaster": sponsor}]);
+    std::fs::write(&cfg, v.to_string()).unwrap();
 
     chain.ok(&["paymaster", "deposit", "--agent", &cfg, "--wei", "1000000000000000000"]);
     chain.ok(&["paymaster", "stake", "--agent", &cfg, "--wei", "100000000000000000"]);
@@ -8478,6 +8508,8 @@ mod mandate_abi {
         function period(address account, bytes32 id) external view returns (uint32 seconds_, uint48 seen);
         function idAsset(address token, uint256 id) external pure returns (address);
         function maxFeePerGas(address account, bytes32 id) external view returns (uint64);
+        struct PaymasterPin { address token; uint88 price; bool named; }
+        function paymaster(address account, bytes32 id, address paymaster) external view returns (PaymasterPin memory);
     }
 }
 
@@ -8593,7 +8625,7 @@ fn the_phone_reads_a_mandate_as_the_policy_installs_it() {
     let (safe_exec, multi_send) = (alloy::primitives::FixedBytes::<4>::from([0x6a, 0x76, 0x12, 0x02]), alloy::primitives::FixedBytes::<4>::from([0x8d, 0x80, 0xff, 0x0a]));
     let (mut both, mut chain_only, mut neither) = (0u64, 0u64, 0u64);
     // of those shown and installed: in the ten-, eleven- and twelve-word forms
-    let (mut with_period, mut with_ids, mut with_shapes, mut with_gas) = (0u64, 0u64, 0u64, 0u64);
+    let (mut with_period, mut with_ids, mut with_shapes, mut with_gas, mut with_paymasters) = (0u64, 0u64, 0u64, 0u64, 0u64);
 
     for case in 0..cases {
         // ---- a mandate from the seed
@@ -8782,7 +8814,24 @@ fn the_phone_reads_a_mandate_as_the_policy_installs_it() {
             let (a, b, c, d, e, f, g) = seven_for_gas;
             let twelve = (a, b, c, d, e, f, g, lists.clone(), period, venues.clone(), ids.clone(), shapes.clone().unwrap_or_default())
                 .abi_encode_params();
-            init = owner_core::kernel::long_form(&twelve, None, None, &owner_core::kernel::Totals::default(), Some(&owner_core::kernel::Gas { max_fee_per_gas: 1 }));
+            // one time in three the twenty-three-word form: paymasters drawn from a pool that holds
+            // what install must refuse (the account, zero, a token without a limit, one twice)
+            let mut paymasters = Vec::new();
+            if gas_rng.one_in(3) {
+                let pool: [Address; 4] = [Address::repeat_byte(0xf1), Address::repeat_byte(0xf2), acct, Address::ZERO];
+                for _ in 0..1 + gas_rng.below(3) {
+                    let pm = if gas_rng.one_in(10) { gas_rng.pick(&pool[2..]) } else { gas_rng.pick(&pool[..2]) };
+                    let billed = match (caps.first(), gas_rng.below(4)) {
+                        (Some(c), 0 | 1) => (c.0, 1 + u128::from(gas_rng.below(1 << 30))),
+                        (_, 2) if gas_rng.one_in(4) => (tokens[2], 7),
+                        _ => (Address::ZERO, 0),
+                    };
+                    if !paymasters.iter().any(|p: &(Address, Address, u128)| p.0 == pm) || gas_rng.one_in(8) {
+                        paymasters.push((pm, billed.0, billed.1));
+                    }
+                }
+            }
+            init = owner_core::kernel::long_form(&twelve, None, None, &owner_core::kernel::Totals::default(), Some(&owner_core::kernel::Gas { max_fee_per_gas: 1, paymasters }));
             let fee = match gas_rng.below(10) {
                 0 => U256::ZERO,
                 1 => U256::from(u64::MAX) + U256::from(1),
@@ -8910,11 +8959,29 @@ fn the_phone_reads_a_mandate_as_the_policy_installs_it() {
                     11 => with_ids += 1,
                     12 => with_shapes += 1,
                     22 => with_gas += 1,
+                    23 => with_paymasters += 1,
                     _ => {}
                 }
                 // the gas price ceiling: the one the review read, or none
                 let ceiling = maxFeePerGasCall::abi_decode_returns(&chain.call(&chain.addr("agentPolicy"), maxFeePerGasCall { account: acct, id }.abi_encode())).unwrap();
                 assert_eq!(ceiling, t.max_fee_per_gas, "case {case}: the gas price ceiling");
+                // each paymaster of the pool: named exactly as the review read it
+                let mut probe_paymasters = vec![Address::repeat_byte(0xf1), Address::repeat_byte(0xf2), acct];
+                for p in &t.paymasters {
+                    if !probe_paymasters.contains(&p.0) {
+                        probe_paymasters.push(p.0);
+                    }
+                }
+                for pm in probe_paymasters {
+                    let call = paymasterCall { account: acct, id, paymaster: pm };
+                    let pin = paymasterCall::abi_decode_returns(&chain.call(&chain.addr("agentPolicy"), call.abi_encode())).unwrap();
+                    let read = t.paymasters.iter().find(|p| p.0 == pm);
+                    assert_eq!(
+                        (pin.named, pin.token, u128::try_from(pin.price).unwrap()),
+                        read.map_or((false, Address::ZERO, 0), |p| (true, p.1, p.2)),
+                        "case {case}: the paymaster {pm}"
+                    );
+                }
                 let c = configsCall::abi_decode_returns(&chain.call(&chain.addr("agentPolicy"), configsCall { account: acct, id }.abi_encode())).unwrap();
                 assert_eq!(
                     (U256::from(c.validUntil), U256::from(c.validAfter), U256::from(c.maxValuePerOp), U256::from(c.budget), c.spent),
@@ -8999,11 +9066,12 @@ fn the_phone_reads_a_mandate_as_the_policy_installs_it() {
         }
     }
     eprintln!(
-        "mandates: {cases}; shown and installed {both} ({with_period} with a period, {with_ids} with limits per id, {with_shapes} with a shape judge, {with_gas} with a gas price ceiling), installed and not shown {chain_only}, neither {neither}"
+        "mandates: {cases}; shown and installed {both} ({with_period} with a period, {with_ids} with limits per id, {with_shapes} with a shape judge, {with_gas} with a gas price ceiling, {with_paymasters} naming paymasters), installed and not shown {chain_only}, neither {neither}"
     );
     // the twelve-word form is shown and installed too, once there are cases enough
     assert!(cases < 200 || with_shapes > 0, "no mandate with a shape judge was shown and installed");
     assert!(cases < 200 || with_gas > 0, "no mandate with a gas price ceiling was shown and installed");
+    assert!(cases < 2000 || with_paymasters > 0, "no mandate naming paymasters was shown and installed");
     // the generator reaches each side's yes and no, and the one-way difference between them
     assert!(both * 7 >= cases && neither * 5 >= cases && chain_only * 100 >= cases, "the generator has drifted: {both} / {chain_only} / {neither}");
 }

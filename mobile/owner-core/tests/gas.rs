@@ -70,7 +70,7 @@ fn params() -> PolicyParams {
 
 fn pdata(gas: Option<u64>, totals: &Totals, period: u32) -> Bytes {
     let trading = Trading { period, ..Trading::default() };
-    let gas = gas.map(|max_fee_per_gas| Gas { max_fee_per_gas });
+    let gas = gas.map(|max_fee_per_gas| Gas { max_fee_per_gas, paymasters: vec![] });
     kernel::permission_data_gassed(POLICY, &params(), &trading, &[], None, None, totals, gas.as_ref(), SIGNER, &key(2))
 }
 

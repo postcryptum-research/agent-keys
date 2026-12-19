@@ -2557,7 +2557,8 @@ contract AgentPermissionTest is Test {
             uint256 r = uint256(keccak256(abi.encode(seed, n))) & ((1 << 255) - 1);
             // the first is always the plain layout, so that every run has one accepted
             (bool ok, bool plain) = _oneLayout(kernel, r, n == 0);
-            if (plain) assertTrue(ok, "the plain layout of allowed legs passes");
+            // a paymaster this mandate does not name refuses the operation whatever its calls (#514)
+            if (plain && (n == 0 || (r >> 200) % 3 != 0)) assertTrue(ok, "the plain layout of allowed legs passes");
             else odd++;
             if (ok) accepted++;
         }
@@ -2583,8 +2584,16 @@ contract AgentPermissionTest is Test {
         bytes memory callData;
         (callData, plain) = _batchLaidOut(r, asEncoded);
         bytes memory paymasterAndData =
-            (r >> 200) % 3 == 0 ? abi.encodePacked(address(0xbeef), uint128(1), uint128(1), r) : bytes("");
+            !asEncoded && (r >> 200) % 3 == 0 ? abi.encodePacked(address(0xbeef), uint128(1), uint128(1), r) : bytes("");
         uint256 snap = vm.snapshotState();
+        // with a paymaster field after the call: read the same way, and refused, since this
+        // mandate names no paymaster (#514)
+        if (paymasterAndData.length != 0) {
+            (ok,) = _judged(id, _opWith(callData, paymasterAndData));
+            vm.revertToState(snap);
+            assertFalse(ok, "a paymaster the mandate does not name");
+            return (ok, plain);
+        }
         // what the policy charges for the operation's gas alone, with the same fields
         uint256 gasOnly = _charged(id, _opWith(_singleCall(address(counter), 0, ""), paymasterAndData));
         vm.revertToState(snap);
@@ -2860,8 +2869,9 @@ contract AgentPermissionTest is Test {
             assertEq(_policyVerdict(_incrementCall(), field), 1, "a cut field");
             vm.revertToState(snap);
         }
-        // the whole field names a paymaster: the policy passes the operation and counts no gas for the account
-        assertTrue(_policyVerdict(_incrementCall(), whole) != 1, "a paymaster's field");
+        // the whole field names a paymaster, which this mandate does not name: refused too (#514);
+        // a cut field of a paymaster a mandate names is `test_paymaster_aCutFieldOfANamedOneIsRefused`
+        assertEq(_policyVerdict(_incrementCall(), whole), 1, "a paymaster the mandate does not name");
         assertEq(_spent(AGENT_ID), 0);
     }
 
@@ -2878,15 +2888,16 @@ contract AgentPermissionTest is Test {
         for (uint256 i; i < fields.length; i++) {
             assertEq(_policyVerdict(_incrementCall(), fields[i]), 1, "the account as its own paymaster");
         }
-        // another paymaster's field: passes, the control
-        assertTrue(_policyVerdict(_incrementCall(), abi.encodePacked(address(0xbeef), uint128(1), uint128(1))) != 1);
+        // another paymaster's field: refused as well, since this mandate names none (#514); a mandate
+        // that names one, and the account, which install refuses to name, are in `GasPaymaster.t.sol`
+        assertEq(_policyVerdict(_incrementCall(), abi.encodePacked(address(0xbeef), uint128(1), uint128(1))), 1);
     }
 
     /// For any paymaster field. An operation the policy passes has an empty
-    /// field, and then its gas is counted for the account; or it names a
-    /// paymaster as the EntryPoint unpacks one (52 bytes or more, an address
-    /// that is not zero), and then nothing is counted because the account
-    /// pays nothing. Every other field is refused.
+    /// field, and then its gas is counted for the account. This mandate names
+    /// no paymaster, so every other field is refused, one that names a
+    /// paymaster as the EntryPoint unpacks one among them (#514); what a
+    /// named paymaster passes is `testFuzz_paymaster_whoPaysIsWhatTheEntryPointReads`.
     function testFuzz_gas_whoPaysIsWhatTheEntryPointReads(bytes memory field, bool zeroed) public {
         // random bytes seldom start with twenty zeros: make half of the runs do
         if (zeroed) for (uint256 i; i < field.length && i < 20; i++) field[i] = 0;
@@ -2903,7 +2914,7 @@ contract AgentPermissionTest is Test {
             assertTrue(verdict != 1, "an empty field passes");
             assertEq(_spent(AGENT_ID), GAS_PER_OP, "and the account's gas is counted");
         } else if (namesAPaymaster) {
-            assertTrue(verdict != 1, "a paymaster's field passes");
+            assertEq(verdict, 1, "a paymaster this mandate does not name is refused");
             assertEq(_spent(AGENT_ID), 0, "and nothing is counted for the account");
         } else {
             assertEq(verdict, 1, "a field that names no paymaster is refused");

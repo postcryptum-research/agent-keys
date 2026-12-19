@@ -150,6 +150,21 @@ struct Pending {
     address token;
 }
 
+/// A paymaster a mandate names (#514), per (mandate, paymaster, account): one
+/// slot. An operation naming any other paymaster is refused.
+struct PaymasterPin {
+    // The token it bills the account in, one of the mandate's limited tokens;
+    // zero for a sponsor, which bills the account nothing
+    address token;
+    // The most of the token, in its smallest units, the owner lets it bill
+    // for one native coin (10^18 wei) of gas; 0 for a sponsor. Each
+    // operation through it is charged its most cost at this price. 2^88 - 1
+    // is over 3 * 10^26 units
+    uint88 price;
+    // True once the mandate names the paymaster
+    bool named;
+}
+
 // Who paused a module (#251, decision 2): the account (the owner) and the
 // mandate's guardian. Shared by the policy's view and its install code.
 uint8 constant PAUSED_BY_OWNER = 1;
@@ -248,6 +263,9 @@ library PolicyStorage {
     // Map of key => account => the ERC-20 face of the native token the
     // mandate names (#251). key: the mandate
     mapping(bytes32 key => mapping(address account => NativeFacePin)) nativeFaces;
+    // Map of key => account => a paymaster the mandate names, and what it may
+    // bill (#514). key: `keccak256(mandate, paymaster)`
+    mapping(bytes32 key => mapping(address account => PaymasterPin)) paymasters;
     }
 
     /// @dev The layout, at its slot.

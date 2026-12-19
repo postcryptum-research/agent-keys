@@ -300,12 +300,13 @@ encoded in the shortest form that holds it [V source]:
 | eighteen | the fourteen (`face` may be `(0, 0)`: none), then `Predecessor carry` inline: an ended installation of this account, `(policy, codeHash, id, epoch)` | a rotation that keeps the spent amounts: the new installation starts from the predecessor's counts instead of zero (#287, below) |
 | twenty-one | the eighteen (`carry` may be `(0, 0, 0, 0)`: none), then `uint128 native, TokenTotal[] tokens, IdTotal[] ids` | a total over the mandate's life beside its budget per period, for the native budget, tokens and ids (#470, below) |
 | twenty-two | the twenty-one (the totals may be none, and `period` 0 without them), then `uint64 maxFeePerGas`, not 0 | a ceiling on the price per gas (#514, below) |
+| twenty-three | the twenty-two, then `GasPaymaster[] paymasters`, one to four | the paymasters the mandate accepts (#514, below) |
 
 `TokenCap` is `(token, maxPerOp, budget, domainSeparator)`, the token's
 EIP-712 domain separator non-zero to allow x402 payments in it;
 `TokenPayees` is `(token, payees)`; `Venue` is `(decoder, codeHash,
 configHash)`; `IdCap` is `(token, id, maxPerOp, budget)`; `ShapeJudge`
-is `(judge, codeHash)`; `NativeFace` is `(token, decimals)`, two words inline; `Predecessor` is `(policy, codeHash, id, epoch)`, four words inline; `TokenTotal` is `(token, total)` and `IdTotal` is `(token, id, total)`. A first word that is none of the nine is refused before anything is read (`test_gas_aHeadOfNoFormIsRefused`). The
+is `(judge, codeHash)`; `NativeFace` is `(token, decimals)`, two words inline; `Predecessor` is `(policy, codeHash, id, epoch)`, four words inline; `TokenTotal` is `(token, total)` and `IdTotal` is `(token, id, total)`; `GasPaymaster` is `(paymaster, token, price)`. A first word that is none of the ten is refused before anything is read (`test_gas_aHeadOfNoFormIsRefused`). The
 contract decodes as loosely as `abi.decode` does; that the owner sees
 exactly what is installed rests on the reviewing app, which accepts
 canonical encodings only [V source].
@@ -686,6 +687,28 @@ which refuses the operation all the same [I].
   0 in the shorter forms (`test_gas_aPriceAboveTheCeilingIsRefused`,
   `test_gas_theAccountsGasIsCountedAtTheOperationsPrice`,
   `test_gas_installRules`). View: `maxFeePerGas(account, id)`.
+- *Paymasters.* An operation through a paymaster (the paymaster field's
+  first twenty bytes, as the EntryPoint reads it) is refused unless the
+  mandate names it (the twenty-three-word form, #514); a field shorter than
+  its 52 fixed bytes is refused too. A sponsor, named with no token and no
+  price, bills nothing. One named with a token and a price is charged, in
+  validation, to that token's cap per operation, budget and total, the
+  most the operation can cost as the EntryPoint prefunds it with a
+  paymaster (`(verificationGasLimit + callGasLimit + preVerificationGas +
+  paymasterVerificationGasLimit + paymasterPostOpGasLimit) *
+  maxFeePerGas`) times the price per 10^18 wei, rounded up; never given
+  back. Install refuses none or more than four, the zero address, the
+  account, the policy, one named twice, a token without a price or a
+  price without a token, a price past 88 bits, a token without a limit,
+  and a paymaster off its token's payee list
+  (`test_paymaster_aSponsorBillsNothing`,
+  `test_paymaster_aTokenPaymastersBillIsChargedToItsToken`,
+  `test_paymaster_aCutFieldOfANamedOneIsRefused`,
+  `testFuzz_paymaster_whoPaysIsWhatTheEntryPointReads`,
+  `test_paymaster_installRules`). The view `paymaster(account, id,
+  paymaster)` is `PolicyInstall`'s, run through the policy on its storage,
+  so that `AgentPolicy` keeps room under its size limit: called on the
+  policy, its answer is the `PaymasterPin`.
 - *Window.* The operation is valid from `validAfter` up to and at
   `validUntil`; the policy returns the window and the EntryPoint enforces
   it (`test_schedule_windowIsEnforced`). The window `checkUserOpPolicy`

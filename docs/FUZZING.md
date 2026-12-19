@@ -193,6 +193,53 @@ probes `maxFeePerGas` on chain. Each rule was broken once, alone, on
 | `permission show` names no proposed ceiling | `chain.rs` | `a_mandate_holds_a_ceiling_on_the_price_per_gas` |
 | the CLI takes a ceiling of 0 in the config | `agent.rs` | `a_mandate_holds_a_ceiling_on_the_price_per_gas` |
 
+### The paymasters a mandate names (#514)
+
+The twenty-three-word form names one to four paymasters; validation refuses
+an operation through any other (`_billedByAPaymaster`), and charges one that
+bills a token the operation's most cost at the mandate's price, to the
+token's cap, budget and total. The contracts' tests are `test_paymaster_*`
+and `testFuzz_paymaster_whoPaysIsWhatTheEntryPointReads`
+(`GasPaymaster.t.sol`): a sponsor (`WhitelistPaymaster`) and a token
+paymaster (`TokenPaymasterStandIn`, which takes its bill in validation at
+one unit per gwei) through the EntryPoint, the bill the policy counts equal
+to what the stand-in takes, rounded up alike. The mandates of the other
+tests name none, so their operations through a paymaster are refused now:
+the fuzz models say so, and the differential against the deployed
+instance, which takes any paymaster, sends none. The CLI's are
+`a_token_paymaster_takes_the_gas_in_its_token` and `sponsored_and_bundled`;
+the phone's, `mobile/owner-core/tests/paymasters.rs`. The review against
+the install (below) names paymasters in one twenty-two-word mandate in
+three, from a pool with the account, zero and a token without a limit, and
+probes each on chain. Each rule was broken once, alone, on 2026-12-20
+(UTC), and a test failed each time [V]:
+
+| The rule, broken | Where | Caught by |
+|---|---|---|
+| a paymaster the mandate does not name taken | `AgentPolicy.sol`, `_billedByAPaymaster` | `test_paymaster_aSponsorBillsNothing`, `testFuzz_paymaster_whoPaysIsWhatTheEntryPointReads`, `test_gas_aPaymasterField*`, `testFuzz_gas_whoPaysIsWhatTheEntryPointReads` |
+| a field shorter than its 52 fixed bytes taken for a named one | `AgentPolicy.sol`, `_billedByAPaymaster` | `test_paymaster_aCutFieldOfANamedOneIsRefused` |
+| the bill not charged | `AgentPolicy.sol`, `_billedByAPaymaster` | `test_paymaster_aTokenPaymastersBillIsChargedToItsToken` |
+| the bill past the token's cap per operation taken | `AgentPolicy.sol`, `_billedByAPaymaster` | `test_paymaster_aTokenPaymastersBillIsChargedToItsToken` |
+| the paymaster's two gas limits left out of the cost | `AgentPolicy.sol`, `_billedByAPaymaster` | `test_paymaster_aTokenPaymastersBillIsChargedToItsToken` |
+| the bill rounded down | `AgentPolicy.sol`, `_billedByAPaymaster` | `test_paymaster_aTokenPaymastersBillIsChargedToItsToken` |
+| a paymaster off its token's payee list installed | `PolicyInstall.sol`, `_installPaymaster` | `test_paymaster_installRules` |
+| a token without a limit billed | `PolicyInstall.sol`, `_installPaymaster` | `test_paymaster_installRules` |
+| the account named | `PolicyInstall.sol`, `_installPaymaster` | `test_paymaster_installRules` |
+| a price without a token installed | `PolicyInstall.sol`, `_installPaymaster` | `test_paymaster_installRules` |
+| a paymaster named twice | `PolicyInstall.sol`, `_installPaymaster` | `test_paymaster_installRules` |
+| more than four installed | `PolicyInstall.sol`, `_installPaymasters` | `test_paymaster_installRules` |
+| the phone reads a paymaster off its token's list | `owner-core/src/review.rs` | `what_the_policy_refuses_the_review_refuses` |
+| the phone reads the account as a paymaster | `owner-core/src/review.rs` | `what_the_policy_refuses_the_review_refuses` |
+| the phone reads a price without a token | `owner-core/src/review.rs` | `what_the_policy_refuses_the_review_refuses` |
+| the phone says nothing where none is named | `owner-core/src/review.rs` | `none_named_reads_as_the_account_paying` |
+| the CLI signs an agent's operation through a paymaster not named | `chain.rs` | `a_token_paymaster_takes_the_gas_in_its_token` |
+| the CLI leaves the paymasters out of the install | `chain.rs` | `a_token_paymaster_takes_the_gas_in_its_token` |
+| `permission show` reads no paymaster back | `chain.rs` | `a_token_paymaster_takes_the_gas_in_its_token` |
+
+The phone's refusal of paymasters for a module not known to take them was
+found unreachable by its break (a list goes with a ceiling, which that
+module's check refuses first) and was removed.
+
 ### Carried counts at a rotation (#287)
 
 `contracts/test/CarryOver.t.sol` drives the eighteen-word install form at
@@ -1316,11 +1363,13 @@ same bytes; Kernel's `installValidations` is not run here.
   data (the fourteen-word form, with the native token's ERC-20 face, the
   review refuses on the local chain, whose gas token is ether and has no
   face; its install is held by `test_face_*` and the CLI's
-  `the_native_face_counts_as_native_value`): a normal run of 400 has 69 mandates shown and installed, 9 of them
-  in the ten-word form, 9 in the eleven-word one and 4 in the
-  twelve-word one, and a run of 2,000 has 374, 69 in the eleven-word form
-  and 43 in the twelve-word one [V the runs of 2026-12-20, after the
-  policy's install rules of #514]; a venue it does not reach, since the
+  `the_native_face_counts_as_native_value`): a normal run of 400 has 62 mandates shown and installed, 7 of them
+  in the ten-word form, 5 in the eleven-word one, 3 in the twelve-word
+  one, 11 in the twenty-two-word one and 1 in the twenty-three-word one,
+  and a run of 2,000 has 351, 48 in the eleven-word form, 34 in the
+  twelve-word one, 55 in the twenty-two-word one and 12 in the
+  twenty-three-word one [V the runs of 2026-12-20, after the policy's
+  rules of #514]; a venue it does not reach, since the
   local chain has none. Since #514 a token without a payee list beside a
   transfer of it or x402 in it, and an id without one beside its
   contract's transfer or transferFrom, gets a list seven times in eight,
@@ -1347,8 +1396,8 @@ same bytes; Kernel's `installValidations` is not run here.
   installed and not shown. The first floor guards the generator and not
   the rule: every mandate is compared whatever the share. Runs gave 18.8
   to 20.0 percent shown and installed before #514 (75 of 400, 3,990 of
-  20,000) and give 17.3 and 18.7 since the policy's rules of #514 (69 of
-  400, 374 of 2,000; installed and not shown 7 and 29), so a
+  20,000) and give 15.5 and 17.6 since the policy's rules of #514 (62 of
+  400, 351 of 2,000; installed and not shown 8 and 31), so a
   floor of a seventh (14.3) leaves room for a seed's luck while a
   generator that stops producing installable mandates still fails.
 

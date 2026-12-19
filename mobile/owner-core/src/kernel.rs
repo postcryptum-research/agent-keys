@@ -446,11 +446,15 @@ impl Totals {
 }
 
 /// The gas terms of a mandate (#514): the most an operation may offer per
-/// gas, its `maxFeePerGas`, in wei. Never 0: a mandate without a ceiling is
-/// encoded in the shorter forms.
+/// gas, its `maxFeePerGas`, in wei, never 0 (a mandate without a ceiling is
+/// encoded in the shorter forms); and the paymasters it accepts, each
+/// `(paymaster, token, price)`: a sponsor with no token and price 0, or one
+/// that bills a limited token at most `price` of its smallest units per
+/// native coin (10^18 wei) of gas. With any, the twenty-three-word form.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Gas {
     pub max_fee_per_gas: u64,
+    pub paymasters: Vec<(Address, Address, u128)>,
 }
 
 /// The same with the gas terms (#514): the twenty-two-word form, the
@@ -516,28 +520,41 @@ pub(crate) fn totals_form(twelve: &[u8], face: Option<(Address, u8)>, carry: Opt
     long_form(twelve, face, carry, totals, None)
 }
 
-/// The twenty-one-word form, or with `gas` the twenty-two-word form (#514):
-/// the gas words after the twenty-one head words, the lists' tails after the
-/// twelve's as before. The review builds it again from what it read.
+/// The twenty-one-word form, or with `gas` the twenty-two-word form (#514),
+/// and with paymasters in it the twenty-three-word one: the gas words after
+/// the twenty-one head words, the lists' tails after the twelve's as before,
+/// the paymasters' after the totals'. The review builds it again from what
+/// it read.
 pub fn long_form(twelve: &[u8], face: Option<(Address, u8)>, carry: Option<&Carry>, totals: &Totals, gas: Option<&Gas>) -> Vec<u8> {
     let tokens: Vec<_> = totals.tokens.iter().map(|&(token, total)| (token, U256::from(total))).collect();
     let ids: Vec<_> = totals.ids.iter().map(|&(token, id, total)| (token, id, U256::from(total))).collect();
-    // two offsets, then the two lists: each offset counted from `lists`' own start
-    let lists = (tokens, ids).abi_encode_params();
-    // the head words after the twelve: nine for the twenty-one-word form, one more with gas
-    let extra: usize = if gas.is_some() { 10 } else { 9 };
+    let paymasters: Vec<_> = gas.map_or(&[][..], |g| &g.paymasters[..]).iter().map(|&(pm, token, price)| (pm, token, U256::from(price))).collect();
+    let named = !paymasters.is_empty();
+    // the offsets, then the lists: each offset counted from `lists`' own start
+    let lists = if named { (tokens, ids, paymasters).abi_encode_params() } else { (tokens, ids).abi_encode_params() };
+    let lists_head: usize = if named { 96 } else { 64 };
+    // the head words after the twelve: nine for the twenty-one-word form, one more with the
+    // ceiling, and one more with the paymasters
+    let extra: usize = match (gas.is_some(), named) {
+        (false, _) => 9,
+        (true, false) => 10,
+        (true, true) => 11,
+    };
     // the lists' tails come after the head words and the twelve's tails, at
-    // `twelve.len() + extra * 32`, where `lists` has them at 64
-    let shift = U256::from(twelve.len().checked_add(extra * 32 - 64).expect("an encoding in memory"));
+    // `twelve.len() + extra * 32`, where `lists` has them after its offsets
+    let shift = U256::from(twelve.len().checked_add(extra * 32 - lists_head).expect("an encoding in memory"));
     let offset = |word: &[u8]| B256::from(U256::from_be_slice(word).checked_add(shift).expect("an offset within the encoding"));
     let mut words = face_words(face).to_vec();
     words.extend(carry_words(carry));
     words.extend([B256::from(U256::from(totals.native)), offset(&lists[..32]), offset(&lists[32..64])]);
     if let Some(gas) = gas {
         words.push(B256::from(U256::from(gas.max_fee_per_gas)));
+        if named {
+            words.push(offset(&lists[64..96]));
+        }
     }
     let mut out = with_words(twelve, &words);
-    out.extend_from_slice(&lists[64..]);
+    out.extend_from_slice(&lists[lists_head..]);
     out
 }
 

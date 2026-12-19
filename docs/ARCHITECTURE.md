@@ -140,20 +140,23 @@ is trusted.
    agent's key; any other off-chain signature (permits, orders, logins),
    refused ([`ERC1271.md`](ERC1271.md)); the gas of an operation the account
    pays for itself, counted against the native budget at the operation's own
-   price per gas. **Not fully met:** gas through a paymaster. With a
-   paymaster named, the policy counts nothing for gas and accepts any
-   paymaster but the account itself `[V AgentPolicy.sol, the paymaster
-   field's check]`. Our own `WhitelistPaymaster` pays from its sponsor's
-   deposit under a budget and a cap per operation that the sponsor set, so
-   nothing of the account's leaves. A token paymaster the owner gave an
-   allowance (Circle's takes USDC so, [`CIRCLE.md`](CIRCLE.md)) bills the
-   account's token at the operation's price per gas, and the fee goes to the
-   beneficiary the bundler names: an address of the attacker's choosing
-   where the agent's machine runs its own bundler. That path is bounded by
-   the allowance, outside the mandate's limits. What would close it: a
-   ceiling on the price per gas in the mandate, and the paymaster named in
-   the mandate with its cost charged to the token's budget, both policy
-   changes ([#514](https://github.com/postcryptum-research/agent-keys/issues/514)).
+   price per gas, at most the mandate's ceiling on that price. Gas through a
+   paymaster: the mandate names the paymasters it accepts, and an
+   operation through any other is refused; a sponsor bills nothing, and one
+   that bills a token is charged, to that token's cap, budget and total,
+   the most the operation can cost (its five gas limits at its own price,
+   held to the ceiling) at the mandate's price per native coin `[V
+   AgentPolicy.sol, _billedByAPaymaster and _pastTheCeiling;
+   test_paymaster_aTokenPaymastersBillIsChargedToItsToken]`
+   ([#514](https://github.com/postcryptum-research/agent-keys/issues/514);
+   [`AGENT_CONFIG.md`](AGENT_CONFIG.md#the-gas-a-ceiling-on-its-price)).
+   What a token paymaster takes is its own code's reckoning, which
+   validation cannot read (ERC-7562 keeps its storage and its price oracle
+   out of the account's validation): the charge bounds it where the
+   paymaster's price is at most the mandate's, the EntryPoint's own rule
+   that an operation costs at most its prefund holding the rest, and the
+   owner's allowance to the paymaster bounds it in any case. A paymaster is
+   named by the owner's key, as a venue is.
    A total over the
    mandate's life bounds the native budget, each token and each id across
    every period ([`AGENT_CONFIG.md`](AGENT_CONFIG.md#a-total-over-the-mandates-life)),
@@ -197,17 +200,24 @@ is trusted.
 
 The table above says what each control protects against; this list says
 whether the controls, together, leave an operation that passes them and
-drains the account. For a mandate the CLI or the phone installs now, one
-does: gas billed by a token paymaster at a price of the attacker's choosing,
-to a beneficiary of the attacker's choosing, within the allowance the owner
-gave that paymaster, outside the mandate. A mandate installed open before
-#514 adds a second until it is rotated: a transfer of a token whose payees
-were `"anyone"`, to an address of the attacker's choosing, for `maxPerOp` at
-a time, until the budget, the total or the owner's revoke stops it, within
-the mandate's limits; `permission show` names it. Enforceability and
-authority hold as stated; non-vacuity holds for new mandates of ERC-20
-tokens, completeness once the paymaster is named in the mandate (#514), and
-consistency once the review names what a rotation loosens.
+drains the account. For a mandate installed on a policy with the rules of
+#514 (the source now; the test networks' instances from the next redeploy,
+[`DEPLOYMENTS.md`](DEPLOYMENTS.md)), none is known: a token and a token id
+are paid to a list or to nobody, gas is held to the mandate's ceiling, and
+a paymaster is one the owner named, whose bill in a token is charged to
+that token's limits at the owner's price. One assumption stands beside the
+policy there: that a named token paymaster's price is at most the
+mandate's; past it, what the paymaster takes beyond the charge is bounded
+by the owner's allowance to it. On the instances deployed before those
+rules, gas billed by a token paymaster at a price and to a beneficiary of
+the attacker's choosing is bounded by that allowance alone, and a mandate
+installed open adds a second path until it is rotated: a transfer of a
+token whose payees were `"anyone"`, to an address of the attacker's
+choosing, for `maxPerOp` at a time, until the budget, the total or the
+owner's revoke stops it; `permission show` names it. Enforceability and
+authority hold as stated; non-vacuity and completeness hold for mandates on
+a policy with the rules of #514, and consistency once the review names what
+a rotation loosens.
 
 ## System
 

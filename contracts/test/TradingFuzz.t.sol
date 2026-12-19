@@ -354,6 +354,8 @@ contract TradingFuzzModel is Test {
     /// before.
     function _modelAccepts(Leg[] memory legs, PackedUserOperation memory op, uint256 index) internal returns (bool) {
         if (op.signature.length != 6) return false;
+        // a paymaster the mandate does not name: it names none (#514)
+        if (op.paymasterAndData.length != 0) return false;
         uint256 s = index + 1;
         if (s < seen) return false;
         Tally memory t;

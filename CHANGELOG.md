@@ -129,6 +129,20 @@ next release is prepared, from
   offer at most the installed ceiling, and `permission show` reads it back.
 - `owner app`: the review shows a mandate's gas price ceiling, or that it
   has none, and refuses one for a policy not known to take it.
+- `contracts`: a mandate names the paymasters it accepts (#514), in a
+  twenty-three-word install form; `AgentPolicy` refuses an operation
+  through any other, where it took any but the account. A sponsor bills
+  nothing; a paymaster that bills a limited token at a price per native
+  coin is charged, to that token's cap, budget and total, the most the
+  operation can cost at that price. The view `paymaster(account, id,
+  paymaster)` is `PolicyInstall`'s, read through the policy. A change of a
+  deployed contract's source, which the next redeploy carries.
+- `agent-signer`: `policy.paymasters` names them; an agent's operation
+  through a paymaster the installed mandate does not name
+  (`GAS_TOKEN_PAYMASTER`, `--sponsored`) is refused before signing, and
+  `permission show` reads each back.
+- `owner app`: the review shows each paymaster a mandate names and what it
+  may bill, or that it names none, and refuses what the policy refuses.
 
 ## 0.1.0-pre.4, 2026-12-18
 

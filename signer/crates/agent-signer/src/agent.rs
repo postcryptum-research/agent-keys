@@ -306,6 +306,28 @@ pub struct PolicyConfig {
     /// first mandate needs it stated, its address following from the mandate.
     #[serde(default)]
     pub max_fee_per_gas: Option<String>,
+    /// The paymasters the mandate accepts (#514): an operation of the
+    /// agent's through any other is refused. A sponsor names no token; one
+    /// that bills the account a token names the token, one of `tokens`, and
+    /// its price: the most of the token, in its smallest units, it may bill
+    /// for one native coin of gas. At most four. Needs a policy that takes
+    /// the gas price ceiling.
+    #[serde(default)]
+    pub paymasters: Vec<PaymasterEntry>,
+}
+
+/// A paymaster a mandate accepts (#514).
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PaymasterEntry {
+    pub paymaster: Address,
+    /// The token it bills the account in; absent for a sponsor.
+    #[serde(default)]
+    pub token: Option<Address>,
+    /// The token's smallest units per native coin (10^18 wei) of gas,
+    /// decimal string; with `token` only.
+    #[serde(default)]
+    pub price: Option<String>,
 }
 
 /// The native token's ERC-20 face: the token and its decimals.
@@ -786,7 +808,51 @@ impl AgentConfig {
         cfg.pre_verification_factor()?;
         cfg.bundler_fee_floor()?;
         cfg.max_fee_per_gas()?;
+        cfg.paymasters()?;
         Ok(cfg)
+    }
+
+    /// `policy.paymasters` (#514) as the policy takes them, `(paymaster,
+    /// token or zero, price)`, checked as it checks them at install: four at
+    /// most, each once, not the zero address or the account; a token with a
+    /// price, or neither; the token one of `tokens`, and where it has a
+    /// payee list, the paymaster on it, its bill being a payment to it.
+    pub fn paymasters(&self) -> Result<Vec<(Address, Address, u128)>> {
+        let p = &self.policy;
+        if p.paymasters.len() > 4 {
+            anyhow::bail!("policy.paymasters names {}: four at most", p.paymasters.len());
+        }
+        let mut out = Vec::with_capacity(p.paymasters.len());
+        for (i, e) in p.paymasters.iter().enumerate() {
+            let pm = e.paymaster;
+            if pm.is_zero() || Some(pm) == self.account || p.paymasters[..i].iter().any(|o| o.paymaster == pm) {
+                anyhow::bail!("policy.paymasters: {pm} is the zero address, the account, or named twice");
+            }
+            let (token, price) = match (e.token, &e.price) {
+                (None, None) => (Address::ZERO, 0u128),
+                (Some(token), Some(price)) => {
+                    let price: u128 = price.parse().with_context(|| format!("policy.paymasters: the price of {pm}: {price}"))?;
+                    if price == 0 || price >= 1 << 88 {
+                        anyhow::bail!("policy.paymasters: the price of {pm} is {price}: from 1 to 2^88 - 1 of the token's smallest units per native coin");
+                    }
+                    let Some(entry) = p.tokens.iter().find(|t| t.token == token) else {
+                        anyhow::bail!("policy.paymasters: {pm} bills {token}, which `tokens` does not limit: its bill is charged to that token's limits");
+                    };
+                    if let Some(Payees::Only(list)) = &entry.payees {
+                        if !list.contains(&pm) {
+                            anyhow::bail!(
+                                "policy.paymasters: {pm} bills {token}, whose payee list does not name it: its bill is a payment to it, so \
+                                 the list names it, or the token is paid to nobody (\"none\")"
+                            );
+                        }
+                    }
+                    (token, price)
+                }
+                _ => anyhow::bail!("policy.paymasters: {pm} has a token without a price, or a price without a token; a sponsor has neither"),
+            };
+            out.push((pm, token, price));
+        }
+        Ok(out)
     }
 
     /// `policy.maxFeePerGas` (#514), where the config states it: a whole

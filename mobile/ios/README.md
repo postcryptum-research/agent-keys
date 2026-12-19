@@ -337,7 +337,11 @@ to take one, which no deployed instance is yet; the local test chain's is.
 An earlier build showed every id contract with a bold "Token id payee:
 anyone" row. The same build shows a mandate's ceiling on the price per
 gas, `maxFeePerGas`, in gwei and in wei, or "no ceiling", and refuses a
-ceiling for a policy module it does not know to hold one (#514).
+ceiling for a policy module it does not know to hold one (#514). And each
+paymaster the mandate names: a sponsor that bills nothing, or one that
+bills a limited token at the mandate's price per native coin, or "none:
+the account pays its own gas"; it refuses what the policy refuses at
+install, and paymasters for a module not known to take them.
 
 No run of this build is recorded here yet.
 

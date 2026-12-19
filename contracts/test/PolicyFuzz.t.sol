@@ -130,6 +130,10 @@ abstract contract PolicyFuzzBase is Test {
 
     FuzzAccount internal account;
     uint256 internal rng;
+    /// Whether operations name a paymaster now and then. The mandate names
+    /// none, so the source refuses them (#514), where the instance of the
+    /// differential tests passes them: there they are left out.
+    bool internal withPaymasters = true;
     /// Approvals carry an amount of 0 (see `PolicyFuzzDifferential.setUp`).
 
     function _next() internal returns (uint256) {
@@ -279,7 +283,7 @@ abstract contract PolicyFuzzBase is Test {
         op.accountGasLimits = bytes32((_below(1000) << 128) | _below(1000));
         op.preVerificationGas = _below(1000);
         op.gasFees = bytes32(_below(4) == 0 ? 0.0002 ether : _below(1e12));
-        if (_below(2) == 0) op.paymasterAndData = abi.encodePacked(address(0xFA57), uint256(0));
+        if (_below(2) == 0 && withPaymasters) op.paymasterAndData = abi.encodePacked(address(0xFA57), uint256(0));
     }
 
     function _maxGasCost(PackedUserOperation memory op) internal pure returns (uint256) {
@@ -335,6 +339,8 @@ contract PolicyFuzzModel is PolicyFuzzBase {
     /// moved on, on no it is as before.
     function _modelAccepts(Leg[] memory legs, PackedUserOperation memory op) internal returns (bool) {
         movedSeq++;
+        // a paymaster the mandate does not name: it names none (#514)
+        if (op.paymasterAndData.length != 0) return false;
         uint256 value;
         uint256 open; // allowances granted in the operation and not withdrawn
         uint256 aSpent = tokenSpent[TOKEN_A];
@@ -495,6 +501,7 @@ contract PolicyFuzzDifferential is PolicyFuzzBase {
         vm.etch(TOKEN_A, nonces);
         vm.etch(TOKEN_B, nonces);
         fresh = new AgentPolicy(NONCE_ASSERT);
+        withPaymasters = false;
         deployed = AgentPolicy(address(0xDE9107ED));
         vm.etch(
             address(deployed),
@@ -1043,6 +1050,8 @@ contract PolicyFuzzTotals is PolicyFuzzBase {
     /// `PolicyFuzzModel`'s rules, with each count of period `p` and each total.
     function _modelAccepts(Leg[] memory legs, PackedUserOperation memory op, uint48 p) internal returns (bool) {
         movedSeq++;
+        // a paymaster the mandate does not name: it names none (#514)
+        if (op.paymasterAndData.length != 0) return false;
         bool fresh = p > period;
         uint256 value;
         uint256 open;

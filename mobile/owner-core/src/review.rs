@@ -951,6 +951,10 @@ pub struct MandateTerms {
     /// In the twenty-two-word form (#514): the most an operation may offer
     /// per gas, in wei, never 0; 0 in the other forms, which name none.
     pub max_fee_per_gas: u64,
+    /// In the twenty-three-word form (#514): the paymasters the mandate
+    /// accepts, `(paymaster, token or zero, price)`, one at least; none in
+    /// the other forms, where an operation through any is refused.
+    pub paymasters: Vec<(Address, Address, u128)>,
 }
 
 /// Where a mandate is being installed: what `mandate_terms` needs to refuse
@@ -1041,23 +1045,35 @@ pub fn mandate_terms(init: &[u8], place: &MandatePlace, name: &dyn Fn(Address) -
     let mut carry: Option<crate::kernel::Carry> = None;
     let mut totals = crate::kernel::Totals::default();
     let mut max_fee_per_gas = 0u64;
+    let mut paymasters: Vec<(Address, Address, u128)> = Vec::new();
     let (targets, selectors, max_value, budget, until, tokens, after, payees) = if head == U256::from(14 * 32)
         || head == U256::from(18 * 32)
         || head == U256::from(21 * 32)
         || head == U256::from(22 * 32)
+        || head == U256::from(23 * 32)
     {
         // the twelve-word form with the face's two words after its head and,
         // in the eighteen-word form, the predecessor's four after them (#287),
         // and in the twenty-one-word form three more words after those (#470):
         // read as the twelve (the ABI decoders take twelve parameters at most)
         // the twenty-one-word form, or the twenty-two-word one with its gas word after it (#514)
-        let with_totals = head == U256::from(21 * 32) || head == U256::from(22 * 32);
-        let with_gas = head == U256::from(22 * 32);
+        let with_paymasters = head == U256::from(23 * 32);
+        let with_totals = head == U256::from(21 * 32) || head == U256::from(22 * 32) || with_paymasters;
+        let with_gas = head == U256::from(22 * 32) || with_paymasters;
         let (twelve, face) = if head == U256::from(14 * 32) {
             let (twelve, face) = without_face(init).ok_or("policy parameters in the form for the native face, malformed; refused")?;
             (twelve, Some(face))
         } else {
-            let (twelve, face, predecessor) = without_carry(init, if with_gas { 22 * 32 } else if with_totals { 21 * 32 } else { 18 * 32 })
+            let words = if with_paymasters {
+                23
+            } else if with_gas {
+                22
+            } else if with_totals {
+                21
+            } else {
+                18
+            };
+            let (twelve, face, predecessor) = without_carry(init, words * 32)
                 .ok_or("policy parameters in the form that continues an ended installation, malformed; refused")?;
             // the twenty-one-word form may name no predecessor: its four words zero
             let none = crate::kernel::Carry { policy: Address::ZERO, code_hash: B256::ZERO, id: B256::ZERO, epoch: 0 };
@@ -1083,7 +1099,19 @@ pub fn mandate_terms(init: &[u8], place: &MandatePlace, name: &dyn Fn(Address) -
                 max_fee_per_gas = u64::try_from(word).ok().filter(|f| *f != 0).ok_or(
                     "a gas price ceiling of 0 or past 64 bits, which the policy does not install; refused",
                 )?;
-                Some(crate::kernel::Gas { max_fee_per_gas })
+                // and the paymasters of the twenty-three-word form, its last head word their offset
+                if with_paymasters {
+                    type PolicyInitPaymasters = ([B256; 22], Vec<(Address, Address, U256)>);
+                    let (_, named) = PolicyInitPaymasters::abi_decode_params_validate(init).map_err(|e| format!("policy parameters: {e}"))?;
+                    for (pm, token, price) in named {
+                        // the policy keeps a price in 88 bits
+                        let price = u128::try_from(price).ok().filter(|p| *p < 1 << 88).ok_or(
+                            "a paymaster's price past 88 bits, which the policy does not install; refused",
+                        )?;
+                        paymasters.push((pm, token, price));
+                    }
+                }
+                Some(crate::kernel::Gas { max_fee_per_gas, paymasters: paymasters.clone() })
             } else {
                 None
             };
@@ -1370,6 +1398,33 @@ pub fn mandate_terms(init: &[u8], place: &MandatePlace, name: &dyn Fn(Address) -
             }
         }
     }
+    // The paymasters of the twenty-three-word form (#514), held to the policy's rules: one to
+    // four, each once, none the zero address, the account or the policy; a sponsor with no
+    // token and no price, or a token with a limit here and a price; for a token with a payee
+    // list, the paymaster on it, the bill being a payment to it
+    if head == U256::from(23 * 32) {
+        if paymasters.is_empty() || paymasters.len() > 4 {
+            return Err("policy parameters in the form for paymasters with none, or more than four; refused".into());
+        }
+        for (i, (pm, token, price)) in paymasters.iter().enumerate() {
+            if pm.is_zero() || *pm == place.account || *pm == place.policy || paymasters[..i].iter().any(|p| p.0 == *pm) {
+                return Err(format!("a paymaster that is the zero address, the account, the policy, or named twice ({}); refused", name(*pm)));
+            }
+            if token.is_zero() != (*price == 0) {
+                return Err(format!("the paymaster {} has a token without a price, or a price without a token; refused", name(*pm)));
+            }
+            if !token.is_zero() && !tokens.iter().any(|t| t.0 == *token) {
+                return Err(format!("the paymaster {} bills {}, which this mandate does not limit; refused", name(*pm), name(*token)));
+            }
+            if payees.iter().any(|(t, list)| t == token && !list.contains(pm)) {
+                return Err(format!(
+                    "the paymaster {} bills {}, whose payee list does not name it: its bill is a payment to it; refused",
+                    name(*pm),
+                    name(*token)
+                ));
+            }
+        }
+    }
     // What the agent must never reach: the account (it could grant itself access or act as
     // root), its EntryPoint (the account's deposit), and the policy beyond its own entries:
     // the two of x402, and `orderRegister` on a policy that holds venues.
@@ -1408,6 +1463,7 @@ pub fn mandate_terms(init: &[u8], place: &MandatePlace, name: &dyn Fn(Address) -
         carry,
         totals,
         max_fee_per_gas,
+        paymasters,
     })
 }
 
@@ -1577,6 +1633,7 @@ fn permission_rows(b: &mut Builder<'_>, s: usize, vdata: &[u8], acct: &EnrolledA
             carry,
             totals,
             max_fee_per_gas,
+            paymasters,
         } = terms;
         // an earlier policy refuses the twenty-one-word form at install (#470)
         if !totals.is_none() && !b.facts.total_policy_modules.contains(&module) {
@@ -1716,6 +1773,31 @@ fn permission_rows(b: &mut Builder<'_>, s: usize, vdata: &[u8], acct: &EnrolledA
         }
         b.row(s, "Valid from", if after == 0 { "now".to_string() } else { format!("{} UTC ({after})", utc(after)) });
         b.row(s, "Valid until", format!("{} UTC ({until})", utc(until)));
+        // The paymasters the mandate accepts (#514): on a module that holds the form, none
+        // means the account pays its own gas; an earlier module accepts any but the account.
+        // A list goes with a ceiling, which a module not known to hold the form refused above
+        if b.facts.gas_policy_modules.contains(&module) {
+            if paymasters.is_empty() {
+                b.row(s, "Paymaster", "none: the account pays its own gas, and an operation through a paymaster is refused");
+            }
+            for (pm, token, price) in &paymasters {
+                if token.is_zero() {
+                    b.row(s, "Paymaster", format!("{}: a sponsor, which bills the account nothing", b.name(*pm)));
+                } else {
+                    let native = b.facts.native_symbol().to_string();
+                    b.row(
+                        s,
+                        "Paymaster",
+                        format!(
+                            "{}: bills {} for gas. Each operation through it is charged, to that token's cap, budget and total, the most its gas can cost at {} per {native}; what it takes beyond that charge is bounded by the allowance the owner gives it",
+                            b.name(*pm),
+                            b.name(*token),
+                            b.token_amount(*token, U256::from(*price))
+                        ),
+                    );
+                }
+            }
+        }
         // The ceiling on the price per gas (#514): the most an operation may offer
         if max_fee_per_gas != 0 {
             b.row(

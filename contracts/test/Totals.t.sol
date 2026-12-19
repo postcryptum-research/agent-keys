@@ -556,7 +556,9 @@ contract TotalsTest is Test {
     }
 
     /// The gas the account pays for itself counts against the total as it
-    /// counts against the budget; a paymaster's does not.
+    /// counts against the budget. A paymaster's is refused here, this
+    /// mandate naming none (#514); a sponsor a mandate names counts none
+    /// (`test_paymaster_aSponsorBillsNothing`).
     function test_theNativeTotalCountsTheGasTheAccountPays() public {
         _install(first, NEW, _as21(_mandate(first)));
         PackedUserOperation memory op = _native(W, 0.1 ether);
@@ -567,8 +569,8 @@ contract TotalsTest is Test {
         assertTrue(_accepts(first, NEW, op));
         assertEq(_nativeTotalSpent(first, NEW), 0.1003 ether);
         op.paymasterAndData = abi.encodePacked(address(0xFA57), uint256(0));
-        assertTrue(_accepts(first, NEW, op));
-        assertEq(_nativeTotalSpent(first, NEW), 0.2003 ether);
+        assertFalse(_accepts(first, NEW, op), "a paymaster the mandate does not name");
+        assertEq(_nativeTotalSpent(first, NEW), 0.1003 ether);
     }
 
     /// A token's transfers: its total holds across periods.
