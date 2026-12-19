@@ -1885,6 +1885,15 @@ contract AgentPolicy is IPolicy {
         // The id's limit; an id without one is refused
         TokenLimit storage t = PolicyRules.token(msg.sender, m, asset);
         if (!t.set) return false;
+        // Its payee list, where it has one (#514): the receiver, or the
+        // spender, is the word before the id in all three. A contract reads
+        // its low 160 bits, so anything above them is refused
+        if (t.payeesOnly) {
+            uint256 payee = uint256(bytes32(data[end - 96:end - 64]));
+            if (payee >> 160 != 0 || !_store().payees[PolicyRules.payeeKey(m, asset, address(uint160(payee)))][msg.sender]) {
+                return false;
+            }
+        }
         // The cap per operation, over all of the operation's calls
         if (_movedThisOperation(asset, amount) > t.maxPerOp) return false;
         // The id's budget, in the current period if there is one, and its total

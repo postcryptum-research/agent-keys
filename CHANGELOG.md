@@ -99,6 +99,23 @@ next release is prepared, from
   installs as before. A change of a deployed contract's source, which the
   next redeploy carries: the instances on the test networks install such a
   mandate until then, and one installed so keeps working until rotated.
+- `contracts`: an ERC-6909 id has a payee list as a token has (#514), kept
+  under its `idAsset` and given in the install's `TokenPayees`: with one,
+  `AgentPolicy` lets its `transfer` and `transferFrom` pay, and its
+  `approve` name, a listed address only. `PolicyInstall` refuses an id
+  without a list on a contract whose `transfer` or `transferFrom` the
+  allow-list names, and installs the ids before the lists. A change of a
+  deployed contract's source, which the next redeploy carries.
+- `agent-signer`: a `tokenIds` entry says who the id may be paid to,
+  `"payees"`, a list or `"none"`, as a token does (#514); an entry without
+  it, `"anyone"`, or `"none"` beside its contract's `transfer` or
+  `transferFrom` is refused at an install and a rotation. A list is
+  installed under the id's `idAsset`, on a policy the build knows to take
+  one. `permission show` reads each id's list back from the chain and the
+  install, and names an id installed open `OPEN`.
+- `owner app`: the review shows a token id's payee list, and refuses an id
+  without one beside its contract's transfer, and a list on a policy not
+  known to take one (core 0.3.20, apps 0.4.18).
 
 ## 0.1.0-pre.4, 2026-12-18
 

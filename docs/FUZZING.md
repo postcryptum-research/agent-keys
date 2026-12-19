@@ -130,6 +130,39 @@ The phone's review against the policy's install now refuses more than the
 policy for one reason only, as before #514
 ([below](#the-phones-review-against-the-policys-install)).
 
+### A token id's payee list (#514)
+
+An ERC-6909 id is paid to a list or to nobody, as a token is: its list is
+a `TokenPayees` entry under the id's `idAsset`, `AgentPolicy._chargeId`
+holds the receiver of `transfer` and `transferFrom` and the spender of
+`approve` to it, and `PolicyInstall` refuses an id without one on a
+contract whose `transfer` or `transferFrom` the allow-list names
+(`_idsListed`), and installs the ids before the lists. The contracts'
+tests are `test_ids_aPayeeListBindsTheReceiverAndTheSpender` and
+`test_ids_anOpenIdIsRefusedAtInstall` (`AgentPermission.t.sol`); the test
+mandates that transfer an id give it a list (`PayeesFor.withIds`). The
+CLI's are `an_id_is_paid_to_a_list_or_to_nobody` (local chain) and
+`limits_per_token_id_follow_the_policys_rules`; the phone's,
+`mobile/owner-core/tests/id_payees.rs`. The review against the install
+(below) draws id lists too, and probes each id's list on chain. Each rule
+was broken once, alone, on 2026-12-19 (UTC), and a test failed each time
+[V]:
+
+| The rule, broken | Where | Caught by |
+|---|---|---|
+| an id's list not held at `transfer`, `transferFrom`, `approve` | `AgentPolicy.sol`, `_chargeId` | `test_ids_aPayeeListBindsTheReceiverAndTheSpender` |
+| the receiver's word read with bits above its 160 | `AgentPolicy.sol`, `_chargeId` | `test_ids_aPayeeListBindsTheReceiverAndTheSpender` |
+| an id without a list installed beside its contract's transfer | `PolicyInstall.sol`, `onInstall` | `test_ids_anOpenIdIsRefusedAtInstall` |
+| the ids installed after the lists | `PolicyInstall.sol`, `onInstall` | `test_ids_*`, the id tests of `Totals.t.sol` and `CarryOver.t.sol` |
+| the phone shows an id without a list beside its contract's transfer | `owner-core/src/review.rs` | `an_id_without_a_list_beside_its_contracts_transfer_is_refused` |
+| the phone takes an id's list to a module not known to take it | `owner-core/src/review.rs` | `an_id_list_needs_a_policy_that_takes_it` |
+| the phone reads a list for an id without a limit | `owner-core/src/review.rs` | `a_list_for_an_id_without_a_limit_is_refused` |
+| the CLI takes an id without `payees` | `agent.rs` | `limits_per_token_id_follow_the_policys_rules` |
+| the CLI takes `"none"` beside a transfer of the id's contract | `agent.rs` | `limits_per_token_id_follow_the_policys_rules` |
+| the CLI leaves an id's list out of the install | `agent.rs` | `limits_per_token_id_follow_the_policys_rules` |
+| `permission show` names no id installed open, from the chain | `chain.rs` | `an_id_is_paid_to_a_list_or_to_nobody` |
+| `permission show --installed` names none, from the install | `chain.rs` | `an_id_is_paid_to_a_list_or_to_nobody` |
+
 ### Carried counts at a rotation (#287)
 
 `contracts/test/CarryOver.t.sol` drives the eighteen-word install form at
@@ -1253,14 +1286,17 @@ same bytes; Kernel's `installValidations` is not run here.
   data (the fourteen-word form, with the native token's ERC-20 face, the
   review refuses on the local chain, whose gas token is ether and has no
   face; its install is held by `test_face_*` and the CLI's
-  `the_native_face_counts_as_native_value`): a normal run of 400 has 65 mandates shown and installed, 14 of them
-  in the ten-word form, 15 in the eleven-word one and 4 in the
-  twelve-word one, and a run of 2,000 has 342, 41 in the twelve-word form [V
-  the runs of 2026-12-19]; a venue it does not reach, since the local
-  chain has none. Since #514 a token without a payee list beside a
-  transfer of it or x402 in it gets a list seven times in eight, from a
-  seed of its own: both sides refuse the open list, and without the
-  steer the share shown and installed fell to 33 of 400. The twelve-word form comes from a seed of its own, one
+  `the_native_face_counts_as_native_value`): a normal run of 400 has 69 mandates shown and installed, 9 of them
+  in the ten-word form, 9 in the eleven-word one and 4 in the
+  twelve-word one, and a run of 2,000 has 374, 69 in the eleven-word form
+  and 43 in the twelve-word one [V the runs of 2026-12-20, after the
+  policy's install rules of #514]; a venue it does not reach, since the
+  local chain has none. Since #514 a token without a payee list beside a
+  transfer of it or x402 in it, and an id without one beside its
+  contract's transfer or transferFrom, gets a list seven times in eight,
+  from a seed of its own: both sides refuse the open list, and without the
+  steer the share shown and installed fell to 33 of 400. Each id's list
+  is probed on chain under the id's `idAsset`. The twelve-word form comes from a seed of its own, one
   mandate in six: a Safe's transaction, perhaps its batch, and the shape
   judge mostly as pinned, now and then the form without a judge, a judge
   the build does not know, other code, the judge twice, or a shorter form
@@ -1281,7 +1317,8 @@ same bytes; Kernel's `installValidations` is not run here.
   installed and not shown. The first floor guards the generator and not
   the rule: every mandate is compared whatever the share. Runs gave 18.8
   to 20.0 percent shown and installed before #514 (75 of 400, 3,990 of
-  20,000) and give 16.3 and 17.1 since (65 of 400, 342 of 2,000), so a
+  20,000) and give 17.3 and 18.7 since the policy's rules of #514 (69 of
+  400, 374 of 2,000; installed and not shown 7 and 29), so a
   floor of a seventh (14.3) leaves room for a seed's luck while a
   generator that stops producing installable mandates still fails.
 

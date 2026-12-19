@@ -210,6 +210,11 @@ const CARRY_POLICIES: &[(Address, B256)] = &[
 /// policy, which replaced it, takes them too. The instance of 2026-12-03
 /// refuses the form at install, and so does every earlier one.
 const TOTAL_POLICIES: &[Address] = &[PREVIOUS_POLICY, CURRENT_POLICY];
+/// The instances that take a payee list for an ERC-6909 id and refuse an id
+/// without one beside its contract's transfer (#514): none yet. The next
+/// redeploy's instance is added here; until then only the local test chain's
+/// policy, this build's, takes them.
+const ID_PAYEE_POLICIES: &[Address] = &[];
 
 /// The venues this build knows, each by its decoder's address and code. CoW Swap:
 /// the decoder built from `contracts/src/venues/CowSwapDecoder.sol` at
@@ -643,6 +648,9 @@ fn from_deployments(json: &str, chain_id: u64, canonical: bool) -> Facts {
                 if TOTAL_POLICIES.contains(&addr) {
                     f.total_policy_modules.push(addr);
                 }
+                if ID_PAYEE_POLICIES.contains(&addr) {
+                    f.id_payee_policy_modules.push(addr);
+                }
                 // The local test chain runs this build's contracts at these addresses
                 // (the CLI's fixtures, held to the build by scripts/test-fixtures.py):
                 // the policy there holds everything the current source does.
@@ -655,6 +663,7 @@ fn from_deployments(json: &str, chain_id: u64, canonical: bool) -> Facts {
                         &mut f.guardian_policy_modules,
                         &mut f.face_policy_modules,
                         &mut f.total_policy_modules,
+                        &mut f.id_payee_policy_modules,
                     ] {
                         if !list.contains(&addr) {
                             list.push(addr);

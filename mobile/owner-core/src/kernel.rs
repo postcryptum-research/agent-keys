@@ -144,6 +144,14 @@ pub fn root_nonce_key() -> U192 {
     U192::ZERO
 }
 
+/// `AgentPolicy.idAsset(token, id)`: the key an ERC-6909 id's limit is kept
+/// under, in the place of a token's address, and its payee list too (#514):
+/// the low 160 bits of `keccak256(abi.encode(keccak256("agent-keys.AgentPolicy.idAsset"), token, id))`.
+pub fn id_asset(token: Address, id: U256) -> Address {
+    let tag = alloy_primitives::keccak256("agent-keys.AgentPolicy.idAsset");
+    Address::from_word(alloy_primitives::keccak256((tag, token, id).abi_encode()))
+}
+
 /// `abi.encode(bytes32 x, bytes32 y)` — what both P256 modules expect on install.
 pub fn encode_pubkey(pk: &PublicKey) -> Bytes {
     (B256::from(pk.x), B256::from(pk.y)).abi_encode().into()
@@ -160,7 +168,8 @@ pub struct PolicyParams {
     pub valid_after: u64,
     /// `(token, payees)`: the only addresses that token's transfers,
     /// allowances and x402 payments may name. Empty: no token is bound, and
-    /// the mandate is encoded as it was before payee lists existed.
+    /// the mandate is encoded as it was before payee lists existed. An
+    /// ERC-6909 id's list names it by its `id_asset` (#514).
     pub payees: Vec<(Address, Vec<Address>)>,
 }
 

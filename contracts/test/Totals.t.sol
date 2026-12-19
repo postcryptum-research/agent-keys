@@ -4,6 +4,7 @@ pragma solidity ^0.8.38;
 import {Test} from "forge-std/Test.sol";
 
 import {AgentPolicy} from "../src/AgentPolicy.sol";
+import {PayeesFor} from "./PayeesFor.sol";
 import {SafeNonceAssert} from "../src/SafeNonceAssert.sol";
 import {VenueCalls} from "../src/venues/VenueCalls.sol";
 import {FuzzAccount, SettledNonces} from "./PolicyFuzz.t.sol";
@@ -171,12 +172,15 @@ contract TotalsTest is Test {
         m.tokens = new AgentPolicy.TokenCap[](1);
         m.tokens[0] = AgentPolicy.TokenCap(TOKEN, TOKEN_CAP, TOKEN_BUDGET, DOMAIN);
         // the agent transfers the token: it is paid to a list (#514)
-        m.payees = new AgentPolicy.TokenPayees[](1);
+        m.payees = new AgentPolicy.TokenPayees[](2);
         m.payees[0].token = TOKEN;
         m.payees[0].payees = new address[](1);
         m.payees[0].payees[0] = PAYEE;
         m.ids = new AgentPolicy.IdCap[](1);
         m.ids[0] = AgentPolicy.IdCap(IDS, ID, ID_CAP, ID_BUDGET);
+        // and so is the id (#514), under its `idAsset`
+        m.payees[1].token = PayeesFor.idAsset(IDS, ID);
+        m.payees[1].payees = m.payees[0].payees;
         m.venues = new AgentPolicy.Venue[](1);
         m.venues[0] = AgentPolicy.Venue(address(decoder), address(decoder).codehash, keccak256(CONFIG));
         m.nativeTotal = TOTAL;
@@ -191,7 +195,10 @@ contract TotalsTest is Test {
     /// it approves may take it, as a venue's mandate has it.
     function _paidToNobody(AgentPolicy p) internal view returns (Mandate memory m) {
         m = _mandate(p);
-        m.payees = new AgentPolicy.TokenPayees[](0);
+        // the id keeps its list
+        AgentPolicy.TokenPayees memory id = m.payees[1];
+        m.payees = new AgentPolicy.TokenPayees[](1);
+        m.payees[0] = id;
         m.tokens[0].domainSeparator = bytes32(0);
         (m.targets[1], m.selectors[1]) = (COUNTER, bytes4(0xd09de08a));
         (m.targets[4], m.selectors[4]) = (address(p), AgentPolicy.x402Reclaim.selector);

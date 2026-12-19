@@ -121,9 +121,13 @@ is trusted.
    budget and the total, and ends with a revoke. `permission show` names
    such a token as `OPEN` with the two ways to close it, `permission review
    --close-payees` and `--add-payee` `[V
-   a_review_narrows_a_mandate_to_what_the_agent_did]`. And an ERC-6909 id
-   has no payee list in the policy: the agent names the receiver of an id
-   it may transfer, which the phone states in bold.
+   a_review_narrows_a_mandate_to_what_the_agent_did]`. An ERC-6909 id is
+   paid to a list or to nobody as a token is, its list kept under its
+   `idAsset`, and install refuses an id without one beside its contract's
+   `transfer` or `transferFrom` `[V test_ids_anOpenIdIsRefusedAtInstall;
+   mobile/owner-core/tests/id_payees.rs]`; an id installed open on an
+   earlier instance is named `OPEN` by `permission show` until it is
+   rotated `[V an_id_is_paid_to_a_list_or_to_nobody]`.
 2. **Completeness: every spend path runs through the policy.** The paths an
    account's value can leave by, and where each is held: a native transfer or
    a call, by the allow-list, the value cap and the budget; an ERC-20 or

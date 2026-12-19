@@ -97,7 +97,10 @@ on each chain that day: neither reverts].
 refuses a token without a payee list beside a `transfer` or `transferFrom`
 of it, or with x402 in it (#514); the instances below install such a
 mandate, which the CLI and the owner app refuse before anything is signed.
-The next redeploy carries it (house rule 9).
+Nor do they hold a payee list for an ERC-6909 id (#514): they refuse one
+at install, and take an id without one beside its contract's transfer;
+the CLI and the owner app install no such list on them, and refuse such
+an id. The next redeploy carries both (house rule 9).
 
 **The instances lacked nothing the source had at the record.** At this record master's
 contracts are the deployed commit's [V `scripts/source-record.sh

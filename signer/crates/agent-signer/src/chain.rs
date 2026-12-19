@@ -415,6 +415,8 @@ pub fn native_face_for_chain(chain_id: u64, face: (Address, u8)) -> Result<()> {
 /// names the recipient. Without a payee list, either, or x402 in the token,
 /// leaves the token open to anyone the agent picks (#514).
 pub(crate) const TRANSFERS: [[u8; 4]; 2] = [[0xa9, 0x05, 0x9c, 0xbb], [0x23, 0xb8, 0x72, 0xdd]];
+/// ERC-6909's `transfer` and `transferFrom`: the two that name an id's receiver (#514).
+pub(crate) const ID_TRANSFERS: [[u8; 4]; 2] = [[0x09, 0x5b, 0xcd, 0xb6], [0xfe, 0x99, 0x04, 0x9a]];
 
 /// What `permission show` says of a token installed open (#514): who may be
 /// paid, and the owner's two ways to close it.
@@ -425,6 +427,17 @@ fn open_payees(token: Address, config: &Path, id: impl std::fmt::Display) -> Str
          the addresses the agent paid as the list (\"none\" where it paid nobody), to rotate to with `agent-signer permission rotate \
          --agent <file> --old-id {id}`; or `agent-signer permission rotate --agent {config} --old-id {id} --add-payee {token} \
          <address>` closes it to that address",
+        config = config.display()
+    )
+}
+
+/// What `permission show` says of an ERC-6909 id installed open (#514): an
+/// id's list is the config's, so the owner gives it one and rotates.
+fn open_id_payees(token: Address, of: U256, config: &Path, id: impl std::fmt::Display) -> String {
+    format!(
+        "payees of {token} id {of}: installed open, anyone the agent picks may receive it. It keeps working, and no new mandate \
+         says so (#514). To close it: give the id `payees` in the config, a list or \"none\" with neither transfer of its \
+         contract on the allow-list, and rotate to it with `agent-signer permission rotate --agent {config} --old-id {id}`",
         config = config.display()
     )
 }
@@ -712,6 +725,18 @@ impl Session {
                     dep.agent_policy
                 ));
             }
+        }
+        // A payee list for a token id (#514), on a policy known to take one: an earlier one refuses it
+        // at install. The policy has no view that tells, so the build's facts for the chain say, as
+        // they say it to the phone
+        if cfg.policy.token_ids.iter().any(|t| matches!(t.payees, Some(crate::agent::Payees::Only(_))))
+            && !owner_core::facts::for_chain(dep.chain_id).id_payee_policy_modules.contains(&dep.agent_policy)
+        {
+            install_refusal = Some(format!(
+                "the config gives a token id a payee list (policy.tokenIds[].payees), and the AgentPolicy at {} (deployments.agentPolicy) is \
+                 not one this build knows to take one (#514): an earlier instance refuses it at install, and the owner's phone refuses the mandate",
+                dep.agent_policy
+            ));
         }
         // Totals over the mandate's life (#470), on a policy that takes them: an earlier one
         // refuses the form at install, so what would install the mandate is refused here
@@ -1876,6 +1901,49 @@ impl Session {
                     )?;
                 }
             }
+            // the ids, each under its `idAsset` as a token (#514): open on chain where its
+            // contract's transfer or transferFrom is allowed and it has no list
+            for (contract, of, ..) in self.cfg.token_ids()? {
+                let asset = owner_core::kernel::id_asset(contract, of);
+                let list = params.payees.iter().find(|p| p.0 == asset).map(|p| p.1.as_slice()).unwrap_or(&[]);
+                let Ok(open) = view.payeeAllowed(self.account, id32, asset, probe).call().await else { continue };
+                if list.is_empty() {
+                    let mut reached = false;
+                    for selector in ID_TRANSFERS {
+                        reached = reached || (open && view.isAllowed(self.account, id32, contract, selector.into()).call().await?);
+                    }
+                    let chain = if !open {
+                        "a list"
+                    } else if reached {
+                        "anyone"
+                    } else {
+                        "none"
+                    };
+                    let entry = self.cfg.policy.token_ids.iter().find(|t| t.token == contract && t.id.parse::<U256>().ok() == Some(of));
+                    let config = match entry.and_then(|t| t.payees.as_ref()) {
+                        Some(crate::agent::Payees::Word(crate::agent::PayeeWord::None)) => "none",
+                        Some(crate::agent::Payees::Word(crate::agent::PayeeWord::Anyone)) => "anyone",
+                        _ => "not stated",
+                    };
+                    writeln!(out, "{}payees          {contract} id {of} chain {chain} / config {config}", mark(&mut differ, open))?;
+                    if reached {
+                        writeln!(out, "  OPEN            {}", open_id_payees(contract, of, &self.config_file, id))?;
+                    }
+                }
+                for payee in list {
+                    let listed = view.payeeAllowed(self.account, id32, asset, *payee).call().await?;
+                    writeln!(
+                        out,
+                        "{}payee           {contract} id {of} -> {payee}{}",
+                        mark(&mut differ, listed && !open),
+                        match (listed, open) {
+                            (_, true) => "  — in the config, but the chain allows anyone",
+                            (false, _) => "  — in the config, NOT a payee on chain",
+                            _ => "",
+                        }
+                    )?;
+                }
+            }
             // the guardian and what is paused (#251); a policy from before them answers nothing
             let guard = crate::abi::IAgentPolicyGuardian::new(policy, self.provider.clone());
             if let Some(face) = answer(guard.nativeFace(self.account, id32).call().await)? {
@@ -2209,9 +2277,25 @@ impl Session {
         for (token, list) in &terms.payees {
             let closed = answer(view.payeeAllowed(self.account, id32, *token, probe).call().await)? == Some(false);
             let in_config = params.payees.iter().find(|p| p.0 == *token).map(|p| p.1.as_slice()).unwrap_or(&[]);
+            // an id's list is under its `idAsset` (#514): named by its contract and id
+            let named = match terms.ids.iter().find(|i| owner_core::kernel::id_asset(i.0, i.1) == *token) {
+                Some((contract, of, ..)) => format!("{contract} id {of}"),
+                None => token.to_string(),
+            };
             for payee in list {
                 let held = closed && answer(view.payeeAllowed(self.account, id32, *token, *payee).call().await)? == Some(true);
-                installed_line(&mut out, &mut differ, "payee", format!("{token} -> {payee}"), Some(held), in_config.contains(payee))?;
+                installed_line(&mut out, &mut differ, "payee", format!("{named} -> {payee}"), Some(held), in_config.contains(payee))?;
+            }
+        }
+        // an id installed without a list: paid to nobody, or open where its contract's transfer is allowed (#514)
+        for (contract, of, ..) in &terms.ids {
+            if terms.payees.iter().any(|p| p.0 == owner_core::kernel::id_asset(*contract, *of)) {
+                continue;
+            }
+            if terms.allow.iter().any(|(t, s)| t == contract && ID_TRANSFERS.contains(&s.0)) {
+                writeln!(out, "  OPEN            {}", open_id_payees(*contract, *of, &self.config_file, id))?;
+            } else {
+                writeln!(out, "     {:<16}{contract} id {of}: none, paid to nobody: the install lists no transfer of its contract", "payees")?;
             }
         }
         // a token installed without a list: paid to nobody, or open where a transfer of it or x402 is allowed (#514)

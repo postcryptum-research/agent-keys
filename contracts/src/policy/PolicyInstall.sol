@@ -251,6 +251,9 @@ contract PolicyInstall {
             PolicyStorage.store().tokens[keccak256(abi.encode(m, tokens[i].token))][msg.sender] =
                 TokenLimit(tokens[i].maxPerOp, tokens[i].budget, 0, true, false, tokens[i].domainSeparator);
         }
+        // The id limits of the eleven-word form, before the payee lists, which
+        // may name an id by its `idAsset` (#514)
+        _installIds(m, data[32:]);
         // The payee lists of the eight- and ten-word forms
         _installPayees(m, data[32:]);
         // x402 pays the seller the server names: a token without a payee list
@@ -262,8 +265,6 @@ contract PolicyInstall {
         }
         // The period and venues of the ten-word form; no period otherwise
         c.period = _installTrading(m, data[32:], targets);
-        // The id limits of the eleven-word form
-        _installIds(m, data[32:]);
         // The native token's ERC-20 face of the fourteen-word form, one of the tokens above
         c.nativeFace = _installFace(m, data[32:]);
         // The totals of the twenty-one-word form, once the limits they bound and the period are written
@@ -293,6 +294,12 @@ contract PolicyInstall {
                 (selectors[i] == ERC20_TRANSFER || selectors[i] == ERC20_TRANSFER_FROM)
                     && !PolicyRules.token(msg.sender, m, targets[i]).payeesOnly
             ) revert InvalidConfig();
+            // The same for ids: ERC-6909's `transfer` and `transferFrom` on a
+            // contract name the receiver of each id it limits, so each of its
+            // ids is paid to a list
+            if (selectors[i] == ERC6909_TRANSFER || selectors[i] == ERC6909_TRANSFER_FROM) {
+                _idsListed(m, targets[i], data[32:]);
+            }
         }
         // The counters from the predecessor's, once the limits they are cut to are written
         if (before.policy != address(0)) _carryOver(c, m, before, tokens, data[32:]);
@@ -428,6 +435,25 @@ contract PolicyInstall {
         }
     }
 
+    /// @dev Each id the mandate limits on `token` has a payee list (#514):
+    /// refused otherwise. Called for a contract whose `transfer` or
+    /// `transferFrom` the allow-list names, so the forms with ids only.
+    /// @param m The mandate key.
+    /// @param token The ERC-6909 contract.
+    /// @param params The mandate's parameters, after the permission id: the
+    /// eleventh word is the offset of `IdCap[]`, four words a limit, as
+    /// `_installIds` read and checked it.
+    function _idsListed(bytes32 m, address token, bytes calldata params) internal view {
+        uint256 pos = uint256(bytes32(params[320:352]));
+        uint256 end = pos + 32 + 128 * uint256(bytes32(params[pos:pos + 32]));
+        for (pos += 32; pos < end; pos += 128) {
+            if (address(uint160(uint256(bytes32(params[pos:pos + 32])))) != token) continue;
+            if (!PolicyRules.token(msg.sender, m, PolicyRules.idAsset(token, uint256(bytes32(params[pos + 32:pos + 64])))).payeesOnly) {
+                revert InvalidConfig();
+            }
+        }
+    }
+
     /// @dev Whether a selector is one of the four ERC-20 functions
     /// `_chargeToken` meters.
     /// @param selector The selector.
@@ -439,7 +465,9 @@ contract PolicyInstall {
 
     /// @dev The optional eighth parameter. Each entry needs a capped token
     /// that has no list yet, and at least one payee; no zero address, no
-    /// payee twice. Called by `onInstall` after the token limits are written.
+    /// payee twice. A list may be an id's, its token named by the id's
+    /// `idAsset` (#514). Called by `onInstall` after the token and id limits
+    /// are written.
     /// @param m The mandate key.
     /// @param params The install data after the permission id.
     function _installPayees(bytes32 m, bytes calldata params) internal {

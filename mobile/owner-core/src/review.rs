@@ -142,6 +142,11 @@ pub struct Facts {
     /// mandate's life beside its budgets per period (#470). An earlier
     /// instance refuses the form at install.
     pub total_policy_modules: Vec<Address>,
+    /// The policy modules that take a payee list for an ERC-6909 id, under
+    /// its `idAsset`, and refuse an id without one beside its contract's
+    /// `transfer` or `transferFrom` (#514). An earlier instance refuses such
+    /// a list at install.
+    pub id_payee_policy_modules: Vec<Address>,
     /// The modules the project has withdrawn, each with the reason its
     /// deployments file gives (#316; #251, decision 2): a policy, a signer,
     /// a validator, a venue decoder or a shape judge found faulty. Nothing
@@ -1207,9 +1212,11 @@ pub fn mandate_terms(init: &[u8], place: &MandatePlace, name: &dyn Fn(Address) -
             return Err("policy parameters in the payee form without a payee list; refused".into());
         }
     }
+    // a list is a token's, or an id's under its `idAsset` (#514), which needs the id's limit
+    let limited = |token: &Address| tokens.iter().any(|t| t.0 == *token) || ids.iter().any(|i| crate::kernel::id_asset(i.0, i.1) == *token);
     for (i, (token, list)) in payees.iter().enumerate() {
-        if list.is_empty() || !tokens.iter().any(|t| t.0 == *token) || payees[..i].iter().any(|p| p.0 == *token) {
-            return Err("a payee list that is empty, repeated or for a token without a cap; refused".into());
+        if list.is_empty() || !limited(token) || payees[..i].iter().any(|p| p.0 == *token) {
+            return Err("a payee list that is empty, repeated or for a token or token id without a cap; refused".into());
         }
         if list.iter().any(|a| a.is_zero()) || (1..list.len()).any(|j| list[..j].contains(&list[j])) {
             return Err("a payee list with the zero address or the same address twice; refused".into());
@@ -1763,8 +1770,12 @@ fn permission_rows(b: &mut Builder<'_>, s: usize, vdata: &[u8], acct: &EnrolledA
                 ),
             }
         }
+        // A payee list for an id, under its `idAsset` (#514): an earlier policy refuses it at install
+        if ids.iter().any(|i| payees.iter().any(|p| p.0 == crate::kernel::id_asset(i.0, i.1))) && !b.facts.id_payee_policy_modules.contains(&module) {
+            return Err("this mandate gives a token id a payee list, and the policy module it goes to is not known to take one; refused".into());
+        }
         // Limits per id of an ERC-6909 contract. The amounts are raw: this build
-        // knows no decimals of an id. And no payee list exists for an id.
+        // knows no decimals of an id.
         for (token, id, max, budget) in &ids {
             b.row(s, "Token id cap", format!("{} id {id}: max {max} per operation, budget {budget} (raw units, unverified decimals)", b.name(*token)));
             if let Some((_, _, total)) = totals.ids.iter().find(|t| (t.0, t.1) == (*token, *id)) {
@@ -1775,13 +1786,35 @@ fn permission_rows(b: &mut Builder<'_>, s: usize, vdata: &[u8], acct: &EnrolledA
                 );
             }
         }
-        let mut id_contracts: Vec<Address> = ids.iter().map(|id| id.0).collect();
-        id_contracts.dedup();
-        for (i, token) in id_contracts.iter().enumerate() {
-            if id_contracts[..i].contains(token) {
-                continue;
+        // Who each id may be paid to, as a token (#514): a list, or nobody. ERC-6909's
+        // `transfer` or `transferFrom` of its contract on the allow-list is called with the
+        // receiver the agent chooses, so an id without a list beside either is refused
+        let id_transfer_of = |token: Address| {
+            targets.iter().zip(&selectors).find(|(t, s)| **t == token && [SELECTOR_ERC6909_TRANSFER, SELECTOR_ERC6909_TRANSFER_FROM].contains(&s.0)).map(|(_, s)| s.0)
+        };
+        for (token, id, _, _) in &ids {
+            match payees.iter().find(|p| p.0 == crate::kernel::id_asset(*token, *id)) {
+                Some((_, list)) => {
+                    for payee in list {
+                        b.row(s, "Token id payee", format!("{} id {id}: only to {}", b.name(*token), b.name(*payee)));
+                    }
+                }
+                None if id_transfer_of(*token).is_some() => {
+                    return Err(format!(
+                        "this mandate lets the agent call {} on {} without a payee list for id {id}: the agent would pick who gets it; a mandate names an id's payees, or pays it to nobody; refused",
+                        selector_name(id_transfer_of(*token).unwrap_or_default()),
+                        b.name(*token)
+                    ));
+                }
+                None => b.row(
+                    s,
+                    "Token id payee",
+                    format!(
+                        "{} id {id}: none — paid to nobody: the mandate lists no transfer of its contract. The agent may approve it to a spender for one operation only, withdrawn in that operation, within the cap",
+                        b.name(*token)
+                    ),
+                ),
             }
-            b.bold(s, "Token id payee", format!("{}: anyone — the agent picks the recipient and the spender; an id has no payee list", b.name(*token)));
         }
         // A venue's own contract, its decoder or its spender is no target under any
         // mandate, with venues of its own or without: at the venue an order can be
@@ -2901,6 +2934,7 @@ mod tests {
             face_policy_modules: vec![],
             carry_policy_modules: BTreeMap::new(),
             total_policy_modules: vec![],
+            id_payee_policy_modules: vec![],
             withdrawn: BTreeMap::new(),
         }
     }
@@ -3140,11 +3174,12 @@ mod tests {
     }
 
     /// #186: limits per id of an ERC-6909 contract. The screen shows each
-    /// limit and says that an id has no payee list; a mandate the policy
-    /// would not install is refused, one case for each rule.
+    /// limit and its payee list (#514); a mandate the policy would not
+    /// install is refused, one case for each rule.
     #[test]
     fn limits_per_token_id_are_shown_and_held_to_the_policys_rules() {
-        let f = facts();
+        let mut f = facts();
+        f.id_payee_policy_modules.push(POLICY);
         let pool = Address::with_last_byte(0x69);
         let (transfer, transfer_from, approve) = ([0x09, 0x5b, 0xcd, 0xb6], [0xfe, 0x99, 0x04, 0x9a], [0x42, 0x6a, 0x84, 0x93]);
         let params = |selectors: Vec<[u8; 4]>| kernel::PolicyParams {
@@ -3155,7 +3190,8 @@ mod tests {
             valid_until: NOW + 30 * 86_400,
             tokens: vec![],
             valid_after: 0,
-            payees: vec![],
+            // the id the agent transfers is paid to a list (#514)
+            payees: vec![(kernel::id_asset(pool, U256::from(7)), vec![COUNTER])],
         };
         let ids = |ids: Vec<(Address, U256, u128, u128)>| kernel::Trading { period: 0, venues: vec![], ids };
         let seven = ids(vec![(pool, U256::from(7), 5, 8)]);
@@ -3165,7 +3201,7 @@ mod tests {
         assert!(!matches!(r.verdict, Verdict::Refuse(_)), "{:?}", r.verdict);
         let rows: Vec<(String, String, bool)> = r.sections.iter().flat_map(|s| &s.rows).map(|r| (r.label.clone(), r.value.clone(), r.emphasis)).collect();
         assert!(rows.iter().any(|(l, v, _)| l == "Token id cap" && v.contains("id 7: max 5 per operation, budget 8")), "{rows:?}");
-        assert!(rows.iter().any(|(l, v, bold)| l == "Token id payee" && v.contains("an id has no payee list") && *bold), "{rows:?}");
+        assert!(rows.iter().any(|(l, v, _)| l == "Token id payee" && v.contains("id 7: only to")), "{rows:?}");
         // approve is charged to the id's limit here: not an open grant
         assert!(!rows.iter().any(|(l, _, _)| l == "Operator grant"), "{rows:?}");
         // without a period nothing renews, and each budget is the bound itself
@@ -3180,7 +3216,7 @@ mod tests {
             other => panic!("not refused ({why}): {other:?}"),
         };
         // a module not known to hold the limits
-        let mut old = facts();
+        let mut old = f.clone();
         old.id_policy_modules.clear();
         no(open_trading(&params(all.clone()), &seven, vec![], &old), "not known to enforce them");
         // any other function on the contract, an operator among them
@@ -3190,13 +3226,17 @@ mod tests {
         // one of the three on a contract without a limit per id
         let other = ids(vec![(Address::with_last_byte(0x70), U256::from(7), 5, 8)]);
         let mut p = params(all.clone());
+        // (and without the list of an id this mandate does not limit)
+        p.payees.clear();
         p.targets.push(Address::with_last_byte(0x70));
         p.selectors.push(FixedBytes::from(transfer));
         p.targets.swap(0, 3);
         p.targets.truncate(3);
         p.selectors.truncate(3);
         no(open_trading(&p, &other, vec![], &f), "sets no limit per token id");
-        no(open_trading(&params(vec![transfer]), &kernel::Trading::default(), vec![], &f), "sets no limit per token id");
+        let mut p = params(vec![transfer]);
+        p.payees.clear();
+        no(open_trading(&p, &kernel::Trading::default(), vec![], &f), "sets no limit per token id");
         // the same id twice, the zero address, a contract that also has a token limit
         no(open_trading(&params(all.clone()), &ids(vec![(pool, U256::from(7), 5, 8), (pool, U256::from(7), 1, 1)]), vec![], &f), "two for one id");
         no(open_trading(&params(all.clone()), &ids(vec![(pool, U256::from(7), 5, 8), (Address::ZERO, U256::from(7), 1, 1)]), vec![], &f), "zero address");

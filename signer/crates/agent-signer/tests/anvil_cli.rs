@@ -3174,6 +3174,78 @@ fn a_token_paid_to_nobody_is_moved_by_no_call_of_the_agents() {
     assert!(spent.contains(&format!("{kept_a} chain 1000000 per operation, 2000000 budget (spent 0)")), "{spent}");
 }
 
+/// An ERC-6909 id is paid to a list or to nobody, as a token is (#514). The CLI refuses an
+/// id without `payees`, and `"none"` beside its contract's `transfer` or `transferFrom`;
+/// installs a list under the id's `idAsset`, which `permission show --check` reads back from
+/// the chain and from the install; and the policy refuses the agent's transfer of the id to an
+/// address off the list. An id installed open, by an instance from before the rule, is named
+/// `OPEN` by `permission show`, from the chain and from the install. No ERC-6909 contract
+/// runs: validation refuses before anything executes, and a call to an address without code
+/// is made and changes nothing.
+#[test]
+fn an_id_is_paid_to_a_list_or_to_nobody() {
+    let chain = chain_or_skip!("id-payees");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    const POOL: &str = "0x0000000000000000000000000000000000006909";
+    const ID_TRANSFER: &str = "0x095bcdb6";
+    const ID_APPROVE: &str = "0x426a8493";
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    let with = |name: &str, permission: &'static str, selector: &'static str, payees: Option<Value>| {
+        let path = chain.config(
+            name,
+            &Cfg {
+                permission,
+                allow: vec![(counter.clone(), INCREMENT), (POOL.to_string(), selector)],
+                account: Some(account.clone()),
+                ..base_cfg(&owner, &agent, &counter, until)
+            },
+        );
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let mut entry = json!({"token": POOL, "id": "7", "maxPerOp": "5", "budget": "8"});
+        if let Some(p) = payees {
+            entry["payees"] = p;
+        }
+        v["policy"]["tokenIds"] = json!([entry]);
+        std::fs::write(&path, v.to_string()).unwrap();
+        path
+    };
+    let pool: Address = POOL.parse().unwrap();
+    // refused by the CLI: no word on who it may be paid to, "anyone", and "none" beside a transfer
+    for (name, payees) in [("missing.json", None), ("anyone.json", Some(json!("anyone")))] {
+        let refused = chain.fails(&["permission", "add", "--agent", &with(name, "0x69643031", ID_TRANSFER, payees)]);
+        assert!(refused.contains(&format!("tokenIds: {pool} id 7 does not say who it may be paid to")), "{refused}");
+    }
+    let refused = chain.fails(&["permission", "add", "--agent", &with("none.json", "0x69643031", ID_TRANSFER, Some(json!("none")))]);
+    assert!(refused.contains(&format!("tokenIds: {pool} id 7 is paid to nobody (\"payees\": \"none\"), and `allow` lists {ID_TRANSFER}")), "{refused}");
+    // "none" beside the approval alone is taken
+    let dry = chain.ok(&["permission", "add", "--agent", &with("approve.json", "0x69643031", ID_APPROVE, Some(json!("none"))), "--dry-run"]);
+    assert!(dry.contains("callData: 0x"), "{dry}");
+
+    // a list: installed, and read back from the chain and from the install
+    let cfg = with("listed.json", "0x69643031", ID_TRANSFER, Some(json!([PAYEE])));
+    chain.ok(&["permission", "add", "--agent", &cfg]);
+    let payee: Address = PAYEE.parse().unwrap();
+    let shown = chain.ok(&["permission", "show", "--agent", &cfg, "--installed", "--check"]);
+    assert!(shown.contains(&format!("  ok payee           {pool} id 7 -> {payee}")), "{shown}");
+    assert_eq!(shown.matches(&format!("{pool} id 7 -> {payee}")).count(), 2, "from the chain and from the install:\n{shown}");
+    assert!(!shown.contains("OPEN"), "{shown}");
+    // the agent: to the listed address the call is made, to another the policy refuses it
+    let transfer = |to: &str| format!("0x095bcdb6{:0>64}{:0>64}{:0>64}", to.trim_start_matches("0x").to_lowercase(), "7", "1");
+    assert!(chain.cli(&["op", "send", "--agent", &cfg, "--target", POOL, "--data", &transfer(PAYEE)]).status.success());
+    let refused = chain.fails(&["op", "send", "--agent", &cfg, "--target", POOL, "--data", &transfer("0x00000000000000000000000000000000000000d3")]);
+    assert!(refused.contains("3e4983f6") || refused.to_lowercase().contains("policy"), "{refused}");
+
+    // installed open, as an instance from before the rule takes it: named OPEN from both sides
+    let open = with("open.json", "0x69643032", ID_TRANSFER, Some(json!("anyone")));
+    install_as_written(&chain, &open);
+    let shown = chain.ok(&["permission", "show", "--agent", &open, "--installed"]);
+    let named = format!("  OPEN            payees of {pool} id 7: installed open, anyone the agent picks may receive it.");
+    assert_eq!(shown.matches(&named).count(), 2, "from the chain and from the install:\n{shown}");
+    assert!(shown.contains(&format!("  ok payees          {pool} id 7 chain anyone / config anyone")), "{shown}");
+}
+
 // ---------------------------------------------------------------- trading
 
 mod trading_abi {
@@ -8575,6 +8647,14 @@ fn the_phone_reads_a_mandate_as_the_policy_installs_it() {
                     lists.push((cap.0, vec![payees_rng.pick(&payee_pool[..3])]));
                 }
             }
+            // and an id beside its contract's transfer or transferFrom, under its `idAsset`
+            for limit in &ids {
+                let reached = allow.iter().any(|(t, s)| *t == limit.0 && id_selectors[..2].contains(&s.0));
+                let asset = owner_core::kernel::id_asset(limit.0, limit.1);
+                if reached && !lists.iter().any(|l| l.0 == asset) {
+                    lists.push((asset, vec![payees_rng.pick(&payee_pool[..3])]));
+                }
+            }
         }
         let until = match rng.below(12) {
             0 => U256::ZERO,
@@ -8777,12 +8857,22 @@ fn the_phone_reads_a_mandate_as_the_policy_installs_it() {
                 for (token, token_id) in probe_ids {
                     let key = Address::from_word(B256::from_slice(&chain.call(&chain.addr("agentPolicy"), idAssetCall { token, id: token_id }.abi_encode())));
                     let l = tokenLimitCall::abi_decode_returns(&chain.call(&chain.addr("agentPolicy"), tokenLimitCall { account: acct, id, token: key }.abi_encode())).unwrap();
+                    // its payee list, under the key the policy and the review both compute (#514)
+                    assert_eq!(key, owner_core::kernel::id_asset(token, token_id), "case {case}: the key of {token} id {token_id}");
+                    let list = t.payees.iter().find(|p| p.0 == key);
                     match t.ids.iter().find(|i| (i.0, i.1) == (token, token_id)) {
-                        Some(i) => assert_eq!(
-                            (l.set, U256::from(l.maxPerOp), U256::from(l.budget), l.spent, l.payeesOnly, l.domainSeparator),
-                            (true, i.2, i.3, 0, false, B256::ZERO),
-                            "case {case}: the limits of {token} id {token_id}"
-                        ),
+                        Some(i) => {
+                            assert_eq!(
+                                (l.set, U256::from(l.maxPerOp), U256::from(l.budget), l.spent, l.payeesOnly, l.domainSeparator),
+                                (true, i.2, i.3, 0, list.is_some(), B256::ZERO),
+                                "case {case}: the limits of {token} id {token_id}"
+                            );
+                            for payee in &payee_pool[..3] {
+                                let call = payeeAllowedCall { account: acct, id, token: key, payee: *payee };
+                                let on_chain = U256::from_be_slice(&chain.call(&chain.addr("agentPolicy"), call.abi_encode())) == U256::from(1);
+                                assert_eq!(on_chain, list.map_or(true, |l| l.1.contains(payee)), "case {case}: {token} id {token_id} to {payee}");
+                            }
+                        }
                         None => assert!(!l.set, "case {case}: {token} id {token_id} has a limit the review did not read"),
                     }
                 }
@@ -9448,7 +9538,7 @@ fn installed_on_a_node_that_keeps_only_recent_state() {
 /// open, put on the account by an owner's root operation built here: the CLI installs such a
 /// mandate no more (#514), and one installed open before is what `permission show` names and
 /// `permission review --close-payees` closes. The plain fields only: the allow-list, the native
-/// limits, the window, and tokens without x402. The policy refuses an open list at install since
+/// limits, the window, tokens without x402, and limits per token id (an id `"anyone"` open too). The policy refuses an open list at install since
 /// #514, so for this one install the policy's install code is the deployed instances' of
 /// 2026-12-18, before that rule (`policyInstallBefore514Code` of the fixtures), and the current
 /// code is put back after it: the state a mandate installed open before #514 is in.
@@ -9460,7 +9550,7 @@ fn install_as_written(chain: &Chain, cfg: &str) {
     let address = |x: &Value| x.as_str().unwrap().parse::<Address>().unwrap();
     let number = |x: &Value| x.as_str().unwrap().parse::<u128>().unwrap();
     let allow = p["allow"].as_array().unwrap();
-    let tokens = p["tokens"].as_array().unwrap();
+    let tokens: &[Value] = p["tokens"].as_array().map(Vec::as_slice).unwrap_or(&[]);
     let params = owner_core::kernel::PolicyParams {
         targets: allow.iter().map(|e| address(&e["target"])).collect(),
         selectors: allow.iter().map(|e| e["selector"].as_str().unwrap().parse().unwrap()).collect(),
@@ -9475,7 +9565,17 @@ fn install_as_written(chain: &Chain, cfg: &str) {
     let key = hw_signer::PublicKey { x: half("x"), y: half("y") };
     let perm: FixedBytes<4> = v["permissionId"].as_str().unwrap().parse().unwrap();
     let account = v["account"].as_str().unwrap();
-    let data = owner_core::kernel::permission_data(chain.addr("agentPolicy").parse().unwrap(), &params, chain.addr("p256Signer").parse().unwrap(), &key);
+    let ids = p["tokenIds"].as_array().map(|ids| {
+        ids.iter().map(|i| (address(&i["token"]), i["id"].as_str().unwrap().parse::<U256>().unwrap(), number(&i["maxPerOp"]), number(&i["budget"]))).collect()
+    });
+    let trading = owner_core::kernel::Trading { period: 0, venues: vec![], ids: ids.unwrap_or_default() };
+    let data = owner_core::kernel::permission_data_with_trading(
+        chain.addr("agentPolicy").parse().unwrap(),
+        &params,
+        &trading,
+        chain.addr("p256Signer").parse().unwrap(),
+        &key,
+    );
     let vid = owner_core::kernel::permission_vid(perm);
     let current = currentNonceCall::abi_decode_returns(&chain.call(account, currentNonceCall {}.abi_encode())).unwrap();
     let stored = validationConfigCall::abi_decode_returns(&chain.call(account, validationConfigCall { vId: vid }.abi_encode())).unwrap().nonce;
@@ -9856,7 +9956,7 @@ fn a_total_bounds_a_mandate_over_its_periods() {
             if totals {
                 v["policy"]["total"] = json!(NATIVE_TOTAL);
                 v["policy"]["tokens"][0]["total"] = json!("2500000");
-                v["policy"]["tokenIds"] = json!([{"token": POOL, "id": "7", "maxPerOp": "5", "budget": "8", "total": "20"}]);
+                v["policy"]["tokenIds"] = json!([{"token": POOL, "id": "7", "maxPerOp": "5", "budget": "8", "total": "20", "payees": "none"}]);
             }
         });
         path

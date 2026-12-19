@@ -1043,7 +1043,7 @@ contract TradingTest is AgentPermissionTest {
                     tradingExpiry,
                     new AgentPolicy.TokenCap[](0),
                     uint48(0),
-                    new AgentPolicy.TokenPayees[](0),
+                    PayeesFor.withIds(new AgentPolicy.TokenPayees[](0), targets, selectors, caps, PayeesFor.testPayees()),
                     DAY,
                     new AgentPolicy.Venue[](0),
                     caps

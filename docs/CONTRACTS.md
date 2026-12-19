@@ -600,8 +600,16 @@ which refuses the operation all the same [I].
   `test_ids_installRules`, `test_period_anIdsBudgetIsPerPeriod`; through a
   Safe and the legs of its batch, `test_ids_heldThroughASafeAndItsBatch`). An
   allowance of an id still has to be withdrawn in the same operation,
-  as below, and its amount is charged when it is given. An id has no
-  payee list and no x402: the agent picks the receiver and the spender.
+  as below, and its amount is charged when it is given. An id has a
+  payee list as a token has, under its `idAsset` in the install's
+  `TokenPayees` (#514): with one, `transfer` and `transferFrom` pay a
+  listed receiver only and `approve` names a listed spender only, the
+  address word whole (`test_ids_aPayeeListBindsTheReceiverAndTheSpender`).
+  Install refuses an id without a list on a contract whose `transfer` or
+  `transferFrom` the allow-list names, and a list for an id without a
+  limit; with `approve` alone an id may have none
+  (`test_ids_anOpenIdIsRefusedAtInstall`). The ids are installed before the
+  lists, so that a list can find the id's limit. No x402 for an id.
   An id's limit is kept as a token's, under a key made of the contract
   and the id (the low 160 bits of a tagged hash; `idAsset`). The
   contract's runtime size is 20,525 bytes of the 24,576 a

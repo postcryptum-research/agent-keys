@@ -1840,6 +1840,9 @@ contract AgentPermissionTest is Test {
         for (uint256 i; i < selectors.length; i++) {
             if (selectors[i] == Safe.execTransaction.selector) safeIn = true;
         }
+        // an id the agent transfers is paid to a list (#514): the tests' payees
+        AgentPolicy.TokenPayees[] memory lists =
+            PayeesFor.withIds(new AgentPolicy.TokenPayees[](0), targets, selectors, caps, PayeesFor.testPayees());
         if (!safeIn) {
             return abi.encode(
                 targets,
@@ -1849,7 +1852,7 @@ contract AgentPermissionTest is Test {
                 expiry,
                 new AgentPolicy.TokenCap[](0),
                 uint48(0),
-                new AgentPolicy.TokenPayees[](0),
+                lists,
                 period,
                 new AgentPolicy.Venue[](0),
                 caps
@@ -1866,7 +1869,7 @@ contract AgentPermissionTest is Test {
             expiry,
             new AgentPolicy.TokenCap[](0),
             uint48(0),
-            new AgentPolicy.TokenPayees[](0),
+            lists,
             period,
             new AgentPolicy.Venue[](0),
             caps,
@@ -2025,6 +2028,143 @@ contract AgentPermissionTest is Test {
             mstore(add(add(wide, 32), at), shl(128, 1))
         }
         _installRefused(8, wide);
+    }
+
+    /// The eleven-word form with the payee lists given: an id's list is named
+    /// by its `idAsset` (#514).
+    function _idParamsListed(
+        address[] memory targets,
+        bytes4[] memory selectors,
+        AgentPolicy.IdCap[] memory caps,
+        AgentPolicy.TokenPayees[] memory lists
+    ) internal view returns (bytes memory) {
+        return abi.encode(
+            targets,
+            selectors,
+            MAX_VALUE,
+            BUDGET,
+            expiry,
+            new AgentPolicy.TokenCap[](0),
+            uint48(0),
+            lists,
+            uint32(0),
+            new AgentPolicy.Venue[](0),
+            caps
+        );
+    }
+
+    /// Ids have the payee rule tokens have (#514): an id with a list is
+    /// transferred, pulled to and approved for a listed address only, its
+    /// address word whole; another id of the contract keeps its own list.
+    function test_ids_aPayeeListBindsTheReceiverAndTheSpender() public {
+        (MockOperators t, PermissionId id, address listed, address other) = _idsListed();
+        // transfer: to its own list only
+        _expectRefused(_agentOpWith(AGENT, id, address(t), 0, abi.encodeWithSelector(ID_TRANSFER, other, 7, 1)));
+        _expectRefused(_agentOpWith(AGENT, id, address(t), 0, abi.encodeWithSelector(ID_TRANSFER, STRANGER, 7, 1)));
+        _send(_agentOpWith(AGENT, id, address(t), 0, abi.encodeWithSelector(ID_TRANSFER, listed, 7, 2)));
+        _send(_agentOpWith(AGENT, id, address(t), 0, abi.encodeWithSelector(ID_TRANSFER, other, 8, 2)));
+        // the listed address with bits above its 160: refused
+        _expectRefused(
+            _agentOpWith(
+                AGENT, id, address(t), 0, abi.encodePacked(ID_TRANSFER, bytes32(uint256(uint160(listed)) | (1 << 160)), uint256(7), uint256(1))
+            )
+        );
+        // transferFrom: the receiver is the list's, whoever sends
+        _expectRefused(_agentOpWith(AGENT, id, address(t), 0, abi.encodeWithSelector(ID_TRANSFER_FROM, acct, STRANGER, 7, 1)));
+        _send(_agentOpWith(AGENT, id, address(t), 0, abi.encodeWithSelector(ID_TRANSFER_FROM, acct, listed, 7, 3)));
+        // approve: the spender is the list's, and withdrawn in the operation as before
+        Execution[] memory calls = new Execution[](2);
+        calls[0] = Execution(address(t), 0, abi.encodeWithSelector(ID_APPROVE, STRANGER, 7, 1));
+        calls[1] = Execution(address(t), 0, abi.encodeWithSelector(ID_APPROVE, STRANGER, 7, 0));
+        _expectRefused(_agentBatchWith(AGENT, id, calls));
+        calls[0] = Execution(address(t), 0, abi.encodeWithSelector(ID_APPROVE, listed, 7, 1));
+        calls[1] = Execution(address(t), 0, abi.encodeWithSelector(ID_APPROVE, listed, 7, 0));
+        _send(_agentBatchWith(AGENT, id, calls));
+        assertEq(t.balanceOf(listed, 7), 5);
+        assertEq(t.balanceOf(other, 8), 2);
+        assertEq(t.balanceOf(STRANGER, 7) + t.balanceOf(other, 7), 0);
+    }
+
+    bytes4 internal constant ID_TRANSFER = 0x095bcdb6;
+    bytes4 internal constant ID_TRANSFER_FROM = 0xfe99049a;
+    bytes4 internal constant ID_APPROVE = 0x426a8493;
+
+    /// Ids 7 and 8 of a contract, each with its own payee list, under "id04".
+    function _idsListed() internal returns (MockOperators t, PermissionId id, address listed, address other) {
+        t = new MockOperators();
+        t.mint(acct, 7, 100);
+        t.mint(acct, 8, 100);
+        (listed, other) = (makeAddr("receiver"), makeAddr("other receiver"));
+        (address[] memory targets, bytes4[] memory selectors) = _idTargets(address(t));
+        AgentPolicy.IdCap[] memory caps = new AgentPolicy.IdCap[](2);
+        caps[0] = AgentPolicy.IdCap(address(t), 7, 50, 80);
+        caps[1] = AgentPolicy.IdCap(address(t), 8, 50, 80);
+        AgentPolicy.TokenPayees[] memory lists = new AgentPolicy.TokenPayees[](2);
+        lists[0] = AgentPolicy.TokenPayees(policy.idAsset(address(t), 7), _one(listed));
+        lists[1] = AgentPolicy.TokenPayees(policy.idAsset(address(t), 8), _one(other));
+        id = PermissionId.wrap(0x69643034); // "id04"
+        _installIdMandateWith(id, _idParamsListed(targets, selectors, caps, lists));
+        bytes32 id32 = bytes32(PermissionId.unwrap(id));
+        assertTrue(policy.tokenLimit(acct, id32, policy.idAsset(address(t), 7)).payeesOnly);
+        assertTrue(policy.payeeAllowed(acct, id32, policy.idAsset(address(t), 7), listed));
+        assertFalse(policy.payeeAllowed(acct, id32, policy.idAsset(address(t), 7), other));
+    }
+
+    /// The install rule of #514 for ids: an id of a contract whose `transfer`
+    /// or `transferFrom` the mandate lists has a payee list, each id its
+    /// own; with `approve` alone an id may have none ("none"). A list for an
+    /// id the mandate does not limit is refused, as one for a token without
+    /// a cap is.
+    function test_ids_anOpenIdIsRefusedAtInstall() public {
+        MockOperators t = new MockOperators();
+        (address[] memory targets, bytes4[] memory selectors) = _idTargets(address(t));
+        AgentPolicy.IdCap[] memory caps = new AgentPolicy.IdCap[](2);
+        caps[0] = AgentPolicy.IdCap(address(t), 7, 5, 8);
+        caps[1] = AgentPolicy.IdCap(address(t), 8, 5, 8);
+        AgentPolicy.TokenPayees[] memory both = new AgentPolicy.TokenPayees[](2);
+        both[0] = AgentPolicy.TokenPayees(policy.idAsset(address(t), 7), _one(PAYEE));
+        both[1] = AgentPolicy.TokenPayees(policy.idAsset(address(t), 8), _one(PAYEE));
+        AgentPolicy.TokenPayees[] memory one = new AgentPolicy.TokenPayees[](1);
+        one[0] = both[0];
+        // each of the three on the allow-list alone, with the lists of both ids, of one, of none
+        for (uint256 k; k < 3; k++) {
+            address[] memory t1 = new address[](1);
+            bytes4[] memory s1 = new bytes4[](1);
+            (t1[0], s1[0]) = (targets[k], selectors[k]);
+            this.installAsAccount(0x10 + k, _idParamsListed(t1, s1, caps, both));
+            if (k < 2) {
+                // transfer, transferFrom: an id without a list is refused
+                _installRefused(0x20 + k, _idParamsListed(t1, s1, caps, one));
+                _installRefused(0x30 + k, _idParamsListed(t1, s1, caps, new AgentPolicy.TokenPayees[](0)));
+            } else {
+                // approve alone: no receiver the agent names, "none" installs
+                this.installAsAccount(0x20 + k, _idParamsListed(t1, s1, caps, one));
+                this.installAsAccount(0x30 + k, _idParamsListed(t1, s1, caps, new AgentPolicy.TokenPayees[](0)));
+            }
+        }
+        // a list for an id without a limit
+        AgentPolicy.TokenPayees[] memory unlimited = new AgentPolicy.TokenPayees[](3);
+        (unlimited[0], unlimited[1]) = (both[0], both[1]);
+        unlimited[2] = AgentPolicy.TokenPayees(policy.idAsset(address(t), 9), _one(PAYEE));
+        _installRefused(0x40, _idParamsListed(targets, selectors, caps, unlimited));
+    }
+
+    /// A mandate installed by the owner under `id` from its parameters.
+    function _installIdMandateWith(PermissionId id, bytes memory params) internal {
+        bytes[] memory entries = new bytes[](2);
+        entries[0] = abi.encodePacked(bytes2(0), address(policy), params);
+        entries[1] = abi.encodePacked(bytes2(0), address(signer), abi.encode(agentX, agentY));
+        ValidationId vId = ValidatorLib.permissionToIdentifier(id);
+        Execution[] memory install = new Execution[](2);
+        install[0] = Execution(acct, 0, _installCall(vId, Kernel(payable(acct)).currentNonce(), abi.encode(entries)));
+        install[1] = Execution(acct, 0, abi.encodeCall(Kernel.grantAccess, (vId, Kernel.execute.selector, true)));
+        _send(
+            _rootOp(
+                abi.encodeWithSelector(
+                    Kernel.execute.selector, ExecMode.wrap(bytes32(CallType.unwrap(CALLTYPE_BATCH))), ExecLib.encodeBatch(install)
+                )
+            )
+        );
     }
 
     function installAsAccount(uint256 n, bytes calldata params) external {
