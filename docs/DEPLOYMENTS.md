@@ -1068,7 +1068,11 @@ not have.
 A chain whose gas token is tBNB, the test network's BNB: value sent and gas
 are counted in it as they are in ether elsewhere, and it has no ERC-20
 face. The phone names native amounts in tBNB on this chain (core 0.3.20 and
-later). The tables are written from `contracts/deployments/97.json`.
+later), and amounts of WBNB `0xae13d989daC2f0dEbFf460aC112a837C89BAa7cd`
+and BUSD `0xeD24FC36d5Ee211Ea25A80239Fb8C4Cfd80f12Ee` in those tokens, with
+the 18 decimals each answered on 2026-12-20 (core 0.3.21 and later; before,
+their addresses and raw units). The tables are written from
+`contracts/deployments/97.json`.
 
 ### This project's contracts
 

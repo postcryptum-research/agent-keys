@@ -89,6 +89,12 @@ const TOKENS: &[(u64, Address, &str, u8, B256)] = &[
         6,
         b256!("85944e1292d007732838d6eadfa67589b78ffcededbd4df60488d0af251308bb"),
     ),
+    // BNB Smart Chain testnet, read on 2026-12-20: WBNB (name "Wrapped BNB"),
+    // which PancakeSwap's router answers as `WETH9()`, and BUSD (name
+    // "Binance USD"), which the first swap there buys with it. Neither has a
+    // signing domain (no `DOMAIN_SEPARATOR()` in its code: no x402 in it)
+    (97, address!("ae13d989daC2f0dEbFf460aC112a837C89BAa7cd"), "WBNB", 18, B256::ZERO),
+    (97, address!("eD24FC36d5Ee211Ea25A80239Fb8C4Cfd80f12Ee"), "BUSD", 18, B256::ZERO),
 ];
 
 /// A chain whose gas token is not ether: `(chain, the symbol of its native
@@ -550,6 +556,20 @@ fn place_name(kind: VenueKind, venue: &str) -> String {
     }
 }
 
+/// The name of a venue's decoder, after the venue: on BNB Smart Chain
+/// testnet the swap decoder is PancakeSwap's, the kind of contract that is
+/// Uniswap's on the other chains.
+fn decoder_name(kind: VenueKind, venue: &str) -> String {
+    match kind {
+        VenueKind::CowSwap => format!("{venue} order decoder"),
+        VenueKind::OneInchLimitOrder => format!("{venue} limit order decoder"),
+        VenueKind::SwapRouter02 => format!("{venue} swap decoder"),
+        VenueKind::CallRules => format!("{venue} rules decoder"),
+        VenueKind::SeaportBid => format!("{venue} bid decoder"),
+        VenueKind::GatewayIntent => format!("{venue} intent decoder"),
+    }
+}
+
 /// The chains this build has facts for.
 pub fn chains() -> Vec<u64> {
     let mut chains = vec![84532, 11155111, 5042002, 97, 421614];
@@ -785,7 +805,9 @@ fn from_deployments(json: &str, chain_id: u64, canonical: bool) -> Facts {
             if map.get(*key).and_then(|v| v.as_str()).and_then(|s| s.parse::<Address>().ok()) != Some(*decoder) {
                 continue;
             }
-            // the venue's own contract, then who takes the tokens: one address at 1inch, whose router is both
+            // the decoder by its venue, the venue's own contract, then who takes the tokens: one
+            // address at 1inch, whose router is both
+            f.names.insert(*decoder, decoder_name(*kind, name));
             f.names.insert(*place, place_name(*kind, name));
             f.names.insert(*spender, spender_name.to_string());
             f.venues.insert(
@@ -887,7 +909,7 @@ pub fn is_build_name(label: &str) -> bool {
         Some((base, version)) if !version.is_empty() && version.bytes().all(|b| b.is_ascii_digit() || b == b'.') => base,
         _ => label,
     };
-    let venue_names = VENUES.iter().flat_map(|v| [place_name(v.1, v.3), v.7.to_string()]);
+    let venue_names = VENUES.iter().flat_map(|v| [decoder_name(v.1, v.3), place_name(v.1, v.3), v.7.to_string()]);
     let names: Vec<String> = CONTRACTS.iter().map(|c| c.1.to_string()).chain(TOKENS.iter().map(|t| t.2.to_string())).chain(venue_names).collect();
     names.iter().any(|name| {
         let name = name.to_ascii_lowercase();

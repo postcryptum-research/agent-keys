@@ -2,15 +2,16 @@
 //! 2026-12-19 from commit `0a6ac8815240323b35ff1c6f38591715095eb7f0`: what
 //! the build knows of each, as read from the chains that day
 //! (docs/DEPLOYMENTS.md), and a mandate's review on 97, where the gas token
-//! is tBNB and every native amount is named in it.
+//! is tBNB and every native amount is named in it; on 97 the two tokens of
+//! the first swap, WBNB and BUSD, and the decoders named after their venues.
 
 use std::collections::BTreeMap;
 
-use alloy_primitives::{address, b256, keccak256, Address, Bytes, FixedBytes, U256};
+use alloy_primitives::{address, b256, keccak256, Address, Bytes, FixedBytes, B256, U256};
 use alloy_sol_types::SolValue;
 use hw_signer::PublicKey;
-use owner_core::facts::{chains, for_chain};
-use owner_core::kernel::{self, PolicyParams};
+use owner_core::facts::{chains, for_chain, is_build_name};
+use owner_core::kernel::{self, PolicyParams, Totals, Trading};
 use owner_core::request::{commitment, SignRequest};
 use owner_core::review::{open_request_with_build_facts, EnrolledAccount, VenueKind, Verdict};
 use owner_core::user_op::PackedUserOp;
@@ -110,8 +111,8 @@ fn each_chain_knows_its_venues() {
 /// Arbitrum Sepolia: Circle's USDC with the signing domain its name "USD
 /// Coin" and version "2" give (the value its `DOMAIN_SEPARATOR()` answered
 /// on 2026-12-19), and Circle's Gateway with its minter and domain 3, which
-/// the other Gateway chains now name too. BNB Smart Chain testnet: no
-/// token of the build and no Gateway.
+/// the other Gateway chains now name too. BNB Smart Chain testnet: no USDC
+/// of Circle's and no Gateway.
 #[test]
 fn arbitrum_has_circles_usdc_and_gateway_and_bsc_has_neither() {
     let usdc_at = address!("75faf114eafb1BDbe2F0316DF893fd58CE46AA4d");
@@ -132,7 +133,7 @@ fn arbitrum_has_circles_usdc_and_gateway_and_bsc_has_neither() {
     }
     assert_eq!(f.native_symbol(), "ETH");
     let bsc = for_chain(97);
-    assert!(bsc.tokens.is_empty() && bsc.gateway_minters.is_empty() && bsc.gateway_domains.is_empty());
+    assert!(bsc.tokens.values().all(|t| t.symbol != "USDC") && bsc.gateway_minters.is_empty() && bsc.gateway_domains.is_empty());
 }
 
 /// A mandate's review on 97: the native cap, the budget and the gas are
@@ -177,4 +178,123 @@ fn a_mandate_on_bsc_testnet_is_named_in_tbnb() {
         assert!(t.contains(line), "{line}\n{t}");
     }
     assert!(!t.contains("ETH") && !t.contains("One balance") && !t.contains("One budget"), "{t}");
+}
+
+const WBNB: Address = address!("ae13d989daC2f0dEbFf460aC112a837C89BAa7cd");
+const BUSD: Address = address!("eD24FC36d5Ee211Ea25A80239Fb8C4Cfd80f12Ee");
+const PANCAKE_DECODER: Address = address!("1aa0562c7552e3B8b944f52C7F7ECa902C31416F");
+
+/// The two tokens of the first swap on 97, as read from the chain on
+/// 2026-12-20: `symbol()` and `decimals()`, and no signing domain.
+#[test]
+fn bsc_testnet_knows_wbnb_and_busd() {
+    let f = for_chain(97);
+    for (at, symbol) in [(WBNB, "WBNB"), (BUSD, "BUSD")] {
+        let t = &f.tokens[&at];
+        assert_eq!((t.symbol.as_str(), t.decimals, t.domain), (symbol, 18, B256::ZERO));
+        assert_eq!(f.names[&at], symbol);
+        assert!(is_build_name(symbol), "{symbol}");
+    }
+    assert_eq!(f.tokens.len(), 2);
+}
+
+/// The swap mandate of the first run on 97, installed by the owner from the
+/// phone as the CLI builds it: `orderRegister` of the policy, 0.0003 tBNB of
+/// gas an hour and 0.0006 in all, WBNB limited to 0.001 an operation and an
+/// hour and 0.002 in all and paid to nobody, a swap of WBNB for BUSD at
+/// PancakeSwap never under 10 BUSD per 0.001 WBNB, and the allowance of one
+/// budget to PancakeSwap's router. The review names both tokens and reads
+/// every amount of them in its own units. (House rule 2: with the two
+/// tokens left out of the build's table, each amount reads in raw units and
+/// this fails.)
+#[test]
+fn the_first_swap_mandate_on_bsc_testnet_reads_in_wbnb_and_busd() {
+    let now: u64 = 1_797_765_000; // 2026-12-20, before the mandate's end
+    let f = for_chain(97);
+    let router = f.venues[&PANCAKE_DECODER].spender;
+    let config = kernel::swap_config(&[(WBNB, BUSD, U256::from(10u128.pow(19)), U256::from(10u128.pow(15)))]);
+    let params = PolicyParams {
+        targets: vec![POLICY],
+        selectors: vec![FixedBytes::from([0x27, 0xdd, 0xae, 0x76])],
+        max_value_per_op: 0,
+        budget: 300_000_000_000_000,
+        valid_until: 1_798_675_200,
+        tokens: vec![(WBNB, 10u128.pow(15), 10u128.pow(15), B256::ZERO)],
+        valid_after: 0,
+        payees: vec![],
+    };
+    let trading = Trading { period: 3600, venues: vec![(PANCAKE_DECODER, f.venues[&PANCAKE_DECODER].code_hash, keccak256(&config))], ids: vec![] };
+    let totals = Totals { native: 600_000_000_000_000, tokens: vec![(WBNB, 2 * 10u128.pow(15))], ids: vec![] };
+    let pdata = kernel::permission_data_totaled(POLICY, &params, &trading, &[], None, None, &totals, SIGNER, &key(2));
+    let perm = FixedBytes::from([0x62, 0x73, 0x63, 0x31]);
+    let approve = Bytes::from([&[0x09, 0x5e, 0xa7, 0xb3][..], &(router, U256::from(10u128.pow(15))).abi_encode()].concat());
+    let op = PackedUserOp {
+        sender: ACCOUNT,
+        nonce: U256::from(2),
+        init_code: Bytes::new(),
+        call_data: kernel::execute_batch_calldata(vec![
+            (ACCOUNT, U256::ZERO, kernel::install_permission_calldata(perm, pdata, 1)),
+            (ACCOUNT, U256::ZERO, kernel::grant_execute_calldata(perm)),
+            (WBNB, U256::ZERO, approve),
+        ]),
+        account_gas_limits: kernel::pack_gas(300_000, 800_000),
+        pre_verification_gas: U256::from(100_000),
+        gas_fees: kernel::pack_gas(100_000_000, 100_000_000),
+        paymaster_and_data: Bytes::new(),
+    };
+    let bytes = SignRequest::new(&op, ENTRY, 97, now + 120, None, BTreeMap::new(), None).with_venue_configs(vec![config]).to_bytes();
+    let r = open_request_with_build_facts(&bytes, &commitment(&bytes), now, &[EnrolledAccount::new(97, ENTRY, ACCOUNT)]);
+    let t = r.text();
+    assert!(matches!(r.verdict, Verdict::Sign | Verdict::SignWithWarnings(_)), "{:?}\n{t}", r.verdict);
+    let wbnb = "0xae13d989daC2f0dEbFf460aC112a837C89BAa7cd — WBNB (verified in this build)";
+    let busd = "0xeD24FC36d5Ee211Ea25A80239Fb8C4Cfd80f12Ee — BUSD (verified in this build)";
+    for line in [
+        format!("Token cap: {wbnb}: max 0.001 WBNB per operation, budget 0.001 WBNB"),
+        format!("Token total: {wbnb}: 0.002 WBNB over the mandate's whole life"),
+        format!("May sell: {wbnb} for {busd}: never for less than 10 BUSD per 0.001 WBNB"),
+        format!("Trading on: PancakeSwap (decoder {PANCAKE_DECODER} verified in this build)"),
+        format!("Allowance to the venue: {router} — PancakeSwap router (verified in this build) may take 0.001 WBNB for swaps at PancakeSwap"),
+    ] {
+        assert!(t.contains(&line), "{line}\n{t}");
+    }
+    assert!(!t.contains("raw units") && !t.contains("unverified decimals") && !t.contains("Uniswap"), "{t}");
+}
+
+/// Each venue's decoder is named after its venue: on 97 the swap decoder is
+/// PancakeSwap's, and a laptop's pin may not take that name. On the other
+/// chains every decoder keeps the name it had, the swap decoders Uniswap's.
+#[test]
+fn each_decoder_is_named_after_its_venue() {
+    let bsc = for_chain(97);
+    assert_eq!(bsc.names[&PANCAKE_DECODER], "PancakeSwap swap decoder");
+    assert_eq!(bsc.names[&SEAPORT_DECODER], "Seaport bid decoder");
+    assert!(is_build_name("PancakeSwap swap decoder"));
+    for (chain, swap_decoder) in [
+        (84532, address!("B29a80662d989c1C0E73dB824cD82d5890e795bC")),
+        (11155111, address!("6D7e83461cd295AEf006F9A76009b662d6b06b6b")),
+        (421614, address!("EE9f07eB167602C2538E5d47091d6fE7C4fcDb52")),
+    ] {
+        assert_eq!(for_chain(chain).names[&swap_decoder], "Uniswap swap decoder", "{chain}");
+    }
+    let unchanged = [
+        "CoW Swap order decoder",
+        "1inch limit order decoder",
+        "Uniswap swap decoder",
+        "Seaport bid decoder",
+        "Circle Gateway intent decoder",
+        "Aave V3 pool rules decoder",
+        "CCTP messenger rules decoder",
+        "Compound v3 USDC market rules decoder",
+        "Uniswap v3 position manager rules decoder",
+        "USYC Teller rules decoder",
+    ];
+    let mut seen = 0;
+    for chain in [84532, 11155111, 5042002, 421614] {
+        let f = for_chain(chain);
+        for decoder in f.venues.keys() {
+            assert!(unchanged.contains(&f.names[decoder].as_str()), "{chain} {decoder}: {}", f.names[decoder]);
+            seen += 1;
+        }
+    }
+    assert_eq!(seen, 7 + 8 + 3 + 3, "every venue of the four chains");
 }

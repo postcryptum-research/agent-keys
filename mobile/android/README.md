@@ -465,6 +465,20 @@ classify.
 
 No run of this build is recorded here yet.
 
+### WBNB and BUSD on BNB Smart Chain testnet (version 0.4.19, core 0.3.21)
+
+The build knows two tokens on chain 97, read from the chain on 2026-12-20:
+WBNB `0xae13d989daC2f0dEbFf460aC112a837C89BAa7cd` and BUSD
+`0xeD24FC36d5Ee211Ea25A80239Fb8C4Cfd80f12Ee`, each with 18 decimals and no
+signing domain. A mandate's limits and totals of either, a swap's lowest
+price and an allowance to the venue read in WBNB and BUSD, where the build
+before it showed their addresses and raw units. Each venue's decoder is
+named after its venue: on chain 97 the swap decoder is the "PancakeSwap
+swap decoder", which the build before it called Uniswap's; on the other
+chains every decoder keeps its name.
+
+No run of this build is recorded here yet.
+
 ### A chain whose gas token is not ether (versions 0.4.5 to 0.4.7)
 
 The build knows Arc testnet (chain 5042002), where the gas token is USDC,
