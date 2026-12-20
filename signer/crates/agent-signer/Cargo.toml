@@ -51,8 +51,8 @@ mcp-test-resolver = []
 # package alone (io.postcryptum.agentkeys.owner), and refuses to compile while
 # the CLI is in its development posture: no signing digest pinned for the
 # release app, or the test features (src/attestation.rs; issue #35,
-# docs/APP_ATTEST_ORG.md §8). Until the digest is pinned, no distribution
-# build exists.
+# docs/APP_ATTEST_ORG.md §8). The release digest is pinned since 2026-12-20
+# (docs/RELEASES.md).
 distribution = []
 
 [dependencies]

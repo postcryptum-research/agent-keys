@@ -108,8 +108,12 @@ next release is prepared, from
   the keys an installed development app holds stay usable. `key create
   --phone` accepts a key attested to either app, with the app's signing
   certificate pinned or named by `--android-app-digest` as before; before,
-  a key attested to any app but the development one was refused. A
-  `distribution` build of the CLI accepts the release id alone.
+  a key attested to any app but the development one was refused. The CLI
+  pins the certificate of the release key
+  (`6a3d215ffd3873132ad8d50dae37fadd4476e2d93701a120d10083aa83b2b395`), so
+  the released app needs no `--android-app-digest` and the result says
+  "(pinned)". A `distribution` build of the CLI accepts the release id
+  alone, and compiles now that a digest is pinned.
 
 ## 0.1.0-pre.4, 2026-12-18
 

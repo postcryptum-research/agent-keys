@@ -144,9 +144,12 @@ Decided by the owner on 2026-12-20 (UTC), answering questions 3 and 7 of
   [Releases page](https://github.com/postcryptum-research/agent-keys/releases).**
   It is signed with the project's release key, which the owner holds
   offline. No store is in the signing path, so Google is not in the app's
-  trust root (`APP_ATTEST_ORG.md` §7). The SHA-256 digest of the key's
-  certificate is public, and is pinned in the CLI
-  (`PINNED_SIGNING_DIGESTS`) once the owner has made the key; a
+  trust root (`APP_ATTEST_ORG.md` §7). The key's certificate is public:
+  subject `CN=Agent Keys owner app`, valid from 2026-12-20 to 2056-12-12
+  (UTC), SHA-256
+  `6a3d215ffd3873132ad8d50dae37fadd4476e2d93701a120d10083aa83b2b395`, as
+  `apksigner verify --print-certs` prints it for a released APK. The CLI
+  pins that digest (`PINNED_SIGNING_DIGESTS`, since 2026-12-20); a
   `distribution` build of the CLI does not compile without it, and accepts
   the release id alone.
 - **A release needs two people,** the owner and the second reviewer, as a

@@ -255,9 +255,12 @@ Release configuration, and each refuses in that posture
 - the two app builds fail while the package or bundle id ends in `.spike`
   or `owner-core` was built with `test-chains`. They check no digest.
 
-The release key's digest is not pinned yet: the owner makes the key
-next, and its certificate's digest, which is public, is pinned in the
-CLI with it. Until then a `distribution` build does not compile.
+The release key's digest is pinned in the CLI since 2026-12-20: the
+SHA-256 of its certificate, subject `CN=Agent Keys owner app`, valid
+from 2026-12-20 to 2056-12-12 (UTC), is
+`6a3d215ffd3873132ad8d50dae37fadd4476e2d93701a120d10083aa83b2b395`
+(`RELEASES.md`). A `distribution` build of the CLI compiles with it, and
+still refuses `insecure-software-keys`.
 
 *Reviewed by the auditor on 2026-10-28: no blocker. The refinements above
 (channel-filter scope, TestFlight rights, source-to-build custody,

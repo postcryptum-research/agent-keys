@@ -25,9 +25,19 @@ pub const fn android_packages(distribution: bool) -> &'static [&'static str] {
 
 /// SHA-256 digests of the signing certificates of distributed builds, per
 /// channel (docs/MOBILE_OWNER_DESIGN.md §5.2, docs/MOBILE_DEV_MODE.md §2.2).
-/// Empty until the owner makes the release key: a developer's own build is
-/// accepted with `--android-app-digest`, naming their own certificate.
-pub const PINNED_SIGNING_DIGESTS: &[[u8; 32]] = &[];
+/// A developer's own build is accepted with `--android-app-digest`, naming
+/// their own certificate.
+pub const PINNED_SIGNING_DIGESTS: &[[u8; 32]] = &[
+    // The self-signed APK on the Releases page (docs/RELEASES.md): the
+    // release key's certificate, subject "CN=Agent Keys owner app", valid
+    // from 2026-12-20 to 2056-12-12 (UTC). SHA-256, as `apksigner verify
+    // --print-certs` prints it and `--android-app-digest` takes it:
+    // 6a3d215ffd3873132ad8d50dae37fadd4476e2d93701a120d10083aa83b2b395
+    [
+        0x6a, 0x3d, 0x21, 0x5f, 0xfd, 0x38, 0x73, 0x13, 0x2a, 0xd8, 0xd5, 0x0d, 0xae, 0x37, 0xfa, 0xdd,
+        0x44, 0x76, 0xe2, 0xd9, 0x37, 0x01, 0xa1, 0x20, 0xd1, 0x00, 0x83, 0xaa, 0x83, 0xb2, 0xb3, 0x95,
+    ],
+];
 
 /// Whether one of `packages` is a development id, one that ends in `.spike`.
 pub const fn names_a_spike(packages: &[&str]) -> bool {

@@ -509,11 +509,12 @@ so a development app under a new id would hold none of the owner keys the
 installed one holds for the test accounts. A development CLI accepts both
 ids; a `distribution` build accepts the release id alone.
 
-No release digest is pinned in the CLI until the owner makes the release
-key, and a developer's own build is accepted by naming its certificate
-(`--android-app-digest`); a refusal prints the digest it saw. That, the
-development id and the test chain are the **development posture**, and a
-build that is handed to anyone must not be in it. Two checks refuse to
+The CLI pins the digest of the release key's certificate (since
+2026-12-20, `RELEASES.md`). A developer's own build is signed with
+another certificate and is accepted by naming it (`--android-app-digest`);
+a refusal prints the digest it saw. An empty pin list, the development id
+and the test chain are the **development posture**, and a build that is
+handed to anyone must not be in it. Two checks refuse to
 produce one (issue #35): the CLI's `distribution` feature does not compile
 while `PINNED_SIGNING_DIGESTS` is empty, an accepted package ends in
 `.spike`, or software keys and the test chain are compiled in; each app's
