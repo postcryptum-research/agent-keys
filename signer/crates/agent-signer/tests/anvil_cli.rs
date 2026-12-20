@@ -3332,7 +3332,7 @@ mod trading_abi {
 const ORDER_REGISTER: &str = "0x27ddae76";
 
 /// `AgentPolicy`'s constructor arguments on the test chain: the
-/// SafeNonceAssert, then each of its two fixed parts with the code hash of
+/// SafeNonceAssert, then each of its three fixed parts with the code hash of
 /// the code the fixture puts at its address, which the constructor holds it
 /// to (#251).
 fn policy_args(chain: &Chain) -> Vec<u8> {
@@ -3342,7 +3342,9 @@ fn policy_args(chain: &Chain) -> Vec<u8> {
     };
     let (install, install_code) = part("policyInstall");
     let (views, views_code) = part("policyViews");
-    (chain.addr("safeNonceAssert").parse::<Address>().unwrap(), install, install_code, views, views_code).abi_encode_params()
+    let (records, records_code) = part("policyRecords");
+    (chain.addr("safeNonceAssert").parse::<Address>().unwrap(), install, install_code, views, views_code, records, records_code)
+        .abi_encode_params()
 }
 
 /// A trading mandate end to end (issue #80), on the policy and the decoder

@@ -345,6 +345,21 @@ install, and paymasters for a module not known to take them.
 
 No run of this build is recorded here yet.
 
+## The policy's records part named (version 0.4.19, core 0.3.21)
+
+The core names the policy's third fixed part, `policyRecords` in a
+deployments file, "AgentPolicy records code", and a superseded one as
+"AgentPolicy records code v<n> (superseded)", as it names `policyInstall`
+and `policyViews` (#251): the policy runs it by DELEGATECALL, for the
+registration of an x402 authorization or an order and for an x402
+reclaim, so it is never a module the review reads, and an account
+installs the policy alone. What the review shows of a mandate does not
+change: the install data, and the policy's interface at its address, are
+the same. The test networks' files name no records code until the
+redeploy.
+
+No run of this build is recorded here yet.
+
 ## A token paid to a list or to nobody (version 0.4.17, core 0.3.19)
 
 A token is paid to a list of addresses or to nobody (#514). The core
