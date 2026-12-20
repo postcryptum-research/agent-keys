@@ -139,7 +139,11 @@ jobs:
   bites:
     needs: breaks
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # The longest bite, token-total-passed, took 57 min 48 s of an hour on
+    # the head of #531 (run 50525661545) and ran past the hour on #534's first
+    # run: with the policy in parts it takes about a tenth longer, run side
+    # by side with the same image (docs/FUZZING.md). Twice the longest seen.
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:

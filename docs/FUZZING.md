@@ -285,13 +285,44 @@ each, made in place by a script and put back before the next.
 The proofs of `BudgetProof.t.sol`, `VenueCallProof.t.sol` and
 `PayeeProof.t.sol` (below) build the policy from its parts as the tests
 do, with `contracts/test/PolicyParts.sol`, which `kontrol.yml` now copies
-beside them; the budget and venue proofs read their counters through the
-fallback. The code they prove did not move, and each of
-`kontrol-break.py`'s twenty-five breaks still finds its code once in the
-changed source [V `kontrol-break.py` on a copy, 2026-12-20]. Since the
-harness pins each part's code hash from the part it built, a break of
-`PolicyInstall` still constructs the policy and is still proved against.
-Kontrol itself runs in CI and was not run here.
+beside them. The budget and venue proofs read their four counters by their
+storage slots (`PolicySlots`, in the same file), not through the policy:
+through it each read is the fallback's DELEGATECALL into `PolicyViews` with
+its answer copied back, which the prover runs too. `PolicyFuzzTotals`
+holds each reader equal to its view after every operation, and a reader
+pointed at the wrong word of a slot is caught there [V 2026-12-20]. The
+code they prove did not move, and each of `kontrol-break.py`'s
+twenty-five breaks still finds its code once in the changed source [V
+`kontrol-break.py` on a copy, 2026-12-20]. Since the harness pins each
+part's code hash from the part it built, a break of `PolicyInstall` still
+constructs the policy and is still proved against.
+
+**The bite that ran out of time.** `token-total-passed` (its proof
+`check_total_token_twoPeriods`) is the longest bite: on the head of #531
+it took 57 min 48 s of the job's hour (run 50525661545), and on the first
+run of this change it ran past the hour and was cancelled (run
+50544367639). Run again locally, with the same image, `kontrol build`
+then `kontrol prove` with one worker, the three side by side
+[V 2026-12-20]:
+
+| The policy | Its counters read | Nodes | `kontrol prove` |
+|---|---|---|---|
+| as commit `39b936962895995936d4bf9e7963c3692041c213` builds it | by its own views | 300 | 25 min 31 s |
+| in parts, as first pushed | through the fallback | 354 | 28 min 9 s |
+| in parts | by their slots | 291 | 28 min 0 s |
+
+Each `kontrol build` took 1 min 53 s, and each proof failed with one
+failing node, a counterexample, as the bite requires.
+
+The policy in parts costs this bite about a tenth more time, the reads
+aside [I: the parts' code beside the policy in the state the prover
+carries]; the slot reads spare it 63 nodes and no time. On CI's runner,
+where it took 57 min 48 s before, a tenth more runs past the hour, so
+`kontrol.yml` gives the bites two. The proofs themselves pass: the three
+that read counters (`check_total_token_twoPeriods`,
+`check_tokenTransfer_oneOp`, `check_venueCall_priced`) passed with the slot
+reads in 29 min 35 s of `kontrol prove` with three workers, while two
+bites ran beside them.
 
 
 
