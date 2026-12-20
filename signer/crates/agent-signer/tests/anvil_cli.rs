@@ -1006,6 +1006,40 @@ fn schedule_window() {
     assert_eq!(chain.counter(), before + U256::from(1));
 }
 
+/// A chain whose base fee is 0 and whose last blocks paid no tip, as most of BNB Smart Chain
+/// testnet's blocks are: alloy's fee estimate there is 1 wei, which that chain is not seen to mine.
+/// anvil with base fee 0 and blocks without a transaction is such a chain, and its node asks
+/// 1 gwei (`eth_gasPrice`). The gas wallet's two transactions, `account fund` and the
+/// self-bundled `handleOps`, and the operation in it each pay at least the node's price.
+#[test]
+fn without_a_base_fee_or_tips_the_cli_pays_the_nodes_price() {
+    let chain = chain_or_skip!("node-price", &["--base-fee", "0"]);
+    let (owner, agent) = (key(1), key(2));
+    let cfg = chain.config("agent.json", &base_cfg(&owner, &agent, &chain.addr("demoCounter"), far_future(&chain)));
+    let wei = |v: &Value| u128::from_str_radix(v.as_str().unwrap().trim_start_matches("0x"), 16).unwrap();
+    let price = wei(&chain.rpc("eth_gasPrice", json!([])));
+    assert!(price > 1, "the node asks {price} wei");
+    // twelve blocks without a transaction: the ten the estimate reads hold no tip
+    let quiet = || chain.rpc("anvil_mine", json!(["0xc"]));
+    let tx = |said: &str, after: &str| said.split(after).nth(1).and_then(|t| t.split_whitespace().next()).unwrap_or_else(|| panic!("no tx in: {said}")).to_string();
+    quiet();
+    let funded = tx(&chain.ok(&["account", "fund", "--agent", &cfg, "--wei", "1000000000000000000"]), ": tx ");
+    quiet();
+    let ran = tx(&chain.ok(&["demo", "--agent", &cfg]), "included: tx ");
+    for hash in [&funded, &ran] {
+        let receipt = chain.rpc("eth_getTransactionReceipt", json!([hash]));
+        assert!(wei(&receipt["effectiveGasPrice"]) >= price, "{hash} paid under the node's {price} wei: {receipt}");
+    }
+    // the EntryPoint charges the operation min(maxFeePerGas, base fee + maxPriorityFeePerGas) a gas
+    use alloy::sol_types::SolEvent;
+    let receipt = chain.rpc("eth_getTransactionReceipt", json!([ran]));
+    let event = receipt["logs"].as_array().unwrap().iter().find(|l| l["topics"][0] == json!(UserOperationEvent::SIGNATURE_HASH)).unwrap();
+    // nonce, success, actualGasCost, actualGasUsed
+    let data = hex::decode(event["data"].as_str().unwrap().trim_start_matches("0x")).unwrap();
+    let (cost, used) = (U256::from_be_slice(&data[64..96]), U256::from_be_slice(&data[96..128]));
+    assert!(cost >= U256::from(price) * used, "the operation paid {cost} for {used} gas, under the node's {price} wei a gas");
+}
+
 /// The recovery drill of docs/RESILIENCE.md: the owner key is lost.
 #[test]
 fn recovery_drill() {
