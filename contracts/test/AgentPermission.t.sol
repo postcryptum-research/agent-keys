@@ -13,6 +13,7 @@ import {IShapeJudge, SHAPE_BATCH, SHAPE_WALLET} from "../src/judges/IShapeJudge.
 import {ShapedMandate} from "./ShapedMandate.sol";
 import {PayeesFor} from "./PayeesFor.sol";
 import {PolicyInstall} from "../src/policy/PolicyInstall.sol";
+import {PolicyRecords} from "../src/policy/PolicyRecords.sol";
 import {ORDER_REGISTER, X402_AUTHORIZE, X402_RECLAIM} from "../src/policy/PolicyRules.sol";
 import {TokenLimit} from "../src/policy/PolicyStorage.sol";
 import {SafeShapes} from "../src/judges/SafeShapes.sol";
@@ -1671,7 +1672,8 @@ contract AgentPermissionTest is Test {
     /// the policy's own.
     function test_install_theSharedSelectorsAreThePolicys() public pure {
         assertEq(X402_AUTHORIZE, AgentPolicy.x402Authorize.selector);
-        assertEq(X402_RECLAIM, AgentPolicy.x402Reclaim.selector);
+        assertEq(X402_RECLAIM, IAgentPolicy.x402Reclaim.selector);
+        assertEq(X402_RECLAIM, PolicyRecords.x402Reclaim.selector);
         assertEq(ORDER_REGISTER, AgentPolicy.orderRegister.selector);
     }
 
@@ -3395,10 +3397,10 @@ contract AgentPermissionTest is Test {
         policy.onInstall(abi.encodePacked(id, abi.encode(targets, selectors, MAX_VALUE, BUDGET, expiry, caps, uint48(0))));
 
         // the x402 entry points on the policy are what the account calls on purpose
-        (targets[0], selectors[0]) = (address(policy), AgentPolicy.x402Reclaim.selector);
+        (targets[0], selectors[0]) = (address(policy), IAgentPolicy.x402Reclaim.selector);
         vm.prank(acct);
         policy.onInstall(abi.encodePacked(id, abi.encode(targets, selectors, MAX_VALUE, BUDGET, expiry, caps, uint48(0))));
-        assertTrue(policy.isAllowed(acct, id, address(policy), AgentPolicy.x402Reclaim.selector));
+        assertTrue(policy.isAllowed(acct, id, address(policy), IAgentPolicy.x402Reclaim.selector));
         assertFalse(policy.isAllowed(acct, id, acct, Kernel.grantAccess.selector));
     }
 
@@ -3473,7 +3475,7 @@ contract AgentPermissionTest is Test {
         address[] memory targets = new address[](3);
         bytes4[] memory selectors = new bytes4[](3);
         (targets[0], selectors[0]) = (address(policy), AgentPolicy.x402Authorize.selector);
-        (targets[1], selectors[1]) = (address(policy), AgentPolicy.x402Reclaim.selector);
+        (targets[1], selectors[1]) = (address(policy), IAgentPolicy.x402Reclaim.selector);
         (targets[2], selectors[2]) = (address(usdc), MockToken.transfer.selector);
         AgentPolicy.TokenCap[] memory caps = new AgentPolicy.TokenCap[](2);
         caps[0] = AgentPolicy.TokenCap(address(usdc), 1e6, 2_500_000, usdc.DOMAIN_SEPARATOR());
@@ -3754,7 +3756,7 @@ contract AgentPermissionTest is Test {
         _send(_agentOpWith(AGENT, PAY_ID, address(policy), 0, auth));
         assertEq(policy.tokenLimit(acct, id, address(usdc)).spent, 800_000);
         bytes memory reclaim =
-            abi.encodeCall(AgentPolicy.x402Reclaim, (id, address(usdc), PAYEE, 800_000, 0, before, bytes32(uint256(9))));
+            abi.encodeCall(IAgentPolicy.x402Reclaim, (id, address(usdc), PAYEE, 800_000, 0, before, bytes32(uint256(9))));
         // still live: the reclaim reverts in execution, nothing changes
         _send(_agentOpWith(AGENT, PAY_ID, address(policy), 0, reclaim));
         assertEq(policy.tokenLimit(acct, id, address(usdc)).spent, 800_000);

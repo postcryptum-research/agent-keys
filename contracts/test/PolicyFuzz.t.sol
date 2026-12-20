@@ -165,7 +165,7 @@ abstract contract PolicyFuzzBase is Test {
         (targets[8], selectors[8]) = (SAFE, SAFE_EXEC);
         (targets[9], selectors[9]) = (MULTISEND, MULTI_SEND);
         (targets[10], selectors[10]) = (address(policy), AgentPolicy.x402Authorize.selector);
-        (targets[11], selectors[11]) = (address(policy), AgentPolicy.x402Reclaim.selector);
+        (targets[11], selectors[11]) = (address(policy), IAgentPolicy.x402Reclaim.selector);
         AgentPolicy.TokenCap[] memory caps = new AgentPolicy.TokenCap[](2);
         caps[0] = AgentPolicy.TokenCap(TOKEN_A, A_MAX, A_BUDGET, A_DOMAIN);
         caps[1] = AgentPolicy.TokenCap(TOKEN_B, B_MAX, B_BUDGET, B_DOMAIN);
@@ -675,7 +675,7 @@ contract PolicyFuzzDifferential is PolicyFuzzBase {
                 else n++;
                 n++;
             } else {
-                legs[n++] = Leg(address(policy), 0, abi.encodeWithSelector(_below(2) == 0 ? TRANSFER : AgentPolicy.x402Reclaim.selector));
+                legs[n++] = Leg(address(policy), 0, abi.encodeWithSelector(_below(2) == 0 ? TRANSFER : IAgentPolicy.x402Reclaim.selector));
             }
         }
         assembly {

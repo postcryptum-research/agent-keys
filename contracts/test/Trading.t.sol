@@ -4,6 +4,7 @@ pragma solidity ^0.8.38;
 import {AgentPermissionTest, MockToken, MockUSDC, MockOperators, Counter} from "./AgentPermission.t.sol";
 import {AgentPolicy} from "../src/AgentPolicy.sol";
 import {Vm, VmSafe} from "forge-std/Vm.sol";
+import {IAgentPolicy} from "../src/policy/IAgentPolicy.sol";
 import {PayeesFor} from "./PayeesFor.sol";
 import {VenuePin} from "../src/policy/PolicyStorage.sol";
 import {CowSwapDecoder} from "../src/venues/CowSwapDecoder.sol";
@@ -945,7 +946,7 @@ contract TradingTest is AgentPermissionTest {
         address[] memory targets = new address[](4);
         bytes4[] memory selectors = new bytes4[](4);
         (targets[0], selectors[0]) = (address(policy), AgentPolicy.x402Authorize.selector);
-        (targets[1], selectors[1]) = (address(policy), AgentPolicy.x402Reclaim.selector);
+        (targets[1], selectors[1]) = (address(policy), IAgentPolicy.x402Reclaim.selector);
         (targets[2], selectors[2]) = (address(other), bytes4(0xa9059cbb));
         (targets[3], selectors[3]) = (address(counter), Counter.increment.selector);
         AgentPolicy.TokenCap[] memory caps = new AgentPolicy.TokenCap[](2);

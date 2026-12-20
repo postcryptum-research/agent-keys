@@ -61,7 +61,7 @@ contract PolicyPartsTest is PolicyFuzzBase {
     // --- the selectors ---
 
     /// The policy's own functions: its dispatcher answers them.
-    function _own() internal pure returns (bytes4[19] memory) {
+    function _own() internal pure returns (bytes4[18] memory) {
         return [
             IAgentPolicy.VERSION.selector,
             IAgentPolicy.SAFE_EXEC_TRANSACTION.selector,
@@ -74,7 +74,6 @@ contract PolicyPartsTest is PolicyFuzzBase {
             IAgentPolicy.RECORDS.selector,
             AgentPolicy.idAsset.selector,
             AgentPolicy.x402Authorize.selector,
-            AgentPolicy.x402Reclaim.selector,
             AgentPolicy.orderRegister.selector,
             AgentPolicy.onInstall.selector,
             AgentPolicy.onUninstall.selector,
@@ -86,8 +85,8 @@ contract PolicyPartsTest is PolicyFuzzBase {
     }
 
     /// What the fallback's table routes: two to `PolicyInstall`, then the
-    /// twenty-two views to `PolicyViews`.
-    function _routed() internal pure returns (bytes4[24] memory) {
+    /// twenty-two views to `PolicyViews`, then one to `PolicyRecords`.
+    function _routed() internal pure returns (bytes4[25] memory) {
         return [
             IAgentPolicy.setGuardian.selector,
             IAgentPolicy.pause.selector,
@@ -112,13 +111,14 @@ contract PolicyPartsTest is PolicyFuzzBase {
             IAgentPolicy.guardian.selector,
             IAgentPolicy.nativeFace.selector,
             IAgentPolicy.paused.selector,
-            IAgentPolicy.pauseFlags.selector
+            IAgentPolicy.pauseFlags.selector,
+            IAgentPolicy.x402Reclaim.selector
         ];
     }
 
     function _known(bytes4 s) internal pure returns (bool) {
-        bytes4[19] memory own = _own();
-        bytes4[24] memory routed = _routed();
+        bytes4[18] memory own = _own();
+        bytes4[25] memory routed = _routed();
         for (uint256 i; i < own.length; i++) {
             if (own[i] == s) return true;
         }
@@ -132,24 +132,31 @@ contract PolicyPartsTest is PolicyFuzzBase {
     /// policy's own, those it routes, and nothing else. The routed ones are
     /// the parts' own selectors, so the table and the parts cannot part.
     function test_parts_theInterfaceIsThePolicyAndItsTable() public pure {
-        bytes4[24] memory routed = _routed();
+        bytes4[25] memory routed = _routed();
         assertEq(routed[0], PolicyInstall.setGuardian.selector);
         assertEq(routed[1], PolicyInstall.pause.selector);
         assertEq(routed[2], PolicyViews.usedIds.selector);
         assertEq(routed[6], PolicyViews.paymaster.selector);
         assertEq(routed[23], PolicyViews.pauseFlags.selector);
+        assertEq(routed[24], PolicyRecords.x402Reclaim.selector);
         // nothing twice
-        for (uint256 i; i < 24; i++) {
-            for (uint256 j = i + 1; j < 24; j++) {
+        for (uint256 i; i < 25; i++) {
+            for (uint256 j = i + 1; j < 25; j++) {
                 assertTrue(routed[i] != routed[j]);
             }
-            bytes4[19] memory own = _own();
-            for (uint256 j; j < 19; j++) {
+            bytes4[18] memory own = _own();
+            for (uint256 j; j < 18; j++) {
                 assertTrue(routed[i] != own[j]);
             }
         }
-        // the install's own entry point is the policy's, never routed
+        // the install's own entry point is the policy's, never routed, and so are
+        // the records' two registrations, which validation alone runs
         assertEq(PolicyInstall.onInstall.selector, AgentPolicy.onInstall.selector);
+        for (uint256 i; i < 25; i++) {
+            assertTrue(
+                routed[i] != PolicyRecords.registerX402.selector && routed[i] != PolicyRecords.registerOrder.selector
+            );
+        }
     }
 
     // --- the views, through the fallback ---
@@ -234,15 +241,16 @@ contract PolicyPartsTest is PolicyFuzzBase {
     }
 
     /// Whatever the calldata, a call the fallback takes reaches the policy
-    /// and its two parts and nothing else: the table is code, and only the
-    /// two immutables are ever called. Half the runs use a routed selector
-    /// with arbitrary arguments, half an arbitrary one.
+    /// and its three parts and nothing else: the table is code, and only the
+    /// three immutables are ever called (a reclaim asks its token only for a
+    /// registration, which arbitrary arguments never name). Half the runs
+    /// use a routed selector with arbitrary arguments, half an arbitrary one.
     function testFuzz_parts_theFallbackReachesItsPartsOnly(uint8 pick, bytes4 any, bytes calldata rest, address caller)
         public
     {
-        bytes4[24] memory routed = _routed();
-        bytes4 s = pick % 2 == 0 ? routed[pick % 24] : any;
-        bytes4[19] memory own = _own();
+        bytes4[25] memory routed = _routed();
+        bytes4 s = pick % 2 == 0 ? routed[pick % 25] : any;
+        bytes4[18] memory own = _own();
         for (uint256 i; i < own.length; i++) {
             vm.assume(s != own[i]);
         }
@@ -255,10 +263,10 @@ contract PolicyPartsTest is PolicyFuzzBase {
             // what the policy and its parts reach: the test's own calls, to the policy and to
             // the cheat codes, are not theirs
             address by = accesses[i].accessor;
-            if (by != address(policy) && by != install && by != views) continue;
+            if (by != address(policy) && by != install && by != views && by != records) continue;
             address reached = accesses[i].account;
             assertTrue(
-                reached == address(policy) || reached == install || reached == views,
+                reached == address(policy) || reached == install || reached == views || reached == records,
                 string.concat(
                     "the fallback reached other code: ",
                     vm.toString(reached),
@@ -267,7 +275,7 @@ contract PolicyPartsTest is PolicyFuzzBase {
                 )
             );
             // the parts only by DELEGATECALL
-            if (reached == install || reached == views) {
+            if (reached == install || reached == views || reached == records) {
                 assertTrue(
                     accesses[i].kind == VmSafe.AccountAccessKind.DelegateCall,
                     "a part reached other than by DELEGATECALL"
@@ -366,6 +374,55 @@ contract PolicyPartsTest is PolicyFuzzBase {
         op.gasFees = bytes32(uint256(1 gwei));
     }
 
+    /// A reclaim through the fallback runs in the records part, on the
+    /// policy's storage, with the account as the caller: the charge comes
+    /// back to the policy's count, the record goes, and `X402Reclaimed` is
+    /// the policy's event, at its address. Not before `validBefore`, not in
+    /// a static frame, not twice; called on the records part directly, the
+    /// same reclaim finds nothing of the account there and changes nothing
+    /// at the policy.
+    function test_parts_aReclaimRunsInTheRecordsThroughTheFallback() public {
+        uint256 value = 9;
+        uint256 validBefore = 1_000_000;
+        bytes32 nonce = bytes32(uint256(0x7ec1a1));
+        Leg[] memory legs = new Leg[](1);
+        legs[0] = Leg(
+            address(policy),
+            0,
+            abi.encodeCall(IAgentPolicy.x402Authorize, (TOKEN_B, address(account), P1, value, 0, validBefore, nonce))
+        );
+        (bool ok,) = _try(policy, _plainOp(_execute(legs, true)));
+        assertTrue(ok, "the registration was refused");
+        bytes32 digest = _digestB(P1, value, validBefore, nonce);
+        bytes memory reclaim = abi.encodeCall(IAgentPolicy.x402Reclaim, (ID, TOKEN_B, P1, value, 0, validBefore, nonce));
+        // still live
+        vm.prank(address(account));
+        vm.expectRevert(IAgentPolicy.X402StillLive.selector);
+        (ok,) = address(policy).call(reclaim);
+        vm.warp(validBefore);
+        // the records part on its own: nothing of the account's there
+        vm.prank(address(account));
+        vm.expectRevert(IAgentPolicy.X402NotRegistered.selector);
+        (ok,) = records.call(reclaim);
+        assertEq(policy.tokenLimit(address(account), ID, TOKEN_B).spent, value);
+        // in a static frame: it writes, so it fails, and nothing moves
+        vm.prank(address(account));
+        (ok,) = address(policy).staticcall{gas: 1_000_000}(reclaim);
+        assertFalse(ok, "a reclaim in a static frame");
+        // through the policy: its event, at its address, and its counts
+        vm.expectEmit(true, true, false, true, address(policy));
+        emit IAgentPolicy.X402Reclaimed(address(account), ID, digest, value);
+        vm.prank(address(account));
+        (ok,) = address(policy).call(reclaim);
+        assertTrue(ok, "the reclaim through the fallback");
+        assertEq(policy.tokenLimit(address(account), ID, TOKEN_B).spent, 0, "the charge back");
+        assertEq(policy.x402Pending(address(account), ID, digest).value, 0, "the record gone");
+        // once
+        vm.prank(address(account));
+        vm.expectRevert(IAgentPolicy.X402NotRegistered.selector);
+        (ok,) = address(policy).call(reclaim);
+    }
+
     /// The digest of an x402 authorization of `TOKEN_B` from the account.
     function _digestB(address to, uint256 value, uint256 validBefore, bytes32 nonce) internal view returns (bytes32) {
         bytes32 structHash = keccak256(
@@ -438,8 +495,8 @@ contract PolicyPartsTest is PolicyFuzzBase {
                 );
             } else {
                 // a view or a routed function as a leg: never on the allow-list
-                bytes4[24] memory routed = _routed();
-                legs[i] = Leg(address(policy), 0, abi.encodePacked(routed[_below(24)], _next()));
+                bytes4[25] memory routed = _routed();
+                legs[i] = Leg(address(policy), 0, abi.encodePacked(routed[_below(25)], _next()));
             }
         }
     }

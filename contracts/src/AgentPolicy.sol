@@ -26,9 +26,7 @@ import {
     Pending,
     PolicyStorage,
     ShapePin,
-    TokenLimit,
-    TokenWindow,
-    VenuePin
+    TokenLimit
 } from "./policy/PolicyStorage.sol";
 import {PolicyInstall} from "./policy/PolicyInstall.sol";
 import {PolicyLedger} from "./policy/PolicyLedger.sol";
@@ -50,17 +48,6 @@ import {
     TRANSFER_WITH_AUTHORIZATION
 } from "./policy/PolicyRules.sol";
 import {VenueCalls} from "./venues/VenueCalls.sol";
-
-/// The one view of an EIP-3009 token (USDC) the policy reads: whether an
-/// authorization's nonce is spent. `x402Reclaim` asks it, in the execution
-/// phase, where the validation rules of ERC-7562 do not apply.
-interface IERC3009State {
-    /// @dev Gets the state of an authorization's nonce at the token.
-    /// @param authorizer The address that signed the authorization: here, the account.
-    /// @param nonce The authorization's nonce.
-    /// @return True if the nonce was used, or cancelled (which marks it used).
-    function authorizationState(address authorizer, bytes32 nonce) external view returns (bool);
-}
 
 /// @title AgentPolicy - the agent's mandate, as a Kernel permission policy
 /// @notice A Kernel permission policy: it bounds what an agent's key may do.
@@ -351,7 +338,7 @@ contract AgentPolicy is IPolicy, PolicyLedger {
     /// @param value The amount the registration charged. It returns to the
     /// token's budget only if that budget still counts the period it was
     /// charged in, and to the token's total, where it has one, always
-    /// (`_refund`).
+    /// (`PolicyRecords`, `_refund`).
     event X402Reclaimed(address indexed account, bytes32 indexed id, bytes32 digest, uint256 value);
     /// @dev Emitted by `orderRegister`, in the execution of the operation whose
     /// validation registered the order: a record for wallets.
@@ -442,10 +429,11 @@ contract AgentPolicy is IPolicy, PolicyLedger {
 
     /// The fixed code of the records (`PolicyRecords`), deployed on its own:
     /// the registration of an x402 authorization and of a venue's order or
-    /// call. Validation runs it by DELEGATECALL, on this storage and
-    /// transient storage, for a leg that calls `x402Authorize` or
-    /// `orderRegister` (`_register`), so that what it charges is counted
-    /// with the operation's other charges.
+    /// call, and the reclaim of an authorization. Validation runs it by
+    /// DELEGATECALL, on this storage and transient storage, for a leg that
+    /// calls `x402Authorize` or `orderRegister` (`_register`), so that what
+    /// it charges is counted with the operation's other charges; the
+    /// fallback runs it for `x402Reclaim`, in the execution phase.
     address public immutable RECORDS;
 
     /// @dev A part given to the constructor has no code, or code other than
@@ -487,17 +475,19 @@ contract AgentPolicy is IPolicy, PolicyLedger {
 
     /// @dev The policy's functions that validation never runs, each in the
     /// fixed part that holds it, by DELEGATECALL on this storage, the caller
-    /// still the caller: `setGuardian` and `pause` in `PolicyInstall`, the
-    /// views in `PolicyViews`. The table is code: no storage names a part, no
-    /// one can change it, and only the two immutables are ever called. A
-    /// selector not in it reverts, as before the division, and so does a
-    /// call with value. No entry point of validation or of install is in it
-    /// (`onInstall` is the policy's own). The part's answer, or its revert,
-    /// is this call's.
+    /// still the caller: `setGuardian` and `pause` in `PolicyInstall`,
+    /// `x402Reclaim` in `PolicyRecords`, the views in `PolicyViews`. The
+    /// table is code: no storage names a part, no one can change it, and only
+    /// the three immutables are ever called. A selector not in it reverts, as
+    /// before the division, and so does a call with value. No entry point of
+    /// validation or of install is in it: `onInstall` is the policy's own,
+    /// and `PolicyRecords`' two registrations run only from `_register`. The
+    /// part's answer, or its revert, is this call's.
     fallback() external {
         bytes4 s = msg.sig;
         address part = VIEWS;
         if (s == PolicyInstall.setGuardian.selector || s == PolicyInstall.pause.selector) part = INSTALL;
+        else if (s == PolicyRecords.x402Reclaim.selector) part = RECORDS;
         else if (!_isView(s)) revert();
         assembly ("memory-safe") {
             let p := mload(0x40)
@@ -765,37 +755,6 @@ contract AgentPolicy is IPolicy, PolicyLedger {
         ok = true;
     }
 
-    /// @dev Gives a registered charge back to the token's budget, if the
-    /// budget still counts the period it was charged in. A charge of an
-    /// earlier period is gone with that period. Without periods both markers
-    /// are 0, so the charge always returns. To the token's total, where it
-    /// has one, the charge always returns: the total spans the periods, and
-    /// the registration charged it under the same installation (#470).
-    /// Deletes the registration either way, so it is given back once.
-    /// @param m The mandate key.
-    /// @param digest The registration's digest.
-    /// @param token The token it was charged to.
-    /// @param t The token's `TokenLimit`.
-    /// @param value The amount it charged.
-    function _refund(bytes32 m, bytes32 digest, address token, TokenLimit storage t, uint128 value) internal {
-        bytes32 key = keccak256(abi.encode(m, digest));
-        TokenWindow storage w = PolicyRules.window(msg.sender, m, token);
-        (uint256 marker, uint256 most) = (w.seen, w.total);
-        // Charged in the period the token's count is in: that count includes it
-        if (_store().chargedIn[key][msg.sender] == marker) {
-            t.spent -= value;
-        }
-        // A total that holds less than the charge gives back what it holds:
-        // never below zero and never a revert, so that no reclaim that would
-        // pass without a total fails with one
-        if (most != 0) {
-            uint256 held = w.totalSpent;
-            w.totalSpent = held > value ? uint128(held - value) : 0;
-        }
-        delete _store().chargedIn[key][msg.sender];
-        delete _store().x402[key][msg.sender];
-    }
-
     /// @dev The only messages an agent may "sign": a registered x402
     /// authorization's digest — the hash the token passes to
     /// `isValidSignature` (Kernel hands policies the unwrapped hash) — and a
@@ -857,49 +816,6 @@ contract AgentPolicy is IPolicy, PolicyLedger {
         emit X402Authorized(msg.sender, token, to, value, validAfter, validBefore, nonce);
     }
 
-    /// @notice Return to the budget an authorization that can never settle
-    /// any more: past `validBefore` and unused at the token. Only the account
-    /// can, for its own records.
-    /// @dev The account calls it in the execution phase (the agent, with
-    /// `(this policy, x402Reclaim)` on its allow-list, or the owner), so it
-    /// may read the clock and the token. The charge returns only if the
-    /// token's budget still counts the period it was charged in, and to the
-    /// token's total, where it has one, always (`_refund`, #470).
-    /// @param id The permission id the authorization was registered under.
-    /// @param token The EIP-3009 token.
-    /// @param to The payee, as registered.
-    /// @param value The amount, as registered.
-    /// @param validAfter The authorization's `validAfter`, as registered.
-    /// @param validBefore The authorization's `validBefore`, as registered.
-    /// @param nonce The authorization's nonce, as registered.
-    function x402Reclaim(
-        bytes32 id,
-        address token,
-        address to,
-        uint256 value,
-        uint256 validAfter,
-        uint256 validBefore,
-        bytes32 nonce
-    ) external {
-        // The permission's current installation, and the token's limit under it
-        Config storage c = _store().configs[id][msg.sender];
-        bytes32 m = PolicyRules.mandate(id, c.epoch);
-        TokenLimit storage t = PolicyRules.token(msg.sender, m, token);
-        // The digest of these terms, with the account as the payer
-        bytes32 digest = _x402Digest(t.domainSeparator, msg.sender, to, value, validAfter, validBefore, nonce);
-        Pending storage p = PolicyRules.pending(msg.sender, m, digest);
-        // The digest names the token only through its domain separator; two
-        // tokens that share one must not stand in for each other here.
-        if (p.value == 0 || p.token != token) revert X402NotRegistered();
-        // Still usable at the token: nothing to give back yet
-        if (block.timestamp < validBefore) revert X402StillLive();
-        // Used, or cancelled, at the token: the charge stays
-        if (IERC3009State(token).authorizationState(msg.sender, nonce)) revert X402Settled();
-        // Record it, then give the charge back and delete the registration
-        emit X402Reclaimed(msg.sender, id, digest, p.value);
-        _refund(m, digest, token, t, p.value);
-    }
-
     /// @notice Executed after validation registered the order: only leaves
     /// a record for wallets. An order's charge is not given back: whether a
     /// venue filled an order cannot be read from the venue for good (CoW's
@@ -916,33 +832,6 @@ contract AgentPolicy is IPolicy, PolicyLedger {
     /// @param order The order, in the decoder's encoding.
     function orderRegister(address decoder, bytes calldata, /* config */ bytes calldata order) external {
         emit OrderRegistered(msg.sender, decoder, order);
-    }
-
-    /// @dev The EIP-712 digest of an EIP-3009 `TransferWithAuthorization`:
-    /// the hash the token hands to `isValidSignature`.
-    /// @param domainSeparator The token's EIP-712 domain separator.
-    /// @param from The payer.
-    /// @param to The payee.
-    /// @param value The amount.
-    /// @param validAfter The authorization's `validAfter`.
-    /// @param validBefore The authorization's `validBefore`.
-    /// @param nonce The authorization's nonce.
-    /// @return The digest.
-    function _x402Digest(
-        bytes32 domainSeparator,
-        address from,
-        address to,
-        uint256 value,
-        uint256 validAfter,
-        uint256 validBefore,
-        bytes32 nonce
-    ) internal pure returns (bytes32) {
-        // The struct hash: the type hash and the six fields
-        bytes32 structHash = keccak256(
-            abi.encode(TRANSFER_WITH_AUTHORIZATION_TYPEHASH, from, to, value, validAfter, validBefore, nonce)
-        );
-        // The digest: "\x19\x01", the token's domain separator, the struct hash
-        return keccak256(abi.encodePacked(hex"1901", domainSeparator, structHash));
     }
 
     // No standing allowances: an allowance the agent grants (`approve` or

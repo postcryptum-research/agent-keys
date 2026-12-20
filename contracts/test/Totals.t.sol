@@ -203,7 +203,7 @@ contract TotalsTest is Test {
         m.payees[0] = id;
         m.tokens[0].domainSeparator = bytes32(0);
         (m.targets[1], m.selectors[1]) = (COUNTER, bytes4(0xd09de08a));
-        (m.targets[4], m.selectors[4]) = (address(p), AgentPolicy.x402Reclaim.selector);
+        (m.targets[4], m.selectors[4]) = (address(p), IAgentPolicy.x402Reclaim.selector);
     }
 
     /// `abi.encode` of a struct is an offset word and then its parameters

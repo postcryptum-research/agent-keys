@@ -1,24 +1,38 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.38;
 
-import {Pending, TokenLimit, VenuePin} from "./PolicyStorage.sol";
+import {Config, Pending, TokenLimit, TokenWindow, VenuePin} from "./PolicyStorage.sol";
 import {PolicyLedger} from "./PolicyLedger.sol";
 import {PolicyRules, TRANSFER_WITH_AUTHORIZATION} from "./PolicyRules.sol";
 import {IVenueDecoder} from "../venues/IVenueDecoder.sol";
 import {VenueCalls} from "../venues/VenueCalls.sol";
+
+/// The one view of an EIP-3009 token (USDC) the policy reads: whether an
+/// authorization's nonce is spent. `x402Reclaim` asks it, in the execution
+/// phase, where the validation rules of ERC-7562 do not apply.
+interface IERC3009State {
+    /// @dev Gets the state of an authorization's nonce at the token.
+    /// @param authorizer The address that signed the authorization: here, the account.
+    /// @param nonce The authorization's nonce.
+    /// @return True if the nonce was used, or cancelled (which marks it used).
+    function authorizationState(address authorizer, bytes32 nonce) external view returns (bool);
+}
 
 /// @title PolicyRecords - x402 authorizations and a venue's orders, as fixed code of AgentPolicy
 /// @notice The registration of what the account will vouch for (issue #251,
 /// the third step of the division): an x402 authorization (`registerX402`)
 /// and a venue's order or call (`registerOrder`), each judged like a
 /// transfer of its token and charged to the token's cap per operation,
-/// budget and total. `AgentPolicy`'s validation runs the two registrations
-/// by DELEGATECALL, on the policy's storage and transient storage with the
-/// account as the caller, for a leg that calls the policy's `x402Authorize`
-/// or `orderRegister`. The registrations touch only the account's slots,
+/// budget and total; and the reclaim of an authorization that expired
+/// unused (`x402Reclaim`). `AgentPolicy`'s validation runs the two
+/// registrations by DELEGATECALL, on the policy's storage and transient
+/// storage with the account as the caller, for a leg that calls the
+/// policy's `x402Authorize` or `orderRegister`; its fallback runs
+/// `x402Reclaim` the same way, in the execution phase. Validation reaches
+/// nothing else here: the registrations touch only the account's slots,
 /// read no clock and call code by STATICCALL alone (ERC-7562). Called on
-/// this contract directly, either writes this contract's own storage,
-/// which no policy reads.
+/// this contract directly, any of the three writes this contract's own
+/// storage, which no policy reads.
 contract PolicyRecords is PolicyLedger {
     /// @dev The version of this contract's code (semantic versioning), raised with
     /// any change to its bytecode. A release tag names the versions it carries.
@@ -46,6 +60,28 @@ contract PolicyRecords is PolicyLedger {
         // The hash the venue will ask the account to vouch for (ERC-1271)
         bytes32 digest;
     }
+
+    /// @dev As `AgentPolicy.X402NotRegistered`: no authorization with these
+    /// terms is registered under the permission's current installation, or
+    /// it was registered for another token.
+    error X402NotRegistered();
+    /// @dev As `AgentPolicy.X402StillLive`: the authorization can still
+    /// settle (it is before its `validBefore`).
+    error X402StillLive();
+    /// @dev As `AgentPolicy.X402Settled`: the token reports the
+    /// authorization's nonce used, or cancelled; the charge stays.
+    error X402Settled();
+
+    /// @dev As `AgentPolicy.X402Reclaimed`: the account reclaimed an
+    /// authorization that expired unused. Emitted at the policy's address.
+    /// @param account The account.
+    /// @param id The permission id the authorization was registered under.
+    /// @param digest The authorization's EIP-712 digest.
+    /// @param value The amount the registration charged. It returns to the
+    /// token's budget only if that budget still counts the period it was
+    /// charged in, and to the token's total, where it has one, always
+    /// (`_refund`).
+    event X402Reclaimed(address indexed account, bytes32 indexed id, bytes32 digest, uint256 value);
 
     /// @notice Validation of `x402Authorize(...)`: judged like a transfer of
     /// the token (per-op cap, shared budget), then the digest is recorded.
@@ -155,6 +191,82 @@ contract PolicyRecords is PolicyLedger {
         uint256 notAfter = _perOperation(NOT_AFTER);
         if (notAfter == 0 || uint256(j.validTo) + 1 < notAfter) _setPerOperation(NOT_AFTER, uint256(j.validTo) + 1);
         return true;
+    }
+
+    /// @notice Return to the budget an authorization that can never settle
+    /// any more: past `validBefore` and unused at the token. Only the account
+    /// can, for its own records.
+    /// @dev Run by `AgentPolicy`'s fallback by DELEGATECALL, when the account
+    /// calls `x402Reclaim` on the policy in the execution phase (the agent,
+    /// with `(the policy, x402Reclaim)` on its allow-list, or the owner), so
+    /// it may read the clock and the token. Validation never reaches it. The
+    /// charge returns only if the token's budget still counts the period it
+    /// was charged in, and to the token's total, where it has one, always
+    /// (`_refund`, #470).
+    /// @param id The permission id the authorization was registered under.
+    /// @param token The EIP-3009 token.
+    /// @param to The payee, as registered.
+    /// @param value The amount, as registered.
+    /// @param validAfter The authorization's `validAfter`, as registered.
+    /// @param validBefore The authorization's `validBefore`, as registered.
+    /// @param nonce The authorization's nonce, as registered.
+    function x402Reclaim(
+        bytes32 id,
+        address token,
+        address to,
+        uint256 value,
+        uint256 validAfter,
+        uint256 validBefore,
+        bytes32 nonce
+    ) external {
+        // The permission's current installation, and the token's limit under it
+        Config storage c = _store().configs[id][msg.sender];
+        bytes32 m = PolicyRules.mandate(id, c.epoch);
+        TokenLimit storage t = PolicyRules.token(msg.sender, m, token);
+        // The digest of these terms, with the account as the payer
+        bytes32 digest = _x402Digest(t.domainSeparator, msg.sender, to, value, validAfter, validBefore, nonce);
+        Pending storage p = PolicyRules.pending(msg.sender, m, digest);
+        // The digest names the token only through its domain separator; two
+        // tokens that share one must not stand in for each other here.
+        if (p.value == 0 || p.token != token) revert X402NotRegistered();
+        // Still usable at the token: nothing to give back yet
+        if (block.timestamp < validBefore) revert X402StillLive();
+        // Used, or cancelled, at the token: the charge stays
+        if (IERC3009State(token).authorizationState(msg.sender, nonce)) revert X402Settled();
+        // Record it, then give the charge back and delete the registration
+        emit X402Reclaimed(msg.sender, id, digest, p.value);
+        _refund(m, digest, token, t, p.value);
+    }
+
+    /// @dev Gives a registered charge back to the token's budget, if the
+    /// budget still counts the period it was charged in. A charge of an
+    /// earlier period is gone with that period. Without periods both markers
+    /// are 0, so the charge always returns. To the token's total, where it
+    /// has one, the charge always returns: the total spans the periods, and
+    /// the registration charged it under the same installation (#470).
+    /// Deletes the registration either way, so it is given back once.
+    /// @param m The mandate key.
+    /// @param digest The registration's digest.
+    /// @param token The token it was charged to.
+    /// @param t The token's `TokenLimit`.
+    /// @param value The amount it charged.
+    function _refund(bytes32 m, bytes32 digest, address token, TokenLimit storage t, uint128 value) internal {
+        bytes32 key = keccak256(abi.encode(m, digest));
+        TokenWindow storage w = PolicyRules.window(msg.sender, m, token);
+        (uint256 marker, uint256 most) = (w.seen, w.total);
+        // Charged in the period the token's count is in: that count includes it
+        if (_store().chargedIn[key][msg.sender] == marker) {
+            t.spent -= value;
+        }
+        // A total that holds less than the charge gives back what it holds:
+        // never below zero and never a revert, so that no reclaim that would
+        // pass without a total fails with one
+        if (most != 0) {
+            uint256 held = w.totalSpent;
+            w.totalSpent = held > value ? uint128(held - value) : 0;
+        }
+        delete _store().chargedIn[key][msg.sender];
+        delete _store().x402[key][msg.sender];
     }
 
     /// @dev Asks a venue's decoder about `order`, by `STATICCALL` with a gas
