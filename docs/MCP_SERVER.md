@@ -34,6 +34,27 @@ below the mandate's.
   units (`1000000` is 1 USDC). One per token, repeatable. When any is given, a payment in a token none
   names is refused. The price is checked before anything is registered.
 
+Each can also be set in the environment the server is started with, for a client that passes an
+optional setting only there, as an MCP bundle does:
+
+| Flag | Variable, read when the flag is not given |
+|---|---|
+| `--max-wei <wei>` | `AGENT_SIGNER_MCP_MAX_WEI=<wei>` |
+| `--max-payment <token>:<amount>`, repeated | `AGENT_SIGNER_MCP_MAX_PAYMENT=<token>:<amount>,<token>:<amount>` |
+
+- **The flag wins.** Given, its variable is not read, so the two are never combined.
+- **An empty variable is unset.** A bundle's optional field left empty reaches the server's environment
+  as an empty string `[V mcpb src/shared/config.ts, read 2026-12-20]`. clap's own `env` attribute was
+  not used for this: clap 4.6.7 passes an empty variable on as the value `""`, and U256's parser reads
+  `""` as 0, a ceiling of 0 that nobody set `[V a run of clap 4.6.7 and ruint 1.21.1, 2026-12-20 UTC]`.
+- **A blank or malformed value is refused** when the server starts, flag or variable, and the refusal
+  names where it came from (`AGENT_SIGNER_MCP_MAX_WEI: a whole number of wei`). Before, a blank
+  `--max-wei ""` was read as 0.
+- **Which one holds** is named in a tool's refusal: `more than this server's --max-wei 500`, or
+  `more than this server's AGENT_SIGNER_MCP_MAX_WEI 500`.
+- The variables are read from the server's own environment, not from `--env-file`, which is read after
+  them.
+
 The design had one `--max-amount` for both, and the review found that it mixed units: a token's base
 units against wei. A payment's ceiling is also per token, since tokens differ in decimals: 1,000,000 base
 units are 1 USDC and 0.01 of a token with 8 decimals.
@@ -239,7 +260,7 @@ harness), driven over its standard input and output with JSON-RPC, and every lin
 - each tool called; a refusal by the mandate returned as the tool's error; a call naming a path refused; a
   `root`-shaped argument to `send_call` refused; a `file:` URL refused; a value above `--max-wei` refused,
   and nothing signed for any of these; a price above `max_amount`, above `--max-payment`, and in a token
-  `--max-payment` does not name refused, and nothing registered; a payment the server does not settle
+  that `AGENT_SIGNER_MCP_MAX_PAYMENT` does not name refused, and nothing registered; a payment the server does not settle
   returned as the tool's error, then reclaimed, and a second reclaim finding nothing;
 - what `pay_x402` reaches, with nothing signed: a redirect returned as sent; a body of 200,000 bytes cut
   at 65,536 and `bodyCut` true; a server that takes the connection and never answers, whose timeout is
@@ -267,6 +288,16 @@ harness), driven over its standard input and output with JSON-RPC, and every lin
 - an RPC that names the key it refuses (in its error, the key from its URL's path, without the URL): the
   key is not in the returned error;
 - an RPC that fails: the returned error holds no part of the URL's secret.
+
+The ceilings' variables are held by `signer/crates/agent-signer/tests/mcp_ceilings.rs`, with no chain
+(the RPC and the bundler at an address nothing listens at; a ceiling refuses before either is reached):
+`AGENT_SIGNER_MCP_MAX_WEI` alone refuses a call above it, naming itself; with `--max-wei` too, the
+flag's number holds and the variable's lower one does not; `AGENT_SIGNER_MCP_MAX_PAYMENT` is split at its
+commas (a token named twice is refused) and not read when `--max-payment` is given; both variables empty
+start a server with no ceiling; a malformed value of either (not a number, blank, negative; an entry
+without an amount, with an empty amount, a trailing comma, a short address) stops the server at its
+start with a refusal that names the variable. The payment's variable refusing a token on a chain is in
+the test above.
 
 The CLI's `--timeout` is held by `x402_pay_and_reclaim`: a server that never answers ends `x402 fetch`
 with the timeout.
