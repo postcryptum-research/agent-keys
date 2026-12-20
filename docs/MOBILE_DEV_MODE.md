@@ -62,11 +62,12 @@ own iPhone, not for distribution.
   laptop knows the key belongs to **our** build, signed by **us**.
   - The release key's digest is pinned (`PINNED_SIGNING_DIGESTS` in
     `agent-signer/src/attestation/owner_app.rs`, since 2026-12-20;
-    `docs/RELEASES.md`). A developer names the certificate of their own
-    build with `key create --phone --android-app-digest <sha256>`; without
-    it the enrollment is refused, with the digest printed. A
-    `distribution` build of the CLI does not compile without a pinned
-    digest.
+    `docs/RELEASES.md`). In a development build of the CLI a developer
+    names the certificate of their own build with `key create --phone
+    --android-app-digest <sha256>`; without it the enrollment is refused,
+    with the digest printed. A `distribution` build of the CLI does not
+    compile without a pinned digest and has no `--android-app-digest`: it
+    accepts the pinned certificates alone.
 - **Keep the signing key on a token. This is recommended for any real
   use.** `apksigner` can sign through a PKCS#11 provider, for example a
   YubiKey's PIV slot (sound per the audit; the setup is I, P1). The app's

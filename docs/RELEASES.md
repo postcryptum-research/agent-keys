@@ -150,8 +150,10 @@ Decided by the owner on 2026-12-20 (UTC), answering questions 3 and 7 of
   `6a3d215ffd3873132ad8d50dae37fadd4476e2d93701a120d10083aa83b2b395`, as
   `apksigner verify --print-certs` prints it for a released APK. The CLI
   pins that digest (`PINNED_SIGNING_DIGESTS`, since 2026-12-20); a
-  `distribution` build of the CLI does not compile without it, and accepts
-  the release id alone.
+  `distribution` build of the CLI does not compile without it, accepts the
+  release id alone, and has no `--android-app-digest`, the flag with which
+  a development build accepts a developer's own certificate
+  ([`MOBILE_OWNER_DESIGN.md`](MOBILE_OWNER_DESIGN.md) §5.2 says why).
 - **A release needs two people,** the owner and the second reviewer, as a
   tag does ([above](#when-a-release-is-made)): the APK is built from the
   release's tagged commit, and the owner signs it.

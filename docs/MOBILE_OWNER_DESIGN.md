@@ -511,8 +511,15 @@ ids; a `distribution` build accepts the release id alone.
 
 The CLI pins the digest of the release key's certificate (since
 2026-12-20, `RELEASES.md`). A developer's own build is signed with
-another certificate and is accepted by naming it (`--android-app-digest`);
-a refusal prints the digest it saw. An empty pin list, the development id
+another certificate, and a development build of the CLI accepts it by
+naming it (`--android-app-digest`); a refusal prints the digest it saw. A
+`distribution` build has no such flag (the owner's decision, 2026-12-20):
+the pinned digest is what the attestation proves, that the owner key lives
+in our app, the one that shows the honest review; a typed digest would
+accept the key of a repackaged look-alike app, and "run it again with
+`--android-app-digest` X" would be a lever for social engineering. Nothing
+legitimate needs it there: a Play build gets its own digest pinned in the
+code, and a fork builds its own CLI. An empty pin list, the development id
 and the test chain are the **development posture**, and a build that is
 handed to anyone must not be in it. Two checks refuse to
 produce one (issue #35): the CLI's `distribution` feature does not compile
@@ -1139,7 +1146,7 @@ hold (I). A stop is preferred to a wrong screen.
 
 | Command | Change |
 |---|---|
-| `key create --phone <label> --agent <cfg>` | the enrollment session (§2.1); verifies attestation, prints the public key, fingerprint, security tier and config snippet; `--allow-no-attestation` for iOS without App Attest; `--allow-dev-build` for development-signed iOS builds, test chains only (with iOS); `--require-strongbox` to refuse a TEE-only key (§5.6); `--android-app-digest <sha256>` to accept one's own build of the app; `--require-revocation-check` to refuse when Google's revocation list cannot be fetched; `--allow-unverified-boot` to accept a phone whose boot state is Unverified (§5.2); `--phone-skip-fingerprint` to rely on the QR's secret without the fingerprint prompt, `--phone-fingerprint <fp>` to give the fingerprint to a script (§3.1); `--out <dir>` to keep the request, the answer and the chain (each file mode 0600). As built (2026-11): `--allow-dev-build` does not exist (§5.3); the other flags do |
+| `key create --phone <label> --agent <cfg>` | the enrollment session (§2.1); verifies attestation, prints the public key, fingerprint, security tier and config snippet; `--allow-no-attestation` for iOS without App Attest; `--allow-dev-build` for development-signed iOS builds, test chains only (with iOS); `--require-strongbox` to refuse a TEE-only key (§5.6); `--android-app-digest <sha256>` to accept one's own build of the app (a development build of the CLI only; a `distribution` build has no such flag, §5.2); `--require-revocation-check` to refuse when Google's revocation list cannot be fetched; `--allow-unverified-boot` to accept a phone whose boot state is Unverified (§5.2); `--phone-skip-fingerprint` to rely on the QR's secret without the fingerprint prompt, `--phone-fingerprint <fp>` to give the fingerprint to a script (§3.1); `--out <dir>` to keep the request, the answer and the chain (each file mode 0600). As built (2026-11): `--allow-dev-build` does not exist (§5.3); the other flags do |
 | `owner set-root … --expect-fingerprint <fp>` | refuses unless `--public-key` has that fingerprint; for the first handover (§2.2) |
 | `owner set-root … --to-phone <label>` | the new key is that phone key: the phone shows that it holds it, in a session of its own, before anything is signed or sent (§2.2) |
 | `owner set-root … --not-a-phone` | the new key is not a phone's: no phone session. One of the two is required; with neither the command refuses before anything is built. The new key signs a fresh challenge first (issue #51): `--new-key '<key spec>'` on this machine, or `key prove` on another; `--no-proof-of-possession` skips it with a warning |

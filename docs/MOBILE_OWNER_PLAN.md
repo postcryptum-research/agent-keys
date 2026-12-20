@@ -352,7 +352,8 @@ development posture (issue #35, design §5.2). Google's revocation list is fetch
 the result and the config say whether it was checked, and
 `--require-revocation-check` refuses when it cannot be. `--require-strongbox` decides on
 the attested level; `--android-app-digest` accepts a developer's own build
-until the project pins a release certificate; the config's phone spec
+in a development build of the CLI (a `distribution` build has no such
+flag, design §5.2); the config's phone spec
 records `attestation`, `platform` and `deviceCredential`. A failure ends
 the session with its reason, and the phone discards the key. (Today the
 phone keeps it as unconfirmed, and the next enrollment of that account

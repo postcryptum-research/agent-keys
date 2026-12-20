@@ -243,15 +243,17 @@ Questions 3 and 7 were answered by the owner on 2026-12-20 (UTC); 1, 2,
 
 A development build stays in its development posture: the development
 id and no signing digest pinned for it in the CLI, a developer's build
-being accepted by naming its certificate. That is the owner's decision
+being accepted by naming its certificate (`--android-app-digest`, a
+development build's flag only). That is the owner's decision
 while development is informal, on the auditor's condition that such a
 build cannot be distributed (issue #35). So a release is built with the
 CLI's `distribution` feature, the Android release build type and the iOS
 Release configuration, and each refuses in that posture
 (`MOBILE_OWNER_DESIGN.md` §5.2):
-- the CLI's `distribution` build accepts the release package alone, and
-  does not compile while no signing digest is pinned, while a `.spike`
-  package is accepted, or with `insecure-software-keys`;
+- the CLI's `distribution` build accepts the release package and the
+  pinned certificates alone, with no `--android-app-digest`, and does not
+  compile while no signing digest is pinned, while a `.spike` package is
+  accepted, or with `insecure-software-keys`;
 - the two app builds fail while the package or bundle id ends in `.spike`
   or `owner-core` was built with `test-chains`. They check no digest.
 

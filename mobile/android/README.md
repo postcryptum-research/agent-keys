@@ -766,7 +766,9 @@ hardware facts still hold. Failed: refused. The result prints the state
 The attestation names the certificate the app was signed with. A debug
 build is signed with the developer's own debug key, which no CLI can pin,
 so the developer names it: the CLI prints the digest it saw when it
-refuses, and `--android-app-digest <sha256>` accepts it. For the
+refuses, and `--android-app-digest <sha256>` accepts it. The flag is a
+development build's: a `distribution` build of the CLI has none and
+accepts the pinned release certificate alone (`docs/RELEASES.md`). For the
 real-device test, `TPMSIGN_ANDROID_APP_DIGEST` carries it. To check a kept
 enrollment again offline:
 

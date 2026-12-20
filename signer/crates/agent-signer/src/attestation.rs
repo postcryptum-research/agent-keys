@@ -53,7 +53,7 @@ pub const STATUS_URL: &str = "https://android.googleapis.com/attestation/status"
 
 mod owner_app;
 use owner_app::{android_packages, names_a_spike};
-pub use owner_app::PINNED_SIGNING_DIGESTS;
+pub use owner_app::{accepted_digests, PINNED_SIGNING_DIGESTS};
 
 /// The owner app's package names this build accepts (`owner_app.rs`).
 pub const ANDROID_PACKAGES: &[&str] = android_packages(cfg!(feature = "distribution"));
@@ -587,12 +587,14 @@ pub fn verify_android(chain: &[Vec<u8>], roots: &[Root], expect: &Expect<'_>) ->
     };
     let signing_digest: [u8; 32] = digest.octets("signature digest")?.try_into().map_err(|_| "a signing digest that is not SHA-256")?;
     if !expect.signing_digests.contains(&signing_digest) {
-        return Err(format!(
-            "the app is signed by a certificate this CLI does not pin (SHA-256 {}). If this is your own build of the app, \
-             pass --android-app-digest {}",
-            hex::encode(signing_digest),
-            hex::encode(signing_digest)
-        ));
+        let digest = hex::encode(signing_digest);
+        // a distribution build has no override, and does not suggest typing one
+        let hint = if cfg!(feature = "distribution") {
+            String::new()
+        } else {
+            format!(". If this is your own build of the app, pass --android-app-digest {digest}")
+        };
+        return Err(format!("the app is signed by a certificate this CLI does not pin (SHA-256 {digest}){hint}"));
     }
 
     Ok(Attested {
@@ -631,6 +633,7 @@ pub fn fetch_status_list() -> Result<StatusList, String> {
 
 /// The SHA-256 digest of a signing certificate, as `apksigner verify
 /// --print-certs` prints it and `--android-app-digest` takes it.
+#[cfg(not(feature = "distribution"))]
 pub fn parse_digest(text: &str) -> Result<[u8; 32], String> {
     let clean: String = text.chars().filter(|c| *c != ':' && !c.is_whitespace()).collect();
     hex::decode(clean.trim_start_matches("0x"))

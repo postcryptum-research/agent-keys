@@ -25,8 +25,8 @@ pub const fn android_packages(distribution: bool) -> &'static [&'static str] {
 
 /// SHA-256 digests of the signing certificates of distributed builds, per
 /// channel (docs/MOBILE_OWNER_DESIGN.md §5.2, docs/MOBILE_DEV_MODE.md §2.2).
-/// A developer's own build is accepted with `--android-app-digest`, naming
-/// their own certificate.
+/// In a development build a developer's own build is accepted with
+/// `--android-app-digest`, naming their own certificate.
 pub const PINNED_SIGNING_DIGESTS: &[[u8; 32]] = &[
     // The self-signed APK on the Releases page (docs/RELEASES.md): the
     // release key's certificate, subject "CN=Agent Keys owner app", valid
@@ -38,6 +38,18 @@ pub const PINNED_SIGNING_DIGESTS: &[[u8; 32]] = &[
         0x44, 0x76, 0xe2, 0xd9, 0x37, 0x01, 0xa1, 0x20, 0xd1, 0x00, 0x83, 0xaa, 0x83, 0xb2, 0xb3, 0x95,
     ],
 ];
+
+/// The signing certificates a build accepts: the pinned ones, and in a
+/// development build those its user names (`--android-app-digest`). A
+/// `distribution` build takes no override: the pin is what the attestation
+/// proves, and a typed digest would accept a repackaged look-alike app.
+pub fn accepted_digests(distribution: bool, named: &[[u8; 32]]) -> Vec<[u8; 32]> {
+    let mut digests = PINNED_SIGNING_DIGESTS.to_vec();
+    if !distribution {
+        digests.extend_from_slice(named);
+    }
+    digests
+}
 
 /// Whether one of `packages` is a development id, one that ends in `.spike`.
 pub const fn names_a_spike(packages: &[&str]) -> bool {

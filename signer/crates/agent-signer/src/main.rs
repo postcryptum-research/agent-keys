@@ -946,7 +946,9 @@ enum KeyCmd {
         /// SHA-256 digest (hex, colons allowed) — your own build of the
         /// app. The attestation names the certificate; a digest that is
         /// neither pinned in this CLI nor given here is refused, with the
-        /// digest printed. May be repeated.
+        /// digest printed. May be repeated. Not in a `distribution` build,
+        /// which accepts the pinned certificates alone.
+        #[cfg(not(feature = "distribution"))]
         #[arg(long, requires = "phone")]
         android_app_digest: Vec<String>,
         /// Phone: write the enrollment — the request, the phone's answer and
@@ -1383,6 +1385,7 @@ fn run_key(cmd: KeyCmd) -> Result<()> {
             require_strongbox,
             require_revocation_check,
             allow_unverified_boot,
+            #[cfg(not(feature = "distribution"))]
             android_app_digest,
             out,
             phone_fingerprint,
@@ -1396,9 +1399,17 @@ fn run_key(cmd: KeyCmd) -> Result<()> {
                     (None, true) => phone::FingerprintSource::Skipped,
                     (None, false) => phone::FingerprintSource::Prompt,
                 };
+                #[cfg(not(feature = "distribution"))]
+                let signing_digests = android_app_digest
+                    .iter()
+                    .map(|d| attestation::parse_digest(d))
+                    .collect::<Result<_, _>>()
+                    .map_err(|e| anyhow::anyhow!("--android-app-digest: {e}"))?;
+                #[cfg(feature = "distribution")]
+                let signing_digests = Vec::new();
                 let policy = phone::AttestationPolicy {
                     allow_none: allow_no_attestation,
-                    signing_digests: android_app_digest.iter().map(|d| attestation::parse_digest(d)).collect::<Result<_, _>>().map_err(|e| anyhow::anyhow!("--android-app-digest: {e}"))?,
+                    signing_digests,
                     require_strongbox,
                     require_revocation_check,
                     allow_unverified_boot,
