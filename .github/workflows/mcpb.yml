@@ -43,6 +43,18 @@ jobs:
       - name: the binary
         working-directory: signer
         run: cargo "+$TOOLCHAIN" build --release --locked -p agent-signer --features "$FEATURES"
+      # pack.sh lists the binary's crates and their licences with cargo-about at the version it pins:
+      # the release's build for this runner, held to the SHA-256 GitHub records for that asset. A
+      # download of seconds, so nothing to build or to cache.
+      - name: cargo-about, pinned
+        env:
+          ABOUT: cargo-about-0.9.3-aarch64-apple-darwin
+          ABOUT_SHA256: 45520df8680978a6e7c4023ace0e3f311c73efc208cd68e5a7f4ed4822fa0349
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/$ABOUT.tar.gz" "https://github.com/EmbarkStudios/cargo-about/releases/download/0.9.3/$ABOUT.tar.gz"
+          echo "$ABOUT_SHA256  $RUNNER_TEMP/$ABOUT.tar.gz" | shasum -a 256 -c
+          tar -xzf "$RUNNER_TEMP/$ABOUT.tar.gz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/$ABOUT" >> "$GITHUB_PATH"
       - name: pack, as a pre-release of the binary's version numbered by this run
         run: |
           base=$(signer/target/release/agent-signer --version | cut -d' ' -f2)
