@@ -116,8 +116,13 @@ tx [`0x785332105fd8085d50e542ff9f677eba964399bbc0d71333ddd71fed03e669bb`](https:
   Seaport on both and Circle's Gateway on the second. On BNB Smart Chain
   testnet a staker of this project's own, staked with 0.1 tBNB, stands in
   front of Kernel's factory, as on Arc testnet. The phone knows both
-  networks from core 0.3.20 on. No account runs there yet
-  ([`docs/DEPLOYMENTS.md`](DEPLOYMENTS.md#bnb-smart-chain-testnet-chain-97)).
+  networks from core 0.3.20 on. On BNB Smart Chain testnet the first
+  account ran on 2026-12-20: created through that staker by its agent's
+  first operation, its root on a phone's key, and a swap at PancakeSwap by
+  its agent under a mandate approved on the phone
+  ([`docs/DAPPS.md`](DAPPS.md#on-a-chain-the-first-run-on-bnb-smart-chain-testnet-2026-12-20)).
+  No account runs on Arbitrum Sepolia yet
+  ([`docs/DEPLOYMENTS.md`](DEPLOYMENTS.md#arbitrum-sepolia-chain-421614)).
 - Safes — `AgentPolicy` v3 lets the agent drive a Safe its account owns
   (Olas / Jinn service Safes) and still judges the Safe transaction's
   *inner* call, or every leg of a MultiSend batch, against the mandate

@@ -320,7 +320,11 @@ In the config the venue is `{"kind": "uniswap", "decoder": …, "pairs": […]}`
 that admits a decoder's call; the phone's core names the venue there
 ([`DEPLOYMENTS.md`](DEPLOYMENTS.md)). The first swap through it on a
 chain was made on Sepolia on 2026-11-27
-([the runs](#on-a-chain-the-runs-on-sepolia-of-2026-11-27)). One pool and an exact amount sold only: paths through several
+([the runs](#on-a-chain-the-runs-on-sepolia-of-2026-11-27)). On BNB
+Smart Chain testnet the same decoder, built for PancakeSwap's SmartRouter,
+made the first swap there on 2026-12-20
+([the run](#on-a-chain-the-first-run-on-bnb-smart-chain-testnet-2026-12-20)).
+One pool and an exact amount sold only: paths through several
 pools, exact-output swaps and the router's v2 functions are not allowed.
 
 ## With a rule for each argument: deployed for two contracts, and run on Sepolia
@@ -880,6 +884,243 @@ transactions, sent only the five above in that window: the refused order
 sent nothing. The pause flag reads `true` from the pause's block to the
 block before the lift and `false` from the lift's block [V `paused` at
 each block].
+
+## On a chain: the first run on BNB Smart Chain testnet, 2026-12-20
+
+On 2026-12-20 (UTC) the first account on BNB Smart Chain testnet (chain
+97) was created by its agent's first operation, through this project's
+staker; its root went to a phone's owner key; and its agent sold 0.001
+WBNB for BUSD at PancakeSwap, under a mandate the owner approved on the
+phone. The contracts are those deployed there the day before
+([`DEPLOYMENTS.md`](DEPLOYMENTS.md#bnb-smart-chain-testnet-chain-97)).
+PancakeSwap's SmartRouter takes SwapRouter02's `exactInputSingle`, so the
+swap decoder of [the section above](#a-swap-at-uniswaps-router-deployed-and-run-on-sepolia)
+judges a swap there. The CLI was built from
+`4423f731f0cdefcba69de5e92076e794300e7d5a` (#532), and the phone ran the
+Android owner app 0.4.18 (core 0.3.20). Every operation was delivered by
+the CLI's own `handleOps` from the gas wallet
+`0x52370eE170c0E2767B32687166791973a0dE7966`, and the account paid its own
+gas: no bundler and no paymaster took part.
+
+| Part | What it is |
+|---|---|
+| The account | [`0xB6fB5D2C5645b01192C6B4FF9b7c9173c5D581AE`](https://testnet.bscscan.com/address/0xB6fB5D2C5645b01192C6B4FF9b7c9173c5D581AE), a ZeroDev Kernel v3.3 account; its address follows from the first owner key, the agent key and the first mandate |
+| The first owner key | a hardware-held P-256 key, fingerprint `BGLDH-JLLOO-5AQHG-NIR7J`: root from the account's creation until step 5 |
+| The phone's owner key | made in the phone's key hardware by the Android owner app 0.4.18 (core 0.3.20), fingerprint `BN22K-LXC2E-TN746-LD74Z`; it signs only after a biometric check |
+| The agent key | a P-256 key in the secure hardware of the machine the agent runs on, fingerprint `ZNKJL-BAJT3-H6DG5-OIKWD` |
+| The recovery key | a cold key file, allowed only to take over root, fingerprint `CJZ2R-4FSTX-6YGXU-2XT4S` |
+| The pool | PancakeSwap's WBNB/BUSD pool of fee tier 2500, [`0x994fA482580Fe98C53cF79be61768eb3d01795b8`](https://testnet.bscscan.com/address/0x994fA482580Fe98C53cF79be61768eb3d01795b8), of the router's factory `0x0BFbCF9fa4f9C56B0F40a671Ad40E0805A091865` |
+
+**Two mandates, and why.** A token with a limit is callable through its
+four metered functions only (`transfer`, `transferFrom`, `approve`,
+`increaseAllowance`): the policy refuses a mandate that lists another
+function of such a token (`InvalidConfig`), and so do the CLI and the
+phone ([above](#works-with-the-mandate-as-it-is);
+[`AGENT_CONFIG.md`](AGENT_CONFIG.md), `tokens`). WBNB needs a limit to be
+sold at a venue, so its `deposit()` cannot be on the swap's mandate. The
+wrap went into the account's creation as its first mandate, and the phone
+approved the swap's mandate alone.
+
+- **`0x62736330`, the wrap mandate, installed with the account.** One
+  call: WBNB
+  [`0xae13d989daC2f0dEbFf460aC112a837C89BAa7cd`](https://testnet.bscscan.com/address/0xae13d989daC2f0dEbFf460aC112a837C89BAa7cd)
+  `deposit()` (`0xd0e30db0`). At most 0.001 tBNB of value an operation,
+  and a budget of 0.0015 tBNB over the mandate's life (no period), value
+  and gas together: enough for the wrap of 0.001 tBNB with the first
+  operation's most gas, and not for a second wrap of that size. Valid until
+  2027-01-31 00:00 UTC (1801353600). All it allows is turning the
+  account's own tBNB into the account's own WBNB. The owner chose it in its
+  config and the phone did not review it: the phone signs for existing
+  accounts only
+  ([`MOBILE_OWNER_DESIGN.md`](MOBILE_OWNER_DESIGN.md#55-why-no-initcode)).
+- **`0x62736331`, the swap mandate, approved on the phone.** One call:
+  `orderRegister` (`0x27ddae76`) on the policy. No value, and gas at most
+  0.0003 tBNB an hour and 0.0006 tBNB in all. WBNB at most 0.001 an
+  operation, 0.001 an hour and 0.002 in all, paid to nobody
+  (`"payees": "none"`). One venue, the swap decoder
+  `0x1aa0562c7552e3B8b944f52C7F7ECa902C31416F`, pinned by its code hash
+  `0x86412d1a877ca3f5633f7829804e7c706ac7c4af2f62b705bfda9a4047ea143b`, with
+  one pair: WBNB sold for BUSD
+  [`0xeD24FC36d5Ee211Ea25A80239Fb8C4Cfd80f12Ee`](https://testnet.bscscan.com/address/0xeD24FC36d5Ee211Ea25A80239Fb8C4Cfd80f12Ee),
+  never for less than 10 BUSD per 0.001 WBNB, what is bought going to the
+  account. With it, an allowance of one budget, 0.001 WBNB, to PancakeSwap's
+  SmartRouter `0x9a489505a00cE272eAa5e07Dba6491314CaE3796`. Windows of an
+  hour, from the full hour UTC (why an hour: the third finding below).
+  Valid until 2026-12-31 00:00 UTC (1798675200). No guardian.
+
+**The run.** Block times, UTC, on 2026-12-20:
+
+| # | Step | Signed by | Transaction | Block | Time | Gas used |
+|---|---|---|---|---|---|---|
+| 1 | 0.002 tBNB to the account's address, before the account exists | the gas wallet | [`0x44c75e5267feb42b88530fcb795e7d067bfff891f01dfa826d4747ad8b963620`](https://testnet.bscscan.com/tx/0x44c75e5267feb42b88530fcb795e7d067bfff891f01dfa826d4747ad8b963620) | 149569832 | 11:35:16 | 21,000 |
+| 2 | The agent's first operation: the account created through the staker `0x59BFDaFF5Ee421a89a03fc2Ffa8A227c47f54710`, the wrap mandate installed with it, 0.001 tBNB wrapped into WBNB | the agent key | [`0x9289af354860a2a9a6b2e3530397230a25bcde894952febece971555735ef8e9`](https://testnet.bscscan.com/tx/0x9289af354860a2a9a6b2e3530397230a25bcde894952febece971555735ef8e9) | 149569919 | 11:35:55 | 729,476 |
+| 3 | The phone enrolls a key | nobody on chain | none | | | |
+| 4 | The recovery key is installed | the first owner key | [`0x06fb7b16ddf421c70479a49233966e3524b59bd668fc7adf127d74162f65a7cd`](https://testnet.bscscan.com/tx/0x06fb7b16ddf421c70479a49233966e3524b59bd668fc7adf127d74162f65a7cd) | 149580409 | 12:54:45 | 247,420 |
+| 5 | Root goes to the phone's key, after the phone showed that it holds it | the first owner key | [`0x729b07d9c223710bd1995b10a0a2c40977eb381bf5015da6deeab1987f6ce37c`](https://testnet.bscscan.com/tx/0x729b07d9c223710bd1995b10a0a2c40977eb381bf5015da6deeab1987f6ce37c) | 149580531 | 12:55:40 | 171,228 |
+| 6 | The swap mandate is installed, with its allowance to the router | the phone's key, after its review | [`0xf536605f2acd6c1bd919314a3003cd6879b4a43b959ae8370e07e914853d2236`](https://testnet.bscscan.com/tx/0xf536605f2acd6c1bd919314a3003cd6879b4a43b959ae8370e07e914853d2236) | 149580680 | 12:56:47 | 705,437 |
+| 7 | The agent's swap: 0.001 WBNB for 10.345685218800598081 BUSD | the agent key | [`0xcbca26e0e2e2404b02d7c3128559972bdd7ec924e9caf8d6c45dd81cc701faf2`](https://testnet.bscscan.com/tx/0xcbca26e0e2e2404b02d7c3128559972bdd7ec924e9caf8d6c45dd81cc701faf2) | 149581047 | 12:59:33 | 406,037 |
+
+[V] Read from the chain after the run, at 13:07 UTC, through two nodes,
+`https://bsc-testnet-rpc.publicnode.com` and
+`https://data-seed-prebsc-1-s1.bnbchain.org:8545`, which answered alike.
+Every receipt is successful and sent by the gas wallet: the first to the
+account with 2000000000000000 wei, the other five to the EntryPoint
+`0x0000000071727De22E5E9d8BAf0edAc6f37da032`. The blocks, their times and
+the gas are as the table gives. The gas wallet's nonce went from 13 before
+the run to 19 after it: these six transactions and no other. In each of the
+five operations, the EntryPoint's `UserOperationEvent` names the account as
+the sender, no paymaster, and success, and the nonce's key is the one the
+table's signer goes with: the permission `0x62736330` in step 2 and
+`0x62736331` in step 7, root (key 0) with sequences 0, 1 and 2 in steps 4
+to 6. The steps, with what each transaction's events show:
+
+- **Step 2.** `AccountDeployed` names the staker as the factory.
+  `P256KeyRegistered` puts the first owner key on `P256Validator`, and
+  `RootValidatorUpdated` makes it root. `AgentPolicySet` installs
+  `0x62736330` with valid until 1801353600, 1000000000000000 wei an
+  operation and a budget of 1500000000000000 wei. `P256SignerRegistered`
+  holds the agent key for it, and `SelectorSet` lets it call `execute`
+  (`0xe9ae5c53`). WBNB's `Deposit` credits 1000000000000000 to the
+  account.
+- **Step 3**, off the chain. The CLI took the phone's key after checking
+  its attestation: five certificates up to Google's remote-provisioning
+  root (P-384); made for this request; the key the one enrolled, generated
+  in the hardware, held in the processor's trusted mode (TEE, not a
+  separate secure chip), signing only after a biometric check; none of the
+  chain on Google's revocation list, fetched at that moment; the app signed
+  with the expected certificate, reporting `android 0.4.18 (core 0.3.20)`.
+  The owner typed the fingerprint the phone showed, and the CLI matched it
+  to the key [V the CLI's output]. Attestation is evidence of where the key
+  lives, not of whose phone it is.
+- **Step 4.** `P256RecoveryValidator`
+  `0xb7a06e6c7B5cC9852578EF89f38d161C31218047` is installed with the
+  recovery key (`ModuleInstalled`, `P256KeyRegistered`) and allowed one
+  function, `changeRootValidator` (`0x52141cd9`).
+- **Step 5.** Before the first owner key signed, the phone signed a fresh
+  digest with its key, over a second QR code: root goes only to a key shown
+  to be usable [V the CLI's output]. In the operation, root passes to the
+  recovery validator for the moment, `P256Validator` is uninstalled and
+  installed again with the phone's key (`P256KeyRegistered`), and root
+  comes back to it.
+- **Step 6.** The review, as the CLI printed it with the phone's core
+  before the phone's session, showed three calls: the permission's install,
+  with the policy, the agent key, the caps, budgets and totals, budgets
+  renewed every hour, the venue with its pair and lowest price, and the
+  router, each contract "verified in this build"; the permission's leave to
+  call `execute`; and the allowance to the router. The phone signed after
+  its own review. The events: `AgentPolicySet` installs `0x62736331` with
+  valid until 1798675200, no value and a budget of 300000000000000 wei;
+  `P256SignerRegistered` holds the same agent key for it; `SelectorSet`
+  lets it call `execute`; and WBNB's `Approval` gives the router
+  1000000000000000 from the account.
+- **Step 7.** Just before it, PancakeSwap's QuoterV2
+  `0xbC203d7f83677c7ed3F7acEc959963E7F4ECC5C2` (of the same factory)
+  answered 10345685218800598081 BUSD-wei for 1000000000000000 WBNB-wei,
+  and the agent asked for at least that less 0.5%, 10293956792706595090,
+  above the mandate's lowest, 10000000000000000000. The policy's
+  `OrderRegistered`, from the decoder, names WBNB sold, BUSD bought, fee
+  2500, 1000000000000000 sold and 10293956792706595090 at least. WBNB's
+  `Transfer` moves exactly 1000000000000000 from the account to the pool;
+  BUSD's `Transfer` moves 10345685218800598081 from the pool to the
+  account, the quote to the wei; and the pool's `Swap` runs from the
+  router to the account. The operation used 477,782 gas.
+
+**After the run** [V read at 13:07 UTC through both nodes].
+`P256Validator.publicKeys(account)` answers
+`0x65763d2f2024cd3c63e0ea56ce0a10974a93f40e372b821e7f716bc1393e64e5` and
+`0xa5acfd17d66f45b660a9f399df8840da96b065f3798f3b3444c6ac47ba130798`, the
+phone's key (fingerprint `BN22K-LXC2E-TN746-LD74Z`), and the account's
+`rootValidator()` is `P256Validator`. `isModuleInstalled` answers true for
+the recovery validator, which holds the recovery key. The account holds 0
+WBNB, 10345685218800598081 BUSD-wei, 763888600000000 wei of tBNB and
+17311200000000 wei at the EntryPoint, and the router's allowance of its
+WBNB is 0. Of the 0.002 tBNB it was funded with, 0.001 became WBNB and went
+to the pool, and the five operations' gas came out of the rest:
+218800200000000 wei, the sum of their `actualGasCost`.
+
+`permission spent` read the two mandates at block 149581089, in the hour
+from 13:00 UTC. The swap's charges fell in the hour before, so this hour's
+budgets show nothing spent, and the totals hold the run:
+
+```
+  native: spent 0 of 300000000000000 (0%); at most 534910600000000 more
+  native total: spent 65089400000000 of 600000000000000 (10%) over the mandate's life
+  token 0xae13d989daC2f0dEbFf460aC112a837C89BAa7cd: spent 0 of 1000000000000000 (0%); at most 1000000000000000 more
+  token 0xae13d989daC2f0dEbFf460aC112a837C89BAa7cd total: spent 1000000000000000 of 2000000000000000 (50%) over the mandate's life
+```
+
+The wrap mandate, without a period: 1190000000000000 of 1500000000000000
+(79%), the wrap's 0.001 tBNB and the first operation's most gas, 1,900,000
+gas at 0.1 gwei. The policy charges an operation's most gas, not what it
+used: the swap's 650,894 at 0.1 gwei is the 65089400000000 above, where it
+used 477,782 [V the policy's `configs`, `total` and `tokenTotal` at 13:07
+UTC give the same counts, the swap mandate's in the window of 12:00 UTC].
+
+**Refused on a fork, before the run.** [V the rehearsal of 2026-12-20,
+11:12 UTC: every step of the run, on a fork of chain 97 at block
+149566732, with stand-in software keys and so another account; none of
+this is on chain 97.] After the swap mandate's install and before the swap,
+six attempts were refused, and the fork's gas wallet's nonce was the same
+after each, so nothing was sent:
+
+| Attempt | Refused by | Why |
+|---|---|---|
+| a swap asking 9 BUSD for 0.001 WBNB | the CLI, before signing | under the mandate's lowest price |
+| a swap selling 0.002 WBNB | the CLI, before signing | the router may take 0.001 WBNB, one budget, and the swap sells more |
+| BUSD sold for WBNB | the CLI, before signing | not a pair of the mandate, which has one direction |
+| a `transfer` of WBNB | the policy, in validation: `AA23` with Kernel's `PolicyFailed(0)` | not on the allow-list |
+| the swap's call sent to the router directly | the policy, in validation, the same | a venue's place is never a target: the agent reaches it through the decoder only |
+| a second wrap, 0.0003 tBNB | the policy, in validation, the same | over what is left of the wrap mandate's budget, with the operation's most gas |
+
+**What the run found, each with its fix.** The first two are fixed in
+[#536](https://github.com/postcryptum-research/agent-keys/pull/536), the
+third by the swap mandate's window:
+
+- **The CLI priced gas at 1 wei on this chain.** The base fee here is 0,
+  and most blocks carry only the chain's system transactions, at price 0.
+  alloy's estimate, which the CLI used, was then 1 wei over about a quarter
+  of the ten-block windows of the 1024 blocks read, while the nodes'
+  `eth_gasPrice` was 0.1 to 0.11 gwei [V `eth_feeHistory` through both
+  nodes, 2026-12-20]. A transaction at 1 wei is not seen mined there [I:
+  none under 0.05 gwei but the system ones was seen, and none at 1 wei was
+  sent]. So the run went through a small local relay in front of the public
+  node, which lifted each `eth_feeHistory` tip to the node's
+  `eth_gasPrice`: the six transactions paid 0.072 to 0.1 gwei a gas [V
+  each receipt's `effectiveGasPrice`]. The fix: an operation's fees, and
+  those of every transaction the CLI sends, are never under the node's
+  `eth_gasPrice`
+  ([`FAQ.md`](FAQ.md#do-i-need-a-bundler-or-a-gas-wallet)).
+- **The phone named neither token, and named the decoder after Uniswap.**
+  Core 0.3.20 knew no token on chain 97, so the review of step 6 showed
+  WBNB and BUSD by their addresses, and their amounts in raw units
+  ("unverified decimals"). It named the swap decoder "Uniswap swap
+  decoder", after its key in the deployments file, although the venue it
+  judges is PancakeSwap's router. The fix (core 0.3.21, app 0.4.19): WBNB
+  and BUSD by name in their 18 decimals, and the "PancakeSwap swap decoder"
+  [V `the_first_swap_mandate_on_bsc_testnet_reads_in_wbnb_and_busd` and
+  `each_decoder_is_named_after_its_venue` in
+  `mobile/owner-core/tests/bsc_arbitrum.rs`, each failing on the build
+  before].
+- **`permission spent` with a window of a day failed on the public
+  node.** Under a period it reads the agent's operations of the current
+  window from the node's logs. A block comes here about every 0.45 s, so a
+  day's window can begin some 192,000 blocks back, and the public node
+  serves logs about 10,000 blocks back [V `eth_getLogs` through
+  `https://bsc-testnet-rpc.publicnode.com` on 2026-12-20: 9,000 blocks back
+  answered, 12,000 "error code 4444: pruned history unavailable"]. In a
+  rehearsal with a day's window, `permission spent` failed with that error.
+  The swap mandate therefore has windows of an hour, which the node's logs
+  reach. That is the node's limit, not the mandate's: a node that keeps
+  more history reads a day's window
+  ([`AGENT_CONFIG.md`](AGENT_CONFIG.md#choosing-the-window-and-the-budget)).
+
+**Not shown by this run.** No bundler was asked: every operation went by
+the CLI's own `handleOps`, which asks for no stake, so a bundler's
+acceptance of a first operation through this staker is not shown. The
+refusals were shown on a fork, not on chain 97. The wrap mandate stays
+installed, with 310000000000000 wei of its budget left, which can only
+turn the account's tBNB into its own WBNB until 2027-01-31. One account,
+one swap, small amounts.
 
 ## Never for an agent key
 
