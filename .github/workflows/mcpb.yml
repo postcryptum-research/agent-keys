@@ -23,7 +23,7 @@ concurrency:
 jobs:
   bundle:
     name: the macOS arm64 bundle, packed and started
-    runs-on: macos-14
+    runs-on: macos-latest   # Apple silicon, as ci.yml; pack.sh refuses a binary that is not arm64
     env:
       TOOLCHAIN: "1.95.0"
       # a bundle is handed to people, so it is a distribution build (issue #35), with the Mac's backends

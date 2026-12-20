@@ -76,7 +76,7 @@ opened, since neither message reaches a key or a chain (`signer/crates/agent-sig
 binary must be at mode 0700 afterwards.
 
 CI runs the same on every pull request that touches this folder, `signer/` or `mobile/owner-core/`
-(`.github/workflows/mcpb.yml`, on `macos-14`), and keeps the bundle as the run's artifact for three days.
+(`.github/workflows/mcpb.yml`, on `macos-latest`, Apple silicon), and keeps the bundle as the run's artifact for three days.
 It signs nothing, attests nothing and attaches nothing to a release.
 
 ## Not here yet
