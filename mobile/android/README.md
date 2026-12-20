@@ -9,8 +9,11 @@ implements §5.2 (key parameters) and §5.6 (the StrongBox / TEE notice) and
 nothing of the protocol yet.
 
 **Licence: Apache-2.0** ([`mobile/LICENSE`](../LICENSE)), as
-`mobile/owner-core` (`docs/MOBILE_LICENSE_STUDY.md`). The application id `dev.tpmsign.owner.spike`
-is provisional (`docs/APP_ATTEST_ORG.md` §8).
+`mobile/owner-core` (`docs/MOBILE_LICENSE_STUDY.md`). The application id
+of a debug (development) build is `dev.tpmsign.owner.spike`, the id the
+keys of an installed development app are bound to; a release build is
+`io.postcryptum.agentkeys.owner` (the owner's decision of 2026-12-20,
+`docs/APP_ATTEST_ORG.md` §8, `docs/RELEASES.md`).
 
 ## Build and run (plan B, no vendor accounts: `docs/MOBILE_DEV_MODE.md`)
 
@@ -25,15 +28,16 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb shell am start -n dev.tpmsign.owner.spike/.MainActivity
 ```
 
-Only the debug build exists for now. A release build is one that can be
-handed to someone, and Gradle refuses it while the application id is the
-provisional `.spike` one or the core was built with `test-chains`
-(`app/build.gradle.kts`, issue #35):
+A development phone runs the debug build. A release build is one that can
+be handed to someone: it carries `io.postcryptum.agentkeys.owner`, comes
+out unsigned (`app/build/outputs/apk/release/app-release-unsigned.apk`),
+and is signed by the owner with the release key (`docs/RELEASES.md`).
+Gradle refuses it while its application id ends in `.spike` or the core
+was built with `test-chains` (`app/build.gradle.kts`, issue #35):
 
 ```
 $ ./gradlew assembleRelease
 not a build to hand to anyone:
-  - the application id dev.tpmsign.owner.spike is provisional: the package is the owner's decision (docs/APP_ATTEST_ORG.md §8)
   - owner-core was built with test-chains: run ./build-core.sh without OWNER_CORE_FEATURES
 ```
 

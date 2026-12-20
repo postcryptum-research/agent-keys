@@ -24,11 +24,17 @@ targets:
         embed: false
     settings:
       base:
-        # Provisional, like the Android package: the bundle id is the owner's
-        # decision (docs/APP_ATTEST_ORG.md §8).
+        # A development build's id (Debug). The Secure Enclave keys an app
+        # holds are bound to its id, and the development app holds the owner
+        # keys of the test accounts, so it stays.
         PRODUCT_BUNDLE_IDENTIFIER: dev.tpmsign.owner.spike
         INFOPLIST_FILE: OwnerApp/Info.plist
         GENERATE_INFOPLIST_FILE: NO
+      configs:
+        # A release build's id: the owner's decision of 2026-12-20
+        # (docs/APP_ATTEST_ORG.md §8).
+        Release:
+          PRODUCT_BUNDLE_IDENTIFIER: io.postcryptum.agentkeys.owner
     preBuildScripts:
       # A Release build is the one that can be handed to someone, so it must
       # not leave in the development posture (issue #35), as on Android.
@@ -38,7 +44,7 @@ targets:
           [ "$CONFIGURATION" = Release ] || exit 0
           fail=0
           case "$PRODUCT_BUNDLE_IDENTIFIER" in *.spike)
-            echo "error: the bundle id $PRODUCT_BUNDLE_IDENTIFIER is provisional: it is the owner's decision (docs/APP_ATTEST_ORG.md §8)"; fail=1 ;;
+            echo "error: the bundle id $PRODUCT_BUNDLE_IDENTIFIER is a development one: a release carries io.postcryptum.agentkeys.owner (docs/APP_ATTEST_ORG.md §8)"; fail=1 ;;
           esac
           if LC_ALL=C grep -q -a -F '+test-chains' "$SRCROOT"/build/core/OwnerCoreFFI.xcframework/*/libowner_core.a; then
             echo "error: owner-core was built with test-chains: run ./build-core.sh without OWNER_CORE_FEATURES"; fail=1
