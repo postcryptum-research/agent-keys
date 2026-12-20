@@ -101,6 +101,15 @@ next release is prepared, from
   estimate reaches the node's price nothing changes; where the node asks
   more, as Arc testnet's at times does, the tip rises to it, and so does
   the node's `maxFeePerGas` that bounds a bundler's fees.
+- `owner app`, `agent-signer`: the owner app's release id is
+  `io.postcryptum.agentkeys.owner` (the owner's decision,
+  `docs/APP_ATTEST_ORG.md` §8). An Android release build and an iOS Release
+  build carry it; a development build keeps `dev.tpmsign.owner.spike`, so
+  the keys an installed development app holds stay usable. `key create
+  --phone` accepts a key attested to either app, with the app's signing
+  certificate pinned or named by `--android-app-digest` as before; before,
+  a key attested to any app but the development one was refused. A
+  `distribution` build of the CLI accepts the release id alone.
 
 ## 0.1.0-pre.4, 2026-12-18
 

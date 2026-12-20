@@ -52,15 +52,16 @@ own iPhone, not for distribution.
   secp256r1 -validity 10000 -keystore owner-app.jks …`.
 - **Sign:** `apksigner sign --ks owner-app.jks app.apk`. Use APK Signature
   Scheme v2/v3.
-  - Not wired up yet (2026-11): the repository builds only the debug APK,
-    signed with the local debug keystore, and Gradle refuses a release
-    build while the application id is provisional
-    (`mobile/android/app/build.gradle.kts`).
+  - Not wired up in Gradle: a development build is the debug APK
+    (`dev.tpmsign.owner.spike`), signed with the local debug keystore; the
+    release build type carries `io.postcryptum.agentkeys.owner` and makes
+    an unsigned APK, which the owner signs with the release key offline
+    (`mobile/android/app/build.gradle.kts`, `docs/RELEASES.md`).
 - **Pin it.** The CLI checks the certificate's SHA-256 digest. The key
   attestation names it in `attestationApplicationId` (design §5.2), so the
   laptop knows the key belongs to **our** build, signed by **us**.
   - No release digest is pinned yet (`PINNED_SIGNING_DIGESTS` in
-    `agent-signer/src/attestation.rs` is empty). A developer names the
+    `agent-signer/src/attestation/owner_app.rs` is empty). A developer names the
     certificate of their own build with `key create --phone
     --android-app-digest <sha256>`; without it the enrollment is refused,
     with the digest printed. A `distribution` build of the CLI does not

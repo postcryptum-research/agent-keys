@@ -498,17 +498,27 @@ builder may use it (§11.1).
   `"self-signed"` or `"unverified"`; `"none"` without evidence), so a key
   accepted with the flag stays recognisable.
 
-Until the project has a signing key no digest is pinned in the CLI, and a
-developer's own build is accepted by naming its certificate
+**The app's two ids** (the owner's decision of 2026-12-20,
+`APP_ATTEST_ORG.md` §8). A release build is `io.postcryptum.agentkeys.owner`:
+the Android release build type and the iOS Release configuration. A
+development build keeps `dev.tpmsign.owner.spike`: Android debug, iOS
+Debug, and the install scripts. Development keeps the old id because a
+key does not follow a change of id: Android Keystore binds each key to the
+app that made it, and the Secure Enclave key lives in the app's keychain,
+so a development app under a new id would hold none of the owner keys the
+installed one holds for the test accounts. A development CLI accepts both
+ids; a `distribution` build accepts the release id alone.
+
+No release digest is pinned in the CLI until the owner makes the release
+key, and a developer's own build is accepted by naming its certificate
 (`--android-app-digest`); a refusal prints the digest it saw. That, the
-provisional package name and the test chain are the **development
-posture**, and a build that is handed to anyone must not be in it. Two
-checks refuse to produce one (issue #35): the CLI's `distribution` feature
-does not compile while `PINNED_SIGNING_DIGESTS` is empty, a package ends in
-`.spike`, or software keys and the test chain are compiled in; the Android
-project's release build type refuses a `.spike` application id and a core
-built with `test-chains`. A release is built with both; the decisions that
-would let them pass stay open (`APP_ATTEST_ORG.md` §8).
+development id and the test chain are the **development posture**, and a
+build that is handed to anyone must not be in it. Two checks refuse to
+produce one (issue #35): the CLI's `distribution` feature does not compile
+while `PINNED_SIGNING_DIGESTS` is empty, an accepted package ends in
+`.spike`, or software keys and the test chain are compiled in; each app's
+release build refuses an id that ends in `.spike` and a core built with
+`test-chains`. A release is built with both.
 
 Revocation: Google publishes an attestation revocation list. The CLI checks
 it when online and says so in the result, and the config's phone spec
@@ -1299,7 +1309,7 @@ signed on the laptop's word.
 | T3 | **A LAN attacker** swaps the request or the response, or answers an enrollment with its own key | QR commitment; every answer carries a MAC under the QR's secret (§3.1); the laptop verifies the signature against its own hash | denial of service by dropping traffic only. Replacing the laptop's confirmation of an enrollment needs no secret; it used to make the phone delete a key the laptop had accepted, and no longer does: the phone keeps the key, and a handover waits for the phone to show it (§2.1, §2.2, issue #38). An attacker who can also read the QR has the secret: the fingerprint the CLI asks for at enrollment covers that, unless the owner skips it (`--phone-skip-fingerprint`) |
 | T4 | **A foreign QR** (another screen, a poster) | unenrolled accounts are refused; for an enrolled one, the normal review applies | as T1 |
 | T5 | **Malware on the phone** (user level) | Keystore and keychain keys are bound to our app; use needs biometrics enforced by hardware | a rooted or jailbroken phone. Treat a phone that cannot pass attestation as untrusted: an unlocked bootloader or a failed boot is refused at enrollment, an Unverified boot state too unless the owner asks for it (`--allow-unverified-boot`, §5.2), and the config records the state. That is the phone as it was at enrollment; nothing re-checks it later. On a TEE-only phone, a bug in the trusted OS reaches the key; the app says so (§5.6) |
-| T6 | **Our app itself is malicious or compromised** (supply chain, a bad update) | open source; minimal dependencies; release signing; the Android attestation names our signing certificate, which means something only on a system whose boot is verified (§5.2); a build to distribute cannot be made while no certificate is pinned or the package is provisional (§5.2); custody of the signing keys and release roles (`APP_ATTEST_ORG.md` §4) | it could show one operation and sign another. Mitigation by reproducible Android builds (P5); none on iOS beyond App Store review. Store distribution also puts the store operator in this root (Google signs Play builds, Apple re-signs App Store builds). The largest residual risk; say so in user docs |
+| T6 | **Our app itself is malicious or compromised** (supply chain, a bad update) | open source; minimal dependencies; release signing; the Android attestation names our signing certificate, which means something only on a system whose boot is verified (§5.2); a build to distribute cannot be made while no certificate is pinned or the package is a development one (§5.2); custody of the signing keys and release roles (`APP_ATTEST_ORG.md` §4) | it could show one operation and sign another. Mitigation by reproducible Android builds (P5); none on iOS beyond App Store review. Store distribution also puts the store operator in this root (Google signs Play builds, Apple re-signs App Store builds). The largest residual risk; say so in user docs |
 | T7 | **A thief with the phone** | biometric only by default (D2); the key is invalidated by a new biometric enrollment | with the per-enrollment PIN opt-in, a thief who saw the PIN can sign. The opt-in says so when it is chosen |
 | T8 | **Coercion** | out of scope | keep the recovery key with someone else, or in another place |
 | T9 | **A biometric change or a reset** invalidates the key | expected, correct behaviour | availability: recovery is mandatory (`RESILIENCE.md`), stated at enrollment |

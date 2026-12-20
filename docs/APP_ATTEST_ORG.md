@@ -139,7 +139,7 @@ attests just as well (T6). So:
 | **Admin / App Manager roles** in App Store Connect | at least two people, so one can always revoke the other | named people; reviewed when someone leaves |
 | **The Apple Distribution certificate's private key** | one build machine, or Xcode Cloud | not on laptops that run the agent (`KEY_POLICY.md`, rule 3 in spirit); a written list of who can sign builds |
 | **App Store Connect API keys** (for CI) | CI only, scoped to the minimum role | rotated; revoked on any doubt |
-| **The bundle id and Team ID** | fixed in the repository and in the CLI (not yet: the bundle id is the provisional `dev.tpmsign.owner.spike`, and no Team ID or iOS bundle id is in the CLI) | changing either is a protocol change, with a new CLI release |
+| **The bundle id and Team ID** | fixed in the repository and in the CLI (the bundle id of a release build is `io.postcryptum.agentkeys.owner` since 2026-12-20, §8; no Team ID exists yet, and the CLI holds no iOS bundle id, as it verifies no App Attest attestation) | changing either is a protocol change, with a new CLI release |
 | **TestFlight upload rights** | the same people as App Store release, if category 2 is accepted (§2) | an uploader can otherwise ship an accepted build |
 | **Account Holder succession** | a named deputy and a written procedure | the role is one legally binding person; plan for their being unavailable before it happens |
 
@@ -211,11 +211,20 @@ The same question on Android, so the two are decided together:
 
 ## 8. Open questions for the owner
 
+Questions 3 and 7 were answered by the owner on 2026-12-20 (UTC); 1, 2,
+4, 5 and 6 stay open until the legal entity exists and enrolls with Apple.
+
 1. **Which legal entity enrolls.** An existing company with a D-U-N-S
    number, or a new one? This decides the seller name the users see.
 2. **Who holds the Account Holder role,** and who are the two admins.
 3. **The bundle id** (for example a reverse domain the entity owns). It is
-   fixed once P3 starts.
+   fixed once P3 starts. **Answered 2026-12-20:** `io.postcryptum.agentkeys.owner`,
+   the Android package and the iOS bundle id of a release build (the
+   Android release build type, the iOS Release configuration). A
+   development build (Android debug, iOS Debug) keeps
+   `dev.tpmsign.owner.spike`: a phone binds each key to the id of the app
+   that made it, and the development app holds the owner keys of the test
+   accounts (`MOBILE_OWNER_DESIGN.md` §5.2).
 4. **Whether to develop under an individual account now** and move the app
    to the organization later. It saves time, but costs a Team ID change
    (§3). Recommended: enroll the organization first if it can be done
@@ -226,20 +235,29 @@ The same question on Android, so the two are decided together:
    or the App Store only (4) for high-value accounts (§2).
 7. **Android distribution:** Play (Google in the trust root), a
    self-signed APK (no Google, no Play), or both with per-channel digests
-   (§7).
+   (§7). **Answered 2026-12-20:** a self-signed APK first, signed with a
+   release key the owner holds offline and published on the repository's
+   Releases page; Play later, as a second channel with its own digest. A
+   release needs the owner and the second reviewer
+   ([`RELEASES.md`](RELEASES.md#the-owner-app-on-android)).
 
-Until 3 and 7 are decided the code is in its development posture: a
-provisional package (`dev.tpmsign.owner.spike`) and no signing digest
-pinned in the CLI. That is the owner's decision while development is
-informal, on the auditor's condition that such a build cannot be
-distributed (issue #35). So a release is built with the CLI's
-`distribution` feature, the Android release build type and the iOS Release
-configuration, and each refuses in that posture (`MOBILE_OWNER_DESIGN.md`
-§5.2):
-- the CLI does not compile while no signing digest is pinned, while the
-  package is still a `.spike` one, or with `insecure-software-keys`;
+A development build stays in its development posture: the development
+id and no signing digest pinned for it in the CLI, a developer's build
+being accepted by naming its certificate. That is the owner's decision
+while development is informal, on the auditor's condition that such a
+build cannot be distributed (issue #35). So a release is built with the
+CLI's `distribution` feature, the Android release build type and the iOS
+Release configuration, and each refuses in that posture
+(`MOBILE_OWNER_DESIGN.md` §5.2):
+- the CLI's `distribution` build accepts the release package alone, and
+  does not compile while no signing digest is pinned, while a `.spike`
+  package is accepted, or with `insecure-software-keys`;
 - the two app builds fail while the package or bundle id ends in `.spike`
   or `owner-core` was built with `test-chains`. They check no digest.
+
+The release key's digest is not pinned yet: the owner makes the key
+next, and its certificate's digest, which is public, is pinned in the
+CLI with it. Until then a `distribution` build does not compile.
 
 *Reviewed by the auditor on 2026-10-28: no blocker. The refinements above
 (channel-filter scope, TestFlight rights, source-to-build custody,

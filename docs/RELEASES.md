@@ -14,6 +14,7 @@ else using these names is not ours.
 | npm | `agent-signer`, `hw-signer` | pointers only (`packaging/npm/`): they install nothing and say where the real tool comes from |
 | npm | `@agent-keys` | the scope for our npm packages (an MCP server, framework adapters) |
 | PyPI | `agent-signer`, `hw-signer` | pointers only (`packaging/pypi/`): importing from them raises `ImportError`; the commands print where the real tool comes from |
+| Android, iOS | `io.postcryptum.agentkeys.owner` | the owner app's package and bundle id in a release build ([below](#the-owner-app-on-android)); a development build is `dev.tpmsign.owner.spike` |
 
 The npm scopes `@agent-signer` and `@hw-signer` are held empty, so that no one else can publish under
 them; nothing is ever published there.
@@ -127,6 +128,34 @@ section and keep the tagged commit, the numbers, the deployments and the audit.
 `0.1.0-pre.1` (crates.io, 2026-11-30) was published from
 `42bc6cf5e821a979295483bce1f721e106bc0f29` before this rule, with no tag
 and no full audit.
+
+## The owner app on Android
+
+Decided by the owner on 2026-12-20 (UTC), answering questions 3 and 7 of
+[`APP_ATTEST_ORG.md`](APP_ATTEST_ORG.md) §8. No APK has been released yet.
+
+- **The id.** A release build is `io.postcryptum.agentkeys.owner` (the
+  release build type in `mobile/android/app/build.gradle.kts`, the Release
+  configuration in `mobile/ios/project.yml`). A development build keeps
+  `dev.tpmsign.owner.spike`, the id the keys of the installed development
+  app are bound to ([`MOBILE_OWNER_DESIGN.md`](MOBILE_OWNER_DESIGN.md)
+  §5.2).
+- **The first channel is a self-signed APK on the
+  [Releases page](https://github.com/postcryptum-research/agent-keys/releases).**
+  It is signed with the project's release key, which the owner holds
+  offline. No store is in the signing path, so Google is not in the app's
+  trust root (`APP_ATTEST_ORG.md` §7). The SHA-256 digest of the key's
+  certificate is public, and is pinned in the CLI
+  (`PINNED_SIGNING_DIGESTS`) once the owner has made the key; a
+  `distribution` build of the CLI does not compile without it, and accepts
+  the release id alone.
+- **A release needs two people,** the owner and the second reviewer, as a
+  tag does ([above](#when-a-release-is-made)): the APK is built from the
+  release's tagged commit, and the owner signs it.
+- **Play comes later,** as a second channel with its own digest: Play App
+  Signing signs with Google's key, so a Play build carries another
+  certificate, pinned beside ours, and puts Google in that channel's trust
+  root.
 
 ## What the published crates differ in
 
