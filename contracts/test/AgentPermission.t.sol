@@ -470,6 +470,8 @@ contract AgentPermissionTest is Test {
     bytes32 internal ownerY;
     bytes32 internal agentX;
     bytes32 internal agentY;
+    /// `PolicyRecords`, where the policy has one; zero otherwise
+    address internal recordsPart;
 
     function setUp() public {
         entryPoint = IEntryPoint(EntryPointLib.deploy());
@@ -479,6 +481,10 @@ contract AgentPermissionTest is Test {
         signer = new P256Signer();
         nonceAssert = new SafeNonceAssert();
         policy = deployPolicy(address(nonceAssert));
+        // the policy's records part, where it has one (#251): read here, as a
+        // read in a test would warm the policy for the gas measured after it
+        (bool parted, bytes memory records) = address(policy).staticcall(abi.encodeWithSignature("RECORDS()"));
+        if (parted) recordsPart = abi.decode(records, (address));
         shapesJudge = new SafeShapes();
         token = new MockToken();
         counter = new Counter();
@@ -1039,6 +1045,24 @@ contract AgentPermissionTest is Test {
         bytes memory txs = bytes.concat(_legOf(0, address(counter), 0, inc), _legOf(0, address(counter), 0.05 ether, ""));
         bytes memory exec = _batch(safe, address(multiSend), txs, Enum.Operation.DelegateCall);
         _logValidation("a Safe multiSend of two legs", SAFE_ID, _agentViaSafe(safe, exec).callData);
+    }
+
+    /// An x402 registration, run in the policy's records part since #251's
+    /// third step: first with that part cold, as the first registration of
+    /// a bundle meets it, then a second one with it warm.
+    function test_measure_validationGas_anX402Registration() public {
+        _withX402();
+        uint256 before = block.timestamp + 1 hours;
+        PackedUserOperation memory op = _op(
+            _permissionNonce(PAY_ID),
+            _singleCall(address(policy), 0, _authorizeCall(500_000, before, bytes32(uint256(1))))
+        );
+        _logValidationOf("an x402 registration", PAY_ID, op, true);
+        op = _op(
+            _permissionNonce(PAY_ID),
+            _singleCall(address(policy), 0, _authorizeCall(400_000, before, bytes32(uint256(2))))
+        );
+        _logValidationOf("an x402 registration, the records part warm", PAY_ID, op, false);
     }
 
     // --- shape judges pinned per mandate (#251, step 5) ---
@@ -1658,7 +1682,17 @@ contract AgentPermissionTest is Test {
     }
 
     function _logValidation(string memory shape, PermissionId id, bytes memory callData) internal {
-        PackedUserOperation memory op = _op(_permissionNonce(id), callData);
+        _logValidationOf(shape, id, _op(_permissionNonce(id), callData), true);
+    }
+
+    /// The validation gas of `op`, the policy cold, and its records part
+    /// (`PolicyRecords`, #251) too where the policy has one and `coldRecords`
+    /// asks for it: an operation that registers meets it cold the first time
+    /// in a bundle and warm after.
+    function _logValidationOf(string memory shape, PermissionId id, PackedUserOperation memory op, bool coldRecords)
+        internal
+    {
+        if (recordsPart != address(0) && coldRecords) vm.cool(recordsPart);
         vm.cool(address(policy));
         vm.prank(acct);
         uint256 before = gasleft();

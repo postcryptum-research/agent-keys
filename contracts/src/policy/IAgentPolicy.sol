@@ -104,6 +104,8 @@ interface IAgentPolicy is IPolicy {
     function INSTALL() external view returns (address);
     /// @return The fixed view code (`PolicyViews`).
     function VIEWS() external view returns (address);
+    /// @return The fixed records code (`PolicyRecords`).
+    function RECORDS() external view returns (address);
     /// @param token The ERC-6909 contract.
     /// @param id The token id.
     /// @return The key an id's limit is kept under, in the place of a token's address.

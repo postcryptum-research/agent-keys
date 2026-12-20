@@ -40,6 +40,11 @@ bytes4 constant X402_AUTHORIZE = 0x4993d616;
 bytes4 constant X402_RECLAIM = 0xf3ea183e;
 // `orderRegister(address,bytes,bytes)` of `AgentPolicy`
 bytes4 constant ORDER_REGISTER = 0x27ddae76;
+// EIP-3009 `TransferWithAuthorization(address from,address to,uint256 value,
+// uint256 validAfter,uint256 validBefore,bytes32 nonce)` (== USDC's): the type
+// hash of an x402 authorization's digest, which `PolicyRecords` computes and
+// `AgentPolicy` names as `TRANSFER_WITH_AUTHORIZATION_TYPEHASH`
+bytes32 constant TRANSFER_WITH_AUTHORIZATION = 0x7c7c6cdb67a18743f49ec6fa9b35f50d52ed05cbed4cc592e13b44501c1a2267;
 // `Safe.execTransaction(...)` and `MultiSendCallOnly.multiSend(bytes)`: never
 // a plain call (`AgentPolicy.SAFE_EXEC_TRANSACTION` and `MULTI_SEND`)
 bytes4 constant SAFE_EXEC_TRANSACTION = 0x6a761202;
@@ -51,12 +56,13 @@ bytes4 constant MULTI_SEND = 0x8d80ff0a;
 bytes4 constant MODULE_ON_INSTALL = 0x6d61fe70;
 bytes4 constant MODULE_ON_UNINSTALL = 0x8a91b0e3;
 
-/// @title PolicyRules - the keys and rules the policy's validation, its install and its views share
+/// @title PolicyRules - the keys and rules the policy's validation, its install, its views and its records share
 /// @notice Internal functions only, compiled into `AgentPolicy`,
-/// `PolicyInstall` and `PolicyViews` alike, so that each reads a mandate the
-/// same way, at the same slots. `msg.sender` is the account in validation
-/// and install: Kernel calls the policy from the account, and the install
-/// runs by DELEGATECALL. `address(this)` is the policy in all three.
+/// `PolicyInstall`, `PolicyViews` and `PolicyRecords` alike, so that each
+/// reads a mandate the same way, at the same slots. `msg.sender` is the
+/// account in validation, install and the records: Kernel calls the policy
+/// from the account, and the parts run by DELEGATECALL. `address(this)` is
+/// the policy in all four.
 library PolicyRules {
     /// @dev One installation of a permission: the id and its epoch, which
     /// moves on at uninstall so that nothing of an earlier installation is

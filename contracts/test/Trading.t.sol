@@ -3,6 +3,7 @@ pragma solidity ^0.8.38;
 
 import {AgentPermissionTest, MockToken, MockUSDC, MockOperators, Counter} from "./AgentPermission.t.sol";
 import {AgentPolicy} from "../src/AgentPolicy.sol";
+import {Vm, VmSafe} from "forge-std/Vm.sol";
 import {PayeesFor} from "./PayeesFor.sol";
 import {VenuePin} from "../src/policy/PolicyStorage.sol";
 import {CowSwapDecoder} from "../src/venues/CowSwapDecoder.sol";
@@ -330,6 +331,19 @@ contract TradingTest is AgentPermissionTest {
         }
     }
 
+    /// A venue's order registered, as `test_measure_validationGas_anX402Registration`
+    /// measures an x402 registration: the records part cold, then warm.
+    function test_measure_validationGas_anOrder() public {
+        _with(DAY);
+        PackedUserOperation memory op =
+            _op(_permissionNonce(TRD_ID), _singleCall(address(policy), 0, _registerCall(_order(100e6, _soon()))));
+        op.signature = abi.encodePacked(bytes6(_today()));
+        _logValidationOf("an order", TRD_ID, op, true);
+        op = _op(_permissionNonce(TRD_ID), _singleCall(address(policy), 0, _registerCall(_order(50e6, _soon()))));
+        op.signature = abi.encodePacked(bytes6(_today()));
+        _logValidationOf("an order, the records part warm", TRD_ID, op, false);
+    }
+
     // --- install ---
 
     function test_trading_installPinsTheVenueAndThePeriod() public {
@@ -440,6 +454,35 @@ contract TradingTest is AgentPermissionTest {
     }
 
     // --- an order, end to end ---
+
+    /// An order is registered through the seam (#251, the third step of the
+    /// division): in the bundle's validation the policy runs its records
+    /// part by DELEGATECALL, and nothing else of that part; what it records
+    /// and charges is the policy's, and the account vouches for the order.
+    function test_order_registeredThroughTheRecordsPart() public {
+        _with(DAY);
+        address records = policy.RECORDS();
+        CowSwapDecoder.Order memory o = _order(100e6, _soon());
+        vm.startStateDiffRecording();
+        _register(o);
+        Vm.AccountAccess[] memory accesses = vm.stopAndReturnStateDiff();
+        uint256 runs;
+        for (uint256 i; i < accesses.length; i++) {
+            if (accesses[i].account != records) continue;
+            // the records' frame again after the decoder's static call returned to it
+            if (accesses[i].kind == VmSafe.AccountAccessKind.Resume) continue;
+            runs++;
+            // a DELEGATECALL keeps the caller: the account, as Kernel calls the policy
+            assertEq(accesses[i].accessor, acct, "the records part run for another");
+            assertTrue(accesses[i].kind == VmSafe.AccountAccessKind.DelegateCall, "not by DELEGATECALL");
+            for (uint256 j; j < accesses[i].storageAccesses.length; j++) {
+                assertEq(accesses[i].storageAccesses[j].account, address(policy), "the records' own storage");
+            }
+        }
+        assertEq(runs, 1, "the records part runs once, for the one registration");
+        assertEq(_usdSpent(), 100e6);
+        assertTrue(_vouched(settlement.digestOf(o)));
+    }
 
     function test_order_registeredVouchedAndSettled() public {
         _with(DAY);
