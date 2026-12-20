@@ -121,8 +121,11 @@ tx [`0x785332105fd8085d50e542ff9f677eba964399bbc0d71333ddd71fed03e669bb`](https:
   first operation, its root on a phone's key, and a swap at PancakeSwap by
   its agent under a mandate approved on the phone
   ([`docs/DAPPS.md`](DAPPS.md#on-a-chain-the-first-run-on-bnb-smart-chain-testnet-2026-12-20)).
-  No account runs on Arbitrum Sepolia yet
-  ([`docs/DEPLOYMENTS.md`](DEPLOYMENTS.md#arbitrum-sepolia-chain-421614)).
+  On Arbitrum Sepolia the first account ran the same day: created through
+  ZeroDev's staker by its agent's first operation, its root on a phone's
+  key, and a swap at Uniswap by its agent under a mandate approved on the
+  phone, the swap's gas paid in USDC through Circle's paymaster
+  ([`docs/DAPPS.md`](DAPPS.md#on-a-chain-the-first-run-on-arbitrum-sepolia-2026-12-20)).
 - Safes — `AgentPolicy` v3 lets the agent drive a Safe its account owns
   (Olas / Jinn service Safes) and still judges the Safe transaction's
   *inner* call, or every leg of a MultiSend batch, against the mandate
@@ -167,8 +170,9 @@ tx [`0x785332105fd8085d50e542ff9f677eba964399bbc0d71333ddd71fed03e669bb`](https:
   USDC, EURC and cirBTC to listed payees under a mandate approved on a
   phone; CCTP transfers out of Arc and into it, burned and minted; an x402
   payment verified and settled by Circle's hosted facilitator; and, on
-  Base Sepolia, an agent's operation whose gas was paid in USDC through
-  Circle's paymaster. Each with its transaction:
+  Base Sepolia and on Arbitrum Sepolia, an agent's operation whose gas was
+  paid in USDC through Circle's paymaster, the second delivered by the
+  CLI's own `handleOps`. Each with its transaction:
   [`docs/CIRCLE.md`](CIRCLE.md).
 - Existing agent frameworks on top — Coinbase AgentKit, Jinn, Olas and
   ElizaOS, each run on Base Sepolia, and agent skills for Claude Code

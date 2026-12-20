@@ -472,6 +472,18 @@ by address in raw units and the swap decoder as Uniswap's, which 0.4.19
 corrects (below). The transactions are on
 [`docs/DAPPS.md`](../../docs/DAPPS.md#on-a-chain-the-first-run-on-bnb-smart-chain-testnet-2026-12-20).
 
+[V] The same build, the same day: the first run on Arbitrum Sepolia. Over
+three QR codes it enrolled a key for the account there, showed that it
+holds that key before root was handed to it, and approved the swap mandate
+after its review, which named the policy, the Uniswap router and the
+decoder "verified in this build" and USDC in USDC, and showed WETH by
+address in raw units, which no build names on this chain yet. The review
+showed "Budget: 0 ETH" without saying that the agent's gas must then be
+paid by a paymaster, and showed neither Circle's paymaster nor the owner's
+allowance to it, which are outside the mandate. The transactions and these
+findings are on
+[`docs/DAPPS.md`](../../docs/DAPPS.md#on-a-chain-the-first-run-on-arbitrum-sepolia-2026-12-20).
+
 ### WBNB and BUSD on BNB Smart Chain testnet (version 0.4.19, core 0.3.21)
 
 The build knows two tokens on chain 97, read from the chain on 2026-12-20:
