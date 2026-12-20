@@ -2,7 +2,7 @@
 pragma solidity ^0.8.38;
 
 import {AgentPolicy} from "../src/AgentPolicy.sol";
-import {deployPolicy} from "./PolicyParts.sol";
+import {PolicySlots, deployPolicy} from "./PolicyParts.sol";
 import {IAgentPolicy} from "../src/policy/IAgentPolicy.sol";
 import {VenueCalls} from "../src/venues/VenueCalls.sol";
 import {Kernel} from "kernel/src/Kernel.sol";
@@ -165,13 +165,13 @@ contract VenueCallProof {
         require(r != 1, "AA24 signature error");
     }
 
+    // The counters by their slots, not through the policy's fallback (`PolicySlots`)
     function _tokenSpent() internal view returns (uint128) {
-        return policy.tokenLimit(address(acct), ID, token).spent;
+        return PolicySlots.tokenSpent(address(policy), address(acct), ID, token);
     }
 
     function _nativeSpent() internal view returns (uint128) {
-        (,,,, uint128 spent,) = policy.configs(address(acct), ID);
-        return spent;
+        return PolicySlots.nativeSpent(address(policy), address(acct), ID);
     }
 
     // --- the proofs ---

@@ -4,7 +4,7 @@ pragma solidity ^0.8.38;
 import {Test} from "forge-std/Test.sol";
 
 import {AgentPolicy} from "../src/AgentPolicy.sol";
-import {deployPolicy} from "./PolicyParts.sol";
+import {PolicySlots, deployPolicy} from "./PolicyParts.sol";
 import {IAgentPolicy} from "../src/policy/IAgentPolicy.sol";
 import {ShapedMandate} from "./ShapedMandate.sol";
 import {Pending, TokenLimit} from "../src/policy/PolicyStorage.sol";
@@ -1305,7 +1305,14 @@ contract PolicyFuzzTotals is PolicyFuzzBase {
             (total, all) = policy.tokenTotal(a, ID, tokens[i]);
             assertLe(all, total, "token: totalSpent above total");
             assertGe(all, policy.tokenLimit(a, ID, tokens[i]).spent, "token: totalSpent below the period's spent");
+            // the proofs read these two by their slots (`PolicySlots`): the views' answers
+            address p = address(policy);
+            assertEq(PolicySlots.tokenSpent(p, a, ID, tokens[i]), policy.tokenLimit(a, ID, tokens[i]).spent);
+            assertEq(PolicySlots.tokenTotalSpent(p, a, ID, tokens[i]), all);
         }
+        (, all) = policy.total(a, ID);
+        assertEq(PolicySlots.nativeSpent(address(policy), a, ID), nSpent, "the native count by its slot");
+        assertEq(PolicySlots.nativeTotalSpent(address(policy), a, ID), all, "the native total by its slot");
     }
 
     /// The next period an operation names: mostly the model's, now and then a later one

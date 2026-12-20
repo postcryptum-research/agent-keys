@@ -2,7 +2,7 @@
 pragma solidity ^0.8.38;
 
 import {AgentPolicy} from "../src/AgentPolicy.sol";
-import {deployPolicy} from "./PolicyParts.sol";
+import {PolicySlots, deployPolicy} from "./PolicyParts.sol";
 import {IAgentPolicy} from "../src/policy/IAgentPolicy.sol";
 import {ShapedMandate} from "./ShapedMandate.sol";
 import {SafeShapes} from "../src/judges/SafeShapes.sol";
@@ -330,21 +330,21 @@ contract BudgetProof {
         require(r != 1, "AA24 signature error");
     }
 
+    // The counters by their slots, not through the policy's fallback (`PolicySlots`)
     function _tokenSpent() internal view returns (uint128) {
-        return policy.tokenLimit(address(acct), ID, token).spent;
+        return PolicySlots.tokenSpent(address(policy), address(acct), ID, token);
     }
 
     function _nativeSpent() internal view returns (uint128) {
-        (,,,, uint128 spent,) = policy.configs(address(acct), ID);
-        return spent;
+        return PolicySlots.nativeSpent(address(policy), address(acct), ID);
     }
 
-    function _tokenTotalSpent() internal view returns (uint128 spent) {
-        (, spent) = policy.tokenTotal(address(acct), ID, token);
+    function _tokenTotalSpent() internal view returns (uint128) {
+        return PolicySlots.tokenTotalSpent(address(policy), address(acct), ID, token);
     }
 
-    function _nativeTotalSpent() internal view returns (uint128 spent) {
-        (, spent) = policy.total(address(acct), ID);
+    function _nativeTotalSpent() internal view returns (uint128) {
+        return PolicySlots.nativeTotalSpent(address(policy), address(acct), ID);
     }
 
     // --- one call ---
