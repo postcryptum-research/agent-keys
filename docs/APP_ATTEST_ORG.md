@@ -236,7 +236,7 @@ Questions 3 and 7 were answered by the owner on 2026-12-20 (UTC); 1, 2,
 7. **Android distribution:** Play (Google in the trust root), a
    self-signed APK (no Google, no Play), or both with per-channel digests
    (§7). **Answered 2026-12-20:** a self-signed APK first, signed with a
-   release key the owner holds offline and published on the repository's
+   release key the owner holds, and published on the repository's
    Releases page; Play later, as a second channel with its own digest. A
    release needs the owner and the second reviewer
    ([`RELEASES.md`](RELEASES.md#the-owner-app-on-android)).

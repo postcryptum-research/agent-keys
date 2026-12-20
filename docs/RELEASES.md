@@ -142,8 +142,8 @@ Decided by the owner on 2026-12-20 (UTC), answering questions 3 and 7 of
   §5.2).
 - **The first channel is a self-signed APK on the
   [Releases page](https://github.com/postcryptum-research/agent-keys/releases).**
-  It is signed with the project's release key, which the owner holds
-  offline. No store is in the signing path, so Google is not in the app's
+  It is signed with the project's release key, which the owner holds;
+  CI never has it. No store is in the signing path, so Google is not in the app's
   trust root (`APP_ATTEST_ORG.md` §7). The key's certificate is public:
   subject `CN=Agent Keys owner app`, valid from 2026-12-20 to 2056-12-12
   (UTC), SHA-256

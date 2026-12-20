@@ -55,7 +55,7 @@ own iPhone, not for distribution.
   - Not wired up in Gradle: a development build is the debug APK
     (`dev.tpmsign.owner.spike`), signed with the local debug keystore; the
     release build type carries `io.postcryptum.agentkeys.owner` and makes
-    an unsigned APK, which the owner signs with the release key offline
+    an unsigned APK, which the owner signs with the release key, outside CI
     (`mobile/android/app/build.gradle.kts`, `docs/RELEASES.md`).
 - **Pin it.** The CLI checks the certificate's SHA-256 digest. The key
   attestation names it in `attestationApplicationId` (design §5.2), so the
