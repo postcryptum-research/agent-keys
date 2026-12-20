@@ -1,0 +1,21 @@
+The crates compiled into server/agent-signer, as this bundle builds it (target aarch64-apple-darwin,
+features distribution,secure-enclave,yubikey), with their licences. agent-signer, hw-signer and
+owner-core are agent-keys' own, under the Apache License 2.0: LICENSE and NOTICE beside this file.
+Made by cargo-about from each crate's manifest and the licence files it ships.
+
+Crates: name, version, licence
+{{#each crates}}
+{{{package.name}}} {{{package.version}}}: {{{license}}}
+{{/each}}
+
+Licence texts, each with the crates it is used for
+{{#each licenses}}
+
+==== {{{name}}} ({{{id}}})
+Used for: {{#each used_by}}{{{crate.name}}} {{{crate.version}}}{{#unless @last}}, {{/unless}}{{/each}}
+{{#unless source_path}}
+(The licence's standard text: no licence file of these crates' own was found for it.)
+{{/unless}}
+
+{{{text}}}
+{{/each}}

@@ -6,7 +6,8 @@
 # from the manifest: initialize and tools/list against a dummy config and env file, with an empty
 # HOME and no key. No key is opened: the server reads the two files at its start, and neither
 # message reaches a chain or a key (src/mcp.rs). A second start sets the max_wei field and sees a
-# call above it refused before anything else.
+# call above it refused before anything else. Before that: the bundle holds the six files and no
+# other, its LICENSE and NOTICE are signer/'s, and its THIRD-PARTY-LICENSES.txt is not empty.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -19,13 +20,17 @@ fi
 
 work=$(mktemp -d)
 ext=$work/ext
-files=(manifest.json server/agent-signer server/launcher.sh)
+files=(manifest.json server/agent-signer server/launcher.sh LICENSE NOTICE THIRD-PARTY-LICENSES.txt)
 trap 'for f in "${files[@]}"; do rm -f "$ext/$f"; done; rm -f "$work/agent.json" "$work/agent.env"; rmdir "$ext/server" "$ext" "$work/home" "$work" 2>/dev/null || true' EXIT
 
 "$here/node_modules/.bin/mcpb" unpack "$1" "$ext"
 unpacked=$(cd "$ext" && find . -type f | sed 's|^\./||' | sort | tr '\n' ' ')
 [ "$unpacked" = "$(printf '%s\n' "${files[@]}" | sort | tr '\n' ' ')" ] || die "the bundle holds $unpacked, not ${files[*]}"
-chmod 0600 "$ext/manifest.json" "$ext/server/agent-signer" "$ext/server/launcher.sh"
+for f in LICENSE NOTICE; do
+  cmp -s "$ext/$f" "$here/../../signer/$f" || die "the bundle's $f is not signer/$f"
+done
+[ -s "$ext/THIRD-PARTY-LICENSES.txt" ] || die "the bundle's THIRD-PARTY-LICENSES.txt is empty"
+for f in "${files[@]}"; do chmod 0600 "$ext/$f"; done
 
 # a config whose keys are a Secure Enclave label that does not exist, and endpoints nothing serves
 cat >"$work/agent.json" <<'EOF'

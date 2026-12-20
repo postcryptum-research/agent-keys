@@ -20,6 +20,7 @@ on another Mac with that reason.
 | `launcher.sh` | `server/launcher.sh` in the bundle: sets the binary's execute bit and `exec`s it |
 | `pack.sh` | `pack.sh <agent-signer binary> <version> [<out dir>]`: checks the binary, fills the template, validates and packs; prints the bundle's path, size and SHA-256 |
 | `smoke.sh` | `smoke.sh <bundle.mcpb>`: unpacks it and starts the server as a client does, with every file at mode 0600 |
+| `about.toml`, `about.hbs` | cargo-about's config (the licences accepted, the target) and the template of `THIRD-PARTY-LICENSES.txt` |
 | `client.mjs` | the client `smoke.sh` runs: the launch command built by the mcpb library from the manifest, then `initialize`, `tools/list` and, with a ceiling set, one call above it |
 | `package.json`, `package-lock.json` | `@anthropic-ai/mcpb` 2.1.2, pinned with its lock file, installed with `npm ci --ignore-scripts` |
 
@@ -43,7 +44,11 @@ on another Mac with that reason.
 - **The version and the commit.** `pack.sh` writes the version given, which must be the binary's own
   (`agent-signer --version`) or a pre-release of it, and links the documentation to the commit the
   binary names. A binary built with uncommitted changes, or that names no commit, is refused.
-- **The license** is the crate's, `Apache-2.0` (`signer/Cargo.toml`).
+- **The license** is the crate's, `Apache-2.0` (`signer/Cargo.toml`). The bundle carries `signer/LICENSE`,
+  `signer/NOTICE` and `THIRD-PARTY-LICENSES.txt`, which `pack.sh` makes with cargo-about 0.9.3
+  (`cargo install --locked --features cli cargo-about@0.9.3`): every crate compiled into the binary, with
+  its version, its licence and that licence's text as the crate ships it; a licence `about.toml` does not
+  accept, or any warning, stops the pack, and the manifest format has no field that names these files.
 
 ## The binary
 
