@@ -1,0 +1,57 @@
+name: mcpb
+
+# The MCP bundle (packaging/mcpb/README.md, docs/MCP_SERVER.md "The bundle"): the macOS arm64 binary
+# built as a release builds it, packed, and started from the unpacked bundle as a client starts it.
+# Nothing is signed, attested or attached to a release here: the bundle is kept as this run's
+# artifact for a few days, to be looked at. Publishing is the release workflow's.
+on:
+  pull_request:
+    paths:
+      - "packaging/mcpb/**"
+      - "signer/**"
+      - "mobile/owner-core/**"
+      - ".github/workflows/mcpb.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mcpb-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  bundle:
+    name: the macOS arm64 bundle, packed and started
+    runs-on: macos-14
+    env:
+      TOOLCHAIN: "1.95.0"
+      # a bundle is handed to people, so it is a distribution build (issue #35), with the Mac's backends
+      FEATURES: distribution,secure-enclave,yubikey
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - name: the toolchain
+        run: rustup toolchain install "$TOOLCHAIN" --profile minimal
+      - name: the binary
+        working-directory: signer
+        run: cargo "+$TOOLCHAIN" build --release --locked -p agent-signer --features "$FEATURES"
+      - name: pack, as a pre-release of the binary's version numbered by this run
+        run: |
+          base=$(signer/target/release/agent-signer --version | cut -d' ' -f2)
+          packaging/mcpb/pack.sh signer/target/release/agent-signer "$base-ci.$GITHUB_RUN_NUMBER" "$RUNNER_TEMP/bundle"
+      - name: start it from the unpacked bundle, its files at 0600, through the launcher
+        run: packaging/mcpb/smoke.sh "$RUNNER_TEMP"/bundle/*.mcpb
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mcpb-darwin-arm64
+          path: ${{ runner.temp }}/bundle/*.mcpb
+          retention-days: 3
+          if-no-files-found: error
