@@ -978,14 +978,14 @@ contract PolicyFuzzViews is PolicyFuzzDifferential {
         account.install(deployed, _installData(deployed, true));
     }
 
-    /// Every view of the twenty-two, as each policy answers it: success and
-    /// the words, or the revert, asked by STATICCALL.
-    function _views(IAgentPolicy policy) internal view returns (bytes memory out) {
+    /// Every view of the twenty-two, as each policy is asked it: the same
+    /// arguments but for the policy's own address where the mandate names it.
+    function _asks(IAgentPolicy policy) internal view returns (bytes[] memory asks) {
         address a = address(account);
         (, uint32 epoch,,,,) = fresh.configs(a, ID);
         address[4] memory tokens = [TOKEN_A, TOKEN_B, VAULT, address(0)];
         address[3] memory others = [SAFE, MULTISEND, P1];
-        bytes[] memory asks = new bytes[](80);
+        asks = new bytes[](80);
         uint256 n;
         asks[n++] = abi.encodeCall(IAgentPolicy.usedIds, (a));
         asks[n++] = abi.encodeCall(IAgentPolicy.configs, (a, ID));
@@ -1022,14 +1022,42 @@ contract PolicyFuzzViews is PolicyFuzzDifferential {
         for (uint256 i; i < digests.length && i < 4; i++) {
             asks[n++] = abi.encodeCall(IAgentPolicy.x402Pending, (a, ID, digests[digests.length - 1 - i]));
         }
-        for (uint256 i; i < n; i++) {
-            (bool ok, bytes memory answer) = address(policy).staticcall(asks[i]);
-            out = abi.encodePacked(out, ok, answer.length, answer);
+        assembly {
+            mstore(asks, n)
         }
     }
 
+    /// Each view asked of both by STATICCALL: the same success and the same
+    /// words, or the same revert. The memory it takes is let go at the end:
+    /// it runs after every operation, and memory kept from each run would
+    /// grow until a long run cannot pay for it (CI run 50544367633).
     function _sameViews() internal view override {
-        assertEq(_views(fresh), _views(deployed), "a view answers otherwise through the fallback");
+        uint256 free;
+        assembly {
+            free := mload(0x40)
+        }
+        bytes[] memory forFresh = _asks(fresh);
+        bytes[] memory forDeployed = _asks(deployed);
+        for (uint256 i; i < forFresh.length; i++) {
+            (bool okFresh, bytes memory f) = address(fresh).staticcall(forFresh[i]);
+            (bool okDeployed, bytes memory d) = address(deployed).staticcall(forDeployed[i]);
+            if (okFresh != okDeployed || keccak256(f) != keccak256(d)) {
+                assertEq(
+                    abi.encode(okFresh, f),
+                    abi.encode(okDeployed, d),
+                    string.concat("a view answers otherwise through the fallback: ", vm.toString(forFresh[i]))
+                );
+            }
+        }
+        assembly {
+            mstore(0x40, free)
+        }
+    }
+
+    /// The seed CI found to run memory out of gas (run 50544367633), when
+    /// the views' answers were kept for the whole run.
+    function test_differential_aLongSeedStaysWithinMemory() public {
+        testFuzz_differential_sourceAgainstTheDeployedInstance(24254686442912303433620332989887228);
     }
 
     /// What a view costs through the fallback against the same view answered
@@ -1057,6 +1085,10 @@ contract PolicyFuzzViews is PolicyFuzzDifferential {
     }
 
     function _sameAuthorizations() internal view override {
+        uint256 free;
+        assembly {
+            free := mload(0x40)
+        }
         address a = address(account);
         for (uint256 i; i < digests.length; i++) {
             assertEq(
@@ -1069,6 +1101,9 @@ contract PolicyFuzzViews is PolicyFuzzDifferential {
                 account.vouches(deployed, ID, digests[i]),
                 "checkSignaturePolicy"
             );
+        }
+        assembly {
+            mstore(0x40, free)
         }
     }
 }

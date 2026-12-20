@@ -256,8 +256,11 @@ built with `contracts/foundry.toml` and deployed in the test with the same
 twelve-word mandate, with a `SafeShapes` pinned, and every operation; after
 each, every view is asked of both by STATICCALL with the same arguments
 (the carry views at the installation now, refused, and at the one before,
-answered) and the answers compared byte for byte. Validation's code did not
-move, so the decisions agree as well. The unit tests are in
+answered) and the answers compared byte for byte, the memory each
+comparison takes let go after it: kept for a whole run, it ran a long seed
+out of gas (CI run 50544367633), which
+`test_differential_aLongSeedStaysWithinMemory` replays. Validation's code
+did not move, so the decisions agree as well. The unit tests are in
 `contracts/test/PolicyParts.t.sol` (`test_parts_*`, `testFuzz_parts_*`) and
 `DeployScript.t.sol` (`test_thePolicyIsDeployedAfterItsPartsAtTheirAddresses`);
 the phone's names for the parts in `mobile/owner-core/tests/policy_parts.rs`.
