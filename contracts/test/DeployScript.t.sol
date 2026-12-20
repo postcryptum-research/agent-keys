@@ -4,9 +4,10 @@ pragma solidity ^0.8.38;
 import {Test} from "forge-std/Test.sol";
 import {Deploy} from "../script/Deploy.s.sol";
 import {AgentPolicy} from "../src/AgentPolicy.sol";
-import {deployPolicy} from "./PolicyParts.sol";
+import {deployPolicy, deployPolicyBeforeRecords} from "./PolicyParts.sol";
 import {IAgentPolicy} from "../src/policy/IAgentPolicy.sol";
 import {PolicyInstall} from "../src/policy/PolicyInstall.sol";
+import {PolicyRecords} from "../src/policy/PolicyRecords.sol";
 import {PolicyViews} from "../src/policy/PolicyViews.sol";
 import {SafeNonceAssert} from "../src/SafeNonceAssert.sol";
 import {GatewayIntentDecoder} from "../src/venues/GatewayIntentDecoder.sol";
@@ -42,7 +43,8 @@ contract DeployScriptTest is Test {
 
     /// The install code is recorded for a policy that has one, and not for a
     /// recorded policy from before the division (#251), whose `INSTALL` reverts;
-    /// the view code likewise, which the instances on the test networks lack.
+    /// the view and the records code likewise, which the instances on the test
+    /// networks lack.
     function test_theInstallCodeIsReadOnlyFromAPolicyThatHasIt() public {
         address nonceAssert = address(new SafeNonceAssert());
         IAgentPolicy policy = deployPolicy(nonceAssert);
@@ -50,6 +52,8 @@ contract DeployScriptTest is Test {
         assertTrue(policy.INSTALL() != address(0));
         assertEq(script.viewsOf(address(policy)), policy.VIEWS());
         assertTrue(policy.VIEWS() != address(0));
+        assertEq(script.recordsOf(address(policy)), policy.RECORDS());
+        assertTrue(policy.RECORDS() != address(0));
         // code without `INSTALL`, as an earlier, whole policy is
         assertEq(script.installOf(nonceAssert), address(0));
         assertEq(script.installOf(makeAddr("nothing here")), address(0));
@@ -57,6 +61,7 @@ contract DeployScriptTest is Test {
         vm.etch(address(0xDE9107ED), vm.parseBytes(vm.readFile(WHOLE_POLICY)));
         assertEq(script.installOf(address(0xDE9107ED)), address(0));
         assertEq(script.viewsOf(address(0xDE9107ED)), address(0));
+        assertEq(script.recordsOf(address(0xDE9107ED)), address(0));
         // a policy of the kind the test networks run, which created its install
         // code, answers `INSTALL` and not `VIEWS`
         bytes memory creation =
@@ -67,6 +72,11 @@ contract DeployScriptTest is Test {
         }
         assertTrue(script.installOf(before) != address(0));
         assertEq(script.viewsOf(before), address(0));
+        assertEq(script.recordsOf(before), address(0));
+        // and the kind of #534, with its views part and not its records part
+        IAgentPolicy split = deployPolicyBeforeRecords(nonceAssert);
+        assertEq(script.viewsOf(address(split)), split.VIEWS());
+        assertEq(script.recordsOf(address(split)), address(0));
     }
 
     /// The runtime code of the policy deployed to Base Sepolia on 2026-11-27,
@@ -84,19 +94,20 @@ contract DeployScriptTest is Test {
         hex"7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe03601600081602082378035828234f58015156039578182fd5b8082525050506014600cf3";
 
     /// The policy and its parts as the script deploys them: `PolicyInstall`,
-    /// then `PolicyViews`, then `AgentPolicy`, each at the CREATE2 address of
-    /// its creation code through the canonical deployer (salt 0), the
-    /// policy's with the parts' addresses and this build's code hashes for
-    /// them. The policy names its parts and answers a view and its own
-    /// functions at its address. Deployed before its parts, the policy is
-    /// refused: its constructor finds no code where they go.
+    /// then `PolicyViews`, then `PolicyRecords`, then `AgentPolicy`, each at
+    /// the CREATE2 address of its creation code through the canonical
+    /// deployer (salt 0), the policy's with the parts' addresses and this
+    /// build's code hashes for them. The policy names its parts and answers a
+    /// view and its own functions at its address. Deployed before its parts,
+    /// the policy is refused: its constructor finds no code where they go.
     function test_thePolicyIsDeployedAfterItsPartsAtTheirAddresses() public {
         address deployer = 0x4e59b44847b379578588920cA78FbF26c0B4956C;
         if (deployer.code.length == 0) vm.etch(deployer, CREATE2_DEPLOYER_CODE);
         address nonceAssert = address(new SafeNonceAssert());
         address install = vm.computeCreate2Address(0, keccak256(type(PolicyInstall).creationCode));
         address views = vm.computeCreate2Address(0, keccak256(type(PolicyViews).creationCode));
-        bytes memory creation = script.policyCreationCode(nonceAssert, install, views);
+        address records = vm.computeCreate2Address(0, keccak256(type(PolicyRecords).creationCode));
+        bytes memory creation = script.policyCreationCode(nonceAssert, install, views, records);
         address policy = vm.computeCreate2Address(0, keccak256(creation));
         assertEq(
             creation,
@@ -107,7 +118,9 @@ contract DeployScriptTest is Test {
                     install,
                     keccak256(type(PolicyInstall).runtimeCode),
                     views,
-                    keccak256(type(PolicyViews).runtimeCode)
+                    keccak256(type(PolicyViews).runtimeCode),
+                    records,
+                    keccak256(type(PolicyRecords).runtimeCode)
                 )
             )
         );
@@ -117,21 +130,24 @@ contract DeployScriptTest is Test {
         assertTrue(!ok || ret.length != 20, "the policy was created before its parts");
         assertEq(policy.code.length, 0);
 
-        (address i, address v, address p) = script.deployPolicyAndParts(nonceAssert);
+        (address i, address v, address r, address p) = script.deployPolicyAndParts(nonceAssert);
         assertEq(i, install, "PolicyInstall");
         assertEq(v, views, "PolicyViews");
+        assertEq(r, records, "PolicyRecords");
         assertEq(p, policy, "AgentPolicy");
         assertEq(install.codehash, keccak256(type(PolicyInstall).runtimeCode));
         assertEq(views.codehash, keccak256(type(PolicyViews).runtimeCode));
+        assertEq(records.codehash, keccak256(type(PolicyRecords).runtimeCode));
         assertEq(IAgentPolicy(policy).INSTALL(), install);
         assertEq(IAgentPolicy(policy).VIEWS(), views);
+        assertEq(IAgentPolicy(policy).RECORDS(), records);
         assertEq(IAgentPolicy(policy).NONCE_ASSERT(), nonceAssert);
         // a view, through the fallback, and the policy's own answer
         assertEq(IAgentPolicy(policy).usedIds(address(this)), 0);
         assertFalse(IAgentPolicy(policy).isInitialized(address(this)));
-        // a second run finds all three where they are
-        (i, v, p) = script.deployPolicyAndParts(nonceAssert);
-        assertEq(abi.encode(i, v, p), abi.encode(install, views, policy));
+        // a second run finds all four where they are
+        (i, v, r, p) = script.deployPolicyAndParts(nonceAssert);
+        assertEq(abi.encode(i, v, r, p), abi.encode(install, views, records, policy));
     }
 
     /// The bid decoder is deployed where Seaport is, with the conduit its orders name.

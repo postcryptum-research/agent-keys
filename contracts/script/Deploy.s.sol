@@ -9,6 +9,7 @@ import {P256RecoveryValidator} from "../src/P256RecoveryValidator.sol";
 import {P256Signer} from "../src/P256Signer.sol";
 import {AgentPolicy} from "../src/AgentPolicy.sol";
 import {PolicyInstall} from "../src/policy/PolicyInstall.sol";
+import {PolicyRecords} from "../src/policy/PolicyRecords.sol";
 import {PolicyViews} from "../src/policy/PolicyViews.sol";
 import {SafeShapes} from "../src/judges/SafeShapes.sol";
 import {SafeNonceAssert} from "../src/SafeNonceAssert.sol";
@@ -147,13 +148,13 @@ contract Deploy is Script {
         address nonceAssert =
             _reuseOrDeploy(recorded, "safeNonceAssert", "SafeNonceAssert", type(SafeNonceAssert).creationCode);
         safeShapes = _reuseOrDeploy(recorded, "safeShapes", "SafeShapes", type(SafeShapes).creationCode);
-        // The policy and its two fixed parts (#251): a recorded policy is kept,
+        // The policy and its three fixed parts (#251): a recorded policy is kept,
         // with the parts it names; a new one comes after its parts
         address policy = _recorded(recorded, "agentPolicy");
         if (policy == address(0)) {
-            (policyInstall, policyViews, policy) = deployPolicyAndParts(nonceAssert);
+            (policyInstall, policyViews, policyRecords, policy) = deployPolicyAndParts(nonceAssert);
         } else {
-            (policyInstall, policyViews) = (installOf(policy), viewsOf(policy));
+            (policyInstall, policyViews, policyRecords) = (installOf(policy), viewsOf(policy), recordsOf(policy));
         }
         address counter = _reuseOrDeploy(recorded, "demoCounter", "DemoCounter", type(DemoCounter).creationCode);
         // The paymaster is owned by whoever runs this script (the sponsor);
@@ -233,9 +234,11 @@ contract Deploy is Script {
         _supersede(json, recorded, "safeShapes", safeShapes);
         _supersede(json, recorded, "agentPolicy", policy);
         // the policy's fixed parts (#251): a recorded policy from before the
-        // division has neither, one from before its views part only its install
+        // division has none, one from before its views part only its install,
+        // one from before its records part no records
         if (policyInstall != address(0)) _supersede(json, recorded, "policyInstall", policyInstall);
         if (policyViews != address(0)) _supersede(json, recorded, "policyViews", policyViews);
+        if (policyRecords != address(0)) _supersede(json, recorded, "policyRecords", policyRecords);
         _supersede(json, recorded, "whitelistPaymaster", paymaster);
         _supersede(json, recorded, "demoCounter", counter);
         if (decoders[0] != address(0)) _supersede(json, recorded, "cowSwapDecoder", decoders[0]);
@@ -260,6 +263,7 @@ contract Deploy is Script {
         vm.serializeAddress(json, "agentPolicy", policy);
         if (policyInstall != address(0)) vm.serializeAddress(json, "policyInstall", policyInstall);
         if (policyViews != address(0)) vm.serializeAddress(json, "policyViews", policyViews);
+        if (policyRecords != address(0)) vm.serializeAddress(json, "policyRecords", policyRecords);
         vm.serializeAddress(json, "safeNonceAssert", nonceAssert);
         vm.serializeAddress(json, "safeShapes", safeShapes);
         vm.serializeAddress(json, "whitelistPaymaster", paymaster);
@@ -277,24 +281,31 @@ contract Deploy is Script {
     /// @dev True when this run deploys from the build rather than reusing what is recorded.
     bool internal redeploy;
     /// The SafeShapes judge of this run, which a mandate pins (#251), and the
-    /// policy's two fixed parts. Fields and not locals: `run` has no stack slot left.
+    /// policy's three fixed parts. Fields and not locals: `run` has no stack slot left.
     address internal safeShapes;
     address internal policyInstall;
     address internal policyViews;
+    address internal policyRecords;
 
     /// @dev The policy and its fixed parts, deployed in the order the policy
-    /// needs: `PolicyInstall`, then `PolicyViews`, each by CREATE2, then
-    /// `AgentPolicy`, whose constructor holds each part to the code hash this
-    /// build gives it (`policyCreationCode`). A part already at its address
-    /// is that build's code, which the address commits to.
+    /// needs: `PolicyInstall`, then `PolicyViews`, then `PolicyRecords`, each
+    /// by CREATE2, then `AgentPolicy`, whose constructor holds each part to
+    /// the code hash this build gives it (`policyCreationCode`). A part
+    /// already at its address is that build's code, which the address
+    /// commits to.
     /// @param nonceAssert The SafeNonceAssert the policy pairs Safe transactions with.
     /// @return install The `PolicyInstall`.
     /// @return views The `PolicyViews`.
+    /// @return records The `PolicyRecords`.
     /// @return policy The `AgentPolicy`.
-    function deployPolicyAndParts(address nonceAssert) public returns (address install, address views, address policy) {
+    function deployPolicyAndParts(address nonceAssert)
+        public
+        returns (address install, address views, address records, address policy)
+    {
         install = _deploy("PolicyInstall", type(PolicyInstall).creationCode);
         views = _deploy("PolicyViews", type(PolicyViews).creationCode);
-        policy = _deploy("AgentPolicy", policyCreationCode(nonceAssert, install, views));
+        records = _deploy("PolicyRecords", type(PolicyRecords).creationCode);
+        policy = _deploy("AgentPolicy", policyCreationCode(nonceAssert, install, views, records));
     }
 
     /// @dev `AgentPolicy`'s creation code with its arguments: each part with
@@ -303,8 +314,9 @@ contract Deploy is Script {
     /// @param nonceAssert The SafeNonceAssert.
     /// @param install The `PolicyInstall`.
     /// @param views The `PolicyViews`.
+    /// @param records The `PolicyRecords`.
     /// @return The creation code.
-    function policyCreationCode(address nonceAssert, address install, address views)
+    function policyCreationCode(address nonceAssert, address install, address views, address records)
         public
         pure
         returns (bytes memory)
@@ -316,7 +328,9 @@ contract Deploy is Script {
                 install,
                 keccak256(type(PolicyInstall).runtimeCode),
                 views,
-                keccak256(type(PolicyViews).runtimeCode)
+                keccak256(type(PolicyViews).runtimeCode),
+                records,
+                keccak256(type(PolicyRecords).runtimeCode)
             )
         );
     }
@@ -335,6 +349,14 @@ contract Deploy is Script {
     /// @return The policy's `VIEWS`, or zero.
     function viewsOf(address policy) public view returns (address) {
         return _partOf(policy, "VIEWS()");
+    }
+
+    /// @dev The records code of a policy, or zero for a policy from before its
+    /// records were divided out, which has none.
+    /// @param policy The AgentPolicy.
+    /// @return The policy's `RECORDS`, or zero.
+    function recordsOf(address policy) public view returns (address) {
+        return _partOf(policy, "RECORDS()");
     }
 
     /// @dev A part a policy names by one of its immutables' getters, or zero.
