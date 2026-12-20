@@ -31,6 +31,7 @@ import {
     VenuePin
 } from "./policy/PolicyStorage.sol";
 import {PolicyInstall} from "./policy/PolicyInstall.sol";
+import {PolicyLedger} from "./policy/PolicyLedger.sol";
 import {PolicyViews} from "./policy/PolicyViews.sol";
 import {
     AUTHORIZE_OPERATOR,
@@ -147,7 +148,7 @@ interface IERC3009State {
 /// The chip guarantees that nobody else can be this agent; this policy
 /// guarantees that even this agent, compromised, cannot exceed what it was
 /// allowed to do.
-contract AgentPolicy is IPolicy {
+contract AgentPolicy is IPolicy, PolicyLedger {
     /// @dev The version of this contract's code (semantic versioning), raised with
     /// any change to its bytecode. A release tag names the versions it carries.
     string public constant VERSION = "0.1.0";
@@ -464,12 +465,6 @@ contract AgentPolicy is IPolicy {
     /// @param part The part.
     error WrongPart(address part);
 
-    /// @dev The policy's storage, one namespaced layout (`PolicyStorage`).
-    /// @return The layout.
-    function _store() internal pure returns (PolicyStorage.Layout storage) {
-        return PolicyStorage.store();
-    }
-
     /// @dev Policy constructor. Each part must have code, and the code hash
     /// the deployment pins for it. The parts are immutables, so the policy
     /// reaches no other code; a part's code cannot change after (EIP-6780),
@@ -768,44 +763,6 @@ contract AgentPolicy is IPolicy {
         _setPerOperation(NOT_BEFORE, 0);
         _setPerOperation(NOT_AFTER, 0);
         ok = true;
-    }
-
-    /// @dev What the token's budget counts with `amount` charged, in the
-    /// period this operation is in, starting the token's count afresh when
-    /// the period is new to it; and, where the token has a total over the
-    /// mandate's life (#470), `amount` charged to that total. Each token
-    /// keeps its own period marker (`tokenPeriod`), since a token is touched
-    /// only by the operations that move it. Every charge to a token's or an
-    /// id's budget comes through here: transfers, allowances, x402
-    /// registrations, orders and the calls a decoder prices. The caller holds
-    /// the count against the budget and writes it.
-    /// @param m The mandate key.
-    /// @param token The token, or an id's `idAsset`.
-    /// @param t The token's `TokenLimit`.
-    /// @param amount The amount to charge.
-    /// @return What the budget counts in this period with `amount` charged;
-    /// past the total, the most a `uint256` holds, which no budget admits:
-    /// the caller refuses where it refuses past the budget.
-    function _tokenSpent(bytes32 m, address token, TokenLimit storage t, uint256 amount) internal returns (uint256) {
-        uint256 seen = _perOperation(PERIOD_NOW);
-        // Under a period: a period new to the token resets its count. A
-        // total needs a period, so without one there is none
-        if (seen != 0) {
-            TokenWindow storage w = _store().tokenPeriod[keccak256(abi.encode(m, token))][msg.sender];
-            // the marker and the total share a slot: read together
-            (uint256 marker, uint256 most) = (w.seen, w.total);
-            if (marker != seen) {
-                w.seen = uint48(seen);
-                t.spent = 0;
-            }
-            // The total, whichever period this is
-            if (most != 0) {
-                uint256 all = w.totalSpent + amount;
-                if (all > most) return type(uint256).max;
-                w.totalSpent = uint128(all);
-            }
-        }
-        return t.spent + amount;
     }
 
     /// @dev Gives a registered charge back to the token's budget, if the
@@ -1211,55 +1168,6 @@ contract AgentPolicy is IPolicy {
         return true;
     }
 
-    /// @dev Transient slot of the per-account operation counter; laid out as
-    /// a mapping keyed by the account (`keccak256(account ‖ slot)`), the
-    /// form ERC-7562 lets a module touch during validation.
-    uint256 internal constant OPERATION_SEQ = uint256(keccak256("agent-keys.AgentPolicy.operationSeq"));
-
-    /// @dev Starts the per-operation token totals afresh. Transient storage
-    /// lives for the whole transaction and a bundle validates many
-    /// operations in one, so the totals are keyed by a counter that moves
-    /// on with every `checkUserOpPolicy` call for the account.
-    function _beginOperation() internal {
-        uint256 seqSlot = uint256(keccak256(abi.encode(msg.sender, OPERATION_SEQ)));
-        assembly ("memory-safe") {
-            tstore(seqSlot, add(tload(seqSlot), 1))
-        }
-    }
-
-    // Per-operation notes, kept beside the token totals in transient
-    // storage, at `keccak256(account ‖ name)`. Not keyed by the operation
-    // counter: `_enterPeriod` writes all four afresh at the start of every
-    // `checkUserOpPolicy`.
-    /// The period the operation is in, plus one; 0 without periods.
-    bytes32 internal constant PERIOD_NOW = keccak256("agent-keys.AgentPolicy.periodNow");
-    /// The first second after that period; 0 without periods.
-    bytes32 internal constant PERIOD_NEXT = keccak256("agent-keys.AgentPolicy.periodNext");
-    /// The latest "not before" of the orders it registers; 0 = none.
-    bytes32 internal constant NOT_BEFORE = keccak256("agent-keys.AgentPolicy.notBefore");
-    /// The earliest `validTo` of the orders it registers, plus one; 0 = none.
-    bytes32 internal constant NOT_AFTER = keccak256("agent-keys.AgentPolicy.notAfter");
-
-    /// @dev Reads one of the operation's notes.
-    /// @param what The note's name (`PERIOD_NOW`, ...).
-    /// @return value The note; 0 if never written in this transaction.
-    function _perOperation(bytes32 what) internal view returns (uint256 value) {
-        uint256 slot = uint256(keccak256(abi.encode(msg.sender, what)));
-        assembly ("memory-safe") {
-            value := tload(slot)
-        }
-    }
-
-    /// @dev Writes one of the operation's notes.
-    /// @param what The note's name.
-    /// @param value The note.
-    function _setPerOperation(bytes32 what, uint256 value) internal {
-        uint256 slot = uint256(keccak256(abi.encode(msg.sender, what)));
-        assembly ("memory-safe") {
-            tstore(slot, value)
-        }
-    }
-
     // No standing allowances: an allowance the agent grants (`approve` or
     // `increaseAllowance` of more than 0) must be withdrawn with
     // `approve(spender, 0)` later in the same operation, and an operator grant
@@ -1277,38 +1185,6 @@ contract AgentPolicy is IPolicy {
     bytes32 internal constant OPEN_ALLOWANCE = keccak256("agent-keys.AgentPolicy.openAllowance");
     /// The Safe whose transaction is being judged; 0 while it is the account's own call.
     bytes32 internal constant ALLOWANCE_HOLDER = keccak256("agent-keys.AgentPolicy.allowanceHolder");
-    /// The hash of the call a decoder judged in the leg before, bound to that
-    /// decoder's venue, until the leg after the registration is found to be
-    /// that call.
-    bytes32 internal constant EXPECTED_CALL = keccak256("agent-keys.AgentPolicy.expectedCall");
-
-    /// @dev A transient slot of this operation of the account: keyed by the
-    /// account and the operation counter (`keccak256(account ‖ x)`), so that
-    /// nothing in it carries over to the account's next operation.
-    /// @param what The note's name.
-    /// @return slot The slot.
-    function _thisOperation(bytes32 what) internal view returns (uint256 slot) {
-        uint256 seq = _tload(uint256(keccak256(abi.encode(msg.sender, OPERATION_SEQ))));
-        slot = uint256(keccak256(abi.encode(msg.sender, keccak256(abi.encode(seq, what)))));
-    }
-
-    /// @dev Reads a transient slot.
-    /// @param slot The slot.
-    /// @return value Its value; 0 if never written in this transaction.
-    function _tload(uint256 slot) internal view returns (uint256 value) {
-        assembly ("memory-safe") {
-            value := tload(slot)
-        }
-    }
-
-    /// @dev Writes a transient slot.
-    /// @param slot The slot.
-    /// @param value The value.
-    function _tstore(uint256 slot, uint256 value) internal {
-        assembly ("memory-safe") {
-            tstore(slot, value)
-        }
-    }
 
     /// @dev Opens or withdraws one allowance of the current holder, and keeps
     /// the count of those open.
@@ -1351,33 +1227,6 @@ contract AgentPolicy is IPolicy {
         _tstore(holder, uint160(safe));
         (ok, moved) = _judgeSafe(m, value, data, from);
         _tstore(holder, 0);
-    }
-
-    /// @dev Adds `amount` to what this operation has moved of `token` so far
-    /// (transfers, approvals and x402 registrations alike, in every leg) and
-    /// returns the total, for the caller to hold against `maxPerOp`: the cap
-    /// is per operation, as `maxValuePerOp` is for native value.
-    /// @param token The token.
-    /// @param amount What the call moves, approves or registers.
-    /// @return moved What the operation has moved of the token, this call included.
-    function _movedThisOperation(address token, uint256 amount) internal returns (uint256 moved) {
-        // The operation's counter
-        uint256 seqSlot = uint256(keccak256(abi.encode(msg.sender, OPERATION_SEQ)));
-        uint256 seq;
-        assembly ("memory-safe") {
-            seq := tload(seqSlot)
-        }
-        // The total of this operation and token, in the account's transient slots
-        uint256 slot = uint256(keccak256(abi.encode(msg.sender, keccak256(abi.encode(seq, token)))));
-        uint256 before;
-        assembly ("memory-safe") {
-            before := tload(slot)
-        }
-        // Add the amount; an overflow reverts, and the operation with it
-        moved = before + amount;
-        assembly ("memory-safe") {
-            tstore(slot, moved)
-        }
     }
 
     /// @dev What the mandate's limit of the native token's ERC-20 face charged
