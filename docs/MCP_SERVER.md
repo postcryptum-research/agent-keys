@@ -248,7 +248,9 @@ and the workflow `mcpb` packs and starts it on every pull request that touches i
   (`--features distribution,secure-enclave,yubikey`); `server/launcher.sh`; and `manifest.json`, which
   starts the server as `agent-signer mcp` through the launcher. The launcher sets the binary's execute
   bit and runs it, since Claude Desktop has been seen to extract a bundle's files at mode 0600 `[V mcpb
-  issue #294, open]`; every path reaches it as an argument, never as part of a script.
+  issue #294, open]`; every path reaches it as an argument, never as part of a script. Beside them go
+  `signer/`'s `LICENSE` and `NOTICE` and `THIRD-PARTY-LICENSES.txt`, made by cargo-about when the bundle is
+  packed: every crate compiled into the binary, with its version, its licence and that licence's text.
 - **Two file pickers, both required:** the agent config and the env file, passed as `--agent` and
   `--env-file`, read once when the server starts, as above.
 - **The ceilings, two optional fields:** "Most wei per call" and "Most per x402 payment"
