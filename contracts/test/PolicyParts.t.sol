@@ -596,10 +596,10 @@ contract PolicyPartsTest is PolicyFuzzBase {
 
     /// The views write nothing and call nothing: no SSTORE, TSTORE, LOG,
     /// CALL, CALLCODE, DELEGATECALL, STATICCALL, CREATE, CREATE2 or
-    /// SELFDESTRUCT anywhere in `PolicyViews`' code. And neither part can
-    /// lose its code (no SELFDESTRUCT), so a part's code hash cannot change
-    /// between a bundler's simulation and inclusion (ERC-7562, COD-010);
-    /// `PolicyInstall` calls code by STATICCALL alone.
+    /// SELFDESTRUCT anywhere in `PolicyViews`' code. And no part can lose its
+    /// code (no SELFDESTRUCT), so a part's code hash cannot change between a
+    /// bundler's simulation and inclusion (ERC-7562, COD-010);
+    /// `PolicyInstall` and `PolicyRecords` call code by STATICCALL alone.
     function test_parts_theViewsWriteNothingAndNeitherPartCanGo() public view {
         bytes memory viewsCode = views.code;
         bytes memory installCode = install.code;
@@ -615,6 +615,16 @@ contract PolicyPartsTest is PolicyFuzzBase {
         }
         assertTrue(_has(installCode, 0x55), "the walk over the code sees the install's writes");
         assertTrue(_has(installCode, 0xfa), "the walk over the code sees the install's static calls");
+        // the records part, which validation runs: it calls a decoder and a token by
+        // STATICCALL alone, creates nothing and cannot go
+        bytes memory recordsCode = records.code;
+        for (uint256 i; i < notInstall.length; i++) {
+            assertFalse(
+                _has(recordsCode, notInstall[i]), "PolicyRecords calls other than by STATICCALL, creates or can go"
+            );
+        }
+        assertTrue(_has(recordsCode, 0xfa), "the walk over the code sees the records' static calls");
+        assertTrue(_has(recordsCode, 0x5d), "the walk over the code sees the records' transient writes");
     }
 
     /// Whether `code` holds `op` as an instruction, PUSH data skipped.

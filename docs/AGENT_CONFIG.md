@@ -299,7 +299,7 @@ a call to the token passes only as an allow-list entry, and on a token with
 a limit only as one of its four metered functions (`_chargeToken`), so with
 no `transfer` and no `transferFrom` listed no call of the agent's pays it
 to an address; an x402 registration needs the token's signing domain,
-which the install writes only for `"x402": true` (`_registerX402`); and the
+which the install writes only for `"x402": true` (`PolicyRecords.registerX402`); and the
 account vouches (ERC-1271) for nothing else but a registered x402 payment
 or a registered order, whose decoder the mandate pins. An empty list is no
 encoding of it: the policy refuses one, and a token with a list cannot be

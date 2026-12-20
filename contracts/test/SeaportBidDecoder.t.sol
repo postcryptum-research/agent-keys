@@ -643,7 +643,7 @@ contract SeaportBidDecoderTest is SeaportBidBase {
         uint256 before = gasleft();
         decoder.judge(account, config, order);
         uint256 used = before - gasleft();
-        // `AgentPolicy.JUDGE_GAS`
+        // `PolicyRecords.JUDGE_GAS`
         assertLt(used, 150_000, "the policy asks a decoder with this much gas");
         assertLt(used, 75_000, "and half of it is room");
     }

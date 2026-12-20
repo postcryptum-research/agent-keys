@@ -105,16 +105,19 @@ the twenty-two-word form at install, and the CLI writes their mandates in
 the shorter forms, without one. Nor do they name paymasters (#514): they
 accept any paymaster but the account, and a token paymaster's take is
 bounded by the owner's allowance alone there. Nor are they divided as far
-as the source is (#251, its second step): each answers its views itself
-and created its `PolicyInstall` in its constructor, where the source's
-`AgentPolicy` runs its twenty-two views and `setGuardian` and `pause`
-through its fallback in `PolicyViews` and `PolicyInstall`, both deployed
-on their own before it and held to their code hashes at its construction
-([`CONTRACTS.md`](CONTRACTS.md#agentpolicy)). What a caller sees at the
-policy's address is the same: the same functions with the same answers,
-and the CLI and the phone read it as before; the deployments files gain a
-`policyViews` key with the redeploy. The next redeploy carries all five
-(house rule 9).
+as the source is (#251, its second and third steps): each answers its views
+itself, registers x402 authorizations and orders and reclaims an
+authorization in its own code, and created its `PolicyInstall` in its
+constructor, where the source's `AgentPolicy` runs its twenty-two views and
+`setGuardian` and `pause` through its fallback in `PolicyViews` and
+`PolicyInstall`, and the registrations in validation and `x402Reclaim`
+through its fallback in `PolicyRecords`, by DELEGATECALL, all three
+deployed on their own before it and held to their code hashes at its
+construction ([`CONTRACTS.md`](CONTRACTS.md#agentpolicy)). What a caller
+sees at the policy's address is the same: the same functions with the same
+answers, the same install data, and the CLI and the phone read it as
+before; the deployments files gain a `policyViews` and a `policyRecords`
+key with the redeploy. The next redeploy carries all five (house rule 9).
 
 **The instances lacked nothing the source had at the record.** At this record master's
 contracts are the deployed commit's [V `scripts/source-record.sh
@@ -183,9 +186,10 @@ missing from this page.
   creation code depends on the source and the compiler settings, and
   `AgentPolicy`'s also on its constructor arguments: for the current
   instances the `SafeNonceAssert` address alone; from the next redeploy also
-  its two fixed parts, `PolicyInstall` and `PolicyViews`, each with the
-  code hash of the build, which the script deploys first, each by CREATE2
-  of its own [V `contracts/script/Deploy.s.sol`].
+  its three fixed parts, `PolicyInstall`, `PolicyViews` and
+  `PolicyRecords`, each with the code hash of the build, which the script
+  deploys first, each by CREATE2 of its own [V
+  `contracts/script/Deploy.s.sol`].
 - **The paymaster is the exception.** `WhitelistPaymaster` takes its owner as
   a constructor argument, so each sponsor's instance has its own address.
   The current instance's owner, and so the sponsor, is the wallet that
@@ -250,7 +254,7 @@ cast code <address> --rpc-url <chain's RPC>   # the chain
 
 The two are equal outside a contract's immutable slots. `AgentPolicy`'s hold
 the `SafeNonceAssert` address and the address of its `PolicyInstall` (from
-the next redeploy, of its `PolicyViews` too),
+the next redeploy, of its `PolicyViews` and `PolicyRecords` too),
 `WhitelistPaymaster`'s the EntryPoint.
 `CowSwapDecoder`'s hold CoW's settlement, its EIP-712 domain separator and
 its vault relayer, read when the decoder is created: the domain separator
