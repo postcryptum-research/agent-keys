@@ -48,7 +48,7 @@ What this means for us is small and plain. The curve these operators leave is th
 
 ## What we want
 
-To be plain: everything in this project comes down to what the chips can sign today and what the chain can check at a price. Everything else, the scheme, the curve, the combination, we are ready to move to, whatever it turns out to be. The second bound has one way out that the first does not: a chain can put new cryptography into a precompile, as the EVM chains did with the old (see [Revisions](#revisions), 2026-12-15, for one that has).
+To be plain: everything in this project comes down to what the chips can sign today and what the chain can check at a price. Everything else, the scheme, the curve, the combination, we are ready to move to, whatever it turns out to be. The second bound has one way out that the first does not: a chain can put new cryptography into a precompile, as the EVM chains did with the old (see [Revisions](#revisions), 2026-12-15 and 2026-12-21, for two that have).
 
 1. **An agent's key that stays in hardware and signs with a post-quantum scheme.** That is the aim. Which designs reach it, and what part a signature made outside the chip may play on the way, is a question for the research; we rule nothing out before it is done.
 2. **A move that costs the owner one signed operation.** The same account, the same address, the same funds and limits; a new key and a new check.
@@ -121,6 +121,8 @@ This is a voluntary promise by the developers of this project. Nobody requires i
 
 - **2026-12-18.** The chip is the bound on Bitcoin's side too. The paragraph on signing a hash-based scheme in a chip quotes one of the authors of Bitcoin's proposal: the efficient, stateful half of their scheme is unsafe without state-keeping hardware security modules that do not exist yet, and the ecosystem needs a few years to harden its use even if nothing new is invented `[V]`.
 
+- **2026-12-21.** BNB Smart Chain checks both NIST schemes in precompiles, on its test network. Its Hooke hard fork (BEP-736) adds ML-DSA-65 at `0x0000000000000000000000000000000000000071` for 9,000 gas and SLH-DSA-SHA2-128s at `0x0000000000000000000000000000000000000072` for 30,000, each over a 32-byte message in the standard's pure mode with an empty context; it came on BSC testnet at 2026-12-21 06:30:00 UTC `[V BEP-736; the chain's client]`. BSC itself has not activated it, and an activation is expected in January 2027 `[I]`. Every signer of the experiment signs in that form: BSC testnet's precompiles accepted every ML-DSA-65 and SLH-DSA signature of the experiment's tests, the one a Secure Enclave made among them, so neither a signer nor the command line changes `[V]`. The experiment has a check over them, `BscPqCheck`: one check of the owner's ML-DSA-65 key then costs 16,759 gas where the verifier run as contract code costs 3,550,300, as BSC testnet's node prices them; one SLH-DSA check costs 39,574 `[V]`. An owner's operation would then cost about 0.27 million gas, and an agent's about 0.32 million, against 0.29 million for an agent today `[I]`: the chip's scheme is no longer the dear one to check where a chain checks it. The modules over it are unchanged, the deployment to BSC testnet is written and rehearsed on a fork, not made, and the experiment stays on test networks. One question is open: whether the public bundlers on BSC count the two new precompiles among those a validation may call, as ERC-7562 asks of a network's known precompiles; the project's own command line, which sends its operations to the EntryPoint itself, does not depend on it ([`experimental/hybrid/`](../experimental/hybrid/README.md#ml-dsa-65-and-slh-dsa-through-bnb-smart-chains-precompiles)).
+
 ## Sources
 
 The three United States government documents of 2 December 2026 `[V]`:
@@ -158,6 +160,12 @@ Arc and Circle:
 - [The precompile's interface in Circle's node](https://github.com/circlefin/arc-node/blob/205c9f2ef05b809e8fbf0026fae990075b122043/contracts/src/pq/IPQ.sol) `[V]`.
 - [FIPS 205, SLH-DSA](https://csrc.nist.gov/pubs/fips/205/final).
 - [The report of 15 December 2026](https://www.theblock.co/news/business/2026-12-15-swissquote-taurus-post-quantum-usdc-transaction-circle-arc-455362) `[I]`.
+
+BNB Smart Chain:
+
+- [BEP-736, Post-Quantum Signature Verification Precompiles](https://github.com/bnb-chain/BEPs/blob/master/BEPs/BEP-736.md), a draft of 13 November 2026 `[V read on 2026-12-21]`.
+- [The client's network configuration](https://github.com/bnb-chain/bsc/blob/51bc0a1158d93e30c02113d188dab676c4dd1c7f/params/config.go): the Hooke time of BSC testnet, and none yet for BSC `[V]`.
+- [ERC-7562, Account Abstraction Validation Scope Rules](https://github.com/ethereum/ERCs/blob/cab9f75eaf10ffb30d4aa4b4f712e8324a24f4db/ERCS/erc-7562.md): OP-041 and OP-062, on calls to addresses without code and on precompiles `[V]`.
 
 Hardware:
 

@@ -25,6 +25,13 @@ such precompile, and there the script stops before it deploys anything
 2026-12-15 under each]`. Deployed on Arc testnet on 2026-12-15
 ([below](#slh-dsa-on-arc-testnet-2026-12-15)).
 
+On BSC testnet alone, [`script/DeployBscPq.s.sol`](../script/DeployBscPq.s.sol)
+deploys the modules over BNB Smart Chain's post-quantum precompiles
+(BEP-736): two `BscPqCheck`s, for ML-DSA-65 and for SLH-DSA, and over the
+ML-DSA-65 one the owner's and the recovery's validators and the agent's
+signer. Written and rehearsed on a fork; not deployed
+([below](#bsc-testnet-prepared-not-deployed)).
+
 **An experiment's deployment, not the product's.** No regular build of a tool
 installs these modules: only the CLI's `hybrid-experimental` build reads
 them, from a deployments file that names them. They are not audited, and the
@@ -404,3 +411,53 @@ payment with its P-256 key alone, and with its P-256 key and another
 SLH-DSA key (the owner's), are each refused by the EntryPoint with `AA24`
 (signature error); the same payment with the agent's pair is included
 there, block 77556019 `[V 2026-12-16]`.
+
+## BSC testnet: prepared, not deployed
+
+The modules over BNB Smart Chain's post-quantum precompiles
+([BSC's precompiles](../README.md#ml-dsa-65-and-slh-dsa-through-bnb-smart-chains-precompiles)),
+for BSC testnet (chain 97) only, where Hooke brought them on 2026-12-21.
+[`script/DeployBscPq.s.sol`](../script/DeployBscPq.s.sol) deploys five
+contracts and writes `97.json`, which must not exist yet:
+
+| Key in `97.json` | Contract |
+|---|---|
+| `bscMlDsa65Check` | `BscPqCheck` over `0x0000000000000000000000000000000000000071` (ML-DSA-65) |
+| `bscSlhDsaCheck` | `BscPqCheck` over `0x0000000000000000000000000000000000000072` (SLH-DSA-SHA2-128s) |
+| `hybridValidatorMlDsa65` | `HybridValidator` over `bscMlDsa65Check` (the owner) |
+| `hybridRecoveryValidatorMlDsa65` | `HybridRecoveryValidator` over `bscMlDsa65Check` |
+| `hybridSignerMlDsa65` | `HybridSigner` over `bscMlDsa65Check` (the agent) |
+
+The modules carry the names the CLI's `hybrid-experimental` build reads for
+an `mldsa65` key. The script refuses any chain but BSC testnet, BSC itself
+included. The test framework's EVM has no such precompile, so the script
+cannot ask one: what the deployed checks answer is asked of the chain
+after the broadcast.
+
+**The rehearsal** `[V 2026-12-21]`: on an anvil fork of BSC testnet at
+block 149757788, after Hooke, from anvil's own first account
+`0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266` (`--unlocked --sender`), with
+the script as committed. The five transactions succeeded, 3,288,695 gas in
+all: each check 252,862 and 252,906, the modules 910,000, 891,466 and
+981,461, as on Arc. That is about 0.00033 tBNB at the 0.1 gwei BSC
+testnet's node quoted that day. Each module's `SECOND()` is
+`bscMlDsa65Check`, and each check's `PRECOMPILE()` is its precompile. On
+the fork, which has no precompile, the SLH-DSA check refuses a valid
+signature. The checks' runtime code as the fork holds it, 913 bytes each,
+run by BSC testnet's own node with a state override (`cast call
+--override-code`, nothing sent): each accepts a standard signer's
+signature from the tests' files (`test/vectors/mldsa65`, the key `owner`;
+`test/vectors/slhdsa`, the key `alice`) and refuses it for another hash.
+The rehearsal's record and broadcast files were removed.
+
+**The broadcast is the owner's**, from the gas wallet, as for the earlier
+deployments:
+
+```sh
+cd experimental/hybrid
+forge script script/DeployBscPq.s.sol --rpc-url <BSC testnet's url> --broadcast <the deployer's account flags>
+```
+
+After it, this section gets its record as Arc's did: the transactions, the
+code on chain held to the build's, and each check asked about a signature
+on chain.
