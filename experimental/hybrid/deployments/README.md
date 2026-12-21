@@ -29,8 +29,8 @@ On BSC testnet alone, [`script/DeployBscPq.s.sol`](../script/DeployBscPq.s.sol)
 deploys the modules over BNB Smart Chain's post-quantum precompiles
 (BEP-736): two `BscPqCheck`s, for ML-DSA-65 and for SLH-DSA, and over the
 ML-DSA-65 one the owner's and the recovery's validators and the agent's
-signer. Written and rehearsed on a fork; not deployed
-([below](#bsc-testnet-prepared-not-deployed)).
+signer, in a record of its own, [`97.json`](97.json). Deployed on BSC
+testnet on 2026-12-21 ([below](#bsc-testnet-97-2026-12-21)).
 
 **An experiment's deployment, not the product's.** No regular build of a tool
 installs these modules: only the CLI's `hybrid-experimental` build reads
@@ -412,27 +412,31 @@ SLH-DSA key (the owner's), are each refused by the EntryPoint with `AA24`
 (signature error); the same payment with the agent's pair is included
 there, block 77556019 `[V 2026-12-16]`.
 
-## BSC testnet: prepared, not deployed
+## BSC testnet (97), 2026-12-21
 
 The modules over BNB Smart Chain's post-quantum precompiles
 ([BSC's precompiles](../README.md#ml-dsa-65-and-slh-dsa-through-bnb-smart-chains-precompiles)),
-for BSC testnet (chain 97) only, where Hooke brought them on 2026-12-21.
-[`script/DeployBscPq.s.sol`](../script/DeployBscPq.s.sol) deploys five
-contracts and writes `97.json`, which must not exist yet:
+on BSC testnet (chain 97) only, where Hooke brought them on 2026-12-21.
+Deployed by [`script/DeployBscPq.s.sol`](../script/DeployBscPq.s.sol) from
+commit `6f48c6e924c8641ef44c38dadcf73b16bea0d6de` (the head of #543), from
+the gas wallet `0x52370eE170c0E2767B32687166791973a0dE7966`: five legacy
+transactions at 0.1 gwei, in blocks 149775138 to 149775158 (2026-12-21,
+13:18:21 to 13:18:30 UTC), 3,288,695 gas in all, 0.0003288695 tBNB. The
+script wrote [`97.json`](97.json), kept here byte for byte as it wrote it.
 
-| Key in `97.json` | Contract |
-|---|---|
-| `bscMlDsa65Check` | `BscPqCheck` over `0x0000000000000000000000000000000000000071` (ML-DSA-65) |
-| `bscSlhDsaCheck` | `BscPqCheck` over `0x0000000000000000000000000000000000000072` (SLH-DSA-SHA2-128s) |
-| `hybridValidatorMlDsa65` | `HybridValidator` over `bscMlDsa65Check` (the owner) |
-| `hybridRecoveryValidatorMlDsa65` | `HybridRecoveryValidator` over `bscMlDsa65Check` |
-| `hybridSignerMlDsa65` | `HybridSigner` over `bscMlDsa65Check` (the agent) |
+| Key in `97.json` | Contract | Address | Transaction | Block (UTC) | Gas | Runtime code hash on chain |
+|---|---|---|---|---|---|---|
+| `bscMlDsa65Check` | `BscPqCheck` over `0x0000000000000000000000000000000000000071` (ML-DSA-65) | [`0x34235f9D447f9F54167e2Ac7A0F4283cB3fAD669`](https://testnet.bscscan.com/address/0x34235f9D447f9F54167e2Ac7A0F4283cB3fAD669) | [`0x472fca1a4c9ea3713fe30bd3ed9f48f9a49c35851b2cbe8c4eb06edb29dc3493`](https://testnet.bscscan.com/tx/0x472fca1a4c9ea3713fe30bd3ed9f48f9a49c35851b2cbe8c4eb06edb29dc3493) | 149775138 (13:18:21) | 252,862 | `0x571007992d9c7a3e9e915626c7bf5a5b0c18fd0d5165a37e3f810dd38e0dc764` |
+| `bscSlhDsaCheck` | `BscPqCheck` over `0x0000000000000000000000000000000000000072` (SLH-DSA-SHA2-128s) | [`0x94676070018ff7D09BC32DAc6bb01Ae67282b8E8`](https://testnet.bscscan.com/address/0x94676070018ff7D09BC32DAc6bb01Ae67282b8E8) | [`0x7bf2b3ac7023b99b7adad9eb3ec98f3012107d299eb1ebf7d98f575ef652cfcc`](https://testnet.bscscan.com/tx/0x7bf2b3ac7023b99b7adad9eb3ec98f3012107d299eb1ebf7d98f575ef652cfcc) | 149775143 (13:18:23) | 252,906 | `0xf0d0dbf9163327535b923547dbdcae44e321df2045f5e33e2b75b9355ee99ad4` |
+| `hybridValidatorMlDsa65` | `HybridValidator` over `bscMlDsa65Check` (the owner) | [`0x6f7661F52fE1919996d0A4F68D09B344093a349d`](https://testnet.bscscan.com/address/0x6f7661F52fE1919996d0A4F68D09B344093a349d) | [`0xbf80163c58f6c1fe8c0496cd87a144941cba90d826cdd4943fcd93c0d37f3c6f`](https://testnet.bscscan.com/tx/0xbf80163c58f6c1fe8c0496cd87a144941cba90d826cdd4943fcd93c0d37f3c6f) | 149775149 (13:18:26) | 910,000 | `0xd3025f1b8d7e1ab490a72ba37ff5f4451411cb33287440780ee3acbc1fcf5bdc` |
+| `hybridRecoveryValidatorMlDsa65` | `HybridRecoveryValidator` over `bscMlDsa65Check` | [`0xc2c7E40674f1C7Bb99eFe5680Efd79842502bED4`](https://testnet.bscscan.com/address/0xc2c7E40674f1C7Bb99eFe5680Efd79842502bED4) | [`0x1e3574b6ebc487b59ca3cf9f14ffa96506e94b5d29a96ad37b5ccc22f344071c`](https://testnet.bscscan.com/tx/0x1e3574b6ebc487b59ca3cf9f14ffa96506e94b5d29a96ad37b5ccc22f344071c) | 149775153 (13:18:28) | 891,466 | `0x6b680b834a7ef1079e350d3121431c7781d98d1425847fdf4b55531ba859995f` |
+| `hybridSignerMlDsa65` | `HybridSigner` over `bscMlDsa65Check` (the agent) | [`0xc965a32185590Eb5a5fffDba29E96126b7650eDe`](https://testnet.bscscan.com/address/0xc965a32185590Eb5a5fffDba29E96126b7650eDe) | [`0x4c901dadf48400a1a95612974615bdf818303d2dd33a325f1ec98febdd8217a1`](https://testnet.bscscan.com/tx/0x4c901dadf48400a1a95612974615bdf818303d2dd33a325f1ec98febdd8217a1) | 149775158 (13:18:30) | 981,461 | `0x0a53694b6d63cfb91b6e8c2737be497c9f22275b3d37680af2bee2b4fa1bcb46` |
 
 The modules carry the names the CLI's `hybrid-experimental` build reads for
-an `mldsa65` key. The script refuses any chain but BSC testnet, BSC itself
-included. The test framework's EVM has no such precompile, so the script
-cannot ask one: what the deployed checks answer is asked of the chain
-after the broadcast.
+an `mldsa65` key; no modules are over the SLH-DSA check
+([why](../README.md#ml-dsa-65-and-slh-dsa-through-bnb-smart-chains-precompiles)).
+The script refuses any chain but BSC testnet, BSC itself included, and,
+with `97.json` here, it refuses to run again.
 
 **The rehearsal** `[V 2026-12-21]`: on an anvil fork of BSC testnet at
 block 149757788, after Hooke, from anvil's own first account
@@ -450,14 +454,52 @@ signature from the tests' files (`test/vectors/mldsa65`, the key `owner`;
 `test/vectors/slhdsa`, the key `alice`) and refuses it for another hash.
 The rehearsal's record and broadcast files were removed.
 
-**The broadcast is the owner's**, from the gas wallet, as for the earlier
-deployments:
+**The broadcast**, the owner's step: the run built the commit above, found
+in the four contracts' runtime code no opcode beyond Cancun's (the
+experiment compiles for Osaka, whose one new opcode, `CLZ`, none of them
+holds; whether BSC testnet's EVM runs `CLZ` was not checked), and simulated
+the five transactions against the chain before it sent them. Then the
+script as committed, `forge script script/DeployBscPq.s.sol --broadcast
+--slow --legacy --with-gas-price 100000000`, over BSC testnet's RPC with
+the gas wallet's account. Each transaction used the gas the rehearsal had
+measured.
 
-```sh
-cd experimental/hybrid
-forge script script/DeployBscPq.s.sol --rpc-url <BSC testnet's url> --broadcast <the deployer's account flags>
-```
+What was checked on chain `[V 2026-12-21, read-only, over
+https://bsc-testnet-rpc.publicnode.com and
+https://data-seed-prebsc-1-s1.bnbchain.org:8545, which gave the same
+receipts and the same code]`:
 
-After it, this section gets its record as Arc's did: the transactions, the
-code on chain held to the build's, and each check asked about a signature
-on chain.
+- **every transaction succeeded**, a legacy transaction at 0.1 gwei sent by
+  the gas wallet with the nonces 19 to 23, each creating the address the
+  record names, with the gas above;
+- **the code is the build's:** each contract's runtime code is byte for
+  byte that of the commit above, built with its `foundry.toml` (solc
+  0.8.38, Osaka), once its immutables are filled in: in each check the
+  precompile's address and the two lengths, each in two places; in each
+  module the ML-DSA-65 check's address, in three places. Each creation
+  transaction's input is the build's creation code followed by the
+  constructor's one argument. The two checks' code differs only in those
+  immutables;
+- **the wiring:** each check's `PRECOMPILE()` is its precompile, and its
+  `PUBLIC_KEY_BYTES()` and `SIGNATURE_BYTES()` are 1,952 and 3,309 for
+  ML-DSA-65, 32 and 7,856 for SLH-DSA; each module's `SECOND()` is
+  `bscMlDsa65Check`, `0x34235f9D447f9F54167e2Ac7A0F4283cB3fAD669`;
+- **each deployed check asks the chain's precompile:** through each,
+  `verify(bytes32,bytes,bytes)` with the key and the signature OpenSSL 3.6
+  made for the precompiles (`test/vectors/bsc-openssl`) answers true for
+  their message, and false for another hash (zero), for the message with
+  its last byte changed, and for the signature or the key with one byte
+  changed. The ML-DSA-65 check answers false for the SLH-DSA key and
+  signature, which have other lengths. The test framework's EVM has no
+  such precompile, so the script could not ask this: the chain was asked.
+
+**Not shown:** an account. None uses these modules yet, so no operation
+has gone through them, from the gas wallet's `handleOps` or through a
+bundler. And one question stays open: a bundler's tracer sees the check
+STATICCALL `0x0000000000000000000000000000000000000071` or
+`0x0000000000000000000000000000000000000072`, addresses without code that
+ERC-7562 does not name, and whether the public bundlers on BSC count them
+among the network's precompiles is not checked
+([the finding](../README.md#ml-dsa-65-and-slh-dsa-through-bnb-smart-chains-precompiles)).
+The CLI's own `handleOps`, sent by the gas wallet with no bundler, does not
+depend on it.
