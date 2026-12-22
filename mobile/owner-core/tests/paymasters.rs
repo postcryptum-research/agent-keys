@@ -140,7 +140,10 @@ fn refused(r: &Review, why: &str) {
 /// A sponsor and a token paymaster: each shown with what it may bill.
 #[test]
 fn each_paymaster_is_shown_with_what_it_bills() {
-    let rows = paymaster_rows(&open(pdata(vec![(SPONSOR, Address::ZERO, 0), (BILLER, USD, 4_000_000_000)], None), true));
+    let review = open(pdata(vec![(SPONSOR, Address::ZERO, 0), (BILLER, USD, 4_000_000_000)], None), true);
+    // the billed token is paid to nobody by the agent, and both rows say their part
+    assert!(review.text().contains("none — paid to nobody"), "{}", review.text());
+    let rows = paymaster_rows(&review);
     assert_eq!(rows.len(), 2, "{rows:?}");
     assert!(rows[0].contains("a sponsor, which bills the account nothing"), "{rows:?}");
     assert!(rows[1].contains(" for gas. Each operation through it is charged") && rows[1].contains("at 4000 USDC per ETH"), "{rows:?}");
