@@ -18,7 +18,10 @@ use owner_core::user_op::PackedUserOp;
 
 const ENTRY: Address = address!("0000000071727De22E5E9d8BAf0edAc6f37da032");
 const ACCOUNT: Address = address!("D62Dd4afD4e77cDFA6f8eaD1D2655745cF5af628");
-const POLICY: Address = address!("1fCc37F0227046d939cccb04D7Fb89C1774603B4");
+const POLICY: Address = address!("7F6a41092352164d66F0be0D0a5Da7e8df56CD17");
+/// The policy of 2026-12-19 that it replaced, and its install code.
+const REPLACED: Address = address!("1fCc37F0227046d939cccb04D7Fb89C1774603B4");
+const REPLACED_INSTALL: Address = address!("daf2F1FE1793A7c551F09dCe6b9731A99c90913b");
 const SIGNER: Address = address!("d88d25Ca3e042A28893781935756ee90Bc2d2769");
 const SEAPORT_DECODER: Address = address!("713165a6157a4B2952A775A9D1C9948D9a703128");
 const SEAPORT: Address = address!("0000000000000068F116a894984e2DB1123eB395");
@@ -33,8 +36,9 @@ fn key(n: u8) -> PublicKey {
 
 /// On both chains: the modules at the addresses of the other three, the
 /// current policy read with every feature and pinned by the code hash read
-/// there, `SafeShapes` with its code hash, the paymaster, the demo counter,
-/// and no predecessor policy (these files record none).
+/// there, `SafeShapes` with its code hash, the paymaster, the demo counter;
+/// and the one policy it replaced there, named as superseded with its install
+/// code, no longer read, and a predecessor with its own code hash.
 #[test]
 fn both_chains_know_the_current_modules() {
     for chain in [97, 421614] {
@@ -49,12 +53,17 @@ fn both_chains_know_the_current_modules() {
             &f.guardian_policy_modules,
             &f.face_policy_modules,
             &f.total_policy_modules,
+            &f.id_payee_policy_modules,
+            &f.gas_policy_modules,
         ] {
             assert_eq!(list, &vec![POLICY], "{chain}");
         }
         assert_eq!(
             f.carry_policy_modules,
-            BTreeMap::from([(POLICY, Some(b256!("d5db1d6ce1ad43fef4de69de6074a064a8f2e53c216c3f23994acde5a11a2f73")))]),
+            BTreeMap::from([
+                (POLICY, Some(b256!("86b563c16ae26ccba9f340632a06e357a0e7e87e987950ecdbb42943146bc289"))),
+                (REPLACED, Some(b256!("d5db1d6ce1ad43fef4de69de6074a064a8f2e53c216c3f23994acde5a11a2f73"))),
+            ]),
             "{chain}"
         );
         assert_eq!(f.signer_modules, vec![SIGNER], "{chain}");
@@ -68,14 +77,18 @@ fn both_chains_know_the_current_modules() {
         assert_eq!(f.shape_judges[&judge].code_hash, b256!("45e87025657cb7ad918ab843712b72632308a29f59c4853a0f9881b8622bef08"), "{chain}");
         for (addr, name) in [
             (POLICY, "AgentPolicy"),
-            (address!("daf2F1FE1793A7c551F09dCe6b9731A99c90913b"), "AgentPolicy install code"),
+            (address!("33Ea6608713c08197CD604008eFBF11f6399253E"), "AgentPolicy install code"),
+            (address!("E0A2D6Dc64b9DEE5C4FE23e45Ff51ABd56c8c660"), "AgentPolicy view code"),
+            (address!("Bd9882aDC5dacF0c7B4B7aC1a19cE0fceD7dd008"), "AgentPolicy records code"),
+            (REPLACED, "AgentPolicy v1 (superseded)"),
+            (REPLACED_INSTALL, "AgentPolicy install code v1 (superseded)"),
             (SIGNER, "P256Signer"),
             (address!("29f600cBcdC5221a63bD5c88F4a75E20c5CBe219"), "SafeNonceAssert"),
             (judge, "SafeShapes"),
         ] {
             assert_eq!(f.names[&addr], name, "{chain}");
         }
-        assert!(f.names.values().all(|n| !n.contains("superseded")), "{chain}: a new file records no earlier instance");
+        assert_eq!(f.names.values().filter(|n| n.contains("superseded")).count(), 2, "{chain}: no other earlier instance");
         assert!(f.withdrawn.is_empty(), "{chain}");
     }
 }
@@ -296,5 +309,5 @@ fn each_decoder_is_named_after_its_venue() {
             seen += 1;
         }
     }
-    assert_eq!(seen, 7 + 8 + 3 + 3, "every venue of the four chains");
+    assert_eq!(seen, 7 + 9 + 3 + 3, "every venue of the four chains");
 }

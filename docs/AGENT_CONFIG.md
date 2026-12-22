@@ -643,11 +643,10 @@ a_total_bounds_a_mandate_over_its_periods]`.
   file names for its `total` view, and where it does not answer, refuses
   what would install the mandate before anything is signed ("does not
   answer `total`: it predates totals (#470)"). The file's other commands
-  run. The instance current on Base Sepolia, Sepolia and Arc testnet since
-  2026-12-18, and on BNB Smart Chain testnet and Arbitrum Sepolia since
-  2026-12-19, `0x1fCc37F0227046d939cccb04D7Fb89C1774603B4`, takes the form, as
-  the one of 2026-12-17 that it replaced did, and the owner's phone shows a
-  mandate with totals for it from its core 0.3.15 on; the instances from
+  run. The instance current on the five test networks since 2026-12-22,
+  `0x7F6a41092352164d66F0be0D0a5Da7e8df56CD17`, takes the form, as
+  those of 2026-12-18 and of 2026-12-17 before it did, and the owner's phone
+  shows a mandate with totals for it from its core 0.3.24 on; the instances from
   before 2026-12-17 do not
   ([`DEPLOYMENTS.md`](DEPLOYMENTS.md)).
 - **`permission show`** lists each total beside the file's, with what was

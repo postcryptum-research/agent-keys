@@ -5301,7 +5301,7 @@ mod tests {
     }
 
     /// The venues deployed on 2026-11-27, on Base Sepolia, under the current
-    /// policy of 2026-12-18: a mandate with a swap venue at Uniswap's router,
+    /// policy of 2026-12-22: a mandate with a swap venue at Uniswap's router,
     /// with 1inch's limit orders, or with rules for Aave's pool or for CCTP's
     /// messenger is shown from the build's facts and can be signed; with
     /// another code for the decoder it is refused, and so it is on the policy
@@ -5310,7 +5310,7 @@ mod tests {
     fn the_venues_deployed_with_the_current_policy_are_read_from_the_build_facts() {
         let f = crate::facts::for_chain(84532);
         let policy = f.trading_policy_modules[0];
-        assert_eq!(policy, address!("1fCc37F0227046d939cccb04D7Fb89C1774603B4"));
+        assert_eq!(policy, address!("7F6a41092352164d66F0be0D0a5Da7e8df56CD17"));
         let signer = f.signer_modules[0];
         let usdc = address!("036CbD53842c5426634e7929541eC2318f3dCF7e");
         let weth = address!("4200000000000000000000000000000000000006");
@@ -5413,7 +5413,7 @@ mod tests {
             ),
         ];
         // the instance the current policy replaced: a name, and no module the build reads
-        let replaced = address!("0cE01e5dC94cCa22db64D9c846ccfb9a5F4B35Aa");
+        let replaced = address!("1fCc37F0227046d939cccb04D7Fb89C1774603B4");
         for (decoder, config, name, needed) in cases {
             let code = f.venues[&decoder].code_hash;
             let r = show(policy, decoder, code, &config);
@@ -5448,7 +5448,7 @@ mod tests {
     fn the_usyc_mandate_on_arc_is_read_from_the_build_facts() {
         let f = crate::facts::for_chain(5042002);
         let policy = f.trading_policy_modules[0];
-        assert_eq!(policy, address!("1fCc37F0227046d939cccb04D7Fb89C1774603B4"));
+        assert_eq!(policy, address!("7F6a41092352164d66F0be0D0a5Da7e8df56CD17"));
         let signer = f.signer_modules[0];
         let usdc = address!("3600000000000000000000000000000000000000");
         let teller = address!("9fdF14c5B14173D74C08Af27AebFf39240dC105A");

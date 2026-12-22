@@ -25,7 +25,7 @@ but the decoders that read a chain's venues
 | `P256Validator` | the owner key, as the account's root | Kernel, from the account | `0x9b6f7A83e10F3360af6B34F672c0AC5295f72d63` |
 | `P256RecoveryValidator` | the recovery key, granted only `changeRootValidator` | Kernel, from the account | `0xb7a06e6c7B5cC9852578EF89f38d161C31218047` |
 | `P256Signer` | the agent key, as one Kernel permission | Kernel, from the account | `0xd88d25Ca3e042A28893781935756ee90Bc2d2769` |
-| `AgentPolicy` | the agent's mandate, as that permission's policy | Kernel, from the account; the account, for x402 and orders | `0x1fCc37F0227046d939cccb04D7Fb89C1774603B4` |
+| `AgentPolicy` | the agent's mandate, as that permission's policy | Kernel, from the account; the account, for x402 and orders | `0x7F6a41092352164d66F0be0D0a5Da7e8df56CD17` |
 | `P256Point` | the on-curve check (library) | the key modules, at install | none: compiled into them |
 | `SafeNonceAssert` | the replay guard of an agent's Safe transaction | the account, in a batch | `0x29f600cBcdC5221a63bD5c88F4a75E20c5CBe219` |
 | `IShapeJudge` | what a shape judge is to the policy (interface, #251) | the policy; `PolicyInstall` | none: an interface |
@@ -33,9 +33,9 @@ but the decoders that read a chain's venues
 | `PolicyStorage` | the policy's storage, one layout (library) | the policy and its fixed parts | none: compiled into them |
 | `PolicyRules` | the keys and rules the policy's validation and its parts share (library) | the policy and its fixed parts | none: compiled into them |
 | `PolicyLedger` | the per-operation sums, notes and charges the policy's validation and `PolicyRecords` share (abstract contract, #251) | the policy and `PolicyRecords` | none: compiled into them |
-| `PolicyInstall` | the install of a mandate, as fixed code of the policy (#251) | the policy, by DELEGATECALL, in the owner's operation | `0xdaf2F1FE1793A7c551F09dCe6b9731A99c90913b`: created by the policy's constructor, at its CREATE address; in the source deployed on its own, from the next redeploy |
-| `PolicyViews` | the views of a mandate, as fixed code of the policy (#251) | the policy's fallback, by DELEGATECALL, for anyone who reads the policy | none until the next redeploy: the instance answers its views itself |
-| `PolicyRecords` | the registration of x402 authorizations and of a venue's orders, and the reclaim of an authorization, as fixed code of the policy (#251) | the policy, by DELEGATECALL: in validation, and through its fallback for the reclaim | none until the next redeploy: the instance registers in its own code |
+| `PolicyInstall` | the install of a mandate, as fixed code of the policy (#251) | the policy, by DELEGATECALL, in the owner's operation | `0x33Ea6608713c08197CD604008eFBF11f6399253E` |
+| `PolicyViews` | the views of a mandate, as fixed code of the policy (#251) | the policy's fallback, by DELEGATECALL, for anyone who reads the policy | `0xE0A2D6Dc64b9DEE5C4FE23e45Ff51ABd56c8c660` |
+| `PolicyRecords` | the registration of x402 authorizations and of a venue's orders, and the reclaim of an authorization, as fixed code of the policy (#251) | the policy, by DELEGATECALL: in validation, and through its fallback for the reclaim | `0xBd9882aDC5dacF0c7B4B7aC1a19cE0fceD7dd008` |
 | `IAgentPolicy` | the whole interface at the policy's address: its own functions and those its fallback sends to its parts (interface) | the tests; `PolicyInstall`, asking a predecessor | none: an interface |
 | `WhitelistPaymaster` | a gas sponsor with a budget per account | the EntryPoint; its owner | `0x657792557C1D40f2Da031FD7aB277078D2c0a4cb` |
 | `IVenueDecoder` | what a trading venue is to the policy (interface) | the policy; the owner's tools | none: an interface |
@@ -983,27 +983,35 @@ which refuses the operation all the same [I].
   the CLI builds the plain form only; a hook needs those two, not a new
   policy.
 
-**Instances.** The current one, `0x1fCc37F0227046d939cccb04D7Fb89C1774603B4`,
-is `agentPolicy` on the three chains: the divided policy (#251), built
-from commit `a6315cf4c74c4d297c589c1c4ceb3a4ce9e37495` and deployed on
-2026-12-18, with every rule of this section,
-its install in `PolicyInstall` at
-`0xdaf2F1FE1793A7c551F09dCe6b9731A99c90913b` [V
-`contracts/deployments/84532.json`, `contracts/deployments/11155111.json`,
-`contracts/deployments/5042002.json`, `docs/DEPLOYMENTS.md`]. It answers
-its views and registers x402 authorizations and orders itself, and created
-its `PolicyInstall` in its constructor: the fallback, `PolicyViews`,
-`PolicyRecords` and the parts deployed on their own come with the next
-redeploy, at the same ABI (`docs/DEPLOYMENTS.md`, "What the instances
-lack"). The instances it replaced stay recorded, each with the commit
-named in `docs/DEPLOYMENTS.md`.
+**Instances.** The current one, `0x7F6a41092352164d66F0be0D0a5Da7e8df56CD17`,
+is `agentPolicy` on the five test networks: the divided policy (#251), built
+from commit `fd7833891db5a21163feeb7060dca434ccfb4d82` and deployed on
+2026-12-22, with every rule of this section and its parts at
+`0x33Ea6608713c08197CD604008eFBF11f6399253E` (`PolicyInstall`),
+`0xE0A2D6Dc64b9DEE5C4FE23e45Ff51ABd56c8c660` (`PolicyViews`) and
+`0xBd9882aDC5dacF0c7B4B7aC1a19cE0fceD7dd008` (`PolicyRecords`) [V the files in
+`contracts/deployments/`, `docs/DEPLOYMENTS.md`]. The instances it replaced
+stay recorded, each with the commit named in `docs/DEPLOYMENTS.md`.
 
+- On the five chains: `0x1fCc37F0227046d939cccb04D7Fb89C1774603B4`
+  (`agentPolicyV17` on Base Sepolia, `agentPolicyV10` on Sepolia,
+  `agentPolicyV5` on Arc testnet, `agentPolicyV1` on BNB Smart Chain testnet
+  and Arbitrum Sepolia), built from
+  `a6315cf4c74c4d297c589c1c4ceb3a4ce9e37495`: the instance of 2026-12-18 (on
+  the last two, 2026-12-19). It has every rule of this section but those of
+  #514: it installs a token or an ERC-6909 id without a payee list, holds
+  no ceiling on the price per gas and names no paymaster. It answers its
+  views and registers x402 authorizations and orders itself, at the same
+  ABI. It answers for an ended installation's counts and totals, so a
+  rotation off it carries them; its install code, which it created, is
+  `0xdaf2F1FE1793A7c551F09dCe6b9731A99c90913b` (`policyInstallV4`, and
+  `policyInstallV1` on the last two).
 - On the three chains: `0x0cE01e5dC94cCa22db64D9c846ccfb9a5F4B35Aa`
   (`agentPolicyV16` on Base Sepolia, `agentPolicyV9` on Sepolia,
   `agentPolicyV4` on Arc testnet), built from
   `bcc8515366bd6f62193537a0f008fc70e5c269dd`: the instance of 2026-12-17,
-  which the instance above replaced. It has every rule of this section but
-  one: it does not refuse, among a mandate's targets or a venue's places,
+  replaced on 2026-12-18. It has every rule of this section but those of
+  #514 and one more: it does not refuse, among a mandate's targets or a venue's places,
   a validator the account has installed, nor a module's `onInstall` and
   `onUninstall` (#495); the CLI and the phone refuse such a mandate before
   anything is signed. It answers for an ended installation's counts and
@@ -1246,8 +1254,7 @@ nothing: its code has no instruction that would
 `AgentPolicy`, which is constructed with its address and code hash
 (`Deploy.s.sol`, `deployPolicyAndParts`; `DeployScript.t.sol`,
 `test_thePolicyIsDeployedAfterItsPartsAtTheirAddresses`). The deployments
-file records it as `policyViews` from the next redeploy; the instances on
-the test networks have none.
+file records it as `policyViews`, on the test networks since 2026-12-22.
 
 **What it costs** [V `forge build --sizes`, `test_measure_aViewThroughTheFallback`,
 2026-12-20]: 5,481 bytes. `AgentPolicy` is 19,647 bytes with its fallback
@@ -1309,8 +1316,7 @@ revert.
 address and code hash (`Deploy.s.sol`, `deployPolicyAndParts`;
 `DeployScript.t.sol`,
 `test_thePolicyIsDeployedAfterItsPartsAtTheirAddresses`). The deployments
-file records it as `policyRecords` from the next redeploy; the instances
-on the test networks have none.
+file records it as `policyRecords`, on the test networks since 2026-12-22.
 
 **What it costs** [V `forge build --sizes`, `test_measure_validationGas_*`,
 2026-12-20]: 6,318 bytes. `AgentPolicy` is 15,587 bytes (19,647 before),
@@ -1937,16 +1943,16 @@ Gateway wallet of this chain debits and Gateway's minter on another chain
 mints [V source]. It judges an order: the account vouches for the intent's
 EIP-712 digest when Circle asks (ERC-1271), as for a CoW or a Seaport
 order. It also judges one call, a deposit into the wallet. **Deployed on
-Base Sepolia and Arc testnet** on 2026-12-19, at
-`0x2404898Ca32b6c05EB3F0f33cA6a034F69661099` on both, from
-`3630cd648b3997e4dd52773f757c4cb44c30619f`
-([`DEPLOYMENTS.md`](DEPLOYMENTS.md)); not on Sepolia yet.
-`script/Deploy.s.sol` deploys it where the wallet is, on Sepolia, Base
-Sepolia and Arc testnet (`0x0077777d7EBA4688BDeF3E311b846F25870A19B9` on
-each), and records it as `gatewayIntentDecoder`. The CLI's `gateway`
+Base Sepolia, Arc testnet and Arbitrum Sepolia** on 2026-12-19 and on
+Sepolia on 2026-12-22, at
+`0x2404898Ca32b6c05EB3F0f33cA6a034F69661099` on each
+([`DEPLOYMENTS.md`](DEPLOYMENTS.md)).
+`script/Deploy.s.sol` deploys it where the wallet is
+(`0x0077777d7EBA4688BDeF3E311b846F25870A19B9` on each of the four), and records it as `gatewayIntentDecoder`. The CLI's `gateway`
 commands use it ([`AGENT_CONFIG.md`](AGENT_CONFIG.md)); the phone's core
-reads its config from 0.3.17 on and knows the two deployed instances, each
-by its code hash, from 0.3.18 on. Circle's service takes the account's
+reads its config from 0.3.17 on and knows the deployed instances, each
+by its code hash: Base Sepolia's and Arc testnet's from 0.3.18 on, Arbitrum
+Sepolia's from 0.3.20 and Sepolia's from 0.3.24. Circle's service takes the account's
 70-byte signature for an intent the policy registered, and attests exactly
 that intent [V the live transfer from Base Sepolia into Arc testnet of
 2026-12-19: Circle's attestation, the mint and Circle's burn of the

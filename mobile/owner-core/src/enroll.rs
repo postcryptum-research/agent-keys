@@ -393,7 +393,7 @@ mod tests {
 
     #[test]
     fn laptop_pins_travel_checked_and_split_by_what_the_build_knows() {
-        let known = address!("1fCc37F0227046d939cccb04D7Fb89C1774603B4"); // AgentPolicy on Base Sepolia
+        let known = address!("7F6a41092352164d66F0be0D0a5Da7e8df56CD17"); // AgentPolicy on Base Sepolia
         let unknown = address!("05a97329397200dF8795A882da0b5b1aD894EB97");
         let with = |pins: Vec<(Address, &str)>, label: &str| {
             EnrollRequest::new(84532, known, unknown, label, B256::ZERO, 2_000_000_000)

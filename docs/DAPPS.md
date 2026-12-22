@@ -1384,10 +1384,10 @@ the last three after it:
   phone. With
   [#531](https://github.com/postcryptum-research/agent-keys/pull/531) a
   mandate names its paymasters and the phone shows each and what it may
-  bill [I: from the pull request; not merged].
+  bill.
 - **The paymaster's bill is not counted against the mandate's USDC
-  limits.** Under the deployed policy
-  `0x1fCc37F0227046d939cccb04D7Fb89C1774603B4` a mandate names no
+  limits.** Under the policy of this run,
+  `0x1fCc37F0227046d939cccb04D7Fb89C1774603B4`, a mandate names no
   paymaster, and the policy counts nothing for gas paid through one
   ([`ARCHITECTURE.md`](ARCHITECTURE.md#the-policy-is-the-attack-surface),
   "Not fully met"). The swap's 33012 USDC-units for gas, 0.033 USDC, are in
@@ -1398,10 +1398,10 @@ the last three after it:
   the paymaster bounds what gas can cost the account in USDC: 1 USDC given,
   889305 USDC-units left. Each operation takes its most cost out of it, and
   the unused part comes back as USDC, not as allowance.
-  [#531](https://github.com/postcryptum-research/agent-keys/pull/531), not
-  merged, has the mandate name its paymasters and charges a token
-  paymaster's bill to the token's cap, budget and total. It changes the
-  policy's source, so it reaches this chain with the next redeploy.
+  Since [#531](https://github.com/postcryptum-research/agent-keys/pull/531) a
+  mandate names its paymasters, and a token paymaster's bill is charged to
+  the token's cap, budget and total. The policy deployed here on 2026-12-22,
+  `0x7F6a41092352164d66F0be0D0a5Da7e8df56CD17`, holds it.
 - **Arbitrum charged nothing for the parent chain's data on this run.** On
   Arbitrum a transaction can pay, beside its execution, for its share of
   the data posted to Sepolia, as gas added to its own and shown in the
