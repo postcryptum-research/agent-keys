@@ -136,6 +136,16 @@ next release is prepared, from
   the variable that set the ceiling. A blank `--max-wei` or `--max-payment`
   amount is refused when the server starts; before, it was read as a
   ceiling of 0.
+- `agent-signer`: `x402 fetch` and the MCP tool `pay_x402` pass over an
+  option above its token's `maxPerOp` in the config, naming the cap,
+  before anything is registered, and choose among the rest; with
+  `--max-amount` or `max_amount` too, the smaller bound holds. Before, such
+  an option was not named; where it was the cheapest in the token of the
+  first option the account could pay, it was taken and refused on chain at
+  registration, and an option in another token that fitted was never tried
+  (an external conformance check of the x402 client, C2). The config's
+  figure only narrows the choice: an option a higher cap on chain would
+  take is passed over.
 
 ## 0.1.0-pre.4, 2026-12-18
 
