@@ -302,6 +302,13 @@ interrupt it, so an endpoint that accepts and never answers would otherwise stop
 timeout the tool returns the error, and the server answers the next request.
 `a_silent_rpc_or_bundler_ends_in_an_error_not_a_hang` holds it.
 
+A tool that sends an operation and does not see it included, a bundler that timed out or dropped the
+connection among the reasons, returns the command's error: the operation went out and may still be
+included, with its hash and its EntryPoint nonce. No tool takes a nonce, so calling the same tool again
+is a new operation and can do the thing twice: whether the first was included is read first, and a retry
+that cannot run twice is the command's (`op send --nonce`).
+`the_mcp_server_serves_the_agents_tools_and_no_other` holds the error.
+
 ## Tests
 
 `the_mcp_server_serves_the_agents_tools_and_no_other` in

@@ -6504,6 +6504,36 @@ fn calls_with_rules_under_a_mandate() {
     assert!(refused(&again).contains("already used"));
     assert!(spent(300_000_000));
 
+    // a bundler whose answer to the operation never comes: a dropped connection, a gateway's 502
+    // in its place, a drop on the second send after a fee floor. It may have taken the operation,
+    // here it did: the same words, for the operation sent last, and never "not made"
+    let through = |mode: FakeBundler, nonce: Option<&str>| {
+        let mut args = call(&withdraw(0, acct));
+        args.extend(["--bundler".to_string(), fake_bundler_with(chain.url.clone(), chain.addr("entryPoint"), mode)]);
+        args.extend(nonce.iter().flat_map(|n| ["--nonce".to_string(), n.to_string()]));
+        let out = run(&args);
+        let said = String::from_utf8_lossy(&out.stderr).to_string();
+        assert!(!out.status.success(), "{said}");
+        let last = |name: &str| said.lines().filter_map(|l| l.strip_prefix(name)).last().map(|v| v.trim().to_string()).unwrap_or_else(|| panic!("no {name} in {said}"));
+        (last("userOpHash:"), last("nonce:"), said)
+    };
+    for mode in [FakeBundler::TakesAndDrops, FakeBundler::TakesAnd502, FakeBundler::FeeFloorAndDrops] {
+        let (hash, nonce, said) = through(mode, None);
+        assert_eq!(said.contains("repricing and signing once more"), mode == FakeBundler::FeeFloorAndDrops, "{said}");
+        let error = &said[said.find("Error: ").unwrap_or_else(|| panic!("{said}"))..];
+        assert!(error.contains(&format!("operation {hash} (EntryPoint nonce {nonce}) went out and was not seen included: it may still be included")), "{said}");
+        assert!(error.contains(&format!("A retry passes `--nonce {nonce}`")) && !error.contains("was not made"), "{said}");
+        let mut again = call(&withdraw(0, acct));
+        again.extend(["--nonce".to_string(), nonce]);
+        assert!(refused(&again).contains("already used"), "the bundler had taken it");
+    }
+    // the bundler's own answer refuses it: not made, and the nonce is free
+    let (_, nonce, said) = through(FakeBundler::Refuses, None);
+    assert!(said.contains("the call was not made") && said.contains("the operation is refused") && !said.contains("may still be included"), "{said}");
+    let mut again = call(&withdraw(0, acct));
+    again.extend(["--nonce".to_string(), nonce]);
+    called(&again);
+
     // revoking takes the pool's allowance back with the mandate
     assert!(allowance().is_zero());
     chain.ok(&["permission", "revoke", "--agent", &cfg, "--id", "0x72756c65"]);
@@ -7452,6 +7482,14 @@ enum FakeBundler {
     /// answers the question whether it was included. It estimates a
     /// placeholder of any length, as under a period.
     SilentReceipt,
+    /// Takes an operation, delivers it, and drops the connection with no answer.
+    TakesAndDrops,
+    /// The same behind a gateway, which answers for it with HTTP 502 and no JSON.
+    TakesAnd502,
+    /// `FeeFloor`, and `TakesAndDrops` for the repriced resend.
+    FeeFloorAndDrops,
+    /// Refuses every operation, by a JSON-RPC error.
+    Refuses,
     /// Broken (issue #150): a gas limit wider than 128 bits.
     Oversized,
     /// Broken: includes the operation, then reports its gas used wider than
@@ -7518,7 +7556,7 @@ fn fake_bundler_with(chain_url: String, entry_point: String, mode: FakeBundler) 
                     };
                     let priority = base / 4 + 1;
                     match mode {
-                        FakeBundler::FeeFloor | FakeBundler::OverpricedFloor | FakeBundler::HighFeeFloor => {
+                        FakeBundler::FeeFloor | FakeBundler::FeeFloorAndDrops | FakeBundler::OverpricedFloor | FakeBundler::HighFeeFloor => {
                             Err("unsupported method pimlico_getUserOperationGasPrice".into())
                         }
                         FakeBundler::Overpriced => Ok(json!({"standard": tier(10u128.pow(27), 10u128.pow(27))})),
@@ -7545,7 +7583,16 @@ fn fake_bundler_with(chain_url: String, entry_point: String, mode: FakeBundler) 
                     let measures = mode == FakeBundler::MeasuresPlaceholder;
                     #[cfg(not(feature = "hybrid-experimental"))]
                     let measures = false;
-                    if !measures && !matches!(mode, FakeBundler::Holds | FakeBundler::SilentReceipt) && sig_len != 64 && sig_len != 65 {
+                    let any_length = matches!(
+                        mode,
+                        FakeBundler::Holds
+                            | FakeBundler::SilentReceipt
+                            | FakeBundler::TakesAndDrops
+                            | FakeBundler::TakesAnd502
+                            | FakeBundler::FeeFloorAndDrops
+                            | FakeBundler::Refuses
+                    );
+                    if !measures && !any_length && sig_len != 64 && sig_len != 65 {
                         Err(format!("estimate expects a 64- or 65-byte placeholder signature, got {sig_len} bytes"))
                     } else {
                         // what the CLI sets for a deployed account and Pimlico's
@@ -7571,8 +7618,10 @@ fn fake_bundler_with(chain_url: String, entry_point: String, mode: FakeBundler) 
                     }
                 }
                 "eth_sendUserOperation"
-                    if matches!(mode, FakeBundler::FeeFloor | FakeBundler::OverpricedFloor | FakeBundler::HighFeeFloor)
-                        && !refused_once =>
+                    if matches!(
+                        mode,
+                        FakeBundler::FeeFloor | FakeBundler::FeeFloorAndDrops | FakeBundler::OverpricedFloor | FakeBundler::HighFeeFloor
+                    ) && !refused_once =>
                 {
                     refused_once = true;
                     let sent = |k: &str| {
@@ -7586,12 +7635,13 @@ fn fake_bundler_with(chain_url: String, entry_point: String, mode: FakeBundler) 
                         "error code -32602: maxPriorityFeePerGas must be at least {} (current maxPriorityFeePerGas: {current}) - \
                          use pimlico_getUserOperationGasPrice to get the current gas price",
                         match mode {
-                            FakeBundler::FeeFloor => current + 1,
+                            FakeBundler::FeeFloor | FakeBundler::FeeFloorAndDrops => current + 1,
                             FakeBundler::HighFeeFloor => sent("maxFeePerGas") * 50 + 1,
                             _ => 10u128.pow(27),
                         }
                     ))
                 }
+                "eth_sendUserOperation" if mode == FakeBundler::Refuses => Err("the operation is refused".into()),
                 "eth_sendUserOperation" => 'sent: {
                     let op = &req["params"][0];
                     let hex_bytes = |k: &str| -> Vec<u8> {
@@ -7673,6 +7723,17 @@ fn fake_bundler_with(chain_url: String, entry_point: String, mode: FakeBundler) 
                 "eth_getUserOperationReceipt" => Ok(receipts.get(req["params"][0].as_str().unwrap()).cloned().unwrap_or(Value::Null)),
                 m => Err(format!("unsupported method {m}")),
             };
+            // the operation is delivered, and the bundler's answer does not reach the client
+            if req["method"] == "eth_sendUserOperation" && result.is_ok() {
+                match mode {
+                    FakeBundler::TakesAndDrops | FakeBundler::FeeFloorAndDrops => continue,
+                    FakeBundler::TakesAnd502 => {
+                        write!(stream, "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 11\r\nConnection: close\r\n\r\nBad Gateway").unwrap();
+                        continue;
+                    }
+                    _ => {}
+                }
+            }
             let reply = match result {
                 Ok(r) => json!({"jsonrpc": "2.0", "id": req["id"], "result": r}),
                 Err(e) => json!({"jsonrpc": "2.0", "id": req["id"], "error": {"code": -32500, "message": e}}),
@@ -9546,6 +9607,18 @@ fn the_mcp_server_serves_the_agents_tools_and_no_other() {
     // the mandate's refusal is the tool's error: a transfer to an outsider
     let refused = mcp.fails("send_call", json!({"target": "0x000000000000000000000000000000000000dEaD", "value": "1"}));
     assert!(refused.contains("EntryPoint rejected the operation") && refused.contains("3e4983f6"), "{refused}");
+
+    // a bundler that takes the operation and drops the connection: the tool's error says that it
+    // may still be included, here it was, and the bundler's address does not reach the client
+    let dropping = fake_bundler_with(chain.url.clone(), chain.addr("entryPoint"), FakeBundler::TakesAndDrops);
+    let env = chain.dir.join("dropping.env");
+    std::fs::write(&env, format!("RPC_URL={}\nBUNDLER_URL={dropping}\n", chain.url)).unwrap();
+    let before = chain.counter();
+    let mut through = Mcp::start_with(&chain, &cfg, Some(&env), &[], &[]);
+    through.init();
+    let open = through.fails("send_call", json!({"target": counter, "data": INCREMENT}));
+    assert!(open.contains("went out and was not seen included: it may still be included") && !open.contains(&dropping), "{open}");
+    assert_eq!(chain.counter(), before + U256::from(1));
 
     // the server's refusals, before anything is signed: a value above --max-wei, a
     // root-shaped argument, a path, a URL that is not of the web
@@ -11525,6 +11598,12 @@ fn gateway_transfers_under_a_mandate() {
     let b = done(&["gateway", "balance", "--agent", &cfg, "--api", &api].map(String::from));
     assert_eq!(b["balances"][0]["inTheWallet"], "5000000");
     assert_eq!(b["balances"][0]["circle"]["balances"][0]["domain"], json!(26));
+    // the same, once for the routes' one token, where the owner allows the agent no deposits
+    let routes = serde_json::from_str::<Value>(&std::fs::read_to_string(&no_deposits).unwrap()).unwrap()["policy"]["venues"][0]["routes"].clone();
+    assert!(routes.as_array().unwrap().len() == 2 && routes[0]["sourceToken"] == routes[1]["sourceToken"], "{routes}");
+    let read = done(&["gateway", "balance", "--agent", &no_deposits, "--api", &api].map(String::from));
+    assert_eq!(read["balances"], b["balances"]);
+    assert_eq!(read["balances"].as_array().unwrap().len(), 1, "{read}");
 
     // a hostile API: an attestation of another recipient, or another amount, or a set, is
     // refused before a mint; the transfer stays charged, as a registered order does
@@ -11598,12 +11677,6 @@ fn the_phone_reads_a_gateway_config_as_the_decoder_does() {
     )
     .unwrap();
     let deploy = |name: &str, args: Vec<u8>| {
-    // the same, once for the routes' one token, where the owner allows the agent no deposits
-    let routes = serde_json::from_str::<Value>(&std::fs::read_to_string(&no_deposits).unwrap()).unwrap()["policy"]["venues"][0]["routes"].clone();
-    assert!(routes.as_array().unwrap().len() == 2 && routes[0]["sourceToken"] == routes[1]["sourceToken"], "{routes}");
-    let read = done(&["gateway", "balance", "--agent", &no_deposits, "--api", &api].map(String::from));
-    assert_eq!(read["balances"], b["balances"]);
-    assert_eq!(read["balances"].as_array().unwrap().len(), 1, "{read}");
         let mut code = hex::decode(fixture[name].as_str().unwrap().trim_start_matches("0x")).unwrap();
         code.extend(args);
         chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string()

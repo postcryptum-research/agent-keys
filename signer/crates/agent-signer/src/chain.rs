@@ -3817,7 +3817,7 @@ impl Session {
 
         if let Some(bundler) = &self.bundler {
             eprintln!("userOpHash:     {user_op_hash}");
-            let sent = match bundler.send(&op).await {
+            let sent = match bundler.send(&op, user_op_hash).await {
                 Ok(hash) => hash,
                 Err(e) => match Bundler::fee_floor(&e) {
                     // The bundler's floor moved under us (or it publishes no
@@ -3851,7 +3851,7 @@ impl Session {
                         user_op_hash = self.user_op_hash_checked(&ep, &op).await?;
                         op.signature = frame(&self.sign_op(signer.as_ref(), &op, user_op_hash, sign_as)?, Some(user_op_hash))?;
                         eprintln!("userOpHash:     {user_op_hash}");
-                        bundler.send(&op).await?
+                        bundler.send(&op, user_op_hash).await?
                     }
                     None => return Err(e),
                 },
@@ -4013,10 +4013,10 @@ pub struct Included {
     pub gas_used: u64,
 }
 
-/// An operation that went out, taken by a bundler or sent in `handleOps`,
-/// whose inclusion was not seen: it may still be included. Set as the
-/// context of the error, so that a command can tell it from a failure
-/// before anything left this machine (`order::not_made`).
+/// An operation that went out, taken by a bundler, given to one that did not
+/// answer, or sent in `handleOps`, whose inclusion was not seen: it may still
+/// be included. Set as the context of the error, so that a command can tell
+/// it from a failure before anything left this machine (`order::not_made`).
 #[derive(Debug, Clone, Copy)]
 pub struct MayBeIncluded {
     pub user_op_hash: B256,
