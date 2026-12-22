@@ -66,8 +66,8 @@ import {Vm} from "forge-std/Vm.sol";
 /// `.github/workflows/kontrol.yml` also breaks each rule alone, in a copy of
 /// the policy, and requires its proof to fail. Timings are in
 /// docs/FUZZING.md. Kontrol sends anonymous usage data unless
-/// `KPROFILE_TELEMETRY_DISABLED=true` is set. Halmos 0.1.13 cannot run this
-/// codebase: its symbolic EVM has no MCOPY, which our bytecode needs.
+/// `KPROFILE_TELEMETRY_DISABLED=true` is set. Halmos checks the same proofs
+/// in about a minute, in a symbolic EVM of its own: `scripts/halmos.py`.
 ///
 /// SCOPE. The number of legs is fixed (two); a loop over a length the caller
 /// chooses stays with the fuzzing (`PolicyFuzz.t.sol`). The shapes are fixed

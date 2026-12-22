@@ -1,0 +1,39 @@
+name: halmos
+# The proofs that .github/workflows/kontrol.yml runs under Kontrol in hours,
+# under Halmos in minutes, with each rule of the policy broken alone and the
+# payee witnesses (scripts/halmos.py; docs/FUZZING.md, "The same proofs under
+# Halmos"). It runs on every pull request that touches the contracts, beside
+# Kontrol and not instead of it.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - contracts/**
+      - scripts/halmos.py
+      - scripts/halmos-requirements.txt
+      - scripts/kontrol-break.py
+      - .github/actions/foundry/**
+      - .github/workflows/halmos.yml
+permissions:
+  contents: read
+concurrency:
+  group: halmos-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+jobs:
+  prove-and-break:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: ./.github/actions/foundry
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      # Halmos and all it needs, z3 among it, each file held to its SHA-256
+      - name: Halmos, pinned
+        run: python3 -m pip install --quiet --disable-pip-version-check --require-hashes -r scripts/halmos-requirements.txt
+      - name: Every proof passes, and fails with its rule broken
+        run: scripts/halmos.py
