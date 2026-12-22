@@ -6,7 +6,7 @@ experiment's name
 ([`deployments/`](deployments/README.md)) and in none of the project's
 deployments files. On BSC testnet its modules over the chain's own
 post-quantum precompiles were deployed on 2026-12-21, recorded the same
-way; no account uses them yet. No regular build of a command or an app
+way, and an account ran on them on 2026-12-22. No regular build of a command or an app
 installs it: one test build of the CLI does, on a local chain and in that live run
 (["In the CLI"](#in-the-cli-an-agent-with-two-keys)). The experiment's code
 there is in no regular build of the CLI: what such a build keeps of it is
@@ -48,8 +48,8 @@ of an audit (house rules 3 and 9). The contracts here are none of that.
 | `test/BscPqCheck.t.sol`, `test/BscMlDsa65Account.t.sol`, `test/BscPqVectors.sol`, `test/vectors/bsc-openssl/` | the tests with BSC's precompiles: the check's rules with the precompiles stood in, the ML-DSA-65 account test with the check in the verifier's place, and, with `BSC_TESTNET_RPC` set, the check's code run by BSC testnet's own node; a key and a signature of each scheme OpenSSL made |
 | `test/LeanSphincsSigner.sol` | the tests' own signer of the hash-based scheme, run inside the EVM; test code, held to the specification's known answers |
 | `signer/` | **a signer of the hash-based scheme outside the EVM**, in Rust: key generation and signing, held to the same known answers; `test/vectors/leansphincs/` is a key and a signature it made |
-| `script/DeployHybrid.s.sol`, [`deployments/`](deployments/README.md) | **the deployment for a live run on a test network**: the owner's and the recovery's validators over ML-DSA-65 (its verifier deployed from `third_party/eth-act-ml-dsa-fv` as it is), the agent's signer over the hash-based scheme; the record per chain. `script/DeploySlhDsaArc.s.sol`, on Arc only: the check over Arc's SLH-DSA precompile and the three modules over it, added to Arc's record. `script/DeployBscPq.s.sol`, on BSC testnet only: the two checks over BSC's precompiles and the three modules over the ML-DSA-65 one, in a record of its own; deployed there on 2026-12-21. Installed by no regular build of a tool |
-| outside this folder: `signer/crates/agent-signer`, the feature `hybrid-experimental` | **the CLI moves an account to pairs and back, and signs as its owner, its recovery and its agent with two keys**, in a test build: on a local chain, and on Base Sepolia and Arc testnet ([below](#in-the-cli-an-agent-with-two-keys)) |
+| `script/DeployHybrid.s.sol`, [`deployments/`](deployments/README.md) | **the deployment for a live run on a test network**: the owner's and the recovery's validators over ML-DSA-65 (its verifier deployed from `third_party/eth-act-ml-dsa-fv` as it is), the agent's signer over the hash-based scheme; the record per chain. `script/DeploySlhDsaArc.s.sol`, on Arc only: the check over Arc's SLH-DSA precompile and the three modules over it, added to Arc's record. `script/DeployBscPq.s.sol`, on BSC testnet only: the two checks over BSC's precompiles and the three modules over the ML-DSA-65 one, in a record of its own; deployed there on 2026-12-21, and an account ran on them on 2026-12-22. Installed by no regular build of a tool |
+| outside this folder: `signer/crates/agent-signer`, the feature `hybrid-experimental` | **the CLI moves an account to pairs and back, and signs as its owner, its recovery and its agent with two keys**, in a test build: on a local chain, and on Base Sepolia, Arc testnet and BSC testnet ([below](#in-the-cli-an-agent-with-two-keys)) |
 
 ## The mechanism
 
@@ -501,7 +501,7 @@ and eth_call on BSC, 2026-12-21]`.
   `6f48c6e924c8641ef44c38dadcf73b16bea0d6de`. The code on chain is the
   build's, and each deployed check accepts the signature of
   `test/vectors/bsc-openssl` through the chain's precompile and refuses it
-  for another hash `[V 2026-12-21]`. No account uses the modules yet
+  for another hash `[V 2026-12-21]`
   ([`deployments/`](deployments/README.md#bsc-testnet-97-2026-12-21)).
   The modules are recorded under the names the CLI's test build reads for
   an `mldsa65` key, so it can sign for them as it signs for the verifier's:
@@ -510,11 +510,24 @@ and eth_call on BSC, 2026-12-21]`.
   SLH-DSA check: the CLI names its SLH-DSA modules for Arc
   (`hybridSignerSlhDsaArc`), and would neither use nor refuse as a
   mandate's target a signer recorded under another name.
+- **Run live on BSC testnet** on 2026-12-22, with the CLI: an account
+  created as today, its owner, recovery and agent moved to pairs of P-256
+  and ML-DSA-65; then the owner's pair moved the agent's mandate onto the
+  agent's pair, and the agent acted with it. Each of the five ML-DSA-65
+  signatures was checked by the chain's precompile through `BscPqCheck`, at
+  12,811 gas a check; the owner's operation on its pair took 694,328 gas
+  and the agent's 298,046 (operations' gas). The node's call trace leaves
+  calls to precompiles out; its opcode trace shows each check's STATICCALL
+  to `0x0000000000000000000000000000000000000071` answering 1. Sent by the
+  gas wallet's `handleOps`, no bundler; the CLI was a local build, never
+  pushed, of #536 and #544 merged
+  ([`deployments/`](deployments/README.md#the-live-run-on-bsc-testnet-2026-12-22)).
 - **Not on BSC itself.** The experiment is on no mainnet. Deploying it on
   BSC would need Hooke there, and a decision.
-- **Not built:** the CLI's SLH-DSA keys on BSC; a live run of an account
-  on BSC testnet; an SLH-DSA account test through this check (the
-  mechanism is the one Arc's account test runs).
+- **Not built:** the CLI's SLH-DSA keys on BSC; an SLH-DSA account test
+  through this check (the mechanism is the one Arc's account test runs).
+  Not shown: an operation through a public bundler on BSC, so the finding
+  above stays open.
 
 ## What the tests show
 
