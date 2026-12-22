@@ -146,6 +146,14 @@ next release is prepared, from
   (an external conformance check of the x402 client, C2). The config's
   figure only narrows the choice: an option a higher cap on chain would
   take is passed over.
+- `agent-signer`: an answer other than 402 that also carries
+  `PAYMENT-REQUIRED` is named and not paid: `x402 fetch` prints a line
+  saying that the server answered so and also sent `PAYMENT-REQUIRED`,
+  that only a 402 is paid and that nothing was paid, and exits as the
+  status has it; the MCP tool `pay_x402` returns the content with a
+  `note` saying the same. Before, such an answer was printed with its
+  status and the offer went unmentioned; nothing was paid then either
+  (an external conformance check of the x402 client, C5).
 
 ## 0.1.0-pre.4, 2026-12-18
 
