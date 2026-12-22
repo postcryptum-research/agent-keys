@@ -169,7 +169,9 @@ The server therefore holds this tool tighter than the CLI's `x402 fetch`, whose 
   the connection (DNS rebinding). No proxy from the environment is used, since a proxy would resolve the
   name itself.
 - **No redirect.** A 3xx is returned as the server sent it, with its status, and is not followed, so a
-  public address cannot send the request on to a private one.
+  public address cannot send the request on to a private one, and a payment goes to no server but the
+  one that asked the price. A 3xx answered to the paid request is the tool's error, with `booked`
+  saying what stays booked.
 - **The method and the body widen nothing.** `method` and `data` (#488) shape the request and not where
   it goes: the address is the URL's, checked and pinned as above, for every method, and the body goes to
   that address only. The reach set at start has no notion of method, and none was added: the tool sends
@@ -187,8 +189,10 @@ The server therefore holds this tool tighter than the CLI's `x402 fetch`, whose 
 the user's own machine or network (a local x402 server under test); the timeout, the cap and the refusal
 of redirects stay. A model cannot give it: no tool takes it.
 
-The CLI's `x402 fetch` keeps reaching any address, follows redirects and reads the whole body, since the
-person names its URL; it takes the timeout too (`--timeout`, 120 s by default, since its paid retry waits for the settlement).
+The CLI's `x402 fetch` keeps reaching any address, follows redirects on its first request and reads the
+whole body, since the person names its URL; its paid request follows no redirect, as here
+([`ERC1271.md`](ERC1271.md#x402--registered-authorizations-implemented-since-agentpolicy-v6)). It takes
+the timeout too (`--timeout`, 120 s by default, since its paid retry waits for the settlement).
 
 ## Being found by an agent
 
