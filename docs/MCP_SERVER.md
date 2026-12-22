@@ -211,8 +211,8 @@ each tool.
 | Where | What | Needs |
 |---|---|---|
 | crates.io | `cargo install agent-signer --version <a release's number> --features <backend>` (the number is needed while every published version is a pre-release: without it cargo finds no version), then `agent-signer mcp` | a release of the crate that carries the command (the owner publishes, `scripts/publish-crates.sh`); a Rust toolchain on the user's side |
-| GitHub Releases | the MCP bundle (`.mcpb`) for macOS on Apple silicon ([below](#the-bundle)), with its attestation and `SHA256SUMS` | the release workflow that builds it from a tag (the next step); a Windows bundle waits for a code-signing certificate |
-| the MCP Registry | `io.github.postcryptum-research/agent-keys`: [`packaging/mcp-registry/server.json`](../packaging/mcp-registry/server.json) names the crate (`registryType: "cargo"`) and the `mcp` command with its flags | a published version of the crate whose README shows `mcp-name: io.github.postcryptum-research/agent-keys` (the registry reads crates.io's rendered README to check who owns the crate, so the first version that can be listed is the first one published with that line); then the workflow `mcp-registry`, run by hand with that version and approved by an owner of the organisation ([`RELEASES.md`](RELEASES.md#publishing-the-owners-steps)). **Listed since 2026-12-11 (UTC)**, with the version `0.1.0-pre.3` then and `0.1.0-pre.4` as the latest since 2026-12-18 19:43 UTC `[V the registry's own answer, read on each day]` |
+| GitHub Releases | the MCP bundle (`.mcpb`) for macOS on Apple silicon ([below](#the-bundle)), with its attestation and `SHA256SUMS`, on every release after `v0.1.0-pre.4` | the first such release, whose workflow builds it from the tag ([`RELEASES.md`](RELEASES.md#the-mcp-bundle)); a Windows bundle waits for a code-signing certificate |
+| the MCP Registry | `io.github.postcryptum-research/agent-keys`: [`packaging/mcp-registry/server.json`](../packaging/mcp-registry/server.json) names the crate (`registryType: "cargo"`) and the `mcp` command with its flags; from the first release with a bundle also the bundle (`registryType: "mcpb"`), by its URL and `fileSha256` | a published version of the crate whose README shows `mcp-name: io.github.postcryptum-research/agent-keys` (the registry reads crates.io's rendered README to check who owns the crate, so the first version that can be listed is the first one published with that line); then the workflow `mcp-registry`, run by hand with that version and approved by an owner of the organisation ([`RELEASES.md`](RELEASES.md#publishing-the-owners-steps)). **Listed since 2026-12-11 (UTC)**, with the version `0.1.0-pre.3` then and `0.1.0-pre.4` as the latest since 2026-12-18 19:43 UTC `[V the registry's own answer, read on each day]` |
 | npm | `@agent-keys/mcp`, so that `npx @agent-keys/mcp` starts it | not in this step: the binary differs by backend and platform and links system libraries (the TPM backend), so the matrix is the upkeep. When a framework asks for `npx`: per-platform packages carrying the binaries, never a download at install |
 
 `[V]` [the registry's package types](https://github.com/modelcontextprotocol/registry/blob/main/docs/modelcontextprotocol-io/package-types.mdx)
@@ -246,7 +246,7 @@ An MCP bundle (`.mcpb`) is one file that Claude for macOS installs when the user
 review screen `[V https://claude.com/docs/connectors/building/mcpb, read 2026-12-20]`: a zip with a
 manifest and the server's files. `packaging/mcpb/` builds it ([its README](../packaging/mcpb/README.md)),
 and the workflow `mcpb` packs and starts it on every pull request that touches it, `signer/` or
-`mobile/owner-core/`. It is not released yet.
+`mobile/owner-core/`. No release carries it yet: the first after `v0.1.0-pre.4` does.
 
 - **What it holds:** `server/agent-signer`, a `distribution` build (the auditor's condition for any
   build handed to people, issue #35) with the Secure Enclave and YubiKey backends
@@ -274,20 +274,21 @@ and the workflow `mcpb` packs and starts it on every pull request that touches i
   released `mcpb sign` (2.1.2) also writes a file that strict zip readers refuse `[V mcpb issue #278]`.
   So the bundle is not signed with `mcpb sign`: it would add nothing a user or a client can check today.
 
-What makes a released bundle checkable, added by the release workflow (the next step):
+What makes a released bundle checkable:
 
-- a Sigstore build-provenance attestation of the bundle, made by that workflow at the tag, which
-  anyone can check with `gh attestation verify agent-keys-<version>-darwin-arm64.mcpb --repo
-  postcryptum-research/agent-keys`, naming the workflow and the tag with `--signer-workflow` and
-  `--source-ref`;
-- the release made immutable, so that its assets and tag never change after publication
-  (`gh release verify-asset <tag> <file>`) `[V docs.github.com, immutable releases, read 2026-12-20]`;
-- a `SHA256SUMS` file among the release's assets;
-- the bundle's SHA-256 in the MCP Registry entry (`fileSha256`), which a client must check before it
-  installs the file `[V the registry's package-types.mdx, read 2026-12-20]`.
+- **a Sigstore build-provenance attestation**, made by the workflow that built it from the release's
+  tagged commit; `gh attestation verify` checks it;
+- **an immutable release**, whose files and tag never change after publication; `gh release verify-asset`
+  checks a file against it (once the repository's setting is on);
+- **its SHA-256** in the release's `SHA256SUMS` and in the MCP Registry entry (`fileSha256`), which a client
+  must check before it runs the file `[V the registry's package-types.mdx and the schema of 2025-12-11,
+  read 2026-12-22]`.
 
-A bundle from anywhere else, or one the attestation does not name, is not ours. Until then the bundle a
-pull request's run keeps for three days is for review, not for installing.
+The commands, with what each one proves, are in [`RELEASES.md`](RELEASES.md#checking-a-bundle), and so is
+how a release builds and publishes the bundle. The official one is the file on this repository's
+[Releases page](https://github.com/postcryptum-research/agent-keys/releases); a bundle from anywhere else,
+or one the attestation does not hold for, is not ours. The bundle a pull request's run keeps for three
+days is for review, not for installing.
 
 ## Transport
 
@@ -399,9 +400,9 @@ payment sent, no transaction, nothing signed, nothing spent.
 
 ## Not done yet
 
-- **The bundle's release**: the workflow that builds the bundle from a release tag, attests it and
-  attaches it with `SHA256SUMS` to an immutable release, and the registry entry's `mcpb` package
-  ([The bundle](#the-bundle)).
+- **The first release with the bundle**: the workflow is there ([`RELEASES.md`](RELEASES.md#the-mcp-bundle)),
+  and its attesting and publishing jobs run for the first time at that tag; the registry entry gains its
+  `mcpb` package then.
 - **npm**: not in this step (decided in review, below).
 - **A code-signing certificate**: none for now (below); a Windows bundle waits for one.
 - **The trading tools**: the second step, above.

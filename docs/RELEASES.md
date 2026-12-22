@@ -68,11 +68,13 @@ it saves.
   which commit it goes on, in the line ``**The tag** `<tag>` is on `<the commit, all 40
   characters>` ``, and the workflow `release`, on the
   merge to `master`, puts an annotated tag on that commit, pushes it and
-  creates the entry on the repository's
+  drafts the entry on the repository's
   [Releases page](https://github.com/postcryptum-research/agent-keys/releases)
-  from the notes, marked a pre-release for a `-pre.N` tag
-  (`scripts/release-tag.sh`; CI runs its check and its cases,
-  `scripts/release-tag-test.sh`, on every pull request). The script refuses
+  from the notes, marked a pre-release for a `-pre.N` tag; the entry is
+  published with the MCP bundle, after an approval
+  ([below](#from-the-merge-to-the-entry)). `scripts/release-tag.sh` places
+  the tag; CI runs its check and its cases,
+  `scripts/release-tag-test.sh`, on every pull request. The script refuses
   a file not named for a tag, notes that name no commit or a commit the
   merge does not descend from, and two new tags in one merge; a placed tag
   is never moved. A disagreement about a tag is settled as any other, in
@@ -82,8 +84,8 @@ it saves.
   ([`DEPLOYMENTS.md`](DEPLOYMENTS.md)).
 - **What a release is:** the tag; its entry on the Releases page; the table of the parts' numbers; the
   deployments it works against, by the commits `DEPLOYMENTS.md` names; its notes; and its section of the
-  changelog, which says what changed ([below](#the-changelog)). No built binaries yet: the entry
-  carries none. The first will be the MCP bundle ([below](#the-mcp-bundle-to-come)).
+  changelog, which says what changed ([below](#the-changelog)). The one built binary on the entry is
+  the MCP bundle's ([below](#the-mcp-bundle)), from the release after `v0.1.0-pre.4` on.
 - **What a user is told:** that the release was audited internally and not externally, with the report's
   place in `audits/`, and that the project runs on test networks.
 - **Experiments** (`experimental/`) are in the tree and outside what a release claims, and outside a full
@@ -91,22 +93,111 @@ it saves.
   change is, and by the next full audit. An experiment's contracts on a test network are recorded under the
   experiment's name, with the line that no regular build of a tool installs them.
 
-## The MCP bundle (to come)
+## The MCP bundle
 
 The MCP server as one file that Claude for macOS installs ([`MCP_SERVER.md`](MCP_SERVER.md#the-bundle)):
 `agent-keys-<version>-darwin-arm64.mcpb`, for Macs with Apple silicon, holding a `distribution` build of
-`agent-signer` (issue #35). `packaging/mcpb/` packs it and the workflow `mcpb` packs and starts it on
-pull requests, keeping it only as the run's artifact. As a release asset it comes with the workflow
-that builds it from a release tag, planned for the next pre-release:
+`agent-signer` (issue #35). Every release after `v0.1.0-pre.4` carries it; the earlier tags get none. No
+code-signing certificate is used for now (the owner's decision of 2026-12-20 UTC), so there is no Windows
+bundle yet, and the bundle is not signed with `mcpb sign`, which no client can verify today. What makes it
+checkable is on the release's entry, three files that do not change after publication:
 
-- the bundle, built and packed by that workflow from the tag, with a Sigstore build-provenance
-  attestation of it, checked with `gh attestation verify`;
-- `SHA256SUMS` beside it, and the release made immutable, so that neither changes after publication;
-- the bundle's SHA-256 in the release's notes and in the MCP Registry entry (`fileSha256`).
+- the bundle;
+- `<bundle>.sigstore.json`, its build-provenance attestation, signed through Sigstore with the identity of
+  the workflow run that built it, with no key of ours to hold or lose;
+- `SHA256SUMS`, with the bundle's SHA-256, which the MCP Registry entry carries too (`fileSha256`).
 
-No code-signing certificate is used for now (the owner's decision of 2026-12-20 UTC), so no Windows
-bundle yet, and the bundle is not signed with `mcpb sign`, which no client can verify today
-([`MCP_SERVER.md`](MCP_SERVER.md#the-bundle)).
+### From the merge to the entry
+
+Merging the release's pull request starts it, and one approval ends it:
+
+| Job | What it does | May write |
+|---|---|---|
+| `tag` (workflow `release`) | places the tag on the commit the notes name and pushes it | `contents` |
+| `draft` | creates the entry from the notes as a **draft**, which only those who can write to the repository see | `contents` |
+| `check` (from here on the workflow `mcpb`, called by `release`) | refuses unless the notes on `master` name the tag's commit, the entry is not published yet, and the environment `release-bundles` exists with its rules | nothing |
+| `bundle` | on `macos-latest`: checks out the tagged commit, builds the binary, packs it (`packaging/mcpb/pack.sh`), starts it from the unpacked bundle (`smoke.sh`), writes `SHA256SUMS` | nothing |
+| `attest` | makes the attestation of the bundle; builds nothing | `id-token`, `attestations` |
+| `publish` | waits for an approval at the environment `release-bundles`; verifies the attestation as a user does, attaches the three files to the draft, compares what GitHub holds with them, and publishes the entry; builds nothing | `contents` |
+
+`release` calls `mcpb` itself, since a tag pushed with a run's own token starts no other run
+`[V https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow,
+read 2026-12-22]`. The steps that decide something are in `scripts/release-entry.sh`, whose cases CI runs
+on every pull request (`scripts/release-entry-test.sh`).
+
+**Approving.** The one who merged started the run and cannot approve it, so the other owner does, within
+30 days `[I from the environment's rule on self-review; no release has run this way yet]`. The attestation exists by then, so the bundle can be checked first: download the run's artifacts
+(`gh run download <run id>`) and verify the bundle as [below](#checking-a-bundle).
+
+**Rehearsing,** with no tag and no release: `gh workflow run mcpb.yml --ref <branch>` builds, packs,
+starts the bundle and writes `SHA256SUMS`, keeps both as the run's artifact for three days, and stops
+before anything is attested or published. Do it on the commit to be tagged before the release's pull
+request is merged: a fault in that commit's build cannot be repaired after the tag is on it.
+
+**If it stops,** the run is red, the tag stays where it is and the entry stays a draft. Do not publish the
+draft by hand: an immutable release takes no file afterwards.
+
+- A failure that passes (a runner, a network) or a missing environment, now created: `gh run rerun <run
+  id> --failed`. The failed jobs only: run again, `tag` finds the tag placed and has nothing to do, and
+  the jobs after it are skipped.
+- A fault in the workflow or in `scripts/release-entry.sh`: fix it on `master` by a pull request, then,
+  from `master`, `gh workflow run mcpb.yml -f tag=v<version>`. It builds from the same tagged commit, and
+  makes the draft if the run stopped before it.
+- A fault in the tagged commit itself (its build, its `packaging/mcpb/`): the tag does not move, so this
+  release has no bundle. The owner decides whether to publish the draft without one (`gh release edit
+  v<version> --draft=false`), with a line in the notes that says so; the next release carries it.
+
+### Once, by an admin
+
+Before the first release with a bundle. Both are repository settings, which no workflow can make:
+
+1. **The environment `release-bundles`.** It must exist before the run: GitHub creates a missing
+   environment on its first use, with no rule, and the job would publish without waiting for anyone `[V
+   https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments,
+   read 2026-12-22]`. So `check` reads its rules first, and refuses while it is missing, has no required
+   reviewer, lets one approve their own run, or deploys from anything but `master`. Settings, Environments,
+   New environment, the name `release-bundles`, Configure environment; then:
+   - tick **Required reviewers** and add the organisation's owners; tick **Prevent self-review**; untick
+     **Allow administrators to bypass configured protection rules** (`check` does not ask for this one);
+     Save protection rules;
+   - under **Deployment branches and tags** choose **Selected branches and tags**, **Add deployment branch
+     or tag rule**, the ref type **Branch**, the name `master`, Add rule. No other rule: a run from another
+     branch uses that branch's copy of the workflow;
+   - no secret: nothing here uses one.
+2. **Immutable releases.** Settings, General, the section Releases, **Enable release immutability**. It
+   holds for the releases published from then on: their files and tag can no longer change, their notes can
+   `[V https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases, read
+   2026-12-22]`. While it is off, a release is published all the same and the run ends with a warning.
+
+### Checking a bundle
+
+With the bundle and `SHA256SUMS` downloaded from the release's entry:
+
+```sh
+shasum -a 256 -c SHA256SUMS
+gh attestation verify agent-keys-<version>-darwin-arm64.mcpb --repo postcryptum-research/agent-keys \
+  --signer-workflow postcryptum-research/agent-keys/.github/workflows/mcpb.yml \
+  --source-ref refs/heads/master --deny-self-hosted-runners
+gh release verify-asset v<version> agent-keys-<version>-darwin-arm64.mcpb --repo postcryptum-research/agent-keys
+```
+
+- The first says that the file arrived whole, and no more: whoever could replace the bundle could replace
+  `SHA256SUMS`.
+- The second says that this repository's workflow `mcpb`, as it is on `master`, built this very file on a
+  GitHub runner. The commit the attestation names is the one the workflow itself was read from, on
+  `master` after the merge, and not the tagged commit, which the workflow checks out. With `--bundle
+  <bundle>.sigstore.json` it reads the attestation from that file instead of GitHub's API.
+- The third, on an immutable release, says that the file is the one published under that tag. The notes
+  name the tag's commit, and the bundle names it too, in its manifest (`unzip -p <bundle> manifest.json`,
+  the `documentation` link): `pack.sh` writes there the commit the binary was built from, and refuses one
+  that is not the checkout's.
+
+**The binary inside says `0.1.0`, the bundle `0.1.0-pre.N`.** The tree's version is `0.1.0` in development
+(house rule 9), and the bundle's binary is built from the tagged tree as it is: `agent-signer --version`
+prints `0.1.0` and the tagged commit, which says exactly what it is. `publish-crates` writes the release's
+number into copies of the crates and records the commit in each. Written into the checkout, the number
+would make the build one "with uncommitted changes", which `pack.sh` refuses, and dropping that refusal
+would lose what ties the binary to its commit.
 
 ## The changelog
 
@@ -237,7 +328,8 @@ publication does.
    A pointer is published again only when its text changes: `agent-signer` `0.0.2`, whose install line
    names `--version` (no published version of the crate is picked by `cargo install` without it), was
    published on 2026-12-13 (UTC); `hw-signer` names no install line and stays at `0.0.1`.
-3. **The MCP Registry**, after the crates of that version are on crates.io. The environment `mcp-registry`
+3. **The MCP Registry**, after the crates of that version are on crates.io and the release's entry is
+   published with its bundle. The environment `mcp-registry`
    has to exist with two rules before the workflow is ever run (GitHub creates a missing environment with
    no rule), and exists since 2026-12-10 (#413): required reviewers (the organisation's owners, who cannot
    approve their own run), and "Deployment branches" limited to `master`. The second matters because a workflow can be started by hand
@@ -246,8 +338,15 @@ publication does.
    by mistake. Then run the workflow
    `mcp-registry` by hand with the version (`gh workflow run mcp-registry.yml -f version=<version>`) and
    approve it. It refuses unless crates.io serves that version of `agent-signer` with the entry's name in
-   its README, and then publishes `packaging/mcp-registry/server.json` under
-   `io.github.postcryptum-research/agent-keys`, signed in with the run's own identity. `agent-signer`
+   its README and the release `v<version>` is published. `packaging/mcp-registry/check.sh <version>` writes
+   the entry, `packaging/mcp-registry/server.json`: the crate, and beside it the release's bundle, a package
+   of the registry's type `mcpb`, with the file's URL on the Releases page and its `fileSha256` from
+   `SHA256SUMS`, held to the file GitHub serves; for a release with no bundle, the crate alone. The registry
+   itself does not check that hash, and a client must before it runs the file `[V the registry's
+   package-types.mdx and the schema of 2025-12-11, read 2026-12-22]`. The workflow then publishes it under
+   `io.github.postcryptum-research/agent-keys`, signed in with the run's own identity. The committed file is
+   the last entry published, the crate `0.1.0-pre.4` alone until the first release with a bundle; the pull
+   request that records a release's publication brings it up, with the same command. `agent-signer`
    `0.1.0-pre.3` is the first published version that carries the name in its README, and the registry
    lists the server with it since 2026-12-11 (UTC); with `0.1.0-pre.4` as its latest version since
    2026-12-18, 19:43 UTC.
