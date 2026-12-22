@@ -523,6 +523,10 @@ contract Deploy is Script {
         if (addr.code.length == 0) return address(0);
     }
 
+    /// @dev What this run has deployed so far, in its own simulation: the
+    /// chain does not have it until the run is broadcast (`estimateRequest`).
+    address[] internal deployedHere;
+
     function _deploy(string memory name, bytes memory creationCode) internal returns (address addr) {
         addr = vm.computeCreate2Address(bytes32(SALT), keccak256(creationCode));
         if (addr.code.length > 0) {
@@ -539,6 +543,7 @@ contract Deploy is Script {
         uint256 limit = gasLimitFor(name, chainGas(msg.sender, data), vm.isContext(VmSafe.ForgeContext.ScriptBroadcast));
         (bool ok, bytes memory ret) = limit == 0 ? CREATE2_DEPLOYER.call(data) : CREATE2_DEPLOYER.call{gas: limit}(data);
         require(ok && ret.length == 20 && address(bytes20(ret)) == addr, "create2 failed");
+        deployedHere.push(addr);
         console.log(name, "deployed at", addr);
         if (limit != 0) console.log("  gas limit from the chain's estimate:", limit);
     }
@@ -563,20 +568,42 @@ contract Deploy is Script {
     /// @dev The chain's `eth_estimateGas` for a call, 30% added (forge's own
     /// default margin); 0 when there is no RPC or it gives no estimate.
     function chainGas(address from, bytes memory data) public returns (uint256) {
-        string memory params = string.concat(
+        try vm.rpc("eth_estimateGas", estimateRequest(from, data)) returns (bytes memory r) {
+            return withMargin(quantity(r));
+        } catch {
+            return 0;
+        }
+    }
+
+    /// @dev What `eth_estimateGas` is asked: the call to the CREATE2 deployer,
+    /// on the latest block with the code of what this run has deployed so far
+    /// set at its address (a state override). The estimates are taken before
+    /// anything is sent, and `AgentPolicy`'s constructor refuses a part
+    /// without code, so without the override the chain answers "reverted".
+    /// @param from The deployer.
+    /// @param data The salt and the creation code.
+    /// @return request The JSON-RPC parameters.
+    function estimateRequest(address from, bytes memory data) public view returns (string memory request) {
+        request = string.concat(
             '[{"from":"',
             vm.toString(from),
             '","to":"',
             vm.toString(CREATE2_DEPLOYER),
             '","data":"',
             vm.toString(data),
-            '"}]'
+            '"}'
         );
-        try vm.rpc("eth_estimateGas", params) returns (bytes memory r) {
-            return withMargin(quantity(r));
-        } catch {
-            return 0;
+        for (uint256 i; i < deployedHere.length; i++) {
+            request = string.concat(
+                request,
+                i == 0 ? ',"latest",{"' : ',"',
+                vm.toString(deployedHere[i]),
+                '":{"code":"',
+                vm.toString(deployedHere[i].code),
+                '"}'
+            );
         }
+        request = string.concat(request, deployedHere.length == 0 ? "]" : "}]");
     }
 
     /// @dev A JSON-RPC quantity as `vm.rpc` returns it (big-endian bytes);

@@ -20,6 +20,13 @@ import {GatewayIntentDecoder} from "../src/venues/GatewayIntentDecoder.sol";
 import {ConduitStandIn} from "./SeaportTrading.t.sol";
 import {GatewayWalletStandIn} from "./GatewayIntentDecoder.t.sol";
 
+/// @dev The script, one deployment at a time.
+contract DeployInSteps is Deploy {
+    function deploy(string memory name, bytes memory creationCode) external returns (address) {
+        return _deploy(name, creationCode);
+    }
+}
+
 contract DeployScriptTest is Test {
     Deploy internal script = new Deploy();
 
@@ -282,6 +289,53 @@ contract DeployScriptTest is Test {
     /// there is no estimate and forge sizes the transaction as before.
     function test_noRpcMeansNoEstimate() public {
         assertEq(script.chainGas(address(this), hex"00"), 0);
+    }
+
+    /// @dev The estimates are asked before anything is sent, and
+    /// `AgentPolicy`'s constructor refuses a part without code: the request
+    /// carries the code of what the run deployed before it, and that is all
+    /// the deployment lacks on the chain as it is.
+    function test_theEstimateIsAskedWithWhatTheRunDeployedBefore() public {
+        DeployInSteps steps = new DeployInSteps();
+        address nonceAssert = address(new SafeNonceAssert());
+        address create2 = 0x4e59b44847b379578588920cA78FbF26c0B4956C;
+        // nothing deployed before it: the call alone
+        assertEq(
+            steps.estimateRequest(address(this), hex"0102"),
+            string.concat(
+                '[{"from":"',
+                vm.toString(address(this)),
+                '","to":"0x4e59b44847b379578588920cA78FbF26c0B4956C","data":"0x0102"}]'
+            )
+        );
+
+        uint256 chain = vm.snapshotState();
+        address install = steps.deploy("PolicyInstall", type(PolicyInstall).creationCode);
+        address views = steps.deploy("PolicyViews", type(PolicyViews).creationCode);
+        address records = steps.deploy("PolicyRecords", type(PolicyRecords).creationCode);
+        bytes memory data = abi.encodePacked(bytes32(0), steps.policyCreationCode(nonceAssert, install, views, records));
+        string memory request = steps.estimateRequest(address(this), data);
+
+        // the chain as the node has it, before the broadcast: refused, as every node answered
+        vm.revertToState(chain);
+        assertEq(install.code.length, 0);
+        (bool ok,) = create2.call(data);
+        assertFalse(ok);
+
+        // with what the request carries, and nothing else, it goes through
+        assertEq(vm.parseJsonBytes(request, "$[0].data"), data);
+        assertEq(vm.parseJsonString(request, "$[1]"), "latest");
+        string[] memory placed = vm.parseJsonKeys(request, "$[2]");
+        assertEq(placed.length, 3);
+        for (uint256 i; i < placed.length; i++) {
+            vm.etch(
+                vm.parseAddress(placed[i]), vm.parseJsonBytes(request, string.concat("$[2]['", placed[i], "'].code"))
+            );
+        }
+        bytes memory ret;
+        (ok, ret) = create2.call(data);
+        assertTrue(ok);
+        assertEq(IAgentPolicy(address(bytes20(ret))).RECORDS(), records);
     }
 
     /// @dev A broadcast goes only with the chain's own figure: without it the
