@@ -11598,6 +11598,12 @@ fn the_phone_reads_a_gateway_config_as_the_decoder_does() {
     )
     .unwrap();
     let deploy = |name: &str, args: Vec<u8>| {
+    // the same, once for the routes' one token, where the owner allows the agent no deposits
+    let routes = serde_json::from_str::<Value>(&std::fs::read_to_string(&no_deposits).unwrap()).unwrap()["policy"]["venues"][0]["routes"].clone();
+    assert!(routes.as_array().unwrap().len() == 2 && routes[0]["sourceToken"] == routes[1]["sourceToken"], "{routes}");
+    let read = done(&["gateway", "balance", "--agent", &no_deposits, "--api", &api].map(String::from));
+    assert_eq!(read["balances"], b["balances"]);
+    assert_eq!(read["balances"].as_array().unwrap().len(), 1, "{read}");
         let mut code = hex::decode(fixture[name].as_str().unwrap().trim_start_matches("0x")).unwrap();
         code.extend(args);
         chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string()
