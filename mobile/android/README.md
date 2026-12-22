@@ -463,7 +463,14 @@ Gateway chains may go to Arbitrum Sepolia (Circle's domain 3). An earlier
 build names nothing on these two chains and refuses what it cannot
 classify.
 
-No run of this build is recorded here yet.
+[V] 0.4.18 with core 0.3.20 on a phone, 2026-12-20: the first run on BNB
+Smart Chain testnet. Over three QR codes it enrolled a key for the account
+there, showed that it holds that key before root was handed to it, and
+approved the swap mandate after its review, which named the policy, the
+router and the decoder "verified in this build", and showed WBNB and BUSD
+by address in raw units and the swap decoder as Uniswap's, which 0.4.19
+corrects (below). The transactions are on
+[`docs/DAPPS.md`](../../docs/DAPPS.md#on-a-chain-the-first-run-on-bnb-smart-chain-testnet-2026-12-20).
 
 ### WBNB and BUSD on BNB Smart Chain testnet (version 0.4.19, core 0.3.21)
 

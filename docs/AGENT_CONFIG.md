@@ -438,6 +438,18 @@ notice:
   mandate's life, is at or over the line: run it from
   a scheduler and have that tell you `[V
   a_review_narrows_a_mandate_to_what_the_agent_did]`.
+- **A window the node's logs reach.** Under a period `permission spent`
+  reads the agent's operations of the current window from the node's logs,
+  back to the window's first block, and a public node may keep only the
+  last hours of them. On BNB Smart Chain testnet a block comes about every
+  0.45 s, so a day's window can begin some 192,000 blocks back, while
+  `https://bsc-testnet-rpc.publicnode.com` served logs about 10,000 blocks
+  back `[V eth_getLogs on 2026-12-20: 9,000 blocks back answered, 12,000
+  "error code 4444: pruned history unavailable"]`: through it a day's
+  window cannot be read after its first hour or so, and an hour's can. The
+  first run there therefore used windows of an hour
+  ([`DAPPS.md`](DAPPS.md#on-a-chain-the-first-run-on-bnb-smart-chain-testnet-2026-12-20)).
+  A node that keeps more history reads any window.
 - **What it goes by, and what it does with an operation it cannot read.**
   Every count `permission spent` prints is the policy's own. The native
   count and the totals need nothing more. A token's count does not say which

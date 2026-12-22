@@ -1074,6 +1074,19 @@ the 18 decimals each answered on 2026-12-20 (core 0.3.21 and later; before,
 their addresses and raw units). The tables are written from
 `contracts/deployments/97.json`.
 
+**First run.** On 2026-12-20 the first account here,
+[`0xB6fB5D2C5645b01192C6B4FF9b7c9173c5D581AE`](https://testnet.bscscan.com/address/0xB6fB5D2C5645b01192C6B4FF9b7c9173c5D581AE),
+was created by its agent's first operation through
+[this project's staker](#this-projects-staker-on-bnb-smart-chain-testnet-staked),
+its root went to a phone's owner key (the Android owner app 0.4.18, core
+0.3.20), and its agent sold 0.001 WBNB for 10.345685218800598081 BUSD at
+PancakeSwap's SmartRouter through the swap decoder below, under a mandate
+the owner approved on the phone:
+[`0xcbca26e0e2e2404b02d7c3128559972bdd7ec924e9caf8d6c45dd81cc701faf2`](https://testnet.bscscan.com/tx/0xcbca26e0e2e2404b02d7c3128559972bdd7ec924e9caf8d6c45dd81cc701faf2).
+Every step, what each of its two mandates allows, and what the run found
+are in
+[`DAPPS.md`](DAPPS.md#on-a-chain-the-first-run-on-bnb-smart-chain-testnet-2026-12-20).
+
 ### This project's contracts
 
 | Contract | Address | What it is |
@@ -1243,9 +1256,11 @@ testnet: the stake is 0.1 tBNB, which a bundler's rule checker counts as
 staked and which is below what ERC-7562 recommends
 ([above](#a-staker-of-this-projects-own-staked)).
 
-**What this does not show.** No account has been created on this chain
-and no operation run; no bundler was asked to accept a first operation
-that names this staker.
+**What this does not show.** No bundler was asked to accept a first
+operation that names this staker. The first account here was created
+through it on 2026-12-20 by the CLI's own `handleOps` from the gas wallet,
+which asks for no stake
+([the first run](#bnb-smart-chain-testnet-chain-97)).
 
 ## Arbitrum Sepolia (chain 421614)
 
