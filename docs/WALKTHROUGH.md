@@ -227,7 +227,7 @@ itself [V `chain.rs`, `send_raw_at`, `estimate_call_gas`]:
 | `verificationGasLimit` | 300,000 for an account that exists, 1,500,000 for a first operation |
 | `callGasLimit` | the node's `eth_estimateGas` of the EntryPoint calling the account with `callData`, plus 30%, at least 150,000. For a first operation, with no account to call yet: each inner call estimated as sent from the account's address, plus 40,000 per call, plus 30%, at least 300,000 |
 | `preVerificationGas` | 100,000 |
-| the two fees | the node's EIP-1559 estimate |
+| the two fees | the node's EIP-1559 estimate, never under the node's `eth_gasPrice`: the tip at least that price less the base fee, the fee cap at least that price ([FAQ](FAQ.md#do-i-need-a-bundler-or-a-gas-wallet)) |
 | paymaster's verification gas, sponsored | 100,000, and 0 for `postOp` |
 
 With a bundler, its own estimate replaces the three gas limits and its

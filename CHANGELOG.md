@@ -91,6 +91,16 @@ next release is prepared, from
   beside a `transfer` or `transferFrom` of it or x402 in it, and shows a
   token without a list as "none — paid to nobody" (core 0.3.19, apps
   0.4.17).
+- `agent-signer`: an operation's fees, and those of every transaction the
+  CLI sends (`account fund`, `account create`, `handleOps` from the gas
+  wallet), are never under the node's own price (`eth_gasPrice`): the tip
+  at least that price less the base fee, the fee cap at least that price.
+  Before, they were alloy's estimate alone, which on a chain whose base fee
+  is 0 and whose last blocks paid no tip, as most of BNB Smart Chain
+  testnet's do, is 1 wei, which such a chain is not seen to mine. Where alloy's
+  estimate reaches the node's price nothing changes; where the node asks
+  more, as Arc testnet's at times does, the tip rises to it, and so does
+  the node's `maxFeePerGas` that bounds a bundler's fees.
 
 ## 0.1.0-pre.4, 2026-12-18
 
