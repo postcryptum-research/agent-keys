@@ -52,7 +52,8 @@ contract AccountIsolation is AgentPermissionTest {
         return _paramsFor(target, max, tokenBudget, list ? LISTED : address(0));
     }
 
-    /// `payee` zero: no list for the token.
+    /// `payee` zero: the list of both `LISTED` and `OUTSIDER`, wider than
+    /// A's. A token the agent transfers is paid to a list (#514).
     function _paramsFor(address target, uint128 max, uint128 tokenBudget, address payee) internal view returns (bytes memory) {
         address[] memory targets = new address[](2);
         bytes4[] memory selectors = new bytes4[](2);
@@ -60,16 +61,16 @@ contract AccountIsolation is AgentPermissionTest {
         (targets[1], selectors[1]) = (address(token), MockToken.transfer.selector);
         AgentPolicy.TokenCap[] memory caps = new AgentPolicy.TokenCap[](1);
         caps[0] = AgentPolicy.TokenCap(address(token), max, tokenBudget, bytes32(0));
-        if (payee == address(0)) return abi.encode(targets, selectors, MAX_VALUE, BUDGET, expiry, caps, uint48(0));
         AgentPolicy.TokenPayees[] memory lists = new AgentPolicy.TokenPayees[](1);
-        address[] memory payees = new address[](1);
+        address[] memory payees = new address[](payee == address(0) ? 2 : 1);
         payees[0] = payee;
+        if (payee == address(0)) (payees[0], payees[1]) = (LISTED, OUTSIDER);
         lists[0] = AgentPolicy.TokenPayees(address(token), payees);
         return abi.encode(targets, selectors, MAX_VALUE, BUDGET, expiry, caps, uint48(0), lists);
     }
 
     /// A: the counter, the token up to TOKEN_MAX, to LISTED only.
-    /// B: its own counter, the token up to 1 ether, to anyone. The same id.
+    /// B: its own counter, the token up to 1 ether, to LISTED and OUTSIDER. The same id.
     function _two() internal {
         a = new OtherAccount(address(entryPoint));
         b = new OtherAccount(address(entryPoint));
@@ -134,15 +135,15 @@ contract AccountIsolation is AgentPermissionTest {
 
     function test_isolation_payeeListsDoNotCross() public {
         _two();
-        // A is held to its list; B has none and A's does not bind it
+        // A is held to its list; B's is wider, and A's does not narrow it
         assertFalse(_admits(a, address(token), _transfer(OUTSIDER, 1)), "A to an address off its list");
         assertTrue(_admits(a, address(token), _transfer(LISTED, 1)), "A to its listed payee");
-        assertTrue(_admits(b, address(token), _transfer(OUTSIDER, 1)), "B to anyone");
+        assertTrue(_admits(b, address(token), _transfer(OUTSIDER, 1)), "B to its own payee");
         assertFalse(policy.payeeAllowed(address(a), ID, address(token), OUTSIDER));
         assertTrue(policy.payeeAllowed(address(a), ID, address(token), LISTED));
         assertTrue(policy.payeeAllowed(address(b), ID, address(token), OUTSIDER));
         assertTrue(policy.tokenLimit(address(a), ID, address(token)).payeesOnly);
-        assertFalse(policy.tokenLimit(address(b), ID, address(token)).payeesOnly);
+        assertTrue(policy.tokenLimit(address(b), ID, address(token)).payeesOnly);
 
         // two accounts that each have a list, of different payees: neither may pay the other's
         OtherAccount c = new OtherAccount(address(entryPoint));

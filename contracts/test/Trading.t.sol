@@ -3,6 +3,7 @@ pragma solidity ^0.8.38;
 
 import {AgentPermissionTest, MockToken, MockUSDC, MockOperators, Counter} from "./AgentPermission.t.sol";
 import {AgentPolicy} from "../src/AgentPolicy.sol";
+import {PayeesFor} from "./PayeesFor.sol";
 import {VenuePin} from "../src/policy/PolicyStorage.sol";
 import {CowSwapDecoder} from "../src/venues/CowSwapDecoder.sol";
 import {IVenueDecoder} from "../src/venues/IVenueDecoder.sol";
@@ -909,7 +910,7 @@ contract TradingTest is AgentPermissionTest {
         caps[1] = AgentPolicy.TokenCap(address(other), 1e6, 5e6, usdc.DOMAIN_SEPARATOR());
         PermissionId id = PermissionId.wrap(0x74776f31); // "two1"
         bytes32 id32 = bytes32(PermissionId.unwrap(id));
-        _install(id, abi.encode(targets, selectors, MAX_VALUE, BUDGET, tradingExpiry, caps, uint48(0)));
+        _install(id, abi.encode(targets, selectors, MAX_VALUE, BUDGET, tradingExpiry, caps, uint48(0), PayeesFor.reachedTo(targets, selectors, caps, PAYEE)));
 
         uint256 before = block.timestamp + 1 hours;
         bytes32 nonce = bytes32(uint256(7));
@@ -1042,7 +1043,7 @@ contract TradingTest is AgentPermissionTest {
                     tradingExpiry,
                     new AgentPolicy.TokenCap[](0),
                     uint48(0),
-                    new AgentPolicy.TokenPayees[](0),
+                    PayeesFor.withIds(new AgentPolicy.TokenPayees[](0), targets, selectors, caps, PayeesFor.testPayees()),
                     DAY,
                     new AgentPolicy.Venue[](0),
                     caps
@@ -1107,10 +1108,11 @@ contract TradingTest is AgentPermissionTest {
         (targets[1], selectors[1]) = (address(counter), Counter.increment.selector);
         AgentPolicy.TokenCap[] memory caps = new AgentPolicy.TokenCap[](1);
         caps[0] = AgentPolicy.TokenCap(address(usdc), 1e6, 1e6, usdc.DOMAIN_SEPARATOR());
-        AgentPolicy.TokenPayees[] memory none = new AgentPolicy.TokenPayees[](0);
+        // x402 pays a listed seller (#514)
+        AgentPolicy.TokenPayees[] memory sellers = PayeesFor.reached(targets, selectors, caps);
         AgentPolicy.Venue[] memory noVenues = new AgentPolicy.Venue[](0);
         _install(
-            TRD_ID, abi.encode(targets, selectors, MAX_VALUE, BUDGET, tradingExpiry, caps, uint48(0), none, DAY, noVenues)
+            TRD_ID, abi.encode(targets, selectors, MAX_VALUE, BUDGET, tradingExpiry, caps, uint48(0), sellers, DAY, noVenues)
         );
 
         uint256 next = (uint256(_today()) + 1) * DAY;
@@ -1154,13 +1156,14 @@ contract TradingTest is AgentPermissionTest {
         (targets[1], selectors[1]) = (address(counter), Counter.increment.selector);
         AgentPolicy.TokenCap[] memory caps = new AgentPolicy.TokenCap[](1);
         caps[0] = AgentPolicy.TokenCap(address(usdc), 1e6, 1e6, usdc.DOMAIN_SEPARATOR());
-        AgentPolicy.TokenPayees[] memory none = new AgentPolicy.TokenPayees[](0);
+        // x402 pays a listed seller (#514)
+        AgentPolicy.TokenPayees[] memory sellers = PayeesFor.reached(targets, selectors, caps);
         AgentPolicy.Venue[] memory noVenues = new AgentPolicy.Venue[](0);
         _install(
-            TRD_ID, abi.encode(targets, selectors, MAX_VALUE, BUDGET, tradingExpiry, caps, uint48(0), none, DAY, noVenues)
+            TRD_ID, abi.encode(targets, selectors, MAX_VALUE, BUDGET, tradingExpiry, caps, uint48(0), sellers, DAY, noVenues)
         );
         PermissionId plain = PermissionId.wrap(0x706c6e31); // "pln1"
-        _install(plain, abi.encode(targets, selectors, MAX_VALUE, BUDGET, tradingExpiry, caps, uint48(0)));
+        _install(plain, abi.encode(targets, selectors, MAX_VALUE, BUDGET, tradingExpiry, caps, uint48(0), sellers));
 
         uint256 next = (uint256(_today()) + 1) * DAY;
         _send(_tradeOp(_today(), address(policy), 0, _authorizeCall(1e6, next, bytes32(uint256(1)))));
@@ -1182,7 +1185,7 @@ contract TradingTest is AgentPermissionTest {
         (targets[1], selectors[1]) = (address(counter), Counter.increment.selector);
         AgentPolicy.TokenCap[] memory caps = new AgentPolicy.TokenCap[](1);
         caps[0] = AgentPolicy.TokenCap(address(usd), USD_MAX, USD_BUDGET, bytes32(0));
-        _install(TRD_ID, abi.encode(targets, selectors, MAX_VALUE, BUDGET, tradingExpiry, caps, uint48(0)));
+        _install(TRD_ID, abi.encode(targets, selectors, MAX_VALUE, BUDGET, tradingExpiry, caps, uint48(0), PayeesFor.reached(targets, selectors, caps)));
         bytes memory pay = abi.encodeWithSelector(bytes4(0xa9059cbb), PAYEE, 200e6);
         _send(_agentOpWith(AGENT, TRD_ID, address(usd), 0, pay));
         vm.warp(block.timestamp + 3 days);

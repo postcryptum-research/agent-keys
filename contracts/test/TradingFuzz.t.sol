@@ -94,7 +94,9 @@ contract FuzzSettlement {
 /// Beside agreement with the model, one rule is held that does not rest on
 /// the model's counters: in no period does more of the token leave than its
 /// budget, counting what the agent transferred in that period and every
-/// order charged to it that the venue filled.
+/// order charged to it that the venue filled. Since #514 the venue's token is
+/// paid to nobody, so the agent's transfers of it are refused and what
+/// leaves is the venue's fills.
 contract TradingFuzzModel is Test {
     address internal constant NONCE_ASSERT = 0xC14AbFF54D40f4DAf665391E0B7079bd53EB8279;
     address internal constant COUNTER = address(0xC0);
@@ -104,6 +106,7 @@ contract TradingFuzzModel is Test {
 
     bytes4 internal constant INCREMENT = 0xd09de08a;
     bytes4 internal constant TRANSFER = 0xa9059cbb;
+    bytes4 internal constant APPROVE = 0x095ea7b3;
 
     bytes32 internal constant ID = bytes32(bytes4(0x74726664)); // "trfd"
     uint128 internal constant MAX_VALUE = 1 ether;
@@ -177,7 +180,9 @@ contract TradingFuzzModel is Test {
         bytes4[] memory selectors = new bytes4[](4);
         (targets[0], selectors[0]) = (COUNTER, INCREMENT);
         (targets[1], selectors[1]) = (COUNTER, bytes4(0));
-        (targets[2], selectors[2]) = (SELL, TRANSFER);
+        // a venue's token is paid to nobody (#514): its approval may stand on the
+        // allow-list, its transfer not, so the agent's transfers of it are refused
+        (targets[2], selectors[2]) = (SELL, APPROVE);
         (targets[3], selectors[3]) = (address(policy), AgentPolicy.orderRegister.selector);
         AgentPolicy.TokenCap[] memory tokens = new AgentPolicy.TokenCap[](1);
         tokens[0] = AgentPolicy.TokenCap(SELL, S_MAX, S_BUDGET, bytes32(0));
@@ -349,6 +354,8 @@ contract TradingFuzzModel is Test {
     /// before.
     function _modelAccepts(Leg[] memory legs, PackedUserOperation memory op, uint256 index) internal returns (bool) {
         if (op.signature.length != 6) return false;
+        // a paymaster the mandate does not name: it names none (#514)
+        if (op.paymasterAndData.length != 0) return false;
         uint256 s = index + 1;
         if (s < seen) return false;
         Tally memory t;
@@ -372,7 +379,8 @@ contract TradingFuzzModel is Test {
                 if (leg.order.validTo > index * PERIOD + PERIOD - 1) return false;
                 amount = leg.order.sellAmount;
             } else {
-                (, amount) = abi.decode(_tail(leg.data), (address, uint256));
+                // a transfer of the venue's token: not on the allow-list (#514)
+                return false;
             }
             // the token's cap is for the whole operation, its budget for the period
             if (!t.touched) {
@@ -421,13 +429,6 @@ contract TradingFuzzModel is Test {
             orders.push(Registered(legs[i].order, digest, s, false));
         }
         return true;
-    }
-
-    function _tail(bytes memory data) internal pure returns (bytes memory out) {
-        out = new bytes(data.length - 4);
-        for (uint256 i; i < out.length; i++) {
-            out[i] = data[i + 4];
-        }
     }
 
     // --- the steps ---

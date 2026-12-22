@@ -19,8 +19,8 @@ budget, one past it), with a share of damaged ones.
 | `testFuzz_model_arbitraryCallDataIsRefused` | bytes that are no `execute` call are never let through |
 | `testFuzz_model_arbitraryExecuteBodyStaysWithinLimits` | an `execute` with arbitrary bytes behind it moves no counter past one operation's limits |
 | `testFuzz_differential_sourceAgainstTheDeployedInstance` | the policy in the source and the runtime code deployed to Base Sepolia on 2026-11-27 agree on every decision, every returned validation word and every view, 40 operations per seed, across uninstall and reinstall; here the operations also go through a Safe, MultiSend batches and x402 registrations. Between operations the account asks for a registered authorization back (`x402Reclaim`), as registered or with one field changed, after time has moved or the token has come to say the nonce was used: both answer alike, and as the rule says on its own (only what is registered, past its `validBefore` and not settled comes back, once, and the token's counter falls by exactly its value) |
-| `testFuzz_differential_mandatesFromTheSeed` | both install or both refuse a mandate built from the seed (it draws from everything install must refuse), and what is then readable of it is the same |
-| `testFuzz_differential_arbitraryCallData`, `…arbitraryInstallData` | the same answer from both for arbitrary bytes |
+| `testFuzz_differential_mandatesFromTheSeed` | both install or both refuse a mandate built from the seed (it draws from everything install must refuse), and what is then readable of it is the same; but for an open payee list, which the source refuses and the instance installs since #514, the one difference held as such |
+| `testFuzz_differential_arbitraryCallData`, `…arbitraryInstallData` | the same answer from both for arbitrary bytes, the open payee list aside as above |
 | `testFuzz_totals_modelAcrossPeriods` | a total over the mandate's life (#470): sixty operations per seed over a few periods; the policy and the model decide and count alike, a total's count never passes the total, and for a total installed with the mandate it is never below what the current period's budget counts, so no charge path misses one of the two |
 | `testFuzz_totals_x402AndReclaims` | the same with x402 registrations among the legs and reclaims in between, now and then after the period turned: a reclaim gives the total back exactly the registration's value. The count of the total stays at or above the period's through reclaims: a reclaim lowers the period's count only when the registration was charged in that period, and the total's by the same value; one charged in an earlier period lowers the total's alone, by what that earlier period added to it and the current period's count never held |
 
@@ -100,6 +100,145 @@ from validation, all eight fail [V 2026-12-01].
   the whole path through them end to end, on examples.
 - A generator finds what it can reach. These reach the limits by aiming at
   them; a rule nobody aimed at may go unvisited.
+
+### No open payee list at install (#514)
+
+`PolicyInstall` refuses a token without a payee list beside a `transfer`
+or `transferFrom` of it on the allow-list, or with x402 in it (a domain
+separator), in every install form; a token without a list where the agent
+names no recipient, `"none"`, installs. `test_payees_anOpenListIsRefusedAtInstall`
+(`AgentPermission.t.sol`) holds the five cases in the seven- and ten-word
+forms, and the differential tests above hold the difference from the
+deployed instance, which installs the open form, as the only one: a
+mandate the instance installs and the source refuses must hold an open
+list (`openListOf` decodes it). Since every token the agent transfers or
+pays x402 in now has a list, the test mandates give them one
+(`contracts/test/PayeesFor.sol`); a venue's token in `TradingFuzz.t.sol`
+is paid to nobody, its transfers off the allow-list and refused, so what
+leaves in a period is the venue's fills. The CLI's test of a mandate
+installed open puts the instances' install code of 2026-12-18 at the
+policy's install address for that one install
+(`policyInstallBefore514Code` in the fixtures). Each rule was broken once,
+alone, on 2026-12-19 (UTC), and tests failed each time [V]:
+
+| The rule, broken | Where | Caught by |
+|---|---|---|
+| a `transfer` or `transferFrom` of a token without a list installed | `PolicyInstall.sol`, `onInstall` | `test_payees_anOpenListIsRefusedAtInstall`, `testFuzz_differential_mandatesFromTheSeed`, `test_probe_headWordCannotDropTheLists` |
+| x402 in a token without a list installed | `PolicyInstall.sol`, `onInstall` | `test_payees_anOpenListIsRefusedAtInstall`, `testFuzz_differential_mandatesFromTheSeed` |
+
+The phone's review against the policy's install now refuses more than the
+policy for one reason only, as before #514
+([below](#the-phones-review-against-the-policys-install)).
+
+### A token id's payee list (#514)
+
+An ERC-6909 id is paid to a list or to nobody, as a token is: its list is
+a `TokenPayees` entry under the id's `idAsset`, `AgentPolicy._chargeId`
+holds the receiver of `transfer` and `transferFrom` and the spender of
+`approve` to it, and `PolicyInstall` refuses an id without one on a
+contract whose `transfer` or `transferFrom` the allow-list names
+(`_idsListed`), and installs the ids before the lists. The contracts'
+tests are `test_ids_aPayeeListBindsTheReceiverAndTheSpender` and
+`test_ids_anOpenIdIsRefusedAtInstall` (`AgentPermission.t.sol`); the test
+mandates that transfer an id give it a list (`PayeesFor.withIds`). The
+CLI's are `an_id_is_paid_to_a_list_or_to_nobody` (local chain) and
+`limits_per_token_id_follow_the_policys_rules`; the phone's,
+`mobile/owner-core/tests/id_payees.rs`. The review against the install
+(below) draws id lists too, and probes each id's list on chain. Each rule
+was broken once, alone, on 2026-12-19 (UTC), and a test failed each time
+[V]:
+
+| The rule, broken | Where | Caught by |
+|---|---|---|
+| an id's list not held at `transfer`, `transferFrom`, `approve` | `AgentPolicy.sol`, `_chargeId` | `test_ids_aPayeeListBindsTheReceiverAndTheSpender` |
+| the receiver's word read with bits above its 160 | `AgentPolicy.sol`, `_chargeId` | `test_ids_aPayeeListBindsTheReceiverAndTheSpender` |
+| an id without a list installed beside its contract's transfer | `PolicyInstall.sol`, `onInstall` | `test_ids_anOpenIdIsRefusedAtInstall` |
+| the ids installed after the lists | `PolicyInstall.sol`, `onInstall` | `test_ids_*`, the id tests of `Totals.t.sol` and `CarryOver.t.sol` |
+| the phone shows an id without a list beside its contract's transfer | `owner-core/src/review.rs` | `an_id_without_a_list_beside_its_contracts_transfer_is_refused` |
+| the phone takes an id's list to a module not known to take it | `owner-core/src/review.rs` | `an_id_list_needs_a_policy_that_takes_it` |
+| the phone reads a list for an id without a limit | `owner-core/src/review.rs` | `a_list_for_an_id_without_a_limit_is_refused` |
+| the CLI takes an id without `payees` | `agent.rs` | `limits_per_token_id_follow_the_policys_rules` |
+| the CLI takes `"none"` beside a transfer of the id's contract | `agent.rs` | `limits_per_token_id_follow_the_policys_rules` |
+| the CLI leaves an id's list out of the install | `agent.rs` | `limits_per_token_id_follow_the_policys_rules` |
+| `permission show` names no id installed open, from the chain | `chain.rs` | `an_id_is_paid_to_a_list_or_to_nobody` |
+| `permission show --installed` names none, from the install | `chain.rs` | `an_id_is_paid_to_a_list_or_to_nobody` |
+
+### A ceiling on the price per gas (#514)
+
+The twenty-two-word form carries `maxFeePerGas`; validation refuses an
+operation offering more (`_pastTheCeiling`), and install refuses a ceiling
+of 0 or past 64 bits, writes it at every install (0 in the shorter
+forms), and refuses a first word that names no form. The contracts' tests
+are `test_gas_*` (`GasPaymaster.t.sol`, through a Kernel account and the
+EntryPoint); the CLI's, `a_mandate_holds_a_ceiling_on_the_price_per_gas`;
+the phone's, `mobile/owner-core/tests/gas.rs`. The review against the
+install (below) puts one mandate in four in the twenty-two-word form,
+from a seed of its own, the ceiling now and then 0 or past 64 bits, and
+probes `maxFeePerGas` on chain. Each rule was broken once, alone, on
+2026-12-20 (UTC), and a test failed each time [V]:
+
+| The rule, broken | Where | Caught by |
+|---|---|---|
+| a price above the ceiling taken | `AgentPolicy.sol`, `_pastTheCeiling` | `test_gas_aPriceAboveTheCeilingIsRefused` |
+| a ceiling of 0 installed | `PolicyInstall.sol`, `_installGas` | `test_gas_installRules` |
+| an earlier installation's ceiling kept by a shorter form | `PolicyInstall.sol`, `onInstall` | `test_gas_installRules` |
+| the twenty-one-word form installed without a total | `PolicyInstall.sol`, `_installTotals` | `test_refusesTheFormWithoutATotal` |
+| a first word that names no form read on | `PolicyInstall.sol`, `onInstall` | `test_gas_aHeadOfNoFormIsRefused` (the data then reverts on a slice past its end, not with `InvalidConfig`) |
+| the phone takes a ceiling to a module not known to hold one | `owner-core/src/review.rs` | `the_ceiling_is_shown_and_goes_to_a_policy_that_holds_it` |
+| the phone reads a ceiling of 0 | `owner-core/src/review.rs` | `what_the_policy_refuses_in_the_form_the_review_refuses` |
+| the phone shows no ceiling row | `owner-core/src/review.rs` | `the_ceiling_is_shown_and_goes_to_a_policy_that_holds_it` |
+| the CLI proposes no ceiling | `chain.rs` | `a_mandate_holds_a_ceiling_on_the_price_per_gas` |
+| the CLI takes an unborn account without a stated ceiling | `chain.rs` | `a_mandate_holds_a_ceiling_on_the_price_per_gas` |
+| the agent's operation offers above the ceiling | `chain.rs` | `a_mandate_holds_a_ceiling_on_the_price_per_gas` |
+| `permission show` names no proposed ceiling | `chain.rs` | `a_mandate_holds_a_ceiling_on_the_price_per_gas` |
+| the CLI takes a ceiling of 0 in the config | `agent.rs` | `a_mandate_holds_a_ceiling_on_the_price_per_gas` |
+
+### The paymasters a mandate names (#514)
+
+The twenty-three-word form names one to four paymasters; validation refuses
+an operation through any other (`_billedByAPaymaster`), and charges one that
+bills a token the operation's most cost at the mandate's price, to the
+token's cap, budget and total. The contracts' tests are `test_paymaster_*`
+and `testFuzz_paymaster_whoPaysIsWhatTheEntryPointReads`
+(`GasPaymaster.t.sol`): a sponsor (`WhitelistPaymaster`) and a token
+paymaster (`TokenPaymasterStandIn`, which takes its bill in validation at
+one unit per gwei) through the EntryPoint, the bill the policy counts equal
+to what the stand-in takes, rounded up alike. The mandates of the other
+tests name none, so their operations through a paymaster are refused now:
+the fuzz models say so, and the differential against the deployed
+instance, which takes any paymaster, sends none. The CLI's are
+`a_token_paymaster_takes_the_gas_in_its_token` and `sponsored_and_bundled`;
+the phone's, `mobile/owner-core/tests/paymasters.rs`. The review against
+the install (below) names paymasters in one twenty-two-word mandate in
+three, from a pool with the account, zero and a token without a limit, and
+probes each on chain. Each rule was broken once, alone, on 2026-12-20
+(UTC), and a test failed each time [V]:
+
+| The rule, broken | Where | Caught by |
+|---|---|---|
+| a paymaster the mandate does not name taken | `AgentPolicy.sol`, `_billedByAPaymaster` | `test_paymaster_aSponsorBillsNothing`, `testFuzz_paymaster_whoPaysIsWhatTheEntryPointReads`, `test_gas_aPaymasterField*`, `testFuzz_gas_whoPaysIsWhatTheEntryPointReads` |
+| a field shorter than its 52 fixed bytes taken for a named one | `AgentPolicy.sol`, `_billedByAPaymaster` | `test_paymaster_aCutFieldOfANamedOneIsRefused` |
+| the bill not charged | `AgentPolicy.sol`, `_billedByAPaymaster` | `test_paymaster_aTokenPaymastersBillIsChargedToItsToken` |
+| the bill past the token's cap per operation taken | `AgentPolicy.sol`, `_billedByAPaymaster` | `test_paymaster_aTokenPaymastersBillIsChargedToItsToken` |
+| the paymaster's two gas limits left out of the cost | `AgentPolicy.sol`, `_billedByAPaymaster` | `test_paymaster_aTokenPaymastersBillIsChargedToItsToken` |
+| the bill rounded down | `AgentPolicy.sol`, `_billedByAPaymaster` | `test_paymaster_aTokenPaymastersBillIsChargedToItsToken` |
+| a paymaster off its token's payee list installed | `PolicyInstall.sol`, `_installPaymaster` | `test_paymaster_installRules` |
+| a token without a limit billed | `PolicyInstall.sol`, `_installPaymaster` | `test_paymaster_installRules` |
+| the account named | `PolicyInstall.sol`, `_installPaymaster` | `test_paymaster_installRules` |
+| a price without a token installed | `PolicyInstall.sol`, `_installPaymaster` | `test_paymaster_installRules` |
+| a paymaster named twice | `PolicyInstall.sol`, `_installPaymaster` | `test_paymaster_installRules` |
+| more than four installed | `PolicyInstall.sol`, `_installPaymasters` | `test_paymaster_installRules` |
+| the phone reads a paymaster off its token's list | `owner-core/src/review.rs` | `what_the_policy_refuses_the_review_refuses` |
+| the phone reads the account as a paymaster | `owner-core/src/review.rs` | `what_the_policy_refuses_the_review_refuses` |
+| the phone reads a price without a token | `owner-core/src/review.rs` | `what_the_policy_refuses_the_review_refuses` |
+| the phone says nothing where none is named | `owner-core/src/review.rs` | `none_named_reads_as_the_account_paying` |
+| the CLI signs an agent's operation through a paymaster not named | `chain.rs` | `a_token_paymaster_takes_the_gas_in_its_token` |
+| the CLI leaves the paymasters out of the install | `chain.rs` | `a_token_paymaster_takes_the_gas_in_its_token` |
+| `permission show` reads no paymaster back | `chain.rs` | `a_token_paymaster_takes_the_gas_in_its_token` |
+
+The phone's refusal of paymasters for a module not known to take them was
+found unreachable by its break (a list goes with a ceiling, which that
+module's check refuses first) and was removed.
 
 ### Carried counts at a rotation (#287)
 
@@ -1224,14 +1363,19 @@ same bytes; Kernel's `installValidations` is not run here.
   data (the fourteen-word form, with the native token's ERC-20 face, the
   review refuses on the local chain, whose gas token is ether and has no
   face; its install is held by `test_face_*` and the CLI's
-  `the_native_face_counts_as_native_value`): a normal run of 400 has 65 mandates shown and installed, 14 of them
-  in the ten-word form, 15 in the eleven-word one and 4 in the
-  twelve-word one, and a run of 2,000 has 342, 41 in the twelve-word form [V
-  the runs of 2026-12-19]; a venue it does not reach, since the local
-  chain has none. Since #514 a token without a payee list beside a
-  transfer of it or x402 in it gets a list seven times in eight, from a
-  seed of its own: the review refuses the open list, and without the
-  steer the share shown and installed fell to 33 of 400. The twelve-word form comes from a seed of its own, one
+  `the_native_face_counts_as_native_value`): a normal run of 400 has 62 mandates shown and installed, 7 of them
+  in the ten-word form, 5 in the eleven-word one, 3 in the twelve-word
+  one, 11 in the twenty-two-word one and 1 in the twenty-three-word one,
+  and a run of 2,000 has 351, 48 in the eleven-word form, 34 in the
+  twelve-word one, 55 in the twenty-two-word one and 12 in the
+  twenty-three-word one [V the runs of 2026-12-20, after the policy's
+  rules of #514]; a venue it does not reach, since the
+  local chain has none. Since #514 a token without a payee list beside a
+  transfer of it or x402 in it, and an id without one beside its
+  contract's transfer or transferFrom, gets a list seven times in eight,
+  from a seed of its own: both sides refuse the open list, and without the
+  steer the share shown and installed fell to 33 of 400. Each id's list
+  is probed on chain under the id's `idAsset`. The twelve-word form comes from a seed of its own, one
   mandate in six: a Safe's transaction, perhaps its batch, and the shape
   judge mostly as pinned, now and then the form without a judge, a judge
   the build does not know, other code, the judge twice, or a shorter form
@@ -1240,20 +1384,20 @@ same bytes; Kernel's `installValidations` is not run here.
   reads the eleven-word form's last word and its array by hand, so one
   such mandate in six is damaged there: the word replaced by another
   array's offset, or the count of limits one more or one less.
-- The review refuses a mandate the policy installs for two reasons only:
+- The review refuses a mandate the policy installs for one reason only:
   bytes the policy decodes although they are not the one encoding of
-  their values, and an open payee list, a token without a list beside a
-  `transfer` or `transferFrom` of it or x402 in it, which the policy still
-  installs for the mandates installed so before #514 and the review
-  refuses since (7 of the 15 such mandates in a run of 400, 24 of 53 in
-  one of 2,000). Any other reason fails the test, so a review that
-  refuses too much is caught as well.
+  their values. An open payee list, a token without a list beside a
+  `transfer` or `transferFrom` of it or x402 in it, both refuse since the
+  policy's install rule of #514; between item 1 of #514 and that rule the
+  policy installed it and the review refused it. Any other reason fails
+  the test, so a review that refuses too much is caught as well.
 - The generator reaches all three outcomes, or the test fails: at least a
   seventh shown and installed, a fifth refused by both, one in a hundred
   installed and not shown. The first floor guards the generator and not
   the rule: every mandate is compared whatever the share. Runs gave 18.8
   to 20.0 percent shown and installed before #514 (75 of 400, 3,990 of
-  20,000) and give 16.3 and 17.1 since (65 of 400, 342 of 2,000), so a
+  20,000) and give 15.5 and 17.6 since the policy's rules of #514 (62 of
+  400, 351 of 2,000; installed and not shown 8 and 31), so a
   floor of a seventh (14.3) leaves room for a seed's luck while a
   generator that stops producing installable mandates still fails.
 

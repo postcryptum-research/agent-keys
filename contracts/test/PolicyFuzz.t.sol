@@ -95,13 +95,13 @@ abstract contract PolicyFuzzBase is Test {
 
     address internal constant COUNTER = address(0xC0);
     address internal constant TOKEN_A = address(0xA1); // limit, payee list {P1, P2}
-    address internal constant TOKEN_B = address(0xB1); // limit, anyone, x402
+    address internal constant TOKEN_B = address(0xB1); // limit, payee list {P1, P3}, x402
     address internal constant VAULT = address(0xD1); // no limit
     address internal constant SAFE = address(0x5AFE);
     address internal constant MULTISEND = address(0x5E4D);
     address internal constant P1 = address(0x1001);
     address internal constant P2 = address(0x1002);
-    address internal constant P3 = address(0x1003); // on no list
+    address internal constant P3 = address(0x1003); // on token B's list only
 
     bytes4 internal constant INCREMENT = 0xd09de08a;
     bytes4 internal constant DEPOSIT = 0xb6b55f25;
@@ -130,6 +130,10 @@ abstract contract PolicyFuzzBase is Test {
 
     FuzzAccount internal account;
     uint256 internal rng;
+    /// Whether operations name a paymaster now and then. The mandate names
+    /// none, so the source refuses them (#514), where the instance of the
+    /// differential tests passes them: there they are left out.
+    bool internal withPaymasters = true;
     /// Approvals carry an amount of 0 (see `PolicyFuzzDifferential.setUp`).
 
     function _next() internal returns (uint256) {
@@ -163,10 +167,14 @@ abstract contract PolicyFuzzBase is Test {
         AgentPolicy.TokenCap[] memory caps = new AgentPolicy.TokenCap[](2);
         caps[0] = AgentPolicy.TokenCap(TOKEN_A, A_MAX, A_BUDGET, A_DOMAIN);
         caps[1] = AgentPolicy.TokenCap(TOKEN_B, B_MAX, B_BUDGET, B_DOMAIN);
-        AgentPolicy.TokenPayees[] memory lists = new AgentPolicy.TokenPayees[](1);
+        // every token the agent transfers or pays x402 in is paid to a list (#514)
+        AgentPolicy.TokenPayees[] memory lists = new AgentPolicy.TokenPayees[](2);
         lists[0].token = TOKEN_A;
         lists[0].payees = new address[](2);
         (lists[0].payees[0], lists[0].payees[1]) = (P1, P2);
+        lists[1].token = TOKEN_B;
+        lists[1].payees = new address[](2);
+        (lists[1].payees[0], lists[1].payees[1]) = (P1, P3);
         bytes memory params = abi.encode(targets, selectors, MAX_VALUE, BUDGET, uint48(2_000_000_000), caps, uint48(0), lists);
         return abi.encodePacked(ID, shaped ? ShapedMandate.shaped(params, address(new SafeShapes())) : params);
     }
@@ -275,7 +283,7 @@ abstract contract PolicyFuzzBase is Test {
         op.accountGasLimits = bytes32((_below(1000) << 128) | _below(1000));
         op.preVerificationGas = _below(1000);
         op.gasFees = bytes32(_below(4) == 0 ? 0.0002 ether : _below(1e12));
-        if (_below(2) == 0) op.paymasterAndData = abi.encodePacked(address(0xFA57), uint256(0));
+        if (_below(2) == 0 && withPaymasters) op.paymasterAndData = abi.encodePacked(address(0xFA57), uint256(0));
     }
 
     function _maxGasCost(PackedUserOperation memory op) internal pure returns (uint256) {
@@ -331,6 +339,8 @@ contract PolicyFuzzModel is PolicyFuzzBase {
     /// moved on, on no it is as before.
     function _modelAccepts(Leg[] memory legs, PackedUserOperation memory op) internal returns (bool) {
         movedSeq++;
+        // a paymaster the mandate does not name: it names none (#514)
+        if (op.paymasterAndData.length != 0) return false;
         uint256 value;
         uint256 open; // allowances granted in the operation and not withdrawn
         uint256 aSpent = tokenSpent[TOKEN_A];
@@ -346,10 +356,9 @@ contract PolicyFuzzModel is PolicyFuzzBase {
             uint256 words = selector == TRANSFER_FROM ? 3 : 2;
             if (leg.data.length < 4 + 32 * words) return false;
             uint256 amount = _word(leg.data, words - 1);
-            if (leg.target == TOKEN_A) {
-                uint256 payee = _word(leg.data, words - 2);
-                if (payee != uint160(P1) && payee != uint160(P2)) return false;
-            }
+            uint256 payee = _word(leg.data, words - 2);
+            if (leg.target == TOKEN_A && payee != uint160(P1) && payee != uint160(P2)) return false;
+            if (leg.target == TOKEN_B && payee != uint160(P1) && payee != uint160(P3)) return false;
             bytes32 key = keccak256(abi.encode(movedSeq, leg.target));
             uint256 cap = leg.target == TOKEN_A ? A_MAX : B_MAX;
             if (amount > cap || _moved[key] + amount > cap) return false;
@@ -492,6 +501,7 @@ contract PolicyFuzzDifferential is PolicyFuzzBase {
         vm.etch(TOKEN_A, nonces);
         vm.etch(TOKEN_B, nonces);
         fresh = new AgentPolicy(NONCE_ASSERT);
+        withPaymasters = false;
         deployed = AgentPolicy(address(0xDE9107ED));
         vm.etch(
             address(deployed),
@@ -772,7 +782,43 @@ contract PolicyFuzzDifferential is PolicyFuzzBase {
     /// (Almost all such bytes fail to decode; the next test builds mandates.)
     function testFuzz_differential_arbitraryInstallData(bytes calldata params) public {
         bytes memory data = abi.encodePacked(OTHER, params);
-        assertEq(_installs(fresh, data), _installs(deployed, data), "one installs what the other refuses");
+        // the source refuses an open payee list, which the deployed instance installs (#514)
+        assertEq(_installs(fresh, data), _installs(deployed, data) && !_openList(data), "one installs what the other refuses");
+    }
+
+    /// Whether install data that decodes holds an open payee list: a token
+    /// with a limit and no list beside its `transfer`, its `transferFrom` or
+    /// x402 in it, which the source refuses since #514 and the deployed
+    /// instance installs. False for data that does not decode.
+    function _openList(bytes memory data) internal view returns (bool) {
+        try this.openListOf(data) returns (bool open) {
+            return open;
+        } catch {
+            return false;
+        }
+    }
+
+    function openListOf(bytes calldata data) external pure returns (bool) {
+        (address[] memory targets, bytes4[] memory selectors,,,, AgentPolicy.TokenCap[] memory caps,) =
+            abi.decode(data[32:], (address[], bytes4[], uint128, uint128, uint48, AgentPolicy.TokenCap[], uint48));
+        AgentPolicy.TokenPayees[] memory lists;
+        if (uint256(bytes32(data[32:64])) == 8 * 32) {
+            (,,,,,,, lists) = abi.decode(
+                data[32:], (address[], bytes4[], uint128, uint128, uint48, AgentPolicy.TokenCap[], uint48, AgentPolicy.TokenPayees[])
+            );
+        }
+        for (uint256 i; i < caps.length; i++) {
+            bool listed;
+            for (uint256 j; j < lists.length; j++) {
+                listed = listed || lists[j].token == caps[i].token;
+            }
+            if (listed) continue;
+            if (caps[i].domainSeparator != 0) return true;
+            for (uint256 j; j < targets.length && j < selectors.length; j++) {
+                if (targets[j] == caps[i].token && (selectors[j] == TRANSFER || selectors[j] == TRANSFER_FROM)) return true;
+            }
+        }
+        return false;
     }
 
     bytes32 internal constant OTHER = bytes32(bytes4(0x6f746872)); // "othr"
@@ -868,9 +914,14 @@ contract PolicyFuzzDifferential is PolicyFuzzBase {
         uint256 installed;
         for (uint256 round; round < 3; round++) {
             uint256 roundSeed = uint256(keccak256(abi.encode(seed, round)));
-            bool ok1 = _installs(fresh, _mandate(fresh, roundSeed));
+            bytes memory data = _mandate(fresh, roundSeed);
+            bool ok1 = _installs(fresh, data);
             bool ok2 = _installs(deployed, _mandate(deployed, roundSeed));
-            assertEq(ok1, ok2, "one installs what the other refuses");
+            // the source refuses an open payee list, which the deployed instance installs (#514)
+            bool open = _openList(data);
+            assertEq(ok1, ok2 && !open, "one installs what the other refuses");
+            // installed by the deployed instance alone: the two ids' epochs part from here
+            if (ok2 && !ok1) break;
             assertEq(_mandateViews(fresh), _mandateViews(deployed), "the installed mandate reads differently");
             if (ok1) {
                 installed++;
@@ -999,6 +1050,8 @@ contract PolicyFuzzTotals is PolicyFuzzBase {
     /// `PolicyFuzzModel`'s rules, with each count of period `p` and each total.
     function _modelAccepts(Leg[] memory legs, PackedUserOperation memory op, uint48 p) internal returns (bool) {
         movedSeq++;
+        // a paymaster the mandate does not name: it names none (#514)
+        if (op.paymasterAndData.length != 0) return false;
         bool fresh = p > period;
         uint256 value;
         uint256 open;
@@ -1016,10 +1069,9 @@ contract PolicyFuzzTotals is PolicyFuzzBase {
             uint256 words = selector == TRANSFER_FROM ? 3 : 2;
             if (leg.data.length < 4 + 32 * words) return false;
             uint256 amount = _word(leg.data, words - 1);
-            if (leg.target == TOKEN_A) {
-                uint256 payee = _word(leg.data, words - 2);
-                if (payee != uint160(P1) && payee != uint160(P2)) return false;
-            }
+            uint256 payee = _word(leg.data, words - 2);
+            if (leg.target == TOKEN_A && payee != uint160(P1) && payee != uint160(P2)) return false;
+            if (leg.target == TOKEN_B && payee != uint160(P1) && payee != uint160(P3)) return false;
             bytes32 key = keccak256(abi.encode(movedSeq, leg.target));
             uint256 cap = leg.target == TOKEN_A ? A_MAX : B_MAX;
             if (amount > cap || _moved[key] + amount > cap) return false;

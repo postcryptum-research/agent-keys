@@ -142,6 +142,15 @@ pub struct Facts {
     /// mandate's life beside its budgets per period (#470). An earlier
     /// instance refuses the form at install.
     pub total_policy_modules: Vec<Address>,
+    /// The policy modules that take a payee list for an ERC-6909 id, under
+    /// its `idAsset`, and refuse an id without one beside its contract's
+    /// `transfer` or `transferFrom` (#514). An earlier instance refuses such
+    /// a list at install.
+    pub id_payee_policy_modules: Vec<Address>,
+    /// The policy modules that take the twenty-two-word form, a ceiling on
+    /// the price per gas (#514). An earlier instance refuses the form at
+    /// install.
+    pub gas_policy_modules: Vec<Address>,
     /// The modules the project has withdrawn, each with the reason its
     /// deployments file gives (#316; #251, decision 2): a policy, a signer,
     /// a validator, a venue decoder or a shape judge found faulty. Nothing
@@ -937,8 +946,16 @@ pub struct MandateTerms {
     /// the new one starts from; in the twenty-one-word form, possibly none.
     pub carry: Option<crate::kernel::Carry>,
     /// In the twenty-one-word form (#470): the totals over the mandate's
-    /// life, one at least; none in the other forms.
+    /// life, one at least; in the twenty-two-word form, possibly none; none
+    /// in the other forms.
     pub totals: crate::kernel::Totals,
+    /// In the twenty-two-word form (#514): the most an operation may offer
+    /// per gas, in wei, never 0; 0 in the other forms, which name none.
+    pub max_fee_per_gas: u64,
+    /// In the twenty-three-word form (#514): the paymasters the mandate
+    /// accepts, `(paymaster, token or zero, price)`, one at least; none in
+    /// the other forms, where an operation through any is refused.
+    pub paymasters: Vec<(Address, Address, u128)>,
 }
 
 /// Where a mandate is being installed: what `mandate_terms` needs to refuse
@@ -1028,20 +1045,36 @@ pub fn mandate_terms(init: &[u8], place: &MandatePlace, name: &dyn Fn(Address) -
     let mut native_face: Option<(Address, u8)> = None;
     let mut carry: Option<crate::kernel::Carry> = None;
     let mut totals = crate::kernel::Totals::default();
+    let mut max_fee_per_gas = 0u64;
+    let mut paymasters: Vec<(Address, Address, u128)> = Vec::new();
     let (targets, selectors, max_value, budget, until, tokens, after, payees) = if head == U256::from(14 * 32)
         || head == U256::from(18 * 32)
         || head == U256::from(21 * 32)
+        || head == U256::from(22 * 32)
+        || head == U256::from(23 * 32)
     {
         // the twelve-word form with the face's two words after its head and,
         // in the eighteen-word form, the predecessor's four after them (#287),
         // and in the twenty-one-word form three more words after those (#470):
         // read as the twelve (the ABI decoders take twelve parameters at most)
-        let with_totals = head == U256::from(21 * 32);
+        // the twenty-one-word form, or the twenty-two-word one with its gas word after it (#514)
+        let with_paymasters = head == U256::from(23 * 32);
+        let with_totals = head == U256::from(21 * 32) || head == U256::from(22 * 32) || with_paymasters;
+        let with_gas = head == U256::from(22 * 32) || with_paymasters;
         let (twelve, face) = if head == U256::from(14 * 32) {
             let (twelve, face) = without_face(init).ok_or("policy parameters in the form for the native face, malformed; refused")?;
             (twelve, Some(face))
         } else {
-            let (twelve, face, predecessor) = without_carry(init, if with_totals { 21 * 32 } else { 18 * 32 })
+            let head_bytes = if with_paymasters {
+                23 * 32
+            } else if with_gas {
+                22 * 32
+            } else if with_totals {
+                21 * 32
+            } else {
+                18 * 32
+            };
+            let (twelve, face, predecessor) = without_carry(init, head_bytes)
                 .ok_or("policy parameters in the form that continues an ended installation, malformed; refused")?;
             // the twenty-one-word form may name no predecessor: its four words zero
             let none = crate::kernel::Carry { policy: Address::ZERO, code_hash: B256::ZERO, id: B256::ZERO, epoch: 0 };
@@ -1061,8 +1094,30 @@ pub fn mandate_terms(init: &[u8], place: &MandatePlace, name: &dyn Fn(Address) -
             let (_, native, token_totals, id_totals) =
                 PolicyInitTotals::abi_decode_params_validate(init).map_err(|e| format!("policy parameters: {e}"))?;
             totals = crate::kernel::Totals { native, tokens: token_totals, ids: id_totals };
+            // the gas price ceiling (#514): a word within 64 bits, not 0, as the policy takes it
+            let gas = if with_gas {
+                let word = U256::from_be_slice(init.get(672..704).ok_or("policy parameters shorter than their form; refused")?);
+                max_fee_per_gas = u64::try_from(word).ok().filter(|f| *f != 0).ok_or(
+                    "a gas price ceiling of 0 or past 64 bits, which the policy does not install; refused",
+                )?;
+                // and the paymasters of the twenty-three-word form, its last head word their offset
+                if with_paymasters {
+                    type PolicyInitPaymasters = ([B256; 22], Vec<(Address, Address, U256)>);
+                    let (_, named) = PolicyInitPaymasters::abi_decode_params_validate(init).map_err(|e| format!("policy parameters: {e}"))?;
+                    for (pm, token, price) in named {
+                        // the policy keeps a price in 88 bits
+                        let price = u128::try_from(price).ok().filter(|p| *p < 1 << 88).ok_or(
+                            "a paymaster's price past 88 bits, which the policy does not install; refused",
+                        )?;
+                        paymasters.push((pm, token, price));
+                    }
+                }
+                Some(crate::kernel::Gas { max_fee_per_gas, paymasters: paymasters.clone() })
+            } else {
+                None
+            };
             // canonical whole: the bytes this build writes for what was read
-            if crate::kernel::totals_form(&d.abi_encode_params(), face, carry.as_ref(), &totals) != init {
+            if crate::kernel::long_form(&d.abi_encode_params(), face, carry.as_ref(), &totals, gas.as_ref()) != init {
                 return Err("policy parameters are not canonical; refused".into());
             }
         } else if d.abi_encode_params() != twelve {
@@ -1208,9 +1263,11 @@ pub fn mandate_terms(init: &[u8], place: &MandatePlace, name: &dyn Fn(Address) -
             return Err("policy parameters in the payee form without a payee list; refused".into());
         }
     }
+    // a list is a token's, or an id's under its `idAsset` (#514), which needs the id's limit
+    let limited = |token: &Address| tokens.iter().any(|t| t.0 == *token) || ids.iter().any(|i| crate::kernel::id_asset(i.0, i.1) == *token);
     for (i, (token, list)) in payees.iter().enumerate() {
-        if list.is_empty() || !tokens.iter().any(|t| t.0 == *token) || payees[..i].iter().any(|p| p.0 == *token) {
-            return Err("a payee list that is empty, repeated or for a token without a cap; refused".into());
+        if list.is_empty() || !limited(token) || payees[..i].iter().any(|p| p.0 == *token) {
+            return Err("a payee list that is empty, repeated or for a token or token id without a cap; refused".into());
         }
         if list.iter().any(|a| a.is_zero()) || (1..list.len()).any(|j| list[..j].contains(&list[j])) {
             return Err("a payee list with the zero address or the same address twice; refused".into());
@@ -1308,7 +1365,8 @@ pub fn mandate_terms(init: &[u8], place: &MandatePlace, name: &dyn Fn(Address) -
     // period, since without one each budget is for the mandate's life already; one at
     // least; none below its budget, a smaller budget being the way to say less; and a
     // token's or an id's for one with a limit here, once, and not zero
-    if head == U256::from(21 * 32) {
+    // the twenty-two-word form may carry none (#514), and the rules hold for any it carries
+    if head == U256::from(21 * 32) || (head == U256::from(22 * 32) && !totals.is_none()) {
         if trading.is_none() {
             return Err("this mandate sets totals over its life and no budget period: each budget is for its whole life already, and the policy does not install it; refused".into());
         }
@@ -1338,6 +1396,33 @@ pub fn mandate_terms(init: &[u8], place: &MandatePlace, name: &dyn Fn(Address) -
             }
             if U256::from(*total) < limit.3 {
                 return Err(format!("the total of {} id {id} in this mandate is below its budget, and the policy does not install it; refused", name(*token)));
+            }
+        }
+    }
+    // The paymasters of the twenty-three-word form (#514), held to the policy's rules: one to
+    // four, each once, none the zero address, the account or the policy; a sponsor with no
+    // token and no price, or a token with a limit here and a price; for a token with a payee
+    // list, the paymaster on it, the bill being a payment to it
+    if head == U256::from(23 * 32) {
+        if paymasters.is_empty() || paymasters.len() > 4 {
+            return Err("policy parameters in the form for paymasters with none, or more than four; refused".into());
+        }
+        for (i, (pm, token, price)) in paymasters.iter().enumerate() {
+            if pm.is_zero() || *pm == place.account || *pm == place.policy || paymasters[..i].iter().any(|p| p.0 == *pm) {
+                return Err(format!("a paymaster that is the zero address, the account, the policy, or named twice ({}); refused", name(*pm)));
+            }
+            if token.is_zero() != (*price == 0) {
+                return Err(format!("the paymaster {} has a token without a price, or a price without a token; refused", name(*pm)));
+            }
+            if !token.is_zero() && !tokens.iter().any(|t| t.0 == *token) {
+                return Err(format!("the paymaster {} bills {}, which this mandate does not limit; refused", name(*pm), name(*token)));
+            }
+            if payees.iter().any(|(t, list)| t == token && !list.contains(pm)) {
+                return Err(format!(
+                    "the paymaster {} bills {}, whose payee list does not name it: its bill is a payment to it; refused",
+                    name(*pm),
+                    name(*token)
+                ));
             }
         }
     }
@@ -1378,6 +1463,8 @@ pub fn mandate_terms(init: &[u8], place: &MandatePlace, name: &dyn Fn(Address) -
         native_face,
         carry,
         totals,
+        max_fee_per_gas,
+        paymasters,
     })
 }
 
@@ -1546,10 +1633,16 @@ fn permission_rows(b: &mut Builder<'_>, s: usize, vdata: &[u8], acct: &EnrolledA
             native_face,
             carry,
             totals,
+            max_fee_per_gas,
+            paymasters,
         } = terms;
         // an earlier policy refuses the twenty-one-word form at install (#470)
         if !totals.is_none() && !b.facts.total_policy_modules.contains(&module) {
             return Err("this mandate sets totals over its life, and the policy module it goes to is not known to take them; refused".into());
+        }
+        // and the twenty-two-word form (#514)
+        if max_fee_per_gas != 0 && !b.facts.gas_policy_modules.contains(&module) {
+            return Err("this mandate sets a ceiling on the price per gas, and the policy module it goes to is not known to take one; refused".into());
         }
         let (targets, selectors): (Vec<Address>, Vec<FixedBytes<4>>) = allow.into_iter().unzip();
         // A module's install hooks on any target, and a module that holds a key of this
@@ -1681,6 +1774,44 @@ fn permission_rows(b: &mut Builder<'_>, s: usize, vdata: &[u8], acct: &EnrolledA
         }
         b.row(s, "Valid from", if after == 0 { "now".to_string() } else { format!("{} UTC ({after})", utc(after)) });
         b.row(s, "Valid until", format!("{} UTC ({until})", utc(until)));
+        // The paymasters the mandate accepts (#514): on a module that holds the form, none
+        // means the account pays its own gas; an earlier module accepts any but the account.
+        // A list goes with a ceiling, which a module not known to hold the form refused above
+        if b.facts.gas_policy_modules.contains(&module) {
+            if paymasters.is_empty() {
+                b.row(s, "Paymaster", "none: the account pays its own gas, and an operation through a paymaster is refused");
+            }
+            for (pm, token, price) in &paymasters {
+                if token.is_zero() {
+                    b.row(s, "Paymaster", format!("{}: a sponsor, which bills the account nothing", b.name(*pm)));
+                } else {
+                    let native = b.facts.native_symbol().to_string();
+                    b.row(
+                        s,
+                        "Paymaster",
+                        format!(
+                            "{}: bills {} for gas. Each operation through it is charged, to that token's cap, budget and total, the most its gas can cost at {} per {native}; what it takes beyond that charge is bounded by the allowance the owner gives it",
+                            b.name(*pm),
+                            b.name(*token),
+                            b.token_amount(*token, U256::from(*price))
+                        ),
+                    );
+                }
+            }
+        }
+        // The ceiling on the price per gas (#514): the most an operation may offer
+        if max_fee_per_gas != 0 {
+            b.row(
+                s,
+                "Gas price",
+                format!(
+                    "at most {} gwei per gas ({max_fee_per_gas} wei): an operation offering more is refused, and the gas the account pays itself is counted at the operation's own price",
+                    format_units(U256::from(max_fee_per_gas), 9)
+                ),
+            );
+        } else {
+            b.row(s, "Gas price", "no ceiling: an operation may offer any price per gas, and the native budget bounds what the account pays itself");
+        }
         // `transfer` or `transferFrom` of a token on the allow-list: the agent names the recipient (#514)
         let transfer_of = |token: Address| {
             targets.iter().zip(&selectors).find(|(t, s)| **t == token && [SELECTOR_ERC20_TRANSFER, SELECTOR_ERC20_TRANSFER_FROM].contains(&s.0)).map(|(_, s)| s.0)
@@ -1764,8 +1895,12 @@ fn permission_rows(b: &mut Builder<'_>, s: usize, vdata: &[u8], acct: &EnrolledA
                 ),
             }
         }
+        // A payee list for an id, under its `idAsset` (#514): an earlier policy refuses it at install
+        if ids.iter().any(|i| payees.iter().any(|p| p.0 == crate::kernel::id_asset(i.0, i.1))) && !b.facts.id_payee_policy_modules.contains(&module) {
+            return Err("this mandate gives a token id a payee list, and the policy module it goes to is not known to take one; refused".into());
+        }
         // Limits per id of an ERC-6909 contract. The amounts are raw: this build
-        // knows no decimals of an id. And no payee list exists for an id.
+        // knows no decimals of an id.
         for (token, id, max, budget) in &ids {
             b.row(s, "Token id cap", format!("{} id {id}: max {max} per operation, budget {budget} (raw units, unverified decimals)", b.name(*token)));
             if let Some((_, _, total)) = totals.ids.iter().find(|t| (t.0, t.1) == (*token, *id)) {
@@ -1776,13 +1911,35 @@ fn permission_rows(b: &mut Builder<'_>, s: usize, vdata: &[u8], acct: &EnrolledA
                 );
             }
         }
-        let mut id_contracts: Vec<Address> = ids.iter().map(|id| id.0).collect();
-        id_contracts.dedup();
-        for (i, token) in id_contracts.iter().enumerate() {
-            if id_contracts[..i].contains(token) {
-                continue;
+        // Who each id may be paid to, as a token (#514): a list, or nobody. ERC-6909's
+        // `transfer` or `transferFrom` of its contract on the allow-list is called with the
+        // receiver the agent chooses, so an id without a list beside either is refused
+        let id_transfer_of = |token: Address| {
+            targets.iter().zip(&selectors).find(|(t, s)| **t == token && [SELECTOR_ERC6909_TRANSFER, SELECTOR_ERC6909_TRANSFER_FROM].contains(&s.0)).map(|(_, s)| s.0)
+        };
+        for (token, id, _, _) in &ids {
+            match payees.iter().find(|p| p.0 == crate::kernel::id_asset(*token, *id)) {
+                Some((_, list)) => {
+                    for payee in list {
+                        b.row(s, "Token id payee", format!("{} id {id}: only to {}", b.name(*token), b.name(*payee)));
+                    }
+                }
+                None if id_transfer_of(*token).is_some() => {
+                    return Err(format!(
+                        "this mandate lets the agent call {} on {} without a payee list for id {id}: the agent would pick who gets it; a mandate names an id's payees, or pays it to nobody; refused",
+                        selector_name(id_transfer_of(*token).unwrap_or_default()),
+                        b.name(*token)
+                    ));
+                }
+                None => b.row(
+                    s,
+                    "Token id payee",
+                    format!(
+                        "{} id {id}: none — paid to nobody: the mandate lists no transfer of its contract. The agent may approve it to a spender for one operation only, withdrawn in that operation, within the cap",
+                        b.name(*token)
+                    ),
+                ),
             }
-            b.bold(s, "Token id payee", format!("{}: anyone — the agent picks the recipient and the spender; an id has no payee list", b.name(*token)));
         }
         // A venue's own contract, its decoder or its spender is no target under any
         // mandate, with venues of its own or without: at the venue an order can be
@@ -2902,6 +3059,8 @@ mod tests {
             face_policy_modules: vec![],
             carry_policy_modules: BTreeMap::new(),
             total_policy_modules: vec![],
+            id_payee_policy_modules: vec![],
+            gas_policy_modules: vec![],
             withdrawn: BTreeMap::new(),
         }
     }
@@ -3141,11 +3300,12 @@ mod tests {
     }
 
     /// #186: limits per id of an ERC-6909 contract. The screen shows each
-    /// limit and says that an id has no payee list; a mandate the policy
-    /// would not install is refused, one case for each rule.
+    /// limit and its payee list (#514); a mandate the policy would not
+    /// install is refused, one case for each rule.
     #[test]
     fn limits_per_token_id_are_shown_and_held_to_the_policys_rules() {
-        let f = facts();
+        let mut f = facts();
+        f.id_payee_policy_modules.push(POLICY);
         let pool = Address::with_last_byte(0x69);
         let (transfer, transfer_from, approve) = ([0x09, 0x5b, 0xcd, 0xb6], [0xfe, 0x99, 0x04, 0x9a], [0x42, 0x6a, 0x84, 0x93]);
         let params = |selectors: Vec<[u8; 4]>| kernel::PolicyParams {
@@ -3156,7 +3316,8 @@ mod tests {
             valid_until: NOW + 30 * 86_400,
             tokens: vec![],
             valid_after: 0,
-            payees: vec![],
+            // the id the agent transfers is paid to a list (#514)
+            payees: vec![(kernel::id_asset(pool, U256::from(7)), vec![COUNTER])],
         };
         let ids = |ids: Vec<(Address, U256, u128, u128)>| kernel::Trading { period: 0, venues: vec![], ids };
         let seven = ids(vec![(pool, U256::from(7), 5, 8)]);
@@ -3166,7 +3327,7 @@ mod tests {
         assert!(!matches!(r.verdict, Verdict::Refuse(_)), "{:?}", r.verdict);
         let rows: Vec<(String, String, bool)> = r.sections.iter().flat_map(|s| &s.rows).map(|r| (r.label.clone(), r.value.clone(), r.emphasis)).collect();
         assert!(rows.iter().any(|(l, v, _)| l == "Token id cap" && v.contains("id 7: max 5 per operation, budget 8")), "{rows:?}");
-        assert!(rows.iter().any(|(l, v, bold)| l == "Token id payee" && v.contains("an id has no payee list") && *bold), "{rows:?}");
+        assert!(rows.iter().any(|(l, v, _)| l == "Token id payee" && v.contains("id 7: only to")), "{rows:?}");
         // approve is charged to the id's limit here: not an open grant
         assert!(!rows.iter().any(|(l, _, _)| l == "Operator grant"), "{rows:?}");
         // without a period nothing renews, and each budget is the bound itself
@@ -3181,7 +3342,7 @@ mod tests {
             other => panic!("not refused ({why}): {other:?}"),
         };
         // a module not known to hold the limits
-        let mut old = facts();
+        let mut old = f.clone();
         old.id_policy_modules.clear();
         no(open_trading(&params(all.clone()), &seven, vec![], &old), "not known to enforce them");
         // any other function on the contract, an operator among them
@@ -3191,13 +3352,17 @@ mod tests {
         // one of the three on a contract without a limit per id
         let other = ids(vec![(Address::with_last_byte(0x70), U256::from(7), 5, 8)]);
         let mut p = params(all.clone());
+        // (and without the list of an id this mandate does not limit)
+        p.payees.clear();
         p.targets.push(Address::with_last_byte(0x70));
         p.selectors.push(FixedBytes::from(transfer));
         p.targets.swap(0, 3);
         p.targets.truncate(3);
         p.selectors.truncate(3);
         no(open_trading(&p, &other, vec![], &f), "sets no limit per token id");
-        no(open_trading(&params(vec![transfer]), &kernel::Trading::default(), vec![], &f), "sets no limit per token id");
+        let mut p = params(vec![transfer]);
+        p.payees.clear();
+        no(open_trading(&p, &kernel::Trading::default(), vec![], &f), "sets no limit per token id");
         // the same id twice, the zero address, a contract that also has a token limit
         no(open_trading(&params(all.clone()), &ids(vec![(pool, U256::from(7), 5, 8), (pool, U256::from(7), 1, 1)]), vec![], &f), "two for one id");
         no(open_trading(&params(all.clone()), &ids(vec![(pool, U256::from(7), 5, 8), (Address::ZERO, U256::from(7), 1, 1)]), vec![], &f), "zero address");

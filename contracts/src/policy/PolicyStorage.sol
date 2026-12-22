@@ -21,8 +21,8 @@ pragma solidity ^0.8.38;
 /// A permission's mandate as installed, and its native-value counters.
 /// Four storage slots: (`validUntil`, `epoch`, `maxValuePerOp`),
 /// (`budget`, `spent`), (`validAfter`, `period`, `periodSeen`,
-/// `nativeFace`, `hasTotal`), (`total`, `totalSpent`). The fourth is read
-/// and written only with `hasTotal`.
+/// `nativeFace`, `hasTotal`, `maxFeePerGas`), (`total`, `totalSpent`). The
+/// fourth is read and written only with `hasTotal`.
 struct Config {
     // The mandate's last valid second, inclusive, as EntryPoint v0.7 reads it.
     // 2^48 - 1 seconds is about 8.9 million years
@@ -57,6 +57,11 @@ struct Config {
     // fields below. In the third slot too, so that a mandate without one
     // reads nothing more
     bool hasTotal;
+    // The most an operation may offer per gas, its `maxFeePerGas` (#514): an
+    // operation above it is refused. 0 for none, in the install forms from
+    // before it. In the third slot too, which validation reads already.
+    // 2^64 - 1 wei is over 18 ether per gas
+    uint64 maxFeePerGas;
     // The most native value, plus the gas the account pays for itself, the
     // mandate may spend over its whole life, across its periods: at least
     // `budget`. Same range. Kept only with `hasTotal`
@@ -143,6 +148,21 @@ struct Pending {
     uint80 venueTag;
     // The token charged: the digest names it only through its domain
     address token;
+}
+
+/// A paymaster a mandate names (#514), per (mandate, paymaster, account): one
+/// slot. An operation naming any other paymaster is refused.
+struct PaymasterPin {
+    // The token it bills the account in, one of the mandate's limited tokens;
+    // zero for a sponsor, which bills the account nothing
+    address token;
+    // The most of the token, in its smallest units, the owner lets it bill
+    // for one native coin (10^18 wei) of gas; 0 for a sponsor. Each
+    // operation through it is charged its most cost at this price. 2^88 - 1
+    // is over 3 * 10^26 units
+    uint88 price;
+    // True once the mandate names the paymaster
+    bool named;
 }
 
 // Who paused a module (#251, decision 2): the account (the owner) and the
@@ -243,6 +263,9 @@ library PolicyStorage {
     // Map of key => account => the ERC-20 face of the native token the
     // mandate names (#251). key: the mandate
     mapping(bytes32 key => mapping(address account => NativeFacePin)) nativeFaces;
+    // Map of key => account => a paymaster the mandate names, and what it may
+    // bill (#514). key: `keccak256(mandate, paymaster)`
+    mapping(bytes32 key => mapping(address account => PaymasterPin)) paymasters;
     }
 
     /// @dev The layout, at its slot.

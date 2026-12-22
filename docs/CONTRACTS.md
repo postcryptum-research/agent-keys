@@ -300,12 +300,14 @@ encoded in the shortest form that holds it [V source]:
 | fourteen | the twelve (`shapes` may be empty), then `NativeFace face` inline: an ERC-20 that moves the native balance, one of the mandate's limited tokens, and its decimals (at most 18) | on a chain whose gas token is also an ERC-20 (Arc's USDC): what that token's limit charges counts against the native limits too, one budget (#251) |
 | eighteen | the fourteen (`face` may be `(0, 0)`: none), then `Predecessor carry` inline: an ended installation of this account, `(policy, codeHash, id, epoch)` | a rotation that keeps the spent amounts: the new installation starts from the predecessor's counts instead of zero (#287, below) |
 | twenty-one | the eighteen (`carry` may be `(0, 0, 0, 0)`: none), then `uint128 native, TokenTotal[] tokens, IdTotal[] ids` | a total over the mandate's life beside its budget per period, for the native budget, tokens and ids (#470, below) |
+| twenty-two | the twenty-one (the totals may be none, and `period` 0 without them), then `uint64 maxFeePerGas`, not 0 | a ceiling on the price per gas (#514, below) |
+| twenty-three | the twenty-two, then `GasPaymaster[] paymasters`, one to four | the paymasters the mandate accepts (#514, below) |
 
 `TokenCap` is `(token, maxPerOp, budget, domainSeparator)`, the token's
 EIP-712 domain separator non-zero to allow x402 payments in it;
 `TokenPayees` is `(token, payees)`; `Venue` is `(decoder, codeHash,
 configHash)`; `IdCap` is `(token, id, maxPerOp, budget)`; `ShapeJudge`
-is `(judge, codeHash)`; `NativeFace` is `(token, decimals)`, two words inline; `Predecessor` is `(policy, codeHash, id, epoch)`, four words inline; `TokenTotal` is `(token, total)` and `IdTotal` is `(token, id, total)`. A first word that is none of the eight is refused. The
+is `(judge, codeHash)`; `NativeFace` is `(token, decimals)`, two words inline; `Predecessor` is `(policy, codeHash, id, epoch)`, four words inline; `TokenTotal` is `(token, total)` and `IdTotal` is `(token, id, total)`; `GasPaymaster` is `(paymaster, token, price)`. A first word that is none of the ten is refused before anything is read (`test_gas_aHeadOfNoFormIsRefused`). The
 contract decodes as loosely as `abi.decode` does; that the owner sees
 exactly what is installed rests on the reviewing app, which accepts
 canonical encodings only [V source].
@@ -601,8 +603,16 @@ which refuses the operation all the same [I].
   `test_ids_installRules`, `test_period_anIdsBudgetIsPerPeriod`; through a
   Safe and the legs of its batch, `test_ids_heldThroughASafeAndItsBatch`). An
   allowance of an id still has to be withdrawn in the same operation,
-  as below, and its amount is charged when it is given. An id has no
-  payee list and no x402: the agent picks the receiver and the spender.
+  as below, and its amount is charged when it is given. An id has a
+  payee list as a token has, under its `idAsset` in the install's
+  `TokenPayees` (#514): with one, `transfer` and `transferFrom` pay a
+  listed receiver only and `approve` names a listed spender only, the
+  address word whole (`test_ids_aPayeeListBindsTheReceiverAndTheSpender`).
+  Install refuses an id without a list on a contract whose `transfer` or
+  `transferFrom` the allow-list names, and a list for an id without a
+  limit; with `approve` alone an id may have none
+  (`test_ids_anOpenIdIsRefusedAtInstall`). The ids are installed before the
+  lists, so that a list can find the id's limit. No x402 for an id.
   An id's limit is kept as a token's, under a key made of the contract
   and the id (the low 160 bits of a tagged hash; `idAsset`). The
   contract's runtime size is 20,525 bytes of the 24,576 a
@@ -669,6 +679,37 @@ which refuses the operation all the same [I].
   widely used ones do. The same is assumed of an allow-listed contract's
   `setApprovalForAll(operator, false)`. [I: no such token is known to us; the requirement
   is on the owner's choice of tokens]
+- *Gas price.* With a ceiling (the twenty-two-word form, #514), an
+  operation whose `maxFeePerGas` is above it is refused; the priority fee
+  is not held apart, since the EntryPoint charges at most `maxFeePerGas`
+  per gas. The gas the account pays itself is counted at the operation's
+  own price, at most the ceiling. The ceiling is in the `Config`'s third
+  slot, which validation reads already, and is written at every install,
+  0 in the shorter forms (`test_gas_aPriceAboveTheCeilingIsRefused`,
+  `test_gas_theAccountsGasIsCountedAtTheOperationsPrice`,
+  `test_gas_installRules`). View: `maxFeePerGas(account, id)`.
+- *Paymasters.* An operation through a paymaster (the paymaster field's
+  first twenty bytes, as the EntryPoint reads it) is refused unless the
+  mandate names it (the twenty-three-word form, #514); a field shorter than
+  its 52 fixed bytes is refused too. A sponsor, named with no token and no
+  price, bills nothing. One named with a token and a price is charged, in
+  validation, to that token's cap per operation, budget and total, the
+  most the operation can cost as the EntryPoint prefunds it with a
+  paymaster (`(verificationGasLimit + callGasLimit + preVerificationGas +
+  paymasterVerificationGasLimit + paymasterPostOpGasLimit) *
+  maxFeePerGas`) times the price per 10^18 wei, rounded up; never given
+  back. Install refuses none or more than four, the zero address, the
+  account, the policy, one named twice, a token without a price or a
+  price without a token, a price past 88 bits, a token without a limit,
+  and a paymaster off its token's payee list
+  (`test_paymaster_aSponsorBillsNothing`,
+  `test_paymaster_aTokenPaymastersBillIsChargedToItsToken`,
+  `test_paymaster_aCutFieldOfANamedOneIsRefused`,
+  `testFuzz_paymaster_whoPaysIsWhatTheEntryPointReads`,
+  `test_paymaster_installRules`). The view `paymaster(account, id,
+  paymaster)` is `PolicyInstall`'s, run through the policy on its storage,
+  so that `AgentPolicy` keeps room under its size limit: called on the
+  policy, its answer is the `PaymasterPin`.
 - *Window.* The operation is valid from `validAfter` up to and at
   `validUntil`; the policy returns the window and the EntryPoint enforces
   it (`test_schedule_windowIsEnforced`). The window `checkUserOpPolicy`
@@ -681,7 +722,15 @@ which refuses the operation all the same [I].
   only; an address word with bits above its 160 is refused
   (`test_payees_transferOnlyToAListedAddress`,
   `test_payees_dirtyAddressWordIsRefused`). A listed spender can move its
-  allowance wherever it likes.
+  allowance wherever it likes. No mandate says "pay anyone" (#514): install
+  refuses a token without a list beside a `transfer` or `transferFrom` of
+  it on the allow-list, or with a domain separator (x402 in it), in every
+  form. A token without a list where the agent names no recipient of it is
+  `"none"`, paid to nobody, and installs: beside its `approve` alone, which
+  the agent withdraws in the operation that gives it, or with no entry on
+  it, a venue's token (`test_payees_anOpenListIsRefusedAtInstall`). A
+  mandate installed open on an earlier instance keeps working there until
+  it is rotated; `permission show` names it.
 - *x402.* `x402Authorize` in an operation registers an EIP-3009
   authorization: the account's own call (not from a Safe), paying from the
   account, in a token with a limit and a domain separator, judged like a

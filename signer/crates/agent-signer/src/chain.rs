@@ -191,6 +191,7 @@ pub fn account_material(
     trading: &kernel::Trading,
     shapes: &[(Address, B256)],
     carry: Option<&kernel::Carry>,
+    gas: Option<&kernel::Gas>,
 ) -> Result<(Bytes, Option<Bytes>)> {
     let agent_key = match &cfg.agent_public_key {
         Some(pk) => pk.parse()?,
@@ -200,9 +201,9 @@ pub fn account_material(
     let face = cfg.policy.native_face.map(|f| (f.token, f.decimals));
     let params = cfg.policy_params(domains)?;
     // `carry`: a rotation that continues the old permission's spent amounts (#287); with a
-    // total over the mandate's life the twenty-one-word form (#470), and without one the
-    // bytes of the earlier forms
-    let permission_data = kernel::permission_data_totaled(
+    // total over the mandate's life the twenty-one-word form (#470), with a gas price ceiling
+    // the twenty-two-word one (#514), and without either the bytes of the earlier forms
+    let permission_data = kernel::permission_data_gassed(
         dep.agent_policy,
         &params,
         trading,
@@ -210,6 +211,7 @@ pub fn account_material(
         face,
         carry,
         &cfg.totals()?,
+        gas,
         dep.p256_signer,
         &agent_key,
     );
@@ -304,6 +306,11 @@ pub struct Session {
     /// carries the spent amounts over builds it again with them (#287).
     trading: kernel::Trading,
     shapes: Vec<(Address, B256)>,
+    /// The gas terms the mandate is built with (#514), on a policy that takes
+    /// them, and where the ceiling was proposed from the chain's fees rather
+    /// than stated, the figure and the fee it was proposed from.
+    gas: Option<kernel::Gas>,
+    gas_proposed: Option<(u64, u128)>,
     /// The config's file, as the owner's commands a refusal prints name it
     /// (`--agent`).
     pub config_file: PathBuf,
@@ -418,6 +425,8 @@ pub fn native_face_for_chain(chain_id: u64, face: (Address, u8)) -> Result<()> {
 /// names the recipient. Without a payee list, either, or x402 in the token,
 /// leaves the token open to anyone the agent picks (#514).
 pub(crate) const TRANSFERS: [[u8; 4]; 2] = [[0xa9, 0x05, 0x9c, 0xbb], [0x23, 0xb8, 0x72, 0xdd]];
+/// ERC-6909's `transfer` and `transferFrom`: the two that name an id's receiver (#514).
+pub(crate) const ID_TRANSFERS: [[u8; 4]; 2] = [[0x09, 0x5b, 0xcd, 0xb6], [0xfe, 0x99, 0x04, 0x9a]];
 
 /// What `permission show` says of a token installed open (#514): who may be
 /// paid, and the owner's two ways to close it.
@@ -428,6 +437,17 @@ fn open_payees(token: Address, config: &Path, id: impl std::fmt::Display) -> Str
          the addresses the agent paid as the list (\"none\" where it paid nobody), to rotate to with `agent-signer permission rotate \
          --agent <file> --old-id {id}`; or `agent-signer permission rotate --agent {config} --old-id {id} --add-payee {token} \
          <address>` closes it to that address",
+        config = config.display()
+    )
+}
+
+/// What `permission show` says of an ERC-6909 id installed open (#514): an
+/// id's list is the config's, so the owner gives it one and rotates.
+fn open_id_payees(token: Address, of: U256, config: &Path, id: impl std::fmt::Display) -> String {
+    format!(
+        "payees of {token} id {of}: installed open, anyone the agent picks may receive it. It keeps working, and no new mandate \
+         says so (#514). To close it: give the id `payees` in the config, a list or \"none\" with neither transfer of its \
+         contract on the allow-list, and rotate to it with `agent-signer permission rotate --agent {config} --old-id {id}`",
         config = config.display()
     )
 }
@@ -581,6 +601,25 @@ fn chain_text(id: u64) -> String {
         _ => return id.to_string(),
     };
     format!("{id} ({name})")
+}
+
+/// A paymaster's terms as `permission show` says them (#514).
+fn paymaster_text(token: Address, price: u128) -> String {
+    if token.is_zero() {
+        "a sponsor, billing nothing".to_string()
+    } else {
+        format!("billing {token} at {price} per native coin")
+    }
+}
+
+/// The gas price ceiling `permission add` and `rotate` propose where the
+/// config states none (#514): ten times the chain's fee estimate now, room
+/// for its fees to rise over the mandate's life, and at least the config's
+/// `bundlerFeeFloorWei`, which the agent's operations may pay; within 64
+/// bits and never 0. The owner raises it by a rotation.
+pub fn propose_gas_ceiling(now: u128, floor: u128) -> u64 {
+    let proposed = now.saturating_mul(10).max(floor).max(1);
+    u64::try_from(proposed).unwrap_or(u64::MAX)
 }
 
 /// What a node says its client is (`web3_clientVersion`), as a line can
@@ -781,6 +820,18 @@ impl Session {
                 ));
             }
         }
+        // A payee list for a token id (#514), on a policy known to take one: an earlier one refuses it
+        // at install. The policy has no view that tells, so the build's facts for the chain say, as
+        // they say it to the phone
+        if cfg.policy.token_ids.iter().any(|t| matches!(t.payees, Some(crate::agent::Payees::Only(_))))
+            && !owner_core::facts::for_chain(dep.chain_id).id_payee_policy_modules.contains(&dep.agent_policy)
+        {
+            install_refusal = Some(format!(
+                "the config gives a token id a payee list (policy.tokenIds[].payees), and the AgentPolicy at {} (deployments.agentPolicy) is \
+                 not one this build knows to take one (#514): an earlier instance refuses it at install, and the owner's phone refuses the mandate",
+                dep.agent_policy
+            ));
+        }
         // Totals over the mandate's life (#470), on a policy that takes them: an earlier one
         // refuses the form at install, so what would install the mandate is refused here
         if !cfg.totals()?.is_none() {
@@ -794,7 +845,42 @@ impl Session {
                 ));
             }
         }
-        let (permission_data, init_data) = account_material(&cfg, &dep, &token_domains, &trading, &shapes, None)?;
+        // The gas price ceiling (#514), on a policy that takes it: the config's, or one proposed
+        // from the chain's fees. An earlier policy refuses the form at install
+        let takes_gas = answer(crate::abi::IAgentPolicyGas::new(dep.agent_policy, provider.clone()).maxFeePerGas(Address::ZERO, B256::ZERO).call().await)?
+            .is_some();
+        let mut gas_proposed = None;
+        let paymasters = cfg.paymasters()?;
+        let gas = match (takes_gas, cfg.max_fee_per_gas()?) {
+            (true, Some(stated)) => Some(kernel::Gas { max_fee_per_gas: stated, paymasters }),
+            (true, None) => {
+                let now = provider.estimate_eip1559_fees().await?.max_fee_per_gas;
+                let proposed = propose_gas_ceiling(now, cfg.bundler_fee_floor()?);
+                // an account created with its first mandate has its address from that mandate:
+                // a figure read from the chain would move it from one command to the next
+                if cfg.account.is_none() && !cfg.owner_key_only() {
+                    bail!(
+                        "state policy.maxFeePerGas in the config, the most an operation of the agent's may offer per gas (#514): \
+                         the account's address follows from its first mandate, which holds it, so it is not proposed here. The \
+                         chain's fee estimate is {now} wei per gas now; ten times it, {proposed}, is what `permission add` would propose"
+                    );
+                }
+                gas_proposed = Some((proposed, now));
+                Some(kernel::Gas { max_fee_per_gas: proposed, paymasters })
+            }
+            (false, stated) if stated.is_some() || !paymasters.is_empty() => {
+                install_refusal = Some(format!(
+                    "the config sets a gas price ceiling or names paymasters (policy.maxFeePerGas, policy.paymasters), and the \
+                     AgentPolicy at {} (deployments.agentPolicy) does not answer `maxFeePerGas`: it predates them (#514) and refuses \
+                     such a mandate at install. Without them the mandate installs there, with no ceiling, and that policy takes any \
+                     paymaster but the account",
+                    dep.agent_policy
+                ));
+                None
+            }
+            (false, _) => None,
+        };
+        let (permission_data, init_data) = account_material(&cfg, &dep, &token_domains, &trading, &shapes, None, gas.as_ref())?;
         // #316: nothing is installed with a withdrawn module; the judge is named here, the others by the config
         let withdrawn_install = cfg
             .modules_named(&dep)
@@ -841,6 +927,8 @@ impl Session {
             withdrawn_install,
             trading,
             shapes,
+            gas,
+            gas_proposed,
             config_file: file.to_path_buf(),
         };
         // #316, the notice at every command: the modules the config names were said when the file
@@ -1805,6 +1893,35 @@ impl Session {
             let in_config = self.cfg.totals()?;
             let native_total = answer(totals.total(self.account, id32).call().await)?.map(|t| (t.limit, t.spent));
             total_line(&mut out, &mut differ, "total", "", native_total, in_config.native, " wei")?;
+            // the gas price ceiling (#514); a policy from before it answers nothing
+            let gas = crate::abi::IAgentPolicyGas::new(policy, self.provider.clone());
+            let stated = self.cfg.max_fee_per_gas()?;
+            match (answer(gas.maxFeePerGas(self.account, id32).call().await)?, stated) {
+                (Some(0), Some(config)) => writeln!(out, "{}maxFeePerGas    chain none / config {config} wei", mark(&mut differ, false))?,
+                (Some(chain), Some(config)) => {
+                    writeln!(out, "{}maxFeePerGas    chain {chain} wei / config {config} wei", mark(&mut differ, chain == config))?
+                }
+                (Some(0), None) => writeln!(out, "      maxFeePerGas    chain none / config not stated")?,
+                (Some(chain), None) => {
+                    writeln!(out, "      maxFeePerGas    chain {chain} wei / config not stated (proposed at the install)")?
+                }
+                (None, Some(_)) => {
+                    writeln!(out, "{}maxFeePerGas    this policy version has no gas price ceiling", mark(&mut differ, false))?
+                }
+                (None, None) => {}
+            }
+            // the paymasters the config names (#514), each as the chain holds it
+            for (pm, token, price) in self.cfg.paymasters()? {
+                let config = paymaster_text(token, price);
+                match answer(gas.paymaster(self.account, id32, pm).call().await)? {
+                    Some(pin) if pin.named => {
+                        let chain = paymaster_text(pin.token, u128::try_from(pin.price).unwrap_or(u128::MAX));
+                        writeln!(out, "{}paymaster       {pm} chain {chain} / config {config}", mark(&mut differ, chain == config))?
+                    }
+                    Some(_) => writeln!(out, "{}paymaster       {pm} chain not named / config {config}", mark(&mut differ, false))?,
+                    None => writeln!(out, "{}paymaster       {pm}: this policy version names no paymasters", mark(&mut differ, false))?,
+                }
+            }
             let view = IAgentPolicyView::new(policy, self.provider.clone());
             let params = self.cfg.policy_params(&self.token_domains)?;
             for (target, selector) in params.targets.iter().zip(&params.selectors) {
@@ -1935,6 +2052,49 @@ impl Session {
                     writeln!(
                         out,
                         "{}payee           {token} -> {payee}{}",
+                        mark(&mut differ, listed && !open),
+                        match (listed, open) {
+                            (_, true) => "  — in the config, but the chain allows anyone",
+                            (false, _) => "  — in the config, NOT a payee on chain",
+                            _ => "",
+                        }
+                    )?;
+                }
+            }
+            // the ids, each under its `idAsset` as a token (#514): open on chain where its
+            // contract's transfer or transferFrom is allowed and it has no list
+            for (contract, of, ..) in self.cfg.token_ids()? {
+                let asset = owner_core::kernel::id_asset(contract, of);
+                let list = params.payees.iter().find(|p| p.0 == asset).map(|p| p.1.as_slice()).unwrap_or(&[]);
+                let Ok(open) = view.payeeAllowed(self.account, id32, asset, probe).call().await else { continue };
+                if list.is_empty() {
+                    let mut reached = false;
+                    for selector in ID_TRANSFERS {
+                        reached = reached || (open && view.isAllowed(self.account, id32, contract, selector.into()).call().await?);
+                    }
+                    let chain = if !open {
+                        "a list"
+                    } else if reached {
+                        "anyone"
+                    } else {
+                        "none"
+                    };
+                    let entry = self.cfg.policy.token_ids.iter().find(|t| t.token == contract && t.id.parse::<U256>().ok() == Some(of));
+                    let config = match entry.and_then(|t| t.payees.as_ref()) {
+                        Some(crate::agent::Payees::Word(crate::agent::PayeeWord::None)) => "none",
+                        Some(crate::agent::Payees::Word(crate::agent::PayeeWord::Anyone)) => "anyone",
+                        _ => "not stated",
+                    };
+                    writeln!(out, "{}payees          {contract} id {of} chain {chain} / config {config}", mark(&mut differ, open))?;
+                    if reached {
+                        writeln!(out, "  OPEN            {}", open_id_payees(contract, of, &self.config_file, id))?;
+                    }
+                }
+                for payee in list {
+                    let listed = view.payeeAllowed(self.account, id32, asset, *payee).call().await?;
+                    writeln!(
+                        out,
+                        "{}payee           {contract} id {of} -> {payee}{}",
                         mark(&mut differ, listed && !open),
                         match (listed, open) {
                             (_, true) => "  — in the config, but the chain allows anyone",
@@ -2277,9 +2437,25 @@ impl Session {
         for (token, list) in &terms.payees {
             let closed = answer(view.payeeAllowed(self.account, id32, *token, probe).call().await)? == Some(false);
             let in_config = params.payees.iter().find(|p| p.0 == *token).map(|p| p.1.as_slice()).unwrap_or(&[]);
+            // an id's list is under its `idAsset` (#514): named by its contract and id
+            let named = match terms.ids.iter().find(|i| owner_core::kernel::id_asset(i.0, i.1) == *token) {
+                Some((contract, of, ..)) => format!("{contract} id {of}"),
+                None => token.to_string(),
+            };
             for payee in list {
                 let held = closed && answer(view.payeeAllowed(self.account, id32, *token, *payee).call().await)? == Some(true);
-                installed_line(&mut out, &mut differ, "payee", format!("{token} -> {payee}"), Some(held), in_config.contains(payee))?;
+                installed_line(&mut out, &mut differ, "payee", format!("{named} -> {payee}"), Some(held), in_config.contains(payee))?;
+            }
+        }
+        // an id installed without a list: paid to nobody, or open where its contract's transfer is allowed (#514)
+        for (contract, of, ..) in &terms.ids {
+            if terms.payees.iter().any(|p| p.0 == owner_core::kernel::id_asset(*contract, *of)) {
+                continue;
+            }
+            if terms.allow.iter().any(|(t, s)| t == contract && ID_TRANSFERS.contains(&s.0)) {
+                writeln!(out, "  OPEN            {}", open_id_payees(*contract, *of, &self.config_file, id))?;
+            } else {
+                writeln!(out, "     {:<16}{contract} id {of}: none, paid to nobody: the install lists no transfer of its contract", "payees")?;
             }
         }
         // a token installed without a list: paid to nobody, or open where a transfer of it or x402 is allowed (#514)
@@ -2320,6 +2496,22 @@ impl Session {
             // the policy has no view of a judge's pin
             let named = self.shapes.iter().any(|s| s.0 == *judge);
             installed_line(&mut out, &mut differ, "shape judge", format!("{judge} code {code}"), None, named)?;
+        }
+        // the paymasters the install named (#514)
+        let gas_view = crate::abi::IAgentPolicyGas::new(policy, self.provider.clone());
+        let in_config = self.cfg.paymasters()?;
+        for (pm, token, price) in &terms.paymasters {
+            let held = answer(gas_view.paymaster(self.account, id32, *pm).call().await)?
+                .is_some_and(|pin| pin.named && pin.token == *token && u128::try_from(pin.price).ok() == Some(*price));
+            let named = in_config.contains(&(*pm, *token, *price));
+            installed_line(&mut out, &mut differ, "paymaster", format!("{pm} {}", paymaster_text(*token, *price)), Some(held), named)?;
+        }
+        // the gas price ceiling the install named (#514)
+        if terms.max_fee_per_gas != 0 {
+            let gas = crate::abi::IAgentPolicyGas::new(policy, self.provider.clone());
+            let held = answer(gas.maxFeePerGas(self.account, id32).call().await)?.is_some_and(|c| c == terms.max_fee_per_gas);
+            let named = self.cfg.max_fee_per_gas()?.is_none_or(|c| c == terms.max_fee_per_gas);
+            installed_line(&mut out, &mut differ, "maxFeePerGas", format!("{} wei", terms.max_fee_per_gas), Some(held), named)?;
         }
         if let Some((token, decimals)) = terms.native_face {
             let guard = crate::abi::IAgentPolicyGuardian::new(policy, self.provider.clone());
@@ -3252,6 +3444,7 @@ impl Session {
         }
         let nonce = self.install_nonce(new).await?;
         self.totals_notice(Err("`permission add` continues no earlier installation".into())).await?;
+        self.gas_notice();
         let mut calls = vec![
             (self.account, U256::ZERO, kernel::install_permission_calldata(new, self.permission_data.clone(), nonce)),
             (self.account, U256::ZERO, kernel::grant_execute_calldata(new)),
@@ -3269,6 +3462,39 @@ impl Session {
     /// contract's way to stop a mandate in place). The count is read now,
     /// from the old installation still in force; the agent may add to it
     /// before the rotation runs.
+    fn gas_notice(&self) {
+        match (&self.gas, self.gas_proposed) {
+            (Some(gas), Some((_, now))) => eprintln!(
+                "gas ceiling:    {} wei per gas, proposed: ten times the chain's fee estimate of {now} wei (policy.maxFeePerGas in the \
+                 config sets it). An operation of the agent's that offers more is refused; a rotation raises it",
+                gas.max_fee_per_gas
+            ),
+            (Some(gas), None) => eprintln!(
+                "gas ceiling:    {} wei per gas (policy.maxFeePerGas): an operation of the agent's that offers more is refused",
+                gas.max_fee_per_gas
+            ),
+            (None, _) => {}
+        }
+    }
+
+    /// A paymaster as the mandate installed under the config's permission on
+    /// `deployments.agentPolicy` names it (#514); `None` where the policy
+    /// predates the names.
+    async fn installed_paymaster(&self, pm: Address) -> Result<Option<crate::abi::IAgentPolicyGas::PaymasterPin>> {
+        let id32 = B256::right_padding_from(self.cfg.permission_id()?.as_slice());
+        let view = crate::abi::IAgentPolicyGas::new(self.dep.agent_policy, self.provider.clone());
+        answer(view.paymaster(self.account, id32, pm).call().await)
+    }
+
+    /// The gas price ceiling of the mandate installed under the config's
+    /// permission on `deployments.agentPolicy` (#514); `None` where the policy
+    /// predates it or the mandate names none.
+    async fn installed_gas_ceiling(&self) -> Result<Option<u128>> {
+        let id32 = B256::right_padding_from(self.cfg.permission_id()?.as_slice());
+        let view = crate::abi::IAgentPolicyGas::new(self.dep.agent_policy, self.provider.clone());
+        Ok(answer(view.maxFeePerGas(self.account, id32).call().await)?.filter(|c| *c != 0).map(u128::from))
+    }
+
     async fn totals_notice(&self, from: std::result::Result<(PermissionId, &kernel::Carry), String>) -> Result<()> {
         let totals = self.cfg.totals()?;
         if totals.is_none() {
@@ -3332,6 +3558,7 @@ impl Session {
         let stale = self.stale_allowances(old, old_cfg, &self.venue_legs()?, true).await?;
         let new = self.cfg.permission_id()?;
         let nonce = self.install_nonce(new).await?;
+        self.gas_notice();
         // The new permission starts from what the old one spent (#287), where
         // the old one's policy answers for an ended installation: the old one
         // ends in this batch, uninstalled before the install reads it
@@ -3347,7 +3574,7 @@ impl Session {
                     ),
                 }
                 self.totals_notice(Ok((old, &c))).await?;
-                account_material(&self.cfg, &self.dep, &self.token_domains, &self.trading, &self.shapes, Some(&c))?.0
+                account_material(&self.cfg, &self.dep, &self.token_domains, &self.trading, &self.shapes, Some(&c), self.gas.as_ref())?.0
             }
             Err(why) => {
                 eprintln!("spent amounts:  {new} starts from zero: {why}");
@@ -3543,6 +3770,24 @@ impl Session {
         } else {
             Bytes::new()
         };
+        // The agent's operation through a paymaster: one the mandate names, which the policy holds
+        // it to (#514), read from the chain once the mandate is installed and from the config's
+        // mandate in the first operation that installs it. A policy from before it answers nothing
+        if sign_as == SignAs::Agent && paymaster_and_data.len() >= 20 {
+            let pm = Address::from_slice(&paymaster_and_data[..20]);
+            let named = if deployed {
+                self.installed_paymaster(pm).await?.map(|pin| pin.named)
+            } else {
+                self.gas.as_ref().map(|g| g.paymasters.iter().any(|p| p.0 == pm))
+            };
+            if named == Some(false) {
+                bail!(
+                    "the mandate does not name the paymaster {pm} (#514), and the policy refuses an agent's operation through any \
+                     other: nothing is signed. The owner names it in policy.paymasters ({{\"paymaster\": \"{pm}\"}} for a sponsor, \
+                     with \"token\" and \"price\" for one that bills a token) and rotates to the config"
+                );
+            }
+        }
         let init_code = if deployed {
             Bytes::new()
         } else if self.cfg.owner_key_only() {
@@ -3621,6 +3866,19 @@ impl Session {
                 )
             }
             None => (fees.max_priority_fee_per_gas, fees.max_fee_per_gas),
+        };
+        // The agent's operation offers at most its mandate's ceiling (#514), which the policy
+        // holds it to: a price above it is cut to it, the priority with it
+        let ceiling = match sign_as {
+            SignAs::Agent if self.is_deployed().await? => self.installed_gas_ceiling().await?,
+            _ => None,
+        };
+        let (max_priority_fee, max_fee) = match ceiling {
+            Some(ceiling) if max_fee > ceiling => {
+                eprintln!("gas prices:     {max_fee} wei per gas is above the mandate's ceiling: offered {ceiling}, its maxFeePerGas");
+                (max_priority_fee.min(ceiling), ceiling)
+            }
+            _ => (max_priority_fee, max_fee),
         };
         let verification_gas: u128 = if deployed { 300_000 } else { 1_500_000 };
         // The hybrid experiment: once the root is the owner's hybrid validator the owner signs with
@@ -3815,6 +4073,13 @@ impl Session {
                             node_max_fee,
                             fee_floor,
                         )?;
+                        if let Some(ceiling) = ceiling.filter(|c| max_fee > *c) {
+                            bail!(
+                                "the bundler wants {max_fee} wei per gas, above the mandate's ceiling of {ceiling} (#514), which the policy \
+                                 holds the agent's operations to: nothing is signed. The owner raises it with a rotation to a config \
+                                 whose policy.maxFeePerGas is higher"
+                            );
+                        }
                         op.gasFees = kernel::pack_gas(floor, max_fee);
                         if floor_lifts && !floor_said {
                             eprintln!("bundler:        fees are taken up to {fee_floor} wei (bundlerFeeFloorWei in the agent config)");
@@ -4314,14 +4579,14 @@ mod tests {
         let owner = r#"{"software": "0x0000000000000000000000000000000000000000000000000000000000000001"}"#;
         let cfg = config(owner, &format!(r#""ownerPublicKey": {{"x": "{X}", "y": "{Y}"}},"#));
         let none = std::collections::HashMap::new();
-        let (_, init_data) = account_material(&cfg, &dep, &none, &kernel::Trading::default(), &[], None).unwrap();
+        let (_, init_data) = account_material(&cfg, &dep, &none, &kernel::Trading::default(), &[], None, None).unwrap();
         assert!(init_data.is_some(), "the owner's public key from the config derives initData");
         assert_eq!(open_signer(&cfg.owner, Role::Owner).is_err(), !cfg!(feature = "insecure-software-keys"));
 
         // without the owner's public key there is simply no initData — not a
         // fallback to opening the owner's key
         let cfg = config(owner, "");
-        let (_, init_data) = account_material(&cfg, &dep, &none, &kernel::Trading::default(), &[], None).unwrap();
+        let (_, init_data) = account_material(&cfg, &dep, &none, &kernel::Trading::default(), &[], None, None).unwrap();
         assert!(init_data.is_none());
     }
 

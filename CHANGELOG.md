@@ -91,6 +91,58 @@ next release is prepared, from
   beside a `transfer` or `transferFrom` of it or x402 in it, and shows a
   token without a list as "none — paid to nobody" (core 0.3.19, apps
   0.4.17).
+- `contracts`: `PolicyInstall`, the install code of `AgentPolicy`, refuses
+  a token without a payee list beside a `transfer` or `transferFrom` of it
+  on the allow-list or with x402 in it (`InvalidConfig`), in every install
+  form (#514): a hand-built mandate cannot say "pay anyone" either. A
+  token paid to nobody, beside its `approve` alone or with no entry on it,
+  installs as before. A change of a deployed contract's source, which the
+  next redeploy carries: the instances on the test networks install such a
+  mandate until then, and one installed so keeps working until rotated.
+- `contracts`: an ERC-6909 id has a payee list as a token has (#514), kept
+  under its `idAsset` and given in the install's `TokenPayees`: with one,
+  `AgentPolicy` lets its `transfer` and `transferFrom` pay, and its
+  `approve` name, a listed address only. `PolicyInstall` refuses an id
+  without a list on a contract whose `transfer` or `transferFrom` the
+  allow-list names, and installs the ids before the lists. A change of a
+  deployed contract's source, which the next redeploy carries.
+- `agent-signer`: a `tokenIds` entry says who the id may be paid to,
+  `"payees"`, a list or `"none"`, as a token does (#514); an entry without
+  it, `"anyone"`, or `"none"` beside its contract's `transfer` or
+  `transferFrom` is refused at an install and a rotation. A list is
+  installed under the id's `idAsset`, on a policy the build knows to take
+  one. `permission show` reads each id's list back from the chain and the
+  install, and names an id installed open `OPEN`.
+- `owner app`: the review shows a token id's payee list, and refuses an id
+  without one beside its contract's transfer, and a list on a policy not
+  known to take one (core 0.3.22, apps 0.4.20).
+- `contracts`: a mandate may hold a ceiling on the price per gas (#514), a
+  fixed `maxFeePerGas` in a twenty-two-word install form, compared in
+  validation with the operation's own `gasFees`; an operation above it is
+  refused. `PolicyInstall` refuses an install whose first word names no
+  form before anything is read. A change of a deployed contract's source,
+  which the next redeploy carries.
+- `agent-signer`: every new mandate on a policy that takes it has a gas
+  price ceiling, `policy.maxFeePerGas`, or one `permission add` and
+  `permission rotate` propose from the chain's fees and print; an account
+  created with its first mandate needs it stated. The agent's operations
+  offer at most the installed ceiling, and `permission show` reads it back.
+- `owner app`: the review shows a mandate's gas price ceiling, or that it
+  has none, and refuses one for a policy not known to take it.
+- `contracts`: a mandate names the paymasters it accepts (#514), in a
+  twenty-three-word install form; `AgentPolicy` refuses an operation
+  through any other, where it took any but the account. A sponsor bills
+  nothing; a paymaster that bills a limited token at a price per native
+  coin is charged, to that token's cap, budget and total, the most the
+  operation can cost at that price. The view `paymaster(account, id,
+  paymaster)` is `PolicyInstall`'s, read through the policy. A change of a
+  deployed contract's source, which the next redeploy carries.
+- `agent-signer`: `policy.paymasters` names them; an agent's operation
+  through a paymaster the installed mandate does not name
+  (`GAS_TOKEN_PAYMASTER`, `--sponsored`) is refused before signing, and
+  `permission show` reads each back.
+- `owner app`: the review shows each paymaster a mandate names and what it
+  may bill, or that it names none, and refuses what the policy refuses.
 - `agent-signer`: an operation's fees, and those of every transaction the
   CLI sends (`account fund`, `account create`, `handleOps` from the gas
   wallet), are never under the node's own price (`eth_gasPrice`): the tip

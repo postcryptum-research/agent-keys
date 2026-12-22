@@ -24,6 +24,7 @@ import {
     NativeFacePin,
     PAUSED_BY_GUARDIAN,
     PAUSED_BY_OWNER,
+    PaymasterPin,
     Pending,
     PolicyStorage,
     ShapePin,
@@ -281,6 +282,20 @@ contract AgentPolicy is IPolicy {
         uint128 total;
     }
 
+    /// A paymaster a mandate accepts, in the twenty-three-word form (#514).
+    /// What is kept is a `PaymasterPin`.
+    struct GasPaymaster {
+        // The paymaster; not zero, not the account, not this policy, once
+        address paymaster;
+        // The token it bills the account in, one with a `TokenCap`; zero for a
+        // sponsor, which bills nothing
+        address token;
+        // The most of the token, in its smallest units, it may bill for one
+        // native coin (10^18 wei) of gas: at most 2^88 - 1, and 0 exactly for
+        // a sponsor
+        uint256 price;
+    }
+
     /// Install-time list of the only addresses a token's transfers,
     /// allowances and x402 payments may name. The token needs a `TokenCap`.
     struct TokenPayees {
@@ -496,6 +511,24 @@ contract AgentPolicy is IPolicy {
     function period(address account, bytes32 id) external view returns (uint32 seconds_, uint48 seen) {
         Config storage c = _store().configs[id][account];
         return (c.period, c.periodSeen);
+    }
+
+    /// @notice The most an operation of the permission's mandate may offer per
+    /// gas, its `maxFeePerGas` (#514); 0 for none.
+    /// @param account The account.
+    /// @param id The permission id.
+    /// @return The ceiling, in wei per gas.
+    function maxFeePerGas(address account, bytes32 id) external view returns (uint64) {
+        return _store().configs[id][account].maxFeePerGas;
+    }
+
+    /// @notice A paymaster the permission's mandate names (#514), and what it
+    /// may bill: `PolicyInstall.paymaster(account, id, paymaster)`, its
+    /// `PaymasterPin`, `named` false for any other. The view is the fixed
+    /// install code's, run on this storage, so that this contract keeps
+    /// room under its size limit; read it here through that declaration.
+    function paymaster(address, bytes32, address) external {
+        _install();
     }
 
     /// @notice What an ended installation of a permission spent in native
@@ -793,6 +826,11 @@ contract AgentPolicy is IPolicy {
         bytes32 m = PolicyRules.mandate(id, c.epoch);
         (bool ok, uint256 value) = _judgeExecute(m, userOp.callData);
         if (!ok) return SIG_VALIDATION_FAILED_UINT;
+        // The most the operation may offer per gas (#514)
+        if (_pastTheCeiling(c, userOp)) return SIG_VALIDATION_FAILED_UINT;
+        // A paymaster the mandate names, its bill charged before the native
+        // face is read: a bill in the face is native value too
+        if (userOp.paymasterAndData.length != 0 && !_billedByAPaymaster(m, userOp)) return SIG_VALIDATION_FAILED_UINT;
         // Two flags of one slot, read together: the native face, and whether
         // the native budget has a total (#470)
         (bool face, bool withTotal) = (c.nativeFace, c.hasTotal);
@@ -805,29 +843,12 @@ contract AgentPolicy is IPolicy {
         // And no call a decoder judged is left unmade: its registration without it is refused
         if (_tload(_thisOperation(EXPECTED_CALL)) != 0) return SIG_VALIDATION_FAILED_UINT;
 
-        // Who pays for gas is read as the EntryPoint reads it: by the
-        // address in the paymaster field's first twenty bytes, not by the
-        // field's length. An empty field: the account pays out of its own
-        // deposit, and the most it can be charged counts against the budget.
-        // A field that names no paymaster, shorter than its 52 fixed bytes
-        // or with the zero address: refused. The EntryPoint takes such an
-        // operation's prefund from the account, the field's two gas limits
-        // included, and nothing here would have counted it (#244).
+        // Who pays for gas: an empty paymaster field, the account out of its
+        // own deposit, and the most it can be charged counts against the
+        // budget, below; or a paymaster the mandate names, whose bill, where
+        // it bills a token, is charged to that token here (#514)
         uint256 charged = value;
-        bytes calldata paymasterField = userOp.paymasterAndData;
-        if (paymasterField.length == 0) charged += _maxGasCost(userOp);
-        else {
-            // the address the EntryPoint unpacks: the field's first twenty bytes
-            uint256 paymaster;
-            assembly ("memory-safe") {
-                paymaster := shr(96, calldataload(paymasterField.offset))
-            }
-            // nor one that names the account itself: the EntryPoint would ask
-            // the account to pay as a paymaster, which nothing here counts (#282)
-            if (paymasterField.length < 52 || paymaster == 0 || paymaster == uint256(uint160(msg.sender))) {
-                return SIG_VALIDATION_FAILED_UINT;
-            }
-        }
+        if (userOp.paymasterAndData.length == 0) charged += _maxGasCost(userOp);
         // The native budget; `spent` stays within it, so the cast cuts nothing
         uint256 spent = c.spent + charged;
         if (spent > c.budget) return SIG_VALIDATION_FAILED_UINT;
@@ -1107,13 +1128,13 @@ contract AgentPolicy is IPolicy {
     }
 
     /// @dev Runs this call in the fixed `PolicyInstall`, on this policy's
-    /// storage: under DELEGATECALL the caller stays the caller.
+    /// storage: under DELEGATECALL the caller stays the caller. Its answer
+    /// is this call's, a view's words or nothing.
     function _install() internal {
         (bool ok, bytes memory answer) = INSTALL.delegatecall(msg.data);
-        if (!ok) {
-            assembly ("memory-safe") {
-                revert(add(answer, 0x20), mload(answer))
-            }
+        assembly ("memory-safe") {
+            if iszero(ok) { revert(add(answer, 0x20), mload(answer)) }
+            return(add(answer, 0x20), mload(answer))
         }
     }
 
@@ -1623,6 +1644,55 @@ contract AgentPolicy is IPolicy {
         return _movedThisOperation(face.token, 0) * 10 ** face.shift;
     }
 
+    /// @dev Whether the operation offers more per gas than the mandate's
+    /// ceiling, where it names one (#514): its own `maxFeePerGas`, which
+    /// validation may read. The block's base fee, which it may not
+    /// (ERC-7562), is no bound. The gas the account pays is then counted at
+    /// the operation's own price (`_maxGasCost`), at most the ceiling.
+    /// @param c The permission's `Config`.
+    /// @param userOp The user operation.
+    /// @return True if the operation is refused for its price.
+    function _pastTheCeiling(Config storage c, PackedUserOperation calldata userOp) internal view returns (bool) {
+        uint256 ceiling = c.maxFeePerGas;
+        return ceiling != 0 && uint128(uint256(userOp.gasFees)) > ceiling;
+    }
+
+    /// @dev A paymaster the operation names, read as the EntryPoint reads it:
+    /// the paymaster field's first twenty bytes, not the field's length. It
+    /// must be one the mandate names (#514): any other, the zero address
+    /// and the account itself among them (#282), is refused, and so is a
+    /// field shorter than its 52 fixed bytes, whose prefund the EntryPoint
+    /// would take from the account (#244). A sponsor bills nothing. A
+    /// paymaster that bills a token is charged, to that token's cap per
+    /// operation, budget and total, the most the operation can cost, as the
+    /// EntryPoint prefunds it with a paymaster (its three gas limits and the
+    /// paymaster's two, at the operation's price per gas, held to the
+    /// ceiling), at the mandate's price per native coin, rounded up. What
+    /// the paymaster takes is its own code's reckoning, which validation
+    /// cannot read; this charge bounds it where its price is at most the
+    /// mandate's, and the owner's allowance to it bounds it in any case.
+    /// @param m The mandate key.
+    /// @param userOp The user operation; its paymaster field is not empty.
+    /// @return True if the paymaster is named and its bill fits the token's limits.
+    function _billedByAPaymaster(bytes32 m, PackedUserOperation calldata userOp) internal returns (bool) {
+        bytes calldata field = userOp.paymasterAndData;
+        if (field.length < 52) return false;
+        PaymasterPin storage pin =
+            _store().paymasters[keccak256(abi.encode(m, address(bytes20(field[0:20]))))][msg.sender];
+        if (!pin.named) return false;
+        if (pin.token == address(0)) return true;
+        // the paymaster's verification and postOp gas limits beside the operation's three
+        uint256 cost = _maxGasCost(userOp) + (uint256(uint128(bytes16(field[20:36]))) + uint128(bytes16(field[36:52])))
+            * uint128(uint256(userOp.gasFees));
+        uint256 bill = (cost * pin.price + 1e18 - 1) / 1e18;
+        TokenLimit storage t = PolicyRules.token(msg.sender, m, pin.token);
+        if (_movedThisOperation(pin.token, bill) > t.maxPerOp) return false;
+        uint256 spent = _tokenSpent(m, pin.token, t, bill);
+        if (spent > t.budget) return false;
+        t.spent = uint128(spent);
+        return true;
+    }
+
     /// @dev `(verificationGasLimit + callGasLimit + preVerificationGas) *
     /// maxFeePerGas` — the EntryPoint's required prefund without a paymaster.
     /// @param userOp The user operation.
@@ -1885,6 +1955,18 @@ contract AgentPolicy is IPolicy {
         // The id's limit; an id without one is refused
         TokenLimit storage t = PolicyRules.token(msg.sender, m, asset);
         if (!t.set) return false;
+        // Its payee list, where it has one (#514): the receiver, or the
+        // spender, is the word before the id in all three. A contract reads
+        // its low 160 bits, so anything above them is refused
+        if (t.payeesOnly) {
+            uint256 payee = uint256(bytes32(data[end - 96:end - 64]));
+            if (
+                payee >> 160 != 0
+                    || !_store().payees[PolicyRules.payeeKey(m, asset, address(uint160(payee)))][msg.sender]
+            ) {
+                return false;
+            }
+        }
         // The cap per operation, over all of the operation's calls
         if (_movedThisOperation(asset, amount) > t.maxPerOp) return false;
         // The id's budget, in the current period if there is one, and its total

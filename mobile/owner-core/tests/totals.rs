@@ -59,11 +59,12 @@ fn facts() -> Facts {
         face_policy_modules: vec![POLICY],
         carry_policy_modules: BTreeMap::from([(POLICY, Some(KNOWN_CODE))]),
         total_policy_modules: vec![POLICY],
+        id_payee_policy_modules: vec![POLICY],
         ..Facts::default()
     }
 }
 
-/// Value to the counter, USDC's `transfer` to its one payee and an id's `transfer`: 0.1 ETH,
+/// Value to the counter, USDC's `transfer` to its one payee and an id's `transfer` to the same: 0.1 ETH,
 /// 10 USDC and 8 of the id a day, for 30 days from `NOW`.
 fn params() -> PolicyParams {
     PolicyParams {
@@ -74,7 +75,8 @@ fn params() -> PolicyParams {
         valid_until: NOW + 30 * 86_400,
         tokens: vec![(USD, 1_000_000, 10_000_000, B256::ZERO)],
         valid_after: 0,
-        payees: vec![(USD, vec![PAYEE])],
+        // the id it transfers is paid to a list too (#514), under its `idAsset`
+        payees: vec![(USD, vec![PAYEE]), (kernel::id_asset(POOL, U256::from(7)), vec![PAYEE])],
     }
 }
 

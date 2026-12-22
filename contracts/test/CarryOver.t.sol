@@ -4,6 +4,7 @@ pragma solidity ^0.8.38;
 import {Test} from "forge-std/Test.sol";
 
 import {AgentPolicy} from "../src/AgentPolicy.sol";
+import {PayeesFor} from "./PayeesFor.sol";
 import {SafeNonceAssert} from "../src/SafeNonceAssert.sol";
 import {TokenLimit} from "../src/policy/PolicyStorage.sol";
 import {FuzzAccount} from "./PolicyFuzz.t.sol";
@@ -174,8 +175,16 @@ contract CarryOverTest is Test {
         (m.maxValuePerOp, m.budget, m.validUntil, m.period) = (CAP, budget, UNTIL, period);
         m.tokens = new AgentPolicy.TokenCap[](1);
         m.tokens[0] = AgentPolicy.TokenCap(TOKEN, TOKEN_CAP, TOKEN_BUDGET, bytes32(0));
+        // the agent transfers the token: it is paid to a list (#514)
+        m.payees = new AgentPolicy.TokenPayees[](2);
+        m.payees[0].token = TOKEN;
+        m.payees[0].payees = new address[](1);
+        m.payees[0].payees[0] = PAYEE;
         m.ids = new AgentPolicy.IdCap[](1);
         m.ids[0] = AgentPolicy.IdCap(IDS, ID, ID_CAP, ID_BUDGET);
+        // and so is the id (#514), under its `idAsset`
+        m.payees[1].token = PayeesFor.idAsset(IDS, ID);
+        m.payees[1].payees = m.payees[0].payees;
     }
 
     /// `abi.encode` of a struct is an offset word and then its parameters

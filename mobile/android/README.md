@@ -498,6 +498,26 @@ chains every decoder keeps its name.
 
 No run of this build is recorded here yet.
 
+### A token id paid to a list or to nobody (version 0.4.20, core 0.3.22)
+
+An ERC-6909 id is paid to a list of addresses or to nobody, as a token is
+(#514). The core shows an id's payee list, named by the id's `idAsset` in
+the install data, as "only to" rows, and refuses an id without one beside
+its contract's `transfer` or `transferFrom` on the allow-list: the agent
+would pick who receives it. An id with `approve` alone reads "none — paid
+to nobody". A list for an id goes only to a policy module the build knows
+to take one, which no deployed instance is yet; the local test chain's is.
+An earlier build showed every id contract with a bold "Token id payee:
+anyone" row. The same build shows a mandate's ceiling on the price per
+gas, `maxFeePerGas`, in gwei and in wei, or "no ceiling", and refuses a
+ceiling for a policy module it does not know to hold one (#514). And each
+paymaster the mandate names: a sponsor that bills nothing, or one that
+bills a limited token at the mandate's price per native coin, or "none:
+the account pays its own gas"; it refuses what the policy refuses at
+install, and paymasters for a module not known to take them.
+
+No run of this build is recorded here yet.
+
 ### A chain whose gas token is not ether (versions 0.4.5 to 0.4.7)
 
 The build knows Arc testnet (chain 5042002), where the gas token is USDC,
