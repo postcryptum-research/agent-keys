@@ -634,11 +634,15 @@ the_owners_ml_dsa_key_in_the_enclave_moves_the_account]`.
 - **The set is read from the account's events.** Kernel keeps no list of
   an account's validators, so the CLI reads the account's
   `ModuleInstalled` and `SelectorSet` events from the block it was
-  created in (found by a binary search on `eth_getCode`), in chunks, and
-  confirms each candidate against the chain as it is now. It refuses,
-  with nothing sent, when the RPC does not serve that history or answers
-  with an error, and when the chain shows a validator the deployments file
-  names, or a root, that the events do not: the logs were cut short. It
+  created in, in chunks, and confirms each candidate against the chain as
+  it is now. It finds that block by a search on `eth_getCode` back from the
+  latest one, so an RPC that keeps the state of its recent blocks only
+  serves an account created within them `[V 2026-12-22,
+  owner_hybrid_finds_the_creation_block_on_a_node_that_keeps_little_state]`.
+  It refuses, with nothing sent, when the RPC does not serve that history
+  or answers with an error, and when the chain shows a validator the
+  deployments file names, or a root, that the events do not: the logs were
+  cut short. It
   refuses as well when the account's first install, the root's at
   creation, is not in the logs of the block it was created in, as an RPC
   that answers a pruned range with no logs and no error leaves it out

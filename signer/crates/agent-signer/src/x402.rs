@@ -847,7 +847,7 @@ where
 /// HTTP 429, as the error's text carries them. The status is matched with
 /// the words around it, so that a block or an amount with 429 in it is not
 /// taken for one.
-fn rate_limited(e: &anyhow::Error) -> bool {
+pub(crate) fn rate_limited(e: &anyhow::Error) -> bool {
     let text = format!("{e:#}").to_lowercase();
     ["code -32005", "\"code\":-32005", "rate limit", "too many requests", "http error 429", "status 429", "status code 429"]
         .iter()
