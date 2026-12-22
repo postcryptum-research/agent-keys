@@ -456,9 +456,13 @@ a_mandate_holds_a_ceiling_on_the_price_per_gas; mobile/owner-core/tests/gas.rs]`
 
 **Paymasters.** A mandate names the paymasters it accepts in
 `policy.paymasters`, and an operation of the agent's through any other is
-refused by the policy; with none named, the account pays its own gas. A
-sponsor (our `WhitelistPaymaster`) bills the account nothing. A paymaster
-that bills a token, as Circle's bills USDC, names the token and a price:
+refused by the policy; with none named, the account pays its own gas. It
+pays out of the native budget, so a `budget` of `"0"` needs a paymaster
+here: without one the policy refuses every operation of the agent's that
+offers a price above 0 per gas, and the phone's review says so
+`[V test_gas_aZeroBudgetPaysForNoGas]`. A sponsor (our
+`WhitelistPaymaster`) bills the account nothing. A paymaster that bills a
+token, as Circle's bills USDC, names the token and a price:
 
 ```json
 "tokens": [{"token": "0x036CbD53842c5426634e7929541eC2318f3dCF7e", "maxPerOp": "2000000", "budget": "10000000", "payees": "none"}],

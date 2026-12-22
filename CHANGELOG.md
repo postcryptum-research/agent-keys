@@ -143,6 +143,10 @@ next release is prepared, from
   `permission show` reads each back.
 - `owner app`: the review shows each paymaster a mandate names and what it
   may bill, or that it names none, and refuses what the policy refuses.
+- `owner app`: under a native budget of 0 the review says that the account
+  pays no gas for the agent, and what follows: each operation needs a
+  paymaster, one of those the mandate names, and where it names none the
+  agent can do nothing. It showed "Budget: 0 ETH" alone.
 - `contracts`: `AgentPolicy` is divided a step further (#251): its
   twenty-two views, `paymaster` among them, run in a new fixed part,
   `PolicyViews`, and `setGuardian` and `pause` in `PolicyInstall`, each

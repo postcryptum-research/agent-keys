@@ -1681,6 +1681,9 @@ fn permission_rows(b: &mut Builder<'_>, s: usize, vdata: &[u8], acct: &EnrolledA
         let native = b.facts.native_symbol().to_string();
         b.row(s, "Max value per operation", format!("{} {native}", format_ether(max_value)));
         b.row(s, "Budget", format!("{} {native}", format_ether(budget)));
+        if budget.is_zero() {
+            zero_budget_row(b, s, b.facts.gas_policy_modules.contains(&module), &paymasters, native_face.map(|f| f.0));
+        }
         if totals.native != 0 {
             b.row(s, "Total", format!("{} {native} over the mandate's whole life, across its periods", format_ether(U256::from(totals.native))));
         }
@@ -1778,7 +1781,8 @@ fn permission_rows(b: &mut Builder<'_>, s: usize, vdata: &[u8], acct: &EnrolledA
         // A list goes with a ceiling, which a module not known to hold the form refused above
         if b.facts.gas_policy_modules.contains(&module) {
             if paymasters.is_empty() {
-                b.row(s, "Paymaster", "none: the account pays its own gas, and an operation through a paymaster is refused");
+                let own = if budget.is_zero() { "" } else { "the account pays its own gas, and " };
+                b.row(s, "Paymaster", format!("none: {own}an operation through a paymaster is refused"));
             }
             for (pm, token, price) in &paymasters {
                 if token.is_zero() {
@@ -1974,6 +1978,39 @@ fn permission_rows(b: &mut Builder<'_>, s: usize, vdata: &[u8], acct: &EnrolledA
     let pk = decode_pubkey(&signer[22..]).ok_or("signer data is not a P-256 key; refused")?;
     b.row(s, "Agent key", fingerprint(&pk));
     Ok(())
+}
+
+/// What a native budget of 0 means for the agent. The policy charges the gas
+/// the account pays itself to that budget, at the price the operation offers,
+/// so each operation needs a paymaster: one of the mandate's on a policy that
+/// holds their list (`listed`, whatever the mandate's form), any on an earlier
+/// one. A bill in the native token's ERC-20 `face` counts against the same
+/// budget, so a paymaster that bills it is no way out. A mandate left with no
+/// way is in bold, and neither a warning nor refused: it installs, gives
+/// nothing away, and an operation that offers a price of 0 still passes.
+fn zero_budget_row(b: &mut Builder<'_>, s: usize, listed: bool, paymasters: &[(Address, Address, u128)], face: Option<Address>) {
+    let native = b.facts.native_symbol();
+    let in_face = paymasters.iter().filter(|p| Some(p.1) == face).count();
+    let stuck = listed && in_face == paymasters.len();
+    let way = if !listed {
+        "so each operation of the agent must go through a paymaster. This policy module is not known to hold a list of them, so this review cannot say which".to_string()
+    } else if paymasters.is_empty() {
+        "and this mandate names no paymaster, so the agent can do nothing".to_string()
+    } else if stuck {
+        format!("and each paymaster this mandate names bills {native}, which counts against this budget too, so the agent can do nothing")
+    } else if in_face != 0 {
+        format!("so each operation of the agent must go through a paymaster named below, and not one that bills {native}, which counts against this budget too")
+    } else {
+        "so each operation of the agent must go through a paymaster named below".to_string()
+    };
+    let text = format!(
+        "the account pays no gas for the agent and sends no {native} as value, {way}. The one exception is an operation that offers a price of 0 per gas: whoever sends it pays for it"
+    );
+    if stuck {
+        b.bold(s, "Zero budget", text);
+    } else {
+        b.row(s, "Zero budget", text);
+    }
 }
 
 /// How a budget period reads on the screen. The number an owner is told is

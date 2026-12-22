@@ -12,7 +12,7 @@ use alloy_sol_types::SolValue;
 use hw_signer::PublicKey;
 use owner_core::kernel::{self, Gas, PolicyParams, Totals, Trading};
 use owner_core::request::{commitment, SignRequest};
-use owner_core::review::{mandate_terms, open_request, EnrolledAccount, Facts, MandatePlace, Review, Token, Verdict};
+use owner_core::review::{mandate_terms, open_request, EnrolledAccount, Facts, MandatePlace, Native, Review, Token, Verdict};
 use owner_core::user_op::PackedUserOp;
 
 const ENTRY: Address = address!("0000000071727De22E5E9d8BAf0edAc6f37da032");
@@ -63,18 +63,25 @@ fn facts(gas: bool) -> Facts {
 /// The counter's `increment`, a limit on USDC paid to `usd_payees` (or to
 /// nobody), and the paymasters `named`.
 fn pdata(named: Vec<(Address, Address, u128)>, usd_payees: Option<Vec<Address>>) -> Bytes {
+    pdata_of(10u128.pow(16), named, usd_payees, None, &Totals::default())
+}
+
+/// The same with its native budget, a token as the native one's ERC-20 face, and totals.
+fn pdata_of(budget: u128, named: Vec<(Address, Address, u128)>, usd_payees: Option<Vec<Address>>, face: Option<(Address, u8)>, totals: &Totals) -> Bytes {
     let params = PolicyParams {
         targets: vec![COUNTER],
         selectors: vec![FixedBytes::from(INCREMENT)],
         max_value_per_op: 0,
-        budget: 10u128.pow(16),
+        budget,
         valid_until: NOW + 86_400,
         tokens: vec![(USD, 5_000_000, 8_000_000, B256::ZERO)],
         valid_after: 0,
         payees: usd_payees.map(|l| vec![(USD, l)]).unwrap_or_default(),
     };
     let gas = Gas { max_fee_per_gas: 1_000_000_000_000, paymasters: named };
-    kernel::permission_data_gassed(POLICY, &params, &Trading::default(), &[], None, None, &Totals::default(), Some(&gas), SIGNER, &key(2))
+    // a total needs a period
+    let trading = Trading { period: if totals.is_none() { 0 } else { 86_400 }, ..Default::default() };
+    kernel::permission_data_gassed(POLICY, &params, &trading, &[], face, None, totals, Some(&gas), SIGNER, &key(2))
 }
 
 fn init_of(pdata: &Bytes) -> Vec<u8> {
@@ -82,6 +89,10 @@ fn init_of(pdata: &Bytes) -> Vec<u8> {
 }
 
 fn open(pdata: Bytes, gas_known: bool) -> Review {
+    open_on(pdata, &facts(gas_known))
+}
+
+fn open_on(pdata: Bytes, f: &Facts) -> Review {
     let perm = FixedBytes::from([0x70, 0x6d, 0x73, 0x31]);
     let op = PackedUserOp {
         sender: ACCOUNT,
@@ -99,7 +110,7 @@ fn open(pdata: Bytes, gas_known: bool) -> Review {
     let bytes = SignRequest::new(&op, ENTRY, 31337, NOW + 120, None, BTreeMap::new(), None).to_bytes();
     let mut enrolled = EnrolledAccount::new(31337, ENTRY, ACCOUNT);
     enrolled.validator = Some(VALIDATOR);
-    open_request(&bytes, &commitment(&bytes), NOW, &[enrolled], &facts(gas_known))
+    open_request(&bytes, &commitment(&bytes), NOW, &[enrolled], f)
 }
 
 fn place() -> MandatePlace {
@@ -138,24 +149,114 @@ fn each_paymaster_is_shown_with_what_it_bills() {
     refused(&open(pdata(vec![(SPONSOR, Address::ZERO, 0)], None), false), "not known to take");
 }
 
-/// A mandate that names no paymaster, on a module that holds the form: the
-/// account pays its own gas, and the screen says so.
-#[test]
-fn none_named_reads_as_the_account_paying() {
-    let mut data = None;
+/// The seven-word form, which no paymaster's place is in.
+fn seven_words(budget: u128) -> Bytes {
     let params = PolicyParams {
         targets: vec![COUNTER],
         selectors: vec![FixedBytes::from(INCREMENT)],
         max_value_per_op: 0,
-        budget: 10u128.pow(16),
+        budget,
         valid_until: NOW + 86_400,
         tokens: vec![],
         valid_after: 0,
         payees: vec![],
     };
-    data.get_or_insert(kernel::permission_data(POLICY, &params, SIGNER, &key(2)));
-    let rows = paymaster_rows(&open(data.unwrap(), true));
+    kernel::permission_data(POLICY, &params, SIGNER, &key(2))
+}
+
+/// A mandate that names no paymaster, on a module that holds the form: the
+/// account pays its own gas, and the screen says so.
+#[test]
+fn none_named_reads_as_the_account_paying() {
+    let rows = paymaster_rows(&open(seven_words(10u128.pow(16)), true));
     assert!(rows.len() == 1 && rows[0].contains("none: the account pays its own gas"), "{rows:?}");
+}
+
+const FREE: &str = "The one exception is an operation that offers a price of 0 per gas: whoever sends it pays for it";
+
+/// The row under a budget of 0, which is the one after "Budget", from a review with no warning.
+fn zero_row(r: &Review, native: &str) -> String {
+    let t = r.text();
+    assert_eq!(r.verdict, Verdict::Sign, "{t}");
+    let mut lines = t.lines().skip_while(|l| !l.ends_with(&format!("Budget: 0 {native}")));
+    assert!(lines.next().is_some(), "{t}");
+    lines.next().unwrap().trim_start().to_string()
+}
+
+/// A native budget of 0: the gas the account pays itself is charged to it, so
+/// the row under it says that the agent needs a paymaster, and which.
+#[test]
+fn a_zero_budget_says_what_pays_for_the_gas() {
+    let none = Totals::default();
+    let start = "the account pays no gas for the agent and sends no ETH as value,";
+    // the mandate names paymasters: through one of them
+    let named = pdata_of(0, vec![(SPONSOR, Address::ZERO, 0), (BILLER, USD, 4_000_000_000)], None, None, &none);
+    let r = open(named, true);
+    assert_eq!(zero_row(&r, "ETH"), format!("Zero budget: {start} so each operation of the agent must go through a paymaster named below. {FREE}"));
+    assert_eq!(paymaster_rows(&r).len(), 2);
+    // it names none, on a module that holds the list, in a form with a place for one before it and in the shortest:
+    // the agent can do nothing. In bold, and signed without a warning
+    for data in [pdata_of(0, vec![], None, None, &none), seven_words(0)] {
+        let r = open(data, true);
+        assert_eq!(zero_row(&r, "ETH"), format!("! Zero budget: {start} and this mandate names no paymaster, so the agent can do nothing. {FREE}"));
+        assert!(paymaster_rows(&r)[0].ends_with("Paymaster: none: an operation through a paymaster is refused"), "{}", r.text());
+    }
+    // a module not known to hold the list: a paymaster, and which cannot be said
+    let r = open(seven_words(0), false);
+    assert_eq!(
+        zero_row(&r, "ETH"),
+        format!("Zero budget: {start} so each operation of the agent must go through a paymaster. This policy module is not known to hold a list of them, so this review cannot say which. {FREE}")
+    );
+    assert!(paymaster_rows(&r).is_empty());
+}
+
+/// Where the chain's gas token is an ERC-20 too and the mandate counts it as
+/// one budget, a bill in it is charged to the budget of 0: such a paymaster is
+/// no way out. The rows name the chain's own gas token.
+#[test]
+fn a_zero_budget_refuses_a_bill_in_the_native_token() {
+    let chain = Facts { native: Some(Native { symbol: "USDC".into(), token: USD }), ..facts(true) };
+    let start = "the account pays no gas for the agent and sends no USDC as value,";
+    let row = |named, face| zero_row(&open_on(pdata_of(0, named, None, face, &Totals::default()), &chain), "USDC");
+    let (sponsor, biller, face) = ((SPONSOR, Address::ZERO, 0), (BILLER, USD, 1_000_000), Some((USD, 6)));
+    assert_eq!(
+        row(vec![biller], face),
+        format!("! Zero budget: {start} and each paymaster this mandate names bills USDC, which counts against this budget too, so the agent can do nothing. {FREE}")
+    );
+    assert_eq!(
+        row(vec![sponsor, biller], face),
+        format!("Zero budget: {start} so each operation of the agent must go through a paymaster named below, and not one that bills USDC, which counts against this budget too. {FREE}")
+    );
+    // only a sponsor, or a mandate that counts the token apart: any paymaster it names
+    for (named, face) in [(vec![sponsor], face), (vec![biller], None)] {
+        assert_eq!(row(named, face), format!("Zero budget: {start} so each operation of the agent must go through a paymaster named below. {FREE}"));
+    }
+}
+
+/// A native total does not change what a budget of 0 means: 0 in the install
+/// data is no total, and one above 0 gives nothing past the budget.
+#[test]
+fn a_zero_budget_reads_the_same_under_a_total() {
+    let under = |totals| open(pdata_of(0, vec![], None, None, &totals), true);
+    let plain = zero_row(&under(Totals::default()), "ETH");
+    let no_native = under(Totals { native: 0, tokens: vec![(USD, 9_000_000)], ids: vec![] });
+    assert_eq!(zero_row(&no_native, "ETH"), plain);
+    assert!(!no_native.text().contains(" Total: ") && no_native.text().contains("Token total: "), "{}", no_native.text());
+    let native = under(Totals { native: 10u128.pow(18), tokens: vec![], ids: vec![] });
+    assert_eq!(zero_row(&native, "ETH"), plain);
+    assert!(native.text().contains("the native budget at most 0 ETH"), "{}", native.text());
+}
+
+/// A budget above 0, by one wei too: its row as it was, and none under it.
+#[test]
+fn a_budget_above_zero_has_no_such_row() {
+    for (budget, shown) in [(1, "Budget: 0.000000000000000001 ETH"), (10u128.pow(16), "Budget: 0.01 ETH")] {
+        for gas in [true, false] {
+            let t = open(seven_words(budget), gas).text();
+            let after = t.lines().skip_while(|l| l.trim_start() != shown).nth(1).unwrap_or_else(|| panic!("{t}"));
+            assert!(after.trim_start().starts_with("Valid from: ") && !t.contains("Zero budget"), "{t}");
+        }
+    }
 }
 
 /// What the policy refuses at install, the review refuses: one case each.
