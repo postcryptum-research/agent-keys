@@ -372,6 +372,44 @@ contract GasPaymasterTest is AgentPermissionTest {
         assertEq(_spent(GAS_ID) - before, GAS_PER_OP, "at 1 gwei, below the ceiling of 2");
     }
 
+    /// Under a native budget of 0 the account pays for no gas: an operation
+    /// that names no paymaster is refused at any price but 0, at which the
+    /// account is charged nothing and whoever sends it bears its gas. A
+    /// sponsor the mandate names passes. A paymaster that bills the native
+    /// token's ERC-20 face is refused: its bill is native value too.
+    function test_gas_aZeroBudgetPaysForNoGas() public {
+        (address sponsor, address biller) = (address(0xbeef), address(0xcafe));
+        Named memory n;
+        n.targets = new address[](1);
+        n.selectors = new bytes4[](1);
+        (n.targets[0], n.selectors[0]) = (address(counter), Counter.increment.selector);
+        // the budget alone is 0: the cap per operation is not what refuses
+        (n.maxValuePerOp, n.budget, n.validUntil, n.maxFeePerGas) = (MAX_VALUE, 0, expiry, 1000 gwei);
+        n.tokens = new AgentPolicy.TokenCap[](1);
+        n.tokens[0] = AgentPolicy.TokenCap(address(token), 5e6, 8e6, bytes32(0));
+        n.face = AgentPolicy.NativeFace(address(token), 6);
+        n.paymasters = new AgentPolicy.GasPaymaster[](2);
+        n.paymasters[0] = AgentPolicy.GasPaymaster(sponsor, address(0), 0);
+        // a bill of one unit, the least there is
+        n.paymasters[1] = AgentPolicy.GasPaymaster(biller, address(token), 1);
+        bytes memory params = abi.encode(n);
+        assembly ("memory-safe") {
+            let len := sub(mload(params), 32)
+            params := add(params, 32)
+            mstore(params, len)
+        }
+        _installIdMandateWith(GAS_ID, params);
+
+        _expectRefused(_priced(GAS_ID, 1, 0));
+        uint256 ether_ = acct.balance + entryPoint.balanceOf(acct);
+        _send(_priced(GAS_ID, 0, 0));
+        assertEq(counter.count(), 1, "a price of 0 passes");
+        assertEq(acct.balance + entryPoint.balanceOf(acct), ether_, "and the account pays nothing");
+
+        assertTrue(_gasVerdict(abi.encodePacked(sponsor, uint128(1), uint128(1))) != 1, "the sponsor passes");
+        assertEq(_gasVerdict(abi.encodePacked(biller, uint128(1), uint128(1))), 1, "a bill in the face is refused");
+    }
+
     /// What install refuses in the twenty-two-word form: a ceiling of 0 and
     /// one past 64 bits; a total without a period. It takes the form without
     /// totals and without a period. A reinstall of the id in a shorter form

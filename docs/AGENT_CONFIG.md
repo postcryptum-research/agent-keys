@@ -286,10 +286,15 @@ anyone" ([#514](https://github.com/postcryptum-research/agent-keys/issues/514);
 - **`"none"`**: paid to nobody. The agent names no recipient of the token:
   no `transfer` or `transferFrom` of it is on the allow-list and no x402 is
   paid in it, and the CLI refuses the config otherwise, naming the token
-  and the entry. A venue may still charge it, within the limit. Its
-  `approve` may stay on the allow-list: the policy has the agent withdraw
-  an allowance in the operation that gives it, so only what that operation
-  calls can take the token, and the cap bounds it.
+  and the entry. A venue may still charge it, within the limit, and so may
+  a paymaster the mandate names with this token and a price
+  ([below](#the-gas-a-ceiling-on-its-price)): that is a payment to an
+  address the owner named, not one the agent chose, and the phone's review
+  shows the paymaster's row beside "none — paid to nobody" `[V
+  each_paymaster_is_shown_with_what_it_bills]`. Its `approve` may stay on
+  the allow-list: the policy has the agent withdraw an allowance in the
+  operation that gives it, so only what that operation calls can take the
+  token, and the cap bounds it.
 
 `"none"` is installed as the policy's own form of a token without a payee
 list, the one a venue's mandate always had: the token has its limit and no
@@ -456,9 +461,13 @@ a_mandate_holds_a_ceiling_on_the_price_per_gas; mobile/owner-core/tests/gas.rs]`
 
 **Paymasters.** A mandate names the paymasters it accepts in
 `policy.paymasters`, and an operation of the agent's through any other is
-refused by the policy; with none named, the account pays its own gas. A
-sponsor (our `WhitelistPaymaster`) bills the account nothing. A paymaster
-that bills a token, as Circle's bills USDC, names the token and a price:
+refused by the policy; with none named, the account pays its own gas. It
+pays out of the native budget, so a `budget` of `"0"` needs a paymaster
+here: without one the policy refuses every operation of the agent's that
+offers a price above 0 per gas, and the phone's review says so
+`[V test_gas_aZeroBudgetPaysForNoGas]`. A sponsor (our
+`WhitelistPaymaster`) bills the account nothing. A paymaster that bills a
+token, as Circle's bills USDC, names the token and a price:
 
 ```json
 "tokens": [{"token": "0x036CbD53842c5426634e7929541eC2318f3dCF7e", "maxPerOp": "2000000", "budget": "10000000", "payees": "none"}],
