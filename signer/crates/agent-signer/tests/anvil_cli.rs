@@ -8855,6 +8855,29 @@ fn an_unfunded_account_is_told_what_it_lacks() {
     assert_eq!(chain.rpc("eth_blockNumber", json!([])), before, "nothing was sent");
 }
 
+/// The two networks deployed on 2026-12-19, each on a local chain that
+/// answers its id, with the harness's contracts recorded for it: `account
+/// status` names the chain, and an account that cannot pay for its
+/// deployment is told so in that chain's gas token, tBNB on BNB Smart Chain
+/// testnet and ETH on Arbitrum Sepolia (owner-core's facts).
+#[test]
+fn bsc_testnet_and_arbitrum_sepolia_are_named_with_their_gas_tokens() {
+    for (id, name, gas) in [(97, "BNB Smart Chain testnet", "tBNB"), (421614, "Arbitrum Sepolia", "ETH")] {
+        let id_arg = id.to_string();
+        let chain = chain_or_skip!("named", &["--chain-id", &id_arg]);
+        let path = chain.dir.join("deployments.json");
+        let mut dep: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        dep["chainId"] = json!(id);
+        std::fs::write(&path, dep.to_string()).unwrap();
+        let (owner, agent) = (key(1), key(2));
+        let cfg = chain.config("agent.json", &base_cfg(&owner, &agent, &chain.addr("demoCounter"), far_future(&chain)));
+        let status = chain.ok(&["account", "status", "--agent", &cfg]);
+        assert!(status.contains(&format!("chain:          {id} ({name})")), "{status}");
+        let refused = chain.fails(&["demo", "--agent", &cfg]);
+        assert!(refused.contains(&format!("holds no {gas} to pay for its deployment")), "{refused}");
+    }
+}
+
 /// An account created from the owner's key alone (`ownerKeyOnly`, #251
 /// decision 3): its address does not depend on the mandate; the agent is
 /// refused, with the owner's two steps named, until the account exists and

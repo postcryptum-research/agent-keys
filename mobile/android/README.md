@@ -444,6 +444,27 @@ row ([`docs/AGENT_CONFIG.md`](../../docs/AGENT_CONFIG.md#who-a-token-may-be-paid
 
 No run of this build is recorded here yet.
 
+### BNB Smart Chain testnet and Arbitrum Sepolia (version 0.4.18, core 0.3.20)
+
+The build knows two more test networks, where this project's contracts
+were deployed on 2026-12-19
+([`docs/DEPLOYMENTS.md`](../../docs/DEPLOYMENTS.md)): BNB Smart Chain
+testnet (chain 97) and Arbitrum Sepolia (chain 421614), with everything the
+build before it knew. On each the current policy, its signer, its
+validators and `SafeShapes` are at the addresses of the other chains. On
+chain 97 the venues are a swap at PancakeSwap's router through the swap
+decoder `0x1aa0562c7552e3B8b944f52C7F7ECa902C31416F` and bids at Seaport,
+and the gas token is tBNB: a mandate's native cap and budget and an
+operation's gas are named in tBNB, with no note on a second form of the
+balance, since tBNB has no ERC-20 face. On chain 421614 the venues are a
+swap at Uniswap's SwapRouter02, bids at Seaport and Circle's Gateway, and
+the build knows Circle's USDC there; a Gateway route from any of the four
+Gateway chains may go to Arbitrum Sepolia (Circle's domain 3). An earlier
+build names nothing on these two chains and refuses what it cannot
+classify.
+
+No run of this build is recorded here yet.
+
 ### A chain whose gas token is not ether (versions 0.4.5 to 0.4.7)
 
 The build knows Arc testnet (chain 5042002), where the gas token is USDC,

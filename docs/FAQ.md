@@ -476,7 +476,8 @@ VM made from a snapshot signed with the same key
 ERC-4337 EntryPoint v0.7, ZeroDev Kernel v3.3 and its factory, a P-256
 signature precompile (RIP-7212; on Ethereum mainnet EIP-7951), and the
 canonical CREATE2 deployer — plus this project's modules, deployed once per
-network. Today: Base Sepolia, Sepolia and Arc testnet. Base mainnet has
+network. Today: Base Sepolia, Sepolia, Arc testnet, BNB Smart Chain
+testnet and Arbitrum Sepolia. Base mainnet has
 all the prerequisites; the modules are not deployed there yet.
 
 ### What if one part of the policy has a bug, a venue's decoder or the Safe judge?
@@ -535,9 +536,10 @@ factory: a bundler that enforces ERC-7562 accepts an account's first
 operation only from a staked factory, because creating the account writes
 the modules' slots for it
 ([#102](https://github.com/postcryptum-research/agent-keys/issues/102)).
-It is ZeroDev's on Base Sepolia and Sepolia. On Arc testnet ZeroDev's
-instance holds no stake, and the file names an instance of the same source
-that this project deployed and staked
+It is ZeroDev's on Base Sepolia, Sepolia and Arbitrum Sepolia. On Arc
+testnet and BNB Smart Chain testnet ZeroDev's instance holds no stake, and
+the file names an instance of the same source that this project deployed
+and staked
 ([`DEPLOYMENTS.md`](DEPLOYMENTS.md#a-staker-of-this-projects-own-staked)).
 The account and its address are the same as through Kernel's factory
 itself. The staker is not the account's: if its owner withdrew the approval of

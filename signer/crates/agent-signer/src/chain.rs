@@ -518,6 +518,8 @@ fn chain_text(id: u64) -> String {
         84532 => "Base Sepolia",
         11155111 => "Sepolia",
         5042002 => "Arc testnet",
+        97 => "BNB Smart Chain testnet",
+        421614 => "Arbitrum Sepolia",
         31337 => "a local test chain",
         _ => return id.to_string(),
     };
