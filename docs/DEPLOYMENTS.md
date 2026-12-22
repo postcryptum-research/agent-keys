@@ -1267,6 +1267,19 @@ which asks for no stake
 A rollup on Sepolia whose gas token is ether. The tables are written from
 `contracts/deployments/421614.json`.
 
+**First run.** On 2026-12-20 the first account here,
+[`0x7aB9A3CCB9DA40483454f1E38e1454A618715dA0`](https://sepolia.arbiscan.io/address/0x7aB9A3CCB9DA40483454f1E38e1454A618715dA0),
+was created by its agent's first operation through ZeroDev's staker
+(below), its root went to a phone's owner key (the Android owner app
+0.4.18, core 0.3.20), and its agent sold 1 USDC for 0.000198823838702024
+WETH at Uniswap's SwapRouter02 through the swap decoder below, under a
+mandate the owner approved on the phone, the swap's gas paid in USDC
+through Circle's paymaster:
+[`0x97a25cec9c345c38dd7f7e37105c0fdb1f1aa7dde74ddd5c36d3148f22c81809`](https://sepolia.arbiscan.io/tx/0x97a25cec9c345c38dd7f7e37105c0fdb1f1aa7dde74ddd5c36d3148f22c81809).
+Every step, what each of its two mandates allows, and what the run found
+are in
+[`DAPPS.md`](DAPPS.md#on-a-chain-the-first-run-on-arbitrum-sepolia-2026-12-20).
+
 ### This project's contracts
 
 | Contract | Address | What it is |
@@ -1379,6 +1392,9 @@ the messenger's `localMessageTransmitter()`). Circle's paymaster answers
 pool answers `ADDRESSES_PROVIDER()` with
 `0xB25a5D144626a0D488e52AE717A051a2E9997076` and `POOL_REVISION()` 3.
 
-**What this does not show.** No account has been created on this chain
-and no operation run: no swap, no bid, no Gateway transfer and no payment
-with Circle's paymaster.
+**What this does not show.** No bid and no Gateway transfer have been
+made on this chain, and no bundler was asked to accept an operation here:
+the first account was created through ZeroDev's staker on 2026-12-20 by
+the CLI's own `handleOps` from the gas wallet, which asks for no stake, and
+its swap's gas was paid through Circle's paymaster the same way
+([the first run](#arbitrum-sepolia-chain-421614)).

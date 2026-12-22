@@ -709,7 +709,15 @@ paymaster's `postOp` gas was under the paymaster's floor and the first try
 was refused for it; the CLI now keeps its own figure where the bundler's is
 lower.
 
-These two runs are the record of the path against Circle's paymaster. The
+[V] On Arbitrum Sepolia, 2026-12-20, delivered by the CLI's own
+`handleOps` from the gas wallet and not by a bundler: after the owner's
+approval of 1 USDC to the same paymaster address, the agent's swap at
+Uniswap paid 0.033012 USDC for its gas and no ETH, and the allowance fell
+by 0.110695 USDC:
+`0x97a25cec9c345c38dd7f7e37105c0fdb1f1aa7dde74ddd5c36d3148f22c81809`
+([`DAPPS.md`](DAPPS.md#on-a-chain-the-first-run-on-arbitrum-sepolia-2026-12-20)).
+
+These runs are the record of the path against Circle's paymaster. The
 CLI's side of it is also held by a test of the local-chain suite,
 `a_token_paymaster_takes_the_gas_in_its_token`
 ([#291](https://github.com/postcryptum-research/agent-keys/issues/291)), on
@@ -724,8 +732,10 @@ every pull request, against a stand-in paymaster
   ether nor the mandate's native budget.
 
 The stand-in takes the operation's most cost in validation and gives
-nothing back, where Circle's takes it in `postOp` and returns the unused
-part: an unstaked paymaster may return no context, and the suite's gate
+nothing back, where Circle's takes it in validation too and returns the
+unused part in `postOp` [V the swap on Arbitrum Sepolia above: 110695
+USDC-units taken before its execution, 77683 given back after it]: an
+unstaked paymaster may return no context, and the suite's gate
 holds every operation to the rules of ERC-7562 unstaked
 ([`FUZZING.md`](FUZZING.md)).
 
