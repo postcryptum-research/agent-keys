@@ -750,6 +750,126 @@ the second, `0x51BBfc4414ce38e41193362aC4eda37CD3FD6Aed` on Arc testnet
 has one on the instance of 2026-12-17, valid until 2026-12-24 [V the same
 read, and `configs` on that instance].
 
+### Moving permissions to the policy of 2026-12-22
+
+The redeploy of 2026-12-22 replaced `AgentPolicy` on the five test networks:
+`0x7F6a41092352164d66F0be0D0a5Da7e8df56CD17` in place of
+`0x1fCc37F0227046d939cccb04D7Fb89C1774603B4`. Each account again needed one
+kind of step, `permission rotate`, and none for its root or its recovery
+key. The owner made thirteen the same day, between 17:28 and 17:49 UTC, on
+seven accounts. The CLI and the phone's app were built from
+commit `ea5430eae296c0994000895b512a826a35fd182f` (#555): the Android owner
+app 0.4.22 with core 0.3.24, the first build whose facts name the current
+policy. Each step is one operation signed by the account's owner key and
+delivered through the CLI's own `handleOps`. Every one succeeded, and after
+each `permission show --check` found the installed mandate equal to its
+config [V each receipt and its `UserOperationEvent`, and Kernel's
+`permissionConfig` of the old and the new permission, read through other
+nodes than the run used].
+
+| Chain | Account | Permission | Signed | Transaction | Block, time (UTC) |
+|---|---|---|---|---|---|
+| Base Sepolia | `0xae7b1a3f214d27C55129896CD92B742C311C8BC8` | `0x61726346` → `0x6172634b`, the counter and a Safe | the owner's key, in secure hardware | `0xe4b3247970fe9b3c39bcf7d3fa2b2b0e92a410627e1ec53be20d0a2ee9e3ae2d` | 75193087, 17:28:06 |
+| Base Sepolia | the same | `0x61726348` → `0x6172634c`, CCTP into Arc testnet | the same key | `0xdff2b7d6767c0ea9788998010373456ec374726b9d020b33cecb93667047f834` | 75193169, 17:28:22 |
+| Base Sepolia | the same | `0x67777031` → `0x67777032`, Gateway transfers | the same key | `0xa1101de12fe2ad42d995d0c03cf965cb9d4616ad7e2affa58b52b7569c9b2195` | 75193261, 17:28:41 |
+| Base Sepolia | the same | `0x67776d31` → `0x67776d32`, Gateway's mint | the same key | `0xf09cbab5254992a57136218d83f8385ebd91a6ab17318c7216a3ef0545b47cf1` | 75193345, 17:28:57 |
+| Base Sepolia | `0x2F8bcBc474d842B69b97f6E85e13a7Cf8E0A7CB6` | `0x6b6c7332` → `0x6b6c7333`, the counter | its owner key, in secure hardware | `0xf0e6f6fd3983ae7a21f2c95183e050c97e83c0fadb756532f71eddbbe632d976` | 75193411, 17:29:11 |
+| Base Sepolia | `0xD62Dd4afD4e77cDFA6f8eaD1D2655745cF5af628` | `0x73653038` → `0x73653039`, x402 payments to one seller | its owner key, in secure hardware | `0x3e5644d758b7796dbf3e3fe57a2439552d341ca92723da100a95bfa03b030522` | 75193987, 17:31:06 |
+| Arc testnet | `0xae7b1a3f214d27C55129896CD92B742C311C8BC8` | `0x61726345` → `0x61726349`, payments | the phone (the Android owner app 0.4.22, core 0.3.24) | `0x3354d260d683fc4fa2d1b4cb14d9c8ceae116c34dde143a1b4c525be808c999e` | 78707076, 17:44:23 |
+| Sepolia | `0xeAb60Ce78Af6e62E268dfF4af9186b7C61c2bcEd` | `0x72637036` → `0x72637037`, six venues | the phone, the same app | `0xfef10c36d1a17031c1732d91f5b3ae70ec80b7fa18a724980f52737bde76f218` | 12391163, 17:45:12 |
+| BNB Smart Chain testnet | `0xB6fB5D2C5645b01192C6B4FF9b7c9173c5D581AE` | `0x62736331` → `0x62736333`, a swap at PancakeSwap | the phone, the same app | `0x51b643333aa2b32972a0d61155ba73e2a94513fb7d81194359a6101e887e7bde` | 150002396, 17:45:47 |
+| Arbitrum Sepolia | `0x7aB9A3CCB9DA40483454f1E38e1454A618715dA0` | `0x61726231` → `0x61726233`, a swap at Uniswap | the phone, the same app | `0x107615e9cda4d4f2cb2cb7405d0aa8a93af4a3209483f61ab8f411ed29052784` | 340001619, 17:46:28 |
+| Arc testnet | `0xae7b1a3f214d27C55129896CD92B742C311C8BC8` | `0x67777031` → `0x67777032`, Gateway transfers | the phone, the same app | `0x4f04130ba8c45ff633c0d209ffac4eebacc8ef3f9fdaeb52fcd14eb79635ea82` | 78707406, 17:47:08 |
+| Arc testnet | the same | `0x67776d31` → `0x67776d32`, Gateway's mint | the phone, the same app | `0xe56064d7d1cadfcc1f166767162c825dcb49994094bb50e9077ef1b5133a3330` | 78707475, 17:47:42 |
+| Arc testnet | the same | `0x75737963` → `0x75737964`, USYC | the phone, the same app | `0xb6c3ba7426eac96d85674030212df6d6e50b59f8d9ff4729653eab3deda784cd` | 78707533, 17:48:11 |
+
+**What the current policy made the new mandates say.** The terms are the old
+ones but for these, which the instance of 2026-12-18 did not hold:
+
+- **Who a token is paid to (#514).** Eight token entries were open, `"anyone"`,
+  which the current policy refuses to install. Seven became `"none"`: the
+  agent never transfers those tokens, and only the venue the mandate names
+  charges them. One, stETH `0x3e3FE7dBc6B4C189E7128855dD526361c49b40Af` on
+  Sepolia, has `approve` on the allow-list and now names one address, wstETH
+  `0xB82381A3fBD3FaFA77B3a7bE693342618240067b`, the contract that wraps it.
+- **A ceiling on the price per gas (#514).** Each config states its own:
+  200000000 wei on Base Sepolia, 2000000000 on Sepolia, 800000000000 on Arc
+  testnet, 1000000000 on BNB Smart Chain testnet, 400000000 on Arbitrum
+  Sepolia. On Sepolia the figure the CLI proposes by itself, ten times the
+  chain's fee estimate, was 9877090 wei at that hour, when the estimate was
+  987709; the base fee had reached 633930004 wei in the week before [V 60
+  blocks spread over seven days, read on 2026-12-22]. Where the fee swings
+  that far, a ceiling proposed in a quiet hour stops the agent in a busy
+  one: state it.
+- **The paymaster (#514).** The mandate on Arbitrum Sepolia has a native
+  budget of 0, so it names Circle's paymaster
+  `0x31BE08D380A21fc740883c0BC434FcFc88740b58`, at 5000 USDC per ETH at the
+  most; the paymaster's own price was 3000 [V `fetchPrice()`].
+- **The end.** The two swap mandates end on 2027-03-31 00:00 UTC like the
+  others; they ended on 2026-12-31.
+
+**The counts and the totals moved with each mandate** (#287, #470), off the
+instance of 2026-12-18. The bridge mandate, for one, arrived with 4000000 of
+its total of 5000000 units of USDC charged, and the one on Arbitrum Sepolia
+with 1000000 of 2000000 [V `permission show --check`, right after each
+move].
+
+**The agent's operations under the new mandates**, the same day, each signed
+by the agent's key and by no owner key. Every one of the thirteen mandates
+has carried one.
+
+| Chain | What | Result | Block, time (UTC) |
+|---|---|---|---|
+| Base Sepolia | the demo counter, under `0x6172634b` | `0x56a40fff8082408e4c56c3813a1696276b7a4829da6644c69162aa658af16e8e` | 75194567, 17:33:02 |
+| Base Sepolia | the demo counter, under `0x6b6c7333` | `0x764de33f3895beb77980ad53fdbf5b97d7a43f48f95f46ca8f70322e25b28bed` | 75194934, 17:34:15 |
+| Base Sepolia | an x402 payment of 1000 units of USDC under `0x73653039`, registered | `0x3a17ae53adefb5bd3b604a1080f6ccf236ef06389f621d21cba1e559addbf4f7` | 75194719, 17:33:32 |
+| Base Sepolia | the same payment, settled by the seller's facilitator; the seller answered | `0x053e9b414f2273136f5aae8479058448b2be87d07d9b38c4fc763d314ea58ce3` | 75194737, 17:33:36 |
+| Base Sepolia | 1000000 units of USDC burned at CCTP's messenger for the account's own address on Arc testnet, under `0x6172634c` | `0x84264014a9a44617c4cb8d4d294fa79bc3e7a20715592b95002f572984ece9ab` | 75194795, 17:33:47 |
+| Arc testnet | its mint, delivered by the agent under `0x61726349` through a bundler, 18 minutes 54 seconds after the burn | `0xdb5b53b1616746216c7d6af707c818c1c16f70d54cb009ef78509ecad290477d` | 78708073, 17:52:41 |
+| Base Sepolia | a Gateway transfer of 1000000 units of USDC to the account on Arc testnet, registered under `0x67777032` | `0x79fc7d0b5e8767a1f63bbde187aa5362bf8045929c58a84f4728060a47b8f79a` | 75199725, 17:50:13 |
+| Arc testnet | its mint, under `0x67776d32`, through a bundler | `0x21107f5ff9629312848bdc6fe6b5b9976b6ce072aad739701d8c4e656d44ba49` | 78707828, 17:50:39 |
+| Arc testnet | 1050000 units of USDC deposited in Circle's Gateway wallet, under `0x67777032` | `0xd6eca7d898a2edf59c802a46a8b5ce696d739c85ca67dcd0747767068cf2c43a` | 78707936, 17:51:33 |
+| Arc testnet | a Gateway transfer of 1000000 units to the account on Base Sepolia, registered under `0x67777032` | `0x3c71ec1b1fd5e5eed47d647d13ea2a642f11097bde9e996513a7556ba2155a02` | 78707983, 17:51:56 |
+| Base Sepolia | its mint, under `0x67776d32` | `0x8f5c5166d00d1b602351b5a0c0d6758217807ea1eb370bb09ec250fbcd66a29d` | 75200288, 17:52:06 |
+| Arc testnet | 1000000 units of USDC deposited at USYC's Teller, under `0x75737964` | `0x56d1ade4893e3519c1c1381b5fbe87e4112ad5e6be35784b1f7856ba825e9304` | 78707676, 17:49:23 |
+| Arc testnet | all the USYC redeemed, the USDC to the account | `0x7b011dd796cbfe316d462ad87ab6ea17f462372f9ede0bce75d6fa03504dce2c` | 78707698, 17:49:34 |
+| Sepolia | 0.0002 WETH swapped at Uniswap for 9195311 units of USDC, under `0x72637037` | `0x751f8582991a8de84f5a4210c26401b4595dac3da91a922495ecbb4e7ad02dc0` | 12391174, 17:47:36 |
+| Arbitrum Sepolia | 500000 units of USDC swapped at Uniswap for 9532350766965991 wei of WETH, under `0x61726233`, the gas paid in USDC through Circle's paymaster | `0x007cb602f2c9b85687cd147caca195f8231566edb634c8a0ecbea738318fe99a` | 340001948, 17:48:04 |
+| BNB Smart Chain testnet | 0.0002 WBNB swapped at PancakeSwap for 2093018952479703557 units of BUSD, under `0x62736333`; the agent had wrapped it at 17:47:43 under the account's first mandate, `0xbc4b059890a04773735257351645c888e60da064d84315d623a6f43ffbc226da` | `0x969bff5758cb37c8d68a9f7bec647b6bfdd9c483880c69cd3ce269805741ec24` | 150002871, 17:49:21 |
+| Base Sepolia | the CCTP burn for another recipient, `0x52370eE170c0E2767B32687166791973a0dE7966` | refused by the venue's rules before anything was signed: `WordRefused(2)`, `0xd5de82780000000000000000000000000000000000000000000000000000000000000002` | none |
+| Base Sepolia | that call sent straight to the messenger, outside the rules | signed by the agent's key and refused in validation: `AA23`, Kernel's `PolicyFailed(0)`, `0x3e4983f60000000000000000000000000000000000000000000000000000000000000000`; nothing included | none |
+| Base Sepolia | a second burn, of 1000 units, with the total of `0x6172634c` used up | the same `AA23` and `PolicyFailed(0)`; nothing included | none |
+| BNB Smart Chain testnet | the swap at a price under the mandate's lowest, 10 BUSD for 0.001 WBNB | refused by the CLI before anything was signed | none |
+
+- **A total refused a charge,** which the runs of 2026-12-18 had not shown.
+  The bridge mandate's total read 5000000 of 5000000 units after the burn:
+  4000000 carried from the instance of 2026-12-18, 1000000 charged on this
+  one. The next burn was the same call for less, within the cap and with
+  4000000 units of the day's budget left, so the total is what refused it [V
+  `permission show` after it; I the reason, since the policy names none].
+- **The paymaster's bill is charged to the token.** The swap on Arbitrum
+  Sepolia charged 673294 units of USDC: the 500000 sold, and 173294 for the
+  most the gas could cost at the mandate's price. The paymaster took 108177
+  in validation and gave 76540 back, so the gas cost 31637 [V the token's
+  `Transfer` events; `permission show`]. The old mandate counted no bill, so
+  a sale of the whole cap of 1000000 units, which it allowed, no longer
+  fits.
+- **Not shown by these runs:** an operation refused for its price per gas or
+  for a paymaster the mandate does not name, both held by the contracts'
+  tests ([`AGENT_CONFIG.md`](AGENT_CONFIG.md#the-gas-a-ceiling-on-its-price));
+  what the phone's screen showed; the iOS owner app.
+
+**What stays on the instance of 2026-12-18** [V `usedIds(account)` on every
+instance the deployments files name, read on 2026-12-22 at 17:53 UTC]: the
+four first mandates, `0x61726347` on Arc testnet, `0x636f7732` on Sepolia,
+`0x62736330` on BNB Smart Chain testnet and `0x61726230` on Arbitrum Sepolia,
+one kind of call each, which end by themselves; and the mandates of
+`0x6bB73920bA44155C76ff9c11bA53c54968b1BF6B` and
+`0x1204128332071656eb2fc339200E5CeF42301Cda` on Base Sepolia. The accounts of
+the experiment in `experimental/hybrid`, and
+`0xEdB645B14e2f952C5784e34949b58F0826fBc9E9` on Base Sepolia, were not part
+of these moves.
+
 ## Withdrawing a module
 
 A redeploy replaces an instance and leaves the old one in use until each

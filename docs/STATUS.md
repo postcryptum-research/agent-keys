@@ -136,8 +136,13 @@ tx [`0x785332105fd8085d50e542ff9f677eba964399bbc0d71333ddd71fed03e669bb`](https:
   first in four contracts, 15,587 bytes in the policy itself, with its
   install, its views and its registrations in fixed parts it calls by
   DELEGATECALL (#251). Circle's Gateway decoder reached Sepolia in the same
-  run ([`docs/DEPLOYMENTS.md`](DEPLOYMENTS.md)). The test accounts' mandates
-  are on the instance of 2026-12-18 until their owner moves them.
+  run ([`docs/DEPLOYMENTS.md`](DEPLOYMENTS.md)). The same day the owner
+  moved thirteen mandates of the test accounts to it, seven of them signed
+  on the phone, from the owner app 0.4.22 (core 0.3.24), and the agent has
+  since run under each: among others an x402 payment, a CCTP transfer into
+  Arc testnet, Gateway transfers both ways between it and Base Sepolia,
+  USYC, and swaps on Sepolia, Arbitrum Sepolia and BNB Smart Chain testnet
+  ([`docs/REDEPLOY.md`](REDEPLOY.md#moving-permissions-to-the-policy-of-2026-12-22)).
 - Safes — `AgentPolicy` v3 lets the agent drive a Safe its account owns
   (Olas / Jinn service Safes) and still judges the Safe transaction's
   *inner* call, or every leg of a MultiSend batch, against the mandate
