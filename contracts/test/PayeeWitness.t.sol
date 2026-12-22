@@ -18,9 +18,10 @@ import {PayeeProof} from "./PayeeProof.t.sol";
 /// - `check_witness_listedRecipient` FAILS with a counterexample: with the
 ///   recipient fixed to the listed payee, the transfer is accepted.
 ///
-/// If the first ever fails (a prover that relates the two keys), the job
-/// fails too: then `check_payee_listed` reaches accepted transfers and
-/// `docs/FUZZING.md` can say more.
+/// If the first ever fails there, the job fails too: then
+/// `check_payee_listed` reaches accepted transfers under Kontrol and
+/// `docs/FUZZING.md` can say more. Halmos relates the two keys: under it both
+/// fail with a counterexample, and `scripts/halmos.py` requires that.
 contract PayeeWitness is PayeeProof {
     /// The recipient word fully symbolic, as in `check_payee_listed`.
     function check_witness_symbolicRecipient(uint256 to, uint256 amount) public {

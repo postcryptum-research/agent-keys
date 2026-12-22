@@ -25,10 +25,11 @@ import {Acct, Recorder} from "./BudgetProof.t.sol";
 /// What the two proofs show. `check_payee_highBits` proves, for every amount
 /// and every value of the 96 bits above the address, that the listed payee's
 /// address with any of those bits set is refused. `check_payee_listed` passes,
-/// but over refused paths only: with the recipient symbolic, the prover
+/// but under Kontrol over refused paths only: with the recipient symbolic, it
 /// reaches no accepted transfer (`PayeeWitness.t.sol` shows it), so it catches
 /// a payee list that is not consulted at all and no more. That a transfer to
-/// another address is refused, and to the payee accepted, rests on the tests
+/// another address is refused, and to the payee accepted, rests on Halmos,
+/// which does reach one (`scripts/halmos.py`), and on the tests
 /// (`PayeeProofSamples.t.sol`, `test_payees_*`, `PayeeProbes.t.sol`).
 ///
 /// SCOPE. One payee is listed and the call is a single `transfer`. The
@@ -107,9 +108,10 @@ contract PayeeProof {
     // --- the proof ---
 
     /// A transfer to any recipient word, of any amount: accepted only when
-    /// the word is the listed payee's address and nothing more. The prover
-    /// reaches no accepted transfer here (`PayeeWitness.t.sol`): this proof
-    /// catches a list that is not consulted, not a wrong lookup.
+    /// the word is the listed payee's address and nothing more. Kontrol
+    /// reaches no accepted transfer here (`PayeeWitness.t.sol`): under it this
+    /// proof catches a list that is not consulted, not a wrong lookup. Halmos
+    /// reaches one, and catches both (`scripts/halmos.py`).
     function check_payee_listed(uint256 to, uint256 amount) public {
         uint256 r = _validate(_transferOp(to, amount));
         if (r != 1) assert(to == uint256(uint160(PAYEE)));
