@@ -32,7 +32,9 @@ but the decoders that read a chain's venues
 | `SafeShapes` | the shape judge for Safes: where the calls inside a Safe transaction and a `multiSend` batch lie (#251) | the policy, in validation; `PolicyInstall`, at install | `0xd1c99a6756b691F606a7B97AEF4f1cc8A4d700Ad` |
 | `PolicyStorage` | the policy's storage, one layout (library) | the policy and its fixed parts | none: compiled into them |
 | `PolicyRules` | the keys and rules the policy's validation and its install share (library) | the policy and `PolicyInstall` | none: compiled into them |
-| `PolicyInstall` | the install of a mandate, as fixed code of the policy (#251) | the policy, by DELEGATECALL, in the owner's operation | `0xdaf2F1FE1793A7c551F09dCe6b9731A99c90913b`: created by the policy's constructor, at its CREATE address |
+| `PolicyInstall` | the install of a mandate, as fixed code of the policy (#251) | the policy, by DELEGATECALL, in the owner's operation | `0xdaf2F1FE1793A7c551F09dCe6b9731A99c90913b`: created by the policy's constructor, at its CREATE address; in the source deployed on its own, from the next redeploy |
+| `PolicyViews` | the views of a mandate, as fixed code of the policy (#251) | the policy's fallback, by DELEGATECALL, for anyone who reads the policy | none until the next redeploy: the instance answers its views itself |
+| `IAgentPolicy` | the whole interface at the policy's address: its own functions and those its fallback sends to its parts (interface) | the tests; `PolicyInstall`, asking a predecessor | none: an interface |
 | `WhitelistPaymaster` | a gas sponsor with a budget per account | the EntryPoint; its owner | `0x657792557C1D40f2Da031FD7aB277078D2c0a4cb` |
 | `IVenueDecoder` | what a trading venue is to the policy (interface) | the policy; the owner's tools | none: an interface |
 | `CowSwapDecoder` | CoW Protocol's orders under that interface | the policy; the owner's tools | `0x42F62bF7134F5eF6d46d4BC07d806E77D1Df641a` |
@@ -233,6 +235,11 @@ source].
   which only leave a record once validation has registered the call, and
   `x402Reclaim`, by the agent (with `(agentPolicy, x402Reclaim)` on its
   allow-list) or the owner [V source; `docs/AGENT_CONFIG.md`].
+- Anyone, for a view: the CLI and the phone's tools in `eth_call`, a
+  successor's install asking what an ended installation spent (#287), any
+  contract by STATICCALL. The views, and `setGuardian` and `pause`, are not
+  in this contract's code: its fallback runs them in its fixed parts
+  (below), at this address, with this ABI.
 
 **State per account.** [V source: `PolicyStorage.Layout`]
 
@@ -509,8 +516,61 @@ canonical encodings only [V source].
   `isModuleType(t)` (true only for `MODULE_TYPE_POLICY`) and
   `isInitialized(account)`; the constants `SAFE_EXEC_TRANSACTION`,
   `MULTI_SEND`, `NONCE_CHECK` and `TRANSFER_WITH_AUTHORIZATION_TYPEHASH`,
-  and the immutable `NONCE_ASSERT`, the `SafeNonceAssert` address it was
-  deployed with.
+  and the immutables `NONCE_ASSERT`, the `SafeNonceAssert` address it was
+  deployed with, `INSTALL` and `VIEWS`, its two fixed parts.
+
+**The fallback and the parts** (#251, the second step of the division).
+`AgentPolicy` holds the code validation runs; its other functions are in
+two fixed parts, each deployed on its own: `setGuardian` and `pause` in
+`PolicyInstall`, which also holds the install `onInstall` runs, and the
+twenty-two views in `PolicyViews` (`usedIds`, `configs`, `period`,
+`maxFeePerGas`, `paymaster`, `spentBefore`, `tokenSpentBefore`,
+`totalSpentBefore`, `tokenTotalSpentBefore`, `total`, `tokenTotal`,
+`idTotal`, `venuePlace`, `venue`, `isAllowed`, `tokenLimit`,
+`payeeAllowed`, `x402Pending`, `guardian`, `nativeFace`, `paused`,
+`pauseFlags`) [V source].
+
+- *The table.* The fallback compares the call's selector with the parts'
+  own selectors, written in its code: the two above go to `INSTALL`, the
+  twenty-two to `VIEWS`, by DELEGATECALL on this contract's storage with
+  the caller still the caller, and the part's answer or revert is the
+  call's. Any other selector reverts with nothing, as a call this contract
+  did not know did before the division; so do calldata shorter than a
+  selector and a call with value. No storage names a part and nothing can
+  change the table: only the two immutables are ever called through it
+  (`testFuzz_parts_theFallbackReachesItsPartsOnly`,
+  `testFuzz_parts_anUnknownSelectorReverts`,
+  `test_parts_shortCalldataAndValueRevert`). No entry point of validation
+  or of install is in it: `onInstall` is this contract's own, and the next
+  step of the division (x402 and orders in a part of their own) is to keep
+  its two registrations out of it too.
+- *Validation does not reach it.* `checkUserOpPolicy` and
+  `checkSignaturePolicy` run in this contract and call neither part
+  (`testFuzz_parts_validationReachesNoPart`; the CLI's local-chain tests,
+  each operation traced and gated by
+  [`scripts/erc7562`](../scripts/erc7562/README.md)). A view called in
+  `eth_call` or inside another contract's STATICCALL answers alike: the
+  part writes nothing, so a static frame holds through the DELEGATECALL
+  (`test_parts_aViewAnswersInACallAndInAStaticCall`).
+- *Held at construction.* The constructor takes `(nonceAssert, install,
+  installCodeHash, views, viewsCodeHash)` and refuses, with
+  `WrongPart(part)`, a part without code or with any other code hash than
+  the one given: the parts swapped, another hash, an empty address, a
+  delegation designator (EIP-7702) pointing at the right code
+  (`test_parts_aPartWithOtherCodeIsRefused`). The deploy script gives the
+  code hashes of its own build of each part (`policyCreationCode`), so the
+  policy's creation code, and with it its CREATE2 address, commits to its
+  parts' code; its runtime code holds their addresses. A part's code cannot
+  change after: neither has a SELFDESTRUCT, so a part's code hash stays as
+  a bundler simulated it (ERC-7562, COD-010), and `PolicyViews` has no
+  instruction that writes, logs or calls
+  (`test_parts_theViewsWriteNothingAndNeitherPartCanGo`).
+- *One interface.* `IAgentPolicy` declares every function, event and error
+  at the policy's address. The `AgentPolicy` artifact holds this
+  contract's own functions only; a tool binding to the policy takes its
+  ABI from `IAgentPolicy` (the CLI and the phone write the functions they
+  call themselves, unchanged). A view answers as before the division, word
+  for word, the carry views' `NotEnded` included (`PolicyFuzzViews`).
 
 **Events and errors.** `PolicyInstall`, called directly instead of through
 the policy, writes only its own storage, which the policy never reads, but
@@ -522,7 +582,11 @@ address: an indexer filters these events by the policy's address (#285).
 Errors: `InvalidConfig`, `ForbiddenTarget(target, selector)` (selector 0
 for a target refused as a place of the mandate's own venues),
 `UnknownEntryPoint`, `UnreadValidators`, `X402NotRegistered`, `X402StillLive`, `X402Settled`,
-and Kernel's `AlreadyInitialized` and `NotInitialized` [V source]. In
+`NotEnded`, `NotTheGuardian`, `NotAModule`, `WrongPart(part)` at
+construction, and Kernel's `AlreadyInitialized` and `NotInitialized` [V
+source]. The parts raise and emit theirs with the same signatures, at the
+policy's address; `AgentPolicy` declares them too, so that its artifact's
+ABI decodes them. In
 validation a refusal is the result `1` where the policy can return one;
 input that `abi.decode` or Solady's batch decoder cannot read reverts,
 which refuses the operation all the same [I].
@@ -707,9 +771,9 @@ which refuses the operation all the same [I].
   `test_paymaster_aCutFieldOfANamedOneIsRefused`,
   `testFuzz_paymaster_whoPaysIsWhatTheEntryPointReads`,
   `test_paymaster_installRules`). The view `paymaster(account, id,
-  paymaster)` is `PolicyInstall`'s, run through the policy on its storage,
-  so that `AgentPolicy` keeps room under its size limit: called on the
-  policy, its answer is the `PaymasterPin`.
+  paymaster)` is `PolicyViews`', run through the policy's fallback on its
+  storage, as the other views are: called on the policy, its answer is the
+  `PaymasterPin`.
 - *Window.* The operation is valid from `validAfter` up to and at
   `validUntil`; the policy returns the window and the EntryPoint enforces
   it (`test_schedule_windowIsEnforced`). The window `checkUserOpPolicy`
@@ -912,9 +976,12 @@ from commit `a6315cf4c74c4d297c589c1c4ceb3a4ce9e37495` and deployed on
 its install in `PolicyInstall` at
 `0xdaf2F1FE1793A7c551F09dCe6b9731A99c90913b` [V
 `contracts/deployments/84532.json`, `contracts/deployments/11155111.json`,
-`contracts/deployments/5042002.json`, `docs/DEPLOYMENTS.md`]. The
-instances it replaced stay recorded, each with the commit named in
-`docs/DEPLOYMENTS.md`.
+`contracts/deployments/5042002.json`, `docs/DEPLOYMENTS.md`]. It answers
+its views itself and created its `PolicyInstall` in its constructor: the
+fallback, `PolicyViews` and the parts deployed on their own come with the
+next redeploy, at the same ABI (`docs/DEPLOYMENTS.md`, "What the instances
+lack"). The instances it replaced stay recorded, each with the commit
+named in `docs/DEPLOYMENTS.md`.
 
 - On the three chains: `0x0cE01e5dC94cCa22db64D9c846ccfb9a5F4B35Aa`
   (`agentPolicyV16` on Base Sepolia, `agentPolicyV9` on Sepolia,
@@ -1112,16 +1179,21 @@ the period and venues, the id limits, and the rules that tie them
 together. Its code is what `AgentPolicy`'s was, reading the mandate's
 keys through `PolicyRules` and its storage through `PolicyStorage`.
 
-**Who calls it, and when.** `AgentPolicy`, from `onInstall`, and from `setGuardian` and `pause` (#251, decision 2), by
+**Who calls it, and when.** `AgentPolicy`, from `onInstall`, and from its fallback for `setGuardian` and `pause` (#251, decision 2), by
 DELEGATECALL: in the execution phase of the owner's operation, or in the
 validation of an account's first operation, whose `initCode` installs its
 first mandate through a staked factory; there it touches only the account's
 slots of the policy and calls code by STATICCALL alone. The account stays the caller and
-the policy's storage is what it writes. The policy creates it in its
-constructor and holds its address as `INSTALL`, so the two are always a
-pair; its address is the policy's CREATE address with nonce 1. Called
-directly it writes its own storage, which installs no mandate anyone reads
-(`test_install_theInstallCodeWritesThePolicysStorageOnlyThroughThePolicy`).
+the policy's storage is what it writes. In the source it is deployed on its
+own, by CREATE2, before the policy, which is constructed with its address
+and code hash and holds the address as `INSTALL` (`AgentPolicy`, "The
+fallback and the parts"); the instances on the test networks were created
+by their policy's constructor, at its CREATE address with nonce 1. Called
+directly, or run by any other contract's DELEGATECALL, it writes that
+contract's storage, which installs no mandate the policy reads, and two
+policies on one `PolicyInstall` keep their own mandates
+(`test_install_theInstallCodeWritesThePolicysStorageOnlyThroughThePolicy`,
+`test_parts_theInstallCodeAloneIsThePolicysOnlyThroughThePolicy`).
 
 **What it costs** [V `test_measure_installGas`, `forge build --sizes`,
 2026-11-28; the size again 2026-11-29], against the policy before the
@@ -1132,6 +1204,42 @@ costs 10,633 gas more (188,979): one cold DELEGATECALL, the data encoded
 for it, and each entry's kind. What validation costs, by shape, is in the
 section on `SafeShapes` and in
 [`ARCHITECTURE.md`](ARCHITECTURE.md#what-it-costs).
+
+## PolicyViews
+
+`contracts/src/policy/PolicyViews.sol`. The twenty-two views of a mandate,
+moved out of `AgentPolicy` (#251, the second step of the division) with
+their signatures, answers and errors as they were: what anyone may read of
+a mandate at the policy's address, and what an ended installation spent,
+which a successor's install asks for (#287, #470). It reads the policy's
+storage through `PolicyStorage` and the mandate's keys through
+`PolicyRules`, as the policy and `PolicyInstall` do, so all three read the
+same slots; the two slot helpers it shares with the policy (`window`, a
+token's window and total, and `pending`, a registration) moved into
+`PolicyRules` with it.
+
+**Who calls it, and when.** `AgentPolicy`'s fallback, by DELEGATECALL, on
+the policy's storage, for whoever asked the policy: in `eth_call`, inside
+another contract's STATICCALL, or from a successor's install, which may run
+in Kernel's enable mode in a bundle's validation; validation of an
+operation never reaches it. Called on its own address it reads its own
+storage, which holds no mandate. It writes nothing, logs nothing and calls
+nothing: its code has no instruction that would
+(`test_parts_theViewsWriteNothingAndNeitherPartCanGo`).
+
+**Deployed** on its own, by CREATE2, after `PolicyInstall` and before
+`AgentPolicy`, which is constructed with its address and code hash
+(`Deploy.s.sol`, `deployPolicyAndParts`; `DeployScript.t.sol`,
+`test_thePolicyIsDeployedAfterItsPartsAtTheirAddresses`). The deployments
+file records it as `policyViews` from the next redeploy; the instances on
+the test networks have none.
+
+**What it costs** [V `forge build --sizes`, `test_measure_aViewThroughTheFallback`,
+2026-12-20]: 5,481 bytes. `AgentPolicy` is 19,647 bytes with its fallback
+(23,950 before), and its creation code 20,060 (43,980, when it held
+`PolicyInstall`'s, of the 49,152 EIP-3860 allows). A view through the
+fallback, the policy and its storage cold, costs 17,069 gas where the
+policy answering it itself cost 13,568: a cold DELEGATECALL and the table.
 
 ## SafeNonceAssert
 

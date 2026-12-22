@@ -8,6 +8,8 @@ import {P256Validator} from "../src/P256Validator.sol";
 import {P256RecoveryValidator} from "../src/P256RecoveryValidator.sol";
 import {P256Signer} from "../src/P256Signer.sol";
 import {AgentPolicy} from "../src/AgentPolicy.sol";
+import {PolicyInstall} from "../src/policy/PolicyInstall.sol";
+import {PolicyViews} from "../src/policy/PolicyViews.sol";
 import {SafeShapes} from "../src/judges/SafeShapes.sol";
 import {SafeNonceAssert} from "../src/SafeNonceAssert.sol";
 import {CowSwapDecoder} from "../src/venues/CowSwapDecoder.sol";
@@ -160,12 +162,14 @@ contract Deploy is Script {
         address nonceAssert =
             _reuseOrDeploy(recorded, "safeNonceAssert", "SafeNonceAssert", type(SafeNonceAssert).creationCode);
         safeShapes = _reuseOrDeploy(recorded, "safeShapes", "SafeShapes", type(SafeShapes).creationCode);
-        address policy = _reuseOrDeploy(
-            recorded,
-            "agentPolicy",
-            "AgentPolicy",
-            abi.encodePacked(type(AgentPolicy).creationCode, abi.encode(nonceAssert))
-        );
+        // The policy and its two fixed parts (#251): a recorded policy is kept,
+        // with the parts it names; a new one comes after its parts
+        address policy = _recorded(recorded, "agentPolicy");
+        if (policy == address(0)) {
+            (policyInstall, policyViews, policy) = deployPolicyAndParts(nonceAssert);
+        } else {
+            (policyInstall, policyViews) = (installOf(policy), viewsOf(policy));
+        }
         address counter = _reuseOrDeploy(recorded, "demoCounter", "DemoCounter", type(DemoCounter).creationCode);
         // The paymaster is owned by whoever runs this script (the sponsor);
         // its address therefore depends on the sponsor, unlike the modules.
@@ -243,10 +247,10 @@ contract Deploy is Script {
         _supersede(json, recorded, "safeNonceAssert", nonceAssert);
         _supersede(json, recorded, "safeShapes", safeShapes);
         _supersede(json, recorded, "agentPolicy", policy);
-        // the policy's install code, which its constructor creates (#251); a
-        // recorded policy from before the division has none
-        policyInstall = installOf(policy);
+        // the policy's fixed parts (#251): a recorded policy from before the
+        // division has neither, one from before its views part only its install
         if (policyInstall != address(0)) _supersede(json, recorded, "policyInstall", policyInstall);
+        if (policyViews != address(0)) _supersede(json, recorded, "policyViews", policyViews);
         _supersede(json, recorded, "whitelistPaymaster", paymaster);
         _supersede(json, recorded, "demoCounter", counter);
         if (decoders[0] != address(0)) _supersede(json, recorded, "cowSwapDecoder", decoders[0]);
@@ -270,6 +274,7 @@ contract Deploy is Script {
         vm.serializeAddress(json, "p256Signer", signer);
         vm.serializeAddress(json, "agentPolicy", policy);
         if (policyInstall != address(0)) vm.serializeAddress(json, "policyInstall", policyInstall);
+        if (policyViews != address(0)) vm.serializeAddress(json, "policyViews", policyViews);
         vm.serializeAddress(json, "safeNonceAssert", nonceAssert);
         vm.serializeAddress(json, "safeShapes", safeShapes);
         vm.serializeAddress(json, "whitelistPaymaster", paymaster);
@@ -287,17 +292,73 @@ contract Deploy is Script {
     /// @dev True when this run deploys from the build rather than reusing what is recorded.
     bool internal redeploy;
     /// The SafeShapes judge of this run, which a mandate pins (#251), and the
-    /// policy's install code. Fields and not locals: `run` has no stack slot left.
+    /// policy's two fixed parts. Fields and not locals: `run` has no stack slot left.
     address internal safeShapes;
     address internal policyInstall;
+    address internal policyViews;
 
-    /// @dev The install code a policy created in its constructor (#251), or
-    /// zero for a policy from before the division, which has none.
+    /// @dev The policy and its fixed parts, deployed in the order the policy
+    /// needs: `PolicyInstall`, then `PolicyViews`, each by CREATE2, then
+    /// `AgentPolicy`, whose constructor holds each part to the code hash this
+    /// build gives it (`policyCreationCode`). A part already at its address
+    /// is that build's code, which the address commits to.
+    /// @param nonceAssert The SafeNonceAssert the policy pairs Safe transactions with.
+    /// @return install The `PolicyInstall`.
+    /// @return views The `PolicyViews`.
+    /// @return policy The `AgentPolicy`.
+    function deployPolicyAndParts(address nonceAssert) public returns (address install, address views, address policy) {
+        install = _deploy("PolicyInstall", type(PolicyInstall).creationCode);
+        views = _deploy("PolicyViews", type(PolicyViews).creationCode);
+        policy = _deploy("AgentPolicy", policyCreationCode(nonceAssert, install, views));
+    }
+
+    /// @dev `AgentPolicy`'s creation code with its arguments: each part with
+    /// the code hash of this build's runtime code for it, which the
+    /// constructor holds the part to.
+    /// @param nonceAssert The SafeNonceAssert.
+    /// @param install The `PolicyInstall`.
+    /// @param views The `PolicyViews`.
+    /// @return The creation code.
+    function policyCreationCode(address nonceAssert, address install, address views)
+        public
+        pure
+        returns (bytes memory)
+    {
+        return abi.encodePacked(
+            type(AgentPolicy).creationCode,
+            abi.encode(
+                nonceAssert,
+                install,
+                keccak256(type(PolicyInstall).runtimeCode),
+                views,
+                keccak256(type(PolicyViews).runtimeCode)
+            )
+        );
+    }
+
+    /// @dev The install code of a policy (#251), or zero for a policy from
+    /// before the division, which has none.
     /// @param policy The AgentPolicy.
     /// @return The policy's `INSTALL`, or zero.
     function installOf(address policy) public view returns (address) {
+        return _partOf(policy, "INSTALL()");
+    }
+
+    /// @dev The view code of a policy, or zero for a policy from before its
+    /// views were divided out, which has none.
+    /// @param policy The AgentPolicy.
+    /// @return The policy's `VIEWS`, or zero.
+    function viewsOf(address policy) public view returns (address) {
+        return _partOf(policy, "VIEWS()");
+    }
+
+    /// @dev A part a policy names by one of its immutables' getters, or zero.
+    /// @param policy The AgentPolicy.
+    /// @param getter The getter's signature.
+    /// @return The part, or zero.
+    function _partOf(address policy, string memory getter) internal view returns (address) {
         // a low-level call: one to an address without code reverts past a `try`
-        (bool ok, bytes memory answer) = policy.staticcall(abi.encodeWithSignature("INSTALL()"));
+        (bool ok, bytes memory answer) = policy.staticcall(abi.encodeWithSignature(getter));
         if (!ok || answer.length != 32) return address(0);
         return abi.decode(answer, (address));
     }
@@ -419,16 +480,25 @@ contract Deploy is Script {
         internal
         returns (address addr)
     {
-        string memory jsonKey = string.concat(".", key);
-        // A redeploy deploys from this build; the recorded address is superseded, not reused
-        if (!redeploy && bytes(recorded).length > 0 && vm.keyExistsJson(recorded, jsonKey)) {
-            addr = vm.parseJsonAddress(recorded, jsonKey);
-            if (addr.code.length > 0) {
-                console.log(name, "recorded at", addr);
-                return addr;
-            }
+        addr = _recorded(recorded, key);
+        if (addr != address(0)) {
+            console.log(name, "recorded at", addr);
+            return addr;
         }
         return _deploy(name, creationCode);
+    }
+
+    /// @dev The address the file records under `key`, where it has code and
+    /// this run reuses what is recorded; zero otherwise.
+    /// @param recorded The file as it was, or "".
+    /// @param key The contract's key.
+    /// @return addr The recorded address, or zero.
+    function _recorded(string memory recorded, string memory key) internal view returns (address addr) {
+        string memory jsonKey = string.concat(".", key);
+        // A redeploy deploys from this build; the recorded address is superseded, not reused
+        if (redeploy || bytes(recorded).length == 0 || !vm.keyExistsJson(recorded, jsonKey)) return address(0);
+        addr = vm.parseJsonAddress(recorded, jsonKey);
+        if (addr.code.length == 0) return address(0);
     }
 
     function _deploy(string memory name, bytes memory creationCode) internal returns (address addr) {

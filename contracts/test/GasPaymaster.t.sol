@@ -6,6 +6,7 @@ import {TokenPaymasterStandIn} from "./TokenPaymasterStandIn.t.sol";
 import {WhitelistPaymaster} from "../src/WhitelistPaymaster.sol";
 import {IEntryPoint as IAAEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
 import {PaymasterPin} from "../src/policy/PolicyStorage.sol";
+import {IAgentPolicy} from "../src/policy/IAgentPolicy.sol";
 
 /// The gas of an agent's operation under its mandate (#514): a ceiling on
 /// the price per gas, `maxFeePerGas`, written in the mandate (the
@@ -121,7 +122,7 @@ contract GasPaymasterTest is AgentPermissionTest {
         sponsor.setSponsored(acct, 1 ether, 0.1 ether);
         _installIdMandateWith(GAS_ID, _named(_one(address(sponsor), address(0), 0), address(0)));
         PaymasterPin memory pin =
-            PolicyInstall(address(policy)).paymaster(acct, bytes32(PermissionId.unwrap(GAS_ID)), address(sponsor));
+            IAgentPolicy(address(policy)).paymaster(acct, bytes32(PermissionId.unwrap(GAS_ID)), address(sponsor));
         assertTrue(pin.named);
         assertEq(pin.token, address(0));
         uint256 ether_ = acct.balance + entryPoint.balanceOf(acct);
@@ -135,7 +136,7 @@ contract GasPaymasterTest is AgentPermissionTest {
         other.setSponsored(acct, 1 ether, 0.1 ether);
         _expectRefused(_through(GAS_ID, abi.encodePacked(address(other), uint128(100_000), uint128(0)), 100_000));
         assertFalse(
-            PolicyInstall(address(policy)).paymaster(acct, bytes32(PermissionId.unwrap(GAS_ID)), address(other)).named
+            IAgentPolicy(address(policy)).paymaster(acct, bytes32(PermissionId.unwrap(GAS_ID)), address(other)).named
         );
         assertEq(counter.count(), 1);
     }
@@ -274,7 +275,7 @@ contract GasPaymasterTest is AgentPermissionTest {
         _gasRefused(_listed(address(0xCAFE)));
         this.installForGas(_listed(address(0xbeef)));
         assertTrue(
-            PolicyInstall(address(policy))
+            IAgentPolicy(address(policy))
             .paymaster(address(this), bytes32(PermissionId.unwrap(GAS_ID)), address(0xbeef))
             .named
         );

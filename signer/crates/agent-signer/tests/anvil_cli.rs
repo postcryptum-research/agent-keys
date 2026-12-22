@@ -3365,6 +3365,20 @@ mod trading_abi {
 
 const ORDER_REGISTER: &str = "0x27ddae76";
 
+/// `AgentPolicy`'s constructor arguments on the test chain: the
+/// SafeNonceAssert, then each of its two fixed parts with the code hash of
+/// the code the fixture puts at its address, which the constructor holds it
+/// to (#251).
+fn policy_args(chain: &Chain) -> Vec<u8> {
+    let part = |name: &str| {
+        let code = hex::decode(chain.code["contracts"][name]["code"].as_str().unwrap().trim_start_matches("0x")).unwrap();
+        (chain.addr(name).parse::<Address>().unwrap(), alloy::primitives::keccak256(code))
+    };
+    let (install, install_code) = part("policyInstall");
+    let (views, views_code) = part("policyViews");
+    (chain.addr("safeNonceAssert").parse::<Address>().unwrap(), install, install_code, views, views_code).abi_encode_params()
+}
+
 /// A trading mandate end to end (issue #80), on the policy and the decoder
 /// built from this repository's sources and a stand-in for CoW's settlement:
 /// the owner installs it with the venue's allowance, the agent registers and
@@ -3392,7 +3406,7 @@ fn trading_orders_under_a_mandate() {
 
     // the policy of this source in the place of the deployed one: its only
     // constructor-set state is an immutable, which is part of its code
-    let built = deploy("agentPolicyInitCode", word(&chain.addr("safeNonceAssert")));
+    let built = deploy("agentPolicyInitCode", policy_args(&chain));
     let code = chain.rpc("eth_getCode", json!([built, "latest"]));
     chain.rpc("anvil_setCode", json!([policy, code]));
 
@@ -3681,7 +3695,7 @@ fn one_inch_orders_under_a_mandate() {
     let word = |a: &str| a.parse::<Address>().unwrap().abi_encode();
 
     // the policy of this source in the place of the deployed one
-    let built = deploy("agentPolicyInitCode", word(&chain.addr("safeNonceAssert")));
+    let built = deploy("agentPolicyInitCode", policy_args(&chain));
     let code = chain.rpc("eth_getCode", json!([built, "latest"]));
     chain.rpc("anvil_setCode", json!([policy, code]));
 
@@ -3931,7 +3945,7 @@ fn a_seaport_mandate_is_made_shown_and_revoked() {
         chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string()
     };
     // the policy of this source in the place of the deployed one
-    let built = deploy("agentPolicyInitCode", chain.addr("safeNonceAssert").parse::<Address>().unwrap().abi_encode());
+    let built = deploy("agentPolicyInitCode", policy_args(&chain));
     let code = chain.rpc("eth_getCode", json!([built, "latest"]));
     chain.rpc("anvil_setCode", json!([policy, code]));
 
@@ -4200,7 +4214,7 @@ fn an_order_under_a_pair_is_settled_on_both_signatures() {
         chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string()
     };
     let word = |a: &str| a.parse::<Address>().unwrap().abi_encode();
-    let built = deploy(&trading, "agentPolicyInitCode", word(&chain.addr("safeNonceAssert")));
+    let built = deploy(&trading, "agentPolicyInitCode", policy_args(&chain));
     let code = chain.rpc("eth_getCode", json!([built, "latest"]));
     chain.rpc("anvil_setCode", json!([policy, code]));
     let (usd, weth) = (deploy(&trading, "mockTokenInitCode", vec![]), deploy(&trading, "mockTokenInitCode", vec![]));
@@ -5947,7 +5961,7 @@ fn swaps_under_a_mandate() {
     let word = |a: &str| a.parse::<Address>().unwrap().abi_encode();
 
     // the policy of this source in the place of the deployed one
-    let built = deploy("agentPolicyInitCode", word(&chain.addr("safeNonceAssert")));
+    let built = deploy("agentPolicyInitCode", policy_args(&chain));
     let code = chain.rpc("eth_getCode", json!([built, "latest"]));
     chain.rpc("anvil_setCode", json!([policy, code]));
 
@@ -6126,7 +6140,7 @@ fn calls_with_rules_under_a_mandate() {
     let word = |a: &str| a.parse::<Address>().unwrap().abi_encode();
 
     // the policy of this source in the place of the deployed one
-    let built = deploy("agentPolicyInitCode", word(&chain.addr("safeNonceAssert")));
+    let built = deploy("agentPolicyInitCode", policy_args(&chain));
     let code = chain.rpc("eth_getCode", json!([built, "latest"]));
     chain.rpc("anvil_setCode", json!([policy, code]));
 
@@ -6343,7 +6357,7 @@ fn a_call_with_rules_brings_the_allowance_of_a_token_it_does_not_charge() {
     let word = |a: &str| a.parse::<Address>().unwrap().abi_encode();
 
     // the policy of this source in the place of the deployed one
-    let built = deploy("agentPolicyInitCode", word(&chain.addr("safeNonceAssert")));
+    let built = deploy("agentPolicyInitCode", policy_args(&chain));
     let code = chain.rpc("eth_getCode", json!([built, "latest"]));
     chain.rpc("anvil_setCode", json!([policy, code]));
 
@@ -8445,7 +8459,7 @@ fn a_withdrawn_module_is_not_used_and_takes_no_new_mandate() {
     )
     .unwrap();
     let mut code = hex::decode(fixture["agentPolicyInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap();
-    code.extend(chain.addr("safeNonceAssert").parse::<Address>().unwrap().abi_encode());
+    code.extend(policy_args(&chain));
     let fixed = chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string();
 
     // a config of the account for `permission`, on the deployments file after `edit`
@@ -11269,7 +11283,7 @@ fn gateway_transfers_under_a_mandate() {
     let word = |a: &str| a.parse::<Address>().unwrap().abi_encode();
 
     // the policy of this source in the place of the deployed one
-    let built = deploy("agentPolicyInitCode", word(&chain.addr("safeNonceAssert")));
+    let built = deploy("agentPolicyInitCode", policy_args(&chain));
     let code = chain.rpc("eth_getCode", json!([built, "latest"]));
     chain.rpc("anvil_setCode", json!([policy, code]));
 

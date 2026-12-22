@@ -135,7 +135,7 @@ next release is prepared, from
   nothing; a paymaster that bills a limited token at a price per native
   coin is charged, to that token's cap, budget and total, the most the
   operation can cost at that price. The view `paymaster(account, id,
-  paymaster)` is `PolicyInstall`'s, read through the policy. A change of a
+  paymaster)` is read through the policy. A change of a
   deployed contract's source, which the next redeploy carries.
 - `agent-signer`: `policy.paymasters` names them; an agent's operation
   through a paymaster the installed mandate does not name
@@ -143,6 +143,21 @@ next release is prepared, from
   `permission show` reads each back.
 - `owner app`: the review shows each paymaster a mandate names and what it
   may bill, or that it names none, and refuses what the policy refuses.
+- `contracts`: `AgentPolicy` is divided a step further (#251): its
+  twenty-two views, `paymaster` among them, run in a new fixed part,
+  `PolicyViews`, and `setGuardian` and `pause` in `PolicyInstall`, each
+  reached through the policy's fallback by DELEGATECALL, at the policy's
+  address and with its ABI, which `IAgentPolicy` now declares whole; any
+  other unknown call reverts, as before. `PolicyInstall` is deployed on its
+  own instead of by the policy's constructor, and the policy is constructed
+  with both parts and their code hashes, refusing a part with other code
+  (`WrongPart`). `Deploy.s.sol` deploys `PolicyInstall`, then `PolicyViews`,
+  then `AgentPolicy`, and records the new part as `policyViews`. The policy
+  is 19,647 bytes, its creation code 20,060 (23,950 and 43,980 before);
+  validation costs 22 to 24 gas more, a view through the fallback a
+  DELEGATECALL more. A change of a deployed contract's source, which the
+  next redeploy carries: the instances on the test networks answer their
+  views themselves until then.
 - `agent-signer`: an operation's fees, and those of every transaction the
   CLI sends (`account fund`, `account create`, `handleOps` from the gas
   wallet), are never under the node's own price (`eth_gasPrice`): the tip

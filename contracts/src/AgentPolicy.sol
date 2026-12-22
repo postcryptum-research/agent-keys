@@ -22,8 +22,6 @@ import {IShapeJudge, SHAPE_BATCH, SHAPE_WALLET} from "./judges/IShapeJudge.sol";
 import {
     Config,
     NativeFacePin,
-    PAUSED_BY_GUARDIAN,
-    PAUSED_BY_OWNER,
     PaymasterPin,
     Pending,
     PolicyStorage,
@@ -33,6 +31,7 @@ import {
     VenuePin
 } from "./policy/PolicyStorage.sol";
 import {PolicyInstall} from "./policy/PolicyInstall.sol";
+import {PolicyViews} from "./policy/PolicyViews.sol";
 import {
     AUTHORIZE_OPERATOR,
     ERC20_APPROVE,
@@ -313,7 +312,9 @@ contract AgentPolicy is IPolicy {
     /// @dev `spentBefore`, `tokenSpentBefore` and their totals' views: the
     /// installation asked about has not ended, or `spentBefore` or
     /// `totalSpentBefore` was asked about one that is not the id's last
-    /// (#287, #470).
+    /// (#287, #470). Raised by `PolicyViews` at this address; declared here,
+    /// as the other errors and events of the parts below, so that this
+    /// contract's ABI holds them.
     error NotEnded();
     /// @dev An allow-list entry the agent must never have (the account, its
     /// EntryPoint, this policy outside x402 and orders, Permit2, a place of
@@ -448,11 +449,20 @@ contract AgentPolicy is IPolicy {
     /// argument it is part of the policy's CREATE2 address too.
     address public immutable NONCE_ASSERT;
 
-    /// The fixed code that installs a mandate (issue #251), created by this
-    /// policy's constructor, so that it can never be paired with another
-    /// policy. `onInstall` runs it by DELEGATECALL, on this storage.
+    /// The fixed code that installs a mandate (issue #251), deployed on its
+    /// own. `onInstall` runs it by DELEGATECALL, on this storage, and so does
+    /// the fallback for `setGuardian` and `pause`.
     address public immutable INSTALL;
 
+    /// The fixed code of the views (`PolicyViews`), deployed on its own. The
+    /// fallback runs it by DELEGATECALL, on this storage; validation never
+    /// reaches it.
+    address public immutable VIEWS;
+
+    /// @dev A part given to the constructor has no code, or code other than
+    /// the code the deployment pins for it.
+    /// @param part The part.
+    error WrongPart(address part);
 
     /// @dev The policy's storage, one namespaced layout (`PolicyStorage`).
     /// @return The layout.
@@ -460,230 +470,82 @@ contract AgentPolicy is IPolicy {
         return PolicyStorage.store();
     }
 
-    /// @notice The number of the account's permissions with a mandate here.
-    /// @param account The account.
-    /// @return The count; `isInitialized` reads it.
-    function usedIds(address account) external view returns (uint256) {
-        return _store().usedIds[account];
-    }
-
-    /// @dev Policy constructor.
+    /// @dev Policy constructor. Each part must have code, and the code hash
+    /// the deployment pins for it. The parts are immutables, so the policy
+    /// reaches no other code; a part's code cannot change after (EIP-6780),
+    /// and a delegation designator (EIP-7702), whose holder could point it
+    /// elsewhere, has another hash than any part's. The pinned hashes are in
+    /// the policy's creation code, so its CREATE2 address commits to them,
+    /// and the parts' addresses are in its runtime code.
     /// @param nonceAssert The SafeNonceAssert on this chain, kept as `NONCE_ASSERT`.
-    constructor(address nonceAssert) {
+    /// @param install The fixed install code (`PolicyInstall`), kept as `INSTALL`.
+    /// @param installCode The code hash (`EXTCODEHASH`) `install` must have.
+    /// @param views The fixed view code (`PolicyViews`), kept as `VIEWS`.
+    /// @param viewsCode The code hash `views` must have.
+    constructor(address nonceAssert, address install, bytes32 installCode, address views, bytes32 viewsCode) {
+        if (install.code.length == 0 || install.codehash != installCode) revert WrongPart(install);
+        if (views.code.length == 0 || views.codehash != viewsCode) revert WrongPart(views);
         NONCE_ASSERT = nonceAssert;
-        INSTALL = address(new PolicyInstall());
+        INSTALL = install;
+        VIEWS = views;
     }
 
-    /// @dev The account's registration of a digest under a mandate.
-    /// @param account The account.
-    /// @param m The mandate key.
-    /// @param digest An x402 authorization's or an order's digest.
-    /// @return The `Pending`; a zero `value` if the digest is not registered.
-    function _pending(address account, bytes32 m, bytes32 digest) internal view returns (Pending storage) {
-        return _store().x402[keccak256(abi.encode(m, digest))][account];
+    /// @dev The policy's functions that validation never runs, each in the
+    /// fixed part that holds it, by DELEGATECALL on this storage, the caller
+    /// still the caller: `setGuardian` and `pause` in `PolicyInstall`, the
+    /// views in `PolicyViews`. The table is code: no storage names a part, no
+    /// one can change it, and only the two immutables are ever called. A
+    /// selector not in it reverts, as before the division, and so does a
+    /// call with value. No entry point of validation or of install is in it
+    /// (`onInstall` is the policy's own). The part's answer, or its revert,
+    /// is this call's.
+    fallback() external {
+        bytes4 s = msg.sig;
+        address part = VIEWS;
+        if (s == PolicyInstall.setGuardian.selector || s == PolicyInstall.pause.selector) part = INSTALL;
+        else if (!_isView(s)) revert();
+        assembly ("memory-safe") {
+            let p := mload(0x40)
+            calldatacopy(p, 0, calldatasize())
+            let ok := delegatecall(gas(), part, p, calldatasize(), 0, 0)
+            returndatacopy(p, 0, returndatasize())
+            if iszero(ok) { revert(p, returndatasize()) }
+            return(p, returndatasize())
+        }
     }
 
-    /// @notice The permission's limits and counters, in the order of `Config`.
-    /// @dev The first six of its fields; `period()` returns the other two.
-    /// @param account The account.
-    /// @param id The permission id.
-    /// @return validUntil The last valid second; 0 if the permission is not installed.
-    /// @return epoch The number of times the id was uninstalled for the account.
-    /// @return maxValuePerOp The most native value one operation may move.
-    /// @return budget The native budget, over the mandate's life or per period.
-    /// @return spent What has been charged to `budget`, in the period last seen if there are periods.
-    /// @return validAfter The first valid second.
-    function configs(address account, bytes32 id)
-        external
-        view
-        returns (uint48 validUntil, uint32 epoch, uint128 maxValuePerOp, uint128 budget, uint128 spent, uint48 validAfter)
-    {
-        Config storage c = _store().configs[id][account];
-        return (c.validUntil, c.epoch, c.maxValuePerOp, c.budget, c.spent, c.validAfter);
+    /// @dev Whether a selector is one of the views `PolicyViews` holds.
+    /// @param s The selector.
+    /// @return yes True for the twenty-two views.
+    function _isView(bytes4 s) internal pure returns (bool yes) {
+        bytes4[22] memory views = [
+            PolicyViews.usedIds.selector,
+            PolicyViews.configs.selector,
+            PolicyViews.period.selector,
+            PolicyViews.maxFeePerGas.selector,
+            PolicyViews.paymaster.selector,
+            PolicyViews.spentBefore.selector,
+            PolicyViews.tokenSpentBefore.selector,
+            PolicyViews.totalSpentBefore.selector,
+            PolicyViews.tokenTotalSpentBefore.selector,
+            PolicyViews.total.selector,
+            PolicyViews.tokenTotal.selector,
+            PolicyViews.idTotal.selector,
+            PolicyViews.venuePlace.selector,
+            PolicyViews.venue.selector,
+            PolicyViews.isAllowed.selector,
+            PolicyViews.tokenLimit.selector,
+            PolicyViews.payeeAllowed.selector,
+            PolicyViews.x402Pending.selector,
+            PolicyViews.guardian.selector,
+            PolicyViews.nativeFace.selector,
+            PolicyViews.paused.selector,
+            PolicyViews.pauseFlags.selector
+        ];
+        for (uint256 i; i < 22; i++) {
+            if (views[i] == s) return true;
+        }
     }
-
-    /// @notice The budgets' window of a permission in seconds (0: none) and
-    /// the window its native `spent` counts for, plus one.
-    /// @param account The account.
-    /// @param id The permission id.
-    /// @return seconds_ The window's length in seconds; 0 for one budget over the mandate's life.
-    /// @return seen The window `spent` counts for, plus one; 0 before the first.
-    function period(address account, bytes32 id) external view returns (uint32 seconds_, uint48 seen) {
-        Config storage c = _store().configs[id][account];
-        return (c.period, c.periodSeen);
-    }
-
-    /// @notice The most an operation of the permission's mandate may offer per
-    /// gas, its `maxFeePerGas` (#514); 0 for none.
-    /// @param account The account.
-    /// @param id The permission id.
-    /// @return The ceiling, in wei per gas.
-    function maxFeePerGas(address account, bytes32 id) external view returns (uint64) {
-        return _store().configs[id][account].maxFeePerGas;
-    }
-
-    /// @notice A paymaster the permission's mandate names (#514), and what it
-    /// may bill: `PolicyInstall.paymaster(account, id, paymaster)`, its
-    /// `PaymasterPin`, `named` false for any other. The view is the fixed
-    /// install code's, run on this storage, so that this contract keeps
-    /// room under its size limit; read it here through that declaration.
-    function paymaster(address, bytes32, address) external {
-        _install();
-    }
-
-    /// @notice What an ended installation of a permission spent in native
-    /// value, for a successor's install to start from (#287). An
-    /// installation's native counters stay in the id's `Config` until the
-    /// id's next install, so this answers for the id's last installation
-    /// only, while the id is not installed again, and reverts otherwise.
-    /// @param account The account.
-    /// @param id The permission id.
-    /// @param epoch The installation: the id's epoch while it was installed.
-    /// @return seconds_ Its budgets' window in seconds; 0 for one budget over its life.
-    /// @return spent What it charged to its native budget, in the window `seen` names under a period.
-    /// @return seen The window `spent` counts for, plus one; 0 before the first.
-    /// @return face Its native token's ERC-20 face; zero for none.
-    /// @return shift 18 minus the face's decimals; 0 for none.
-    function spentBefore(address account, bytes32 id, uint32 epoch)
-        external
-        view
-        returns (uint32 seconds_, uint128 spent, uint48 seen, address face, uint8 shift)
-    {
-        Config storage c = _store().configs[id][account];
-        // ended, and the id's last installation: uninstalled once since, not installed again
-        if (c.validUntil != 0 || uint256(epoch) + 1 != c.epoch) revert NotEnded();
-        NativeFacePin memory pin = _store().nativeFaces[PolicyRules.mandate(id, epoch)][account];
-        return (c.period, c.spent, c.periodSeen, pin.token, pin.shift);
-    }
-
-    /// @notice What a token, or an ERC-6909 id as `idAsset` names it, spent
-    /// under an ended installation of a permission (#287). A token's counters
-    /// are kept per installation, so any ended one is answered for.
-    /// @param account The account.
-    /// @param id The permission id.
-    /// @param epoch The installation: below the id's epoch now.
-    /// @param token The token, or the id's `idAsset`.
-    /// @return spent What it charged to the token's budget, in the window `seen` names under a period.
-    /// @return seen The window `spent` counts for, plus one; 0 without a period or before the first.
-    function tokenSpentBefore(address account, bytes32 id, uint32 epoch, address token)
-        external
-        view
-        returns (uint128 spent, uint48 seen)
-    {
-        if (epoch >= _store().configs[id][account].epoch) revert NotEnded();
-        bytes32 m = PolicyRules.mandate(id, epoch);
-        return (PolicyRules.token(account, m, token).spent, _window(account, m, token).seen);
-    }
-
-    /// @notice The native total of an ended installation of a permission and
-    /// what it charged to it (#470), for a successor's install to start from:
-    /// answered as `spentBefore` is, for the id's last installation only.
-    /// @param account The account.
-    /// @param id The permission id.
-    /// @param epoch The installation: the id's epoch while it was installed.
-    /// @return total Its native total over its life; 0 if it kept none.
-    /// @return totalSpent What it charged to that total; 0 if it kept none.
-    function totalSpentBefore(address account, bytes32 id, uint32 epoch)
-        external
-        view
-        returns (uint128, uint128 totalSpent)
-    {
-        Config storage c = _store().configs[id][account];
-        if (c.validUntil != 0 || uint256(epoch) + 1 != c.epoch) revert NotEnded();
-        return c.hasTotal ? (c.total, c.totalSpent) : (0, 0);
-    }
-
-    /// @notice A token's total, or an ERC-6909 id's as `idAsset` names it,
-    /// under an ended installation of a permission, and what was charged to
-    /// it (#470): answered as `tokenSpentBefore` is, for any ended one.
-    /// @param account The account.
-    /// @param id The permission id.
-    /// @param epoch The installation: below the id's epoch now.
-    /// @param token The token, or the id's `idAsset`.
-    /// @return total The token's total over the installation's life; 0 if it had none.
-    /// @return totalSpent What it charged to that total.
-    function tokenTotalSpentBefore(address account, bytes32 id, uint32 epoch, address token)
-        external
-        view
-        returns (uint128, uint128 totalSpent)
-    {
-        if (epoch >= _store().configs[id][account].epoch) revert NotEnded();
-        TokenWindow storage w = _window(account, PolicyRules.mandate(id, epoch), token);
-        return (w.total, w.totalSpent);
-    }
-
-    /// @notice The native total of the permission's current mandate over its
-    /// whole life (#470), and what has been charged to it: the native value
-    /// and the gas the account pays for itself, as the budget counts them,
-    /// across every period.
-    /// @param account The account.
-    /// @param id The permission id.
-    /// @return total The total; 0 for none.
-    /// @return totalSpent What has been charged to it; 0 for none.
-    function total(address account, bytes32 id) external view returns (uint128, uint128 totalSpent) {
-        Config storage c = _store().configs[id][account];
-        return c.hasTotal ? (c.total, c.totalSpent) : (0, 0);
-    }
-
-    /// @notice A token's total under the permission's current mandate, over
-    /// the mandate's whole life (#470), and what has been charged to it.
-    /// @param account The account.
-    /// @param id The permission id.
-    /// @param token The token.
-    /// @return total The total; 0 for none.
-    /// @return totalSpent What has been charged to it.
-    function tokenTotal(address account, bytes32 id, address token) public view returns (uint128, uint128 totalSpent) {
-        TokenWindow storage w = _window(account, PolicyRules.mandate(id, _store().configs[id][account].epoch), token);
-        return (w.total, w.totalSpent);
-    }
-
-    /// @notice An ERC-6909 id's total under the permission's current mandate
-    /// (#470), and what has been charged to it: `tokenTotal` of its
-    /// `idAsset`.
-    /// @param account The account.
-    /// @param id The permission id.
-    /// @param token The ERC-6909 contract.
-    /// @param tokenId The token id.
-    /// @return total The total; 0 for none.
-    /// @return totalSpent What has been charged to it.
-    function idTotal(address account, bytes32 id, address token, uint256 tokenId)
-        external
-        view
-        returns (uint128, uint128 totalSpent)
-    {
-        return tokenTotal(account, id, PolicyRules.idAsset(token, tokenId));
-    }
-
-    /// @dev What a mandate keeps beside a token's limit: its window marker
-    /// and its total (`TokenWindow`).
-    /// @param account The account.
-    /// @param m The mandate key.
-    /// @param token The token, or an id's `idAsset`.
-    /// @return The `TokenWindow`.
-    function _window(address account, bytes32 m, address token) internal view returns (TokenWindow storage) {
-        return _store().tokenPeriod[keccak256(abi.encode(m, token))][account];
-    }
-
-    /// @notice Whether `place` is, or ever was, a venue's own contract, its
-    /// decoder or its spender in a mandate of `account`: then no mandate of
-    /// the account may name it as a target.
-    /// @param account The account.
-    /// @param place The address asked about.
-    /// @return True if the address is a venue's place: on no allow-list of the account.
-    function venuePlace(address account, address place) external view returns (bool) {
-        return _store().venuePlaces[place][account];
-    }
-
-    /// @notice The pinned code hash and config hash of a venue's decoder
-    /// under the permission; zeros when it is not one of its venues.
-    /// @param account The account.
-    /// @param id The permission id; its current installation is read.
-    /// @param decoder The decoder.
-    /// @return The `VenuePin`.
-    function venue(address account, bytes32 id, address decoder) external view returns (VenuePin memory) {
-        return PolicyRules.venue(account, PolicyRules.mandate(id, _store().configs[id][account].epoch), decoder);
-    }
-
 
     /// @dev Installs a mandate under a permission of the account. Kernel calls
     /// it when the account installs a permission with this policy (an
@@ -759,39 +621,6 @@ contract AgentPolicy is IPolicy {
     /// @return True if at least one of the account's permissions is installed with this policy.
     function isInitialized(address account) external view override returns (bool) {
         return _store().usedIds[account] > 0;
-    }
-
-    /// @notice Whether the permission's current mandate has `(target, selector)`
-    /// on its allow-list.
-    /// @param account The account.
-    /// @param id The permission id.
-    /// @param target The target.
-    /// @param selector The selector; zero for a plain value transfer.
-    /// @return True if the entry is on the allow-list.
-    function isAllowed(address account, bytes32 id, address target, bytes4 selector) external view returns (bool) {
-        return _store().allowed[PolicyRules.allowedKey(PolicyRules.mandate(id, _store().configs[id][account].epoch), target, selector)][account]
-            != 0;
-    }
-
-    /// @notice The permission's current limit for `token`, and what it has spent.
-    /// @param account The account.
-    /// @param id The permission id.
-    /// @param token The token.
-    /// @return The `TokenLimit`; `set` is false if the token has no limit.
-    function tokenLimit(address account, bytes32 id, address token) external view returns (TokenLimit memory) {
-        return PolicyRules.token(account, PolicyRules.mandate(id, _store().configs[id][account].epoch), token);
-    }
-
-    /// @notice Whether the mandate lets `token` reach `payee`: true for any
-    /// address when the token has no payee list.
-    /// @param account The account.
-    /// @param id The permission id.
-    /// @param token The token.
-    /// @param payee The address asked about.
-    /// @return True if a transfer, allowance or x402 payment of the token may name the address.
-    function payeeAllowed(address account, bytes32 id, address token, address payee) external view returns (bool) {
-        bytes32 m = PolicyRules.mandate(id, _store().configs[id][account].epoch);
-        return !PolicyRules.token(account, m, token).payeesOnly || _store().payees[PolicyRules.payeeKey(m, token, payee)][account];
     }
 
     /// @dev Returns `packValidationData(validAfter, validUntil)` on success so
@@ -993,7 +822,7 @@ contract AgentPolicy is IPolicy {
     /// @param value The amount it charged.
     function _refund(bytes32 m, bytes32 digest, address token, TokenLimit storage t, uint128 value) internal {
         bytes32 key = keccak256(abi.encode(m, digest));
-        TokenWindow storage w = _window(msg.sender, m, token);
+        TokenWindow storage w = PolicyRules.window(msg.sender, m, token);
         (uint256 marker, uint256 most) = (w.seen, w.total);
         // Charged in the period the token's count is in: that count includes it
         if (_store().chargedIn[key][msg.sender] == marker) {
@@ -1038,7 +867,7 @@ contract AgentPolicy is IPolicy {
         Config storage c = _store().configs[id][msg.sender];
         if (c.validUntil == 0) return SIG_VALIDATION_FAILED_UINT;
         // The hash must be registered under the current installation
-        Pending storage p = _pending(msg.sender, PolicyRules.mandate(id, c.epoch), hash);
+        Pending storage p = PolicyRules.pending(msg.sender, PolicyRules.mandate(id, c.epoch), hash);
         if (p.value == 0) return SIG_VALIDATION_FAILED_UINT;
         // An order whose venue the owner or the guardian paused (#251)
         if (p.venueTag != 0 && _store().venueTagPaused[p.venueTag][msg.sender] != 0) return SIG_VALIDATION_FAILED_UINT;
@@ -1100,7 +929,7 @@ contract AgentPolicy is IPolicy {
         TokenLimit storage t = PolicyRules.token(msg.sender, m, token);
         // The digest of these terms, with the account as the payer
         bytes32 digest = _x402Digest(t.domainSeparator, msg.sender, to, value, validAfter, validBefore, nonce);
-        Pending storage p = _pending(msg.sender, m, digest);
+        Pending storage p = PolicyRules.pending(msg.sender, m, digest);
         // The digest names the token only through its domain separator; two
         // tokens that share one must not stand in for each other here.
         if (p.value == 0 || p.token != token) revert X402NotRegistered();
@@ -1111,80 +940,6 @@ contract AgentPolicy is IPolicy {
         // Record it, then give the charge back and delete the registration
         emit X402Reclaimed(msg.sender, id, digest, p.value);
         _refund(m, digest, token, t, p.value);
-    }
-
-    /// @notice Names the guardian of the permission's current mandate (#251,
-    /// decision 2), or zero for none: the owner's step, from the account. The
-    /// code is the fixed `PolicyInstall`'s (`setGuardian` there).
-    function setGuardian(bytes32, address) external {
-        _install();
-    }
-
-    /// @notice Pauses one module of an account's mandate, a shape judge or a
-    /// venue decoder, or lifts the pause: the mandate's guardian or the
-    /// account. The code is the fixed `PolicyInstall`'s (`pause` there).
-    function pause(address, bytes32, address, bool) external {
-        _install();
-    }
-
-    /// @dev Runs this call in the fixed `PolicyInstall`, on this policy's
-    /// storage: under DELEGATECALL the caller stays the caller. Its answer
-    /// is this call's, a view's words or nothing.
-    function _install() internal {
-        (bool ok, bytes memory answer) = INSTALL.delegatecall(msg.data);
-        assembly ("memory-safe") {
-            if iszero(ok) { revert(add(answer, 0x20), mload(answer)) }
-            return(add(answer, 0x20), mload(answer))
-        }
-    }
-
-    /// @notice The guardian of the permission's current mandate; zero for none.
-    /// @param account The account.
-    /// @param id The permission id.
-    /// @return The guardian.
-    function guardian(address account, bytes32 id) external view returns (address) {
-        return _store().guardians[keccak256(abi.encode(PolicyRules.mandate(id, _store().configs[id][account].epoch)))][account];
-    }
-
-    /// @notice The ERC-20 face of the native token the permission's current
-    /// mandate names, whose movements count against the native limits too
-    /// (#251); zero for none.
-    /// @param account The account.
-    /// @param id The permission id.
-    /// @return token The token.
-    /// @return decimals Its decimals.
-    function nativeFace(address account, bytes32 id) external view returns (address token, uint8 decimals) {
-        Config storage c = _store().configs[id][account];
-        if (!c.nativeFace) return (address(0), 0);
-        NativeFacePin memory face = _store().nativeFaces[PolicyRules.mandate(id, c.epoch)][account];
-        return (face.token, 18 - face.shift);
-    }
-
-    /// @notice Whether a module of the permission's current mandate, a shape
-    /// judge or a venue decoder, is paused.
-    /// @param account The account.
-    /// @param id The permission id.
-    /// @param module The shape judge or venue decoder.
-    /// @return True when paused.
-    function paused(address account, bytes32 id, address module) external view returns (bool) {
-        return _store().modulePaused[keccak256(abi.encode(PolicyRules.mandate(id, _store().configs[id][account].epoch), module))][
-            account
-        ] != 0;
-    }
-
-    /// @notice Who paused a module of a permission's mandate (#264): the
-    /// owner, through the account, the mandate's guardian, or both. The
-    /// guardian's lift clears its own pause only; the owner's clears both.
-    /// @param account The account.
-    /// @param id The permission id.
-    /// @param module The shape judge or venue decoder.
-    /// @return byOwner True while the owner's pause holds.
-    /// @return byGuardian True while the guardian's pause holds.
-    function pauseFlags(address account, bytes32 id, address module) external view returns (bool byOwner, bool byGuardian) {
-        uint8 flags = _store().modulePaused[keccak256(
-            abi.encode(PolicyRules.mandate(id, _store().configs[id][account].epoch), module)
-        )][account];
-        return (flags & PAUSED_BY_OWNER != 0, flags & PAUSED_BY_GUARDIAN != 0);
     }
 
     /// @notice Executed after validation registered the order: only leaves
@@ -1349,16 +1104,6 @@ contract AgentPolicy is IPolicy {
         return (true, address(uint160(first)), a[128:128 + configLength], a[orderAt + 32:orderAt + 32 + orderLength]);
     }
 
-    /// @notice A registration under the permission's current installation:
-    /// an x402 authorization or an order, by its digest.
-    /// @param account The account.
-    /// @param id The permission id.
-    /// @param digest The authorization's or the order's digest.
-    /// @return The `Pending`; a zero `value` if the digest is not registered.
-    function x402Pending(address account, bytes32 id, bytes32 digest) external view returns (Pending memory) {
-        return _pending(account, PolicyRules.mandate(id, _store().configs[id][account].epoch), digest);
-    }
-
     /// @dev The EIP-712 digest of an EIP-3009 `TransferWithAuthorization`:
     /// the hash the token hands to `isValidSignature`.
     /// @param domainSeparator The token's EIP-712 domain separator.
@@ -1454,7 +1199,7 @@ contract AgentPolicy is IPolicy {
         returns (bool)
     {
         // Once per digest
-        Pending storage p = _pending(msg.sender, m, digest);
+        Pending storage p = PolicyRules.pending(msg.sender, m, digest);
         if (p.value != 0) return false;
         // Never truncated
         if (value > type(uint128).max) return false;

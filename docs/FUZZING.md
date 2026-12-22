@@ -17,6 +17,7 @@ budget, one past it), with a share of damaged ones.
 |---|---|
 | `testFuzz_model_decisionsAndCounters` | a second, plain statement of the rules (the model in the test) and the policy decide every operation alike, 40 in a row per seed, and count alike; no counter passes its limit |
 | `testFuzz_model_arbitraryCallDataIsRefused` | bytes that are no `execute` call are never let through |
+| `PolicyFuzzViews`: the four `testFuzz_differential_*` | the policy of the source, whose views answer through its fallback, against the build before the views were divided out (`test/vectors`, below): the same twelve-word mandate and operations, the same decisions, and after every operation every one of the twenty-two views, the carry views and their `NotEnded` among them, word for word, asked by STATICCALL |
 | `testFuzz_model_arbitraryExecuteBodyStaysWithinLimits` | an `execute` with arbitrary bytes behind it moves no counter past one operation's limits |
 | `testFuzz_differential_sourceAgainstTheDeployedInstance` | the policy in the source and the runtime code deployed to Base Sepolia on 2026-11-27 agree on every decision, every returned validation word and every view, 40 operations per seed, across uninstall and reinstall; here the operations also go through a Safe, MultiSend batches and x402 registrations. Between operations the account asks for a registered authorization back (`x402Reclaim`), as registered or with one field changed, after time has moved or the token has come to say the nonce was used: both answer alike, and as the rule says on its own (only what is registered, past its `validBefore` and not settled comes back, once, and the token's counter falls by exactly its value) |
 | `testFuzz_differential_mandatesFromTheSeed` | both install or both refuse a mandate built from the seed (it draws from everything install must refuse), and what is then readable of it is the same; but for an open payee list, which the source refuses and the instance installs since #514, the one difference held as such |
@@ -240,7 +241,90 @@ The phone's refusal of paymasters for a module not known to take them was
 found unreachable by its break (a list goes with a ceiling, which that
 module's check refuses first) and was removed.
 
-### Carried counts at a rotation (#287)
+### The policy in parts: the views behind the fallback (#251)
+
+The second step of the division moves the policy's twenty-two views into
+`PolicyViews` and `setGuardian` and `pause` into `PolicyInstall`, both
+reached through `AgentPolicy`'s fallback by DELEGATECALL, and deploys
+`PolicyInstall` on its own. `PolicyFuzzViews` (`PolicyFuzz.t.sol`) runs the
+four differential tests above against the policy as commit
+`39b936962895995936d4bf9e7963c3692041c213` (#531) builds it, which answered
+every view itself: its creation code is
+`contracts/test/vectors/agent-policy-39b936962895995936d4bf9e7963c3692041c213-initcode.hex`,
+built with `contracts/foundry.toml` and deployed in the test with the same
+`SafeNonceAssert`, so that it creates its own install code. Both get the
+twelve-word mandate, with a `SafeShapes` pinned, and every operation; after
+each, every view is asked of both by STATICCALL with the same arguments
+(the carry views at the installation now, refused, and at the one before,
+answered) and the answers compared byte for byte, the memory each
+comparison takes let go after it: kept for a whole run, it ran a long seed
+out of gas (CI run 50544367633), which
+`test_differential_aLongSeedStaysWithinMemory` replays. Validation's code
+did not move, so the decisions agree as well. The unit tests are in
+`contracts/test/PolicyParts.t.sol` (`test_parts_*`, `testFuzz_parts_*`) and
+`DeployScript.t.sol` (`test_thePolicyIsDeployedAfterItsPartsAtTheirAddresses`);
+the phone's names for the parts in `mobile/owner-core/tests/policy_parts.rs`.
+Each rule was broken once, alone, on 2026-12-20 (UTC), and a test failed
+each time [V]:
+
+| The rule, broken | Where | Caught by |
+|---|---|---|
+| a selector neither the policy nor its table knows answered, with nothing | `AgentPolicy.sol`, the fallback | `testFuzz_parts_anUnknownSelectorReverts`, `test_parts_shortCalldataAndValueRevert`, `testFuzz_parts_theFallbackReachesItsPartsOnly` |
+| such a selector run in the caller's code by DELEGATECALL | `AgentPolicy.sol`, the fallback | `testFuzz_parts_theFallbackReachesItsPartsOnly`, `testFuzz_parts_anUnknownSelectorReverts` |
+| a view left out of the table (`guardian`) | `AgentPolicy.sol`, `_isView` | `PolicyFuzzViews`' `testFuzz_differential_sourceAgainstTheDeployedInstance`, `test_parts_theInstallsTwoFunctionsWriteThePolicysStorage` |
+| a part's code hash not checked at construction | `AgentPolicy.sol`, the constructor | `test_parts_aPartWithOtherCodeIsRefused` |
+| a part without code taken where the hash pinned is an empty address's | `AgentPolicy.sol`, the constructor | `test_parts_aPartWithOtherCodeIsRefused` |
+| a view that writes (`usedIds`) | `PolicyViews.sol` | `test_parts_theViewsWriteNothingAndNeitherPartCanGo`, `test_parts_aViewAnswersInACallAndInAStaticCall` |
+| the install code run by CALL, on its own storage, not by DELEGATECALL | `AgentPolicy.sol`, `onInstall` | every test's `setUp` of `PolicyParts.t.sol`: the install itself fails (`UnknownEntryPoint`, the policy taken for the account) |
+| validation reading a registration through the policy's own fallback | `AgentPolicy.sol`, `checkSignaturePolicy` | `testFuzz_parts_validationReachesNoPart` |
+| the policy deployed before its views | `Deploy.s.sol`, `deployPolicyAndParts` | `test_thePolicyIsDeployedAfterItsPartsAtTheirAddresses` (its CREATE2 fails) |
+| the deployment pinning another part's code hash for `PolicyInstall` | `Deploy.s.sol`, `policyCreationCode` | `test_thePolicyIsDeployedAfterItsPartsAtTheirAddresses` |
+
+The breaks are in `scripts/kontrol-break.py`'s form, a text replacement
+each, made in place by a script and put back before the next.
+The proofs of `BudgetProof.t.sol`, `VenueCallProof.t.sol` and
+`PayeeProof.t.sol` (below) build the policy from its parts as the tests
+do, with `contracts/test/PolicyParts.sol`, which `kontrol.yml` now copies
+beside them. The budget and venue proofs read their four counters by their
+storage slots (`PolicySlots`, in the same file), not through the policy:
+through it each read is the fallback's DELEGATECALL into `PolicyViews` with
+its answer copied back, which the prover runs too. `PolicyFuzzTotals`
+holds each reader equal to its view after every operation, and a reader
+pointed at the wrong word of a slot is caught there [V 2026-12-20]. The
+code they prove did not move, and each of `kontrol-break.py`'s
+twenty-five breaks still finds its code once in the changed source [V
+`kontrol-break.py` on a copy, 2026-12-20]. Since the harness pins each
+part's code hash from the part it built, a break of `PolicyInstall` still
+constructs the policy and is still proved against.
+
+**The bite that ran out of time.** `token-total-passed` (its proof
+`check_total_token_twoPeriods`) is the longest bite: on the head of #531
+it took 57 min 48 s of the job's hour (run 50525661545), and on the first
+run of this change it ran past the hour and was cancelled (run
+50544367639). Run again locally, with the same image, `kontrol build`
+then `kontrol prove` with one worker, the three side by side
+[V 2026-12-20]:
+
+| The policy | Its counters read | Nodes | `kontrol prove` |
+|---|---|---|---|
+| as commit `39b936962895995936d4bf9e7963c3692041c213` builds it | by its own views | 300 | 25 min 31 s |
+| in parts, as first pushed | through the fallback | 354 | 28 min 9 s |
+| in parts | by their slots | 291 | 28 min 0 s |
+
+Each `kontrol build` took 1 min 53 s, and each proof failed with one
+failing node, a counterexample, as the bite requires.
+
+The policy in parts costs this bite about a tenth more time, the reads
+aside [I: the parts' code beside the policy in the state the prover
+carries]; the slot reads spare it 63 nodes and no time. On CI's runner,
+where it took 57 min 48 s before, a tenth more runs past the hour, so
+`kontrol.yml` gives the bites two. The proofs themselves pass: the three
+that read counters (`check_total_token_twoPeriods`,
+`check_tokenTransfer_oneOp`, `check_venueCall_priced`) passed with the slot
+reads in 29 min 35 s of `kontrol prove` with three workers, while two
+bites ran beside them.
+
+
 
 `contracts/test/CarryOver.t.sol` drives the eighteen-word install form at
 the policy's own interface, as the model above does: a predecessor
