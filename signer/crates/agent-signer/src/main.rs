@@ -2307,12 +2307,14 @@ async fn run() -> Result<()> {
                     Some(max) if value > max => bail!("the server asks {value} base units of {token}, more than --max-amount {max}"),
                     _ => Ok(()),
                 };
-                // the person names the URL here: any address, redirects followed, the whole body
+                // the person names the URL here: any address, the whole body, and the first request
+                // follows redirects. The paid one follows none: the payment goes where the price was asked
+                let timeout = std::time::Duration::from_secs(timeout);
                 let http = alloy::transports::http::reqwest::Client::builder()
-                    .timeout(std::time::Duration::from_secs(timeout))
+                    .timeout(timeout)
                     .build()
                     .context("building the HTTP client")?;
-                let paid = s.x402_fetch(&http, None, &request, option, within, sponsored).await?;
+                let paid = s.x402_fetch(&http, &gateway::client(timeout)?, None, &request, option, within, sponsored).await?;
                 eprintln!("status:         {}", paid.status);
                 if let Some(a) = &paid.authorization {
                     eprintln!("authorization:  nonce {} (valid before {})", a.nonce, a.valid_before);
@@ -2349,7 +2351,7 @@ async fn run() -> Result<()> {
                     }
                 }
                 println!("{}", paid.body);
-                if paid.status >= 400 {
+                if paid.failed() {
                     std::process::exit(1);
                 }
             }

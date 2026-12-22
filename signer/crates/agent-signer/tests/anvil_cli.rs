@@ -2523,9 +2523,10 @@ fn x402_seller(
 
 /// An x402 server that settles nothing: it asks for `amount`, and answers the
 /// paid request with 402 and, when `header` holds one, that `PAYMENT-RESPONSE`
-/// header as it is. It allows two minutes: the test reclaims before any of
-/// its dozen payments expires, and an authorization follows the option's time.
-fn x402_server_not_settling(usdc: String, amount: u64, header: Arc<std::sync::Mutex<Option<String>>>) -> String {
+/// header as it is, or, when `moved` names a URL, with a 302 to it. It allows
+/// two minutes: the test reclaims before any of its payments expires, and an
+/// authorization follows the option's time.
+fn x402_server_not_settling(usdc: String, amount: u64, header: Arc<std::sync::Mutex<Option<String>>>, moved: Option<String>) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/quote", listener.local_addr().unwrap());
     let resource = url.clone();
@@ -2545,6 +2546,9 @@ fn x402_server_not_settling(usdc: String, amount: u64, header: Arc<std::sync::Mu
                 {"scheme": "exact", "network": "eip155:31337", "amount": amount.to_string(), "asset": usdc,
                  "payTo": PAYEE, "maxTimeoutSeconds": 120, "extra": {"name": "USDC", "version": "2"}}]});
             let mut head = format!("HTTP/1.1 402 Payment Required\r\nPAYMENT-REQUIRED: {}\r\n", B64.encode(required.to_string()));
+            if let (true, Some(to)) = (paying, &moved) {
+                head = format!("HTTP/1.1 302 Found\r\nLocation: {to}\r\n");
+            }
             if let (true, Some(h)) = (paying, header.lock().unwrap().as_ref()) {
                 head.push_str(&format!("PAYMENT-RESPONSE: {h}\r\n"));
             }
@@ -2586,7 +2590,7 @@ fn an_x402_payment_the_server_does_not_report_settled_is_said_to_be_booked() {
     let spent = |n: u64| chain.ok(&["permission", "show", "--agent", &cfg]).contains(&format!("(spent {n})"));
 
     let header = Arc::new(std::sync::Mutex::new(None::<String>));
-    let url = x402_server_not_settling(usdc.clone(), 100_000, header.clone());
+    let url = x402_server_not_settling(usdc.clone(), 100_000, header.clone(), None);
     let usdc_lc = usdc.to_lowercase();
     let b64 = |v: Value| B64.encode(v.to_string());
 
@@ -2656,6 +2660,36 @@ fn an_x402_payment_the_server_does_not_report_settled_is_said_to_be_booked() {
     assert!(spent(booked));
     assert_eq!(payee_balance(), U256::ZERO);
 
+    // An external conformance check of the x402 client (C7): the paid request follows no redirect. A
+    // seller answers the payment with a 302 to another origin, a stand-in that logs every request: it
+    // gets none, the answer is shown with its Location, the payment is booked, and the command fails
+    let (elsewhere, reached) = x402_seller(chain.url.clone(), usdc.clone(), Arc::new(AtomicBool::new(false)), true, |_: &Asked| Vec::new());
+    let moving = x402_server_not_settling(usdc.clone(), 100_000, Arc::new(std::sync::Mutex::new(None)), Some(elsewhere.clone()));
+    let out = chain.fails(&["x402", "fetch", "--agent", &cfg, &moving]);
+    booked += 100_000;
+    assert!(
+        out.contains("status:         302")
+            && out.contains(&format!("redirected:     302 to {elsewhere}, not followed: the payment was sent to {moving} alone")),
+        "{out}"
+    );
+    assert!(out.to_lowercase().contains(&format!("booked:         the server reported no settlement: 100000 of {usdc_lc} stay booked")), "{out}");
+    assert!(reached.lock().unwrap().is_empty(), "the other origin was sent {:?}\n{out}", reached.lock().unwrap());
+    assert!(spent(booked));
+    // the first request follows a redirect, and the payment goes where the price was asked, not
+    // back to the URL named, which has the first request alone
+    *header.lock().unwrap() = None;
+    let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (counted, seller) = (hits.clone(), url.clone());
+    let front = http_stub(move |_| {
+        counted.fetch_add(1, Ordering::SeqCst);
+        Some(format!("HTTP/1.1 302 Found\r\nLocation: {seller}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"))
+    });
+    let out = chain.fails(&["x402", "fetch", "--agent", &cfg, &front]);
+    booked += 100_000;
+    assert!(out.contains(&format!("the price was asked at {url}, where {front} redirected")) && out.contains("status:         402"), "{out}");
+    assert_eq!(hits.load(Ordering::SeqCst), 1, "{out}");
+    assert!(spent(booked));
+
     // the MCP tool: the same rule, in its own field
     let max_payment = format!("{usdc}:300000");
     let mut mcp = Mcp::start(&chain, &cfg, None, &["--max-payment", &max_payment, "--allow-private-urls"]);
@@ -2683,6 +2717,12 @@ fn an_x402_payment_the_server_does_not_report_settled_is_said_to_be_booked() {
         "{text}"
     );
     assert!(failed["usedAtToken"] == false, "{text}");
+    // the paid request's redirect: not followed here either, and the tool's error
+    let (text, error) = mcp.call("pay_x402", json!({"url": moving, "max_amount": "100000"}));
+    booked += 100_000;
+    let moved: Value = serde_json::from_str(&text).unwrap();
+    assert!(error && moved["fromServer"]["status"] == 302 && moved["booked"].is_string(), "{text}");
+    assert!(reached.lock().unwrap().is_empty(), "{text}");
     assert_eq!(payee_balance(), U256::ZERO);
 
     // every one of them is a live registration: a reclaim finds each and returns none before the expiry,
