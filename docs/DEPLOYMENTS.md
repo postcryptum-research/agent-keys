@@ -38,8 +38,7 @@ the first mandate with a total
 **On 2026-12-18 their owner moved them to the instance of that day,** and with
 them four mandates that earlier instances still held, each until
 2027-03-31 00:00 UTC, and added a ninth there. Six test accounts then had
-every mandate on that instance, and have it there until their owner moves
-them to the current one:
+every mandate on that instance:
 `0xae7b1a3f214d27C55129896CD92B742C311C8BC8` on Arc testnet and on Base
 Sepolia, `0xeAb60Ce78Af6e62E268dfF4af9186b7C61c2bcEd` on Sepolia, and
 `0xD62Dd4afD4e77cDFA6f8eaD1D2655745cF5af628`,
@@ -55,6 +54,13 @@ mandates on the earlier instances `agentPolicyV9` and `agentPolicyV5`
 there. The accounts of the experiment in `experimental/hybrid` were not
 moved either: their mandates are on the instance of 2026-12-03
 ([`REDEPLOY.md`](REDEPLOY.md#moving-permissions-to-the-policy-of-2026-12-18)).
+**On 2026-12-22 their owner moved thirteen mandates to the current
+instance,** of five of the six accounts and of the accounts on Arbitrum
+Sepolia and BNB Smart Chain testnet. Six test mandates stay on the
+instance of 2026-12-18: four first mandates, which end by themselves, and
+one each of `0x6bB73920bA44155C76ff9c11bA53c54968b1BF6B` and
+`0x1204128332071656eb2fc339200E5CeF42301Cda` on Base Sepolia
+([`REDEPLOY.md`](REDEPLOY.md#moving-permissions-to-the-policy-of-2026-12-22)).
 
 **The current `AgentPolicy`** was deployed on 2026-12-22 on all five test
 networks from commit `fd7833891db5a21163feeb7060dca434ccfb4d82`

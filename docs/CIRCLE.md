@@ -48,9 +48,13 @@ instance of 2026-12-04,
 mandate for a day, and a payment under it:
 [2026-12-17](#the-policy-of-2026-12-17-on-arc-testnet). The instance
 of 2026-12-18, `0x1fCc37F0227046d939cccb04D7Fb89C1774603B4`
-([`DEPLOYMENTS.md`](DEPLOYMENTS.md)), has it since that day, as permission
+([`DEPLOYMENTS.md`](DEPLOYMENTS.md)), had it for four days, as permission
 `0x61726345`, and the agent's three deliveries of CCTP's messages under
-it: [2026-12-18](#cctp-into-arc-testnet-2026-12-18).
+it: [2026-12-18](#cctp-into-arc-testnet-2026-12-18). The current instance,
+`0x7F6a41092352164d66F0be0D0a5Da7e8df56CD17`, has it since 2026-12-22, as
+permission `0x61726349`, and so have the mandates for Gateway and USYC
+there and the one for CCTP on Base Sepolia. A run of each that day:
+[`REDEPLOY.md`](REDEPLOY.md#moving-permissions-to-the-policy-of-2026-12-22).
 
 **A payee list for USDC on Arc covers transfers, not gas.** The list holds
 the token's door: the recipient of a transfer, the spender of an approval,
