@@ -52,10 +52,13 @@ contract Deploy is Script {
     // through Kernel's factory, so that an account's first operation names a
     // staked factory (ERC-7562 STO-022, issue #102). Recorded where it has code.
     address internal constant KERNEL_FACTORY_STAKER = 0xd703aaE79538628d27099B8c4f621bE4CCd142d5;
-    // Arc testnet's: ZeroDev's holds no stake there, and only its owner can
-    // stake it. This project's instance of the same source, deployed and staked
-    // there on 2026-12-17 by DeployFactoryStaker.s.sol (docs/DEPLOYMENTS.md).
-    address internal constant ARC_TESTNET_FACTORY_STAKER = 0x59BFDaFF5Ee421a89a03fc2Ffa8A227c47f54710;
+    // Where ZeroDev's holds no stake (Arc testnet, BNB Smart Chain testnet),
+    // only its owner can stake it. This project's instance of the same
+    // source, deployed and staked by DeployFactoryStaker.s.sol from the gas
+    // wallet, which owns it: the same address on each chain, as its creation
+    // code ends with that owner. On Arc testnet since 2026-12-17
+    // (docs/DEPLOYMENTS.md).
+    address internal constant OWN_FACTORY_STAKER = 0x59BFDaFF5Ee421a89a03fc2Ffa8A227c47f54710;
 
     // CoW Protocol's settlement (GPv2Settlement), the same address on every
     // chain CoW runs on. The decoder is deployed only where it has code.
@@ -87,7 +90,14 @@ contract Deploy is Script {
 
     /// @dev Uniswap's SwapRouter02, whose address differs from chain to chain
     /// (Uniswap's deployment pages; code of the same length and a `factory()`
-    /// and a `positionManager()` at each, read on 2026-11-26).
+    /// and a `positionManager()` at each, read on 2026-11-26; Arbitrum
+    /// Sepolia's on 2026-12-19). On BNB Smart Chain testnet, where Uniswap
+    /// lists none, PancakeSwap's SmartRouter: a fork of SwapRouter02 whose
+    /// `exactInputSingle` takes the same struct, pays the pool from its
+    /// caller, sends to the recipient with 1 and 2 meaning the caller and the
+    /// router, swaps its own balance for an amount of 0 and requires the
+    /// least bought, and whose every other function takes tokens from its
+    /// caller or from itself only (its verified source, read on 2026-12-19).
     /// @return The router on this chain, or zero where this script names none.
     function swapRouter02() public view returns (address) {
         if (block.chainid == 1 || block.chainid == 42161) return 0x68b3465833fb72A70ecDF485E0e4C7bD8665Fc45;
@@ -95,26 +105,31 @@ contract Deploy is Script {
         if (block.chainid == 56) return 0xB971eF87ede563556b2ED4b1C0b0019111Dd85d2;
         if (block.chainid == 11155111) return 0x3bFA4769FB09eefC5a80d6E87c3B9C650f7Ae48E;
         if (block.chainid == 84532) return 0x94cC0AaC535CCDB3C01d6787D6413C739ae12bc4;
+        if (block.chainid == 421614) return 0x101F443B4d1b059569D643917553c771E1b9663E;
+        if (block.chainid == 97) return 0x9a489505a00cE272eAa5e07Dba6491314CaE3796;
         return address(0);
     }
 
     /// @dev Circle's Gateway wallet, the same address on Sepolia, Base
-    /// Sepolia and Arc testnet (Circle's table of testnet contracts, and the
-    /// wallet's `domain()` and `domainSeparator()` read on each, 2026-12-18).
+    /// Sepolia, Arc testnet and Arbitrum Sepolia (Circle's table of testnet
+    /// contracts, and the wallet's `domain()` and `domainSeparator()` read on
+    /// each, 2026-12-18; Arbitrum Sepolia's, domain 3, on 2026-12-19).
     /// Its mainnet address is another, not named here until a mainnet
     /// deployment is prepared.
     /// @return The wallet on this chain, or zero where this script names none.
     function gatewayWallet() public view returns (address) {
-        if (block.chainid == 11155111 || block.chainid == 84532 || block.chainid == 5042002) {
+        if (block.chainid == 11155111 || block.chainid == 84532 || block.chainid == 5042002 || block.chainid == 421614)
+        {
             return 0x0077777d7EBA4688BDeF3E311b846F25870A19B9;
         }
         return address(0);
     }
 
     /// @dev The staker an account's first operation names on this chain.
-    /// @return This project's staked instance on Arc testnet, ZeroDev's elsewhere.
+    /// @return This project's staked instance on Arc testnet and BNB Smart
+    /// Chain testnet, ZeroDev's elsewhere.
     function kernelFactoryStaker() public view returns (address) {
-        return block.chainid == 5042002 ? ARC_TESTNET_FACTORY_STAKER : KERNEL_FACTORY_STAKER;
+        return block.chainid == 5042002 || block.chainid == 97 ? OWN_FACTORY_STAKER : KERNEL_FACTORY_STAKER;
     }
 
     // The compiler settings this script is built with, as foundry.toml sets
