@@ -18,6 +18,8 @@ budget, one past it), with a share of damaged ones.
 | `testFuzz_model_decisionsAndCounters` | a second, plain statement of the rules (the model in the test) and the policy decide every operation alike, 40 in a row per seed, and count alike; no counter passes its limit |
 | `testFuzz_model_arbitraryCallDataIsRefused` | bytes that are no `execute` call are never let through |
 | `PolicyFuzzViews`: the four `testFuzz_differential_*` | the policy of the source, whose views answer through its fallback, against the build before the views were divided out (`test/vectors`, below): the same twelve-word mandate and operations, the same decisions, and after every operation every one of the twenty-two views, the carry views and their `NotEnded` among them, word for word, asked by STATICCALL |
+| `PolicyFuzzRecords`: the four `testFuzz_differential_*` | the policy of the source, which registers x402 authorizations in `PolicyRecords` by DELEGATECALL and reclaims them there through its fallback, against the build before the records were divided out (#534's, `test/vectors`, below): the same decisions and validation words, the same reclaims, every view word for word and the same ERC-1271 answer for every registration |
+| `PolicyFuzzTotalsRecords`: the two `testFuzz_totals_*` | the totals model above on the same pair, with a budget per day and totals, x402 registrations among the legs and reclaims in between: both decide, answer and reclaim alike, and after every step the native count, the period, the native total, each token's limit and total and every registration are the same |
 | `testFuzz_model_arbitraryExecuteBodyStaysWithinLimits` | an `execute` with arbitrary bytes behind it moves no counter past one operation's limits |
 | `testFuzz_differential_sourceAgainstTheDeployedInstance` | the policy in the source and the runtime code deployed to Base Sepolia on 2026-11-27 agree on every decision, every returned validation word and every view, 40 operations per seed, across uninstall and reinstall; here the operations also go through a Safe, MultiSend batches and x402 registrations. Between operations the account asks for a registered authorization back (`x402Reclaim`), as registered or with one field changed, after time has moved or the token has come to say the nonce was used: both answer alike, and as the rule says on its own (only what is registered, past its `validBefore` and not settled comes back, once, and the token's counter falls by exactly its value) |
 | `testFuzz_differential_mandatesFromTheSeed` | both install or both refuse a mandate built from the seed (it draws from everything install must refuse), and what is then readable of it is the same; but for an open payee list, which the source refuses and the instance installs since #514, the one difference held as such |
@@ -276,7 +278,7 @@ each time [V]:
 | a part without code taken where the hash pinned is an empty address's | `AgentPolicy.sol`, the constructor | `test_parts_aPartWithOtherCodeIsRefused` |
 | a view that writes (`usedIds`) | `PolicyViews.sol` | `test_parts_theViewsWriteNothingAndNeitherPartCanGo`, `test_parts_aViewAnswersInACallAndInAStaticCall` |
 | the install code run by CALL, on its own storage, not by DELEGATECALL | `AgentPolicy.sol`, `onInstall` | every test's `setUp` of `PolicyParts.t.sol`: the install itself fails (`UnknownEntryPoint`, the policy taken for the account) |
-| validation reading a registration through the policy's own fallback | `AgentPolicy.sol`, `checkSignaturePolicy` | `testFuzz_parts_validationReachesNoPart` |
+| validation reading a registration through the policy's own fallback | `AgentPolicy.sol`, `checkSignaturePolicy` | `testFuzz_parts_validationReachesNoPart` (since the third step `testFuzz_parts_validationReachesTheRecordsOnly`) |
 | the policy deployed before its views | `Deploy.s.sol`, `deployPolicyAndParts` | `test_thePolicyIsDeployedAfterItsPartsAtTheirAddresses` (its CREATE2 fails) |
 | the deployment pinning another part's code hash for `PolicyInstall` | `Deploy.s.sol`, `policyCreationCode` | `test_thePolicyIsDeployedAfterItsPartsAtTheirAddresses` |
 
@@ -324,7 +326,63 @@ that read counters (`check_total_token_twoPeriods`,
 reads in 29 min 35 s of `kontrol prove` with three workers, while two
 bites ran beside them.
 
+### The policy in parts: x402 and orders by DELEGATECALL (#251)
 
+The third step of the division moves the registration of x402
+authorizations and of a venue's orders or calls, and the reclaim of an
+authorization, into `PolicyRecords`, which validation runs by DELEGATECALL
+for a leg that calls the policy's `x402Authorize` or `orderRegister`, and
+the fallback runs for `x402Reclaim`. The charges and the operation's notes
+both sides make come from one definition, `PolicyLedger`. Three
+differentials run the source against the policy as commit
+`8a611f58662767b34697f1e6ab0829e7a34f6e84` (#534) builds it, which did all
+of this in its own code: `PolicyFuzzRecords` (the four differential tests
+above, x402 registrations and reclaims among transfers, Safe transactions
+and batches, every view compared, the memory of each comparison let go
+after it as in `PolicyFuzzViews`), `PolicyFuzzTotalsRecords` (the totals
+model with periods, x402 registrations and reclaims) and
+`TradingFuzzRecords` (the trading model, CoW orders). The base build is
+made in the test from its three creation codes,
+`contracts/test/vectors/{agent-policy,policy-install,policy-views}-8a611f58662767b34697f1e6ab0829e7a34f6e84-initcode.hex`,
+built with `contracts/foundry.toml`; each operation is given to it with its
+own address where the source's stands. The unit tests are in
+`contracts/test/PolicyParts.t.sol` (`test_parts_*`, `testFuzz_parts_*`),
+`Trading.t.sol` (`test_order_registeredThroughTheRecordsPart`) and
+`DeployScript.t.sol`; every test that registers an x402 authorization or
+an order or call at a venue (CoW, 1inch, Seaport, Gateway, the swap and
+rules decoders, the recipes) now goes through the seam. Each rule that
+crosses it was broken once, alone, on 2026-12-20 (UTC), and the suite run
+whole; some of the tests that failed, and how many distinct ones [V]:
+
+| The rule, broken | Where | Caught by |
+|---|---|---|
+| an x402 registration held to the cap per operation alone, not summed with the operation's transfers | `PolicyRecords.sol`, `registerX402` | `PolicyFuzzRecords`' `testFuzz_differential_sourceAgainstTheDeployedInstance`, `PolicyFuzzTotalsRecords`' `testFuzz_totals_x402AndReclaims`, `test_tokenCapPerOperation_x402RegistrationsAddUp`, `test_face_anX402Payment`, `test_senderStorage_transientTotalOfAnX402Registration` (6 tests) |
+| an order charged to the token's budget alone, not to what the period has counted | `PolicyRecords.sol`, `registerOrder` | `TradingFuzzRecords`' and `TradingFuzzModel`'s `testFuzz_trading_*`, `test_order_budgetHolds`, `test_oneInch_bothVenuesShareTheBudget`, `test_anOrderIsChargedToTheTotal`, `test_poolRules_heldToTheCapAndTheBudget` (19 tests) |
+| an x402 charge recorded as of no period, so that its reclaim gives it back to whichever period counts | `PolicyRecords.sol`, `_recordX402` | `PolicyFuzzTotalsRecords`' and `PolicyFuzzTotals`' `testFuzz_totals_x402AndReclaims`, `test_anX402ReclaimReturnsToTheTotal`, `test_theReturnToATotalStopsAtZero` (3 tests) |
+| a paused venue's order registered | `PolicyRecords.sol`, `_askDecoder` | `test_order_aPausedVenueIsRefusedUntilThePauseIsLifted`, `test_order_theGuardianNeverLiftsTheOwnersPause` (2 tests) |
+| the records part run by CALL, on its own storage, not by DELEGATECALL | `AgentPolicy.sol`, `_register` | `testFuzz_parts_validationReachesTheRecordsOnly`, `test_parts_anX402RegistrationRunsInTheRecordsPart`, the three differentials, every x402 and venue test (101 tests) |
+| the records part's answer not read: every registration taken | `AgentPolicy.sol`, `_register` | the three differentials, `test_oneInch_refusals`, `test_gateway_refusals`, `test_anX402RegistrationIsChargedToTheTotal` (36 tests) |
+| the call a decoder judged noted where the policy does not read it | `PolicyRecords.sol`, `registerOrder` | `test_call_aRegistrationWithoutItsCallIsRefused`, `test_call_theJudgedCallIsMadeAndNoOther`, `test_gateway_aDepositIsExactlyTheJudgedCall`, `test_poolRules_heldToTheCapAndTheBudget` (27 tests) |
+| an order's "not before" noted where the policy does not read it | `PolicyRecords.sol`, `registerOrder` | `TradingFuzzRecords`' and `TradingFuzzModel`'s `testFuzz_trading_*`, `test_order_notRegisteredEarlierThanItsLifetime`, `test_call_aDecodersNotBeforeHolds` (7 tests) |
+| `registerX402` reachable through the fallback | `AgentPolicy.sol`, the fallback | `test_parts_theRecordsAloneChangeNothingOfAnAccount` |
+| `x402Reclaim` sent to `PolicyViews` | `AgentPolicy.sol`, the fallback | `test_parts_aReclaimRunsInTheRecordsThroughTheFallback`, `PolicyFuzzRecords`' `testFuzz_differential_sourceAgainstTheDeployedInstance`, `test_x402_reclaimReturnsBudgetOfExpiredUnused` (10 tests) |
+| the records part's code hash not checked at construction | `AgentPolicy.sol`, the constructor | `test_parts_aPartWithOtherCodeIsRefused` |
+| the deployment pinning another part's code hash for `PolicyRecords` | `Deploy.s.sol`, `policyCreationCode` | `test_thePolicyIsDeployedAfterItsPartsAtTheirAddresses` |
+| the policy deployed before its records part | `Deploy.s.sol`, `deployPolicyAndParts` | `test_thePolicyIsDeployedAfterItsPartsAtTheirAddresses` (its CREATE2 fails) |
+| the token a reclaim asks called by CALL (its interface without `view`); run on `PolicyPartsTest` alone | `PolicyRecords.sol`, `IERC3009State` | `test_parts_theViewsWriteNothingAndNeitherPartCanGo` |
+
+The breaks are text replacements, made in place by a script and put back
+before the next. The Kontrol breaks that moved with the code
+(`token-sum-per-operation`, `token-total-passed` and
+`token-total-booked-short` into `PolicyLedger.sol`,
+`venue-call-price-capped` into `PolicyRecords.sol`'s `registerOrder`) name
+their file in `scripts/kontrol-break.py`, and each of the twenty-five still
+finds its code once [V `kontrol-break.py` on a copy, 2026-12-20]. The venue
+proofs of `VenueCallProof.t.sol` now register through the DELEGATECALL;
+how long the proofs and the bites take with it is CI's run of
+`kontrol.yml` on this change, not measured here.
+
+### Carried counts at a rotation (#287)
 
 `contracts/test/CarryOver.t.sol` drives the eighteen-word install form at
 the policy's own interface, as the model above does: a predecessor
@@ -418,6 +476,7 @@ as accepted only if the clock is inside that window.
 |---|---|
 | `testFuzz_trading_modelDecisionsCountersAndOutflow` | the model and the policy decide every operation alike (an order that would outlive the period it is charged in is refused by both), the policy gives no order's charge back when asked, 40 steps per seed, and count alike (native spent, token spent, the period seen); the account vouches for an order exactly while it is not past its end; and, without leaning on the model's counters, in no period does more of the token leave than its budget, counting the transfers of that period and every order charged to it that the venue filled |
 | `testFuzz_trading_noMoreThanTwoBudgetsAcrossARenewal` | the number the owner is shown: what is transferred in two neighbouring periods together is never more than two budgets |
+| `TradingFuzzRecords`: the two above | the same runs on the policy of the source, which registers an order in `PolicyRecords` by DELEGATECALL, and on #534's build, which registered it in its own code (#251, the third step), each with its own address in the operations: they decide alike, and after every step their counts, period and total, every order's record and the account's ERC-1271 answer for it are the same |
 
 ```sh
 cd contracts

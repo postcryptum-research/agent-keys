@@ -37,7 +37,7 @@ import {Acct, Recorder} from "./BudgetProof.t.sol";
 /// Safe's inner calls and a batch's legs, which reach `_chargeToken` the same
 /// way; those paths are held by the tests (`test_payees_*` in
 /// `AgentPermission.t.sol`, `PayeeProbes.t.sol`), not here. An x402
-/// authorization's recipient is checked elsewhere (`_registerX402`) and is
+/// authorization's recipient is checked elsewhere (`PolicyRecords.registerX402`) and is
 /// not proven here. Native value has no payee list.
 contract PayeeProof {
     Vm internal constant vm = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));

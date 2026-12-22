@@ -14,6 +14,7 @@ import {P256Signer} from "agent-keys/P256Signer.sol";
 import {AgentPolicy} from "agent-keys/AgentPolicy.sol";
 import {IAgentPolicy} from "agent-keys/policy/IAgentPolicy.sol";
 import {PolicyInstall} from "agent-keys/policy/PolicyInstall.sol";
+import {PolicyRecords} from "agent-keys/policy/PolicyRecords.sol";
 import {PolicyViews} from "agent-keys/policy/PolicyViews.sol";
 import {SafeNonceAssert} from "agent-keys/SafeNonceAssert.sol";
 
@@ -94,15 +95,27 @@ abstract contract AccountSetup is Test {
         KernelFactory factory = new KernelFactory(address(impl));
         rootValidator = new P256Validator();
         signer = new P256Signer();
-        // the policy after its two fixed parts, each held to its code hash. The parts'
+        // the policy after its three fixed parts, each held to its code hash. The parts'
         // code is put in place, not created, so that this contract's own creations keep
         // their addresses, which the signatures in test/vectors were made over
         address install = makeAddr("PolicyInstall");
         address views = makeAddr("PolicyViews");
+        address records = makeAddr("PolicyRecords");
         vm.etch(install, type(PolicyInstall).runtimeCode);
         vm.etch(views, type(PolicyViews).runtimeCode);
+        vm.etch(records, type(PolicyRecords).runtimeCode);
         policy = IAgentPolicy(
-            address(new AgentPolicy(address(new SafeNonceAssert()), install, install.codehash, views, views.codehash))
+            address(
+                new AgentPolicy(
+                    address(new SafeNonceAssert()),
+                    install,
+                    install.codehash,
+                    views,
+                    views.codehash,
+                    records,
+                    records.codehash
+                )
+            )
         );
         check = new StandInCheck();
         hybrid = new HybridValidator(check);

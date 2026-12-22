@@ -8,7 +8,7 @@ import {Execution} from "kernel/src/types/Structs.sol";
 import {ExecMode} from "kernel/src/types/Types.sol";
 import {ExecLib} from "kernel/src/utils/ExecLib.sol";
 import {AgentPolicy} from "../src/AgentPolicy.sol";
-import {deployPolicy} from "./PolicyParts.sol";
+import {deployPolicy, deployPolicyBeforeRecords, swapped} from "./PolicyParts.sol";
 import {IAgentPolicy} from "../src/policy/IAgentPolicy.sol";
 import {TokenLimit} from "../src/policy/PolicyStorage.sol";
 import {SafeShapes} from "../src/judges/SafeShapes.sol";
@@ -167,7 +167,7 @@ contract TradingFuzzModel is Test {
         CowSwapDecoder.Order order;
     }
 
-    function setUp() public {
+    function setUp() public virtual {
         vm.warp(START);
         policy = deployPolicy(NONCE_ASSERT);
         settlement = new FuzzSettlement();
@@ -177,7 +177,11 @@ contract TradingFuzzModel is Test {
         CowSwapDecoder.Pair[] memory pairs = new CowSwapDecoder.Pair[](1);
         pairs[0] = CowSwapDecoder.Pair({sellToken: SELL, buyToken: BUY, minBuy: MIN_BUY, perSell: 1});
         config = abi.encode(CowSwapDecoder.Config({appData: bytes32(0), maxLife: LIFE, pairs: pairs}));
+        account.install(policy, _installData(policy));
+    }
 
+    /// The mandate, for a policy: the policy's own address is on its allow-list.
+    function _installData(IAgentPolicy p) internal view returns (bytes memory) {
         address[] memory targets = new address[](4);
         bytes4[] memory selectors = new bytes4[](4);
         (targets[0], selectors[0]) = (COUNTER, INCREMENT);
@@ -185,20 +189,15 @@ contract TradingFuzzModel is Test {
         // a venue's token is paid to nobody (#514): its approval may stand on the
         // allow-list, its transfer not, so the agent's transfers of it are refused
         (targets[2], selectors[2]) = (SELL, APPROVE);
-        (targets[3], selectors[3]) = (address(policy), AgentPolicy.orderRegister.selector);
+        (targets[3], selectors[3]) = (address(p), AgentPolicy.orderRegister.selector);
         AgentPolicy.TokenCap[] memory tokens = new AgentPolicy.TokenCap[](1);
         tokens[0] = AgentPolicy.TokenCap(SELL, S_MAX, S_BUDGET, bytes32(0));
         AgentPolicy.TokenPayees[] memory payees = new AgentPolicy.TokenPayees[](0);
         AgentPolicy.Venue[] memory venues = new AgentPolicy.Venue[](1);
         venues[0] = AgentPolicy.Venue(address(decoder), address(decoder).codehash, keccak256(config));
-        account.install(
-            policy,
-            abi.encodePacked(
-                ID,
-                abi.encode(
-                    targets, selectors, MAX_VALUE, BUDGET, VALID_UNTIL, tokens, uint48(0), payees, PERIOD, venues
-                )
-            )
+        return abi.encodePacked(
+            ID,
+            abi.encode(targets, selectors, MAX_VALUE, BUDGET, VALID_UNTIL, tokens, uint48(0), payees, PERIOD, venues)
         );
     }
 
@@ -462,12 +461,18 @@ contract TradingFuzzModel is Test {
         PackedUserOperation memory op = _op(_execute(legs, _below(2) == 0), index);
 
         bool expected = _modelAccepts(legs, op, index);
-        bool ok;
+        assertEq(_validates(op), expected, "the policy and the model decide an operation differently");
+    }
+
+    /// Whether the policy takes `op` now; a differential below asks a second policy too.
+    function _validates(PackedUserOperation memory op) internal virtual returns (bool ok) {
         try account.validate(policy, ID, op) {
             ok = true;
         } catch {}
-        assertEq(ok, expected, "the policy and the model decide an operation differently");
     }
+
+    /// After each step; a differential below compares a second policy there.
+    function _afterStep() internal virtual {}
 
     /// The venue fills an order while the account vouches for it, or the
     /// account asks for one back and gets nothing: an order's charge stays
@@ -520,6 +525,7 @@ contract TradingFuzzModel is Test {
             assertEq(periodSeen, seen, "the period seen");
             assertLe(native, BUDGET);
             assertLe(s.spent, S_BUDGET);
+            _afterStep();
         }
         // every period an operation ever named: what left in it is within the budget
         uint256 first = START / PERIOD;
@@ -537,11 +543,84 @@ contract TradingFuzzModel is Test {
         for (uint256 n; n < 40; n++) {
             _moveTheClock();
             _operation();
+            _afterStep();
         }
         uint256 first = START / PERIOD;
         uint256 last = block.timestamp / PERIOD + 1;
         for (uint256 p = first; p <= last; p++) {
             assertLe(transferred[p] + transferred[p + 1], 2 * uint256(S_BUDGET));
         }
+    }
+}
+
+/// The records by DELEGATECALL (#251, the third step of the division): the
+/// trading model above, run on the policy of the source, which registers an
+/// order in `PolicyRecords` by DELEGATECALL in validation, and on the policy
+/// as commit `8a611f58662767b34697f1e6ab0829e7a34f6e84` (#534) built it,
+/// which did it in its own code, with that commit's `PolicyInstall` and
+/// `PolicyViews` (`test/vectors`). Both get the same mandate and every
+/// operation, the second with its own address where the first's is: they
+/// decide alike, and after every step their native and token counts, their
+/// period and, for every order registered, the record and the account's
+/// ERC-1271 answer are the same.
+contract TradingFuzzRecords is TradingFuzzModel {
+    IAgentPolicy internal before;
+
+    function setUp() public override {
+        super.setUp();
+        before = deployPolicyBeforeRecords(NONCE_ASSERT);
+        (bool hasRecords,) = address(before).staticcall(abi.encodeWithSignature("RECORDS()"));
+        assertFalse(hasRecords, "the vector is not the build before the records were divided out");
+        account.install(before, _installData(before));
+    }
+
+    function _validates(PackedUserOperation memory op) internal override returns (bool ok) {
+        ok = super._validates(op);
+        bytes memory mine = op.callData;
+        op.callData = swapped(mine, address(policy), address(before));
+        bool theirsOk;
+        try account.validate(before, ID, op) {
+            theirsOk = true;
+        } catch {}
+        op.callData = mine;
+        assertEq(ok, theirsOk, "the policy and the build before the records part decide otherwise");
+    }
+
+    /// The two policies' counts, period and records, and the account's
+    /// ERC-1271 answer for every order: the same. The memory each comparison
+    /// takes is let go after it, as in `PolicyFuzzEveryView`.
+    function _afterStep() internal view override {
+        uint256 free;
+        assembly {
+            free := mload(0x40)
+        }
+        address a = address(account);
+        bytes[4] memory asks = [
+            abi.encodeCall(IAgentPolicy.configs, (a, ID)),
+            abi.encodeCall(IAgentPolicy.period, (a, ID)),
+            abi.encodeCall(IAgentPolicy.tokenLimit, (a, ID, SELL)),
+            abi.encodeCall(IAgentPolicy.tokenTotal, (a, ID, SELL))
+        ];
+        for (uint256 i; i < asks.length; i++) {
+            _same(asks[i]);
+        }
+        for (uint256 i; i < orders.length; i++) {
+            _same(abi.encodeCall(IAgentPolicy.x402Pending, (a, ID, orders[i].digest)));
+            assertEq(
+                account.vouches(policy, ID, orders[i].digest),
+                account.vouches(before, ID, orders[i].digest),
+                "the account vouches otherwise"
+            );
+        }
+        assembly {
+            mstore(0x40, free)
+        }
+    }
+
+    function _same(bytes memory ask) internal view {
+        (bool ok, bytes memory mine) = address(policy).staticcall(ask);
+        (bool theirsOk, bytes memory theirs) = address(before).staticcall(ask);
+        assertTrue(ok && theirsOk, "a view did not answer");
+        assertEq(mine, theirs, string.concat("a view answers otherwise: ", vm.toString(ask)));
     }
 }

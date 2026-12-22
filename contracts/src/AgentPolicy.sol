@@ -26,11 +26,11 @@ import {
     Pending,
     PolicyStorage,
     ShapePin,
-    TokenLimit,
-    TokenWindow,
-    VenuePin
+    TokenLimit
 } from "./policy/PolicyStorage.sol";
 import {PolicyInstall} from "./policy/PolicyInstall.sol";
+import {PolicyLedger} from "./policy/PolicyLedger.sol";
+import {PolicyRecords} from "./policy/PolicyRecords.sol";
 import {PolicyViews} from "./policy/PolicyViews.sol";
 import {
     AUTHORIZE_OPERATOR,
@@ -44,21 +44,10 @@ import {
     MODULE_ON_INSTALL,
     MODULE_ON_UNINSTALL,
     PERMIT2,
-    PolicyRules
+    PolicyRules,
+    TRANSFER_WITH_AUTHORIZATION
 } from "./policy/PolicyRules.sol";
-import {IVenueDecoder} from "./venues/IVenueDecoder.sol";
 import {VenueCalls} from "./venues/VenueCalls.sol";
-
-/// The one view of an EIP-3009 token (USDC) the policy reads: whether an
-/// authorization's nonce is spent. `x402Reclaim` asks it, in the execution
-/// phase, where the validation rules of ERC-7562 do not apply.
-interface IERC3009State {
-    /// @dev Gets the state of an authorization's nonce at the token.
-    /// @param authorizer The address that signed the authorization: here, the account.
-    /// @param nonce The authorization's nonce.
-    /// @return True if the nonce was used, or cancelled (which marks it used).
-    function authorizationState(address authorizer, bytes32 nonce) external view returns (bool);
-}
 
 /// @title AgentPolicy - the agent's mandate, as a Kernel permission policy
 /// @notice A Kernel permission policy: it bounds what an agent's key may do.
@@ -104,7 +93,7 @@ interface IERC3009State {
 /// - optionally, with a period, trading venues (issue #80): the agent
 ///   registers an order with `orderRegister`, a decoder the owner pinned
 ///   says what the order sells and how much at most, and that is charged
-///   like a transfer of the token (`_registerOrder`);
+///   like a transfer of the token (`PolicyRecords.registerOrder`);
 /// - optionally, with a period, a total over the mandate's whole life
 ///   beside a budget per period (#470), for the native budget, a token or
 ///   an id: every charge to a budget is charged to its total as well, and
@@ -147,7 +136,7 @@ interface IERC3009State {
 /// The chip guarantees that nobody else can be this agent; this policy
 /// guarantees that even this agent, compromised, cannot exceed what it was
 /// allowed to do.
-contract AgentPolicy is IPolicy {
+contract AgentPolicy is IPolicy, PolicyLedger {
     /// @dev The version of this contract's code (semantic versioning), raised with
     /// any change to its bytecode. A release tag names the versions it carries.
     string public constant VERSION = "0.1.0";
@@ -204,26 +193,6 @@ contract AgentPolicy is IPolicy {
         // address cannot change after (EIP-6780) (#285)
         bytes32 codeHash;
     }
-
-    /// A decoder's answer about an order; `ok` false when there is none.
-    /// Held in memory during one validation only.
-    struct Judged {
-        // True if the decoder allowed the order and answered in form
-        bool ok;
-        // The token the order sells
-        address token;
-        // The most of it the order can ever take, in its smallest units
-        uint256 mostSold;
-        // The earliest second the order may be registered in; the decoder's
-        // word is refused if it does not fit 48 bits
-        uint48 notBefore;
-        // The last second the order can be filled in, inclusive; refused if it
-        // does not fit 48 bits
-        uint48 validTo;
-        // The hash the venue will ask the account to vouch for (ERC-1271)
-        bytes32 digest;
-    }
-
 
     /// Install-time limit for one ERC-20 token. `domainSeparator` is the
     /// token's EIP-712 domain (read off-chain at install), non-zero to allow
@@ -369,7 +338,7 @@ contract AgentPolicy is IPolicy {
     /// @param value The amount the registration charged. It returns to the
     /// token's budget only if that budget still counts the period it was
     /// charged in, and to the token's total, where it has one, always
-    /// (`_refund`).
+    /// (`PolicyRecords`, `_refund`).
     event X402Reclaimed(address indexed account, bytes32 indexed id, bytes32 digest, uint256 value);
     /// @dev Emitted by `orderRegister`, in the execution of the operation whose
     /// validation registered the order: a record for wallets.
@@ -429,8 +398,7 @@ contract AgentPolicy is IPolicy {
 
     /// EIP-3009 `TransferWithAuthorization(address from,address to,uint256 value,
     /// uint256 validAfter,uint256 validBefore,bytes32 nonce)` (== USDC's).
-    bytes32 public constant TRANSFER_WITH_AUTHORIZATION_TYPEHASH =
-        0x7c7c6cdb67a18743f49ec6fa9b35f50d52ed05cbed4cc592e13b44501c1a2267;
+    bytes32 public constant TRANSFER_WITH_AUTHORIZATION_TYPEHASH = TRANSFER_WITH_AUTHORIZATION;
 
     // Where a call sits: issued by the account, by the account right after
     // a matching nonce assertion, by a Safe, or as a Safe batch leg.
@@ -459,16 +427,19 @@ contract AgentPolicy is IPolicy {
     /// reaches it.
     address public immutable VIEWS;
 
+    /// The fixed code of the records (`PolicyRecords`), deployed on its own:
+    /// the registration of an x402 authorization and of a venue's order or
+    /// call, and the reclaim of an authorization. Validation runs it by
+    /// DELEGATECALL, on this storage and transient storage, for a leg that
+    /// calls `x402Authorize` or `orderRegister` (`_register`), so that what
+    /// it charges is counted with the operation's other charges; the
+    /// fallback runs it for `x402Reclaim`, in the execution phase.
+    address public immutable RECORDS;
+
     /// @dev A part given to the constructor has no code, or code other than
     /// the code the deployment pins for it.
     /// @param part The part.
     error WrongPart(address part);
-
-    /// @dev The policy's storage, one namespaced layout (`PolicyStorage`).
-    /// @return The layout.
-    function _store() internal pure returns (PolicyStorage.Layout storage) {
-        return PolicyStorage.store();
-    }
 
     /// @dev Policy constructor. Each part must have code, and the code hash
     /// the deployment pins for it. The parts are immutables, so the policy
@@ -482,27 +453,41 @@ contract AgentPolicy is IPolicy {
     /// @param installCode The code hash (`EXTCODEHASH`) `install` must have.
     /// @param views The fixed view code (`PolicyViews`), kept as `VIEWS`.
     /// @param viewsCode The code hash `views` must have.
-    constructor(address nonceAssert, address install, bytes32 installCode, address views, bytes32 viewsCode) {
+    /// @param records The fixed records code (`PolicyRecords`), kept as `RECORDS`.
+    /// @param recordsCode The code hash `records` must have.
+    constructor(
+        address nonceAssert,
+        address install,
+        bytes32 installCode,
+        address views,
+        bytes32 viewsCode,
+        address records,
+        bytes32 recordsCode
+    ) {
         if (install.code.length == 0 || install.codehash != installCode) revert WrongPart(install);
         if (views.code.length == 0 || views.codehash != viewsCode) revert WrongPart(views);
+        if (records.code.length == 0 || records.codehash != recordsCode) revert WrongPart(records);
         NONCE_ASSERT = nonceAssert;
         INSTALL = install;
         VIEWS = views;
+        RECORDS = records;
     }
 
     /// @dev The policy's functions that validation never runs, each in the
     /// fixed part that holds it, by DELEGATECALL on this storage, the caller
-    /// still the caller: `setGuardian` and `pause` in `PolicyInstall`, the
-    /// views in `PolicyViews`. The table is code: no storage names a part, no
-    /// one can change it, and only the two immutables are ever called. A
-    /// selector not in it reverts, as before the division, and so does a
-    /// call with value. No entry point of validation or of install is in it
-    /// (`onInstall` is the policy's own). The part's answer, or its revert,
-    /// is this call's.
+    /// still the caller: `setGuardian` and `pause` in `PolicyInstall`,
+    /// `x402Reclaim` in `PolicyRecords`, the views in `PolicyViews`. The
+    /// table is code: no storage names a part, no one can change it, and only
+    /// the three immutables are ever called. A selector not in it reverts, as
+    /// before the division, and so does a call with value. No entry point of
+    /// validation or of install is in it: `onInstall` is the policy's own,
+    /// and `PolicyRecords`' two registrations run only from `_register`. The
+    /// part's answer, or its revert, is this call's.
     fallback() external {
         bytes4 s = msg.sig;
         address part = VIEWS;
         if (s == PolicyInstall.setGuardian.selector || s == PolicyInstall.pause.selector) part = INSTALL;
+        else if (s == PolicyRecords.x402Reclaim.selector) part = RECORDS;
         else if (!_isView(s)) revert();
         assembly ("memory-safe") {
             let p := mload(0x40)
@@ -718,8 +703,8 @@ contract AgentPolicy is IPolicy {
     /// time. That is the number an owner is to be shown, and it holds for
     /// what is registered as it does for what is transferred: under a period
     /// an x402 authorization or an order must end with the period it is
-    /// charged in (`_endsWithThePeriod`), so nothing registered in one
-    /// period can still be taken in a later one.
+    /// charged in (`PolicyRecords`' `_endsWithThePeriod`), so nothing
+    /// registered in one period can still be taken in a later one.
     ///
     /// Both ends are inclusive, as EntryPoint v0.7 reads them: an operation
     /// is in time from `validAfter` up to and at `validUntil`.
@@ -770,75 +755,6 @@ contract AgentPolicy is IPolicy {
         ok = true;
     }
 
-    /// @dev What the token's budget counts with `amount` charged, in the
-    /// period this operation is in, starting the token's count afresh when
-    /// the period is new to it; and, where the token has a total over the
-    /// mandate's life (#470), `amount` charged to that total. Each token
-    /// keeps its own period marker (`tokenPeriod`), since a token is touched
-    /// only by the operations that move it. Every charge to a token's or an
-    /// id's budget comes through here: transfers, allowances, x402
-    /// registrations, orders and the calls a decoder prices. The caller holds
-    /// the count against the budget and writes it.
-    /// @param m The mandate key.
-    /// @param token The token, or an id's `idAsset`.
-    /// @param t The token's `TokenLimit`.
-    /// @param amount The amount to charge.
-    /// @return What the budget counts in this period with `amount` charged;
-    /// past the total, the most a `uint256` holds, which no budget admits:
-    /// the caller refuses where it refuses past the budget.
-    function _tokenSpent(bytes32 m, address token, TokenLimit storage t, uint256 amount) internal returns (uint256) {
-        uint256 seen = _perOperation(PERIOD_NOW);
-        // Under a period: a period new to the token resets its count. A
-        // total needs a period, so without one there is none
-        if (seen != 0) {
-            TokenWindow storage w = _store().tokenPeriod[keccak256(abi.encode(m, token))][msg.sender];
-            // the marker and the total share a slot: read together
-            (uint256 marker, uint256 most) = (w.seen, w.total);
-            if (marker != seen) {
-                w.seen = uint48(seen);
-                t.spent = 0;
-            }
-            // The total, whichever period this is
-            if (most != 0) {
-                uint256 all = w.totalSpent + amount;
-                if (all > most) return type(uint256).max;
-                w.totalSpent = uint128(all);
-            }
-        }
-        return t.spent + amount;
-    }
-
-    /// @dev Gives a registered charge back to the token's budget, if the
-    /// budget still counts the period it was charged in. A charge of an
-    /// earlier period is gone with that period. Without periods both markers
-    /// are 0, so the charge always returns. To the token's total, where it
-    /// has one, the charge always returns: the total spans the periods, and
-    /// the registration charged it under the same installation (#470).
-    /// Deletes the registration either way, so it is given back once.
-    /// @param m The mandate key.
-    /// @param digest The registration's digest.
-    /// @param token The token it was charged to.
-    /// @param t The token's `TokenLimit`.
-    /// @param value The amount it charged.
-    function _refund(bytes32 m, bytes32 digest, address token, TokenLimit storage t, uint128 value) internal {
-        bytes32 key = keccak256(abi.encode(m, digest));
-        TokenWindow storage w = PolicyRules.window(msg.sender, m, token);
-        (uint256 marker, uint256 most) = (w.seen, w.total);
-        // Charged in the period the token's count is in: that count includes it
-        if (_store().chargedIn[key][msg.sender] == marker) {
-            t.spent -= value;
-        }
-        // A total that holds less than the charge gives back what it holds:
-        // never below zero and never a revert, so that no reclaim that would
-        // pass without a total fails with one
-        if (most != 0) {
-            uint256 held = w.totalSpent;
-            w.totalSpent = held > value ? uint128(held - value) : 0;
-        }
-        delete _store().chargedIn[key][msg.sender];
-        delete _store().x402[key][msg.sender];
-    }
-
     /// @dev The only messages an agent may "sign": a registered x402
     /// authorization's digest — the hash the token passes to
     /// `isValidSignature` (Kernel hands policies the unwrapped hash) — and a
@@ -878,9 +794,10 @@ contract AgentPolicy is IPolicy {
 
     /// @notice Executed after validation registered the authorization: only
     /// leaves a record for wallets and `x402 reclaim`.
-    /// @dev The registration was made by `_registerX402` in the operation's
-    /// validation, from these same arguments. The second parameter, `from`,
-    /// is the account itself, checked in validation, and is not read here.
+    /// @dev The registration was made by `PolicyRecords.registerX402` in the
+    /// operation's validation, from these same arguments. The second
+    /// parameter, `from`, is the account itself, checked in validation, and
+    /// is not read here.
     /// @param token The EIP-3009 token.
     /// @param to The payee.
     /// @param value The amount, in the token's smallest units.
@@ -899,49 +816,6 @@ contract AgentPolicy is IPolicy {
         emit X402Authorized(msg.sender, token, to, value, validAfter, validBefore, nonce);
     }
 
-    /// @notice Return to the budget an authorization that can never settle
-    /// any more: past `validBefore` and unused at the token. Only the account
-    /// can, for its own records.
-    /// @dev The account calls it in the execution phase (the agent, with
-    /// `(this policy, x402Reclaim)` on its allow-list, or the owner), so it
-    /// may read the clock and the token. The charge returns only if the
-    /// token's budget still counts the period it was charged in, and to the
-    /// token's total, where it has one, always (`_refund`, #470).
-    /// @param id The permission id the authorization was registered under.
-    /// @param token The EIP-3009 token.
-    /// @param to The payee, as registered.
-    /// @param value The amount, as registered.
-    /// @param validAfter The authorization's `validAfter`, as registered.
-    /// @param validBefore The authorization's `validBefore`, as registered.
-    /// @param nonce The authorization's nonce, as registered.
-    function x402Reclaim(
-        bytes32 id,
-        address token,
-        address to,
-        uint256 value,
-        uint256 validAfter,
-        uint256 validBefore,
-        bytes32 nonce
-    ) external {
-        // The permission's current installation, and the token's limit under it
-        Config storage c = _store().configs[id][msg.sender];
-        bytes32 m = PolicyRules.mandate(id, c.epoch);
-        TokenLimit storage t = PolicyRules.token(msg.sender, m, token);
-        // The digest of these terms, with the account as the payer
-        bytes32 digest = _x402Digest(t.domainSeparator, msg.sender, to, value, validAfter, validBefore, nonce);
-        Pending storage p = PolicyRules.pending(msg.sender, m, digest);
-        // The digest names the token only through its domain separator; two
-        // tokens that share one must not stand in for each other here.
-        if (p.value == 0 || p.token != token) revert X402NotRegistered();
-        // Still usable at the token: nothing to give back yet
-        if (block.timestamp < validBefore) revert X402StillLive();
-        // Used, or cancelled, at the token: the charge stays
-        if (IERC3009State(token).authorizationState(msg.sender, nonce)) revert X402Settled();
-        // Record it, then give the charge back and delete the registration
-        emit X402Reclaimed(msg.sender, id, digest, p.value);
-        _refund(m, digest, token, t, p.value);
-    }
-
     /// @notice Executed after validation registered the order: only leaves
     /// a record for wallets. An order's charge is not given back: whether a
     /// venue filled an order cannot be read from the venue for good (CoW's
@@ -951,313 +825,13 @@ contract AgentPolicy is IPolicy {
     /// A decoder may judge a call instead of an order (`VenueCalls`): the
     /// registration then admits that one call, at the decoder's own venue,
     /// as the operation's next leg, and keeps nothing of it but this record.
-    /// @dev The registration was made by `_registerOrder` in the operation's
-    /// validation, from these same arguments. The second parameter, the
-    /// owner's config for the venue, is not read here.
+    /// @dev The registration was made by `PolicyRecords.registerOrder` in the
+    /// operation's validation, from these same arguments. The second
+    /// parameter, the owner's config for the venue, is not read here.
     /// @param decoder The venue's decoder.
     /// @param order The order, in the decoder's encoding.
     function orderRegister(address decoder, bytes calldata, /* config */ bytes calldata order) external {
         emit OrderRegistered(msg.sender, decoder, order);
-    }
-
-    /// The most gas a decoder gets to judge an order, so that it cannot spend
-    /// the operation's whole verification gas
-    uint256 internal constant JUDGE_GAS = 150_000;
-
-    /// @dev Asks a venue's decoder about `order`, by `STATICCALL` with a gas
-    /// bound. False unless the decoder is one of the mandate's venues, its
-    /// code is the code the owner pinned, `config` is the owner's, and the
-    /// answer is exactly the five words of `IVenueDecoder.judge`.
-    /// @param m The mandate key.
-    /// @param decoder The decoder the operation names.
-    /// @param config The owner's config for the venue, as the operation carries it.
-    /// @param order The order, in the decoder's encoding.
-    /// @return j The decoder's answer; `ok` false if any check fails.
-    function _askDecoder(bytes32 m, address decoder, bytes calldata config, bytes calldata order)
-        internal
-        view
-        returns (Judged memory j)
-    {
-        // A venue of this mandate, its code still as pinned, and the owner's config
-        VenuePin storage v = PolicyRules.venue(msg.sender, m, decoder);
-        if (v.codeHash == bytes32(0) || decoder.codehash != v.codeHash || keccak256(config) != v.configHash) {
-            return j;
-        }
-        // Paused by the mandate's guardian: refused, the rest of the mandate runs
-        if (_store().modulePaused[keccak256(abi.encode(m, decoder))][msg.sender] != 0) return j;
-        // A static call cannot change state; a revert is the decoder's no
-        (bool ok, bytes memory answer) =
-            decoder.staticcall{gas: JUDGE_GAS}(abi.encodeCall(IVenueDecoder.judge, (msg.sender, config, order)));
-        if (!ok || answer.length != 5 * 32) return j;
-        // Read whole words, so that a value too wide for its type is refused, not cut
-        (uint256 token, uint256 mostSold, uint256 notBefore, uint256 validTo, bytes32 digest) =
-            abi.decode(answer, (uint256, uint256, uint256, uint256, bytes32));
-        if (token >> 160 != 0 || notBefore > type(uint48).max || validTo > type(uint48).max) return j;
-        return Judged(true, address(uint160(token)), mostSold, uint48(notBefore), uint48(validTo), digest);
-    }
-
-    /// @dev Validation of `orderRegister(...)`: the decoder says what the
-    /// order sells and how much at most; that is judged like a transfer of
-    /// the token (cap per operation, the shared budget) and the digest is
-    /// recorded. A token with a payee list cannot be sold at a venue: what
-    /// is sold goes to whoever fills the order, and the owner listed who may
-    /// be paid. A decoder that answers without a `validTo` judged a call the
-    /// account makes in the next leg: it is charged the same way when the
-    /// decoder prices it, nothing is recorded, and its hash is kept, bound to
-    /// the decoder's venue, for `_judgeVenueCall`.
-    /// @param m The mandate key.
-    /// @param d The call's calldata, selector included.
-    /// @return True if the order, or the call, is registered and charged.
-    function _registerOrder(bytes32 m, bytes calldata d) internal returns (bool) {
-        // The arguments, in their canonical encoding only
-        (bool ok, address decoder, bytes calldata config, bytes calldata order) = _orderArguments(d);
-        if (!ok) return false;
-        // The decoder's answer, for an order that sells something
-        Judged memory j = _askDecoder(m, decoder, config, order);
-        if (!j.ok) return false;
-        // No `validTo`: the decoder judged a call the account makes now, in
-        // the leg after this one, not an order a venue fills later
-        bool call = j.validTo == 0;
-        if (j.mostSold == 0) {
-            // An order sells something. A call may take nothing through this
-            // charge: what it takes through an allowance the agent gives in the
-            // same operation is charged there
-            if (!call) return false;
-            // A token it names is still one with a limit and without a payee
-            // list, as for a charge above zero: at a contract where an amount of
-            // zero means "all the caller holds", the charge would be nothing (#282)
-            if (j.token != address(0)) {
-                TokenLimit storage named = PolicyRules.token(msg.sender, m, j.token);
-                if (!named.set || named.payeesOnly) return false;
-            }
-        } else {
-            // Under a period, the order ends with the period it is charged in; a call is over at once
-            if (!_endsWithThePeriod(uint256(j.validTo) + 1)) return false; // fillable up to and at `validTo`
-            // A token with a limit, and without a payee list
-            TokenLimit storage t = PolicyRules.token(msg.sender, m, j.token);
-            if (!t.set || t.payeesOnly) return false;
-            // The cap per operation, over all of the operation's calls
-            if (_movedThisOperation(j.token, j.mostSold) > t.maxPerOp) return false;
-            // The token's budget, shared with transfers and x402, and its total
-            uint256 spent = _tokenSpent(m, j.token, t, j.mostSold);
-            if (spent > t.budget) return false;
-            // An order's digest is recorded for `checkSignaturePolicy`; the same order registers once
-            if (!call && !_recordOrder(m, j, decoder)) return false;
-            // Charge it
-            t.spent = uint128(spent);
-        }
-        // The operation is valid from the latest "not before", a call's as an order's
-        if (j.notBefore > _perOperation(NOT_BEFORE)) _setPerOperation(NOT_BEFORE, j.notBefore);
-        if (call) {
-            // The call's hash, bound to the decoder's own venue: a decoder speaks
-            // for that contract only. Install took the venue from the same pinned
-            // code and refused the account and this policy there. Kept for the leg
-            // after this one and for this operation only, and vouched for to nobody
-            _tstore(
-                _thisOperation(EXPECTED_CALL), uint256(VenueCalls.bound(IVenueDecoder(decoder).venue(), j.digest))
-            );
-            return true;
-        }
-        // And, for an order, up to the earliest `validTo`
-        uint256 notAfter = _perOperation(NOT_AFTER);
-        if (notAfter == 0 || uint256(j.validTo) + 1 < notAfter) _setPerOperation(NOT_AFTER, uint256(j.validTo) + 1);
-        return true;
-    }
-
-    /// @dev `orderRegister`'s arguments, where they sit in the calldata:
-    /// the canonical encoding only, to the last byte. False otherwise.
-    /// One encoding means one reading: what is judged here is what
-    /// `orderRegister` decodes and records.
-    /// @param d The call's calldata, selector included.
-    /// @return True if the arguments are canonically encoded.
-    /// @return decoder The decoder.
-    /// @return config The owner's config, as carried.
-    /// @return order The order.
-    function _orderArguments(bytes calldata d)
-        internal
-        pure
-        returns (bool, address decoder, bytes calldata config, bytes calldata order)
-    {
-        // Empty slices until the arguments are found
-        (config, order) = (d[0:0], d[0:0]);
-        // selector, three head words and two length words at the least
-        if (d.length < 4 + 5 * 32) return (false, address(0), config, order);
-        bytes calldata a = d[4:];
-        // Word 0, the decoder, with nothing above its 160 bits; word 1, the
-        // config's offset, right after the head; word 3, the config's length,
-        // bounded by the calldata so that no sum below overflows
-        uint256 first = uint256(bytes32(a[0:32]));
-        uint256 configLength = uint256(bytes32(a[96:128]));
-        if (first >> 160 != 0 || uint256(bytes32(a[32:64])) != 96 || configLength > a.length) {
-            return (false, address(0), config, order);
-        }
-        // Word 2, the order's offset, right after the config padded to whole words
-        uint256 orderAt = 128 + ((configLength + 31) & ~uint256(31));
-        if (uint256(bytes32(a[64:96])) != orderAt || orderAt + 32 > a.length) {
-            return (false, address(0), config, order);
-        }
-        // The order's length, and nothing after its padded bytes
-        uint256 orderLength = uint256(bytes32(a[orderAt:orderAt + 32]));
-        if (orderLength > a.length || a.length != orderAt + 32 + ((orderLength + 31) & ~uint256(31))) {
-            return (false, address(0), config, order);
-        }
-        return (true, address(uint160(first)), a[128:128 + configLength], a[orderAt + 32:orderAt + 32 + orderLength]);
-    }
-
-    /// @dev The EIP-712 digest of an EIP-3009 `TransferWithAuthorization`:
-    /// the hash the token hands to `isValidSignature`.
-    /// @param domainSeparator The token's EIP-712 domain separator.
-    /// @param from The payer.
-    /// @param to The payee.
-    /// @param value The amount.
-    /// @param validAfter The authorization's `validAfter`.
-    /// @param validBefore The authorization's `validBefore`.
-    /// @param nonce The authorization's nonce.
-    /// @return The digest.
-    function _x402Digest(
-        bytes32 domainSeparator,
-        address from,
-        address to,
-        uint256 value,
-        uint256 validAfter,
-        uint256 validBefore,
-        bytes32 nonce
-    ) internal pure returns (bytes32) {
-        // The struct hash: the type hash and the six fields
-        bytes32 structHash = keccak256(
-            abi.encode(TRANSFER_WITH_AUTHORIZATION_TYPEHASH, from, to, value, validAfter, validBefore, nonce)
-        );
-        // The digest: "\x19\x01", the token's domain separator, the struct hash
-        return keccak256(abi.encodePacked(hex"1901", domainSeparator, structHash));
-    }
-
-    /// @dev Validation of `x402Authorize(...)`: judged like a transfer of the
-    /// token (per-op cap, shared budget), then the digest is recorded.
-    /// @param m The mandate key.
-    /// @param d The call's calldata, selector included.
-    /// @return True if the authorization is registered and charged.
-    function _registerX402(bytes32 m, bytes calldata d) internal returns (bool) {
-        // The seven static arguments, exactly
-        if (d.length != 4 + 7 * 32) return false;
-        (address token, address from, address to, uint256 value, uint256 validAfter, uint256 validBefore, bytes32 nonce) =
-            abi.decode(d[4:], (address, address, address, uint256, uint256, uint256, bytes32));
-        if (from != msg.sender) return false; // the account checkUserOpPolicy runs for
-        // A token with a limit and an EIP-712 domain
-        TokenLimit storage t = PolicyRules.token(msg.sender, m, token);
-        if (!t.set || t.domainSeparator == bytes32(0)) return false;
-        // Something to pay (a zero value marks no registration), and an end that fits `Pending`
-        if (value == 0 || validBefore > type(uint48).max) return false;
-        // Under a period, the authorization ends with the period it is charged in
-        if (!_endsWithThePeriod(validBefore)) return false; // usable before `validBefore`
-        // The cap per operation, over all of the operation's calls
-        if (_movedThisOperation(token, value) > t.maxPerOp) return false;
-        // The payee list, if the token has one
-        if (t.payeesOnly && !_store().payees[PolicyRules.payeeKey(m, token, to)][msg.sender]) return false;
-        // The token's budget, shared with transfers and orders, and its total
-        uint256 spent = _tokenSpent(m, token, t, value);
-        if (spent > t.budget) return false;
-        // Record the digest the token will ask about; the same authorization registers once
-        bytes32 digest = _x402Digest(t.domainSeparator, from, to, value, validAfter, validBefore, nonce);
-        if (!_recordX402(m, digest, value, validBefore, token, 0)) return false;
-        // Charge it
-        t.spent = uint128(spent);
-        return true;
-    }
-
-    /// @dev Under a budget per period, whether a registration that can be
-    /// used before `notAfter` (exclusive) is over when the period it is
-    /// charged in is. Without a period, always.
-    /// @param notAfter The first second the registration can no longer be used in.
-    /// @return True if the registration ends with the operation's period, or there are no periods.
-    function _endsWithThePeriod(uint256 notAfter) internal view returns (bool) {
-        uint256 next = _perOperation(PERIOD_NEXT);
-        return next == 0 || notAfter <= next;
-    }
-
-    /// @dev Records a registered order, with its venue's tag.
-    /// @param m The mandate key.
-    /// @param j The decoder's answer.
-    /// @param decoder The venue's decoder.
-    /// @return True if recorded.
-    function _recordOrder(bytes32 m, Judged memory j, address decoder) internal returns (bool) {
-        return _recordX402(m, j.digest, j.mostSold, j.validTo, j.token, PolicyRules.venueTag(m, decoder));
-    }
-
-    /// @dev Records a registered authorization; false when its digest is
-    /// already there. Orders are recorded here too, their `validTo` as
-    /// `validBefore`.
-    /// @param m The mandate key.
-    /// @param digest The digest `checkSignaturePolicy` will vouch for.
-    /// @param value The amount charged; never 0 here.
-    /// @param validBefore The last second it is vouched for; never 0, which
-    /// `checkSignaturePolicy` would hand Kernel as "no end".
-    /// @param token The token charged.
-    /// @param venueTag An order's venue (`PolicyRules.venueTag`); 0 for an x402 authorization.
-    /// @return True if recorded.
-    function _recordX402(bytes32 m, bytes32 digest, uint256 value, uint256 validBefore, address token, uint80 venueTag)
-        internal
-        returns (bool)
-    {
-        // Once per digest
-        Pending storage p = PolicyRules.pending(msg.sender, m, digest);
-        if (p.value != 0) return false;
-        // Never truncated
-        if (value > type(uint128).max) return false;
-        // An end of 0 would be vouched for without end, past the mandate's own
-        if (validBefore == 0) return false;
-        // The record, and the period it was charged in (0 without periods)
-        (p.value, p.validBefore, p.venueTag, p.token) = (uint128(value), uint48(validBefore), venueTag, token);
-        _store().chargedIn[keccak256(abi.encode(m, digest))][msg.sender] = uint48(_perOperation(PERIOD_NOW));
-        return true;
-    }
-
-    /// @dev Transient slot of the per-account operation counter; laid out as
-    /// a mapping keyed by the account (`keccak256(account ‖ slot)`), the
-    /// form ERC-7562 lets a module touch during validation.
-    uint256 internal constant OPERATION_SEQ = uint256(keccak256("agent-keys.AgentPolicy.operationSeq"));
-
-    /// @dev Starts the per-operation token totals afresh. Transient storage
-    /// lives for the whole transaction and a bundle validates many
-    /// operations in one, so the totals are keyed by a counter that moves
-    /// on with every `checkUserOpPolicy` call for the account.
-    function _beginOperation() internal {
-        uint256 seqSlot = uint256(keccak256(abi.encode(msg.sender, OPERATION_SEQ)));
-        assembly ("memory-safe") {
-            tstore(seqSlot, add(tload(seqSlot), 1))
-        }
-    }
-
-    // Per-operation notes, kept beside the token totals in transient
-    // storage, at `keccak256(account ‖ name)`. Not keyed by the operation
-    // counter: `_enterPeriod` writes all four afresh at the start of every
-    // `checkUserOpPolicy`.
-    /// The period the operation is in, plus one; 0 without periods.
-    bytes32 internal constant PERIOD_NOW = keccak256("agent-keys.AgentPolicy.periodNow");
-    /// The first second after that period; 0 without periods.
-    bytes32 internal constant PERIOD_NEXT = keccak256("agent-keys.AgentPolicy.periodNext");
-    /// The latest "not before" of the orders it registers; 0 = none.
-    bytes32 internal constant NOT_BEFORE = keccak256("agent-keys.AgentPolicy.notBefore");
-    /// The earliest `validTo` of the orders it registers, plus one; 0 = none.
-    bytes32 internal constant NOT_AFTER = keccak256("agent-keys.AgentPolicy.notAfter");
-
-    /// @dev Reads one of the operation's notes.
-    /// @param what The note's name (`PERIOD_NOW`, ...).
-    /// @return value The note; 0 if never written in this transaction.
-    function _perOperation(bytes32 what) internal view returns (uint256 value) {
-        uint256 slot = uint256(keccak256(abi.encode(msg.sender, what)));
-        assembly ("memory-safe") {
-            value := tload(slot)
-        }
-    }
-
-    /// @dev Writes one of the operation's notes.
-    /// @param what The note's name.
-    /// @param value The note.
-    function _setPerOperation(bytes32 what, uint256 value) internal {
-        uint256 slot = uint256(keccak256(abi.encode(msg.sender, what)));
-        assembly ("memory-safe") {
-            tstore(slot, value)
-        }
     }
 
     // No standing allowances: an allowance the agent grants (`approve` or
@@ -1277,38 +851,6 @@ contract AgentPolicy is IPolicy {
     bytes32 internal constant OPEN_ALLOWANCE = keccak256("agent-keys.AgentPolicy.openAllowance");
     /// The Safe whose transaction is being judged; 0 while it is the account's own call.
     bytes32 internal constant ALLOWANCE_HOLDER = keccak256("agent-keys.AgentPolicy.allowanceHolder");
-    /// The hash of the call a decoder judged in the leg before, bound to that
-    /// decoder's venue, until the leg after the registration is found to be
-    /// that call.
-    bytes32 internal constant EXPECTED_CALL = keccak256("agent-keys.AgentPolicy.expectedCall");
-
-    /// @dev A transient slot of this operation of the account: keyed by the
-    /// account and the operation counter (`keccak256(account ‖ x)`), so that
-    /// nothing in it carries over to the account's next operation.
-    /// @param what The note's name.
-    /// @return slot The slot.
-    function _thisOperation(bytes32 what) internal view returns (uint256 slot) {
-        uint256 seq = _tload(uint256(keccak256(abi.encode(msg.sender, OPERATION_SEQ))));
-        slot = uint256(keccak256(abi.encode(msg.sender, keccak256(abi.encode(seq, what)))));
-    }
-
-    /// @dev Reads a transient slot.
-    /// @param slot The slot.
-    /// @return value Its value; 0 if never written in this transaction.
-    function _tload(uint256 slot) internal view returns (uint256 value) {
-        assembly ("memory-safe") {
-            value := tload(slot)
-        }
-    }
-
-    /// @dev Writes a transient slot.
-    /// @param slot The slot.
-    /// @param value The value.
-    function _tstore(uint256 slot, uint256 value) internal {
-        assembly ("memory-safe") {
-            tstore(slot, value)
-        }
-    }
 
     /// @dev Opens or withdraws one allowance of the current holder, and keeps
     /// the count of those open.
@@ -1351,33 +893,6 @@ contract AgentPolicy is IPolicy {
         _tstore(holder, uint160(safe));
         (ok, moved) = _judgeSafe(m, value, data, from);
         _tstore(holder, 0);
-    }
-
-    /// @dev Adds `amount` to what this operation has moved of `token` so far
-    /// (transfers, approvals and x402 registrations alike, in every leg) and
-    /// returns the total, for the caller to hold against `maxPerOp`: the cap
-    /// is per operation, as `maxValuePerOp` is for native value.
-    /// @param token The token.
-    /// @param amount What the call moves, approves or registers.
-    /// @return moved What the operation has moved of the token, this call included.
-    function _movedThisOperation(address token, uint256 amount) internal returns (uint256 moved) {
-        // The operation's counter
-        uint256 seqSlot = uint256(keccak256(abi.encode(msg.sender, OPERATION_SEQ)));
-        uint256 seq;
-        assembly ("memory-safe") {
-            seq := tload(seqSlot)
-        }
-        // The total of this operation and token, in the account's transient slots
-        uint256 slot = uint256(keccak256(abi.encode(msg.sender, keccak256(abi.encode(seq, token)))));
-        uint256 before;
-        assembly ("memory-safe") {
-            before := tload(slot)
-        }
-        // Add the amount; an overflow reverts, and the operation with it
-        moved = before + amount;
-        assembly ("memory-safe") {
-            tstore(slot, moved)
-        }
     }
 
     /// @dev What the mandate's limit of the native token's ERC-20 face charged
@@ -1536,8 +1051,9 @@ contract AgentPolicy is IPolicy {
     }
 
     /// @dev The leg after the registration of a call a decoder judged
-    /// (`_registerOrder`): it must be that call, at that decoder's own venue.
-    /// It is on no allow-list: the decoder's word is what admits it.
+    /// (`PolicyRecords.registerOrder`): it must be that call, at that
+    /// decoder's own venue. It is on no allow-list: the decoder's word is
+    /// what admits it.
     /// @param m The mandate key.
     /// @param target The leg's target.
     /// @param value The leg's native value.
@@ -1642,11 +1158,15 @@ contract AgentPolicy is IPolicy {
         // x402: registering an authorization is the account's own call only
         // (the records are kept for the account, not for a Safe)
         if (target == address(this) && selector == this.x402Authorize.selector) {
-            return (from == FROM_ACCOUNT && value == 0 && _registerX402(m, data)) ? (true, 0) : (false, 0);
+            return (from == FROM_ACCOUNT && value == 0 && _register(PolicyRecords.registerX402.selector, m, data))
+                ? (true, 0)
+                : (false, 0);
         }
         // a venue's order: the same, through the venue's decoder
         if (target == address(this) && selector == this.orderRegister.selector) {
-            return (from == FROM_ACCOUNT && value == 0 && _registerOrder(m, data)) ? (true, 0) : (false, 0);
+            return (from == FROM_ACCOUNT && value == 0 && _register(PolicyRecords.registerOrder.selector, m, data))
+                ? (true, 0)
+                : (false, 0);
         }
         // Any other call: the ERC-20 rules, if the target is a token with a limit
         // An operator grant (ERC-721 and ERC-1155 `setApprovalForAll`, ERC-6909
@@ -1679,6 +1199,30 @@ contract AgentPolicy is IPolicy {
         }
         if (!_chargeToken(m, target, selector, data)) return (false, 0);
         return (true, value);
+    }
+
+    /// @dev Registers an x402 authorization (`PolicyRecords.registerX402`) or
+    /// a venue's order or call (`PolicyRecords.registerOrder`) in the fixed
+    /// records code, by DELEGATECALL: on this storage and transient storage,
+    /// with the account still the caller, so that its charges count against
+    /// the same cap per operation, budget and total as the operation's
+    /// transfers, ids and paymaster bill, and its notes (`NOT_BEFORE`,
+    /// `NOT_AFTER`, `EXPECTED_CALL`) are the ones the rest of validation
+    /// reads. Only `RECORDS`, held to its code hash at construction, is
+    /// called; a revert there is this validation's, as it was when the code
+    /// was this contract's own.
+    /// @param which `registerX402` or `registerOrder`.
+    /// @param m The mandate key.
+    /// @param data The leg's calldata, selector included.
+    /// @return True if registered and charged.
+    function _register(bytes4 which, bytes32 m, bytes calldata data) internal returns (bool) {
+        (bool ok, bytes memory answer) = RECORDS.delegatecall(abi.encodeWithSelector(which, m, data));
+        if (!ok) {
+            assembly ("memory-safe") {
+                revert(add(answer, 0x20), mload(answer))
+            }
+        }
+        return abi.decode(answer, (bool));
     }
 
     /// @dev Charges an ERC-6909 call to the limit of the id it names. The
@@ -1868,8 +1412,8 @@ contract AgentPolicy is IPolicy {
     /// `SafeShapes` on 2026-11-29: a `multiSend` of 64 legs takes 233,344
     /// gas to read and one of 128 legs 673,864, its answer growing in memory;
     /// 300,000 admits 64 legs. A batch of that size would pass no ordinary
-    /// verification gas limit anyway; the decoders' `JUDGE_GAS` would refuse
-    /// one of about 40.
+    /// verification gas limit anyway; the decoders' `JUDGE_GAS`
+    /// (`PolicyRecords`) would refuse one of about 40.
     uint256 internal constant SHAPE_GAS = 300_000;
 
     /// @dev Asks the shape judge the mandate pinned for the call's selector,

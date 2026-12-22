@@ -8,7 +8,8 @@ import {Pending, PaymasterPin, TokenLimit, VenuePin} from "./PolicyStorage.sol";
 /// @notice The policy's whole external interface, at the one address Kernel
 /// knows: the functions `AgentPolicy` runs itself, and those its fallback
 /// runs in a fixed part by DELEGATECALL (`setGuardian` and `pause` in
-/// `PolicyInstall`, the views in `PolicyViews`). Bind to the policy through
+/// `PolicyInstall`, `x402Reclaim` in `PolicyRecords`, the views in
+/// `PolicyViews`). Bind to the policy through
 /// this interface: the `AgentPolicy` artifact holds the first kind only.
 /// The errors and events are the ones the policy and its parts raise and
 /// emit, with the same signatures.
@@ -104,6 +105,8 @@ interface IAgentPolicy is IPolicy {
     function INSTALL() external view returns (address);
     /// @return The fixed view code (`PolicyViews`).
     function VIEWS() external view returns (address);
+    /// @return The fixed records code (`PolicyRecords`).
+    function RECORDS() external view returns (address);
     /// @param token The ERC-6909 contract.
     /// @param id The token id.
     /// @return The key an id's limit is kept under, in the place of a token's address.
@@ -118,6 +121,11 @@ interface IAgentPolicy is IPolicy {
         uint256 validBefore,
         bytes32 nonce
     ) external;
+    /// @dev Executed after validation registered the order: a record.
+    function orderRegister(address decoder, bytes calldata config, bytes calldata order) external;
+
+    // --- PolicyRecords', through the fallback ---
+
     /// @dev Returns to the budget an authorization that expired unused.
     function x402Reclaim(
         bytes32 id,
@@ -128,8 +136,6 @@ interface IAgentPolicy is IPolicy {
         uint256 validBefore,
         bytes32 nonce
     ) external;
-    /// @dev Executed after validation registered the order: a record.
-    function orderRegister(address decoder, bytes calldata config, bytes calldata order) external;
 
     // --- PolicyInstall's, through the fallback ---
 

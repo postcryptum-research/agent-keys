@@ -158,6 +158,26 @@ next release is prepared, from
   DELEGATECALL more. A change of a deployed contract's source, which the
   next redeploy carries: the instances on the test networks answer their
   views themselves until then.
+- `contracts`: `AgentPolicy` is divided a third step (#251): the
+  registration of an x402 authorization and of a venue's order or call
+  runs in a new fixed part, `PolicyRecords`, which validation reaches by
+  DELEGATECALL on the policy's storage and transient storage, so that a
+  registration is charged with the operation's transfers, ids and
+  paymaster bill against one cap per operation, one budget and one total,
+  as before; `x402Reclaim` runs there too, through the policy's fallback,
+  at the policy's address and with its ABI. The policy is constructed with
+  the part and its code hash, as with the other two, refusing other code
+  (`WrongPart`); `Deploy.s.sol` deploys `PolicyRecords` after `PolicyViews`
+  and before `AgentPolicy`, and records it as `policyRecords`. The policy is
+  15,587 bytes, its creation code 16,133 (19,647 and 20,060 before); an
+  operation that registers costs about 1,230 to 1,380 gas more, 3,730 to
+  3,880 the first time in a transaction, one that does not 228 to 268
+  less. A change of a deployed contract's source, which the next redeploy
+  carries: the instances on the test networks register in their own code
+  until then.
+- `owner app`: the review names the policy's records part,
+  `policyRecords`, as it names its install and view code (core 0.3.23,
+  apps 0.4.21).
 - `agent-signer`: an operation's fees, and those of every transaction the
   CLI sends (`account fund`, `account create`, `handleOps` from the gas
   wallet), are never under the node's own price (`eth_gasPrice`): the tip

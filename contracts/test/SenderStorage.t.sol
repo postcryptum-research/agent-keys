@@ -5,8 +5,8 @@ import "./PayeeProbes2.t.sol";
 
 /// The policy with one more function: a read of its transient storage.
 contract TransientReader is AgentPolicy {
-    constructor(address nonceAssert, address install, address views)
-        AgentPolicy(nonceAssert, install, install.codehash, views, views.codehash)
+    constructor(address nonceAssert, address install, address views, address records)
+        AgentPolicy(nonceAssert, install, install.codehash, views, views.codehash, records, records.codehash)
     {}
 
     function transientAt(uint256 slot) external view returns (uint256 value) {
@@ -140,7 +140,8 @@ contract SenderStorage is PayeeProbes2 {
     /// Puts the reader's code at the policy's address; storage stays.
     function _reader() internal returns (TransientReader) {
         vm.etch(
-            address(policy), address(new TransientReader(address(nonceAssert), policy.INSTALL(), policy.VIEWS())).code
+            address(policy),
+            address(new TransientReader(address(nonceAssert), policy.INSTALL(), policy.VIEWS(), policy.RECORDS())).code
         );
         return TransientReader(address(policy));
     }

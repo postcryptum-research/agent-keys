@@ -4,7 +4,7 @@ pragma solidity ^0.8.38;
 import {Test} from "forge-std/Test.sol";
 
 import {AgentPolicy} from "../src/AgentPolicy.sol";
-import {PolicySlots, deployPolicy} from "./PolicyParts.sol";
+import {PolicySlots, deployPolicy, deployPolicyBeforeRecords, swapped} from "./PolicyParts.sol";
 import {IAgentPolicy} from "../src/policy/IAgentPolicy.sol";
 import {ShapedMandate} from "./ShapedMandate.sol";
 import {Pending, TokenLimit} from "../src/policy/PolicyStorage.sol";
@@ -165,7 +165,7 @@ abstract contract PolicyFuzzBase is Test {
         (targets[8], selectors[8]) = (SAFE, SAFE_EXEC);
         (targets[9], selectors[9]) = (MULTISEND, MULTI_SEND);
         (targets[10], selectors[10]) = (address(policy), AgentPolicy.x402Authorize.selector);
-        (targets[11], selectors[11]) = (address(policy), AgentPolicy.x402Reclaim.selector);
+        (targets[11], selectors[11]) = (address(policy), IAgentPolicy.x402Reclaim.selector);
         AgentPolicy.TokenCap[] memory caps = new AgentPolicy.TokenCap[](2);
         caps[0] = AgentPolicy.TokenCap(TOKEN_A, A_MAX, A_BUDGET, A_DOMAIN);
         caps[1] = AgentPolicy.TokenCap(TOKEN_B, B_MAX, B_BUDGET, B_DOMAIN);
@@ -293,7 +293,11 @@ abstract contract PolicyFuzzBase is Test {
         return ((limits >> 128) + uint128(limits) + op.preVerificationGas) * uint128(uint256(op.gasFees));
     }
 
-    function _try(IAgentPolicy policy, PackedUserOperation memory op) internal returns (bool ok, uint256 result) {
+    function _try(IAgentPolicy policy, PackedUserOperation memory op)
+        internal
+        virtual
+        returns (bool ok, uint256 result)
+    {
         try account.validate(policy, ID, op) returns (uint256 r) {
             return (true, r);
         } catch {
@@ -671,7 +675,7 @@ contract PolicyFuzzDifferential is PolicyFuzzBase {
                 else n++;
                 n++;
             } else {
-                legs[n++] = Leg(address(policy), 0, abi.encodeWithSelector(_below(2) == 0 ? TRANSFER : AgentPolicy.x402Reclaim.selector));
+                legs[n++] = Leg(address(policy), 0, abi.encodeWithSelector(_below(2) == 0 ? TRANSFER : IAgentPolicy.x402Reclaim.selector));
             }
         }
         assembly {
@@ -940,44 +944,13 @@ contract PolicyFuzzDifferential is PolicyFuzzBase {
     }
 }
 
-/// The views behind the fallback (#251, the second step of the division):
-/// the policy of the source, whose views `PolicyViews` answers through the
-/// fallback by DELEGATECALL, and the policy as commit
-/// `39b936962895995936d4bf9e7963c3692041c213` built it, which answered every
-/// view itself (`test/vectors`, its creation code, which creates its own
-/// install code), get the same twelve-word mandate and the same operations.
-/// Every test of the differential above runs on the pair, and after each
-/// operation every view of the twenty-two, the carry views and their
-/// refusals among them, answers both alike, word for word, asked by
-/// STATICCALL. Validation's code did not move, so the decisions agree too.
-contract PolicyFuzzViews is PolicyFuzzDifferential {
-    /// `AgentPolicy`'s creation code as commit
-    /// `39b936962895995936d4bf9e7963c3692041c213` (#531) builds it with
-    /// `contracts/foundry.toml`: before the views were divided out.
-    string internal constant BEFORE = "test/vectors/agent-policy-39b936962895995936d4bf9e7963c3692041c213-initcode.hex";
-
-    function setUp() public override {
-        account = new FuzzAccount();
-        bytes memory nonces = address(new SettledNonces()).code;
-        vm.etch(TOKEN_A, nonces);
-        vm.etch(TOKEN_B, nonces);
-        fresh = deployPolicy(NONCE_ASSERT);
-        bytes memory creation = abi.encodePacked(vm.parseBytes(vm.readFile(BEFORE)), abi.encode(NONCE_ASSERT));
-        address before;
-        assembly {
-            before := create(0, add(creation, 0x20), mload(creation))
-        }
-        deployed = IAgentPolicy(before);
-        deployedShaped = true;
-        // the view the base build answered itself, and the part it now is in
-        assertEq(deployed.VERSION(), "0.1.0");
-        assertTrue(deployed.INSTALL().code.length != 0, "the base build creates its install code");
-        (bool hasViews,) = address(deployed).staticcall(abi.encodeWithSignature("VIEWS()"));
-        assertFalse(hasViews, "the vector is not the build before the views were divided out");
-        account.install(fresh, _installData(fresh, true));
-        account.install(deployed, _installData(deployed, true));
-    }
-
+/// The differential above with every view compared (#251): the policy of
+/// the source and an earlier build of it get the same twelve-word mandate
+/// and the same operations; every test of the differential runs on the
+/// pair, and after each operation every view of the twenty-two, the carry
+/// views and their refusals among them, answers both alike, word for word,
+/// asked by STATICCALL. The earlier build is each subclass's.
+abstract contract PolicyFuzzEveryView is PolicyFuzzDifferential {
     /// Every view of the twenty-two, as each policy is asked it: the same
     /// arguments but for the policy's own address where the mandate names it.
     function _asks(IAgentPolicy policy) internal view returns (bytes[] memory asks) {
@@ -1060,30 +1033,6 @@ contract PolicyFuzzViews is PolicyFuzzDifferential {
         testFuzz_differential_sourceAgainstTheDeployedInstance(24254686442912303433620332989887228);
     }
 
-    /// What a view costs through the fallback against the same view answered
-    /// by the policy itself, both on the same mandate, the policies, the part
-    /// and their storage cold, as a successor's carry meets them in its
-    /// install: a cold DELEGATECALL and the table more. An `eth_call` pays
-    /// nothing. A record, as the validation figures are.
-    function test_measure_aViewThroughTheFallback() public {
-        bytes memory ask = abi.encodeCall(IAgentPolicy.tokenLimit, (address(account), ID, TOKEN_A));
-        address views = fresh.VIEWS();
-        vm.cool(address(fresh));
-        vm.cool(views);
-        vm.cool(address(deployed));
-        uint256 before = gasleft();
-        (bool ok,) = address(fresh).staticcall(ask);
-        uint256 throughTheFallback = before - gasleft();
-        assertTrue(ok);
-        before = gasleft();
-        (ok,) = address(deployed).staticcall(ask);
-        uint256 itself = before - gasleft();
-        assertTrue(ok);
-        emit log_named_uint("view gas, tokenLimit through the fallback, cold", throughTheFallback);
-        emit log_named_uint("view gas, tokenLimit answered by the policy itself, cold", itself);
-        assertGt(throughTheFallback, itself);
-    }
-
     function _sameAuthorizations() internal view override {
         uint256 free;
         assembly {
@@ -1108,6 +1057,96 @@ contract PolicyFuzzViews is PolicyFuzzDifferential {
     }
 }
 
+/// The views behind the fallback (#251, the second step of the division):
+/// the policy of the source, whose views `PolicyViews` answers through the
+/// fallback by DELEGATECALL, against the policy as commit
+/// `39b936962895995936d4bf9e7963c3692041c213` built it, which answered every
+/// view itself (`test/vectors`, its creation code, which creates its own
+/// install code). Validation's code did not move, so the decisions agree too.
+contract PolicyFuzzViews is PolicyFuzzEveryView {
+    /// `AgentPolicy`'s creation code as commit
+    /// `39b936962895995936d4bf9e7963c3692041c213` (#531) builds it with
+    /// `contracts/foundry.toml`: before the views were divided out.
+    string internal constant BEFORE = "test/vectors/agent-policy-39b936962895995936d4bf9e7963c3692041c213-initcode.hex";
+
+    function setUp() public override {
+        account = new FuzzAccount();
+        bytes memory nonces = address(new SettledNonces()).code;
+        vm.etch(TOKEN_A, nonces);
+        vm.etch(TOKEN_B, nonces);
+        fresh = deployPolicy(NONCE_ASSERT);
+        bytes memory creation = abi.encodePacked(vm.parseBytes(vm.readFile(BEFORE)), abi.encode(NONCE_ASSERT));
+        address before;
+        assembly {
+            before := create(0, add(creation, 0x20), mload(creation))
+        }
+        deployed = IAgentPolicy(before);
+        deployedShaped = true;
+        // the view the base build answered itself, and the part it now is in
+        assertEq(deployed.VERSION(), "0.1.0");
+        assertTrue(deployed.INSTALL().code.length != 0, "the base build creates its install code");
+        (bool hasViews,) = address(deployed).staticcall(abi.encodeWithSignature("VIEWS()"));
+        assertFalse(hasViews, "the vector is not the build before the views were divided out");
+        account.install(fresh, _installData(fresh, true));
+        account.install(deployed, _installData(deployed, true));
+    }
+
+    /// What a view costs through the fallback against the same view answered
+    /// by the policy itself, both on the same mandate, the policies, the part
+    /// and their storage cold, as a successor's carry meets them in its
+    /// install: a cold DELEGATECALL and the table more. An `eth_call` pays
+    /// nothing. A record, as the validation figures are.
+    function test_measure_aViewThroughTheFallback() public {
+        bytes memory ask = abi.encodeCall(IAgentPolicy.tokenLimit, (address(account), ID, TOKEN_A));
+        address views = fresh.VIEWS();
+        vm.cool(address(fresh));
+        vm.cool(views);
+        vm.cool(address(deployed));
+        uint256 before = gasleft();
+        (bool ok,) = address(fresh).staticcall(ask);
+        uint256 throughTheFallback = before - gasleft();
+        assertTrue(ok);
+        before = gasleft();
+        (ok,) = address(deployed).staticcall(ask);
+        uint256 itself = before - gasleft();
+        assertTrue(ok);
+        emit log_named_uint("view gas, tokenLimit through the fallback, cold", throughTheFallback);
+        emit log_named_uint("view gas, tokenLimit answered by the policy itself, cold", itself);
+        assertGt(throughTheFallback, itself);
+    }
+}
+
+/// The records by DELEGATECALL (#251, the third step of the division): the
+/// policy of the source, which registers x402 authorizations and orders in
+/// `PolicyRecords` by DELEGATECALL in validation and reclaims an
+/// authorization there through its fallback, against the policy as commit
+/// `8a611f58662767b34697f1e6ab0829e7a34f6e84` (#534) built it, which did all
+/// three in its own code, with the `PolicyInstall` and `PolicyViews` of that
+/// commit (`test/vectors`, the three creation codes). The operations carry
+/// x402 registrations among transfers, Safe transactions and batches, and
+/// the reclaims of the differential above run between them: every decision,
+/// every validation word, every reclaim's outcome, every view and every
+/// ERC-1271 answer agree, so the charges made across the seam are counted
+/// with the operation's others as before.
+contract PolicyFuzzRecords is PolicyFuzzEveryView {
+    function setUp() public override {
+        account = new FuzzAccount();
+        bytes memory nonces = address(new SettledNonces()).code;
+        vm.etch(TOKEN_A, nonces);
+        vm.etch(TOKEN_B, nonces);
+        fresh = deployPolicy(NONCE_ASSERT);
+        deployed = deployPolicyBeforeRecords(NONCE_ASSERT);
+        deployedShaped = true;
+        // the base build has the two parts of step 2 and does its records itself
+        assertTrue(deployed.INSTALL().code.length != 0 && deployed.VIEWS().code.length != 0);
+        (bool hasRecords,) = address(deployed).staticcall(abi.encodeWithSignature("RECORDS()"));
+        assertFalse(hasRecords, "the vector is not the build before the records were divided out");
+        assertTrue(fresh.RECORDS().code.length != 0);
+        account.install(fresh, _installData(fresh, true));
+        account.install(deployed, _installData(deployed, true));
+    }
+}
+
 /// Totals over the mandate's life beside budgets per period (#470): the
 /// mandate of the model above with a budget per day and a total for the
 /// native budget and for each of the two tokens, in the twenty-one-word form.
@@ -1124,6 +1163,8 @@ contract PolicyFuzzViews is PolicyFuzzDifferential {
 /// does not cover, and holds the two invariants and the return of a reclaim.
 contract PolicyFuzzTotals is PolicyFuzzBase {
     IAgentPolicy internal policy;
+    /// The install data of the mandate, as `setUp` installs it
+    bytes internal mandate;
 
     uint32 internal constant DAY = 1 days;
     uint48 internal constant W = 20_000;
@@ -1170,7 +1211,7 @@ contract PolicyFuzzTotals is PolicyFuzzBase {
         AgentPolicy.IdTotal[] idTotals;
     }
 
-    function setUp() public {
+    function setUp() public virtual {
         account = new FuzzAccount();
         bytes memory nonces = address(new SettledNonces()).code;
         vm.etch(TOKEN_A, nonces);
@@ -1193,7 +1234,8 @@ contract PolicyFuzzTotals is PolicyFuzzBase {
         m.tokenTotals = new AgentPolicy.TokenTotal[](2);
         m.tokenTotals[0] = AgentPolicy.TokenTotal(TOKEN_A, A_TOTAL);
         m.tokenTotals[1] = AgentPolicy.TokenTotal(TOKEN_B, B_TOTAL);
-        account.install(policy, abi.encodePacked(ID, _after(abi.encode(m), 32)));
+        mandate = abi.encodePacked(ID, _after(abi.encode(m), 32));
+        account.install(policy, mandate);
     }
 
     /// `data` from byte `from` on
@@ -1294,7 +1336,7 @@ contract PolicyFuzzTotals is PolicyFuzzBase {
     }
 
     /// The two invariants, for the native budget and each token.
-    function _invariants() internal view {
+    function _invariants() internal view virtual {
         address a = address(account);
         (,,,, uint128 nSpent,) = policy.configs(a, ID);
         (uint128 total, uint128 all) = policy.total(a, ID);
@@ -1379,6 +1421,15 @@ contract PolicyFuzzTotals is PolicyFuzzBase {
         registered.push(r);
     }
 
+    /// Whether the account gets a registration's charge back now.
+    function _reclaims(Registration memory r) internal virtual returns (bool) {
+        try account.reclaim(policy, ID, r.token, r.to, r.value, r.validBefore, r.nonce) {
+            return true;
+        } catch {
+            return false;
+        }
+    }
+
     function _totalOf(address token) internal view returns (uint256 all) {
         (, all) = policy.tokenTotal(address(account), ID, token);
     }
@@ -1395,10 +1446,10 @@ contract PolicyFuzzTotals is PolicyFuzzBase {
                 Registration memory r = registered[_below(registered.length)];
                 if (block.timestamp < r.validBefore) vm.warp(r.validBefore);
                 uint256 before = _totalOf(r.token);
-                try account.reclaim(policy, ID, r.token, r.to, r.value, r.validBefore, r.nonce) {
+                if (_reclaims(r)) {
                     reclaimed++;
                     assertEq(_totalOf(r.token), before - r.value, "the total got back another amount");
-                } catch {
+                } else {
                     assertEq(_totalOf(r.token), before);
                 }
                 _invariants();
@@ -1416,5 +1467,86 @@ contract PolicyFuzzTotals is PolicyFuzzBase {
             _invariants();
         }
         emit log_named_uint("reclaimed", reclaimed);
+    }
+}
+
+/// The totals model and its x402 registrations and reclaims (above) run on
+/// the policy of the source, which registers and reclaims in `PolicyRecords`
+/// by DELEGATECALL, and on the policy as commit
+/// `8a611f58662767b34697f1e6ab0829e7a34f6e84` (#534) built it, which did
+/// both in its own code (#251, the third step of the division). Both get the
+/// same mandate, with a budget per day and totals, and every operation and
+/// reclaim, the second with its own address where the first's is: every
+/// decision, validation word and reclaim agrees, and after every step the
+/// two policies' counts of each period and each total, and every
+/// registration, are the same. So a charge made across the seam counts in
+/// the period and the total it did before.
+contract PolicyFuzzTotalsRecords is PolicyFuzzTotals {
+    IAgentPolicy internal before;
+
+    function setUp() public override {
+        super.setUp();
+        before = deployPolicyBeforeRecords(NONCE_ASSERT);
+        account.install(before, swapped(mandate, address(policy), address(before)));
+    }
+
+    function _try(IAgentPolicy p, PackedUserOperation memory op) internal override returns (bool ok, uint256 result) {
+        (ok, result) = super._try(p, op);
+        if (p != policy) return (ok, result);
+        bytes memory mine = op.callData;
+        op.callData = swapped(mine, address(policy), address(before));
+        (bool theirsOk, uint256 theirs) = super._try(before, op);
+        op.callData = mine;
+        assertEq(ok, theirsOk, "the two builds decide otherwise");
+        assertEq(result, theirs, "the two builds answer another window");
+    }
+
+    function _reclaims(Registration memory r) internal override returns (bool mine) {
+        mine = super._reclaims(r);
+        bool theirs;
+        try account.reclaim(before, ID, r.token, r.to, r.value, r.validBefore, r.nonce) {
+            theirs = true;
+        } catch {}
+        assertEq(mine, theirs, "the two builds reclaim otherwise");
+    }
+
+    /// The invariants, and the two builds' views of the mandate: its native
+    /// count, period and total, each token's limit and total, and each
+    /// registration. The memory each comparison takes is let go after it.
+    function _invariants() internal view override {
+        super._invariants();
+        uint256 free;
+        assembly {
+            free := mload(0x40)
+        }
+        address a = address(account);
+        _same(abi.encodeCall(IAgentPolicy.configs, (a, ID)));
+        _same(abi.encodeCall(IAgentPolicy.period, (a, ID)));
+        _same(abi.encodeCall(IAgentPolicy.total, (a, ID)));
+        address[2] memory tokens = [TOKEN_A, TOKEN_B];
+        for (uint256 i; i < 2; i++) {
+            _same(abi.encodeCall(IAgentPolicy.tokenLimit, (a, ID, tokens[i])));
+            _same(abi.encodeCall(IAgentPolicy.tokenTotal, (a, ID, tokens[i])));
+        }
+        for (uint256 i; i < registered.length; i++) {
+            Registration memory r = registered[i];
+            bytes32 structHash = keccak256(
+                abi.encode(policy.TRANSFER_WITH_AUTHORIZATION_TYPEHASH(), a, r.to, r.value, 0, r.validBefore, r.nonce)
+            );
+            bytes32 digest =
+                keccak256(abi.encodePacked(hex"1901", r.token == TOKEN_A ? A_DOMAIN : B_DOMAIN, structHash));
+            _same(abi.encodeCall(IAgentPolicy.x402Pending, (a, ID, digest)));
+            assertEq(account.vouches(policy, ID, digest), account.vouches(before, ID, digest), "vouched otherwise");
+        }
+        assembly {
+            mstore(0x40, free)
+        }
+    }
+
+    function _same(bytes memory ask) internal view {
+        (bool ok, bytes memory mine) = address(policy).staticcall(ask);
+        (bool theirsOk, bytes memory theirs) = address(before).staticcall(ask);
+        assertTrue(ok && theirsOk, "a view did not answer");
+        assertEq(mine, theirs, string.concat("a view answers otherwise: ", vm.toString(ask)));
     }
 }

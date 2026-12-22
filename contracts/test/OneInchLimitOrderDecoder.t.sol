@@ -546,7 +546,7 @@ contract OneInchLimitOrderDecoderTest is Test {
     }
 
     /// The sixteen pairs a config may list, the order's the last: inside the
-    /// gas the policy gives a decoder (`AgentPolicy.JUDGE_GAS`, 150,000).
+    /// gas the policy gives a decoder (`PolicyRecords.JUDGE_GAS`, 150,000).
     function test_judge_fitsThePolicysGasWithTheMostPairs() public view {
         OneInchLimitOrderDecoder.Config memory c;
         c.maxLife = LIFE;

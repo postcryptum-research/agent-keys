@@ -4,19 +4,81 @@ pragma solidity ^0.8.38;
 import {AgentPolicy} from "../src/AgentPolicy.sol";
 import {IAgentPolicy} from "../src/policy/IAgentPolicy.sol";
 import {PolicyInstall} from "../src/policy/PolicyInstall.sol";
+import {PolicyRecords} from "../src/policy/PolicyRecords.sol";
 import {PolicyViews} from "../src/policy/PolicyViews.sol";
 import {PolicyRules} from "../src/policy/PolicyRules.sol";
 import {Vm} from "forge-std/Vm.sol";
 
-/// @dev A policy as the deploy script makes one: its two fixed parts first,
-/// then the policy with each part's address and code hash. Read through
-/// `IAgentPolicy`, the whole interface at the policy's address.
+/// @dev A policy as the deploy script makes one: its three fixed parts
+/// first, then the policy with each part's address and code hash. Read
+/// through `IAgentPolicy`, the whole interface at the policy's address.
 /// @param nonceAssert The SafeNonceAssert the policy pairs Safe transactions with.
 /// @return The policy.
 function deployPolicy(address nonceAssert) returns (IAgentPolicy) {
     address install = address(new PolicyInstall());
     address views = address(new PolicyViews());
-    return IAgentPolicy(address(new AgentPolicy(nonceAssert, install, install.codehash, views, views.codehash)));
+    address records = address(new PolicyRecords());
+    return IAgentPolicy(
+        address(
+            new AgentPolicy(nonceAssert, install, install.codehash, views, views.codehash, records, records.codehash)
+        )
+    );
+}
+
+/// @dev `data` with every occurrence of `from`'s twenty bytes made `to`'s:
+/// an operation or a mandate for a second policy, whose address stands where
+/// the first's did (the differentials of `PolicyFuzz.t.sol` and
+/// `TradingFuzz.t.sol`).
+/// @param data The bytes.
+/// @param from The address to replace.
+/// @param to The address to put in its place.
+/// @return out A copy of `data`, swapped.
+function swapped(bytes memory data, address from, address to) pure returns (bytes memory out) {
+    out = bytes.concat(data);
+    bytes20 f = bytes20(from);
+    bytes20 t = bytes20(to);
+    for (uint256 i; i + 20 <= out.length; i++) {
+        bool here = true;
+        for (uint256 k; k < 20 && here; k++) {
+            here = out[i + k] == f[k];
+        }
+        if (!here) continue;
+        for (uint256 k; k < 20; k++) {
+            out[i + k] = t[k];
+        }
+        i += 19;
+    }
+}
+
+/// @dev The policy as commit `8a611f58662767b34697f1e6ab0829e7a34f6e84`
+/// (#534) builds it with `contracts/foundry.toml`, with that commit's
+/// `PolicyInstall` and `PolicyViews`, from their creation codes in
+/// `test/vectors`: the policy before its records were divided out (#251,
+/// the third step), which registered x402 authorizations and orders and
+/// reclaimed an authorization in its own code.
+/// @param nonceAssert The SafeNonceAssert the policy pairs Safe transactions with.
+/// @return The policy.
+function deployPolicyBeforeRecords(address nonceAssert) returns (IAgentPolicy) {
+    address install = _fromVector("policy-install", "");
+    address views = _fromVector("policy-views", "");
+    return IAgentPolicy(
+        _fromVector("agent-policy", abi.encode(nonceAssert, install, install.codehash, views, views.codehash))
+    );
+}
+
+/// @dev A contract created from a creation code of `test/vectors`, as #534 built it.
+function _fromVector(string memory name, bytes memory args) returns (address made) {
+    Vm vm = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
+    bytes memory creation = abi.encodePacked(
+        vm.parseBytes(
+            vm.readFile(string.concat("test/vectors/", name, "-8a611f58662767b34697f1e6ab0829e7a34f6e84-initcode.hex"))
+        ),
+        args
+    );
+    assembly {
+        made := create(0, add(creation, 0x20), mload(creation))
+    }
+    require(made.code.length != 0, "a vector did not deploy");
 }
 
 /// @dev The four counters the proofs read (`BudgetProof.t.sol`,

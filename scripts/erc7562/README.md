@@ -9,7 +9,8 @@ local run of the same test suite on 2026-12-01; traces 12 and 13 are of the
 experiment in `experimental/hybrid`, from a run of its
 `script/erc7562-trace.sh` on 2026-12-06; traces 14 and 15 are of two
 operations included on Arc testnet, each run again on 2026-12-17 on a local
-fork of the block before it.
+fork of the block before it; traces 16 and 17 are from a local run of the
+CLI's tests on 2026-12-20, with the policy in parts (#251).
 
 ## The result in two tables
 
@@ -58,6 +59,8 @@ traces in `traces/`:
 | 13 the hybrid experiment, the agent's key: an operation under a permission whose signer is `HybridSigner` over the hash-based check, beside `AgentPolicy` | stops at the P-256 precompile; passes with it allowed |
 | 14 the creation of the first account on Arc testnet, as it was included on 2026-11-27: its factory is ZeroDev's FactoryStaker, which holds no stake on that chain | refused: the factory unstaked reads its own slot `0xc971c53e8faacbe9398308973b81e1992106aec7dde936e40d53f88839fe60a4`; passes with the factory staked, which on that chain it is not |
 | 15 a new account's first operation on Arc testnet, as it was included on 2026-12-17: its factory is the FactoryStaker this project deployed and staked there | the same two verdicts; the factory was staked in the state the operation met, so the one that counts is the pass |
+| 16 an x402 registration under a token limit, whose validation runs the policy's `PolicyRecords` by DELEGATECALL (#251) | stops at the P-256 precompile; passes with it allowed |
+| 17 a CoW order's registration under a trading mandate, the same DELEGATECALL, the venue's decoder asked by STATICCALL from it | stops at the P-256 precompile; passes with it allowed |
 
 The exact messages are in `expected.json`, each trace twice: the checker as it
 is, and with the P-256 precompile allowed (below); traces 9, 14 and 15 a
@@ -92,6 +95,24 @@ one for written slots.
   runs the standard EVM on the chain's state at the end of the block
   before, not the chain's own node: Arc's own anvil (1.7.1-dev) refuses a
   JavaScript tracer.
+- **Traces 16 and 17** are the operations `x402-0007-0` and
+  `trading-0015-0` of a local run of the CI job below (the tests
+  `x402_pay_and_reclaim` and `trading_orders_under_a_mandate`,
+  `signer/crates/agent-signer/tests/anvil_cli.rs`), written with the
+  tracer set on 2026-12-20 and copied unchanged. Since
+  the third step of #251 the policy registers an x402 authorization and an
+  order in its fixed `PolicyRecords`, which validation runs by DELEGATECALL:
+  each trace shows that frame, from the policy (the fixture's
+  `0x1fCc37F0227046d939cccb04D7Fb89C1774603B4`) to the part (a name for
+  its place in the fixture, `0x000000000000000000000000000000000000CE12`),
+  with `registerX402` (`0xc46d360b`) and `registerOrder` (`0xc5e5262b`).
+  Under DELEGATECALL the slots read and written are the policy's, each the
+  account's, and the order's trace has the decoder's STATICCALL inside that
+  frame. They get the verdicts of an ordinary operation under a
+  permission. In that run 54 of the 274 operations ran the part, each by
+  DELEGATECALL from the policy: 33 for `registerX402` and 21 for
+  `registerOrder` (orders and calls through the CoW, 1inch, swap, rules
+  and Gateway decoders).
 - **Trace 11** is the operation of the test
   `an_enable_mode_install_carries_the_spent_amounts`
   (`signer/crates/agent-signer/tests/anvil_cli.rs`), written by its run with

@@ -888,10 +888,12 @@ const CONTRACTS: &[(&str, &str, bool)] = &[
     ("oneInchLimitOrderDecoder", "1inch limit order decoder", true),
     ("swapRouter02Decoder", "Uniswap swap decoder", true),
     ("safeShapes", "SafeShapes", true),
-    // the policy's two fixed parts (#251): the policy runs them by DELEGATECALL, its
-    // views through its fallback, and no account installs either
+    // the policy's three fixed parts (#251): the policy runs them by DELEGATECALL, its
+    // views and the reclaim of an x402 authorization through its fallback, and no
+    // account installs any of them
     ("policyInstall", "AgentPolicy install code", true),
     ("policyViews", "AgentPolicy view code", true),
+    ("policyRecords", "AgentPolicy records code", true),
     ("seaportBidDecoder", "Seaport bid decoder", true),
     ("gatewayIntentDecoder", "Circle Gateway intent decoder", true),
     // a decoder of rules is one per contract, each under a key of its own
