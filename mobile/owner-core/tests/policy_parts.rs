@@ -1,10 +1,8 @@
 //! The policy's fixed parts in a deployments file (#251): `policyInstall`,
-//! and `policyViews` and `policyRecords` from the redeploy that carries the
-//! division of the views and of the records on. Each is named, and kept
+//! `policyViews` and `policyRecords`. Each is named, and kept
 //! under a versioned name when a redeploy replaces it, as the policy is;
 //! none is ever a module the review reads, since the policy runs them by
-//! DELEGATECALL and an account installs the policy alone. The test
-//! networks' files do not have `policyViews` or `policyRecords` yet.
+//! DELEGATECALL and an account installs the policy alone.
 
 use alloy_primitives::{address, Address};
 use owner_core::facts::{for_chain, of_file};
@@ -41,14 +39,18 @@ fn the_policys_parts_are_named_and_never_a_module() {
     }
 }
 
-/// The deployed instances on the three test networks have no view or
-/// records code of their own until the redeploy: their files name none.
+/// The five test networks have the three parts since the redeploy of
+/// 2026-12-22, each part at one address on all of them.
 #[test]
-fn the_test_networks_name_no_view_or_records_code_before_the_redeploy() {
-    for chain in [84532, 11155111, 5042002] {
+fn the_test_networks_name_the_policys_three_parts() {
+    for chain in [84532, 11155111, 5042002, 97, 421614] {
         let f = for_chain(chain);
-        assert!(!f.names.values().any(|name| name.starts_with("AgentPolicy view code")), "{chain}");
-        assert!(!f.names.values().any(|name| name.starts_with("AgentPolicy records code")), "{chain}");
-        assert!(f.names.values().any(|name| name == "AgentPolicy install code"), "{chain}");
+        for (part, name) in [
+            (address!("33Ea6608713c08197CD604008eFBF11f6399253E"), "AgentPolicy install code"),
+            (address!("E0A2D6Dc64b9DEE5C4FE23e45Ff51ABd56c8c660"), "AgentPolicy view code"),
+            (address!("Bd9882aDC5dacF0c7B4B7aC1a19cE0fceD7dd008"), "AgentPolicy records code"),
+        ] {
+            assert_eq!(f.names[&part], name, "{chain}");
+        }
     }
 }

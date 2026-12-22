@@ -120,22 +120,32 @@ pub fn default_gas_cap_wei(chain_id: u64) -> u128 {
 }
 
 /// The current `AgentPolicy`, the same address on the five chains: built
-/// from commit `a6315cf4c74c4d297c589c1c4ceb3a4ce9e37495` and deployed on
-/// 2026-12-18 (on BNB Smart Chain testnet and Arbitrum Sepolia on
-/// 2026-12-19, from a commit that builds it the same), with every feature of
-/// the source. Beside what the instance
-/// before it had, it refuses a mandate that names a validator the account
-/// has installed, on its allow-list or as a venue's place or spender, or a
-/// module's `onInstall` or `onUninstall` on any target (#495).
-const CURRENT_POLICY: Address = address!("1fCc37F0227046d939cccb04D7Fb89C1774603B4");
+/// from commit `fd7833891db5a21163feeb7060dca434ccfb4d82` and deployed on
+/// 2026-12-22, with every feature of the source. Beside what the instance
+/// before it had, it refuses a token without a payee list beside its
+/// transfer or x402, takes a payee list for an ERC-6909 id, and holds a
+/// ceiling on the price per gas and the paymasters a mandate names (#514).
+/// Its views and its records run in parts of their own (#251).
+const CURRENT_POLICY: Address = address!("7F6a41092352164d66F0be0D0a5Da7e8df56CD17");
 
-/// The instance the current one replaced on the three chains, built from
+/// The instance the current one replaced on the five chains, built from
+/// commit `a6315cf4c74c4d297c589c1c4ceb3a4ce9e37495` and deployed on
+/// 2026-12-18 (on BNB Smart Chain testnet and Arbitrum Sepolia on
+/// 2026-12-19, from a commit that builds it the same). Beside what the
+/// instance before it had, it refuses a mandate that names a validator the
+/// account has installed, on its allow-list or as a venue's place or
+/// spender, or a module's `onInstall` or `onUninstall` on any target (#495).
+/// It answers for an ended installation's counts and totals: it stays a
+/// predecessor.
+const PREVIOUS_POLICY: Address = address!("1fCc37F0227046d939cccb04D7Fb89C1774603B4");
+
+/// The instance before that, on Base Sepolia, Sepolia and Arc testnet, built from
 /// commit `bcc8515366bd6f62193537a0f008fc70e5c269dd` and deployed on
 /// 2026-12-17. Beside what the instance before it had, it holds totals over
 /// a mandate's life (#470), and it answers for an ended installation's
 /// counts and totals, so that a rotation carries them: it stays a
 /// predecessor. It is from before the target rule of #495.
-const PREVIOUS_POLICY: Address = address!("0cE01e5dC94cCa22db64D9c846ccfb9a5F4B35Aa");
+const POLICY_OF_20261217: Address = address!("0cE01e5dC94cCa22db64D9c846ccfb9a5F4B35Aa");
 
 /// The instance before that on the three chains, built from commit
 /// `db685896acc99c6197cf970369921c4ba6c9011f` (#311) and deployed on
@@ -173,8 +183,8 @@ const WRAPPED_NATIVE: &[(u64, Address)] = &[(11155111, address!("fFf9976782d46CC
 /// instance deployed to Base Sepolia on 2026-11-20 was the first; the one of
 /// 2026-11-21 (the storage layout of issue #83) followed it there, and on
 /// Sepolia the second of 2026-11-24, then the instance of 2026-11-27, the
-/// divided policy of 2026-11-28, the instances of 2026-12-03 and of
-/// 2026-12-17, and the current one; the anvil harness runs Base Sepolia's
+/// divided policy of 2026-11-28, the instances of 2026-12-03, of 2026-12-17
+/// and of 2026-12-18, and the current one; the anvil harness runs Base Sepolia's
 /// deployed code and follows this list too.
 const PAYEE_POLICIES: &[Address] = &[
     address!("12b7E79974CC4F4181a40Aa11f9d3170018ae0E2"),
@@ -182,6 +192,7 @@ const PAYEE_POLICIES: &[Address] = &[
     POLICY_OF_20261127,
     POLICY_OF_20261128,
     POLICY_OF_20261203,
+    POLICY_OF_20261217,
     PREVIOUS_POLICY,
     CURRENT_POLICY,
 ];
@@ -189,10 +200,9 @@ const PAYEE_POLICIES: &[Address] = &[
 /// `AgentPolicy` instances that hold a budget per period and venues (issue
 /// #80), with a registration held to its period and no refund for an order:
 /// Sepolia's second instance of 2026-11-24, the instance of 2026-11-27, the
-/// divided policy of 2026-11-28, the instances of 2026-12-03 and of
-/// 2026-12-17, and the current one. The two before it on Sepolia are not
-/// listed: the one of
-/// 2026-11-21 let a registration outlive its period, and the first of
+/// divided policy of 2026-11-28, the instances of 2026-12-03, of 2026-12-17
+/// and of 2026-12-18, and the current one. The two before it on Sepolia are
+/// not listed: the one of 2026-11-21 let a registration outlive its period, and the first of
 /// 2026-11-24 refunded an order on the venue's word that it was unfilled,
 /// which a filled order's record can be made to say.
 const TRADING_POLICIES: &[Address] = &[
@@ -200,54 +210,60 @@ const TRADING_POLICIES: &[Address] = &[
     POLICY_OF_20261127,
     POLICY_OF_20261128,
     POLICY_OF_20261203,
+    POLICY_OF_20261217,
     PREVIOUS_POLICY,
     CURRENT_POLICY,
 ];
 
 /// `AgentPolicy` instances that hold limits per id of an ERC-6909 contract
-/// (issue #186): the instance of 2026-11-27 was the first, and the four
+/// (issue #186): the instance of 2026-11-27 was the first, and the five
 /// since hold them too. Without its entry here the review refuses a mandate
 /// with id limits on it.
 const ID_POLICIES: &[Address] =
-    &[POLICY_OF_20261127, POLICY_OF_20261128, POLICY_OF_20261203, PREVIOUS_POLICY, CURRENT_POLICY];
+    &[POLICY_OF_20261127, POLICY_OF_20261128, POLICY_OF_20261203, POLICY_OF_20261217, PREVIOUS_POLICY, CURRENT_POLICY];
 
 /// `AgentPolicy` instances that take shape judges, have a guardian per
 /// mandate and take the native token's ERC-20 face (#251): the divided
-/// policy of 2026-11-28 was the first, and the three since do too. The
+/// policy of 2026-11-28 was the first, and the four since do too. The
 /// review shows a face only where it is the chain's own (`NATIVE`), so the
 /// face's entry holds on every chain.
-const SHAPE_POLICIES: &[Address] = &[POLICY_OF_20261128, POLICY_OF_20261203, PREVIOUS_POLICY, CURRENT_POLICY];
-const GUARDIAN_POLICIES: &[Address] = &[POLICY_OF_20261128, POLICY_OF_20261203, PREVIOUS_POLICY, CURRENT_POLICY];
-const FACE_POLICIES: &[Address] = &[POLICY_OF_20261128, POLICY_OF_20261203, PREVIOUS_POLICY, CURRENT_POLICY];
+const SHAPE_POLICIES: &[Address] =
+    &[POLICY_OF_20261128, POLICY_OF_20261203, POLICY_OF_20261217, PREVIOUS_POLICY, CURRENT_POLICY];
+const GUARDIAN_POLICIES: &[Address] =
+    &[POLICY_OF_20261128, POLICY_OF_20261203, POLICY_OF_20261217, PREVIOUS_POLICY, CURRENT_POLICY];
+const FACE_POLICIES: &[Address] =
+    &[POLICY_OF_20261128, POLICY_OF_20261203, POLICY_OF_20261217, PREVIOUS_POLICY, CURRENT_POLICY];
 /// The instances that take the eighteen-word form and answer for an ended
 /// installation's counts (#287), each with its runtime code hash on chain,
 /// which a mandate must pin for it (#304): the instance of 2026-12-03 was the
-/// first, the one of 2026-12-17 followed it, and the current one does too.
-/// The two it follows stay here, each under its versioned key of the
-/// deployments file: a mandate still on one of them moves to the current
-/// policy by a rotation that names it as the predecessor. Each hash is the
-/// keccak hash of the code read from Base Sepolia, Sepolia and Arc testnet:
-/// the first two on 2026-12-17, the current policy's on 2026-12-18; a
-/// policy's two immutables, the `SafeNonceAssert` address and its install
-/// code's, are the same on every chain, so its code is the same on each.
+/// first, those of 2026-12-17 and of 2026-12-18 followed it, and the current
+/// one does too. The three it follows stay here, each under its versioned key
+/// of the deployments file: a mandate still on one of them moves to the
+/// current policy by a rotation that names it as the predecessor. Each hash is
+/// the keccak hash of the code read from the chains that hold it: the first
+/// two on 2026-12-17, the third on 2026-12-18, the current policy's on
+/// 2026-12-22; a policy's immutables, the addresses of the `SafeNonceAssert`
+/// and of its fixed parts, are the same on every chain, so its code is the
+/// same on each.
 const CARRY_POLICIES: &[(Address, B256)] = &[
     (POLICY_OF_20261203, b256!("0216e9659b491254189203b180883fbeb70923758f428505aa9e8fe2e4dd73db")),
-    (PREVIOUS_POLICY, b256!("d71d4d32001a03d77cadbb3884419a03584b92666f6d0ff9182114665cd584a2")),
-    (CURRENT_POLICY, b256!("d5db1d6ce1ad43fef4de69de6074a064a8f2e53c216c3f23994acde5a11a2f73")),
+    (POLICY_OF_20261217, b256!("d71d4d32001a03d77cadbb3884419a03584b92666f6d0ff9182114665cd584a2")),
+    (PREVIOUS_POLICY, b256!("d5db1d6ce1ad43fef4de69de6074a064a8f2e53c216c3f23994acde5a11a2f73")),
+    (CURRENT_POLICY, b256!("86b563c16ae26ccba9f340632a06e357a0e7e87e987950ecdbb42943146bc289")),
 ];
 /// The instances that take totals over a mandate's life, the twenty-one-word
-/// form (#470): the instance of 2026-12-17 was the first, and the current
-/// policy, which replaced it, takes them too. The instance of 2026-12-03
-/// refuses the form at install, and so does every earlier one.
-const TOTAL_POLICIES: &[Address] = &[PREVIOUS_POLICY, CURRENT_POLICY];
+/// form (#470): the instance of 2026-12-17 was the first, and the two since
+/// take them too. The instance of 2026-12-03 refuses the form at install,
+/// and so does every earlier one.
+const TOTAL_POLICIES: &[Address] = &[POLICY_OF_20261217, PREVIOUS_POLICY, CURRENT_POLICY];
 /// The instances that take a payee list for an ERC-6909 id and refuse an id
-/// without one beside its contract's transfer (#514): none yet. The next
-/// redeploy's instance is added here; until then only the local test chain's
-/// policy, this build's, takes them.
-const ID_PAYEE_POLICIES: &[Address] = &[];
+/// without one beside its contract's transfer (#514): the current policy is
+/// the first.
+const ID_PAYEE_POLICIES: &[Address] = &[CURRENT_POLICY];
 /// The instances that take the twenty-two-word form, a ceiling on the price
-/// per gas (#514): none yet, as `ID_PAYEE_POLICIES`.
-const GAS_POLICIES: &[Address] = &[];
+/// per gas, and the twenty-three-word one, the paymasters a mandate names
+/// (#514): the current policy is the first.
+const GAS_POLICIES: &[Address] = &[CURRENT_POLICY];
 
 /// The venues this build knows, each by its decoder's address and code. CoW Swap:
 /// the decoder built from `contracts/src/venues/CowSwapDecoder.sol` at
@@ -485,6 +501,20 @@ const VENUES: &[(u64, VenueKind, Address, &str, B256, Address, Address, &str, &s
         address!("2404898Ca32b6c05EB3F0f33cA6a034F69661099"),
         "Circle Gateway",
         b256!("448d9a0e21013426322fbc6f370705c15c9174e2950b92a767f32e9b45d5f457"),
+        address!("0077777d7EBA4688BDeF3E311b846F25870A19B9"),
+        address!("0077777d7EBA4688BDeF3E311b846F25870A19B9"),
+        "Circle Gateway wallet",
+        "gatewayIntentDecoder",
+    ),
+    // Sepolia's Gateway decoder, deployed with the policy of 2026-12-22 from
+    // commit `fd7833891db5a21163feeb7060dca434ccfb4d82`, at the address it has on
+    // the other chains; the wallet's Circle domain there is 0
+    (
+        11155111,
+        VenueKind::GatewayIntent,
+        address!("2404898Ca32b6c05EB3F0f33cA6a034F69661099"),
+        "Circle Gateway",
+        b256!("ed6dd477a88ebdfa69280b3bcfb3b165ff186aba1d871b5dd484c3b3ce6de75f"),
         address!("0077777d7EBA4688BDeF3E311b846F25870A19B9"),
         address!("0077777d7EBA4688BDeF3E311b846F25870A19B9"),
         "Circle Gateway wallet",
@@ -996,7 +1026,7 @@ mod tests {
     fn sepolia() {
         let f = for_chain(11155111);
         assert!(chains().contains(&11155111));
-        let policy = address!("1fCc37F0227046d939cccb04D7Fb89C1774603B4");
+        let policy = address!("7F6a41092352164d66F0be0D0a5Da7e8df56CD17");
         assert_eq!(f.names[&policy], "AgentPolicy");
         assert_eq!((&f.policy_modules, &f.payee_policy_modules, &f.trading_policy_modules), (&vec![policy], &vec![policy], &vec![policy]));
         let first = address!("5Cfa68d42e4245c9Ba71e6103D4E2D99F3E40b42");
@@ -1026,8 +1056,8 @@ mod tests {
 
         let decoder = address!("42F62bF7134F5eF6d46d4BC07d806E77D1Df641a");
         let (settlement, relayer) = (address!("9008D19f58AAbD9eD0D60971565AA8510560ab41"), address!("C92E8bdf79f0507f65a392b0ab4667716BFE0110"));
-        // CoW Swap, 1inch, Uniswap, Seaport, and rules for Aave V3's pool, CCTP's messenger, Compound's market and Uniswap's positions
-        assert_eq!(f.venues.len(), 8);
+        // CoW Swap, 1inch, Uniswap, Seaport, Circle's Gateway, and rules for Aave V3's pool, CCTP's messenger, Compound's market and Uniswap's positions
+        assert_eq!(f.venues.len(), 9);
         let v = &f.venues[&decoder];
         assert_eq!((v.name.as_str(), v.place, v.spender), ("CoW Swap", settlement, relayer));
         assert_eq!(v.code_hash, b256!("e11511d23d679dd68a71be1cfd2d6714ba3fb10e077c4db6c4bf3fe96d21e47e"));
@@ -1178,31 +1208,34 @@ mod tests {
         );
     }
 
-    /// The current policy of 2026-12-18 on the three chains: the same
-    /// address, the one module the review reads, with shape judges, a
-    /// guardian, the native face and totals over a mandate's life (#470); it
-    /// answers for an ended installation's counts, known with its code hash
-    /// (#287, #304); `SafeShapes` known with the code hash read from each
-    /// chain; the install code named and never a module. The policy of
-    /// 2026-12-17 that it replaced, and that one's install code, are named as
+    /// The current policy of 2026-12-22 on the three chains with a history:
+    /// the same address, the one module the review reads, with shape judges, a
+    /// guardian, the native face, totals over a mandate's life (#470), payee
+    /// lists per id and a ceiling on the price per gas (#514); it answers for
+    /// an ended installation's counts, known with its code hash (#287, #304);
+    /// `SafeShapes` known with the code hash read from each chain; the
+    /// policy's three parts named and never a module (#251). The policy of
+    /// 2026-12-18 that it replaced, and that one's install code, are named as
     /// superseded, and no mandate is read on it; it stays a predecessor with
     /// its own code hash, so that a rotation off it carries its counts, and
-    /// so does the policy of 2026-12-03 before it. The divided policy of
-    /// 2026-11-28 before those is no predecessor.
+    /// so do the policies of 2026-12-17 and of 2026-12-03 before it. The
+    /// divided policy of 2026-11-28 before those is no predecessor.
     #[test]
     fn the_current_policy_and_its_judge_are_known_on_the_three_chains() {
-        let policy = address!("1fCc37F0227046d939cccb04D7Fb89C1774603B4");
-        let install = address!("daf2F1FE1793A7c551F09dCe6b9731A99c90913b");
+        let policy = address!("7F6a41092352164d66F0be0D0a5Da7e8df56CD17");
+        let parts = [
+            (address!("33Ea6608713c08197CD604008eFBF11f6399253E"), "AgentPolicy install code"),
+            (address!("E0A2D6Dc64b9DEE5C4FE23e45Ff51ABd56c8c660"), "AgentPolicy view code"),
+            (address!("Bd9882aDC5dacF0c7B4B7aC1a19cE0fceD7dd008"), "AgentPolicy records code"),
+        ];
         let judge = address!("d1c99a6756b691F606a7B97AEF4f1cc8A4d700Ad");
-        let replaced = address!("0cE01e5dC94cCa22db64D9c846ccfb9a5F4B35Aa");
-        let replaced_install = address!("C2e068259b443bfE291453f6762F2e8A89a1a428");
+        let replaced = address!("1fCc37F0227046d939cccb04D7Fb89C1774603B4");
+        let replaced_install = address!("daf2F1FE1793A7c551F09dCe6b9731A99c90913b");
+        let of_20261217 = address!("0cE01e5dC94cCa22db64D9c846ccfb9a5F4B35Aa");
         let of_20261203 = address!("A093527dD217A4BA397D611F3c3F161358fEEC9c");
         let before_that = address!("B9028D3f62B18c2673e7139D7beCa63Dbd5c9cdF");
-        for (chain, replaced_name, of_20261203_name, before_that_name) in [
-            (84532, "AgentPolicy v16 (superseded)", "AgentPolicy v15 (superseded)", "AgentPolicy v14 (superseded)"),
-            (11155111, "AgentPolicy v9 (superseded)", "AgentPolicy v8 (superseded)", "AgentPolicy v7 (superseded)"),
-            (5042002, "AgentPolicy v4 (superseded)", "AgentPolicy v3 (superseded)", "AgentPolicy v2 (superseded)"),
-        ] {
+        // the versioned name of the replaced policy on each chain; those before it count down from there
+        for (chain, version) in [(84532, 17), (11155111, 10), (5042002, 5)] {
             let f = for_chain(chain);
             assert_eq!(f.names[&policy], "AgentPolicy", "{chain}");
             for list in [
@@ -1214,16 +1247,19 @@ mod tests {
                 &f.guardian_policy_modules,
                 &f.face_policy_modules,
                 &f.total_policy_modules,
+                &f.id_payee_policy_modules,
+                &f.gas_policy_modules,
             ] {
                 assert_eq!(list, &vec![policy], "{chain}");
             }
             // Each answers for an ended installation, and a mandate must pin this code for it
-            // (#287, #304): the current policy, and the two before it as predecessors
+            // (#287, #304): the current policy, and the three before it as predecessors
             assert_eq!(
                 f.carry_policy_modules,
                 BTreeMap::from([
-                    (policy, Some(b256!("d5db1d6ce1ad43fef4de69de6074a064a8f2e53c216c3f23994acde5a11a2f73"))),
-                    (replaced, Some(b256!("d71d4d32001a03d77cadbb3884419a03584b92666f6d0ff9182114665cd584a2"))),
+                    (policy, Some(b256!("86b563c16ae26ccba9f340632a06e357a0e7e87e987950ecdbb42943146bc289"))),
+                    (replaced, Some(b256!("d5db1d6ce1ad43fef4de69de6074a064a8f2e53c216c3f23994acde5a11a2f73"))),
+                    (of_20261217, Some(b256!("d71d4d32001a03d77cadbb3884419a03584b92666f6d0ff9182114665cd584a2"))),
                     (of_20261203, Some(b256!("0216e9659b491254189203b180883fbeb70923758f428505aa9e8fe2e4dd73db"))),
                 ]),
                 "{chain}"
@@ -1233,11 +1269,14 @@ mod tests {
             assert_eq!(j.code_hash, b256!("45e87025657cb7ad918ab843712b72632308a29f59c4853a0f9881b8622bef08"), "{chain}");
             assert_eq!(j.reads, SAFE_SHAPES_READS.to_vec(), "{chain}");
             assert_eq!(f.shape_judges.len(), 1, "{chain}");
-            assert_eq!(f.names[&install], "AgentPolicy install code", "{chain}");
-            assert_eq!(f.names[&replaced], replaced_name, "{chain}");
-            assert_eq!(f.names[&replaced_install], "AgentPolicy install code v3 (superseded)", "{chain}");
-            assert_eq!(f.names[&of_20261203], of_20261203_name, "{chain}");
-            assert_eq!(f.names[&before_that], before_that_name, "{chain}");
+            for (part, name) in parts {
+                assert_eq!(f.names[&part], name, "{chain}");
+                assert!(!f.policy_modules.contains(&part) && !f.carry_policy_modules.contains_key(&part), "{chain}: {name}");
+            }
+            assert_eq!(f.names[&replaced_install], "AgentPolicy install code v4 (superseded)", "{chain}");
+            for (back, instance) in [replaced, of_20261217, of_20261203, before_that].into_iter().enumerate() {
+                assert_eq!(f.names[&instance], format!("AgentPolicy v{} (superseded)", version - back), "{chain}");
+            }
             assert!(!f.carry_policy_modules.contains_key(&before_that), "{chain}");
         }
         // A superseded policy is a predecessor only with its entry in `CARRY_POLICIES`, and
@@ -1245,6 +1284,7 @@ mod tests {
         let mut file: BTreeMap<String, serde_json::Value> = serde_json::from_str(BASE_SEPOLIA).unwrap();
         file.insert("agentPolicyV15".to_string(), serde_json::json!("0x0000000000000000000000000000000000000001"));
         file.insert("agentPolicyV16".to_string(), serde_json::json!("0x0000000000000000000000000000000000000002"));
+        file.insert("agentPolicyV17".to_string(), serde_json::json!("0x0000000000000000000000000000000000000003"));
         let f = from_deployments(&serde_json::to_string(&file).unwrap(), 84532, true);
         assert_eq!(f.carry_policy_modules.keys().copied().collect::<Vec<_>>(), vec![policy]);
         let f = from_deployments(BASE_SEPOLIA, 31337, false);
@@ -1371,9 +1411,9 @@ mod tests {
             for (addr, name) in [(seaport, "Seaport bid decoder"), (market, "Seaport"), (conduit, "Seaport conduit")] {
                 assert_eq!(f.names[&addr], name, "{chain} {addr}");
             }
-            // Sepolia has two decoders of rules more, for the recipes run there; Base Sepolia
-            // has Circle's Gateway (tests/gateway.rs), which Sepolia has not
-            assert_eq!(f.venues.len(), if chain == 11155111 { 8 } else { 7 }, "{chain}");
+            // Sepolia has two decoders of rules more, for the recipes run there; both chains
+            // have Circle's Gateway (tests/gateway.rs)
+            assert_eq!(f.venues.len(), if chain == 11155111 { 9 } else { 7 }, "{chain}");
         }
         // one decoder's code is the same on both chains only where nothing in it names the chain
         let code = |chain: u64, decoder: Address| for_chain(chain).venues[&decoder].code_hash;
@@ -1456,7 +1496,7 @@ mod tests {
     #[test]
     fn base_sepolia() {
         let f = for_chain(84532);
-        let policy = address!("1fCc37F0227046d939cccb04D7Fb89C1774603B4");
+        let policy = address!("7F6a41092352164d66F0be0D0a5Da7e8df56CD17");
         let signer = address!("d88d25Ca3e042A28893781935756ee90Bc2d2769");
         assert_eq!(f.names[&policy], "AgentPolicy");
         assert_eq!((&f.policy_modules, &f.signer_modules), (&vec![policy], &vec![signer]), "the current policy and signer only, each in its slot");

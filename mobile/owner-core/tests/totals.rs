@@ -357,22 +357,24 @@ fn refused_where_the_module_does_not_take_totals() {
     shown(&open_install(totaled(&daily(), None, &Totals::default()), &older));
 }
 
-/// The policy deployed on 2026-12-18 takes totals: on the three chains the
-/// build knows it as the one module that does. The instance it replaced,
-/// of 2026-12-17, took them first; it is named as superseded, and no
-/// mandate is read on a superseded instance, so it is not among them. Nor
-/// is the instance of 2026-12-03, which is from before totals. A
+/// The policy deployed on 2026-12-22 takes totals: on the three chains the
+/// build knows it as the one module that does. The instance it replaced, of
+/// 2026-12-18, takes them too, and the one of 2026-12-17 took them first;
+/// both are named as superseded, and no mandate is read on a superseded
+/// instance, so they are not among them. Nor is the instance of 2026-12-03,
+/// which is from before totals. A
 /// development build knows the local test chain's policy, the current
 /// source, as taking them.
 #[test]
 fn the_deployed_policy_takes_totals_and_no_superseded_one_is_read_for_them() {
-    let replaced = address!("0cE01e5dC94cCa22db64D9c846ccfb9a5F4B35Aa");
+    let replaced = address!("1fCc37F0227046d939cccb04D7Fb89C1774603B4");
+    let first_with_totals = address!("0cE01e5dC94cCa22db64D9c846ccfb9a5F4B35Aa");
     let before_totals = address!("A093527dD217A4BA397D611F3c3F161358fEEC9c");
     for chain in [84532, 11155111, 5042002] {
         let f = owner_core::facts::for_chain(chain);
-        assert_eq!(f.policy_modules, vec![address!("1fCc37F0227046d939cccb04D7Fb89C1774603B4")], "{chain}");
+        assert_eq!(f.policy_modules, vec![address!("7F6a41092352164d66F0be0D0a5Da7e8df56CD17")], "{chain}");
         assert_eq!(f.total_policy_modules, f.policy_modules, "{chain}");
-        for superseded in [replaced, before_totals] {
+        for superseded in [replaced, first_with_totals, before_totals] {
             assert!(f.names[&superseded].ends_with("(superseded)"), "{chain}");
             assert!(!f.total_policy_modules.contains(&superseded), "{chain}");
         }

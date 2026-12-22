@@ -201,7 +201,7 @@ is trusted.
 The table above says what each control protects against; this list says
 whether the controls, together, leave an operation that passes them and
 drains the account. For a mandate installed on a policy with the rules of
-#514 (the source now; the test networks' instances from the next redeploy,
+#514 (the test networks' current instance,
 [`DEPLOYMENTS.md`](DEPLOYMENTS.md)), none is known: a token and a token id
 are paid to a list or to nobody, gas is held to the mandate's ceiling, and
 a paymaster is one the owner named, whose bill in a token is charged to
@@ -250,19 +250,18 @@ cost against the budget.
 so it was divided (#251), step by step, each step measured. The goal:
 one policy at one address for good, and every part that may change, or be
 switched off, outside it. This section describes the division as it
-stands in the source. The test networks run it since 2026-11-28; the instance
-they run now was deployed on 2026-12-18 from
-commit `a6315cf4c74c4d297c589c1c4ceb3a4ce9e37495`
-([`DEPLOYMENTS.md`](DEPLOYMENTS.md)). The source has gone one step further
-since, which the next redeploy carries: the policy's views, and `setGuardian`
-and `pause`, are reached through its fallback in fixed parts, and
-`PolicyInstall` is deployed on its own instead of by the policy's
-constructor. And it has gone a third: the registration of an x402
-authorization and of a venue's order runs in a fixed `PolicyRecords`,
-which validation reaches by DELEGATECALL, and so does the reclaim of an
-authorization, through the fallback. The instances on the test networks
-answer their views and register in their own code, and create their
-install code. Contract by contract: [`CONTRACTS.md`](CONTRACTS.md).
+stands in the source, which is what the test networks run: the instance
+they have now was deployed on 2026-12-22 from
+commit `fd7833891db5a21163feeb7060dca434ccfb4d82`
+([`DEPLOYMENTS.md`](DEPLOYMENTS.md)). The first instance of the division, of
+2026-11-28, had the install alone in a part of its own, created by the
+policy's constructor. The one of 2026-12-22 goes two steps further: the
+policy's views, and `setGuardian` and `pause`, are reached through its
+fallback in fixed parts, and the registration of an x402 authorization and
+of a venue's order runs in a fixed `PolicyRecords`, which validation reaches
+by DELEGATECALL, and so does the reclaim of an authorization, through the
+fallback. Each part is deployed on its own, before the policy. Contract by
+contract: [`CONTRACTS.md`](CONTRACTS.md).
 
 ### The parts and who calls them
 

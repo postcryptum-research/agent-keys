@@ -47,7 +47,7 @@ instance of 2026-12-04,
 2026-12-17, `0x0cE01e5dC94cCa22db64D9c846ccfb9a5F4B35Aa`, had the payments
 mandate for a day, and a payment under it:
 [2026-12-17](#the-policy-of-2026-12-17-on-arc-testnet). The instance
-current since 2026-12-18, `0x1fCc37F0227046d939cccb04D7Fb89C1774603B4`
+of 2026-12-18, `0x1fCc37F0227046d939cccb04D7Fb89C1774603B4`
 ([`DEPLOYMENTS.md`](DEPLOYMENTS.md)), has it since that day, as permission
 `0x61726345`, and the agent's three deliveries of CCTP's messages under
 it: [2026-12-18](#cctp-into-arc-testnet-2026-12-18).
@@ -1019,10 +1019,10 @@ policy counted the 1 USDC sold and nothing for gas, so 1.033012 USDC left
 the account in one operation under a cap of 1 USDC an operation, and only
 the owner's allowance bounds the gas
 ([`ARCHITECTURE.md`](ARCHITECTURE.md#the-policy-is-the-attack-surface)).
-[#531](https://github.com/postcryptum-research/agent-keys/pull/531), not
-merged, has the mandate name its paymasters and charges a token
-paymaster's bill to the token's cap, budget and total; it changes the
-policy's source and reaches the test networks with the next redeploy. The
+Since [#531](https://github.com/postcryptum-research/agent-keys/pull/531) a
+mandate names its paymasters, and a token paymaster's bill is charged to
+the token's cap, budget and total; the policy deployed on 2026-12-22 holds
+it, and no run under it is recorded here yet. The
 owner's operations and the account's creation were paid in ETH: the CLI
 sends only the agent's operations through a token paymaster, and an
 account that does not exist has given no allowance.

@@ -110,7 +110,7 @@ tx [`0x785332105fd8085d50e542ff9f677eba964399bbc0d71333ddd71fed03e669bb`](https:
   script was deployed on BNB Smart Chain testnet (chain 97), whose gas
   token is tBNB, and on Arbitrum Sepolia (chain 421614), from commit
   `0a6ac8815240323b35ff1c6f38591715095eb7f0`, which builds each as
-  `a6315cf4c74c4d297c589c1c4ceb3a4ce9e37495` does: the current policy at
+  `a6315cf4c74c4d297c589c1c4ceb3a4ce9e37495` does: the policy of 2026-12-18 at
   `0x1fCc37F0227046d939cccb04D7Fb89C1774603B4` on both, a swap at
   PancakeSwap's router on the first and at Uniswap's on the second, bids at
   Seaport on both and Circle's Gateway on the second. On BNB Smart Chain
@@ -126,6 +126,18 @@ tx [`0x785332105fd8085d50e542ff9f677eba964399bbc0d71333ddd71fed03e669bb`](https:
   key, and a swap at Uniswap by its agent under a mandate approved on the
   phone, the swap's gas paid in USDC through Circle's paymaster
   ([`docs/DAPPS.md`](DAPPS.md#on-a-chain-the-first-run-on-arbitrum-sepolia-2026-12-20)).
+- The policy that pays no one the owner did not name — on 2026-12-22 the
+  current `AgentPolicy` was deployed on all five test networks from commit
+  `fd7833891db5a21163feeb7060dca434ccfb4d82`, at
+  `0x7F6a41092352164d66F0be0D0a5Da7e8df56CD17` on each. It is the first
+  instance with the rules of #514: a token, or an ERC-6909 id, is paid to a
+  list of addresses or to nobody, and a mandate sets a ceiling on the price
+  per gas and names the paymasters that may sponsor it. It is also the
+  first in four contracts, 15,587 bytes in the policy itself, with its
+  install, its views and its registrations in fixed parts it calls by
+  DELEGATECALL (#251). Circle's Gateway decoder reached Sepolia in the same
+  run ([`docs/DEPLOYMENTS.md`](DEPLOYMENTS.md)). The test accounts' mandates
+  are on the instance of 2026-12-18 until their owner moves them.
 - Safes — `AgentPolicy` v3 lets the agent drive a Safe its account owns
   (Olas / Jinn service Safes) and still judges the Safe transaction's
   *inner* call, or every leg of a MultiSend batch, against the mandate
