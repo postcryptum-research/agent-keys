@@ -215,7 +215,7 @@ fn a_zero_budget_says_what_pays_for_the_gas() {
 /// no way out. The rows name the chain's own gas token.
 #[test]
 fn a_zero_budget_refuses_a_bill_in_the_native_token() {
-    let chain = Facts { native: Some(Native { symbol: "USDC".into(), token: USD }), ..facts(true) };
+    let chain = Facts { native: Some(Native { symbol: "USDC".into(), token: Some(USD) }), ..facts(true) };
     let start = "the account pays no gas for the agent and sends no USDC as value,";
     let row = |named, face| zero_row(&open_on(pdata_of(0, named, None, face, &Totals::default()), &chain), "USDC");
     let (sponsor, biller, face) = ((SPONSOR, Address::ZERO, 0), (BILLER, USD, 1_000_000), Some((USD, 6)));

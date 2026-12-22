@@ -17,7 +17,8 @@ published as `agent-keys`, through `scripts/publish-crates.sh`
 ([`docs/RELEASES.md`](../../docs/RELEASES.md)).
 
 What the phone knows by itself is in `src/facts.rs` (design §6.7): the
-canonical deployments files of Base Sepolia, Sepolia and Arc testnet
+canonical deployments files of Base Sepolia, Sepolia, Arc testnet, BNB
+Smart Chain testnet and Arbitrum Sepolia
 (`contracts/deployments/<chainId>.json`), embedded with `include_str!` and
 parsed by `build.rs` so a broken file fails the build, and a small token
 table with each token's EIP-712 domain. Features:
