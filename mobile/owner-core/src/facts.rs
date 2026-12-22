@@ -23,6 +23,17 @@ const SEPOLIA: &str = include_str!("../../../contracts/deployments/11155111.json
 /// USDC. The same commit as on the other two chains, at the same addresses.
 const ARC_TESTNET: &str = include_str!("../../../contracts/deployments/5042002.json");
 
+/// `contracts/deployments/97.json`: BNB Smart Chain testnet, whose gas token
+/// is tBNB, deployed on 2026-12-19 from commit
+/// `0a6ac8815240323b35ff1c6f38591715095eb7f0`, which builds every contract
+/// as the commit of the other three chains' current policy does: the same
+/// addresses, but the swap decoder's, made for PancakeSwap's router here.
+const BSC_TESTNET: &str = include_str!("../../../contracts/deployments/97.json");
+
+/// `contracts/deployments/421614.json`: Arbitrum Sepolia, deployed the same
+/// day from the same commit, with Circle's Gateway (domain 3).
+const ARBITRUM_SEPOLIA: &str = include_str!("../../../contracts/deployments/421614.json");
+
 /// `(chain, token, symbol, decimals, EIP-712 domain separator)`. USDC on Base
 /// Sepolia: `symbol()`, `decimals()` and `DOMAIN_SEPARATOR()` read from the
 /// chain on 2026-11-12; the domain recomputed from name "USDC", version "2".
@@ -69,15 +80,32 @@ const TOKENS: &[(u64, Address, &str, u8, B256)] = &[
         8,
         b256!("5b21e39ccfd3b6622b70bb0d9fcf3d9db5b5199a6c7491708831130adcc95250"),
     ),
+    // Arbitrum Sepolia, read on 2026-12-19: Circle's USDC, whose name is
+    // "USD Coin" (version "2"), not "USDC" as on the other chains
+    (
+        421614,
+        address!("75faf114eafb1BDbe2F0316DF893fd58CE46AA4d"),
+        "USDC",
+        6,
+        b256!("85944e1292d007732838d6eadfa67589b78ffcededbd4df60488d0af251308bb"),
+    ),
+    // BNB Smart Chain testnet, read on 2026-12-20: WBNB (name "Wrapped BNB"),
+    // which PancakeSwap's router answers as `WETH9()`, and BUSD (name
+    // "Binance USD"), which the first swap there buys with it. Neither has a
+    // signing domain (no `DOMAIN_SEPARATOR()` in its code: no x402 in it)
+    (97, address!("ae13d989daC2f0dEbFf460aC112a837C89BAa7cd"), "WBNB", 18, B256::ZERO),
+    (97, address!("eD24FC36d5Ee211Ea25A80239Fb8C4Cfd80f12Ee"), "BUSD", 18, B256::ZERO),
 ];
 
 /// A chain whose gas token is not ether: `(chain, the symbol of its native
-/// balance, the ERC-20 that moves the same balance)`. On Arc testnet the gas
-/// token is USDC: 18 decimals as a native balance (value sent, gas) and 6 as
-/// the token at `0x3600000000000000000000000000000000000000`, one balance
-/// behind both (read on 2026-11-27: a native transfer and the token's
-/// `balanceOf` moved together).
-const NATIVE: &[(u64, &str, Address)] = &[(5042002, "USDC", address!("3600000000000000000000000000000000000000"))];
+/// balance, the ERC-20 that moves the same balance, if one does)`. On Arc
+/// testnet the gas token is USDC: 18 decimals as a native balance (value
+/// sent, gas) and 6 as the token at
+/// `0x3600000000000000000000000000000000000000`, one balance behind both
+/// (read on 2026-11-27: a native transfer and the token's `balanceOf` moved
+/// together). On BNB Smart Chain testnet it is tBNB, with no ERC-20 face.
+const NATIVE: &[(u64, &str, Option<Address>)] =
+    &[(5042002, "USDC", Some(address!("3600000000000000000000000000000000000000"))), (97, "tBNB", None)];
 
 /// The most an owner's operation may cost in gas where an enrollment sets
 /// no cap of its own: 0.005 of the gas token, and 3 on Arc testnet, where
@@ -91,9 +119,11 @@ pub fn default_gas_cap_wei(chain_id: u64) -> u128 {
     }
 }
 
-/// The current `AgentPolicy`, the same address on the three chains: built
+/// The current `AgentPolicy`, the same address on the five chains: built
 /// from commit `a6315cf4c74c4d297c589c1c4ceb3a4ce9e37495` and deployed on
-/// 2026-12-18, with every feature of the source. Beside what the instance
+/// 2026-12-18 (on BNB Smart Chain testnet and Arbitrum Sepolia on
+/// 2026-12-19, from a commit that builds it the same), with every feature of
+/// the source. Beside what the instance
 /// before it had, it refuses a mandate that names a validator the account
 /// has installed, on its allow-list or as a venue's place or spender, or a
 /// module's `onInstall` or `onUninstall` on any target (#495).
@@ -460,6 +490,67 @@ const VENUES: &[(u64, VenueKind, Address, &str, B256, Address, Address, &str, &s
         "Circle Gateway wallet",
         "gatewayIntentDecoder",
     ),
+    // BNB Smart Chain testnet and Arbitrum Sepolia, deployed on 2026-12-19 from
+    // commit `0a6ac8815240323b35ff1c6f38591715095eb7f0`. Each hash is the code
+    // read from that chain that day, and each venue and spender what the
+    // decoder answers there (`venue()`, `spender()`). On 97 the swap decoder
+    // reads PancakeSwap's SmartRouter, which takes SwapRouter02's
+    // `exactInputSingle` (Uniswap lists no router there)
+    (
+        97,
+        VenueKind::SwapRouter02,
+        address!("1aa0562c7552e3B8b944f52C7F7ECa902C31416F"),
+        "PancakeSwap",
+        b256!("86412d1a877ca3f5633f7829804e7c706ac7c4af2f62b705bfda9a4047ea143b"),
+        address!("9a489505a00cE272eAa5e07Dba6491314CaE3796"),
+        address!("9a489505a00cE272eAa5e07Dba6491314CaE3796"),
+        "PancakeSwap router",
+        "swapRouter02Decoder",
+    ),
+    (
+        97,
+        VenueKind::SeaportBid,
+        address!("713165a6157a4B2952A775A9D1C9948D9a703128"),
+        "Seaport",
+        b256!("9699505bb95cadeb49de856be4e966cdbe21690b13edf5169d528b5ca04fb963"),
+        address!("0000000000000068F116a894984e2DB1123eB395"),
+        address!("1E0049783F008A0085193E00003D00cd54003c71"),
+        "Seaport conduit",
+        "seaportBidDecoder",
+    ),
+    (
+        421614,
+        VenueKind::SwapRouter02,
+        address!("EE9f07eB167602C2538E5d47091d6fE7C4fcDb52"),
+        "Uniswap",
+        b256!("68dd876aa1933de6e4e04ea5521566adfc82cd63f0307b23d9a20c0fde20fb02"),
+        address!("101F443B4d1b059569D643917553c771E1b9663E"),
+        address!("101F443B4d1b059569D643917553c771E1b9663E"),
+        "Uniswap router",
+        "swapRouter02Decoder",
+    ),
+    (
+        421614,
+        VenueKind::SeaportBid,
+        address!("713165a6157a4B2952A775A9D1C9948D9a703128"),
+        "Seaport",
+        b256!("e3ca11d676fd30c436b5e9e1aef2ce6bcc0dcbca93ba0ace2da30286d33dfed5"),
+        address!("0000000000000068F116a894984e2DB1123eB395"),
+        address!("1E0049783F008A0085193E00003D00cd54003c71"),
+        "Seaport conduit",
+        "seaportBidDecoder",
+    ),
+    (
+        421614,
+        VenueKind::GatewayIntent,
+        address!("2404898Ca32b6c05EB3F0f33cA6a034F69661099"),
+        "Circle Gateway",
+        b256!("5f80091121e6d6d26b3e567f89870ea3a509fc38ea8f4b15a9d374f9265a3484"),
+        address!("0077777d7EBA4688BDeF3E311b846F25870A19B9"),
+        address!("0077777d7EBA4688BDeF3E311b846F25870A19B9"),
+        "Circle Gateway wallet",
+        "gatewayIntentDecoder",
+    ),
 ];
 
 /// The name of a venue's own contract.
@@ -473,9 +564,23 @@ fn place_name(kind: VenueKind, venue: &str) -> String {
     }
 }
 
+/// The name of a venue's decoder, after the venue: on BNB Smart Chain
+/// testnet the swap decoder is PancakeSwap's, the kind of contract that is
+/// Uniswap's on the other chains.
+fn decoder_name(kind: VenueKind, venue: &str) -> String {
+    match kind {
+        VenueKind::CowSwap => format!("{venue} order decoder"),
+        VenueKind::OneInchLimitOrder => format!("{venue} limit order decoder"),
+        VenueKind::SwapRouter02 => format!("{venue} swap decoder"),
+        VenueKind::CallRules => format!("{venue} rules decoder"),
+        VenueKind::SeaportBid => format!("{venue} bid decoder"),
+        VenueKind::GatewayIntent => format!("{venue} intent decoder"),
+    }
+}
+
 /// The chains this build has facts for.
 pub fn chains() -> Vec<u64> {
-    let mut chains = vec![84532, 11155111, 5042002];
+    let mut chains = vec![84532, 11155111, 5042002, 97, 421614];
     if cfg!(feature = "test-chains") {
         chains.push(31337);
     }
@@ -490,12 +595,15 @@ const SAFE_SHAPES_READS: [([u8; 4], u8); 2] = [([0x6a, 0x76, 0x12, 0x02], 2), ([
 /// the judge, its code hash as read from that chain, and the deployments
 /// key that names it. `SafeShapes` from commit
 /// `0359e51a09c18f1e93902587fc8373c4350668da`, at the same address and with
-/// the same code on the three chains (it has no immutables): the hash is the
-/// keccak hash of the code read from each on 2026-11-28.
+/// the same code on the five chains (it has no immutables): the hash is the
+/// keccak hash of the code read from each, on 2026-11-28 and, on BNB Smart
+/// Chain testnet and Arbitrum Sepolia, on 2026-12-19.
 const SHAPE_JUDGES: &[(u64, Address, B256, &str)] = &[
     (84532, SAFE_SHAPES, SAFE_SHAPES_CODE_HASH, "safeShapes"),
     (11155111, SAFE_SHAPES, SAFE_SHAPES_CODE_HASH, "safeShapes"),
     (5042002, SAFE_SHAPES, SAFE_SHAPES_CODE_HASH, "safeShapes"),
+    (97, SAFE_SHAPES, SAFE_SHAPES_CODE_HASH, "safeShapes"),
+    (421614, SAFE_SHAPES, SAFE_SHAPES_CODE_HASH, "safeShapes"),
 ];
 const SAFE_SHAPES: Address = address!("d1c99a6756b691F606a7B97AEF4f1cc8A4d700Ad");
 const SAFE_SHAPES_CODE_HASH: B256 = b256!("45e87025657cb7ad918ab843712b72632308a29f59c4853a0f9881b8622bef08");
@@ -526,6 +634,8 @@ pub fn for_chain(chain_id: u64) -> Facts {
         84532 => of_file(BASE_SEPOLIA, chain_id),
         11155111 => of_file(SEPOLIA, chain_id),
         5042002 => of_file(ARC_TESTNET, chain_id),
+        97 => of_file(BSC_TESTNET, chain_id),
+        421614 => of_file(ARBITRUM_SEPOLIA, chain_id),
         // Development builds only. The CLI's anvil harness installs Base
         // Sepolia's runtime code at the same addresses
         // (agent-signer/tests/fixtures/chain-code.json), so the current
@@ -711,7 +821,9 @@ fn from_deployments(json: &str, chain_id: u64, canonical: bool) -> Facts {
             if map.get(*key).and_then(|v| v.as_str()).and_then(|s| s.parse::<Address>().ok()) != Some(*decoder) {
                 continue;
             }
-            // the venue's own contract, then who takes the tokens: one address at 1inch, whose router is both
+            // the decoder by its venue, the venue's own contract, then who takes the tokens: one
+            // address at 1inch, whose router is both
+            f.names.insert(*decoder, decoder_name(*kind, name));
             f.names.insert(*place, place_name(*kind, name));
             f.names.insert(*spender, spender_name.to_string());
             f.venues.insert(
@@ -739,7 +851,7 @@ fn from_deployments(json: &str, chain_id: u64, canonical: bool) -> Facts {
         }
         f.native =
             NATIVE.iter().find(|n| n.0 == chain_id).map(|(_, symbol, token)| Native { symbol: symbol.to_string(), token: *token });
-        // Circle's Gateway: its minter, the same address on the three test networks, and the chains
+        // Circle's Gateway: its minter, the same address on the four test networks, and the chains
         // a route may go to (Circle's table of testnet contracts, read on 2026-12-18)
         if GATEWAY_TESTNETS.contains(&chain_id) {
             f.gateway_minters.push(GATEWAY_MINTER);
@@ -752,10 +864,12 @@ fn from_deployments(json: &str, chain_id: u64, canonical: bool) -> Facts {
 
 /// The test networks Circle's Gateway runs on, its minter there, and the
 /// names of the chains by Circle's domain [Circle's table of testnet
-/// contracts and the minter's code, read on 2026-12-18].
-const GATEWAY_TESTNETS: [u64; 3] = [11155111, 84532, 5042002];
+/// contracts and the minter's code, read on 2026-12-18; on Arbitrum
+/// Sepolia the wallet's and the minter's code and `domain()` 3, read on
+/// 2026-12-19].
+const GATEWAY_TESTNETS: [u64; 4] = [11155111, 84532, 5042002, 421614];
 const GATEWAY_MINTER: Address = address!("0022222ABE238Cc2C7Bb1f21003F0a260052475B");
-const GATEWAY_DOMAINS: [(u32, &str); 3] = [(0, "Sepolia"), (6, "Base Sepolia"), (26, "Arc testnet")];
+const GATEWAY_DOMAINS: [(u32, &str); 4] = [(0, "Sepolia"), (3, "Arbitrum Sepolia"), (6, "Base Sepolia"), (26, "Arc testnet")];
 
 /// The keys of a deployments file the review names: `(key, display name,
 /// whether superseded instances follow as key + "V<n>")`. A key that is not
@@ -813,7 +927,7 @@ pub fn is_build_name(label: &str) -> bool {
         Some((base, version)) if !version.is_empty() && version.bytes().all(|b| b.is_ascii_digit() || b == b'.') => base,
         _ => label,
     };
-    let venue_names = VENUES.iter().flat_map(|v| [place_name(v.1, v.3), v.7.to_string()]);
+    let venue_names = VENUES.iter().flat_map(|v| [decoder_name(v.1, v.3), place_name(v.1, v.3), v.7.to_string()]);
     let names: Vec<String> = CONTRACTS.iter().map(|c| c.1.to_string()).chain(TOKENS.iter().map(|t| t.2.to_string())).chain(venue_names).collect();
     names.iter().any(|name| {
         let name = name.to_ascii_lowercase();
@@ -860,7 +974,7 @@ mod tests {
 
     #[test]
     fn every_key_of_the_embedded_file_is_accounted_for() {
-        for (file, chain) in [(BASE_SEPOLIA, 84532), (SEPOLIA, 11155111), (ARC_TESTNET, 5042002)] {
+        for (file, chain) in [(BASE_SEPOLIA, 84532), (SEPOLIA, 11155111), (ARC_TESTNET, 5042002), (BSC_TESTNET, 97), (ARBITRUM_SEPOLIA, 421614)] {
             let map: BTreeMap<String, serde_json::Value> = serde_json::from_str(file).unwrap();
             assert_eq!(map["chainId"].as_u64(), Some(chain));
             for (key, value) in &map {
@@ -1044,7 +1158,7 @@ mod tests {
         }
         // and the gas token: named on the screen, the same balance as the token
         assert_eq!(f.native_symbol(), "USDC");
-        assert_eq!(f.native.as_ref().map(|n| n.token), Some(usdc_at));
+        assert_eq!(f.native.as_ref().and_then(|n| n.token), Some(usdc_at));
         assert!(f.wrapped_native.is_empty());
         // a mandate's install came to 0.83 USDC there at a high fee: the default cap is 3, and 0.005 of ether elsewhere
         assert_eq!(default_gas_cap_wei(5042002), 3_000_000_000_000_000_000);
@@ -1419,12 +1533,12 @@ mod tests {
         assert!(none.names.is_empty() && none.policy_modules.is_empty() && none.sponsoring_paymasters.is_empty());
         let anvil = for_chain(31337);
         if cfg!(feature = "test-chains") {
-            assert_eq!(chains(), vec![84532, 11155111, 5042002, 31337]);
+            assert_eq!(chains(), vec![84532, 11155111, 5042002, 97, 421614, 31337]);
             assert!(anvil.demo_counter.is_some() && anvil.policy_modules.len() == 1 && anvil.signer_modules.len() == 1);
             assert!(anvil.sponsoring_paymasters.is_empty() && anvil.tokens.is_empty(), "the harness deploys those afresh");
             assert!(anvil.names.values().all(|n| !n.contains("superseded")));
         } else {
-            assert_eq!(chains(), vec![84532, 11155111, 5042002]);
+            assert_eq!(chains(), vec![84532, 11155111, 5042002, 97, 421614]);
             assert!(anvil.names.is_empty(), "a release build knows no test chain");
         }
     }

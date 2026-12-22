@@ -5,6 +5,8 @@ fn main() {
     check("../../contracts/deployments/84532.json", 84532);
     check("../../contracts/deployments/11155111.json", 11155111);
     check("../../contracts/deployments/5042002.json", 5042002);
+    check("../../contracts/deployments/97.json", 97);
+    check("../../contracts/deployments/421614.json", 421614);
 }
 
 pub fn check(path: &str, chain_id: u64) {

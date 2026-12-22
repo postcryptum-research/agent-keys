@@ -66,6 +66,16 @@ block, read from the chain on 2026-12-18 through a node the broadcast did
 not use: status 1, and the hash, the block, the gas used and the gas limit
 the broadcast recorded].
 
+On 2026-12-19 the same instance, with every other contract of the deploy
+script, was deployed on two more test networks,
+[BNB Smart Chain testnet](#bnb-smart-chain-testnet-chain-97) and
+[Arbitrum Sepolia](#arbitrum-sepolia-chain-421614), from commit
+`0a6ac8815240323b35ff1c6f38591715095eb7f0`
+([#530](https://github.com/postcryptum-research/agent-keys/pull/530)),
+which builds every contract as `a6315cf4c74c4d297c589c1c4ceb3a4ce9e37495`
+does: the policy at the same address with the same code, its transaction on
+each chain in that chain's section.
+
 It is the divided policy (#251): a fixed policy whose install runs in
 `PolicyInstall` (which the policy creates in its constructor and runs by
 DELEGATECALL), a Safe transaction read by a shape judge the mandate pins
@@ -189,7 +199,7 @@ missing from this page.
 - **The paymaster is the exception.** `WhitelistPaymaster` takes its owner as
   a constructor argument, so each sponsor's instance has its own address.
   The current instance's owner, and so the sponsor, is the wallet that
-  deployed it, `0x52370eE170c0E2767B32687166791973a0dE7966`, on both chains:
+  deployed it, `0x52370eE170c0E2767B32687166791973a0dE7966`, on every chain:
   the owner asked for no other.
 - **No metadata in the bytecode.** `bytecode_hash = "none"` and
   `cbor_metadata = false`, so comments and paths do not move an address. Each
@@ -234,7 +244,10 @@ missing from this page.
   --is-ancestor`, 2026-12-07]. The third internal audit read it on
   2026-11-28 ([`audits/audit3`](../audits/audit3/README.md)): no Critical
   and no High, and its one Medium, in the Jinn example, is fixed (#262,
-  #260). Each earlier instance is built by the commit named with it.
+  #260). Each earlier instance is built by the commit named with it. On BNB
+  Smart Chain testnet and Arbitrum Sepolia every contract was deployed on
+  2026-12-19 from `0a6ac8815240323b35ff1c6f38591715095eb7f0`, which builds
+  each as `a6315cf4c74c4d297c589c1c4ceb3a4ce9e37495` does.
 - **Earlier instances stay recorded** under versioned names (`agentPolicyV1`,
   …). A permission installed with one keeps pointing there until the owner
   rotates it, and an account whose root is an earlier validator keeps it
@@ -312,8 +325,8 @@ keeps no list of mandates, so it meets a mandate still installed on a
 withdrawn module only in an operation it is shown; `permission show` is
 where an installed mandate is read.
 
-**No module is withdrawn** on any of the three networks. [V 2026-12-18:
-none of the three files has a `withdrawn` key]
+**No module is withdrawn** on any of the five networks. [V 2026-12-19:
+none of the five files has a `withdrawn` key]
 
 ## Base Sepolia (chain 84532)
 
@@ -1076,3 +1089,339 @@ not have.
 - **The account is a demonstration account.** Its keys are software keys,
   which only a test build of the CLI takes (`insecure-software-keys`); no
   hardware key signed for it.
+
+## BNB Smart Chain testnet (chain 97)
+
+A chain whose gas token is tBNB, the test network's BNB: value sent and gas
+are counted in it as they are in ether elsewhere, and it has no ERC-20
+face. The phone names native amounts in tBNB on this chain (core 0.3.20 and
+later), and amounts of WBNB `0xae13d989daC2f0dEbFf460aC112a837C89BAa7cd`
+and BUSD `0xeD24FC36d5Ee211Ea25A80239Fb8C4Cfd80f12Ee` in those tokens, with
+the 18 decimals each answered on 2026-12-20 (core 0.3.21 and later; before,
+their addresses and raw units). The tables are written from
+`contracts/deployments/97.json`.
+
+**First run.** On 2026-12-20 the first account here,
+[`0xB6fB5D2C5645b01192C6B4FF9b7c9173c5D581AE`](https://testnet.bscscan.com/address/0xB6fB5D2C5645b01192C6B4FF9b7c9173c5D581AE),
+was created by its agent's first operation through
+[this project's staker](#this-projects-staker-on-bnb-smart-chain-testnet-staked),
+its root went to a phone's owner key (the Android owner app 0.4.18, core
+0.3.20), and its agent sold 0.001 WBNB for 10.345685218800598081 BUSD at
+PancakeSwap's SmartRouter through the swap decoder below, under a mandate
+the owner approved on the phone:
+[`0xcbca26e0e2e2404b02d7c3128559972bdd7ec924e9caf8d6c45dd81cc701faf2`](https://testnet.bscscan.com/tx/0xcbca26e0e2e2404b02d7c3128559972bdd7ec924e9caf8d6c45dd81cc701faf2).
+Every step, what each of its two mandates allows, and what the run found
+are in
+[`DAPPS.md`](DAPPS.md#on-a-chain-the-first-run-on-bnb-smart-chain-testnet-2026-12-20).
+
+### This project's contracts
+
+| Contract | Address | What it is |
+|---|---|---|
+| `P256Validator` | [`0x9b6f7A83e10F3360af6B34F672c0AC5295f72d63`](https://testnet.bscscan.com/address/0x9b6f7A83e10F3360af6B34F672c0AC5295f72d63) | the owner key: the account's root validator |
+| `P256RecoveryValidator` | [`0xb7a06e6c7B5cC9852578EF89f38d161C31218047`](https://testnet.bscscan.com/address/0xb7a06e6c7B5cC9852578EF89f38d161C31218047) | the cold recovery key, granted only `changeRootValidator` |
+| `P256Signer` | [`0xd88d25Ca3e042A28893781935756ee90Bc2d2769`](https://testnet.bscscan.com/address/0xd88d25Ca3e042A28893781935756ee90Bc2d2769) | the agent key, as one Kernel permission |
+| `AgentPolicy` | [`0x1fCc37F0227046d939cccb04D7Fb89C1774603B4`](https://testnet.bscscan.com/address/0x1fCc37F0227046d939cccb04D7Fb89C1774603B4) | the agent's mandate, the instance current on the other three chains, with every feature it has there |
+| `PolicyInstall` | [`0xdaf2F1FE1793A7c551F09dCe6b9731A99c90913b`](https://testnet.bscscan.com/address/0xdaf2F1FE1793A7c551F09dCe6b9731A99c90913b) | the policy's install code: the policy creates it in its constructor and runs it by DELEGATECALL; nobody calls it |
+| `SafeShapes` | [`0xd1c99a6756b691F606a7B97AEF4f1cc8A4d700Ad`](https://testnet.bscscan.com/address/0xd1c99a6756b691F606a7B97AEF4f1cc8A4d700Ad) | the shape judge for Safes; a mandate pins it by address and code hash |
+| `SwapRouter02Decoder` | [`0x1aa0562c7552e3B8b944f52C7F7ECa902C31416F`](https://testnet.bscscan.com/address/0x1aa0562c7552e3B8b944f52C7F7ECa902C31416F) | judges a swap at PancakeSwap's SmartRouter, which takes SwapRouter02's `exactInputSingle` and which the account calls itself |
+| `SeaportBidDecoder` | [`0x713165a6157a4B2952A775A9D1C9948D9a703128`](https://testnet.bscscan.com/address/0x713165a6157a4B2952A775A9D1C9948D9a703128) | reads a bid for an NFT at Seaport for the policy; no tool of ours builds a bid ([#322](https://github.com/postcryptum-research/agent-keys/issues/322)) |
+| `SafeNonceAssert` | [`0x29f600cBcdC5221a63bD5c88F4a75E20c5CBe219`](https://testnet.bscscan.com/address/0x29f600cBcdC5221a63bD5c88F4a75E20c5CBe219) | the replay guard of an agent's Safe transaction |
+| `WhitelistPaymaster` | [`0x657792557C1D40f2Da031FD7aB277078D2c0a4cb`](https://testnet.bscscan.com/address/0x657792557C1D40f2Da031FD7aB277078D2c0a4cb) | a gas sponsor with a budget per account; owner [`0x52370eE170c0E2767B32687166791973a0dE7966`](https://testnet.bscscan.com/address/0x52370eE170c0E2767B32687166791973a0dE7966) |
+| `DemoCounter` | [`0x29da894F3E456CAC92b3EC76710524E74411E99f`](https://testnet.bscscan.com/address/0x29da894F3E456CAC92b3EC76710524E74411E99f) | a demo target, with no rights over anything |
+
+As commit `0a6ac8815240323b35ff1c6f38591715095eb7f0` builds them, every contract at `VERSION` 0.1.0,
+deployed on 2026-12-19 with `contracts/script/Deploy.s.sol` by
+`0x52370eE170c0E2767B32687166791973a0dE7966`, each through the CREATE2 deployer. That commit
+([#530](https://github.com/postcryptum-research/agent-keys/pull/530)) names
+this chain's router and staker in the deploy script and changes no
+contract source: it builds every contract as `a6315cf4c74c4d297c589c1c4ceb3a4ce9e37495`,
+the commit of the current `AgentPolicy` on the other three chains, does [V
+`scripts/source-record.sh a6315cf4c74c4d297c589c1c4ceb3a4ce9e37495` on
+2026-12-19: no contract's bytecode differs]. So every contract is at the
+address and with the code it has on Base Sepolia, but the two decoders that
+read this chain's venues: the bid decoder is at Base Sepolia's address with
+Seaport's domain separator of this chain in its code, and the swap decoder,
+created with this chain's router, has an address of its own. [This project's staker](#this-projects-staker-on-bnb-smart-chain-testnet-staked)
+was deployed and staked just before, from the same commit.
+
+| Contract | Transaction | Block | Time (UTC) | Gas used (limit) |
+|---|---|---|---|---|
+| `P256Validator` | [`0x78c403e5f28e4b7019018c59026a7b51ebe1b245d69eb97deceb14fd75838eac`](https://testnet.bscscan.com/tx/0x78c403e5f28e4b7019018c59026a7b51ebe1b245d69eb97deceb14fd75838eac) | 149445808 | 2026-12-19 20:03:34 | 491,672 (652,355) |
+| `P256RecoveryValidator` | [`0xf806c2bea4b00f6b0de68ba051b3742aa68a9a1222b752bfc29e234348c89d8c`](https://testnet.bscscan.com/tx/0xf806c2bea4b00f6b0de68ba051b3742aa68a9a1222b752bfc29e234348c89d8c) | 149445813 | 2026-12-19 20:03:36 | 484,535 (642,930) |
+| `P256Signer` | [`0x0fff95628e7f04806ba85abf9114066e60f436db1e6711a8563a390f17dd240c`](https://testnet.bscscan.com/tx/0x0fff95628e7f04806ba85abf9114066e60f436db1e6711a8563a390f17dd240c) | 149445818 | 2026-12-19 20:03:38 | 572,081 (758,547) |
+| `SafeNonceAssert` | [`0x8b3c1172525d19ce56ca6db5809972219afed2896a7034b67efd487309fee5c0`](https://testnet.bscscan.com/tx/0x8b3c1172525d19ce56ca6db5809972219afed2896a7034b67efd487309fee5c0) | 149445823 | 2026-12-19 20:03:41 | 146,508 (193,489) |
+| `SafeShapes` | [`0xe2d1cdecde65656aeb4b2b5db4f70ac14164be009d785e4ab797777f07a92db1`](https://testnet.bscscan.com/tx/0xe2d1cdecde65656aeb4b2b5db4f70ac14164be009d785e4ab797777f07a92db1) | 149445827 | 2026-12-19 20:03:42 | 669,582 (887,309) |
+| `AgentPolicy` and `PolicyInstall` | [`0x6b7cf9ad297ca7c4ef3234962c81a613bb41b66ee843bd3a9858930e32851cf7`](https://testnet.bscscan.com/tx/0x6b7cf9ad297ca7c4ef3234962c81a613bb41b66ee843bd3a9858930e32851cf7) | 149445833 | 2026-12-19 20:03:45 | 8,865,187 (11,710,712) |
+| `DemoCounter` | [`0xcbc4dcc71bf5cbfbd4d80b6b8440ce4a332da43aa5a545c8dd1d35aa9371e0df`](https://testnet.bscscan.com/tx/0xcbc4dcc71bf5cbfbd4d80b6b8440ce4a332da43aa5a545c8dd1d35aa9371e0df) | 149445838 | 2026-12-19 20:03:47 | 130,638 (171,260) |
+| `WhitelistPaymaster` | [`0xce0b0d335c1b809d80d319aaa3c8737a8922f78da105919a9c5ab85677a5348f`](https://testnet.bscscan.com/tx/0xce0b0d335c1b809d80d319aaa3c8737a8922f78da105919a9c5ab85677a5348f) | 149445843 | 2026-12-19 20:03:50 | 745,575 (987,669) |
+| `SwapRouter02Decoder` | [`0x2be4a2c23bbb88c210d8e70e0f1211462c2d128f658e1a18cda3987e06f198e6`](https://testnet.bscscan.com/tx/0x2be4a2c23bbb88c210d8e70e0f1211462c2d128f658e1a18cda3987e06f198e6) | 149445848 | 2026-12-19 20:03:52 | 738,547 (978,387) |
+| `SeaportBidDecoder` | [`0xae9b8918604035a9286dc40190d12c7875ef9476c8d655c0289dd00a98d3efd2`](https://testnet.bscscan.com/tx/0xae9b8918604035a9286dc40190d12c7875ef9476c8d655c0289dd00a98d3efd2) | 149445851 | 2026-12-19 20:03:53 | 1,472,159 (1,947,221) |
+
+[V] **Read back** from the chain on 2026-12-19, after 20:20 UTC, through two
+nodes, `https://bsc-testnet-rpc.publicnode.com` and
+`https://data-seed-prebsc-1-s1.bnbchain.org:8545`, which answered alike.
+Each transaction's receipt is successful, sent by the gas wallet to the
+CREATE2 deployer, in the block, at the time and with the gas the table
+gives, under the limit the script took from the chain's estimate. Each
+contract's code is that of the build of `0a6ac8815240323b35ff1c6f38591715095eb7f0`
+(`forge build`, `deployedBytecode`) byte for byte outside its immutable
+slots, and each answers `VERSION()` with 0.1.0. The nine at Base Sepolia's
+addresses have the code hash each has there (read there the same day):
+`AgentPolicy` 22,858
+bytes with
+`0xd5db1d6ce1ad43fef4de69de6074a064a8f2e53c216c3f23994acde5a11a2f73`,
+`PolicyInstall` 17,628 bytes with
+`0xebe861d243cb28b93e777f068b2fc0d9538e46f2fd453b237f3fecdb0047fad2`, and
+`SafeShapes` 2,844 bytes with
+`0x45e87025657cb7ad918ab843712b72632308a29f59c4853a0f9881b8622bef08`, the
+hashes the phone's build names. The policy answers `NONCE_ASSERT()` with
+`SafeNonceAssert` and `INSTALL()` with `PolicyInstall`; the paymaster
+answers `entryPoint()` with the EntryPoint and `owner()` with the gas
+wallet. The two decoders:
+
+| Decoder | Code | What it answers |
+|---|---|---|
+| `SwapRouter02Decoder` | 3,139 bytes, `0x86412d1a877ca3f5633f7829804e7c706ac7c4af2f62b705bfda9a4047ea143b` | `venue()` and `spender()`: PancakeSwap's SmartRouter `0x9a489505a00cE272eAa5e07Dba6491314CaE3796` |
+| `SeaportBidDecoder` | 6,215 bytes, `0x9699505bb95cadeb49de856be4e966cdbe21690b13edf5169d528b5ca04fb963` | `venue()` Seaport 1.6; `spender()` OpenSea's conduit; `conduitKey()` `0x0000007b02230091a7ed01230072f7006a004d60a8d4e71d599b8104250f0000`; `domainSeparator()` Seaport's on this chain, `0x612964bfbb7d39d8e093e179eb2346d297482288f7befc24551eb8464f05dd50` (its `information()`) |
+
+Each hash is the one a rehearsal of the same deployment on a fork of this
+chain had that day and the one the phone's build names from core 0.3.20 on.
+No source was submitted to the explorer with these contracts, and whether
+it shows one was not checked. The P-256 precompile answers RIP-7212's test
+vector at `0x0000000000000000000000000000000000000100` [V `eth_call`
+through both nodes].
+
+**PancakeSwap's router in place of Uniswap's.** Uniswap lists no router on
+this chain, so the swap decoder is built for PancakeSwap's SmartRouter,
+which takes SwapRouter02's `exactInputSingle`, with its struct and its
+selector `0x04e45aaf`, pays the pool from its caller, reads the recipients
+1 and 2 as the caller and the router and 0 as its own balance, and requires
+the least bought; its other functions take tokens from the caller or the
+router only [V the router's verified source on the explorer, read for
+#530 on 2026-12-19]. On a fork of this chain the decoder's own call sold
+exactly the amount, paid the quote to the account and left no allowance,
+and a least bought above the quote reverted [V the same, a run of
+2026-12-19]. The router answers `WETH9()` with WBNB
+`0xae13d989daC2f0dEbFf460aC112a837C89BAa7cd` and `factory()` with
+`0x0BFbCF9fa4f9C56B0F40a671Ad40E0805A091865` [V read 2026-12-19]. Its other
+functions, multi-hop paths among them, were not run.
+
+**What this chain lacks.** [V code read through both nodes on 2026-12-19]
+CoW's settlement `0x9008D19f58AAbD9eD0D60971565AA8510560ab41` and 1inch's
+router `0x111111125421cA6dc452d289314280a0f8842A65` have no code here, so
+the deploy script deployed no decoder for them. Circle's Gateway wallet
+`0x0077777d7EBA4688BDeF3E311b846F25870A19B9`, Gateway's minter
+`0x0022222ABE238Cc2C7Bb1f21003F0a260052475B` and Circle's paymaster
+`0x31BE08D380A21fc740883c0BC434FcFc88740b58` have no code here either, and
+the phone's build knows no USDC of Circle's on this chain. CCTP's
+`TokenMessengerV2` `0x8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA` is here,
+its transmitter's `localDomain()` 17, and no decoder of ours speaks for it.
+No decoder is deployed here for Uniswap's router (above) or for an Aave V3
+pool [I: Aave lists no V3 market on this chain; not read here].
+
+### Earlier instances, still recorded
+
+None: this chain's file is new.
+
+### Contracts of others that the account uses
+
+| Contract | Address |
+|---|---|
+| EntryPoint v0.7 | [`0x0000000071727De22E5E9d8BAf0edAc6f37da032`](https://testnet.bscscan.com/address/0x0000000071727De22E5E9d8BAf0edAc6f37da032) |
+| Kernel v3.3 | [`0xd6CEDDe84be40893d153Be9d467CD6aD37875b28`](https://testnet.bscscan.com/address/0xd6CEDDe84be40893d153Be9d467CD6aD37875b28) |
+| Kernel's factory | [`0x2577507b78c2008Ff367261CB6285d44ba5eF2E9`](https://testnet.bscscan.com/address/0x2577507b78c2008Ff367261CB6285d44ba5eF2E9) |
+| [This project's staker](#this-projects-staker-on-bnb-smart-chain-testnet-staked) in front of it, `kernelFactoryStaker` in the file | [`0x59BFDaFF5Ee421a89a03fc2Ffa8A227c47f54710`](https://testnet.bscscan.com/address/0x59BFDaFF5Ee421a89a03fc2Ffa8A227c47f54710) |
+| The factory ZeroDev put in front of it, not staked here and not in the file | [`0xd703aaE79538628d27099B8c4f621bE4CCd142d5`](https://testnet.bscscan.com/address/0xd703aaE79538628d27099B8c4f621bE4CCd142d5) |
+| PancakeSwap's SmartRouter: the venue and the spender of the swap decoder | [`0x9a489505a00cE272eAa5e07Dba6491314CaE3796`](https://testnet.bscscan.com/address/0x9a489505a00cE272eAa5e07Dba6491314CaE3796) |
+| Seaport 1.6: the venue of a bid | [`0x0000000000000068F116a894984e2DB1123eB395`](https://testnet.bscscan.com/address/0x0000000000000068F116a894984e2DB1123eB395) |
+| The conduit a bid's tokens are taken by (OpenSea's) | [`0x1E0049783F008A0085193E00003D00cd54003c71`](https://testnet.bscscan.com/address/0x1E0049783F008A0085193E00003D00cd54003c71) |
+
+[V, read through both nodes on 2026-12-19] The EntryPoint, Kernel and its
+factory have code here. ZeroDev's staker approves Kernel's factory and holds
+**no stake** at the EntryPoint (`getDepositInfo` answers
+`(0, false, 0, 0, 0)`); only its owner,
+`0x9775137314fE595c943712B0b336327dfa80aE8A` (`owner()`), can stake it, as
+on Arc testnet. Each venue and spender is what its decoder answers.
+
+### This project's staker on BNB Smart Chain testnet, staked
+
+The instance of Kernel's `FactoryStaker` that stands in front of Kernel's
+factory on Arc testnet stands here too, at the same address and with the
+same code:
+[`0x59BFDaFF5Ee421a89a03fc2Ffa8A227c47f54710`](https://testnet.bscscan.com/address/0x59BFDaFF5Ee421a89a03fc2Ffa8A227c47f54710).
+It is the source in `contracts/lib/kernel` (tag v3.3, commit
+`cd697c7e21715d015e0643af22310a99aa17433b`), built with this repository's
+compiler settings at `0a6ac8815240323b35ff1c6f38591715095eb7f0` and deployed with
+`contracts/script/DeployFactoryStaker.s.sol` through the CREATE2 deployer
+with salt 0. Its creation code ends with its owner, the gas wallet that
+sent it, so the address is that owner's on every chain. It approves
+Kernel's factory and holds 0.1 tBNB (100000000000000000 wei) of stake at the
+EntryPoint, with an unstake delay of 86400 s. The deployments file names it
+as `kernelFactoryStaker`, and `contracts/script/Deploy.s.sol` writes it for
+this chain [V `contracts/test/DeploymentsRecord.t.sol`,
+`test_eachFileNamesTheStakerTheScriptWrites`].
+
+| Step | Transaction | Block | Time (UTC) | Gas used (limit) |
+|---|---|---|---|---|
+| The deployment | [`0x0edda60d037b9dfb2ce07b99104baea6e91e488c949cca1b1d819911fc2371fb`](https://testnet.bscscan.com/tx/0x0edda60d037b9dfb2ce07b99104baea6e91e488c949cca1b1d819911fc2371fb) | 149445661 | 2026-12-19 20:02:27 | 472,337 (626,821) |
+| `approveFactory` for Kernel's factory | [`0xee0678a1b723183f97375cc09fbeb10dd235a407dea50730b9b25520dbeffdad`](https://testnet.bscscan.com/tx/0xee0678a1b723183f97375cc09fbeb10dd235a407dea50730b9b25520dbeffdad) | 149445667 | 2026-12-19 20:02:30 | 46,339 (67,770) |
+| `stake` with 0.1 tBNB and the delay | [`0x16808cd2685448afa57ffbc4dfdf3bfd7185bd86a8bd4d6ccfdc1a8f86e91882`](https://testnet.bscscan.com/tx/0x16808cd2685448afa57ffbc4dfdf3bfd7185bd86a8bd4d6ccfdc1a8f86e91882) | 149445672 | 2026-12-19 20:02:32 | 60,823 (84,011) |
+
+[V read through both nodes on 2026-12-19: each receipt is successful and
+from the gas wallet, the first to the CREATE2 deployer and the other two to
+the staker, the third with a value of 100000000000000000 wei; the code at
+the address is 1,811 bytes with the keccak hash
+`0x0e5c954ec62f0109b0c4500c890b8c9fa3756f0d9fe0a17c8f78001dd9c583c7`, the
+build's and Arc testnet's; `owner()` answers the gas wallet; `approved`
+answers true for Kernel's factory; and the EntryPoint's `getDepositInfo`
+answers no deposit, staked, 100000000000000000 wei, 86400 s and no
+withdrawal pending.]
+
+What its owner can do, and what the stake does not show, is as on Arc
+testnet: the stake is 0.1 tBNB, which a bundler's rule checker counts as
+staked and which is below what ERC-7562 recommends
+([above](#a-staker-of-this-projects-own-staked)).
+
+**What this does not show.** No bundler was asked to accept a first
+operation that names this staker. The first account here was created
+through it on 2026-12-20 by the CLI's own `handleOps` from the gas wallet,
+which asks for no stake
+([the first run](#bnb-smart-chain-testnet-chain-97)).
+
+## Arbitrum Sepolia (chain 421614)
+
+A rollup on Sepolia whose gas token is ether. The tables are written from
+`contracts/deployments/421614.json`.
+
+**First run.** On 2026-12-20 the first account here,
+[`0x7aB9A3CCB9DA40483454f1E38e1454A618715dA0`](https://sepolia.arbiscan.io/address/0x7aB9A3CCB9DA40483454f1E38e1454A618715dA0),
+was created by its agent's first operation through ZeroDev's staker
+(below), its root went to a phone's owner key (the Android owner app
+0.4.18, core 0.3.20), and its agent sold 1 USDC for 0.000198823838702024
+WETH at Uniswap's SwapRouter02 through the swap decoder below, under a
+mandate the owner approved on the phone, the swap's gas paid in USDC
+through Circle's paymaster:
+[`0x97a25cec9c345c38dd7f7e37105c0fdb1f1aa7dde74ddd5c36d3148f22c81809`](https://sepolia.arbiscan.io/tx/0x97a25cec9c345c38dd7f7e37105c0fdb1f1aa7dde74ddd5c36d3148f22c81809).
+Every step, what each of its two mandates allows, and what the run found
+are in
+[`DAPPS.md`](DAPPS.md#on-a-chain-the-first-run-on-arbitrum-sepolia-2026-12-20).
+
+### This project's contracts
+
+| Contract | Address | What it is |
+|---|---|---|
+| `P256Validator` | [`0x9b6f7A83e10F3360af6B34F672c0AC5295f72d63`](https://sepolia.arbiscan.io/address/0x9b6f7A83e10F3360af6B34F672c0AC5295f72d63) | the owner key: the account's root validator |
+| `P256RecoveryValidator` | [`0xb7a06e6c7B5cC9852578EF89f38d161C31218047`](https://sepolia.arbiscan.io/address/0xb7a06e6c7B5cC9852578EF89f38d161C31218047) | the cold recovery key, granted only `changeRootValidator` |
+| `P256Signer` | [`0xd88d25Ca3e042A28893781935756ee90Bc2d2769`](https://sepolia.arbiscan.io/address/0xd88d25Ca3e042A28893781935756ee90Bc2d2769) | the agent key, as one Kernel permission |
+| `AgentPolicy` | [`0x1fCc37F0227046d939cccb04D7Fb89C1774603B4`](https://sepolia.arbiscan.io/address/0x1fCc37F0227046d939cccb04D7Fb89C1774603B4) | the agent's mandate, the instance current on the other three chains, with every feature it has there |
+| `PolicyInstall` | [`0xdaf2F1FE1793A7c551F09dCe6b9731A99c90913b`](https://sepolia.arbiscan.io/address/0xdaf2F1FE1793A7c551F09dCe6b9731A99c90913b) | the policy's install code: the policy creates it in its constructor and runs it by DELEGATECALL; nobody calls it |
+| `SafeShapes` | [`0xd1c99a6756b691F606a7B97AEF4f1cc8A4d700Ad`](https://sepolia.arbiscan.io/address/0xd1c99a6756b691F606a7B97AEF4f1cc8A4d700Ad) | the shape judge for Safes; a mandate pins it by address and code hash |
+| `SwapRouter02Decoder` | [`0xEE9f07eB167602C2538E5d47091d6fE7C4fcDb52`](https://sepolia.arbiscan.io/address/0xEE9f07eB167602C2538E5d47091d6fE7C4fcDb52) | judges a swap at Uniswap's SwapRouter02, which the account makes itself |
+| `SeaportBidDecoder` | [`0x713165a6157a4B2952A775A9D1C9948D9a703128`](https://sepolia.arbiscan.io/address/0x713165a6157a4B2952A775A9D1C9948D9a703128) | reads a bid for an NFT at Seaport for the policy; no tool of ours builds a bid ([#322](https://github.com/postcryptum-research/agent-keys/issues/322)) |
+| `GatewayIntentDecoder` | [`0x2404898Ca32b6c05EB3F0f33cA6a034F69661099`](https://sepolia.arbiscan.io/address/0x2404898Ca32b6c05EB3F0f33cA6a034F69661099) | judges a transfer at Circle's Gateway (a burn intent of the account) and a deposit into its wallet for the policy (`gatewayIntentDecoder` in the file); the phone shows its mandates on this chain from core 0.3.20 on |
+| `SafeNonceAssert` | [`0x29f600cBcdC5221a63bD5c88F4a75E20c5CBe219`](https://sepolia.arbiscan.io/address/0x29f600cBcdC5221a63bD5c88F4a75E20c5CBe219) | the replay guard of an agent's Safe transaction |
+| `WhitelistPaymaster` | [`0x657792557C1D40f2Da031FD7aB277078D2c0a4cb`](https://sepolia.arbiscan.io/address/0x657792557C1D40f2Da031FD7aB277078D2c0a4cb) | a gas sponsor with a budget per account; owner [`0x52370eE170c0E2767B32687166791973a0dE7966`](https://sepolia.arbiscan.io/address/0x52370eE170c0E2767B32687166791973a0dE7966) |
+| `DemoCounter` | [`0x29da894F3E456CAC92b3EC76710524E74411E99f`](https://sepolia.arbiscan.io/address/0x29da894F3E456CAC92b3EC76710524E74411E99f) | a demo target, with no rights over anything |
+
+As commit `0a6ac8815240323b35ff1c6f38591715095eb7f0` builds them, every contract at `VERSION` 0.1.0,
+deployed on 2026-12-19 with `contracts/script/Deploy.s.sol` by
+`0x52370eE170c0E2767B32687166791973a0dE7966`, each through the CREATE2 deployer: the
+commit and the script of [BNB Smart Chain testnet](#bnb-smart-chain-testnet-chain-97),
+which name Uniswap's SwapRouter02 and Circle's Gateway wallet on this
+chain. Every contract is at the address and with the code it has on Base
+Sepolia, but the three decoders: the bid decoder and the Gateway decoder
+are at Base Sepolia's addresses with Seaport's domain separator and
+Circle's domain of this chain in their code, and the swap decoder, created
+with this chain's router, has an address of its own.
+
+| Contract | Transaction | Block | Time (UTC) | Gas used (limit) |
+|---|---|---|---|---|
+| `P256Validator` | [`0x64846001b8ad4634ed5a975845346e480220e46dfef3034bbb995c97722e9c0d`](https://sepolia.arbiscan.io/tx/0x64846001b8ad4634ed5a975845346e480220e46dfef3034bbb995c97722e9c0d) | 339123553 | 2026-12-19 20:06:09 | 491,672 (652,355) |
+| `P256RecoveryValidator` | [`0xbde35d659df95b809fccf2c278f1fbc8b6fb7bafd275abb742d80f4f5cd6ff30`](https://sepolia.arbiscan.io/tx/0xbde35d659df95b809fccf2c278f1fbc8b6fb7bafd275abb742d80f4f5cd6ff30) | 339123562 | 2026-12-19 20:06:12 | 484,535 (642,930) |
+| `P256Signer` | [`0xeaa0a84979ca48467e5c66ca234f4f2ad8748e9abc04818ba0fc7d6fb3d18884`](https://sepolia.arbiscan.io/tx/0xeaa0a84979ca48467e5c66ca234f4f2ad8748e9abc04818ba0fc7d6fb3d18884) | 339123572 | 2026-12-19 20:06:14 | 572,081 (758,547) |
+| `SafeNonceAssert` | [`0x7b3bc3604b8bc31097802a1110bc9f26051d206af8bad8c04743454d13d19340`](https://sepolia.arbiscan.io/tx/0x7b3bc3604b8bc31097802a1110bc9f26051d206af8bad8c04743454d13d19340) | 339123580 | 2026-12-19 20:06:17 | 146,508 (193,489) |
+| `SafeShapes` | [`0x2f3d4af47ac2083a7fcbedc4cf97991844913e27dd4efb1807ace624da3fb2b5`](https://sepolia.arbiscan.io/tx/0x2f3d4af47ac2083a7fcbedc4cf97991844913e27dd4efb1807ace624da3fb2b5) | 339123589 | 2026-12-19 20:06:20 | 669,582 (887,309) |
+| `AgentPolicy` and `PolicyInstall` | [`0x95c3d3471941fbbe0a9bf4d0a6020e54675f39857a6a8d01843f2ac04e0662ed`](https://sepolia.arbiscan.io/tx/0x95c3d3471941fbbe0a9bf4d0a6020e54675f39857a6a8d01843f2ac04e0662ed) | 339123597 | 2026-12-19 20:06:23 | 8,865,187 (11,710,712) |
+| `DemoCounter` | [`0x168c54351d2bc05bb837965be8f37609e4dc1350e87a70444fad4038c06a4164`](https://sepolia.arbiscan.io/tx/0x168c54351d2bc05bb837965be8f37609e4dc1350e87a70444fad4038c06a4164) | 339123607 | 2026-12-19 20:06:26 | 130,638 (171,260) |
+| `WhitelistPaymaster` | [`0x39e2161b47b0ce279f7115131b6e2825597264d1947c06e12b855a1b9f0344d2`](https://sepolia.arbiscan.io/tx/0x39e2161b47b0ce279f7115131b6e2825597264d1947c06e12b855a1b9f0344d2) | 339123616 | 2026-12-19 20:06:28 | 745,575 (987,669) |
+| `SwapRouter02Decoder` | [`0xdbdfa329b336ccd238285f49759813891c06190c5607b1869412de6694804e73`](https://sepolia.arbiscan.io/tx/0xdbdfa329b336ccd238285f49759813891c06190c5607b1869412de6694804e73) | 339123624 | 2026-12-19 20:06:31 | 738,547 (978,387) |
+| `SeaportBidDecoder` | [`0xa9197b2fcf95ae1276a09b34d11351e4aabcf9b57e8cd43daf4c89001d24c47c`](https://sepolia.arbiscan.io/tx/0xa9197b2fcf95ae1276a09b34d11351e4aabcf9b57e8cd43daf4c89001d24c47c) | 339123632 | 2026-12-19 20:06:34 | 1,472,159 (1,947,221) |
+| `GatewayIntentDecoder` | [`0x81d80a282c1c8fad107081a634733bb49f66c73da805ab173f0d5ec6e3aa39a5`](https://sepolia.arbiscan.io/tx/0x81d80a282c1c8fad107081a634733bb49f66c73da805ab173f0d5ec6e3aa39a5) | 339123642 | 2026-12-19 20:06:36 | 1,257,806 (1,664,139) |
+
+[V] **Read back** from the chain on 2026-12-19, after 20:20 UTC, through two
+nodes, `https://sepolia-rollup.arbitrum.io/rpc` and
+`https://arbitrum-sepolia-rpc.publicnode.com`, which answered alike, as on
+BNB Smart Chain testnet: each receipt successful, from the gas wallet to
+the CREATE2 deployer, in the block, at the time and with the gas the table
+gives (none of it charged for the parent chain's data: `gasUsedForL1` 0),
+under the limit the script took from the chain's estimate; each contract's
+code the build's byte for byte outside its immutable slots, `VERSION()`
+0.1.0, Base Sepolia's code hashes for the nine at its addresses, and the
+same answers from the policy and the paymaster. The three decoders:
+
+| Decoder | Code | What it answers |
+|---|---|---|
+| `SwapRouter02Decoder` | 3,139 bytes, `0x68dd876aa1933de6e4e04ea5521566adfc82cd63f0307b23d9a20c0fde20fb02` | `venue()` and `spender()`: Uniswap's SwapRouter02 `0x101F443B4d1b059569D643917553c771E1b9663E` |
+| `SeaportBidDecoder` | 6,215 bytes, `0xe3ca11d676fd30c436b5e9e1aef2ce6bcc0dcbca93ba0ace2da30286d33dfed5` | `venue()` Seaport 1.6; `spender()` OpenSea's conduit; `conduitKey()` `0x0000007b02230091a7ed01230072f7006a004d60a8d4e71d599b8104250f0000`; `domainSeparator()` Seaport's on this chain, `0xb26ee2e94f42c9d68dc0329f48087381dd04a5e04adfdb32d9d81c01fc208afa` (its `information()`) |
+| `GatewayIntentDecoder` | 5,463 bytes, `0x5f80091121e6d6d26b3e567f89870ea3a509fc38ea8f4b15a9d374f9265a3484` | `venue()` and `spender()`: Circle's Gateway wallet `0x0077777d7EBA4688BDeF3E311b846F25870A19B9`; `domain()` 3, the wallet's; `MAX_LIFE()` 3600; `DOMAIN_SEPARATOR()` Gateway's, `0x23a37920eca61226c76d13c4462857a362147e4b18da665dba894fa297ae4f34`, as on Base Sepolia and Arc testnet |
+
+Each hash is the one a rehearsal on a fork of this chain had that day and
+the one the phone's build names from core 0.3.20 on. No source was
+submitted to the explorer with these contracts, and whether it shows one
+was not checked. The P-256 precompile answers RIP-7212's test vector at
+`0x0000000000000000000000000000000000000100` [V `eth_call` through both
+nodes].
+
+**What this chain lacks.** [V code read through both nodes on 2026-12-19]
+CoW's settlement `0x9008D19f58AAbD9eD0D60971565AA8510560ab41` and 1inch's
+router `0x111111125421cA6dc452d289314280a0f8842A65` have no code here, so
+the deploy script deployed no decoder for them. Aave V3's pool and CCTP's
+messenger are here (below), and their decoders of rules are not deployed
+yet: a mandate with calls at either has no decoder to name on this chain.
+
+### Earlier instances, still recorded
+
+None: this chain's file is new.
+
+### Contracts of others that the account uses
+
+| Contract | Address |
+|---|---|
+| EntryPoint v0.7 | [`0x0000000071727De22E5E9d8BAf0edAc6f37da032`](https://sepolia.arbiscan.io/address/0x0000000071727De22E5E9d8BAf0edAc6f37da032) |
+| Kernel v3.3 | [`0xd6CEDDe84be40893d153Be9d467CD6aD37875b28`](https://sepolia.arbiscan.io/address/0xd6CEDDe84be40893d153Be9d467CD6aD37875b28) |
+| Kernel's factory | [`0x2577507b78c2008Ff367261CB6285d44ba5eF2E9`](https://sepolia.arbiscan.io/address/0x2577507b78c2008Ff367261CB6285d44ba5eF2E9) |
+| The staked factory ZeroDev put in front of it, `kernelFactoryStaker` in the file | [`0xd703aaE79538628d27099B8c4f621bE4CCd142d5`](https://sepolia.arbiscan.io/address/0xd703aaE79538628d27099B8c4f621bE4CCd142d5) |
+| Uniswap's SwapRouter02: the venue and the spender of the swap decoder | [`0x101F443B4d1b059569D643917553c771E1b9663E`](https://sepolia.arbiscan.io/address/0x101F443B4d1b059569D643917553c771E1b9663E) |
+| Seaport 1.6: the venue of a bid | [`0x0000000000000068F116a894984e2DB1123eB395`](https://sepolia.arbiscan.io/address/0x0000000000000068F116a894984e2DB1123eB395) |
+| The conduit a bid's tokens are taken by (OpenSea's) | [`0x1E0049783F008A0085193E00003D00cd54003c71`](https://sepolia.arbiscan.io/address/0x1E0049783F008A0085193E00003D00cd54003c71) |
+| Circle's USDC | [`0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d`](https://sepolia.arbiscan.io/address/0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d) |
+| Circle's Gateway wallet: the venue and the spender of its decoder | [`0x0077777d7EBA4688BDeF3E311b846F25870A19B9`](https://sepolia.arbiscan.io/address/0x0077777d7EBA4688BDeF3E311b846F25870A19B9) |
+| Circle's Gateway minter: where the agent mints what Circle attested (`gatewayMint`) | [`0x0022222ABE238Cc2C7Bb1f21003F0a260052475B`](https://sepolia.arbiscan.io/address/0x0022222ABE238Cc2C7Bb1f21003F0a260052475B) |
+| CCTP's `TokenMessengerV2` | [`0x8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA`](https://sepolia.arbiscan.io/address/0x8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA) |
+| Circle's paymaster for EntryPoint v0.7 | [`0x31BE08D380A21fc740883c0BC434FcFc88740b58`](https://sepolia.arbiscan.io/address/0x31BE08D380A21fc740883c0BC434FcFc88740b58) |
+| Aave V3's pool | [`0xBfC91D59fdAA134A4ED45f7B584cAf96D7792Eff`](https://sepolia.arbiscan.io/address/0xBfC91D59fdAA134A4ED45f7B584cAf96D7792Eff) |
+
+[V, read through both nodes on 2026-12-19] The EntryPoint, Kernel and its
+factory have code here. ZeroDev's staker approves Kernel's factory and is
+**staked**: `getDepositInfo` answers no deposit, staked,
+100000000000000000 wei (0.1 ETH), 86400 s and no withdrawal pending; its
+owner is `0x9775137314fE595c943712B0b336327dfa80aE8A`. Uniswap's router
+answers `factory()` with `0x248AB79Bbb9bC29bB72f7Cd42F17e054Fc40188e`.
+Circle's USDC answers `symbol()` "USDC", `name()` "USD Coin", `version()`
+"2", 6 decimals and `DOMAIN_SEPARATOR()`
+`0x85944e1292d007732838d6eadfa67589b78ffcededbd4df60488d0af251308bb`, which
+the phone's build holds: an x402 signature here names the token as "USD
+Coin", not "USDC" as on the other chains. Gateway's wallet and minter each
+answer `domain()` 3, and so does CCTP's transmitter (`localDomain()` of
+the messenger's `localMessageTransmitter()`). Circle's paymaster answers
+`token()` with that USDC and `entryPoint()` with the EntryPoint. Aave's
+pool answers `ADDRESSES_PROVIDER()` with
+`0xB25a5D144626a0D488e52AE717A051a2E9997076` and `POOL_REVISION()` 3.
+
+**What this does not show.** No bid and no Gateway transfer have been
+made on this chain, and no bundler was asked to accept an operation here:
+the first account was created through ZeroDev's staker on 2026-12-20 by
+the CLI's own `handleOps` from the gas wallet, which asks for no stake, and
+its swap's gas was paid through Circle's paymaster the same way
+([the first run](#arbitrum-sepolia-chain-421614)).

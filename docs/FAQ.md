@@ -476,7 +476,8 @@ VM made from a snapshot signed with the same key
 ERC-4337 EntryPoint v0.7, ZeroDev Kernel v3.3 and its factory, a P-256
 signature precompile (RIP-7212; on Ethereum mainnet EIP-7951), and the
 canonical CREATE2 deployer — plus this project's modules, deployed once per
-network. Today: Base Sepolia, Sepolia and Arc testnet. Base mainnet has
+network. Today: Base Sepolia, Sepolia, Arc testnet, BNB Smart Chain
+testnet and Arbitrum Sepolia. Base mainnet has
 all the prerequisites; the modules are not deployed there yet.
 
 ### What if one part of the policy has a bug, a venue's decoder or the Safe judge?
@@ -538,9 +539,10 @@ factory: a bundler that enforces ERC-7562 accepts an account's first
 operation only from a staked factory, because creating the account writes
 the modules' slots for it
 ([#102](https://github.com/postcryptum-research/agent-keys/issues/102)).
-It is ZeroDev's on Base Sepolia and Sepolia. On Arc testnet ZeroDev's
-instance holds no stake, and the file names an instance of the same source
-that this project deployed and staked
+It is ZeroDev's on Base Sepolia, Sepolia and Arbitrum Sepolia. On Arc
+testnet and BNB Smart Chain testnet ZeroDev's instance holds no stake, and
+the file names an instance of the same source that this project deployed
+and staked
 ([`DEPLOYMENTS.md`](DEPLOYMENTS.md#a-staker-of-this-projects-own-staked)).
 The account and its address are the same as through Kernel's factory
 itself. The staker is not the account's: if its owner withdrew the approval of
@@ -634,6 +636,27 @@ paid from the paymaster's deposit, which the budget does not bound. The
 owner's and the recovery key's operations keep the node's bound. Without a
 bundler the gas wallet is the other way on such a chain.
 
+The node's fees, which the bounds above start from and which an operation
+is signed with where no bundler publishes its own, are alloy's estimate
+from the node, never under the node's own price (`eth_gasPrice`); every
+transaction the CLI sends (`account fund`, `account create`, `handleOps`
+from the gas wallet) is priced the same way. alloy's estimate is twice the
+next block's base fee plus a tip, the median of the last ten blocks'
+20th-percentile tips above zero, or 1 wei where none is. The CLI raises
+the tip to the node's price less the base fee and the fee cap to the
+node's price, so that at the current base fee the gas is paid at least at
+the node's price; an estimate above it stays. On a chain whose base fee is
+0 and most of whose blocks carry only unpaid system transactions, the
+estimate alone is 1 wei. [V] On BNB Smart Chain testnet it was 1 wei over
+about a quarter of the ten-block windows of the 1024 blocks read on
+2026-12-20 (`eth_feeHistory`), while the node asked 0.1 gwei
+(`eth_gasPrice`); [I] such a chain does not mine a transaction at 1 wei:
+none under 0.05 gwei but its own system transactions was seen there, and
+none at 1 wei was sent. Where alloy's estimate already reaches the node's
+price nothing changes: [V] from the same two reads on 2026-12-20, so on
+Base Sepolia and Sepolia; on Arc testnet the tip rose from 40 to 49 gwei,
+the node's 69 gwei less its base fee of 20.
+
 With a bundler, no gas wallet is needed: leave `GAS_WALLET_KEYFILE` unset.
 [V] On 2026-12-12 an account on Base Sepolia was created by its agent's
 first operation through Pimlico's free endpoint, with a `.env` of two
@@ -688,7 +711,15 @@ paymaster's `postOp` gas was under the paymaster's floor and the first try
 was refused for it; the CLI now keeps its own figure where the bundler's is
 lower.
 
-These two runs are the record of the path against Circle's paymaster. The
+[V] On Arbitrum Sepolia, 2026-12-20, delivered by the CLI's own
+`handleOps` from the gas wallet and not by a bundler: after the owner's
+approval of 1 USDC to the same paymaster address, the agent's swap at
+Uniswap paid 0.033012 USDC for its gas and no ETH, and the allowance fell
+by 0.110695 USDC:
+`0x97a25cec9c345c38dd7f7e37105c0fdb1f1aa7dde74ddd5c36d3148f22c81809`
+([`DAPPS.md`](DAPPS.md#on-a-chain-the-first-run-on-arbitrum-sepolia-2026-12-20)).
+
+These runs are the record of the path against Circle's paymaster. The
 CLI's side of it is also held by a test of the local-chain suite,
 `a_token_paymaster_takes_the_gas_in_its_token`
 ([#291](https://github.com/postcryptum-research/agent-keys/issues/291)), on
@@ -703,8 +734,10 @@ every pull request, against a stand-in paymaster
   ether nor the mandate's native budget.
 
 The stand-in takes the operation's most cost in validation and gives
-nothing back, where Circle's takes it in `postOp` and returns the unused
-part: an unstaked paymaster may return no context, and the suite's gate
+nothing back, where Circle's takes it in validation too and returns the
+unused part in `postOp` [V the swap on Arbitrum Sepolia above: 110695
+USDC-units taken before its execution, 77683 given back after it]: an
+unstaked paymaster may return no context, and the suite's gate
 holds every operation to the rules of ERC-7562 unstaked
 ([`FUZZING.md`](FUZZING.md)).
 

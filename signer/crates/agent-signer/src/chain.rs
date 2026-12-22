@@ -7,13 +7,16 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use alloy::eips::BlockId;
-use alloy::network::TransactionBuilder;
+use alloy::network::{Ethereum, TransactionBuilder};
 use alloy::primitives::{Address, Bytes, B256, U256};
-use alloy::providers::{DynProvider, Provider, ProviderBuilder};
+use alloy::providers::fillers::{FillerControlFlow, GasFillable, GasFiller, TxFiller};
+use alloy::providers::utils::{eip1559_default_estimator, Eip1559Estimation, Eip1559Estimator};
+use alloy::providers::{DynProvider, Provider, ProviderBuilder, SendableTx};
 use alloy::rpc::types::TransactionRequest;
 use alloy::signers::local::PrivateKeySigner;
 use alloy::sol_types::{SolCall, SolEvent};
 use alloy::transports::http::reqwest;
+use alloy::transports::TransportResult;
 use anyhow::{anyhow, bail, Context, Result};
 
 use crate::abi::{
@@ -531,6 +534,60 @@ fn on_this_machine(url: &reqwest::Url) -> Option<String> {
     })
 }
 
+/// alloy's fee estimate, never under the node's own price (`eth_gasPrice`).
+/// alloy offers twice the base fee plus the median of the last ten blocks'
+/// 20th-percentile tips above zero, and at least 1 wei. On a chain whose base
+/// fee is 0 and most of whose blocks carry only unpaid system transactions,
+/// BNB Smart Chain testnet, that came out at 1 wei over about a quarter of
+/// the ten-block windows of the 1024 blocks before 2026-12-20, and no
+/// transaction at 1 wei is seen mined there.
+/// The tip is raised to the node's price less the base fee and the fee cap to
+/// the node's price, so that at this base fee the gas is paid at least at the
+/// node's price; an estimate above it stays as it is.
+fn at_node_price(gas_price: u128) -> Eip1559Estimator {
+    Eip1559Estimator::new(move |base_fee, rewards| {
+        let alloy = eip1559_default_estimator(base_fee, rewards);
+        Eip1559Estimation {
+            max_fee_per_gas: alloy.max_fee_per_gas.max(gas_price),
+            // no tip to add where the base fee alone reaches the node's price
+            max_priority_fee_per_gas: alloy.max_priority_fee_per_gas.max(gas_price.saturating_sub(base_fee)),
+        }
+    })
+}
+
+/// The fees of an operation, and the node's figure a bundler's are bounded
+/// by: as the CLI's own transactions are priced (`at_node_price`).
+async fn node_fees(provider: &DynProvider) -> Result<Eip1559Estimation> {
+    let gas_price = provider.get_gas_price().await.context("reading the node's gas price (eth_gasPrice)")?;
+    Ok(provider.estimate_eip1559_fees_with(at_node_price(gas_price)).await?)
+}
+
+/// alloy's gas filler with the fees of `at_node_price`, for every
+/// transaction the CLI sends: `account fund`, `account create`, `handleOps`
+/// without a bundler, the paymaster's.
+#[derive(Clone, Debug, Default)]
+struct NodePricedGas;
+
+impl TxFiller<Ethereum> for NodePricedGas {
+    type Fillable = GasFillable;
+
+    fn status(&self, tx: &TransactionRequest) -> FillerControlFlow {
+        TxFiller::<Ethereum>::status(&GasFiller::default(), tx)
+    }
+
+    fn fill_sync(&self, _tx: &mut SendableTx<Ethereum>) {}
+
+    async fn prepare<P: Provider<Ethereum>>(&self, provider: &P, tx: &TransactionRequest) -> TransportResult<GasFillable> {
+        let mut gas = GasFiller::default();
+        gas.estimator = at_node_price(provider.get_gas_price().await?);
+        TxFiller::<Ethereum>::prepare(&gas, provider, tx).await
+    }
+
+    async fn fill(&self, fillable: GasFillable, tx: SendableTx<Ethereum>) -> TransportResult<SendableTx<Ethereum>> {
+        TxFiller::<Ethereum>::fill(&GasFiller::default(), fillable, tx).await
+    }
+}
+
 /// A chain's id with its name, for the chains `contracts/deployments/` holds
 /// and the local test chain: the id alone sends a reader to look it up.
 fn chain_text(id: u64) -> String {
@@ -538,6 +595,8 @@ fn chain_text(id: u64) -> String {
         84532 => "Base Sepolia",
         11155111 => "Sepolia",
         5042002 => "Arc testnet",
+        97 => "BNB Smart Chain testnet",
+        421614 => "Arbitrum Sepolia",
         31337 => "a local test chain",
         _ => return id.to_string(),
     };
@@ -581,14 +640,23 @@ impl Session {
         let http = reqwest::Client::builder().timeout(env.rpc_timeout).build().context("building the RPC's HTTP client")?;
         let rpc_url: reqwest::Url = env.rpc_url.parse().context("the RPC URL is not a URL")?;
         let rpc_on_this_machine = on_this_machine(&rpc_url);
+        // alloy's recommended fillers, with its gas filler replaced by `NodePricedGas`
+        let builder = || {
+            ProviderBuilder::new()
+                .disable_recommended_fillers()
+                .filler(NodePricedGas)
+                .with_blob_gas_estimation()
+                .with_cached_nonce_management()
+                .fetch_chain_id()
+        };
         let (provider, gas_wallet) = match &env.gas_key {
             Some(key) => {
                 let signer = PrivateKeySigner::from_slice(key).context("gas wallet key")?;
                 let address = signer.address();
-                let provider = ProviderBuilder::new().wallet(signer).connect_reqwest(http.clone(), rpc_url).erased();
+                let provider = builder().wallet(signer).connect_reqwest(http.clone(), rpc_url).erased();
                 (provider, Some(address))
             }
-            None => (ProviderBuilder::new().connect_reqwest(http.clone(), rpc_url).erased(), None),
+            None => (builder().connect_reqwest(http.clone(), rpc_url).erased(), None),
         };
 
         let dep = cfg.load_deployments(base)?;
@@ -3764,14 +3832,15 @@ impl Session {
         eprintln!("nonce:          {nonce:#x}");
         // Gas prices: the bundler's own when it publishes them (it enforces a
         // floor at submission that the node's estimate can fall under),
-        // otherwise the node's. The node's maxFeePerGas bounds the bundler's
-        // fees, here and when it names a higher floor below; for the agent's
-        // operations the config's bundlerFeeFloorWei may lift that bound (#239).
+        // otherwise the node's, never under its eth_gasPrice (`node_fees`).
+        // The node's maxFeePerGas bounds the bundler's fees, here and when it
+        // names a higher floor below; for the agent's operations the config's
+        // bundlerFeeFloorWei may lift that bound (#239).
         let bundler_price = match &self.bundler {
             Some(b) => b.gas_price().await,
             None => None,
         };
-        let fees = self.provider.estimate_eip1559_fees().await?;
+        let fees = node_fees(&self.provider).await?;
         let node_max_fee = fees.max_fee_per_gas;
         // Not under a paymaster, sponsored or paid in a token: there its
         // deposit pays, which the mandate's budget does not bound, so the

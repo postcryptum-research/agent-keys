@@ -3,6 +3,7 @@ pragma solidity ^0.8.38;
 
 import {Test} from "forge-std/Test.sol";
 import {Deploy} from "../script/Deploy.s.sol";
+import {DeployFactoryStaker} from "../script/DeployFactoryStaker.s.sol";
 import {AgentPolicy} from "../src/AgentPolicy.sol";
 import {deployPolicy} from "./PolicyParts.sol";
 import {IAgentPolicy} from "../src/policy/IAgentPolicy.sol";
@@ -148,17 +149,18 @@ contract DeployScriptTest is Test {
         assertTrue(script.seaportIsHere());
     }
 
-    /// The Gateway decoder is deployed on the three test networks, for the
-    /// wallet at the same address on each, and nowhere else yet: a run on any
-    /// other chain records no `gatewayIntentDecoder`.
+    /// The Gateway decoder is deployed on the four test networks Gateway runs
+    /// on, for the wallet at the same address on each, and nowhere else yet:
+    /// a run on any other chain records no `gatewayIntentDecoder`.
     function test_theGatewayWalletIsNamedOnTheTestNetworksOnly() public {
         address wallet = 0x0077777d7EBA4688BDeF3E311b846F25870A19B9;
-        uint256[3] memory named = [uint256(11155111), 84532, 5042002];
+        uint256[4] memory named = [uint256(11155111), 84532, 5042002, 421614];
         for (uint256 i; i < named.length; i++) {
             vm.chainId(named[i]);
             assertEq(script.gatewayWallet(), wallet);
         }
-        uint256[5] memory others = [uint256(1), 8453, 42161, 56, 31337];
+        // BNB Smart Chain testnet among them: Gateway does not run there
+        uint256[6] memory others = [uint256(1), 8453, 42161, 56, 97, 31337];
         for (uint256 i; i < others.length; i++) {
             vm.chainId(others[i]);
             assertEq(script.gatewayWallet(), address(0));
@@ -172,6 +174,52 @@ contract DeployScriptTest is Test {
         GatewayIntentDecoder decoder = new GatewayIntentDecoder(script.gatewayWallet());
         assertEq(decoder.venue(), wallet);
         assertEq(decoder.domain(), 26);
+    }
+
+    /// The swap router each chain's decoder is built for: Uniswap's
+    /// SwapRouter02 where Uniswap lists one, PancakeSwap's SmartRouter on BNB
+    /// Smart Chain testnet, and none on a chain this script does not name,
+    /// where no `swapRouter02Decoder` is deployed.
+    function test_eachChainsSwapRouter() public {
+        uint256[8] memory chains = [uint256(1), 42161, 8453, 56, 11155111, 84532, 421614, 97];
+        address[8] memory routers = [
+            0x68b3465833fb72A70ecDF485E0e4C7bD8665Fc45,
+            0x68b3465833fb72A70ecDF485E0e4C7bD8665Fc45,
+            0x2626664c2603336E57B271c5C0b26F421741e481,
+            0xB971eF87ede563556b2ED4b1C0b0019111Dd85d2,
+            0x3bFA4769FB09eefC5a80d6E87c3B9C650f7Ae48E,
+            0x94cC0AaC535CCDB3C01d6787D6413C739ae12bc4,
+            0x101F443B4d1b059569D643917553c771E1b9663E,
+            0x9a489505a00cE272eAa5e07Dba6491314CaE3796
+        ];
+        for (uint256 i; i < chains.length; i++) {
+            vm.chainId(chains[i]);
+            assertEq(script.swapRouter02(), routers[i], vm.toString(chains[i]));
+        }
+        uint256[2] memory none = [uint256(5042002), 31337];
+        for (uint256 i; i < none.length; i++) {
+            vm.chainId(none[i]);
+            assertEq(script.swapRouter02(), address(0), vm.toString(none[i]));
+        }
+    }
+
+    /// The staker an account's first operation names: this project's on the
+    /// two chains where ZeroDev's holds no stake, and that is the address
+    /// `DeployFactoryStaker.s.sol` deploys for the gas wallet, its owner, from
+    /// this build; ZeroDev's everywhere else.
+    function test_eachChainsFactoryStaker() public {
+        address own = new DeployFactoryStaker().stakerAddress(0x52370eE170c0E2767B32687166791973a0dE7966);
+        uint256[2] memory ours = [uint256(5042002), 97];
+        for (uint256 i; i < ours.length; i++) {
+            vm.chainId(ours[i]);
+            assertEq(script.kernelFactoryStaker(), own, vm.toString(ours[i]));
+        }
+        assertEq(own, 0x59BFDaFF5Ee421a89a03fc2Ffa8A227c47f54710);
+        uint256[6] memory zeroDevs = [uint256(84532), 11155111, 421614, 1, 56, 31337];
+        for (uint256 i; i < zeroDevs.length; i++) {
+            vm.chainId(zeroDevs[i]);
+            assertEq(script.kernelFactoryStaker(), 0xd703aaE79538628d27099B8c4f621bE4CCd142d5, vm.toString(zeroDevs[i]));
+        }
     }
 
     /// A decoder of rules has a key of its own, which a rewrite of the file keeps.

@@ -13,7 +13,7 @@ enforced on chain, so whoever steers it can go no further.
 [![license: MIT and Apache-2.0](https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-blue)](#license)
 [![secret scan](https://github.com/postcryptum-research/agent-keys/actions/workflows/gitleaks.yml/badge.svg)](https://github.com/postcryptum-research/agent-keys/actions/workflows/gitleaks.yml)
 ![status: testnet](https://img.shields.io/badge/status-testnet-orange)
-![test networks: Base Sepolia, Sepolia, Arc](https://img.shields.io/badge/test%20networks-Base%20Sepolia%20%C2%B7%20Sepolia%20%C2%B7%20Arc-0052FF)
+![test networks: Base Sepolia, Sepolia, Arc, BNB testnet, Arbitrum Sepolia](https://img.shields.io/badge/test%20networks-Base%20Sepolia%20%C2%B7%20Sepolia%20%C2%B7%20Arc%20%C2%B7%20BNB%20testnet%20%C2%B7%20Arbitrum%20Sepolia-0052FF)
 [![external audit: not yet](https://img.shields.io/badge/external%20audit-not%20yet-red)](#status)
 
 <picture>
@@ -127,7 +127,7 @@ More, including a stolen device: [`docs/HOW_IT_WORKS.md`](docs/HOW_IT_WORKS.md).
 
 > [!WARNING]
 > **No external audit yet.** The reviews so far are internal, not a professional third-party audit
-> ([`docs/FAQ.md`](docs/FAQ.md#is-it-audited)). agent-keys runs on test networks (Base Sepolia, Sepolia, Arc testnet) and holds no
+> ([`docs/FAQ.md`](docs/FAQ.md#is-it-audited)). agent-keys runs on test networks (Base Sepolia, Sepolia, Arc testnet, BNB Smart Chain testnet, Arbitrum Sepolia) and holds no
 > real funds. A third-party audit comes before any mainnet funds; until then, use it at your own risk.
 
 **The latest release** is `v0.1.0-pre.4` (2026-12-18, UTC), a pre-release for test

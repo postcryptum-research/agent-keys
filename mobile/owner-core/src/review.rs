@@ -185,11 +185,12 @@ const SELECTOR_PAUSE: [u8; 4] = [0x55, 0xd1, 0xf0, 0x5f];
 
 /// A gas token that is not ether: the symbol of the native balance (18
 /// decimals: value sent and gas are counted in it), and the ERC-20 that
-/// moves the same balance.
+/// moves the same balance where the chain has one (Arc's USDC; none for
+/// BNB Smart Chain's tBNB).
 #[derive(Clone, Debug)]
 pub struct Native {
     pub symbol: String,
-    pub token: Address,
+    pub token: Option<Address>,
 }
 
 impl Facts {
@@ -1688,7 +1689,7 @@ fn permission_rows(b: &mut Builder<'_>, s: usize, vdata: &[u8], acct: &EnrolledA
             // One budget: the face's movements count against the native limits.
             // Only the token this build knows as the chain's native face, at its
             // decimals: any other would add a limit the owner does not mean
-            let Some(n) = b.facts.native.clone().filter(|n| n.token == face) else {
+            let Some(token) = b.facts.native.as_ref().and_then(|n| n.token).filter(|t| *t == face) else {
                 return Err(format!(
                     "this mandate counts {} as the native token's ERC-20 face, and this build knows no such face on this chain or another one; refused",
                     face.to_checksum(None)
@@ -1702,19 +1703,19 @@ fn permission_rows(b: &mut Builder<'_>, s: usize, vdata: &[u8], acct: &EnrolledA
                 "One budget",
                 format!(
                     "{native} is this chain's gas token and also the token {}: what that token's limit charges (transfers, approvals, x402 payments, orders) counts against the two limits above as well, with the value sent and the gas, so the budget above bounds all of it together{}",
-                    n.token.to_checksum(None),
-                    gas_beyond_payees(&payees, n.token)
+                    token.to_checksum(None),
+                    gas_beyond_payees(&payees, token)
                 ),
             );
-        } else if let Some(n) = b.facts.native.clone() {
+        } else if let Some(token) = b.facts.native.as_ref().and_then(|n| n.token) {
             // one balance behind two doors: the owner sees that each limit holds its own door only
             b.bold(
                 s,
                 "One balance",
                 format!(
                     "{native} is this chain's gas token and also the token {}: the two limits above hold what is sent as value and what is paid for gas, that token's own limit holds its transfers and approvals, and all of them spend the same balance{}",
-                    n.token.to_checksum(None),
-                    gas_beyond_payees(&payees, n.token)
+                    token.to_checksum(None),
+                    gas_beyond_payees(&payees, token)
                 ),
             );
         }
@@ -3190,7 +3191,7 @@ mod tests {
     #[test]
     fn the_native_face_is_one_budget_where_the_build_knows_it() {
         let mut arc = trading_facts();
-        arc.native = Some(Native { symbol: "USDC".into(), token: USD });
+        arc.native = Some(Native { symbol: "USDC".into(), token: Some(USD) });
         arc.face_policy_modules.push(POLICY);
         // a token the agent transfers has a payee list (#514)
         let mk = |targets: Vec<Address>, selector: [u8; 4], tokens: Vec<(Address, u128, u128, B256)>| kernel::PolicyParams {
@@ -4363,7 +4364,7 @@ mod tests {
         let with_usdc = |mut f: Facts| {
             f.native = Some(Native {
                 symbol: "USDC".into(),
-                token: usdc,
+                token: Some(usdc),
             });
             f
         };
