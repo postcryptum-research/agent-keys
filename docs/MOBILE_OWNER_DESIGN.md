@@ -944,7 +944,9 @@ one (T19). So the facts come from the **build**:
 - **Build-embedded deployments.** `owner-core` embeds the canonical
   `contracts/deployments/<chainId>.json` files at build time
   (`include_str!` and a parse in the build), today `84532.json` for Base
-  Sepolia, `11155111.json` for Sepolia and `5042002.json` for Arc testnet.
+  Sepolia, `11155111.json` for Sepolia, `5042002.json` for Arc testnet,
+  `97.json` for BNB Smart Chain testnet and `421614.json` for Arbitrum
+  Sepolia.
   That includes the **version
   history**: every instance a redeploy replaced, under `<name>V<n>`
   (`agentPolicyV1`–`V9`, `p256ValidatorV2`, `safeNonceAssertV1`,

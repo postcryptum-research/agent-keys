@@ -208,16 +208,24 @@ fn a_config_the_decoder_refuses_is_refused() {
 /// deployments files): on Base Sepolia the mandate the owner installed there
 /// on 2026-12-19 for transfers into Arc testnet (permission 0x67777031), and
 /// on Arc testnet the same terms the other way, into Base Sepolia, which the
-/// phone approves there. Shown and signable with the code read from each
-/// chain; with another code hash for the decoder, refused.
+/// phone approves there; on Arbitrum Sepolia a route into Base Sepolia, and
+/// on Base Sepolia one into Arbitrum Sepolia (Circle's domain 3). Shown and
+/// signable with the code read from each chain; with another code hash for
+/// the decoder, refused.
 #[test]
 fn the_deployed_decoder_is_read_from_the_build_facts() {
     use owner_core::review::open_request_with_build_facts;
     let decoder = address!("2404898Ca32b6c05EB3F0f33cA6a034F69661099");
     let (base_usdc, arc_usdc) = (address!("036CbD53842c5426634e7929541eC2318f3dCF7e"), address!("3600000000000000000000000000000000000000"));
+    let arbitrum_usdc = address!("75faf114eafb1BDbe2F0316DF893fd58CE46AA4d");
+    let (base_code, arbitrum_code) =
+        (b256!("4377ac63cec36dd886588beee0a02e3614e9651a5816516128913df2df27ffee"), b256!("5f80091121e6d6d26b3e567f89870ea3a509fc38ea8f4b15a9d374f9265a3484"));
+    // and Arbitrum Sepolia, deployed on 2026-12-19 (Circle's domain 3): a route out of it, and one into it
     for (chain, usdc, there, there_usdc, there_name, code) in [
-        (84532, base_usdc, 26, arc_usdc, "Arc testnet", b256!("4377ac63cec36dd886588beee0a02e3614e9651a5816516128913df2df27ffee")),
+        (84532, base_usdc, 26, arc_usdc, "Arc testnet", base_code),
         (5042002, arc_usdc, 6, base_usdc, "Base Sepolia", b256!("448d9a0e21013426322fbc6f370705c15c9174e2950b92a767f32e9b45d5f457")),
+        (421614, arbitrum_usdc, 6, base_usdc, "Base Sepolia", arbitrum_code),
+        (84532, base_usdc, 3, arbitrum_usdc, "Arbitrum Sepolia", base_code),
     ] {
         let f = owner_core::facts::for_chain(chain);
         let (policy, signer) = (f.trading_policy_modules[0], f.signer_modules[0]);

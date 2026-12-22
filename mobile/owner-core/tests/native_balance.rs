@@ -41,7 +41,7 @@ fn arc() -> Facts {
         payee_policy_modules: vec![POLICY],
         signer_modules: vec![SIGNER],
         face_policy_modules: vec![POLICY],
-        native: Some(Native { symbol: "USDC".into(), token: USD }),
+        native: Some(Native { symbol: "USDC".into(), token: Some(USD) }),
         ..Facts::default()
     }
 }
@@ -112,11 +112,12 @@ fn without_a_list_nothing_is_said_of_one() {
 }
 
 /// The gas token the CLI names when an account cannot pay for its
-/// deployment: USDC on Arc, ETH elsewhere.
+/// deployment: USDC on Arc, tBNB on BNB Smart Chain testnet, ETH elsewhere.
 #[test]
 fn the_gas_token_is_named_by_chain() {
     assert_eq!(owner_core::facts::for_chain(5042002).native_symbol(), "USDC");
-    for chain in [84532, 11155111] {
+    assert_eq!(owner_core::facts::for_chain(97).native_symbol(), "tBNB");
+    for chain in [84532, 11155111, 421614] {
         assert_eq!(owner_core::facts::for_chain(chain).native_symbol(), "ETH", "{chain}");
     }
 }
