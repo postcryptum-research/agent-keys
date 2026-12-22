@@ -114,8 +114,9 @@ on the owner's device (house rule 5).
 - The prompt is the second line of defence; the mandate is the first. Whatever a user approves, the policy
   on chain refuses what the mandate does not allow, and the key cannot leave its chip.
 - `pay_x402` requires `max_amount`: the model states the most it will pay, and an option at a higher price
-  is passed over before anything is registered; with none left, nothing is registered and the error names
-  each option's reason. Of the options left, the cheapest is paid, or the one `option` names, or nothing
+  is passed over before anything is registered, as is one above the token's `maxPerOp` in the config (an
+  external conformance check of the x402 client, C2); with none left, nothing is registered and the error
+  names each option's reason. Of the options left, the cheapest is paid, or the one `option` names, or nothing
   (#488; how the cheapest is found is in [`ERC1271.md`](ERC1271.md#x402--registered-authorizations-implemented-since-agentpolicy-v6)).
   The model chooses that number, so an injected model chooses a large one:
   the server's `--max-payment`, fixed at start, caps it whatever the model asks, and an option in a token
@@ -382,6 +383,13 @@ naming the seller and the owner's command; `permission rotate --add-payee` refus
 does not limit and an address listed already, prints the batch with `--dry-run` and writes nothing, and
 then rotates in place with the counts carried and writes the widened list; after it the same server is
 paid.
+
+`x402_passes_over_an_option_above_the_mandates_cap` holds the cap per operation (C2): of two options, the
+first in a token whose `maxPerOp` it exceeds, the second in another token, `x402 fetch` passes over the
+first, naming the cap, and pays the second, without `--max-amount` and with one above the cap; with
+`--max-amount` below the cap, an option between the two is passed over by `--max-amount`; a server whose
+only option is over the cap is refused by `x402 fetch`, the option named or not, and by `pay_x402`, the
+cap named, with no transaction, nothing signed and no payment sent.
 
 ## Not done yet
 
