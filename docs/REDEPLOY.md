@@ -71,9 +71,10 @@ Sepolia (11155111). What is deployed where, with every earlier instance:
    `0x2d32ef7b1ea810ff4de1a24c441a6c5e336d81ec4bf9717d0d278efcffd56ea8`].
    Without an RPC to ask (a run with no `--rpc-url`), forge estimates as
    before. The addresses do not change: only the compilation decides them.
-   **The RPC must answer an estimate that large.** The divided policy
-   stores two contracts' code in one transaction, which took about 50
-   million gas on Sepolia on 2026-11-28 and takes more as the code grows:
+   **The RPC must answer an estimate that large.** Up to 2026-12-18 the
+   policy's constructor created its install code, so one transaction stored
+   two contracts' code: about 50 million gas on Sepolia on 2026-11-28, and
+   more as the code grew:
    on 2026-12-17 it used 61,929,513 gas, sent with a limit of 81,148,839,
    the chain's estimate plus 30% [V transaction
    `0x92e9cb1e42dab7581bf65737d9a467d92f0a21f1eb9d8c16918c13b6c2462824`],
@@ -94,6 +95,20 @@ Sepolia (11155111). What is deployed where, with every earlier instance:
    `test_aBroadcastWithoutTheChainsEstimateIsRefused`); a run without
    `--broadcast` still lets forge size it, and prints "gas limit from the
    chain's estimate" beside each deployment that has one.
+   **The policy's parts go first, each in a transaction of its own**
+   (`PolicyInstall`, `PolicyViews`, `PolicyRecords`, then `AgentPolicy`;
+   #251). The policy's constructor refuses a part without code, and the
+   script takes every estimate before it sends anything, so it asks for each
+   one with the code of what the run deployed before it, as a state override
+   (`estimateRequest`; the test
+   `test_theEstimateIsAskedWithWhatTheRunDeployedBefore`). The RPC must take
+   a state override in `eth_estimateGas`. Asked for `AgentPolicy` alone on
+   2026-12-22, every node answered "execution reverted" without it and
+   gave a figure with it: 24,729,264 gas on Sepolia (a public node), 3,504,896
+   on Base Sepolia, Arc testnet and BNB Smart Chain testnet, 3,505,084 on
+   Arbitrum Sepolia [V the five chains' public RPCs, 2026-12-22]. The largest
+   transaction on Sepolia is now `PolicyInstall`'s: 30,235,623 gas on a fork
+   of it, sent with a limit of 39,919,219.
 
 ## The broadcast, per chain
 
@@ -126,7 +141,7 @@ address, the deployer sends `transferOwnership(<address>)` to it. Then:
    ```
 
    Equal outside the immutable slots: `AgentPolicy`'s hold the
-   `SafeNonceAssert` address and the address of its `PolicyInstall`,
+   `SafeNonceAssert` address and the addresses of its three parts,
    `WhitelistPaymaster`'s the EntryPoint,
    `CowSwapDecoder`'s CoW's settlement, its domain separator and its vault
    relayer.
