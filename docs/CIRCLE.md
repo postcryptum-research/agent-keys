@@ -17,7 +17,7 @@ Test networks only: nothing here is on a mainnet, and nothing is audited
 | **USDC as gas** (Arc) | on Arc the gas token is USDC. An account pays its own gas in it, and a mandate bounds it by its native budget | [V] the first account on Arc testnet was created by the agent's own operation, its gas paid in USDC: [`0x9bf9be3f5d81203d1cf2310f40518cd55c0d649d995911a7e3851cf6574684fc`](https://explorer.testnet.arc.io/tx/0x9bf9be3f5d81203d1cf2310f40518cd55c0d649d995911a7e3851cf6574684fc) (2026-11-27) |
 | **CCTP** (V2) | `depositForBurn` by rules: the recipient is the account's own address on the other chain, the destination, the token, the fee and the finality are set, the amount is charged ([`DAPPS.md`](DAPPS.md)) | [V] Sepolia to Base Sepolia under a mandate on 2026-11-27: burn [`0xfd8b7209986aed74d7cee6a0534c3af83e6f4033a05c77fb583043ce42c35be9`](https://sepolia.etherscan.io/tx/0xfd8b7209986aed74d7cee6a0534c3af83e6f4033a05c77fb583043ce42c35be9), mint [`0xa145a77742a009b57bb24e51530d22b2c1aae0a9e65fbf40e40a5dfd46d084a5`](https://sepolia.basescan.org/tx/0xa145a77742a009b57bb24e51530d22b2c1aae0a9e65fbf40e40a5dfd46d084a5). Out of Arc testnet to Base Sepolia the same day: burn [`0xdbf8dd582909f0d8f3617125b29fb36e9142d567c94ca0b713ae61a010f80d95`](https://explorer.testnet.arc.io/tx/0xdbf8dd582909f0d8f3617125b29fb36e9142d567c94ca0b713ae61a010f80d95), attested by Circle, mint on Base Sepolia [`0x5b7e5d0e4d158877f12638f6b22443f51a9c6da4c37d1f44ee4069040b42113e`](https://sepolia.basescan.org/tx/0x5b7e5d0e4d158877f12638f6b22443f51a9c6da4c37d1f44ee4069040b42113e) (delivered by our gas wallet, as anyone may): 1 USDC at the account's own address there. Into Arc testnet from Base Sepolia on 2026-12-18, three times, 1 USDC each: every burn the agent's operation under a mandate, every mint delivered on Arc by the agent itself, the account paying the gas in USDC; the first, burn [`0xa46866edc1950ec1adaa0330751101a50a392b0008fa9960efde5791d1563000`](https://sepolia.basescan.org/tx/0xa46866edc1950ec1adaa0330751101a50a392b0008fa9960efde5791d1563000), mint [`0xb036259453ee71d63614a94a1f2292978e4f57176199cdc9daa98d1c37dc9cd8`](https://explorer.testnet.arc.io/tx/0xb036259453ee71d63614a94a1f2292978e4f57176199cdc9daa98d1c37dc9cd8), and the others [below](#cctp-into-arc-testnet-2026-12-18). The rules decoder for the messenger is deployed on Sepolia, Base Sepolia and Arc testnet ([`DEPLOYMENTS.md`](DEPLOYMENTS.md)) |
 | **App Kit** (its bridge) | Circle's SDK drives the account through an adapter, [`examples/app-kit/`](../examples/app-kit/): the kit's burn becomes the agent's `order call` under the bridge mandate above, its mint the agent's `op send` under a mandate on the other chain, and its approval is dropped, since the owner gave the messenger its allowance. Chains are passed as `direct(chain)`, so the kit burns at CCTP's messenger and not through its own bridge contract, and transfers are `SLOW`, the recipe's finality | [V] Base Sepolia into Arc testnet through the kit, 2026-12-19, the account `0xae7b1a3f214d27C55129896CD92B742C311C8BC8` on both chains, every operation the agent's: 1 USDC burned under the bridge mandate `0x61726348` in [`0xc05b08db34b606648928aa2306b5fd21a2a15de992efb2db36ad56a16fc51076`](https://sepolia.basescan.org/tx/0xc05b08db34b606648928aa2306b5fd21a2a15de992efb2db36ad56a16fc51076) (block 73727372, 08:02:23 UTC, delivered by the gas wallet, the kit's approval dropped) and the full 1 USDC minted to the account under the payments mandate `0x61726345` in [`0x85dc65cdad80f53dbda75bd1f135bc733b16325b30859aae2cbc1d968fcd9870`](https://explorer.testnet.arc.io/tx/0x85dc65cdad80f53dbda75bd1f135bc733b16325b30859aae2cbc1d968fcd9870) (block 78121235, 08:21:56 UTC, through the bundler, 0.008273 USDC of gas), after Circle's attestation; before it, the same bridge to another recipient was declined by the signer at the mint recipient's word, nothing signed and the mandate's count unmoved. Tested before that against the pinned kit (`@circle-fin/app-kit` 1.24.2, `@circle-fin/adapter-viem-v2` 1.20.7) with a stand-in CLI and RPC: a fast transfer, the kit's own bridge contract and other approvals are refused before the CLI is asked |
-| **Paymaster** (gas in USDC where gas is not USDC) | with `GAS_TOKEN_PAYMASTER` set, the agent's operations go with Circle's paymaster, which takes USDC from the account through an allowance the owner gave ([`FAQ.md`](FAQ.md)). No permit is sent: the agent's key cannot sign one, so the owner's allowance is all the paymaster can take, and the mandate's native budget is not touched | [V] Base Sepolia, 2026-11-27: the owner's approval of 5 USDC to the paymaster `0x31BE08D380A21fc740883c0BC434FcFc88740b58` in [`0x9a9a97137d7322590db081e1437880f9019757a7cabf4de27b6973a537fd7f60`](https://sepolia.basescan.org/tx/0x9a9a97137d7322590db081e1437880f9019757a7cabf4de27b6973a537fd7f60); then an agent's operation delivered by a bundler paid 0.006296 USDC for gas and no ETH: [`0x3d7ba1d1bbe8d28f836bd7836ce84ebab457075f6a2704e19faf3193576cae70`](https://sepolia.basescan.org/tx/0x3d7ba1d1bbe8d28f836bd7836ce84ebab457075f6a2704e19faf3193576cae70). For EntryPoint v0.7, which these accounts use, Circle lists its paymaster on Base and Arbitrum and their test networks. On the instances deployed before #514 the owner's allowance is outside the mandate's limits, and an agent that sets its own fee and bundles its own operations can take it as the bundler's refund in a few operations ([`FAQ.md`](FAQ.md#do-i-need-a-bundler-or-a-gas-wallet)); from the next redeploy the mandate names the paymaster with a price per ether in USDC, and each operation's most cost is charged to the USDC limits ([`AGENT_CONFIG.md`](AGENT_CONFIG.md#the-gas-a-ceiling-on-its-price)). The CLI's path has these manual runs and no automated test yet ([#291](https://github.com/postcryptum-research/agent-keys/issues/291)) |
+| **Paymaster** (gas in USDC where gas is not USDC) | with `GAS_TOKEN_PAYMASTER` set, the agent's operations go with Circle's paymaster, which takes USDC from the account through an allowance the owner gave ([`FAQ.md`](FAQ.md)). No permit is sent: the agent's key cannot sign one, so the owner's allowance is all the paymaster can take, and the mandate's native budget is not touched | [V] Base Sepolia, 2026-11-27: the owner's approval of 5 USDC to the paymaster `0x31BE08D380A21fc740883c0BC434FcFc88740b58` in [`0x9a9a97137d7322590db081e1437880f9019757a7cabf4de27b6973a537fd7f60`](https://sepolia.basescan.org/tx/0x9a9a97137d7322590db081e1437880f9019757a7cabf4de27b6973a537fd7f60); then an agent's operation delivered by a bundler paid 0.006296 USDC for gas and no ETH: [`0x3d7ba1d1bbe8d28f836bd7836ce84ebab457075f6a2704e19faf3193576cae70`](https://sepolia.basescan.org/tx/0x3d7ba1d1bbe8d28f836bd7836ce84ebab457075f6a2704e19faf3193576cae70). [V] Arbitrum Sepolia, 2026-12-20, the first time an agent-keys account paid its gas in USDC through Circle's paymaster on that chain, and the first time an operation through Circle's paymaster was delivered on a chain by the CLI's own `handleOps` and not by a bundler: the owner's approval of 1 USDC to the same paymaster address in [`0x131cfb54cce3624bcb7b4b5c96609e70fbde2b4d80ff45daf84a6c77241edf08`](https://sepolia.arbiscan.io/tx/0x131cfb54cce3624bcb7b4b5c96609e70fbde2b4d80ff45daf84a6c77241edf08); then the agent's swap of 1 USDC at Uniswap, under a mandate approved on the phone, paid 0.033012 USDC for gas and no ETH: [`0x97a25cec9c345c38dd7f7e37105c0fdb1f1aa7dde74ddd5c36d3148f22c81809`](https://sepolia.arbiscan.io/tx/0x97a25cec9c345c38dd7f7e37105c0fdb1f1aa7dde74ddd5c36d3148f22c81809) ([below](#gas-in-usdc-through-circles-paymaster-on-arbitrum-sepolia-2026-12-20)). For EntryPoint v0.7, which these accounts use, Circle lists its paymaster on Base and Arbitrum and their test networks. On the instances deployed before #514 the owner's allowance is outside the mandate's limits, and an agent that sets its own fee and bundles its own operations can take it as the bundler's refund in a few operations ([`FAQ.md`](FAQ.md#do-i-need-a-bundler-or-a-gas-wallet)); from the next redeploy the mandate names the paymaster with a price per ether in USDC, and each operation's most cost is charged to the USDC limits ([`AGENT_CONFIG.md`](AGENT_CONFIG.md#the-gas-a-ceiling-on-its-price)). The CLI's side is also held by a local-chain test against a stand-in paymaster ([#291](https://github.com/postcryptum-research/agent-keys/issues/291)) |
 | **EURC**, **cirBTC** (Arc testnet) | a mandate's limits hold any ERC-20: a limit per operation and per period and a payee list for each. The phone names both there: EURC `0x89B50855Aa3bE2F677cD6303Cec089B5F319D72a` (6 decimals) and cirBTC `0xf0C4a4CE82A5746AbAAd9425360Ab04fbBA432BF` (8 decimals), each with the signing domain its name and version give | [V] Arc testnet, 2026-11-27: 0.5 EURC to the listed payee in [`0x25393df680297f3fe5969d2523a0d5eaedf4b4d3f5c25cf5b47de17ecd1487d1`](https://explorer.testnet.arc.io/tx/0x25393df680297f3fe5969d2523a0d5eaedf4b4d3f5c25cf5b47de17ecd1487d1), 0.00005 cirBTC in [`0xe2ffbf8c8640f2a69b35d4b822d50df2d9999db4edf1bc6cfd7f3e03db42c618`](https://explorer.testnet.arc.io/tx/0xe2ffbf8c8640f2a69b35d4b822d50df2d9999db4edf1bc6cfd7f3e03db42c618); EURC to an address that is not its payee was refused. Both again on 2026-12-15 ([below](#runs-on-arc-testnet-2026-12-15)) |
 | **x402 Facilitator Service** | Circle's hosted x402 facilitator is the seller's side of a payment: it verifies the buyer's EIP-3009 authorization and settles it through its own relayer. The account is the buyer: it registers the authorization under the mandate and vouches for it by ERC-1271 | [V] Arc testnet, 2026-11-27, with a seller of our own in the facilitator's keyless trial: the authorization of 0.01 USDC registered in [`0x1a634ce402cbeda626bd540781559cc493f85c20669ccddc90f98bd71e5247ef`](https://explorer.testnet.arc.io/tx/0x1a634ce402cbeda626bd540781559cc493f85c20669ccddc90f98bd71e5247ef); `/verify` answered valid with the account as payer; `/settle` settled it in [`0xbd8a9bdd9ae9e2fa44a1b8b82113d6e9afb8a8936b1b2de25fa5e210b5b5a987`](https://explorer.testnet.arc.io/tx/0xbd8a9bdd9ae9e2fa44a1b8b82113d6e9afb8a8936b1b2de25fa5e210b5b5a987), sent by Circle's relayer. Again on 2026-12-15 ([below](#runs-on-arc-testnet-2026-12-15)) |
 | **USYC** (Arc testnet) | buying the fund at its Teller with the account's USDC and selling it back to the account, by rules: the receiver of a deposit, and the receiver and the account of a redemption, are the account ([`DAPPS.md`](DAPPS.md)) | [V] on a fork of Arc testnet, 2026-12-18; the decoder for the Teller deployed on Arc testnet on 2026-12-19, [`0xe59bb93e9ebf26e9b7ff0d78fd8df16b39fd35e9830286218411d05d65863310`](https://explorer.testnet.arc.io/tx/0xe59bb93e9ebf26e9b7ff0d78fd8df16b39fd35e9830286218411d05d65863310); run on Arc testnet on 2026-12-19: the owner's mandate approved on the phone, a deposit of 1 USDC and its redemption by the agent, and the two refusals ([below](#usyc-at-its-teller-on-arc-testnet)) |
@@ -289,7 +289,7 @@ Base Sepolia (`REDEPLOY.md`, the same section). On 2026-12-18 it moved to
 the instance deployed that day, as `0x61726345`
 ([below](#cctp-into-arc-testnet-2026-12-18)).
 
-## A service listed in Circle's Agent Stack marketplace, 2026-12-17
+## Ten payments to a service listed in Circle's Agent Stack marketplace, 2026-12-17 and 2026-12-19
 
 [V] The marketplace's list of x402 services is public
 (`https://api.circle.com/v2/x402/discovery/resources`, read on 2026-12-17):
@@ -299,13 +299,23 @@ through x402 (`x402.quicknode.com`, a listing for each network it serves),
 at 1000 units, 0.001 USDC, a request. On Arc testnet 134 of the 135
 listings take the batched settlement alone, which asks for a plain key's
 signature and not a smart account's ([`ERC1271.md`](ERC1271.md)); the
-one other names a scheme the CLI does not speak.
+one other names a scheme the CLI does not speak. Read again on 2026-12-19
+at 14:24 UTC: 3857 entries, and on Base Sepolia 132 listings of the one
+service, every option there paying the same address.
 
-[V] The account `0xD62Dd4afD4e77cDFA6f8eaD1D2655745cF5af628` on Base
-Sepolia paid that service three times under its permission `0x73653036`
+The account `0xD62Dd4afD4e77cDFA6f8eaD1D2655745cF5af628` on Base Sepolia
+paid that service ten times, each time 1000 units to the seller
+`0xF46394adDdA95A3d5bCC1124605E3d15D204623C` at a listing it had not paid
+before: three times on 2026-12-17 under a mandate that let its USDC go to
+any payee, seven times on 2026-12-19 under one that pays its USDC to that
+seller alone. On 2026-12-19 one authorization more was registered and not
+settled, since the seller's server failed: the CLI paid nothing for it and
+returned its amount to the budget once it expired (below).
+
+**2026-12-17: three payments.** [V] The account paid that service three
+times under its permission `0x73653036`
 (USDC: 100000 units an operation, a budget of 1000000, x402 payments on,
-any payee), each time 1000 units to the seller
-`0xF46394adDdA95A3d5bCC1124605E3d15D204623C` for one `eth_blockNumber`.
+any payee), each time 1000 units to the seller for one `eth_blockNumber`.
 The CLI was the build of `18f0a53094fb1c71bbe71b4e1f62c99ced7d3d06`, whose
 x402 code is the same as at this record's `master`. The operations were
 delivered by our gas wallet, the account paying its gas. The transactions
@@ -326,25 +336,147 @@ that count
 | The third authorization registered, for Arc testnet's block number | [`0xfa4e97fbe7dfb0a64519c42e4caeca9ade865ee73659f8531d49cb3d7cd6ce72`](https://sepolia.basescan.org/tx/0xfa4e97fbe7dfb0a64519c42e4caeca9ade865ee73659f8531d49cb3d7cd6ce72) |
 | Settled the same way: 133101 gas under a limit of 162390 | [`0x9a145758cd3b7f3f5c6adbeb51a4d815129eebb61a4a919ab2e3049c9a00b77b`](https://sepolia.basescan.org/tx/0x9a145758cd3b7f3f5c6adbeb51a4d815129eebb61a4a919ab2e3049c9a00b77b) |
 
-**What the run needed, and what it does not show.**
+**2026-12-19: seven payments, to the seller alone.** [V] First the owner
+closed the mandate's USDC to the seller: `0x73653037` rotated in place to
+`0x73653038` on the same policy instance,
+`0x1fCc37F0227046d939cccb04D7Fb89C1774603B4`, with the same terms but for
+USDC, which goes to the seller alone, 1000 units an operation and a budget
+of 15000 over the mandate's life, x402 payments on. The counts were
+carried: 4000 units of USDC and 74734301200000 wei. The owner key, the
+account's root, signed it; our gas wallet delivered it and the account
+paid its gas. Then the agent paid seven listings of the service, one
+request each: a `POST` of
+`{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}`, which the
+service answers with the chain id of the listing's network. No stand-in
+this time: since #488 the CLI sends the `POST` itself (`x402 fetch
+--method POST --data`) and takes the cheapest option it can pay within
+`--max-amount 1000`, here option 1 of the 22 each listing offers (1000
+units of USDC, `exact`, `eip155:84532`), passing over the purchase of
+credits for 1 USDC and Circle Gateway's batched option. Each payment is the
+agent's operation under `0x73653038`, which registers the authorization
+with the policy; the account vouches for it by ERC-1271 with the
+permission's 70-byte signature, made by the agent's key in the secure
+hardware of the machine it runs on; the seller's settler
+`0x17b709Ed7d8786A6A8d32a33A57177D24DD81de2` settles it at the token. Our
+gas wallet delivered the operations, the account paying their gas: from
+1773234000000 to 1875834000000 wei a registration. The CLI was built from
+the sources of `af35a773ab90d7de5122e5fd60f73dd550b7fcf0`, master at 14:17
+UTC that day; its x402 code differs from that of master at the time of the
+payments, `3344dd5b01384b6dccc8ca3f99355335b04d9552`, only in the words
+with which it refuses a seller off the payee list (#514), and the
+contracts' sources not at all [V `git diff` of the two]. The times are of
+2026-12-19, UTC.
 
-- **A stand-in between the CLI and the service.** Of the options a seller
-  offers the CLI takes the first it could pay, here a purchase of credits
-  for 1 USDC that goes with a sign-in, and it asks with GET where this
-  service takes POST
+| Step | Transaction |
+|---|---|
+| The owner rotates `0x73653037` to `0x73653038`: USDC to the seller alone, 1000 units an operation, a budget of 15000 over its life, 4000 of them spent already. Block 73949688, 20:23:26 | [`0x69fcc9ffe255d7715828ddb80a5b8d4e899228e4437b1591ca7f8faccb15fca6`](https://sepolia.basescan.org/tx/0x69fcc9ffe255d7715828ddb80a5b8d4e899228e4437b1591ca7f8faccb15fca6) |
+| `x402.quicknode.com/optimism-sepolia/`: the agent registers the authorization under the mandate, 1000 units to the seller. Block 73950103, 20:24:49 | [`0x0d7bfc16f134e71e4eb7c6a661d75bacdadf6635bdf8727f6714d9f5bb946b82`](https://sepolia.basescan.org/tx/0x0d7bfc16f134e71e4eb7c6a661d75bacdadf6635bdf8727f6714d9f5bb946b82) |
+| The seller's settler sends it to the token, which asks the account (ERC-1271) and moves 1000 units from the account to the seller: 133089 gas under a limit of 162375. Block 73950120, 20:24:52. The service answers `0xaa37dc`, the chain id 11155420 | [`0xa59978ad8dca3f2442f354f8667f4c0594b9ed4bea660bd8a0b68044a3bb0ed6`](https://sepolia.basescan.org/tx/0xa59978ad8dca3f2442f354f8667f4c0594b9ed4bea660bd8a0b68044a3bb0ed6) |
+| `x402.quicknode.com/arbitrum-sepolia/`: registered. Block 73950272, 20:25:23 | [`0x5b9641bf07333d241a97f257486d0ed057268425c52a1c86a6f623f61b6cdd58`](https://sepolia.basescan.org/tx/0x5b9641bf07333d241a97f257486d0ed057268425c52a1c86a6f623f61b6cdd58) |
+| Settled the same way: 133089 gas under a limit of 162375. Block 73950286, 20:25:26. The answer `0x66eee`, 421614 | [`0x0a0a3cbb90b75ce827c4f905a28de2a9cb31fc0ef1d9b7d15f8f041de09e8788`](https://sepolia.basescan.org/tx/0x0a0a3cbb90b75ce827c4f905a28de2a9cb31fc0ef1d9b7d15f8f041de09e8788) |
+| `x402.quicknode.com/unichain-sepolia/`: registered. Block 73950416, 20:25:52 | [`0x59e17775e9ffae4f5ca740138a2b205342fa054b831f77f4dca0b78b716aebc2`](https://sepolia.basescan.org/tx/0x59e17775e9ffae4f5ca740138a2b205342fa054b831f77f4dca0b78b716aebc2) |
+| Settled the same way: 133101 gas under a limit of 162390. Block 73950427, 20:25:54. The answer `0x515`, 1301 | [`0x739eb474a4e941dbd9cc72f4d8e3ff6558c6359a0aa713989ce427c5b1abe91f`](https://sepolia.basescan.org/tx/0x739eb474a4e941dbd9cc72f4d8e3ff6558c6359a0aa713989ce427c5b1abe91f) |
+| `x402.quicknode.com/worldchain-sepolia/`: registered. Block 73950530, 20:26:14 | [`0xa84c45dc8220f68d1779efddd42eb5d6ce4865460a20409cdd20a31a9d3160fb`](https://sepolia.basescan.org/tx/0xa84c45dc8220f68d1779efddd42eb5d6ce4865460a20409cdd20a31a9d3160fb) |
+| Settled the same way: 133065 gas under a limit of 162345. Block 73950543, 20:26:17. The answer `0x12c1`, 4801 | [`0xb61c635146c793bfdf763b3ab2fce5f42130cc9cdb40300fd906a7cc4d3d95cd`](https://sepolia.basescan.org/tx/0xb61c635146c793bfdf763b3ab2fce5f42130cc9cdb40300fd906a7cc4d3d95cd) |
+| `x402.quicknode.com/matic-amoy/`: registered. Block 73950645, 20:26:37 | [`0xe2d054e4c3570e46f9258d99931fe5e163cc86dce767b563a244730c0b8e5beb`](https://sepolia.basescan.org/tx/0xe2d054e4c3570e46f9258d99931fe5e163cc86dce767b563a244730c0b8e5beb) |
+| Settled the same way: 133101 gas under a limit of 162390. Block 73950656, 20:26:40. The answer `0x13882`, 80002 | [`0x6c0bc4a72ce1a1e3248b02aa980a59d58a1794f42c592a24b8d447fb6b92485a`](https://sepolia.basescan.org/tx/0x6c0bc4a72ce1a1e3248b02aa980a59d58a1794f42c592a24b8d447fb6b92485a) |
+| `x402.quicknode.com/ethereum-hoodi/`: registered. Block 73950754, 20:26:59 | [`0xb9bc79991a4af518c0d18a49370f97ad99f4749e13a0d85169eee6a1c14a09b1`](https://sepolia.basescan.org/tx/0xb9bc79991a4af518c0d18a49370f97ad99f4749e13a0d85169eee6a1c14a09b1) |
+| Settled the same way: 133089 gas under a limit of 162375. Block 73950763, 20:27:01. The answer `0x88bb0`, 560048 | [`0x3f6f2f12f46d1bbf127ed67b65d037a6b06111827ac63e04ea12ff184ffcfd86`](https://sepolia.basescan.org/tx/0x3f6f2f12f46d1bbf127ed67b65d037a6b06111827ac63e04ea12ff184ffcfd86) |
+| `x402.quicknode.com/scroll-testnet/`: registered. Block 73950903, 20:27:29. The paid request was answered with HTTP status 526 and no settlement; nothing was paid (below) | [`0xbbb28c4a966c7c8437f8eb54d80c12efcd6a13a08b2ca76ee053db918c381ab5`](https://sepolia.basescan.org/tx/0xbbb28c4a966c7c8437f8eb54d80c12efcd6a13a08b2ca76ee053db918c381ab5) |
+| After that authorization expired unused, the agent's `x402 reclaim` returns its 1000 units to the mandate's budget. Block 73951579, 20:29:44 | [`0x03273fb9747472412f22ab5230e6c03265270f79f9760657b2259dffdec5f140`](https://sepolia.basescan.org/tx/0x03273fb9747472412f22ab5230e6c03265270f79f9760657b2259dffdec5f140) |
+| `x402.quicknode.com/bsc-testnet/`: registered. Block 73951684, 20:30:05 | [`0xa0b8b2ced30feee822275bc96616a9b4c7a9c7f33d43eada1c595f9d267cccf8`](https://sepolia.basescan.org/tx/0xa0b8b2ced30feee822275bc96616a9b4c7a9c7f33d43eada1c595f9d267cccf8) |
+| Settled the same way: 133101 gas under a limit of 162390. Block 73951699, 20:30:08. The answer `0x61`, 97 | [`0x8f25530524cce88e0d65c4d000bd8765853be69894abe9de870fa8ce0daf10be`](https://sepolia.basescan.org/tx/0x8f25530524cce88e0d65c4d000bd8765853be69894abe9de870fa8ce0daf10be) |
+
+After the seven the mandate's USDC stood at 11000 of 15000 spent: the 4000
+carried and the seven payments (`permission spent` at 20:30:16 UTC). The
+account held 3646287 units of USDC, 7000 fewer than before the rotation.
+
+**How the record of 2026-12-19 was checked.** [V, read from Base Sepolia
+through `https://sepolia.base.org` on 2026-12-19 between 20:30 and 20:45
+UTC, with `cast`, reads only] Every receipt above: status 1, its block and
+the block's time. The rotation: the operation's nonce key is 0, the root's
+path; the policy emits `AgentPolicySet` for `0x73653038`; at its block
+`tokenLimit` of USDC under `0x73653038` answers 1000 an operation, a budget
+of 15000, 4000 spent, the payee list on and the token's domain set (x402
+payments on), and `configs` gives the 74734301200000 wei spent; the block
+before, the USDC of `0x73653037` had 100000 an operation, a budget of
+1000000 and no payee list; since the rotation `0x73653037` is uninstalled.
+Each registration, the reclaim included: the EntryPoint's
+`UserOperationEvent` with the account as sender and success true, the key
+of its nonce the permission `0x73653038`, and its `actualGasCost`, the gas
+the account paid; for each registration the policy's `X402Authorized` with
+the account, USDC, the seller, 1000, the authorization's nonce and
+`validBefore`. Each settlement: sent by the
+settler to USDC, its input `transferWithAuthorization` with the account as
+`from` and a signature of 70 bytes, one USDC `Transfer` of 1000 from the
+account to the seller, and the token's `authorizationState` true for the
+authorization's nonce. The account's ERC-1271 answer: for each settlement,
+the EIP-712 digest was rebuilt from the input's terms and the account asked
+`isValidSignature` with that digest and that signature at the block before
+the settlement: `0x1626ba7e`, each time; asked the same for the first
+payment at the block before its registration, it refused with
+`PolicyFailed(0)`. After the run: `payeeAllowed` under `0x73653038` true
+for the seller, false for the settler and for
+`0x000000000000000000000000000000000000dEaD`; `tokenLimit` 11000 spent of
+15000; the account's USDC `balanceOf` 3646287, against 3653287 at the
+block before the rotation. The answers and the 526 are the CLI's output;
+the listings are Circle's discovery list as read at 14:24 UTC, each of the
+eight paid here among them.
+
+**A seller that failed, and what the client did.** [V] The listing
+`x402.quicknode.com/scroll-testnet/` answered the first request with its
+402: 22 options, among them the same payable one as at the other
+listings. The CLI registered the authorization (nonce
+`0x6f9c23a766aeeda73b8f0cc43561a4a0438bbccc4c6d5e2283b3726547137f24`,
+valid before 1797712107, 20:28:27 UTC), signed it and sent the request
+again with the payment; the answer was HTTP status 526 with the body
+`error code: 526` and no settlement named. The CLI went by the token and
+not by the server: the token did not show the authorization as used, so
+the CLI ended with `booked:`, the 1000 units staying booked against the
+mandate until the authorization expired, and exited with an error. The
+mandate's USDC count went from 10000 to 11000 at the registration. After
+the expiry the agent's `x402 reclaim` returned them: the policy's
+`X402Reclaimed` names the authorization's EIP-712 digest
+`0xfa1b9f3acf14141d124b45757320cb225487d4d9a372b4fbbc45966bd546738c`,
+which is this authorization's, rebuilt from its terms, and the count went
+back to 10000. The same reclaim found the six authorizations before it
+used at the token and left their charges. No USDC left the account for
+the failed request: the account's balance fell by the seven settlements'
+7000 and no more, and the token still answers `authorizationState` false
+for that nonce, now past its `validBefore`, after which EIP-3009 settles
+nothing [V the count by `tokenLimit` at the blocks before and of the
+registration and the reclaim; the rest as above]. The service answers through Cloudflare
+(`server: cloudflare` in this listing's 402 answer, read on 2026-12-19 at
+14:27 UTC), and 526 is Cloudflare's code for an origin server whose TLS
+certificate it could not validate: a failure on the seller's side [I, from
+the code alone; the seller's side was not looked into, and that listing was
+not tried again].
+
+**What the runs needed, and what they do not show.**
+
+- **On 2026-12-17, a stand-in between the CLI and the service.** Of the
+  options a seller offered the CLI took the first it could pay, here a
+  purchase of credits for 1 USDC that goes with a sign-in, and it asked
+  with GET where this service takes POST
   ([#488](https://github.com/postcryptum-research/agent-keys/issues/488)).
   A program on the same machine turned the request into the service's
   form and handed the CLI the service's own option of 1000 units alone,
   and nothing when that option was not the one pinned (the seller, the
   token, the amount). It holds no key: the registration, the signature
-  and the account's ERC-1271 answer are the CLI's.
+  and the account's ERC-1271 answer are the CLI's. On 2026-12-19 the CLI
+  spoke to the service itself.
 - **Circle's facilitator is not in this path.** The seller settles through
   a settler of its own; who runs it was not established. Its gas limit
   follows the settlement (about 1.2 times what was used), where the public
   x402.org facilitator's fixed limit refused such a payment on 2026-12-12
   ([#435](https://github.com/postcryptum-research/agent-keys/issues/435)).
 - **One seller.** Every listing on a test network that a smart account can
-  pay is this one service.
+  pay is this one service. The ten payments went to ten of its listings,
+  all to one payee.
+- **What the service answered is its own word.** Whether each chain id came
+  from the network the listing names was not checked, nor that Circle's
+  public discovery list is all that "listed in the Agent Stack marketplace"
+  means.
 
 ## CCTP into Arc testnet, 2026-12-18
 
@@ -840,6 +972,61 @@ Gateway mints on the destination before it burns here].
   Base Sepolia and 3 on Arc testnet, a burn on the source seconds after a
   mint on Arc testnet and about 20 minutes after one on Base Sepolia.
 
+## Gas in USDC through Circle's paymaster on Arbitrum Sepolia, 2026-12-20
+
+The first account on Arbitrum Sepolia (chain 421614),
+[`0x7aB9A3CCB9DA40483454f1E38e1454A618715dA0`](https://sepolia.arbiscan.io/address/0x7aB9A3CCB9DA40483454f1E38e1454A618715dA0),
+paid the gas of its agent's swap at Uniswap in USDC through Circle's
+paymaster `0x31BE08D380A21fc740883c0BC434FcFc88740b58`. It is the first
+time an agent-keys account paid its gas through Circle's paymaster on
+Arbitrum Sepolia. It is also the first time the CLI's own `handleOps`, sent
+from the gas wallet `0x52370eE170c0E2767B32687166791973a0dE7966`, delivered
+an operation through Circle's paymaster on a chain: the earlier run, on
+Base Sepolia on 2026-11-27, went through a bundler
+([In use](#in-use), "Paymaster"; [V its transaction's sender,
+`0x43378de03f621668044cfc798b712a2fc2d991f2`, is not the gas wallet]).
+The whole run, with every step, its two mandates and the refusals
+rehearsed on a fork, is in
+[`DAPPS.md`](DAPPS.md#on-a-chain-the-first-run-on-arbitrum-sepolia-2026-12-20).
+
+| | Base Sepolia, 2026-11-27 | Arbitrum Sepolia, 2026-12-20 |
+|---|---|---|
+| Delivered by | a bundler | the CLI's own `handleOps`, from the gas wallet |
+| The operation | an agent's operation | the agent's swap of 1 USDC for WETH at Uniswap, under a mandate whose native budget is 0, approved on the phone |
+| The owner's allowance to the paymaster | 5 USDC | 1 USDC, signed by the first owner key before root went to the phone |
+| Paid for gas | 0.006296 USDC, no ETH | 0.033012 USDC, no ETH |
+| What the allowance fell by | 0.0139 USDC | 0.110695 USDC |
+| Transaction | [`0x3d7ba1d1bbe8d28f836bd7836ce84ebab457075f6a2704e19faf3193576cae70`](https://sepolia.basescan.org/tx/0x3d7ba1d1bbe8d28f836bd7836ce84ebab457075f6a2704e19faf3193576cae70) | [`0x97a25cec9c345c38dd7f7e37105c0fdb1f1aa7dde74ddd5c36d3148f22c81809`](https://sepolia.arbiscan.io/tx/0x97a25cec9c345c38dd7f7e37105c0fdb1f1aa7dde74ddd5c36d3148f22c81809) |
+
+[V, Arbitrum Sepolia: the swap's receipt, read through two nodes after the
+run] In validation the paymaster took 110695 USDC-units from the account,
+the operation's most cost; in its `postOp` it gave 77683 back and named its
+bill, 33012, at its price of 3,000 USDC an ETH, in its
+`UserOperationSponsored`. The `UserOperationEvent` names the paymaster and
+success. The account's ETH and its deposit at the EntryPoint did not move
+in the swap's block, and the paymaster's deposit at the EntryPoint fell by
+the operation's `actualGasCost`, 10281221395962 wei. The paymaster's
+allowance went from 1000000 to 889305 USDC-units: the unused part came back
+as USDC, not as allowance. Every receipt of the run gives `gasUsedForL1` 0:
+Arbitrum charged nothing for the parent chain's data that day.
+
+**What it showed of the mandate.** The mandate's native budget is 0, so
+every operation of the agent's must name a paymaster, and the phone's
+review showed "Budget: 0 ETH" without saying so; it showed neither the
+paymaster nor the allowance, both outside the mandate. The paymaster's
+33012 USDC-units are not counted against the mandate's USDC limits: the
+policy counted the 1 USDC sold and nothing for gas, so 1.033012 USDC left
+the account in one operation under a cap of 1 USDC an operation, and only
+the owner's allowance bounds the gas
+([`ARCHITECTURE.md`](ARCHITECTURE.md#the-policy-is-the-attack-surface)).
+[#531](https://github.com/postcryptum-research/agent-keys/pull/531), not
+merged, has the mandate name its paymasters and charges a token
+paymaster's bill to the token's cap, budget and total; it changes the
+policy's source and reaches the test networks with the next redeploy. The
+owner's operations and the account's creation were paid in ETH: the CLI
+sends only the agent's operations through a token paymaster, and an
+account that does not exist has given no allowance.
+
 ## Could be added
 
 | Product | How it would fit | What it takes |
@@ -864,8 +1051,9 @@ Circle Contracts and Circle Mint.
 ## What this page does not show
 
 - **No mainnet and no audit.** Every address above is on a test network.
-- **One run of each, three of CCTP into Arc, five of Gateway.** The
-  transactions are single runs with small amounts.
+- **One run of each, two of Circle's paymaster, three of CCTP into Arc,
+  five of Gateway, ten x402 payments to one listed service.** The transactions are single runs with
+  small amounts.
 - **Circle's side is read, not tested by us beyond what is stated.** Where
   a row cites Circle's documentation, the claim is theirs [I] until a run
   here confirms it.

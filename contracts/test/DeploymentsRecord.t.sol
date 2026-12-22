@@ -9,9 +9,10 @@ import {Deploy} from "../script/Deploy.s.sol";
 /// the script's constants, `foundry.toml` and every recorded chain's file must
 /// agree; a file that lacks them fails here until they are added.
 contract DeploymentsRecordTest is Test {
-    /// @dev Chains with a deployments file in this repository: Base Sepolia
-    /// and Sepolia. A chain listed here whose file does not exist yet is skipped.
-    uint256[3] internal chains = [uint256(84532), uint256(11155111), uint256(5042002)];
+    /// @dev Chains with a deployments file in this repository: Base Sepolia,
+    /// Sepolia, Arc testnet, BNB Smart Chain testnet and Arbitrum Sepolia. The
+    /// staker test asks a file of every chain listed here.
+    uint256[5] internal chains = [uint256(84532), uint256(11155111), uint256(5042002), uint256(97), uint256(421614)];
 
     function test_recordedBuildIsFoundryToml() public {
         // The settings foundry.toml builds every contract with

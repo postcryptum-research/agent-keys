@@ -115,7 +115,7 @@ next release is prepared, from
   install, and names an id installed open `OPEN`.
 - `owner app`: the review shows a token id's payee list, and refuses an id
   without one beside its contract's transfer, and a list on a policy not
-  known to take one (core 0.3.20, apps 0.4.18).
+  known to take one (core 0.3.22, apps 0.4.20).
 - `contracts`: a mandate may hold a ceiling on the price per gas (#514), a
   fixed `maxFeePerGas` in a twenty-two-word install form, compared in
   validation with the operation's own `gasFees`; an operation above it is
@@ -143,6 +143,16 @@ next release is prepared, from
   `permission show` reads each back.
 - `owner app`: the review shows each paymaster a mandate names and what it
   may bill, or that it names none, and refuses what the policy refuses.
+- `agent-signer`: an operation's fees, and those of every transaction the
+  CLI sends (`account fund`, `account create`, `handleOps` from the gas
+  wallet), are never under the node's own price (`eth_gasPrice`): the tip
+  at least that price less the base fee, the fee cap at least that price.
+  Before, they were alloy's estimate alone, which on a chain whose base fee
+  is 0 and whose last blocks paid no tip, as most of BNB Smart Chain
+  testnet's do, is 1 wei, which such a chain is not seen to mine. Where alloy's
+  estimate reaches the node's price nothing changes; where the node asks
+  more, as Arc testnet's at times does, the tip rises to it, and so does
+  the node's `maxFeePerGas` that bounds a bundler's fees.
 
 ## 0.1.0-pre.4, 2026-12-18
 

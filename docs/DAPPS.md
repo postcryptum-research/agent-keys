@@ -320,7 +320,14 @@ In the config the venue is `{"kind": "uniswap", "decoder": …, "pairs": […]}`
 that admits a decoder's call; the phone's core names the venue there
 ([`DEPLOYMENTS.md`](DEPLOYMENTS.md)). The first swap through it on a
 chain was made on Sepolia on 2026-11-27
-([the runs](#on-a-chain-the-runs-on-sepolia-of-2026-11-27)). One pool and an exact amount sold only: paths through several
+([the runs](#on-a-chain-the-runs-on-sepolia-of-2026-11-27)). On BNB
+Smart Chain testnet the same decoder, built for PancakeSwap's SmartRouter,
+made the first swap there on 2026-12-20
+([the run](#on-a-chain-the-first-run-on-bnb-smart-chain-testnet-2026-12-20)).
+On Arbitrum Sepolia the decoder created with that chain's router made the
+first swap there the same day, its gas paid in USDC through Circle's
+paymaster ([the run](#on-a-chain-the-first-run-on-arbitrum-sepolia-2026-12-20)).
+One pool and an exact amount sold only: paths through several
 pools, exact-output swaps and the router's v2 functions are not allowed.
 
 ## With a rule for each argument: deployed for two contracts, and run on Sepolia
@@ -880,6 +887,558 @@ transactions, sent only the five above in that window: the refused order
 sent nothing. The pause flag reads `true` from the pause's block to the
 block before the lift and `false` from the lift's block [V `paused` at
 each block].
+
+## On a chain: the first run on BNB Smart Chain testnet, 2026-12-20
+
+On 2026-12-20 (UTC) the first account on BNB Smart Chain testnet (chain
+97) was created by its agent's first operation, through this project's
+staker; its root went to a phone's owner key; and its agent sold 0.001
+WBNB for BUSD at PancakeSwap, under a mandate the owner approved on the
+phone. The contracts are those deployed there the day before
+([`DEPLOYMENTS.md`](DEPLOYMENTS.md#bnb-smart-chain-testnet-chain-97)).
+PancakeSwap's SmartRouter takes SwapRouter02's `exactInputSingle`, so the
+swap decoder of [the section above](#a-swap-at-uniswaps-router-deployed-and-run-on-sepolia)
+judges a swap there. The CLI was built from
+`4423f731f0cdefcba69de5e92076e794300e7d5a` (#532), and the phone ran the
+Android owner app 0.4.18 (core 0.3.20). Every operation was delivered by
+the CLI's own `handleOps` from the gas wallet
+`0x52370eE170c0E2767B32687166791973a0dE7966`, and the account paid its own
+gas: no bundler and no paymaster took part.
+
+| Part | What it is |
+|---|---|
+| The account | [`0xB6fB5D2C5645b01192C6B4FF9b7c9173c5D581AE`](https://testnet.bscscan.com/address/0xB6fB5D2C5645b01192C6B4FF9b7c9173c5D581AE), a ZeroDev Kernel v3.3 account; its address follows from the first owner key, the agent key and the first mandate |
+| The first owner key | a hardware-held P-256 key, fingerprint `BGLDH-JLLOO-5AQHG-NIR7J`: root from the account's creation until step 5 |
+| The phone's owner key | made in the phone's key hardware by the Android owner app 0.4.18 (core 0.3.20), fingerprint `BN22K-LXC2E-TN746-LD74Z`; it signs only after a biometric check |
+| The agent key | a P-256 key in the secure hardware of the machine the agent runs on, fingerprint `ZNKJL-BAJT3-H6DG5-OIKWD` |
+| The recovery key | a cold key file, allowed only to take over root, fingerprint `CJZ2R-4FSTX-6YGXU-2XT4S` |
+| The pool | PancakeSwap's WBNB/BUSD pool of fee tier 2500, [`0x994fA482580Fe98C53cF79be61768eb3d01795b8`](https://testnet.bscscan.com/address/0x994fA482580Fe98C53cF79be61768eb3d01795b8), of the router's factory `0x0BFbCF9fa4f9C56B0F40a671Ad40E0805A091865` |
+
+**Two mandates, and why.** A token with a limit is callable through its
+four metered functions only (`transfer`, `transferFrom`, `approve`,
+`increaseAllowance`): the policy refuses a mandate that lists another
+function of such a token (`InvalidConfig`), and so do the CLI and the
+phone ([above](#works-with-the-mandate-as-it-is);
+[`AGENT_CONFIG.md`](AGENT_CONFIG.md), `tokens`). WBNB needs a limit to be
+sold at a venue, so its `deposit()` cannot be on the swap's mandate. The
+wrap went into the account's creation as its first mandate, and the phone
+approved the swap's mandate alone.
+
+- **`0x62736330`, the wrap mandate, installed with the account.** One
+  call: WBNB
+  [`0xae13d989daC2f0dEbFf460aC112a837C89BAa7cd`](https://testnet.bscscan.com/address/0xae13d989daC2f0dEbFf460aC112a837C89BAa7cd)
+  `deposit()` (`0xd0e30db0`). At most 0.001 tBNB of value an operation,
+  and a budget of 0.0015 tBNB over the mandate's life (no period), value
+  and gas together: enough for the wrap of 0.001 tBNB with the first
+  operation's most gas, and not for a second wrap of that size. Valid until
+  2027-01-31 00:00 UTC (1801353600). All it allows is turning the
+  account's own tBNB into the account's own WBNB. The owner chose it in its
+  config and the phone did not review it: the phone signs for existing
+  accounts only
+  ([`MOBILE_OWNER_DESIGN.md`](MOBILE_OWNER_DESIGN.md#55-why-no-initcode)).
+- **`0x62736331`, the swap mandate, approved on the phone.** One call:
+  `orderRegister` (`0x27ddae76`) on the policy. No value, and gas at most
+  0.0003 tBNB an hour and 0.0006 tBNB in all. WBNB at most 0.001 an
+  operation, 0.001 an hour and 0.002 in all, paid to nobody
+  (`"payees": "none"`). One venue, the swap decoder
+  `0x1aa0562c7552e3B8b944f52C7F7ECa902C31416F`, pinned by its code hash
+  `0x86412d1a877ca3f5633f7829804e7c706ac7c4af2f62b705bfda9a4047ea143b`, with
+  one pair: WBNB sold for BUSD
+  [`0xeD24FC36d5Ee211Ea25A80239Fb8C4Cfd80f12Ee`](https://testnet.bscscan.com/address/0xeD24FC36d5Ee211Ea25A80239Fb8C4Cfd80f12Ee),
+  never for less than 10 BUSD per 0.001 WBNB, what is bought going to the
+  account. With it, an allowance of one budget, 0.001 WBNB, to PancakeSwap's
+  SmartRouter `0x9a489505a00cE272eAa5e07Dba6491314CaE3796`. Windows of an
+  hour, from the full hour UTC (why an hour: the third finding below).
+  Valid until 2026-12-31 00:00 UTC (1798675200). No guardian.
+
+**The run.** Block times, UTC, on 2026-12-20:
+
+| # | Step | Signed by | Transaction | Block | Time | Gas used |
+|---|---|---|---|---|---|---|
+| 1 | 0.002 tBNB to the account's address, before the account exists | the gas wallet | [`0x44c75e5267feb42b88530fcb795e7d067bfff891f01dfa826d4747ad8b963620`](https://testnet.bscscan.com/tx/0x44c75e5267feb42b88530fcb795e7d067bfff891f01dfa826d4747ad8b963620) | 149569832 | 11:35:16 | 21,000 |
+| 2 | The agent's first operation: the account created through the staker `0x59BFDaFF5Ee421a89a03fc2Ffa8A227c47f54710`, the wrap mandate installed with it, 0.001 tBNB wrapped into WBNB | the agent key | [`0x9289af354860a2a9a6b2e3530397230a25bcde894952febece971555735ef8e9`](https://testnet.bscscan.com/tx/0x9289af354860a2a9a6b2e3530397230a25bcde894952febece971555735ef8e9) | 149569919 | 11:35:55 | 729,476 |
+| 3 | The phone enrolls a key | nobody on chain | none | | | |
+| 4 | The recovery key is installed | the first owner key | [`0x06fb7b16ddf421c70479a49233966e3524b59bd668fc7adf127d74162f65a7cd`](https://testnet.bscscan.com/tx/0x06fb7b16ddf421c70479a49233966e3524b59bd668fc7adf127d74162f65a7cd) | 149580409 | 12:54:45 | 247,420 |
+| 5 | Root goes to the phone's key, after the phone showed that it holds it | the first owner key | [`0x729b07d9c223710bd1995b10a0a2c40977eb381bf5015da6deeab1987f6ce37c`](https://testnet.bscscan.com/tx/0x729b07d9c223710bd1995b10a0a2c40977eb381bf5015da6deeab1987f6ce37c) | 149580531 | 12:55:40 | 171,228 |
+| 6 | The swap mandate is installed, with its allowance to the router | the phone's key, after its review | [`0xf536605f2acd6c1bd919314a3003cd6879b4a43b959ae8370e07e914853d2236`](https://testnet.bscscan.com/tx/0xf536605f2acd6c1bd919314a3003cd6879b4a43b959ae8370e07e914853d2236) | 149580680 | 12:56:47 | 705,437 |
+| 7 | The agent's swap: 0.001 WBNB for 10.345685218800598081 BUSD | the agent key | [`0xcbca26e0e2e2404b02d7c3128559972bdd7ec924e9caf8d6c45dd81cc701faf2`](https://testnet.bscscan.com/tx/0xcbca26e0e2e2404b02d7c3128559972bdd7ec924e9caf8d6c45dd81cc701faf2) | 149581047 | 12:59:33 | 406,037 |
+
+[V] Read from the chain after the run, at 13:07 UTC, through two nodes,
+`https://bsc-testnet-rpc.publicnode.com` and
+`https://data-seed-prebsc-1-s1.bnbchain.org:8545`, which answered alike.
+Every receipt is successful and sent by the gas wallet: the first to the
+account with 2000000000000000 wei, the other five to the EntryPoint
+`0x0000000071727De22E5E9d8BAf0edAc6f37da032`. The blocks, their times and
+the gas are as the table gives. The gas wallet's nonce went from 13 before
+the run to 19 after it: these six transactions and no other. In each of the
+five operations, the EntryPoint's `UserOperationEvent` names the account as
+the sender, no paymaster, and success, and the nonce's key is the one the
+table's signer goes with: the permission `0x62736330` in step 2 and
+`0x62736331` in step 7, root (key 0) with sequences 0, 1 and 2 in steps 4
+to 6. The steps, with what each transaction's events show:
+
+- **Step 2.** `AccountDeployed` names the staker as the factory.
+  `P256KeyRegistered` puts the first owner key on `P256Validator`, and
+  `RootValidatorUpdated` makes it root. `AgentPolicySet` installs
+  `0x62736330` with valid until 1801353600, 1000000000000000 wei an
+  operation and a budget of 1500000000000000 wei. `P256SignerRegistered`
+  holds the agent key for it, and `SelectorSet` lets it call `execute`
+  (`0xe9ae5c53`). WBNB's `Deposit` credits 1000000000000000 to the
+  account.
+- **Step 3**, off the chain. The CLI took the phone's key after checking
+  its attestation: five certificates up to Google's remote-provisioning
+  root (P-384); made for this request; the key the one enrolled, generated
+  in the hardware, held in the processor's trusted mode (TEE, not a
+  separate secure chip), signing only after a biometric check; none of the
+  chain on Google's revocation list, fetched at that moment; the app signed
+  with the expected certificate, reporting `android 0.4.18 (core 0.3.20)`.
+  The owner typed the fingerprint the phone showed, and the CLI matched it
+  to the key [V the CLI's output]. Attestation is evidence of where the key
+  lives, not of whose phone it is.
+- **Step 4.** `P256RecoveryValidator`
+  `0xb7a06e6c7B5cC9852578EF89f38d161C31218047` is installed with the
+  recovery key (`ModuleInstalled`, `P256KeyRegistered`) and allowed one
+  function, `changeRootValidator` (`0x52141cd9`).
+- **Step 5.** Before the first owner key signed, the phone signed a fresh
+  digest with its key, over a second QR code: root goes only to a key shown
+  to be usable [V the CLI's output]. In the operation, root passes to the
+  recovery validator for the moment, `P256Validator` is uninstalled and
+  installed again with the phone's key (`P256KeyRegistered`), and root
+  comes back to it.
+- **Step 6.** The review, as the CLI printed it with the phone's core
+  before the phone's session, showed three calls: the permission's install,
+  with the policy, the agent key, the caps, budgets and totals, budgets
+  renewed every hour, the venue with its pair and lowest price, and the
+  router, each contract "verified in this build"; the permission's leave to
+  call `execute`; and the allowance to the router. The phone signed after
+  its own review. The events: `AgentPolicySet` installs `0x62736331` with
+  valid until 1798675200, no value and a budget of 300000000000000 wei;
+  `P256SignerRegistered` holds the same agent key for it; `SelectorSet`
+  lets it call `execute`; and WBNB's `Approval` gives the router
+  1000000000000000 from the account.
+- **Step 7.** Just before it, PancakeSwap's QuoterV2
+  `0xbC203d7f83677c7ed3F7acEc959963E7F4ECC5C2` (of the same factory)
+  answered 10345685218800598081 BUSD-wei for 1000000000000000 WBNB-wei,
+  and the agent asked for at least that less 0.5%, 10293956792706595090,
+  above the mandate's lowest, 10000000000000000000. The policy's
+  `OrderRegistered`, from the decoder, names WBNB sold, BUSD bought, fee
+  2500, 1000000000000000 sold and 10293956792706595090 at least. WBNB's
+  `Transfer` moves exactly 1000000000000000 from the account to the pool;
+  BUSD's `Transfer` moves 10345685218800598081 from the pool to the
+  account, the quote to the wei; and the pool's `Swap` runs from the
+  router to the account. The operation used 477,782 gas.
+
+**After the run** [V read at 13:07 UTC through both nodes].
+`P256Validator.publicKeys(account)` answers
+`0x65763d2f2024cd3c63e0ea56ce0a10974a93f40e372b821e7f716bc1393e64e5` and
+`0xa5acfd17d66f45b660a9f399df8840da96b065f3798f3b3444c6ac47ba130798`, the
+phone's key (fingerprint `BN22K-LXC2E-TN746-LD74Z`), and the account's
+`rootValidator()` is `P256Validator`. `isModuleInstalled` answers true for
+the recovery validator, which holds the recovery key. The account holds 0
+WBNB, 10345685218800598081 BUSD-wei, 763888600000000 wei of tBNB and
+17311200000000 wei at the EntryPoint, and the router's allowance of its
+WBNB is 0. Of the 0.002 tBNB it was funded with, 0.001 became WBNB and went
+to the pool, and the five operations' gas came out of the rest:
+218800200000000 wei, the sum of their `actualGasCost`.
+
+`permission spent` read the two mandates at block 149581089, in the hour
+from 13:00 UTC. The swap's charges fell in the hour before, so this hour's
+budgets show nothing spent, and the totals hold the run:
+
+```
+  native: spent 0 of 300000000000000 (0%); at most 534910600000000 more
+  native total: spent 65089400000000 of 600000000000000 (10%) over the mandate's life
+  token 0xae13d989daC2f0dEbFf460aC112a837C89BAa7cd: spent 0 of 1000000000000000 (0%); at most 1000000000000000 more
+  token 0xae13d989daC2f0dEbFf460aC112a837C89BAa7cd total: spent 1000000000000000 of 2000000000000000 (50%) over the mandate's life
+```
+
+The wrap mandate, without a period: 1190000000000000 of 1500000000000000
+(79%), the wrap's 0.001 tBNB and the first operation's most gas, 1,900,000
+gas at 0.1 gwei. The policy charges an operation's most gas, not what it
+used: the swap's 650,894 at 0.1 gwei is the 65089400000000 above, where it
+used 477,782 [V the policy's `configs`, `total` and `tokenTotal` at 13:07
+UTC give the same counts, the swap mandate's in the window of 12:00 UTC].
+
+**Refused on a fork, before the run.** [V the rehearsal of 2026-12-20,
+11:12 UTC: every step of the run, on a fork of chain 97 at block
+149566732, with stand-in software keys and so another account; none of
+this is on chain 97.] After the swap mandate's install and before the swap,
+six attempts were refused, and the fork's gas wallet's nonce was the same
+after each, so nothing was sent:
+
+| Attempt | Refused by | Why |
+|---|---|---|
+| a swap asking 9 BUSD for 0.001 WBNB | the CLI, before signing | under the mandate's lowest price |
+| a swap selling 0.002 WBNB | the CLI, before signing | the router may take 0.001 WBNB, one budget, and the swap sells more |
+| BUSD sold for WBNB | the CLI, before signing | not a pair of the mandate, which has one direction |
+| a `transfer` of WBNB | the policy, in validation: `AA23` with Kernel's `PolicyFailed(0)` | not on the allow-list |
+| the swap's call sent to the router directly | the policy, in validation, the same | a venue's place is never a target: the agent reaches it through the decoder only |
+| a second wrap, 0.0003 tBNB | the policy, in validation, the same | over what is left of the wrap mandate's budget, with the operation's most gas |
+
+**What the run found, each with its fix.** The first two are fixed in
+[#536](https://github.com/postcryptum-research/agent-keys/pull/536), the
+third by the swap mandate's window:
+
+- **The CLI priced gas at 1 wei on this chain.** The base fee here is 0,
+  and most blocks carry only the chain's system transactions, at price 0.
+  alloy's estimate, which the CLI used, was then 1 wei over about a quarter
+  of the ten-block windows of the 1024 blocks read, while the nodes'
+  `eth_gasPrice` was 0.1 to 0.11 gwei [V `eth_feeHistory` through both
+  nodes, 2026-12-20]. A transaction at 1 wei is not seen mined there [I:
+  none under 0.05 gwei but the system ones was seen, and none at 1 wei was
+  sent]. So the run went through a small local relay in front of the public
+  node, which lifted each `eth_feeHistory` tip to the node's
+  `eth_gasPrice`: the six transactions paid 0.072 to 0.1 gwei a gas [V
+  each receipt's `effectiveGasPrice`]. The fix: an operation's fees, and
+  those of every transaction the CLI sends, are never under the node's
+  `eth_gasPrice`
+  ([`FAQ.md`](FAQ.md#do-i-need-a-bundler-or-a-gas-wallet)).
+- **The phone named neither token, and named the decoder after Uniswap.**
+  Core 0.3.20 knew no token on chain 97, so the review of step 6 showed
+  WBNB and BUSD by their addresses, and their amounts in raw units
+  ("unverified decimals"). It named the swap decoder "Uniswap swap
+  decoder", after its key in the deployments file, although the venue it
+  judges is PancakeSwap's router. The fix (core 0.3.21, app 0.4.19): WBNB
+  and BUSD by name in their 18 decimals, and the "PancakeSwap swap decoder"
+  [V `the_first_swap_mandate_on_bsc_testnet_reads_in_wbnb_and_busd` and
+  `each_decoder_is_named_after_its_venue` in
+  `mobile/owner-core/tests/bsc_arbitrum.rs`, each failing on the build
+  before].
+- **`permission spent` with a window of a day failed on the public
+  node.** Under a period it reads the agent's operations of the current
+  window from the node's logs. A block comes here about every 0.45 s, so a
+  day's window can begin some 192,000 blocks back, and the public node
+  serves logs about 10,000 blocks back [V `eth_getLogs` through
+  `https://bsc-testnet-rpc.publicnode.com` on 2026-12-20: 9,000 blocks back
+  answered, 12,000 "error code 4444: pruned history unavailable"]. In a
+  rehearsal with a day's window, `permission spent` failed with that error.
+  The swap mandate therefore has windows of an hour, which the node's logs
+  reach. That is the node's limit, not the mandate's: a node that keeps
+  more history reads a day's window
+  ([`AGENT_CONFIG.md`](AGENT_CONFIG.md#choosing-the-window-and-the-budget)).
+
+**Not shown by this run.** No bundler was asked: every operation went by
+the CLI's own `handleOps`, which asks for no stake, so a bundler's
+acceptance of a first operation through this staker is not shown. The
+refusals were shown on a fork, not on chain 97. The wrap mandate stays
+installed, with 310000000000000 wei of its budget left, which can only
+turn the account's tBNB into its own WBNB until 2027-01-31. One account,
+one swap, small amounts.
+
+## On a chain: the first run on Arbitrum Sepolia, 2026-12-20
+
+On 2026-12-20 (UTC) the first account on Arbitrum Sepolia (chain 421614)
+was created by its agent's first operation, through ZeroDev's staker; its
+root went to a phone's owner key; and its agent sold 1 USDC for WETH at
+Uniswap, under a mandate the owner approved on the phone, **paying the
+swap's gas in USDC through Circle's paymaster**. It is the first time an
+agent-keys account paid its gas in USDC through Circle's paymaster on
+Arbitrum Sepolia, and the first time an operation through Circle's
+paymaster was delivered by the CLI's own `handleOps` on a chain: the one
+before, on Base Sepolia on 2026-11-27, went through a bundler
+([`CIRCLE.md`](CIRCLE.md#in-use); [V its sender,
+`0x43378de03f621668044cfc798b712a2fc2d991f2`, is not the gas wallet]). The
+contracts are those deployed there the day before
+([`DEPLOYMENTS.md`](DEPLOYMENTS.md#arbitrum-sepolia-chain-421614)), and the
+swap decoder is [the one above](#a-swap-at-uniswaps-router-deployed-and-run-on-sepolia),
+created with this chain's router. The CLI was built from
+`4b7dff3b999a20e6d06b92b51e9138ed35d824ab` (#536), whose fees are never
+under the node's `eth_gasPrice`, so no relay stood in front of the node as
+on BNB Smart Chain testnet; the phone ran the Android owner app 0.4.18
+(core 0.3.20). Every operation was delivered by the CLI's own `handleOps`
+from the gas wallet `0x52370eE170c0E2767B32687166791973a0dE7966`: no
+bundler took part. The account paid in ETH for its creation and the
+owner's four operations, and in USDC, through the paymaster, for the
+agent's swap.
+
+| Part | What it is |
+|---|---|
+| The account | [`0x7aB9A3CCB9DA40483454f1E38e1454A618715dA0`](https://sepolia.arbiscan.io/address/0x7aB9A3CCB9DA40483454f1E38e1454A618715dA0), a ZeroDev Kernel v3.3 account; its address follows from the first owner key, the agent key and the first mandate |
+| The first owner key | a hardware-held P-256 key, fingerprint `BGLDH-JLLOO-5AQHG-NIR7J`: root from the account's creation until step 7 |
+| The phone's owner key | made in the phone's key hardware by the Android owner app 0.4.18 (core 0.3.20), fingerprint `WGRJR-3IBFA-D2S5L-ND5YJ`; it signs only after a biometric check |
+| The agent key | a P-256 key in the secure hardware of the machine the agent runs on, fingerprint `ZNKJL-BAJT3-H6DG5-OIKWD` |
+| The recovery key | a cold key file, allowed only to take over root, fingerprint `CJZ2R-4FSTX-6YGXU-2XT4S` |
+| The pool | Uniswap's USDC/WETH pool of fee tier 3000, [`0x66EEAB70aC52459Dd74C6AD50D578Ef76a441bbf`](https://sepolia.arbiscan.io/address/0x66EEAB70aC52459Dd74C6AD50D578Ef76a441bbf), of the router's factory `0x248AB79Bbb9bC29bB72f7Cd42F17e054Fc40188e` |
+| Circle's paymaster | [`0x31BE08D380A21fc740883c0BC434FcFc88740b58`](https://sepolia.arbiscan.io/address/0x31BE08D380A21fc740883c0BC434FcFc88740b58), for EntryPoint v0.7: it takes USDC from the account through an allowance the owner gave it, and pays the gas out of its own deposit at the EntryPoint |
+
+The first owner key, the agent key and the recovery key are those of
+[the run on BNB Smart Chain testnet](#on-a-chain-the-first-run-on-bnb-smart-chain-testnet-2026-12-20);
+the first mandate is another, and so is the address.
+
+**Two mandates, and why.** A mandate with a venue goes to an existing
+account only: the CLI refuses one in a creation, since the owner's
+allowance to the venue is given in the same operation [V
+`signer/crates/agent-signer/src/chain.rs`, "a mandate with venues goes to
+an existing account"], and the phone signs for existing accounts only
+([`MOBILE_OWNER_DESIGN.md`](MOBILE_OWNER_DESIGN.md#55-why-no-initcode)).
+So the account was created by the agent's first operation under a first
+mandate of its own, and the phone approved the swap's mandate afterwards.
+
+- **`0x61726230`, the first mandate, installed with the account.** One
+  call: this project's demo counter
+  [`0x29da894F3E456CAC92b3EC76710524E74411E99f`](https://sepolia.arbiscan.io/address/0x29da894F3E456CAC92b3EC76710524E74411E99f)
+  `increment()` (`0xd09de08a`), with no value. A budget of 0.0005 ETH over
+  the mandate's life (no period), for gas: enough for the creation's most
+  gas at the highest fee the run's scripts allowed. Valid until 2027-01-31
+  00:00 UTC (1801353600). All it allows is a call that moves nothing of the
+  account's: the smallest mandate there is. The owner chose it in its
+  config and the phone did not review it: the phone signs for existing
+  accounts only.
+- **`0x61726231`, the swap mandate, approved on the phone.** One call:
+  `orderRegister` (`0x27ddae76`) on the policy. No value, and a native
+  budget of 0: the agent may spend no ETH at all, not even for gas (the
+  first finding below). USDC
+  [`0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d`](https://sepolia.arbiscan.io/address/0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d)
+  at most 1 an operation, 1 an hour and 2 in all, paid to nobody
+  (`"payees": "none"`). One venue, the swap decoder
+  `0xEE9f07eB167602C2538E5d47091d6fE7C4fcDb52`, pinned by its code hash
+  `0x68dd876aa1933de6e4e04ea5521566adfc82cd63f0307b23d9a20c0fde20fb02`, with
+  one pair: USDC sold for WETH
+  [`0x980B62Da83eFf3D4576C647993b0c1D7faf17c73`](https://sepolia.arbiscan.io/address/0x980B62Da83eFf3D4576C647993b0c1D7faf17c73)
+  (the router's `WETH9()`), never for less than 0.00019 WETH per USDC, what
+  is bought going to the account. With it, an allowance of one budget, 1
+  USDC, to Uniswap's SwapRouter02
+  `0x101F443B4d1b059569D643917553c771E1b9663E`. Windows of an hour, from the
+  full hour UTC, as on BNB Smart Chain testnet. Valid until 2026-12-31
+  00:00 UTC (1798675200). No guardian.
+
+Outside both mandates, the owner allowed Circle's paymaster 1 USDC of the
+account's (step 6). The first owner key signed it while it was root,
+before the handover, so that the phone had one operation less to sign;
+from then on a top-up is the phone's to sign.
+
+**The run.** Block times, UTC, on 2026-12-20:
+
+| # | Step | Signed by | Transaction | Block | Time | Gas used | Of it for L1 |
+|---|---|---|---|---|---|---|---|
+| 1 | 20 USDC from Circle's testnet faucet to the account's address, before the account exists | the faucet | [`0x0a5fb5e8f64edb774580cb3a22e05830547ef7005650107cc2d8803f774b65e7`](https://sepolia.arbiscan.io/tx/0x0a5fb5e8f64edb774580cb3a22e05830547ef7005650107cc2d8803f774b65e7) | 339333954 | 13:42:00 | 62,159 | 0 |
+| 2 | 0.001 ETH to the account's address | the gas wallet | [`0xc4e9d4d5ee8dc0de9d6ebc07a8ad731672f9bb6333c21e843e1539f10dad2777`](https://sepolia.arbiscan.io/tx/0xc4e9d4d5ee8dc0de9d6ebc07a8ad731672f9bb6333c21e843e1539f10dad2777) | 339334140 | 13:42:52 | 21,000 | 0 |
+| 3 | The agent's first operation: the account created through ZeroDev's staker `0xd703aaE79538628d27099B8c4f621bE4CCd142d5`, the first mandate installed with it, the demo counter incremented | the agent key | [`0x1cf3513d532ffb69cf4c38dbbd7f70613ad9dbc83f3210a486aaed7435b594ef`](https://sepolia.arbiscan.io/tx/0x1cf3513d532ffb69cf4c38dbbd7f70613ad9dbc83f3210a486aaed7435b594ef) | 339334241 | 13:43:20 | 722,594 | 0 |
+| 4 | The phone enrolls a key | nobody on chain | none | | | | |
+| 5 | The recovery key is installed | the first owner key | [`0x61613700aa343bae4f200cebeea58a4c29184b28077e52449a0721bdb53bc7e0`](https://sepolia.arbiscan.io/tx/0x61613700aa343bae4f200cebeea58a4c29184b28077e52449a0721bdb53bc7e0) | 339336798 | 13:56:03 | 247,465 | 0 |
+| 6 | 1 USDC allowed to Circle's paymaster | the first owner key | [`0x131cfb54cce3624bcb7b4b5c96609e70fbde2b4d80ff45daf84a6c77241edf08`](https://sepolia.arbiscan.io/tx/0x131cfb54cce3624bcb7b4b5c96609e70fbde2b4d80ff45daf84a6c77241edf08) | 339336961 | 13:56:51 | 154,707 | 0 |
+| 7 | Root goes to the phone's key, after the phone showed that it holds it | the first owner key | [`0x9710bc5d8cfe5314a17b959c1f464006ebd9446848dbac59d84faea2a42f2a64`](https://sepolia.arbiscan.io/tx/0x9710bc5d8cfe5314a17b959c1f464006ebd9446848dbac59d84faea2a42f2a64) | 339337139 | 13:57:42 | 171,249 | 0 |
+| 8 | The swap mandate is installed, with its allowance to the router | the phone's key, after its review | [`0x3c2b47dee9904f2c3ae3cf4be301d70f85bee527c166184778598d8ded029530`](https://sepolia.arbiscan.io/tx/0x3c2b47dee9904f2c3ae3cf4be301d70f85bee527c166184778598d8ded029530) | 339337314 | 13:58:35 | 672,055 | 0 |
+| 9 | The agent's swap: 1 USDC for 0.000198823838702024 WETH, its gas paid in USDC through Circle's paymaster | the agent key | [`0x97a25cec9c345c38dd7f7e37105c0fdb1f1aa7dde74ddd5c36d3148f22c81809`](https://sepolia.arbiscan.io/tx/0x97a25cec9c345c38dd7f7e37105c0fdb1f1aa7dde74ddd5c36d3148f22c81809) | 339337599 | 14:00:03 | 446,469 | 0 |
+
+[V] Read from the chain after the run, from 14:02 to 14:14 UTC, through
+two nodes, `https://sepolia-rollup.arbitrum.io/rpc` and
+`https://arbitrum-sepolia-rpc.publicnode.com`, which answered alike.
+Every receipt is successful. The faucet's transaction moves 20000000
+USDC-units to the account; the other seven are sent by the gas wallet: the first to the
+account with 1000000000000000 wei, the other six to the EntryPoint
+`0x0000000071727De22E5E9d8BAf0edAc6f37da032`. The blocks, their times and
+the gas are as the table gives, and each receipt's `gasUsedForL1` is 0.
+The gas wallet's nonce went from 83 before the run to 90 after it: these
+seven transactions and no other. In each of the six operations, the
+EntryPoint's `UserOperationEvent` names the account as the sender and
+success, and no paymaster but in step 9, where it names Circle's; the
+nonce's key is the one the table's signer goes with: the permission
+`0x61726230` in step 3 and `0x61726231` in step 9, root (key 0) with
+sequences 0 to 3 in steps 5 to 8. The steps, with what each transaction's
+events show:
+
+- **Step 3.** `AccountDeployed` names ZeroDev's staker as the factory.
+  `P256KeyRegistered` puts the first owner key on `P256Validator`, and
+  `RootValidatorUpdated` makes it root. `AgentPolicySet` installs
+  `0x61726230` with valid until 1801353600, no value an operation and a
+  budget of 500000000000000 wei. `P256SignerRegistered` holds the agent key
+  for it, and `SelectorSet` lets it call `execute` (`0xe9ae5c53`). The
+  counter's `Incremented` gives 1. `Deposited` puts 76000001900000 wei
+  into the account's deposit at the EntryPoint, the operation's most gas
+  cost (1,900,000 gas at 40000001 wei), which the policy charged to the
+  mandate's budget.
+- **Step 4**, off the chain. The CLI took the phone's key after checking
+  its attestation: five certificates up to Google's remote-provisioning
+  root (P-384); made for this request; the key the one enrolled, generated
+  in the hardware, held in the processor's trusted mode (TEE, not a
+  separate secure chip), signing only after a biometric check; none of the
+  chain on Google's revocation list, fetched at that moment; the app signed
+  with the expected certificate, reporting `android 0.4.18 (core 0.3.20)`.
+  The owner typed the fingerprint the phone showed, and the CLI matched it
+  to the key [V the CLI's output]. Attestation is evidence of where the key
+  lives, not of whose phone it is.
+- **Step 5.** `P256RecoveryValidator`
+  `0xb7a06e6c7B5cC9852578EF89f38d161C31218047` is installed with the
+  recovery key (`ModuleInstalled`, `P256KeyRegistered`) and allowed one
+  function, `changeRootValidator` (`0x52141cd9`).
+- **Step 6.** USDC's `Approval` gives Circle's paymaster 1000000 from the
+  account. The phone neither signed nor showed it.
+- **Step 7.** Before the first owner key signed, the phone signed a fresh
+  digest with its key, over a second QR code: root goes only to a key shown
+  to be usable [V the CLI's output]. In the operation, root passes to the
+  recovery validator for the moment, `P256Validator` is uninstalled and
+  installed again with the phone's key (`P256KeyRegistered`), and root
+  comes back to it.
+- **Step 8.** The review, as the CLI printed it with the phone's core
+  before the phone's session, showed three calls: the permission's install,
+  with the policy, the agent key, "Budget: 0 ETH", USDC's cap, budget and
+  total in USDC, its payee "none — paid to nobody", budgets renewed
+  every hour, the venue with its pair and lowest price, and the router, each
+  contract "verified in this build"; the permission's leave to call
+  `execute`; and the allowance of 1 USDC to the router. It named WETH by its
+  address and the lowest price in its raw units ("unverified decimals"): no
+  build names WETH on this chain. The CLI's core is 0.3.21, whose review of
+  this mandate is 0.3.20's word for word but for its version line and the
+  times [V both printed on the fork of the rehearsal below]. The phone
+  signed after its own review. The events: `AgentPolicySet` installs
+  `0x61726231` with valid until 1798675200, no value and a budget of 0;
+  `P256SignerRegistered` holds the same agent key for it; `SelectorSet`
+  lets it call `execute`; and USDC's `Approval` gives the router 1000000
+  from the account.
+- **Step 9.** Uniswap's QuoterV2 `0x2779a0CC1c3e0E44D2542EC3e79e3864Ae93Ef0B`
+  (of the same factory) answered 199435185345085 WETH-wei for 1000000
+  USDC-units, and the agent asked for at least that less 0.5%,
+  198438009418359, above the mandate's lowest, 190000000000000. Another
+  address's swap in the same pool at block 339337575 (13:59:55), eight
+  seconds before this one, moved the price: the quoter answers
+  199435185345085 at block 339337560 and 198823838702024 at block 339337590
+  [V `eth_call` at each block]. The events, in order. In validation,
+  USDC's `Transfer` moves 110695 from the account to Circle's paymaster,
+  the most the operation could cost. In the execution, the policy's
+  `OrderRegistered`, from the decoder, names USDC sold, WETH bought, fee
+  3000, 1000000 sold and 198438009418359 at least; USDC's `Transfer` moves
+  exactly 1000000 from the account to the pool; WETH's `Transfer` moves
+  198823838702024 from the pool to the account, the quoter's later answer
+  to the wei, 0.31% under the first and above the least asked; and the
+  pool's `Swap` runs from the router to the account. In the paymaster's
+  `postOp`, USDC's `Transfer` moves 77683 back to the account, and the
+  paymaster's `UserOperationSponsored` names USDC, the account and the
+  operation's hash, with its price, 3000000000 USDC-units an ETH, and its
+  bill, 33012 USDC-units. Last, `UserOperationEvent` names Circle's
+  paymaster, success, an `actualGasCost` of 10281221395962 wei and 511,962
+  gas. The account paid 0.033012 USDC for the gas and no ETH: its balance,
+  922634156611640 wei, and its deposit at the EntryPoint, 31710670642617
+  wei, are the same at block 339337598 and at the swap's block, while the
+  paymaster's deposit at the EntryPoint fell by exactly the
+  `actualGasCost`, from 1052100647640282813 to 1052090366418886851 wei. The
+  EntryPoint repaid the gas wallet out of the paymaster's deposit.
+
+**After the run** [V read at block 339338704, 14:05 UTC, through both
+nodes]. `P256Validator.publicKeys(account)` answers
+`0x4027833f373e11809626654f91e178077a8eb060ce47e4107cc0e61875218610` and
+`0xda05c37dd72ac2808f14f1d811c6d4d56e6bf2e5b948135a9b84a4ab0753292c`, the
+phone's key (fingerprint `WGRJR-3IBFA-D2S5L-ND5YJ`), and the account's
+`rootValidator()` is `P256Validator`. `isModuleInstalled` answers true for
+the recovery validator, whose `publicKeys(account)` is the recovery key.
+The account holds 922634156611640 wei of ETH and 31710670642617 wei at the
+EntryPoint, 18966988 USDC-units and 198823838702024 WETH-wei; the router's
+allowance of its USDC is 0, Circle's paymaster's 889305. Of the 0.001 ETH
+it was funded with, the five operations it paid for in ETH took
+45655172745743 wei, the sum of their `actualGasCost`. Of its 20 USDC, 1
+went to the pool and 0.033012 to the paymaster.
+
+`permission spent` read the two mandates at block 339337706, in the hour
+from 14:00 UTC, in which the swap fell:
+
+```
+  native: spent 0 of 0; at most 0 more
+  token 0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d: spent 1000000 of 1000000 (100%); at most 1000000 more
+  token 0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d total: spent 1000000 of 2000000 (50%) over the mandate's life
+```
+
+The first mandate, without a period: 76000001900000 of 500000000000000
+(15%), the creation's most gas. The policy's own counts are the same [V
+`configs`, `tokenLimit` and `tokenTotal` at 14:05 UTC: the swap mandate's
+native `spent` 0, USDC 1000000 in the window of 14:00 UTC and 1000000 of
+the total 2000000; the first mandate's 76000001900000]. The paymaster's
+33012 USDC-units are in none of them (the second finding below).
+
+**Refused on a fork, around the swap.** [V the rehearsal of 2026-12-20,
+13:27 UTC: every step of the run, on a fork of chain 421614 at block
+339330825, with stand-in software keys and so another account; Circle's
+paymaster, USDC, Uniswap and this project's contracts were the chain's own;
+none of this is on chain 421614.] Eleven attempts were refused, and the
+fork's gas wallet's nonce was the same after each, so nothing was sent.
+The first eight came after the swap mandate's install and before the swap,
+the last three after it:
+
+| Attempt | Refused by | Why |
+|---|---|---|
+| a swap asking 0.00015 WETH for 1 USDC | the CLI, before signing | under the mandate's lowest price |
+| a swap selling 2 USDC | the CLI, before signing | the router may take 1 USDC, one budget, and the swap sells more |
+| WETH sold for USDC | the CLI, before signing | not a pair of the mandate, which has one direction |
+| a `transfer` of USDC | the policy, in validation: `AA23` with Kernel's `PolicyFailed(0)` | not on the allow-list |
+| the agent's own `approve` of USDC to Circle's paymaster | the policy, in validation, the same | not on the allow-list: the agent cannot raise what it may spend on gas |
+| the swap's call sent to the router directly | the policy, in validation, the same | a venue's place is never a target: the agent reaches it through the decoder only |
+| the counter's `increment()` under the swap mandate | the policy, in validation, the same | on the first mandate's list, not on this one's |
+| the swap with its gas paid in ETH, no paymaster named | the policy, in validation, the same | the native budget is 0, and the operation's most gas counts against it when no paymaster pays |
+| a second swap after the first | the CLI, before signing | the router's allowance is used up: 0 |
+| a second swap in the same hour, once the owner renewed the router's allowance | the policy, in validation, the same | over the hour's USDC budget |
+| a third swap, two hours after the first | the policy, in validation, the same | over the total of 2 USDC: a second swap had gone through in the hour after the first |
+
+**What the run found.**
+
+- **A native budget of 0 makes every operation of the agent's go through a
+  paymaster, and the phone's review does not say so.** The policy charges
+  an operation's most gas to the native budget only when no paymaster pays
+  it [V `contracts/src/AgentPolicy.sol`, where it reads the paymaster
+  field], so under `0x61726231` an operation without one is refused [V the
+  fork, above], and the swap went with Circle's paymaster. The phone (0.4.18,
+  core 0.3.20) showed "Budget: 0 ETH" without saying that this is what it
+  means. It showed neither Circle's paymaster nor the owner's allowance to
+  it: both are outside the mandate, which names no paymaster, and the
+  allowance was signed by the first owner key in step 6. Had Circle's
+  paymaster refused, the agent's operations under this mandate would have
+  needed another paymaster, or the owner's rotation of the mandate on the
+  phone. With
+  [#531](https://github.com/postcryptum-research/agent-keys/pull/531) a
+  mandate names its paymasters and the phone shows each and what it may
+  bill [I: from the pull request; not merged].
+- **The paymaster's bill is not counted against the mandate's USDC
+  limits.** Under the deployed policy
+  `0x1fCc37F0227046d939cccb04D7Fb89C1774603B4` a mandate names no
+  paymaster, and the policy counts nothing for gas paid through one
+  ([`ARCHITECTURE.md`](ARCHITECTURE.md#the-policy-is-the-attack-surface),
+  "Not fully met"). The swap's 33012 USDC-units for gas, 0.033 USDC, are in
+  neither the USDC budget nor its total [V the counts above: 1000000 each,
+  the amount sold]. So 1.033012 USDC left the account in one operation
+  under a cap of 1 USDC an operation, and the paymaster took 0.110695 USDC
+  in validation before it gave 0.077683 back. Only the owner's allowance to
+  the paymaster bounds what gas can cost the account in USDC: 1 USDC given,
+  889305 USDC-units left. Each operation takes its most cost out of it, and
+  the unused part comes back as USDC, not as allowance.
+  [#531](https://github.com/postcryptum-research/agent-keys/pull/531), not
+  merged, has the mandate name its paymasters and charges a token
+  paymaster's bill to the token's cap, budget and total. It changes the
+  policy's source, so it reaches this chain with the next redeploy.
+- **Arbitrum charged nothing for the parent chain's data on this run.** On
+  Arbitrum a transaction can pay, beside its execution, for its share of
+  the data posted to Sepolia, as gas added to its own and shown in the
+  receipt as `gasUsedForL1` [I: Arbitrum's fee model]; the fork of the
+  rehearsal has no such part. Every receipt of the run gives
+  `gasUsedForL1` 0, and ArbGasInfo
+  `0x000000000000000000000000000000000000006C` answers
+  `getL1BaseFeeEstimate()` 0 at the blocks of steps 3 and 9 [V `eth_call`
+  at each]. So the gas wallet paid for each transaction its `gasUsed` at
+  its `effectiveGasPrice` and nothing more: 48476521141832 wei for the six
+  `handleOps`, while the EntryPoint repaid it 55936394141705 wei as their
+  beneficiary, 7459872999873 wei more than it spent [V its balance at the
+  block before each and at the block of each]. Where the part is not 0,
+  the gas wallet pays it, and the EntryPoint repays it only as far as the
+  operation's `preVerificationGas`, 100,000 gas in each here, covers it [I:
+  the EntryPoint repays the gas it measures plus `preVerificationGas`; not
+  run].
+- **Owner operations are paid in ETH.** The CLI sends only the agent's
+  operations through a token paymaster: an owner's operation goes without
+  it, since the phone accepts no paymaster it does not know [V
+  `signer/crates/agent-signer/src/chain.rs`, where `GAS_TOKEN_PAYMASTER` is
+  taken for the agent's key only]. The account's first operation could not
+  go through it either: an account that does not exist has given no
+  allowance, and the CLI sends no permit, which the agent's key cannot
+  sign. So the account needed ETH beside its USDC: its creation and the
+  owner's four operations took 45655172745743 wei of it, and only the
+  agent's swap paid in USDC.
+
+**Not shown by this run.** No bundler was asked: every operation went by
+the CLI's own `handleOps`, so neither a bundler's acceptance of a first
+operation through ZeroDev's staker here nor of this account's operation
+through Circle's paymaster is shown. The refusals were shown on a fork, not
+on chain 421614. A day when Arbitrum's charge for the parent chain's data
+is not 0. Gateway, whose decoder is deployed here, was not run. The first
+mandate stays installed, with 423999998100000 wei of its budget left, which
+can only call the counter until 2027-01-31. One account, one swap, small
+amounts.
 
 ## Never for an agent key
 

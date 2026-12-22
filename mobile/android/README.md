@@ -430,7 +430,75 @@ with this build or a later one
 
 No run of this build is recorded here yet.
 
-### A token id paid to a list or to nobody (version 0.4.18, core 0.3.20)
+### A token paid to a list or to nobody (version 0.4.17, core 0.3.19)
+
+A token is paid to a list of addresses or to nobody (#514). The core
+refuses an install whose token has no payee list beside a `transfer` or
+`transferFrom` of it on the allow-list, or beside x402 payments in it: the
+agent would pick who is paid. The refusal names the function or the x402
+payment and the token. A token without a list that the agent can neither
+transfer nor pay x402 in, a venue's token, reads "none — paid to nobody",
+with what an approval of it reaches where the mandate lists one. An
+earlier build showed the refused mandates with a "Token payee: anyone"
+row ([`docs/AGENT_CONFIG.md`](../../docs/AGENT_CONFIG.md#who-a-token-may-be-paid-to)).
+
+No run of this build is recorded here yet.
+
+### BNB Smart Chain testnet and Arbitrum Sepolia (version 0.4.18, core 0.3.20)
+
+The build knows two more test networks, where this project's contracts
+were deployed on 2026-12-19
+([`docs/DEPLOYMENTS.md`](../../docs/DEPLOYMENTS.md)): BNB Smart Chain
+testnet (chain 97) and Arbitrum Sepolia (chain 421614), with everything the
+build before it knew. On each the current policy, its signer, its
+validators and `SafeShapes` are at the addresses of the other chains. On
+chain 97 the venues are a swap at PancakeSwap's router through the swap
+decoder `0x1aa0562c7552e3B8b944f52C7F7ECa902C31416F` and bids at Seaport,
+and the gas token is tBNB: a mandate's native cap and budget and an
+operation's gas are named in tBNB, with no note on a second form of the
+balance, since tBNB has no ERC-20 face. On chain 421614 the venues are a
+swap at Uniswap's SwapRouter02, bids at Seaport and Circle's Gateway, and
+the build knows Circle's USDC there; a Gateway route from any of the four
+Gateway chains may go to Arbitrum Sepolia (Circle's domain 3). An earlier
+build names nothing on these two chains and refuses what it cannot
+classify.
+
+[V] 0.4.18 with core 0.3.20 on a phone, 2026-12-20: the first run on BNB
+Smart Chain testnet. Over three QR codes it enrolled a key for the account
+there, showed that it holds that key before root was handed to it, and
+approved the swap mandate after its review, which named the policy, the
+router and the decoder "verified in this build", and showed WBNB and BUSD
+by address in raw units and the swap decoder as Uniswap's, which 0.4.19
+corrects (below). The transactions are on
+[`docs/DAPPS.md`](../../docs/DAPPS.md#on-a-chain-the-first-run-on-bnb-smart-chain-testnet-2026-12-20).
+
+[V] The same build, the same day: the first run on Arbitrum Sepolia. Over
+three QR codes it enrolled a key for the account there, showed that it
+holds that key before root was handed to it, and approved the swap mandate
+after its review, which named the policy, the Uniswap router and the
+decoder "verified in this build" and USDC in USDC, and showed WETH by
+address in raw units, which no build names on this chain yet. The review
+showed "Budget: 0 ETH" without saying that the agent's gas must then be
+paid by a paymaster, and showed neither Circle's paymaster nor the owner's
+allowance to it, which are outside the mandate. The transactions and these
+findings are on
+[`docs/DAPPS.md`](../../docs/DAPPS.md#on-a-chain-the-first-run-on-arbitrum-sepolia-2026-12-20).
+
+### WBNB and BUSD on BNB Smart Chain testnet (version 0.4.19, core 0.3.21)
+
+The build knows two tokens on chain 97, read from the chain on 2026-12-20:
+WBNB `0xae13d989daC2f0dEbFf460aC112a837C89BAa7cd` and BUSD
+`0xeD24FC36d5Ee211Ea25A80239Fb8C4Cfd80f12Ee`, each with 18 decimals and no
+signing domain. A mandate's limits and totals of either, a swap's lowest
+price and an allowance to the venue read in WBNB and BUSD, where the build
+before it showed their addresses and raw units. Each venue's decoder is
+named after its venue: on chain 97 the swap decoder is the "PancakeSwap
+swap decoder", which the build before it called Uniswap's; on the other
+chains every decoder keeps its name.
+
+No run of this build is recorded here yet.
+
+### A token id paid to a list or to nobody (version 0.4.20, core 0.3.22)
 
 An ERC-6909 id is paid to a list of addresses or to nobody, as a token is
 (#514). The core shows an id's payee list, named by the id's `idAsset` in
@@ -447,20 +515,6 @@ paymaster the mandate names: a sponsor that bills nothing, or one that
 bills a limited token at the mandate's price per native coin, or "none:
 the account pays its own gas"; it refuses what the policy refuses at
 install, and paymasters for a module not known to take them.
-
-No run of this build is recorded here yet.
-
-### A token paid to a list or to nobody (version 0.4.17, core 0.3.19)
-
-A token is paid to a list of addresses or to nobody (#514). The core
-refuses an install whose token has no payee list beside a `transfer` or
-`transferFrom` of it on the allow-list, or beside x402 payments in it: the
-agent would pick who is paid. The refusal names the function or the x402
-payment and the token. A token without a list that the agent can neither
-transfer nor pay x402 in, a venue's token, reads "none — paid to nobody",
-with what an approval of it reaches where the mandate lists one. An
-earlier build showed the refused mandates with a "Token payee: anyone"
-row ([`docs/AGENT_CONFIG.md`](../../docs/AGENT_CONFIG.md#who-a-token-may-be-paid-to)).
 
 No run of this build is recorded here yet.
 
