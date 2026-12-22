@@ -166,6 +166,9 @@ pub struct Paid {
     /// answer (`authorizationState`): `Some(true)` used, `Some(false)` not
     /// used, `None` when there was nothing to ask or the token did not answer.
     pub at_token: Option<bool>,
+    /// The first answer was not a 402 and still carried `PAYMENT-REQUIRED`:
+    /// an offer that was not paid (see `note`).
+    pub offered: bool,
 }
 
 impl Paid {
@@ -254,9 +257,16 @@ impl Paid {
     }
 
     /// The note for a refused settlement, if one applies: the facilitator's
-    /// own shortage, or a refusal of a signature the account accepted.
-    pub fn note(&self) -> Option<&'static str> {
-        self.facilitator_short().or_else(|| self.signature_refused())
+    /// own shortage, or a refusal of a signature the account accepted. Or,
+    /// for an answer other than 402 that carried an offer, that nothing was
+    /// paid (an external conformance check of the x402 client, C5): only a
+    /// 402 withholds the resource, and paying beside one already sent would
+    /// pay for it a second time or for nothing.
+    pub fn note(&self) -> Option<String> {
+        if self.offered {
+            return Some(format!("the server answered {} and also sent PAYMENT-REQUIRED; only a 402 is paid: nothing was paid", self.status));
+        }
+        self.facilitator_short().or_else(|| self.signature_refused()).map(str::to_string)
     }
 
     /// The request did not end with the resource: an error status, or a
@@ -455,8 +465,10 @@ impl Session {
         let answered = first.url().clone();
         if first.status().as_u16() != 402 {
             let status = first.status().as_u16();
+            // an offer beside an answer that is not a 402 is named, never paid (C5)
+            let offered = first.headers().contains_key("PAYMENT-REQUIRED");
             let (body, body_cut) = body(first, body_cap).await.with_context(|| asked.clone())?;
-            return Ok(Paid { status, body, body_cut, settlement: None, authorization: None, option: None, registered: None, at_token: None });
+            return Ok(Paid { status, body, body_cut, settlement: None, authorization: None, option: None, registered: None, at_token: None, offered });
         }
         // v2 carries the requirements in a header; v1 servers in the body.
         let required = match header_json(&first, "PAYMENT-REQUIRED")? {
@@ -638,7 +650,7 @@ impl Session {
                 }
             }
         }
-        Ok(Paid { status, body, body_cut, settlement, authorization: Some(auth), option: Some(chosen), registered: Some(inc), at_token })
+        Ok(Paid { status, body, body_cut, settlement, authorization: Some(auth), option: Some(chosen), registered: Some(inc), at_token, offered: false })
     }
 
     /// The agent's ERC-1271 signature for `auth`, checked on-chain the way
@@ -890,7 +902,7 @@ mod tests {
             valid_before: U256::from(1_000u64),
             nonce: B256::repeat_byte(3),
         });
-        Paid { status: 200, body: String::new(), body_cut: false, settlement, authorization, option: None, registered: None, at_token }
+        Paid { status: 200, body: String::new(), body_cut: false, settlement, authorization, option: None, registered: None, at_token, offered: false }
     }
 
     /// #405, #417: the token decides; the server's header only words the line,

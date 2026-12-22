@@ -507,7 +507,8 @@ impl Server {
                     }
                 )
             }),
-            // refused as a bad signature, which the account itself accepted (#435)
+            // refused as a bad signature, which the account itself accepted (#435), the facilitator
+            // short of gas, or an offer beside an answer that is not a 402, not paid (C5)
             "note": paid.note(),
             // what the server sent, as it sent it
             "fromServer": {"status": paid.status, "settlement": paid.settlement, "body": paid.body},
