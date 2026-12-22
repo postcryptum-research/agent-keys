@@ -3151,6 +3151,101 @@ fn x402_pays_the_option_chosen_with_the_request_asked() {
     assert!(spent(1_920_000));
 }
 
+/// An option above the mandate's cap per operation for its token is passed over by name, before
+/// anything is registered, and the choice goes on among the rest (an external conformance check
+/// of the x402 client, C2). Before, the cheapest rule took the token of the first option the
+/// account could pay, so an option over that token's cap was chosen and refused on chain, and an
+/// option in another token that fitted was never tried. With `--max-amount` above the cap the cap
+/// holds, below it `--max-amount` does: the smaller bound. The MCP tool refuses the same way.
+#[test]
+fn x402_passes_over_an_option_above_the_mandates_cap() {
+    let chain = chain_or_skip!("x402-cap");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let policy = chain.addr("agentPolicy");
+    let until = far_future(&chain);
+    let mock = || {
+        let code = hex::decode(chain.code["mockUsdcInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap();
+        chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string()
+    };
+    // an operation may move 50000 of `tight` and 1000000 of `wide`
+    let (tight, wide) = (mock(), mock());
+    let cfg_for = |name: &str, account: Option<String>| {
+        chain.config(
+            name,
+            &Cfg {
+                allow: vec![(counter.clone(), INCREMENT), (policy.clone(), X402_AUTHORIZE)],
+                account,
+                tokens: json!([
+                    {"token": tight, "maxPerOp": "50000", "budget": "5000000", "x402": true, "payees": [PAYEE]},
+                    {"token": wide, "maxPerOp": "1000000", "budget": "5000000", "x402": true, "payees": [PAYEE]}
+                ]),
+                ..base_cfg(&owner, &agent, &counter, until)
+            },
+        )
+    };
+    let account = chain.deploy(&cfg_for("agent.json", None));
+    let cfg = cfg_for("pinned.json", Some(account.clone()));
+    for token in [&tight, &wide] {
+        chain.send_from(FACILITATOR, Some(token), mintCall { to: account.parse().unwrap(), amount: U256::from(10_000_000u64) }.abi_encode());
+    }
+    let (tight_a, wide_a): (Address, Address) = (tight.parse().unwrap(), wide.parse().unwrap());
+    let paid_to_payee = || {
+        let of = |token: &str| U256::from_be_slice(&chain.call(token, balanceOfCall { account: PAYEE.parse().unwrap() }.abi_encode()));
+        (of(&tight), of(&wide))
+    };
+    let spent = |tight_n: u64, wide_n: u64| {
+        let shown = chain.ok(&["permission", "show", "--agent", &cfg]);
+        shown.contains(&format!("{tight_a} chain 50000 per operation, 5000000 budget (spent {tight_n})"))
+            && shown.contains(&format!("{wide_a} chain 1000000 per operation, 5000000 budget (spent {wide_n})"))
+    };
+    let block = || chain.rpc("eth_blockNumber", json!([]));
+    let offer = |asset: &str, amount: &str| {
+        json!({"scheme": "exact", "network": "eip155:31337", "amount": amount, "asset": asset, "payTo": PAYEE,
+               "maxTimeoutSeconds": 60, "extra": {"name": "USDC", "version": "2"}})
+    };
+    let over_tight = format!("the server asks 60000 base units, above the mandate's per-operation cap 50000 of {tight_a}");
+
+    // ---- the first option, of the first token, is over its cap; the other token's fits and is paid,
+    // without --max-amount and with one above the cap
+    let listed = vec![offer(&tight, "60000"), offer(&wide, "40000")];
+    let (two, _) = x402_seller(chain.url.clone(), wide.clone(), Arc::new(AtomicBool::new(true)), true, move |_| listed.clone());
+    let fetch: [&str; 5] = ["x402", "fetch", "--agent", &cfg, &two];
+    for extra in [&[][..], &["--max-amount", "70000"][..]] {
+        let paid = chain.ok(&[&fetch[..], extra].concat());
+        assert!(paid.contains(&format!("passed over option 0: {over_tight}")), "{paid}");
+        assert!(paid.contains("option 1 of 2: the cheapest this account can pay within the limits given") && paid.contains("paid content"), "{paid}");
+    }
+    assert_eq!(paid_to_payee(), (U256::ZERO, U256::from(80_000u64)));
+    assert!(spent(0, 80_000));
+
+    // ---- --max-amount below the cap: an option within the cap and above --max-amount is passed over
+    let listed = vec![offer(&tight, "45000"), offer(&wide, "20000")];
+    let (under, _) = x402_seller(chain.url.clone(), wide.clone(), Arc::new(AtomicBool::new(true)), true, move |_| listed.clone());
+    let paid = chain.ok(&["x402", "fetch", "--agent", &cfg, &under, "--max-amount", "30000"]);
+    assert!(paid.contains(&format!("passed over option 0: the server asks 45000 base units of {tight_a}, more than --max-amount 30000")), "{paid}");
+    assert!(paid.contains("option 1 of 2") && paid.contains("pay 20000 of "), "{paid}");
+    assert_eq!(paid_to_payee(), (U256::ZERO, U256::from(100_000u64)));
+
+    // ---- the only option over the cap: refused before anything is registered, by the CLI, named or
+    // not, and by the MCP tool, the cap named
+    let listed = vec![offer(&tight, "60000")];
+    let (only, asked) = x402_seller(chain.url.clone(), tight.clone(), Arc::new(AtomicBool::new(true)), true, move |_| listed.clone());
+    let before = block();
+    let refused = chain.fails(&["x402", "fetch", "--agent", &cfg, &only]);
+    assert!(refused.contains(&format!("no payment option this account can pay; nothing was registered or signed (option 0: {over_tight})")), "{refused}");
+    let refused = chain.fails(&["x402", "fetch", "--agent", &cfg, &only, "--option", "0"]);
+    assert!(refused.contains(&format!("option 0, the one named, cannot be paid: {over_tight}; nothing was registered or signed")), "{refused}");
+    let mut mcp = Mcp::start(&chain, &cfg, None, &["--allow-private-urls"]);
+    mcp.init();
+    let told = mcp.fails("pay_x402", json!({"url": only, "max_amount": "1000000"}));
+    assert!(told.contains(&format!("no payment option this account can pay; nothing was registered or signed (option 0: {over_tight})")), "{told}");
+    assert_eq!((block(), mcp.signed()), (before, 0), "no transaction, nothing signed");
+    assert!(asked.lock().unwrap().iter().all(|a| !a.paying), "no payment sent");
+    assert_eq!(paid_to_payee(), (U256::ZERO, U256::from(100_000u64)));
+    assert!(spent(0, 100_000));
+}
+
 mod none_514 {
     alloy::sol! {
         function x402Authorize(address token, address from, address to, uint256 value, uint256 validAfter, uint256 validBefore, bytes32 nonce) external;
