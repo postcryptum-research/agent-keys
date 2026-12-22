@@ -4,7 +4,8 @@
 its modules are deployed and an account ran on each, recorded under the
 experiment's name
 ([`deployments/`](deployments/README.md)) and in none of the project's
-deployments files; no regular build of a command or an app installs it:
+deployments files; for BSC testnet its deployment is written and rehearsed
+on a fork, not made. No regular build of a command or an app installs it:
 one test build of the CLI does, on a local chain and in that live run
 (["In the CLI"](#in-the-cli-an-agent-with-two-keys)). The experiment's code
 there is in no regular build of the CLI: what such a build keeps of it is
@@ -32,6 +33,7 @@ of an audit (house rules 3 and 9). The contracts here are none of that.
 | `src/LeanSphincsCheck.sol` | **the hash-based scheme of Ethereum's draft as the second scheme**: a verifier of leanSPHINCS written here from its specification |
 | `src/P384Check.sol` | **P-384 as the second scheme, a switch and not a default**: ECDSA on the larger curve, through a library of another party ([P-384](#p-384-a-switch-for-one-reading)) |
 | `src/SlhDsaArcCheck.sol` | **SLH-DSA through Arc's own precompile, on Arc only**: the NIST hash-based scheme, checked by the chain for about 230,000 gas ([SLH-DSA on Arc](#slh-dsa-through-arcs-precompile-on-arc-only)) |
+| `src/BscPqCheck.sol` | **ML-DSA-65 or SLH-DSA through BNB Smart Chain's precompiles (BEP-736)**: one instance a scheme, checked by the chain for 9,000 or 30,000 gas ([BSC's precompiles](#ml-dsa-65-and-slh-dsa-through-bnb-smart-chains-precompiles)) |
 | [`third_party/`](third_party/README.md) | two ML-DSA-65 verifiers of other parties, and the test vectors of the hash-based scheme's specification: copied unchanged with their commits, licences and hashes; no code among them is audited |
 | [`MIGRATION.md`](MIGRATION.md) | **how an existing account is moved**: what the owner prepares, the operation, what must not be left behind |
 | `test/StandInCheck.sol` | **a stand-in** for the second scheme, and a faulty check |
@@ -42,9 +44,10 @@ of an audit (house rules 3 and 9). The contracts here are none of that.
 | `test/LeanSphincs.t.sol`, `test/LeanSphincsAccount.t.sol` | the tests with the hash-based scheme: the specification's vectors, the check's rules, and an account the whole way |
 | `test/P384.t.sol`, `test/P384Account.t.sol`, `test/vectors/p384/`, `script/p384-vectors.sh` | the tests with P-384: the check's rules, an account moved one key at a time, and the keys and signatures they read, made by a standard signer |
 | `test/SlhDsaArc.t.sol`, `test/SlhDsaArcAccount.t.sol`, `test/SlhDsaVectors.sol`, `test/vectors/slhdsa/`, `script/slhdsa-vectors.sh`, `script/slhdsa-arc.sh`, `script/slhdsa-arc-forge.sh` | the tests with SLH-DSA: the check's rules and an account the whole way, with Arc's precompile stood in, or under Arc's own rules with Arc Foundry; the keys and signatures they read, made by a standard signer; and the script that asks Arc testnet's precompile about the same files |
+| `test/BscPqCheck.t.sol`, `test/BscMlDsa65Account.t.sol`, `test/BscPqVectors.sol`, `test/vectors/bsc-openssl/` | the tests with BSC's precompiles: the check's rules with the precompiles stood in, the ML-DSA-65 account test with the check in the verifier's place, and, with `BSC_TESTNET_RPC` set, the check's code run by BSC testnet's own node; a key and a signature of each scheme OpenSSL made |
 | `test/LeanSphincsSigner.sol` | the tests' own signer of the hash-based scheme, run inside the EVM; test code, held to the specification's known answers |
 | `signer/` | **a signer of the hash-based scheme outside the EVM**, in Rust: key generation and signing, held to the same known answers; `test/vectors/leansphincs/` is a key and a signature it made |
-| `script/DeployHybrid.s.sol`, [`deployments/`](deployments/README.md) | **the deployment for a live run on a test network**: the owner's and the recovery's validators over ML-DSA-65 (its verifier deployed from `third_party/eth-act-ml-dsa-fv` as it is), the agent's signer over the hash-based scheme; the record per chain. `script/DeploySlhDsaArc.s.sol`, on Arc only: the check over Arc's SLH-DSA precompile and the three modules over it, added to Arc's record. Installed by no regular build of a tool |
+| `script/DeployHybrid.s.sol`, [`deployments/`](deployments/README.md) | **the deployment for a live run on a test network**: the owner's and the recovery's validators over ML-DSA-65 (its verifier deployed from `third_party/eth-act-ml-dsa-fv` as it is), the agent's signer over the hash-based scheme; the record per chain. `script/DeploySlhDsaArc.s.sol`, on Arc only: the check over Arc's SLH-DSA precompile and the three modules over it, added to Arc's record. `script/DeployBscPq.s.sol`, on BSC testnet only: the two checks over BSC's precompiles and the three modules over the ML-DSA-65 one, in a record of its own; not yet run there. Installed by no regular build of a tool |
 | outside this folder: `signer/crates/agent-signer`, the feature `hybrid-experimental` | **the CLI moves an account to pairs and back, and signs as its owner, its recovery and its agent with two keys**, in a test build: on a local chain, and on Base Sepolia and Arc testnet ([below](#in-the-cli-an-agent-with-two-keys)) |
 
 ## The mechanism
@@ -386,9 +389,131 @@ contract code.
   precompile's address holds one byte of code, so a tracer sees a contract
   with code there, not an empty account `[V cast code on Arc testnet]`.
 
+### ML-DSA-65 and SLH-DSA through BNB Smart Chain's precompiles
+
+BNB Smart Chain's Hooke hard fork adds two precompiles (BEP-736): ML-DSA-65
+(FIPS 204) at `0x0000000000000000000000000000000000000071` for 9,000 gas,
+and SLH-DSA-SHA2-128s (FIPS 205) at
+`0x0000000000000000000000000000000000000072` for 30,000. Each takes
+`publicKey ‖ message ‖ signature`, with no selector and no lengths, exactly
+5,293 or 7,920 bytes; the message is 32 bytes, verified in the standard's
+pure mode with an empty context; the answer is one word, 1 for a valid
+signature and 0 otherwise, never a revert `[V BEP-736 in bnb-chain/BEPs]`.
+On BSC testnet Hooke came at 2026-12-21 06:30:00 UTC, first in block
+149720805 `[V the client's ChapelChainConfig in bnb-chain/bsc at
+51bc0a1158d93e30c02113d188dab676c4dd1c7f, and the block by its
+timestamp]`. BSC itself has not activated it: its client names no time
+for it there `[V]`, and an activation is expected in January 2027 `[I]`.
+Until then the two addresses hold no code and answer nothing `[V cast code
+and eth_call on BSC, 2026-12-21]`.
+
+- **Our signers sign what the chain checks.** Every signer of the
+  experiment signs the 32-byte hash in the pure mode with an empty context:
+  OpenSSL for the tests' ML-DSA-65 keys, the Secure Enclave for the CLI's,
+  and RustCrypto's crate for the CLI's SLH-DSA keys, which gives the noble
+  library's bytes. On 2026-12-21 BSC testnet's precompiles accepted every
+  signature of the tests' files: the 15 ML-DSA-65 signatures of
+  `test/vectors/mldsa65`, the Secure Enclave's of
+  `test/vectors/mldsa65-device`, and the 18 SLH-DSA signatures of
+  `test/vectors/slhdsa`, which `signer/tests/slh_dsa.rs` holds the CLI's
+  signer to, byte for byte `[V eth_call over
+  https://bsc-testnet-rpc.publicnode.com]`. So nothing in a signer or the
+  CLI changes; the phone signs no second key. The other way, a key and a signature of each scheme
+  that OpenSSL 3.6 made for the precompiles (`test/vectors/bsc-openssl`) are
+  accepted by the proved verifier `MlDsa65Check` asks, and by Arc's
+  precompile for SLH-DSA `[V test_mlDsa65_ourSignersSignaturesAreAccepted;
+  cast call on Arc testnet, 2026-12-21]`.
+- **The check**, `BscPqCheck`: one contract, the scheme chosen at
+  construction by the precompile's address, behind the interface every
+  second scheme has; the modules are unchanged. It holds both lengths, since
+  the parts are joined without lengths and another length would move the
+  borders between them; it asks by STATICCALL, and only one word that is
+  exactly 1 is yes. Where no precompile is, the empty answer is no: it never
+  accepts there `[V test/BscPqCheck.t.sol]`.
+- **What the tests can and cannot show.** The test framework's EVM has
+  neither precompile, and a fork of BSC testnet in it has neither either: a
+  fork brings the chain's state, not its precompiles. Forked after Hooke,
+  the address answered nothing where the chain's node answered 1 `[V
+  test_live_aForkOfTheChainHasItsStateAndNotItsPrecompiles]`. So in the
+  framework's EVM the precompiles are stood in: ML-DSA-65 by a real
+  verifier behind BEP-736's input (the proved verifier, asked in its own
+  order), SLH-DSA by the inputs a standard signer made. And with
+  `BSC_TESTNET_RPC` set, three tests have BSC testnet's node run the check's
+  own bytecode against the chain's precompiles: an `eth_call` with the code
+  put in place by a state override, nothing deployed and nothing sent. A
+  plain `forge test`, as CI runs it, skips those three.
+- **What it costs**, one check as a module makes it, priced by BSC
+  testnet's node `[V 2026-12-21, test_live_theGasOfOneCheck]`:
+
+| One check of the second signature | Gas |
+|---|---|
+| ML-DSA-65, `BscPqCheck` and the precompile | 16,759 |
+| ML-DSA-65, `MlDsa65Check` and the proved verifier, run as contract code | 3,550,300 |
+| SLH-DSA-SHA2-128s, `BscPqCheck` and the precompile | 39,574 |
+
+  Of each, the precompile's own price is 9,000 or 30,000; the rest is the
+  call around it and the input copied to memory. With ML-DSA-65 an owner's
+  operation would then cost about 272,000 gas and an agent's under its
+  mandate about 323,000, against 3.8 and 3.9 million with the verifier as
+  contract code and 292,000 for an agent today `[I: the account tests'
+  figures less the difference above]`. The signature's 5,473 bytes in the
+  bundler's transaction are paid besides.
+- **An account the whole way:** `BscMlDsa65AccountTest` runs
+  `MlDsa65AccountTest` with `BscPqCheck` in the place of `MlDsa65Check`,
+  the P-256 half unchanged: the three keys moved to pairs in one operation,
+  then the owner's and the agent's operations pass on both signatures and
+  are refused with P-256 alone or with another key's ML-DSA-65 signature
+  `[V]`. The gas it prints is the stand-in's, which runs the verifier as
+  contract code.
+- **What the check refuses:** one byte changed in the signature, the
+  message or the key; another key's signature; a key or a signature of
+  another length, or the border between them moved by one byte, before the
+  precompile is asked; an answer that is a revert, a 2, or two words; and
+  no answer, where no precompile is. On the live chain, for three
+  signatures of each scheme: each accepted as signed, and refused with one
+  byte changed in the signature, the message or the key, or with a key one
+  byte short `[V 2026-12-21, test_live_theChainsPrecompilesAnswerThroughTheCheck]`.
+- **Each rule broken once**, ten breaks, each caught `[V 2026-12-21]`: the
+  key's length not held; the signature's not held; any non-zero word taken
+  for yes; an answer of any length read; the answer decoded without its
+  length checked (it reverts where no precompile is); the input in
+  EIP-8355's order, the hash last (caught in the framework, by the account
+  test and by the live chain); another address taken for a precompile; the
+  two schemes' lengths swapped; the deployment not held to BSC testnet; the
+  agent's signer deployed over the SLH-DSA check.
+- **Under a bundler's validation rules, a finding to check.** A bundler's
+  tracer sees the check STATICCALL
+  `0x0000000000000000000000000000000000000071` or
+  `0x0000000000000000000000000000000000000072`: addresses that hold no code
+  and are not among the precompiles ERC-7562 names (`0x1` to `0x11`, and
+  P-256's). The rules allow a precompile only if it is known and accepted
+  on the network (OP-062), and refuse a call to an address without code
+  (OP-041) `[V ERC-7562 in ethereum/ERCs at
+  cab9f75eaf10ffb30d4aa4b4f712e8324a24f4db]`. So a bundler that does not
+  count BEP-736's two among BSC's precompiles would refuse the operation
+  `[I]`. Whether the public bundlers on BSC do is not checked. The CLI's own
+  `handleOps`, sent by the gas wallet with no bundler, is not affected. The
+  rule checker of `scripts/erc7562` cannot trace it: its local chain has no
+  such precompile.
+- **The deployment**, `script/DeployBscPq.s.sol`, for BSC testnet only:
+  rehearsed on a fork, not made
+  ([`deployments/`](deployments/README.md#bsc-testnet-prepared-not-deployed)).
+  The modules are recorded under the names the CLI's test build reads for
+  an `mldsa65` key, so it can sign for them as it signs for the verifier's:
+  the signatures are the same. Its gas allowance for that check, 4.2
+  million, is then far above the need; not changed. No modules over the
+  SLH-DSA check: the CLI names its SLH-DSA modules for Arc
+  (`hybridSignerSlhDsaArc`), and would neither use nor refuse as a
+  mandate's target a signer recorded under another name.
+- **Not on BSC itself.** The experiment is on no mainnet. Deploying it on
+  BSC would need Hooke there, and a decision.
+- **Not built:** the CLI's SLH-DSA keys on BSC; a live run of an account
+  on BSC testnet; an SLH-DSA account test through this check (the
+  mechanism is the one Arc's account test runs).
+
 ## What the tests show
 
-`forge test` in this folder: 74 tests, and one more that only writes files for the trace below and is skipped [V 2026-12-15]; `cargo test` in `signer/`: 6 tests [V 2026-12-15].
+`forge test` in this folder: 85 tests, and four more that are skipped: one that only writes files for the trace below, and three that ask BSC testnet's node and run with `BSC_TESTNET_RPC` set [V 2026-12-21]; `cargo test` in `signer/`: 6 tests [V 2026-12-15].
 
 - **The migration.** An account with an owner key, a recovery key and an
   agent under a mandate, all on P-256, is moved to the hybrid by one
@@ -788,7 +913,10 @@ The experiment stands on the work of others, kept or cited with its source
   ML-DSA check asks, and its test vectors, NIST's among them.
 - **`skalenetwork/mldsa-solidity`** (MIT): the ML-DSA library that gives
   the second opinion.
-- **OpenSSL** made the ML-DSA-65 keys and signatures of the tests.
+- **OpenSSL** made the ML-DSA-65 keys and signatures of the tests, and a
+  key and a signature of each scheme for BSC's precompiles.
+- **BEP-736** (CC0-1.0, bnb-chain/BEPs): the interface of BNB Smart
+  Chain's two post-quantum precompiles, cited, not copied.
 - **Circle's `arc-node`** (Apache-2.0): the interface of Arc's post-quantum
   precompile, cited by its commit, not copied; the SLH-DSA check declares
   its one function itself.
