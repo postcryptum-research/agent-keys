@@ -6,6 +6,7 @@ import {VmSafe} from "forge-std/Vm.sol";
 
 import {P256Validator} from "../src/P256Validator.sol";
 import {P256RecoveryValidator} from "../src/P256RecoveryValidator.sol";
+import {TimelockedP256RecoveryValidator} from "../src/TimelockedP256RecoveryValidator.sol";
 import {P256Signer} from "../src/P256Signer.sol";
 import {AgentPolicy} from "../src/AgentPolicy.sol";
 import {PolicyInstall} from "../src/policy/PolicyInstall.sol";
@@ -159,6 +160,12 @@ contract Deploy is Script {
         address recoveryValidator = _reuseOrDeploy(
             recorded, "p256RecoveryValidator", "P256RecoveryValidator", type(P256RecoveryValidator).creationCode
         );
+        timelockedRecovery = _reuseOrDeploy(
+            recorded,
+            "timelockedP256RecoveryValidator",
+            "TimelockedP256RecoveryValidator",
+            type(TimelockedP256RecoveryValidator).creationCode
+        );
         address signer = _reuseOrDeploy(recorded, "p256Signer", "P256Signer", type(P256Signer).creationCode);
         address nonceAssert =
             _reuseOrDeploy(recorded, "safeNonceAssert", "SafeNonceAssert", type(SafeNonceAssert).creationCode);
@@ -244,6 +251,7 @@ contract Deploy is Script {
         keepWithdrawn(json, recorded);
         _supersede(json, recorded, "p256Validator", validator);
         _supersede(json, recorded, "p256RecoveryValidator", recoveryValidator);
+        _supersede(json, recorded, "timelockedP256RecoveryValidator", timelockedRecovery);
         _supersede(json, recorded, "p256Signer", signer);
         _supersede(json, recorded, "safeNonceAssert", nonceAssert);
         _supersede(json, recorded, "safeShapes", safeShapes);
@@ -274,6 +282,7 @@ contract Deploy is Script {
         }
         vm.serializeAddress(json, "p256Validator", validator);
         vm.serializeAddress(json, "p256RecoveryValidator", recoveryValidator);
+        vm.serializeAddress(json, "timelockedP256RecoveryValidator", timelockedRecovery);
         vm.serializeAddress(json, "p256Signer", signer);
         vm.serializeAddress(json, "agentPolicy", policy);
         if (policyInstall != address(0)) vm.serializeAddress(json, "policyInstall", policyInstall);
@@ -301,6 +310,8 @@ contract Deploy is Script {
     address internal policyInstall;
     address internal policyViews;
     address internal policyRecords;
+    /// The recovery validator with a delay of this run, a field for the same reason
+    address internal timelockedRecovery;
 
     /// @dev The policy and its fixed parts, deployed in the order the policy
     /// needs: `PolicyInstall`, then `PolicyViews`, then `PolicyRecords`, each
