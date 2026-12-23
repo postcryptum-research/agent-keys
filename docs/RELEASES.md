@@ -206,6 +206,11 @@ Decided by the owner on 2026-12-20 (UTC), answering questions 3 and 7 of
 The code is otherwise the repository's. CI runs the script's check on every pull request, so a change
 that would no longer package fails there.
 
+Each crate carries `LICENSE` and `NOTICE` in its own folder, copies of `signer/`'s (`mobile/`'s for
+`agent-keys`), since cargo packs nothing outside a crate's folder; the script refuses to package when a
+copy differs from its original. The crates published up to `0.1.0-pre.4` carry neither file; the next
+publication does.
+
 ## Publishing (the owner's steps)
 
 1. **Crates.** A version can be yanked but never deleted, so the crates are published from a release's
