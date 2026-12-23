@@ -457,8 +457,8 @@ enum X402Cmd {
         data_file: Option<PathBuf>,
         /// Pay this option of the server's list (its `accepts`, counted from
         /// 0) or nothing. Without it, the cheapest option the account can
-        /// pay within --max-amount; each one it cannot pay is passed over
-        /// with its reason.
+        /// pay within the token's maxPerOp in the config and --max-amount;
+        /// each one it cannot pay is passed over with its reason.
         #[arg(long)]
         option: Option<usize>,
         /// Pay no more than this many base units (on top of the mandate's

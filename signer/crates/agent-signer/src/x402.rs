@@ -328,18 +328,23 @@ fn header_json(resp: &reqwest::Response, name: &str) -> Result<Option<Value>> {
 ///   `DOMAIN_SEPARATOR`. Circle Gateway's batched settlement
 ///   (`GatewayWalletBatched`, its Nanopayments) is such a domain, and takes
 ///   signatures of a plain key only, not a smart account's;
-/// - a payee off the token's payee list, where the config gives one, or an
-///   amount that is not a whole number above 0 (#488: with the cheapest
-///   taken, such an offer would otherwise be chosen and refused on chain,
-///   and a payable one never tried). A seller off the list is named with
-///   the owner's step that adds it: `rotate`, the command that rotates the
-///   permission in place, with `--add-payee` (#514).
+/// - a payee off the token's payee list, where the config gives one, an
+///   amount that is not a whole number above 0, or one above the token's
+///   cap per operation in the config, `caps` (#488, and an external
+///   conformance check of the x402 client, C2: with the cheapest taken,
+///   such an offer would otherwise be chosen and refused on chain, and a
+///   payable one never tried). A seller off the list is named with the
+///   owner's step that adds it: `rotate`, the command that rotates the
+///   permission in place, with `--add-payee` (#514). The config's cap only
+///   narrows: where the chain's is higher, an option it would take is
+///   passed over.
 fn offer_terms(
     offer: &Value,
     network: &str,
     chain_id: u64,
     token_domains: &std::collections::HashMap<Address, B256>,
     payees: &[(Address, Vec<Address>)],
+    caps: &[(Address, u128)],
     rotate: &str,
 ) -> Result<Terms, String> {
     if offer.get("scheme").and_then(Value::as_str) != Some("exact") {
@@ -385,6 +390,11 @@ fn offer_terms(
         Some(Ok(value)) if !value.is_zero() => value,
         _ => return Err(format!("its amount ({}) is not a whole number above 0", offer.get("amount").unwrap_or(&Value::Null))),
     };
+    if let Some((_, cap)) = caps.iter().find(|(t, _)| *t == token) {
+        if value > U256::from(*cap) {
+            return Err(format!("the server asks {value} base units, above the mandate's per-operation cap {cap} of {token}"));
+        }
+    }
     Ok(Terms { token, to, value })
 }
 
@@ -416,10 +426,12 @@ impl Session {
     /// the mandate's x402 tokens and send it again with the payment: the
     /// option the caller names (`option`, its index in the server's
     /// `accepts`), or else the cheapest the account can pay (#488).
-    /// `within(token, amount)` is the caller's local guard on top of the
-    /// on-chain `maxPerOp` (`--max-amount`, or the MCP server's limits): an
-    /// option it refuses is passed over with its error, before anything is
-    /// registered. The requests go through the caller's clients (their
+    /// An option above the token's `maxPerOp` in the config is passed over
+    /// with its reason (C2), and `within(token, amount)` is the caller's
+    /// local guard on top of it (`--max-amount`, or the MCP server's
+    /// limits): an option it refuses is passed over with its error, before
+    /// anything is registered, so the smaller of the two bounds holds.
+    /// The requests go through the caller's clients (their
     /// timeout, and the MCP server's guard on addresses): the first through
     /// `http`, the paid one through `paid_http`, which must follow no redirect,
     /// so that the payment reaches no server but the one that asked the
@@ -465,12 +477,20 @@ impl Session {
         let accepts = required.get("accepts").and_then(Value::as_array).context("402 without `accepts`")?;
         // each option's terms, or why the account cannot pay it within the caller's limits
         let payees = self.cfg.payees()?;
+        // each token's cap per operation, as the config gives it (C2)
+        let caps = self
+            .cfg
+            .policy
+            .tokens
+            .iter()
+            .map(|t| Ok((t.token, t.max_per_op.parse().context("tokens.maxPerOp")?)))
+            .collect::<Result<Vec<_>>>()?;
         // the owner's in-place rotation, which `--add-payee` widens by a seller off the list (#514)
         let rotate = format!("agent-signer permission rotate --agent {} --old-id {}", self.config_file.display(), self.cfg.permission_id);
         let judged: Vec<Result<Terms, String>> = accepts
             .iter()
             .map(|a| {
-                let terms = offer_terms(a, &network, self.dep.chain_id, &self.token_domains, &payees, &rotate)?;
+                let terms = offer_terms(a, &network, self.dep.chain_id, &self.token_domains, &payees, &caps, &rotate)?;
                 within(terms.token, terms.value).map_err(|e| format!("{e:#}"))?;
                 Ok(terms)
             })

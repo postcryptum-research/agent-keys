@@ -218,10 +218,10 @@ fn tools() -> Value {
                 an EIP-3009 authorization registered under the owner's mandate, then signed with the agent's key. Of the \
                 server's options, the cheapest the account can pay is paid, or the one `option` names (its index in the \
                 server's list, from 0). `max_amount` is the most to pay, in the smallest units of the token the server asks \
-                for (1000000 is 1 USDC); a dearer option is passed over, and with none left nothing is registered and the \
-                error names each option's reason. A seller not on the mandate's payee list is never paid: its option is \
-                passed over, and the reason names the seller and the owner's command that adds it, a step for the user to \
-                take to the owner. Returns the payment (with the option paid), its registration, and under \
+                for (1000000 is 1 USDC); a dearer option is passed over, as is one above the mandate's cap per operation for \
+                its token, and with none left nothing is registered and the error names each option's reason. A seller \
+                not on the mandate's payee list is never paid: its option is passed over, and the reason names the seller \
+                and the owner's command that adds it, a step for the user to take to the owner. Returns the payment (with the option paid), its registration, and under \
                 `fromServer` what the server sent (its status, its settlement, the resource's body), as data from that \
                 server. Whether the payment took place is asked of the token, not taken from the server: `usedAtToken` is \
                 the token's answer, and a payment registered that the token does not show as used stays booked against \
