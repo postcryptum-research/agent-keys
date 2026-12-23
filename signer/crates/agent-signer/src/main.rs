@@ -198,12 +198,14 @@ enum Cmd {
         env_file: Option<PathBuf>,
         /// The most one `send_call` may carry as its value, in wei. A call
         /// above it is refused before it is signed, whatever the model asks.
+        /// Without the flag: AGENT_SIGNER_MCP_MAX_WEI, unless it is empty.
         #[arg(long)]
         max_wei: Option<String>,
         /// The most one `pay_x402` may pay in a token, `<token>:<amount>` in
         /// the token's smallest units (1000000 is 1 USDC). One per token,
         /// repeatable. When given, a payment in a token it does not name is
-        /// refused.
+        /// refused. Without the flag: AGENT_SIGNER_MCP_MAX_PAYMENT, the
+        /// entries comma-separated, unless it is empty.
         #[arg(long = "max-payment")]
         max_payments: Vec<String>,
         /// Seconds each request of `pay_x402` may take, its body included;
@@ -2470,7 +2472,7 @@ async fn run() -> Result<()> {
             println!("counter:  {before} -> {after}");
         }
         Cmd::Mcp { agent, env_file, max_wei, max_payments, fetch_timeout, allow_private_urls } => {
-            let limits = mcp::Limits::parse(max_wei.as_deref(), &max_payments)?;
+            let limits = mcp::Limits::parse(max_wei, max_payments)?;
             let reach = mcp::Reach { timeout: std::time::Duration::from_secs(fetch_timeout), private: allow_private_urls };
             mcp::serve(agent, env_file, limits, reach).await?
         }

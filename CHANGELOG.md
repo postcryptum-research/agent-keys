@@ -205,6 +205,14 @@ next release is prepared, from
   the released app needs no `--android-app-digest` and the result says
   "(pinned)". A `distribution` build of the CLI accepts the release id
   alone, and compiles now that a digest is pinned.
+- `agent-signer`: `mcp` reads its ceilings from the environment too, for
+  a client that passes an optional setting only there, as an MCP bundle
+  does: `AGENT_SIGNER_MCP_MAX_WEI` and `AGENT_SIGNER_MCP_MAX_PAYMENT`
+  (`<token>:<amount>` entries, comma-separated), each read only when its
+  flag is not given, and an empty one unset. A refusal names the flag or
+  the variable that set the ceiling. A blank `--max-wei` or `--max-payment`
+  amount is refused when the server starts; before, it was read as a
+  ceiling of 0.
 
 ## 0.1.0-pre.4, 2026-12-18
 

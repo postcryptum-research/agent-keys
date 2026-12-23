@@ -9264,7 +9264,7 @@ impl Mcp {
         let default_env = chain.dir.join(".env");
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_agent-signer"));
         cmd.args(["mcp", "--agent", cfg, "--env-file", env.unwrap_or(&default_env).to_str().unwrap()]).args(limits);
-        for var in ["BASE_SEPOLIA_RPC_URL", "RPC_URL", "BUNDLER_URL", "GAS_WALLET_KEYFILE", "GAS_TOKEN_PAYMASTER", "RPC_TIMEOUT_SECS"] {
+        for var in ["BASE_SEPOLIA_RPC_URL", "RPC_URL", "BUNDLER_URL", "GAS_WALLET_KEYFILE", "GAS_TOKEN_PAYMASTER", "RPC_TIMEOUT_SECS", "AGENT_SIGNER_MCP_MAX_WEI", "AGENT_SIGNER_MCP_MAX_PAYMENT"] {
             cmd.env_remove(var);
         }
         cmd.envs(vars.iter().copied());
@@ -9512,12 +9512,20 @@ fn the_mcp_server_serves_the_agents_tools_and_no_other() {
     let over = mcp.fails("pay_x402", json!({"url": dear, "max_amount": "1000000"}));
     assert!(over.starts_with(nothing) && over.ends_with("more than this server's --max-payment 300000)"), "{over}");
     assert_eq!(mcp.signed(), before, "nothing was registered");
-    // a token --max-payment does not name
-    let mut other =
-        Mcp::start(&chain, &cfg, None, &["--max-payment", "0x0000000000000000000000000000000000000001:1000000", "--allow-private-urls"]);
+    // a token the ceiling does not name, set here by its variable, as an MCP bundle sets it
+    let mut other = Mcp::start_with(
+        &chain,
+        &cfg,
+        None,
+        &["--allow-private-urls"],
+        &[("AGENT_SIGNER_MCP_MAX_PAYMENT", "0x0000000000000000000000000000000000000001:1000000")],
+    );
     other.init();
     let unnamed = other.fails("pay_x402", json!({"url": url, "max_amount": "250000"}));
-    assert!(unnamed.contains("nothing was registered or signed") && unnamed.ends_with("a token this server's --max-payment does not name)"), "{unnamed}");
+    assert!(
+        unnamed.contains("nothing was registered or signed") && unnamed.ends_with("a token this server's AGENT_SIGNER_MCP_MAX_PAYMENT does not name)"),
+        "{unnamed}"
+    );
     assert_eq!(other.signed(), 0);
     assert_eq!(payee_balance(), U256::from(250_000));
 
