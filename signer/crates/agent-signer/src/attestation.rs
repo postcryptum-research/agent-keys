@@ -51,10 +51,12 @@ const GOOGLE_ROOTS: &[(&str, &str)] = &[
 /// Where Google publishes revoked attestation certificates.
 pub const STATUS_URL: &str = "https://android.googleapis.com/attestation/status";
 
-/// The owner app's package names this CLI accepts. Provisional: the
-/// application id is fixed by the owner before distribution
-/// (docs/APP_ATTEST_ORG.md §8).
-pub const ANDROID_PACKAGES: &[&str] = &["dev.tpmsign.owner.spike"];
+mod owner_app;
+use owner_app::{android_packages, names_a_spike};
+pub use owner_app::{accepted_digests, PINNED_SIGNING_DIGESTS};
+
+/// The owner app's package names this build accepts (`owner_app.rs`).
+pub const ANDROID_PACKAGES: &[&str] = android_packages(cfg!(feature = "distribution"));
 
 /// T14: the first `versionCode` that keeps a key whose enrollment the laptop
 /// did not confirm to it, and that can show the laptop a key it holds (issue
@@ -62,45 +64,18 @@ pub const ANDROID_PACKAGES: &[&str] = &["dev.tpmsign.owner.spike"];
 /// handover waits for.
 pub const MIN_ANDROID_VERSION_CODE: u64 = 11;
 
-/// SHA-256 digests of the signing certificates of distributed builds, per
-/// channel (§5.2, docs/MOBILE_DEV_MODE.md §2.2). Empty until the project
-/// has a signing key: a developer's own build is accepted with
-/// `--android-app-digest`, naming their own certificate.
-pub const PINNED_SIGNING_DIGESTS: &[[u8; 32]] = &[];
-
-/// Whether this CLI is in the development posture: no release certificate
-/// pinned, or a provisional package name. Fine for development; a build
-/// that is handed to anyone must not be in it (issue #35), which the
-/// `distribution` feature turns into a compile error below.
-pub const fn development_posture() -> bool {
-    posture_of(PINNED_SIGNING_DIGESTS, ANDROID_PACKAGES)
-}
-
-const fn posture_of(pins: &[[u8; 32]], packages: &[&str]) -> bool {
-    if pins.is_empty() {
-        return true;
-    }
-    let mut i = 0;
-    while i < packages.len() {
-        let (name, suffix) = (packages[i].as_bytes(), b".spike");
-        if name.len() >= suffix.len() {
-            let mut j = 0;
-            while j < suffix.len() && name[name.len().saturating_sub(suffix.len()).saturating_add(j)] == suffix[j] {
-                j = j.saturating_add(1);
-            }
-            if j == suffix.len() {
-                return true;
-            }
-        }
-        i = i.saturating_add(1);
-    }
-    false
-}
-
+// The development posture (no release certificate pinned, a development
+// package accepted) is fine for development; a build that is handed to
+// anyone must not be in it (issue #35). Each half fails a `distribution`
+// build on its own, with what is missing.
 const _: () = assert!(
-    !cfg!(feature = "distribution") || !development_posture(),
-    "a distribution build needs a pinned signing digest and the final package name (docs/APP_ATTEST_ORG.md §8): \
-     PINNED_SIGNING_DIGESTS is empty or ANDROID_PACKAGES still names a .spike package"
+    !cfg!(feature = "distribution") || !PINNED_SIGNING_DIGESTS.is_empty(),
+    "a distribution build needs the SHA-256 digest of the owner app's release signing certificate \
+     (io.postcryptum.agentkeys.owner, docs/RELEASES.md): PINNED_SIGNING_DIGESTS in src/attestation/owner_app.rs is empty"
+);
+const _: () = assert!(
+    !cfg!(feature = "distribution") || !names_a_spike(ANDROID_PACKAGES),
+    "a distribution build accepts the owner app's release package alone: ANDROID_PACKAGES names a .spike package"
 );
 #[cfg(all(feature = "distribution", feature = "insecure-software-keys"))]
 compile_error!("a distribution build cannot accept software keys or carry the test chain's facts: drop insecure-software-keys");
@@ -612,12 +587,14 @@ pub fn verify_android(chain: &[Vec<u8>], roots: &[Root], expect: &Expect<'_>) ->
     };
     let signing_digest: [u8; 32] = digest.octets("signature digest")?.try_into().map_err(|_| "a signing digest that is not SHA-256")?;
     if !expect.signing_digests.contains(&signing_digest) {
-        return Err(format!(
-            "the app is signed by a certificate this CLI does not pin (SHA-256 {}). If this is your own build of the app, \
-             pass --android-app-digest {}",
-            hex::encode(signing_digest),
-            hex::encode(signing_digest)
-        ));
+        let digest = hex::encode(signing_digest);
+        // a distribution build has no override, and does not suggest typing one
+        let hint = if cfg!(feature = "distribution") {
+            String::new()
+        } else {
+            format!(". If this is your own build of the app, pass --android-app-digest {digest}")
+        };
+        return Err(format!("the app is signed by a certificate this CLI does not pin (SHA-256 {digest}){hint}"));
     }
 
     Ok(Attested {
@@ -656,6 +633,7 @@ pub fn fetch_status_list() -> Result<StatusList, String> {
 
 /// The SHA-256 digest of a signing certificate, as `apksigner verify
 /// --print-certs` prints it and `--android-app-digest` takes it.
+#[cfg(not(feature = "distribution"))]
 pub fn parse_digest(text: &str) -> Result<[u8; 32], String> {
     let clean: String = text.chars().filter(|c| *c != ':' && !c.is_whitespace()).collect();
     hex::decode(clean.trim_start_matches("0x"))
@@ -909,7 +887,8 @@ mod tests {
             public_key,
             device_credential: false,
             now: NOW,
-            packages: &[PACKAGE],
+            // this build's own list: the development app's records below are accepted by it
+            packages: ANDROID_PACKAGES,
             signing_digests: &[SIGNER_DIGEST],
             min_version_code: 10,
             allow_unverified_boot: false,
@@ -1097,20 +1076,6 @@ mod tests {
         let spki_hash = |r: &Root| hex::encode(Sha256::digest(&r.spki));
         assert_eq!(spki_hash(&roots[0]), "feb2ea7551ee316ed4bb443c8293b884dbfdea40b603ee3e4f4a897e4580fbae");
         assert_eq!(spki_hash(&roots[1]), "3ee44512a1af2beb39c889490c60ea3f82e43f5d5a5532f5ab9419f676cd07ec");
-    }
-
-    /// Issue #35: today's constants are the development posture, and a
-    /// `distribution` build refuses to compile in it (the const assertion
-    /// above, which only that feature compiles in).
-    #[test]
-    fn the_development_posture_is_what_the_distribution_feature_refuses() {
-        assert!(PINNED_SIGNING_DIGESTS.is_empty() && ANDROID_PACKAGES.iter().any(|p| p.ends_with(".spike")));
-        assert!(development_posture());
-        // each half on its own: no pin, or a provisional package beside a final one
-        assert!(posture_of(&[], &["org.example.owner"]));
-        assert!(posture_of(&[[1; 32]], &["org.example.owner", "dev.tpmsign.owner.spike"]));
-        assert!(posture_of(&[[1; 32]], &[".spike"]) && !posture_of(&[[1; 32]], &["spike", "org.example.spike.owner"]));
-        assert!(!posture_of(&[[1; 32]], &["org.example.owner"]));
     }
 
     #[test]

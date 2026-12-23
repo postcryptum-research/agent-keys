@@ -373,12 +373,20 @@ impl Bundler {
         Ok(est)
     }
 
-    /// Submit and return the bundler's userOpHash.
-    pub async fn send(&self, op: &PackedUserOperation) -> Result<B256> {
-        self.rpc
-            .raw_request("eth_sendUserOperation".into(), (to_rpc(op), self.entry_point))
-            .await
-            .context("eth_sendUserOperation")
+    /// Submit `op`, whose hash is `user_op_hash`, and return the bundler's
+    /// userOpHash. Only the bundler's own answer, a JSON-RPC error, refuses
+    /// it. Any other failure (a timeout, a dropped connection, a gateway's
+    /// 429 or 502, an answer that does not parse) may come after the bundler
+    /// took it, and is a [`MayBeIncluded`](crate::chain::MayBeIncluded).
+    pub async fn send(&self, op: &PackedUserOperation, user_op_hash: B256) -> Result<B256> {
+        let sent = self.rpc.raw_request("eth_sendUserOperation".into(), (to_rpc(op), self.entry_point)).await;
+        let refused = sent.as_ref().is_err_and(|e| e.is_error_resp());
+        let sent = sent.context("eth_sendUserOperation");
+        if refused {
+            sent
+        } else {
+            sent.context(crate::chain::MayBeIncluded { user_op_hash, nonce: op.nonce })
+        }
     }
 
     /// Whether a refusal came from the bundler's priority-fee floor, and

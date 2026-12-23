@@ -12,6 +12,7 @@
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 : "${DEVELOPMENT_TEAM:?set it to the id of your Xcode team (README.md, \"On an iPhone\")}"
+# the Debug build's id, which the keys of the installed development app are bound to
 bundle=dev.tpmsign.owner.spike
 cd "$here"
 [ -d build/core/OwnerCoreFFI.xcframework ] || { echo "run ./build-core.sh first"; exit 1; }

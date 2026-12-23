@@ -1,0 +1,7 @@
+{
+  "name": "agent-keys-mcpb",
+  "private": true,
+  "description": "The mcpb tool that validates, packs and unpacks agent-keys' MCP bundle, pinned with its lock file (packaging/mcpb/README.md)",
+  "type": "module",
+  "dependencies": { "@anthropic-ai/mcpb": "2.1.2" }
+}

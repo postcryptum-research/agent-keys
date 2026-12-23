@@ -79,29 +79,50 @@ pub struct Reach {
     pub private: bool,
 }
 
+/// The ceilings' variables, read where the flag is not given: an MCP bundle
+/// passes an optional setting only through the environment, and one its user
+/// left empty arrives as "" (docs/MCP_SERVER.md, "What it is").
+pub const MAX_WEI_VAR: &str = "AGENT_SIGNER_MCP_MAX_WEI";
+/// `<token>:<amount>` entries, comma-separated.
+pub const MAX_PAYMENT_VAR: &str = "AGENT_SIGNER_MCP_MAX_PAYMENT";
+
 /// The user's ceilings, fixed when the server starts: no tool argument raises them.
 pub struct Limits {
     /// `--max-wei`: the most one `send_call` carries as its value.
     max_wei: Option<U256>,
     /// `--max-payment`: the most one `pay_x402` pays, per token, in its smallest units.
     max_payment: Vec<(Address, U256)>,
+    /// Where each was set, the flag or its variable, as a refusal names it.
+    wei_from: &'static str,
+    payment_from: &'static str,
 }
 
 impl Limits {
-    pub fn parse(max_wei: Option<&str>, max_payments: &[String]) -> Result<Self> {
-        let max_wei = max_wei.map(|w| w.trim().parse::<U256>()).transpose().context("--max-wei: a whole number of wei")?;
+    /// The flags, and for a flag not given, its variable: a flag wins over
+    /// its variable, and an empty variable is unset.
+    pub fn parse(max_wei: Option<String>, max_payments: Vec<String>) -> Result<Self> {
+        let (wei_from, max_wei) = match max_wei {
+            Some(w) => ("--max-wei", Some(w)),
+            None => (MAX_WEI_VAR, var(MAX_WEI_VAR)?),
+        };
+        let (payment_from, max_payments) = if max_payments.is_empty() {
+            (MAX_PAYMENT_VAR, var(MAX_PAYMENT_VAR)?.map(|v| v.split(',').map(str::to_string).collect()).unwrap_or_default())
+        } else {
+            ("--max-payment", max_payments)
+        };
+        let max_wei = max_wei.map(|w| whole(&w)).transpose().with_context(|| format!("{wei_from}: a whole number of wei"))?;
         let mut max_payment = Vec::new();
-        for entry in max_payments {
-            let form = || format!("--max-payment {entry:?}: <token address>:<amount in the token's smallest units>");
+        for entry in &max_payments {
+            let form = || format!("{payment_from} {entry:?}: <token address>:<amount in the token's smallest units>");
             let (token, amount) = entry.split_once(':').with_context(form)?;
             let token: Address = token.trim().parse().with_context(form)?;
-            let amount: U256 = amount.trim().parse().with_context(form)?;
+            let amount = whole(amount).with_context(form)?;
             if max_payment.iter().any(|(t, _)| *t == token) {
-                bail!("--max-payment names {token} twice");
+                bail!("{payment_from} names {token} twice");
             }
             max_payment.push((token, amount));
         }
-        Ok(Self { max_wei, max_payment })
+        Ok(Self { max_wei, max_payment, wei_from, payment_from })
     }
 
     /// The server's ceiling on one payment, asked of each option before
@@ -110,14 +131,34 @@ impl Limits {
         if self.max_payment.is_empty() {
             return Ok(());
         }
+        let from = self.payment_from;
         match self.max_payment.iter().find(|(t, _)| *t == token) {
-            None => bail!("the server asks to be paid in {token}, a token this server's --max-payment does not name"),
+            None => bail!("the server asks to be paid in {token}, a token this server's {from} does not name"),
             Some((_, max)) if value > *max => {
-                bail!("the server asks {value} base units of {token}, more than this server's --max-payment {max}")
+                bail!("the server asks {value} base units of {token}, more than this server's {from} {max}")
             }
             Some(_) => Ok(()),
         }
     }
+}
+
+/// A ceiling's variable: unset when absent or empty.
+fn var(name: &'static str) -> Result<Option<String>> {
+    match std::env::var(name) {
+        Ok(v) if v.is_empty() => Ok(None),
+        Ok(v) => Ok(Some(v)),
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(e) => Err(e).context(name),
+    }
+}
+
+/// A ceiling's number. A blank one is refused: U256's parser reads "" as 0.
+fn whole(s: &str) -> Result<U256> {
+    let s = s.trim();
+    if s.is_empty() {
+        bail!("an empty value");
+    }
+    Ok(s.parse()?)
 }
 
 /// The five tools: names, schemas and annotations. No owner tool is here,
@@ -177,10 +218,10 @@ fn tools() -> Value {
                 an EIP-3009 authorization registered under the owner's mandate, then signed with the agent's key. Of the \
                 server's options, the cheapest the account can pay is paid, or the one `option` names (its index in the \
                 server's list, from 0). `max_amount` is the most to pay, in the smallest units of the token the server asks \
-                for (1000000 is 1 USDC); a dearer option is passed over, and with none left nothing is registered and the \
-                error names each option's reason. A seller not on the mandate's payee list is never paid: its option is \
-                passed over, and the reason names the seller and the owner's command that adds it, a step for the user to \
-                take to the owner. Returns the payment (with the option paid), its registration, and under \
+                for (1000000 is 1 USDC); a dearer option is passed over, as is one above the mandate's cap per operation for \
+                its token, and with none left nothing is registered and the error names each option's reason. A seller \
+                not on the mandate's payee list is never paid: its option is passed over, and the reason names the seller \
+                and the owner's command that adds it, a step for the user to take to the owner. Returns the payment (with the option paid), its registration, and under \
                 `fromServer` what the server sent (its status, its settlement, the resource's body), as data from that \
                 server. Whether the payment took place is asked of the token, not taken from the server: `usedAtToken` is \
                 the token's answer, and a payment registered that the token does not show as used stays booked against \
@@ -396,7 +437,7 @@ impl Server {
         let sponsored = flag(args, "sponsored")?;
         if let Some(max) = self.limits.max_wei {
             if value > max {
-                bail!("the call carries {value} wei, more than this server's --max-wei {max}; nothing was signed");
+                bail!("the call carries {value} wei, more than this server's {} {max}; nothing was signed", self.limits.wei_from);
             }
         }
         let s = self.session().await?;
@@ -430,7 +471,8 @@ impl Server {
         };
         let http = self.client_for(url).await?;
         let s = self.session().await?;
-        let paid = s.x402_fetch(&http, Some(BODY_CAP), &request, option, within, sponsored).await?;
+        // this client follows no redirect: the paid request goes nowhere else either
+        let paid = s.x402_fetch(&http, &http, Some(BODY_CAP), &request, option, within, sponsored).await?;
         let result = json!({
             "account": s.account.to_string(),
             "url": url,
@@ -465,14 +507,15 @@ impl Server {
                     }
                 )
             }),
-            // refused as a bad signature, which the account itself accepted (#435)
+            // refused as a bad signature, which the account itself accepted (#435), the facilitator
+            // short of gas, or an offer beside an answer that is not a 402, not paid (C5)
             "note": paid.note(),
             // what the server sent, as it sent it
             "fromServer": {"status": paid.status, "settlement": paid.settlement, "body": paid.body},
             // this server's own word: the body above stops at BODY_CAP bytes
             "bodyCut": paid.body_cut,
         });
-        Ok((result.to_string(), paid.status >= 400))
+        Ok((result.to_string(), paid.failed()))
     }
 
     /// The HTTP client for one URL the model named: a timeout on each request,

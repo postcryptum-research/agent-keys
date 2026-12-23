@@ -1,0 +1,172 @@
+name: mcpb
+
+# The MCP bundle (packaging/mcpb/README.md, docs/MCP_SERVER.md "The bundle"): the macOS arm64 binary
+# built as a release builds it, packed, and started from the unpacked bundle as a client starts it, with
+# its SHA256SUMS. On a pull request, and by hand with no tag (the rehearsal), that is all: the two
+# files are kept as this run's artifact for a few days, to be looked at.
+#
+# With a tag it is the release's (docs/RELEASES.md, "The MCP bundle"). `release` calls it once it has
+# placed the tag, and by hand, from master, it resumes a release that stopped. Then the bundle is
+# built from the tagged commit, attested, and, after an approval, attached to the release's draft,
+# which is published. The workflow and scripts/release-entry.sh are master's, the sources and
+# packaging/mcpb/ the tag's. Three jobs, so that no job both runs the build and holds a right to
+# write: `bundle` reads, `attest` signs a statement about the file, `publish` writes the release.
+#
+# `publish` waits at the environment `release-bundles`, which has to exist BEFORE a release: GitHub
+# creates a missing environment with no rule at all. `check` refuses to start while it is missing or
+# open. The attestation is made before the approval, so whoever approves can verify it first; it says
+# where the file was built, and nothing on whether it is released.
+on:
+  pull_request:
+    paths:
+      - "packaging/mcpb/**"
+      - "signer/**"
+      - "mobile/owner-core/**"
+      - ".github/workflows/mcpb.yml"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Resume the release of this tag, whose entry is still a draft (from master). Empty: a rehearsal, which builds, packs, starts and stops"
+        required: false
+        default: ""
+  workflow_call:
+    inputs:
+      tag:
+        description: "The release's tag, placed already"
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  # one run at a time for a release, the second waiting for the first
+  group: mcpb-${{ inputs.tag || github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: the tag, its notes and the environment
+    if: inputs.tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read   # the environment's rules
+    outputs:
+      commit: ${{ steps.check.outputs.commit }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: scripts/release-entry.sh check "$TAG" >> "$GITHUB_OUTPUT"
+
+  bundle:
+    name: the macOS arm64 bundle, packed and started
+    needs: check
+    if: ${{ !failure() && !cancelled() }}   # `check` is skipped where there is no tag
+    runs-on: macos-latest   # Apple silicon, as ci.yml; pack.sh refuses a binary that is not arm64
+    env:
+      TOOLCHAIN: "1.95.0"
+      # a bundle is handed to people, so it is a distribution build (issue #35), with the Mac's backends
+      FEATURES: distribution,secure-enclave,yubikey
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.check.outputs.commit }}   # the tagged commit; empty: the run's own
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - name: the toolchain
+        run: rustup toolchain install "$TOOLCHAIN" --profile minimal
+      - name: the binary
+        working-directory: signer
+        run: cargo "+$TOOLCHAIN" build --release --locked -p agent-signer --features "$FEATURES"
+      # pack.sh lists the binary's crates and their licences with cargo-about at the version it pins:
+      # the release's build for this runner, held to the SHA-256 GitHub records for that asset. A
+      # download of seconds, so nothing to build or to cache.
+      - name: cargo-about, pinned
+        env:
+          ABOUT: cargo-about-0.9.3-aarch64-apple-darwin
+          ABOUT_SHA256: 45520df8680978a6e7c4023ace0e3f311c73efc208cd68e5a7f4ed4822fa0349
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/$ABOUT.tar.gz" "https://github.com/EmbarkStudios/cargo-about/releases/download/0.9.3/$ABOUT.tar.gz"
+          echo "$ABOUT_SHA256  $RUNNER_TEMP/$ABOUT.tar.gz" | shasum -a 256 -c
+          tar -xzf "$RUNNER_TEMP/$ABOUT.tar.gz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/$ABOUT" >> "$GITHUB_PATH"
+      - name: pack, under the release's number, or as a pre-release of the binary's version numbered by this run
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          version=${TAG#v}
+          [ -n "$version" ] || version=$(signer/target/release/agent-signer --version | cut -d' ' -f2)-ci.$GITHUB_RUN_NUMBER
+          packaging/mcpb/pack.sh signer/target/release/agent-signer "$version" "$RUNNER_TEMP/bundle"
+      - name: start it from the unpacked bundle, its files at 0600, through the launcher
+        run: packaging/mcpb/smoke.sh "$RUNNER_TEMP"/bundle/*.mcpb
+      - name: SHA256SUMS
+        run: cd "$RUNNER_TEMP/bundle" && shasum -a 256 agent-keys-*.mcpb | tee SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mcpb-darwin-arm64
+          path: ${{ runner.temp }}/bundle/
+          retention-days: ${{ inputs.tag != '' && 30 || 3 }}   # a release's waits for its approval
+          if-no-files-found: error
+
+  attest:
+    name: the build-provenance attestation
+    needs: bundle
+    if: inputs.tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write       # this run's identity, for Sigstore's certificate
+      attestations: write   # the attestation, stored by GitHub
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mcpb-darwin-arm64
+          path: bundle
+      - id: attest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: bundle/*.mcpb
+      - name: the attestation as a file, for a check without GitHub's API
+        env:
+          ATTESTATION: ${{ steps.attest.outputs.bundle-path }}
+        run: |
+          mkdir attestation
+          cp "$ATTESTATION" "attestation/$(basename bundle/*.mcpb).sigstore.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mcpb-attestation
+          path: attestation/
+          retention-days: 30
+          if-no-files-found: error
+
+  publish:
+    name: the files on the draft, and the release published
+    needs: attest
+    if: inputs.tag != ''
+    runs-on: ubuntu-latest
+    environment: release-bundles
+    permissions:
+      contents: write   # the release's entry and its files
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: mcpb-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/release
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: scripts/release-entry.sh publish "$TAG" "$RUNNER_TEMP/release"
