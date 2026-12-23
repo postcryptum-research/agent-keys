@@ -1674,6 +1674,11 @@ fn permission_id_text(id: B256) -> String {
 /// policies first, the signer last; each entry `flag(2) ‖ module(20) ‖ init`.
 fn permission_rows(b: &mut Builder<'_>, s: usize, vdata: &[u8], acct: &EnrolledAccount, id: FixedBytes<4>) -> Result<(), String> {
     let (policies, signer) = permission_entries(vdata)?;
+    // one mandate per operation: no command of this project installs two, and the comparison
+    // with the mandate it replaces is of one (#514, item 2)
+    if b.mandate_record.is_some() {
+        return Err("an operation that installs two permissions; refused: no command of this project makes one, and the review compares one mandate with the one it replaces".into());
+    }
     // what the phone keeps of this mandate once it is signed (#514, item 2): the
     // policy is filled in below, from the first entry
     b.mandate_record = Some(MandateRecord {
@@ -2149,9 +2154,12 @@ struct Installed {
 /// the installation the new mandate carries where it carries one, else the
 /// newest this phone signed under that id. What loosens is marked and asks
 /// the second confirmation, what tightens is listed, what is unchanged is
-/// counted. No record, another installation than the one carried, and a
-/// rotation that carries no counts are marked too: one tap only where the
-/// record is the one named and nothing loosens or changes.
+/// counted. No record, another installation than the one carried, a later
+/// signing than the one named, and a rotation that carries no counts are
+/// marked too: one tap only where the record is the one named and nothing
+/// loosens or changes. The records come in the order the app signed them,
+/// and "the newest" is the last of them: the laptop's epoch hint picks a
+/// record and decides nothing else.
 fn replaces_rows(b: &mut Builder<'_>, acct: &EnrolledAccount, id: B256, carry: Option<&crate::kernel::Carry>, new: &Installed) {
     let s = b.section("Against the mandate it replaces");
     match carry {
@@ -2171,23 +2179,35 @@ fn replaces_rows(b: &mut Builder<'_>, acct: &EnrolledAccount, id: B256, carry: O
         );
         return;
     }
-    // the record of the installation the carry names, else the newest this phone signed under that id
-    let record = match carry.and_then(|c| mine.iter().find(|r| r.epoch == Some(c.epoch))) {
-        Some(r) => *r,
-        None => {
-            let newest = *mine.iter().max_by_key(|r| r.epoch).expect("not empty");
-            if let Some(c) = carry {
-                let recorded = newest.epoch.map_or("an installation the laptop gave no number for".to_string(), |e| format!("installation {e}"));
+    // the record of the installation the carry names, the last signed under that number; else the
+    // last this phone signed under that id. A named record that is not the last signed, with other
+    // terms than the last, is said: the hint picked it, and the hint is the laptop's
+    let last = mine.len().saturating_sub(1);
+    let at = match carry {
+        Some(c) => match mine.iter().rposition(|r| r.epoch == Some(c.epoch)) {
+            Some(i) => {
+                if i != last && mine[i].permission_data != mine[last].permission_data {
+                    b.bold(
+                        s,
+                        "Not the last signed",
+                        format!("this phone signed another mandate for that permission after installation {}, which the rotation names; compared with the one named", c.epoch),
+                    );
+                }
+                i
+            }
+            None => {
+                let recorded = mine[last].epoch.map_or("an installation the laptop gave no number for".to_string(), |e| format!("installation {e}"));
                 b.bold(
                     s,
                     "Installation differs",
-                    format!("this phone's record of that permission is of {recorded}, and the rotation names installation {}; compared with that record", c.epoch),
+                    format!("this phone's last record of that permission is of {recorded}, and the rotation names installation {}; compared with that record", c.epoch),
                 );
+                last
             }
-            newest
-        }
+        },
+        None => last,
     };
-    match installed_from(b, acct, &record.permission_data) {
+    match installed_from(b, acct, &mine[at].permission_data) {
         Ok(old) => compare_installed(b, s, &old, new),
         Err(why) => b.bold(
             s,
@@ -2213,16 +2233,18 @@ fn installed_from(b: &Builder<'_>, acct: &EnrolledAccount, vdata: &[u8]) -> Resu
         return Err("a policy entry this build does not read".into());
     }
     let policy = Address::from_slice(&p[2..22]);
+    // the record was reviewed under the rules of its time, on a policy this build may since have
+    // superseded and dropped from its lists: every form it holds is read
     let place = MandatePlace {
         account: acct.account,
         entry_point: acct.entry_point,
         policy,
-        payees_enforced: b.facts.payee_policy_modules.contains(&policy),
-        trading_enforced: b.facts.trading_policy_modules.contains(&policy),
-        ids_enforced: b.facts.id_policy_modules.contains(&policy),
-        shapes_enforced: b.facts.shape_policy_modules.contains(&policy),
-        face_enforced: b.facts.face_policy_modules.contains(&policy),
-        carry_enforced: b.facts.carry_policy_modules.contains_key(&policy),
+        payees_enforced: true,
+        trading_enforced: true,
+        ids_enforced: true,
+        shapes_enforced: true,
+        face_enforced: true,
+        carry_enforced: true,
     };
     let terms = mandate_terms(&p[22..], &place, &|a| b.name(a))?;
     if signer.len() < 22 || signer[..2] != [0, 0] {
@@ -2339,13 +2361,18 @@ fn compare_installed(b: &mut Builder<'_>, s: usize, old: &Installed, new: &Insta
                         b.row(s, format!("Token {label} lowered"), text);
                     }
                 }
-                if odomain.is_zero() != domain.is_zero() {
+                if odomain != domain {
                     same = false;
-                    if odomain.is_zero() {
-                        b.bold(s, "x402 turned on", name.clone());
-                        loosened = loosened.saturating_add(1);
-                    } else {
-                        b.row(s, "x402 turned off", name.clone());
+                    match (odomain.is_zero(), domain.is_zero()) {
+                        (true, false) => {
+                            b.bold(s, "x402 turned on", name.clone());
+                            loosened = loosened.saturating_add(1);
+                        }
+                        (false, true) => b.row(s, "x402 turned off", name.clone()),
+                        _ => {
+                            b.bold(s, "x402 domain changed", format!("{name}: its payments verify under another contract, {domain}"));
+                            loosened = loosened.saturating_add(1);
+                        }
                     }
                 }
             }
@@ -2360,13 +2387,26 @@ fn compare_installed(b: &mut Builder<'_>, s: usize, old: &Installed, new: &Insta
     if same {
         unchanged = unchanged.saturating_add(1);
     }
-    // the payees: one added, or a list opened (a limited token without a list may be paid to anyone)
+    // the payees: every list, keyed by the token or by an id's asset address; one added, or a list
+    // dropped. A transfer or an x402 payment of a token without a list is refused above, so what a
+    // dropped list frees is the spender of an allowance, where `approve` is on the allow-list; an
+    // id's list binds its transfers, and dropped it frees them
     let mut same = true;
-    for (token, ..) in &n.tokens {
-        let name = b.name(*token);
-        let olist = o.payees.iter().find(|p| p.0 == *token).map(|p| &p.1);
-        let nlist = n.payees.iter().find(|p| p.0 == *token).map(|p| &p.1);
-        let had_token = o.tokens.iter().any(|t| t.0 == *token);
+    let mut keys: Vec<Address> = Vec::new();
+    for (k, _) in o.payees.iter().chain(&n.payees) {
+        if !keys.contains(k) {
+            keys.push(*k);
+        }
+    }
+    let limited_in = |t: &MandateTerms, k: &Address| t.tokens.iter().any(|x| x.0 == *k) || t.ids.iter().any(|i| crate::kernel::id_asset(i.0, i.1) == *k);
+    for k in keys {
+        let id_of = o.ids.iter().chain(&n.ids).find(|i| crate::kernel::id_asset(i.0, i.1) == k).map(|i| (i.0, i.1));
+        let name = match id_of {
+            Some((contract, id)) => format!("{} id {id}", b.name(contract)),
+            None => b.name(k),
+        };
+        let olist = o.payees.iter().find(|p| p.0 == k).map(|p| &p.1);
+        let nlist = n.payees.iter().find(|p| p.0 == k).map(|p| &p.1);
         match (olist, nlist) {
             (Some(ol), Some(nl)) => {
                 for a in nl {
@@ -2383,12 +2423,21 @@ fn compare_installed(b: &mut Builder<'_>, s: usize, old: &Installed, new: &Insta
                     }
                 }
             }
-            (Some(_), None) if had_token => {
-                b.bold(s, "Payee list opened", format!("{name}: it had a list and now may be paid to anyone"));
+            (Some(_), None) if limited_in(n, &k) => {
                 same = false;
-                loosened = loosened.saturating_add(1);
+                // an id's transfer without a list is refused above too; what remains on its contract is free of the list
+                let (path_remains, what) = match id_of {
+                    Some((contract, _)) => (n.allow.iter().any(|(t, _)| *t == contract), "a call on its contract remains and is no longer held to the list"),
+                    None => (n.allow.iter().any(|(t, sel)| *t == k && sel.0 == SELECTOR_ERC20_APPROVE), "the spender of its allowance is no longer held to the list"),
+                };
+                if path_remains {
+                    b.bold(s, "Payee list dropped", format!("{name}: {what}"));
+                    loosened = loosened.saturating_add(1);
+                } else {
+                    b.row(s, "Payee list dropped", format!("{name}: it is paid to nobody now; no transfer or payment of it is on the allow-list"));
+                }
             }
-            (None, Some(nl)) if had_token => {
+            (None, Some(nl)) if limited_in(o, &k) => {
                 b.row(s, "Payee list set", format!("{name}: {} payee(s), where it had none", nl.len()));
                 same = false;
             }
@@ -2439,10 +2488,19 @@ fn compare_installed(b: &mut Builder<'_>, s: usize, old: &Installed, new: &Insta
             }
         }
         (None, Some((np, nv))) => {
-            b.bold(s, "Trading added", format!("budgets renew {}, {} venue(s), where the mandate it replaces traded nowhere", period_text(*np), nv.len()));
+            b.bold(s, "Budget period set", format!("the budgets renew {}, where they were for the mandate's whole life", period_text(*np)));
             loosened = loosened.saturating_add(1);
+            if !nv.is_empty() {
+                b.bold(s, "Venues added", format!("{} venue(s), where the mandate it replaces traded nowhere", nv.len()));
+                loosened = loosened.saturating_add(1);
+            }
         }
-        (Some(_), None) => b.row(s, "Trading removed", "the new mandate trades nowhere"),
+        (Some((_, ov)), None) => {
+            b.row(s, "Budget period removed", "each budget is for the mandate's whole life now");
+            if !ov.is_empty() {
+                b.row(s, "Venues removed", "the new mandate trades nowhere");
+            }
+        }
         (None, None) => unchanged = unchanged.saturating_add(1),
     }
     // limits per id, shape judges, the native face
@@ -2493,14 +2551,16 @@ fn compare_installed(b: &mut Builder<'_>, s: usize, old: &Installed, new: &Insta
     if same {
         unchanged = unchanged.saturating_add(1);
     }
+    // the native face: with it the token's charges count against the native limits too, one budget
+    // for both; without it each limit holds its own, which is more
     match (o.native_face, n.native_face) {
         (a, c) if a == c => unchanged = unchanged.saturating_add(1),
         (None, None) => unreachable!("equal, handled above"),
-        (None, Some((face, _))) => {
-            b.bold(s, "Native face added", format!("{} counts against the native limits", b.name(face)));
+        (None, Some((face, _))) => b.row(s, "Native face set", format!("{}: its charges count against the native limits too, one budget for both", b.name(face))),
+        (Some((face, _)), None) => {
+            b.bold(s, "Native face removed", format!("{}: its charges no longer count against the native limits; each limit holds its own", b.name(face)));
             loosened = loosened.saturating_add(1);
         }
-        (Some((face, _)), None) => b.row(s, "Native face removed", b.name(face)),
         (Some((of, _)), Some((nf, _))) => {
             b.bold(s, "Native face changed", format!("from {} to {}", b.name(of), b.name(nf)));
             loosened = loosened.saturating_add(1);
@@ -2522,6 +2582,17 @@ fn compare_installed(b: &mut Builder<'_>, s: usize, old: &Installed, new: &Insta
         let os = ot.map(|v| b.token_amount(token, U256::from(v)));
         let ns = nt.map(|v| b.token_amount(token, U256::from(v)));
         totals.push((b.name(token), os, ns, nt.unwrap_or(0) > ot.unwrap_or(0)));
+    }
+    let mut ids: Vec<(Address, U256)> = Vec::new();
+    for t in o.totals.ids.iter().chain(&n.totals.ids) {
+        if !ids.contains(&(t.0, t.1)) {
+            ids.push((t.0, t.1));
+        }
+    }
+    for (contract, id) in ids {
+        let ot = o.totals.ids.iter().find(|t| t.0 == contract && t.1 == id).map(|t| t.2);
+        let nt = n.totals.ids.iter().find(|t| t.0 == contract && t.1 == id).map(|t| t.2);
+        totals.push((format!("{} id {id}", b.name(contract)), ot.map(|v| v.to_string()), nt.map(|v| v.to_string()), nt.unwrap_or(0) > ot.unwrap_or(0)));
     }
     for (label, os, ns, raised) in totals {
         match (os, ns) {
