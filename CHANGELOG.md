@@ -247,6 +247,11 @@ next release is prepared, from
   charged, could not be settled, and the command failed without saying so;
   a failure between the registration and the payment now names the
   transaction and `x402 reclaim`.
+- `agent-signer`: the payment of `x402 fetch` and of the MCP tool
+  `pay_x402` carries the server's `extensions` back as they came, as x402
+  v2 asks of a client. Before, they were left out, so a server that reads
+  them in the payment did not find them: a seller's `bazaar` entry was not
+  catalogued from a payment of ours.
 - `agent-signer`: a config without `account` and without
   `policy.maxFeePerGas` is refused with the case of an existing account
   first: pin `account`. Before, the message named only the ceiling, which

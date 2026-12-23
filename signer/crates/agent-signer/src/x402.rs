@@ -599,7 +599,7 @@ impl Session {
         })?;
 
         // 3. pay
-        let payload = json!({
+        let mut payload = json!({
             "x402Version": 2,
             "resource": required.get("resource"),
             "accepted": accepted,
@@ -615,6 +615,10 @@ impl Session {
                 },
             },
         });
+        // what the server announced goes back as it came, nothing added (x402 v2, section 5.1.2)
+        if let Some(extensions) = required.get("extensions").filter(|e| e.is_object()) {
+            payload["extensions"] = extensions.clone();
+        }
         let header = B64.encode(serde_json::to_vec(&payload)?);
         // registered and signed: a request that fails from here on (a timeout
         // among them) leaves a payment the server may not have settled
