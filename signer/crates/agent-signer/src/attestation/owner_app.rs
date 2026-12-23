@@ -29,9 +29,11 @@ pub const fn android_packages(distribution: bool) -> &'static [&'static str] {
 /// `--android-app-digest`, naming their own certificate.
 pub const PINNED_SIGNING_DIGESTS: &[[u8; 32]] = &[
     // The self-signed APK on the Releases page (docs/RELEASES.md): the
-    // release key's certificate, subject "CN=Agent Keys owner app", valid
-    // from 2026-12-20 to 2056-12-12 (UTC). SHA-256, as `apksigner verify
-    // --print-certs` prints it and `--android-app-digest` takes it:
+    // release key's certificate, owner-release.pem beside this file,
+    // subject "CN=Agent Keys owner app", valid from 2026-12-20 to
+    // 2056-12-12 (UTC). SHA-256 of its DER, held equal to the file by
+    // tests/owner_app.rs, as `apksigner verify --print-certs` prints it and
+    // `--android-app-digest` takes it:
     // 6a3d215ffd3873132ad8d50dae37fadd4476e2d93701a120d10083aa83b2b395
     [
         0x6a, 0x3d, 0x21, 0x5f, 0xfd, 0x38, 0x73, 0x13, 0x2a, 0xd8, 0xd5, 0x0d, 0xae, 0x37, 0xfa, 0xdd,

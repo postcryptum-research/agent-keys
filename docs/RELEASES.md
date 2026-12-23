@@ -146,10 +146,18 @@ Decided by the owner on 2026-12-20 (UTC), answering questions 3 and 7 of
   CI never has it. No store is in the signing path, so Google is not in the app's
   trust root (`APP_ATTEST_ORG.md` §7). The key's certificate is public:
   subject `CN=Agent Keys owner app`, valid from 2026-12-20 to 2056-12-12
-  (UTC), SHA-256
-  `6a3d215ffd3873132ad8d50dae37fadd4476e2d93701a120d10083aa83b2b395`, as
-  `apksigner verify --print-certs` prints it for a released APK. The CLI
-  pins that digest (`PINNED_SIGNING_DIGESTS`, since 2026-12-20); a
+  (UTC), in this repository as
+  `signer/crates/agent-signer/src/attestation/owner-release.pem`. The
+  SHA-256 of its DER is
+  `6a3d215ffd3873132ad8d50dae37fadd4476e2d93701a120d10083aa83b2b395`, which
+  anyone can reproduce, and which `apksigner verify --print-certs` prints
+  for a released APK:
+
+  ```sh
+  openssl x509 -in signer/crates/agent-signer/src/attestation/owner-release.pem -outform DER | shasum -a 256
+  ```
+
+  The CLI pins that digest (`PINNED_SIGNING_DIGESTS`, since 2026-12-20); a
   `distribution` build of the CLI does not compile without it, accepts the
   release id alone, and has no `--android-app-digest`, the flag with which
   a development build accepts a developer's own certificate
