@@ -363,8 +363,10 @@ integers that can exceed 2^53 are decimal strings.
 - **`laptop.epoch`** (#514, item 2) is the installation number the laptop
   expects a mandate installed by this operation to get. The phone files its
   record of the mandate under it (§5.4, §6.3) and checks nothing against
-  it: a wrong value makes a later rotation compare against the newest
-  record of that permission and say that the installation differs.
+  it: the hint picks a record and decides nothing else. A wrong value makes
+  a later rotation compare against the last record of that permission and
+  say that the installation differs, or, where it picks a record that is
+  not the last signed, say that too.
 - **Unknown fields** at the top level and under `laptop` are ignored and
   not shown; an unknown field inside `userOp` is refused. They cannot
   change what is signed: the hash comes only from `chainId`, `entryPoint`
@@ -617,11 +619,12 @@ Per enrollment, the phone stores:
   `ReviewHandle.mandate_record()` returns: chain, account, policy module,
   permission id, the laptop's epoch and the permission's validation data as
   installed (§7.2). The app passes its records to `open_request` with every
-  request, and a rotation is compared with the record of the permission it
-  ends (§6.3). Older records are kept: a re-install of the same id under a
-  new epoch is a new record, not a replacement. As built (2026-12): the
-  core returns and reads the record; the apps' store is #514's remaining
-  part;
+  request, in the order they were signed, and a rotation is compared with
+  the record of the permission it ends (§6.3). Older records are kept: a
+  re-install of the same id under a new epoch is a new record, not a
+  replacement, and a second signing for the same installation is a second
+  record. As built (2026-12): the core returns and reads the record; the
+  apps' store is #514's remaining part;
 - the enrollment time, and a local history of signed hashes with their
   summaries. As built (2026-11): the time is stored, the history is not.
 
@@ -755,22 +758,34 @@ Kernel admin call:
 installs one, whatever the laptop calls it, gets the section **"Against
 the mandate it replaces"** after its calls. The phone takes nothing of the
 old mandate from the laptop or the chain: it reads its own record of the
-permission that ends (§5.4). With a record of the installation the new
-mandate carries, the two mandates are compared field by field: the policy
-module, the signer module and the agent key, the allow-list, the native
-caps, the validity window, each token's caps, payees and x402, the budget
-period and venues, the limits per id, the shape judges, the native face,
-the totals, the gas ceiling and the paymasters. What lets the agent do more
-is a bold row (the second confirmation, §6.6); what lets it do less is a
-plain row; the last row counts the unchanged terms and says "Nothing
-loosens", or that the bold rows above loosen. Where the records of that
-permission have none with the carried installation, the newest is compared
-and **"Installation differs"** is bold; where the phone has no record,
-**"Not one this phone signed"** is bold and nothing is compared; a
-rotation that carries no counts gets **"Counts not carried"** in bold,
-since its budgets refill. One tap only where the record is the one named
-and nothing loosens or changes. The CLI's own print of this section before
-the QR, from `permission rotate --old-config`, is #514's remaining part.
+permission that ends (§5.4), the record of the installation the new
+mandate carries (the last signed under that number) or, without a carry,
+the last it signed under that id. The two mandates are compared field by
+field: the policy module, the signer module and the agent key, the
+allow-list, the native caps, the validity window, each token's caps,
+payees and x402 domain, the budget period and venues, the limits per id,
+the shape judges, the native face, the totals (of the native coin, each
+token and each id), the gas ceiling and the paymasters; the payee lists of
+ids are compared with the tokens'. What lets the agent do more is a bold
+row (the second confirmation, §6.6): a cap raised, a window widened, a
+payee or a venue added, a budget period set where the budgets were for the
+mandate's life or shortened, a native face removed (each limit then holds
+its own), a total raised or dropped, a payee list dropped where an
+allowance of the token or a call on the id's contract remains free of it,
+another agent key,
+signer module or policy module. What lets it do less is a plain row,
+a dropped payee list of a token that no call of the mandate can pay among
+them; the last row counts the unchanged terms and says "Nothing loosens",
+or that the bold rows above loosen. Marked too: no record with the carried
+installation (the last record is compared, **"Installation differs"**), a
+named record that is not the last signed and differs from it (**"Not the
+last signed"**), no record at all (**"Not one this phone signed"**,
+nothing compared), and a rotation that carries no counts (**"Counts not
+carried"**, since its budgets refill). One tap only where the record is
+the one named and nothing loosens or changes. An operation that installs
+two permissions is refused: no command of this project makes one. The
+CLI's own print of this section before the QR, from `permission rotate
+--old-config`, is #514's remaining part.
 
 An inner call to **another** target is an external call: the target, the
 value, and the decoded function where known (ERC-20 `transfer` and

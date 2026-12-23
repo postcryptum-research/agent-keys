@@ -200,9 +200,11 @@ next release is prepared, from
   installation than the one carried, a missing record and a dropped carry
   marked too, and what tightens or stays listed plainly (#514, item 2).
   The core returns a record of each mandate signed (`mandate_record`) and
-  takes the app's records with every request (`open_request`); the
-  request's `laptop.epoch` hint keys the record. Core 0.4.0, a binding
-  change: the apps pass the records they hold, none until they keep them.
+  takes the app's records with every request (`open_request`), in the
+  order they were signed; the request's `laptop.epoch` hint keys the
+  record and decides nothing else. An operation that installs two
+  permissions is refused. Core 0.4.0, a binding change: the apps pass the
+  records they hold, none until they keep them.
 
 ## 0.1.0-pre.4, 2026-12-18
 
