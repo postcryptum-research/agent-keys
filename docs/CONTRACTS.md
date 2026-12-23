@@ -24,6 +24,7 @@ but the decoders that read a chain's venues
 |---|---|---|---|
 | `P256Validator` | the owner key, as the account's root | Kernel, from the account | `0x9b6f7A83e10F3360af6B34F672c0AC5295f72d63` |
 | `P256RecoveryValidator` | the recovery key, granted only `changeRootValidator` | Kernel, from the account | `0xb7a06e6c7B5cC9852578EF89f38d161C31218047` |
+| `TimelockedP256RecoveryValidator` | the recovery key behind a delay, granted only `changeRootValidator` | Kernel, from the account; any wallet, to start a recovery | none yet: it comes with the next deployment |
 | `P256Signer` | the agent key, as one Kernel permission | Kernel, from the account | `0xd88d25Ca3e042A28893781935756ee90Bc2d2769` |
 | `AgentPolicy` | the agent's mandate, as that permission's policy | Kernel, from the account; the account, for x402 and orders | `0x7F6a41092352164d66F0be0D0a5Da7e8df56CD17` |
 | `P256Point` | the on-curve check (library) | the key modules, at install | none: compiled into them |
@@ -83,7 +84,7 @@ key. The account is the mapping's key, so the two words sit at
 `keccak256(account ‖ slot)` and the word after it: storage ERC-7562
 associates with the account [V source]. One key per account per instance:
 a second P-256 key on the same account needs a second contract, which is
-what `P256RecoveryValidator` is.
+what `P256RecoveryValidator` and `TimelockedP256RecoveryValidator` are.
 
 **Functions.**
 
@@ -139,6 +140,70 @@ account without ever becoming root [V source; `docs/RESILIENCE.md` §0, item 5].
 **Base Sepolia.** `0xb7a06e6c7B5cC9852578EF89f38d161C31218047`
 (`p256RecoveryValidator`); earlier, `p256RecoveryValidatorV1` and
 `p256RecoveryValidatorV2` [V `contracts/deployments/84532.json`].
+
+## TimelockedP256RecoveryValidator
+
+`contracts/src/TimelockedP256RecoveryValidator.sol`. The recovery key of
+`P256RecoveryValidator` behind a delay the owner chose at install
+([#557](https://github.com/postcryptum-research/agent-keys/issues/557)). An
+account has its recovery key on one of the two. Here a recovery is announced
+before it happens: a start is recorded on chain, and only after the delay can
+the key make itself root, so an owner who still has their key has that time to
+take the recovery key away. Why, and how long: [`RESILIENCE.md`](RESILIENCE.md)
+§3.4.
+
+**Who calls it, and when.** Any wallet calls `start` with the recovery key's
+signature (`owner recover --start`): the key can send no operation of the
+account before the delay is over. Kernel calls `validateUserOp` for the
+takeover (`owner recover`) and, while the recovery key is root, for the
+handover (`owner set-root --as-recovery`) [V source].
+
+**State per account.** The key's `x` and `y`, then one word with the delay and
+the time from which the recovery on record can take root (0 with none on
+record); beside them `starts[account]`, the number of starts so far. All of it
+sits at `keccak256(account ‖ slot)` and the words after it [V source,
+`test_validationTouchesTheAccountsSlotsOnly`].
+
+**Functions.**
+
+- `onInstall(abi.encode(x, y, delay))`: enrolls the key with its delay in
+  seconds, from `MIN_DELAY` (10 minutes) to `MAX_DELAY` (30 days). Reverts
+  `AlreadyInitialized`, `InvalidPublicKey` (not exactly 96 bytes, or a point
+  off P-256) or `InvalidDelay(delay)`. Emits
+  `RecoveryKeyRegistered(account, x, y, delay)`.
+- `onUninstall(bytes)`: deletes the key, the delay and any start on record.
+  `starts` stays, so that no earlier signature starts a recovery again when
+  the same key comes back.
+- `start(account, signature)`: `signature` is `r ‖ s` by the recovery key over
+  `startHash(account)`. Records `readyAt`, the delay from now, and emits
+  `RecoveryStarted(account, readyAt, expiresAt)`. The start can be used for
+  `WINDOW` (7 days) after `readyAt`. Reverts `NotInitialized`, `InvalidStart`,
+  and `AlreadyStarted(readyAt)` while one can still be used.
+- `startHash(account)`: `keccak256(abi.encode(START_TAG, chainid, this,
+  account, starts[account]))`, so a signature works once, on one chain, for
+  one account.
+- `validateUserOp(userOp, userOpHash)`: while another validator is root, only
+  `changeRootValidator` to this validator, byte for byte, with a start on
+  record; it answers with the range from `readyAt` to `expiresAt`, and the
+  EntryPoint refuses the operation outside it. While this validator is root:
+  any operation the recovery key signed, and the first of them clears the
+  start. Anything else is `1`.
+- `recovery(account)`: `(delay, readyAt, expiresAt)`; `publicKeys(account)`,
+  as `P256Validator` answers it; `isInitialized(account)`; `isModuleType(t)`.
+
+**Rules.**
+
+- Validation reads no clock: the time is the EntryPoint's to judge
+  (ERC-7562) [V `test_validationReadsNoClock`].
+- A start stays on record until the recovery key acts as root. A takeover
+  that failed is sent again and does not cost another delay
+  [V `test_aTakeoverThatFailedCanBeSentAgain`].
+- No call cancels a start alone. It would leave a thief the key and another
+  try. The owner uninstalls the validator or installs it with another key,
+  and the start goes with the old one
+  [V `test_replacingTheKeyEndsTheStart`, `test_removingTheKeyEndsTheStart`].
+- It never vouches for an ERC-1271 signature, as `P256RecoveryValidator`
+  does not, and not as root either [V `test_neverSignsMessages`].
 
 ## P256Signer
 

@@ -167,7 +167,8 @@ impl Session {
             return Ok(None);
         }
         let r = ITimelockedRecovery::new(validator, self.provider.clone()).recovery(self.account).call().await?;
-        Ok(Some(RecoveryState { delay: r.delay.to(), ready_at: r.readyAt.to(), expires_at: r.expiresAt.to() }))
+        let seconds = |t| u64::try_from(t).context("a time the recovery validator answered does not fit 64 bits");
+        Ok(Some(RecoveryState { delay: seconds(r.delay)?, ready_at: seconds(r.readyAt)?, expires_at: seconds(r.expiresAt)? }))
     }
 
     async fn is_root(&self, validator: Address) -> Result<bool> {
@@ -233,10 +234,6 @@ impl Session {
         }
         let module = ITimelockedRecovery::new(validator, self.provider.clone());
         let digest = start_digest(self.dep.chain_id, validator, self.account, module.starts(self.account).call().await?);
-        let theirs = module.startHash(self.account).call().await?;
-        if digest != theirs {
-            bail!("the start this machine computes, {digest}, is not the one {validator} asks for, {theirs}: nothing signed");
-        }
         // the right key, before a passphrase is typed for it
         let spec = self.cfg.recovery.as_ref().context("the config has no `recovery` key")?;
         if let KeySpec::Keyfile(path) = spec {

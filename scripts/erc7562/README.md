@@ -10,7 +10,9 @@ experiment in `experimental/hybrid`, from a run of its
 `script/erc7562-trace.sh` on 2026-12-06; traces 14 and 15 are of two
 operations included on Arc testnet, each run again on 2026-12-17 on a local
 fork of the block before it; traces 16 and 17 are from a local run of the
-CLI's tests on 2026-12-20, with the policy in parts (#251).
+CLI's tests on 2026-12-20, with the policy in parts (#251); traces 18 and 19
+are from a local run of the same tests on 2026-12-23, of a recovery with a
+delay (#557).
 
 ## The result in two tables
 
@@ -61,6 +63,8 @@ traces in `traces/`:
 | 15 a new account's first operation on Arc testnet, as it was included on 2026-12-17: its factory is the FactoryStaker this project deployed and staked there | the same two verdicts; the factory was staked in the state the operation met, so the one that counts is the pass |
 | 16 an x402 registration under a token limit, whose validation runs the policy's `PolicyRecords` by DELEGATECALL (#251) | stops at the P-256 precompile; passes with it allowed |
 | 17 a CoW order's registration under a trading mandate, the same DELEGATECALL, the venue's decoder asked by STATICCALL from it | stops at the P-256 precompile; passes with it allowed |
+| 18 the takeover of a recovery with a delay (`owner recover`), validated by `TimelockedP256RecoveryValidator` before it is root | stops at the P-256 precompile; passes with it allowed |
+| 19 the operation after it, the first the recovery key signs as root (`owner set-root --as-recovery`) | stops at the P-256 precompile; passes with it allowed |
 
 The exact messages are in `expected.json`, each trace twice: the checker as it
 is, and with the P-256 precompile allowed (below); traces 9, 14 and 15 a
@@ -113,6 +117,16 @@ one for written slots.
   DELEGATECALL from the policy: 33 for `registerX402` and 21 for
   `registerOrder` (orders and calls through the CoW, 1inch, swap, rules
   and Gateway decoders).
+- **Traces 18 and 19** are the operations `recovery-delay-0013-0` and
+  `recovery-delay-0014-0` of such a run (the test
+  `a_recovery_with_a_delay_is_started_seen_and_waited_for`), written with the
+  tracer set on 2026-12-23 and copied unchanged. The validator is on no
+  network yet; `0x7000000000000000000000000000000000000557` is its place in
+  the fixture. In both it reads three slots of its own, the account's, and
+  asks the account for its root validator by STATICCALL. Neither uses
+  `TIMESTAMP`: the takeover's time range is in the value it returns, and the
+  EntryPoint judges it. Trace 19 has the one write, of the third slot, which
+  clears the start.
 - **Trace 11** is the operation of the test
   `an_enable_mode_install_carries_the_spent_amounts`
   (`signer/crates/agent-signer/tests/anvil_cli.rs`), written by its run with

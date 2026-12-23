@@ -142,7 +142,9 @@ the owner's, a cold recovery key — e.g. an encrypted key file on a USB drive
 root over and hand it to a new device (`owner recover`, `owner set-root
 --retire … --not-a-phone`, or `--to-phone <label>` for a phone; either way
 the new key must first show that it can sign), and can do nothing else, not
-even sign a message.
+even sign a message. The config's `recoveryDelay` says whether it takes over
+at once or after a delay that starts in the open (`owner recover --start`);
+`agent-signer health` on a timer notices one that is not yours.
 `key check` proves a key (or a key file's passphrase) still works without
 sending anything. Devices and failure modes:
 [`docs/OWNER_DEVICES.md`](OWNER_DEVICES.md),

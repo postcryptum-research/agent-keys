@@ -17,7 +17,8 @@ phase named.
 
 The cold recovery key is an encrypted key file (`key create --keyfile`,
 scrypt N = 2^18 + AES-256-GCM, passphrase typed at use), installed on
-`P256RecoveryValidator`, which Kernel grants exactly one right:
+`P256RecoveryValidator`, or, with a delay, on
+`TimelockedP256RecoveryValidator`; Kernel grants either exactly one right:
 `changeRootValidator` (V, `kernel::add_recovery_calldata`). The drill proves
 that, with the owner key gone, the holder of the file and the passphrase can
 take root, hand it to a new owner device, and leave the lost key powerless,
@@ -49,6 +50,21 @@ are `agent-signer …`, run where the key in question lives.
 | 7 | the same root operation with the **lost** owner key | refused before anything is sent: `the key about to sign (…) is not the account's root key (… in validator …)`. The CLI reads the root validator's key from the chain; the validator's own `AA24` is what the forge tests exercise |
 | 8 | `demo --agent <new owner config>` (the agent key) | included: the permission survived |
 | 9 | `permission show` | every field `ok` |
+
+**With a delay** (the config's `recoveryDelay` in seconds), step 4 is two
+steps with the delay between them (V, `anvil_cli.rs`
+`a_recovery_with_a_delay_is_started_seen_and_waited_for`):
+
+| Step | Command | Expected |
+|---|---|---|
+| 4a | `owner recover --start --agent recovery.json` (recovery key signs, passphrase) | `the recovery is on record: tx …`, then `recovery start: STARTED: …` with the time from which the key can take over; `owner status` says the same |
+| 4b | `agent-signer health --agent <the agent's config>`, on the machine that runs it on a timer | the alarm arrives where it is meant to: `ALARM   recovery   STARTED …`, exit code 2 |
+| 4c | `owner recover --agent recovery.json`, before the time | refused, with the time; nothing sent |
+| 4 | the same after it, within seven days | `the recovery key is root now: tx …` |
+
+An install with 10 minutes is enough for a rehearsal. Rehearse the other side
+once too: start a recovery and stop it with `owner replace-recovery` as the
+owner.
 
 Steps 4 and 5 should be done in one sitting: between them the recovery key
 **is root** and can sign any root operation (`SignAs::RecoveryAsRoot`, V),
@@ -125,6 +141,8 @@ when L1–L3 have each passed within the periods in §5.
 | `set-root` to a validator that is already installed, without retiring it | refused: Kernel would keep the old key (V) | L1 (I: add a `chain.fails` case; not in `recovery_drill` today) |
 | The recovery key is asked to sign an ordinary root operation **before** `recover` | the validator only has `changeRootValidator`: Kernel refuses (V, forge `test_recovery_canOnlyTakeOverRoot`). The CLI has no command that sends such an operation on the recovery validator's path; a config that names the recovery key as `owner` is refused earlier, before signing: `not the account's root key` (V, `chain.rs` `check_root_key`) | the forge test; L1 (I: add the CLI refusal case) |
 | The recovery file is stolen with its passphrase, lost, or to change hands | `owner replace-recovery` with the owner key installs the config's new key in one operation; the old file is then refused by `owner recover` (V, `anvil_cli.rs` `the_recovery_key_is_replaced_and_removed`). A drill of the old key is void: run L1 to L3 again with the new one | L1 (that test); once by hand when a file changes hands |
+| A recovery with a delay is started by somebody else | `health` and `owner status` say so; `owner replace-recovery` with the owner key ends it, and the old key can start no other (V, `anvil_cli.rs` `the_owner_ends_a_started_recovery_by_replacing_the_key`) | L1 (that test); once by hand, with the drill |
+| The delay passes and nobody runs step 4 for a week | the start expires, `owner recover` says so, and another start costs another delay (V, the first of those tests) | L1 (that test) |
 | Steps 4 and 5 interrupted (laptop dies between them) | the recovery key is root; rerunning step 5 completes it | L3 once, deliberately |
 | The new owner device is a phone whose key was reset | redo from step 4 with the next device: the recovery key is reusable until retired | documented; exercised when the phone work reaches P1 |
 

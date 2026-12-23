@@ -333,7 +333,6 @@ sol! {
     interface ITimelockedRecovery {
         function start(address account, bytes calldata signature) external;
         function starts(address account) external view returns (uint256);
-        function startHash(address account) external view returns (bytes32);
         function recovery(address account) external view returns (uint48 delay, uint48 readyAt, uint48 expiresAt);
     }
 
