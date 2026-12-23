@@ -2413,7 +2413,9 @@ fn compare_installed(b: &mut Builder<'_>, s: usize, old: &Installed, new: &Insta
     match (&o.trading, &n.trading) {
         (Some((op, ov)), Some((np, nv))) => {
             if op != np {
-                let text = format!("from {} to {}", period_text(*op), period_text(*np));
+                // the first clause of each: the rest of `period_text` is the same for both
+                let clause = |p: u32| period_text(p).split(". ").next().unwrap_or_default().to_string();
+                let text = format!("from {} to {}", clause(*op), clause(*np));
                 if np < op {
                     b.bold(s, "Budget period shortened", format!("{text}: the budgets renew more often"));
                     loosened = loosened.saturating_add(1);
