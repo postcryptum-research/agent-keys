@@ -232,7 +232,7 @@ fn each_loosening_is_marked_and_asks_the_second_confirmation() {
     assert!(row(&r, "Allow added").value.contains("0x8000000000000000000000000000000000000008"), "{}", r.text());
     assert!(row(&r, "Payee added").value.contains("0x8000000000000000000000000000000000000008"), "{}", r.text());
     assert!(row(&r, "Valid from moved earlier").value.ends_with("to now"), "{}", row(&r, "Valid from moved earlier").value);
-    assert!(row(&r, "Budget period shortened").value.contains("the budgets renew more often"));
+    assert_eq!(row(&r, "Budget period shortened").value, "from every day, from 00:00 UTC to every hour: the budgets renew more often");
     assert!(row(&r, "Unchanged").value.contains("the rows in bold above let the agent do more than before"));
     no_row(&r, "Nothing loosens");
     assert!(r.needs_second_confirmation(), "{}", r.text());

@@ -329,10 +329,12 @@ pub fn laptop_pins(dep: &crate::agent::Deployments) -> std::collections::BTreeMa
         (Some(dep.demo_counter), "counter (config)"),
         (dep.whitelist_paymaster, "paymaster (config)"),
         (dep.p256_recovery_validator, "recovery validator (config)"),
+        (dep.timelocked_recovery_validator, "recovery with a delay (config)"),
         (dep.safe_nonce_assert, "safe nonce guard (config)"),
     ]
     .into_iter()
     .chain(dep.superseded("p256Validator").into_iter().map(|a| (Some(a), "old owner validator (config)")))
+    .chain(dep.superseded("timelockedP256RecoveryValidator").into_iter().map(|a| (Some(a), "old recovery validator (config)")))
     .chain(dep.superseded("p256RecoveryValidator").into_iter().map(|a| (Some(a), "old recovery validator (config)")))
     .filter_map(|(a, name)| a.map(|a| (a, name.to_string())))
     .filter(|(a, _)| !known.contains_key(a))

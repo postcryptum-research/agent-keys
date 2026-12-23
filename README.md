@@ -31,7 +31,8 @@ enforced on chain, so whoever steers it can go no further.
 - **One step to stop it.** The owner revokes the agent, or replaces its key, in one transaction.
 - **The owner's key on a separate device.** A YubiKey today; phone apps exist as development builds. The
   agent's machine never holds it.
-- **A cold recovery key.** It can replace a lost owner key and do nothing else.
+- **A cold recovery key.** It can replace a lost owner key and do nothing else, at once or, if the owner chose
+  so, after a delay in which a recovery that is not theirs can be seen and stopped.
 - **On top of the agent stack you have.** In Coinbase AgentKit, ElizaOS, Olas, Jinn and x402 payments, one
   command (`agent-signer op send --json`) replaces the key file or the custodial wallet
   ([`examples/`](examples/README.md), and

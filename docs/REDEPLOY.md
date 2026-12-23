@@ -163,7 +163,8 @@ address, the deployer sends `transferOwnership(<address>)` to it. Then:
    it once against what was deployed, with the fixture's addresses already
    the new ones: write the code from the chain (`cast code <address>`) of
    each of this project's contracts the fixture holds as runtime code
-   (`p256Validator`, `p256RecoveryValidator`, `p256Signer`, `agentPolicy`,
+   (`p256Validator`, `p256RecoveryValidator`,
+   `timelockedP256RecoveryValidator`, `p256Signer`, `agentPolicy`,
    `safeNonceAssert`, `demoCounter`) into its `contracts.<key>.code`, in the
    working tree only; check that `scripts/test-fixtures.py` (a plain run)
    names no entry behind the build; run the test; and restore the file with
@@ -267,9 +268,10 @@ rule 5).
   owner key as the config names it>'` (`AGENT_CONFIG.md`), signed with the
   current owner key. `owner status` afterwards shows the new validator.
 - **Each test account's recovery key**, where one is installed. The CLI's
-  recovery commands use the current `P256RecoveryValidator` only [V
-  `recovery_validator` in `agent-signer/src/chain.rs`]: `owner add-recovery`
-  installs the config's recovery key on it. The superseded recovery
+  recovery commands use the current `P256RecoveryValidator` and
+  `TimelockedP256RecoveryValidator` only [V `recovery_installed` in
+  `agent-signer/src/recovery.rs`]: `owner add-recovery` installs the config's
+  recovery key on the one its `recoveryDelay` asks for. The superseded recovery
   validator stays installed, with its grant of `changeRootValidator`, until
   `owner remove-recovery --earlier <its address>` takes the key off it,
   after `add-recovery` has installed the key on the current one [V

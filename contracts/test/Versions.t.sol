@@ -8,6 +8,7 @@ import {SafeShapes} from "../src/judges/SafeShapes.sol";
 import {PolicyInstall} from "../src/policy/PolicyInstall.sol";
 import {P256Validator} from "../src/P256Validator.sol";
 import {P256RecoveryValidator} from "../src/P256RecoveryValidator.sol";
+import {TimelockedP256RecoveryValidator} from "../src/TimelockedP256RecoveryValidator.sol";
 import {P256Signer} from "../src/P256Signer.sol";
 import {SafeNonceAssert} from "../src/SafeNonceAssert.sol";
 import {WhitelistPaymaster} from "../src/WhitelistPaymaster.sol";
@@ -41,6 +42,7 @@ contract VersionsTest is Test {
         // Contracts without constructor arguments
         assertEq(new P256Validator().VERSION(), FIRST, "P256Validator");
         assertEq(new P256RecoveryValidator().VERSION(), FIRST, "P256RecoveryValidator");
+        assertEq(new TimelockedP256RecoveryValidator().VERSION(), FIRST, "TimelockedP256RecoveryValidator");
         assertEq(new P256Signer().VERSION(), FIRST, "P256Signer");
         assertEq(new SafeNonceAssert().VERSION(), FIRST, "SafeNonceAssert");
         assertEq(new DemoCounter().VERSION(), FIRST, "DemoCounter");

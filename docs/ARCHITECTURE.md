@@ -199,7 +199,9 @@ is trusted.
    mandate is installed, rotated or revoked by a root operation the owner
    key signs, after the phone's review of the install data; the recovery key
    is granted one selector, `changeRootValidator`, and signs no message
-   (`P256RecoveryValidator.sol`). No backend, no admin key, no pause of ours
+   (`P256RecoveryValidator.sol`); on `TimelockedP256RecoveryValidator.sol` it
+   has to announce the takeover on chain and wait the delay the owner chose
+   ([`RESILIENCE.md`](RESILIENCE.md) §3.4). No backend, no admin key, no pause of ours
    stands above the account: an installed mandate holds whatever happens to
    this project. This is the property the design rests on, and it is met.
 
@@ -736,8 +738,8 @@ Lessons that cost real debugging time:
   target through the canonical CREATE2 deployer (salt 0) and records them in
   `deployments/<chainid>.json`; Kernel v3.3, its factory and EntryPoint v0.7
   are ZeroDev's and eth-infinitism's canonical deployments. Today the script
-  also deploys `P256RecoveryValidator`, `SafeNonceAssert` and
-  `WhitelistPaymaster`. The file also records `solc` and `evmVersion`: the
+  also deploys `P256RecoveryValidator`, `TimelockedP256RecoveryValidator`,
+  `SafeNonceAssert` and `WhitelistPaymaster`. The file also records `solc` and `evmVersion`: the
   compiler settings of `foundry.toml` with which the instances under the
   unversioned names were built, so that their code can be rebuilt and
   compared (issue #123; `test/DeploymentsRecord.t.sol` holds the script,
