@@ -8162,6 +8162,8 @@ fn a_token_paymaster_takes_the_gas_in_its_token() {
     std::fs::write(&cfg, v.to_string()).unwrap();
     let perm = base_cfg(&owner, &agent, &counter, until).permission;
     chain.ok(&["permission", "rotate", "--agent", &cfg, "--old-id", perm]);
+    // with the mandate goes the paymaster's allowance, one budget of what it bills (#561), over the owner's own of before
+    assert_eq!(read(allowanceCall { owner: account, spender: pm }.abi_encode(), &pm.to_string()), U256::from(50_000_000u64));
     let shown = chain.ok(&["permission", "show", "--agent", &cfg, "--check"]);
     assert!(shown.contains(&format!("  ok paymaster       {pm} chain billing {pm} at 1000000000 per native coin")), "{shown}");
     assert!(shown.to_lowercase().contains(&format!("  ok paymaster       {} chain a sponsor, billing nothing", sponsor.to_lowercase())), "{shown}");
@@ -8172,7 +8174,7 @@ fn a_token_paymaster_takes_the_gas_in_its_token() {
     let (spent_before, tokens_before, count) = (spent(&chain), tokens(), chain.counter());
     let (ok, said) = with_pm(&["demo", "--agent", &cfg]);
     assert!(ok, "{said}");
-    assert!(said.contains(&format!("gas in a token: the paymaster {pm} takes {pm} from the account, inside the owner's allowance (10000000 left)")), "{said}");
+    assert!(said.contains(&format!("gas in a token: the paymaster {pm} takes {pm} from the account, inside the owner's allowance (50000000 left)")), "{said}");
     assert!(said.contains("gas paid by:    the account, in a token through a paymaster"), "{said}");
     assert_eq!(chain.counter(), count + U256::from(1));
     // the terms the operation carried: the paymaster, its validation gas, and postOp gas of 20,000 and the margin of 15,000
@@ -8185,9 +8187,9 @@ fn a_token_paymaster_takes_the_gas_in_its_token() {
     assert_eq!(u128::from_be_bytes(pmd[36..52].try_into().unwrap()), 35_000);
     // what moved: the token, within the allowance; not the ether, not the native budget
     let took = taken();
-    assert!(took > U256::ZERO && took <= U256::from(10_000_000u64), "{took}");
+    assert!(took > U256::ZERO && took <= U256::from(50_000_000u64), "{took}");
     assert_eq!(tokens_before - tokens(), took);
-    assert_eq!(read(allowanceCall { owner: account, spender: pm }.abi_encode(), &pm.to_string()), U256::from(10_000_000u64) - took);
+    assert_eq!(read(allowanceCall { owner: account, spender: pm }.abi_encode(), &pm.to_string()), U256::from(50_000_000u64) - took);
     assert_eq!(chain.rpc("eth_getBalance", json!([account, "latest"])), ether, "the account's ether did not move");
     assert_eq!(spent(&chain), spent_before, "the mandate's native budget does not count gas paid in a token");
     // the policy charged the token the most the operation could cost, at the mandate's price: what the stand-in took
@@ -8204,6 +8206,102 @@ fn a_token_paymaster_takes_the_gas_in_its_token() {
     assert!(ok, "{said}");
     assert!(said.contains("gas paid by:    paymaster") && !said.contains("gas in a token"), "{said}");
     assert_eq!(taken(), took, "the token paymaster took nothing more");
+}
+
+/// #561: what a named paymaster takes goes through the owner's allowance and
+/// not through the policy, so the allowance follows the mandate. It comes
+/// with it, one budget of the token the paymaster bills; `permission
+/// allowance` gives it again; a rotation away and a revoke take it back, the
+/// old mandate's paymasters read from the transaction that installed it, or
+/// from the configs at hand where the node does not serve that. A sponsor,
+/// for which nothing is charged, is left with none.
+#[test]
+fn a_paymasters_allowance_comes_and_goes_with_its_mandate() {
+    use token_paymaster_291::*;
+    let chain = chain_or_skip!("paymaster-allowance");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let first = || base_cfg(&owner, &agent, &counter, until);
+    let account: Address = chain.deploy(&chain.config("agent.json", &first())).parse().unwrap();
+    let fixture: Value = serde_json::from_str(
+        &std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/trading-code.json")).unwrap(),
+    )
+    .unwrap();
+    let deployed = chain.send_from(FACILITATOR, None, hex::decode(fixture["mockTokenInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap());
+    let usd = deployed["contractAddress"].as_str().unwrap().to_string();
+    // two addresses that only have to hold an allowance: neither is asked for anything here
+    let (biller, sponsor) = (Address::repeat_byte(0xb1), Address::repeat_byte(0x50));
+    let left = |spender: Address| U256::from_be_slice(&chain.call(&usd, allowanceCall { owner: account, spender }.abi_encode()));
+    let budget = U256::from(8_000_000u64);
+    // the mandate over USDC with the paymasters `named`, in the one config file, edited in place
+    let write = |named: Value| {
+        let cfg = chain.config("pinned.json", &Cfg { account: Some(account.to_string()), ..first() });
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&cfg).unwrap()).unwrap();
+        v["policy"]["tokens"] = json!([{"token": usd, "maxPerOp": "5000000", "budget": budget.to_string(), "payees": "none"}]);
+        v["policy"]["paymasters"] = named;
+        std::fs::write(&cfg, v.to_string()).unwrap();
+        cfg
+    };
+    let bills = json!({"paymaster": biller.to_string(), "token": usd, "price": "1000000000"});
+    let rotate = |cfg: &str| {
+        let out = chain.cli(&["permission", "rotate", "--agent", cfg, "--old-id", first().permission]);
+        let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(out.status.success(), "{said}");
+        said
+    };
+    let approve = |cfg: &str, spender: Address, amount: u64| {
+        let data = Bytes::from(approveCall { spender, amount: U256::from(amount) }.abi_encode()).to_string();
+        chain.ok(&["op", "send", "--root", "--agent", cfg, "--target", &usd, "--data", &data]);
+        assert_eq!(left(spender), U256::from(amount));
+    };
+
+    // with no such paymaster there is nothing to give
+    let cfg = write(json!([{"paymaster": sponsor.to_string()}]));
+    let out = chain.cli(&["permission", "allowance", "--agent", &cfg]);
+    assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("no paymaster that bills a token"), "{out:?}");
+
+    // the mandate installs with one budget for the biller, and takes from the sponsor what it held
+    approve(&cfg, sponsor, 7);
+    let cfg = write(json!([bills, {"paymaster": sponsor.to_string()}]));
+    let said = rotate(&cfg);
+    assert!(said.contains(&format!("the sponsor {sponsor} holds an allowance of 7 of")), "{said}");
+    assert_eq!((left(biller), left(sponsor)), (budget, U256::ZERO));
+
+    // used up, it is given again: one budget, whatever was left
+    for before in [3, 90_000_000] {
+        approve(&cfg, biller, before);
+        chain.ok(&["permission", "allowance", "--agent", &cfg]);
+        assert_eq!(left(biller), budget);
+    }
+
+    // a rotation in place that makes the biller a sponsor, then one that names nobody: no config at hand
+    // says what the old mandate named, the chain does. The second takes back what the owner gave by hand
+    let cfg = write(json!([{"paymaster": biller.to_string()}]));
+    rotate(&cfg);
+    assert_eq!(left(biller), U256::ZERO);
+    approve(&cfg, biller, 9);
+    let cfg = write(json!([]));
+    rotate(&cfg);
+    assert_eq!(left(biller), U256::ZERO);
+
+    // a revoke takes it back too, with a config that no longer names the paymaster
+    let named = write(json!([bills]));
+    rotate(&named);
+    assert_eq!(left(biller), budget);
+    let bare = write(json!([]));
+    let forgets = node_with(&chain, |request| (request["method"] == "eth_getTransactionByHash").then(|| json!({"result": null})));
+    // where the node does not serve the install, the configs at hand are looked at, and the owner is told
+    let out = chain.output_through(&forgets, &["permission", "revoke", "--id", first().permission, "--agent", &bare, "--dry-run"]);
+    let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(said.contains("could not be read from its install") && said.contains("those the configs at hand name: none"), "{said}");
+    chain.ok(&["permission", "revoke", "--id", first().permission, "--agent", &bare]);
+    assert_eq!(left(biller), U256::ZERO);
+
+    // `permission add` gives it as a rotation does
+    let named = write(json!([bills]));
+    chain.ok(&["permission", "add", "--agent", &named]);
+    assert_eq!(left(biller), budget);
 }
 
 /// An account with no ETH at all: deployed and run on the paymaster's

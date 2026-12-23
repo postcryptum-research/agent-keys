@@ -583,10 +583,11 @@ enum PermissionCmd {
         dry_run: bool,
     },
     /// Set the allowance of each venue in the config back to one budget of
-    /// the token it sells. Root operation signed by the owner key. The venue
-    /// takes tokens through this allowance, not through the mandate, so it
-    /// is never more than one budget; under a mandate with a period the
-    /// owner renews it.
+    /// the token it sells, and of each paymaster that bills a token to one
+    /// budget of it. Root operation signed by the owner key. A venue or a
+    /// paymaster takes tokens through this allowance, not through the
+    /// mandate, so it is never more than one budget; the owner renews it
+    /// when it is used up. A sponsor's is set to zero.
     Allowance {
         #[command(flatten)]
         agent: AgentArgs,
@@ -2207,8 +2208,8 @@ async fn run() -> Result<()> {
             }
             PermissionCmd::Allowance { agent, sponsored } => {
                 let s = session(&agent).await?;
-                let inc = s.renew_venue_allowances(sponsored).await?;
-                println!("venue allowances set to one budget: tx {} (block {}, {} gas)", inc.tx, inc.block, inc.gas_used);
+                let inc = s.renew_allowances(sponsored).await?;
+                println!("allowances set to one budget: tx {} (block {}, {} gas)", inc.tx, inc.block, inc.gas_used);
             }
             PermissionCmd::Guardian { agent, id, guardian, sponsored } => {
                 let s = session(&agent).await?;

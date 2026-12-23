@@ -1,7 +1,8 @@
 //! The paymasters a mandate accepts (#514): the twenty-three-word form, the
 //! twenty-two with `GasPaymaster[] paymasters` after it. The review shows
-//! each, a sponsor that bills nothing or one that bills a limited token at a
-//! price per native coin, says "none" for a mandate that names none on a
+//! each, a sponsor nothing is charged for or one that bills a limited token at
+//! a price per native coin, holds the allowance it is given to one budget of
+//! that token (#561), says "none" for a mandate that names none on a
 //! module that holds the form, and refuses what the policy refuses at
 //! install, and a list for a module not known to hold one.
 
@@ -93,15 +94,25 @@ fn open(pdata: Bytes, gas_known: bool) -> Review {
 }
 
 fn open_on(pdata: Bytes, f: &Facts) -> Review {
+    open_with(pdata, vec![], f)
+}
+
+/// The operation that installs the mandate, with `approvals` after it:
+/// `(token, spender, amount)`.
+fn open_with(pdata: Bytes, approvals: Vec<(Address, Address, U256)>, f: &Facts) -> Review {
     let perm = FixedBytes::from([0x70, 0x6d, 0x73, 0x31]);
+    let mut calls = vec![
+        (ACCOUNT, U256::ZERO, kernel::install_permission_calldata(perm, pdata, 1)),
+        (ACCOUNT, U256::ZERO, kernel::grant_execute_calldata(perm)),
+    ];
+    calls.extend(approvals.into_iter().map(|(token, spender, amount)| {
+        (token, U256::ZERO, Bytes::from([&[0x09u8, 0x5e, 0xa7, 0xb3][..], &(spender, amount).abi_encode()].concat()))
+    }));
     let op = PackedUserOp {
         sender: ACCOUNT,
         nonce: U256::from(7),
         init_code: Bytes::new(),
-        call_data: kernel::execute_batch_calldata(vec![
-            (ACCOUNT, U256::ZERO, kernel::install_permission_calldata(perm, pdata, 1)),
-            (ACCOUNT, U256::ZERO, kernel::grant_execute_calldata(perm)),
-        ]),
+        call_data: kernel::execute_batch_calldata(calls),
         account_gas_limits: kernel::pack_gas(300_000, 150_000),
         pre_verification_gas: U256::from(60_000),
         gas_fees: kernel::pack_gas(1, 1),
@@ -145,11 +156,48 @@ fn each_paymaster_is_shown_with_what_it_bills() {
     assert!(review.text().contains("none — paid to nobody"), "{}", review.text());
     let rows = paymaster_rows(&review);
     assert_eq!(rows.len(), 2, "{rows:?}");
-    assert!(rows[0].contains("a sponsor, which bills the account nothing"), "{rows:?}");
+    assert!(rows[0].contains("a sponsor, for which this mandate charges nothing. It could still take a token the account gives it an allowance of"), "{rows:?}");
     assert!(rows[1].contains(" for gas. Each operation through it is charged") && rows[1].contains("at 4000 USDC per ETH"), "{rows:?}");
     assert!(rows[1].contains("bounded by the allowance the owner gives it"), "{rows:?}");
     // the same mandate on a module not known to take the form: refused
     refused(&open(pdata(vec![(SPONSOR, Address::ZERO, 0)], None), false), "not known to take");
+}
+
+/// What a paymaster takes goes through its allowance, past the mandate's
+/// charge (#561): of the token it bills, one budget at most; of any other,
+/// and to a sponsor, none. Taking one back is always fine.
+#[test]
+fn an_allowance_to_a_paymaster_is_one_budget_of_what_it_bills() {
+    let other = Address::repeat_byte(0x77);
+    let mandate = || pdata(vec![(SPONSOR, Address::ZERO, 0), (BILLER, USD, 4_000_000_000)], None);
+    let with = |approvals: Vec<(Address, Address, U256)>| open_with(mandate(), approvals, &facts(true));
+    let units = |n: u64| U256::from(n);
+    // the budget is 8 USDC: that much is what goes with the mandate, and it is one plain row
+    let r = with(vec![(USD, BILLER, units(8_000_000))]);
+    let t = r.text();
+    assert_eq!(r.verdict, Verdict::Sign, "{t}");
+    let row = t.lines().find(|l| l.contains("Allowance to the paymaster: ")).unwrap_or_else(|| panic!("{t}"));
+    assert!(row.contains("may take 8 USDC for gas: at most one budget of this token") && !row.contains('!'), "{row}");
+    assert!(!t.contains("ERC-20 approve"), "{t}");
+    // a unit more, no bound at all, another token, and any allowance to the sponsor
+    for (approval, why) in [
+        ((USD, BILLER, units(8_000_001)), "more than that token's budget"),
+        ((USD, BILLER, U256::MAX), "more than that token's budget"),
+        ((other, BILLER, units(1)), "and gives it an allowance of"),
+        ((USD, SPONSOR, units(1)), "as a sponsor, for which nothing is charged"),
+        ((other, SPONSOR, units(1)), "as a sponsor, for which nothing is charged"),
+    ] {
+        refused(&with(vec![approval]), why);
+        // wherever in the batch it stands
+        refused(&with(vec![(USD, BILLER, units(8_000_000)), approval]), why);
+    }
+    // taken back, from either
+    let r = with(vec![(USD, SPONSOR, units(0)), (USD, BILLER, units(0))]);
+    let t = r.text();
+    assert_eq!(r.verdict, Verdict::Sign, "{t}");
+    assert_eq!(t.lines().filter(|l| l.contains("Allowance to the paymaster: ") && l.contains("taken back")).count(), 2, "{t}");
+    // an allowance to an address that is no paymaster of the mandate is what it was: shown in bold, not refused
+    assert!(with(vec![(USD, other, units(1))]).text().contains("! ERC-20 approve: "));
 }
 
 /// The seven-word form, which no paymaster's place is in.

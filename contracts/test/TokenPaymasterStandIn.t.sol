@@ -73,6 +73,37 @@ contract TokenPaymasterStandIn is IPaymaster {
     }
 }
 
+interface IPulled {
+    function transferFrom(address from, address to, uint256 amount) external returns (bool);
+}
+
+/// A paymaster that takes what it likes: `takes` of the token for each
+/// operation, whatever it costs, and more whenever it is asked to.
+contract TakingPaymaster is IPaymaster {
+    IPulled internal immutable token;
+    uint256 internal immutable takes;
+
+    constructor(address token_, uint256 takes_) {
+        (token, takes) = (IPulled(token_), takes_);
+    }
+
+    function take(address from, uint256 amount) public {
+        token.transferFrom(from, address(this), amount);
+    }
+
+    function validatePaymasterUserOp(PackedUserOperation calldata userOp, bytes32, uint256)
+        external
+        returns (bytes memory, uint256)
+    {
+        take(userOp.sender, takes);
+        return ("", 0);
+    }
+
+    function postOp(PostOpMode, bytes calldata, uint256, uint256) external pure {
+        revert("no context, no postOp");
+    }
+}
+
 /// The stand-in itself: it takes what it should and nothing past the allowance.
 contract TokenPaymasterStandInTest is Test {
     TokenPaymasterStandIn internal pm;

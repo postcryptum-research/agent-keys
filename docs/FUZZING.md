@@ -239,6 +239,28 @@ probes each on chain. Each rule was broken once, alone, on 2026-12-20
 | the CLI leaves the paymasters out of the install | `chain.rs` | `a_token_paymaster_takes_the_gas_in_its_token` |
 | `permission show` reads no paymaster back | `chain.rs` | `a_token_paymaster_takes_the_gas_in_its_token` |
 
+What a paymaster takes goes through the account's allowance to it, which no
+validation sees (#561). Two contract tests hold the fact, with a paymaster
+that takes what it likes (`TakingPaymaster`):
+`test_paymaster_theAllowanceBoundsWhatItTakesNotTheCharge` (past the cap
+per operation and the budget, with an operation and without one, and never
+past the allowance) and
+`test_paymaster_aSponsorTakesWhatAnAllowanceLetsIt`. The rules that keep the
+allowance at one budget are the CLI's
+(`a_paymasters_allowance_comes_and_goes_with_its_mandate`) and the phone's
+(`an_allowance_to_a_paymaster_is_one_budget_of_what_it_bills`). Each was
+broken once, alone, on 2026-12-23 (UTC), and its test failed each time [V]:
+
+| The rule, broken | Where |
+|---|---|
+| no allowance given with the mandate | `chain.rs`, `allowance_targets` |
+| a sponsor keeps the allowance it held | `chain.rs`, `mandate_allowances` |
+| the old mandate's paymaster keeps its allowance | `chain.rs`, `stale_allowances` |
+| the old mandate's sponsor is not looked at | `chain.rs`, `paymasters_of` |
+| the phone takes an allowance above the budget | `owner-core/src/review.rs` |
+| the phone takes an allowance to a sponsor | `owner-core/src/review.rs` |
+| the phone takes an allowance of a token the paymaster does not bill | `owner-core/src/review.rs` |
+
 The phone's refusal of paymasters for a module not known to take them was
 found unreachable by its break (a list goes with a ceiling, which that
 module's check refuses first) and was removed.

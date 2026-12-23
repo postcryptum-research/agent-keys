@@ -780,7 +780,7 @@ contract PolicyInstall {
 
     /// @dev The paymasters of the twenty-three-word form (#514): one to four,
     /// each named once, none the zero address, the account or this policy.
-    /// A sponsor, with no token and no price, bills the account nothing. One
+    /// For a sponsor, with no token and no price, nothing is charged. One
     /// that bills a token names a token with a limit in this mandate and a
     /// price, the most of it per native coin of gas; where the token has a
     /// payee list the paymaster is on it, since the bill is a payment to it.
