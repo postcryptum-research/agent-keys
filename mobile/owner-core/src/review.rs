@@ -1492,8 +1492,9 @@ pub fn mandate_terms(init: &[u8], place: &MandatePlace, name: &dyn Fn(Address) -
     // period, since without one each budget is for the mandate's life already; one at
     // least; none below its budget, a smaller budget being the way to say less; and a
     // token's or an id's for one with a limit here, once, and not zero
-    // the twenty-two-word form may carry none (#514), and the rules hold for any it carries
-    if head == U256::from(21 * 32) || (head == U256::from(22 * 32) && !totals.is_none()) {
+    // the twenty-two- and twenty-three-word forms may carry none (#514), and the rules hold
+    // for any they carry, as the policy holds them from the twenty-one-word form on (AK8-09)
+    if head == U256::from(21 * 32) || ((head == U256::from(22 * 32) || head == U256::from(23 * 32)) && !totals.is_none()) {
         if trading.is_none() {
             return Err("this mandate sets totals over its life and no budget period: each budget is for its whole life already, and the policy does not install it; refused".into());
         }
@@ -2196,9 +2197,27 @@ fn replaces_rows(b: &mut Builder<'_>, acct: &EnrolledAccount, id: B256, carry: O
     // last this phone signed under that id. A named record that is not the last signed, with other
     // terms than the last, is said: the hint picked it, and the hint is the laptop's
     let last = mine.len().saturating_sub(1);
+    let mut certain = true;
     let at = match carry {
         Some(c) => match mine.iter().rposition(|r| r.epoch == Some(c.epoch)) {
             Some(i) => {
+                // A record is of a signature, not of an inclusion: a mandate signed for that
+                // installation and never installed leaves one too. Where this phone signed
+                // more than one set of terms for the installation named, the chain holds one
+                // of them at most and this phone cannot tell which: said, and the owner taps
+                // twice, whatever the comparison with the last of them shows (AK8-03)
+                let differing = mine.iter().filter(|r| r.epoch == Some(c.epoch) && r.permission_data != mine[i].permission_data).count();
+                if differing != 0 {
+                    certain = false;
+                    b.bold(
+                        s,
+                        "Signed more than once",
+                        format!(
+                            "this phone signed {} mandate(s) with other terms for installation {}, and the chain holds one of them at most, which this phone cannot tell; compared with the last signed, and the one installed may have allowed less",
+                            differing, c.epoch
+                        ),
+                    );
+                }
                 if i != last && mine[i].permission_data != mine[last].permission_data {
                     b.bold(
                         s,
@@ -2221,7 +2240,7 @@ fn replaces_rows(b: &mut Builder<'_>, acct: &EnrolledAccount, id: B256, carry: O
         None => last,
     };
     match installed_from(b, acct, &mine[at].permission_data) {
-        Ok(old) => compare_installed(b, s, &old, new),
+        Ok(old) => compare_installed(b, s, &old, new, certain),
         Err(why) => b.bold(
             s,
             "Not compared",
@@ -2271,7 +2290,7 @@ fn installed_from(b: &Builder<'_>, acct: &EnrolledAccount, vdata: &[u8]) -> Resu
 /// where the new mandate lets the agent do more, plain where less; the
 /// unchanged terms are counted. The order is the review's own, so that a row
 /// here is found above.
-fn compare_installed(b: &mut Builder<'_>, s: usize, old: &Installed, new: &Installed) {
+fn compare_installed(b: &mut Builder<'_>, s: usize, old: &Installed, new: &Installed, certain: bool) {
     let native = b.facts.native_symbol().to_string();
     let mut unchanged: u32 = 0;
     let mut loosened: u32 = 0;
@@ -2467,12 +2486,15 @@ fn compare_installed(b: &mut Builder<'_>, s: usize, old: &Installed, new: &Insta
                 // the first clause of each: the rest of `period_text` is the same for both
                 let clause = |p: u32| period_text(p).split(". ").next().unwrap_or_default().to_string();
                 let text = format!("from {} to {}", clause(*op), clause(*np));
+                // the policy carries a count only under the same period, a count being of a
+                // window: across a change the budgets start from zero, the full new one at hand
+                // at once, whatever the ended installation spent in its window (AK8-04)
                 if np < op {
-                    b.bold(s, "Budget period shortened", format!("{text}: the budgets renew more often"));
-                    loosened = loosened.saturating_add(1);
+                    b.bold(s, "Budget period shortened", format!("{text}: the budgets renew more often, and start full: what the ended installation spent is not carried across a change of period"));
                 } else {
-                    b.row(s, "Budget period lengthened", text);
+                    b.bold(s, "Budget period lengthened", format!("{text}: the budgets start full: what the ended installation spent is not carried across a change of period"));
                 }
+                loosened = loosened.saturating_add(1);
             } else {
                 unchanged = unchanged.saturating_add(1);
             }
@@ -2503,7 +2525,7 @@ fn compare_installed(b: &mut Builder<'_>, s: usize, old: &Installed, new: &Insta
             }
         }
         (None, Some((np, nv))) => {
-            b.bold(s, "Budget period set", format!("the budgets renew {}, where they were for the mandate's whole life", period_text(*np)));
+            b.bold(s, "Budget period set", format!("the budgets renew {}, where they were for the mandate's whole life, and start full: what the ended installation spent is not carried across a change of period", period_text(*np)));
             loosened = loosened.saturating_add(1);
             if !nv.is_empty() {
                 b.bold(s, "Venues added", format!("{} venue(s), where the mandate it replaces traded nowhere", nv.len()));
@@ -2511,7 +2533,8 @@ fn compare_installed(b: &mut Builder<'_>, s: usize, old: &Installed, new: &Insta
             }
         }
         (Some((_, ov)), None) => {
-            b.row(s, "Budget period removed", "each budget is for the mandate's whole life now");
+            b.bold(s, "Budget period removed", "each budget is for the mandate's whole life now, and starts full: what the ended installation spent is not carried across a change of period");
+            loosened = loosened.saturating_add(1);
             if !ov.is_empty() {
                 b.row(s, "Venues removed", "the new mandate trades nowhere");
             }
@@ -2672,7 +2695,15 @@ fn compare_installed(b: &mut Builder<'_>, s: usize, old: &Installed, new: &Insta
     if same {
         unchanged = unchanged.saturating_add(1);
     }
-    if loosened == 0 {
+    if loosened == 0 && !certain {
+        // the baseline is one of several this phone signed for the installation (AK8-03): the
+        // summary says against which, and not that nothing loosens
+        b.row(
+            s,
+            "Nothing loosens against the last signed",
+            format!("the agent may do no more than under the last mandate this phone signed for that installation, which may not be the one installed (\"Signed more than once\", above); {unchanged} term(s) unchanged"),
+        );
+    } else if loosened == 0 {
         b.row(s, "Nothing loosens", format!("the agent may do no more than under the mandate this one replaces; {unchanged} term(s) unchanged"));
     } else {
         b.row(s, "Unchanged", format!("{unchanged} term(s); the rows in bold above let the agent do more than before"));

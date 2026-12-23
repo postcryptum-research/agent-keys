@@ -790,8 +790,9 @@ the shape judges, the native face, the totals (of the native coin, each
 token and each id), the gas ceiling and the paymasters; the payee lists of
 ids are compared with the tokens'. What lets the agent do more is a bold
 row (the second confirmation, §6.6): a cap raised, a window widened, a
-payee or a venue added, a budget period set where the budgets were for the
-mandate's life or shortened, a native face removed (each limit then holds
+payee or a venue added, a budget period set, shortened, lengthened or
+removed (the policy carries a count only under the same period, so across
+a change the budgets start full), a native face removed (each limit then holds
 its own), a total raised or dropped, a payee list dropped where an
 allowance of the token or a call on the id's contract remains free of it,
 another agent key,
@@ -801,7 +802,10 @@ them; the last row counts the unchanged terms and says "Nothing loosens",
 or that the bold rows above loosen. Marked too: no record with the carried
 installation (the last record is compared, **"Installation differs"**), a
 named record that is not the last signed and differs from it (**"Not the
-last signed"**), no record at all (**"Not one this phone signed"**,
+last signed"**), more than one set of terms signed for the installation
+named (**"Signed more than once"**: a record is of a signature, not of an
+inclusion, so the chain holds one of them at most, and the phone cannot
+tell which), no record at all (**"Not one this phone signed"**,
 nothing compared), and a rotation that carries no counts (**"Counts not
 carried"**, since its budgets refill). One tap only where the record is
 the one named and nothing loosens or changes. An operation that installs
@@ -951,7 +955,8 @@ are not decoded and fall under the rule below. An external call the core cannot 
   IdTotal[] ids`, and owner-core writes it only for a mandate with a total
   (`kernel::permission_data_totaled`); one without keeps the bytes of the
   earlier forms. The review reads it in its canonical encoding only, and
-  refuses what the policy refuses at install: totals without a budget
+  refuses, in each form that carries totals (the twenty-one-word one and
+  the longer), what the policy refuses at install: totals without a budget
   period, the form without a total, a total below its budget, a total of 0
   in a list, a token's or an id's total without that token's or id's limit,
   and a token or an id named twice. It shows a row for each total ("Total",
