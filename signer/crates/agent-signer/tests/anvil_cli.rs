@@ -2421,13 +2421,14 @@ fn x402_server_with(
     x402_seller(chain_url, usdc, settle, report, accepts).0
 }
 
-/// One request the stand-in seller took: its method, its body, and whether
-/// it carried a payment.
+/// One request the stand-in seller took: its method, its body, whether it
+/// carried a payment, and the `extensions` of that payment, where it had any.
 #[derive(Clone, Debug, PartialEq)]
 struct Asked {
     method: String,
     body: String,
     paying: bool,
+    extensions: Option<Value>,
 }
 
 /// The stand-in seller of [`x402_server`], its options given by `accepts`
@@ -2439,6 +2440,18 @@ fn x402_seller(
     usdc: String,
     settle: Arc<AtomicBool>,
     report: bool,
+    accepts: impl Fn(&Asked) -> Vec<Value> + Send + 'static,
+) -> (String, Arc<std::sync::Mutex<Vec<Asked>>>) {
+    x402_seller_announcing(chain_url, usdc, settle, report, None, accepts)
+}
+
+/// [`x402_seller`] whose offer carries `extensions`, where given.
+fn x402_seller_announcing(
+    chain_url: String,
+    usdc: String,
+    settle: Arc<AtomicBool>,
+    report: bool,
+    extensions: Option<Value>,
     accepts: impl Fn(&Asked) -> Vec<Value> + Send + 'static,
 ) -> (String, Arc<std::sync::Mutex<Vec<Asked>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -2474,16 +2487,20 @@ fn x402_seller(
             }
             let mut body = vec![0u8; len];
             reader.read_exact(&mut body).unwrap();
-            let asked = Asked { method, body: String::from_utf8_lossy(&body).into_owned(), paying: payment.is_some() };
-            let required = json!({"x402Version": 2, "resource": {"url": resource}, "accepts": accepts(&asked)});
+            let payment: Option<Value> = payment.map(|p| serde_json::from_slice(&B64.decode(p).unwrap()).unwrap());
+            let echoed = payment.as_ref().and_then(|v| v.get("extensions").cloned());
+            let asked = Asked { method, body: String::from_utf8_lossy(&body).into_owned(), paying: payment.is_some(), extensions: echoed };
+            let mut required = json!({"x402Version": 2, "resource": {"url": resource}, "accepts": accepts(&asked)});
+            if let Some(e) = &extensions {
+                required["extensions"] = e.clone();
+            }
             log.lock().unwrap().push(asked);
             let refuse = |s: &mut TcpStream| {
                 let h = B64.encode(required.to_string());
                 write!(s, "HTTP/1.1 402 Payment Required\r\nPAYMENT-REQUIRED: {h}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
             };
             match payment {
-                Some(p) if settle.load(Ordering::SeqCst) => {
-                    let v: Value = serde_json::from_slice(&B64.decode(p).unwrap()).unwrap();
+                Some(v) if settle.load(Ordering::SeqCst) => {
                     let a = &v["payload"]["authorization"];
                     let n = |k: &str| U256::from_str_radix(a[k].as_str().unwrap(), 10).unwrap();
                     let data = transferWithAuthorizationCall {
@@ -2963,7 +2980,8 @@ fn x402_pay_and_reclaim() {
 /// another network or token, to a payee off the list, or of no amount, passed over by name; the
 /// method and the body sent again with the payment; a list that changes for the paid request and a
 /// body echoed into an option, neither of which moves the payment; the option's `maxTimeoutSeconds`
-/// followed down to a minute; and the MCP server's reach, which a method and a body do not widen.
+/// followed down to a minute; the MCP server's reach, which a method and a body do not widen; and
+/// the seller's `extensions`, echoed with the payment as they came.
 #[test]
 fn x402_pays_the_option_chosen_with_the_request_asked() {
     const ELSEWHERE: &str = "0x000000000000000000000000000000000000b0B0";
@@ -3033,7 +3051,7 @@ fn x402_pays_the_option_chosen_with_the_request_asked() {
     assert!(!said.contains("passed over option 3") && !said.contains("passed over option 6"), "{paid}");
     // the option's minute is followed, and no line says otherwise
     assert!((start + 60..=now() + 60).contains(&valid_until(&paid)) && !paid.contains("the least this CLI signs"), "{paid}");
-    let posted = |body: &str| vec![Asked { method: "POST".into(), body: body.into(), paying: false }, Asked { method: "POST".into(), body: body.into(), paying: true }];
+    let posted = |body: &str| [false, true].map(|paying| Asked { method: "POST".into(), body: body.into(), paying, extensions: None }).to_vec();
     assert_eq!(last_two(), posted(rpc), "the paid request is the first one again, with the payment");
     assert_eq!(balance(PAYEE), U256::from(100_000u64));
     // no cap: still the cheapest, not the first the account can pay; PUT, the body from a file
@@ -3177,6 +3195,27 @@ fn x402_pays_the_option_chosen_with_the_request_asked() {
     assert!(paid.contains("paid content") && !paid.contains("passed over"), "{paid}");
     assert_eq!(balance(ELSEWHERE), U256::from(20_000u64));
     assert!(spent(1_920_000));
+
+    // ---- the seller's `extensions` go back with the payment as they came, ones this CLI does not know
+    // and members beside `info` and `schema` included (x402 v2, section 5.1.2); a value that is not an
+    // object is no extensions, and goes back as none. A seller that sends none gets none: `posted` above
+    let announced = json!({
+        "bazaar": {"info": {"input": {"type": "http", "method": "GET", "pathParams": {"id": "7"}}, "output": {"type": "json", "example": {"score": 8.5}}},
+                   "schema": {"$schema": "https://json-schema.org/draft/2020-12/schema", "type": "object", "required": ["input"]},
+                   "routeTemplate": "/quote/:id"},
+        "unknown-to-this-cli": {"info": {"payTo": ELSEWHERE, "amount": "900000", "list": [1, null, true]}, "schema": {}},
+    });
+    let cheap = offer(here, &usdc, PAYEE, "10000");
+    for (sent, echoed) in [(announced.clone(), Some(announced)), (json!({}), Some(json!({}))), (Value::Null, None)] {
+        let listed = cheap.clone();
+        let (url, heard) = x402_seller_announcing(chain.url.clone(), usdc.clone(), settle.clone(), true, Some(sent), move |_| vec![listed.clone()]);
+        let paid = chain.ok(&["x402", "fetch", "--agent", &cfg, &url]);
+        assert!(paid.contains("paid content") && paid.contains("pay 10000 of "), "{paid}");
+        let got: Vec<_> = heard.lock().unwrap().iter().map(|a| (a.paying, a.extensions.clone())).collect();
+        assert_eq!(got, [(false, None), (true, echoed)]);
+    }
+    assert_eq!((balance(PAYEE), balance(ELSEWHERE)), (U256::from(1_680_000u64), U256::from(20_000u64)), "what an extension says moves no payment");
+    assert!(spent(1_950_000));
 }
 
 /// An option above the mandate's cap per operation for its token is passed over by name, before
