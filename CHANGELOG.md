@@ -192,6 +192,17 @@ next release is prepared, from
   estimate reaches the node's price nothing changes; where the node asks
   more, as Arc testnet's at times does, the tip rises to it, and so does
   the node's `maxFeePerGas` that bounds a bundler's fees.
+- `owner app`: on a rotation, an operation that removes a permission and
+  installs one, the review adds the section "Against the mandate it
+  replaces": the new mandate compared field by field with the phone's own
+  record of the one that ends, each term that lets the agent do more in
+  bold and asking the second confirmation, another agent key, another
+  installation than the one carried, a missing record and a dropped carry
+  marked too, and what tightens or stays listed plainly (#514, item 2).
+  The core returns a record of each mandate signed (`mandate_record`) and
+  takes the app's records with every request (`open_request`); the
+  request's `laptop.epoch` hint keys the record. Core 0.4.0, a binding
+  change: the apps pass the records they hold, none until they keep them.
 
 ## 0.1.0-pre.4, 2026-12-18
 

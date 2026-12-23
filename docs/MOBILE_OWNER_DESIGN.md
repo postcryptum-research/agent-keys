@@ -349,7 +349,8 @@ integers that can exceed 2^53 are decimal strings.
     "userOpHash": "0x…",
     "command": "owner operation (root)",
     "labels": { "0x29da894F3E456CAC92b3EC76710524E74411E99f": "demo counter" },
-    "agentVersion": "0.1.0"
+    "agentVersion": "0.1.0",
+    "epoch": 4
   }
 }
 ```
@@ -359,6 +360,11 @@ integers that can exceed 2^53 are decimal strings.
 - **`laptop.*` is advisory.** The phone recomputes the hash and, if it
   differs from `laptop.userOpHash`, refuses (a bug or tampering). Labels
   are shown as "the laptop calls this …", never as facts (§6.3).
+- **`laptop.epoch`** (#514, item 2) is the installation number the laptop
+  expects a mandate installed by this operation to get. The phone files its
+  record of the mandate under it (§5.4, §6.3) and checks nothing against
+  it: a wrong value makes a later rotation compare against the newest
+  record of that permission and say that the installation differs.
 - **Unknown fields** at the top level and under `laptop` are ignored and
   not shown; an unknown field inside `userOp` is refused. They cannot
   change what is signed: the hash comes only from `chainId`, `entryPoint`
@@ -606,6 +612,16 @@ Per enrollment, the phone stores:
   the CLI support the options, but neither app offers or stores them:
   every enrollment uses the 0.005 ETH cap, expert mode off and biometric
   only, and a new key for an enrolled account is refused (§2.2);
+- **the mandates this phone signed** (#514, item 2): for each signed
+  operation that installed a permission, the record
+  `ReviewHandle.mandate_record()` returns: chain, account, policy module,
+  permission id, the laptop's epoch and the permission's validation data as
+  installed (§7.2). The app passes its records to `open_request` with every
+  request, and a rotation is compared with the record of the permission it
+  ends (§6.3). Older records are kept: a re-install of the same id under a
+  new epoch is a new record, not a replacement. As built (2026-12): the
+  core returns and reads the record; the apps' store is #514's remaining
+  part;
 - the enrollment time, and a local history of signed hashes with their
   summaries. As built (2026-11): the time is stored, the history is not.
 
@@ -734,6 +750,27 @@ Kernel admin call:
 | `changeRootValidator(...)` | "**Hand control of this account to** validator `<address>`". In a `set-root` batch, the summary names the key: "**Hand control of this account to key `<fingerprint>`**" (§2.2). As built (2026-11): the key named is the one an `installValidations` of that validator in the same batch installs, and only for a validator the build knows to keep the key it is given (this phone's validator, a known recovery validator, a `P256Validator` by name); any other contract may ignore it and is named by its address. A root change that carries a key in its validator data is **refused**: Kernel installs that data only when the validator is not installed yet and ignores it otherwise, an install earlier in the same batch included [V `contracts/lib/kernel/src/Kernel.sol:149-154`], so the key it carries may not be the one taking control (issue #147). The CLI sends that data empty |
 | `uninstallValidation(vId, …)` | "Remove permission `<id>`" or "Remove validator `<address>`". If that validator holds this phone's key: "**this phone will no longer control the account**". As built (2026-11): the apps do not record which validator holds the phone's key, so every validator removal is bold, "this may be the validator holding this phone's key" |
 | any other self-call | **refused** (v1) |
+
+**A rotation** (#514, item 2): an operation that removes a permission and
+installs one, whatever the laptop calls it, gets the section **"Against
+the mandate it replaces"** after its calls. The phone takes nothing of the
+old mandate from the laptop or the chain: it reads its own record of the
+permission that ends (§5.4). With a record of the installation the new
+mandate carries, the two mandates are compared field by field: the policy
+module, the signer module and the agent key, the allow-list, the native
+caps, the validity window, each token's caps, payees and x402, the budget
+period and venues, the limits per id, the shape judges, the native face,
+the totals, the gas ceiling and the paymasters. What lets the agent do more
+is a bold row (the second confirmation, §6.6); what lets it do less is a
+plain row; the last row counts the unchanged terms and says "Nothing
+loosens", or that the bold rows above loosen. Where the records of that
+permission have none with the carried installation, the newest is compared
+and **"Installation differs"** is bold; where the phone has no record,
+**"Not one this phone signed"** is bold and nothing is compared; a
+rotation that carries no counts gets **"Counts not carried"** in bold,
+since its budgets refill. One tap only where the record is the one named
+and nothing loosens or changes. The CLI's own print of this section before
+the QR, from `permission rotate --old-config`, is #514's remaining part.
 
 An inner call to **another** target is an external call: the target, the
 value, and the decoded function where known (ERC-20 `transfer` and
@@ -1034,12 +1071,15 @@ one (T19). So the facts come from the **build**:
 #[uniffi::export] fn open_enrollment(bytes: Vec<u8>, commitment: String, now: u64)
     -> Result<Arc<EnrollReview>, CoreError>;
 #[uniffi::export] fn open_request(bytes: Vec<u8>, commitment: String, now: u64,
-    enrollments: Vec<Enrollment>) -> Result<Arc<Review>, CoreError>;
+    enrollments: Vec<Enrollment>, records: Vec<MandateRecord>) -> Result<Arc<Review>, CoreError>;
+// MandateRecord { chain_id, account, policy, permission_id, epoch, permission_data }: what the
+// app keeps of a mandate it signed (§5.4, #514), from Review::mandate_record() after finish().
 
 #[uniffi::export] impl Review {
     fn verdict(&self) -> Verdict;            // Sign | SignWithWarnings | Refuse(reason)
     fn sections(&self) -> Vec<Section>;      // title, rows (label, value, emphasis)
     fn needs_second_confirmation(&self) -> bool;
+    fn mandate_record(&self) -> Option<MandateRecord>; // the mandate this operation installs, if any
     fn digest_to_sign(&self) -> Result<Vec<u8>, CoreError>; // Err if verdict is Refuse
     fn finish(&self, der_signature: Vec<u8>, public_key: Vec<u8>, app: AppInfo)
         -> Result<Vec<u8>, CoreError>;      // DER → r‖s, low-s, self-verify, response JSON

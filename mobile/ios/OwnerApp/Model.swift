@@ -206,7 +206,7 @@ final class Model: ObservableObject {
                 chainId: $0.chainId, entryPoint: $0.entryPoint, account: $0.account, validator: nil, gasCapWei: defaultGasCapWeiFor(chainId: $0.chainId), expertMode: false,
                 pins: $0.pins.map { FfiPin(address: $0.address, label: $0.label) }
             )
-        })
+        }, records: []) // the records of the mandates this phone signed (#514, item 2): none until the app keeps them
         var warnings: [String] = []
         switch review.verdict() {
         case .refuse(let reason):

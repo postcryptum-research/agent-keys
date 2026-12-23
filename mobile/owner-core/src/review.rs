@@ -289,10 +289,33 @@ pub struct Section {
     pub rows: Vec<Row>,
 }
 
+/// What this phone keeps of a mandate it signed (#514, item 2): the
+/// permission's validation data as `installValidations` carried it, every
+/// policy entry and the signer entry, so that a later rotation is compared
+/// with the mandate it replaces from the phone's own record and nothing of
+/// the old mandate has to come from the laptop. `epoch` is the laptop's
+/// hint at the time, a key for the lookup and nothing more.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MandateRecord {
+    pub chain_id: u64,
+    pub account: Address,
+    /// The policy module of its first policy entry.
+    pub policy: Address,
+    /// As the policy keys it: the Kernel id of four bytes, right-padded.
+    pub permission_id: B256,
+    pub epoch: Option<u32>,
+    pub permission_data: Bytes,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Review {
     pub verdict: Verdict,
     pub sections: Vec<Section>,
+    /// The mandate this operation installs, for the app to keep once it is
+    /// signed (#514, item 2); none where the operation installs no mandate
+    /// or is refused. An operation that installs more than one records the
+    /// last.
+    pub mandate_record: Option<MandateRecord>,
     /// The request's commitment, echoed in the response.
     pub request_commitment: String,
     /// The account and chain the request names (zero until parsed).
@@ -353,7 +376,7 @@ impl Review {
             .chars()
             .map(|c| if (' '..='~').contains(&c) || ['\u{2014}', '\u{b7}', '\u{2192}', '\u{2016}'].contains(&c) { c } else { '?' })
             .collect();
-        Self { verdict: Verdict::Refuse(why), sections, request_commitment, account: Address::ZERO, chain_id: 0, digest: None }
+        Self { verdict: Verdict::Refuse(why), sections, mandate_record: None, request_commitment, account: Address::ZERO, chain_id: 0, digest: None }
     }
 }
 
@@ -365,6 +388,21 @@ struct Builder<'a> {
     pins: &'a BTreeMap<Address, String>,
     /// From the laptop, unverified until matched to a hash in a mandate.
     venue_configs: &'a [Bytes],
+    /// The request's chain, for the record of a mandate installed here.
+    chain_id: u64,
+    /// What this phone kept of the mandates it signed (#514, item 2).
+    records: &'a [MandateRecord],
+    /// From the laptop: the epoch this install will get, for the record.
+    epoch_hint: Option<u32>,
+    /// The mandate this operation installs, for the app to keep (#514, item 2).
+    mandate_record: Option<MandateRecord>,
+    /// The mandate this operation installs, with the predecessor it carries,
+    /// to be compared with the mandate it replaces once every call is shown
+    /// (#514, item 2).
+    installs: Option<(Option<crate::kernel::Carry>, Installed)>,
+    /// The permissions this operation ends: a rotation is one that ends a
+    /// permission and installs one.
+    ended: Vec<FixedBytes<4>>,
     sections: Vec<Section>,
     warnings: Vec<String>,
     /// What the mandates installed in this operation sell at a venue:
@@ -435,13 +473,39 @@ pub fn open_request(
     enrolled: &[EnrolledAccount],
     facts: &Facts,
 ) -> Review {
-    open_with(bytes, expected_commitment, now, enrolled, |_| facts.clone())
+    open_with(bytes, expected_commitment, now, enrolled, &[], |_| facts.clone())
+}
+
+/// The same, with the records of the mandates this phone signed (#514, item
+/// 2): a rotation is then compared with the mandate it replaces.
+pub fn open_request_recorded(
+    bytes: &[u8],
+    expected_commitment: &str,
+    now: u64,
+    enrolled: &[EnrolledAccount],
+    facts: &Facts,
+    records: &[MandateRecord],
+) -> Review {
+    open_with(bytes, expected_commitment, now, enrolled, records, |_| facts.clone())
 }
 
 /// The same parse with the facts this build embeds for the request's chain
 /// (§6.7): what the phone runs, and what the laptop previews.
 pub fn open_request_with_build_facts(bytes: &[u8], expected_commitment: &str, now: u64, enrolled: &[EnrolledAccount]) -> Review {
-    open_with(bytes, expected_commitment, now, enrolled, crate::facts::for_chain)
+    open_request_with_records(bytes, expected_commitment, now, enrolled, &[])
+}
+
+/// What the phone runs (#514, item 2): the build's facts, and the records of
+/// the mandates this phone signed, so that a rotation is compared with the
+/// mandate it replaces.
+pub fn open_request_with_records(
+    bytes: &[u8],
+    expected_commitment: &str,
+    now: u64,
+    enrolled: &[EnrolledAccount],
+    records: &[MandateRecord],
+) -> Review {
+    open_with(bytes, expected_commitment, now, enrolled, records, crate::facts::for_chain)
 }
 
 fn open_with(
@@ -449,6 +513,7 @@ fn open_with(
     expected_commitment: &str,
     now: u64,
     enrolled: &[EnrolledAccount],
+    records: &[MandateRecord],
     facts_for: impl FnOnce(u64) -> Facts,
 ) -> Review {
     let c = commitment(bytes);
@@ -507,6 +572,12 @@ fn open_with(
         now,
         pins: &acct.pins,
         venue_configs: &req.laptop.venue_configs,
+        chain_id,
+        records,
+        epoch_hint: req.laptop.epoch,
+        mandate_record: None,
+        installs: None,
+        ended: Vec::new(),
         sections: Vec::new(),
         warnings: Vec::new(),
         sold: Vec::new(),
@@ -565,6 +636,19 @@ fn open_with(
         };
         if let Err(why) = outcome {
             return Review::refused(c, b.sections, why);
+        }
+    }
+    // a rotation against the mandate it replaces (#514, item 2), after the calls it is read
+    // from: the permissions the batch ends, and the one the new mandate carries, if any
+    if let Some((carry, new)) = b.installs.take() {
+        let mut ended: Vec<B256> = b.ended.iter().map(|id| B256::right_padding_from(id.as_slice())).collect();
+        if let Some(c) = &carry {
+            if !ended.contains(&c.id) {
+                ended.push(c.id);
+            }
+        }
+        for id in ended {
+            replaces_rows(&mut b, acct, id, carry.as_ref().filter(|c| c.id == id), &new);
         }
     }
     // An operation that installs a trading mandate carries the allowance the
@@ -659,7 +743,7 @@ fn open_with(
     b.row(s, "userOpHash", format!("{digest}"));
 
     let verdict = if b.warnings.is_empty() { Verdict::Sign } else { Verdict::SignWithWarnings(b.warnings) };
-    Review { verdict, sections: b.sections, request_commitment: c, account: op.sender, chain_id, digest: Some(digest) }
+    Review { verdict, sections: b.sections, mandate_record: b.mandate_record, request_commitment: c, account: op.sender, chain_id, digest: Some(digest) }
 }
 
 /// §6.3 top level: `execute` (single or batch, default exec type) or a direct
@@ -768,7 +852,7 @@ fn self_call(
                 VALIDATION_TYPE_PERMISSION => {
                     let id = FixedBytes::<4>::from_slice(&vid.0[1..5]);
                     b.row(s, "Install agent permission", format!("0x{}", hex(id.as_slice())));
-                    permission_rows(b, s, vdata, acct)?;
+                    permission_rows(b, s, vdata, acct, id)?;
                     b.row(s, "Validation nonce", cfg.nonce.to_string());
                 }
                 VALIDATION_TYPE_VALIDATOR => {
@@ -881,6 +965,7 @@ fn self_call(
                     return Err("uninstallValidation of a permission with module data; refused".into());
                 }
                 b.row(s, "Remove permission", format!("0x{}", hex(&c.vId.0[1..5])));
+                b.ended.push(FixedBytes::<4>::from_slice(&c.vId.0[1..5]));
             }
             VALIDATION_TYPE_VALIDATOR => {
                 if !c.deinitData.is_empty() {
@@ -1558,15 +1643,19 @@ fn permission_id_text(id: B256) -> String {
 
 /// Kernel's `PermissionEnableDataFormat` as `permission_data` builds it:
 /// policies first, the signer last; each entry `flag(2) ‖ module(20) ‖ init`.
-fn permission_rows(b: &mut Builder<'_>, s: usize, vdata: &[u8], acct: &EnrolledAccount) -> Result<(), String> {
-    let entries = Vec::<Bytes>::abi_decode_validate(vdata).map_err(|e| format!("permission data: {e}"))?;
-    if entries.abi_encode() != vdata {
-        return Err("permission data is not canonical; refused".into());
-    }
-    if entries.len() < 2 {
-        return Err("permission data without a policy and a signer; refused".into());
-    }
-    let (signer, policies) = entries.split_last().expect("at least two");
+fn permission_rows(b: &mut Builder<'_>, s: usize, vdata: &[u8], acct: &EnrolledAccount, id: FixedBytes<4>) -> Result<(), String> {
+    let (policies, signer) = permission_entries(vdata)?;
+    // what the phone keeps of this mandate once it is signed (#514, item 2): the
+    // policy is filled in below, from the first entry
+    b.mandate_record = Some(MandateRecord {
+        chain_id: b.chain_id,
+        account: acct.account,
+        policy: Address::ZERO,
+        permission_id: B256::right_padding_from(id.as_slice()),
+        epoch: b.epoch_hint,
+        permission_data: Bytes::copy_from_slice(vdata),
+    });
+    let mut installs: Option<(Option<crate::kernel::Carry>, MandateTerms)> = None;
     // the module the build can read, or expert mode: the mandate rows are this build's reading
     // of init data that the module interprets its own way
     let module_known = |b: &mut Builder<'_>, what: &str, module: Address| -> Result<(), String> {
@@ -1602,6 +1691,9 @@ fn permission_rows(b: &mut Builder<'_>, s: usize, vdata: &[u8], acct: &EnrolledA
             return Err(format!("the policy module {} appears twice in one permission, which does not install; refused", module.to_checksum(None)));
         }
         seen_modules.push(module);
+        if let Some(r) = b.mandate_record.as_mut().filter(|r| r.policy.is_zero()) {
+            r.policy = module;
+        }
         b.row(s, "Policy module", b.name(module));
         module_known(b, "policy", module)?;
         let terms = {
@@ -1619,6 +1711,9 @@ fn permission_rows(b: &mut Builder<'_>, s: usize, vdata: &[u8], acct: &EnrolledA
             let b = &*b;
             mandate_terms(&p[22..], &place, &|a| b.name(a))?
         };
+        if installs.is_none() {
+            installs = Some((terms.carry, terms.clone()));
+        }
         let MandateTerms {
             allow,
             max_value,
@@ -1978,7 +2073,486 @@ fn permission_rows(b: &mut Builder<'_>, s: usize, vdata: &[u8], acct: &EnrolledA
     module_known(b, "signer", module)?;
     let pk = decode_pubkey(&signer[22..]).ok_or("signer data is not a P-256 key; refused")?;
     b.row(s, "Agent key", fingerprint(&pk));
+    if let Some((carry, terms)) = installs {
+        let policy = b.mandate_record.as_ref().map_or(Address::ZERO, |r| r.policy);
+        b.installs = Some((carry, Installed { policy, signer: module, key: fingerprint(&pk), terms }));
+    }
     Ok(())
+}
+
+/// A permission's validation data split as Kernel reads it: the policy
+/// entries, then the signer entry, each `flag ‖ module ‖ data`.
+fn permission_entries(vdata: &[u8]) -> Result<(Vec<Bytes>, Bytes), String> {
+    let entries = Vec::<Bytes>::abi_decode_validate(vdata).map_err(|e| format!("permission data: {e}"))?;
+    if entries.abi_encode() != vdata {
+        return Err("permission data is not canonical; refused".into());
+    }
+    if entries.len() < 2 {
+        return Err("permission data without a policy and a signer; refused".into());
+    }
+    let (signer, policies) = entries.split_last().expect("at least two");
+    Ok((policies.to_vec(), signer.clone()))
+}
+
+/// A mandate as installed: its policy and signer modules, the agent key's
+/// fingerprint and its terms.
+struct Installed {
+    policy: Address,
+    signer: Address,
+    key: String,
+    terms: MandateTerms,
+}
+
+/// The section "Against the mandate it replaces" (#514, item 2). The phone
+/// has no chain to read the old mandate from, and takes nothing of it from
+/// the laptop: what it has is its own record of the mandates it signed. An
+/// operation that ends a permission and installs one is a rotation, whatever
+/// the laptop says; the ended permission's record is looked up, the one of
+/// the installation the new mandate carries where it carries one, else the
+/// newest this phone signed under that id. What loosens is marked and asks
+/// the second confirmation, what tightens is listed, what is unchanged is
+/// counted. No record, another installation than the one carried, and a
+/// rotation that carries no counts are marked too: one tap only where the
+/// record is the one named and nothing loosens or changes.
+fn replaces_rows(b: &mut Builder<'_>, acct: &EnrolledAccount, id: B256, carry: Option<&crate::kernel::Carry>, new: &Installed) {
+    let s = b.section("Against the mandate it replaces");
+    match carry {
+        Some(c) => b.row(s, "Replaces", format!("permission {}, installation {} on {}", permission_id_text(id), c.epoch, b.name(c.policy))),
+        None => b.row(s, "Replaces", format!("permission {}, ended in this operation", permission_id_text(id))),
+    }
+    let mine: Vec<&MandateRecord> = b
+        .records
+        .iter()
+        .filter(|r| r.chain_id == b.chain_id && r.account == acct.account && r.permission_id == id && carry.is_none_or(|c| r.policy == c.policy))
+        .collect();
+    if mine.is_empty() {
+        b.bold(
+            s,
+            "Not one this phone signed",
+            "this phone has no record of the mandate it replaces; nothing is compared, and the new mandate is reviewed whole, above",
+        );
+        return;
+    }
+    // the record of the installation the carry names, else the newest this phone signed under that id
+    let record = match carry.and_then(|c| mine.iter().find(|r| r.epoch == Some(c.epoch))) {
+        Some(r) => *r,
+        None => {
+            let newest = *mine.iter().max_by_key(|r| r.epoch).expect("not empty");
+            if let Some(c) = carry {
+                let recorded = newest.epoch.map_or("an installation the laptop gave no number for".to_string(), |e| format!("installation {e}"));
+                b.bold(
+                    s,
+                    "Installation differs",
+                    format!("this phone's record of that permission is of {recorded}, and the rotation names installation {}; compared with that record", c.epoch),
+                );
+            }
+            newest
+        }
+    };
+    match installed_from(b, acct, &record.permission_data) {
+        Ok(old) => compare_installed(b, s, &old, new),
+        Err(why) => b.bold(
+            s,
+            "Not compared",
+            format!("this phone's record of the mandate it replaces does not read under this build's rules ({why}); the new mandate is reviewed whole, above"),
+        ),
+    }
+    if carry.is_none() {
+        b.bold(
+            s,
+            "Counts not carried",
+            "the new mandate starts its budgets and totals from zero: nothing of what the ended one spent counts against it",
+        );
+    }
+}
+
+/// A mandate as this phone recorded it, read from its permission data with
+/// the rules of the policy it was installed on.
+fn installed_from(b: &Builder<'_>, acct: &EnrolledAccount, vdata: &[u8]) -> Result<Installed, String> {
+    let (policies, signer) = permission_entries(vdata)?;
+    let p = policies.first().ok_or("no policy entry")?;
+    if p.len() < 22 || p[..2] != [0, 0] {
+        return Err("a policy entry this build does not read".into());
+    }
+    let policy = Address::from_slice(&p[2..22]);
+    let place = MandatePlace {
+        account: acct.account,
+        entry_point: acct.entry_point,
+        policy,
+        payees_enforced: b.facts.payee_policy_modules.contains(&policy),
+        trading_enforced: b.facts.trading_policy_modules.contains(&policy),
+        ids_enforced: b.facts.id_policy_modules.contains(&policy),
+        shapes_enforced: b.facts.shape_policy_modules.contains(&policy),
+        face_enforced: b.facts.face_policy_modules.contains(&policy),
+        carry_enforced: b.facts.carry_policy_modules.contains_key(&policy),
+    };
+    let terms = mandate_terms(&p[22..], &place, &|a| b.name(a))?;
+    if signer.len() < 22 || signer[..2] != [0, 0] {
+        return Err("a signer entry this build does not read".into());
+    }
+    let pk = decode_pubkey(&signer[22..]).ok_or("the signer's key is not a P-256 key")?;
+    Ok(Installed { policy, signer: Address::from_slice(&signer[2..22]), key: fingerprint(&pk), terms })
+}
+
+/// Field by field (#514, item 2, part 3): a row for each difference, in bold
+/// where the new mandate lets the agent do more, plain where less; the
+/// unchanged terms are counted. The order is the review's own, so that a row
+/// here is found above.
+fn compare_installed(b: &mut Builder<'_>, s: usize, old: &Installed, new: &Installed) {
+    let native = b.facts.native_symbol().to_string();
+    let mut unchanged: u32 = 0;
+    let mut loosened: u32 = 0;
+    let (o, n) = (&old.terms, &new.terms);
+    // another policy module, signer module or agent key is neither looser nor tighter: it hands
+    // the mandate to other code or to someone else, and is marked
+    if old.policy != new.policy {
+        b.bold(s, "Policy module changed", format!("from {} to {}", b.name(old.policy), b.name(new.policy)));
+    } else {
+        unchanged = unchanged.saturating_add(1);
+    }
+    if old.signer != new.signer {
+        b.bold(s, "Signer module changed", format!("from {} to {}", b.name(old.signer), b.name(new.signer)));
+    } else {
+        unchanged = unchanged.saturating_add(1);
+    }
+    if old.key != new.key {
+        b.bold(s, "Agent key changed", format!("from {} to {}: the mandate goes to another key", old.key, new.key));
+    } else {
+        unchanged = unchanged.saturating_add(1);
+    }
+    // the allow-list
+    let mut same = true;
+    for (t, sel) in &n.allow {
+        if !o.allow.contains(&(*t, *sel)) {
+            b.bold(s, "Allow added", format!("{} · {}", b.name(*t), selector_name(sel.0)));
+            same = false;
+            loosened = loosened.saturating_add(1);
+        }
+    }
+    for (t, sel) in &o.allow {
+        if !n.allow.contains(&(*t, *sel)) {
+            b.row(s, "Allow removed", format!("{} · {}", b.name(*t), selector_name(sel.0)));
+            same = false;
+        }
+    }
+    if same {
+        unchanged = unchanged.saturating_add(1);
+    }
+    // the native limits
+    for (label, ov, nv) in [("Max value per operation", o.max_value, n.max_value), ("Budget", o.budget, n.budget)] {
+        if ov == nv {
+            unchanged = unchanged.saturating_add(1);
+            continue;
+        }
+        let text = format!("from {} to {} {native}", format_ether(ov), format_ether(nv));
+        if nv > ov {
+            b.bold(s, format!("{label} raised"), text);
+            loosened = loosened.saturating_add(1);
+        } else {
+            b.row(s, format!("{label} lowered"), text);
+        }
+    }
+    // the times: a later `validUntil` and an earlier `validAfter` let the agent act longer
+    if o.valid_until != n.valid_until {
+        let text = format!("from {} UTC to {} UTC", utc(o.valid_until), utc(n.valid_until));
+        if n.valid_until > o.valid_until {
+            b.bold(s, "Valid until extended", text);
+            loosened = loosened.saturating_add(1);
+        } else {
+            b.row(s, "Valid until shortened", text);
+        }
+    } else {
+        unchanged = unchanged.saturating_add(1);
+    }
+    if o.valid_after != n.valid_after {
+        let when = |t: u64| if t == 0 { "now".to_string() } else { format!("{} UTC", utc(t)) };
+        let text = format!("from {} to {}", when(o.valid_after), when(n.valid_after));
+        if n.valid_after < o.valid_after {
+            b.bold(s, "Valid from moved earlier", text);
+            loosened = loosened.saturating_add(1);
+        } else {
+            b.row(s, "Valid from moved later", text);
+        }
+    } else {
+        unchanged = unchanged.saturating_add(1);
+    }
+    // the tokens: one added, its caps raised, x402 turned on
+    let mut same = true;
+    for (token, max, budget, domain) in &n.tokens {
+        let name = b.name(*token);
+        match o.tokens.iter().find(|t| t.0 == *token) {
+            None => {
+                let caps = format!("max {} per operation, budget {}", b.token_amount(*token, *max), b.token_amount(*token, *budget));
+                b.bold(s, "Token added", format!("{name}: {caps}{}", if domain.is_zero() { "" } else { ", x402 on" }));
+                same = false;
+                loosened = loosened.saturating_add(1);
+            }
+            Some((_, omax, obudget, odomain)) => {
+                for (label, ov, nv) in [("per-operation cap", omax, max), ("budget", obudget, budget)] {
+                    if ov == nv {
+                        continue;
+                    }
+                    same = false;
+                    let text = format!("{name}: from {} to {}", b.token_amount(*token, *ov), b.token_amount(*token, *nv));
+                    if nv > ov {
+                        b.bold(s, format!("Token {label} raised"), text);
+                        loosened = loosened.saturating_add(1);
+                    } else {
+                        b.row(s, format!("Token {label} lowered"), text);
+                    }
+                }
+                if odomain.is_zero() != domain.is_zero() {
+                    same = false;
+                    if odomain.is_zero() {
+                        b.bold(s, "x402 turned on", name.clone());
+                        loosened = loosened.saturating_add(1);
+                    } else {
+                        b.row(s, "x402 turned off", name.clone());
+                    }
+                }
+            }
+        }
+    }
+    for (token, ..) in &o.tokens {
+        if !n.tokens.iter().any(|t| t.0 == *token) {
+            b.row(s, "Token removed", b.name(*token));
+            same = false;
+        }
+    }
+    if same {
+        unchanged = unchanged.saturating_add(1);
+    }
+    // the payees: one added, or a list opened (a limited token without a list may be paid to anyone)
+    let mut same = true;
+    for (token, ..) in &n.tokens {
+        let name = b.name(*token);
+        let olist = o.payees.iter().find(|p| p.0 == *token).map(|p| &p.1);
+        let nlist = n.payees.iter().find(|p| p.0 == *token).map(|p| &p.1);
+        let had_token = o.tokens.iter().any(|t| t.0 == *token);
+        match (olist, nlist) {
+            (Some(ol), Some(nl)) => {
+                for a in nl {
+                    if !ol.contains(a) {
+                        b.bold(s, "Payee added", format!("{name}: {}", b.name(*a)));
+                        same = false;
+                        loosened = loosened.saturating_add(1);
+                    }
+                }
+                for a in ol {
+                    if !nl.contains(a) {
+                        b.row(s, "Payee removed", format!("{name}: {}", b.name(*a)));
+                        same = false;
+                    }
+                }
+            }
+            (Some(_), None) if had_token => {
+                b.bold(s, "Payee list opened", format!("{name}: it had a list and now may be paid to anyone"));
+                same = false;
+                loosened = loosened.saturating_add(1);
+            }
+            (None, Some(nl)) if had_token => {
+                b.row(s, "Payee list set", format!("{name}: {} payee(s), where it had none", nl.len()));
+                same = false;
+            }
+            _ => {}
+        }
+    }
+    if same {
+        unchanged = unchanged.saturating_add(1);
+    }
+    // the budgets' period and the venues
+    match (&o.trading, &n.trading) {
+        (Some((op, ov)), Some((np, nv))) => {
+            if op != np {
+                let text = format!("from {} to {}", period_text(*op), period_text(*np));
+                if np < op {
+                    b.bold(s, "Budget period shortened", format!("{text}: the budgets renew more often"));
+                    loosened = loosened.saturating_add(1);
+                } else {
+                    b.row(s, "Budget period lengthened", text);
+                }
+            } else {
+                unchanged = unchanged.saturating_add(1);
+            }
+            let mut same = true;
+            for (decoder, code, config) in nv {
+                match ov.iter().find(|v| v.0 == *decoder) {
+                    None => {
+                        b.bold(s, "Venue added", b.name(*decoder));
+                        same = false;
+                        loosened = loosened.saturating_add(1);
+                    }
+                    Some((_, ocode, oconfig)) if ocode != code || oconfig != config => {
+                        b.bold(s, "Venue changed", format!("{}: its code or its terms are not the ones signed before", b.name(*decoder)));
+                        same = false;
+                        loosened = loosened.saturating_add(1);
+                    }
+                    Some(_) => {}
+                }
+            }
+            for (decoder, ..) in ov {
+                if !nv.iter().any(|v| v.0 == *decoder) {
+                    b.row(s, "Venue removed", b.name(*decoder));
+                    same = false;
+                }
+            }
+            if same {
+                unchanged = unchanged.saturating_add(1);
+            }
+        }
+        (None, Some((np, nv))) => {
+            b.bold(s, "Trading added", format!("budgets renew {}, {} venue(s), where the mandate it replaces traded nowhere", period_text(*np), nv.len()));
+            loosened = loosened.saturating_add(1);
+        }
+        (Some(_), None) => b.row(s, "Trading removed", "the new mandate trades nowhere"),
+        (None, None) => unchanged = unchanged.saturating_add(1),
+    }
+    // limits per id, shape judges, the native face
+    let mut same = true;
+    for (contract, id, max, budget) in &n.ids {
+        let name = b.name(*contract);
+        match o.ids.iter().find(|i| i.0 == *contract && i.1 == *id) {
+            None => {
+                b.bold(s, "Token id added", format!("{name} id {id}: max {max} per operation, budget {budget}"));
+                same = false;
+                loosened = loosened.saturating_add(1);
+            }
+            Some((_, _, omax, obudget)) if max > omax || budget > obudget => {
+                b.bold(s, "Token id limits raised", format!("{name} id {id}: from {omax}/{obudget} to {max}/{budget}"));
+                same = false;
+                loosened = loosened.saturating_add(1);
+            }
+            Some((_, _, omax, obudget)) if max != omax || budget != obudget => {
+                b.row(s, "Token id limits lowered", format!("{name} id {id}: from {omax}/{obudget} to {max}/{budget}"));
+                same = false;
+            }
+            Some(_) => {}
+        }
+    }
+    for (contract, id, ..) in &o.ids {
+        if !n.ids.iter().any(|i| i.0 == *contract && i.1 == *id) {
+            b.row(s, "Token id removed", format!("{} id {id}", b.name(*contract)));
+            same = false;
+        }
+    }
+    if same {
+        unchanged = unchanged.saturating_add(1);
+    }
+    let mut same = true;
+    for (judge, code) in &n.shapes {
+        if !o.shapes.contains(&(*judge, *code)) {
+            b.bold(s, "Shape judge added", b.name(*judge));
+            same = false;
+            loosened = loosened.saturating_add(1);
+        }
+    }
+    for (judge, code) in &o.shapes {
+        if !n.shapes.contains(&(*judge, *code)) {
+            b.row(s, "Shape judge removed", b.name(*judge));
+            same = false;
+        }
+    }
+    if same {
+        unchanged = unchanged.saturating_add(1);
+    }
+    match (o.native_face, n.native_face) {
+        (a, c) if a == c => unchanged = unchanged.saturating_add(1),
+        (None, None) => unreachable!("equal, handled above"),
+        (None, Some((face, _))) => {
+            b.bold(s, "Native face added", format!("{} counts against the native limits", b.name(face)));
+            loosened = loosened.saturating_add(1);
+        }
+        (Some((face, _)), None) => b.row(s, "Native face removed", b.name(face)),
+        (Some((of, _)), Some((nf, _))) => {
+            b.bold(s, "Native face changed", format!("from {} to {}", b.name(of), b.name(nf)));
+            loosened = loosened.saturating_add(1);
+        }
+    }
+    // the totals over the mandate's life: one raised or dropped is looser
+    let mut totals: Vec<(String, Option<String>, Option<String>, bool)> = Vec::new();
+    let ether = |v: u128| (v != 0).then(|| format!("{} {native}", format_ether(U256::from(v))));
+    totals.push((native.clone(), ether(o.totals.native), ether(n.totals.native), n.totals.native > o.totals.native));
+    let mut tokens: Vec<Address> = Vec::new();
+    for t in o.totals.tokens.iter().chain(&n.totals.tokens) {
+        if !tokens.contains(&t.0) {
+            tokens.push(t.0);
+        }
+    }
+    for token in tokens {
+        let ot = o.totals.tokens.iter().find(|t| t.0 == token).map(|t| t.1);
+        let nt = n.totals.tokens.iter().find(|t| t.0 == token).map(|t| t.1);
+        let os = ot.map(|v| b.token_amount(token, U256::from(v)));
+        let ns = nt.map(|v| b.token_amount(token, U256::from(v)));
+        totals.push((b.name(token), os, ns, nt.unwrap_or(0) > ot.unwrap_or(0)));
+    }
+    for (label, os, ns, raised) in totals {
+        match (os, ns) {
+            (None, None) => unchanged = unchanged.saturating_add(1),
+            (Some(a), Some(c)) if a == c => unchanged = unchanged.saturating_add(1),
+            (Some(a), None) => {
+                b.bold(s, format!("{label} total dropped"), format!("it was {a}; the new mandate keeps no total of it"));
+                loosened = loosened.saturating_add(1);
+            }
+            (None, Some(c)) => b.row(s, format!("{label} total set"), format!("{c}, where the mandate it replaces kept none")),
+            (Some(a), Some(c)) => {
+                if raised {
+                    b.bold(s, format!("{label} total raised"), format!("from {a} to {c}"));
+                    loosened = loosened.saturating_add(1);
+                } else {
+                    b.row(s, format!("{label} total lowered"), format!("from {a} to {c}"));
+                }
+            }
+        }
+    }
+    // the gas terms: a ceiling raised or dropped, a paymaster added
+    let gwei = |v: u64| format_units(U256::from(v), 9);
+    match (o.max_fee_per_gas, n.max_fee_per_gas) {
+        (a, c) if a == c => unchanged = unchanged.saturating_add(1),
+        (a, 0) => {
+            b.bold(s, "Gas price ceiling dropped", format!("it was {} gwei per gas; the new mandate sets none", gwei(a)));
+            loosened = loosened.saturating_add(1);
+        }
+        (0, c) => b.row(s, "Gas price ceiling set", format!("{} gwei per gas, where the mandate it replaces had none", gwei(c))),
+        (a, c) => {
+            let text = format!("from {} to {} gwei per gas", gwei(a), gwei(c));
+            if c > a {
+                b.bold(s, "Gas price ceiling raised", text);
+                loosened = loosened.saturating_add(1);
+            } else {
+                b.row(s, "Gas price ceiling lowered", text);
+            }
+        }
+    }
+    let mut same = true;
+    for (pm, token, price) in &n.paymasters {
+        match o.paymasters.iter().find(|p| p.0 == *pm) {
+            None => {
+                b.bold(s, "Paymaster added", b.name(*pm));
+                same = false;
+                loosened = loosened.saturating_add(1);
+            }
+            Some((_, otoken, oprice)) if otoken != token || oprice != price => {
+                b.bold(s, "Paymaster terms changed", format!("{}: its token or its price are not the ones signed before", b.name(*pm)));
+                same = false;
+                loosened = loosened.saturating_add(1);
+            }
+            Some(_) => {}
+        }
+    }
+    for (pm, ..) in &o.paymasters {
+        if !n.paymasters.iter().any(|p| p.0 == *pm) {
+            b.row(s, "Paymaster removed", b.name(*pm));
+            same = false;
+        }
+    }
+    if same {
+        unchanged = unchanged.saturating_add(1);
+    }
+    if loosened == 0 {
+        b.row(s, "Nothing loosens", format!("the agent may do no more than under the mandate this one replaces; {unchanged} term(s) unchanged"));
+    } else {
+        b.row(s, "Unchanged", format!("{unchanged} term(s); the rows in bold above let the agent do more than before"));
+    }
 }
 
 /// What a native budget of 0 means for the agent. The policy charges the gas

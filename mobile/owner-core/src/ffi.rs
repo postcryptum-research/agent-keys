@@ -6,13 +6,13 @@
 
 use std::sync::Arc;
 
-use alloy_primitives::Address;
+use alloy_primitives::{Address, B256};
 use hw_signer::{normalize_low_s, verify_p256, PublicKey, Signature};
 
 use crate::enroll::{EnrollRequest, EnrollResponse};
 use crate::health::{health_digest, HealthRequest, HealthResponse};
 use crate::request::{AppInfo, QrPayload, SignResponse};
-use crate::review::{self, EnrolledAccount, Review, Verdict, CLOCK_TOLERANCE_SECS};
+use crate::review::{self, EnrolledAccount, MandateRecord, Review, Verdict, CLOCK_TOLERANCE_SECS};
 
 #[derive(Debug, uniffi::Error)]
 #[uniffi(flat_error)]
@@ -52,6 +52,48 @@ pub struct FfiEnrolledAccount {
     pub expert_mode: bool,
     /// The laptop's pins kept at enrollment (`open_enrollment`).
     pub pins: Vec<FfiPin>,
+}
+
+/// What the app keeps of a mandate this phone signed (#514, item 2), from
+/// `ReviewHandle::mandate_record` once the signature is sent, and gives back
+/// with every request: the review compares a rotation with the mandate it
+/// replaces from these. Addresses as 0x-hex; `permission_id` the Kernel id
+/// of four bytes as 0x-hex; `permission_data` the permission's validation
+/// data as `installValidations` carried it, every policy entry and the
+/// signer entry. Keyed by `(chain_id, account, policy, permission_id,
+/// epoch)`; a re-install of the same id is a new record, not a replacement.
+#[derive(uniffi::Record, Clone, Debug, PartialEq, Eq)]
+pub struct FfiMandateRecord {
+    pub chain_id: u64,
+    pub account: String,
+    pub policy: String,
+    pub permission_id: String,
+    pub epoch: Option<u32>,
+    pub permission_data: Vec<u8>,
+}
+
+impl FfiMandateRecord {
+    fn parse(&self) -> Result<MandateRecord, CoreError> {
+        Ok(MandateRecord {
+            chain_id: self.chain_id,
+            account: parse_address(&self.account)?,
+            policy: parse_address(&self.policy)?,
+            permission_id: B256::right_padding_from(&parse_hex(&self.permission_id, 4, "permissionId")?),
+            epoch: self.epoch,
+            permission_data: self.permission_data.clone().into(),
+        })
+    }
+
+    fn of(r: &MandateRecord) -> Self {
+        Self {
+            chain_id: r.chain_id,
+            account: r.account.to_checksum(None),
+            policy: r.policy.to_checksum(None),
+            permission_id: format!("0x{}", alloy_primitives::hex::encode(&r.permission_id[..4])),
+            epoch: r.epoch,
+            permission_data: r.permission_data.to_vec(),
+        }
+    }
 }
 
 /// A name the laptop gave to an address the build does not know (§4.3).
@@ -184,6 +226,13 @@ impl ReviewHandle {
     }
 
     /// The exact bytes the review was made from, for records.
+    /// The mandate this operation installs, for the app to keep once the
+    /// signature is sent (#514, item 2): none where it installs no mandate
+    /// or is refused.
+    pub fn mandate_record(&self) -> Option<FfiMandateRecord> {
+        self.review.mandate_record.as_ref().map(FfiMandateRecord::of)
+    }
+
     pub fn request_bytes(&self) -> Vec<u8> {
         self.request_bytes.clone()
     }
@@ -393,14 +442,17 @@ pub fn open_health(bytes: Vec<u8>, commitment: String, now: u64, held: Vec<FfiHe
     Ok(Arc::new(HealthHandle { request, commitment, phone_nonce: phone_nonce.into(), cannot }))
 }
 
-/// §6.1, with the facts this build embeds for the request's chain (§6.7).
+/// §6.1, with the facts this build embeds for the request's chain (§6.7),
+/// and the records of the mandates this phone signed (#514, item 2).
 #[uniffi::export]
 pub fn open_request(
     bytes: Vec<u8>,
     commitment: String,
     now: u64,
     enrolled: Vec<FfiEnrolledAccount>,
+    records: Vec<FfiMandateRecord>,
 ) -> Result<Arc<ReviewHandle>, CoreError> {
+    let records = records.iter().map(FfiMandateRecord::parse).collect::<Result<Vec<_>, _>>()?;
     let mut accounts = Vec::with_capacity(enrolled.len());
     for e in enrolled {
         let mut a = EnrolledAccount::new(e.chain_id, parse_address(&e.entry_point)?, parse_address(&e.account)?);
@@ -412,7 +464,7 @@ pub fn open_request(
         }
         accounts.push(a);
     }
-    let review = review::open_request_with_build_facts(&bytes, &commitment, now, &accounts);
+    let review = review::open_request_with_records(&bytes, &commitment, now, &accounts, &records);
     Ok(Arc::new(ReviewHandle { review, request_bytes: bytes }))
 }
 
@@ -452,6 +504,14 @@ fn app_info(app: FfiApp) -> AppInfo {
 
 fn parse_address(s: &str) -> Result<Address, CoreError> {
     s.parse().map_err(|_| CoreError::Failed(format!("not an address: {s}")))
+}
+
+fn parse_hex(s: &str, len: usize, what: &str) -> Result<Vec<u8>, CoreError> {
+    let bytes = alloy_primitives::hex::decode(s).map_err(|_| CoreError::Failed(format!("{what}: not hex")))?;
+    if bytes.len() != len {
+        return Err(CoreError::Failed(format!("{what}: {} bytes, not {len}", bytes.len())));
+    }
+    Ok(bytes)
 }
 
 fn parse_key(xy: &[u8]) -> Result<PublicKey, CoreError> {
@@ -658,6 +718,28 @@ mod tests {
     /// `finish` over a reviewed request: a good signature becomes a verified
     /// response; one over another digest, or by another key, is refused.
     #[test]
+    /// The record the app keeps crosses the binding and comes back as the
+    /// core wrote it (#514, item 2); a malformed one is refused with its field.
+    #[test]
+    fn a_mandate_record_round_trips_through_the_binding() {
+        let r = MandateRecord {
+            chain_id: 84532,
+            account: "0xD62Dd4afD4e77cDFA6f8eaD1D2655745cF5af628".parse().unwrap(),
+            policy: "0x7F6a41092352164d66F0be0D0a5Da7e8df56CD17".parse().unwrap(),
+            permission_id: B256::right_padding_from(&[0x6f, 0x6c, 0x64, 0x31]),
+            epoch: Some(3),
+            permission_data: vec![1, 2, 3].into(),
+        };
+        let ffi = FfiMandateRecord::of(&r);
+        assert_eq!(ffi.permission_id, "0x6f6c6431");
+        assert_eq!(ffi.account, "0xD62Dd4afD4e77cDFA6f8eaD1D2655745cF5af628");
+        assert_eq!(ffi.parse().unwrap(), r);
+        let short = FfiMandateRecord { permission_id: "0x6f6c64".into(), ..ffi.clone() };
+        assert!(matches!(short.parse(), Err(CoreError::Failed(m)) if m == "permissionId: 3 bytes, not 4"));
+        let bad = FfiMandateRecord { account: "nobody".into(), ..ffi };
+        assert!(matches!(bad.parse(), Err(CoreError::Failed(m)) if m.starts_with("not an address")));
+    }
+
     fn finish_builds_a_verified_response_or_refuses() {
         use crate::kernel;
         use crate::request::{SignRequest, SignResponse};
@@ -688,7 +770,7 @@ mod tests {
             expert_mode: false,
             pins: vec![],
         }];
-        let review = open_request(bytes.clone(), commitment, 1_999_999_000, enrolled).unwrap();
+        let review = open_request(bytes.clone(), commitment, 1_999_999_000, enrolled, vec![]).unwrap();
         assert!(matches!(review.verdict(), FfiVerdict::Sign));
         assert!(review.needs_second_confirmation(), "value to an unknown address is an effect");
         let digest = review.digest_to_sign().unwrap();

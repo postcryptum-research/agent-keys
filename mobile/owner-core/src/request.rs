@@ -156,6 +156,12 @@ pub struct LaptopHints {
     /// that hash to nothing in the operation are ignored.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub venue_configs: Vec<Bytes>,
+    /// The epoch this install will get, as the laptop reads the policy: a
+    /// key for the phone's record of the mandate it signs (#514, item 2),
+    /// never a fact. A wrong one makes a later rotation compare against the
+    /// newest record of the permission and say that the installation differs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub epoch: Option<u32>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -176,6 +182,13 @@ impl SignRequest {
     /// With the configs of the venues the operation's mandates name.
     pub fn with_venue_configs(mut self, configs: Vec<Bytes>) -> Self {
         self.laptop.venue_configs = configs;
+        self
+    }
+
+    /// With the epoch the laptop expects this install to get: the key the
+    /// phone files its record of the mandate under (#514, item 2).
+    pub fn with_epoch(mut self, epoch: u32) -> Self {
+        self.laptop.epoch = Some(epoch);
         self
     }
 
@@ -201,6 +214,7 @@ impl SignRequest {
                 labels,
                 agent_version,
                 venue_configs: Vec::new(),
+                epoch: None,
             },
         }
     }

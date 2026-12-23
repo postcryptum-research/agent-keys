@@ -177,10 +177,16 @@ is trusted.
    twice a budget in a short time, which the phone states. A rotation
    carries what was spent, so that a new mandate does not refill a budget
    within its period, and carries a total across a change of period
-   (#287, #487). **Not fully met:** the phone shows the new mandate whole,
-   from its install data, and not what differs from the mandate it replaces;
-   a loosening is visible to an owner who reads, and is not named as one.
-   A work item ([#514](https://github.com/postcryptum-research/agent-keys/issues/514)).
+   (#287, #487). On a rotation the phone's review compares the new mandate
+   with the one it replaces, from the phone's own record of what it signed
+   and nothing from the laptop, and names each term that loosens in a row
+   that asks the second confirmation, another agent key, another
+   installation than the one carried and a dropped carry among them
+   ([`MOBILE_OWNER_DESIGN.md`](MOBILE_OWNER_DESIGN.md#63-decoding-the-calldata),
+   `mobile/owner-core/tests/rotation.rs`). **Not yet on a phone:** the
+   comparison is in the core; the apps' store of the record and the CLI's
+   print of the same section are the remaining parts of
+   [#514](https://github.com/postcryptum-research/agent-keys/issues/514).
 4. **Enforceability: enforced on chain, on every operation, fail-closed.**
    The policy runs in the EntryPoint's validation of every operation of the
    agent's key, reads the account's own storage only and no clock but the
