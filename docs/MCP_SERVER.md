@@ -1,8 +1,9 @@
 # The MCP server
 
 *Designed 2026-12-01 (UTC), with the review's answers folded in below; built 2026-12-07 (UTC): the
-`mcp` command, its five tools and its test; listed in the MCP Registry since 2026-12-11 (UTC). Not done yet:
-the bundles, an npm package and the signing certificate ([Not done yet](#not-done-yet)).*
+`mcp` command, its five tools and its test; listed in the MCP Registry since 2026-12-11 (UTC); the macOS
+bundle packed and started from the unpacked file since 2026-12-20 (UTC). Not done yet: the bundle's
+release, an npm package and a code-signing certificate ([Not done yet](#not-done-yet)).*
 
 An AI agent's framework finds tools as MCP servers more than as command lines. This page says how
 `agent-signer` serves the agent's own tools over MCP: which tools, what it never offers, how a client
@@ -205,7 +206,7 @@ each tool.
 | Where | What | Needs |
 |---|---|---|
 | crates.io | `cargo install agent-signer --version <a release's number> --features <backend>` (the number is needed while every published version is a pre-release: without it cargo finds no version), then `agent-signer mcp` | a release of the crate that carries the command (the owner publishes, `scripts/publish-crates.sh`); a Rust toolchain on the user's side |
-| GitHub Releases | an MCP bundle (`.mcpb`) per platform: a static binary, signed with `mcpb sign`, with checksums | the first release tag; signing material |
+| GitHub Releases | the MCP bundle (`.mcpb`) for macOS on Apple silicon ([below](#the-bundle)), with its attestation and `SHA256SUMS` | the release workflow that builds it from a tag (the next step); a Windows bundle waits for a code-signing certificate |
 | the MCP Registry | `io.github.postcryptum-research/agent-keys`: [`packaging/mcp-registry/server.json`](../packaging/mcp-registry/server.json) names the crate (`registryType: "cargo"`) and the `mcp` command with its flags | a published version of the crate whose README shows `mcp-name: io.github.postcryptum-research/agent-keys` (the registry reads crates.io's rendered README to check who owns the crate, so the first version that can be listed is the first one published with that line); then the workflow `mcp-registry`, run by hand with that version and approved by an owner of the organisation ([`RELEASES.md`](RELEASES.md#publishing-the-owners-steps)). **Listed since 2026-12-11 (UTC)**, with the version `0.1.0-pre.3` then and `0.1.0-pre.4` as the latest since 2026-12-18 19:43 UTC `[V the registry's own answer, read on each day]` |
 | npm | `@agent-keys/mcp`, so that `npx @agent-keys/mcp` starts it | not in this step: the binary differs by backend and platform and links system libraries (the TPM backend), so the matrix is the upkeep. When a framework asks for `npx`: per-platform packages carrying the binaries, never a download at install |
 
@@ -233,6 +234,55 @@ Directories that refuse software moving crypto assets are not a channel either.
   submit `[V https://smithery.ai/future]`.
 - **Docker's MCP Catalog** runs servers as containers, and the repository it took submissions through has
   been archived since 2026-12-16 `[V github.com/docker/mcp-registry, read-only]`.
+
+## The bundle
+
+An MCP bundle (`.mcpb`) is one file that Claude for macOS installs when the user opens it, after a
+review screen `[V https://claude.com/docs/connectors/building/mcpb, read 2026-12-20]`: a zip with a
+manifest and the server's files. `packaging/mcpb/` builds it ([its README](../packaging/mcpb/README.md)),
+and the workflow `mcpb` packs and starts it on every pull request that touches it, `signer/` or
+`mobile/owner-core/`. It is not released yet.
+
+- **What it holds:** `server/agent-signer`, a `distribution` build (the auditor's condition for any
+  build handed to people, issue #35) with the Secure Enclave and YubiKey backends
+  (`--features distribution,secure-enclave,yubikey`); `server/launcher.sh`; and `manifest.json`, which
+  starts the server as `agent-signer mcp` through the launcher. The launcher sets the binary's execute
+  bit and runs it, since Claude Desktop has been seen to extract a bundle's files at mode 0600 `[V mcpb
+  issue #294, open]`; every path reaches it as an argument, never as part of a script. Beside them go
+  `signer/`'s `LICENSE` and `NOTICE` and `THIRD-PARTY-LICENSES.txt`, made by cargo-about when the bundle is
+  packed: every crate compiled into the binary, with its version, its licence and that licence's text.
+- **Two file pickers, both required:** the agent config and the env file, passed as `--agent` and
+  `--env-file`, read once when the server starts, as above.
+- **The ceilings, two optional fields:** "Most wei per call" and "Most per x402 payment"
+  (`<token>:<amount>` entries, comma-separated), passed as `AGENT_SIGNER_MCP_MAX_WEI` and
+  `AGENT_SIGNER_MCP_MAX_PAYMENT` ([What it is](#what-it-is)). A field left empty sets no ceiling of
+  the user's; the mandate holds either way.
+- **macOS on Apple silicon (arm64) only, for now.** A manifest names the operating system and not the
+  CPU `[V the mcpb MANIFEST.md, read 2026-12-20]`, so the file name says `darwin-arm64` and the launcher
+  refuses another Mac with that reason. A Windows bundle waits for a code-signing certificate, since
+  Smart App Control blocks an unsigned executable without reputation `[V learn.microsoft.com,
+  smartscreen-reputation, updated 2026-08-17]`. Linux has no Claude Desktop; `cargo install` stays the
+  way there.
+- **`mcpb verify` reports every bundle as unsigned**, this one and any other, signed or not: the mcpb
+  library's check calls node-forge's PKCS#7 verification, which is not implemented and throws, and it
+  maps the throw to "unsigned" `[V mcpb issue #260, last confirmed 2026-12-18 with mcpb 2.1.2]`. The
+  released `mcpb sign` (2.1.2) also writes a file that strict zip readers refuse `[V mcpb issue #278]`.
+  So the bundle is not signed with `mcpb sign`: it would add nothing a user or a client can check today.
+
+What makes a released bundle checkable, added by the release workflow (the next step):
+
+- a Sigstore build-provenance attestation of the bundle, made by that workflow at the tag, which
+  anyone can check with `gh attestation verify agent-keys-<version>-darwin-arm64.mcpb --repo
+  postcryptum-research/agent-keys`, naming the workflow and the tag with `--signer-workflow` and
+  `--source-ref`;
+- the release made immutable, so that its assets and tag never change after publication
+  (`gh release verify-asset <tag> <file>`) `[V docs.github.com, immutable releases, read 2026-12-20]`;
+- a `SHA256SUMS` file among the release's assets;
+- the bundle's SHA-256 in the MCP Registry entry (`fileSha256`), which a client must check before it
+  installs the file `[V the registry's package-types.mdx, read 2026-12-20]`.
+
+A bundle from anywhere else, or one the attestation does not name, is not ours. Until then the bundle a
+pull request's run keeps for three days is for review, not for installing.
 
 ## Transport
 
@@ -299,6 +349,13 @@ without an amount, with an empty amount, a trailing comma, a short address) stop
 start with a refusal that names the variable. The payment's variable refusing a token on a chain is in
 the test above.
 
+The bundle is held by `packaging/mcpb/smoke.sh` in the workflow `mcpb`, on the bundle `pack.sh` made
+from the `distribution` build: unpacked, every file set to 0600, the server started through the launcher
+with the command the mcpb library builds from the manifest, as a client builds it; `initialize` answers
+`agent-keys` with the manifest's version, `tools/list` names exactly the manifest's tools; with `max_wei`
+set to 500, a `send_call` of 501 wei is refused by `AGENT_SIGNER_MCP_MAX_WEI`; the binary is at 0700
+afterwards and the empty `HOME` it was given stays empty.
+
 The CLI's `--timeout` is held by `x402_pay_and_reclaim`: a server that never answers ends `x402 fetch`
 with the timeout.
 
@@ -324,9 +381,11 @@ paid.
 
 ## Not done yet
 
-- **The bundles**: an `.mcpb` per platform, built by a release workflow from a release tag.
+- **The bundle's release**: the workflow that builds the bundle from a release tag, attests it and
+  attaches it with `SHA256SUMS` to an immutable release, and the registry entry's `mcpb` package
+  ([The bundle](#the-bundle)).
 - **npm**: not in this step (decided in review, below).
-- **The signing certificate** for the bundles: the owner's decision (below).
+- **A code-signing certificate**: none for now (below); a Windows bundle waits for one.
 - **The trading tools**: the second step, above.
 
 ## Decided in review
@@ -337,6 +396,10 @@ paid.
 3. **No npm package in this step**: crates.io and the bundles first.
 4. **Signing the bundles is the owner's decision** (which certificate, kept where). The constraints: the
    signing key is not in the repository and not a secret a pull-request workflow can read; the docs say how
-   a user verifies a bundle; an unsigned bundle is never attached to a release.
+   a user verifies a bundle; an unsigned bundle is never attached to a release. Decided on 2026-12-20
+   (UTC): no code-signing certificate for now, so the first bundles are for macOS on Apple silicon only,
+   and a bundle is attached to a release only with the Sigstore attestation of the release workflow, on
+   an immutable release, with `SHA256SUMS` and its `fileSha256` in the registry entry
+   ([The bundle](#the-bundle)).
 5. **One unit per ceiling**: `--max-amount` mixed a token's base units with wei, so the server takes
    `--max-wei` for a call's value and `--max-payment <token>:<amount>` per token for a payment (above).

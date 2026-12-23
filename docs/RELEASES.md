@@ -82,14 +82,31 @@ it saves.
   ([`DEPLOYMENTS.md`](DEPLOYMENTS.md)).
 - **What a release is:** the tag; its entry on the Releases page; the table of the parts' numbers; the
   deployments it works against, by the commits `DEPLOYMENTS.md` names; its notes; and its section of the
-  changelog, which says what changed ([below](#the-changelog)). No built binaries: no distribution build
-  exists yet, and the entry carries none.
+  changelog, which says what changed ([below](#the-changelog)). No built binaries yet: the entry
+  carries none. The first will be the MCP bundle ([below](#the-mcp-bundle-to-come)).
 - **What a user is told:** that the release was audited internally and not externally, with the report's
   place in `audits/`, and that the project runs on test networks.
 - **Experiments** (`experimental/`) are in the tree and outside what a release claims, and outside a full
   audit while they are experiments. What moves from there into the product is read when it moves, as any
   change is, and by the next full audit. An experiment's contracts on a test network are recorded under the
   experiment's name, with the line that no regular build of a tool installs them.
+
+## The MCP bundle (to come)
+
+The MCP server as one file that Claude for macOS installs ([`MCP_SERVER.md`](MCP_SERVER.md#the-bundle)):
+`agent-keys-<version>-darwin-arm64.mcpb`, for Macs with Apple silicon, holding a `distribution` build of
+`agent-signer` (issue #35). `packaging/mcpb/` packs it and the workflow `mcpb` packs and starts it on
+pull requests, keeping it only as the run's artifact. As a release asset it comes with the workflow
+that builds it from a release tag, planned for the next pre-release:
+
+- the bundle, built and packed by that workflow from the tag, with a Sigstore build-provenance
+  attestation of it, checked with `gh attestation verify`;
+- `SHA256SUMS` beside it, and the release made immutable, so that neither changes after publication;
+- the bundle's SHA-256 in the release's notes and in the MCP Registry entry (`fileSha256`).
+
+No code-signing certificate is used for now (the owner's decision of 2026-12-20 UTC), so no Windows
+bundle yet, and the bundle is not signed with `mcpb sign`, which no client can verify today
+([`MCP_SERVER.md`](MCP_SERVER.md#the-bundle)).
 
 ## The changelog
 

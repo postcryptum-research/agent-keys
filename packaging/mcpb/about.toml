@@ -1,0 +1,26 @@
+# cargo-about's config for the bundle's THIRD-PARTY-LICENSES.txt (pack.sh; README "The licence texts").
+# A crate whose licence these cannot satisfy stops the pack. In order of preference: where a crate
+# offers a choice, MIT comes first, as the MIT text a crate ships carries its copyright notice.
+accepted = ["MIT", "Apache-2.0", "ISC", "BSD-3-Clause", "BSD-2-Clause", "Unicode-3.0", "Zlib"]
+# the bundle's one target: a crate that only another target pulls in is not in the binary
+targets = ["aarch64-apple-darwin"]
+# what build scripts and tests use runs while building and is not in the binary
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+
+# AWS-LC's crates keep the copyright notices of the code they include (BoringSSL, OpenSSL and
+# others) in one LICENSE file, which cargo-about does not match to the licences by itself and would
+# replace with their standard texts, without those notices. Each file is taken whole, pinned by its
+# SHA-256: a new version's file needs its checksum here, and pack.sh stops on cargo-about's warning
+# until it has it.
+[aws-lc-sys.clarify]
+license = "ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0)"
+[[aws-lc-sys.clarify.files]]
+path = "LICENSE"
+checksum = "728536b4160e051f86d7c9c388f704866b3d512cd7df97ac3516c65279523c4e"
+
+[aws-lc-rs.clarify]
+license = "ISC AND (Apache-2.0 OR ISC)"
+[[aws-lc-rs.clarify.files]]
+path = "LICENSE"
+checksum = "b50b376e7d24a0598488b730c3034ffcd0b58dd36c0913a24b9903a3cfd04bf7"
