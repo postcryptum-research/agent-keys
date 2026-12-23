@@ -6,12 +6,15 @@ plugins {
 }
 
 android {
-    // P0 spike. The application id is provisional: the bundle id / package is
-    // the owner's decision and is fixed once P3 starts (docs/APP_ATTEST_ORG.md §8).
+    // The Kotlin package of the code, not the id a build carries.
     namespace = "dev.tpmsign.owner.spike"
     compileSdk = 34
 
     defaultConfig {
+        // A development build's id. The phone binds each key in its Keystore to
+        // the id of the app that made it, and the development app holds the
+        // owner keys of the test accounts, so it stays; a release build carries
+        // the final id (below).
         applicationId = "dev.tpmsign.owner.spike"
         minSdk = 30          // Android 11: setUserAuthenticationParameters (design D7)
         targetSdk = 34
@@ -33,16 +36,26 @@ kotlin {
     compilerOptions { jvmTarget.set(JvmTarget.JVM_17) }
 }
 
+// A release build's id: the owner's decision of 2026-12-20 (docs/APP_ATTEST_ORG.md §8).
+var releaseApplicationId: Provider<String>? = null
+androidComponents {
+    onVariants(selector().withBuildType("release")) {
+        it.applicationId.set("io.postcryptum.agentkeys.owner")
+        releaseApplicationId = it.applicationId
+    }
+}
+
 // A release build is the one that can be handed to someone, so it must not
-// leave in the development posture (issue #35): the provisional package, or
-// a core that knows the test chain. The CLI's half of the gate is its
+// leave in the development posture (issue #35): a development id, or a core
+// that knows the test chain. The CLI's half of the gate is its
 // `distribution` feature (agent-signer/src/attestation.rs).
 gradle.taskGraph.whenReady {
     if (allTasks.none { it.project == project && it.name.contains("Release") }) return@whenReady
     val core = file("src/main/jniLibs/arm64-v8a/libowner_core.so")
+    val id = releaseApplicationId?.orNull.orEmpty()
     val problems = listOfNotNull(
-        "the application id ${android.defaultConfig.applicationId} is provisional: the package is the owner's decision (docs/APP_ATTEST_ORG.md §8)"
-            .takeIf { android.defaultConfig.applicationId.orEmpty().endsWith(".spike") },
+        "the release build's application id \"$id\" is a development one: a release carries io.postcryptum.agentkeys.owner (docs/APP_ATTEST_ORG.md §8)"
+            .takeIf { id.isEmpty() || id.endsWith(".spike") },
         "no owner-core library: run ./build-core.sh".takeIf { !core.exists() },
         "owner-core was built with test-chains: run ./build-core.sh without OWNER_CORE_FEATURES"
             .takeIf { core.exists() && String(core.readBytes(), Charsets.ISO_8859_1).contains("+test-chains") },

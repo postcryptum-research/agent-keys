@@ -198,12 +198,14 @@ enum Cmd {
         env_file: Option<PathBuf>,
         /// The most one `send_call` may carry as its value, in wei. A call
         /// above it is refused before it is signed, whatever the model asks.
+        /// Without the flag: AGENT_SIGNER_MCP_MAX_WEI, unless it is empty.
         #[arg(long)]
         max_wei: Option<String>,
         /// The most one `pay_x402` may pay in a token, `<token>:<amount>` in
         /// the token's smallest units (1000000 is 1 USDC). One per token,
         /// repeatable. When given, a payment in a token it does not name is
-        /// refused.
+        /// refused. Without the flag: AGENT_SIGNER_MCP_MAX_PAYMENT, the
+        /// entries comma-separated, unless it is empty.
         #[arg(long = "max-payment")]
         max_payments: Vec<String>,
         /// Seconds each request of `pay_x402` may take, its body included;
@@ -455,8 +457,8 @@ enum X402Cmd {
         data_file: Option<PathBuf>,
         /// Pay this option of the server's list (its `accepts`, counted from
         /// 0) or nothing. Without it, the cheapest option the account can
-        /// pay within --max-amount; each one it cannot pay is passed over
-        /// with its reason.
+        /// pay within the token's maxPerOp in the config and --max-amount;
+        /// each one it cannot pay is passed over with its reason.
         #[arg(long)]
         option: Option<usize>,
         /// Pay no more than this many base units (on top of the mandate's
@@ -946,7 +948,9 @@ enum KeyCmd {
         /// SHA-256 digest (hex, colons allowed) — your own build of the
         /// app. The attestation names the certificate; a digest that is
         /// neither pinned in this CLI nor given here is refused, with the
-        /// digest printed. May be repeated.
+        /// digest printed. May be repeated. Not in a `distribution` build,
+        /// which accepts the pinned certificates alone.
+        #[cfg(not(feature = "distribution"))]
         #[arg(long, requires = "phone")]
         android_app_digest: Vec<String>,
         /// Phone: write the enrollment — the request, the phone's answer and
@@ -1383,6 +1387,7 @@ fn run_key(cmd: KeyCmd) -> Result<()> {
             require_strongbox,
             require_revocation_check,
             allow_unverified_boot,
+            #[cfg(not(feature = "distribution"))]
             android_app_digest,
             out,
             phone_fingerprint,
@@ -1396,9 +1401,17 @@ fn run_key(cmd: KeyCmd) -> Result<()> {
                     (None, true) => phone::FingerprintSource::Skipped,
                     (None, false) => phone::FingerprintSource::Prompt,
                 };
+                #[cfg(not(feature = "distribution"))]
+                let signing_digests = android_app_digest
+                    .iter()
+                    .map(|d| attestation::parse_digest(d))
+                    .collect::<Result<_, _>>()
+                    .map_err(|e| anyhow::anyhow!("--android-app-digest: {e}"))?;
+                #[cfg(feature = "distribution")]
+                let signing_digests = Vec::new();
                 let policy = phone::AttestationPolicy {
                     allow_none: allow_no_attestation,
-                    signing_digests: android_app_digest.iter().map(|d| attestation::parse_digest(d)).collect::<Result<_, _>>().map_err(|e| anyhow::anyhow!("--android-app-digest: {e}"))?,
+                    signing_digests,
                     require_strongbox,
                     require_revocation_check,
                     allow_unverified_boot,
@@ -2294,12 +2307,14 @@ async fn run() -> Result<()> {
                     Some(max) if value > max => bail!("the server asks {value} base units of {token}, more than --max-amount {max}"),
                     _ => Ok(()),
                 };
-                // the person names the URL here: any address, redirects followed, the whole body
+                // the person names the URL here: any address, the whole body, and the first request
+                // follows redirects. The paid one follows none: the payment goes where the price was asked
+                let timeout = std::time::Duration::from_secs(timeout);
                 let http = alloy::transports::http::reqwest::Client::builder()
-                    .timeout(std::time::Duration::from_secs(timeout))
+                    .timeout(timeout)
                     .build()
                     .context("building the HTTP client")?;
-                let paid = s.x402_fetch(&http, None, &request, option, within, sponsored).await?;
+                let paid = s.x402_fetch(&http, &gateway::client(timeout)?, None, &request, option, within, sponsored).await?;
                 eprintln!("status:         {}", paid.status);
                 if let Some(a) = &paid.authorization {
                     eprintln!("authorization:  nonce {} (valid before {})", a.nonce, a.valid_before);
@@ -2329,14 +2344,15 @@ async fn run() -> Result<()> {
                              lists it as settled once the token shows it"
                         );
                     }
-                    // refused as a bad signature, which the account itself accepted (#435), or the
-                    // facilitator's own wallet short of gas (x402-foundation/x402#4702)
-                    if let Some(note) = paid.note() {
-                        eprintln!("note:           {note}");
-                    }
+                }
+                // refused as a bad signature, which the account itself accepted (#435), the facilitator's
+                // own wallet short of gas (x402-foundation/x402#4702), or an offer beside an answer that
+                // is not a 402, not paid (C5)
+                if let Some(note) = paid.note() {
+                    eprintln!("note:           {note}");
                 }
                 println!("{}", paid.body);
-                if paid.status >= 400 {
+                if paid.failed() {
                     std::process::exit(1);
                 }
             }
@@ -2459,7 +2475,7 @@ async fn run() -> Result<()> {
             println!("counter:  {before} -> {after}");
         }
         Cmd::Mcp { agent, env_file, max_wei, max_payments, fetch_timeout, allow_private_urls } => {
-            let limits = mcp::Limits::parse(max_wei.as_deref(), &max_payments)?;
+            let limits = mcp::Limits::parse(max_wei, max_payments)?;
             let reach = mcp::Reach { timeout: std::time::Duration::from_secs(fetch_timeout), private: allow_private_urls };
             mcp::serve(agent, env_file, limits, reach).await?
         }

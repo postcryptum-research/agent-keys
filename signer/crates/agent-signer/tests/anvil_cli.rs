@@ -2529,9 +2529,10 @@ fn x402_seller(
 
 /// An x402 server that settles nothing: it asks for `amount`, and answers the
 /// paid request with 402 and, when `header` holds one, that `PAYMENT-RESPONSE`
-/// header as it is. It allows two minutes: the test reclaims before any of
-/// its dozen payments expires, and an authorization follows the option's time.
-fn x402_server_not_settling(usdc: String, amount: u64, header: Arc<std::sync::Mutex<Option<String>>>) -> String {
+/// header as it is, or, when `moved` names a URL, with a 302 to it. It allows
+/// two minutes: the test reclaims before any of its payments expires, and an
+/// authorization follows the option's time.
+fn x402_server_not_settling(usdc: String, amount: u64, header: Arc<std::sync::Mutex<Option<String>>>, moved: Option<String>) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/quote", listener.local_addr().unwrap());
     let resource = url.clone();
@@ -2551,6 +2552,9 @@ fn x402_server_not_settling(usdc: String, amount: u64, header: Arc<std::sync::Mu
                 {"scheme": "exact", "network": "eip155:31337", "amount": amount.to_string(), "asset": usdc,
                  "payTo": PAYEE, "maxTimeoutSeconds": 120, "extra": {"name": "USDC", "version": "2"}}]});
             let mut head = format!("HTTP/1.1 402 Payment Required\r\nPAYMENT-REQUIRED: {}\r\n", B64.encode(required.to_string()));
+            if let (true, Some(to)) = (paying, &moved) {
+                head = format!("HTTP/1.1 302 Found\r\nLocation: {to}\r\n");
+            }
             if let (true, Some(h)) = (paying, header.lock().unwrap().as_ref()) {
                 head.push_str(&format!("PAYMENT-RESPONSE: {h}\r\n"));
             }
@@ -2592,7 +2596,7 @@ fn an_x402_payment_the_server_does_not_report_settled_is_said_to_be_booked() {
     let spent = |n: u64| chain.ok(&["permission", "show", "--agent", &cfg]).contains(&format!("(spent {n})"));
 
     let header = Arc::new(std::sync::Mutex::new(None::<String>));
-    let url = x402_server_not_settling(usdc.clone(), 100_000, header.clone());
+    let url = x402_server_not_settling(usdc.clone(), 100_000, header.clone(), None);
     let usdc_lc = usdc.to_lowercase();
     let b64 = |v: Value| B64.encode(v.to_string());
 
@@ -2662,6 +2666,36 @@ fn an_x402_payment_the_server_does_not_report_settled_is_said_to_be_booked() {
     assert!(spent(booked));
     assert_eq!(payee_balance(), U256::ZERO);
 
+    // An external conformance check of the x402 client (C7): the paid request follows no redirect. A
+    // seller answers the payment with a 302 to another origin, a stand-in that logs every request: it
+    // gets none, the answer is shown with its Location, the payment is booked, and the command fails
+    let (elsewhere, reached) = x402_seller(chain.url.clone(), usdc.clone(), Arc::new(AtomicBool::new(false)), true, |_: &Asked| Vec::new());
+    let moving = x402_server_not_settling(usdc.clone(), 100_000, Arc::new(std::sync::Mutex::new(None)), Some(elsewhere.clone()));
+    let out = chain.fails(&["x402", "fetch", "--agent", &cfg, &moving]);
+    booked += 100_000;
+    assert!(
+        out.contains("status:         302")
+            && out.contains(&format!("redirected:     302 to {elsewhere}, not followed: the payment was sent to {moving} alone")),
+        "{out}"
+    );
+    assert!(out.to_lowercase().contains(&format!("booked:         the server reported no settlement: 100000 of {usdc_lc} stay booked")), "{out}");
+    assert!(reached.lock().unwrap().is_empty(), "the other origin was sent {:?}\n{out}", reached.lock().unwrap());
+    assert!(spent(booked));
+    // the first request follows a redirect, and the payment goes where the price was asked, not
+    // back to the URL named, which has the first request alone
+    *header.lock().unwrap() = None;
+    let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (counted, seller) = (hits.clone(), url.clone());
+    let front = http_stub(move |_| {
+        counted.fetch_add(1, Ordering::SeqCst);
+        Some(format!("HTTP/1.1 302 Found\r\nLocation: {seller}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"))
+    });
+    let out = chain.fails(&["x402", "fetch", "--agent", &cfg, &front]);
+    booked += 100_000;
+    assert!(out.contains(&format!("the price was asked at {url}, where {front} redirected")) && out.contains("status:         402"), "{out}");
+    assert_eq!(hits.load(Ordering::SeqCst), 1, "{out}");
+    assert!(spent(booked));
+
     // the MCP tool: the same rule, in its own field
     let max_payment = format!("{usdc}:300000");
     let mut mcp = Mcp::start(&chain, &cfg, None, &["--max-payment", &max_payment, "--allow-private-urls"]);
@@ -2689,6 +2723,12 @@ fn an_x402_payment_the_server_does_not_report_settled_is_said_to_be_booked() {
         "{text}"
     );
     assert!(failed["usedAtToken"] == false, "{text}");
+    // the paid request's redirect: not followed here either, and the tool's error
+    let (text, error) = mcp.call("pay_x402", json!({"url": moving, "max_amount": "100000"}));
+    booked += 100_000;
+    let moved: Value = serde_json::from_str(&text).unwrap();
+    assert!(error && moved["fromServer"]["status"] == 302 && moved["booked"].is_string(), "{text}");
+    assert!(reached.lock().unwrap().is_empty(), "{text}");
     assert_eq!(payee_balance(), U256::ZERO);
 
     // every one of them is a live registration: a reclaim finds each and returns none before the expiry,
@@ -3115,6 +3155,189 @@ fn x402_pays_the_option_chosen_with_the_request_asked() {
     assert!(paid.contains("paid content") && !paid.contains("passed over"), "{paid}");
     assert_eq!(balance(ELSEWHERE), U256::from(20_000u64));
     assert!(spent(1_920_000));
+}
+
+/// An option above the mandate's cap per operation for its token is passed over by name, before
+/// anything is registered, and the choice goes on among the rest (an external conformance check
+/// of the x402 client, C2). Before, the cheapest rule took the token of the first option the
+/// account could pay, so an option over that token's cap was chosen and refused on chain, and an
+/// option in another token that fitted was never tried. With `--max-amount` above the cap the cap
+/// holds, below it `--max-amount` does: the smaller bound. The MCP tool refuses the same way.
+#[test]
+fn x402_passes_over_an_option_above_the_mandates_cap() {
+    let chain = chain_or_skip!("x402-cap");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let policy = chain.addr("agentPolicy");
+    let until = far_future(&chain);
+    let mock = || {
+        let code = hex::decode(chain.code["mockUsdcInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap();
+        chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string()
+    };
+    // an operation may move 50000 of `tight` and 1000000 of `wide`
+    let (tight, wide) = (mock(), mock());
+    let cfg_for = |name: &str, account: Option<String>| {
+        chain.config(
+            name,
+            &Cfg {
+                allow: vec![(counter.clone(), INCREMENT), (policy.clone(), X402_AUTHORIZE)],
+                account,
+                tokens: json!([
+                    {"token": tight, "maxPerOp": "50000", "budget": "5000000", "x402": true, "payees": [PAYEE]},
+                    {"token": wide, "maxPerOp": "1000000", "budget": "5000000", "x402": true, "payees": [PAYEE]}
+                ]),
+                ..base_cfg(&owner, &agent, &counter, until)
+            },
+        )
+    };
+    let account = chain.deploy(&cfg_for("agent.json", None));
+    let cfg = cfg_for("pinned.json", Some(account.clone()));
+    for token in [&tight, &wide] {
+        chain.send_from(FACILITATOR, Some(token), mintCall { to: account.parse().unwrap(), amount: U256::from(10_000_000u64) }.abi_encode());
+    }
+    let (tight_a, wide_a): (Address, Address) = (tight.parse().unwrap(), wide.parse().unwrap());
+    let paid_to_payee = || {
+        let of = |token: &str| U256::from_be_slice(&chain.call(token, balanceOfCall { account: PAYEE.parse().unwrap() }.abi_encode()));
+        (of(&tight), of(&wide))
+    };
+    let spent = |tight_n: u64, wide_n: u64| {
+        let shown = chain.ok(&["permission", "show", "--agent", &cfg]);
+        shown.contains(&format!("{tight_a} chain 50000 per operation, 5000000 budget (spent {tight_n})"))
+            && shown.contains(&format!("{wide_a} chain 1000000 per operation, 5000000 budget (spent {wide_n})"))
+    };
+    let block = || chain.rpc("eth_blockNumber", json!([]));
+    let offer = |asset: &str, amount: &str| {
+        json!({"scheme": "exact", "network": "eip155:31337", "amount": amount, "asset": asset, "payTo": PAYEE,
+               "maxTimeoutSeconds": 60, "extra": {"name": "USDC", "version": "2"}})
+    };
+    let over_tight = format!("the server asks 60000 base units, above the mandate's per-operation cap 50000 of {tight_a}");
+
+    // ---- the first option, of the first token, is over its cap; the other token's fits and is paid,
+    // without --max-amount and with one above the cap
+    let listed = vec![offer(&tight, "60000"), offer(&wide, "40000")];
+    let (two, _) = x402_seller(chain.url.clone(), wide.clone(), Arc::new(AtomicBool::new(true)), true, move |_| listed.clone());
+    let fetch: [&str; 5] = ["x402", "fetch", "--agent", &cfg, &two];
+    for extra in [&[][..], &["--max-amount", "70000"][..]] {
+        let paid = chain.ok(&[&fetch[..], extra].concat());
+        assert!(paid.contains(&format!("passed over option 0: {over_tight}")), "{paid}");
+        assert!(paid.contains("option 1 of 2: the cheapest this account can pay within the limits given") && paid.contains("paid content"), "{paid}");
+    }
+    assert_eq!(paid_to_payee(), (U256::ZERO, U256::from(80_000u64)));
+    assert!(spent(0, 80_000));
+
+    // ---- --max-amount below the cap: an option within the cap and above --max-amount is passed over
+    let listed = vec![offer(&tight, "45000"), offer(&wide, "20000")];
+    let (under, _) = x402_seller(chain.url.clone(), wide.clone(), Arc::new(AtomicBool::new(true)), true, move |_| listed.clone());
+    let paid = chain.ok(&["x402", "fetch", "--agent", &cfg, &under, "--max-amount", "30000"]);
+    assert!(paid.contains(&format!("passed over option 0: the server asks 45000 base units of {tight_a}, more than --max-amount 30000")), "{paid}");
+    assert!(paid.contains("option 1 of 2") && paid.contains("pay 20000 of "), "{paid}");
+    assert_eq!(paid_to_payee(), (U256::ZERO, U256::from(100_000u64)));
+
+    // ---- the only option over the cap: refused before anything is registered, by the CLI, named or
+    // not, and by the MCP tool, the cap named
+    let listed = vec![offer(&tight, "60000")];
+    let (only, asked) = x402_seller(chain.url.clone(), tight.clone(), Arc::new(AtomicBool::new(true)), true, move |_| listed.clone());
+    let before = block();
+    let refused = chain.fails(&["x402", "fetch", "--agent", &cfg, &only]);
+    assert!(refused.contains(&format!("no payment option this account can pay; nothing was registered or signed (option 0: {over_tight})")), "{refused}");
+    let refused = chain.fails(&["x402", "fetch", "--agent", &cfg, &only, "--option", "0"]);
+    assert!(refused.contains(&format!("option 0, the one named, cannot be paid: {over_tight}; nothing was registered or signed")), "{refused}");
+    let mut mcp = Mcp::start(&chain, &cfg, None, &["--allow-private-urls"]);
+    mcp.init();
+    let told = mcp.fails("pay_x402", json!({"url": only, "max_amount": "1000000"}));
+    assert!(told.contains(&format!("no payment option this account can pay; nothing was registered or signed (option 0: {over_tight})")), "{told}");
+    assert_eq!((block(), mcp.signed()), (before, 0), "no transaction, nothing signed");
+    assert!(asked.lock().unwrap().iter().all(|a| !a.paying), "no payment sent");
+    assert_eq!(paid_to_payee(), (U256::ZERO, U256::from(100_000u64)));
+    assert!(spent(0, 100_000));
+}
+
+/// An answer other than 402 that also carries an offer (`PAYMENT-REQUIRED`) is named and never
+/// paid (an external conformance check of the x402 client, C5): the resource came without a
+/// payment, and paying beside it would pay for what was already sent. `x402 fetch` prints the
+/// body and the status, says so on a line of its own and exits as the status has it; `pay_x402`
+/// returns the content with a `note` saying the same. Nothing is registered, signed or sent.
+#[test]
+fn x402_an_offer_beside_a_200_is_named_and_not_paid() {
+    let chain = chain_or_skip!("x402-offer-200");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let policy = chain.addr("agentPolicy");
+    let until = far_future(&chain);
+    let deployed = chain.send_from(FACILITATOR, None, hex::decode(chain.code["mockUsdcInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap());
+    let usdc = deployed["contractAddress"].as_str().unwrap().to_string();
+    let cfg_for = |name: &str, account: Option<String>| {
+        chain.config(
+            name,
+            &Cfg {
+                allow: vec![(counter.clone(), INCREMENT), (policy.clone(), X402_AUTHORIZE)],
+                account,
+                tokens: json!([{"token": usdc, "maxPerOp": "1000000", "budget": "2000000", "x402": true, "payees": [PAYEE]}]),
+                ..base_cfg(&owner, &agent, &counter, until)
+            },
+        )
+    };
+    let account = chain.deploy(&cfg_for("agent.json", None));
+    let cfg = cfg_for("pinned.json", Some(account.clone()));
+    chain.send_from(FACILITATOR, Some(&usdc), mintCall { to: account.parse().unwrap(), amount: U256::from(10_000_000u64) }.abi_encode());
+
+    // the stand-in: to every request 200, the body `{}`, and an offer the account could pay
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/free", listener.local_addr().unwrap());
+    let required = json!({"x402Version": 2, "resource": {"url": url}, "accepts": [
+        {"scheme": "exact", "network": "eip155:31337", "amount": "100000", "asset": usdc, "payTo": PAYEE,
+         "maxTimeoutSeconds": 120, "extra": {"name": "USDC", "version": "2"}}]});
+    let offer = B64.encode(required.to_string());
+    // each request taken: whether it carried a payment
+    let taken = Arc::new(std::sync::Mutex::new(Vec::<bool>::new()));
+    let log = taken.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let (mut first, mut paying) = (String::new(), false);
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                    break;
+                }
+                if first.is_empty() {
+                    first = line.clone();
+                }
+                paying |= line.split_once(':').is_some_and(|(name, _)| name.trim().eq_ignore_ascii_case("payment-signature"));
+            }
+            // a spare connection closed unused is not a request
+            if first.is_empty() {
+                continue;
+            }
+            log.lock().unwrap().push(paying);
+            write!(stream, "HTTP/1.1 200 OK\r\nPAYMENT-REQUIRED: {offer}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}").unwrap();
+        }
+    });
+    let said = "the server answered 200 and also sent PAYMENT-REQUIRED; only a 402 is paid: nothing was paid";
+    let block = || chain.rpc("eth_blockNumber", json!([]));
+    let before = block();
+
+    let out = chain.cli(&["x402", "fetch", "--agent", &cfg, &url]);
+    let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(out.status.success(), "a 200 exits 0 as before:\n{stderr}");
+    assert_eq!(stdout.trim(), "{}", "{stderr}");
+    assert!(stderr.contains("status:         200") && stderr.contains(&format!("note:           {said}")), "{stderr}");
+    assert!(!stderr.contains("registered:") && !stderr.contains("x402:"), "{stderr}");
+
+    let mut mcp = Mcp::start(&chain, &cfg, None, &["--allow-private-urls"]);
+    mcp.init();
+    let got: Value = serde_json::from_str(&mcp.ok("pay_x402", json!({"url": url, "max_amount": "1000000"}))).unwrap();
+    assert_eq!(got["note"], said, "{got}");
+    assert!(got["fromServer"]["status"] == 200 && got["fromServer"]["body"] == "{}", "{got}");
+    assert!(got["payment"].is_null() && got["registration"].is_null(), "{got}");
+
+    assert_eq!((block(), mcp.signed()), (before, 0), "no transaction, nothing signed");
+    assert_eq!(*taken.lock().unwrap(), vec![false, false], "one request each, no payment sent");
+    let shown = chain.ok(&["permission", "show", "--agent", &cfg]);
+    assert!(shown.contains("(spent 0)"), "{shown}");
+    let paid = U256::from_be_slice(&chain.call(&usdc, balanceOfCall { account: PAYEE.parse().unwrap() }.abi_encode()));
+    assert_eq!(paid, U256::ZERO);
 }
 
 mod none_514 {
@@ -5049,6 +5272,110 @@ fn owner_hybrid_takes_off_what_the_accounts_events_show() {
     assert!(initialized(&recovery_validator) && may_change_root(&chain, &account, &recovery_validator), "the recovery pair stays, with its right");
 }
 
+/// `owner hybrid` finds the block the account was created in on a node that keeps the state of its
+/// recent blocks only, as public nodes do (BSC testnet's kept about 10,000 blocks on one node and
+/// 100 on another, read 2026-12-22): it looks back from the latest block, and past the last step
+/// the node answered before it gives up. An account older than what the node keeps is refused with
+/// the reason, and an account near the chain's first block is found.
+#[cfg(feature = "hybrid-experimental")]
+#[test]
+fn owner_hybrid_finds_the_creation_block_on_a_node_that_keeps_little_state() {
+    let chain = chain_or_skip!("hybrid-little-state");
+    let (agent, recovery) = (key(2), key(3));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let fixture: Value = serde_json::from_str(
+        &std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/hybrid-code.json")).unwrap(),
+    )
+    .unwrap();
+    let check = {
+        let code = hex::decode(fixture["leanSphincsCheckInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap();
+        chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string()
+    };
+    let (validator, _, _) = hybrid_modules(&chain, &fixture, &check, "LeanSphincs");
+    let pair: Address = validator.parse().unwrap();
+    let number = |n: &Value| u64::from_str_radix(n.as_str().unwrap().trim_start_matches("0x"), 16).unwrap();
+    let latest = || number(&chain.rpc("eth_blockNumber", json!([])));
+    // an account of its own owner, `age` blocks after its creation: its address, its config with the pairs, its block
+    let account_of = |owner: &Key, age: u64| {
+        let account = chain.deploy(&chain.config("agent.json", &base_cfg(owner, &agent, &counter, until)));
+        let created = number(&chain.rpc("eth_getLogs", json!([{"address": account, "fromBlock": "0x0", "toBlock": "latest"}]))[0]["blockNumber"]);
+        chain.rpc("anvil_mine", json!([format!("0x{:x}", created + age - latest())]));
+        assert_eq!(latest(), created + age);
+        let cfg = Cfg { account: Some(account.clone()), recovery: Some(&recovery), ..base_cfg(owner, &agent, &counter, until) };
+        let path = chain.config(&format!("{account}.json"), &cfg);
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        v["ownerSecondKey"] = json!({"scheme": "leansphincs", "software": format!("0x{}", "0e".repeat(32))});
+        v["recoverySecondKey"] = json!({"scheme": "leansphincs", "software": format!("0x{}", "7c".repeat(32))});
+        std::fs::write(&path, v.to_string()).unwrap();
+        (account, path, created)
+    };
+    // the chain through a node that answers `eth_getCode` at a block's number as `node` says: `None` passes it on
+    let through = |cfg: &str, node: Box<dyn Fn(u64) -> Option<Value> + Send>| {
+        let chain_url = chain.url.clone();
+        let url = http_stub(move |body| {
+            let request: Value = serde_json::from_str(body).unwrap();
+            let at = request["params"][1].as_str().and_then(|n| u64::from_str_radix(n.strip_prefix("0x")?, 16).ok());
+            let answer = match at.filter(|_| request["method"] == "eth_getCode").and_then(&node) {
+                Some(mut answer) => {
+                    answer["jsonrpc"] = json!("2.0");
+                    answer["id"] = request["id"].clone();
+                    answer.to_string()
+                }
+                None => http_post(&chain_url, body),
+            };
+            Some(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}", answer.len()))
+        });
+        chain.through(&url, &["owner", "hybrid", "--agent", cfg])
+    };
+    // a node that keeps the state of its latest block and the `kept` before it, and refuses an earlier one's
+    let keeps = |kept: u64, code: i64, message: &'static str| -> Box<dyn Fn(u64) -> Option<Value> + Send> {
+        let oldest = latest() - kept;
+        Box::new(move |n| (n < oldest).then(|| json!({"error": {"code": code, "message": message}})))
+    };
+    let missing = "missing trie node: state is not available";
+
+    // near block 0: the step back from 64 blocks after the creation falls before the chain's first block
+    let (account, cfg, created) = account_of(&key(1), 64);
+    assert!(created <= 64, "{created}");
+    let before = latest();
+    // a node that answers any block with the latest code: the search ends at block 0, whose logs show no install (#382)
+    let (ok, said) = through(&cfg, Box::new(|_| Some(json!({"result": "0x00"}))));
+    assert!(!ok && said.contains("in block 0 where it was created, is not in the RPC's logs"), "{said}");
+    assert_eq!(latest(), before, "nothing was sent");
+    let (ok, said) = through(&cfg, Box::new(|_| None));
+    assert!(ok, "{said}");
+    assert_eq!(root_of(&chain, &account), pair);
+
+    // created a few blocks ago on a long chain, half of whose height the node does not keep
+    chain.rpc("anvil_mine", json!(["0x1388"]));
+    let (account, cfg, _) = account_of(&key(4), 3);
+    let (ok, said) = through(&cfg, keeps(100, -32000, missing));
+    assert!(ok, "{said}");
+    assert_eq!(root_of(&chain, &account), pair);
+
+    // 90 blocks old: the node answers 64 blocks back and refuses 128
+    let (account, cfg, created) = account_of(&key(5), 90);
+    let before = latest();
+    // older than what the node keeps, or created in the oldest block it keeps: no block without the code can be read
+    for kept in [50, 90] {
+        let (ok, said) = through(&cfg, keeps(kept, -32000, missing));
+        let oldest = created + 90 - kept;
+        assert!(!ok && said.contains(&format!("the account already had its code at block {oldest}, the oldest block whose state this RPC serves")), "{said}");
+        assert!(said.contains("it does not keep state as old as the account") && said.contains("needs an RPC that keeps older state"), "{said}");
+        assert!(said.contains(missing) && said.contains("nothing was sent"), "{said}");
+    }
+    // a rate limit is no answer about the state: named as what it is
+    let (ok, said) = through(&cfg, keeps(50, -32005, "limit exceeded"));
+    assert!(!ok && said.contains("limit exceeded") && !said.contains("does not keep state"), "{said}");
+    assert_eq!(latest(), before, "nothing was sent");
+    assert_ne!(root_of(&chain, &account), pair);
+    // within what it keeps, by one block: found between the last step it answered and the one it refused
+    let (ok, said) = through(&cfg, keeps(91, -32000, missing));
+    assert!(ok, "{said}");
+    assert_eq!(root_of(&chain, &account), pair);
+}
+
 /// #381: an executor or a fallback handler on the account, module types the hybrid migration does
 /// not handle. An executor makes the account act through `executeFromExecutor`, and a fallback
 /// handler answers calls to it, neither with the pair's signatures. `owner hybrid` reads them from
@@ -6325,6 +6652,36 @@ fn calls_with_rules_under_a_mandate() {
     assert!(refused(&again).contains("already used"));
     assert!(spent(300_000_000));
 
+    // a bundler whose answer to the operation never comes: a dropped connection, a gateway's 502
+    // in its place, a drop on the second send after a fee floor. It may have taken the operation,
+    // here it did: the same words, for the operation sent last, and never "not made"
+    let through = |mode: FakeBundler, nonce: Option<&str>| {
+        let mut args = call(&withdraw(0, acct));
+        args.extend(["--bundler".to_string(), fake_bundler_with(chain.url.clone(), chain.addr("entryPoint"), mode)]);
+        args.extend(nonce.iter().flat_map(|n| ["--nonce".to_string(), n.to_string()]));
+        let out = run(&args);
+        let said = String::from_utf8_lossy(&out.stderr).to_string();
+        assert!(!out.status.success(), "{said}");
+        let last = |name: &str| said.lines().filter_map(|l| l.strip_prefix(name)).last().map(|v| v.trim().to_string()).unwrap_or_else(|| panic!("no {name} in {said}"));
+        (last("userOpHash:"), last("nonce:"), said)
+    };
+    for mode in [FakeBundler::TakesAndDrops, FakeBundler::TakesAnd502, FakeBundler::FeeFloorAndDrops] {
+        let (hash, nonce, said) = through(mode, None);
+        assert_eq!(said.contains("repricing and signing once more"), mode == FakeBundler::FeeFloorAndDrops, "{said}");
+        let error = &said[said.find("Error: ").unwrap_or_else(|| panic!("{said}"))..];
+        assert!(error.contains(&format!("operation {hash} (EntryPoint nonce {nonce}) went out and was not seen included: it may still be included")), "{said}");
+        assert!(error.contains(&format!("A retry passes `--nonce {nonce}`")) && !error.contains("was not made"), "{said}");
+        let mut again = call(&withdraw(0, acct));
+        again.extend(["--nonce".to_string(), nonce]);
+        assert!(refused(&again).contains("already used"), "the bundler had taken it");
+    }
+    // the bundler's own answer refuses it: not made, and the nonce is free
+    let (_, nonce, said) = through(FakeBundler::Refuses, None);
+    assert!(said.contains("the call was not made") && said.contains("the operation is refused") && !said.contains("may still be included"), "{said}");
+    let mut again = call(&withdraw(0, acct));
+    again.extend(["--nonce".to_string(), nonce]);
+    called(&again);
+
     // revoking takes the pool's allowance back with the mandate
     assert!(allowance().is_zero());
     chain.ok(&["permission", "revoke", "--agent", &cfg, "--id", "0x72756c65"]);
@@ -7273,6 +7630,14 @@ enum FakeBundler {
     /// answers the question whether it was included. It estimates a
     /// placeholder of any length, as under a period.
     SilentReceipt,
+    /// Takes an operation, delivers it, and drops the connection with no answer.
+    TakesAndDrops,
+    /// The same behind a gateway, which answers for it with HTTP 502 and no JSON.
+    TakesAnd502,
+    /// `FeeFloor`, and `TakesAndDrops` for the repriced resend.
+    FeeFloorAndDrops,
+    /// Refuses every operation, by a JSON-RPC error.
+    Refuses,
     /// Broken (issue #150): a gas limit wider than 128 bits.
     Oversized,
     /// Broken: includes the operation, then reports its gas used wider than
@@ -7339,7 +7704,7 @@ fn fake_bundler_with(chain_url: String, entry_point: String, mode: FakeBundler) 
                     };
                     let priority = base / 4 + 1;
                     match mode {
-                        FakeBundler::FeeFloor | FakeBundler::OverpricedFloor | FakeBundler::HighFeeFloor => {
+                        FakeBundler::FeeFloor | FakeBundler::FeeFloorAndDrops | FakeBundler::OverpricedFloor | FakeBundler::HighFeeFloor => {
                             Err("unsupported method pimlico_getUserOperationGasPrice".into())
                         }
                         FakeBundler::Overpriced => Ok(json!({"standard": tier(10u128.pow(27), 10u128.pow(27))})),
@@ -7366,7 +7731,16 @@ fn fake_bundler_with(chain_url: String, entry_point: String, mode: FakeBundler) 
                     let measures = mode == FakeBundler::MeasuresPlaceholder;
                     #[cfg(not(feature = "hybrid-experimental"))]
                     let measures = false;
-                    if !measures && !matches!(mode, FakeBundler::Holds | FakeBundler::SilentReceipt) && sig_len != 64 && sig_len != 65 {
+                    let any_length = matches!(
+                        mode,
+                        FakeBundler::Holds
+                            | FakeBundler::SilentReceipt
+                            | FakeBundler::TakesAndDrops
+                            | FakeBundler::TakesAnd502
+                            | FakeBundler::FeeFloorAndDrops
+                            | FakeBundler::Refuses
+                    );
+                    if !measures && !any_length && sig_len != 64 && sig_len != 65 {
                         Err(format!("estimate expects a 64- or 65-byte placeholder signature, got {sig_len} bytes"))
                     } else {
                         // what the CLI sets for a deployed account and Pimlico's
@@ -7392,8 +7766,10 @@ fn fake_bundler_with(chain_url: String, entry_point: String, mode: FakeBundler) 
                     }
                 }
                 "eth_sendUserOperation"
-                    if matches!(mode, FakeBundler::FeeFloor | FakeBundler::OverpricedFloor | FakeBundler::HighFeeFloor)
-                        && !refused_once =>
+                    if matches!(
+                        mode,
+                        FakeBundler::FeeFloor | FakeBundler::FeeFloorAndDrops | FakeBundler::OverpricedFloor | FakeBundler::HighFeeFloor
+                    ) && !refused_once =>
                 {
                     refused_once = true;
                     let sent = |k: &str| {
@@ -7407,12 +7783,13 @@ fn fake_bundler_with(chain_url: String, entry_point: String, mode: FakeBundler) 
                         "error code -32602: maxPriorityFeePerGas must be at least {} (current maxPriorityFeePerGas: {current}) - \
                          use pimlico_getUserOperationGasPrice to get the current gas price",
                         match mode {
-                            FakeBundler::FeeFloor => current + 1,
+                            FakeBundler::FeeFloor | FakeBundler::FeeFloorAndDrops => current + 1,
                             FakeBundler::HighFeeFloor => sent("maxFeePerGas") * 50 + 1,
                             _ => 10u128.pow(27),
                         }
                     ))
                 }
+                "eth_sendUserOperation" if mode == FakeBundler::Refuses => Err("the operation is refused".into()),
                 "eth_sendUserOperation" => 'sent: {
                     let op = &req["params"][0];
                     let hex_bytes = |k: &str| -> Vec<u8> {
@@ -7494,6 +7871,17 @@ fn fake_bundler_with(chain_url: String, entry_point: String, mode: FakeBundler) 
                 "eth_getUserOperationReceipt" => Ok(receipts.get(req["params"][0].as_str().unwrap()).cloned().unwrap_or(Value::Null)),
                 m => Err(format!("unsupported method {m}")),
             };
+            // the operation is delivered, and the bundler's answer does not reach the client
+            if req["method"] == "eth_sendUserOperation" && result.is_ok() {
+                match mode {
+                    FakeBundler::TakesAndDrops | FakeBundler::FeeFloorAndDrops => continue,
+                    FakeBundler::TakesAnd502 => {
+                        write!(stream, "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 11\r\nConnection: close\r\n\r\nBad Gateway").unwrap();
+                        continue;
+                    }
+                    _ => {}
+                }
+            }
             let reply = match result {
                 Ok(r) => json!({"jsonrpc": "2.0", "id": req["id"], "result": r}),
                 Err(e) => json!({"jsonrpc": "2.0", "id": req["id"], "error": {"code": -32500, "message": e}}),
@@ -9264,7 +9652,7 @@ impl Mcp {
         let default_env = chain.dir.join(".env");
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_agent-signer"));
         cmd.args(["mcp", "--agent", cfg, "--env-file", env.unwrap_or(&default_env).to_str().unwrap()]).args(limits);
-        for var in ["BASE_SEPOLIA_RPC_URL", "RPC_URL", "BUNDLER_URL", "GAS_WALLET_KEYFILE", "GAS_TOKEN_PAYMASTER", "RPC_TIMEOUT_SECS"] {
+        for var in ["BASE_SEPOLIA_RPC_URL", "RPC_URL", "BUNDLER_URL", "GAS_WALLET_KEYFILE", "GAS_TOKEN_PAYMASTER", "RPC_TIMEOUT_SECS", "AGENT_SIGNER_MCP_MAX_WEI", "AGENT_SIGNER_MCP_MAX_PAYMENT"] {
             cmd.env_remove(var);
         }
         cmd.envs(vars.iter().copied());
@@ -9477,6 +9865,18 @@ fn the_mcp_server_serves_the_agents_tools_and_no_other() {
     let refused = mcp.fails("send_call", json!({"target": "0x000000000000000000000000000000000000dEaD", "value": "1"}));
     assert!(refused.contains("EntryPoint rejected the operation") && refused.contains("3e4983f6"), "{refused}");
 
+    // a bundler that takes the operation and drops the connection: the tool's error says that it
+    // may still be included, here it was, and the bundler's address does not reach the client
+    let dropping = fake_bundler_with(chain.url.clone(), chain.addr("entryPoint"), FakeBundler::TakesAndDrops);
+    let env = chain.dir.join("dropping.env");
+    std::fs::write(&env, format!("RPC_URL={}\nBUNDLER_URL={dropping}\n", chain.url)).unwrap();
+    let before = chain.counter();
+    let mut through = Mcp::start_with(&chain, &cfg, Some(&env), &[], &[]);
+    through.init();
+    let open = through.fails("send_call", json!({"target": counter, "data": INCREMENT}));
+    assert!(open.contains("went out and was not seen included: it may still be included") && !open.contains(&dropping), "{open}");
+    assert_eq!(chain.counter(), before + U256::from(1));
+
     // the server's refusals, before anything is signed: a value above --max-wei, a
     // root-shaped argument, a path, a URL that is not of the web
     let before = (chain.counter(), mcp.signed());
@@ -9512,12 +9912,20 @@ fn the_mcp_server_serves_the_agents_tools_and_no_other() {
     let over = mcp.fails("pay_x402", json!({"url": dear, "max_amount": "1000000"}));
     assert!(over.starts_with(nothing) && over.ends_with("more than this server's --max-payment 300000)"), "{over}");
     assert_eq!(mcp.signed(), before, "nothing was registered");
-    // a token --max-payment does not name
-    let mut other =
-        Mcp::start(&chain, &cfg, None, &["--max-payment", "0x0000000000000000000000000000000000000001:1000000", "--allow-private-urls"]);
+    // a token the ceiling does not name, set here by its variable, as an MCP bundle sets it
+    let mut other = Mcp::start_with(
+        &chain,
+        &cfg,
+        None,
+        &["--allow-private-urls"],
+        &[("AGENT_SIGNER_MCP_MAX_PAYMENT", "0x0000000000000000000000000000000000000001:1000000")],
+    );
     other.init();
     let unnamed = other.fails("pay_x402", json!({"url": url, "max_amount": "250000"}));
-    assert!(unnamed.contains("nothing was registered or signed") && unnamed.ends_with("a token this server's --max-payment does not name)"), "{unnamed}");
+    assert!(
+        unnamed.contains("nothing was registered or signed") && unnamed.ends_with("a token this server's AGENT_SIGNER_MCP_MAX_PAYMENT does not name)"),
+        "{unnamed}"
+    );
     assert_eq!(other.signed(), 0);
     assert_eq!(payee_balance(), U256::from(250_000));
 
@@ -11468,6 +11876,12 @@ fn gateway_transfers_under_a_mandate() {
     let b = done(&["gateway", "balance", "--agent", &cfg, "--api", &api].map(String::from));
     assert_eq!(b["balances"][0]["inTheWallet"], "5000000");
     assert_eq!(b["balances"][0]["circle"]["balances"][0]["domain"], json!(26));
+    // the same, once for the routes' one token, where the owner allows the agent no deposits
+    let routes = serde_json::from_str::<Value>(&std::fs::read_to_string(&no_deposits).unwrap()).unwrap()["policy"]["venues"][0]["routes"].clone();
+    assert!(routes.as_array().unwrap().len() == 2 && routes[0]["sourceToken"] == routes[1]["sourceToken"], "{routes}");
+    let read = done(&["gateway", "balance", "--agent", &no_deposits, "--api", &api].map(String::from));
+    assert_eq!(read["balances"], b["balances"]);
+    assert_eq!(read["balances"].as_array().unwrap().len(), 1, "{read}");
 
     // a hostile API: an attestation of another recipient, or another amount, or a set, is
     // refused before a mint; the transfer stays charged, as a registered order does

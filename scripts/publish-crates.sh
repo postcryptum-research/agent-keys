@@ -49,6 +49,16 @@ if [ -z "$ids_facts" ] || [ "$ids_facts" != "$ids_build" ]; then
   exit 1
 fi
 deployments="$(for id in $ids_facts; do printf 'contracts/deployments/%s.json ' "$id"; done)"
+# Each crate carries LICENSE and NOTICE in its own folder, as cargo packs nothing outside it
+# (Apache-2.0 4(a), 4(d)): copies, which must stay their directory's originals.
+for copy in signer:signer/crates/hw-signer signer:signer/crates/agent-signer mobile:mobile/owner-core; do
+  for f in LICENSE NOTICE; do
+    if [ "$(git -C "$root" rev-parse "HEAD:${copy%%:*}/$f")" != "$(git -C "$root" rev-parse "HEAD:${copy#*:}/$f" 2>/dev/null)" ]; then
+      echo "${copy#*:}/$f is not ${copy%%:*}/$f: copy it again" >&2
+      exit 1
+    fi
+  done
+done
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 # shellcheck disable=SC2086 # one path per chain id

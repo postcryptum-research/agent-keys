@@ -16,8 +16,11 @@ the key lives in the Secure Enclave and signs after Face ID; the QR comes
 through the camera. Nothing has run on Base Sepolia.
 
 **Licence: Apache-2.0** ([`mobile/LICENSE`](../LICENSE)), as
-`mobile/owner-core` (`docs/MOBILE_LICENSE_STUDY.md`). The bundle id `dev.tpmsign.owner.spike`
-is provisional (`docs/APP_ATTEST_ORG.md` §8).
+`mobile/owner-core` (`docs/MOBILE_LICENSE_STUDY.md`). The bundle id of
+the Debug (development) configuration is `dev.tpmsign.owner.spike`, the id
+the keys of an installed development app are bound to; the Release
+configuration is `io.postcryptum.agentkeys.owner` (the owner's decision of
+2026-12-20, `docs/APP_ATTEST_ORG.md` §8).
 
 | File | What |
 |---|---|
@@ -496,13 +499,13 @@ and says that nothing was deleted.
 
 ## A release build is refused
 
-The Release configuration is the one that can be handed to someone. It
-fails while the bundle id is the provisional `.spike` one or the core was
-built with `test-chains` (`project.yml`, issue #35), as on Android:
+The Release configuration is the one that can be handed to someone, and
+carries the bundle id `io.postcryptum.agentkeys.owner`. It fails while the
+bundle id ends in `.spike` or the core was built with `test-chains`
+(`project.yml`, issue #35), as on Android:
 
 ```
 $ xcodebuild build -project OwnerApp.xcodeproj -scheme OwnerApp -configuration Release …
-error: the bundle id dev.tpmsign.owner.spike is provisional: it is the owner's decision (docs/APP_ATTEST_ORG.md §8)
 error: owner-core was built with test-chains: run ./build-core.sh without OWNER_CORE_FEATURES
 ** BUILD FAILED **
 ```

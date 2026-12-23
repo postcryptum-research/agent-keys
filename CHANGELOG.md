@@ -19,6 +19,20 @@ changes the behaviour of the tagged release; the rest is gathered when the
 next release is prepared, from
 `git log --merges --first-parent v0.1.0-pre.4..master`.
 
+### Security
+
+- `agent-signer`: the paid request of `x402 fetch` follows no redirect. It
+  goes to the URL that answered `402`, the last of the first request's
+  redirects, and a redirect answered to it is shown with its status and
+  its `Location`, not followed, and the command fails, saying what stays
+  booked; the MCP tool `pay_x402`, which followed no redirect already,
+  returns such an answer as its error. Before, `x402 fetch` sent the
+  request carrying `PAYMENT-SIGNATURE` on to wherever a redirect pointed,
+  another origin included, which could then present or settle the payment
+  itself, though only to the seller and for the amount signed, and printed
+  that server's answer (an external conformance check of the x402 client,
+  C7, Low).
+
 ### Changed
 
 - `contracts`: on Arc testnet the deployments file names as
@@ -70,7 +84,10 @@ next release is prepared, from
   its inclusion was not seen, every command that sends one says that it
   may still be included, with its user operation hash, its nonce, how to
   read whether it was, and the `--nonce` a retry passes; `order call` and
-  `order swap` said "not made" there, as before a refusal.
+  `order swap` said "not made" there, as before a refusal. A bundler that
+  gave no answer of its own to the operation (a timeout, a dropped
+  connection, a gateway's error in its place) counts as one that may have
+  taken it.
 - `agent-signer`: a mandate cannot say "pay anyone" (#514). A token's
   `payees` is a list or `"none"`, paid to nobody, which a venue may charge
   and the agent can neither transfer nor pay x402 in; the CLI refuses
@@ -192,11 +209,61 @@ next release is prepared, from
   estimate reaches the node's price nothing changes; where the node asks
   more, as Arc testnet's at times does, the tip rises to it, and so does
   the node's `maxFeePerGas` that bounds a bundler's fees.
+- `owner app`, `agent-signer`: the owner app's release id is
+  `io.postcryptum.agentkeys.owner` (the owner's decision,
+  `docs/APP_ATTEST_ORG.md` §8). An Android release build and an iOS Release
+  build carry it; a development build keeps `dev.tpmsign.owner.spike`, so
+  the keys an installed development app holds stay usable. `key create
+  --phone` accepts a key attested to either app, with the app's signing
+  certificate pinned or named by `--android-app-digest` as before; before,
+  a key attested to any app but the development one was refused. The CLI
+  pins the certificate of the release key
+  (`6a3d215ffd3873132ad8d50dae37fadd4476e2d93701a120d10083aa83b2b395`), so
+  the released app needs no `--android-app-digest` and the result says
+  "(pinned)". A `distribution` build of the CLI accepts the release id
+  alone, and compiles now that a digest is pinned.
+- `agent-signer`: `mcp` reads its ceilings from the environment too, for
+  a client that passes an optional setting only there, as an MCP bundle
+  does: `AGENT_SIGNER_MCP_MAX_WEI` and `AGENT_SIGNER_MCP_MAX_PAYMENT`
+  (`<token>:<amount>` entries, comma-separated), each read only when its
+  flag is not given, and an empty one unset. A refusal names the flag or
+  the variable that set the ceiling. A blank `--max-wei` or `--max-payment`
+  amount is refused when the server starts; before, it was read as a
+  ceiling of 0.
+- `agent-signer`: `x402 fetch` and the MCP tool `pay_x402` pass over an
+  option above its token's `maxPerOp` in the config, naming the cap,
+  before anything is registered, and choose among the rest; with
+  `--max-amount` or `max_amount` too, the smaller bound holds. Before, such
+  an option was not named; where it was the cheapest in the token of the
+  first option the account could pay, it was taken and refused on chain at
+  registration, and an option in another token that fitted was never tried
+  (an external conformance check of the x402 client, C2). The config's
+  figure only narrows the choice: an option a higher cap on chain would
+  take is passed over.
+- `agent-signer`: an answer other than 402 that also carries
+  `PAYMENT-REQUIRED` is named and not paid: `x402 fetch` prints a line
+  saying that the server answered so and also sent `PAYMENT-REQUIRED`,
+  that only a 402 is paid and that nothing was paid, and exits as the
+  status has it; the MCP tool `pay_x402` returns the content with a
+  `note` saying the same. Before, such an answer was printed with its
+  status and the offer went unmentioned; nothing was paid then either
+  (an external conformance check of the x402 client, C5).
 
 ## 0.1.0-pre.4, 2026-12-18
 
 Tag `v0.1.0-pre.4`. Notes: [`docs/releases/v0.1.0-pre.4.md`](docs/releases/v0.1.0-pre.4.md).
 Audit: [`audits/audit7`](audits/audit7/README.md).
+
+### Known after the release
+
+Fixed after this tag, under "Unreleased".
+
+- **2026-12-22: a Low in `x402 fetch`, not fixed in this tag (an external
+  conformance check of the x402 client, C7).** The paid request, the one
+  carrying `PAYMENT-SIGNATURE`, follows a redirect, to another origin too,
+  which receives the signed payment and could present or settle it itself,
+  though only to the seller and for the amount signed; the command prints
+  that server's answer. The MCP tool `pay_x402` follows no redirect.
 
 ### For a user, in short
 
@@ -554,7 +621,8 @@ Audit: [`audits/audit6`](audits/audit6/README.md).
 
 ### Known after the release
 
-Fixed in `0.1.0-pre.4`.
+The first is fixed in `0.1.0-pre.4`, the second after it, under
+"Unreleased".
 
 - **2026-12-18: a finding in the rule that bounds what a mandate may name,
   not fixed in this tag (the third finding of
@@ -568,6 +636,12 @@ Fixed in `0.1.0-pre.4`.
   showed such an allow-list row as an ordinary one, and refuses a venue's
   decoder its build does not know. The instances of `AgentPolicy` deployed
   on 2026-12-18 hold the rule; the ones this tag's notes name do not.
+- **2026-12-22: a Low in `x402 fetch`, not fixed in this tag (an external
+  conformance check of the x402 client, C7).** The paid request, the one
+  carrying `PAYMENT-SIGNATURE`, follows a redirect, to another origin too,
+  which receives the signed payment and could present or settle it itself,
+  though only to the seller and for the amount signed; the command prints
+  that server's answer. The MCP tool `pay_x402` follows no redirect.
 
 ### For a user, in short
 
@@ -669,7 +743,8 @@ Audit: [`audits/audit5`](audits/audit5/README.md).
 
 ### Known after the release
 
-The first two are fixed in `0.1.0-pre.3`, the third in `0.1.0-pre.4`.
+The first two are fixed in `0.1.0-pre.3`, the third in `0.1.0-pre.4`, the
+fourth after it, under "Unreleased".
 
 - **2026-12-10: the tag's lock files pin `serde_json` 1.0.154, for which
   advisories were published on 2026-12-06 (#402).** A JSON text built for
@@ -701,6 +776,12 @@ The first two are fixed in `0.1.0-pre.3`, the third in `0.1.0-pre.4`.
   showed such an allow-list row as an ordinary one, and refuses a venue's
   decoder its build does not know. The instances of `AgentPolicy` deployed
   on 2026-12-18 hold the rule; the ones this tag's notes name do not.
+- **2026-12-22: a Low in `x402 fetch`, not fixed in this tag (an external
+  conformance check of the x402 client, C7).** The paid request, the one
+  carrying `PAYMENT-SIGNATURE`, follows a redirect, to another origin too,
+  which receives the signed payment and could present or settle it itself,
+  though only to the seller and for the amount signed; the command prints
+  that server's answer. The MCP tool `pay_x402` follows no redirect.
 
 ### For a user, in short
 

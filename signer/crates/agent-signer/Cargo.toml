@@ -47,11 +47,12 @@ hybrid-experimental = ["dep:leansphincs-signer", "hw-signer/seal", "hw-signer/ml
 # distribution build, and not in the crates.io copy (scripts/publish-crates.sh);
 # tests/regular_build.rs holds the variable's name absent from a regular binary.
 mcp-test-resolver = []
-# For a build that is handed to anyone. It refuses to compile while the CLI is
-# in its development posture: no signing digest pinned for the owner app, a
-# provisional package name, or the test features (src/attestation.rs; issue
-# #35, docs/APP_ATTEST_ORG.md §8). Until those decisions are made, no
-# distribution build exists.
+# For a build that is handed to anyone. It accepts the owner app's release
+# package alone (io.postcryptum.agentkeys.owner), and refuses to compile while
+# the CLI is in its development posture: no signing digest pinned for the
+# release app, or the test features (src/attestation.rs; issue #35,
+# docs/APP_ATTEST_ORG.md §8). The release digest is pinned since 2026-12-20
+# (docs/RELEASES.md).
 distribution = []
 
 [dependencies]
