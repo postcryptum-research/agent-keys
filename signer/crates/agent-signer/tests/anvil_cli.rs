@@ -12531,6 +12531,34 @@ fn gateway_transfers_under_a_mandate() {
     assert!(why.contains("only 0x000000000000000000000000000000000000bEEF may submit this mint"), "{why}");
     let why = try_mint(&spec_with(6, zero, 3), 1);
     assert!(why.contains("the attestation expired at block 1"), "{why}");
+
+    // The wallet's allowance goes with the mandate (AK8-02). A rotation to a mandate without
+    // the venue, the terms of the old one in no config at hand: refused, the allowance
+    // standing; with --old-config, done, and the allowance is zero after it
+    assert!(!allowance().is_zero());
+    let plain = mandate("plain.json", &|v| {
+        v["permissionId"] = json!("0x67777032");
+        v["policy"].as_object_mut().unwrap().remove("venues");
+    });
+    let why = chain.fails(&["permission", "rotate", "--agent", &plain, "--old-id", "0x67777031"]);
+    assert!(why.contains("--old-config"), "{why}");
+    assert!(!allowance().is_zero());
+    chain.ok(&["permission", "rotate", "--agent", &plain, "--old-id", "0x67777031", "--old-config", &cfg]);
+    assert!(allowance().is_zero(), "{}", allowance());
+    // installed again, the allowance with it; revoked with a config that names the token and
+    // no venue, and no old config: the venue is found through the deployments file, the
+    // allowance to its spender zeroed, and the owner told what was looked at
+    let again = mandate("again.json", &|v| v["permissionId"] = json!("0x67777033"));
+    chain.ok(&["permission", "add", "--agent", &again]);
+    assert!(!allowance().is_zero());
+    let bare = mandate("bare.json", &|v| {
+        v["permissionId"] = json!("0x67777033");
+        v["policy"].as_object_mut().unwrap().remove("venues");
+    });
+    let out = chain.ok(&["permission", "revoke", "--agent", &bare, "--id", "0x67777033"]);
+    // the CLI prints the token checksummed, the fixture deployed it in lower case
+    assert!(out.contains("under terms no config at hand holds") && out.to_lowercase().contains(&usd.to_lowercase()), "{out}");
+    assert!(allowance().is_zero(), "{}", allowance());
 }
 
 /// What the phone reads of a Gateway config (`owner_core::review::gateway_terms`)

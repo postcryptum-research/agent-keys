@@ -79,6 +79,16 @@ pub struct Deployments {
     pub withdrawn: std::collections::BTreeMap<Address, String>,
 }
 
+impl Deployments {
+    /// The venue decoders the file names, of every kind (AK8-02): where a
+    /// removed mandate's venue allowances are looked for when no config at
+    /// hand names its venue. `VenueKind::ALL` is walked, so a kind the file
+    /// names a decoder for is not left out.
+    pub fn venue_decoders(&self) -> Vec<Address> {
+        VenueKind::ALL.iter().filter_map(|k| k.listed(self)).collect()
+    }
+}
+
 /// A module of the hybrid experiment, by its key in the deployments file.
 #[cfg(feature = "hybrid-experimental")]
 pub fn deployed(dep: &Deployments, key: &str) -> Result<Address> {
@@ -501,6 +511,24 @@ pub enum VenueKind {
 }
 
 impl VenueKind {
+    /// Every kind, in one place: a walk over the deployments file's decoders
+    /// takes each (`Deployments::venue_decoders`).
+    pub const ALL: [VenueKind; 6] = [VenueKind::Cowswap, VenueKind::OneInch, VenueKind::Uniswap, VenueKind::Rules, VenueKind::Seaport, VenueKind::Gateway];
+
+    /// The decoder the deployments file names for this kind of venue, if any.
+    pub fn listed(self, dep: &Deployments) -> Option<Address> {
+        match self {
+            VenueKind::Cowswap => dep.cow_swap_decoder,
+            VenueKind::OneInch => dep.one_inch_limit_order_decoder,
+            VenueKind::Uniswap => dep.swap_router02_decoder,
+            VenueKind::Seaport => dep.seaport_bid_decoder,
+            VenueKind::Gateway => dep.gateway_intent_decoder,
+            VenueKind::Rules => None,
+        }
+    }
+}
+
+impl VenueKind {
     /// The deployments key of this kind's decoder.
     pub fn deployments_key(self) -> &'static str {
         match self {
@@ -581,14 +609,7 @@ impl VenueEntry {
 
     /// The decoder the deployments file names for this kind of venue, if any.
     pub fn listed(&self, dep: &Deployments) -> Option<Address> {
-        match self.kind {
-            VenueKind::Cowswap => dep.cow_swap_decoder,
-            VenueKind::OneInch => dep.one_inch_limit_order_decoder,
-            VenueKind::Uniswap => dep.swap_router02_decoder,
-            VenueKind::Seaport => dep.seaport_bid_decoder,
-            VenueKind::Gateway => dep.gateway_intent_decoder,
-            VenueKind::Rules => None,
-        }
+        self.kind.listed(dep)
     }
 
     /// The routes of a Gateway venue, as the decoder's config names them.
@@ -1646,6 +1667,37 @@ pub fn open_yubikey(
         });
     }
     Ok(signer)
+}
+
+#[cfg(test)]
+mod deployments_tests {
+    use super::*;
+
+    /// Every venue decoder a deployments file names is among the ones a
+    /// removed mandate's allowances are looked for at (AK8-02): a key of the
+    /// file ending in `Decoder`, set to an address of its own, comes back
+    /// from `venue_decoders`. A kind added with a key of the file and
+    /// without its arm in `VenueKind::listed`, or left out of `ALL`, fails
+    /// here.
+    #[test]
+    fn every_decoder_the_deployments_file_names_is_walked() {
+        let text = include_str!("../../../../contracts/deployments/84532.json");
+        let mut v: serde_json::Value = serde_json::from_str(text).unwrap();
+        let keys: Vec<String> = v.as_object().unwrap().keys().filter(|k| k.ends_with("Decoder")).cloned().collect();
+        assert!(keys.len() >= 5, "{keys:?}");
+        let mut named = Vec::new();
+        for (i, k) in keys.iter().enumerate() {
+            let a = Address::from_slice(&[&[0xd0u8; 19][..], &[0x10 + i as u8]].concat());
+            v[k] = serde_json::json!(a.to_string());
+            named.push(a);
+        }
+        let dep: Deployments = serde_json::from_value(v).unwrap();
+        let walked = dep.venue_decoders();
+        for (k, a) in keys.iter().zip(&named) {
+            assert!(walked.contains(a), "{k} is not walked: {walked:?}");
+        }
+        assert_eq!(walked.len(), named.len(), "{walked:?}");
+    }
 }
 
 #[cfg(test)]
