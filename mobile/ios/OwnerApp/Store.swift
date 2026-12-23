@@ -9,6 +9,16 @@ struct Pin: Codable {
     let label: String
 }
 
+/// A mandate this phone signed: what a rotation is compared with (#514, item 2).
+struct Mandate: Codable {
+    let policy: String
+    let permissionId: String
+    /// The installation number the laptop expected: a hint, never a fact.
+    let epoch: UInt32?
+    /// The permission's data as the operation installed it.
+    let data: Data
+}
+
 struct Enrollment: Codable, Identifiable {
     let label: String
     let chainId: UInt64
@@ -23,6 +33,8 @@ struct Enrollment: Codable, Identifiable {
     /// `x ‖ y`.
     let publicKey: Data
     let keyHandle: Data
+    /// In signing order, deleted with the enrollment; none in a file from before the app kept them.
+    var mandates: [Mandate]?
 
     var id: String { Enrollment.id(chainId, account) }
     static func id(_ chainId: UInt64, _ account: String) -> String { "\(chainId)-\(account.lowercased())" }

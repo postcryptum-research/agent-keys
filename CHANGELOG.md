@@ -219,7 +219,10 @@ next release is prepared, from
   The core returns a record of each mandate signed (`mandate_record`) and
   takes the app's records with every request (`open_request`); the
   request's `laptop.epoch` hint keys the record. Core 0.4.0, a binding
-  change: the apps pass the records they hold, none until they keep them.
+  change. The apps keep the records with the enrollment, from the moment the
+  owner signs. `agent-signer` gives the hint, and prints the same section
+  before the QR, compared with the mandate as the transaction that installed
+  it carried it; `permission show` gives the installation's number.
 - `owner app`, `agent-signer`: the owner app's release id is
   `io.postcryptum.agentkeys.owner` (the owner's decision,
   `docs/APP_ATTEST_ORG.md` §8). An Android release build and an iOS Release

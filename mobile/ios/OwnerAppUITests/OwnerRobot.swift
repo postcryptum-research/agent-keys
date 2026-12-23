@@ -1,5 +1,5 @@
 // The owner's hands for the simulator run (README.md, run-simulator.sh): agent-signer's phone
-// test drives an enrollment, the proof that the phone holds the new key, and two signatures
+// test drives an enrollment, the proof that the phone holds the new key, and three signatures
 // into the app and checks what comes back, and this taps what a person would. It keeps each screen it saw, and checks what only the screen
 // can show (design §6.6): every row owner-core produced is on the review, Sign is not offered
 // before the end of the review is on screen, and a review with bold effects asks a second time.
@@ -28,9 +28,11 @@ final class OwnerRobot: XCTestCase {
                 awaited = nil
                 signatures += 1
                 keep("after signature \(signatures)")
-                // the run's two signatures are with the laptop: a permission install, then the change of the root key
-                if signatures == 2 {
+                // the run's three signatures are with the laptop: a permission install, a rotation to the same
+                // mandate, which the app's own record of the first shows to loosen nothing, then the change of the root key
+                if signatures == 3 {
                     XCTAssertEqual(secondConfirmations, 1, "exactly the change of the root key asks a second time")
+                    XCTAssertTrue(appLog().contains { $0.contains("## Against the mandate it replaces") && $0.contains("Nothing loosens") }, "the rotation was not compared with the app's record")
                     XCTAssertEqual(proofs, 1, "the handover to this phone waits for the phone to show the key, once")
                     try deleteTheEnrollment(app)
                     return
@@ -75,7 +77,7 @@ final class OwnerRobot: XCTestCase {
                 reviewing = true
                 keep("review \(signatures + 1) as it opens")
                 emphasised = try everyRowIsOnTheReview(app)
-                // both reviews of this run are longer than the screen
+                // every review of this run is longer than the screen
                 XCTAssertFalse(lastRow.isHittable, "the reviews of this run were expected to need scrolling")
                 XCTAssertFalse(sign.isEnabled, "Sign was offered as the review opened, before its end was on screen")
             }
@@ -91,7 +93,7 @@ final class OwnerRobot: XCTestCase {
                 app.swipeUp()
             }
         }
-        XCTFail("\(signatures) of 2 signatures confirmed by the laptop within \(Int(seconds)) seconds")
+        XCTFail("\(signatures) of 3 signatures confirmed by the laptop within \(Int(seconds)) seconds")
     }
 
     /// The app logs each review as owner-core's text, where "! " marks an emphasised row; the

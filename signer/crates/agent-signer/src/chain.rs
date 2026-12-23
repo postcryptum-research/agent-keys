@@ -1352,6 +1352,7 @@ impl Session {
         op: &IEntryPoint::PackedUserOperation,
         user_op_hash: B256,
         sign_as: SignAs,
+        beside: &BesideRequest,
     ) -> Result<hw_signer::Signature> {
         if !signer.needs_request() {
             // a chip: the hash alone, exactly as before the phone existed
@@ -1370,7 +1371,7 @@ impl Session {
             SignAs::Recovery => "recovery: take root",
             SignAs::RecoveryAsRoot => "owner operation (recovery key as root)",
         };
-        let request = owner_core::request::SignRequest::new(
+        let mut request = owner_core::request::SignRequest::new(
             &packed,
             self.dep.entry_point,
             self.dep.chain_id,
@@ -1380,12 +1381,68 @@ impl Session {
             Some(env!("CARGO_PKG_VERSION").to_string()),
         )
         // a mandate holds only the hash of each venue's config: the phone needs the config
-        .with_venue_configs(self.cfg.venue_configs().unwrap_or_default())
-        .to_bytes();
-        self.preview_review(&request);
+        .with_venue_configs(self.cfg.venue_configs().unwrap_or_default());
+        if let Some(epoch) = beside.epoch {
+            request = request.with_epoch(epoch);
+        }
+        let request = request.to_bytes();
+        self.preview_review(&request, beside);
         debug_assert_eq!(owner_core::user_op::user_op_hash(&packed, self.dep.entry_point, self.dep.chain_id), user_op_hash);
         let ctx = hw_signer::UserOpContext { user_op_hash: user_op_hash.0, request: Some(&request) };
         Ok(signer.sign_user_op(&ctx)?)
+    }
+
+    /// What an operation that installs a mandate brings the phone, and the
+    /// print of its review here (#514, item 2), read from the chain:
+    ///
+    /// - the installation number the mandate will get on its policy: the
+    ///   policy counts an id's uninstalls, one of which this operation may
+    ///   hold;
+    /// - the mandates it ends, each as the transaction that installed it
+    ///   carried it. Not rebuilt from `--old-config`: a config edited since
+    ///   describes terms that never were. One that cannot be read leaves the
+    ///   section uncompared here, with the reason; the phone reads its own
+    ///   records and nothing of these.
+    async fn beside_request(&self, op: &IEntryPoint::PackedUserOperation) -> Result<BesideRequest> {
+        let calls = self.self_calls(&op.initCode, &op.callData);
+        let Some((new, data)) = permission_installs(&calls).pop() else { return Ok(BesideRequest::default()) };
+        let ended: Vec<PermissionId> = calls
+            .iter()
+            .filter_map(|call| IKernel::uninstallValidationCall::abi_decode(call).ok())
+            .filter_map(|c| permission_of(c.vId))
+            .collect();
+        let mut beside = BesideRequest::default();
+        // (validUntil, epoch); zero on a policy that never held the id
+        let configs = |policy: Address, id: PermissionId| async move {
+            let raw = self.provider.call(self.configs_request(policy, B256::right_padding_from(id.as_slice()))).await?;
+            let word = |i: usize| raw.chunks_exact(32).nth(i).map(U256::from_be_slice).unwrap_or_default();
+            Ok::<_, anyhow::Error>((!word(0).is_zero(), u32::try_from(word(1)).context("the policy's count of the id's uninstalls")?))
+        };
+        if let Some(policy) = first_module(&data) {
+            let (installed, epoch) = configs(policy, new).await?;
+            let ends_here = u32::from(installed && ended.contains(&new));
+            beside.epoch = Some(epoch.checked_add(ends_here).context("the policy's count of the id's uninstalls is at its largest")?);
+        }
+        for old in ended {
+            let read = async {
+                let (policy, hash, block, _) = self.find_install(old, None).await?.with_context(|| format!("{old} is not installed"))?;
+                let permission_data = self.installed_data(old, hash, block).await?;
+                let (_, epoch) = configs(policy, old).await?;
+                Ok::<_, anyhow::Error>(owner_core::review::MandateRecord {
+                    chain_id: self.dep.chain_id,
+                    account: self.account,
+                    policy,
+                    permission_id: B256::right_padding_from(old.as_slice()),
+                    epoch: Some(epoch),
+                    permission_data,
+                })
+            };
+            match read.await {
+                Ok(record) => beside.ended.push(record),
+                Err(why) => beside.unread.push(format!("{old}: {why:#}")),
+            }
+        }
+        Ok(beside)
     }
 
     pub(crate) fn packed(op: &IEntryPoint::PackedUserOperation) -> owner_core::user_op::PackedUserOp {
@@ -1882,6 +1939,8 @@ impl Session {
             let word = |i: usize| raw.chunks_exact(32).nth(i).map(U256::from_be_slice).unwrap_or_default();
             let (until, max, budget, spent, after) = (word(0), word(2), word(3), word(4), word(5));
             let p = &self.cfg.policy;
+            // the number a rotation's review names the mandate by (#514, item 2)
+            writeln!(out, "      installation    {} of this id on this policy", word(1))?;
             writeln!(out, "{}validUntil      chain {until} / config {}", mark(&mut differ, until == U256::from(p.valid_until)), p.valid_until)?;
             writeln!(out, "{}validAfter      chain {after} / config {}", mark(&mut differ, after == U256::from(p.valid_after)), p.valid_after)?;
             // the native amounts are in wei, and say so (#405)
@@ -2247,7 +2306,16 @@ impl Session {
     /// show --installed` lists and `permission review` holds the agent's
     /// operations to.
     pub async fn installed_terms(&self, from_block: Option<u64>) -> Result<Option<Installed>> {
-        let id = self.cfg.permission_id()?;
+        let Some((policy, hash, block, scanned)) = self.find_install(self.cfg.permission_id()?, from_block).await? else {
+            return Ok(None);
+        };
+        Ok(Some(self.read_install(policy, hash, block, scanned).await?))
+    }
+
+    /// Where the permission `id` was last installed: its policy, the
+    /// transaction, that transaction's block, and the blocks whose logs were
+    /// read for it; `None` when it is not installed.
+    async fn find_install(&self, id: PermissionId, from_block: Option<u64>) -> Result<Option<(Address, B256, u64, (u64, u64))>> {
         let id32 = B256::right_padding_from(id.as_slice());
         let pc = IKernel::new(self.account, self.provider.clone()).permissionConfig(id).call().await?;
         let policy = match pc.policyData.as_slice() {
@@ -2277,7 +2345,7 @@ impl Session {
                 }
             );
         };
-        Ok(Some(self.read_install(policy, hash, block, (start, end)).await?))
+        Ok(Some((policy, hash, block, (start, end))))
     }
 
     /// The last install of the permission `id32` on `policy` for this account
@@ -2301,63 +2369,58 @@ impl Session {
             .and_then(|l| Some((l.transaction_hash?, l.block_number?))))
     }
 
-    /// The mandate the config's permission was installed with on `policy` by
-    /// the transaction `hash` of the block `block`, read from that
-    /// transaction; `scanned` are the blocks whose logs gave the install.
-    pub(crate) async fn read_install(&self, policy: Address, hash: B256, block: u64, scanned: (u64, u64)) -> Result<Installed> {
-        use crate::abi::IFactoryStaker;
+    /// The account's calls of itself in an operation: the self-calls of its
+    /// `execute` (or its call itself), and those of the account's creation,
+    /// which Kernel's `initialize` runs from `initConfig`.
+    fn self_calls(&self, init_code: &[u8], call_data: &Bytes) -> Vec<Bytes> {
+        let mut calls = match kernel::decode_execute(call_data) {
+            Some(batch) => batch.into_iter().filter(|c| c.0 == self.account).map(|c| c.2).collect(),
+            None => vec![call_data.clone()],
+        };
+        calls.extend(creation_calls(init_code.get(20..).unwrap_or_default()));
+        calls
+    }
+
+    /// The permission data `id` was installed with by the transaction `hash`
+    /// of the block `block`, every policy entry and the signer entry, as
+    /// `installValidations` carried it.
+    async fn installed_data(&self, id: PermissionId, hash: B256, block: u64) -> Result<Bytes> {
         use alloy::consensus::Transaction as _;
-        use alloy::sol_types::SolValue as _;
-        use owner_core::review::{mandate_terms, MandatePlace};
-        let id = self.cfg.permission_id()?;
         let tx = self
             .provider
             .get_transaction_by_hash(hash)
             .await?
             .with_context(|| format!("the RPC has the event of the permission's install and not its transaction {hash}"))?;
-
-        // The account's own calls in that transaction: the self-calls of an operation's `execute`
-        // (or the operation's call itself), and those of the account's creation, which Kernel's
-        // `initialize` runs from `initConfig` (an operation's `initCode`, or `account create`'s
-        // plain call of the factory or of the staked factory).
-        let creation = |code: &[u8]| -> Vec<Bytes> {
-            IKernelFactory::createAccountCall::abi_decode(code)
-                .map(|c| c.data)
-                .or_else(|_| IFactoryStaker::deployWithFactoryCall::abi_decode(code).map(|c| c.createData))
-                .ok()
-                .and_then(|data| IKernel::initializeCall::abi_decode(&data).ok())
-                .map(|init| init.initConfig)
-                .unwrap_or_default()
-        };
-        let mut calls: Vec<Bytes> = Vec::new();
-        if tx.to() == Some(self.dep.entry_point) {
-            let ops = handed_operations(tx.to(), tx.input(), self.dep.entry_point);
-            for op in ops.iter().filter(|op| op.sender == self.account) {
-                match kernel::decode_execute(&op.callData) {
-                    Some(batch) => calls.extend(batch.into_iter().filter(|c| c.0 == self.account).map(|c| c.2)),
-                    None => calls.push(op.callData.clone()),
-                }
-                calls.extend(creation(op.initCode.get(20..).unwrap_or_default()));
-            }
+        // an operation's own calls, or the account's creation by a plain call of the factory or of
+        // the staked factory (`account create`)
+        let calls: Vec<Bytes> = if tx.to() == Some(self.dep.entry_point) {
+            handed_operations(tx.to(), tx.input(), self.dep.entry_point)
+                .iter()
+                .filter(|op| op.sender == self.account)
+                .flat_map(|op| self.self_calls(&op.initCode, &op.callData))
+                .collect()
         } else {
-            calls.extend(creation(tx.input()));
-        }
-        let found_in = format!("the permission {id} was last installed by the transaction {hash} (block {block})");
-        let vid = kernel::permission_vid(id);
-        let data = calls
-            .iter()
-            .filter_map(|call| IKernel::installValidationsCall::abi_decode(call).ok())
-            .flat_map(|install| install.vIds.into_iter().zip(install.validationData))
-            .filter(|(v, _)| *v == vid)
-            .map(|(_, data)| data)
-            .last();
-        let Some(data) = data else {
-            bail!(
-                "{found_in}, which is neither an operation of the account through the EntryPoint {} nor the account's creation by \
-                 the factory: its entries cannot be read from it, and nothing is listed",
-                self.dep.entry_point
-            );
+            creation_calls(tx.input())
         };
+        permission_installs(&calls).into_iter().filter(|(of, _)| *of == id).map(|(_, data)| data).next_back().with_context(|| {
+            format!(
+                "the permission {id} was last installed by the transaction {hash} (block {block}), which is neither an operation of \
+                 the account through the EntryPoint {} nor the account's creation by the factory: its entries cannot be read from \
+                 it, and nothing is listed",
+                self.dep.entry_point
+            )
+        })
+    }
+
+    /// The mandate the config's permission was installed with on `policy` by
+    /// the transaction `hash` of the block `block`, read from that
+    /// transaction; `scanned` are the blocks whose logs gave the install.
+    pub(crate) async fn read_install(&self, policy: Address, hash: B256, block: u64, scanned: (u64, u64)) -> Result<Installed> {
+        use alloy::sol_types::SolValue as _;
+        use owner_core::review::{mandate_terms, MandatePlace};
+        let id = self.cfg.permission_id()?;
+        let data = self.installed_data(id, hash, block).await?;
+        let found_in = format!("the permission {id} was last installed by the transaction {hash} (block {block})");
         // Kernel's permission data: `flag(2) ‖ module(20) ‖ initData` for each module, the policy's among them
         let entries = Vec::<Bytes>::abi_decode(&data).unwrap_or_default();
         let Some(init) = entries.iter().find(|e| e.get(2..22) == Some(policy.as_slice())).and_then(|e| e.get(22..)) else {
@@ -2955,15 +3018,29 @@ impl Session {
     /// §6, §6.7), printed on the laptop before the QR. The owner compares
     /// screens, and a refusal is known before the phone is asked. The pins
     /// are the ones `key create --phone` sends for this deployment; the
-    /// phone's own enrollment may hold older ones.
-    fn preview_review(&self, request: &[u8]) {
-        use owner_core::review::{open_request_with_build_facts, EnrolledAccount, Verdict};
+    /// phone's own enrollment may hold older ones. A rotation is compared
+    /// here with the mandate as the chain holds it (`beside.ended`), on the
+    /// phone with the phone's own record.
+    fn preview_review(&self, request: &[u8], beside: &BesideRequest) {
+        use owner_core::review::{open_request_with_records, EnrolledAccount, Verdict};
         let d = &self.dep;
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|t| t.as_secs()).unwrap_or(0);
         let mut enrolled = EnrolledAccount::new(d.chain_id, d.entry_point, self.account);
         enrolled.pins = crate::phone::laptop_pins(d);
-        let review = open_request_with_build_facts(request, &owner_core::request::commitment(request), now, &[enrolled]);
+        let review = open_request_with_records(request, &owner_core::request::commitment(request), now, &[enrolled], &beside.ended);
         eprintln!("\nwhat the phone will show (owner-core {}; pins as this config would send them now):\n{}", owner_core::version(), review.text());
+        if !beside.ended.is_empty() {
+            eprintln!(
+                "the mandate it replaces is read here from the transaction that installed it; the phone compares with its own record of \
+                 what it signed, and says so where it has none"
+            );
+        }
+        for why in &beside.unread {
+            eprintln!(
+                "the mandate it replaces could not be read here, so it is not compared above; the phone compares with its own record. \
+                 The reason, as `permission show --installed` gives it: {why}"
+            );
+        }
         if !owner_core::facts::chains().contains(&d.chain_id) {
             eprintln!(
                 "owner-core has no facts for chain {}: the phone names nothing there and refuses what it cannot classify",
@@ -4054,7 +4131,8 @@ impl Session {
             );
         }
         let mut user_op_hash = self.user_op_hash_checked(&ep, &op).await?;
-        op.signature = frame(&self.sign_op(signer.as_ref(), &op, user_op_hash, sign_as)?, Some(user_op_hash))?;
+        let beside = if signer.needs_request() { self.beside_request(&op).await? } else { BesideRequest::default() };
+        op.signature = frame(&self.sign_op(signer.as_ref(), &op, user_op_hash, sign_as, &beside)?, Some(user_op_hash))?;
         eprintln!(
             "path:           {}",
             match sign_as {
@@ -4114,7 +4192,7 @@ impl Session {
                             eprintln!("the owner will see a second QR: the same operation with the higher fee, a new userOpHash");
                         }
                         user_op_hash = self.user_op_hash_checked(&ep, &op).await?;
-                        op.signature = frame(&self.sign_op(signer.as_ref(), &op, user_op_hash, sign_as)?, Some(user_op_hash))?;
+                        op.signature = frame(&self.sign_op(signer.as_ref(), &op, user_op_hash, sign_as, &beside)?, Some(user_op_hash))?;
                         eprintln!("userOpHash:     {user_op_hash}");
                         bundler.send(&op, user_op_hash).await?
                     }
@@ -4299,6 +4377,53 @@ impl std::fmt::Display for MayBeIncluded {
             self.user_op_hash, self.nonce, self.nonce
         )
     }
+}
+
+/// What goes beside an operation on its way to a phone, where it installs a
+/// mandate ([`Session::beside_request`]).
+#[derive(Default)]
+struct BesideRequest {
+    /// The installation number the mandate will get: a hint the phone files
+    /// its record under.
+    epoch: Option<u32>,
+    /// The mandates the operation ends, as installed: for the print here.
+    ended: Vec<owner_core::review::MandateRecord>,
+    /// Those that could not be read, each with the reason.
+    unread: Vec<String>,
+}
+
+/// The calls Kernel's `initialize` runs from `initConfig`, of an account's
+/// creation by a call of the factory or of the staked factory.
+fn creation_calls(code: &[u8]) -> Vec<Bytes> {
+    IKernelFactory::createAccountCall::abi_decode(code)
+        .map(|c| c.data)
+        .or_else(|_| crate::abi::IFactoryStaker::deployWithFactoryCall::abi_decode(code).map(|c| c.createData))
+        .ok()
+        .and_then(|data| IKernel::initializeCall::abi_decode(&data).ok())
+        .map(|init| init.initConfig)
+        .unwrap_or_default()
+}
+
+/// The permission a Kernel validation id names, if it names one.
+fn permission_of(vid: alloy::primitives::FixedBytes<21>) -> Option<PermissionId> {
+    let id = PermissionId::from_slice(&vid[1..5]);
+    (kernel::permission_vid(id) == vid).then_some(id)
+}
+
+/// The permissions these calls install, in order, each with its data.
+fn permission_installs(calls: &[Bytes]) -> Vec<(PermissionId, Bytes)> {
+    calls
+        .iter()
+        .filter_map(|call| IKernel::installValidationsCall::abi_decode(call).ok())
+        .flat_map(|install| install.vIds.into_iter().zip(install.validationData))
+        .filter_map(|(vid, data)| Some((permission_of(vid)?, data)))
+        .collect()
+}
+
+/// The module of the first entry of a permission's data, its policy.
+fn first_module(data: &[u8]) -> Option<Address> {
+    use alloy::sol_types::SolValue as _;
+    Vec::<Bytes>::abi_decode(data).ok()?.first()?.get(2..22).map(Address::from_slice)
 }
 
 /// The mandate a permission was last installed with, and where: the

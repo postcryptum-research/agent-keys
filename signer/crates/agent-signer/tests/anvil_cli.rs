@@ -1511,6 +1511,24 @@ fn phone_simulator(qr_file: std::path::PathBuf, key: Key, mode: &'static str) ->
 
 /// `delay` holds the answer back, so another "phone" can post first.
 fn phone_simulator_after(qr_file: std::path::PathBuf, key: Key, mode: &'static str, delay: Duration) -> std::thread::JoinHandle<bool> {
+    phone_simulator_keeping(qr_file, key, mode, delay, Default::default())
+}
+
+/// What the simulated phone keeps between its sessions, as the apps do (#514, item 2): the
+/// records of the mandates it signed, in signing order, and here the last review it showed.
+#[derive(Default)]
+struct PhoneStore {
+    records: Vec<owner_core::review::MandateRecord>,
+    shown: String,
+}
+
+fn phone_simulator_keeping(
+    qr_file: std::path::PathBuf,
+    key: Key,
+    mode: &'static str,
+    delay: Duration,
+    store: Arc<std::sync::Mutex<PhoneStore>>,
+) -> std::thread::JoinHandle<bool> {
     use owner_core::enroll::{EnrollRequest, EnrollResponse};
     use owner_core::request::{answer_mac, commitment, verify_confirmation_mac, AppInfo, QrPayload, SignRequest, SignResponse, MAC_HEADER};
     let (mode, with_mac) = match mode.strip_suffix("-nomac") {
@@ -1588,7 +1606,9 @@ fn phone_simulator_after(qr_file: std::path::PathBuf, key: Key, mode: &'static s
         // the phone's own review, with the facts its build embeds (design §6, §6.7): it signs
         // the hash that review recomputed, or answers with the review's refusal
         let me = owner_core::review::EnrolledAccount::new(req.chain_id().unwrap(), req.entry_point, req.user_op.sender);
-        let review = owner_core::review::open_request_with_build_facts(&bytes, &qr.commitment, now, &[me]);
+        let mut store = store.lock().unwrap();
+        let review = owner_core::review::open_request_with_records(&bytes, &qr.commitment, now, &[me], &store.records);
+        store.shown = review.text();
         if let owner_core::review::Verdict::Refuse(why) = &review.verdict {
             let resp = SignResponse::refused(&qr.commitment, "core", Some(why.clone()), app);
             return post(resp.to_bytes());
@@ -1605,7 +1625,10 @@ fn phone_simulator_after(qr_file: std::path::PathBuf, key: Key, mode: &'static s
             hw_signer::Signature { r: r.into(), s: s.into() }
         };
         let resp = match mode {
-            "sign" => SignResponse::signed(&qr.commitment, hash, &sign(&hash), &pk, app),
+            "sign" => {
+                store.records.extend(review.mandate_record.clone());
+                SignResponse::signed(&qr.commitment, hash, &sign(&hash), &pk, app)
+            }
             "wrong-hash" => SignResponse::signed(&qr.commitment, hash, &sign(&B256::repeat_byte(0x42)), &pk, app),
             "refuse" => SignResponse::refused(&qr.commitment, "user", Some("declined on the phone".into()), app),
             other => panic!("mode {other}"),
@@ -1872,6 +1895,97 @@ fn phone_owner_signs_a_root_operation() {
     let before = chain.counter();
     chain.ok(&["demo", "--agent", &cfg2]);
     assert_eq!(chain.counter(), before + U256::from(1), "the agent runs under the permission the phone installed");
+}
+
+/// #514, item 2: a rotation signed on a phone is compared with the mandate it replaces, on the
+/// phone from the phone's own records, filed under the installation number the laptop gave, and
+/// here, before the QR, from the transaction that installed that mandate.
+#[test]
+fn a_rotation_is_compared_with_the_mandate_it_replaces() {
+    let chain = chain_or_skip!("rotation-compared");
+    let (phone, agent, other) = (key(7), key(2), key(3));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let with_phone = |name: &str, cfg: &Cfg, budget: Option<&str>| {
+        let path = chain.config(name, cfg);
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        v["owner"] = phone_spec("sim-phone", &phone);
+        if let Some(budget) = budget {
+            v["policy"]["budget"] = json!(budget);
+        }
+        std::fs::write(&path, v.to_string()).unwrap();
+        path
+    };
+    let first = Cfg { agent: &agent, ..base_cfg(&phone, &agent, &counter, until) };
+    let account = chain.deploy(&with_phone("agent.json", &first, None)); // the agent's own first operation
+    let first = Cfg { account: Some(account.clone()), ..first };
+    let pinned = with_phone("pinned.json", &first, None);
+    let qr_file = chain.dir.join("phone.qr");
+    let session = ["--listen", "127.0.0.1:0", "--phone-qr-file", qr_file.to_str().unwrap(), "--phone-timeout", "60"];
+    let store: Arc<std::sync::Mutex<PhoneStore>> = Default::default();
+    // one rotation signed on the phone: what the laptop printed, and the section as each of the two showed it
+    const TITLE: &str = "Against the mandate it replaces";
+    let section = |text: &str| -> Vec<String> {
+        text.lines().skip_while(|l| !l.contains(TITLE)).take_while(|l| !l.trim().is_empty()).map(|l| l.trim().to_string()).collect()
+    };
+    let rotate = |url: Option<&str>, cfg: &str, old: &str, more: &[&str]| {
+        let _ = std::fs::remove_file(&qr_file);
+        let sim = phone_simulator_keeping(qr_file.clone(), key(7), "sign", Duration::ZERO, store.clone());
+        let args = [&["permission", "rotate", "--agent", cfg, "--old-id", old], &session[..], more].concat();
+        let out = match url {
+            Some(url) => chain.output_through(url, &args),
+            None => chain.cli(&args),
+        };
+        let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(out.status.success(), "{said}");
+        sim.join().unwrap();
+        let on_phone = section(&store.lock().unwrap().shown);
+        (section(&said), on_phone, said)
+    };
+    let recorded = || store.lock().unwrap().records.last().unwrap().epoch;
+
+    // the first mandate was installed by the agent's own operation: this phone has no record of it and
+    // says so; the laptop reads it from the chain, and says whose record the phone compares with
+    let (here, phone_says, said) = rotate(None, &pinned, "0x74657331", &[]);
+    assert!(phone_says.iter().any(|l| l.contains("Not one this phone signed")), "{phone_says:?}");
+    assert!(here.iter().any(|l| l.contains("Nothing loosens")) && !here.iter().any(|l| l.contains("Not one this phone signed")), "{said}");
+    assert!(said.contains("the phone compares with its own record of what it signed"), "{said}");
+    // in place: the uninstall in the same operation makes it the id's second installation
+    assert_eq!(recorded(), Some(1));
+    let shown = chain.ok(&["permission", "show", "--agent", &pinned]);
+    assert!(shown.contains("installation    1 of this id on this policy"), "{shown}");
+
+    // the same mandate again: found under the number the laptop gave, and nothing loosens on either side
+    let (here, phone_says, said) = rotate(None, &pinned, "0x74657331", &[]);
+    assert_eq!(here, phone_says, "{said}");
+    assert!(here.iter().any(|l| l.contains("Nothing loosens")) && !here.iter().any(|l| l.contains("differs")), "{said}");
+    assert_eq!(recorded(), Some(2));
+
+    // another agent key and a budget raised, under a new id: both named, the same on both sides
+    let wide = Cfg { agent: &other, permission: "0x77696465", ..first };
+    let wide_path = with_phone("wide.json", &wide, Some("2000000000000000000"));
+    let (here, phone_says, said) = rotate(None, &wide_path, "0x74657331", &[]);
+    assert_eq!(here, phone_says, "{said}");
+    assert!(here.iter().any(|l| l.contains(&fingerprint_of(&other))) && here.iter().any(|l| l.contains("Budget raised: from 1 to 2 ETH")), "{said}");
+    assert!(!here.iter().any(|l| l.contains("Nothing loosens")), "{said}");
+    assert_eq!(recorded(), Some(0), "a new id's first installation");
+
+    // a node that no longer serves the install's transaction: not compared here, with the reason, and
+    // the phone, which needs nothing of the laptop, compares all the same
+    let forgets = node_with(&chain, |request| (request["method"] == "eth_getTransactionByHash").then(|| json!({"result": null})));
+    let (_, phone_says, said) = rotate(Some(&forgets), &wide_path, "0x77696465", &[]);
+    assert!(said.contains("could not be read here, so it is not compared above") && said.contains("0x77696465: the RPC has the event"), "{said}");
+    assert!(phone_says.iter().any(|l| l.contains("Nothing loosens")), "{phone_says:?}");
+    assert_eq!(recorded(), Some(1));
+
+    // an operation that ends nothing has no such section, and its mandate is recorded all the same
+    let _ = std::fs::remove_file(&qr_file);
+    let sim = phone_simulator_keeping(qr_file.clone(), key(7), "sign", Duration::ZERO, store.clone());
+    let added = with_phone("added.json", &Cfg { permission: "0x61646431", ..wide }, None);
+    let said = chain.ok(&[&["permission", "add", "--agent", &added], &session[..]].concat());
+    sim.join().unwrap();
+    assert!(!said.contains(TITLE), "{said}");
+    assert_eq!((recorded(), store.lock().unwrap().records.len()), (Some(0), 5));
 }
 
 /// Design §2.1 and §9.4: enrollment on the (simulated) phone, the handover
@@ -2227,8 +2341,9 @@ fn a_replaced_confirmation_does_not_cost_the_account() {
 /// On the phone: "4. Enroll" for the first QR; the second asks the phone to
 /// show that it holds the new key before root goes to it (`--to-phone`); the
 /// third is "3. Scan and sign" (a new agent permission, whose mandate the
-/// phone shows). The app needs the
-/// test chain's facts: `OWNER_CORE_FEATURES=ffi,test-chains ./build-core.sh`.
+/// phone shows), and the fourth the same for a rotation of that permission onto
+/// itself, which the phone compares with the mandate it signed in the third.
+/// The app needs the test chain's facts: `OWNER_CORE_FEATURES=ffi,test-chains ./build-core.sh`.
 /// The enrollment verifies the phone's key attestation against Google's roots;
 /// `TPMSIGN_ANDROID_APP_DIGEST=<sha256>` names the certificate your own build
 /// of the app is signed with (the CLI prints the digest it saw when it refuses).
@@ -2375,6 +2490,14 @@ fn phone_owner_real_device() {
     chain.ok(&["demo", "--agent", &cfg2]);
     assert_eq!(chain.counter(), before + U256::from(1), "the agent acts under the mandate the phone signed");
     chain.ok(&["demo", "--agent", phone_cfg]);
+
+    // #514, item 2: the same mandate once more. The phone kept its record of the one it signed
+    // above: the review compares the two, finds nothing that loosens, and Sign asks once
+    eprintln!(
+        "\nNow a rotation of that permission onto itself: scan the QR below. \"Against the mandate it replaces\" says that\nnothing loosens, compared with what this phone signed before, and Sign does not ask a second time.\n"
+    );
+    let status = run(&["permission", "rotate", "--agent", &cfg2, "--old-id", "0x74657332"]);
+    assert!(status.success(), "the phone-signed rotation failed");
 
     // 4. on request: the phone hands root on, here back to the software key
     if std::env::var_os("TPMSIGN_PHONE_HANDOVER_BACK").is_some() {

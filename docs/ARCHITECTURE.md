@@ -183,10 +183,9 @@ is trusted.
    that asks the second confirmation, another agent key, another
    installation than the one carried and a dropped carry among them
    ([`MOBILE_OWNER_DESIGN.md`](MOBILE_OWNER_DESIGN.md#63-decoding-the-calldata),
-   `mobile/owner-core/tests/rotation.rs`). **Not yet on a phone:** the
-   comparison is in the core; the apps' store of the record and the CLI's
-   print of the same section are the remaining parts of
-   [#514](https://github.com/postcryptum-research/agent-keys/issues/514).
+   `mobile/owner-core/tests/rotation.rs`). The CLI prints the same section
+   before the QR, compared with the mandate as the chain holds it. An owner
+   key on a chip has no screen and gets no comparison.
 4. **Enforceability: enforced on chain, on every operation, fail-closed.**
    The policy runs in the EntryPoint's validation of every operation of the
    agent's key, reads the account's own storage only and no clock but the

@@ -78,7 +78,7 @@ class MainActivity : AppCompatActivity() {
         const val ALIAS = "tpmsign-p0-owner"
         /** One key per enrolled account (§5.1): alias by chain and account. */
         fun aliasFor(chainId: String, account: String) = "tpmsign-owner-$chainId-${account.lowercase()}"
-        const val APP_VERSION = "0.4.22"
+        const val APP_VERSION = "0.4.24"
         /** Added to a failed request to the laptop's session, a plain HTTP request on the local network. */
         const val UNREACHABLE = "\n\nThe phone could not reach the laptop's session. Both must be on the same local network; a VPN on the phone can stand in the way."
         const val PREFS = "enrollments"
@@ -322,15 +322,14 @@ class MainActivity : AppCompatActivity() {
     /** P2: owner-core parses the request once; the screen, the verdict and the digest come from that parse (§6.1). */
     private fun reviewAndSign(bytes: ByteArray, commitment: String, url: String) {
         val now = System.currentTimeMillis() / 1000
-        val enrolled = prefs().all.mapNotNull { (_, v) ->
-            val e = JSONObject(v.toString())
-            if (!isConfirmed(v.toString())) null else FfiEnrolledAccount(
+        val confirmed = prefs().all.values.map { it.toString() }.filter { isConfirmed(it) }.map { JSONObject(it) }
+        val enrolled = confirmed.map { e ->
+            FfiEnrolledAccount(
                 chainId = e.getString("chainId").toULong(), entryPoint = e.getString("entryPoint"), account = e.getString("account"),
                 validator = null, gasCapWei = defaultGasCapWeiFor(e.getString("chainId").toULong()), expertMode = false, pins = pinsOf(e)
             )
         }
-        // the records of the mandates this phone signed (#514, item 2): none until the app keeps them
-        val review = openRequest(bytes, commitment, now.toULong(), enrolled, emptyList())
+        val review = openRequest(bytes, commitment, now.toULong(), enrolled, confirmed.flatMap { mandatesOf(it) })
         val text = review.text()
         val app = FfiApp(platform = "android", version = APP_VERSION)
         val verdict = review.verdict()
@@ -407,6 +406,33 @@ class MainActivity : AppCompatActivity() {
         return (0 until pins.length()).map { pins.getJSONObject(it).let { p -> FfiPin(p.getString("address"), p.getString("label")) } }
     }
 
+    /**
+     * The mandates this phone signed for an enrollment, in signing order: what a rotation is
+     * compared with (#514, item 2). In the enrollment's own record, so they are deleted with it.
+     */
+    private fun mandatesOf(record: JSONObject): List<FfiMandateRecord> {
+        val kept = record.optJSONArray("mandates") ?: return emptyList()
+        return (0 until kept.length()).map { kept.getJSONObject(it) }.map { m ->
+            FfiMandateRecord(
+                chainId = record.getString("chainId").toULong(), account = record.getString("account"), policy = m.getString("policy"),
+                permissionId = m.getString("permissionId"), epoch = if (m.has("epoch")) m.getLong("epoch").toUInt() else null,
+                permissionData = Base64.getDecoder().decode(m.getString("data"))
+            )
+        }
+    }
+
+    /** Kept before the signature leaves the phone: an answer whose reply is lost may be on chain all the same. */
+    private fun keepMandate(review: ReviewHandle, alias: String) {
+        val m = review.mandateRecord() ?: return
+        val record = JSONObject(prefs().getString(alias, null)!!)
+        val kept = (record.optJSONArray("mandates") ?: org.json.JSONArray()).put(
+            JSONObject().put("policy", m.policy).put("permissionId", m.permissionId).put("epoch", m.epoch?.toLong())
+                .put("data", Base64.getEncoder().encodeToString(m.permissionData))
+        )
+        if (prefs().edit().putString(alias, record.put("mandates", kept).toString()).commit()) say("kept the mandate ${m.permissionId}, to compare a later rotation with")
+        else say("the mandate ${m.permissionId} could not be kept: a later rotation is reviewed without the comparison")
+    }
+
     private fun signReviewed(review: ReviewHandle, alias: String, url: String, app: FfiApp) {
         val digest = review.digestToSign()
         val priv = keyStore.getKey(alias, null) as PrivateKey
@@ -419,6 +445,7 @@ class MainActivity : AppCompatActivity() {
                     val (x, y) = publicXY(alias)
                     // owner-core converts DER to r‖s, normalizes low-s and verifies before it builds the response
                     val resp = review.finish(s.sign(), (x + y).hexToBytes(), app)
+                    keepMandate(review, alias)
                     Thread {
                         try {
                             val reply = httpPost(url, resp)

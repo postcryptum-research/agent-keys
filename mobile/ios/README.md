@@ -132,7 +132,7 @@ a free personal Apple Account:
      cargo test -p agent-signer --features insecure-software-keys \
      --test anvil_cli phone_owner_real_device -- --ignored --nocapture
    ```
-   Four QR codes follow (enrollment, showing the key, two signatures); for
+   Five QR codes follow (enrollment, showing the key, three signatures); for
    each, "Scan the laptop's QR" in the app.
    `--allow-no-attestation` is what the first variable adds: there is no
    App Attest without an organisation (§3.5).
@@ -432,6 +432,24 @@ five test networks at `0x7F6a41092352164d66F0be0D0a5Da7e8df56CD17`
 - On Sepolia, Circle's Gateway decoder is read from the build's facts.
 
 No run of this build is recorded here yet.
+
+## A rotation against the mandate it replaces (version 0.4.24, core 0.4.0)
+
+The mandates this phone signs are kept with their enrollment, and a
+rotation is compared with the one it replaces, under "Against the mandate it
+replaces" (#514, item 2;
+[`MOBILE_OWNER_DESIGN.md`](../../docs/MOBILE_OWNER_DESIGN.md#63-decoding-the-calldata)):
+each term that lets the agent do more is in bold and asks a second time, and
+a rotation that loosens nothing is one tap. Deleting the enrollment deletes
+them. After the update from an earlier version the app has none, so the
+first rotation of a mandate reads "Not one this phone signed".
+
+[V] In the iOS simulator (iPhone 17e, iOS 27.2), 2026-12-23,
+`run-simulator.sh` with the `test-chains` core: the app signed a permission,
+then a rotation of it to the same terms, which it compared with the record
+it had kept of the first: "Nothing loosens", and Sign did not ask a second
+time. The next signature, a change of the root key, did. The run on a phone
+is not recorded here yet.
 
 ## A chain whose gas token is not ether (version 0.4.7)
 

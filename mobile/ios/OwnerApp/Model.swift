@@ -206,7 +206,11 @@ final class Model: ObservableObject {
                 chainId: $0.chainId, entryPoint: $0.entryPoint, account: $0.account, validator: nil, gasCapWei: defaultGasCapWeiFor(chainId: $0.chainId), expertMode: false,
                 pins: $0.pins.map { FfiPin(address: $0.address, label: $0.label) }
             )
-        }, records: []) // the records of the mandates this phone signed (#514, item 2): none until the app keeps them
+        }, records: confirmed.flatMap { e in
+            (e.mandates ?? []).map {
+                FfiMandateRecord(chainId: e.chainId, account: e.account, policy: $0.policy, permissionId: $0.permissionId, epoch: $0.epoch, permissionData: $0.data)
+            }
+        })
         var warnings: [String] = []
         switch review.verdict() {
         case .refuse(let reason):
@@ -229,6 +233,18 @@ final class Model: ObservableObject {
         say("refused on the phone — telling the laptop")
         let refusal = prompt.review.refuse(reason: "user", detail: detail, app: app)
         Task { _ = try? await Http.post(prompt.qr, refusal) }
+    }
+
+    /// Kept before the signature leaves the phone: an answer whose reply is lost may be on chain all the same.
+    private func keepMandate(_ prompt: ReviewPrompt) {
+        guard let m = prompt.review.mandateRecord(), let i = enrollments.firstIndex(where: { $0.id == prompt.enrollment.id }) else { return }
+        enrollments[i].mandates = (enrollments[i].mandates ?? []) + [Mandate(policy: m.policy, permissionId: m.permissionId, epoch: m.epoch, data: m.permissionData)]
+        do {
+            try Store.save(enrollments)
+            say("kept the mandate \(m.permissionId), to compare a later rotation with")
+        } catch {
+            say("the mandate \(m.permissionId) could not be kept (\(error.localizedDescription)): a later rotation is reviewed without the comparison")
+        }
     }
 
     func sign(_ prompt: ReviewPrompt) {
@@ -254,6 +270,7 @@ final class Model: ObservableObject {
             do {
                 // owner-core converts DER to r‖s, normalizes low-s and verifies before it builds the response
                 let response = try prompt.review.finish(derSignature: der, publicKey: prompt.enrollment.publicKey, app: app)
+                keepMandate(prompt)
                 say("signed \(hash) and posted: \(try await Http.post(prompt.qr, response).description)")
             } catch { fail(error) }
         }
