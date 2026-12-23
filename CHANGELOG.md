@@ -249,6 +249,27 @@ next release is prepared, from
   status and the offer went unmentioned; nothing was paid then either
   (an external conformance check of the x402 client, C5).
 
+- `contracts`: `TimelockedP256RecoveryValidator`, a second recovery
+  validator, whose key takes root only after a start that is seen on chain
+  and a delay the owner chose at install, 10 minutes to 30 days (#557).
+  `P256RecoveryValidator` is unchanged. It is on no network until the next
+  deployment.
+- `agent-signer`: the config's `recoveryDelay`, a number of seconds or
+  `"none"`, says which of the two a recovery key goes on (#557). `owner
+  add-recovery` and `owner replace-recovery` refuse a config without it;
+  before, every recovery key took root at once and nothing said so. `owner
+  recover --start` puts a recovery with a delay on record, `owner recover`
+  takes the account over once it is due and until then says when, `owner
+  status` shows the delay and the start, and `owner replace-recovery` ends a
+  start that is not the owner's.
+- `agent-signer`: `health` reads the chain for what needs the owner: a
+  started recovery, a root or recovery key that is not the expected one, a
+  mandate that has ended or is not as the config says (#557). It opens no
+  key, needs the RPC alone, and exits with 2 when something does.
+- `owner app`: the review says when a recovery key could take the account
+  over, "at once, with no delay" or a delay after a start, and refuses
+  install data the validator would not take (core 0.3.25, apps 0.4.23).
+
 ## 0.1.0-pre.4, 2026-12-18
 
 Tag `v0.1.0-pre.4`. Notes: [`docs/releases/v0.1.0-pre.4.md`](docs/releases/v0.1.0-pre.4.md).

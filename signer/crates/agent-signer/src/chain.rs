@@ -1427,6 +1427,7 @@ impl Session {
         let recovery_second = self.cfg.recovery_second_key.as_ref().context(
             "the config names no `recoverySecondKey`: the recovery moves with the owner's key, or the recovery key alone could take the account (MIGRATION.md)",
         )?;
+        self.no_delay_with_a_pair()?;
         let root_module = self.cfg.hybrid_validator(&self.dep)?.context("no owner validator")?;
         let recovery_module = self.cfg.hybrid_recovery_validator(&self.dep)?.context("no recovery validator")?;
         if self.root_is(root_module).await? {
@@ -1479,6 +1480,17 @@ impl Session {
         self.send_raw_at(batch, SignAs::Owner, sponsored, None).await
     }
 
+    /// The experiment's recovery pair takes root at once, and the way back
+    /// installs the P-256 key that does: a config that states a delay asks for
+    /// what neither move gives (#557).
+    #[cfg(feature = "hybrid-experimental")]
+    fn no_delay_with_a_pair(&self) -> Result<()> {
+        if self.cfg.recovery_delay.is_some() && self.cfg.recovery_delay()?.is_some() {
+            bail!("the config's `recoveryDelay` asks for a delay, and `owner hybrid` leaves a recovery key that takes over at once: say \"none\" to accept that");
+        }
+        Ok(())
+    }
+
     /// The hybrid experiment's way back (MIGRATION.md, "On to another scheme,
     /// and back"): the owner's pair moves the owner's and the recovery key back
     /// to the P-256 validators, in the order `owner hybrid` keeps: the P-256
@@ -1494,6 +1506,7 @@ impl Session {
         if !self.root_is(root_module).await? {
             bail!("the account's root is not the owner's pair ({root_module}): there is nothing to move back");
         }
+        self.no_delay_with_a_pair()?;
         let p256_root = self.dep.p256_validator;
         let p256_recovery = self.recovery_validator_for(None)?;
         let owner_key: hw_signer::PublicKey = match &self.cfg.owner_public_key {

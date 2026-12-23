@@ -329,7 +329,7 @@ pub fn laptop_pins(dep: &crate::agent::Deployments) -> std::collections::BTreeMa
         (Some(dep.demo_counter), "counter (config)"),
         (dep.whitelist_paymaster, "paymaster (config)"),
         (dep.p256_recovery_validator, "recovery validator (config)"),
-        (dep.timelocked_recovery_validator, "recovery validator with a delay (config)"),
+        (dep.timelocked_recovery_validator, "recovery with a delay (config)"),
         (dep.safe_nonce_assert, "safe nonce guard (config)"),
     ]
     .into_iter()

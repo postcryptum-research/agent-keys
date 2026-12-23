@@ -18,6 +18,11 @@ It happens when the owner asks for it, account by account. Nothing moves an
 account by default
 ([`docs/POST_QUANTUM.md`](../../docs/POST_QUANTUM.md), "What we promise").
 
+**A recovery key with a delay loses it.** `HybridRecoveryValidator` lets the
+recovery pair take root at once, as `P256RecoveryValidator` does. The CLI
+therefore refuses to move an account, there or back, under a config whose
+`recoveryDelay` is a number of seconds (#557); `"none"` accepts it.
+
 ## What moves, and what stays
 
 Three keys sign for an account, each checked by a module. The migration

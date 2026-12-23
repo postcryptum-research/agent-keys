@@ -2194,6 +2194,12 @@ fn phone_is_enrolled_then_takes_over_root() {
     assert!(err.contains("pin `account`"), "{err}");
 
     let fp = fingerprint_of(&phone);
+    // a deployment of what a build knows: the validator with a delay is on no network yet (#557),
+    // and its name is sent in `a_replaced_confirmation_does_not_cost_the_account`
+    let known = chain.dir.join("deployments.json");
+    let mut dep: Value = serde_json::from_str(&std::fs::read_to_string(&known).unwrap()).unwrap();
+    dep.as_object_mut().unwrap().remove("timelockedP256RecoveryValidator").expect("the harness names it");
+    std::fs::write(&known, dep.to_string()).unwrap();
     let two_groups = fp[..11].to_lowercase(); // what the owner types from the phone's screen
     let session = ["--listen", "127.0.0.1:0", "--phone-qr-file", qr, "--phone-timeout", "60", "--phone-fingerprint", &two_groups];
 
@@ -5108,6 +5114,9 @@ fn the_owner_moves_the_account_to_pairs() {
     // 1. the owner's one operation, signed by the present key alone: the recovery pair with
     // its one right, the root pair made root, the P-256 root taken off. Each module installs a
     // pair only with its second key's signature of the module's own digest
+    // the pair takes over at once: a config that asks for a delay is refused, both ways
+    let delayed = with_delay(&chain, &cfg, "hybrid-delayed.json", json!(3 * DAY));
+    assert!(chain.fails(&["owner", "hybrid", "--agent", &delayed]).contains("`recoveryDelay` asks for a delay"));
     chain.ok(&["owner", "hybrid", "--agent", &cfg]);
     assert_eq!(root_of(&chain, &account), validator.parse::<Address>().unwrap(), "the root is the owner's pair");
     assert!(initialized(&validator) && initialized(&recovery_validator));
@@ -5165,6 +5174,7 @@ fn the_owner_moves_the_account_to_pairs() {
 
     // 4. the way back: the owner's pair moves the owner's and the recovery key back to P-256.
     // The account had both P-256 validators before, so Kernel's install nonce is moved on
+    assert!(chain.fails(&["owner", "hybrid", "--back", "--agent", &delayed]).contains("`recoveryDelay` asks for a delay"));
     chain.ok(&["owner", "hybrid", "--back", "--agent", &cfg]);
     assert_eq!(root_of(&chain, &account), chain.addr("p256Validator").parse::<Address>().unwrap(), "the P-256 root is back");
     assert!(initialized(&chain.addr("p256Validator")) && initialized(&chain.addr("p256RecoveryValidator")));
