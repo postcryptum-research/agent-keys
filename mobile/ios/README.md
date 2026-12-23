@@ -16,8 +16,11 @@ the key lives in the Secure Enclave and signs after Face ID; the QR comes
 through the camera. Nothing has run on Base Sepolia.
 
 **Licence: Apache-2.0** ([`mobile/LICENSE`](../LICENSE)), as
-`mobile/owner-core` (`docs/MOBILE_LICENSE_STUDY.md`). The bundle id `dev.tpmsign.owner.spike`
-is provisional (`docs/APP_ATTEST_ORG.md` §8).
+`mobile/owner-core` (`docs/MOBILE_LICENSE_STUDY.md`). The bundle id of
+the Debug (development) configuration is `dev.tpmsign.owner.spike`, the id
+the keys of an installed development app are bound to; the Release
+configuration is `io.postcryptum.agentkeys.owner` (the owner's decision of
+2026-12-20, `docs/APP_ATTEST_ORG.md` §8).
 
 | File | What |
 |---|---|
@@ -430,6 +433,19 @@ five test networks at `0x7F6a41092352164d66F0be0D0a5Da7e8df56CD17`
 
 No run of this build is recorded here yet.
 
+## A recovery key with a delay (version 0.4.23, core 0.3.25)
+
+The review of an installed recovery key says when it could take the account
+over (#557): "at once, with no delay" on `P256RecoveryValidator`, or, on
+`TimelockedP256RecoveryValidator`, "3 days after a start that is seen on
+chain", the delay being the one in the install data. Install data the
+validator would refuse is refused here: a delay under 10 minutes or over 30
+days, no delay, or more behind it. No mandate may name that validator as a
+target, as none may name the other. The delayed validator is on no network
+yet: a build knows its address from the first deployments file that names it.
+
+No run of this build is recorded here yet.
+
 ## A chain whose gas token is not ether (version 0.4.7)
 
 The core this app is built on knows Arc testnet (chain 5042002), where the
@@ -496,13 +512,13 @@ and says that nothing was deleted.
 
 ## A release build is refused
 
-The Release configuration is the one that can be handed to someone. It
-fails while the bundle id is the provisional `.spike` one or the core was
-built with `test-chains` (`project.yml`, issue #35), as on Android:
+The Release configuration is the one that can be handed to someone, and
+carries the bundle id `io.postcryptum.agentkeys.owner`. It fails while the
+bundle id ends in `.spike` or the core was built with `test-chains`
+(`project.yml`, issue #35), as on Android:
 
 ```
 $ xcodebuild build -project OwnerApp.xcodeproj -scheme OwnerApp -configuration Release …
-error: the bundle id dev.tpmsign.owner.spike is provisional: it is the owner's decision (docs/APP_ATTEST_ORG.md §8)
 error: owner-core was built with test-chains: run ./build-core.sh without OWNER_CORE_FEATURES
 ** BUILD FAILED **
 ```

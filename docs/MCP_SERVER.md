@@ -1,8 +1,9 @@
 # The MCP server
 
 *Designed 2026-12-01 (UTC), with the review's answers folded in below; built 2026-12-07 (UTC): the
-`mcp` command, its five tools and its test; listed in the MCP Registry since 2026-12-11 (UTC). Not done yet:
-the bundles, an npm package and the signing certificate ([Not done yet](#not-done-yet)).*
+`mcp` command, its five tools and its test; listed in the MCP Registry since 2026-12-11 (UTC); the macOS
+bundle packed and started from the unpacked file since 2026-12-20 (UTC). Not done yet: the bundle's
+release, an npm package and a code-signing certificate ([Not done yet](#not-done-yet)).*
 
 An AI agent's framework finds tools as MCP servers more than as command lines. This page says how
 `agent-signer` serves the agent's own tools over MCP: which tools, what it never offers, how a client
@@ -33,6 +34,27 @@ below the mandate's.
 - `--max-payment <token>:<amount>`: the most one `pay_x402` pays in that token, in the token's smallest
   units (`1000000` is 1 USDC). One per token, repeatable. When any is given, a payment in a token none
   names is refused. The price is checked before anything is registered.
+
+Each can also be set in the environment the server is started with, for a client that passes an
+optional setting only there, as an MCP bundle does:
+
+| Flag | Variable, read when the flag is not given |
+|---|---|
+| `--max-wei <wei>` | `AGENT_SIGNER_MCP_MAX_WEI=<wei>` |
+| `--max-payment <token>:<amount>`, repeated | `AGENT_SIGNER_MCP_MAX_PAYMENT=<token>:<amount>,<token>:<amount>` |
+
+- **The flag wins.** Given, its variable is not read, so the two are never combined.
+- **An empty variable is unset.** A bundle's optional field left empty reaches the server's environment
+  as an empty string `[V mcpb src/shared/config.ts, read 2026-12-20]`. clap's own `env` attribute was
+  not used for this: clap 4.6.7 passes an empty variable on as the value `""`, and U256's parser reads
+  `""` as 0, a ceiling of 0 that nobody set `[V a run of clap 4.6.7 and ruint 1.21.1, 2026-12-20 UTC]`.
+- **A blank or malformed value is refused** when the server starts, flag or variable, and the refusal
+  names where it came from (`AGENT_SIGNER_MCP_MAX_WEI: a whole number of wei`). Before, a blank
+  `--max-wei ""` was read as 0.
+- **Which one holds** is named in a tool's refusal: `more than this server's --max-wei 500`, or
+  `more than this server's AGENT_SIGNER_MCP_MAX_WEI 500`.
+- The variables are read from the server's own environment, not from `--env-file`, which is read after
+  them.
 
 The design had one `--max-amount` for both, and the review found that it mixed units: a token's base
 units against wei. A payment's ceiling is also per token, since tokens differ in decimals: 1,000,000 base
@@ -67,7 +89,7 @@ is the command's output or its `--json` object, and a refusal is the command's e
 | `account_status` | `account status` | `readOnlyHint` | the text the command prints: the chain (its id and name), the node that answered (and whether the RPC is on this machine), the account and whether it is deployed, the kind of each key in the config, whether the config's permission is installed, its balance and EntryPoint deposit, the gas wallet, the paymaster's budget left |
 | `mandate_show` | `permission show` | `readOnlyHint` | the text the command prints: the mandate as installed on chain next to the config: the agent's key, targets, caps, budgets and what is spent (each amount with its unit), whether x402 is on for each token, payees, venues, the guardian and what is paused. It starts from the config's entries; what the chain allows beyond them is listed by the command's `--installed`, which the tool does not run |
 | `send_call` | `op send` on the agent's path: `target`, `value` in wei (0 when left out), `data` (empty when left out), `sponsored` | `destructiveHint`, `requiresUserInteraction` | `op send --json`'s object: the account, the operation's hash, its nonce, the transaction, its block and gas; or the refusal |
-| `pay_x402` | `x402 fetch`: `url` (http or https only), `max_amount` (required), `method` (`GET`, `POST`, `PUT`, `PATCH` or `DELETE`; GET when left out, POST when `data` is given), `data` (the body, JSON, sent as `application/json` with both requests), `option` (the index of the option to pay in the server's list, counted from 0; the cheapest the account can pay when left out), `sponsored` | `destructiveHint`, `requiresUserInteraction` | an object: the account, the URL, the payment (the option paid, token, payee, amount, `validBefore`, nonce), its registration (as `op send --json`), and under `fromServer` the server's status, settlement and body as it sent them, the body cut at 64 KiB, with `bodyCut` saying whether it was; `usedAtToken`, what the token said of the authorization right after the server's answer (`true`: used; `false`: not used; `null`: nothing to ask, or the token did not answer); `note`, set when the server refused the payment as an invalid signature, which the account itself had accepted: the fault is then likely in the settlement ([`docs/ERC1271.md`](ERC1271.md)); `settled`, set when the token shows the authorization as used while the server reported no successful settlement: the charge stays and it is not to be paid again; `booked`, set when a payment was registered and is not known to be paid, with the reason: the token does not show it as used (whatever the server reported; with `success: true` reported the token is asked again for a few seconds first, and `booked` then says not to pay a second time, since the settlement may still arrive), or the token could not be asked and the server reported no successful settlement, or reported one that could then not be confirmed. The amount stays booked against the mandate until the server settles or `x402_reclaim` returns it; or why no offer could be paid, or why the URL was refused. A seller not on the token's payee list is never paid: its option is passed over, and the reason, when none is left, says so in one sentence, "the seller <address> is not on the mandate's payee list for <token>; the owner adds it with `agent-signer permission rotate --agent <config> --old-id <id> --add-payee <token> <address>`", a step for the user to take to the owner, not one the tool takes ([#514](https://github.com/postcryptum-research/agent-keys/issues/514); [`AGENT_CONFIG.md`](AGENT_CONFIG.md#who-a-token-may-be-paid-to)). A status of 400 or more is the tool's error, as the command exits with 1 on it |
+| `pay_x402` | `x402 fetch`: `url` (http or https only), `max_amount` (required), `method` (`GET`, `POST`, `PUT`, `PATCH` or `DELETE`; GET when left out, POST when `data` is given), `data` (the body, JSON, sent as `application/json` with both requests), `option` (the index of the option to pay in the server's list, counted from 0; the cheapest the account can pay when left out), `sponsored` | `destructiveHint`, `requiresUserInteraction` | an object: the account, the URL, the payment (the option paid, token, payee, amount, `validBefore`, nonce), its registration (as `op send --json`), and under `fromServer` the server's status, settlement and body as it sent them, the body cut at 64 KiB, with `bodyCut` saying whether it was; `usedAtToken`, what the token said of the authorization right after the server's answer (`true`: used; `false`: not used; `null`: nothing to ask, or the token did not answer); `note`, set when the server refused the payment as an invalid signature, which the account itself had accepted: the fault is then likely in the settlement ([`docs/ERC1271.md`](ERC1271.md)), and when the server answered other than 402 and still sent `PAYMENT-REQUIRED`: nothing was paid, since only a 402 is (an external conformance check of the x402 client, C5), and the content is returned as it came; `settled`, set when the token shows the authorization as used while the server reported no successful settlement: the charge stays and it is not to be paid again; `booked`, set when a payment was registered and is not known to be paid, with the reason: the token does not show it as used (whatever the server reported; with `success: true` reported the token is asked again for a few seconds first, and `booked` then says not to pay a second time, since the settlement may still arrive), or the token could not be asked and the server reported no successful settlement, or reported one that could then not be confirmed. The amount stays booked against the mandate until the server settles or `x402_reclaim` returns it; or why no offer could be paid, or why the URL was refused. A seller not on the token's payee list is never paid: its option is passed over, and the reason, when none is left, says so in one sentence, "the seller <address> is not on the mandate's payee list for <token>; the owner adds it with `agent-signer permission rotate --agent <config> --old-id <id> --add-payee <token> <address>`", a step for the user to take to the owner, not one the tool takes ([#514](https://github.com/postcryptum-research/agent-keys/issues/514); [`AGENT_CONFIG.md`](AGENT_CONFIG.md#who-a-token-may-be-paid-to)). A status of 400 or more is the tool's error, as the command exits with 1 on it |
 | `x402_reclaim` | `x402 reclaim`: `from_block`, `sponsored` | `readOnlyHint: false`, `destructiveHint: false`, `idempotentHint: true` | the expired registrations returned to the budget (token, payee, amount, nonce, transaction); under `left` the registrations found and not returned, each with `why`: `settled` (the token says the authorization was used or cancelled: the charge stays) or `not expired` (the time of the chain's latest block, `chainTime`, has not passed its `validBefore`); and the blocks looked at (it sends an operation and spends gas from the budget, so it is not a read) |
 
 A Safe transaction (`execTransaction` calldata) goes through `send_call` only with the nonce of its
@@ -92,8 +114,9 @@ on the owner's device (house rule 5).
 - The prompt is the second line of defence; the mandate is the first. Whatever a user approves, the policy
   on chain refuses what the mandate does not allow, and the key cannot leave its chip.
 - `pay_x402` requires `max_amount`: the model states the most it will pay, and an option at a higher price
-  is passed over before anything is registered; with none left, nothing is registered and the error names
-  each option's reason. Of the options left, the cheapest is paid, or the one `option` names, or nothing
+  is passed over before anything is registered, as is one above the token's `maxPerOp` in the config (an
+  external conformance check of the x402 client, C2); with none left, nothing is registered and the error
+  names each option's reason. Of the options left, the cheapest is paid, or the one `option` names, or nothing
   (#488; how the cheapest is found is in [`ERC1271.md`](ERC1271.md#x402--registered-authorizations-implemented-since-agentpolicy-v6)).
   The model chooses that number, so an injected model chooses a large one:
   the server's `--max-payment`, fixed at start, caps it whatever the model asks, and an option in a token
@@ -147,7 +170,9 @@ The server therefore holds this tool tighter than the CLI's `x402 fetch`, whose 
   the connection (DNS rebinding). No proxy from the environment is used, since a proxy would resolve the
   name itself.
 - **No redirect.** A 3xx is returned as the server sent it, with its status, and is not followed, so a
-  public address cannot send the request on to a private one.
+  public address cannot send the request on to a private one, and a payment goes to no server but the
+  one that asked the price. A 3xx answered to the paid request is the tool's error, with `booked`
+  saying what stays booked.
 - **The method and the body widen nothing.** `method` and `data` (#488) shape the request and not where
   it goes: the address is the URL's, checked and pinned as above, for every method, and the body goes to
   that address only. The reach set at start has no notion of method, and none was added: the tool sends
@@ -165,8 +190,10 @@ The server therefore holds this tool tighter than the CLI's `x402 fetch`, whose 
 the user's own machine or network (a local x402 server under test); the timeout, the cap and the refusal
 of redirects stay. A model cannot give it: no tool takes it.
 
-The CLI's `x402 fetch` keeps reaching any address, follows redirects and reads the whole body, since the
-person names its URL; it takes the timeout too (`--timeout`, 120 s by default, since its paid retry waits for the settlement).
+The CLI's `x402 fetch` keeps reaching any address, follows redirects on its first request and reads the
+whole body, since the person names its URL; its paid request follows no redirect, as here
+([`ERC1271.md`](ERC1271.md#x402--registered-authorizations-implemented-since-agentpolicy-v6)). It takes
+the timeout too (`--timeout`, 120 s by default, since its paid retry waits for the settlement).
 
 ## Being found by an agent
 
@@ -184,8 +211,8 @@ each tool.
 | Where | What | Needs |
 |---|---|---|
 | crates.io | `cargo install agent-signer --version <a release's number> --features <backend>` (the number is needed while every published version is a pre-release: without it cargo finds no version), then `agent-signer mcp` | a release of the crate that carries the command (the owner publishes, `scripts/publish-crates.sh`); a Rust toolchain on the user's side |
-| GitHub Releases | an MCP bundle (`.mcpb`) per platform: a static binary, signed with `mcpb sign`, with checksums | the first release tag; signing material |
-| the MCP Registry | `io.github.postcryptum-research/agent-keys`: [`packaging/mcp-registry/server.json`](../packaging/mcp-registry/server.json) names the crate (`registryType: "cargo"`) and the `mcp` command with its flags | a published version of the crate whose README shows `mcp-name: io.github.postcryptum-research/agent-keys` (the registry reads crates.io's rendered README to check who owns the crate, so the first version that can be listed is the first one published with that line); then the workflow `mcp-registry`, run by hand with that version and approved by an owner of the organisation ([`RELEASES.md`](RELEASES.md#publishing-the-owners-steps)). **Listed since 2026-12-11 (UTC)**, with the version `0.1.0-pre.3` then and `0.1.0-pre.4` as the latest since 2026-12-18 19:43 UTC `[V the registry's own answer, read on each day]` |
+| GitHub Releases | the MCP bundle (`.mcpb`) for macOS on Apple silicon ([below](#the-bundle)), with its attestation and `SHA256SUMS`, on every release after `v0.1.0-pre.4` | the first such release, whose workflow builds it from the tag ([`RELEASES.md`](RELEASES.md#the-mcp-bundle)); a Windows bundle waits for a code-signing certificate |
+| the MCP Registry | `io.github.postcryptum-research/agent-keys`: [`packaging/mcp-registry/server.json`](../packaging/mcp-registry/server.json) names the crate (`registryType: "cargo"`) and the `mcp` command with its flags; from the first release with a bundle also the bundle (`registryType: "mcpb"`), by its URL and `fileSha256` | a published version of the crate whose README shows `mcp-name: io.github.postcryptum-research/agent-keys` (the registry reads crates.io's rendered README to check who owns the crate, so the first version that can be listed is the first one published with that line); then the workflow `mcp-registry`, run by hand with that version and approved by an owner of the organisation ([`RELEASES.md`](RELEASES.md#publishing-the-owners-steps)). **Listed since 2026-12-11 (UTC)**, with the version `0.1.0-pre.3` then and `0.1.0-pre.4` as the latest since 2026-12-18 19:43 UTC `[V the registry's own answer, read on each day]` |
 | npm | `@agent-keys/mcp`, so that `npx @agent-keys/mcp` starts it | not in this step: the binary differs by backend and platform and links system libraries (the TPM backend), so the matrix is the upkeep. When a framework asks for `npx`: per-platform packages carrying the binaries, never a download at install |
 
 `[V]` [the registry's package types](https://github.com/modelcontextprotocol/registry/blob/main/docs/modelcontextprotocol-io/package-types.mdx)
@@ -213,6 +240,56 @@ Directories that refuse software moving crypto assets are not a channel either.
 - **Docker's MCP Catalog** runs servers as containers, and the repository it took submissions through has
   been archived since 2026-12-16 `[V github.com/docker/mcp-registry, read-only]`.
 
+## The bundle
+
+An MCP bundle (`.mcpb`) is one file that Claude for macOS installs when the user opens it, after a
+review screen `[V https://claude.com/docs/connectors/building/mcpb, read 2026-12-20]`: a zip with a
+manifest and the server's files. `packaging/mcpb/` builds it ([its README](../packaging/mcpb/README.md)),
+and the workflow `mcpb` packs and starts it on every pull request that touches it, `signer/` or
+`mobile/owner-core/`. No release carries it yet: the first after `v0.1.0-pre.4` does.
+
+- **What it holds:** `server/agent-signer`, a `distribution` build (the auditor's condition for any
+  build handed to people, issue #35) with the Secure Enclave and YubiKey backends
+  (`--features distribution,secure-enclave,yubikey`); `server/launcher.sh`; and `manifest.json`, which
+  starts the server as `agent-signer mcp` through the launcher. The launcher sets the binary's execute
+  bit and runs it, since Claude Desktop has been seen to extract a bundle's files at mode 0600 `[V mcpb
+  issue #294, open]`; every path reaches it as an argument, never as part of a script. Beside them go
+  `signer/`'s `LICENSE` and `NOTICE` and `THIRD-PARTY-LICENSES.txt`, made by cargo-about when the bundle is
+  packed: every crate compiled into the binary, with its version, its licence and that licence's text.
+- **Two file pickers, both required:** the agent config and the env file, passed as `--agent` and
+  `--env-file`, read once when the server starts, as above.
+- **The ceilings, two optional fields:** "Most wei per call" and "Most per x402 payment"
+  (`<token>:<amount>` entries, comma-separated), passed as `AGENT_SIGNER_MCP_MAX_WEI` and
+  `AGENT_SIGNER_MCP_MAX_PAYMENT` ([What it is](#what-it-is)). A field left empty sets no ceiling of
+  the user's; the mandate holds either way.
+- **macOS on Apple silicon (arm64) only, for now.** A manifest names the operating system and not the
+  CPU `[V the mcpb MANIFEST.md, read 2026-12-20]`, so the file name says `darwin-arm64` and the launcher
+  refuses another Mac with that reason. A Windows bundle waits for a code-signing certificate, since
+  Smart App Control blocks an unsigned executable without reputation `[V learn.microsoft.com,
+  smartscreen-reputation, updated 2026-08-17]`. Linux has no Claude Desktop; `cargo install` stays the
+  way there.
+- **`mcpb verify` reports every bundle as unsigned**, this one and any other, signed or not: the mcpb
+  library's check calls node-forge's PKCS#7 verification, which is not implemented and throws, and it
+  maps the throw to "unsigned" `[V mcpb issue #260, last confirmed 2026-12-18 with mcpb 2.1.2]`. The
+  released `mcpb sign` (2.1.2) also writes a file that strict zip readers refuse `[V mcpb issue #278]`.
+  So the bundle is not signed with `mcpb sign`: it would add nothing a user or a client can check today.
+
+What makes a released bundle checkable:
+
+- **a Sigstore build-provenance attestation**, made by the workflow that built it from the release's
+  tagged commit; `gh attestation verify` checks it;
+- **an immutable release**, whose files and tag never change after publication; `gh release verify-asset`
+  checks a file against it (once the repository's setting is on);
+- **its SHA-256** in the release's `SHA256SUMS` and in the MCP Registry entry (`fileSha256`), which a client
+  must check before it runs the file `[V the registry's package-types.mdx and the schema of 2025-12-11,
+  read 2026-12-22]`.
+
+The commands, with what each one proves, are in [`RELEASES.md`](RELEASES.md#checking-a-bundle), and so is
+how a release builds and publishes the bundle. The official one is the file on this repository's
+[Releases page](https://github.com/postcryptum-research/agent-keys/releases); a bundle from anywhere else,
+or one the attestation does not hold for, is not ours. The bundle a pull request's run keeps for three
+days is for review, not for installing.
+
 ## Transport
 
 stdio only, no listening port. A local HTTP server for MCP is the class with the security record (DNS
@@ -224,6 +301,13 @@ default), as in every command (issue #370). The server answers one request at a 
 interrupt it, so an endpoint that accepts and never answers would otherwise stop it for good: past the
 timeout the tool returns the error, and the server answers the next request.
 `a_silent_rpc_or_bundler_ends_in_an_error_not_a_hang` holds it.
+
+A tool that sends an operation and does not see it included, a bundler that timed out or dropped the
+connection among the reasons, returns the command's error: the operation went out and may still be
+included, with its hash and its EntryPoint nonce. No tool takes a nonce, so calling the same tool again
+is a new operation and can do the thing twice: whether the first was included is read first, and a retry
+that cannot run twice is the command's (`op send --nonce`).
+`the_mcp_server_serves_the_agents_tools_and_no_other` holds the error.
 
 ## Tests
 
@@ -239,7 +323,7 @@ harness), driven over its standard input and output with JSON-RPC, and every lin
 - each tool called; a refusal by the mandate returned as the tool's error; a call naming a path refused; a
   `root`-shaped argument to `send_call` refused; a `file:` URL refused; a value above `--max-wei` refused,
   and nothing signed for any of these; a price above `max_amount`, above `--max-payment`, and in a token
-  `--max-payment` does not name refused, and nothing registered; a payment the server does not settle
+  that `AGENT_SIGNER_MCP_MAX_PAYMENT` does not name refused, and nothing registered; a payment the server does not settle
   returned as the tool's error, then reclaimed, and a second reclaim finding nothing;
 - what `pay_x402` reaches, with nothing signed: a redirect returned as sent; a body of 200,000 bytes cut
   at 65,536 and `bodyCut` true; a server that takes the connection and never answers, whose timeout is
@@ -268,6 +352,23 @@ harness), driven over its standard input and output with JSON-RPC, and every lin
   key is not in the returned error;
 - an RPC that fails: the returned error holds no part of the URL's secret.
 
+The ceilings' variables are held by `signer/crates/agent-signer/tests/mcp_ceilings.rs`, with no chain
+(the RPC and the bundler at an address nothing listens at; a ceiling refuses before either is reached):
+`AGENT_SIGNER_MCP_MAX_WEI` alone refuses a call above it, naming itself; with `--max-wei` too, the
+flag's number holds and the variable's lower one does not; `AGENT_SIGNER_MCP_MAX_PAYMENT` is split at its
+commas (a token named twice is refused) and not read when `--max-payment` is given; both variables empty
+start a server with no ceiling; a malformed value of either (not a number, blank, negative; an entry
+without an amount, with an empty amount, a trailing comma, a short address) stops the server at its
+start with a refusal that names the variable. The payment's variable refusing a token on a chain is in
+the test above.
+
+The bundle is held by `packaging/mcpb/smoke.sh` in the workflow `mcpb`, on the bundle `pack.sh` made
+from the `distribution` build: unpacked, every file set to 0600, the server started through the launcher
+with the command the mcpb library builds from the manifest, as a client builds it; `initialize` answers
+`agent-keys` with the manifest's version, `tools/list` names exactly the manifest's tools; with `max_wei`
+set to 500, a `send_call` of 501 wei is refused by `AGENT_SIGNER_MCP_MAX_WEI`; the binary is at 0700
+afterwards and the empty `HOME` it was given stays empty.
+
 The CLI's `--timeout` is held by `x402_pay_and_reclaim`: a server that never answers ends `x402 fetch`
 with the timeout.
 
@@ -291,11 +392,26 @@ does not limit and an address listed already, prints the batch with `--dry-run` 
 then rotates in place with the counts carried and writes the widened list; after it the same server is
 paid.
 
+`x402_passes_over_an_option_above_the_mandates_cap` holds the cap per operation (C2): of two options, the
+first in a token whose `maxPerOp` it exceeds, the second in another token, `x402 fetch` passes over the
+first, naming the cap, and pays the second, without `--max-amount` and with one above the cap; with
+`--max-amount` below the cap, an option between the two is passed over by `--max-amount`; a server whose
+only option is over the cap is refused by `x402 fetch`, the option named or not, and by `pay_x402`, the
+cap named, with no transaction, nothing signed and no payment sent.
+
+`x402_an_offer_beside_a_200_is_named_and_not_paid` holds an answer other than 402 that carries an offer
+(C5): a stand-in that answers `200` with the body `{}` and a `PAYMENT-REQUIRED` the account could pay;
+`x402 fetch` prints the body and the status, says on a line of its own that only a 402 is paid and nothing
+was, and exits 0; `pay_x402` returns the content with a `note` saying the same; one request each, no
+payment sent, no transaction, nothing signed, nothing spent.
+
 ## Not done yet
 
-- **The bundles**: an `.mcpb` per platform, built by a release workflow from a release tag.
+- **The first release with the bundle**: the workflow is there ([`RELEASES.md`](RELEASES.md#the-mcp-bundle)),
+  and its attesting and publishing jobs run for the first time at that tag; the registry entry gains its
+  `mcpb` package then.
 - **npm**: not in this step (decided in review, below).
-- **The signing certificate** for the bundles: the owner's decision (below).
+- **A code-signing certificate**: none for now (below); a Windows bundle waits for one.
 - **The trading tools**: the second step, above.
 
 ## Decided in review
@@ -306,6 +422,10 @@ paid.
 3. **No npm package in this step**: crates.io and the bundles first.
 4. **Signing the bundles is the owner's decision** (which certificate, kept where). The constraints: the
    signing key is not in the repository and not a secret a pull-request workflow can read; the docs say how
-   a user verifies a bundle; an unsigned bundle is never attached to a release.
+   a user verifies a bundle; an unsigned bundle is never attached to a release. Decided on 2026-12-20
+   (UTC): no code-signing certificate for now, so the first bundles are for macOS on Apple silicon only,
+   and a bundle is attached to a release only with the Sigstore attestation of the release workflow, on
+   an immutable release, with `SHA256SUMS` and its `fileSha256` in the registry entry
+   ([The bundle](#the-bundle)).
 5. **One unit per ceiling**: `--max-amount` mixed a token's base units with wei, so the server takes
    `--max-wei` for a call's value and `--max-payment <token>:<amount>` per token for a payment (above).

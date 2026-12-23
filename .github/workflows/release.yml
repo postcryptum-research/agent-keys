@@ -2,17 +2,20 @@ name: release
 
 # The tag is in the pull request: docs/releases/<tag>.md declares it and names the commit it goes on, the pull
 # request is agreed like any other, and this workflow places the tag on that commit when the merge reaches master,
-# then creates the entry on the repository's Releases page from the notes (a pre-release for a -pre.N tag). Nobody
+# then drafts the entry on the repository's Releases page from the notes (a pre-release for a -pre.N tag). Nobody
 # tags by hand. An existing tag is never moved (docs/RELEASES.md, "A tag goes through a pull request").
+#
+# Then the workflow `mcpb`, called from here, since a tag pushed with this run's token starts no other run: it builds
+# the MCP bundle from the tagged commit, attests it, and, after an approval, attaches it to the draft and publishes
+# the entry. If any of it fails, this run is red and the entry stays a draft; docs/RELEASES.md, "The MCP bundle",
+# says how to resume it.
 on:
   push:
     branches: [master]
     paths: ["docs/releases/**"]
 
 permissions:
-  contents: write
-
-concurrency: release
+  contents: read
 
 defaults:
   run:
@@ -20,10 +23,15 @@ defaults:
 
 jobs:
   tag:
-    name: place the declared tag and its release entry
+    name: place the declared tag
     runs-on: ubuntu-latest
+    concurrency: release   # this job alone: the approval further down may take days
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.t.outputs.tag }}
     steps:
-      # pinned by commit: this is the one workflow whose token can write (v4.4.0)
+      # pinned by commit: this job's token can write (v4.4.0)
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           fetch-depth: 0
@@ -42,12 +50,34 @@ jobs:
         env:
           TAG: ${{ steps.t.outputs.tag }}
         run: git push origin "refs/tags/$TAG"
-      - name: create the release entry (no binary is attached; a -pre.N tag is a pre-release)
-        if: steps.t.outputs.tag != ''
-        env:
+
+  # a job of its own, so that re-running what failed keeps the tag's name: once placed, a tag is not declared again
+  draft:
+    name: draft the release entry
+    needs: tag
+    if: needs.tag.outputs.tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.t.outputs.tag }}
-        run: |
-          pre=(); [[ "$TAG" == *-pre.* ]] && pre=(--prerelease)
-          { echo "The notes as a file, with working links: [\`docs/releases/$TAG.md\`](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/docs/releases/$TAG.md)."; echo; cat "docs/releases/$TAG.md"; } > "$RUNNER_TEMP/notes.md"
-          gh release create "$TAG" --verify-tag "${pre[@]}" --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md"
+          TAG: ${{ needs.tag.outputs.tag }}
+        run: scripts/release-entry.sh draft "$TAG"
+
+  bundle:
+    name: the MCP bundle
+    needs: [tag, draft]
+    if: needs.tag.outputs.tag != ''
+    # the most the called workflow may use; each of its jobs takes its own part
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+      actions: read
+    uses: ./.github/workflows/mcpb.yml
+    with:
+      tag: ${{ needs.tag.outputs.tag }}

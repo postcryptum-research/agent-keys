@@ -10,6 +10,7 @@ mod der;
 mod gateway;
 mod mcp;
 mod phone;
+mod recovery;
 mod possession;
 mod order;
 mod review;
@@ -177,6 +178,23 @@ enum Cmd {
         #[command(subcommand)]
         cmd: GatewayCmd,
     },
+    /// Read the chain for what needs the owner: a recovery that was started,
+    /// a key that is not the expected one, a mandate that has ended or is not
+    /// as the config says. Opens no key and signs nothing, so it can run on a
+    /// timer on the agent's machine (docs/RESILIENCE.md). Exits with 0 when
+    /// nothing needs the owner, 2 when something does, 1 when the check could
+    /// not be made.
+    Health {
+        #[command(flatten)]
+        agent: AgentArgs,
+        /// The owner key's fingerprint, as `owner status` or the phone shows
+        /// it. Without it: the config's, where the owner key is a phone's.
+        #[arg(long)]
+        owner_key: Option<String>,
+        /// The recovery key's fingerprint, as `key show --keyfile` shows it.
+        #[arg(long)]
+        recovery_key: Option<String>,
+    },
     /// Demo: the agent increments the deployed counter.
     Demo {
         #[command(flatten)]
@@ -198,12 +216,14 @@ enum Cmd {
         env_file: Option<PathBuf>,
         /// The most one `send_call` may carry as its value, in wei. A call
         /// above it is refused before it is signed, whatever the model asks.
+        /// Without the flag: AGENT_SIGNER_MCP_MAX_WEI, unless it is empty.
         #[arg(long)]
         max_wei: Option<String>,
         /// The most one `pay_x402` may pay in a token, `<token>:<amount>` in
         /// the token's smallest units (1000000 is 1 USDC). One per token,
         /// repeatable. When given, a payment in a token it does not name is
-        /// refused.
+        /// refused. Without the flag: AGENT_SIGNER_MCP_MAX_PAYMENT, the
+        /// entries comma-separated, unless it is empty.
         #[arg(long = "max-payment")]
         max_payments: Vec<String>,
         /// Seconds each request of `pay_x402` may take, its body included;
@@ -366,7 +386,7 @@ enum GatewayCmd {
         /// The token spent here, when the routes to the domain spend several.
         #[arg(long)]
         token: Option<Address>,
-        /// Circle's domain of the destination (0 Sepolia, 6 Base Sepolia, 26 Arc testnet).
+        /// Circle's domain of the destination (0 Sepolia, 3 Arbitrum Sepolia, 6 Base Sepolia, 26 Arc testnet).
         #[arg(long)]
         to_domain: u32,
         /// The recipient there: the account itself by default, or a route's recipient.
@@ -455,8 +475,8 @@ enum X402Cmd {
         data_file: Option<PathBuf>,
         /// Pay this option of the server's list (its `accepts`, counted from
         /// 0) or nothing. Without it, the cheapest option the account can
-        /// pay within --max-amount; each one it cannot pay is passed over
-        /// with its reason.
+        /// pay within the token's maxPerOp in the config and --max-amount;
+        /// each one it cannot pay is passed over with its reason.
         #[arg(long)]
         option: Option<usize>,
         /// Pay no more than this many base units (on top of the mandate's
@@ -816,8 +836,8 @@ enum OwnerCmd {
         #[arg(long)]
         leave_no_recovery: bool,
         /// Remove the key from this earlier recovery validator, one the
-        /// deployments file keeps as `p256RecoveryValidatorV<n>` after a
-        /// redeploy, instead of from the current one. After `owner
+        /// deployments file keeps as `p256RecoveryValidatorV<n>` or
+        /// `timelockedP256RecoveryValidatorV<n>` after a redeploy, instead of from the current one. After `owner
         /// add-recovery` has installed the key on the current validator, this
         /// leaves the account with that one and needs no --leave-no-recovery
         /// (docs/REDEPLOY.md).
@@ -826,10 +846,17 @@ enum OwnerCmd {
         #[arg(long)]
         sponsored: bool,
     },
-    /// The owner key is lost: the recovery key makes itself root.
+    /// The owner key is lost: the recovery key makes itself root. A key with
+    /// a delay (the config's `recoveryDelay`) does it in two steps: `--start`,
+    /// and this command again once the delay is over.
     Recover {
         #[command(flatten)]
         agent: AgentArgs,
+        /// Put the recovery on record, signed by the recovery key: from then
+        /// on everybody can see it, and the delay runs. The gas wallet sends
+        /// it; without one, the call is printed for any wallet to send.
+        #[arg(long, conflicts_with = "sponsored")]
+        start: bool,
         #[arg(long)]
         sponsored: bool,
     },
@@ -946,7 +973,9 @@ enum KeyCmd {
         /// SHA-256 digest (hex, colons allowed) — your own build of the
         /// app. The attestation names the certificate; a digest that is
         /// neither pinned in this CLI nor given here is refused, with the
-        /// digest printed. May be repeated.
+        /// digest printed. May be repeated. Not in a `distribution` build,
+        /// which accepts the pinned certificates alone.
+        #[cfg(not(feature = "distribution"))]
         #[arg(long, requires = "phone")]
         android_app_digest: Vec<String>,
         /// Phone: write the enrollment — the request, the phone's answer and
@@ -1383,6 +1412,7 @@ fn run_key(cmd: KeyCmd) -> Result<()> {
             require_strongbox,
             require_revocation_check,
             allow_unverified_boot,
+            #[cfg(not(feature = "distribution"))]
             android_app_digest,
             out,
             phone_fingerprint,
@@ -1396,9 +1426,17 @@ fn run_key(cmd: KeyCmd) -> Result<()> {
                     (None, true) => phone::FingerprintSource::Skipped,
                     (None, false) => phone::FingerprintSource::Prompt,
                 };
+                #[cfg(not(feature = "distribution"))]
+                let signing_digests = android_app_digest
+                    .iter()
+                    .map(|d| attestation::parse_digest(d))
+                    .collect::<Result<_, _>>()
+                    .map_err(|e| anyhow::anyhow!("--android-app-digest: {e}"))?;
+                #[cfg(feature = "distribution")]
+                let signing_digests = Vec::new();
                 let policy = phone::AttestationPolicy {
                     allow_none: allow_no_attestation,
-                    signing_digests: android_app_digest.iter().map(|d| attestation::parse_digest(d)).collect::<Result<_, _>>().map_err(|e| anyhow::anyhow!("--android-app-digest: {e}"))?,
+                    signing_digests,
                     require_strongbox,
                     require_revocation_check,
                     allow_unverified_boot,
@@ -2036,7 +2074,26 @@ async fn run() -> Result<()> {
                 let inc = s.remove_recovery(sponsored).await?;
                 println!("recovery key removed, none installed: tx {} (block {}, {} gas)", inc.tx, inc.block, inc.gas_used);
             }
-            OwnerCmd::Recover { agent, sponsored } => {
+            OwnerCmd::Recover { agent, start: true, .. } => {
+                let s = session(&agent).await?;
+                let started = s.start_recovery().await?;
+                match started.tx {
+                    Some(tx) => {
+                        println!("the recovery is on record: tx {tx}");
+                        for line in s.recovery_lines(started.validator).await? {
+                            println!("{line}");
+                        }
+                    }
+                    None => println!(
+                        "no gas wallet is configured, so nothing was sent. Any wallet can send this call, and the delay of {} runs from its block:\n\
+                         to:   {}\ndata: {}",
+                        owner_core::review::span_text(started.delay),
+                        started.validator,
+                        started.data
+                    ),
+                }
+            }
+            OwnerCmd::Recover { agent, sponsored, .. } => {
                 let s = session(&agent).await?;
                 let inc = s.recover(sponsored).await?;
                 println!("the recovery key is root now: tx {}; next, `owner set-root --as-recovery` to a new owner device (--to-phone <label>, or --not-a-phone)", inc.tx);
@@ -2294,12 +2351,14 @@ async fn run() -> Result<()> {
                     Some(max) if value > max => bail!("the server asks {value} base units of {token}, more than --max-amount {max}"),
                     _ => Ok(()),
                 };
-                // the person names the URL here: any address, redirects followed, the whole body
+                // the person names the URL here: any address, the whole body, and the first request
+                // follows redirects. The paid one follows none: the payment goes where the price was asked
+                let timeout = std::time::Duration::from_secs(timeout);
                 let http = alloy::transports::http::reqwest::Client::builder()
-                    .timeout(std::time::Duration::from_secs(timeout))
+                    .timeout(timeout)
                     .build()
                     .context("building the HTTP client")?;
-                let paid = s.x402_fetch(&http, None, &request, option, within, sponsored).await?;
+                let paid = s.x402_fetch(&http, &gateway::client(timeout)?, None, &request, option, within, sponsored).await?;
                 eprintln!("status:         {}", paid.status);
                 if let Some(a) = &paid.authorization {
                     eprintln!("authorization:  nonce {} (valid before {})", a.nonce, a.valid_before);
@@ -2329,14 +2388,15 @@ async fn run() -> Result<()> {
                              lists it as settled once the token shows it"
                         );
                     }
-                    // refused as a bad signature, which the account itself accepted (#435), or the
-                    // facilitator's own wallet short of gas (x402-foundation/x402#4702)
-                    if let Some(note) = paid.note() {
-                        eprintln!("note:           {note}");
-                    }
+                }
+                // refused as a bad signature, which the account itself accepted (#435), the facilitator's
+                // own wallet short of gas (x402-foundation/x402#4702), or an offer beside an answer that
+                // is not a 402, not paid (C5)
+                if let Some(note) = paid.note() {
+                    eprintln!("note:           {note}");
                 }
                 println!("{}", paid.body);
-                if paid.status >= 400 {
+                if paid.failed() {
                     std::process::exit(1);
                 }
             }
@@ -2449,6 +2509,20 @@ async fn run() -> Result<()> {
                 println!("{}", s.gateway_status(&http, &circle.api, venue, &id).await?);
             }
         },
+        Cmd::Health { agent, owner_key, recovery_key } => {
+            let cfg = AgentConfig::load(&agent.agent)?.0;
+            // said before the session is opened: without it the session opens the agent key for its public half
+            if cfg.agent_public_key.is_none() {
+                bail!("`health` opens no key, and the config has no `agentPublicKey` to compare the chain with: add it, as `key show` prints it");
+            }
+            let s = Session::open(&Env::chain_only(agent.env_file.as_deref())?, cfg, &agent.agent).await?;
+            let (text, findings) = s.health_text(owner_key.as_deref(), recovery_key.as_deref()).await?;
+            print!("{text}");
+            if findings > 0 {
+                eprintln!("health:         {findings} line(s) need the owner");
+                std::process::exit(2);
+            }
+        }
         Cmd::Demo { agent, sponsored } => {
             let s = session(&agent).await?;
             let before = s.counter().await?;
@@ -2459,7 +2533,7 @@ async fn run() -> Result<()> {
             println!("counter:  {before} -> {after}");
         }
         Cmd::Mcp { agent, env_file, max_wei, max_payments, fetch_timeout, allow_private_urls } => {
-            let limits = mcp::Limits::parse(max_wei.as_deref(), &max_payments)?;
+            let limits = mcp::Limits::parse(max_wei, max_payments)?;
             let reach = mcp::Reach { timeout: std::time::Duration::from_secs(fetch_timeout), private: allow_private_urls };
             mcp::serve(agent, env_file, limits, reach).await?
         }

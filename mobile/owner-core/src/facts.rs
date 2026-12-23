@@ -839,6 +839,11 @@ fn from_deployments(json: &str, chain_id: u64, canonical: bool) -> Facts {
             "whitelistPaymaster" => f.sponsoring_paymasters.push(addr),
             // a superseded recovery validator takes over an account just the same
             k if k.starts_with("p256RecoveryValidator") => f.recovery_validators.push(addr),
+            // and one whose key waits a delay the owner chose (#557): its install data carries it
+            k if k.starts_with("timelockedP256RecoveryValidator") => {
+                f.recovery_validators.push(addr);
+                f.timelocked_recovery_validators.push(addr);
+            }
             _ => {}
         }
     }
@@ -911,6 +916,7 @@ const CONTRACTS: &[(&str, &str, bool)] = &[
     ("p256Signer", "P256Signer", true),
     ("p256Validator", "P256Validator", true),
     ("p256RecoveryValidator", "P256RecoveryValidator", true),
+    ("timelockedP256RecoveryValidator", "TimelockedP256RecoveryValidator", true),
     ("whitelistPaymaster", "WhitelistPaymaster", true),
     ("safeNonceAssert", "SafeNonceAssert", true),
     ("demoCounter", "demo counter", true),

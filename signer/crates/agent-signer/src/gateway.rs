@@ -216,7 +216,8 @@ pub struct TransferAsked {
     pub sponsored: bool,
 }
 
-/// The HTTP client for Circle's API: no redirect is followed, and each request ends after `timeout`.
+/// The HTTP client for Circle's API, and for the paid request of `x402 fetch`: no redirect is
+/// followed, and each request ends after `timeout`.
 pub fn client(timeout: Duration) -> Result<reqwest::Client> {
     reqwest::Client::builder().timeout(timeout).redirect(reqwest::redirect::Policy::none()).build().context("building the HTTP client")
 }
@@ -571,8 +572,15 @@ impl Session {
         let (v, on) = self.gateway_venue(decoder)?;
         let wallet = IGatewayWallet::new(on.place, self.provider.clone());
         let domain = wallet.domain().call().await.context("reading the wallet's domain()")?;
+        // whoever deposits: `sold_tokens` has a route's token only where the agent may
+        let mut tokens: Vec<Address> = Vec::new();
+        for route in &v.routes {
+            if !tokens.contains(&route.source_token) {
+                tokens.push(route.source_token);
+            }
+        }
         let mut rows = Vec::new();
-        for token in v.sold_tokens() {
+        for token in tokens {
             let available = wallet.availableBalance(token, self.account).call().await.context("reading the wallet's availableBalance")?;
             let symbol = IErc20Symbol::new(token, self.provider.clone()).symbol().call().await.unwrap_or_default();
             let body = json!({"token": symbol, "sources": [{"domain": domain, "depositor": self.account.to_string()}]});

@@ -136,7 +136,8 @@ pub enum FingerprintSource {
 pub struct AttestationPolicy {
     /// Accept an answer without evidence: a simulator, or a platform without it.
     pub allow_none: bool,
-    /// The app's signing-certificate digests accepted here, beyond the pinned ones.
+    /// The app's signing-certificate digests accepted here, beyond the pinned
+    /// ones (`--android-app-digest`): always empty in a `distribution` build.
     pub signing_digests: Vec<[u8; 32]>,
     /// Refuse a key the attestation places in the TEE.
     pub require_strongbox: bool,
@@ -194,8 +195,7 @@ pub fn enroll(
         FingerprintSource::Prompt | FingerprintSource::Skipped => None,
     };
     let roots = attestation::google_roots();
-    let mut digests = attestation::PINNED_SIGNING_DIGESTS.to_vec();
-    digests.extend(&policy.signing_digests);
+    let digests = attestation::accepted_digests(cfg!(feature = "distribution"), &policy.signing_digests);
     let (body, enrollment, evidence) = lan_session(&request, &headline, |body| {
         let e = EnrollResponse::verify(body, &request, policy.allow_none)?;
         // the evidence: where the key lives and which app made it (§5.2). The answer is the
@@ -329,10 +329,12 @@ pub fn laptop_pins(dep: &crate::agent::Deployments) -> std::collections::BTreeMa
         (Some(dep.demo_counter), "counter (config)"),
         (dep.whitelist_paymaster, "paymaster (config)"),
         (dep.p256_recovery_validator, "recovery validator (config)"),
+        (dep.timelocked_recovery_validator, "recovery with a delay (config)"),
         (dep.safe_nonce_assert, "safe nonce guard (config)"),
     ]
     .into_iter()
     .chain(dep.superseded("p256Validator").into_iter().map(|a| (Some(a), "old owner validator (config)")))
+    .chain(dep.superseded("timelockedP256RecoveryValidator").into_iter().map(|a| (Some(a), "old recovery validator (config)")))
     .chain(dep.superseded("p256RecoveryValidator").into_iter().map(|a| (Some(a), "old recovery validator (config)")))
     .filter_map(|(a, name)| a.map(|a| (a, name.to_string())))
     .filter(|(a, _)| !known.contains_key(a))

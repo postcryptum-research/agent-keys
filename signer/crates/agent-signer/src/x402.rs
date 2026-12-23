@@ -102,8 +102,9 @@ impl Request {
         Ok(Self { url: url.to_string(), method, body })
     }
 
-    fn send(&self, http: &reqwest::Client) -> reqwest::RequestBuilder {
-        let asked = http.request(self.method.clone(), &self.url);
+    /// The request to `url`: the one named, or, for the paid one, the one that asked the price.
+    fn send(&self, http: &reqwest::Client, url: &str) -> reqwest::RequestBuilder {
+        let asked = http.request(self.method.clone(), url);
         match &self.body {
             Some(body) => asked.header(reqwest::header::CONTENT_TYPE, "application/json").body(body.clone()),
             None => asked,
@@ -165,6 +166,9 @@ pub struct Paid {
     /// answer (`authorizationState`): `Some(true)` used, `Some(false)` not
     /// used, `None` when there was nothing to ask or the token did not answer.
     pub at_token: Option<bool>,
+    /// The first answer was not a 402 and still carried `PAYMENT-REQUIRED`:
+    /// an offer that was not paid (see `note`).
+    pub offered: bool,
 }
 
 impl Paid {
@@ -253,9 +257,22 @@ impl Paid {
     }
 
     /// The note for a refused settlement, if one applies: the facilitator's
-    /// own shortage, or a refusal of a signature the account accepted.
-    pub fn note(&self) -> Option<&'static str> {
-        self.facilitator_short().or_else(|| self.signature_refused())
+    /// own shortage, or a refusal of a signature the account accepted. Or,
+    /// for an answer other than 402 that carried an offer, that nothing was
+    /// paid (an external conformance check of the x402 client, C5): only a
+    /// 402 withholds the resource, and paying beside one already sent would
+    /// pay for it a second time or for nothing.
+    pub fn note(&self) -> Option<String> {
+        if self.offered {
+            return Some(format!("the server answered {} and also sent PAYMENT-REQUIRED; only a 402 is paid: nothing was paid", self.status));
+        }
+        self.facilitator_short().or_else(|| self.signature_refused()).map(str::to_string)
+    }
+
+    /// The request did not end with the resource: an error status, or a
+    /// redirect answered to the paid request, which is not followed.
+    pub fn failed(&self) -> bool {
+        self.status >= 400 || (self.authorization.is_some() && self.status >= 300)
     }
 }
 
@@ -321,18 +338,23 @@ fn header_json(resp: &reqwest::Response, name: &str) -> Result<Option<Value>> {
 ///   `DOMAIN_SEPARATOR`. Circle Gateway's batched settlement
 ///   (`GatewayWalletBatched`, its Nanopayments) is such a domain, and takes
 ///   signatures of a plain key only, not a smart account's;
-/// - a payee off the token's payee list, where the config gives one, or an
-///   amount that is not a whole number above 0 (#488: with the cheapest
-///   taken, such an offer would otherwise be chosen and refused on chain,
-///   and a payable one never tried). A seller off the list is named with
-///   the owner's step that adds it: `rotate`, the command that rotates the
-///   permission in place, with `--add-payee` (#514).
+/// - a payee off the token's payee list, where the config gives one, an
+///   amount that is not a whole number above 0, or one above the token's
+///   cap per operation in the config, `caps` (#488, and an external
+///   conformance check of the x402 client, C2: with the cheapest taken,
+///   such an offer would otherwise be chosen and refused on chain, and a
+///   payable one never tried). A seller off the list is named with the
+///   owner's step that adds it: `rotate`, the command that rotates the
+///   permission in place, with `--add-payee` (#514). The config's cap only
+///   narrows: where the chain's is higher, an option it would take is
+///   passed over.
 fn offer_terms(
     offer: &Value,
     network: &str,
     chain_id: u64,
     token_domains: &std::collections::HashMap<Address, B256>,
     payees: &[(Address, Vec<Address>)],
+    caps: &[(Address, u128)],
     rotate: &str,
 ) -> Result<Terms, String> {
     if offer.get("scheme").and_then(Value::as_str) != Some("exact") {
@@ -378,6 +400,11 @@ fn offer_terms(
         Some(Ok(value)) if !value.is_zero() => value,
         _ => return Err(format!("its amount ({}) is not a whole number above 0", offer.get("amount").unwrap_or(&Value::Null))),
     };
+    if let Some((_, cap)) = caps.iter().find(|(t, _)| *t == token) {
+        if value > U256::from(*cap) {
+            return Err(format!("the server asks {value} base units, above the mandate's per-operation cap {cap} of {token}"));
+        }
+    }
     Ok(Terms { token, to, value })
 }
 
@@ -409,15 +436,24 @@ impl Session {
     /// the mandate's x402 tokens and send it again with the payment: the
     /// option the caller names (`option`, its index in the server's
     /// `accepts`), or else the cheapest the account can pay (#488).
-    /// `within(token, amount)` is the caller's local guard on top of the
-    /// on-chain `maxPerOp` (`--max-amount`, or the MCP server's limits): an
-    /// option it refuses is passed over with its error, before anything is
-    /// registered. Both requests go through `http`, the caller's client (its
-    /// timeout, and the MCP server's guard on addresses), and no body is
-    /// read beyond `body_cap`.
+    /// An option above the token's `maxPerOp` in the config is passed over
+    /// with its reason (C2), and `within(token, amount)` is the caller's
+    /// local guard on top of it (`--max-amount`, or the MCP server's
+    /// limits): an option it refuses is passed over with its error, before
+    /// anything is registered, so the smaller of the two bounds holds.
+    /// The requests go through the caller's clients (their
+    /// timeout, and the MCP server's guard on addresses): the first through
+    /// `http`, the paid one through `paid_http`, which must follow no redirect,
+    /// so that the payment reaches no server but the one that asked the
+    /// price (an external conformance check of the x402 client, C7). The
+    /// paid request goes to the URL that answered `402`: where `http`
+    /// follows redirects, the last of them. No body is read beyond
+    /// `body_cap`.
+    #[allow(clippy::too_many_arguments)]
     pub async fn x402_fetch(
         &self,
         http: &reqwest::Client,
+        paid_http: &reqwest::Client,
         body_cap: Option<usize>,
         request: &Request,
         option: Option<usize>,
@@ -425,11 +461,14 @@ impl Session {
         sponsored: bool,
     ) -> Result<Paid> {
         let asked = format!("{} {}", request.method, request.url);
-        let first = request.send(http).send().await.with_context(|| asked.clone())?;
+        let first = request.send(http, &request.url).send().await.with_context(|| asked.clone())?;
+        let answered = first.url().clone();
         if first.status().as_u16() != 402 {
             let status = first.status().as_u16();
+            // an offer beside an answer that is not a 402 is named, never paid (C5)
+            let offered = first.headers().contains_key("PAYMENT-REQUIRED");
             let (body, body_cut) = body(first, body_cap).await.with_context(|| asked.clone())?;
-            return Ok(Paid { status, body, body_cut, settlement: None, authorization: None, option: None, registered: None, at_token: None });
+            return Ok(Paid { status, body, body_cut, settlement: None, authorization: None, option: None, registered: None, at_token: None, offered });
         }
         // v2 carries the requirements in a header; v1 servers in the body.
         let required = match header_json(&first, "PAYMENT-REQUIRED")? {
@@ -439,6 +478,10 @@ impl Session {
                 serde_json::from_str(&text).context("402 without PAYMENT-REQUIRED and without a JSON body")?
             }
         };
+        if reqwest::Url::parse(&request.url).ok().as_ref() != Some(&answered) {
+            eprintln!("x402:           the price was asked at {answered}, where {} redirected: the payment goes there", request.url);
+        }
+        let asked = format!("{} {answered}", request.method);
         if required.get("x402Version").and_then(Value::as_u64) != Some(2) {
             bail!("only x402 version 2 is supported; the server sent {}", required.get("x402Version").unwrap_or(&Value::Null));
         }
@@ -446,12 +489,20 @@ impl Session {
         let accepts = required.get("accepts").and_then(Value::as_array).context("402 without `accepts`")?;
         // each option's terms, or why the account cannot pay it within the caller's limits
         let payees = self.cfg.payees()?;
+        // each token's cap per operation, as the config gives it (C2)
+        let caps = self
+            .cfg
+            .policy
+            .tokens
+            .iter()
+            .map(|t| Ok((t.token, t.max_per_op.parse().context("tokens.maxPerOp")?)))
+            .collect::<Result<Vec<_>>>()?;
         // the owner's in-place rotation, which `--add-payee` widens by a seller off the list (#514)
         let rotate = format!("agent-signer permission rotate --agent {} --old-id {}", self.config_file.display(), self.cfg.permission_id);
         let judged: Vec<Result<Terms, String>> = accepts
             .iter()
             .map(|a| {
-                let terms = offer_terms(a, &network, self.dep.chain_id, &self.token_domains, &payees, &rotate)?;
+                let terms = offer_terms(a, &network, self.dep.chain_id, &self.token_domains, &payees, &caps, &rotate)?;
                 within(terms.token, terms.value).map_err(|e| format!("{e:#}"))?;
                 Ok(terms)
             })
@@ -505,7 +556,9 @@ impl Session {
                 "x402:           the option's maxTimeoutSeconds is {allowed}: the authorization lives {MIN_LIFETIME_SECS} s, the least this CLI signs, since its registration goes first"
             );
         }
-        let mut valid_before = now().saturating_add(lifetime(timeout));
+        // The token and the policy go by the chain's clock, a facilitator by its own: where this
+        // machine's is behind the chain's, an end counted from it may be past at the registration.
+        let mut valid_before = now().max(self.chain_time().await?).saturating_add(lifetime(timeout));
         if let Some(next) = self.period_next().await? {
             let (capped, left) = end_with_period(valid_before, next, self.chain_time().await?)?;
             if capped < valid_before {
@@ -538,7 +591,12 @@ impl Session {
         eprintln!("registered:     tx {} (block {})", inc.tx, inc.block);
 
         // 2. sign the authorization under the permission
-        let signature = self.x402_sign(&auth).await?;
+        let signature = self.x402_sign(&auth).await.with_context(|| {
+            format!(
+                "the payment is registered in tx {} and charged, and was not sent: nobody can settle it, and x402 reclaim returns it to the budget after {}",
+                inc.tx, auth.valid_before
+            )
+        })?;
 
         // 3. pay
         let payload = json!({
@@ -567,8 +625,12 @@ impl Session {
             )
         };
         // the same request again, its method and body as before: only the payment is added
-        let resp = request.send(http).header("PAYMENT-SIGNATURE", header).send().await.with_context(paying)?;
+        let resp = request.send(paid_http, answered.as_str()).header("PAYMENT-SIGNATURE", header).send().await.with_context(paying)?;
         let status = resp.status().as_u16();
+        if resp.status().is_redirection() {
+            let to = resp.headers().get(reqwest::header::LOCATION).map(|l| l.to_str().unwrap_or("a Location that is not text"));
+            eprintln!("redirected:     {status} to {}, not followed: the payment was sent to {answered} alone", to.unwrap_or("no Location"));
+        }
         // a header that does not decode is no settlement: the error says what is registered (#417)
         let settlement = header_json(&resp, "PAYMENT-RESPONSE").with_context(paying)?;
         if status == 402 {
@@ -595,7 +657,7 @@ impl Session {
                 }
             }
         }
-        Ok(Paid { status, body, body_cut, settlement, authorization: Some(auth), option: Some(chosen), registered: Some(inc), at_token })
+        Ok(Paid { status, body, body_cut, settlement, authorization: Some(auth), option: Some(chosen), registered: Some(inc), at_token, offered: false })
     }
 
     /// The agent's ERC-1271 signature for `auth`, checked on-chain the way
@@ -792,7 +854,7 @@ where
 /// HTTP 429, as the error's text carries them. The status is matched with
 /// the words around it, so that a block or an amount with 429 in it is not
 /// taken for one.
-fn rate_limited(e: &anyhow::Error) -> bool {
+pub(crate) fn rate_limited(e: &anyhow::Error) -> bool {
     let text = format!("{e:#}").to_lowercase();
     ["code -32005", "\"code\":-32005", "rate limit", "too many requests", "http error 429", "status 429", "status code 429"]
         .iter()
@@ -847,7 +909,7 @@ mod tests {
             valid_before: U256::from(1_000u64),
             nonce: B256::repeat_byte(3),
         });
-        Paid { status: 200, body: String::new(), body_cut: false, settlement, authorization, option: None, registered: None, at_token }
+        Paid { status: 200, body: String::new(), body_cut: false, settlement, authorization, option: None, registered: None, at_token, offered: false }
     }
 
     /// #405, #417: the token decides; the server's header only words the line,

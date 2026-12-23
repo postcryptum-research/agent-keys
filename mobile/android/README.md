@@ -9,8 +9,11 @@ implements §5.2 (key parameters) and §5.6 (the StrongBox / TEE notice) and
 nothing of the protocol yet.
 
 **Licence: Apache-2.0** ([`mobile/LICENSE`](../LICENSE)), as
-`mobile/owner-core` (`docs/MOBILE_LICENSE_STUDY.md`). The application id `dev.tpmsign.owner.spike`
-is provisional (`docs/APP_ATTEST_ORG.md` §8).
+`mobile/owner-core` (`docs/MOBILE_LICENSE_STUDY.md`). The application id
+of a debug (development) build is `dev.tpmsign.owner.spike`, the id the
+keys of an installed development app are bound to; a release build is
+`io.postcryptum.agentkeys.owner` (the owner's decision of 2026-12-20,
+`docs/APP_ATTEST_ORG.md` §8, `docs/RELEASES.md`).
 
 ## Build and run (plan B, no vendor accounts: `docs/MOBILE_DEV_MODE.md`)
 
@@ -25,15 +28,16 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb shell am start -n dev.tpmsign.owner.spike/.MainActivity
 ```
 
-Only the debug build exists for now. A release build is one that can be
-handed to someone, and Gradle refuses it while the application id is the
-provisional `.spike` one or the core was built with `test-chains`
-(`app/build.gradle.kts`, issue #35):
+A development phone runs the debug build. A release build is one that can
+be handed to someone: it carries `io.postcryptum.agentkeys.owner`, comes
+out unsigned (`app/build/outputs/apk/release/app-release-unsigned.apk`),
+and is signed by the owner with the release key (`docs/RELEASES.md`).
+Gradle refuses it while its application id ends in `.spike` or the core
+was built with `test-chains` (`app/build.gradle.kts`, issue #35):
 
 ```
 $ ./gradlew assembleRelease
 not a build to hand to anyone:
-  - the application id dev.tpmsign.owner.spike is provisional: the package is the owner's decision (docs/APP_ATTEST_ORG.md §8)
   - owner-core was built with test-chains: run ./build-core.sh without OWNER_CORE_FEATURES
 ```
 
@@ -554,6 +558,19 @@ five test networks at `0x7F6a41092352164d66F0be0D0a5Da7e8df56CD17`
 
 No run of this build is recorded here yet.
 
+### A recovery key with a delay (version 0.4.23, core 0.3.25)
+
+The review of an installed recovery key says when it could take the account
+over (#557): "at once, with no delay" on `P256RecoveryValidator`, or, on
+`TimelockedP256RecoveryValidator`, "3 days after a start that is seen on
+chain", the delay being the one in the install data. Install data the
+validator would refuse is refused here: a delay under 10 minutes or over 30
+days, no delay, or more behind it. No mandate may name that validator as a
+target, as none may name the other. The delayed validator is on no network
+yet: a build knows its address from the first deployments file that names it.
+
+No run of this build is recorded here yet.
+
 ### A chain whose gas token is not ether (versions 0.4.5 to 0.4.7)
 
 The build knows Arc testnet (chain 5042002), where the gas token is USDC,
@@ -818,7 +835,9 @@ hardware facts still hold. Failed: refused. The result prints the state
 The attestation names the certificate the app was signed with. A debug
 build is signed with the developer's own debug key, which no CLI can pin,
 so the developer names it: the CLI prints the digest it saw when it
-refuses, and `--android-app-digest <sha256>` accepts it. For the
+refuses, and `--android-app-digest <sha256>` accepts it. The flag is a
+development build's: a `distribution` build of the CLI has none and
+accepts the pinned release certificate alone (`docs/RELEASES.md`). For the
 real-device test, `TPMSIGN_ANDROID_APP_DIGEST` carries it. To check a kept
 enrollment again offline:
 
