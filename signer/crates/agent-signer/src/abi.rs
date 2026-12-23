@@ -327,6 +327,16 @@ sol! {
         function publicKeys(address account) external view returns (bytes32 x, bytes32 y);
     }
 
+    /// `TimelockedP256RecoveryValidator` (#557): the recovery key behind a delay.
+    /// It answers `publicKeys` as `P256Validator` does.
+    #[sol(rpc)]
+    interface ITimelockedRecovery {
+        function start(address account, bytes calldata signature) external;
+        function starts(address account) external view returns (uint256);
+        function startHash(address account) external view returns (bytes32);
+        function recovery(address account) external view returns (uint48 delay, uint48 readyAt, uint48 expiresAt);
+    }
+
     #[sol(rpc)]
     interface IP256SignerView {
         function publicKeys(bytes32 id, address account) external view returns (bytes32 x, bytes32 y);

@@ -86,6 +86,9 @@ pub struct Facts {
     /// Paymasters without a `postOp` (§6.4): the only ones accepted.
     pub sponsoring_paymasters: Vec<Address>,
     pub recovery_validators: Vec<Address>,
+    /// The recovery validators among them whose key takes root only after a
+    /// delay (#557): their install data is the key and that delay.
+    pub timelocked_recovery_validators: Vec<Address>,
     /// The project's root validators, current and superseded: a mandate may
     /// name none of them as a target, nor a recovery validator or a signer.
     pub validator_modules: Vec<Address>,
@@ -774,12 +777,22 @@ fn self_call(
                 VALIDATION_TYPE_VALIDATOR => {
                     let v = Address::from_slice(&vid.0[1..21]);
                     b.not_withdrawn("validator", v)?;
-                    let pk = decode_pubkey(vdata).ok_or("installValidations: validator data is not a P-256 key")?;
+                    let timelocked = b.facts.timelocked_recovery_validators.contains(&v);
+                    let (key, delay) = if timelocked { vdata.split_at_checked(64).unwrap_or((vdata, &[])) } else { (vdata.as_ref(), &[][..]) };
+                    let pk = decode_pubkey(key).ok_or("installValidations: validator data is not a P-256 key")?;
                     if b.facts.recovery_validators.contains(&v) {
+                        let when = if timelocked {
+                            let delay = recovery_delay(delay).ok_or(
+                                "installValidations: the recovery key's delay is not between 10 minutes and 30 days, or there is more than a delay; refused",
+                            )?;
+                            format!("{} after a start that is seen on chain", span_text(delay))
+                        } else {
+                            "at once, with no delay".to_string()
+                        };
                         b.bold(
                             s,
                             "Install a recovery key",
-                            format!("{} — it will be able to take over this account", fingerprint(&pk)),
+                            format!("{} — it will be able to take over this account {when}", fingerprint(&pk)),
                         );
                         b.row(s, "Recovery validator", b.name(v));
                     } else if b.facts.names.contains_key(&v) {
@@ -2873,6 +2886,25 @@ fn guardian_call(
     Ok(())
 }
 
+/// The shortest and the longest delay `TimelockedP256RecoveryValidator` takes, in seconds.
+pub const RECOVERY_DELAYS: std::ops::RangeInclusive<u64> = 600..=2_592_000;
+
+/// The delay behind the key in that validator's install data: one word, within its bounds.
+fn recovery_delay(word: &[u8]) -> Option<u64> {
+    let word: [u8; 32] = word.try_into().ok()?;
+    u64::try_from(U256::from_be_bytes(word)).ok().filter(|d| RECOVERY_DELAYS.contains(d))
+}
+
+/// A span of time in the largest unit that holds it whole: `3 days`, `36 hours`, `90 minutes`, `601 seconds`.
+pub fn span_text(seconds: u64) -> String {
+    let (n, unit) = [(86_400, "day"), (3_600, "hour"), (60, "minute")]
+        .into_iter()
+        .find(|(size, _)| seconds != 0 && seconds.checked_rem(*size) == Some(0))
+        .and_then(|(size, unit)| Some((seconds.checked_div(size)?, unit)))
+        .unwrap_or((seconds, "second"));
+    format!("{n} {unit}{}", if n == 1 { "" } else { "s" })
+}
+
 fn decode_pubkey(data: &[u8]) -> Option<PublicKey> {
     if data.len() != 64 {
         return None;
@@ -3076,6 +3108,7 @@ mod tests {
             names,
             sponsoring_paymasters: vec![PAYMASTER],
             recovery_validators: vec![RECOVERY],
+            timelocked_recovery_validators: vec![],
             validator_modules: vec![VALIDATOR],
             demo_counter: Some(COUNTER),
             policy_modules: vec![POLICY],
@@ -4514,16 +4547,17 @@ mod tests {
         assert!(t.contains("Call 4 of 4"), "{t}");
 
         // add-recovery: install + grant changeRootValidator
-        let mut o = op(kernel::add_recovery_calldata(me, RECOVERY, &key(4), 2));
+        let mut o = op(kernel::add_recovery_calldata(me, RECOVERY, kernel::recovery_install_data(&key(4), None), 2));
         o.gas_fees = kernel::pack_gas(1, 1);
         let r = open(&o);
         let t = r.text();
         assert_eq!(r.verdict, Verdict::Sign, "{t}");
         assert!(t.contains("! Install a recovery key"), "{t}");
+        assert!(t.contains("take over this account at once, with no delay"), "{t}");
         assert!(t.contains("may take over this account"), "{t}");
 
         // replace-recovery (issue #114): the old key goes and the new one comes, each said as that
-        let mut o = op(kernel::replace_recovery_calldata(me, RECOVERY, &key(5), 3));
+        let mut o = op(kernel::replace_recovery_calldata(me, &[RECOVERY], RECOVERY, kernel::recovery_install_data(&key(5), None), 3));
         o.gas_fees = kernel::pack_gas(1, 1);
         let r = open(&o);
         let t = r.text();
@@ -4532,7 +4566,7 @@ mod tests {
         assert!(t.contains(&format!("! Install a recovery key: {}", fingerprint(&key(5)))), "{t}");
         assert!(t.contains("may take over this account") && t.contains("Call 3 of 3"), "{t}");
         // remove-recovery: the grant is withdrawn and the key removed, with what that costs
-        let mut o = op(kernel::remove_recovery_calldata(me, RECOVERY));
+        let mut o = op(kernel::remove_recovery_calldata(me, &[RECOVERY]));
         o.gas_fees = kernel::pack_gas(1, 1);
         let r = open(&o);
         let t = r.text();
@@ -5132,7 +5166,7 @@ mod tests {
         assert!(t.contains("! Hand control of this account to validator: 0x2000000000000000000000000000000000000002"), "{t}");
         assert!(!t.contains(&format!("Hand control of this account to key: {}", fingerprint(&key(9)))), "{t}");
         // add-recovery: the install is bold even without knowing the recovery validator
-        let r = open_bare(&quiet(kernel::add_recovery_calldata(me, RECOVERY, &key(4), 2)));
+        let r = open_bare(&quiet(kernel::add_recovery_calldata(me, RECOVERY, kernel::recovery_install_data(&key(4), None), 2)));
         assert!(r.text().contains("! Install a key on a validator this build cannot classify") && r.text().contains("may take over this account"), "{}", r.text());
         // a permission install is unsignable without known modules (expert mode off)
         let params = kernel::PolicyParams { targets: vec![], selectors: vec![], max_value_per_op: 0, budget: 0, valid_until: NOW + 1, tokens: vec![], valid_after: 0, payees: vec![] };

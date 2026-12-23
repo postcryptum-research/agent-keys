@@ -28,6 +28,7 @@ FIXTURES = ROOT / "signer" / "crates" / "agent-signer" / "tests" / "fixtures"
 RUNTIME = {
     "p256Validator": "P256Validator.sol/P256Validator",
     "p256RecoveryValidator": "P256RecoveryValidator.sol/P256RecoveryValidator",
+    "timelockedP256RecoveryValidator": "TimelockedP256RecoveryValidator.sol/TimelockedP256RecoveryValidator",
     "p256Signer": "P256Signer.sol/P256Signer",
     "agentPolicy": "AgentPolicy.sol/AgentPolicy",
     "safeNonceAssert": "SafeNonceAssert.sol/SafeNonceAssert",

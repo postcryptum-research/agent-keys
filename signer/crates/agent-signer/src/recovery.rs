@@ -1,0 +1,384 @@
+//! The recovery key behind a delay, and the command that notices a recovery
+//! (#557; docs/RESILIENCE.md).
+//!
+//! An account has its recovery key on one of two validators:
+//! `P256RecoveryValidator`, where the key takes root at once, or
+//! `TimelockedP256RecoveryValidator`, where it takes root a delay after a
+//! start that everybody can see. The config's `recoveryDelay` says which one
+//! the next install goes to; which one an account is on is read from the
+//! chain, so that a recovery works with a config that says nothing of it.
+
+use std::fmt::Write as _;
+
+use alloy::primitives::{Address, Bytes, B256, U256};
+use alloy::sol_types::{SolCall, SolValue};
+use anyhow::{bail, Context, Result};
+use owner_core::fingerprint::fingerprint;
+use owner_core::review::span_text;
+
+use crate::abi::{IKernel, IP256ValidatorView, ITimelockedRecovery};
+use crate::agent::{open_signer, KeySpec, Role};
+use crate::chain::{done, is_test_network, Session};
+use crate::kernel;
+use crate::review::utc;
+
+/// What every recovery command says of an account without a recovery key.
+pub const NO_RECOVERY_KEY: &str = "no recovery key is installed on this account: `owner add-recovery` installs one";
+
+/// The delay below which `owner add-recovery` warns on a network that is not
+/// a test network: an owner has to have the time to see a start.
+const SHORT_DELAY: u64 = 86_400;
+
+/// The delay of an account's recovery key and the start on record there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RecoveryState {
+    /// Seconds between a start and the takeover.
+    pub delay: u64,
+    /// From when the recovery on record can take root; 0 with none on record.
+    pub ready_at: u64,
+    /// Until when it can; 0 with none on record.
+    pub expires_at: u64,
+}
+
+impl RecoveryState {
+    /// The recovery on record at the chain's time `now`, or none.
+    fn stage(&self, now: u64) -> Stage {
+        match self.ready_at {
+            0 => Stage::None,
+            _ if now > self.expires_at => Stage::Expired,
+            ready if now < ready => Stage::Waiting,
+            _ => Stage::Due,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    None,
+    Waiting,
+    Due,
+    Expired,
+}
+
+/// A start signed by the recovery key: sent, or for the owner to send.
+pub struct Started {
+    /// The transaction, when a gas wallet sent it.
+    pub tx: Option<B256>,
+    pub validator: Address,
+    /// The call's data, to send from any wallet when none is configured here.
+    pub data: Bytes,
+    pub delay: u64,
+}
+
+/// The digest the recovery key signs to start a recovery, as the validator's
+/// `startHash` computes it: the chain, the validator, the account and the
+/// number of starts before it, behind a tag of its own.
+fn start_digest(chain_id: u64, validator: Address, account: Address, starts: U256) -> B256 {
+    let tag = alloy::primitives::keccak256("agent-keys.TimelockedP256RecoveryValidator.start");
+    alloy::primitives::keccak256((tag, U256::from(chain_id), validator, account, starts).abi_encode())
+}
+
+/// The public half of a key a config names, where it is readable without
+/// opening the key: a phone's, from the config, and a key file's.
+fn public_half(spec: &KeySpec) -> Option<hw_signer::PublicKey> {
+    match spec {
+        KeySpec::Phone { public_key, .. } => public_key.parse().ok(),
+        KeySpec::Keyfile(path) => crate::keyfile::public_key(path).ok(),
+        _ => None,
+    }
+}
+
+/// `health`'s report: what it read, and how many lines of it need the owner.
+struct Report {
+    text: String,
+    findings: usize,
+}
+
+impl Report {
+    fn ok(&mut self, what: &str, says: &str) {
+        let _ = writeln!(self.text, "ok      {what:<10} {says}");
+    }
+    fn note(&mut self, what: &str, says: &str) {
+        let _ = writeln!(self.text, "note    {what:<10} {says}");
+    }
+    fn alarm(&mut self, what: &str, says: &str) {
+        self.findings = self.findings.saturating_add(1);
+        let _ = writeln!(self.text, "ALARM   {what:<10} {says}");
+    }
+    /// A key read from the chain against the one expected there, by fingerprint.
+    fn key(&mut self, what: &str, on_chain: &str, expected: Option<&str>, option: &str) {
+        match expected {
+            Some(e) if e.eq_ignore_ascii_case(on_chain) => self.ok(what, &format!("key {on_chain}, as expected")),
+            Some(e) => self.alarm(what, &format!("key {on_chain}, and {e} was expected")),
+            None => self.note(what, &format!("key {on_chain}, compared with nothing: give its fingerprint with {option}")),
+        }
+    }
+}
+
+impl Session {
+    /// The recovery validator a key goes to with this delay: the one that
+    /// holds a key behind a delay, or the one whose key takes over at once.
+    pub(crate) fn recovery_validator_for(&self, delay: Option<u64>) -> Result<Address> {
+        match delay {
+            None => self.dep.p256_recovery_validator.context("no p256RecoveryValidator in deployments; run script/Deploy.s.sol"),
+            Some(_) => self.dep.timelocked_recovery_validator.context(
+                "the config asks for a recovery key with a delay, and the deployments file names no timelockedP256RecoveryValidator \
+                 on this chain: run script/Deploy.s.sol, or say \"recoveryDelay\": \"none\" for a key that takes over at once",
+            ),
+        }
+    }
+
+    /// The recovery validators a redeploy left behind, of both kinds.
+    pub(crate) fn earlier_recovery_validators(&self) -> Vec<Address> {
+        let mut earlier = self.dep.superseded("p256RecoveryValidator");
+        earlier.extend(self.dep.superseded("timelockedP256RecoveryValidator"));
+        earlier
+    }
+
+    /// The current recovery validators installed on the account, the one
+    /// whose key takes over at once first. One, unless an account was given both.
+    pub(crate) async fn recovery_installed(&self) -> Result<Vec<Address>> {
+        let mut on = Vec::new();
+        for v in [self.dep.p256_recovery_validator, self.dep.timelocked_recovery_validator].into_iter().flatten() {
+            if self.is_installed(v).await? {
+                on.push(v);
+            }
+        }
+        Ok(on)
+    }
+
+    /// The recovery validator the account's recovery key signs through. An
+    /// account given both kinds uses the one without a delay: it is the way
+    /// that is open.
+    pub(crate) async fn recovery_in_use(&self) -> Result<Address> {
+        // the hybrid experiment: the recovery pair, once it is installed
+        #[cfg(feature = "hybrid-experimental")]
+        if let Some(module) = self.hybrid_recovery_in_use().await? {
+            return Ok(module);
+        }
+        self.recovery_installed().await?.first().copied().context(NO_RECOVERY_KEY)
+    }
+
+    /// The delay and the start on record at `validator`; `None` where the key takes over at once.
+    pub(crate) async fn recovery_state(&self, validator: Address) -> Result<Option<RecoveryState>> {
+        let timelocked = self.dep.timelocked_recovery_validator == Some(validator)
+            || self.dep.superseded("timelockedP256RecoveryValidator").contains(&validator);
+        if !timelocked {
+            return Ok(None);
+        }
+        let r = ITimelockedRecovery::new(validator, self.provider.clone()).recovery(self.account).call().await?;
+        Ok(Some(RecoveryState { delay: r.delay.to(), ready_at: r.readyAt.to(), expires_at: r.expiresAt.to() }))
+    }
+
+    async fn is_root(&self, validator: Address) -> Result<bool> {
+        Ok(IKernel::new(self.account, self.provider.clone()).rootValidator().call().await? == kernel::validator_id(validator))
+    }
+
+    /// What an owner is told of the delay before the key is installed with it.
+    pub(crate) fn say_recovery_delay(&self, delay: Option<u64>) {
+        match delay {
+            None => eprintln!("recovery delay: none: whoever holds this key can take the account over at once"),
+            Some(d) => {
+                eprintln!(
+                    "recovery delay: {}: a recovery is seen on chain that long before it takes effect; `agent-signer health` notices one",
+                    span_text(d)
+                );
+                if d < SHORT_DELAY && !is_test_network(self.dep.chain_id) {
+                    eprintln!("WARNING: {} is little time to notice a recovery that is not yours, and to stop it", span_text(d));
+                }
+            }
+        }
+    }
+
+    /// Before the takeover is signed: a recovery key with a delay needs a
+    /// start on record that is due. Where there is no delay there is nothing to wait for.
+    pub(crate) async fn recovery_is_due(&self, validator: Address) -> Result<()> {
+        let Some(state) = self.recovery_state(validator).await? else { return Ok(()) };
+        if self.is_root(validator).await? {
+            bail!("the recovery key is root already: finish the handover with `owner set-root --as-recovery`");
+        }
+        match state.stage(self.chain_time().await?) {
+            Stage::Due => Ok(()),
+            Stage::Waiting => bail!(
+                "the recovery on record can take the account over from {} until {}: run `owner recover` then",
+                utc(state.ready_at),
+                utc(state.expires_at)
+            ),
+            Stage::Expired => bail!("the recovery on record expired at {}: start another with `owner recover --start`", utc(state.expires_at)),
+            Stage::None => bail!(
+                "this account's recovery key waits {}: start the recovery with `owner recover --start`, and run `owner recover` after that",
+                span_text(state.delay)
+            ),
+        }
+    }
+
+    /// The first step of a recovery with a delay: the recovery key signs the
+    /// start, and the gas wallet sends it. The recovery key can send no
+    /// operation of the account before the delay is over, so this is a plain
+    /// transaction, and any wallet can send it.
+    pub async fn start_recovery(&self) -> Result<Started> {
+        let validator = self.recovery_in_use().await?;
+        let Some(state) = self.recovery_state(validator).await? else {
+            bail!("this account's recovery key has no delay: `owner recover` takes the account over at once");
+        };
+        if self.is_root(validator).await? {
+            bail!("the recovery key is root already: finish the handover with `owner set-root --as-recovery`");
+        }
+        if matches!(state.stage(self.chain_time().await?), Stage::Waiting | Stage::Due) {
+            bail!(
+                "a recovery is on record already: it can take the account over from {} until {} (`owner recover`)",
+                utc(state.ready_at),
+                utc(state.expires_at)
+            );
+        }
+        let module = ITimelockedRecovery::new(validator, self.provider.clone());
+        let digest = start_digest(self.dep.chain_id, validator, self.account, module.starts(self.account).call().await?);
+        let theirs = module.startHash(self.account).call().await?;
+        if digest != theirs {
+            bail!("the start this machine computes, {digest}, is not the one {validator} asks for, {theirs}: nothing signed");
+        }
+        // the right key, before a passphrase is typed for it
+        let spec = self.cfg.recovery.as_ref().context("the config has no `recovery` key")?;
+        if let KeySpec::Keyfile(path) = spec {
+            self.check_recovery_key(&crate::keyfile::public_key(path)?).await?;
+        }
+        let signer = open_signer(spec, Role::Recovery)?;
+        self.check_recovery_key(&signer.public_key()?).await?;
+        let signature = kernel::root_signature(&signer.sign_digest(&digest.0)?);
+        let data: Bytes = ITimelockedRecovery::startCall { account: self.account, signature: signature.clone() }.abi_encode().into();
+        let tx = match self.gas_wallet {
+            None => None,
+            Some(_) => Some(done("owner recover --start", &module.start(self.account, signature).send().await?.get_receipt().await?)?),
+        };
+        Ok(Started { tx, validator, data, delay: state.delay })
+    }
+
+    /// `owner status`' lines on the delay of the key at `validator`.
+    pub(crate) async fn recovery_lines(&self, validator: Address) -> Result<Vec<String>> {
+        let Some(state) = self.recovery_state(validator).await? else {
+            return Ok(vec!["recovery delay: none: the key can take the account over at once".into()]);
+        };
+        let (from, until) = (utc(state.ready_at), utc(state.expires_at));
+        let start = match state.stage(self.chain_time().await?) {
+            Stage::None => "none on record".to_string(),
+            Stage::Expired => format!("one expired at {until}, unused"),
+            Stage::Waiting | Stage::Due => format!(
+                "STARTED: the recovery key can take the account over from {from} until {until}\n                \
+                 if this is not yours, `owner replace-recovery` with another key, signed by the owner key, ends it"
+            ),
+        };
+        Ok(vec![format!("recovery delay: {}", span_text(state.delay)), format!("recovery start: {start}")])
+    }
+
+    /// `agent-signer health`: what the chain says of the account's keys and
+    /// of the agent's mandate, against what is expected, and whether a
+    /// recovery is on its way. It opens no key and signs nothing, so it can
+    /// run on a timer on the agent's machine. Answers with the text and the
+    /// number of its lines that need the owner.
+    pub async fn health_text(&self, owner: Option<&str>, recovery: Option<&str>) -> Result<(String, usize)> {
+        let now = self.chain_time().await?;
+        let mut r = Report { text: String::new(), findings: 0 };
+        writeln!(r.text, "account {} at {}, by the chain's clock", self.account, utc(now))?;
+
+        // the root: whose it is
+        let root = IKernel::new(self.account, self.provider.clone()).rootValidator().call().await?;
+        let validator = Address::from_slice(&root[1..21]);
+        let recovery_validators: Vec<Address> = [self.dep.p256_recovery_validator, self.dep.timelocked_recovery_validator]
+            .into_iter()
+            .flatten()
+            .chain(self.earlier_recovery_validators())
+            .collect();
+        let fingerprint_at = async |v: Address| -> Result<String> {
+            let k = IP256ValidatorView::new(v, self.provider.clone()).publicKeys(self.account).call().await?;
+            Ok(fingerprint(&hw_signer::PublicKey { x: k.x.0, y: k.y.0 }))
+        };
+        if root[0] == 0x01 && recovery_validators.contains(&validator) {
+            r.alarm("owner", &format!("the recovery key {} is the account's root: it has taken the account over", fingerprint_at(validator).await?));
+        } else if root[0] == 0x01 && self.known_validators().contains(&validator) {
+            let expected = owner.map(str::to_string).or_else(|| public_half(&self.cfg.owner).map(|k| fingerprint(&k)));
+            r.key("owner", &fingerprint_at(validator).await?, expected.as_deref(), "--owner-key");
+        } else {
+            r.alarm("owner", &format!("the account's root is {validator} (type 0x{:02x}), not one of this repository's P-256 validators", root[0]));
+        }
+
+        // the recovery key: which, how long it waits, and whether it has started
+        let on = self.recovery_installed().await?;
+        if on.is_empty() {
+            let says = "none installed: losing the owner key loses the account";
+            if self.cfg.recovery.is_some() || recovery.is_some() { r.alarm("recovery", says) } else { r.note("recovery", says) }
+        }
+        let mut longest = 0;
+        for v in &on {
+            let expected = recovery.map(str::to_string).or_else(|| self.cfg.recovery.as_ref().and_then(public_half).map(|k| fingerprint(&k)));
+            r.key("recovery", &fingerprint_at(*v).await?, expected.as_deref(), "--recovery-key");
+            let state = self.recovery_state(*v).await?;
+            let (waits, stated) = (state.map(|s| s.delay), self.cfg.recovery_delay.and_then(|_| self.cfg.recovery_delay().ok()));
+            if stated.is_some_and(|d| d != waits) {
+                let text = |d: Option<u64>| d.map_or("none".to_string(), span_text);
+                r.alarm("recovery", &format!("the delay is {}, and the config's `recoveryDelay` is {}", text(waits), text(stated.flatten())));
+            }
+            let Some(state) = state else {
+                r.note("recovery", "no delay: the key can take the account over at once, and nothing would show it before");
+                continue;
+            };
+            longest = longest.max(state.delay);
+            let (from, until) = (utc(state.ready_at), utc(state.expires_at));
+            match state.stage(now) {
+                Stage::None => r.ok("recovery", &format!("no recovery on record; one waits {}", span_text(state.delay))),
+                Stage::Expired => r.note("recovery", &format!("a recovery was started and expired unused at {until}: was it yours?")),
+                Stage::Waiting | Stage::Due => r.alarm(
+                    "recovery",
+                    &format!(
+                        "STARTED: the recovery key can take the account over from {from} until {until}. If this is not yours, \
+                         `owner replace-recovery` with another key, signed by the owner key, ends it"
+                    ),
+                ),
+            }
+        }
+        for v in self.earlier_recovery_validators() {
+            if self.is_installed(v).await? {
+                r.alarm("recovery", &format!("an earlier recovery validator, {v}, still holds a key of this account: `owner remove-recovery --earlier {v}`"));
+            }
+        }
+
+        // the mandate: as the config says, and for how long
+        let (text, differ) = self.permission_text(true).await?;
+        if differ == 0 {
+            r.ok("mandate", "installed, with the agent key and the terms the config says");
+        } else {
+            r.alarm("mandate", &format!("{differ} line(s) where the chain is not as the config says (`permission show`):"));
+        }
+        for line in text.lines().filter(|l| ["DIFF", "PAUSE", "on chain:", "  WITHDRAWN"].iter().any(|m| l.starts_with(m))) {
+            writeln!(r.text, "                   {}", line.trim())?;
+        }
+        if text.lines().any(|l| l.starts_with("  WITHDRAWN")) {
+            r.alarm("mandate", "a module of it is withdrawn: `permission rotate` moves the mandate off it");
+        }
+        let (after, until) = (self.cfg.policy.valid_after, self.cfg.policy.valid_until);
+        match until.checked_sub(now) {
+            None | Some(0) => r.alarm("mandate", &format!("ended at {}", utc(until))),
+            Some(_) if now < after => r.note("mandate", &format!("begins at {} and ends at {}", utc(after), utc(until))),
+            Some(left) if left < longest => r.note(
+                "mandate",
+                &format!("ends at {}, sooner than a recovery started now could take effect: the agent would stop during one", utc(until)),
+            ),
+            Some(_) => r.ok("mandate", &format!("ends at {}", utc(until))),
+        }
+        Ok((r.text, r.findings))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_start_is_waiting_then_due_then_expired() {
+        let none = RecoveryState { delay: 600, ready_at: 0, expires_at: 0 };
+        assert_eq!(none.stage(1), Stage::None);
+        let state = RecoveryState { delay: 600, ready_at: 1_000, expires_at: 2_000 };
+        for (now, stage) in [(999, Stage::Waiting), (1_000, Stage::Due), (2_000, Stage::Due), (2_001, Stage::Expired)] {
+            assert_eq!(state.stage(now), stage, "{now}");
+        }
+    }
+}
