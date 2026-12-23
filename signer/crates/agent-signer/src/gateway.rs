@@ -572,8 +572,15 @@ impl Session {
         let (v, on) = self.gateway_venue(decoder)?;
         let wallet = IGatewayWallet::new(on.place, self.provider.clone());
         let domain = wallet.domain().call().await.context("reading the wallet's domain()")?;
+        // whoever deposits: `sold_tokens` has a route's token only where the agent may
+        let mut tokens: Vec<Address> = Vec::new();
+        for route in &v.routes {
+            if !tokens.contains(&route.source_token) {
+                tokens.push(route.source_token);
+            }
+        }
         let mut rows = Vec::new();
-        for token in v.sold_tokens() {
+        for token in tokens {
             let available = wallet.availableBalance(token, self.account).call().await.context("reading the wallet's availableBalance")?;
             let symbol = IErc20Symbol::new(token, self.provider.clone()).symbol().call().await.unwrap_or_default();
             let body = json!({"token": symbol, "sources": [{"domain": domain, "depositor": self.account.to_string()}]});

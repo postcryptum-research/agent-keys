@@ -84,7 +84,10 @@ next release is prepared, from
   its inclusion was not seen, every command that sends one says that it
   may still be included, with its user operation hash, its nonce, how to
   read whether it was, and the `--nonce` a retry passes; `order call` and
-  `order swap` said "not made" there, as before a refusal.
+  `order swap` said "not made" there, as before a refusal. A bundler that
+  gave no answer of its own to the operation (a timeout, a dropped
+  connection, a gateway's error in its place) counts as one that may have
+  taken it.
 - `agent-signer`: a mandate cannot say "pay anyone" (#514). A token's
   `payees` is a list or `"none"`, paid to nobody, which a venue may charge
   and the agent can neither transfer nor pay x402 in; the CLI refuses
