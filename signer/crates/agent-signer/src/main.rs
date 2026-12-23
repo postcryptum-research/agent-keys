@@ -386,7 +386,7 @@ enum GatewayCmd {
         /// The token spent here, when the routes to the domain spend several.
         #[arg(long)]
         token: Option<Address>,
-        /// Circle's domain of the destination (0 Sepolia, 6 Base Sepolia, 26 Arc testnet).
+        /// Circle's domain of the destination (0 Sepolia, 3 Arbitrum Sepolia, 6 Base Sepolia, 26 Arc testnet).
         #[arg(long)]
         to_domain: u32,
         /// The recipient there: the account itself by default, or a route's recipient.

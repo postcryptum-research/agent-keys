@@ -876,9 +876,11 @@ impl Session {
                 // a figure read from the chain would move it from one command to the next
                 if cfg.account.is_none() && !cfg.owner_key_only() {
                     bail!(
-                        "state policy.maxFeePerGas in the config, the most an operation of the agent's may offer per gas (#514): \
-                         the account's address follows from its first mandate, which holds it, so it is not proposed here. The \
-                         chain's fee estimate is {now} wei per gas now; ten times it, {proposed}, is what `permission add` would propose"
+                        "the config names no `account`. If the account exists, pin its address as `account`: a ceiling stated now \
+                         would give another address. If this mandate is to create it, state policy.maxFeePerGas in the config, the \
+                         most an operation of the agent's may offer per gas (#514): the account's address follows from its first \
+                         mandate, which holds it, so it is not proposed here. The chain's fee estimate is {now} wei per gas now; \
+                         ten times it, {proposed}, is what `permission add` would propose"
                     );
                 }
                 gas_proposed = Some((proposed, now));
@@ -3521,15 +3523,7 @@ impl Session {
         Ok(kernel::execute_batch_calldata(calls))
     }
 
-    /// What a rotation or an add says of the new mandate's totals (#470)
-    /// before the owner signs. A total counts from zero where the
-    /// installation it continues kept none, or where it continues none (`Err`,
-    /// with the reason): what was spent before is not counted then. A total
-    /// that the count carried over already reaches installs a mandate that
-    /// refuses every charge to it until the owner rotates again (the
-    /// contract's way to stop a mandate in place). The count is read now,
-    /// from the old installation still in force; the agent may add to it
-    /// before the rotation runs.
+    /// Says the gas price ceiling proposed where the config states none (#514).
     fn gas_notice(&self) {
         match (&self.gas, self.gas_proposed) {
             (Some(gas), Some((_, now))) => eprintln!(
@@ -3563,6 +3557,15 @@ impl Session {
         Ok(answer(view.maxFeePerGas(self.account, id32).call().await)?.filter(|c| *c != 0).map(u128::from))
     }
 
+    /// What a rotation or an add says of the new mandate's totals (#470)
+    /// before the owner signs. A total counts from zero where the
+    /// installation it continues kept none, or where it continues none (`Err`,
+    /// with the reason): what was spent before is not counted then. A total
+    /// that the count carried over already reaches installs a mandate that
+    /// refuses every charge to it until the owner rotates again (the
+    /// contract's way to stop a mandate in place). The count is read now,
+    /// from the old installation still in force; the agent may add to it
+    /// before the rotation runs.
     async fn totals_notice(&self, from: std::result::Result<(PermissionId, &kernel::Carry), String>) -> Result<()> {
         let totals = self.cfg.totals()?;
         if totals.is_none() {

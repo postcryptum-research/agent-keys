@@ -556,7 +556,9 @@ impl Session {
                 "x402:           the option's maxTimeoutSeconds is {allowed}: the authorization lives {MIN_LIFETIME_SECS} s, the least this CLI signs, since its registration goes first"
             );
         }
-        let mut valid_before = now().saturating_add(lifetime(timeout));
+        // The token and the policy go by the chain's clock, a facilitator by its own: where this
+        // machine's is behind the chain's, an end counted from it may be past at the registration.
+        let mut valid_before = now().max(self.chain_time().await?).saturating_add(lifetime(timeout));
         if let Some(next) = self.period_next().await? {
             let (capped, left) = end_with_period(valid_before, next, self.chain_time().await?)?;
             if capped < valid_before {
@@ -589,7 +591,12 @@ impl Session {
         eprintln!("registered:     tx {} (block {})", inc.tx, inc.block);
 
         // 2. sign the authorization under the permission
-        let signature = self.x402_sign(&auth).await?;
+        let signature = self.x402_sign(&auth).await.with_context(|| {
+            format!(
+                "the payment is registered in tx {} and charged, and was not sent: nobody can settle it, and x402 reclaim returns it to the budget after {}",
+                inc.tx, auth.valid_before
+            )
+        })?;
 
         // 3. pay
         let payload = json!({
