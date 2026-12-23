@@ -2883,7 +2883,9 @@ fn x402_pay_and_reclaim() {
     let local_now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
     assert!(paid.contains("paid content") && paid.contains("the authorization lives 3600 s"), "{paid}");
     let valid_until: u64 = paid.split("valid until ").nth(1).and_then(|r| r.split_whitespace().next()).unwrap().parse().unwrap();
-    assert!(valid_until <= local_now + 3600, "{paid}");
+    // an hour from the later of the two clocks: the chain's was moved on above
+    let chain_now = chain.rpc("eth_getBlockByNumber", json!(["latest", false]))["timestamp"].as_str().map(|t| u64::from_str_radix(&t[2..], 16).unwrap()).unwrap();
+    assert!(valid_until <= local_now.max(chain_now) + 3600, "{paid}");
     assert_eq!(payee_balance(), U256::from(500_000));
 
     // Offers the account cannot pay are passed over before anything is signed: Circle
@@ -2934,6 +2936,26 @@ fn x402_pay_and_reclaim() {
     assert!(paid.contains("paid content"), "{paid}");
     assert!(paid.contains("the offer names no complete signing domain: the authorization is signed in the token's own (0x"), "{paid}");
     assert_eq!(payee_balance(), U256::from(1_000_000));
+
+    // a machine whose clock is a day behind the chain's: the authorization's end is counted from the chain's
+    chain.advance(86_400);
+    let paid = chain.ok(&["x402", "fetch", "--agent", &cfg, &unnamed]);
+    assert!(paid.contains("paid content"), "{paid}");
+    assert_eq!(payee_balance(), U256::from(1_250_000));
+
+    // a failure after the registration and before the payment says what is booked and how it comes back:
+    // here a node that answers that the account does not vouch (isValidSignature, 0x1626ba7e)
+    let denies = node_with(&chain, |request| {
+        let call = &request["params"][0];
+        let data = call["input"].as_str().or(call["data"].as_str()).unwrap_or_default();
+        (request["method"] == "eth_call" && data.starts_with("0x1626ba7e")).then(|| json!({"result": format!("0x{}", "ff".repeat(32))}))
+    });
+    let out = chain.output_through(&denies, &["x402", "fetch", "--agent", &cfg, &unnamed]);
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && said.contains("does not vouch for this authorization"), "{said}");
+    assert!(said.contains("the payment is registered in tx 0x") && said.contains("x402 reclaim returns it to the budget after"), "{said}");
+    assert_eq!(payee_balance(), U256::from(1_250_000));
+    assert!(chain.ok(&["permission", "show", "--agent", &cfg]).contains("(spent 1500000)"), "registered and charged");
 }
 
 /// #488: which option `x402 fetch` and `pay_x402` pay, the request they send, and how long the
@@ -3532,6 +3554,9 @@ fn a_mandate_holds_a_ceiling_on_the_price_per_gas() {
     // created with its first mandate: stated, or refused before anything is sent
     let refused = chain.fails(&["account", "status", "--agent", &without_ceiling("unborn.json", "0x67617331", None)]);
     assert!(refused.contains("state policy.maxFeePerGas in the config") && refused.contains("ten times it"), "{refused}");
+    // an account that exists is the likelier case for a command such as this one: what to pin comes first
+    let refused = chain.fails(&["permission", "revoke", "--id", "0x67617331", "--agent", &without_ceiling("unpinned.json", "0x67617331", None)]);
+    assert!(refused.contains("If the account exists, pin its address as `account`"), "{refused}");
     let created = chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until));
     let account = chain.deploy(&created);
     let shown = chain.ok(&["permission", "show", "--agent", &created, "--installed", "--check"]);

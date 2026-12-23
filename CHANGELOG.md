@@ -113,16 +113,17 @@ next release is prepared, from
   on the allow-list or with x402 in it (`InvalidConfig`), in every install
   form (#514): a hand-built mandate cannot say "pay anyone" either. A
   token paid to nobody, beside its `approve` alone or with no entry on it,
-  installs as before. A change of a deployed contract's source, which the
-  next redeploy carries: the instances on the test networks install such a
-  mandate until then, and one installed so keeps working until rotated.
+  installs as before. A change of a deployed contract's source, on the
+  test networks since the redeploy of 2026-12-22; a mandate installed so
+  before keeps working until rotated.
 - `contracts`: an ERC-6909 id has a payee list as a token has (#514), kept
   under its `idAsset` and given in the install's `TokenPayees`: with one,
   `AgentPolicy` lets its `transfer` and `transferFrom` pay, and its
   `approve` name, a listed address only. `PolicyInstall` refuses an id
   without a list on a contract whose `transfer` or `transferFrom` the
   allow-list names, and installs the ids before the lists. A change of a
-  deployed contract's source, which the next redeploy carries.
+  deployed contract's source, on the test networks since the redeploy of
+  2026-12-22.
 - `agent-signer`: a `tokenIds` entry says who the id may be paid to,
   `"payees"`, a list or `"none"`, as a token does (#514); an entry without
   it, `"anyone"`, or `"none"` beside its contract's `transfer` or
@@ -138,7 +139,7 @@ next release is prepared, from
   validation with the operation's own `gasFees`; an operation above it is
   refused. `PolicyInstall` refuses an install whose first word names no
   form before anything is read. A change of a deployed contract's source,
-  which the next redeploy carries.
+  on the test networks since the redeploy of 2026-12-22.
 - `agent-signer`: every new mandate on a policy that takes it has a gas
   price ceiling, `policy.maxFeePerGas`, or one `permission add` and
   `permission rotate` propose from the chain's fees and print; an account
@@ -153,7 +154,8 @@ next release is prepared, from
   coin is charged, to that token's cap, budget and total, the most the
   operation can cost at that price. The view `paymaster(account, id,
   paymaster)` is read through the policy. A change of a
-  deployed contract's source, which the next redeploy carries.
+  deployed contract's source, on the test networks since the redeploy of
+  2026-12-22.
 - `agent-signer`: `policy.paymasters` names them; an agent's operation
   through a paymaster the installed mandate does not name
   (`GAS_TOKEN_PAYMASTER`, `--sponsored`) is refused before signing, and
@@ -176,9 +178,8 @@ next release is prepared, from
   then `AgentPolicy`, and records the new part as `policyViews`. The policy
   is 19,647 bytes, its creation code 20,060 (23,950 and 43,980 before);
   validation costs 22 to 24 gas more, a view through the fallback a
-  DELEGATECALL more. A change of a deployed contract's source, which the
-  next redeploy carries: the instances on the test networks answer their
-  views themselves until then.
+  DELEGATECALL more. A change of a deployed contract's source, on the
+  test networks since the redeploy of 2026-12-22.
 - `contracts`: `AgentPolicy` is divided a third step (#251): the
   registration of an x402 authorization and of a venue's order or call
   runs in a new fixed part, `PolicyRecords`, which validation reaches by
@@ -193,9 +194,8 @@ next release is prepared, from
   15,587 bytes, its creation code 16,133 (19,647 and 20,060 before); an
   operation that registers costs about 1,230 to 1,380 gas more, 3,730 to
   3,880 the first time in a transaction, one that does not 228 to 268
-  less. A change of a deployed contract's source, which the next redeploy
-  carries: the instances on the test networks register in their own code
-  until then.
+  less. A change of a deployed contract's source, on the test networks
+  since the redeploy of 2026-12-22.
 - `owner app`: the review names the policy's records part,
   `policyRecords`, as it names its install and view code (core 0.3.23,
   apps 0.4.21).
@@ -240,6 +240,17 @@ next release is prepared, from
   (an external conformance check of the x402 client, C2). The config's
   figure only narrows the choice: an option a higher cap on chain would
   take is passed over.
+- `agent-signer`: `x402 fetch` and the MCP tool `pay_x402` count an
+  authorization's end from the later of the chain's clock and the
+  machine's. Before, on a machine whose clock was behind the chain's by
+  more than the authorization's lifetime, the payment was registered and
+  charged, could not be settled, and the command failed without saying so;
+  a failure between the registration and the payment now names the
+  transaction and `x402 reclaim`.
+- `agent-signer`: a config without `account` and without
+  `policy.maxFeePerGas` is refused with the case of an existing account
+  first: pin `account`. Before, the message named only the ceiling, which
+  for an existing account leads to another address.
 - `agent-signer`: an answer other than 402 that also carries
   `PAYMENT-REQUIRED` is named and not paid: `x402 fetch` prints a line
   saying that the server answered so and also sent `PAYMENT-REQUIRED`,
