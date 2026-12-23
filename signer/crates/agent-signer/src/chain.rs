@@ -2806,26 +2806,51 @@ impl Session {
     }
 
     /// The hybrid experiment (#378): the block the account was created in, the
-    /// first that has its code, by a binary search on `eth_getCode`.
+    /// first that has its code: back from `latest` in doubling distances to a
+    /// block without the code, then a binary search between the two. Most
+    /// public nodes keep the state of their recent blocks only, so a block far
+    /// older than the account is asked for only when the account is as old. A
+    /// block whose state the node refuses bounds the search as one without the
+    /// code does: the creation may still lie after it. The answer stands only
+    /// on a block seen without the code right before it, or on block 0.
     #[cfg(feature = "hybrid-experimental")]
     async fn first_block(&self, latest: u64) -> Result<u64> {
         let has_code = |n: u64| async move {
             let code = self.provider.get_code_at(self.account).block_id(BlockId::number(n)).await;
-            Ok::<bool, anyhow::Error>(!code.with_context(|| format!("eth_getCode of the account at block {n}"))?.is_empty())
+            let refusal = code.as_ref().is_err_and(|e| e.is_error_resp());
+            match code.with_context(|| format!("eth_getCode of the account at block {n}")) {
+                Ok(code) => Ok(Ok(!code.is_empty())),
+                // the node answered, and refused this block's state
+                Err(e) if refusal && !crate::x402::rate_limited(&e) => Ok(Err(e)),
+                // a rate limit, a timeout or a lost connection says nothing of the block
+                Err(e) => Err(e),
+            }
         };
-        if !has_code(latest).await? {
+        if !has_code(latest).await?? {
             bail!("the account {} has no code at block {latest}", self.account);
         }
-        let (mut lo, mut hi) = (0u64, latest);
-        while lo < hi {
-            let mid = lo.midpoint(hi);
-            if has_code(mid).await? {
-                hi = mid;
-            } else {
-                lo = mid.checked_add(1).context("the block number is at its largest")?;
+        // `hi` has the code; `lo`, once there is one, does not, or its state was refused
+        let (mut lo, mut hi, mut back, mut refused) = (None, latest, 1u64, None);
+        loop {
+            let n = match lo {
+                None if hi == 0 => return Ok(0),
+                None => latest.saturating_sub(back),
+                Some(lo) if hi.checked_sub(1) == Some(lo) => break,
+                Some(lo) => hi.midpoint(lo),
+            };
+            match has_code(n).await? {
+                Ok(true) => (hi, back) = (n, back.saturating_mul(2)),
+                Ok(false) => (lo, refused) = (Some(n), None),
+                Err(e) => (lo, refused) = (Some(n), Some(e)),
             }
         }
-        Ok(hi)
+        match refused {
+            None => Ok(hi),
+            Some(e) => Err(e.context(format!(
+                "the account already had its code at block {hi}, the oldest block whose state this RPC serves: it does not keep state as \
+                 old as the account. Finding the block the account was created in needs an RPC that keeps older state"
+            ))),
+        }
     }
 
     /// The hybrid recovery validator, when the config names a recovery second

@@ -156,16 +156,24 @@ key signs, the CLI reads the account's `ModuleInstalled(uint256,address)`
 events of module type 1 (a validator) and its
 `SelectorSet(bytes4,bytes21,bool)` events granting `changeRootValidator`,
 from the block the account was created in to the latest. It finds that
-block by a binary search on `eth_getCode`, and reads the logs in chunks
-within the RPC's range limit, as `x402 reclaim` does. The events give the
-candidates; the chain as it is now gives the state: a grant is withdrawn
-where `isAllowedSelector` still answers yes, and a validator is
-uninstalled where Kernel still records it (`validationConfig`). The
-recovery pair installed by the same operation, the next root and the
-present root (taken off after the root has changed) are left installed.
+block by a search on `eth_getCode`: back from the latest block in doubling
+distances to a block where the account has no code, then by halves between
+the two. A public RPC may keep the state of its recent blocks only (two of
+BSC testnet's, read on 2026-12-22: one answered 120 blocks back and
+refused 200, the other answered 5,000 and refused 11,000). An account
+created within them is found on it; for an older one the command refuses
+and asks for an RPC that keeps older state `[V 2026-12-22,
+owner_hybrid_finds_the_creation_block_on_a_node_that_keeps_little_state]`.
+It reads the logs in chunks within the RPC's range limit, as `x402
+reclaim` does. The events give the candidates; the chain as it is now
+gives the state: a grant is withdrawn where `isAllowedSelector` still
+answers yes, and a validator is uninstalled where Kernel still records it
+(`validationConfig`). The recovery pair installed by the same operation,
+the next root and the present root (taken off after the root has changed)
+are left installed.
 The command refuses, with nothing sent and the reason given, when the set
 cannot be read: an RPC that does not serve the account's history (its
-code at earlier blocks, or its logs over the range), or answers with an
+code back to its creation, or its logs over the range), or answers with an
 error. It refuses as well when the chain shows a validator the
 deployments file names, or a root, installed or granted while the events
 do not show it: then the logs were cut short `[V 2026-12-07,

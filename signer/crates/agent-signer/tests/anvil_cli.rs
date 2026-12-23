@@ -5272,6 +5272,110 @@ fn owner_hybrid_takes_off_what_the_accounts_events_show() {
     assert!(initialized(&recovery_validator) && may_change_root(&chain, &account, &recovery_validator), "the recovery pair stays, with its right");
 }
 
+/// `owner hybrid` finds the block the account was created in on a node that keeps the state of its
+/// recent blocks only, as public nodes do (BSC testnet's kept about 10,000 blocks on one node and
+/// 100 on another, read 2026-12-22): it looks back from the latest block, and past the last step
+/// the node answered before it gives up. An account older than what the node keeps is refused with
+/// the reason, and an account near the chain's first block is found.
+#[cfg(feature = "hybrid-experimental")]
+#[test]
+fn owner_hybrid_finds_the_creation_block_on_a_node_that_keeps_little_state() {
+    let chain = chain_or_skip!("hybrid-little-state");
+    let (agent, recovery) = (key(2), key(3));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let fixture: Value = serde_json::from_str(
+        &std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/hybrid-code.json")).unwrap(),
+    )
+    .unwrap();
+    let check = {
+        let code = hex::decode(fixture["leanSphincsCheckInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap();
+        chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string()
+    };
+    let (validator, _, _) = hybrid_modules(&chain, &fixture, &check, "LeanSphincs");
+    let pair: Address = validator.parse().unwrap();
+    let number = |n: &Value| u64::from_str_radix(n.as_str().unwrap().trim_start_matches("0x"), 16).unwrap();
+    let latest = || number(&chain.rpc("eth_blockNumber", json!([])));
+    // an account of its own owner, `age` blocks after its creation: its address, its config with the pairs, its block
+    let account_of = |owner: &Key, age: u64| {
+        let account = chain.deploy(&chain.config("agent.json", &base_cfg(owner, &agent, &counter, until)));
+        let created = number(&chain.rpc("eth_getLogs", json!([{"address": account, "fromBlock": "0x0", "toBlock": "latest"}]))[0]["blockNumber"]);
+        chain.rpc("anvil_mine", json!([format!("0x{:x}", created + age - latest())]));
+        assert_eq!(latest(), created + age);
+        let cfg = Cfg { account: Some(account.clone()), recovery: Some(&recovery), ..base_cfg(owner, &agent, &counter, until) };
+        let path = chain.config(&format!("{account}.json"), &cfg);
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        v["ownerSecondKey"] = json!({"scheme": "leansphincs", "software": format!("0x{}", "0e".repeat(32))});
+        v["recoverySecondKey"] = json!({"scheme": "leansphincs", "software": format!("0x{}", "7c".repeat(32))});
+        std::fs::write(&path, v.to_string()).unwrap();
+        (account, path, created)
+    };
+    // the chain through a node that answers `eth_getCode` at a block's number as `node` says: `None` passes it on
+    let through = |cfg: &str, node: Box<dyn Fn(u64) -> Option<Value> + Send>| {
+        let chain_url = chain.url.clone();
+        let url = http_stub(move |body| {
+            let request: Value = serde_json::from_str(body).unwrap();
+            let at = request["params"][1].as_str().and_then(|n| u64::from_str_radix(n.strip_prefix("0x")?, 16).ok());
+            let answer = match at.filter(|_| request["method"] == "eth_getCode").and_then(&node) {
+                Some(mut answer) => {
+                    answer["jsonrpc"] = json!("2.0");
+                    answer["id"] = request["id"].clone();
+                    answer.to_string()
+                }
+                None => http_post(&chain_url, body),
+            };
+            Some(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}", answer.len()))
+        });
+        chain.through(&url, &["owner", "hybrid", "--agent", cfg])
+    };
+    // a node that keeps the state of its latest block and the `kept` before it, and refuses an earlier one's
+    let keeps = |kept: u64, code: i64, message: &'static str| -> Box<dyn Fn(u64) -> Option<Value> + Send> {
+        let oldest = latest() - kept;
+        Box::new(move |n| (n < oldest).then(|| json!({"error": {"code": code, "message": message}})))
+    };
+    let missing = "missing trie node: state is not available";
+
+    // near block 0: the step back from 64 blocks after the creation falls before the chain's first block
+    let (account, cfg, created) = account_of(&key(1), 64);
+    assert!(created <= 64, "{created}");
+    let before = latest();
+    // a node that answers any block with the latest code: the search ends at block 0, whose logs show no install (#382)
+    let (ok, said) = through(&cfg, Box::new(|_| Some(json!({"result": "0x00"}))));
+    assert!(!ok && said.contains("in block 0 where it was created, is not in the RPC's logs"), "{said}");
+    assert_eq!(latest(), before, "nothing was sent");
+    let (ok, said) = through(&cfg, Box::new(|_| None));
+    assert!(ok, "{said}");
+    assert_eq!(root_of(&chain, &account), pair);
+
+    // created a few blocks ago on a long chain, half of whose height the node does not keep
+    chain.rpc("anvil_mine", json!(["0x1388"]));
+    let (account, cfg, _) = account_of(&key(4), 3);
+    let (ok, said) = through(&cfg, keeps(100, -32000, missing));
+    assert!(ok, "{said}");
+    assert_eq!(root_of(&chain, &account), pair);
+
+    // 90 blocks old: the node answers 64 blocks back and refuses 128
+    let (account, cfg, created) = account_of(&key(5), 90);
+    let before = latest();
+    // older than what the node keeps, or created in the oldest block it keeps: no block without the code can be read
+    for kept in [50, 90] {
+        let (ok, said) = through(&cfg, keeps(kept, -32000, missing));
+        let oldest = created + 90 - kept;
+        assert!(!ok && said.contains(&format!("the account already had its code at block {oldest}, the oldest block whose state this RPC serves")), "{said}");
+        assert!(said.contains("it does not keep state as old as the account") && said.contains("needs an RPC that keeps older state"), "{said}");
+        assert!(said.contains(missing) && said.contains("nothing was sent"), "{said}");
+    }
+    // a rate limit is no answer about the state: named as what it is
+    let (ok, said) = through(&cfg, keeps(50, -32005, "limit exceeded"));
+    assert!(!ok && said.contains("limit exceeded") && !said.contains("does not keep state"), "{said}");
+    assert_eq!(latest(), before, "nothing was sent");
+    assert_ne!(root_of(&chain, &account), pair);
+    // within what it keeps, by one block: found between the last step it answered and the one it refused
+    let (ok, said) = through(&cfg, keeps(91, -32000, missing));
+    assert!(ok, "{said}");
+    assert_eq!(root_of(&chain, &account), pair);
+}
+
 /// #381: an executor or a fallback handler on the account, module types the hybrid migration does
 /// not handle. An executor makes the account act through `executeFromExecutor`, and a fallback
 /// handler answers calls to it, neither with the pair's signatures. `owner hybrid` reads them from
