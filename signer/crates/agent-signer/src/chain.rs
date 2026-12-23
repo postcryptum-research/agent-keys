@@ -25,6 +25,7 @@ use crate::abi::{
 use crate::agent::{open_signer, parse32, AgentConfig, Deployments, KeySpec, Role, VenueKind};
 use crate::bundler::Bundler;
 use crate::kernel::{self, PermissionId};
+use crate::recovery::NO_RECOVERY_KEY;
 
 /// Why an allow-list entry can never be installed: the agent would reach the
 /// account's own administration, its EntryPoint deposit, the project's
@@ -48,6 +49,7 @@ pub fn forbidden_target(dep: &Deployments, account: Address, target: Address, se
     let mut modules: Vec<(Option<Address>, &str)> = vec![
         (Some(dep.p256_validator), "the root validator: the agent could replace the owner key"),
         (dep.p256_recovery_validator, "the recovery validator: the agent could replace the recovery key"),
+        (dep.timelocked_recovery_validator, "the recovery validator with a delay: the agent could replace the recovery key"),
         (Some(dep.p256_signer), "the permission signer: the agent could swap its own key"),
         (Some(dep.kernel), "the Kernel implementation"),
         (Some(dep.kernel_factory), "the account factory"),
@@ -65,6 +67,7 @@ pub fn forbidden_target(dep: &Deployments, account: Address, target: Address, se
     for (name, why) in [
         ("p256Validator", "an earlier root validator: the agent could replace the owner key"),
         ("p256RecoveryValidator", "an earlier recovery validator: the agent could replace the recovery key"),
+        ("timelockedP256RecoveryValidator", "an earlier recovery validator: the agent could replace the recovery key"),
         ("p256Signer", "an earlier permission signer: the agent could swap the key of a permission on it"),
         ("kernelFactoryStaker", "an earlier staker of the account factory"),
     ] {
@@ -146,13 +149,27 @@ pub struct Env {
 const DEFAULT_RPC_TIMEOUT: Duration = Duration::from_secs(120);
 
 impl Env {
-    pub fn load(env_file: Option<&Path>, bundler_override: Option<&str>) -> Result<Self> {
+    /// The RPC alone, for a command that only reads the chain: no gas wallet's
+    /// key is read, and none has to be configured.
+    pub fn chain_only(env_file: Option<&Path>) -> Result<Self> {
         if let Some(path) = env_file {
             dotenvy::from_path(path).with_context(|| format!("loading {}", path.display()))?;
         }
         let rpc_url = std::env::var("BASE_SEPOLIA_RPC_URL")
             .or_else(|_| std::env::var("RPC_URL"))
             .context("set BASE_SEPOLIA_RPC_URL or RPC_URL")?;
+        let rpc_timeout = match std::env::var("RPC_TIMEOUT_SECS") {
+            Ok(s) => match s.trim().parse::<u64>() {
+                Ok(secs) if secs >= 1 => Duration::from_secs(secs),
+                _ => bail!("RPC_TIMEOUT_SECS {s:?}: a whole number of seconds, at least 1"),
+            },
+            Err(_) => DEFAULT_RPC_TIMEOUT,
+        };
+        Ok(Self { rpc_url, gas_key: None, bundler_url: None, token_paymaster: None, rpc_timeout })
+    }
+
+    pub fn load(env_file: Option<&Path>, bundler_override: Option<&str>) -> Result<Self> {
+        let chain = Self::chain_only(env_file)?;
         let gas_key = match std::env::var("GAS_WALLET_KEYFILE") {
             Ok(keyfile) => {
                 let hex = std::fs::read_to_string(&keyfile).with_context(|| format!("reading {keyfile}"))?;
@@ -168,14 +185,7 @@ impl Env {
             Ok(a) => Some(a.trim().parse::<Address>().with_context(|| format!("GAS_TOKEN_PAYMASTER {a:?} is not an address"))?),
             Err(_) => None,
         };
-        let rpc_timeout = match std::env::var("RPC_TIMEOUT_SECS") {
-            Ok(s) => match s.trim().parse::<u64>() {
-                Ok(secs) if secs >= 1 => Duration::from_secs(secs),
-                _ => bail!("RPC_TIMEOUT_SECS {s:?}: a whole number of seconds, at least 1"),
-            },
-            Err(_) => DEFAULT_RPC_TIMEOUT,
-        };
-        Ok(Self { rpc_url, gas_key, bundler_url, token_paymaster, rpc_timeout })
+        Ok(Self { gas_key, bundler_url, token_paymaster, ..chain })
     }
 }
 
@@ -601,6 +611,12 @@ fn chain_text(id: u64) -> String {
         _ => return id.to_string(),
     };
     format!("{id} ({name})")
+}
+
+/// Whether nothing of value is on this chain: the test networks of
+/// `contracts/deployments/` and the local one.
+pub(crate) fn is_test_network(id: u64) -> bool {
+    matches!(id, 84532 | 11155111 | 5042002 | 97 | 421614 | 31337)
 }
 
 /// A paymaster's terms as `permission show` says them (#514).
@@ -1099,7 +1115,7 @@ impl Session {
     }
 
     /// The gas wallet, for commands that send a transaction from it.
-    fn require_gas_wallet(&self, what: &str) -> Result<Address> {
+    pub(crate) fn require_gas_wallet(&self, what: &str) -> Result<Address> {
         self.gas_wallet
             .with_context(|| format!("{what} sends a transaction from the gas wallet: set GAS_WALLET_KEYFILE"))
     }
@@ -1311,12 +1327,6 @@ impl Session {
         self.send_raw_at(kernel::execute_batch_calldata(calls), SignAs::from_root(as_root), sponsored, pinned).await
     }
 
-    fn recovery_validator(&self) -> Result<Address> {
-        self.dep
-            .p256_recovery_validator
-            .context("no p256RecoveryValidator in deployments; run script/Deploy.s.sol")
-    }
-
     /// Whether `validator` is installed on the account (Kernel keeps its
     /// first key: re-pointing root at an installed validator keeps that key).
     pub async fn is_installed(&self, validator: Address) -> Result<bool> {
@@ -1417,6 +1427,7 @@ impl Session {
         let recovery_second = self.cfg.recovery_second_key.as_ref().context(
             "the config names no `recoverySecondKey`: the recovery moves with the owner's key, or the recovery key alone could take the account (MIGRATION.md)",
         )?;
+        self.no_delay_with_a_pair()?;
         let root_module = self.cfg.hybrid_validator(&self.dep)?.context("no owner validator")?;
         let recovery_module = self.cfg.hybrid_recovery_validator(&self.dep)?.context("no recovery validator")?;
         if self.root_is(root_module).await? {
@@ -1469,6 +1480,17 @@ impl Session {
         self.send_raw_at(batch, SignAs::Owner, sponsored, None).await
     }
 
+    /// The experiment's recovery pair takes root at once, and the way back
+    /// installs the P-256 key that does: a config that states a delay asks for
+    /// what neither move gives (#557).
+    #[cfg(feature = "hybrid-experimental")]
+    fn no_delay_with_a_pair(&self) -> Result<()> {
+        if self.cfg.recovery_delay.is_some() && self.cfg.recovery_delay()?.is_some() {
+            bail!("the config's `recoveryDelay` asks for a delay, and `owner hybrid` leaves a recovery key that takes over at once: say \"none\" to accept that");
+        }
+        Ok(())
+    }
+
     /// The hybrid experiment's way back (MIGRATION.md, "On to another scheme,
     /// and back"): the owner's pair moves the owner's and the recovery key back
     /// to the P-256 validators, in the order `owner hybrid` keeps: the P-256
@@ -1484,8 +1506,9 @@ impl Session {
         if !self.root_is(root_module).await? {
             bail!("the account's root is not the owner's pair ({root_module}): there is nothing to move back");
         }
+        self.no_delay_with_a_pair()?;
         let p256_root = self.dep.p256_validator;
-        let p256_recovery = self.recovery_validator()?;
+        let p256_recovery = self.recovery_validator_for(None)?;
         let owner_key: hw_signer::PublicKey = match &self.cfg.owner_public_key {
             Some(pk) => pk.parse()?,
             None => open_signer(&self.cfg.owner, Role::Owner)?.public_key()?,
@@ -1573,13 +1596,15 @@ impl Session {
     /// Owner operation: install the cold recovery key and grant it only
     /// `changeRootValidator`.
     pub async fn add_recovery(&self, key: &hw_signer::PublicKey, sponsored: bool) -> Result<Included> {
-        let validator = self.recovery_validator()?;
-        if self.is_installed(validator).await? {
-            bail!("a recovery key is already installed ({validator}); `owner replace-recovery` installs the config's key in its place");
+        let delay = self.cfg.recovery_delay()?;
+        let validator = self.recovery_validator_for(delay)?;
+        if let Some(on) = self.recovery_installed().await?.first() {
+            bail!("a recovery key is already installed ({on}); `owner replace-recovery` installs the config's key in its place");
         }
         self.recovery_key_stands_apart(key).await?;
+        self.say_recovery_delay(delay);
         let nonce = self.install_nonce_for(kernel::validator_id(validator)).await?;
-        let call = kernel::add_recovery_calldata(self.account, validator, key, nonce);
+        let call = kernel::add_recovery_calldata(self.account, validator, kernel::recovery_install_data(key, delay), nonce);
         self.send_raw_at(call, SignAs::Owner, sponsored, None).await
     }
 
@@ -1620,19 +1645,26 @@ impl Session {
         Ok(())
     }
 
-    /// The recovery validator with a key installed that the owner key may
-    /// change: installed, and not root at the moment (Kernel does not
+    /// The current recovery validators with a key installed that the owner
+    /// key may change: installed, and not root at the moment (Kernel does not
     /// uninstall the root validator; after `owner recover` the handover is
-    /// finished first).
-    async fn recovery_to_change(&self) -> Result<(Address, hw_signer::PublicKey)> {
-        self.recovery_to_change_at(self.recovery_validator()?).await
+    /// finished first). One, unless an account was given both kinds.
+    async fn recovery_to_change(&self) -> Result<Vec<(Address, hw_signer::PublicKey)>> {
+        let mut on = Vec::new();
+        for validator in self.recovery_installed().await? {
+            on.push(self.recovery_to_change_at(validator).await?);
+        }
+        if on.is_empty() {
+            bail!("{NO_RECOVERY_KEY}");
+        }
+        Ok(on)
     }
 
-    /// [`Session::recovery_to_change`] for a given recovery validator: the
+    /// [`Session::recovery_to_change`] for a given recovery validator: a
     /// current one, or an earlier one the deployments file keeps.
     async fn recovery_to_change_at(&self, validator: Address) -> Result<(Address, hw_signer::PublicKey)> {
         if !self.is_installed(validator).await? {
-            bail!("no recovery key is installed on this account ({validator}): `owner add-recovery` installs one");
+            bail!("{NO_RECOVERY_KEY} ({validator})");
         }
         let root = IKernel::new(self.account, self.provider.clone()).rootValidator().call().await?;
         if root == kernel::validator_id(validator) {
@@ -1645,24 +1677,33 @@ impl Session {
         Ok((validator, hw_signer::PublicKey { x: k.x.0, y: k.y.0 }))
     }
 
-    /// Owner operation: the installed recovery key is replaced by `key`
-    /// (issue #114). For a recovery file that was stolen, lost, or is to
-    /// change hands. One operation; the old key can sign nothing after it.
+    /// Owner operation: the installed recovery key is replaced by `key`,
+    /// with the config's `recoveryDelay` (issues #114 and #557). For a
+    /// recovery file that was stolen, lost, or is to change hands, for a
+    /// recovery that is on record and not the owner's, and for another delay.
+    /// One operation; the old key can sign nothing after it.
     pub async fn replace_recovery(&self, key: &hw_signer::PublicKey, sponsored: bool) -> Result<Included> {
-        let (validator, installed) = self.recovery_to_change().await?;
-        if installed.x == key.x && installed.y == key.y {
-            bail!("the config's recovery key is the one installed already: {}", key_text(key, "  "));
+        let on = self.recovery_to_change().await?;
+        let delay = self.cfg.recovery_delay()?;
+        let validator = self.recovery_validator_for(delay)?;
+        if let [(at, installed)] = on.as_slice() {
+            let state = self.recovery_state(*at).await?;
+            if installed == key && state.as_ref().map(|s| s.delay) == delay && !state.is_some_and(|s| s.ready_at != 0) {
+                bail!("the config's recovery key is the one installed already, with the same `recoveryDelay`: {}", key_text(key, "  "));
+            }
         }
         self.recovery_key_stands_apart(key).await?;
+        self.say_recovery_delay(delay);
         let nonce = self.install_nonce_for(kernel::validator_id(validator)).await?;
-        let call = kernel::replace_recovery_calldata(self.account, validator, key, nonce);
+        let on: Vec<Address> = on.into_iter().map(|(at, _)| at).collect();
+        let call = kernel::replace_recovery_calldata(self.account, &on, validator, kernel::recovery_install_data(key, delay), nonce);
         self.send_raw_at(call, SignAs::Owner, sponsored, None).await
     }
 
     /// Owner operation: the recovery key is removed and none takes its place.
     pub async fn remove_recovery(&self, sponsored: bool) -> Result<Included> {
-        let (validator, _) = self.recovery_to_change().await?;
-        let call = kernel::remove_recovery_calldata(self.account, validator);
+        let on: Vec<Address> = self.recovery_to_change().await?.into_iter().map(|(at, _)| at).collect();
+        let call = kernel::remove_recovery_calldata(self.account, &on);
         self.send_raw_at(call, SignAs::Owner, sponsored, None).await
     }
 
@@ -1676,34 +1717,29 @@ impl Session {
     /// key, which would leave the account without one, unless
     /// `leave_no_recovery`.
     pub async fn remove_earlier_recovery(&self, earlier: Address, leave_no_recovery: bool, sponsored: bool) -> Result<Included> {
-        if !self.dep.superseded("p256RecoveryValidator").contains(&earlier) {
-            bail!("{earlier} is not an earlier recovery validator of the deployments file (p256RecoveryValidatorV<n>)");
+        if !self.earlier_recovery_validators().contains(&earlier) {
+            bail!(
+                "{earlier} is not an earlier recovery validator of the deployments file (p256RecoveryValidatorV<n> or \
+                 timelockedP256RecoveryValidatorV<n>)"
+            );
         }
-        if !leave_no_recovery && !self.is_installed(self.recovery_validator()?).await? {
+        if !leave_no_recovery && self.recovery_installed().await?.is_empty() {
             bail!(
                 "the current recovery validator holds no key on this account: `owner add-recovery` installs one first, \
                  so that removing the earlier one does not leave the account without a recovery key (or add --leave-no-recovery)"
             );
         }
         let (validator, _) = self.recovery_to_change_at(earlier).await?;
-        let call = kernel::remove_recovery_calldata(self.account, validator);
+        let call = kernel::remove_recovery_calldata(self.account, &[validator]);
         self.send_raw_at(call, SignAs::Owner, sponsored, None).await
     }
 
     pub async fn recover(&self, sponsored: bool) -> Result<Included> {
-        #[cfg(not(feature = "hybrid-experimental"))]
-        let validator = self.recovery_validator()?;
-        // the hybrid experiment: the recovery pair, once it is installed
-        #[cfg(feature = "hybrid-experimental")]
-        let validator = match self.hybrid_recovery_in_use().await? {
-            Some(module) => module,
-            None => self.recovery_validator()?,
-        };
-        // said here, for every kind of key: without this a removed recovery key shows as a
-        // revert at estimation
-        if !self.is_installed(validator).await? {
-            bail!("no recovery key is installed on this account ({validator}): `owner add-recovery` first");
-        }
+        // no key installed is said here, for every kind of key: without this a removed
+        // recovery key shows as a revert at estimation
+        let validator = self.recovery_in_use().await?;
+        // with a delay: only while a start on record is due
+        self.recovery_is_due(validator).await?;
         let call = kernel::change_root_calldata(validator, None);
         self.send_raw_at(call, SignAs::Recovery, sponsored, None).await
     }
@@ -1748,14 +1784,13 @@ impl Session {
             // length of this batch — atomically, under the current owner's
             // signature — and comes back on the new key.
             Some(old) if reinstall && root_now == vid => {
-                let pivot = self.recovery_validator()?;
-                if !self.is_installed(pivot).await? {
+                let Some(&pivot) = self.recovery_installed().await?.first() else {
                     bail!(
                         "replacing the key of the root validator {validator} needs a place for root to stand \
                          meanwhile: install the recovery key first (`owner add-recovery`), or hand over to another \
                          validator instance and retire this one"
                     );
-                }
+                };
                 vec![
                     (me, U256::ZERO, kernel::change_root_calldata(pivot, None)),
                     (me, U256::ZERO, kernel::uninstall_validator_call(old)),
@@ -2561,12 +2596,12 @@ impl Session {
 
     /// This repository's P-256 validators on this chain: the only root
     /// validators whose key the CLI knows how to read.
-    fn known_validators(&self) -> Vec<Address> {
-        [Some(self.dep.p256_validator), self.dep.p256_recovery_validator]
+    pub(crate) fn known_validators(&self) -> Vec<Address> {
+        [Some(self.dep.p256_validator), self.dep.p256_recovery_validator, self.dep.timelocked_recovery_validator]
             .into_iter()
             .flatten()
             .chain(self.dep.superseded("p256Validator"))
-            .chain(self.dep.superseded("p256RecoveryValidator"))
+            .chain(self.earlier_recovery_validators())
             .collect()
     }
 
@@ -2856,7 +2891,7 @@ impl Session {
     /// The hybrid recovery validator, when the config names a recovery second
     /// key and that validator is installed on the account.
     #[cfg(feature = "hybrid-experimental")]
-    async fn hybrid_recovery_in_use(&self) -> Result<Option<Address>> {
+    pub(crate) async fn hybrid_recovery_in_use(&self) -> Result<Option<Address>> {
         match self.cfg.hybrid_recovery_validator(&self.dep)? {
             Some(module) if self.is_installed(module).await? => Ok(Some(module)),
             _ => Ok(None),
@@ -2981,13 +3016,13 @@ impl Session {
     /// must be the key installed in the account's recovery validator, read
     /// from the chain, so a wrong recovery file is refused before its
     /// passphrase is typed.
-    async fn check_recovery_key(&self, ours: &hw_signer::PublicKey) -> Result<()> {
+    pub(crate) async fn check_recovery_key(&self, ours: &hw_signer::PublicKey) -> Result<()> {
         // the hybrid experiment: the recovery pair, once it is installed
         #[cfg(feature = "hybrid-experimental")]
         if let Some(module) = self.hybrid_recovery_in_use().await? {
             return self.check_hybrid_keys(module, ours, self.cfg.recovery_second_key.as_ref(), "recovery").await;
         }
-        let validator = self.recovery_validator()?;
+        let validator = self.recovery_in_use().await?;
         let on_chain = IP256ValidatorView::new(validator, self.provider.clone()).publicKeys(self.account).call().await?;
         if on_chain.x.is_zero() {
             bail!("no recovery key is installed on this account ({validator}): `owner add-recovery` first");
@@ -3030,30 +3065,38 @@ impl Session {
             }
             _ => println!("root key:       not readable here (the root validator is not one of this repository's P-256 validators)"),
         }
-        match self.dep.p256_recovery_validator {
-            Some(v) => {
-                let vid = kernel::validator_id(v);
-                let installed = self.is_installed(v).await?;
-                let may_take_root = kernel
-                    .isAllowedSelector(vid, IKernel::changeRootValidatorCall::SELECTOR.into())
-                    .call()
-                    .await?;
-                let is_root = root == vid;
-                println!(
-                    "recovery:       {v} (installed = {installed}, may take root = {may_take_root}, is root now = {is_root})"
-                );
-                // what the three mean (#405)
-                println!(
-                    "                installed: the module is on the account. may take root: the account allows it the one call that\n                makes it the root, which is how the recovery key replaces a lost owner key. is root now: it has made that call"
-                );
-                // which key that is, to compare with `key show --keyfile <the recovery file>` (issue #115)
-                let k = IP256ValidatorView::new(v, self.provider.clone()).publicKeys(self.account).call().await?;
-                if !k.x.is_zero() || !k.y.is_zero() {
-                    let key = hw_signer::PublicKey { x: k.x.0, y: k.y.0 };
-                    println!("recovery key:   {}", key_text(&key, "                "));
+        // the recovery validators with a key on this account; with none, the one that would take it
+        let mut recovery = self.recovery_installed().await?;
+        if recovery.is_empty() {
+            recovery.extend(self.dep.p256_recovery_validator);
+        }
+        if recovery.is_empty() {
+            println!("recovery:       (no p256RecoveryValidator in deployments)");
+        }
+        for v in recovery {
+            let vid = kernel::validator_id(v);
+            let installed = self.is_installed(v).await?;
+            let may_take_root = kernel
+                .isAllowedSelector(vid, IKernel::changeRootValidatorCall::SELECTOR.into())
+                .call()
+                .await?;
+            let is_root = root == vid;
+            println!(
+                "recovery:       {v} (installed = {installed}, may take root = {may_take_root}, is root now = {is_root})"
+            );
+            // what the three mean (#405)
+            println!(
+                "                installed: the module is on the account. may take root: the account allows it the one call that\n                makes it the root, which is how the recovery key replaces a lost owner key. is root now: it has made that call"
+            );
+            // which key that is, to compare with `key show --keyfile <the recovery file>` (issue #115)
+            let k = IP256ValidatorView::new(v, self.provider.clone()).publicKeys(self.account).call().await?;
+            if !k.x.is_zero() || !k.y.is_zero() {
+                let key = hw_signer::PublicKey { x: k.x.0, y: k.y.0 };
+                println!("recovery key:   {}", key_text(&key, "                "));
+                for line in self.recovery_lines(v).await? {
+                    println!("{line}");
                 }
             }
-            None => println!("recovery:       (no p256RecoveryValidator in deployments)"),
         }
         // the hybrid experiment's recovery pair, when the config names a recovery second key
         #[cfg(feature = "hybrid-experimental")]
@@ -3830,14 +3873,7 @@ impl Session {
         let key = match sign_as {
             SignAs::Owner | SignAs::RecoveryAsRoot => kernel::root_nonce_key(),
             SignAs::Agent => kernel::permission_nonce_key(self.cfg.permission_id()?),
-            #[cfg(not(feature = "hybrid-experimental"))]
-            SignAs::Recovery => kernel::validator_nonce_key(self.recovery_validator()?),
-            // the hybrid experiment: the recovery pair, once it is installed
-            #[cfg(feature = "hybrid-experimental")]
-            SignAs::Recovery => match self.hybrid_recovery_in_use().await? {
-                Some(module) => kernel::validator_nonce_key(module),
-                None => kernel::validator_nonce_key(self.recovery_validator()?),
-            },
+            SignAs::Recovery => kernel::validator_nonce_key(self.recovery_in_use().await?),
         };
         let next = ep.getNonce(self.account, key).call().await?;
         // EntryPoint nonces are `key (192 bits) ‖ sequence (64 bits)`.
@@ -4647,7 +4683,8 @@ mod tests {
     fn repository_configs_target_no_superseded_instance() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let names = [
-            "agentPolicy", "p256Validator", "p256RecoveryValidator", "p256Signer", "safeNonceAssert", "whitelistPaymaster", "demoCounter", "cowSwapDecoder",
+            "agentPolicy", "p256Validator", "p256RecoveryValidator", "timelockedP256RecoveryValidator", "p256Signer", "safeNonceAssert", "whitelistPaymaster",
+            "demoCounter", "cowSwapDecoder",
             "oneInchLimitOrderDecoder", "seaportBidDecoder",
         ];
         let mut checked = 0;
@@ -4722,6 +4759,8 @@ mod forbidden_target_tests {
             "p256ValidatorV1": "0x1000000000000000000000000000000000000008",
             "p256ValidatorV2": "0x1000000000000000000000000000000000000009",
             "p256RecoveryValidatorV2": "0x100000000000000000000000000000000000000a",
+            "timelockedP256RecoveryValidator": "0x100000000000000000000000000000000000000f",
+            "timelockedP256RecoveryValidatorV1": "0x1000000000000000000000000000000000000010",
             "p256SignerV2": "0x100000000000000000000000000000000000000b",
             "agentPolicyV9": "0x100000000000000000000000000000000000000c",
             "kernelFactoryStaker": "0x100000000000000000000000000000000000000d",
@@ -4790,7 +4829,7 @@ mod forbidden_target_tests {
         assert!(forbidden_target(&dep, account, dep.p256_validator, any).unwrap().contains("root validator"));
         // every earlier validator, recovery validator and signer: accounts and permissions not moved yet use them;
         // and a staker the file replaced (ZeroDev's on Arc testnet), refused as the current one is
-        for earlier in ["p256Validator", "p256RecoveryValidator", "p256Signer", "kernelFactoryStaker"] {
+        for earlier in ["p256Validator", "p256RecoveryValidator", "timelockedP256RecoveryValidator", "p256Signer", "kernelFactoryStaker"] {
             let all = dep.superseded(earlier);
             assert!(!all.is_empty(), "{earlier}");
             for a in all {
@@ -4800,6 +4839,7 @@ mod forbidden_target_tests {
         // an earlier policy is no module of the account's keys
         assert!(forbidden_target(&dep, account, dep.superseded("agentPolicy")[0], any).is_none());
         assert!(forbidden_target(&dep, account, dep.p256_recovery_validator.unwrap(), any).is_some());
+        assert!(forbidden_target(&dep, account, dep.timelocked_recovery_validator.unwrap(), any).unwrap().contains("with a delay"));
         assert!(forbidden_target(&dep, account, dep.p256_signer, any).is_some());
         assert!(forbidden_target(&dep, account, dep.kernel, any).is_some());
         assert!(forbidden_target(&dep, account, dep.kernel_factory, any).is_some());
@@ -4835,7 +4875,7 @@ mod forbidden_target_tests {
 /// was included and reverted changed nothing but the gas wallet's balance
 /// (its gas estimate passed and its execution did not: a gas rule the node's
 /// estimate does not follow, a state that changed in between).
-fn done(what: &str, receipt: &alloy::rpc::types::TransactionReceipt) -> Result<B256> {
+pub(crate) fn done(what: &str, receipt: &alloy::rpc::types::TransactionReceipt) -> Result<B256> {
     if !receipt.status() {
         bail!(
             "{what}: transaction {} was included{} and reverted: nothing was done, and its gas is spent",

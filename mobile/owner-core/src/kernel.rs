@@ -48,48 +48,50 @@ pub fn validator_nonce_key(validator: Address) -> U192 {
     U192::from_be_slice(&b)
 }
 
-/// Owner (root) batch installing `validator` with `key` and granting it only
-/// `changeRootValidator` — the cold recovery key. `nonce` as for
-/// `install_permission_calldata`.
-pub fn add_recovery_calldata(account: Address, validator: Address, key: &PublicKey, nonce: u32) -> Bytes {
-    let vid = validator_id(validator);
-    let install = IKernel::installValidationsCall {
-        vIds: vec![vid],
-        configs: vec![IKernel::ValidationConfig { nonce, hook: Address::with_last_byte(1) }],
-        validationData: vec![encode_pubkey(key)],
-        hookData: vec![Bytes::new()],
+/// What a recovery validator takes at its install: the key alone
+/// (`P256RecoveryValidator`, which takes root at once), or the key and its
+/// delay in seconds (`TimelockedP256RecoveryValidator`, #557).
+pub fn recovery_install_data(key: &PublicKey, delay: Option<u64>) -> Bytes {
+    match delay {
+        None => encode_pubkey(key),
+        Some(seconds) => (B256::from(key.x), B256::from(key.y), U256::from(seconds)).abi_encode().into(),
     }
-    .abi_encode();
-    let grant = IKernel::grantAccessCall {
-        vId: vid,
-        selector: IKernel::changeRootValidatorCall::SELECTOR.into(),
-        allow: true,
-    }
-    .abi_encode();
-    execute_batch_calldata(vec![(account, U256::ZERO, install.into()), (account, U256::ZERO, grant.into())])
+}
+
+/// Owner (root) batch installing `validator` with `data`
+/// ([`recovery_install_data`]) and granting it only `changeRootValidator` —
+/// the cold recovery key. `nonce` as for `install_permission_calldata`.
+pub fn add_recovery_calldata(account: Address, validator: Address, data: Bytes, nonce: u32) -> Bytes {
+    replace_recovery_calldata(account, &[], validator, data, nonce)
 }
 
 /// Owner (root) batch that replaces the recovery key (issue #114): the
-/// recovery validator is uninstalled, which clears the key it held for the
-/// account, and installed again with `key` and the one grant it has. One
-/// operation: there is no moment with the old key gone and no new one.
-/// `nonce` as for `install_permission_calldata`.
-pub fn replace_recovery_calldata(account: Address, validator: Address, key: &PublicKey, nonce: u32) -> Bytes {
+/// recovery validators of `installed` are uninstalled, which clears the key
+/// each held for the account and any start on record there, and `validator`
+/// is installed with `data` ([`recovery_install_data`]) and the one grant it
+/// has. A validator that does not come back loses its grant as well, which
+/// Kernel keeps past an uninstall. One operation: there is no moment with the
+/// old key gone and no new one. `nonce` as for `install_permission_calldata`.
+pub fn replace_recovery_calldata(account: Address, installed: &[Address], validator: Address, data: Bytes, nonce: u32) -> Bytes {
     let vid = validator_id(validator);
-    let grant = IKernel::grantAccessCall { vId: vid, selector: IKernel::changeRootValidatorCall::SELECTOR.into(), allow: true }.abi_encode();
-    execute_batch_calldata(vec![
-        (account, U256::ZERO, uninstall_validator_call(validator)),
-        (account, U256::ZERO, install_validator_call(vid, key, nonce)),
-        (account, U256::ZERO, grant.into()),
-    ])
+    let mut calls = Vec::new();
+    for old in installed {
+        if *old != validator {
+            calls.push(forbid_change_root_call(validator_id(*old)));
+        }
+        calls.push(uninstall_validator_call(*old));
+    }
+    calls.push(install_validation_call(vid, data, nonce));
+    calls.push(grant_change_root_call(vid));
+    execute_batch_calldata(calls.into_iter().map(|c| (account, U256::ZERO, c)).collect())
 }
 
-/// Owner (root) batch that removes the recovery key: its grant of
-/// `changeRootValidator` is withdrawn and the validator uninstalled.
-pub fn remove_recovery_calldata(account: Address, validator: Address) -> Bytes {
-    let vid = validator_id(validator);
-    let forbid = IKernel::grantAccessCall { vId: vid, selector: IKernel::changeRootValidatorCall::SELECTOR.into(), allow: false }.abi_encode();
-    execute_batch_calldata(vec![(account, U256::ZERO, forbid.into()), (account, U256::ZERO, uninstall_validator_call(validator))])
+/// Owner (root) batch that removes the recovery key from every validator of
+/// `installed`: the grant of `changeRootValidator` is withdrawn and the
+/// validator uninstalled.
+pub fn remove_recovery_calldata(account: Address, installed: &[Address]) -> Bytes {
+    let calls = installed.iter().flat_map(|v| [forbid_change_root_call(validator_id(*v)), uninstall_validator_call(*v)]);
+    execute_batch_calldata(calls.map(|c| (account, U256::ZERO, c)).collect())
 }
 
 /// `installValidations([validator], [{nonce, hook = address(1)}], [abi.encode(x, y)], [""])`.
@@ -114,6 +116,11 @@ pub fn install_validation_call(vid: ValidationId, data: Bytes, nonce: u32) -> By
 /// validator's one right.
 pub fn grant_change_root_call(vid: ValidationId) -> Bytes {
     IKernel::grantAccessCall { vId: vid, selector: IKernel::changeRootValidatorCall::SELECTOR.into(), allow: true }.abi_encode().into()
+}
+
+/// `grantAccess(vId, changeRootValidator.selector, false)`: that right withdrawn.
+pub fn forbid_change_root_call(vid: ValidationId) -> Bytes {
+    IKernel::grantAccessCall { vId: vid, selector: IKernel::changeRootValidatorCall::SELECTOR.into(), allow: false }.abi_encode().into()
 }
 
 /// `uninstallValidation(validatorId(validator), "", "")` — `onUninstall`

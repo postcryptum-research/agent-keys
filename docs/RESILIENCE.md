@@ -61,7 +61,7 @@
 > granted only `changeRootValidator`, with an encrypted key on two USB
 > drives, plus a tested recovery run; (b) value-bearing — a daily owner on a
 > separate non-exportable device, a recovery key that is **seed-backed or
-> encrypted-and-duplicated**, a **timelock with owner cancel** on the
+> encrypted-and-duplicated**, a **delay in which the owner can stop it** on the
 > recovery path, ERC-1271 disabled on the recovery validator, the old owner
 > validator uninstalled after recovery, health checks and a mandate-renewal
 > heartbeat. Two code findings: (1) in Kernel v3.3 every installed non-root
@@ -148,9 +148,9 @@ added [V].
      but a registered x402 authorization's, [V `AgentPolicy.sol:289–301`]),
      and in the recovery procedure — `uninstallValidation(oldOwnerVId)`, with
      tests for both cases.
-   - **Recovery = root with no delay.** Theft of the USB drive together with the passphrase gives
-     an instant takeover. A value-bearing deployment needs a timelock with cancellation
-     by the owner (§3.4).
+   - **Recovery = root with no delay**, on `P256RecoveryValidator`. Theft of the USB drive together
+     with the passphrase gives an instant takeover. A value-bearing deployment needs the delay of
+     `TimelockedP256RecoveryValidator`, in which the owner can take the key away (§3.4).
 
 ---
 
@@ -464,10 +464,10 @@ the short form is the table in `HOW_IT_WORKS.md`.)
   root, and that owner revokes the agent and installs a new one. It is a race
   between the recovery and the lock, which is the reason to keep the recovery
   key where it can be reached within hours, and to rehearse it (§4).
-- **The recovery file with its passphrase.** Root at once: recovery has no
-  delay (§0, item 5). §3.4 is the remedy and it is not built
-  [V `contracts/src`: no timelocked validator]. The file alone is held by its
-  passphrase: scrypt N ≥ 2^18 and an AEAD cipher [V `docs/KEY_POLICY.md`].
+- **The recovery file with its passphrase.** Root at once where the key was
+  installed without a delay (§0, item 5). With one, root only after a start
+  that is seen on chain, and the owner who sees it replaces the key (§3.4).
+  The file alone is held by its passphrase: scrypt N ≥ 2^18 and an AEAD cipher [V `docs/KEY_POLICY.md`].
 
 ---
 
@@ -596,7 +596,10 @@ the short form is the table in `HOW_IT_WORKS.md`.)
 
 **Goal:** recovery can replace root only after a delay `D`. If
 the current owner is alive (their key was not stolen together with recovery), they see the event
-and cancel it.
+and take the recovery key away.
+
+Two ways were studied. Option B is the one built
+([#557](https://github.com/postcryptum-research/agent-keys/issues/557)).
 
 **Option A — ZeroDev `TimelockPolicy` + our `P256Signer` as a permission.**
 - Permission = `{signer: P256Signer(recoveryKey), policies: [TimelockPolicy(delay, expiry, guardian)]}`
@@ -618,40 +621,52 @@ and cancel it.
   - audit and deployment not confirmed;
   - a fork test is needed.
 
-**Option B — our own `TimelockedP256RecoveryValidator`, ~100–130 lines [I].**
-Sketch:
-- `initiate(account, newRootCallHash, sig)`: callable by anyone (a gas wallet).
-  Checks the recovery key's P-256 signature over
-  `(chainid, this, account, newRootCallHash, nonce)`, records
-  `pending[account] = {hash, readyAt = now + D}`, emits
-  `RecoveryInitiated`.
-- `validateUserOp`:
-  - `bytes4(callData) == changeRootValidator`;
-  - `keccak256(callData) == pending.hash`;
-  - the recovery key's signature over `userOpHash`;
-  - return `packValidationData(validAfter = readyAt, validUntil = readyAt + W)`.
-  
-  The EntryPoint itself will not let the operation through early.
-- `cancel()`: `msg.sender == account`, i.e. a root operation of the current
-  owner. Do **not** give it to the agent in the allow-list (otherwise an attacker on the agent
-  host blocks recovery).
-- `isValidSignatureWithSender` → `ERC1271_INVALID`.
-- `onInstall(x, y, D, W)` with a lower bound on `D` (e.g. ≥ 1 day on
-  mainnet).
+**Option B — our own `TimelockedP256RecoveryValidator`** [V
+`contracts/src/TimelockedP256RecoveryValidator.sol`,
+`contracts/test/TimelockedRecovery.t.sol`; its reference is in
+[`CONTRACTS.md`](CONTRACTS.md#timelockedp256recoveryvalidator)]. A recovery
+is announced first and happens later:
+1. **Start** (`owner recover --start`). The recovery key signs the start, and
+   any wallet sends it. The chain records from when the takeover is possible
+   and emits `RecoveryStarted`: this is what the owner is to notice.
+2. **Wait.** The delay `D` the owner chose at install, 10 minutes to 30 days.
+3. **Takeover** (`owner recover`), within seven days after `D`: the recovery
+   key makes itself root, by that one call and no other. The EntryPoint itself
+   refuses it earlier or later.
+4. **Handover** (`owner set-root --as-recovery`), as without a delay.
 
-Pros: small, our style, native P-256, no extra selectors.
+**The owner stops it** with `owner replace-recovery` (another key, or the same
+one again) or `owner remove-recovery`, signed by the owner key: the start goes
+with the key it was made with. There is no command that cancels a start and
+leaves the key, because whoever holds a stolen key would start again. Nobody
+but the root can do this, the agent included: no mandate may name the
+validator as a target [V `forbidden_target` in `chain.rs`, and the phone's
+review].
+
+Pros: small, our style, native P-256, no extra selectors, no ERC-1271.
 Cons: our own code → our own audit.
 
-**Choosing `D`:**
-- `D` must be shorter than the interval within which the owner is guaranteed to
-  notice the event: an event monitor on the agent host needs no keys and sends
-  an alert.
-- `D` must be longer than the reaction time.
-- Recommendation: testnet 10 minutes, mainnet 3–7 days [I].
+**Choosing `D`.** A delay protects only an owner who looks, so it follows from
+how often somebody does:
+- `D` must be longer than the time within which the owner is certain to notice
+  a start, plus the time to reach the owner key. `agent-signer health` on a
+  timer needs no key and raises the alarm (§4, item 1).
+- Recommendation: testnet 10 minutes, mainnet 3–7 days [I]. The CLI warns
+  about less than one day off the test networks.
+- `"recoveryDelay": "none"` is a choice too, for an account where a fast
+  recovery is worth more than protection against a stolen recovery file.
 
-**The cost of the delay:** with an honest loss of the owner key, recovery takes
-`D` days, and the agent's mandate must outlive those days (`validUntil` with a margin,
-§4).
+**What the delay costs.** The same time stands between an honest owner and
+their account, so three cases get worse:
+- **The owner key is lost.** Recovery takes `D`, and the agent's mandate must
+  outlive those days (`validUntil` with a margin, §4).
+- **The owner key is stolen and opened.** The thief is root from the first
+  minute and the recovery key is not for `D` more; the thief can also uninstall
+  it meanwhile (§2.4). Without a delay the two race on equal terms. So a delay
+  goes with an owner device whose own lock holds: a PIN, a biometric, a touch.
+- **A false alarm.** Who starts a recovery and then finds the owner key has to
+  replace the recovery key to end the start (the same key may be installed
+  again), since a start stays on record until it is used or expires.
 
 **Dead-man option** (`DeadmanSwitch`-like, as in Rhinestone): recovery is
 active only if the owner has been silent for `T` days. The hook must be attached **only to
@@ -681,7 +696,7 @@ seed-backed** — is reasonable, because the roles differ:
   (a safe, separate places; SLIP-39 Shamir on Trezor [I]) and by an **on-chain
   timelock**: a stolen seed still has to survive `D` days without being cancelled by the owner.
 
-The timelock turns "recovery theft" from an instant catastrophe into a
+The delay turns "recovery theft" from an instant catastrophe into a
 detectable event. That is why it is what makes seed-backed recovery
 acceptable next to a no-export primary key.
 
@@ -696,20 +711,21 @@ acceptable next to a no-export primary key.
    chain: the comparison with the key the chain holds is made by the CLI
    before every root or recovery signature [V `chain.rs` `check_root_key`,
    `check_recovery_key`], and `owner status` prints the root key's
-   fingerprint. Proposed in the study and not built: one command
-   (`agent-signer health`) for
-   owner, recovery and agent:
-   - read the registered key from the chain:
-     `P256Validator.publicKeys(account)`,
-     `P256RecoveryValidator.publicKeys(account)`, the agent key from
-     `P256Signer`;
-   - ask the device to sign a random challenge
-     (`keccak("tpm_sign health" ‖ chainId ‖ account ‖ role ‖ timestamp)`);
-   - verify off-chain with the `p256` crate against the key **from the chain**, not from the
-     config: this also catches "the key is alive, but it is the wrong one";
-   - additionally: an `eth_call` simulation of a real root operation via the
-     bundler (`eth_estimateUserOperationGas` runs validation) — without
-     sending [I].
+   fingerprint.
+   
+   The other half, what the chain holds, is `agent-signer health`
+   [V `recovery.rs`, `health_reads_the_chain_and_opens_no_key`]. It compares
+   the root key and the recovery key with the fingerprints it is given and the
+   mandate with the config, and says when a recovery was started, when the
+   recovery key is root, and when the mandate has ended. It opens no key and
+   needs the RPC alone, so a timer can run it, on the agent's machine and on
+   another one that a thief of the first cannot silence. Exit code 2 says that
+   something needs the owner, 1 that the check could not be made. The two
+   together answer both questions: whether the key still signs, and whether it
+   is still the account's key.
+   
+   Not built: a simulation of a real root operation via the bundler
+   (`eth_estimateUserOperationGas` runs validation), without sending [I].
    
    Owner with presence (Touch ID / button) — check monthly by hand;
    agent — automatically daily. A PCR-sealed agent will fail here after a firmware
@@ -719,13 +735,15 @@ acceptable next to a no-export primary key.
      `validUntil` at 60). Each renewal is a root signature, i.e.
      proof that the owner is alive.
    - A missed renewal → an alert long before the freeze.
-   - With a timelock on recovery: `validUntil` − now > `D` + time to
+   - With a delay on recovery: `validUntil` − now > `D` + time to
      buy a new device, otherwise the agent stops during an honest
-     recovery.
+     recovery. `health` notes a mandate that ends sooner than `D`.
 3. **Event monitoring** (on the agent host, without keys): `RootValidatorUpdated`,
-   `ModuleInstalled/Uninstalled`, `RecoveryInitiated` / `ProposalCreated`,
-   `NonceInvalidated`, `P256KeyRegistered` → alert to the owner (email or
-   Telegram).
+   `ModuleInstalled/Uninstalled`, `RecoveryStarted`, `NonceInvalidated`,
+   `P256KeyRegistered`, `RecoveryKeyRegistered` → alert to the owner (email or
+   Telegram). `health` on a timer finds the lasting effect of each on the
+   owner's and the recovery key; a listener would find it sooner, and is not
+   built.
 4. **Key registry** (`docs/KEYS.md` or a private file outside the repo):
    - role;
    - public key;
@@ -816,8 +834,8 @@ operations, not code. The list as written at the time of the study:
    rehearsed. (The owner key was on its fTPM then; it is on a YubiKey now
    [V config], so an update risks only the agent key.)
 
-A timelock on the testnet is not required, but it is convenient to build option B right away with
-`D` = 10 min: to rehearse the UX of waiting and cancelling.
+A delay on the testnet is not required; `D` = 10 min rehearses the waiting and
+the stopping ([`RECOVERY_DRILL.md`](RECOVERY_DRILL.md) §2).
 
 ### 5b. Value-bearing deployment (Base mainnet)
 
@@ -825,31 +843,34 @@ A timelock on the testnet is not required, but it is convenient to build option 
 |---|---|---|---|
 | Agent | TPM/SE of the agent host (PCR sealing optional) | `P256Signer` + `AgentPolicy` | as now; loss is cheap |
 | Owner (daily) | a **separate** non-exportable device with presence: YubiKey PIV, PIN and touch always (backend implemented, in use on the testnet [V `yubikey_piv.rs`, config]) or the phone owner app (implemented [V `agent.rs` `KeySpec::Phone`]); Nitrokey 3 and a Mac SE key with `.userPresence` have no backend yet | `P256Validator` (root) | KEY_POLICY rule 3 (i)/(ii) |
-| Owner #2 (opt.) | a second device of a different type | `P256RecoveryValidator` #2, `changeRootValidator`, **without** a timelock or with a short one | fast recovery if the daily one breaks |
-| Recovery (cold) | **Trezor `SignIdentity` nist256p1** (seed in a safe, SLIP-39 optional) **or** encrypted file ×2 + QR | **`TimelockedP256RecoveryValidator`** (`D` = 3–7 days), 1271 closed | survives any breakage; theft is neutralized by the timelock |
-| Monitor | agent host, no keys | — | alert on `RecoveryInitiated` / root change |
+| Owner #2 (opt.) | a second device of a different type | a second recovery validator, `changeRootValidator`, **without** a delay or with a short one. The CLI installs one recovery key per account, so this row needs a custom setup | fast recovery if the daily one breaks |
+| Recovery (cold) | **Trezor `SignIdentity` nist256p1** (seed in a safe, SLIP-39 optional) **or** encrypted file ×2 + QR | **`TimelockedP256RecoveryValidator`** (`D` = 3–7 days), 1271 closed | survives any breakage; theft is held up by the delay, for an owner who looks |
+| Monitor | agent host, no keys | — | `agent-signer health` on a timer: alert on a started recovery, a root change, an ended mandate |
 
 Plus:
 - mandate heartbeat (renewal every 30 days, `validUntil` = 60 days > `D` + margin);
-- monthly owner health check;
-- yearly recovery health check;
+- monthly `key check` of the owner key;
+- yearly `key check` of the recovery key;
 - yearly rehearsal on Base Sepolia;
 - key registry;
 - `disableClear` on TPM hosts.
 
 ### 5c. Code work
 
-**Status today [V]:** Solidity items 1 and 2 are done (§0). In the CLI:
+**Status today [V]:** Solidity items 1 to 3 are done (§0, §3.4); the
+delayed validator is on no network yet and comes with the next deployment. In the CLI:
 `owner add-recovery` (the key comes from the config's `recovery` entry,
 there is no `--recovery-key`; it refuses when a recovery key is already
-installed), `owner recover` (no `--new-owner`: the new owner key is given
-to the next command), `owner set-root [--as-recovery] --retire …` with the
+installed; `recoveryDelay` in the config is the delay), `owner recover
+--start` and `owner recover` (no `--new-owner`: the new owner key is given
+to the next command), `health` (reads the chain and asks no key for a
+signature; that is `key check`), `owner set-root [--as-recovery] --retire …` with the
 new key shown to sign first (`--new-key`, or `--public-key` and
 `key prove`, or `--to-phone`), `owner status`, `key check`, and the
 encrypted key file backend (`keyfile.rs`). After a handover only `owner`
 changes in the config: `ownerPublicKey` stays the account's creation key
-[V `main.rs:939`]. Not built: the timelock validator and its commands, a
-`health` that compares with the chain, `watch`, `key backup-blob`,
+[V `main.rs:939`]. Not built: `owner recover cancel` (replacing the key ends a start and
+leaves a thief no second try, §3.4), `watch`, `key backup-blob`,
 `--print-qr`, the printed registry entry, `P256MultiKeyValidator`. The
 list as written at the time of the study:
 
