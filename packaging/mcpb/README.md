@@ -81,15 +81,21 @@ opened, since neither message reaches a key or a chain (`signer/crates/agent-sig
 binary must be at mode 0700 afterwards.
 
 CI runs the same on every pull request that touches this folder, `signer/` or `mobile/owner-core/`
-(`.github/workflows/mcpb.yml`, on `macos-latest`, Apple silicon), and keeps the bundle as the run's artifact for three days.
-It signs nothing, attests nothing and attaches nothing to a release.
+(`.github/workflows/mcpb.yml`, on `macos-latest`, Apple silicon), and keeps the bundle and its
+`SHA256SUMS` as the run's artifact for three days. Started by hand without a tag
+(`gh workflow run mcpb.yml --ref <branch>`) it does that and no more: the rehearsal of a release.
+
+## The release
+
+For a release the same workflow builds the bundle from the tagged commit, with that commit's copy of this
+folder, attests it, and after an approval publishes it on the release's entry with the attestation and
+`SHA256SUMS`: [`docs/RELEASES.md`](../../docs/RELEASES.md#the-mcp-bundle), with the commands that check a
+bundle. Its version is the release's (`0.1.0-pre.N`), while the binary inside says `0.1.0` and the tagged
+commit: the version is not written into the checkout before the build, since `pack.sh` packs only a binary
+built from a clean commit, and that rule is what ties the binary to the tag.
 
 ## Not here yet
 
-- **The release flow:** a workflow run from a release tag that builds the bundle, attests it with a
-  Sigstore build-provenance attestation, and attaches it with a `SHA256SUMS` file to an immutable
-  release; the MCP Registry entry then names the bundle with its `fileSha256`
-  ([`MCP_SERVER.md`](../../docs/MCP_SERVER.md#the-bundle)).
 - **`mcpb sign`** is not used. `mcpb verify` reports every bundle as unsigned, signed or not, since the
   library's check calls node-forge's PKCS#7 verification, which is not implemented and throws, and maps
   the throw to "unsigned" `[V mcpb issue #260, last confirmed 2026-12-18 with 2.1.2]`; and 2.1.2's
