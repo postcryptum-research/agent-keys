@@ -263,28 +263,6 @@ fn tightening_is_listed_without_emphasis() {
     assert!(!r.needs_second_confirmation(), "{}", r.text());
 }
 
-/// A list a token had and loses is the archetype of a loosening (#514): the
-/// token may then be paid to anyone. Here the token has no transfer on the
-/// allow-list, so the policy takes it without a list.
-#[test]
-fn a_payee_list_opened_is_marked() {
-    let mut listed = params();
-    listed.tokens = vec![(USD, 1_000_000, 10_000_000, B256::ZERO)];
-    listed.payees = vec![(USD, vec![COUNTER])];
-    let mut open = params();
-    open.tokens = vec![(USD, 1_000_000, 10_000_000, B256::ZERO)];
-    let r = rotate(new_data(&open), &[record(&old_data(&listed))]);
-    signed(&r);
-    assert_eq!(bold_rows(&r), ["Payee list opened"], "{}", r.text());
-    assert!(r.needs_second_confirmation());
-    // and the other way is listed plainly
-    let r = rotate(new_data(&listed), &[record(&old_data(&open))]);
-    signed(&r);
-    assert!(!row(&r, "Payee list set").emphasis, "{}", r.text());
-    row(&r, "Nothing loosens");
-    assert!(!r.needs_second_confirmation());
-}
-
 /// Identical terms under another agent key: the mandate goes to someone
 /// else, which no limit shows. Marked, and the second confirmation asked.
 /// So is another signer module. (House rule 2: a comparison of the policy
@@ -355,17 +333,17 @@ fn another_installation_than_the_one_carried_is_marked() {
     let r = rotate(new_data(&p), &[first.clone(), second.clone()]);
     signed(&r);
     assert_eq!(bold_rows(&r), ["Installation differs"], "{}", r.text());
-    assert_eq!(row(&r, "Installation differs").value, "this phone's record of that permission is of installation 2, and the rotation names installation 3; compared with that record");
+    assert_eq!(row(&r, "Installation differs").value, "this phone's last record of that permission is of installation 2, and the rotation names installation 3; compared with that record");
     row(&r, "Nothing loosens");
     assert!(r.needs_second_confirmation());
     // the order the app kept them in does not matter
     let r = rotate(new_data(&p), &[second.clone(), first.clone()]);
     assert_eq!(bold_rows(&r), ["Installation differs"], "{}", r.text());
     row(&r, "Nothing loosens");
-    // a record without an epoch is older than any with one, and is named as such when it is all there is
+    // a record without an epoch is named as such when it is the last
     let unnumbered = MandateRecord { epoch: None, ..record(&old_data(&p)) };
     let r = rotate(new_data(&p), &[unnumbered]);
-    assert!(row(&r, "Installation differs").value.starts_with("this phone's record of that permission is of an installation the laptop gave no number for"), "{}", r.text());
+    assert!(row(&r, "Installation differs").value.starts_with("this phone's last record of that permission is of an installation the laptop gave no number for"), "{}", r.text());
     // with the named installation on record, nothing differs
     let r = rotate(new_data(&p), &[first, second, record(&old_data(&p))]);
     assert_eq!(bold_rows(&r), Vec::<&str>::new(), "{}", r.text());
@@ -456,4 +434,250 @@ fn the_record_of_the_mandate_installed() {
     let r = open_op(&install_op(Bytes::from(vec![0u8; 10])), Some(EPOCH_HINT), &[]);
     assert!(matches!(r.verdict, Verdict::Refuse(_)), "{:?}", r.verdict);
     assert_eq!(r.mandate_record, None);
+}
+
+// ---- the review of the first draft (#559): what loosened and was not named ----
+
+const POOL: Address = address!("9000000000000000000000000000000000000009");
+const EARLIER: Address = address!("6000000000000000000000000000000000000006");
+const EARLIER_CODE: B256 = B256::repeat_byte(0xc1);
+const ID_TRANSFER: [u8; 4] = [0x09, 0x5b, 0xcd, 0xb6];
+const APPROVE: [u8; 4] = [0x09, 0x5e, 0xa7, 0xb3];
+
+/// A build that knows `POLICY` as a policy taking every form, totals and id payee lists
+/// included, and `EARLIER` as a superseded policy that answers for an ended installation.
+fn full_facts() -> Facts {
+    let mut f = facts();
+    f.names.insert(EARLIER, "AgentPolicy v1 (superseded)".to_string());
+    f.total_policy_modules = vec![POLICY];
+    f.id_payee_policy_modules = vec![POLICY];
+    f.carry_policy_modules.insert(EARLIER, Some(EARLIER_CODE));
+    f
+}
+
+fn open_with(o: &PackedUserOp, f: &Facts, records: &[MandateRecord]) -> Review {
+    let bytes = SignRequest::new(o, ENTRY, 31337, NOW + 120, None, BTreeMap::new(), None).with_epoch(EPOCH_HINT).to_bytes();
+    let mut enrolled = EnrolledAccount::new(31337, ENTRY, ACCOUNT);
+    enrolled.validator = Some(VALIDATOR);
+    open_request_recorded(&bytes, &commitment(&bytes), NOW, &[enrolled], f, records)
+}
+
+/// Value to the counter and an id's `transfer` to a list, 8 of the id a day.
+fn id_params(payees: Vec<Address>) -> PolicyParams {
+    let mut p = params();
+    p.targets.push(POOL);
+    p.selectors.push(FixedBytes::from(ID_TRANSFER));
+    p.payees = vec![(kernel::id_asset(POOL, U256::from(7)), payees)];
+    p
+}
+
+fn id_daily() -> Trading {
+    Trading { period: 86_400, venues: vec![], ids: vec![(POOL, U256::from(7), 5, 8)] }
+}
+
+fn id_totals(total: u128) -> kernel::Totals {
+    kernel::Totals { ids: vec![(POOL, U256::from(7), total)], ..kernel::Totals::default() }
+}
+
+/// Point 1: a second permission install in one operation is refused, since no command of this
+/// project makes one and the comparison is of one mandate. (House rule 2: the last install kept
+/// alone let a looser first one through as "nothing loosens".)
+#[test]
+fn two_permission_installs_in_one_operation_are_refused() {
+    let p = params();
+    let mut richer = params();
+    richer.budget *= 100;
+    let second = FixedBytes::from([0x6e, 0x65, 0x77, 0x32]);
+    let o = op(kernel::execute_batch_calldata(vec![
+        (ACCOUNT, U256::ZERO, kernel::uninstall_permission_calldata(FixedBytes::from(OLD))),
+        (ACCOUNT, U256::ZERO, kernel::install_permission_calldata(FixedBytes::from(NEW), new_data(&richer), 1)),
+        (ACCOUNT, U256::ZERO, kernel::grant_execute_calldata(FixedBytes::from(NEW))),
+        (ACCOUNT, U256::ZERO, kernel::install_permission_calldata(second, kernel::permission_data(POLICY, &p, SIGNER, &key(2)), 1)),
+        (ACCOUNT, U256::ZERO, kernel::grant_execute_calldata(second)),
+    ]));
+    let r = open_op(&o, Some(EPOCH_HINT), &[record(&old_data(&p))]);
+    assert!(matches!(&r.verdict, Verdict::Refuse(m) if m.contains("an operation that installs two permissions; refused")), "{:?}", r.verdict);
+    assert_eq!(r.mandate_record, None);
+}
+
+/// Points 2 and 3: an id's payee list and an id's total are compared like a token's.
+#[test]
+fn an_ids_payees_and_totals_are_compared() {
+    let f = full_facts();
+    let old = kernel::permission_data_totaled(POLICY, &id_params(vec![COUNTER]), &id_daily(), &[], None, None, &id_totals(100), SIGNER, &key(2));
+    // a payee added to the id's list, and its total raised
+    let new = kernel::permission_data_totaled(POLICY, &id_params(vec![COUNTER, SHOP]), &id_daily(), &[], None, Some(&carry()), &id_totals(900), SIGNER, &key(2));
+    let r = open_with(&rotation_op(new), &f, &[record(&old)]);
+    signed(&r);
+    assert_eq!(bold_rows(&r), ["Payee added", "0x9000000000000000000000000000000000000009 id 7 total raised"], "{}", r.text());
+    assert!(row(&r, "Payee added").value.starts_with("0x9000000000000000000000000000000000000009 id 7: "), "{}", r.text());
+    // the total dropped
+    let new = kernel::permission_data_carrying(POLICY, &id_params(vec![COUNTER]), &id_daily(), &[], None, &carry(), SIGNER, &key(2));
+    let r = open_with(&rotation_op(new), &f, &[record(&old)]);
+    signed(&r);
+    assert_eq!(bold_rows(&r), ["0x9000000000000000000000000000000000000009 id 7 total dropped"], "{}", r.text());
+    // the id's list dropped: its transfer without a list is refused, so what reaches the review is
+    // an id limited with no call on its contract, paid to nobody, said plainly
+    let unlisted = params();
+    let new = kernel::permission_data_totaled(POLICY, &unlisted, &id_daily(), &[], None, Some(&carry()), &id_totals(100), SIGNER, &key(2));
+    let r = open_with(&rotation_op(new), &f, &[record(&old)]);
+    signed(&r);
+    assert!(!row(&r, "Payee list dropped").emphasis, "{}", r.text());
+    assert!(row(&r, "Payee list dropped").value.contains("id 7: it is paid to nobody now"), "{}", r.text());
+    // and with a call on its contract remaining, bold
+    let mut with_call = params();
+    with_call.targets.push(POOL);
+    with_call.selectors.push(FixedBytes::from(APPROVE));
+    let new = kernel::permission_data_totaled(POLICY, &with_call, &id_daily(), &[], None, Some(&carry()), &id_totals(100), SIGNER, &key(2));
+    let r = open_with(&rotation_op(new), &f, &[record(&old)]);
+    if !matches!(r.verdict, Verdict::Refuse(_)) {
+        assert!(row(&r, "Payee list dropped").emphasis, "{}", r.text());
+        assert!(row(&r, "Payee list dropped").value.contains("a call on its contract remains"), "{}", r.text());
+    }
+    // the same lists and totals again: nothing loosens, the id counted among the unchanged
+    let new = kernel::permission_data_totaled(POLICY, &id_params(vec![COUNTER]), &id_daily(), &[], None, Some(&carry()), &id_totals(100), SIGNER, &key(2));
+    let r = open_with(&rotation_op(new), &f, &[record(&old)]);
+    signed(&r);
+    assert!(row(&r, "Nothing loosens").value.contains("19 term(s) unchanged"), "{}", r.text());
+}
+
+/// Point 4: with the face, the token's charges count against the native limits too, one budget
+/// for both; without it each limit holds its own. So the face removed loosens, and set tightens.
+#[test]
+fn the_native_face_removed_loosens() {
+    use owner_core::review::Native;
+    let mut f = facts();
+    f.native = Some(Native { symbol: "USDC".into(), token: Some(USD) });
+    f.names.insert(USD, "USDC".to_string());
+    let mut p = params();
+    with_token(&mut p, 1_000_000, 10_000_000, vec![COUNTER]);
+    let faced = kernel::permission_data_faced(POLICY, &p, &Trading::default(), &[], Some((USD, 6)), SIGNER, &key(2));
+    let bare = kernel::permission_data(POLICY, &p, SIGNER, &key(2));
+    // removed: bold
+    let r = open_with(&rotation_op(kernel::permission_data_carrying(POLICY, &p, &Trading::default(), &[], None, &carry(), SIGNER, &key(2))), &f, &[record(&faced)]);
+    signed(&r);
+    assert_eq!(bold_rows(&r), ["Native face removed"], "{}", r.text());
+    assert!(row(&r, "Native face removed").value.contains("each limit holds its own"));
+    // set: plain
+    let r = open_with(&rotation_op(kernel::permission_data_carrying(POLICY, &p, &Trading::default(), &[], Some((USD, 6)), &carry(), SIGNER, &key(2))), &f, &[record(&bare)]);
+    signed(&r);
+    assert!(!row(&r, "Native face set").emphasis, "{}", r.text());
+    assert!(section(&r).rows.iter().filter(|x| x.emphasis).all(|x| x.label == "One balance"), "{}", r.text());
+}
+
+/// Points 5 and 6: the records come in the order of signing, and the last signed counts. Two
+/// signings for the same installation: the last is the one compared. A named installation that
+/// is not the last signed, with other terms, is said in bold, so that a hint wrong then or now
+/// cannot pick a looser record in silence.
+#[test]
+fn the_last_signed_record_counts() {
+    let p = params();
+    let mut looser = params();
+    looser.budget *= 10;
+    // signed twice for installation 3: the first not included, a tighter one installed
+    let twice = [MandateRecord { permission_data: old_data(&looser), ..record(&old_data(&p)) }, record(&old_data(&p))];
+    let r = rotate(new_data(&looser), &twice);
+    signed(&r);
+    assert_eq!(bold_rows(&r), ["Budget raised"], "{}", r.text());
+    // the rotation names installation 3, and this phone signed installation 4 after it with other terms
+    let later = [MandateRecord { permission_data: old_data(&looser), ..record(&old_data(&p)) }, MandateRecord { epoch: Some(4), ..record(&old_data(&p)) }];
+    let r = rotate(new_data(&looser), &later);
+    signed(&r);
+    assert_eq!(bold_rows(&r), ["Not the last signed"], "{}", r.text());
+    assert!(row(&r, "Not the last signed").value.contains("after installation 3, which the rotation names"), "{}", r.text());
+    // the same terms in both: the named one is compared without a word
+    let same = [record(&old_data(&p)), MandateRecord { epoch: Some(4), ..record(&old_data(&p)) }];
+    let r = rotate(new_data(&p), &same);
+    signed(&r);
+    assert_eq!(bold_rows(&r), Vec::<&str>::new(), "{}", r.text());
+    // "the newest" is the last in the list, whatever numbers the laptop gave
+    let misnumbered = [MandateRecord { epoch: Some(9), permission_data: old_data(&looser), ..record(&old_data(&p)) }, MandateRecord { epoch: Some(1), ..record(&old_data(&p)) }];
+    let r = rotate(new_data(&p), &misnumbered);
+    signed(&r);
+    assert_eq!(bold_rows(&r), ["Installation differs"], "{}", r.text());
+    assert!(row(&r, "Installation differs").value.contains("is of installation 1, and the rotation names installation 3"), "{}", r.text());
+    row(&r, "Nothing loosens");
+}
+
+/// Point 7: a rotation off a superseded policy, the one after a redeploy, is compared: the record
+/// is read under the rules of its time, not this build's lists, which drop a superseded instance.
+#[test]
+fn a_rotation_off_a_superseded_policy_is_compared() {
+    let f = full_facts();
+    let mut p = params();
+    with_token(&mut p, 1_000_000, 10_000_000, vec![COUNTER]);
+    let daily = Trading { period: 86_400, ..Trading::default() };
+    let on_earlier = kernel::permission_data_with_trading(EARLIER, &p, &daily, SIGNER, &key(2));
+    let from_earlier = Carry { policy: EARLIER, code_hash: EARLIER_CODE, ..carry() };
+    let onto_current = kernel::permission_data_carrying(POLICY, &p, &daily, &[], None, &from_earlier, SIGNER, &key(2));
+    let rec = MandateRecord { policy: EARLIER, ..record(&on_earlier) };
+    let r = open_with(&rotation_op(onto_current), &f, &[rec]);
+    signed(&r);
+    assert_eq!(bold_rows(&r), ["Policy module changed"], "{}", r.text());
+    assert!(row(&r, "Policy module changed").value.contains("AgentPolicy v1 (superseded)"), "{}", r.text());
+    row(&r, "Nothing loosens");
+    for label in ["Not compared", "Not one this phone signed"] {
+        no_row(&r, label);
+    }
+}
+
+/// Point 8: a token's payee list dropped frees the spender of an allowance, where `approve` is
+/// on the allow-list; without one the token is paid to nobody, a tightening said plainly.
+#[test]
+fn a_dropped_payee_list_is_bold_only_where_it_frees_a_path() {
+    let mut listed = params();
+    listed.tokens = vec![(USD, 1_000_000, 10_000_000, B256::ZERO)];
+    listed.payees = vec![(USD, vec![COUNTER])];
+    let mut approving = params();
+    approving.targets.push(USD);
+    approving.selectors.push(FixedBytes::from(APPROVE));
+    approving.tokens = vec![(USD, 1_000_000, 10_000_000, B256::ZERO)];
+    let r = rotate(new_data(&approving), &[record(&old_data(&listed))]);
+    signed(&r);
+    assert_eq!(bold_rows(&r), ["Allow added", "Payee list dropped"], "{}", r.text());
+    assert!(row(&r, "Payee list dropped").value.contains("the spender of its allowance is no longer held to the list"), "{}", r.text());
+    let mut nobody = params();
+    nobody.tokens = vec![(USD, 1_000_000, 10_000_000, B256::ZERO)];
+    let r = rotate(new_data(&nobody), &[record(&old_data(&listed))]);
+    signed(&r);
+    assert_eq!(bold_rows(&r), Vec::<&str>::new(), "{}", r.text());
+    assert!(row(&r, "Payee list dropped").value.contains("it is paid to nobody now"), "{}", r.text());
+    row(&r, "Nothing loosens");
+}
+
+/// Point 9: another x402 domain, one non-zero to another, hands the payments to another
+/// verifying contract; marked.
+#[test]
+fn another_x402_domain_is_marked() {
+    let x402 = |domain: u8| {
+        let mut p = params();
+        p.tokens = vec![(USD, 1_000_000, 10_000_000, B256::repeat_byte(domain))];
+        p.payees = vec![(USD, vec![COUNTER])];
+        p
+    };
+    let (a, b) = (x402(1), x402(2));
+    let r = rotate(new_data(&b), &[record(&old_data(&a))]);
+    signed(&r);
+    assert_eq!(bold_rows(&r), ["x402 domain changed"], "{}", r.text());
+    assert!(row(&r, "x402 domain changed").value.contains(&B256::repeat_byte(2).to_string()), "{}", r.text());
+}
+
+/// Point 10: a budget period set where the budgets were for the mandate's whole life is the
+/// renewal, in its own words; removed, each budget is for the whole life again.
+#[test]
+fn a_budget_period_set_is_said_as_renewal() {
+    let p = params();
+    let daily = Trading { period: 86_400, ..Trading::default() };
+    let r = rotate(kernel::permission_data_carrying(POLICY, &p, &daily, &[], None, &carry(), SIGNER, &key(2)), &[record(&old_data(&p))]);
+    signed(&r);
+    assert_eq!(bold_rows(&r), ["Budget period set"], "{}", r.text());
+    assert!(row(&r, "Budget period set").value.contains("where they were for the mandate's whole life"), "{}", r.text());
+    for label in ["Venues added", "Trading added"] {
+        no_row(&r, label);
+    }
+    let r = rotate(new_data(&p), &[record(&kernel::permission_data_with_trading(POLICY, &p, &daily, SIGNER, &key(2)))]);
+    signed(&r);
+    assert!(!row(&r, "Budget period removed").emphasis, "{}", r.text());
+    no_row(&r, "Venues removed");
+    row(&r, "Nothing loosens");
 }

@@ -225,7 +225,6 @@ impl ReviewHandle {
         SignResponse::refused(&self.review.request_commitment, &reason, detail, app_info(app)).to_bytes()
     }
 
-    /// The exact bytes the review was made from, for records.
     /// The mandate this operation installs, for the app to keep once the
     /// signature is sent (#514, item 2): none where it installs no mandate
     /// or is refused.
@@ -233,6 +232,7 @@ impl ReviewHandle {
         self.review.mandate_record.as_ref().map(FfiMandateRecord::of)
     }
 
+    /// The exact bytes the review was made from, for records.
     pub fn request_bytes(&self) -> Vec<u8> {
         self.request_bytes.clone()
     }
@@ -717,7 +717,6 @@ mod tests {
 
     /// `finish` over a reviewed request: a good signature becomes a verified
     /// response; one over another digest, or by another key, is refused.
-    #[test]
     /// The record the app keeps crosses the binding and comes back as the
     /// core wrote it (#514, item 2); a malformed one is refused with its field.
     #[test]
@@ -740,6 +739,7 @@ mod tests {
         assert!(matches!(bad.parse(), Err(CoreError::Failed(m)) if m.starts_with("not an address")));
     }
 
+    #[test]
     fn finish_builds_a_verified_response_or_refuses() {
         use crate::kernel;
         use crate::request::{SignRequest, SignResponse};
