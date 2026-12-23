@@ -144,7 +144,7 @@ fn window(time: u64, period: u64) -> u64 {
 
 /// A block's time as a UTC date and minute: the civil-from-days algorithm
 /// (days since 1970-01-01, 400-year eras of 146,097 days).
-fn utc(time: u64) -> String {
+pub(crate) fn utc(time: u64) -> String {
     let civil = || -> Option<String> {
         let (days, secs) = (time.checked_div(86_400)?, time.checked_rem(86_400)?);
         let z = days.checked_add(719_468)?;

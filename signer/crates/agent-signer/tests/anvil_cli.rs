@@ -408,6 +408,7 @@ impl Chain {
             "entryPoint": self.addr("entryPoint"), "kernel": self.addr("kernel"), "kernelFactory": self.addr("kernelFactory"),
             "kernelFactoryStaker": self.addr("kernelFactoryStaker"),
             "p256Validator": self.addr("p256Validator"), "p256RecoveryValidator": self.addr("p256RecoveryValidator"),
+            "timelockedP256RecoveryValidator": self.addr("timelockedP256RecoveryValidator"),
             "p256Signer": self.addr("p256Signer"), "agentPolicy": self.addr("agentPolicy"),
             "safeNonceAssert": self.addr("safeNonceAssert"), "demoCounter": self.addr("demoCounter"),
             "safeShapes": self.addr("safeShapes"),
@@ -614,6 +615,7 @@ impl Chain {
         }
         if let Some(r) = c.recovery {
             v["recovery"] = json!({"software": r.scalar});
+            v["recoveryDelay"] = json!("none"); // a test of a delay says its own (`with_delay`)
         }
         if !c.tokens.is_null() {
             v["policy"]["tokens"] = c.tokens.clone();
@@ -1188,6 +1190,299 @@ fn the_recovery_key_is_replaced_and_removed() {
     assert!(status(&new3).contains("is root now = true"));
     // the agent's permission is as it was through all of it
     chain.ok(&["demo", "--agent", &new3]);
+}
+
+const DAY: u64 = 86_400;
+
+/// `name` in the chain's folder: `config` with another `recoveryDelay`, or without the field.
+fn with_delay(chain: &Chain, config: &str, name: &str, delay: Value) -> String {
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(config).unwrap()).unwrap();
+    match delay {
+        Value::Null => drop(v.as_object_mut().unwrap().remove("recoveryDelay")),
+        delay => v["recoveryDelay"] = delay,
+    }
+    let path = chain.dir.join(name);
+    std::fs::write(&path, serde_json::to_string_pretty(&v).unwrap()).unwrap();
+    path.to_str().unwrap().to_string()
+}
+
+/// `agent-signer health` with both fingerprints: its exit code and what it says.
+fn health(chain: &Chain, config: &str, owner: &Key, recovery: &Key) -> (Option<i32>, String) {
+    let out = chain.cli(&["health", "--agent", config, "--owner-key", &fingerprint_of(owner), "--recovery-key", &fingerprint_of(recovery)]);
+    (out.status.code(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+}
+
+/// The CLI with `env` as its whole environment file, and nothing of the chain's own.
+fn cli_in(chain: &Chain, env: &str, args: &[&str]) -> (Option<i32>, String) {
+    let file = chain.dir.join("other.env");
+    std::fs::write(&file, env).unwrap();
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_agent-signer"));
+    for var in ["BASE_SEPOLIA_RPC_URL", "RPC_URL", "BUNDLER_URL", "GAS_WALLET_KEYFILE", "GAS_TOKEN_PAYMASTER", "RPC_TIMEOUT_SECS"] {
+        cmd.env_remove(var);
+    }
+    let out = cmd.args(args).args(["--env-file", file.to_str().unwrap()]).output().unwrap();
+    (out.status.code(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+}
+
+/// #557: a recovery key with a delay of three days. The config has to say the
+/// delay; the takeover needs a start, which `owner status` and `health` show;
+/// it waits out the delay, and a start left unused expires.
+#[test]
+fn a_recovery_with_a_delay_is_started_seen_and_waited_for() {
+    let chain = chain_or_skip!("recovery-delay");
+    let (owner, agent, recovery, new_owner) = (key(1), key(2), key(4), key(5));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    let base = |o: &Key, r: &Key, name: &str| {
+        chain.config(name, &Cfg { owner: o, recovery: Some(r), account: Some(account.clone()), ..base_cfg(o, &agent, &counter, until) })
+    };
+    let at_once = base(&owner, &recovery, "at-once.json");
+    let cfg = with_delay(&chain, &at_once, "delayed.json", json!(3 * DAY));
+
+    // the owner has to say which of the two they want, and within the validator's bounds
+    let unsaid = with_delay(&chain, &at_once, "unsaid.json", Value::Null);
+    let refused = chain.fails(&["owner", "add-recovery", "--agent", &unsaid]);
+    assert!(refused.contains("no `recoveryDelay`") && refused.contains("259200") && refused.contains("\"none\""), "{refused}");
+    for bad in [json!(599), json!(30 * DAY + 1)] {
+        let refused = chain.fails(&["owner", "status", "--agent", &with_delay(&chain, &at_once, "bad.json", bad)]);
+        assert!(refused.contains("from 600 (10 minutes) to 2592000 (30 days)"), "{refused}");
+    }
+    for bad in [json!("soon"), json!("259200"), json!(-1)] {
+        let refused = chain.fails(&["owner", "status", "--agent", &with_delay(&chain, &at_once, "bad.json", bad)]);
+        assert!(refused.contains("a number of seconds, or \"none\""), "{refused}");
+    }
+
+    // without a recovery key: `health` says it, and a recovery cannot start
+    let (code, said) = health(&chain, &cfg, &owner, &recovery);
+    assert_eq!(code, Some(2), "{said}");
+    assert!(said.contains("ALARM   recovery   none installed"), "{said}");
+    let refused = chain.fails(&["owner", "recover", "--start", "--agent", &cfg]);
+    assert!(refused.contains("no recovery key is installed on this account"), "{refused}");
+
+    let said = chain.ok(&["owner", "add-recovery", "--agent", &cfg]);
+    assert!(said.contains("recovery delay: 3 days: a recovery is seen on chain that long"), "{said}");
+    let status = chain.ok(&["owner", "status", "--agent", &cfg]);
+    let module = chain.addr("timelockedP256RecoveryValidator");
+    assert!(status.contains(&format!("recovery:       {module} (installed = true, may take root = true, is root now = false)")), "{status}");
+    assert!(status.contains("recovery delay: 3 days") && status.contains("recovery start: none on record"), "{status}");
+    assert!(status.contains(&format!("recovery key:   fingerprint {}", fingerprint_of(&recovery))), "{status}");
+    for config in [&cfg, &at_once] {
+        let refused = chain.fails(&["owner", "add-recovery", "--agent", config]);
+        assert!(refused.contains("already installed") && refused.contains("owner replace-recovery"), "{refused}");
+    }
+
+    // nothing wrong: 0
+    let (code, said) = health(&chain, &cfg, &owner, &recovery);
+    assert_eq!(code, Some(0), "{said}");
+    assert!(said.contains("ok      recovery   no recovery on record; one waits 3 days") && !said.contains("ALARM"), "{said}");
+
+    // the key alone takes nothing over; the config may say anything or nothing of the delay
+    for config in [&cfg, &at_once, &unsaid] {
+        let refused = chain.fails(&["owner", "recover", "--agent", config]);
+        assert!(refused.contains("waits 3 days") && refused.contains("owner recover --start"), "{refused}");
+    }
+    // another key's start is refused before it is sent
+    let wrong = with_delay(&chain, &base(&owner, &key(6), "wrong-at-once.json"), "wrong.json", json!(3 * DAY));
+    let refused = chain.fails(&["owner", "recover", "--start", "--agent", &wrong]);
+    assert!(refused.contains("not the one installed on the account"), "{refused}");
+
+    // the start, by a config that says nothing of the delay: a USB drive's copy may be older
+    let said = chain.ok(&["owner", "recover", "--start", "--agent", &unsaid]);
+    assert!(said.contains("the recovery is on record: tx 0x") && said.contains("recovery start: STARTED"), "{said}");
+    let status = chain.ok(&["owner", "status", "--agent", &cfg]);
+    assert!(status.contains("recovery start: STARTED: the recovery key can take the account over from"), "{status}");
+    let (code, said) = health(&chain, &cfg, &owner, &recovery);
+    assert_eq!(code, Some(2), "{said}");
+    assert!(said.contains("ALARM   recovery   STARTED") && said.contains("owner replace-recovery"), "{said}");
+    let refused = chain.fails(&["owner", "recover", "--start", "--agent", &cfg]);
+    assert!(refused.contains("on record already"), "{refused}");
+    chain.advance(2 * DAY);
+    let refused = chain.fails(&["owner", "recover", "--agent", &cfg]);
+    assert!(refused.contains("the recovery on record can take the account over from"), "{refused}");
+    // the agent and the owner work on meanwhile
+    chain.ok(&["demo", "--agent", &cfg]);
+    chain.ok(&["op", "send", "--agent", &cfg, "--root", "--target", &counter, "--data", INCREMENT]);
+
+    // left unused past its week it expires, which `health` notes and does not raise
+    chain.advance(9 * DAY);
+    let refused = chain.fails(&["owner", "recover", "--agent", &cfg]);
+    assert!(refused.contains("the recovery on record expired at") && refused.contains("--start"), "{refused}");
+    let (code, said) = health(&chain, &cfg, &owner, &recovery);
+    assert_eq!(code, Some(0), "{said}");
+    assert!(said.contains("note    recovery   a recovery was started and expired unused"), "{said}");
+
+    // another start, waited out: the recovery key is root, and hands over to a new owner. On a
+    // machine with no gas wallet the start is printed, and any wallet sends it
+    let bundler = fake_bundler(chain.url.clone(), chain.addr("entryPoint"));
+    let env = format!("RPC_URL={}\nBUNDLER_URL={bundler}\n", chain.url);
+    let (code, said) = cli_in(&chain, &env, &["owner", "recover", "--start", "--agent", &cfg]);
+    assert_eq!(code, Some(0), "{said}");
+    assert!(said.contains("nothing was sent") && said.contains(&format!("to:   {module}")), "{said}");
+    assert!(chain.ok(&["owner", "status", "--agent", &cfg]).contains("recovery start: one expired"), "printed, not sent");
+    let data = said.lines().find_map(|l| l.strip_prefix("data: 0x")).expect(&said);
+    let accounts = chain.rpc("eth_accounts", json!([]));
+    chain.send_from(accounts[3].as_str().unwrap(), Some(&module), hex::decode(data).unwrap());
+    assert!(chain.ok(&["owner", "status", "--agent", &cfg]).contains("recovery start: STARTED"));
+    chain.advance(3 * DAY);
+    let said = chain.ok(&["owner", "recover", "--agent", &cfg]);
+    assert!(said.contains("the recovery key is root now"), "{said}");
+    assert!(chain.ok(&["owner", "status", "--agent", &cfg]).contains("is root now = true"));
+    let (code, said) = health(&chain, &cfg, &owner, &recovery);
+    assert_eq!(code, Some(2), "{said}");
+    assert!(said.contains(&format!("ALARM   owner      the recovery key {} is the account's root", fingerprint_of(&recovery))), "{said}");
+    for args in [&["owner", "recover", "--agent", &cfg][..], &["owner", "recover", "--start", "--agent", &cfg][..]] {
+        assert!(chain.fails(args).contains("the recovery key is root already"));
+    }
+    let validator = chain.addr("p256Validator");
+    chain.ok(&[
+        "owner", "set-root", "--agent", &cfg, "--as-recovery", "--not-a-phone", "--validator", &validator, "--retire", &validator,
+        "--public-key", &format!("{},{}", new_owner.x, new_owner.y), "--new-key", &spec(&new_owner),
+    ]);
+    let new_cfg = with_delay(&chain, &base(&new_owner, &recovery, "new-at-once.json"), "new-owner.json", json!(3 * DAY));
+    let status = chain.ok(&["owner", "status", "--agent", &new_cfg]);
+    assert!(status.contains("is root now = false") && status.contains("recovery start: none on record"), "{status}");
+    let (code, said) = health(&chain, &new_cfg, &new_owner, &recovery);
+    assert_eq!(code, Some(0), "{said}");
+    // the owner who was replaced is not the one expected any more
+    let (code, said) = health(&chain, &new_cfg, &owner, &recovery);
+    assert_eq!(code, Some(2), "{said}");
+    assert!(said.contains(&format!("ALARM   owner      key {}, and {} was expected", fingerprint_of(&new_owner), fingerprint_of(&owner))), "{said}");
+    chain.ok(&["demo", "--agent", &new_cfg]);
+}
+
+/// #557: the owner key ends a recovery that is not the owner's by replacing
+/// the recovery key, and moves an account between a key that takes over at
+/// once and one that waits.
+#[test]
+fn the_owner_ends_a_started_recovery_by_replacing_the_key() {
+    let chain = chain_or_skip!("recovery-stop");
+    let (owner, agent, first, second) = (key(1), key(2), key(4), key(6));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    let cfg = |r: &Key, name: &str, delay: Value| {
+        let base = chain.config("base.json", &Cfg { owner: &owner, recovery: Some(r), account: Some(account.clone()), ..base_cfg(&owner, &agent, &counter, until) });
+        with_delay(&chain, &base, name, delay)
+    };
+    let (instant, timelocked) = (chain.addr("p256RecoveryValidator"), chain.addr("timelockedP256RecoveryValidator"));
+    let on = |c: &str| -> (bool, bool) {
+        let status = chain.ok(&["owner", "status", "--agent", c]);
+        (status.contains(&format!("{instant} (installed = true")), status.contains(&format!("{timelocked} (installed = true")))
+    };
+
+    // from the key that takes over at once to the same key behind a delay
+    let first_now = cfg(&first, "first-now.json", json!("none"));
+    chain.ok(&["owner", "add-recovery", "--agent", &first_now]);
+    let refused = chain.fails(&["owner", "recover", "--start", "--agent", &first_now]);
+    assert!(refused.contains("has no delay") && refused.contains("`owner recover`"), "{refused}");
+    let (code, said) = health(&chain, &first_now, &owner, &first);
+    assert_eq!(code, Some(0), "{said}");
+    assert!(said.contains("note    recovery   no delay"), "{said}");
+    let first_later = cfg(&first, "first-later.json", json!(DAY));
+    let unsaid = cfg(&first, "unsaid.json", Value::Null);
+    assert!(chain.fails(&["owner", "replace-recovery", "--agent", &unsaid]).contains("no `recoveryDelay`"));
+    chain.ok(&["owner", "replace-recovery", "--agent", &first_later]);
+    assert_eq!(on(&first_later), (false, true));
+    assert!(!may_change_root(&chain, &account, &instant), "the grant went with the key");
+    assert!(may_change_root(&chain, &account, &timelocked));
+    let refused = chain.fails(&["owner", "replace-recovery", "--agent", &first_later]);
+    assert!(refused.contains("the one installed already, with the same `recoveryDelay`"), "{refused}");
+
+    // somebody starts a recovery with it: the owner replaces the key, and the start is gone
+    chain.ok(&["owner", "recover", "--start", "--agent", &first_later]);
+    let second_later = cfg(&second, "second-later.json", json!(2 * DAY));
+    chain.ok(&["owner", "replace-recovery", "--agent", &second_later]);
+    let status = chain.ok(&["owner", "status", "--agent", &second_later]);
+    assert!(status.contains("recovery delay: 2 days") && status.contains("recovery start: none on record"), "{status}");
+    chain.advance(2 * DAY);
+    for args in [&["owner", "recover", "--agent", &first_later][..], &["owner", "recover", "--start", "--agent", &first_later][..]] {
+        chain.fails(args);
+    }
+    let refused = chain.fails(&["owner", "recover", "--start", "--agent", &first_later]);
+    assert!(refused.contains("not the one installed on the account"), "{refused}");
+
+    // a false alarm: the same key with the same delay again, which ends the start
+    chain.ok(&["owner", "recover", "--start", "--agent", &second_later]);
+    chain.ok(&["owner", "replace-recovery", "--agent", &second_later]);
+    assert!(chain.ok(&["owner", "status", "--agent", &second_later]).contains("recovery start: none on record"));
+
+    // and back to a key that waits for nothing, then to none
+    let second_now = cfg(&second, "second-now.json", json!("none"));
+    chain.ok(&["owner", "replace-recovery", "--agent", &second_now]);
+    assert_eq!(on(&second_now), (true, false));
+    chain.ok(&["owner", "replace-recovery", "--agent", &second_later]);
+    chain.ok(&["owner", "remove-recovery", "--agent", &second_later, "--leave-no-recovery"]);
+    assert_eq!(on(&second_later), (false, false));
+    assert!(!may_change_root(&chain, &account, &timelocked));
+}
+
+/// `health` on the agent's machine: no gas wallet, no key opened, and what it
+/// says of the mandate.
+#[test]
+fn health_reads_the_chain_and_opens_no_key() {
+    let chain = chain_or_skip!("health");
+    let (owner, agent, recovery) = (key(1), key(2), key(4));
+    let counter = chain.addr("demoCounter");
+    let until = chain.now() + 10 * DAY;
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    let path = chain.config("health.json", &Cfg { recovery: Some(&recovery), account: Some(account), ..base_cfg(&owner, &agent, &counter, until) });
+    let path = with_delay(&chain, &path, "long.json", json!(20 * DAY));
+    chain.ok(&["owner", "add-recovery", "--agent", &path]);
+
+    // keys that cannot be opened, and an environment with the RPC alone
+    let edit = |name: &str, change: &dyn Fn(&mut Value)| {
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        change(&mut v);
+        let to = chain.dir.join(name);
+        std::fs::write(&to, v.to_string()).unwrap();
+        to.to_str().unwrap().to_string()
+    };
+    let no_key = |v: &mut Value| {
+        for k in ["agent", "owner", "recovery"] {
+            v[k] = json!({"keyfile": "/nonexistent/key.json"});
+        }
+    };
+    let rpc = format!("RPC_URL={}\n", chain.url);
+    let run = |config: &str, more: &[&str]| cli_in(&chain, &rpc, &[&["health", "--agent", config][..], more].concat());
+    let locked = edit("locked.json", &no_key);
+    // no fingerprint given and none in the config: named, compared with nothing, and no alarm
+    let (code, said) = run(&locked, &[]);
+    assert_eq!(code, Some(0), "{said}");
+    for (what, k, option) in [("owner", &owner, "--owner-key"), ("recovery", &recovery, "--recovery-key")] {
+        let line = format!("note    {what:<10} key {}, compared with nothing: give its fingerprint with {option}", fingerprint_of(k));
+        assert!(said.contains(&line), "{line}\n{said}");
+    }
+    assert!(said.contains("ok      mandate    installed, with the agent key and the terms the config says"), "{said}");
+    assert!(said.contains("sooner than a recovery started now could take effect"), "{said}");
+    let lower = fingerprint_of(&recovery).to_lowercase();
+    let (code, said) = run(&locked, &["--owner-key", &fingerprint_of(&owner), "--recovery-key", &lower]);
+    assert_eq!(code, Some(0), "{said}");
+    let (code, said) = run(&locked, &["--recovery-key", &fingerprint_of(&owner)]);
+    assert_eq!(code, Some(2), "{said}");
+    assert!(said.contains("ALARM   recovery   key") && said.contains("was expected"), "{said}");
+
+    // the config needs the agent's public half, or the key would have to be opened
+    let (code, said) = run(&edit("no-public.json", &|v| { no_key(v); v.as_object_mut().unwrap().remove("agentPublicKey"); }), &[]);
+    assert_eq!(code, Some(1), "{said}");
+    assert!(said.contains("no `agentPublicKey`"), "{said}");
+    // a delay that is not the config's; a config that does not state one is compared with nothing
+    let (code, said) = run(&edit("other-delay.json", &|v| { no_key(v); v["recoveryDelay"] = json!("none"); }), &[]);
+    assert_eq!(code, Some(2), "{said}");
+    assert!(said.contains("ALARM   recovery   the delay is 20 days, and the config's `recoveryDelay` is none"), "{said}");
+    let (code, said) = run(&edit("no-delay.json", &|v| { no_key(v); v.as_object_mut().unwrap().remove("recoveryDelay"); }), &[]);
+    assert_eq!(code, Some(0), "{said}");
+    // a mandate that is not as the config says, one that is not there, and one that has ended
+    let (code, said) = run(&edit("other.json", &|v| { no_key(v); v["policy"]["budget"] = json!("5"); }), &[]);
+    assert_eq!(code, Some(2), "{said}");
+    assert!(said.contains("ALARM   mandate") && said.contains("DIFF") && said.contains("budget"), "{said}");
+    let (code, said) = run(&edit("absent.json", &|v| { no_key(v); v["permissionId"] = json!("0x12345678"); }), &[]);
+    assert_eq!(code, Some(2), "{said}");
+    assert!(said.contains("NOT INSTALLED"), "{said}");
+    chain.advance(10 * DAY + 1);
+    let (code, said) = run(&locked, &[]);
+    assert_eq!(code, Some(2), "{said}");
+    assert!(said.contains("ALARM   mandate    ended at"), "{said}");
 }
 
 /// After a redeploy the recovery key moves to the new recovery validator
@@ -2013,6 +2308,12 @@ fn phone_is_enrolled_then_takes_over_root() {
     assert!(err.contains("pin `account`"), "{err}");
 
     let fp = fingerprint_of(&phone);
+    // a deployment of what a build knows: the validator with a delay is on no network yet (#557),
+    // and its name is sent in `a_replaced_confirmation_does_not_cost_the_account`
+    let known = chain.dir.join("deployments.json");
+    let mut dep: Value = serde_json::from_str(&std::fs::read_to_string(&known).unwrap()).unwrap();
+    dep.as_object_mut().unwrap().remove("timelockedP256RecoveryValidator").expect("the harness names it");
+    std::fs::write(&known, dep.to_string()).unwrap();
     let two_groups = fp[..11].to_lowercase(); // what the owner types from the phone's screen
     let session = ["--listen", "127.0.0.1:0", "--phone-qr-file", qr, "--phone-timeout", "60", "--phone-fingerprint", &two_groups];
 
@@ -3006,7 +3307,8 @@ fn x402_pay_and_reclaim() {
     let local_now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
     assert!(paid.contains("paid content") && paid.contains("the authorization lives 3600 s"), "{paid}");
     let valid_until: u64 = paid.split("valid until ").nth(1).and_then(|r| r.split_whitespace().next()).unwrap().parse().unwrap();
-    assert!(valid_until <= local_now + 3600, "{paid}");
+    // an hour from the later of the two clocks: the chain's was moved on above
+    assert!(valid_until <= local_now.max(chain.now()) + 3600, "{paid}");
     assert_eq!(payee_balance(), U256::from(500_000));
 
     // Offers the account cannot pay are passed over before anything is signed: Circle
@@ -3057,6 +3359,26 @@ fn x402_pay_and_reclaim() {
     assert!(paid.contains("paid content"), "{paid}");
     assert!(paid.contains("the offer names no complete signing domain: the authorization is signed in the token's own (0x"), "{paid}");
     assert_eq!(payee_balance(), U256::from(1_000_000));
+
+    // a machine whose clock is a day behind the chain's: the authorization's end is counted from the chain's
+    chain.advance(86_400);
+    let paid = chain.ok(&["x402", "fetch", "--agent", &cfg, &unnamed]);
+    assert!(paid.contains("paid content"), "{paid}");
+    assert_eq!(payee_balance(), U256::from(1_250_000));
+
+    // a failure after the registration and before the payment says what is booked and how it comes back:
+    // here a node that answers that the account does not vouch (isValidSignature, 0x1626ba7e)
+    let denies = node_with(&chain, |request| {
+        let call = &request["params"][0];
+        let data = call["input"].as_str().or(call["data"].as_str()).unwrap_or_default();
+        (request["method"] == "eth_call" && data.starts_with("0x1626ba7e")).then(|| json!({"result": format!("0x{}", "ff".repeat(32))}))
+    });
+    let out = chain.output_through(&denies, &["x402", "fetch", "--agent", &cfg, &unnamed]);
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && said.contains("does not vouch for this authorization"), "{said}");
+    assert!(said.contains("the payment is registered in tx 0x") && said.contains("x402 reclaim returns it to the budget after"), "{said}");
+    assert_eq!(payee_balance(), U256::from(1_250_000));
+    assert!(chain.ok(&["permission", "show", "--agent", &cfg]).contains("(spent 1500000)"), "registered and charged");
 }
 
 /// #488: which option `x402 fetch` and `pay_x402` pay, the request they send, and how long the
@@ -3094,7 +3416,8 @@ fn x402_pays_the_option_chosen_with_the_request_asked() {
     chain.send_from(FACILITATOR, Some(&usdc), mintCall { to: account.parse().unwrap(), amount: U256::from(10_000_000u64) }.abi_encode());
     let balance = |who: &str| U256::from_be_slice(&chain.call(&usdc, balanceOfCall { account: who.parse::<Address>().unwrap() }.abi_encode()));
     let spent = |n: u64| chain.ok(&["permission", "show", "--agent", &cfg]).contains(&format!("(spent {n})"));
-    let now = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    // an authorization's end is counted from the later of the two clocks, and anvil's runs ahead by the blocks of one second
+    let now = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs().max(chain.now());
     let valid_until = |out: &str| -> u64 { out.split("valid until ").nth(1).and_then(|r| r.split_whitespace().next()).unwrap().parse().unwrap() };
     let (usdc_lc, elsewhere_lc, no_token_lc) = (usdc.to_lowercase(), ELSEWHERE.to_lowercase(), NO_TOKEN.to_lowercase());
     let offer = |network: &str, asset: &str, to: &str, amount: &str| {
@@ -3655,6 +3978,9 @@ fn a_mandate_holds_a_ceiling_on_the_price_per_gas() {
     // created with its first mandate: stated, or refused before anything is sent
     let refused = chain.fails(&["account", "status", "--agent", &without_ceiling("unborn.json", "0x67617331", None)]);
     assert!(refused.contains("state policy.maxFeePerGas in the config") && refused.contains("ten times it"), "{refused}");
+    // an account that exists is the likelier case for a command such as this one: what to pin comes first
+    let refused = chain.fails(&["permission", "revoke", "--id", "0x67617331", "--agent", &without_ceiling("unpinned.json", "0x67617331", None)]);
+    assert!(refused.contains("If the account exists, pin its address as `account`"), "{refused}");
     let created = chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until));
     let account = chain.deploy(&created);
     let shown = chain.ok(&["permission", "show", "--agent", &created, "--installed", "--check"]);
@@ -4811,7 +5137,6 @@ fn root_of(chain: &Chain, account: &str) -> Address {
 
 /// Whether Kernel lets the validator module `module` call `changeRootValidator` on the account:
 /// the recovery's one right.
-#[cfg(feature = "hybrid-experimental")]
 fn may_change_root(chain: &Chain, account: &str, module: &str) -> bool {
     let mut data = alloy::primitives::keccak256("isAllowedSelector(bytes21,bytes4)")[..4].to_vec();
     let mut vid = [0u8; 32];
@@ -4937,6 +5262,9 @@ fn the_owner_moves_the_account_to_pairs() {
     // 1. the owner's one operation, signed by the present key alone: the recovery pair with
     // its one right, the root pair made root, the P-256 root taken off. Each module installs a
     // pair only with its second key's signature of the module's own digest
+    // the pair takes over at once: a config that asks for a delay is refused, both ways
+    let delayed = with_delay(&chain, &cfg, "hybrid-delayed.json", json!(3 * DAY));
+    assert!(chain.fails(&["owner", "hybrid", "--agent", &delayed]).contains("`recoveryDelay` asks for a delay"));
     chain.ok(&["owner", "hybrid", "--agent", &cfg]);
     assert_eq!(root_of(&chain, &account), validator.parse::<Address>().unwrap(), "the root is the owner's pair");
     assert!(initialized(&validator) && initialized(&recovery_validator));
@@ -4994,6 +5322,7 @@ fn the_owner_moves_the_account_to_pairs() {
 
     // 4. the way back: the owner's pair moves the owner's and the recovery key back to P-256.
     // The account had both P-256 validators before, so Kernel's install nonce is moved on
+    assert!(chain.fails(&["owner", "hybrid", "--back", "--agent", &delayed]).contains("`recoveryDelay` asks for a delay"));
     chain.ok(&["owner", "hybrid", "--back", "--agent", &cfg]);
     assert_eq!(root_of(&chain, &account), chain.addr("p256Validator").parse::<Address>().unwrap(), "the P-256 root is back");
     assert!(initialized(&chain.addr("p256Validator")) && initialized(&chain.addr("p256RecoveryValidator")));

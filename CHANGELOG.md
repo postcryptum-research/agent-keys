@@ -125,16 +125,17 @@ next release is prepared, from
   on the allow-list or with x402 in it (`InvalidConfig`), in every install
   form (#514): a hand-built mandate cannot say "pay anyone" either. A
   token paid to nobody, beside its `approve` alone or with no entry on it,
-  installs as before. A change of a deployed contract's source, which the
-  next redeploy carries: the instances on the test networks install such a
-  mandate until then, and one installed so keeps working until rotated.
+  installs as before. A change of a deployed contract's source, on the
+  test networks since the redeploy of 2026-12-22; a mandate installed so
+  before keeps working until rotated.
 - `contracts`: an ERC-6909 id has a payee list as a token has (#514), kept
   under its `idAsset` and given in the install's `TokenPayees`: with one,
   `AgentPolicy` lets its `transfer` and `transferFrom` pay, and its
   `approve` name, a listed address only. `PolicyInstall` refuses an id
   without a list on a contract whose `transfer` or `transferFrom` the
   allow-list names, and installs the ids before the lists. A change of a
-  deployed contract's source, which the next redeploy carries.
+  deployed contract's source, on the test networks since the redeploy of
+  2026-12-22.
 - `agent-signer`: a `tokenIds` entry says who the id may be paid to,
   `"payees"`, a list or `"none"`, as a token does (#514); an entry without
   it, `"anyone"`, or `"none"` beside its contract's `transfer` or
@@ -150,7 +151,7 @@ next release is prepared, from
   validation with the operation's own `gasFees`; an operation above it is
   refused. `PolicyInstall` refuses an install whose first word names no
   form before anything is read. A change of a deployed contract's source,
-  which the next redeploy carries.
+  on the test networks since the redeploy of 2026-12-22.
 - `agent-signer`: every new mandate on a policy that takes it has a gas
   price ceiling, `policy.maxFeePerGas`, or one `permission add` and
   `permission rotate` propose from the chain's fees and print; an account
@@ -165,7 +166,8 @@ next release is prepared, from
   coin is charged, to that token's cap, budget and total, the most the
   operation can cost at that price. The view `paymaster(account, id,
   paymaster)` is read through the policy. A change of a
-  deployed contract's source, which the next redeploy carries.
+  deployed contract's source, on the test networks since the redeploy of
+  2026-12-22.
 - `agent-signer`: `policy.paymasters` names them; an agent's operation
   through a paymaster the installed mandate does not name
   (`GAS_TOKEN_PAYMASTER`, `--sponsored`) is refused before signing, and
@@ -188,9 +190,8 @@ next release is prepared, from
   then `AgentPolicy`, and records the new part as `policyViews`. The policy
   is 19,647 bytes, its creation code 20,060 (23,950 and 43,980 before);
   validation costs 22 to 24 gas more, a view through the fallback a
-  DELEGATECALL more. A change of a deployed contract's source, which the
-  next redeploy carries: the instances on the test networks answer their
-  views themselves until then.
+  DELEGATECALL more. A change of a deployed contract's source, on the
+  test networks since the redeploy of 2026-12-22.
 - `contracts`: `AgentPolicy` is divided a third step (#251): the
   registration of an x402 authorization and of a venue's order or call
   runs in a new fixed part, `PolicyRecords`, which validation reaches by
@@ -205,9 +206,8 @@ next release is prepared, from
   15,587 bytes, its creation code 16,133 (19,647 and 20,060 before); an
   operation that registers costs about 1,230 to 1,380 gas more, 3,730 to
   3,880 the first time in a transaction, one that does not 228 to 268
-  less. A change of a deployed contract's source, which the next redeploy
-  carries: the instances on the test networks register in their own code
-  until then.
+  less. A change of a deployed contract's source, on the test networks
+  since the redeploy of 2026-12-22.
 - `owner app`: the review names the policy's records part,
   `policyRecords`, as it names its install and view code (core 0.3.23,
   apps 0.4.21).
@@ -221,22 +221,6 @@ next release is prepared, from
   estimate reaches the node's price nothing changes; where the node asks
   more, as Arc testnet's at times does, the tip rises to it, and so does
   the node's `maxFeePerGas` that bounds a bundler's fees.
-- `owner app`: on a rotation, an operation that removes a permission and
-  installs one, the review adds the section "Against the mandate it
-  replaces": the new mandate compared field by field with the phone's own
-  record of the one that ends, each term that lets the agent do more in
-  bold and asking the second confirmation, another agent key, another
-  installation than the one carried, a missing record and a dropped carry
-  marked too, and what tightens or stays listed plainly (#514, item 2).
-  The core returns a record of each mandate signed (`mandate_record`) and
-  takes the app's records with every request (`open_request`), in the
-  order they were signed; the request's `laptop.epoch` hint keys the
-  record and decides nothing else. An operation that installs two
-  permissions is refused. Core 0.4.0, a binding change. The apps keep the
-  records with the enrollment, from the moment the owner signs.
-  `agent-signer` gives the hint, and prints the same section before the
-  QR, compared with the mandate as the transaction that installed it
-  carried it; `permission show` gives the installation's number.
 - `owner app`, `agent-signer`: the owner app's release id is
   `io.postcryptum.agentkeys.owner` (the owner's decision,
   `docs/APP_ATTEST_ORG.md` §8). An Android release build and an iOS Release
@@ -268,6 +252,17 @@ next release is prepared, from
   (an external conformance check of the x402 client, C2). The config's
   figure only narrows the choice: an option a higher cap on chain would
   take is passed over.
+- `agent-signer`: `x402 fetch` and the MCP tool `pay_x402` count an
+  authorization's end from the later of the chain's clock and the
+  machine's. Before, on a machine whose clock was behind the chain's by
+  more than the authorization's lifetime, the payment was registered and
+  charged, could not be settled, and the command failed without saying so;
+  a failure between the registration and the payment now names the
+  transaction and `x402 reclaim`.
+- `agent-signer`: a config without `account` and without
+  `policy.maxFeePerGas` is refused with the case of an existing account
+  first: pin `account`. Before, the message named only the ceiling, which
+  for an existing account leads to another address.
 - `agent-signer`: an answer other than 402 that also carries
   `PAYMENT-REQUIRED` is named and not paid: `x402 fetch` prints a line
   saying that the server answered so and also sent `PAYMENT-REQUIRED`,
@@ -276,6 +271,43 @@ next release is prepared, from
   `note` saying the same. Before, such an answer was printed with its
   status and the offer went unmentioned; nothing was paid then either
   (an external conformance check of the x402 client, C5).
+
+- `contracts`: `TimelockedP256RecoveryValidator`, a second recovery
+  validator, whose key takes root only after a start that is seen on chain
+  and a delay the owner chose at install, 10 minutes to 30 days (#557).
+  `P256RecoveryValidator` is unchanged. It is on no network until the next
+  deployment.
+- `agent-signer`: the config's `recoveryDelay`, a number of seconds or
+  `"none"`, says which of the two a recovery key goes on (#557). `owner
+  add-recovery` and `owner replace-recovery` refuse a config without it;
+  before, every recovery key took root at once and nothing said so. `owner
+  recover --start` puts a recovery with a delay on record, `owner recover`
+  takes the account over once it is due and until then says when, `owner
+  status` shows the delay and the start, and `owner replace-recovery` ends a
+  start that is not the owner's.
+- `agent-signer`: `health` reads the chain for what needs the owner: a
+  started recovery, a root or recovery key that is not the expected one, a
+  mandate that has ended or is not as the config says (#557). It opens no
+  key, needs the RPC alone, and exits with 2 when something does.
+- `owner app`: the review says when a recovery key could take the account
+  over, "at once, with no delay" or a delay after a start, and refuses
+  install data the validator would not take (core 0.3.25, apps 0.4.23).
+- `owner app`: on a rotation, an operation that removes a permission and
+  installs one, the review adds the section "Against the mandate it
+  replaces": the new mandate compared field by field with the phone's own
+  record of the one that ends, each term that lets the agent do more in
+  bold and asking the second confirmation, another agent key, another
+  installation than the one carried, a missing record and a dropped carry
+  marked too, and what tightens or stays listed plainly (#514, item 2).
+  The core returns a record of each mandate signed (`mandate_record`) and
+  takes the app's records with every request (`open_request`), in the
+  order they were signed; the request's `laptop.epoch` hint keys the
+  record and decides nothing else. An operation that installs two
+  permissions is refused. Core 0.4.0, a binding change. The apps keep the
+  records with the enrollment, from the moment the owner signs.
+  `agent-signer` gives the hint, and prints the same section before the
+  QR, compared with the mandate as the transaction that installed it
+  carried it; `permission show` gives the installation's number.
 
 ## 0.1.0-pre.4, 2026-12-18
 

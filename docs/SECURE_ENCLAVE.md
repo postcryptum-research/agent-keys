@@ -550,7 +550,7 @@ revoked permission 0x73653033: tx 0xb27d9c4cfedb001839d3bd0de1c755bf53d931f6228b
 A cold recovery key as an encrypted file (`key create --keyfile`, scrypt +
 AES-GCM, passphrase typed at use; `key check --keyfile` printed `OK`),
 referenced from a local copy of the config (`"recovery": {"keyfile": …}`,
-not committed). Then the whole procedure from `docs/RESILIENCE.md`:
+and today also `"recoveryDelay"`; not committed). Then the whole procedure from `docs/RESILIENCE.md`:
 
 ```
 $ $B owner status --agent …

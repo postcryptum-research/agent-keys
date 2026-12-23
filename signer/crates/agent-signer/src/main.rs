@@ -10,6 +10,7 @@ mod der;
 mod gateway;
 mod mcp;
 mod phone;
+mod recovery;
 mod possession;
 mod order;
 mod review;
@@ -176,6 +177,23 @@ enum Cmd {
     Gateway {
         #[command(subcommand)]
         cmd: GatewayCmd,
+    },
+    /// Read the chain for what needs the owner: a recovery that was started,
+    /// a key that is not the expected one, a mandate that has ended or is not
+    /// as the config says. Opens no key and signs nothing, so it can run on a
+    /// timer on the agent's machine (docs/RESILIENCE.md). Exits with 0 when
+    /// nothing needs the owner, 2 when something does, 1 when the check could
+    /// not be made.
+    Health {
+        #[command(flatten)]
+        agent: AgentArgs,
+        /// The owner key's fingerprint, as `owner status` or the phone shows
+        /// it. Without it: the config's, where the owner key is a phone's.
+        #[arg(long)]
+        owner_key: Option<String>,
+        /// The recovery key's fingerprint, as `key show --keyfile` shows it.
+        #[arg(long)]
+        recovery_key: Option<String>,
     },
     /// Demo: the agent increments the deployed counter.
     Demo {
@@ -368,7 +386,7 @@ enum GatewayCmd {
         /// The token spent here, when the routes to the domain spend several.
         #[arg(long)]
         token: Option<Address>,
-        /// Circle's domain of the destination (0 Sepolia, 6 Base Sepolia, 26 Arc testnet).
+        /// Circle's domain of the destination (0 Sepolia, 3 Arbitrum Sepolia, 6 Base Sepolia, 26 Arc testnet).
         #[arg(long)]
         to_domain: u32,
         /// The recipient there: the account itself by default, or a route's recipient.
@@ -819,8 +837,8 @@ enum OwnerCmd {
         #[arg(long)]
         leave_no_recovery: bool,
         /// Remove the key from this earlier recovery validator, one the
-        /// deployments file keeps as `p256RecoveryValidatorV<n>` after a
-        /// redeploy, instead of from the current one. After `owner
+        /// deployments file keeps as `p256RecoveryValidatorV<n>` or
+        /// `timelockedP256RecoveryValidatorV<n>` after a redeploy, instead of from the current one. After `owner
         /// add-recovery` has installed the key on the current validator, this
         /// leaves the account with that one and needs no --leave-no-recovery
         /// (docs/REDEPLOY.md).
@@ -829,10 +847,17 @@ enum OwnerCmd {
         #[arg(long)]
         sponsored: bool,
     },
-    /// The owner key is lost: the recovery key makes itself root.
+    /// The owner key is lost: the recovery key makes itself root. A key with
+    /// a delay (the config's `recoveryDelay`) does it in two steps: `--start`,
+    /// and this command again once the delay is over.
     Recover {
         #[command(flatten)]
         agent: AgentArgs,
+        /// Put the recovery on record, signed by the recovery key: from then
+        /// on everybody can see it, and the delay runs. The gas wallet sends
+        /// it; without one, the call is printed for any wallet to send.
+        #[arg(long, conflicts_with = "sponsored")]
+        start: bool,
         #[arg(long)]
         sponsored: bool,
     },
@@ -2050,7 +2075,26 @@ async fn run() -> Result<()> {
                 let inc = s.remove_recovery(sponsored).await?;
                 println!("recovery key removed, none installed: tx {} (block {}, {} gas)", inc.tx, inc.block, inc.gas_used);
             }
-            OwnerCmd::Recover { agent, sponsored } => {
+            OwnerCmd::Recover { agent, start: true, .. } => {
+                let s = session(&agent).await?;
+                let started = s.start_recovery().await?;
+                match started.tx {
+                    Some(tx) => {
+                        println!("the recovery is on record: tx {tx}");
+                        for line in s.recovery_lines(started.validator).await? {
+                            println!("{line}");
+                        }
+                    }
+                    None => println!(
+                        "no gas wallet is configured, so nothing was sent. Any wallet can send this call, and the delay of {} runs from its block:\n\
+                         to:   {}\ndata: {}",
+                        owner_core::review::span_text(started.delay),
+                        started.validator,
+                        started.data
+                    ),
+                }
+            }
+            OwnerCmd::Recover { agent, sponsored, .. } => {
                 let s = session(&agent).await?;
                 let inc = s.recover(sponsored).await?;
                 println!("the recovery key is root now: tx {}; next, `owner set-root --as-recovery` to a new owner device (--to-phone <label>, or --not-a-phone)", inc.tx);
@@ -2466,6 +2510,20 @@ async fn run() -> Result<()> {
                 println!("{}", s.gateway_status(&http, &circle.api, venue, &id).await?);
             }
         },
+        Cmd::Health { agent, owner_key, recovery_key } => {
+            let cfg = AgentConfig::load(&agent.agent)?.0;
+            // said before the session is opened: without it the session opens the agent key for its public half
+            if cfg.agent_public_key.is_none() {
+                bail!("`health` opens no key, and the config has no `agentPublicKey` to compare the chain with: add it, as `key show` prints it");
+            }
+            let s = Session::open(&Env::chain_only(agent.env_file.as_deref())?, cfg, &agent.agent).await?;
+            let (text, findings) = s.health_text(owner_key.as_deref(), recovery_key.as_deref()).await?;
+            print!("{text}");
+            if findings > 0 {
+                eprintln!("health:         {findings} line(s) need the owner");
+                std::process::exit(2);
+            }
+        }
         Cmd::Demo { agent, sponsored } => {
             let s = session(&agent).await?;
             let before = s.counter().await?;

@@ -90,7 +90,11 @@ with it left in, `account status` prints that account, not yours. Then set:
 - `"owner": {"keyfile": "/media/…/owner.json"}` and `"ownerPublicKey"` with
   the `x`, `y` that `key create` printed — so the agent never needs the
   owner's drive plugged in;
-- `"recovery": {"keyfile": "/media/…/recovery.json"}`;
+- `"recovery": {"keyfile": "/media/…/recovery.json"}` and `"recoveryDelay"`:
+  how long that key waits before it can take the account over, in seconds
+  (`259200` is three days, in which you can stop a recovery that is not yours),
+  or `"none"` for a key that takes over at once
+  ([`RESILIENCE.md`](RESILIENCE.md) §3.4 says how to choose);
 - the **mandate** in `"policy"`: which contracts and functions the agent may
   call (`allow`), `maxValuePerOp` and `budget` in wei, `validUntil` (a Unix
   time), and for tokens a `tokens` entry with per-operation and total limits
@@ -157,7 +161,7 @@ is the target setup, and which parts are missing.
 | agent key | the Mac's Secure Enclave | **works today** — run on an Apple M1, keys on-chain ([`SECURE_ENCLAVE.md`](SECURE_ENCLAVE.md)) |
 | owner key | a separate device with a button: a YubiKey 5 (PIV, P-256) | **works today** — PIN and a touch per signature; root of the Base Sepolia account since 2026-11-02, run on macOS too ([`YUBIKEY.md`](YUBIKEY.md)). Nitrokey 3, Ledger and Trezor: not supported, there is no backend for any of them. A Ledger was run once (2026-11-21): its OpenPGP app gives the P-256 signature the account takes, with weaknesses that stand in the way; the other two were studied only ([`OWNER_DEVICES.md`](OWNER_DEVICES.md)) |
 | owner key, the other way | the owner's phone: the project's own app, the key in the Android Keystore or the iPhone's Secure Enclave, a fingerprint or Face ID per signature, the operation reviewed on the phone's screen before signing | **development builds only** — the loop passed on a real iPhone against a local chain, and on a real Android phone against a local chain and on Sepolia and Arc testnet, where it signed the owner's operations; no store distribution, the app is installed with `adb` or from Xcode ([`MOBILE_OWNER_PLAN.md`](MOBILE_OWNER_PLAN.md), [`MOBILE_DEV_MODE.md`](MOBILE_DEV_MODE.md)) |
-| recovery key | an encrypted file on two USB drives in different places | file: works today; behind a time lock: **not built** — today the recovery key takes over at once ([`RESILIENCE.md`](RESILIENCE.md)) |
+| recovery key | an encrypted file on two USB drives in different places | file: works today; behind a delay: built, on a chain whose deployments file names `timelockedP256RecoveryValidator` (none yet: it comes with the next deployment). Elsewhere the recovery key takes over at once ([`RESILIENCE.md`](RESILIENCE.md) §3.4) |
 | money | most of it **not** on the agent's account — in an owner-controlled vault; the agent's account is topped up per period | operational, works today |
 
 **The schedule.** Each mandate has a time window — `validAfter` (start) and
@@ -209,7 +213,8 @@ it opened went through (tx
    `paymaster sponsor --budget --max-per-op`).
 4. Create the account with the owner on the YubiKey
    (`"owner": {"yubikey": {"slot": "9c"}}`), install the recovery key
-   (behind a time lock, once that exists), rehearse a recovery once with a
+   with a delay (`"recoveryDelay"`, [`RESILIENCE.md`](RESILIENCE.md) §3.4),
+   run `agent-signer health` on a timer, and rehearse a recovery once with a
    small amount.
 5. Put the $100k in an owner-controlled vault (an owner Safe or a separate
    account), not on the agent's account.
@@ -362,10 +367,30 @@ Then the thief holds the chip, and the answer depends on which key is in it
   it. Take root with the recovery key and retire the stolen key.
 - **Both:** only the devices' own locks and the speed of your recovery stand
   between the thief and the account.
-- **The recovery file with its passphrase:** root at once. Recovery has no
-  delay today. If the theft is noticed while the owner key is held,
-  `owner replace-recovery` puts a new recovery key in its place, and the
-  stolen file opens nothing ([`HOW_IT_WORKS.md`](HOW_IT_WORKS.md)).
+- **The recovery file with its passphrase:** root, at once if the key was
+  installed with `"recoveryDelay": "none"`, and otherwise only after a start
+  that is seen on chain and the delay you chose. While you hold the owner key,
+  `owner replace-recovery` puts a new recovery key in its place, a start made
+  with the stolen one goes with it, and the stolen file opens nothing
+  ([`HOW_IT_WORKS.md`](HOW_IT_WORKS.md)).
+
+### How do I notice that somebody is recovering my account?
+
+`agent-signer health --agent <config>` reads the chain and says what needs the
+owner: a recovery that was started, a root or a recovery key that is not the
+one you expect, a mandate that has ended or is not as the config says. It opens
+no key, signs nothing and needs only the RPC, so it can run on a timer:
+
+```sh
+# every hour; a mail only when something needs you (exit code 2) or the check could not be made (1)
+0 * * * * out=$(agent-signer health --agent agent.json --env-file .env --owner-key <fingerprint> --recovery-key <fingerprint> 2>&1) || echo "$out" | mail -s "agent account" you@example.org
+```
+
+The two fingerprints are what `owner status` prints: give them, since the
+command can only tell a changed key from the one you expect. Whoever takes the
+agent's machine can silence what runs there, so run a second one elsewhere. A
+recovery key without a delay takes over in one step, and `health` can only tell
+you afterwards.
 
 ### The phone scanned the code, and the laptop waits for nothing
 
@@ -516,7 +541,7 @@ checks an operation, so a pause is set per mandate
 
 The project, once per chain, for everyone. The modules — `P256Validator`,
 `P256Signer`, `AgentPolicy`, `SafeNonceAssert`, `P256RecoveryValidator`,
-and the venue decoders and the Safe judge (`SafeShapes`) a mandate pins —
+`TimelockedP256RecoveryValidator`, and the venue decoders and the Safe judge (`SafeShapes`) a mandate pins —
 are shared singletons: no owner, no admin functions, all state keyed by the
 calling account, so one deployment serves every user and no user can touch
 another's. They go through the canonical CREATE2 deployer

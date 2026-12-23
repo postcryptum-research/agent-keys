@@ -60,6 +60,9 @@ pub struct Deployments {
     /// The P256Validator instance that holds a cold recovery key.
     #[serde(default)]
     pub p256_recovery_validator: Option<Address>,
+    /// The one that holds it behind a delay (#557).
+    #[serde(default, rename = "timelockedP256RecoveryValidator")]
+    pub timelocked_recovery_validator: Option<Address>,
     /// The keys not named above: the compiler settings and the earlier
     /// instances a redeploy keeps as `<name>V<n>` (`p256ValidatorV2`, …),
     /// still in use on accounts until the owner moves them. Read through
@@ -738,6 +741,12 @@ pub struct AgentConfig {
     /// `{"keyfile": "/media/…/recovery.json"}` on a USB drive.
     #[serde(default)]
     pub recovery: Option<KeySpec>,
+    /// How long the recovery key waits between a start, which everybody can
+    /// see, and the takeover (#557): seconds, or `"none"` for a key that
+    /// takes over at once. `owner add-recovery` and `owner replace-recovery`
+    /// need it; see [`AgentConfig::recovery_delay`].
+    #[serde(default)]
+    pub recovery_delay: Option<RecoveryDelay>,
     /// Widens the one bound on a bundler's `preVerificationGas` by this whole
     /// factor, for a chain whose bundlers fold the L1 data fee into that
     /// figure, for the agent's operations only. Absent is 1; see
@@ -786,6 +795,21 @@ pub const MAX_BUNDLER_FEE_FLOOR_WEI: u64 = 1_000_000_000_000;
 /// operation's bytes, from the mandate's budget.
 pub const MAX_PRE_VERIFICATION_FACTOR: u64 = 64;
 
+/// `recoveryDelay` as the config writes it: a number of seconds, or `"none"`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(untagged, expecting = "recoveryDelay is a number of seconds, or \"none\"")]
+pub enum RecoveryDelay {
+    Seconds(u64),
+    Word(NoDelay),
+}
+
+/// The one word `recoveryDelay` takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum NoDelay {
+    None,
+}
+
 impl AgentConfig {
     pub fn load(path: &Path) -> Result<(Self, PathBuf)> {
         let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
@@ -809,7 +833,34 @@ impl AgentConfig {
         cfg.bundler_fee_floor()?;
         cfg.max_fee_per_gas()?;
         cfg.paymasters()?;
+        if cfg.recovery_delay.is_some() {
+            cfg.recovery_delay()?;
+        }
         Ok(cfg)
+    }
+
+    /// `recoveryDelay` as `owner add-recovery` installs the key with it: a
+    /// delay in seconds, or `None` for a key that takes over at once. Which
+    /// of the two an owner gets is theirs to say, so a config without the
+    /// field is refused here.
+    pub fn recovery_delay(&self) -> Result<Option<u64>> {
+        use owner_core::review::{span_text, RECOVERY_DELAYS};
+        match self.recovery_delay {
+            Some(RecoveryDelay::Word(NoDelay::None)) => Ok(None),
+            Some(RecoveryDelay::Seconds(s)) if RECOVERY_DELAYS.contains(&s) => Ok(Some(s)),
+            Some(RecoveryDelay::Seconds(s)) => anyhow::bail!(
+                "recoveryDelay is {s}: from {} ({}) to {} ({}) seconds, or \"none\"",
+                RECOVERY_DELAYS.start(),
+                span_text(*RECOVERY_DELAYS.start()),
+                RECOVERY_DELAYS.end(),
+                span_text(*RECOVERY_DELAYS.end())
+            ),
+            None => anyhow::bail!(
+                "the config has no `recoveryDelay`: write the seconds the recovery key waits before it can take the account over \
+                 (\"recoveryDelay\": 259200 is three days, in which you can stop a recovery that is not yours), or \"none\" for a key \
+                 that takes over at once (docs/RESILIENCE.md)"
+            ),
+        }
     }
 
     /// `policy.paymasters` (#514) as the policy takes them, `(paymaster,
