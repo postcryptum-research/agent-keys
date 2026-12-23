@@ -3252,6 +3252,94 @@ fn x402_passes_over_an_option_above_the_mandates_cap() {
     assert!(spent(0, 100_000));
 }
 
+/// An answer other than 402 that also carries an offer (`PAYMENT-REQUIRED`) is named and never
+/// paid (an external conformance check of the x402 client, C5): the resource came without a
+/// payment, and paying beside it would pay for what was already sent. `x402 fetch` prints the
+/// body and the status, says so on a line of its own and exits as the status has it; `pay_x402`
+/// returns the content with a `note` saying the same. Nothing is registered, signed or sent.
+#[test]
+fn x402_an_offer_beside_a_200_is_named_and_not_paid() {
+    let chain = chain_or_skip!("x402-offer-200");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let policy = chain.addr("agentPolicy");
+    let until = far_future(&chain);
+    let deployed = chain.send_from(FACILITATOR, None, hex::decode(chain.code["mockUsdcInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap());
+    let usdc = deployed["contractAddress"].as_str().unwrap().to_string();
+    let cfg_for = |name: &str, account: Option<String>| {
+        chain.config(
+            name,
+            &Cfg {
+                allow: vec![(counter.clone(), INCREMENT), (policy.clone(), X402_AUTHORIZE)],
+                account,
+                tokens: json!([{"token": usdc, "maxPerOp": "1000000", "budget": "2000000", "x402": true, "payees": [PAYEE]}]),
+                ..base_cfg(&owner, &agent, &counter, until)
+            },
+        )
+    };
+    let account = chain.deploy(&cfg_for("agent.json", None));
+    let cfg = cfg_for("pinned.json", Some(account.clone()));
+    chain.send_from(FACILITATOR, Some(&usdc), mintCall { to: account.parse().unwrap(), amount: U256::from(10_000_000u64) }.abi_encode());
+
+    // the stand-in: to every request 200, the body `{}`, and an offer the account could pay
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/free", listener.local_addr().unwrap());
+    let required = json!({"x402Version": 2, "resource": {"url": url}, "accepts": [
+        {"scheme": "exact", "network": "eip155:31337", "amount": "100000", "asset": usdc, "payTo": PAYEE,
+         "maxTimeoutSeconds": 120, "extra": {"name": "USDC", "version": "2"}}]});
+    let offer = B64.encode(required.to_string());
+    // each request taken: whether it carried a payment
+    let taken = Arc::new(std::sync::Mutex::new(Vec::<bool>::new()));
+    let log = taken.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let (mut first, mut paying) = (String::new(), false);
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                    break;
+                }
+                if first.is_empty() {
+                    first = line.clone();
+                }
+                paying |= line.split_once(':').is_some_and(|(name, _)| name.trim().eq_ignore_ascii_case("payment-signature"));
+            }
+            // a spare connection closed unused is not a request
+            if first.is_empty() {
+                continue;
+            }
+            log.lock().unwrap().push(paying);
+            write!(stream, "HTTP/1.1 200 OK\r\nPAYMENT-REQUIRED: {offer}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}").unwrap();
+        }
+    });
+    let said = "the server answered 200 and also sent PAYMENT-REQUIRED; only a 402 is paid: nothing was paid";
+    let block = || chain.rpc("eth_blockNumber", json!([]));
+    let before = block();
+
+    let out = chain.cli(&["x402", "fetch", "--agent", &cfg, &url]);
+    let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(out.status.success(), "a 200 exits 0 as before:\n{stderr}");
+    assert_eq!(stdout.trim(), "{}", "{stderr}");
+    assert!(stderr.contains("status:         200") && stderr.contains(&format!("note:           {said}")), "{stderr}");
+    assert!(!stderr.contains("registered:") && !stderr.contains("x402:"), "{stderr}");
+
+    let mut mcp = Mcp::start(&chain, &cfg, None, &["--allow-private-urls"]);
+    mcp.init();
+    let got: Value = serde_json::from_str(&mcp.ok("pay_x402", json!({"url": url, "max_amount": "1000000"}))).unwrap();
+    assert_eq!(got["note"], said, "{got}");
+    assert!(got["fromServer"]["status"] == 200 && got["fromServer"]["body"] == "{}", "{got}");
+    assert!(got["payment"].is_null() && got["registration"].is_null(), "{got}");
+
+    assert_eq!((block(), mcp.signed()), (before, 0), "no transaction, nothing signed");
+    assert_eq!(*taken.lock().unwrap(), vec![false, false], "one request each, no payment sent");
+    let shown = chain.ok(&["permission", "show", "--agent", &cfg]);
+    assert!(shown.contains("(spent 0)"), "{shown}");
+    let paid = U256::from_be_slice(&chain.call(&usdc, balanceOfCall { account: PAYEE.parse().unwrap() }.abi_encode()));
+    assert_eq!(paid, U256::ZERO);
+}
+
 mod none_514 {
     alloy::sol! {
         function x402Authorize(address token, address from, address to, uint256 value, uint256 validAfter, uint256 validBefore, bytes32 nonce) external;
