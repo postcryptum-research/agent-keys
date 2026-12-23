@@ -641,8 +641,12 @@ Per enrollment, the phone stores:
   the record of the permission it ends (§6.3). Older records are kept: a
   re-install of the same id under a new epoch is a new record, not a
   replacement, and a second signing for the same installation is a second
-  record. As built (2026-12): the core returns and reads the record; the
-  apps' store is #514's remaining part;
+  record. As built (2026-12): both apps keep the records in the
+  enrollment's own record, from the moment the owner signs, before the
+  answer leaves the phone (an answer whose reply is lost may be on chain
+  all the same). Deleting the enrollment deletes them. An app updated from
+  before them starts with none: the first rotation of each mandate reads
+  "Not one this phone signed", and the one after it is compared;
 - the enrollment time, and a local history of signed hashes with their
   summaries. As built (2026-11): the time is stored, the history is not.
 
@@ -801,9 +805,15 @@ last signed"**), no record at all (**"Not one this phone signed"**,
 nothing compared), and a rotation that carries no counts (**"Counts not
 carried"**, since its budgets refill). One tap only where the record is
 the one named and nothing loosens or changes. An operation that installs
-two permissions is refused: no command of this project makes one. The
-CLI's own print of this section before the QR, from `permission rotate
---old-config`, is #514's remaining part.
+two permissions is refused: no command of this project makes one.
+
+The CLI prints the section with the rest of the review before the QR. It
+reads the mandate that ends from the transaction that installed it, not
+from `--old-config`: a config edited since describes terms that never were.
+So the two may differ, and the CLI says which source each has: the phone
+marks a mandate it did not sign, which the CLI still compares; and where
+the RPC does not serve the install, the CLI says why it compares nothing
+and the phone still does.
 
 An inner call to **another** target is an external call: the target, the
 value, and the decoded function where known (ERC-20 `transfer` and

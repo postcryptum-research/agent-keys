@@ -52,6 +52,10 @@ token, on chain and in the config:
       units           a token's amounts are in its smallest units (for a token of 6 decimals, 1000000 is one)
 ```
 
+The line `installation` is the permission's number on its policy: how many
+times this id was uninstalled there before. The review of a rotation names
+the mandate it replaces by it.
+
 Native amounts are in wei. With `--check` the command exits with 2 when the
 chain and the config differ (a `DIFF` line, or a permission that is not
 installed), for a script that reads the exit code; without it the exit code

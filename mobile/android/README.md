@@ -571,6 +571,19 @@ yet: a build knows its address from the first deployments file that names it.
 
 No run of this build is recorded here yet.
 
+### A rotation against the mandate it replaces (version 0.4.24, core 0.4.0)
+
+The mandates this phone signs are kept with their enrollment, and a
+rotation is compared with the one it replaces, under "Against the mandate it
+replaces" (#514, item 2;
+[`MOBILE_OWNER_DESIGN.md`](../../docs/MOBILE_OWNER_DESIGN.md#63-decoding-the-calldata)):
+each term that lets the agent do more is in bold and asks a second time, and
+a rotation that loosens nothing is one tap. Deleting the enrollment deletes
+them. After the update from an earlier version the app has none, so the
+first rotation of a mandate reads "Not one this phone signed".
+
+No run of this build is recorded here yet.
+
 ### A chain whose gas token is not ether (versions 0.4.5 to 0.4.7)
 
 The build knows Arc testnet (chain 5042002), where the gas token is USDC,
