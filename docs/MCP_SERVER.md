@@ -245,8 +245,8 @@ Directories that refuse software moving crypto assets are not a channel either.
 An MCP bundle (`.mcpb`) is one file that Claude for macOS installs when the user opens it, after a
 review screen `[V https://claude.com/docs/connectors/building/mcpb, read 2026-12-20]`: a zip with a
 manifest and the server's files. `packaging/mcpb/` builds it ([its README](../packaging/mcpb/README.md)),
-and the workflow `mcpb` packs and starts it on every pull request that touches it, `signer/` or
-`mobile/owner-core/`. No release carries it yet: the first after `v0.1.0-pre.4` does.
+and the workflow `mcpb` packs and starts it on every pull request that changes the packaging or the
+workflow, and in the rehearsal before a release ([`RELEASES.md`](RELEASES.md#the-mcp-bundle)). No release carries it yet: the first after `v0.1.0-pre.4` does.
 
 - **What it holds:** `server/agent-signer`, a `distribution` build (the auditor's condition for any
   build handed to people, issue #35) with the Secure Enclave and YubiKey backends
