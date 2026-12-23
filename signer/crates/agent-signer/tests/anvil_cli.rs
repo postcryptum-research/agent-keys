@@ -2884,8 +2884,7 @@ fn x402_pay_and_reclaim() {
     assert!(paid.contains("paid content") && paid.contains("the authorization lives 3600 s"), "{paid}");
     let valid_until: u64 = paid.split("valid until ").nth(1).and_then(|r| r.split_whitespace().next()).unwrap().parse().unwrap();
     // an hour from the later of the two clocks: the chain's was moved on above
-    let chain_now = chain.rpc("eth_getBlockByNumber", json!(["latest", false]))["timestamp"].as_str().map(|t| u64::from_str_radix(&t[2..], 16).unwrap()).unwrap();
-    assert!(valid_until <= local_now.max(chain_now) + 3600, "{paid}");
+    assert!(valid_until <= local_now.max(chain.now()) + 3600, "{paid}");
     assert_eq!(payee_balance(), U256::from(500_000));
 
     // Offers the account cannot pay are passed over before anything is signed: Circle
@@ -2993,7 +2992,8 @@ fn x402_pays_the_option_chosen_with_the_request_asked() {
     chain.send_from(FACILITATOR, Some(&usdc), mintCall { to: account.parse().unwrap(), amount: U256::from(10_000_000u64) }.abi_encode());
     let balance = |who: &str| U256::from_be_slice(&chain.call(&usdc, balanceOfCall { account: who.parse::<Address>().unwrap() }.abi_encode()));
     let spent = |n: u64| chain.ok(&["permission", "show", "--agent", &cfg]).contains(&format!("(spent {n})"));
-    let now = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    // an authorization's end is counted from the later of the two clocks, and anvil's runs ahead by the blocks of one second
+    let now = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs().max(chain.now());
     let valid_until = |out: &str| -> u64 { out.split("valid until ").nth(1).and_then(|r| r.split_whitespace().next()).unwrap().parse().unwrap() };
     let (usdc_lc, elsewhere_lc, no_token_lc) = (usdc.to_lowercase(), ELSEWHERE.to_lowercase(), NO_TOKEN.to_lowercase());
     let offer = |network: &str, asset: &str, to: &str, amount: &str| {
