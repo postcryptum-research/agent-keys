@@ -5180,6 +5180,16 @@ fn the_owner_moves_the_account_to_pairs() {
     let before = chain.counter();
     chain.ok(&["demo", "--agent", &cfg]);
     assert_eq!(chain.counter(), before + U256::from(1), "the agent acts with its pair");
+    // `health` knows the pairs as the account's root and recovery, by their P-256 halves, and says
+    // that it compares no second key; another key in either's place is still an alarm
+    let (code, said) = health(&chain, &cfg, &owner, &recovery);
+    assert_eq!(code, Some(0), "{said}");
+    for (what, k) in [("owner", &owner), ("recovery", &recovery)] {
+        assert!(said.contains(&format!("ok      {what:<10} key {}, as expected", fingerprint_of(k))), "{said}");
+    }
+    assert!(said.matches("the second key is not compared").count() == 2 && !said.contains("ALARM"), "{said}");
+    let (code, said) = health(&chain, &cfg, &agent, &agent);
+    assert!(code != Some(0) && said.matches(&format!("and {} was expected", fingerprint_of(&agent))).count() == 2, "{said}");
 
     // 3. the owner's P-256 key alone moves nothing now: a revocation it signs alone is refused
     let alone = config("owner-alone.json", false);
@@ -6198,6 +6208,9 @@ fn the_recovery_pair_takes_the_account_back() {
     // the recovery pair makes itself root
     chain.ok(&["owner", "recover", "--agent", &cfg]);
     assert_eq!(root_of(&chain, &account), recovery_validator.parse::<Address>().unwrap(), "the recovery pair is root");
+    // which `health` says, by name
+    let (code, said) = health(&chain, &cfg, &owner, &recovery);
+    assert!(code != Some(0) && said.contains(&format!("the recovery key {} is the account's root: it has taken the account over", fingerprint_of(&recovery))), "{said}");
 
     // as root it hands the account to the new device's pair, on the owner's hybrid validator; a
     // handover while the recovery pair is not root is refused first, with the reason

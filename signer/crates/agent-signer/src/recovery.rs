@@ -88,6 +88,9 @@ fn public_half(spec: &KeySpec) -> Option<hw_signer::PublicKey> {
     }
 }
 
+/// What `health` leaves out of a pair of the hybrid experiment.
+const PAIR: &str = "a pair (the hybrid experiment): the key above is its P-256 half, and the second key is not compared";
+
 /// `health`'s report: what it read, and how many lines of it need the owner.
 struct Report {
     text: String,
@@ -280,26 +283,45 @@ impl Session {
         // the root: whose it is
         let root = IKernel::new(self.account, self.provider.clone()).rootValidator().call().await?;
         let validator = Address::from_slice(&root[1..21]);
-        let recovery_validators: Vec<Address> = [self.dep.p256_recovery_validator, self.dep.timelocked_recovery_validator]
+        // the hybrid experiment's validators the config names, the owner's pair and the recovery's: a regular build knows none
+        #[cfg(feature = "hybrid-experimental")]
+        let (owner_pair, recovery_pair) = (self.cfg.hybrid_validator(&self.dep)?, self.cfg.hybrid_recovery_validator(&self.dep)?);
+        #[cfg(not(feature = "hybrid-experimental"))]
+        let (owner_pair, recovery_pair): (Option<Address>, Option<Address>) = (None, None);
+        let recovery_validators: Vec<Address> = [self.dep.p256_recovery_validator, self.dep.timelocked_recovery_validator, recovery_pair]
             .into_iter()
             .flatten()
             .chain(self.earlier_recovery_validators())
             .collect();
+        // of a pair, its P-256 half
         let fingerprint_at = async |v: Address| -> Result<String> {
+            #[cfg(feature = "hybrid-experimental")]
+            if [owner_pair, recovery_pair].contains(&Some(v)) {
+                let k = crate::abi::IHybridValidatorView::new(v, self.provider.clone()).keys(self.account).call().await?;
+                return Ok(fingerprint(&hw_signer::PublicKey { x: k.x.0, y: k.y.0 }));
+            }
             let k = IP256ValidatorView::new(v, self.provider.clone()).publicKeys(self.account).call().await?;
             Ok(fingerprint(&hw_signer::PublicKey { x: k.x.0, y: k.y.0 }))
         };
         if root[0] == 0x01 && recovery_validators.contains(&validator) {
             r.alarm("owner", &format!("the recovery key {} is the account's root: it has taken the account over", fingerprint_at(validator).await?));
-        } else if root[0] == 0x01 && self.known_validators().contains(&validator) {
+        } else if root[0] == 0x01 && self.known_validators().into_iter().chain(owner_pair).any(|v| v == validator) {
             let expected = owner.map(str::to_string).or_else(|| public_half(&self.cfg.owner).map(|k| fingerprint(&k)));
             r.key("owner", &fingerprint_at(validator).await?, expected.as_deref(), "--owner-key");
+            if owner_pair == Some(validator) {
+                r.note("owner", PAIR);
+            }
         } else {
             r.alarm("owner", &format!("the account's root is {validator} (type 0x{:02x}), not one of this repository's P-256 validators", root[0]));
         }
 
         // the recovery key: which, how long it waits, and whether it has started
-        let on = self.recovery_installed().await?;
+        let mut on = self.recovery_installed().await?;
+        if let Some(pair) = recovery_pair {
+            if self.is_installed(pair).await? {
+                on.push(pair);
+            }
+        }
         if on.is_empty() {
             let says = "none installed: losing the owner key loses the account";
             if self.cfg.recovery.is_some() || recovery.is_some() { r.alarm("recovery", says) } else { r.note("recovery", says) }
@@ -308,6 +330,9 @@ impl Session {
         for v in &on {
             let expected = recovery.map(str::to_string).or_else(|| self.cfg.recovery.as_ref().and_then(public_half).map(|k| fingerprint(&k)));
             r.key("recovery", &fingerprint_at(*v).await?, expected.as_deref(), "--recovery-key");
+            if recovery_pair == Some(*v) {
+                r.note("recovery", PAIR);
+            }
             let state = self.recovery_state(*v).await?;
             let (waits, stated) = (state.map(|s| s.delay), self.cfg.recovery_delay.and_then(|_| self.cfg.recovery_delay().ok()));
             if stated.is_some_and(|d| d != waits) {
