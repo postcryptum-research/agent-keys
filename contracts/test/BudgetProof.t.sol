@@ -2,6 +2,8 @@
 pragma solidity ^0.8.38;
 
 import {AgentPolicy} from "../src/AgentPolicy.sol";
+import {PolicySlots, deployPolicy} from "./PolicyParts.sol";
+import {IAgentPolicy} from "../src/policy/IAgentPolicy.sol";
 import {ShapedMandate} from "./ShapedMandate.sol";
 import {SafeShapes} from "../src/judges/SafeShapes.sol";
 import {Kernel} from "kernel/src/Kernel.sol";
@@ -64,8 +66,8 @@ import {Vm} from "forge-std/Vm.sol";
 /// `.github/workflows/kontrol.yml` also breaks each rule alone, in a copy of
 /// the policy, and requires its proof to fail. Timings are in
 /// docs/FUZZING.md. Kontrol sends anonymous usage data unless
-/// `KPROFILE_TELEMETRY_DISABLED=true` is set. Halmos 0.1.13 cannot run this
-/// codebase: its symbolic EVM has no MCOPY, which our bytecode needs.
+/// `KPROFILE_TELEMETRY_DISABLED=true` is set. Halmos checks the same proofs
+/// in about a minute, in a symbolic EVM of its own: `scripts/halmos.py`.
 ///
 /// SCOPE. The number of legs is fixed (two); a loop over a length the caller
 /// chooses stays with the fuzzing (`PolicyFuzz.t.sol`). The shapes are fixed
@@ -92,15 +94,15 @@ contract Acct {
         return (0, address(0));
     }
 
-    function install(AgentPolicy p, bytes calldata d) external {
+    function install(IAgentPolicy p, bytes calldata d) external {
         p.onInstall(d);
     }
 
-    function uninstall(AgentPolicy p, bytes32 id) external {
+    function uninstall(IAgentPolicy p, bytes32 id) external {
         p.onUninstall(abi.encodePacked(id));
     }
 
-    function validate(AgentPolicy p, bytes32 id, PackedUserOperation calldata op) external returns (uint256) {
+    function validate(IAgentPolicy p, bytes32 id, PackedUserOperation calldata op) external returns (uint256) {
         return p.checkUserOpPolicy(id, op);
     }
 
@@ -178,7 +180,7 @@ contract AnsweringTotals {
 contract BudgetProof {
     Vm internal constant vm = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
 
-    AgentPolicy internal policy;
+    IAgentPolicy internal policy;
     Acct internal acct;
     address internal token;
     // the mandate's parameters before the judge is pinned, and the judge
@@ -211,13 +213,13 @@ contract BudgetProof {
     uint128 internal constant TOTAL = 1.6 ether;
 
     function setUp() public {
-        policy = new AgentPolicy(NONCE_ASSERT);
+        policy = deployPolicy(NONCE_ASSERT);
         acct = new Acct();
         token = address(new Recorder());
         vm.deal(address(acct), 10 ether);
         // One mandate: plain native transfers to PAYEE (value capped per op
         // and by the budget), token transfers (amount capped per op and by
-        // the token budget), a Safe's transactions and its multiSend.
+        // the token budget, to PAYEE and SPENDER), a Safe's transactions and its multiSend.
         address[] memory targets = new address[](5);
         bytes4[] memory selectors = new bytes4[](5);
         (targets[0], selectors[0]) = (PAYEE, bytes4(0)); // plain value transfer
@@ -227,7 +229,12 @@ contract BudgetProof {
         (targets[4], selectors[4]) = (token, APPROVE);
         AgentPolicy.TokenCap[] memory tokens = new AgentPolicy.TokenCap[](1);
         tokens[0] = AgentPolicy.TokenCap(token, A_MAX, A_BUDGET, bytes32(0));
-        mandate = abi.encode(targets, selectors, MAX_VALUE, BUDGET, UNTIL, tokens, uint48(0));
+        // a token the agent transfers is paid to a list (#514): the payee and the spender
+        address[] memory listed = new address[](2);
+        (listed[0], listed[1]) = (PAYEE, SPENDER);
+        AgentPolicy.TokenPayees[] memory payees = new AgentPolicy.TokenPayees[](1);
+        payees[0] = AgentPolicy.TokenPayees(token, listed);
+        mandate = abi.encode(targets, selectors, MAX_VALUE, BUDGET, UNTIL, tokens, uint48(0), payees);
         judge = address(new SafeShapes());
         acct.install(policy, abi.encodePacked(ID, ShapedMandate.shaped(mandate, judge)));
     }
@@ -323,21 +330,21 @@ contract BudgetProof {
         require(r != 1, "AA24 signature error");
     }
 
+    // The counters by their slots, not through the policy's fallback (`PolicySlots`)
     function _tokenSpent() internal view returns (uint128) {
-        return policy.tokenLimit(address(acct), ID, token).spent;
+        return PolicySlots.tokenSpent(address(policy), address(acct), ID, token);
     }
 
     function _nativeSpent() internal view returns (uint128) {
-        (,,,, uint128 spent,) = policy.configs(address(acct), ID);
-        return spent;
+        return PolicySlots.nativeSpent(address(policy), address(acct), ID);
     }
 
-    function _tokenTotalSpent() internal view returns (uint128 spent) {
-        (, spent) = policy.tokenTotal(address(acct), ID, token);
+    function _tokenTotalSpent() internal view returns (uint128) {
+        return PolicySlots.tokenTotalSpent(address(policy), address(acct), ID, token);
     }
 
-    function _nativeTotalSpent() internal view returns (uint128 spent) {
-        (, spent) = policy.total(address(acct), ID);
+    function _nativeTotalSpent() internal view returns (uint128) {
+        return PolicySlots.nativeTotalSpent(address(policy), address(acct), ID);
     }
 
     // --- one call ---

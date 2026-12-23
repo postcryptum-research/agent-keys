@@ -14,8 +14,10 @@ about that rule.
 A break is a text replacement inside one function, found by its signature,
 so that comments added around the code do not move it. The replacement must
 match exactly once in that function; anything else is an error, not a pass.
-A break of the install code names its file, beside AgentPolicy.sol
-(`policy/PolicyInstall.sol`); the others are in AgentPolicy.sol.
+A break of a fixed part or of the code the policy shares with one names its
+file, beside AgentPolicy.sol (`policy/PolicyInstall.sol`,
+`policy/PolicyLedger.sol`, `policy/PolicyRecords.sol`); the others are in
+AgentPolicy.sol.
 """
 import os
 import re
@@ -33,7 +35,7 @@ BREAKS = [
     ("native-budget", "BudgetProof.check_nativeTransfer_twoOps", "checkUserOpPolicy",
      "if (spent > c.budget)", "if (spent > c.budget + 1)"),
     ("token-sum-per-operation", "BudgetProof.check_tokenBatch_twoLegs", "_movedThisOperation",
-     "moved = before + amount;", "moved = amount;"),
+     "moved = before + amount;", "moved = amount;", "policy/PolicyLedger.sol"),
     ("batch-legs-summed", "BudgetProof.check_nativeBatch_twoLegs", "_judgeAccountBatch",
      "moved += legMoved;", "moved = legMoved;"),
     ("safe-inner-value", "BudgetProof.check_safe_innerValue", "_judgeSafe",
@@ -50,8 +52,9 @@ BREAKS = [
     ("venue-call-value-counted", "VenueCallProof.check_venueCall_valueCounted", "_judgeAccountBatch",
      "(ok, legMoved) = (_judgeVenueCall(m, target, value, data), value);",
      "(ok, legMoved) = (_judgeVenueCall(m, target, value, data), 0);"),
-    ("venue-call-price-capped", "VenueCallProof.check_venueCall_priced", "_registerOrder",
-     "if (_movedThisOperation(j.token, j.mostSold) > t.maxPerOp)", "if (_movedThisOperation(j.token, j.mostSold) > t.maxPerOp + 1)"),
+    ("venue-call-price-capped", "VenueCallProof.check_venueCall_priced", "registerOrder",
+     "if (_movedThisOperation(j.token, j.mostSold) > t.maxPerOp)", "if (_movedThisOperation(j.token, j.mostSold) > t.maxPerOp + 1)",
+     "policy/PolicyRecords.sol"),
     ("venue-call-is-the-registered-one", "VenueCallProof.check_venueCall_onlyThatCall", "_judgeVenueCall",
      "if (uint256(VenueCalls.bound(target, VenueCalls.digest(value, data))) != _tload(slot))", "if (false)"),
     ("venue-call-registration-alone", "VenueCallProof.check_venueCall_aRegistrationAlone", "checkUserOpPolicy",
@@ -70,9 +73,10 @@ BREAKS = [
      "c.spent = before.spent < c.budget ? before.spent : c.budget;", "c.spent = 0;", "policy/PolicyInstall.sol"),
     # a total over the mandate's life beside its budget per period (#470)
     ("token-total-passed", "BudgetProof.check_total_token_twoPeriods", "_tokenSpent",
-     "if (all > most) return type(uint256).max;", "if (all > most + 1) return type(uint256).max;"),
+     "if (all > most) return type(uint256).max;", "if (all > most + 1) return type(uint256).max;",
+     "policy/PolicyLedger.sol"),
     ("token-total-booked-short", "BudgetProof.check_total_token_twoPeriods", "_tokenSpent",
-     "w.totalSpent = uint128(all);", "w.totalSpent = uint128(all - amount / 2);"),
+     "w.totalSpent = uint128(all);", "w.totalSpent = uint128(all - amount / 2);", "policy/PolicyLedger.sol"),
     ("native-total-passed", "BudgetProof.check_total_native_twoPeriods", "checkUserOpPolicy",
      "if (all > c.total) return SIG_VALIDATION_FAILED_UINT;", "if (all > c.total + 1) return SIG_VALIDATION_FAILED_UINT;"),
     ("native-total-booked-short", "BudgetProof.check_total_native_twoPeriods", "checkUserOpPolicy",

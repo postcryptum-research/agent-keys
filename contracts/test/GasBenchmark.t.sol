@@ -6,6 +6,8 @@ import {Test, console} from "forge-std/Test.sol";
 import {P256Validator} from "../src/P256Validator.sol";
 import {P256Signer} from "../src/P256Signer.sol";
 import {AgentPolicy} from "../src/AgentPolicy.sol";
+import {deployPolicy} from "./PolicyParts.sol";
+import {IAgentPolicy} from "../src/policy/IAgentPolicy.sol";
 import {SafeShapes} from "../src/judges/SafeShapes.sol";
 import {SafeNonceAssert} from "../src/SafeNonceAssert.sol";
 import {WhitelistPaymaster} from "../src/WhitelistPaymaster.sol";
@@ -69,7 +71,7 @@ contract GasBenchmarkTest is Test {
 
     // the totals' lines (#470): one account per mandate, the same policy
     MockToken internal token;
-    AgentPolicy internal dayPolicy;
+    IAgentPolicy internal dayPolicy;
     address internal acctPerDay;
     address internal acctWithTotals;
 
@@ -127,8 +129,10 @@ contract GasBenchmarkTest is Test {
         return factory.createAccount(initData, salt);
     }
 
-    /// The parameters of the twenty-one-word form (#470), as one struct:
-    /// `abi.encode` of it is an offset word and then the parameters.
+    /// The parameters of the twenty-three-word form (#470, #514), as one
+    /// struct: `abi.encode` of it is an offset word and then the parameters.
+    /// Every operation measured here is sponsored, and since #514 a mandate
+    /// names the paymaster it accepts, with a ceiling on the price per gas.
     struct Totaled {
         address[] targets;
         bytes4[] selectors;
@@ -147,10 +151,26 @@ contract GasBenchmarkTest is Test {
         uint128 nativeTotal;
         AgentPolicy.TokenTotal[] tokenTotals;
         AgentPolicy.IdTotal[] idTotals;
+        uint256 maxFeePerGas;
+        AgentPolicy.GasPaymaster[] paymasters;
     }
 
-    /// `Logger.log` and the token's `transfer` under a budget per day: in
-    /// the ten-word form, or with a native total and a token total.
+    /// The parameters of `m` with the sponsoring paymaster named and a
+    /// ceiling of 1,000 gwei per gas.
+    function _named(Totaled memory m) internal view returns (bytes memory params) {
+        m.maxFeePerGas = 1000 gwei;
+        m.paymasters = new AgentPolicy.GasPaymaster[](1);
+        m.paymasters[0] = AgentPolicy.GasPaymaster(address(paymaster), address(0), 0);
+        params = abi.encode(m);
+        assembly ("memory-safe") {
+            let len := sub(mload(params), 32)
+            params := add(params, 32)
+            mstore(params, len)
+        }
+    }
+
+    /// `Logger.log` and the token's `transfer` under a budget per day: with
+    /// no total, or with a native total and a token total.
     function _dayPermissionData(bool withTotals) internal returns (bytes memory) {
         P256Signer signer = new P256Signer();
         (uint256 ax, uint256 ay) = vm.publicKeyP256(AGENT);
@@ -162,24 +182,18 @@ contract GasBenchmarkTest is Test {
         (m.maxValuePerOp, m.budget, m.validUntil, m.period) = (1 ether, 1 ether, uint48(block.timestamp + 365 days), 1 days);
         m.tokens = new AgentPolicy.TokenCap[](1);
         m.tokens[0] = AgentPolicy.TokenCap(address(token), 100e6, 500e6, bytes32(0));
-        bytes memory params;
+        // the token is transferred: paid to a list (#514), the benchmark's payee
+        m.payees = new AgentPolicy.TokenPayees[](1);
+        m.payees[0].token = address(token);
+        m.payees[0].payees = new address[](1);
+        m.payees[0].payees[0] = address(0xB0B);
         if (withTotals) {
             m.nativeTotal = 10 ether;
             m.tokenTotals = new AgentPolicy.TokenTotal[](1);
             m.tokenTotals[0] = AgentPolicy.TokenTotal(address(token), 5000e6);
-            params = abi.encode(m);
-            assembly ("memory-safe") {
-                let len := sub(mload(params), 32)
-                params := add(params, 32)
-                mstore(params, len)
-            }
-        } else {
-            params = abi.encode(
-                m.targets, m.selectors, m.maxValuePerOp, m.budget, m.validUntil, m.tokens, m.validAfter, m.payees, m.period, m.venues
-            );
         }
         bytes[] memory entries = new bytes[](2);
-        entries[0] = abi.encodePacked(bytes2(0), address(dayPolicy), params);
+        entries[0] = abi.encodePacked(bytes2(0), address(dayPolicy), _named(m));
         entries[1] = abi.encodePacked(bytes2(0), address(signer), abi.encode(bytes32(ax), bytes32(ay)));
         return abi.encode(entries);
     }
@@ -187,20 +201,15 @@ contract GasBenchmarkTest is Test {
     /// The agent's mandate: `Logger.log` only, no value.
     function _permissionData() internal returns (bytes memory) {
         P256Signer signer = new P256Signer();
-        AgentPolicy policy = new AgentPolicy(address(new SafeNonceAssert()));
+        IAgentPolicy policy = deployPolicy(address(new SafeNonceAssert()));
         (uint256 ax, uint256 ay) = vm.publicKeyP256(AGENT);
-        address[] memory targets = new address[](1);
-        bytes4[] memory selectors = new bytes4[](1);
-        targets[0] = address(logger);
-        selectors[0] = Logger.log.selector;
+        Totaled memory m;
+        m.targets = new address[](1);
+        m.selectors = new bytes4[](1);
+        (m.targets[0], m.selectors[0]) = (address(logger), Logger.log.selector);
+        m.validUntil = uint48(block.timestamp + 365 days);
         bytes[] memory entries = new bytes[](2);
-        entries[0] = abi.encodePacked(
-            bytes2(0),
-            address(policy),
-            abi.encode(
-                targets, selectors, uint128(0), uint128(0), uint48(block.timestamp + 365 days), new AgentPolicy.TokenCap[](0), uint48(0)
-            )
-        );
+        entries[0] = abi.encodePacked(bytes2(0), address(policy), _named(m));
         entries[1] = abi.encodePacked(bytes2(0), address(signer), abi.encode(bytes32(ax), bytes32(ay)));
         return abi.encode(entries);
     }
@@ -353,7 +362,7 @@ contract GasBenchmarkTest is Test {
     /// and with the policy's storage cold.
     function _totals() internal returns (string memory json) {
         token = new MockToken();
-        dayPolicy = new AgentPolicy(address(new SafeNonceAssert()));
+        dayPolicy = deployPolicy(address(new SafeNonceAssert()));
         acctPerDay = _deployAccount(_dayPermissionData(false), bytes32(uint256(1)));
         acctWithTotals = _deployAccount(_dayPermissionData(true), bytes32(uint256(2)));
         token.mint(acctPerDay, 1000e6);

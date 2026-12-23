@@ -4,6 +4,7 @@ pragma solidity ^0.8.38;
 import {AccountSetup, Counter} from "./AccountSetup.sol";
 import {MlDsa65Vectors} from "./MlDsa65Vectors.sol";
 import {MlDsa65Check} from "../src/MlDsa65Check.sol";
+import {ISecondCheck} from "../src/ISecondCheck.sol";
 import {HybridMigration} from "../src/HybridMigration.sol";
 import {HybridValidator} from "../src/HybridValidator.sol";
 import {HybridRecoveryValidator} from "../src/HybridRecoveryValidator.sol";
@@ -29,10 +30,16 @@ contract MlDsa65AccountTest is AccountSetup, MlDsa65Vectors {
 
     function setUp() public override {
         super.setUp();
-        MlDsa65Check mlDsa = new MlDsa65Check(_provedVerifier());
+        ISecondCheck mlDsa = _mlDsa65Check();
         mlRoot = new HybridValidator(mlDsa);
         mlRecovery = new HybridRecoveryValidator(mlDsa);
         mlSigner = new HybridSigner(mlDsa);
+    }
+
+    /// The ML-DSA-65 check the modules ask: the proved verifier, run as contract code. `BscMlDsa65AccountTest`
+    /// puts BNB Smart Chain's precompile in its place.
+    function _mlDsa65Check() internal virtual returns (ISecondCheck) {
+        return new MlDsa65Check(_provedVerifier());
     }
 
     // --- helpers ---

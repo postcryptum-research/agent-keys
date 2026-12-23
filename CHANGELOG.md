@@ -91,6 +91,97 @@ next release is prepared, from
   beside a `transfer` or `transferFrom` of it or x402 in it, and shows a
   token without a list as "none — paid to nobody" (core 0.3.19, apps
   0.4.17).
+- `contracts`: `PolicyInstall`, the install code of `AgentPolicy`, refuses
+  a token without a payee list beside a `transfer` or `transferFrom` of it
+  on the allow-list or with x402 in it (`InvalidConfig`), in every install
+  form (#514): a hand-built mandate cannot say "pay anyone" either. A
+  token paid to nobody, beside its `approve` alone or with no entry on it,
+  installs as before. A change of a deployed contract's source, which the
+  next redeploy carries: the instances on the test networks install such a
+  mandate until then, and one installed so keeps working until rotated.
+- `contracts`: an ERC-6909 id has a payee list as a token has (#514), kept
+  under its `idAsset` and given in the install's `TokenPayees`: with one,
+  `AgentPolicy` lets its `transfer` and `transferFrom` pay, and its
+  `approve` name, a listed address only. `PolicyInstall` refuses an id
+  without a list on a contract whose `transfer` or `transferFrom` the
+  allow-list names, and installs the ids before the lists. A change of a
+  deployed contract's source, which the next redeploy carries.
+- `agent-signer`: a `tokenIds` entry says who the id may be paid to,
+  `"payees"`, a list or `"none"`, as a token does (#514); an entry without
+  it, `"anyone"`, or `"none"` beside its contract's `transfer` or
+  `transferFrom` is refused at an install and a rotation. A list is
+  installed under the id's `idAsset`, on a policy the build knows to take
+  one. `permission show` reads each id's list back from the chain and the
+  install, and names an id installed open `OPEN`.
+- `owner app`: the review shows a token id's payee list, and refuses an id
+  without one beside its contract's transfer, and a list on a policy not
+  known to take one (core 0.3.22, apps 0.4.20).
+- `contracts`: a mandate may hold a ceiling on the price per gas (#514), a
+  fixed `maxFeePerGas` in a twenty-two-word install form, compared in
+  validation with the operation's own `gasFees`; an operation above it is
+  refused. `PolicyInstall` refuses an install whose first word names no
+  form before anything is read. A change of a deployed contract's source,
+  which the next redeploy carries.
+- `agent-signer`: every new mandate on a policy that takes it has a gas
+  price ceiling, `policy.maxFeePerGas`, or one `permission add` and
+  `permission rotate` propose from the chain's fees and print; an account
+  created with its first mandate needs it stated. The agent's operations
+  offer at most the installed ceiling, and `permission show` reads it back.
+- `owner app`: the review shows a mandate's gas price ceiling, or that it
+  has none, and refuses one for a policy not known to take it.
+- `contracts`: a mandate names the paymasters it accepts (#514), in a
+  twenty-three-word install form; `AgentPolicy` refuses an operation
+  through any other, where it took any but the account. A sponsor bills
+  nothing; a paymaster that bills a limited token at a price per native
+  coin is charged, to that token's cap, budget and total, the most the
+  operation can cost at that price. The view `paymaster(account, id,
+  paymaster)` is read through the policy. A change of a
+  deployed contract's source, which the next redeploy carries.
+- `agent-signer`: `policy.paymasters` names them; an agent's operation
+  through a paymaster the installed mandate does not name
+  (`GAS_TOKEN_PAYMASTER`, `--sponsored`) is refused before signing, and
+  `permission show` reads each back.
+- `owner app`: the review shows each paymaster a mandate names and what it
+  may bill, or that it names none, and refuses what the policy refuses.
+- `owner app`: under a native budget of 0 the review says that the account
+  pays no gas for the agent, and what follows: each operation needs a
+  paymaster, one of those the mandate names, and where it names none the
+  agent can do nothing. It showed "Budget: 0 ETH" alone.
+- `contracts`: `AgentPolicy` is divided a step further (#251): its
+  twenty-two views, `paymaster` among them, run in a new fixed part,
+  `PolicyViews`, and `setGuardian` and `pause` in `PolicyInstall`, each
+  reached through the policy's fallback by DELEGATECALL, at the policy's
+  address and with its ABI, which `IAgentPolicy` now declares whole; any
+  other unknown call reverts, as before. `PolicyInstall` is deployed on its
+  own instead of by the policy's constructor, and the policy is constructed
+  with both parts and their code hashes, refusing a part with other code
+  (`WrongPart`). `Deploy.s.sol` deploys `PolicyInstall`, then `PolicyViews`,
+  then `AgentPolicy`, and records the new part as `policyViews`. The policy
+  is 19,647 bytes, its creation code 20,060 (23,950 and 43,980 before);
+  validation costs 22 to 24 gas more, a view through the fallback a
+  DELEGATECALL more. A change of a deployed contract's source, which the
+  next redeploy carries: the instances on the test networks answer their
+  views themselves until then.
+- `contracts`: `AgentPolicy` is divided a third step (#251): the
+  registration of an x402 authorization and of a venue's order or call
+  runs in a new fixed part, `PolicyRecords`, which validation reaches by
+  DELEGATECALL on the policy's storage and transient storage, so that a
+  registration is charged with the operation's transfers, ids and
+  paymaster bill against one cap per operation, one budget and one total,
+  as before; `x402Reclaim` runs there too, through the policy's fallback,
+  at the policy's address and with its ABI. The policy is constructed with
+  the part and its code hash, as with the other two, refusing other code
+  (`WrongPart`); `Deploy.s.sol` deploys `PolicyRecords` after `PolicyViews`
+  and before `AgentPolicy`, and records it as `policyRecords`. The policy is
+  15,587 bytes, its creation code 16,133 (19,647 and 20,060 before); an
+  operation that registers costs about 1,230 to 1,380 gas more, 3,730 to
+  3,880 the first time in a transaction, one that does not 228 to 268
+  less. A change of a deployed contract's source, which the next redeploy
+  carries: the instances on the test networks register in their own code
+  until then.
+- `owner app`: the review names the policy's records part,
+  `policyRecords`, as it names its install and view code (core 0.3.23,
+  apps 0.4.21).
 - `agent-signer`: an operation's fees, and those of every transaction the
   CLI sends (`account fund`, `account create`, `handleOps` from the gas
   wallet), are never under the node's own price (`eth_gasPrice`): the tip

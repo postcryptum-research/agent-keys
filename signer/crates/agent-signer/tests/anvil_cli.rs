@@ -603,6 +603,8 @@ impl Chain {
                 "allow": c.allow.iter().map(|(t, s)| json!({"target": t, "selector": s})).collect::<Vec<_>>(),
                 "maxValuePerOp": "1000",
                 "budget": "1000000000000000000",
+                // the gas price ceiling every new mandate has (#514): far above the local chain's fees
+                "maxFeePerGas": "100000000000",
                 "validAfter": c.valid_after,
                 "validUntil": c.valid_until,
             },
@@ -795,10 +797,12 @@ fn agent_lifecycle() {
         format!("  ok allow           {counter} 0xa9059cbb\n"),
         format!("  ok token           {counter} 1 per operation, 2 budget, x402 off\n"),
         format!("  ok payee           {counter} -> 0x00000000000000000000000000000000000000d1\n"),
+        // the gas price ceiling every new mandate has (#514)
+        "  ok maxfeepergas    100000000000 wei\n".to_string(),
     ] {
         assert!(list.contains(&entry.to_lowercase()), "{entry}{shown}");
     }
-    assert_eq!(list.lines().filter(|l| l.starts_with("  ok ")).count(), 3, "{shown}");
+    assert_eq!(list.lines().filter(|l| l.starts_with("  ok ")).count(), 4, "{shown}");
     // the line that points to `--installed` is for a reading without it
     assert!(!shown.contains("diff ") && !shown.contains("not listed here"), "{shown}");
     assert!(chain.ok(&["permission", "show", "--agent", &listed]).contains("`permission show --installed` reads them"));
@@ -901,7 +905,9 @@ fn agent_lifecycle() {
     let installed = chain.ok(&["permission", "show", "--agent", &pinned, "--installed", "--check"]).to_lowercase();
     let (_, list) = installed.split_once("installed:      by the transaction 0x").expect(&installed);
     assert!(list.contains(&format!("  ok allow           {counter} {INCREMENT}\n").to_lowercase()), "{installed}");
-    assert_eq!(list.lines().filter(|l| l.starts_with("  ok ") || l.starts_with("diff ")).count(), 1, "{installed}");
+    // and the gas price ceiling every new mandate has (#514)
+    assert!(list.contains("  ok maxfeepergas    100000000000 wei\n"), "{installed}");
+    assert_eq!(list.lines().filter(|l| l.starts_with("  ok ") || l.starts_with("diff ")).count(), 2, "{installed}");
     // the key is shown whole, with its fingerprint: nothing is cut (issue #115)
     let whole = |k: &Key| vec![format!("fingerprint {}", fingerprint_of(k)), format!("x = {}", k.x), format!("y = {}", k.y)];
     for part in whole(&agent) {
@@ -3208,6 +3214,132 @@ fn a_token_paid_to_nobody_is_moved_by_no_call_of_the_agents() {
     assert!(spent.contains(&format!("{kept_a} chain 1000000 per operation, 2000000 budget (spent 0)")), "{spent}");
 }
 
+/// An ERC-6909 id is paid to a list or to nobody, as a token is (#514). The CLI refuses an
+/// id without `payees`, and `"none"` beside its contract's `transfer` or `transferFrom`;
+/// installs a list under the id's `idAsset`, which `permission show --check` reads back from
+/// the chain and from the install; and the policy refuses the agent's transfer of the id to an
+/// address off the list. An id installed open, by an instance from before the rule, is named
+/// `OPEN` by `permission show`, from the chain and from the install. No ERC-6909 contract
+/// runs: validation refuses before anything executes, and a call to an address without code
+/// is made and changes nothing.
+#[test]
+fn an_id_is_paid_to_a_list_or_to_nobody() {
+    let chain = chain_or_skip!("id-payees");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    const POOL: &str = "0x0000000000000000000000000000000000006909";
+    const ID_TRANSFER: &str = "0x095bcdb6";
+    const ID_APPROVE: &str = "0x426a8493";
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    let with = |name: &str, permission: &'static str, selector: &'static str, payees: Option<Value>| {
+        let path = chain.config(
+            name,
+            &Cfg {
+                permission,
+                allow: vec![(counter.clone(), INCREMENT), (POOL.to_string(), selector)],
+                account: Some(account.clone()),
+                ..base_cfg(&owner, &agent, &counter, until)
+            },
+        );
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let mut entry = json!({"token": POOL, "id": "7", "maxPerOp": "5", "budget": "8"});
+        if let Some(p) = payees {
+            entry["payees"] = p;
+        }
+        v["policy"]["tokenIds"] = json!([entry]);
+        std::fs::write(&path, v.to_string()).unwrap();
+        path
+    };
+    let pool: Address = POOL.parse().unwrap();
+    // refused by the CLI: no word on who it may be paid to, "anyone", and "none" beside a transfer
+    for (name, payees) in [("missing.json", None), ("anyone.json", Some(json!("anyone")))] {
+        let refused = chain.fails(&["permission", "add", "--agent", &with(name, "0x69643031", ID_TRANSFER, payees)]);
+        assert!(refused.contains(&format!("tokenIds: {pool} id 7 does not say who it may be paid to")), "{refused}");
+    }
+    let refused = chain.fails(&["permission", "add", "--agent", &with("none.json", "0x69643031", ID_TRANSFER, Some(json!("none")))]);
+    assert!(refused.contains(&format!("tokenIds: {pool} id 7 is paid to nobody (\"payees\": \"none\"), and `allow` lists {ID_TRANSFER}")), "{refused}");
+    // "none" beside the approval alone is taken
+    let dry = chain.ok(&["permission", "add", "--agent", &with("approve.json", "0x69643031", ID_APPROVE, Some(json!("none"))), "--dry-run"]);
+    assert!(dry.contains("callData: 0x"), "{dry}");
+
+    // a list: installed, and read back from the chain and from the install
+    let cfg = with("listed.json", "0x69643031", ID_TRANSFER, Some(json!([PAYEE])));
+    chain.ok(&["permission", "add", "--agent", &cfg]);
+    let payee: Address = PAYEE.parse().unwrap();
+    let shown = chain.ok(&["permission", "show", "--agent", &cfg, "--installed", "--check"]);
+    assert!(shown.contains(&format!("  ok payee           {pool} id 7 -> {payee}")), "{shown}");
+    assert_eq!(shown.matches(&format!("{pool} id 7 -> {payee}")).count(), 2, "from the chain and from the install:\n{shown}");
+    assert!(!shown.contains("OPEN"), "{shown}");
+    // the agent: to the listed address the call is made, to another the policy refuses it
+    let transfer = |to: &str| format!("0x095bcdb6{:0>64}{:0>64}{:0>64}", to.trim_start_matches("0x").to_lowercase(), "7", "1");
+    assert!(chain.cli(&["op", "send", "--agent", &cfg, "--target", POOL, "--data", &transfer(PAYEE)]).status.success());
+    let refused = chain.fails(&["op", "send", "--agent", &cfg, "--target", POOL, "--data", &transfer("0x00000000000000000000000000000000000000d3")]);
+    assert!(refused.contains("3e4983f6") || refused.to_lowercase().contains("policy"), "{refused}");
+
+    // installed open, as an instance from before the rule takes it: named OPEN from both sides
+    let open = with("open.json", "0x69643032", ID_TRANSFER, Some(json!("anyone")));
+    install_as_written(&chain, &open);
+    let shown = chain.ok(&["permission", "show", "--agent", &open, "--installed"]);
+    let named = format!("  OPEN            payees of {pool} id 7: installed open, anyone the agent picks may receive it.");
+    assert_eq!(shown.matches(&named).count(), 2, "from the chain and from the install:\n{shown}");
+    assert!(shown.contains(&format!("  ok payees          {pool} id 7 chain anyone / config anyone")), "{shown}");
+}
+
+/// A ceiling on the price per gas in every new mandate (#514). An account created with its
+/// first mandate needs it stated, its address following from the mandate; `permission add`
+/// proposes one from the chain's fees where the config states none, says so, and installs it
+/// in the twenty-two-word form, which `permission show` reads back from the chain and from the
+/// install. Under a ceiling below the chain's fee the CLI offers the ceiling, which the policy
+/// takes, and the operation is made; the policy's own refusal of a price above it is the
+/// contracts' (`test_gas_*`). Every operation here goes through the ERC-7562 tracer of CI.
+#[test]
+fn a_mandate_holds_a_ceiling_on_the_price_per_gas() {
+    let chain = chain_or_skip!("gas-ceiling");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let without_ceiling = |name: &str, permission: &'static str, account: Option<String>| {
+        let path = chain.config(name, &Cfg { permission, account, ..base_cfg(&owner, &agent, &counter, until) });
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        v["policy"].as_object_mut().unwrap().remove("maxFeePerGas");
+        std::fs::write(&path, v.to_string()).unwrap();
+        path
+    };
+    // created with its first mandate: stated, or refused before anything is sent
+    let refused = chain.fails(&["account", "status", "--agent", &without_ceiling("unborn.json", "0x67617331", None)]);
+    assert!(refused.contains("state policy.maxFeePerGas in the config") && refused.contains("ten times it"), "{refused}");
+    let created = chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until));
+    let account = chain.deploy(&created);
+    let shown = chain.ok(&["permission", "show", "--agent", &created, "--installed", "--check"]);
+    assert!(shown.contains("  ok maxFeePerGas    chain 100000000000 wei / config 100000000000 wei"), "{shown}");
+    assert!(shown.contains("100000000000 wei"), "from the install too:\n{shown}");
+
+    // added without one: proposed from the chain's fees, said, and installed
+    let proposed = without_ceiling("proposed.json", "0x67617332", Some(account.clone()));
+    let added = chain.ok(&["permission", "add", "--agent", &proposed]);
+    let line = added.lines().find(|l| l.starts_with("gas ceiling:")).unwrap_or_else(|| panic!("no gas ceiling line:\n{added}"));
+    assert!(line.contains("proposed: ten times the chain's fee estimate of"), "{line}");
+    let figure: u64 = line.split_whitespace().nth(2).unwrap().parse().unwrap();
+    assert!(figure > 0);
+    let shown = chain.ok(&["permission", "show", "--agent", &proposed, "--check"]);
+    assert!(shown.contains(&format!("      maxFeePerGas    chain {figure} wei / config not stated (proposed at the install)")), "{shown}");
+
+    // a ceiling of 1 wei per gas, below the chain's fee: the agent's operation offers 1 and is made
+    let low = chain.config("low.json", &Cfg { permission: "0x67617333", account: Some(account.clone()), ..base_cfg(&owner, &agent, &counter, until) });
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&low).unwrap()).unwrap();
+    v["policy"]["maxFeePerGas"] = json!("1");
+    std::fs::write(&low, v.to_string()).unwrap();
+    chain.ok(&["permission", "add", "--agent", &low]);
+    let sent = chain.ok(&["demo", "--agent", &low]);
+    assert!(sent.contains("is above the mandate's ceiling: offered 1, its maxFeePerGas"), "{sent}");
+    // and a config that states 0 is refused when it is read
+    v["policy"]["maxFeePerGas"] = json!("0");
+    std::fs::write(&low, v.to_string()).unwrap();
+    let refused = chain.fails(&["account", "status", "--agent", &low]);
+    assert!(refused.contains("policy.maxFeePerGas is \"0\""), "{refused}");
+}
+
 // ---------------------------------------------------------------- trading
 
 mod trading_abi {
@@ -3232,6 +3364,22 @@ mod trading_abi {
 }
 
 const ORDER_REGISTER: &str = "0x27ddae76";
+
+/// `AgentPolicy`'s constructor arguments on the test chain: the
+/// SafeNonceAssert, then each of its three fixed parts with the code hash of
+/// the code the fixture puts at its address, which the constructor holds it
+/// to (#251).
+fn policy_args(chain: &Chain) -> Vec<u8> {
+    let part = |name: &str| {
+        let code = hex::decode(chain.code["contracts"][name]["code"].as_str().unwrap().trim_start_matches("0x")).unwrap();
+        (chain.addr(name).parse::<Address>().unwrap(), alloy::primitives::keccak256(code))
+    };
+    let (install, install_code) = part("policyInstall");
+    let (views, views_code) = part("policyViews");
+    let (records, records_code) = part("policyRecords");
+    (chain.addr("safeNonceAssert").parse::<Address>().unwrap(), install, install_code, views, views_code, records, records_code)
+        .abi_encode_params()
+}
 
 /// A trading mandate end to end (issue #80), on the policy and the decoder
 /// built from this repository's sources and a stand-in for CoW's settlement:
@@ -3260,7 +3408,7 @@ fn trading_orders_under_a_mandate() {
 
     // the policy of this source in the place of the deployed one: its only
     // constructor-set state is an immutable, which is part of its code
-    let built = deploy("agentPolicyInitCode", word(&chain.addr("safeNonceAssert")));
+    let built = deploy("agentPolicyInitCode", policy_args(&chain));
     let code = chain.rpc("eth_getCode", json!([built, "latest"]));
     chain.rpc("anvil_setCode", json!([policy, code]));
 
@@ -3549,7 +3697,7 @@ fn one_inch_orders_under_a_mandate() {
     let word = |a: &str| a.parse::<Address>().unwrap().abi_encode();
 
     // the policy of this source in the place of the deployed one
-    let built = deploy("agentPolicyInitCode", word(&chain.addr("safeNonceAssert")));
+    let built = deploy("agentPolicyInitCode", policy_args(&chain));
     let code = chain.rpc("eth_getCode", json!([built, "latest"]));
     chain.rpc("anvil_setCode", json!([policy, code]));
 
@@ -3799,7 +3947,7 @@ fn a_seaport_mandate_is_made_shown_and_revoked() {
         chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string()
     };
     // the policy of this source in the place of the deployed one
-    let built = deploy("agentPolicyInitCode", chain.addr("safeNonceAssert").parse::<Address>().unwrap().abi_encode());
+    let built = deploy("agentPolicyInitCode", policy_args(&chain));
     let code = chain.rpc("eth_getCode", json!([built, "latest"]));
     chain.rpc("anvil_setCode", json!([policy, code]));
 
@@ -4068,7 +4216,7 @@ fn an_order_under_a_pair_is_settled_on_both_signatures() {
         chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string()
     };
     let word = |a: &str| a.parse::<Address>().unwrap().abi_encode();
-    let built = deploy(&trading, "agentPolicyInitCode", word(&chain.addr("safeNonceAssert")));
+    let built = deploy(&trading, "agentPolicyInitCode", policy_args(&chain));
     let code = chain.rpc("eth_getCode", json!([built, "latest"]));
     chain.rpc("anvil_setCode", json!([policy, code]));
     let (usd, weth) = (deploy(&trading, "mockTokenInitCode", vec![]), deploy(&trading, "mockTokenInitCode", vec![]));
@@ -5815,7 +5963,7 @@ fn swaps_under_a_mandate() {
     let word = |a: &str| a.parse::<Address>().unwrap().abi_encode();
 
     // the policy of this source in the place of the deployed one
-    let built = deploy("agentPolicyInitCode", word(&chain.addr("safeNonceAssert")));
+    let built = deploy("agentPolicyInitCode", policy_args(&chain));
     let code = chain.rpc("eth_getCode", json!([built, "latest"]));
     chain.rpc("anvil_setCode", json!([policy, code]));
 
@@ -5994,7 +6142,7 @@ fn calls_with_rules_under_a_mandate() {
     let word = |a: &str| a.parse::<Address>().unwrap().abi_encode();
 
     // the policy of this source in the place of the deployed one
-    let built = deploy("agentPolicyInitCode", word(&chain.addr("safeNonceAssert")));
+    let built = deploy("agentPolicyInitCode", policy_args(&chain));
     let code = chain.rpc("eth_getCode", json!([built, "latest"]));
     chain.rpc("anvil_setCode", json!([policy, code]));
 
@@ -6211,7 +6359,7 @@ fn a_call_with_rules_brings_the_allowance_of_a_token_it_does_not_charge() {
     let word = |a: &str| a.parse::<Address>().unwrap().abi_encode();
 
     // the policy of this source in the place of the deployed one
-    let built = deploy("agentPolicyInitCode", word(&chain.addr("safeNonceAssert")));
+    let built = deploy("agentPolicyInitCode", policy_args(&chain));
     let code = chain.rpc("eth_getCode", json!([built, "latest"]));
     chain.rpc("anvil_setCode", json!([policy, code]));
 
@@ -7434,11 +7582,15 @@ mod token_paymaster_291 {
 /// account for gas within the owner's allowance
 /// (`contracts/test/TokenPaymasterStandIn.t.sol`). The CLI refuses before
 /// signing while the owner has given no allowance, naming the paymaster and
-/// the token; the owner's operation and a sponsored one go without it; an
-/// agent's operation goes with it, with the terms it read (the token, the
-/// allowance left, `postOp` gas of the paymaster's `additionalGasCharge` and
-/// the CLI's margin), and then the token leaves the account within the
-/// allowance while its ether and the mandate's native budget stay as they were.
+/// the token, and while the mandate does not name the paymaster (#514); the
+/// owner's operation and a sponsored one go without it; an agent's operation
+/// under a mandate that names it goes with it, with the terms it read (the
+/// token, the allowance left, `postOp` gas of the paymaster's
+/// `additionalGasCharge` and the CLI's margin), and then the token leaves the
+/// account within the allowance while its ether and the mandate's native
+/// budget stay as they were. The policy charges the token's limit the most
+/// the operation can cost at the mandate's price, which is what the
+/// stand-in, at that price, takes.
 #[test]
 fn a_token_paymaster_takes_the_gas_in_its_token() {
     use token_paymaster_291::*;
@@ -7486,6 +7638,23 @@ fn a_token_paymaster_takes_the_gas_in_its_token() {
     assert!(said.contains("gas paid by:    the account\n") && !said.contains("gas in a token"), "{said}");
     assert_eq!(taken(), U256::ZERO);
 
+    // the mandate names no paymaster (#514): the agent's operation through it is refused before signing
+    let before = block();
+    let (ok, said) = with_pm(&["demo", "--agent", &cfg]);
+    assert!(!ok && said.contains(&format!("the mandate does not name the paymaster {pm} (#514)")), "{said}");
+    assert_eq!(block(), before, "nothing was sent");
+    // the owner names it, billing its own token at one unit per gwei, and the sponsor beside it
+    let sponsor = chain.with_paymaster();
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&cfg).unwrap()).unwrap();
+    v["policy"]["tokens"] = json!([{"token": pm.to_string(), "maxPerOp": "10000000", "budget": "50000000", "payees": "none"}]);
+    v["policy"]["paymasters"] = json!([{"paymaster": pm.to_string(), "token": pm.to_string(), "price": "1000000000"}, {"paymaster": sponsor}]);
+    std::fs::write(&cfg, v.to_string()).unwrap();
+    let perm = base_cfg(&owner, &agent, &counter, until).permission;
+    chain.ok(&["permission", "rotate", "--agent", &cfg, "--old-id", perm]);
+    let shown = chain.ok(&["permission", "show", "--agent", &cfg, "--check"]);
+    assert!(shown.contains(&format!("  ok paymaster       {pm} chain billing {pm} at 1000000000 per native coin")), "{shown}");
+    assert!(shown.to_lowercase().contains(&format!("  ok paymaster       {} chain a sponsor, billing nothing", sponsor.to_lowercase())), "{shown}");
+
     // an agent's operation: the token pays for the gas, within the allowance
     let ether = chain.rpc("eth_getBalance", json!([account, "latest"]));
     let spent = |c: &Chain| configsCall::abi_decode_returns(&c.call(&chain.addr("agentPolicy"), configsCall { account, id }.abi_encode())).unwrap().spent;
@@ -7510,9 +7679,14 @@ fn a_token_paymaster_takes_the_gas_in_its_token() {
     assert_eq!(read(allowanceCall { owner: account, spender: pm }.abi_encode(), &pm.to_string()), U256::from(10_000_000u64) - took);
     assert_eq!(chain.rpc("eth_getBalance", json!([account, "latest"])), ether, "the account's ether did not move");
     assert_eq!(spent(&chain), spent_before, "the mandate's native budget does not count gas paid in a token");
+    // the policy charged the token the most the operation could cost, at the mandate's price: what the stand-in took
+    let limit = mandate_abi::tokenLimitCall::abi_decode_returns(
+        &chain.call(&chain.addr("agentPolicy"), mandate_abi::tokenLimitCall { account, id, token: pm }.abi_encode()),
+    )
+    .unwrap();
+    assert_eq!(U256::from(limit.spent), took, "the bill the mandate counted");
 
     // a sponsored operation: the sponsoring paymaster, not the token one
-    chain.with_paymaster();
     chain.ok(&["paymaster", "deposit", "--agent", &cfg, "--wei", "1000000000000000000"]);
     chain.ok(&["paymaster", "sponsor", "--agent", &cfg, "--budget", "100000000000000000", "--max-per-op", "10000000000000000"]);
     let (ok, said) = with_pm(&["demo", "--agent", &cfg, "--sponsored"]);
@@ -7530,8 +7704,12 @@ fn sponsored_and_bundled() {
     let (owner, agent) = (key(1), key(2));
     let counter = chain.addr("demoCounter");
     let until = far_future(&chain);
-    chain.with_paymaster();
+    let sponsor = chain.with_paymaster();
     let cfg = chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until));
+    // the mandate names the sponsor it accepts (#514): the account's first one, in its initCode
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&cfg).unwrap()).unwrap();
+    v["policy"]["paymasters"] = json!([{"paymaster": sponsor}]);
+    std::fs::write(&cfg, v.to_string()).unwrap();
 
     chain.ok(&["paymaster", "deposit", "--agent", &cfg, "--wei", "1000000000000000000"]);
     chain.ok(&["paymaster", "stake", "--agent", &cfg, "--wei", "100000000000000000"]);
@@ -8251,6 +8429,10 @@ fn the_judge_is_pinned_only_where_the_policy_takes_it() {
         d["agentPolicy"] = stand_in;
         d.as_object_mut().unwrap().remove("safeShapes");
     });
+    // which predates the gas price ceiling too (#514): its config states none
+    let mut c: Value = serde_json::from_str(&std::fs::read_to_string(&older).unwrap()).unwrap();
+    c["policy"].as_object_mut().unwrap().remove("maxFeePerGas");
+    std::fs::write(&older, c.to_string()).unwrap();
     chain.ok(&["account", "status", "--agent", &older]);
 }
 
@@ -8279,7 +8461,7 @@ fn a_withdrawn_module_is_not_used_and_takes_no_new_mandate() {
     )
     .unwrap();
     let mut code = hex::decode(fixture["agentPolicyInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap();
-    code.extend(chain.addr("safeNonceAssert").parse::<Address>().unwrap().abi_encode());
+    code.extend(policy_args(&chain));
     let fixed = chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string();
 
     // a config of the account for `permission`, on the deployments file after `edit`
@@ -8375,6 +8557,9 @@ mod mandate_abi {
         function payeeAllowed(address account, bytes32 id, address token, address payee) external view returns (bool);
         function period(address account, bytes32 id) external view returns (uint32 seconds_, uint48 seen);
         function idAsset(address token, uint256 id) external pure returns (address);
+        function maxFeePerGas(address account, bytes32 id) external view returns (uint64);
+        struct PaymasterPin { address token; uint88 price; bool named; }
+        function paymaster(address account, bytes32 id, address paymaster) external view returns (PaymasterPin memory);
     }
 }
 
@@ -8482,15 +8667,15 @@ fn the_phone_reads_a_mandate_as_the_policy_installs_it() {
     // and perhaps a batch, with the shape judge, mostly well pinned
     let mut shapes_rng = Seeded(0x7368_6170_6573); // "shapes"
     let mut payees_rng = Seeded(0x7061_7965_6573); // "payees"
+    // the twenty-two-word form (#514), from a seed of its own: a gas price ceiling
+    let mut gas_rng = Seeded(0x6761_735f_6365_696c); // "gas_ceil"
     let judge: Address = chain.addr("safeShapes").parse().unwrap();
     let judge_code = hex::decode(chain.rpc("eth_getCode", json!([judge.to_string(), "latest"])).as_str().unwrap().trim_start_matches("0x")).unwrap();
     let judge_hash = alloy::primitives::keccak256(&judge_code);
     let (safe_exec, multi_send) = (alloy::primitives::FixedBytes::<4>::from([0x6a, 0x76, 0x12, 0x02]), alloy::primitives::FixedBytes::<4>::from([0x8d, 0x80, 0xff, 0x0a]));
     let (mut both, mut chain_only, mut neither) = (0u64, 0u64, 0u64);
-    // of those installed and not shown: an open payee list (#514)
-    let mut open_lists = 0u64;
     // of those shown and installed: in the ten-, eleven- and twelve-word forms
-    let (mut with_period, mut with_ids, mut with_shapes) = (0u64, 0u64, 0u64);
+    let (mut with_period, mut with_ids, mut with_shapes, mut with_gas, mut with_paymasters) = (0u64, 0u64, 0u64, 0u64, 0u64);
 
     for case in 0..cases {
         // ---- a mandate from the seed
@@ -8602,13 +8787,21 @@ fn the_phone_reads_a_mandate_as_the_policy_installs_it() {
             }
         }
         // #514: a token without a list beside a transfer of it or x402 in it is an open list,
-        // which the policy installs and the review refuses. Seven times in eight such a token
-        // gets a list, from a seed of its own, so that the mandates both sides take stay many
+        // which both sides refuse. Seven times in eight such a token gets a list, from a seed
+        // of its own, so that the mandates both sides take stay many
         if !payees_rng.one_in(8) {
             for cap in &caps {
                 let reached = !cap.3.is_zero() || allow.iter().any(|(t, s)| *t == cap.0 && [selectors[1], selectors[4]].contains(&s.0));
                 if reached && !lists.iter().any(|l| l.0 == cap.0) {
                     lists.push((cap.0, vec![payees_rng.pick(&payee_pool[..3])]));
+                }
+            }
+            // and an id beside its contract's transfer or transferFrom, under its `idAsset`
+            for limit in &ids {
+                let reached = allow.iter().any(|(t, s)| *t == limit.0 && id_selectors[..2].contains(&s.0));
+                let asset = owner_core::kernel::id_asset(limit.0, limit.1);
+                if reached && !lists.iter().any(|l| l.0 == asset) {
+                    lists.push((asset, vec![payees_rng.pick(&payee_pool[..3])]));
                 }
             }
         }
@@ -8647,6 +8840,7 @@ fn the_phone_reads_a_mandate_as_the_policy_installs_it() {
             ss.pop(); // a function short of the targets
         }
         let seven = (ts, ss, max_value, budget, until, caps.clone(), after);
+        let seven_for_gas = seven.clone();
         // The eleven-word form when there are limits per id (seldom without any, or
         // the limits dropped into a shorter form); the ten-word form one time in five
         let mut init = if let Some(sh) = &shapes {
@@ -8664,6 +8858,37 @@ fn the_phone_reads_a_mandate_as_the_policy_installs_it() {
             let (a, b, c, d, e, f, g) = seven;
             (a, b, c, d, e, f, g, lists.clone()).abi_encode_params()
         };
+        // One mandate in four in the twenty-two-word form (#514): the same terms with a gas price
+        // ceiling, mostly a price, now and then 0 or past 64 bits, which both sides refuse
+        if gas_rng.one_in(4) {
+            let (a, b, c, d, e, f, g) = seven_for_gas;
+            let twelve = (a, b, c, d, e, f, g, lists.clone(), period, venues.clone(), ids.clone(), shapes.clone().unwrap_or_default())
+                .abi_encode_params();
+            // one time in three the twenty-three-word form: paymasters drawn from a pool that holds
+            // what install must refuse (the account, zero, a token without a limit, one twice)
+            let mut paymasters = Vec::new();
+            if gas_rng.one_in(3) {
+                let pool: [Address; 4] = [Address::repeat_byte(0xf1), Address::repeat_byte(0xf2), acct, Address::ZERO];
+                for _ in 0..1 + gas_rng.below(3) {
+                    let pm = if gas_rng.one_in(10) { gas_rng.pick(&pool[2..]) } else { gas_rng.pick(&pool[..2]) };
+                    let billed = match (caps.first(), gas_rng.below(4)) {
+                        (Some(c), 0 | 1) => (c.0, 1 + u128::from(gas_rng.below(1 << 30))),
+                        (_, 2) if gas_rng.one_in(4) => (tokens[2], 7),
+                        _ => (Address::ZERO, 0),
+                    };
+                    if !paymasters.iter().any(|p: &(Address, Address, u128)| p.0 == pm) || gas_rng.one_in(8) {
+                        paymasters.push((pm, billed.0, billed.1));
+                    }
+                }
+            }
+            init = owner_core::kernel::long_form(&twelve, None, None, &owner_core::kernel::Totals::default(), Some(&owner_core::kernel::Gas { max_fee_per_gas: 1, paymasters }));
+            let fee = match gas_rng.below(10) {
+                0 => U256::ZERO,
+                1 => U256::from(u64::MAX) + U256::from(1),
+                _ => U256::from(1 + gas_rng.below(1 << 40)),
+            };
+            init[672..704].copy_from_slice(&fee.to_be_bytes::<32>());
+        }
         // ---- damaged, one time in four
         if rng.one_in(4) {
             match rng.below(4) {
@@ -8760,19 +8985,17 @@ fn the_phone_reads_a_mandate_as_the_policy_installs_it() {
 
         match (shown, installed) {
             (false, false) => neither += 1,
-            // Installed, and not shown. The two known reasons: bytes the policy decodes
-            // although they are not the one encoding of their values, and an open payee
-            // list, a token without one beside its transfer or x402 in it, which the
-            // policy still takes for the mandates installed so before #514. Any other
-            // reason is a review that refuses a mandate it should show.
+            // Installed, and not shown. The one known reason: bytes the policy decodes
+            // although they are not the one encoding of their values. An open payee list,
+            // a token without one beside its transfer or x402 in it, both refuse since
+            // #514. Any other reason is a review that refuses a mandate it should show.
             (false, true) => {
                 chain_only += 1;
                 assert!(
-                    matches!(&review.verdict, Verdict::Refuse(why) if why.contains("not canonical") || why.contains("without a payee list")),
+                    matches!(&review.verdict, Verdict::Refuse(why) if why.contains("not canonical")),
                     "case {case}: the review refuses a mandate the policy installs: {:?}",
                     review.verdict
                 );
-                open_lists += u64::from(matches!(&review.verdict, Verdict::Refuse(why) if why.contains("without a payee list")));
             }
             // Shown, and the install fails: nothing would be granted, but the owner would have
             // signed for a screen that did not come true. The review refuses whatever the
@@ -8781,11 +9004,33 @@ fn the_phone_reads_a_mandate_as_the_policy_installs_it() {
             (true, true) => {
                 both += 1;
                 let t = terms.unwrap();
-                match init[31] {
-                    0x40 => with_period += 1,
-                    0x60 => with_ids += 1,
-                    0x80 => with_shapes += 1,
+                match u64::try_from(U256::from_be_slice(&init[..32])).unwrap_or(0) / 32 {
+                    10 => with_period += 1,
+                    11 => with_ids += 1,
+                    12 => with_shapes += 1,
+                    22 => with_gas += 1,
+                    23 => with_paymasters += 1,
                     _ => {}
+                }
+                // the gas price ceiling: the one the review read, or none
+                let ceiling = maxFeePerGasCall::abi_decode_returns(&chain.call(&chain.addr("agentPolicy"), maxFeePerGasCall { account: acct, id }.abi_encode())).unwrap();
+                assert_eq!(ceiling, t.max_fee_per_gas, "case {case}: the gas price ceiling");
+                // each paymaster of the pool: named exactly as the review read it
+                let mut probe_paymasters = vec![Address::repeat_byte(0xf1), Address::repeat_byte(0xf2), acct];
+                for p in &t.paymasters {
+                    if !probe_paymasters.contains(&p.0) {
+                        probe_paymasters.push(p.0);
+                    }
+                }
+                for pm in probe_paymasters {
+                    let call = paymasterCall { account: acct, id, paymaster: pm };
+                    let pin = paymasterCall::abi_decode_returns(&chain.call(&chain.addr("agentPolicy"), call.abi_encode())).unwrap();
+                    let read = t.paymasters.iter().find(|p| p.0 == pm);
+                    assert_eq!(
+                        (pin.named, pin.token, u128::try_from(pin.price).unwrap()),
+                        read.map_or((false, Address::ZERO, 0), |p| (true, p.1, p.2)),
+                        "case {case}: the paymaster {pm}"
+                    );
                 }
                 let c = configsCall::abi_decode_returns(&chain.call(&chain.addr("agentPolicy"), configsCall { account: acct, id }.abi_encode())).unwrap();
                 assert_eq!(
@@ -8815,12 +9060,22 @@ fn the_phone_reads_a_mandate_as_the_policy_installs_it() {
                 for (token, token_id) in probe_ids {
                     let key = Address::from_word(B256::from_slice(&chain.call(&chain.addr("agentPolicy"), idAssetCall { token, id: token_id }.abi_encode())));
                     let l = tokenLimitCall::abi_decode_returns(&chain.call(&chain.addr("agentPolicy"), tokenLimitCall { account: acct, id, token: key }.abi_encode())).unwrap();
+                    // its payee list, under the key the policy and the review both compute (#514)
+                    assert_eq!(key, owner_core::kernel::id_asset(token, token_id), "case {case}: the key of {token} id {token_id}");
+                    let list = t.payees.iter().find(|p| p.0 == key);
                     match t.ids.iter().find(|i| (i.0, i.1) == (token, token_id)) {
-                        Some(i) => assert_eq!(
-                            (l.set, U256::from(l.maxPerOp), U256::from(l.budget), l.spent, l.payeesOnly, l.domainSeparator),
-                            (true, i.2, i.3, 0, false, B256::ZERO),
-                            "case {case}: the limits of {token} id {token_id}"
-                        ),
+                        Some(i) => {
+                            assert_eq!(
+                                (l.set, U256::from(l.maxPerOp), U256::from(l.budget), l.spent, l.payeesOnly, l.domainSeparator),
+                                (true, i.2, i.3, 0, list.is_some(), B256::ZERO),
+                                "case {case}: the limits of {token} id {token_id}"
+                            );
+                            for payee in &payee_pool[..3] {
+                                let call = payeeAllowedCall { account: acct, id, token: key, payee: *payee };
+                                let on_chain = U256::from_be_slice(&chain.call(&chain.addr("agentPolicy"), call.abi_encode())) == U256::from(1);
+                                assert_eq!(on_chain, list.map_or(true, |l| l.1.contains(payee)), "case {case}: {token} id {token_id} to {payee}");
+                            }
+                        }
                         None => assert!(!l.set, "case {case}: {token} id {token_id} has a limit the review did not read"),
                     }
                 }
@@ -8861,10 +9116,12 @@ fn the_phone_reads_a_mandate_as_the_policy_installs_it() {
         }
     }
     eprintln!(
-        "mandates: {cases}; shown and installed {both} ({with_period} with a period, {with_ids} with limits per id, {with_shapes} with a shape judge), installed and not shown {chain_only} ({open_lists} for an open payee list), neither {neither}"
+        "mandates: {cases}; shown and installed {both} ({with_period} with a period, {with_ids} with limits per id, {with_shapes} with a shape judge, {with_gas} with a gas price ceiling, {with_paymasters} naming paymasters), installed and not shown {chain_only}, neither {neither}"
     );
     // the twelve-word form is shown and installed too, once there are cases enough
     assert!(cases < 200 || with_shapes > 0, "no mandate with a shape judge was shown and installed");
+    assert!(cases < 200 || with_gas > 0, "no mandate with a gas price ceiling was shown and installed");
+    assert!(cases < 2000 || with_paymasters > 0, "no mandate naming paymasters was shown and installed");
     // the generator reaches each side's yes and no, and the one-way difference between them
     assert!(both * 7 >= cases && neither * 5 >= cases && chain_only * 100 >= cases, "the generator has drifted: {both} / {chain_only} / {neither}");
 }
@@ -9509,7 +9766,10 @@ fn installed_on_a_node_that_keeps_only_recent_state() {
 /// open, put on the account by an owner's root operation built here: the CLI installs such a
 /// mandate no more (#514), and one installed open before is what `permission show` names and
 /// `permission review --close-payees` closes. The plain fields only: the allow-list, the native
-/// limits, the window, and tokens without x402.
+/// limits, the window, tokens without x402, and limits per token id (an id `"anyone"` open too). The policy refuses an open list at install since
+/// #514, so for this one install the policy's install code is the deployed instances' of
+/// 2026-12-18, before that rule (`policyInstallBefore514Code` of the fixtures), and the current
+/// code is put back after it: the state a mandate installed open before #514 is in.
 fn install_as_written(chain: &Chain, cfg: &str) {
     use alloy::primitives::FixedBytes;
     use carry_287::{currentNonceCall, validationConfigCall};
@@ -9518,7 +9778,7 @@ fn install_as_written(chain: &Chain, cfg: &str) {
     let address = |x: &Value| x.as_str().unwrap().parse::<Address>().unwrap();
     let number = |x: &Value| x.as_str().unwrap().parse::<u128>().unwrap();
     let allow = p["allow"].as_array().unwrap();
-    let tokens = p["tokens"].as_array().unwrap();
+    let tokens: &[Value] = p["tokens"].as_array().map(Vec::as_slice).unwrap_or(&[]);
     let params = owner_core::kernel::PolicyParams {
         targets: allow.iter().map(|e| address(&e["target"])).collect(),
         selectors: allow.iter().map(|e| e["selector"].as_str().unwrap().parse().unwrap()).collect(),
@@ -9533,7 +9793,17 @@ fn install_as_written(chain: &Chain, cfg: &str) {
     let key = hw_signer::PublicKey { x: half("x"), y: half("y") };
     let perm: FixedBytes<4> = v["permissionId"].as_str().unwrap().parse().unwrap();
     let account = v["account"].as_str().unwrap();
-    let data = owner_core::kernel::permission_data(chain.addr("agentPolicy").parse().unwrap(), &params, chain.addr("p256Signer").parse().unwrap(), &key);
+    let ids = p["tokenIds"].as_array().map(|ids| {
+        ids.iter().map(|i| (address(&i["token"]), i["id"].as_str().unwrap().parse::<U256>().unwrap(), number(&i["maxPerOp"]), number(&i["budget"]))).collect()
+    });
+    let trading = owner_core::kernel::Trading { period: 0, venues: vec![], ids: ids.unwrap_or_default() };
+    let data = owner_core::kernel::permission_data_with_trading(
+        chain.addr("agentPolicy").parse().unwrap(),
+        &params,
+        &trading,
+        chain.addr("p256Signer").parse().unwrap(),
+        &key,
+    );
     let vid = owner_core::kernel::permission_vid(perm);
     let current = currentNonceCall::abi_decode_returns(&chain.call(account, currentNonceCall {}.abi_encode())).unwrap();
     let stored = validationConfigCall::abi_decode_returns(&chain.call(account, validationConfigCall { vId: vid }.abi_encode())).unwrap().nonce;
@@ -9541,7 +9811,10 @@ fn install_as_written(chain: &Chain, cfg: &str) {
     let call = |data: Bytes| format!("{account}:0:{data}");
     let install = call(owner_core::kernel::install_permission_calldata(perm, data, nonce));
     let grant = call(owner_core::kernel::grant_execute_calldata(perm));
+    let install_code = chain.addr("policyInstall");
+    chain.rpc("anvil_setCode", json!([install_code, chain.code["policyInstallBefore514Code"]]));
     chain.ok(&["op", "batch", "--agent", cfg, "--root", "--call", &install, "--call", &grant]);
+    chain.rpc("anvil_setCode", json!([install_code, chain.code["contracts"]["policyInstall"]["code"]]));
 }
 
 /// `permission review` and `permission spent`: the gap between a mandate and what its agent
@@ -9577,7 +9850,7 @@ fn a_review_narrows_a_mandate_to_what_the_agent_did() {
     let elsewhere = "0x00000000000000000000000000000000000000d3";
     let spender = "0x00000000000000000000000000000000000000d4";
     let cfg_for = |name: &str, account: Option<String>| {
-        chain.config(
+        let path = chain.config(
             name,
             &Cfg {
                 permission: "0x6f70656e",
@@ -9598,7 +9871,12 @@ fn a_review_narrows_a_mandate_to_what_the_agent_did() {
                 ]),
                 ..base_cfg(&owner, &agent, &counter, until)
             },
-        )
+        );
+        // a mandate installed before #514 has no gas price ceiling, and its config states none
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        v["policy"].as_object_mut().unwrap().remove("maxFeePerGas");
+        std::fs::write(&path, v.to_string()).unwrap();
+        path
     };
     // the account, made by its first operation under a mandate of the counter alone, and the
     // open mandate beside it
@@ -9911,7 +10189,7 @@ fn a_total_bounds_a_mandate_over_its_periods() {
             if totals {
                 v["policy"]["total"] = json!(NATIVE_TOTAL);
                 v["policy"]["tokens"][0]["total"] = json!("2500000");
-                v["policy"]["tokenIds"] = json!([{"token": POOL, "id": "7", "maxPerOp": "5", "budget": "8", "total": "20"}]);
+                v["policy"]["tokenIds"] = json!([{"token": POOL, "id": "7", "maxPerOp": "5", "budget": "8", "total": "20", "payees": "none"}]);
             }
         });
         path
@@ -11007,7 +11285,7 @@ fn gateway_transfers_under_a_mandate() {
     let word = |a: &str| a.parse::<Address>().unwrap().abi_encode();
 
     // the policy of this source in the place of the deployed one
-    let built = deploy("agentPolicyInitCode", word(&chain.addr("safeNonceAssert")));
+    let built = deploy("agentPolicyInitCode", policy_args(&chain));
     let code = chain.rpc("eth_getCode", json!([built, "latest"]));
     chain.rpc("anvil_setCode", json!([policy, code]));
 

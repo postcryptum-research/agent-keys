@@ -2,6 +2,8 @@
 pragma solidity ^0.8.38;
 
 import {AgentPolicy} from "../src/AgentPolicy.sol";
+import {PolicySlots, deployPolicy} from "./PolicyParts.sol";
+import {IAgentPolicy} from "../src/policy/IAgentPolicy.sol";
 import {VenueCalls} from "../src/venues/VenueCalls.sol";
 import {Kernel} from "kernel/src/Kernel.sol";
 import {PackedUserOperation} from "kernel/src/interfaces/PackedUserOperation.sol";
@@ -61,7 +63,7 @@ contract Answers {
 contract VenueCallProof {
     Vm internal constant vm = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
 
-    AgentPolicy internal policy;
+    IAgentPolicy internal policy;
     Acct internal acct;
     address internal token;
     address internal place;
@@ -83,7 +85,7 @@ contract VenueCallProof {
     uint48 internal constant INDEX = 20_000;
 
     function setUp() public {
-        policy = new AgentPolicy(NONCE_ASSERT);
+        policy = deployPolicy(NONCE_ASSERT);
         acct = new Acct();
         token = address(new Recorder());
         place = address(new Recorder());
@@ -163,13 +165,13 @@ contract VenueCallProof {
         require(r != 1, "AA24 signature error");
     }
 
+    // The counters by their slots, not through the policy's fallback (`PolicySlots`)
     function _tokenSpent() internal view returns (uint128) {
-        return policy.tokenLimit(address(acct), ID, token).spent;
+        return PolicySlots.tokenSpent(address(policy), address(acct), ID, token);
     }
 
     function _nativeSpent() internal view returns (uint128) {
-        (,,,, uint128 spent,) = policy.configs(address(acct), ID);
-        return spent;
+        return PolicySlots.nativeSpent(address(policy), address(acct), ID);
     }
 
     // --- the proofs ---

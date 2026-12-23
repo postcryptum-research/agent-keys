@@ -8,6 +8,8 @@ import {Execution} from "kernel/src/types/Structs.sol";
 import {ExecMode} from "kernel/src/types/Types.sol";
 import {ExecLib} from "kernel/src/utils/ExecLib.sol";
 import {AgentPolicy} from "../src/AgentPolicy.sol";
+import {deployPolicy, deployPolicyBeforeRecords, swapped} from "./PolicyParts.sol";
+import {IAgentPolicy} from "../src/policy/IAgentPolicy.sol";
 import {TokenLimit} from "../src/policy/PolicyStorage.sol";
 import {SafeShapes} from "../src/judges/SafeShapes.sol";
 import {CowSwapDecoder} from "../src/venues/CowSwapDecoder.sol";
@@ -28,14 +30,14 @@ contract TradeAccount {
         return (0, address(0));
     }
 
-    function install(AgentPolicy policy, bytes calldata data) external {
+    function install(IAgentPolicy policy, bytes calldata data) external {
         policy.onInstall(data);
     }
 
     /// Reverts unless the policy says yes and the clock is inside its
     /// window, both ends included, as EntryPoint v0.7 reads them. A revert
     /// undoes what the policy wrote, as a refused operation does on chain.
-    function validate(AgentPolicy policy, bytes32 id, PackedUserOperation calldata op) external {
+    function validate(IAgentPolicy policy, bytes32 id, PackedUserOperation calldata op) external {
         uint256 r = policy.checkUserOpPolicy(id, op);
         if (uint160(r) != 0) revert Refused();
         uint256 until = uint48(r >> 160);
@@ -45,13 +47,13 @@ contract TradeAccount {
     }
 
     /// Any call on the policy as the account, for what it no longer offers.
-    function ask(AgentPolicy policy, bytes calldata data) external returns (bool ok) {
+    function ask(IAgentPolicy policy, bytes calldata data) external returns (bool ok) {
         (ok,) = address(policy).call(data);
     }
 
     /// Whether the account would vouch for `digest` now (ERC-1271 through
     /// the policy: its yes, and the clock inside the window it names).
-    function vouches(AgentPolicy policy, bytes32 id, bytes32 digest) external view returns (bool) {
+    function vouches(IAgentPolicy policy, bytes32 id, bytes32 digest) external view returns (bool) {
         uint256 r = policy.checkSignaturePolicy(id, address(0), digest, "");
         if (uint160(r) != 0) return false;
         uint256 until = uint48(r >> 160);
@@ -94,7 +96,9 @@ contract FuzzSettlement {
 /// Beside agreement with the model, one rule is held that does not rest on
 /// the model's counters: in no period does more of the token leave than its
 /// budget, counting what the agent transferred in that period and every
-/// order charged to it that the venue filled.
+/// order charged to it that the venue filled. Since #514 the venue's token is
+/// paid to nobody, so the agent's transfers of it are refused and what
+/// leaves is the venue's fills.
 contract TradingFuzzModel is Test {
     address internal constant NONCE_ASSERT = 0xC14AbFF54D40f4DAf665391E0B7079bd53EB8279;
     address internal constant COUNTER = address(0xC0);
@@ -104,6 +108,7 @@ contract TradingFuzzModel is Test {
 
     bytes4 internal constant INCREMENT = 0xd09de08a;
     bytes4 internal constant TRANSFER = 0xa9059cbb;
+    bytes4 internal constant APPROVE = 0x095ea7b3;
 
     bytes32 internal constant ID = bytes32(bytes4(0x74726664)); // "trfd"
     uint128 internal constant MAX_VALUE = 1 ether;
@@ -124,7 +129,7 @@ contract TradingFuzzModel is Test {
     bytes32 internal constant KIND_BUY = keccak256("buy");
     bytes32 internal constant ERC20 = keccak256("erc20");
 
-    AgentPolicy internal policy;
+    IAgentPolicy internal policy;
     CowSwapDecoder internal decoder;
     FuzzSettlement internal settlement;
     TradeAccount internal account;
@@ -162,9 +167,9 @@ contract TradingFuzzModel is Test {
         CowSwapDecoder.Order order;
     }
 
-    function setUp() public {
+    function setUp() public virtual {
         vm.warp(START);
-        policy = new AgentPolicy(NONCE_ASSERT);
+        policy = deployPolicy(NONCE_ASSERT);
         settlement = new FuzzSettlement();
         decoder = new CowSwapDecoder(address(settlement));
         account = new TradeAccount();
@@ -172,26 +177,27 @@ contract TradingFuzzModel is Test {
         CowSwapDecoder.Pair[] memory pairs = new CowSwapDecoder.Pair[](1);
         pairs[0] = CowSwapDecoder.Pair({sellToken: SELL, buyToken: BUY, minBuy: MIN_BUY, perSell: 1});
         config = abi.encode(CowSwapDecoder.Config({appData: bytes32(0), maxLife: LIFE, pairs: pairs}));
+        account.install(policy, _installData(policy));
+    }
 
+    /// The mandate, for a policy: the policy's own address is on its allow-list.
+    function _installData(IAgentPolicy p) internal view returns (bytes memory) {
         address[] memory targets = new address[](4);
         bytes4[] memory selectors = new bytes4[](4);
         (targets[0], selectors[0]) = (COUNTER, INCREMENT);
         (targets[1], selectors[1]) = (COUNTER, bytes4(0));
-        (targets[2], selectors[2]) = (SELL, TRANSFER);
-        (targets[3], selectors[3]) = (address(policy), AgentPolicy.orderRegister.selector);
+        // a venue's token is paid to nobody (#514): its approval may stand on the
+        // allow-list, its transfer not, so the agent's transfers of it are refused
+        (targets[2], selectors[2]) = (SELL, APPROVE);
+        (targets[3], selectors[3]) = (address(p), AgentPolicy.orderRegister.selector);
         AgentPolicy.TokenCap[] memory tokens = new AgentPolicy.TokenCap[](1);
         tokens[0] = AgentPolicy.TokenCap(SELL, S_MAX, S_BUDGET, bytes32(0));
         AgentPolicy.TokenPayees[] memory payees = new AgentPolicy.TokenPayees[](0);
         AgentPolicy.Venue[] memory venues = new AgentPolicy.Venue[](1);
         venues[0] = AgentPolicy.Venue(address(decoder), address(decoder).codehash, keccak256(config));
-        account.install(
-            policy,
-            abi.encodePacked(
-                ID,
-                abi.encode(
-                    targets, selectors, MAX_VALUE, BUDGET, VALID_UNTIL, tokens, uint48(0), payees, PERIOD, venues
-                )
-            )
+        return abi.encodePacked(
+            ID,
+            abi.encode(targets, selectors, MAX_VALUE, BUDGET, VALID_UNTIL, tokens, uint48(0), payees, PERIOD, venues)
         );
     }
 
@@ -349,6 +355,8 @@ contract TradingFuzzModel is Test {
     /// before.
     function _modelAccepts(Leg[] memory legs, PackedUserOperation memory op, uint256 index) internal returns (bool) {
         if (op.signature.length != 6) return false;
+        // a paymaster the mandate does not name: it names none (#514)
+        if (op.paymasterAndData.length != 0) return false;
         uint256 s = index + 1;
         if (s < seen) return false;
         Tally memory t;
@@ -372,7 +380,8 @@ contract TradingFuzzModel is Test {
                 if (leg.order.validTo > index * PERIOD + PERIOD - 1) return false;
                 amount = leg.order.sellAmount;
             } else {
-                (, amount) = abi.decode(_tail(leg.data), (address, uint256));
+                // a transfer of the venue's token: not on the allow-list (#514)
+                return false;
             }
             // the token's cap is for the whole operation, its budget for the period
             if (!t.touched) {
@@ -423,13 +432,6 @@ contract TradingFuzzModel is Test {
         return true;
     }
 
-    function _tail(bytes memory data) internal pure returns (bytes memory out) {
-        out = new bytes(data.length - 4);
-        for (uint256 i; i < out.length; i++) {
-            out[i] = data[i + 4];
-        }
-    }
-
     // --- the steps ---
 
     function _moveTheClock() internal {
@@ -459,12 +461,18 @@ contract TradingFuzzModel is Test {
         PackedUserOperation memory op = _op(_execute(legs, _below(2) == 0), index);
 
         bool expected = _modelAccepts(legs, op, index);
-        bool ok;
+        assertEq(_validates(op), expected, "the policy and the model decide an operation differently");
+    }
+
+    /// Whether the policy takes `op` now; a differential below asks a second policy too.
+    function _validates(PackedUserOperation memory op) internal virtual returns (bool ok) {
         try account.validate(policy, ID, op) {
             ok = true;
         } catch {}
-        assertEq(ok, expected, "the policy and the model decide an operation differently");
     }
+
+    /// After each step; a differential below compares a second policy there.
+    function _afterStep() internal virtual {}
 
     /// The venue fills an order while the account vouches for it, or the
     /// account asks for one back and gets nothing: an order's charge stays
@@ -517,6 +525,7 @@ contract TradingFuzzModel is Test {
             assertEq(periodSeen, seen, "the period seen");
             assertLe(native, BUDGET);
             assertLe(s.spent, S_BUDGET);
+            _afterStep();
         }
         // every period an operation ever named: what left in it is within the budget
         uint256 first = START / PERIOD;
@@ -534,11 +543,84 @@ contract TradingFuzzModel is Test {
         for (uint256 n; n < 40; n++) {
             _moveTheClock();
             _operation();
+            _afterStep();
         }
         uint256 first = START / PERIOD;
         uint256 last = block.timestamp / PERIOD + 1;
         for (uint256 p = first; p <= last; p++) {
             assertLe(transferred[p] + transferred[p + 1], 2 * uint256(S_BUDGET));
         }
+    }
+}
+
+/// The records by DELEGATECALL (#251, the third step of the division): the
+/// trading model above, run on the policy of the source, which registers an
+/// order in `PolicyRecords` by DELEGATECALL in validation, and on the policy
+/// as commit `8a611f58662767b34697f1e6ab0829e7a34f6e84` (#534) built it,
+/// which did it in its own code, with that commit's `PolicyInstall` and
+/// `PolicyViews` (`test/vectors`). Both get the same mandate and every
+/// operation, the second with its own address where the first's is: they
+/// decide alike, and after every step their native and token counts, their
+/// period and, for every order registered, the record and the account's
+/// ERC-1271 answer are the same.
+contract TradingFuzzRecords is TradingFuzzModel {
+    IAgentPolicy internal before;
+
+    function setUp() public override {
+        super.setUp();
+        before = deployPolicyBeforeRecords(NONCE_ASSERT);
+        (bool hasRecords,) = address(before).staticcall(abi.encodeWithSignature("RECORDS()"));
+        assertFalse(hasRecords, "the vector is not the build before the records were divided out");
+        account.install(before, _installData(before));
+    }
+
+    function _validates(PackedUserOperation memory op) internal override returns (bool ok) {
+        ok = super._validates(op);
+        bytes memory mine = op.callData;
+        op.callData = swapped(mine, address(policy), address(before));
+        bool theirsOk;
+        try account.validate(before, ID, op) {
+            theirsOk = true;
+        } catch {}
+        op.callData = mine;
+        assertEq(ok, theirsOk, "the policy and the build before the records part decide otherwise");
+    }
+
+    /// The two policies' counts, period and records, and the account's
+    /// ERC-1271 answer for every order: the same. The memory each comparison
+    /// takes is let go after it, as in `PolicyFuzzEveryView`.
+    function _afterStep() internal view override {
+        uint256 free;
+        assembly {
+            free := mload(0x40)
+        }
+        address a = address(account);
+        bytes[4] memory asks = [
+            abi.encodeCall(IAgentPolicy.configs, (a, ID)),
+            abi.encodeCall(IAgentPolicy.period, (a, ID)),
+            abi.encodeCall(IAgentPolicy.tokenLimit, (a, ID, SELL)),
+            abi.encodeCall(IAgentPolicy.tokenTotal, (a, ID, SELL))
+        ];
+        for (uint256 i; i < asks.length; i++) {
+            _same(asks[i]);
+        }
+        for (uint256 i; i < orders.length; i++) {
+            _same(abi.encodeCall(IAgentPolicy.x402Pending, (a, ID, orders[i].digest)));
+            assertEq(
+                account.vouches(policy, ID, orders[i].digest),
+                account.vouches(before, ID, orders[i].digest),
+                "the account vouches otherwise"
+            );
+        }
+        assembly {
+            mstore(0x40, free)
+        }
+    }
+
+    function _same(bytes memory ask) internal view {
+        (bool ok, bytes memory mine) = address(policy).staticcall(ask);
+        (bool theirsOk, bytes memory theirs) = address(before).staticcall(ask);
+        assertTrue(ok && theirsOk, "a view did not answer");
+        assertEq(mine, theirs, string.concat("a view answers otherwise: ", vm.toString(ask)));
     }
 }

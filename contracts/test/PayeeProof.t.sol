@@ -2,6 +2,8 @@
 pragma solidity ^0.8.38;
 
 import {AgentPolicy} from "../src/AgentPolicy.sol";
+import {deployPolicy} from "./PolicyParts.sol";
+import {IAgentPolicy} from "../src/policy/IAgentPolicy.sol";
 import {Kernel} from "kernel/src/Kernel.sol";
 import {PackedUserOperation} from "kernel/src/interfaces/PackedUserOperation.sol";
 import {ExecLib} from "kernel/src/utils/ExecLib.sol";
@@ -23,10 +25,11 @@ import {Acct, Recorder} from "./BudgetProof.t.sol";
 /// What the two proofs show. `check_payee_highBits` proves, for every amount
 /// and every value of the 96 bits above the address, that the listed payee's
 /// address with any of those bits set is refused. `check_payee_listed` passes,
-/// but over refused paths only: with the recipient symbolic, the prover
+/// but under Kontrol over refused paths only: with the recipient symbolic, it
 /// reaches no accepted transfer (`PayeeWitness.t.sol` shows it), so it catches
 /// a payee list that is not consulted at all and no more. That a transfer to
-/// another address is refused, and to the payee accepted, rests on the tests
+/// another address is refused, and to the payee accepted, rests on Halmos,
+/// which does reach one (`scripts/halmos.py`), and on the tests
 /// (`PayeeProofSamples.t.sol`, `test_payees_*`, `PayeeProbes.t.sol`).
 ///
 /// SCOPE. One payee is listed and the call is a single `transfer`. The
@@ -35,12 +38,12 @@ import {Acct, Recorder} from "./BudgetProof.t.sol";
 /// Safe's inner calls and a batch's legs, which reach `_chargeToken` the same
 /// way; those paths are held by the tests (`test_payees_*` in
 /// `AgentPermission.t.sol`, `PayeeProbes.t.sol`), not here. An x402
-/// authorization's recipient is checked elsewhere (`_registerX402`) and is
+/// authorization's recipient is checked elsewhere (`PolicyRecords.registerX402`) and is
 /// not proven here. Native value has no payee list.
 contract PayeeProof {
     Vm internal constant vm = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
 
-    AgentPolicy internal policy;
+    IAgentPolicy internal policy;
     Acct internal acct;
     address internal token;
 
@@ -57,7 +60,7 @@ contract PayeeProof {
     uint48 internal constant UNTIL = type(uint48).max;
 
     function setUp() public {
-        policy = new AgentPolicy(NONCE_ASSERT);
+        policy = deployPolicy(NONCE_ASSERT);
         acct = new Acct();
         token = address(new Recorder());
         // One mandate: transfers of one token, with a cap, a budget and a
@@ -105,9 +108,10 @@ contract PayeeProof {
     // --- the proof ---
 
     /// A transfer to any recipient word, of any amount: accepted only when
-    /// the word is the listed payee's address and nothing more. The prover
-    /// reaches no accepted transfer here (`PayeeWitness.t.sol`): this proof
-    /// catches a list that is not consulted, not a wrong lookup.
+    /// the word is the listed payee's address and nothing more. Kontrol
+    /// reaches no accepted transfer here (`PayeeWitness.t.sol`): under it this
+    /// proof catches a list that is not consulted, not a wrong lookup. Halmos
+    /// reaches one, and catches both (`scripts/halmos.py`).
     function check_payee_listed(uint256 to, uint256 amount) public {
         uint256 r = _validate(_transferOp(to, amount));
         if (r != 1) assert(to == uint256(uint160(PAYEE)));

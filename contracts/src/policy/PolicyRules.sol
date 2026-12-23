@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.38;
 
-import {PolicyStorage, TokenLimit, VenuePin} from "./PolicyStorage.sol";
+import {Pending, PolicyStorage, TokenLimit, TokenWindow, VenuePin} from "./PolicyStorage.sol";
 
 // What the policy's validation and its install both apply (issue #251):
 // selectors, Permit2's address, and the rules below, compiled into both.
@@ -40,6 +40,11 @@ bytes4 constant X402_AUTHORIZE = 0x4993d616;
 bytes4 constant X402_RECLAIM = 0xf3ea183e;
 // `orderRegister(address,bytes,bytes)` of `AgentPolicy`
 bytes4 constant ORDER_REGISTER = 0x27ddae76;
+// EIP-3009 `TransferWithAuthorization(address from,address to,uint256 value,
+// uint256 validAfter,uint256 validBefore,bytes32 nonce)` (== USDC's): the type
+// hash of an x402 authorization's digest, which `PolicyRecords` computes and
+// `AgentPolicy` names as `TRANSFER_WITH_AUTHORIZATION_TYPEHASH`
+bytes32 constant TRANSFER_WITH_AUTHORIZATION = 0x7c7c6cdb67a18743f49ec6fa9b35f50d52ed05cbed4cc592e13b44501c1a2267;
 // `Safe.execTransaction(...)` and `MultiSendCallOnly.multiSend(bytes)`: never
 // a plain call (`AgentPolicy.SAFE_EXEC_TRANSACTION` and `MULTI_SEND`)
 bytes4 constant SAFE_EXEC_TRANSACTION = 0x6a761202;
@@ -51,12 +56,13 @@ bytes4 constant MULTI_SEND = 0x8d80ff0a;
 bytes4 constant MODULE_ON_INSTALL = 0x6d61fe70;
 bytes4 constant MODULE_ON_UNINSTALL = 0x8a91b0e3;
 
-/// @title PolicyRules - the keys and rules the policy's validation and its install share
-/// @notice Internal functions only, compiled into `AgentPolicy` and
-/// `PolicyInstall` alike, so that both read a mandate the same way.
-/// `msg.sender` is the account in both: Kernel calls the policy from the
-/// account, and the install runs by DELEGATECALL. `address(this)` is the
-/// policy in both.
+/// @title PolicyRules - the keys and rules the policy's validation, its install, its views and its records share
+/// @notice Internal functions only, compiled into `AgentPolicy`,
+/// `PolicyInstall`, `PolicyViews` and `PolicyRecords` alike, so that each
+/// reads a mandate the same way, at the same slots. `msg.sender` is the
+/// account in validation, install and the records: Kernel calls the policy
+/// from the account, and the parts run by DELEGATECALL. `address(this)` is
+/// the policy in all four.
 library PolicyRules {
     /// @dev One installation of a permission: the id and its epoch, which
     /// moves on at uninstall so that nothing of an earlier installation is
@@ -93,6 +99,25 @@ library PolicyRules {
     /// @return The `TokenLimit`; `set` is false if the token has none.
     function token(address account, bytes32 m, address token_) internal view returns (TokenLimit storage) {
         return PolicyStorage.store().tokens[keccak256(abi.encode(m, token_))][account];
+    }
+
+    /// @dev What a mandate keeps beside a token's limit, or an id's: its
+    /// window marker and its total (`TokenWindow`).
+    /// @param account The account.
+    /// @param m The mandate key.
+    /// @param token_ The token, or an id's `idAsset`.
+    /// @return The `TokenWindow`.
+    function window(address account, bytes32 m, address token_) internal view returns (TokenWindow storage) {
+        return PolicyStorage.store().tokenPeriod[keccak256(abi.encode(m, token_))][account];
+    }
+
+    /// @dev The account's registration of a digest under a mandate.
+    /// @param account The account.
+    /// @param m The mandate key.
+    /// @param digest An x402 authorization's or an order's digest.
+    /// @return The `Pending`; a zero `value` if the digest is not registered.
+    function pending(address account, bytes32 m, bytes32 digest) internal view returns (Pending storage) {
+        return PolicyStorage.store().x402[keccak256(abi.encode(m, digest))][account];
     }
 
     /// @dev A venue decoder of a mandate as an order's record names it: the

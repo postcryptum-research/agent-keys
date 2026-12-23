@@ -264,6 +264,15 @@ sol! {
             returns (uint128 limit, uint128 spent);
     }
 
+    /// The gas terms of a mandate (#514): the most an operation may offer per
+    /// gas. A policy from before them reverts.
+    #[sol(rpc)]
+    interface IAgentPolicyGas {
+        function maxFeePerGas(address account, bytes32 id) external view returns (uint64);
+        struct PaymasterPin { address token; uint88 price; bool named; }
+        function paymaster(address account, bytes32 id, address paymaster) external view returns (PaymasterPin memory);
+    }
+
     /// AgentPolicy's x402 entry points.
     interface IAgentPolicyX402 {
         function x402Authorize(

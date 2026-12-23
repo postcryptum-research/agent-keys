@@ -4,6 +4,8 @@ pragma solidity ^0.8.38;
 import {Test} from "forge-std/Test.sol";
 
 import {AgentPolicy} from "../src/AgentPolicy.sol";
+import {deployPolicy} from "./PolicyParts.sol";
+import {IAgentPolicy} from "../src/policy/IAgentPolicy.sol";
 import {IShapeJudge, SHAPE_BATCH, SHAPE_WALLET} from "../src/judges/IShapeJudge.sol";
 import {SafeShapes} from "../src/judges/SafeShapes.sol";
 import {SafeNonceAssert} from "../src/SafeNonceAssert.sol";
@@ -84,13 +86,13 @@ contract JudgeRulesTest is Test {
     bytes4 internal constant INCREMENT = 0xd09de08a;
     uint48 internal constant UNTIL = 30 days;
 
-    AgentPolicy internal policy;
+    IAgentPolicy internal policy;
     SafeNonceAssert internal nonceAssert;
     JudgingAccount internal account;
 
     function setUp() public {
         nonceAssert = new SafeNonceAssert();
-        policy = new AgentPolicy(address(nonceAssert));
+        policy = deployPolicy(address(nonceAssert));
         account = new JudgingAccount();
     }
 

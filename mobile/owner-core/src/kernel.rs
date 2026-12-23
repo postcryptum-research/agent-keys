@@ -144,6 +144,14 @@ pub fn root_nonce_key() -> U192 {
     U192::ZERO
 }
 
+/// `AgentPolicy.idAsset(token, id)`: the key an ERC-6909 id's limit is kept
+/// under, in the place of a token's address, and its payee list too (#514):
+/// the low 160 bits of `keccak256(abi.encode(keccak256("agent-keys.AgentPolicy.idAsset"), token, id))`.
+pub fn id_asset(token: Address, id: U256) -> Address {
+    let tag = alloy_primitives::keccak256("agent-keys.AgentPolicy.idAsset");
+    Address::from_word(alloy_primitives::keccak256((tag, token, id).abi_encode()))
+}
+
 /// `abi.encode(bytes32 x, bytes32 y)` — what both P256 modules expect on install.
 pub fn encode_pubkey(pk: &PublicKey) -> Bytes {
     (B256::from(pk.x), B256::from(pk.y)).abi_encode().into()
@@ -160,7 +168,8 @@ pub struct PolicyParams {
     pub valid_after: u64,
     /// `(token, payees)`: the only addresses that token's transfers,
     /// allowances and x402 payments may name. Empty: no token is bound, and
-    /// the mandate is encoded as it was before payee lists existed.
+    /// the mandate is encoded as it was before payee lists existed. An
+    /// ERC-6909 id's list names it by its `id_asset` (#514).
     pub payees: Vec<(Address, Vec<Address>)>,
 }
 
@@ -436,6 +445,46 @@ impl Totals {
     }
 }
 
+/// The gas terms of a mandate (#514): the most an operation may offer per
+/// gas, its `maxFeePerGas`, in wei, never 0 (a mandate without a ceiling is
+/// encoded in the shorter forms); and the paymasters it accepts, each
+/// `(paymaster, token, price)`: a sponsor with no token and price 0, or one
+/// that bills a limited token at most `price` of its smallest units per
+/// native coin (10^18 wei) of gas. With any, the twenty-three-word form.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Gas {
+    pub max_fee_per_gas: u64,
+    pub paymasters: Vec<(Address, Address, u128)>,
+}
+
+/// The same with the gas terms (#514): the twenty-two-word form, the
+/// twenty-one (the face, the predecessor and the totals possibly none), then
+/// `uint64 maxFeePerGas`. Without gas terms, the bytes of
+/// `permission_data_totaled`.
+#[allow(clippy::too_many_arguments)]
+pub fn permission_data_gassed(
+    policy: Address,
+    params: &PolicyParams,
+    trading: &Trading,
+    shapes: &[(Address, B256)],
+    face: Option<(Address, u8)>,
+    carry: Option<&Carry>,
+    totals: &Totals,
+    gas: Option<&Gas>,
+    signer: Address,
+    agent_key: &PublicKey,
+) -> Bytes {
+    match gas {
+        None => permission_data_totaled(policy, params, trading, shapes, face, carry, totals, signer, agent_key),
+        Some(gas) => permission_entries(
+            policy,
+            long_form(&twelve_form(params, trading, shapes), face, carry, totals, Some(gas)),
+            signer,
+            agent_key,
+        ),
+    }
+}
+
 /// The same with totals (#470): the twenty-one-word form, the eighteen (the
 /// face and the predecessor possibly none, their words zero), then `uint128
 /// native, TokenTotal[] tokens, IdTotal[] ids`. Without a total, the bytes
@@ -468,19 +517,49 @@ pub fn permission_data_totaled(
 /// tails, then the lists'. The review builds it again from what it read, to
 /// accept the canonical encoding only.
 pub(crate) fn totals_form(twelve: &[u8], face: Option<(Address, u8)>, carry: Option<&Carry>, totals: &Totals) -> Vec<u8> {
+    long_form(twelve, face, carry, totals, None)
+}
+
+/// The twenty-one-word form, or with `gas` the twenty-two-word form (#514),
+/// and with paymasters in it the twenty-three-word one: the gas words after
+/// the twenty-one head words, the lists' tails after the twelve's as before,
+/// the paymasters' after the totals'. The review builds it again from what
+/// it read.
+pub fn long_form(twelve: &[u8], face: Option<(Address, u8)>, carry: Option<&Carry>, totals: &Totals, gas: Option<&Gas>) -> Vec<u8> {
     let tokens: Vec<_> = totals.tokens.iter().map(|&(token, total)| (token, U256::from(total))).collect();
     let ids: Vec<_> = totals.ids.iter().map(|&(token, id, total)| (token, id, U256::from(total))).collect();
-    // two offsets, then the two lists: each offset counted from `lists`' own start
-    let lists = (tokens, ids).abi_encode_params();
-    // the lists' tails come after the twenty-one head words and the twelve's
-    // tails, at `twelve.len() + 9 * 32`, where `lists` has them at 64
-    let shift = U256::from(twelve.len().checked_add(9 * 32 - 64).expect("an encoding in memory"));
+    let paymasters: Vec<_> = gas.map_or(&[][..], |g| &g.paymasters[..]).iter().map(|&(pm, token, price)| (pm, token, U256::from(price))).collect();
+    let named = !paymasters.is_empty();
+    // the offsets, then the lists: each offset counted from `lists`' own start
+    let lists = if named { (tokens, ids, paymasters).abi_encode_params() } else { (tokens, ids).abi_encode_params() };
+    let lists_head: usize = if named { 96 } else { 64 };
+    // the head words after the twelve: nine for the twenty-one-word form, one more with the
+    // ceiling, and one more with the paymasters
+    let extra: usize = match (gas.is_some(), named) {
+        (false, _) => 9,
+        (true, false) => 10,
+        (true, true) => 11,
+    };
+    // the lists' tails come after the head words and the twelve's tails, at
+    // `twelve.len() + extra * 32`, where `lists` has them after its offsets
+    let shift = extra
+        .checked_mul(32)
+        .and_then(|words| words.checked_sub(lists_head))
+        .and_then(|after| twelve.len().checked_add(after))
+        .expect("an encoding in memory");
+    let shift = U256::from(shift);
     let offset = |word: &[u8]| B256::from(U256::from_be_slice(word).checked_add(shift).expect("an offset within the encoding"));
     let mut words = face_words(face).to_vec();
     words.extend(carry_words(carry));
     words.extend([B256::from(U256::from(totals.native)), offset(&lists[..32]), offset(&lists[32..64])]);
+    if let Some(gas) = gas {
+        words.push(B256::from(U256::from(gas.max_fee_per_gas)));
+        if named {
+            words.push(offset(&lists[64..96]));
+        }
+    }
     let mut out = with_words(twelve, &words);
-    out.extend_from_slice(&lists[64..]);
+    out.extend_from_slice(&lists[lists_head..]);
     out
 }
 

@@ -4,6 +4,9 @@ pragma solidity ^0.8.38;
 import {Test} from "forge-std/Test.sol";
 
 import {AgentPolicy} from "../src/AgentPolicy.sol";
+import {deployPolicy} from "./PolicyParts.sol";
+import {IAgentPolicy} from "../src/policy/IAgentPolicy.sol";
+import {PayeesFor} from "./PayeesFor.sol";
 import {SafeNonceAssert} from "../src/SafeNonceAssert.sol";
 import {TokenLimit} from "../src/policy/PolicyStorage.sol";
 import {FuzzAccount} from "./PolicyFuzz.t.sol";
@@ -101,14 +104,14 @@ contract CarryOverTest is Test {
     bytes4 internal constant ERC20_TRANSFER = 0xa9059cbb;
     bytes4 internal constant ERC6909_TRANSFER = 0x095bcdb6;
 
-    AgentPolicy internal first;
-    AgentPolicy internal second;
+    IAgentPolicy internal first;
+    IAgentPolicy internal second;
     FuzzAccount internal account;
 
     function setUp() public {
         SafeNonceAssert nonceAssert = new SafeNonceAssert();
-        first = new AgentPolicy(address(nonceAssert));
-        second = new AgentPolicy(address(nonceAssert));
+        first = deployPolicy(address(nonceAssert));
+        second = deployPolicy(address(nonceAssert));
         account = new FuzzAccount();
     }
 
@@ -174,8 +177,16 @@ contract CarryOverTest is Test {
         (m.maxValuePerOp, m.budget, m.validUntil, m.period) = (CAP, budget, UNTIL, period);
         m.tokens = new AgentPolicy.TokenCap[](1);
         m.tokens[0] = AgentPolicy.TokenCap(TOKEN, TOKEN_CAP, TOKEN_BUDGET, bytes32(0));
+        // the agent transfers the token: it is paid to a list (#514)
+        m.payees = new AgentPolicy.TokenPayees[](2);
+        m.payees[0].token = TOKEN;
+        m.payees[0].payees = new address[](1);
+        m.payees[0].payees[0] = PAYEE;
         m.ids = new AgentPolicy.IdCap[](1);
         m.ids[0] = AgentPolicy.IdCap(IDS, ID, ID_CAP, ID_BUDGET);
+        // and so is the id (#514), under its `idAsset`
+        m.payees[1].token = PayeesFor.idAsset(IDS, ID);
+        m.payees[1].payees = m.payees[0].payees;
     }
 
     /// `abi.encode` of a struct is an offset word and then its parameters
@@ -230,11 +241,11 @@ contract CarryOverTest is Test {
         return _as18(m);
     }
 
-    function _install(AgentPolicy p, bytes32 id, bytes memory params) internal {
+    function _install(IAgentPolicy p, bytes32 id, bytes memory params) internal {
         account.install(p, abi.encodePacked(id, params));
     }
 
-    function _installs(AgentPolicy p, bytes32 id, bytes memory params) internal returns (bool ok) {
+    function _installs(IAgentPolicy p, bytes32 id, bytes memory params) internal returns (bool ok) {
         try account.install(p, abi.encodePacked(id, params)) {
             ok = true;
         } catch {}
@@ -265,7 +276,7 @@ contract CarryOverTest is Test {
         return _op(period, IDS, 0, abi.encodeWithSelector(ERC6909_TRANSFER, PAYEE, ID, amount));
     }
 
-    function _accepts(FuzzAccount a, AgentPolicy p, bytes32 id, PackedUserOperation memory op) internal returns (bool ok) {
+    function _accepts(FuzzAccount a, IAgentPolicy p, bytes32 id, PackedUserOperation memory op) internal returns (bool ok) {
         try a.validate(p, id, op) {
             ok = true;
         } catch {}
@@ -281,7 +292,7 @@ contract CarryOverTest is Test {
         account.uninstall(first, OLD);
     }
 
-    function _spent(AgentPolicy p, bytes32 id) internal view returns (uint128 native, uint128 tokens, uint128 ids) {
+    function _spent(IAgentPolicy p, bytes32 id) internal view returns (uint128 native, uint128 tokens, uint128 ids) {
         (,,,, native,) = p.configs(address(account), id);
         tokens = p.tokenLimit(address(account), id, TOKEN).spent;
         ids = p.tokenLimit(address(account), id, p.idAsset(IDS, ID)).spent;

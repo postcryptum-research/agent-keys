@@ -274,7 +274,7 @@ No run of this build is recorded here yet.
 
 ## The policy of 2026-12-18 (version 0.4.14, core 0.3.15)
 
-The build knows the current `AgentPolicy`, deployed on 2026-12-18 on Base
+The build knows the `AgentPolicy` deployed on 2026-12-18 on Base
 Sepolia, Sepolia and Arc testnet at
 `0x1fCc37F0227046d939cccb04D7Fb89C1774603B4`
 ([`docs/DEPLOYMENTS.md`](../../docs/DEPLOYMENTS.md)), with everything the
@@ -374,6 +374,62 @@ before it showed their addresses and raw units. Each venue's decoder is
 named after its venue: on chain 97 the swap decoder is the "PancakeSwap
 swap decoder", which the build before it called Uniswap's; on the other
 chains every decoder keeps its name.
+
+No run of this build is recorded here yet.
+
+## A token id paid to a list or to nobody (version 0.4.20, core 0.3.22)
+
+An ERC-6909 id is paid to a list of addresses or to nobody, as a token is
+(#514). The core shows an id's payee list, named by the id's `idAsset` in
+the install data, as "only to" rows, and refuses an id without one beside
+its contract's `transfer` or `transferFrom` on the allow-list: the agent
+would pick who receives it. An id with `approve` alone reads "none — paid
+to nobody". A list for an id goes only to a policy module the build knows
+to take one, which the instance of 2026-12-22 is the first deployed to be.
+An earlier build showed every id contract with a bold "Token id payee:
+anyone" row. The same build shows a mandate's ceiling on the price per
+gas, `maxFeePerGas`, in gwei and in wei, or "no ceiling", and refuses a
+ceiling for a policy module it does not know to hold one (#514). And each
+paymaster the mandate names: a sponsor that bills nothing, or one that
+bills a limited token at the mandate's price per native coin, or "none:
+the account pays its own gas"; it refuses what the policy refuses at
+install, and paymasters for a module not known to take them.
+
+No run of this build is recorded here yet.
+
+## The policy's records part named (version 0.4.21, core 0.3.23)
+
+The core names the policy's third fixed part, `policyRecords` in a
+deployments file, "AgentPolicy records code", and a superseded one as
+"AgentPolicy records code v<n> (superseded)", as it names `policyInstall`
+and `policyViews` (#251): the policy runs it by DELEGATECALL, for the
+registration of an x402 authorization or an order and for an x402
+reclaim, so it is never a module the review reads, and an account
+installs the policy alone. What the review shows of a mandate does not
+change: the install data, and the policy's interface at its address, are
+the same. The test networks' files name the records code since the
+redeploy of 2026-12-22.
+
+No run of this build is recorded here yet.
+
+## The policy of 2026-12-22 (version 0.4.22, core 0.3.24)
+
+The build knows the current `AgentPolicy`, deployed on 2026-12-22 on the
+five test networks at `0x7F6a41092352164d66F0be0D0a5Da7e8df56CD17`
+([`docs/DEPLOYMENTS.md`](../../docs/DEPLOYMENTS.md)), with everything the build before it knew.
+
+- The policy takes what the review has shown since core 0.3.22:
+  a payee list for an ERC-6909 id, a ceiling on the price per gas and the
+  paymasters a mandate names (#514). Until now only the local test chain's
+  policy did, so this is the first build that shows such a mandate on a
+  test network.
+- Its three parts are named, each at one address on every network, and none
+  is ever a module the review reads.
+- The instance of 2026-12-18 that it replaced is named as superseded. No new
+  mandate is read on it, and a rotation off it to the current one carries
+  its counts, held to its code hash, as off those of 2026-12-17 and
+  2026-12-03.
+- On Sepolia, Circle's Gateway decoder is read from the build's facts.
 
 No run of this build is recorded here yet.
 

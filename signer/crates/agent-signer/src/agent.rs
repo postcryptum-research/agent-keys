@@ -299,6 +299,35 @@ pub struct PolicyConfig {
     /// `AgentPolicy` that takes it.
     #[serde(default)]
     pub native_face: Option<NativeFaceEntry>,
+    /// wei per gas, decimal string: the most an operation of the agent's may
+    /// offer per gas, its `maxFeePerGas` (#514). On a policy that takes it
+    /// every new mandate has one: absent, `permission add` and `rotate`
+    /// propose one from the chain's fees, and an account created with its
+    /// first mandate needs it stated, its address following from the mandate.
+    #[serde(default)]
+    pub max_fee_per_gas: Option<String>,
+    /// The paymasters the mandate accepts (#514): an operation of the
+    /// agent's through any other is refused. A sponsor names no token; one
+    /// that bills the account a token names the token, one of `tokens`, and
+    /// its price: the most of the token, in its smallest units, it may bill
+    /// for one native coin of gas. At most four. Needs a policy that takes
+    /// the gas price ceiling.
+    #[serde(default)]
+    pub paymasters: Vec<PaymasterEntry>,
+}
+
+/// A paymaster a mandate accepts (#514).
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PaymasterEntry {
+    pub paymaster: Address,
+    /// The token it bills the account in; absent for a sponsor.
+    #[serde(default)]
+    pub token: Option<Address>,
+    /// The token's smallest units per native coin (10^18 wei) of gas,
+    /// decimal string; with `token` only.
+    #[serde(default)]
+    pub price: Option<String>,
 }
 
 /// The native token's ERC-20 face: the token and its decimals.
@@ -309,8 +338,8 @@ pub struct NativeFaceEntry {
     pub decimals: u8,
 }
 
-/// A limit for one id of an ERC-6909 contract. An id has no payee list and
-/// no x402: the agent picks who receives it.
+/// A limit for one id of an ERC-6909 contract, and who it may be paid to, as
+/// a token's (#514). No x402.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TokenIdEntry {
@@ -326,6 +355,13 @@ pub struct TokenIdEntry {
     /// (#470), as `policy.total` is the native one's
     #[serde(default)]
     pub total: Option<String>,
+    /// Who the id may go to, as a token's `payees` (#514): a list of the
+    /// only addresses its `transfer` and `transferFrom` may pay and its
+    /// `approve` name, or `"none"`, paid to nobody, with neither transfer
+    /// of the contract on the allow-list. Without the field the config
+    /// loads, and no mandate is installed or rotated to from it.
+    #[serde(default)]
+    pub payees: Option<Payees>,
 }
 
 /// A trading venue of the mandate: its decoder contract and the terms the
@@ -771,7 +807,65 @@ impl AgentConfig {
         cfg.totals()?;
         cfg.pre_verification_factor()?;
         cfg.bundler_fee_floor()?;
+        cfg.max_fee_per_gas()?;
+        cfg.paymasters()?;
         Ok(cfg)
+    }
+
+    /// `policy.paymasters` (#514) as the policy takes them, `(paymaster,
+    /// token or zero, price)`, checked as it checks them at install: four at
+    /// most, each once, not the zero address or the account; a token with a
+    /// price, or neither; the token one of `tokens`, and where it has a
+    /// payee list, the paymaster on it, its bill being a payment to it.
+    pub fn paymasters(&self) -> Result<Vec<(Address, Address, u128)>> {
+        let p = &self.policy;
+        if p.paymasters.len() > 4 {
+            anyhow::bail!("policy.paymasters names {}: four at most", p.paymasters.len());
+        }
+        let mut out = Vec::with_capacity(p.paymasters.len());
+        for (i, e) in p.paymasters.iter().enumerate() {
+            let pm = e.paymaster;
+            if pm.is_zero() || Some(pm) == self.account || p.paymasters[..i].iter().any(|o| o.paymaster == pm) {
+                anyhow::bail!("policy.paymasters: {pm} is the zero address, the account, or named twice");
+            }
+            let (token, price) = match (e.token, &e.price) {
+                (None, None) => (Address::ZERO, 0u128),
+                (Some(token), Some(price)) => {
+                    let price: u128 = price.parse().with_context(|| format!("policy.paymasters: the price of {pm}: {price}"))?;
+                    if price == 0 || price >= 1 << 88 {
+                        anyhow::bail!("policy.paymasters: the price of {pm} is {price}: from 1 to 2^88 - 1 of the token's smallest units per native coin");
+                    }
+                    let Some(entry) = p.tokens.iter().find(|t| t.token == token) else {
+                        anyhow::bail!("policy.paymasters: {pm} bills {token}, which `tokens` does not limit: its bill is charged to that token's limits");
+                    };
+                    if let Some(Payees::Only(list)) = &entry.payees {
+                        if !list.contains(&pm) {
+                            anyhow::bail!(
+                                "policy.paymasters: {pm} bills {token}, whose payee list does not name it: its bill is a payment to it, so \
+                                 the list names it, or the token is paid to nobody (\"none\")"
+                            );
+                        }
+                    }
+                    (token, price)
+                }
+                _ => anyhow::bail!("policy.paymasters: {pm} has a token without a price, or a price without a token; a sponsor has neither"),
+            };
+            out.push((pm, token, price));
+        }
+        Ok(out)
+    }
+
+    /// `policy.maxFeePerGas` (#514), where the config states it: a whole
+    /// number of wei per gas from 1 to 2^64 - 1, as the policy holds it.
+    pub fn max_fee_per_gas(&self) -> Result<Option<u64>> {
+        let Some(text) = &self.policy.max_fee_per_gas else { return Ok(None) };
+        match text.parse::<u64>() {
+            Ok(fee) if fee != 0 => Ok(Some(fee)),
+            _ => anyhow::bail!(
+                "policy.maxFeePerGas is {text:?}: a whole number of wei per gas from 1 to {} (docs/AGENT_CONFIG.md)",
+                u64::MAX
+            ),
+        }
     }
 
     /// A token or a venue listed twice is refused here. The phone's review
@@ -1054,20 +1148,31 @@ impl AgentConfig {
         })
     }
 
-    /// The tokens bound to a payee list, as the policy takes them.
+    /// The tokens bound to a payee list, as the policy takes them; then the
+    /// ids, each under its `id_asset` (#514).
     pub fn payees(&self) -> Result<Vec<(Address, Vec<Address>)>> {
-        let mut lists = Vec::new();
-        for t in &self.policy.tokens {
-            let Some(Payees::Only(list)) = &t.payees else { continue };
+        let check = |what: String, list: &Vec<Address>| -> Result<()> {
             if list.is_empty() {
-                anyhow::bail!("tokens: the payee list of {} is empty; name the payees, or write \"payees\": \"none\" for a token paid to nobody", t.token);
+                anyhow::bail!("{what}: its payee list is empty; name the payees, or write \"payees\": \"none\" for one paid to nobody");
             }
             for (i, payee) in list.iter().enumerate() {
                 if payee.is_zero() || list[..i].contains(payee) {
-                    anyhow::bail!("tokens: the payee list of {} has the zero address or {payee} twice", t.token);
+                    anyhow::bail!("{what}: its payee list has the zero address or {payee} twice");
                 }
             }
+            Ok(())
+        };
+        let mut lists = Vec::new();
+        for t in &self.policy.tokens {
+            let Some(Payees::Only(list)) = &t.payees else { continue };
+            check(format!("tokens: {}", t.token), list)?;
             lists.push((t.token, list.clone()));
+        }
+        for t in &self.policy.token_ids {
+            let Some(Payees::Only(list)) = &t.payees else { continue };
+            check(format!("tokenIds: {} id {}", t.token, t.id), list)?;
+            let id: U256 = t.id.parse().with_context(|| format!("tokenIds.id: {}", t.id))?;
+            lists.push((owner_core::kernel::id_asset(t.token, id), list.clone()));
         }
         Ok(lists)
     }
@@ -1118,6 +1223,31 @@ impl AgentConfig {
                      not read as \"none\". {}",
                     t.token,
                     payee_forms(t.token)
+                ),
+            }
+        }
+        // The same for an id (#514): a list, or "none" with neither of ERC-6909's
+        // `transfer` and `transferFrom` of its contract on the allow-list
+        const ID_TRANSFERS: [&str; 2] = ["095bcdb6", "fe99049a"];
+        for t in &self.policy.token_ids {
+            let what = format!("{} id {}", t.token, t.id);
+            match &t.payees {
+                Some(Payees::Only(_)) => {}
+                Some(Payees::Word(PayeeWord::None)) => {
+                    if let Some(a) = self.policy.allow.iter().find(|a| {
+                        a.target == t.token && ID_TRANSFERS.contains(&a.selector.trim_start_matches("0x").to_lowercase().as_str())
+                    }) {
+                        anyhow::bail!(
+                            "tokenIds: {what} is paid to nobody (\"payees\": \"none\"), and `allow` lists {} on its contract, a transfer \
+                             whose receiver the agent would name; remove the entry, or give the id a payee list (\"payees\": [\"<address>\", …])",
+                            a.selector
+                        );
+                    }
+                }
+                Some(Payees::Word(PayeeWord::Anyone)) | None => anyhow::bail!(
+                    "tokenIds: {what} does not say who it may be paid to: an id is paid to a list or to nobody, as a token is (#514). Give \
+                     it \"payees\": [\"<address>\", …], the only addresses its transfer and transferFrom may pay and its approve name, or \
+                     \"payees\": \"none\", with neither transfer of its contract on the allow-list"
                 ),
             }
         }
@@ -1692,12 +1822,19 @@ mod payee_tests {
             v["policy"]["tokenIds"] = ids;
             serde_json::from_value(v).unwrap()
         };
-        let seven = serde_json::json!([{"token": pool, "id": "7", "maxPerOp": "5", "budget": "8"}, {"token": pool, "id": "0x10", "maxPerOp": "1", "budget": "2"}]);
+        let payee = "0x000000000000000000000000000000000000bEEF";
+        let seven = serde_json::json!([
+            {"token": pool, "id": "7", "maxPerOp": "5", "budget": "8", "payees": [payee]},
+            {"token": pool, "id": "0x10", "maxPerOp": "1", "budget": "2", "payees": [payee]}
+        ]);
         let cfg = with(&["0x095bcdb6", "0xfe99049a", "0x426a8493"], seven.clone());
         cfg.check_payees_stated().unwrap();
         let pool_address: Address = pool.parse().unwrap();
         assert_eq!(cfg.token_ids().unwrap(), vec![(pool_address, U256::from(7), 5, 8), (pool_address, U256::from(16), 1, 2)]);
         assert_eq!(cfg.trading(&Default::default()).unwrap().ids.len(), 2);
+        // each id's list under its `idAsset` (#514)
+        let lists = cfg.payees().unwrap();
+        assert!(lists.contains(&(owner_core::kernel::id_asset(pool.parse().unwrap(), U256::from(16)), vec![payee.parse().unwrap()])), "{lists:?}");
         let refused = |cfg: AgentConfig, why: &str| {
             let said = cfg.check_payees_stated().unwrap_err().to_string();
             assert!(said.contains(why), "{said}");
@@ -1709,11 +1846,23 @@ mod payee_tests {
             refused(with(&[selector], serde_json::json!([])), "has none in `tokenIds`");
         }
         // the same id twice, in two spellings
-        let twice = serde_json::json!([{"token": pool, "id": "16", "maxPerOp": "5", "budget": "8"}, {"token": pool, "id": "0x10", "maxPerOp": "1", "budget": "2"}]);
+        let twice = serde_json::json!([
+            {"token": pool, "id": "16", "maxPerOp": "5", "budget": "8", "payees": [payee]},
+            {"token": pool, "id": "0x10", "maxPerOp": "1", "budget": "2", "payees": [payee]}
+        ]);
         refused(with(&["0x095bcdb6"], twice), "listed twice");
         // a contract with a token limit too
         let usdc = "0x036CbD53842c5426634e7929541eC2318f3dCF7e";
-        refused(with(&[], serde_json::json!([{"token": usdc, "id": "7", "maxPerOp": "5", "budget": "8"}])), "not both");
+        refused(with(&[], serde_json::json!([{"token": usdc, "id": "7", "maxPerOp": "5", "budget": "8", "payees": "none"}])), "not both");
+        // who an id may be paid to (#514): said, a list or "none", and "none" only without a
+        // transfer of its contract on the allow-list
+        let id_with = |payees: serde_json::Value| serde_json::json!([{"token": pool, "id": "7", "maxPerOp": "5", "budget": "8", "payees": payees}]);
+        refused(with(&["0x426a8493"], serde_json::json!([{"token": pool, "id": "7", "maxPerOp": "5", "budget": "8"}])), "does not say who it may be paid to");
+        refused(with(&["0x426a8493"], id_with(serde_json::json!("anyone"))), "does not say who it may be paid to");
+        for selector in ["0x095bcdb6", "0xFE99049A"] {
+            refused(with(&[selector], id_with(serde_json::json!("none"))), "is paid to nobody (\"payees\": \"none\"), and `allow` lists");
+        }
+        with(&["0x426a8493"], id_with(serde_json::json!("none"))).check_payees_stated().unwrap();
         // an id that is not a number
         assert!(with(&[], serde_json::json!([{"token": pool, "id": "seven", "maxPerOp": "5", "budget": "8"}])).check_payees_stated().is_err());
     }

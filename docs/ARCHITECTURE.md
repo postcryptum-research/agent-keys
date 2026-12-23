@@ -94,7 +94,7 @@ is trusted.
    zero selector standing for a plain transfer; a target is a listed address,
    never "any" `[V AgentPolicy.sol, PolicyRules.targetAllowed]`. A token with
    a payee list pays listed addresses only, by `transfer`, `transferFrom` and
-   a registered x402 authorization alike `[V AgentPolicy.sol, `_registerX402`,
+   a registered x402 authorization alike `[V PolicyRecords.sol, `registerX402`,
    the `payeesOnly` check]`. A new mandate cannot say "pay anyone", as it
    cannot say "call anyone" ([#514](https://github.com/postcryptum-research/agent-keys/issues/514)):
    a token's `payees` are a list or `"none"`, paid to nobody
@@ -112,15 +112,22 @@ is trusted.
    an option they pass over `[V x402_pays_the_option_chosen_with_the_request_asked]`.
    The destination is chosen by the owner's key, never by the agent's
    machine; the cost is an owner's step before a new seller's first
-   payment. **Not fully met:** the policy's install form still takes a
-   token without a list beside its transfer, which the CLI and the phone
-   refuse, so a mandate installed open before #514 keeps working until it
-   is rotated, bounded by `maxPerOp`, the budget and the total, and ends
-   with a revoke. `permission show` names such a token as `OPEN` with the
-   two ways to close it, `permission review --close-payees` and
-   `--add-payee` `[V a_review_narrows_a_mandate_to_what_the_agent_did]`.
-   And an ERC-6909 id has no payee list in the policy: the agent names the
-   receiver of an id it may transfer, which the phone states in bold.
+   payment. The policy holds the grammar too: its install refuses a token
+   without a list beside a `transfer` or `transferFrom` of it or x402 in
+   it, in every form, so a hand-built mandate cannot say it either `[V
+   PolicyInstall.sol, onInstall; test_payees_anOpenListIsRefusedAtInstall]`.
+   **Not fully met:** a mandate installed open on an instance from before
+   that rule keeps working until it is rotated, bounded by `maxPerOp`, the
+   budget and the total, and ends with a revoke. `permission show` names
+   such a token as `OPEN` with the two ways to close it, `permission review
+   --close-payees` and `--add-payee` `[V
+   a_review_narrows_a_mandate_to_what_the_agent_did]`. An ERC-6909 id is
+   paid to a list or to nobody as a token is, its list kept under its
+   `idAsset`, and install refuses an id without one beside its contract's
+   `transfer` or `transferFrom` `[V test_ids_anOpenIdIsRefusedAtInstall;
+   mobile/owner-core/tests/id_payees.rs]`; an id installed open on an
+   earlier instance is named `OPEN` by `permission show` until it is
+   rotated `[V an_id_is_paid_to_a_list_or_to_nobody]`.
 2. **Completeness: every spend path runs through the policy.** The paths an
    account's value can leave by, and where each is held: a native transfer or
    a call, by the allow-list, the value cap and the budget; an ERC-20 or
@@ -133,20 +140,23 @@ is trusted.
    agent's key; any other off-chain signature (permits, orders, logins),
    refused ([`ERC1271.md`](ERC1271.md)); the gas of an operation the account
    pays for itself, counted against the native budget at the operation's own
-   price per gas. **Not fully met:** gas through a paymaster. With a
-   paymaster named, the policy counts nothing for gas and accepts any
-   paymaster but the account itself `[V AgentPolicy.sol, the paymaster
-   field's check]`. Our own `WhitelistPaymaster` pays from its sponsor's
-   deposit under a budget and a cap per operation that the sponsor set, so
-   nothing of the account's leaves. A token paymaster the owner gave an
-   allowance (Circle's takes USDC so, [`CIRCLE.md`](CIRCLE.md)) bills the
-   account's token at the operation's price per gas, and the fee goes to the
-   beneficiary the bundler names: an address of the attacker's choosing
-   where the agent's machine runs its own bundler. That path is bounded by
-   the allowance, outside the mandate's limits. What would close it: a
-   ceiling on the price per gas in the mandate, and the paymaster named in
-   the mandate with its cost charged to the token's budget, both policy
-   changes ([#514](https://github.com/postcryptum-research/agent-keys/issues/514)).
+   price per gas, at most the mandate's ceiling on that price. Gas through a
+   paymaster: the mandate names the paymasters it accepts, and an
+   operation through any other is refused; a sponsor bills nothing, and one
+   that bills a token is charged, to that token's cap, budget and total,
+   the most the operation can cost (its five gas limits at its own price,
+   held to the ceiling) at the mandate's price per native coin `[V
+   AgentPolicy.sol, _billedByAPaymaster and _pastTheCeiling;
+   test_paymaster_aTokenPaymastersBillIsChargedToItsToken]`
+   ([#514](https://github.com/postcryptum-research/agent-keys/issues/514);
+   [`AGENT_CONFIG.md`](AGENT_CONFIG.md#the-gas-a-ceiling-on-its-price)).
+   What a token paymaster takes is its own code's reckoning, which
+   validation cannot read (ERC-7562 keeps its storage and its price oracle
+   out of the account's validation): the charge bounds it where the
+   paymaster's price is at most the mandate's, the EntryPoint's own rule
+   that an operation costs at most its prefund holding the rest, and the
+   owner's allowance to the paymaster bounds it in any case. A paymaster is
+   named by the owner's key, as a venue is.
    A total over the
    mandate's life bounds the native budget, each token and each id across
    every period ([`AGENT_CONFIG.md`](AGENT_CONFIG.md#a-total-over-the-mandates-life)),
@@ -190,17 +200,24 @@ is trusted.
 
 The table above says what each control protects against; this list says
 whether the controls, together, leave an operation that passes them and
-drains the account. For a mandate the CLI or the phone installs now, one
-does: gas billed by a token paymaster at a price of the attacker's choosing,
-to a beneficiary of the attacker's choosing, within the allowance the owner
-gave that paymaster, outside the mandate. A mandate installed open before
-#514 adds a second until it is rotated: a transfer of a token whose payees
-were `"anyone"`, to an address of the attacker's choosing, for `maxPerOp` at
-a time, until the budget, the total or the owner's revoke stops it, within
-the mandate's limits; `permission show` names it. Enforceability and
-authority hold as stated; non-vacuity holds for new mandates of ERC-20
-tokens, completeness once the paymaster is named in the mandate (#514), and
-consistency once the review names what a rotation loosens.
+drains the account. For a mandate installed on a policy with the rules of
+#514 (the test networks' current instance,
+[`DEPLOYMENTS.md`](DEPLOYMENTS.md)), none is known: a token and a token id
+are paid to a list or to nobody, gas is held to the mandate's ceiling, and
+a paymaster is one the owner named, whose bill in a token is charged to
+that token's limits at the owner's price. One assumption stands beside the
+policy there: that a named token paymaster's price is at most the
+mandate's; past it, what the paymaster takes beyond the charge is bounded
+by the owner's allowance to it. On the instances deployed before those
+rules, gas billed by a token paymaster at a price and to a beneficiary of
+the attacker's choosing is bounded by that allowance alone, and a mandate
+installed open adds a second path until it is rotated: a transfer of a
+token whose payees were `"anyone"`, to an address of the attacker's
+choosing, for `maxPerOp` at a time, until the budget, the total or the
+owner's revoke stops it; `permission show` names it. Enforceability and
+authority hold as stated; non-vacuity and completeness hold for mandates on
+a policy with the rules of #514, and consistency once the review names what
+a rotation loosens.
 
 ## System
 
@@ -233,11 +250,18 @@ cost against the budget.
 so it was divided (#251), step by step, each step measured. The goal:
 one policy at one address for good, and every part that may change, or be
 switched off, outside it. This section describes the division as it
-stands in the source. The test networks run it since 2026-11-28; the instance
-they run now was deployed on 2026-12-18 from
-commit `a6315cf4c74c4d297c589c1c4ceb3a4ce9e37495`
-([`DEPLOYMENTS.md`](DEPLOYMENTS.md)). Contract by contract:
-[`CONTRACTS.md`](CONTRACTS.md).
+stands in the source, which is what the test networks run: the instance
+they have now was deployed on 2026-12-22 from
+commit `fd7833891db5a21163feeb7060dca434ccfb4d82`
+([`DEPLOYMENTS.md`](DEPLOYMENTS.md)). The first instance of the division, of
+2026-11-28, had the install alone in a part of its own, created by the
+policy's constructor. The one of 2026-12-22 goes two steps further: the
+policy's views, and `setGuardian` and `pause`, are reached through its
+fallback in fixed parts, and the registration of an x402 authorization and
+of a venue's order runs in a fixed `PolicyRecords`, which validation reaches
+by DELEGATECALL, and so does the reclaim of an authorization, through the
+fallback. Each part is deployed on its own, before the policy. Contract by
+contract: [`CONTRACTS.md`](CONTRACTS.md).
 
 ### The parts and who calls them
 
@@ -246,26 +270,55 @@ flowchart LR
     EP["EntryPoint v0.7"] -->|"validateUserOp"| K["Kernel v3.3 account"]
     K -->|"checkUserOpPolicy<br/>checkSignaturePolicy<br/>(validation)"| AP["AgentPolicy<br/>the fixed address"]
     K -->|"onInstall / onUninstall<br/>(the owner's operation)"| AP
-    AP -->|"DELEGATECALL<br/>install only"| PI["PolicyInstall<br/>created by AgentPolicy"]
+    AP -->|"DELEGATECALL<br/>onInstall; setGuardian, pause<br/>through the fallback"| PI["PolicyInstall<br/>deployed on its own"]
+    AP -->|"fallback, DELEGATECALL<br/>the views"| PV["PolicyViews<br/>deployed on its own"]
+    AP -->|"DELEGATECALL, in validation<br/>registerX402, registerOrder;<br/>x402Reclaim through the fallback"| PR["PolicyRecords<br/>deployed on its own"]
     AP -. "STATICCALL read()<br/>the pin of the mandate" .-> SJ["shape judges<br/>SafeShapes"]
-    AP -. "STATICCALL judge()<br/>the pin of the mandate" .-> VD["venue decoders<br/>CoW, 1inch, SwapRouter02,<br/>Seaport, call rules, Gateway"]
+    PR -. "STATICCALL judge()<br/>the pin of the mandate" .-> VD["venue decoders<br/>CoW, 1inch, SwapRouter02,<br/>Seaport, call rules, Gateway"]
     PI -. "shapes(), at install" .-> SJ
     AP --- ST[("PolicyStorage<br/>one layout")]
     PI --- ST
+    PV --- ST
+    PR --- ST
     G["the mandate's guardian<br/>named by the owner"] -->|"pause(account, id, module)"| AP
+    R["a reader: eth_call, a contract's<br/>static call, a successor's carry"] -->|"configs, tokenLimit, …"| AP
 ```
 
 | Part | What it is | Called | Changes how |
 |---|---|---|---|
-| `AgentPolicy` | the policy Kernel knows: validation, the ERC-1271 answer, x402 and orders, the ERC-20 and ERC-6909 rules, the native budget, periods, the per-operation sums | by the account | a new policy at a new address, which every owner rotates to; the part kept small and stable for that reason |
-| `PolicyInstall` | the install of a mandate: its five forms, the judges' pins, the allow-list and its kinds, the limits; naming a guardian and pausing a module | by `AgentPolicy`, by DELEGATECALL, in the owner's or the guardian's call | with the policy, which creates it in its constructor |
-| `PolicyStorage`, `PolicyRules` | one storage layout, and the keys and rules both of the above apply; libraries, compiled into both | — | with them |
+| `AgentPolicy` | the policy Kernel knows: validation, the ERC-1271 answer, the ERC-20 and ERC-6909 rules, the native budget, periods, the per-operation sums, the leg a venue's decoder admits; the records of x402 and orders as events; a fallback whose table, in its code, sends each of its other functions to the part that holds it | by the account; anyone, for a view | a new policy at a new address, which every owner rotates to; the part kept small and stable for that reason |
+| `PolicyInstall` | the install of a mandate: its forms, the judges' pins, the allow-list and its kinds, the limits; naming a guardian and pausing a module | by `AgentPolicy`, by DELEGATECALL, in the owner's or the guardian's call | deployed on its own, before the policy, whose constructor holds it to the code hash the deployment pins: a new one means a new policy |
+| `PolicyViews` | the twenty-two views of a mandate: its limits and counters, allow-list, payee lists, venues, registrations, guardian and pauses, and what an ended installation spent | by `AgentPolicy`'s fallback, by DELEGATECALL, for anyone who asks the policy; never in validation | as `PolicyInstall` |
+| `PolicyRecords` | the registration of an x402 authorization and of a venue's order or call, each judged like a transfer of its token and charged to its cap per operation, budget and total, its digest recorded for the ERC-1271 answer; the reclaim of an authorization that expired unused | by `AgentPolicy`, by DELEGATECALL: in validation, for a leg that calls `x402Authorize` or `orderRegister`; through the fallback, for `x402Reclaim` | as `PolicyInstall` |
+| `PolicyStorage`, `PolicyRules`, `PolicyLedger` | one storage layout, the keys and rules the above apply, and the per-operation sums, notes and charges validation and the records share; libraries and an abstract contract, compiled into each | — | with them |
+| `IAgentPolicy` | the whole interface at the policy's address, its own functions and the parts' (interface) | by whoever binds to the policy: the tests, a successor's carry | with them |
 | shape judges (`IShapeJudge`; `SafeShapes`) | where the calls inside a wallet transaction or a batch lie | by `AgentPolicy`, static call, in validation | a new judge is a new contract; a mandate pins it; the policy does not change |
 | venue decoders (`IVenueDecoder`) | what an order or a call at a venue costs and its digest | by `AgentPolicy`, static call, in validation | the same |
 
 No part is reached through an address in storage that someone could
-change: the policy's own parts are fixed in its code, and every judge is
-pinned by the owner in the mandate, by address and code hash.
+change: the policy's own parts are fixed in its code, each held at its
+construction to the code hash the deployment pins, and every judge is
+pinned by the owner in the mandate, by address and code hash. The fallback's
+table is code too: two selectors to `PolicyInstall`, `x402Reclaim` to
+`PolicyRecords`, the twenty-two views to `PolicyViews`, any other a revert,
+and no entry point of validation or of install among them: `PolicyRecords`'
+two registrations run only from the policy's own validation. Validation
+never reaches the fallback, and of the parts it runs `PolicyRecords` alone,
+by DELEGATECALL, for a leg that registers an x402 authorization or an
+order: on the policy's storage and transient storage, with the account as
+the caller, so that a registration is charged with the operation's
+transfers, ids and paymaster bill against one cap per operation, one budget
+and one total, as when its code was the policy's own [V
+`testFuzz_parts_validationReachesTheRecordsOnly`, `PolicyFuzzRecords`,
+`PolicyFuzzTotalsRecords` and `TradingFuzzRecords` against the build of
+#534; the CLI's local-chain tests traced and gated by
+`scripts/erc7562/check-run.mjs --gate`, 2026-12-20, traces 16 and 17 of
+[`scripts/erc7562`](../scripts/erc7562/README.md)]. The other place a
+part's code runs in a bundle's validation is an install in Kernel's enable
+mode, as before: `PolicyInstall` for the install, and, where the new
+installation carries counts over, the predecessor's views, asked by
+STATICCALL, through its fallback when the predecessor is of this shape
+(trace 11).
 
 ### Validation of one operation
 
@@ -275,6 +328,7 @@ sequenceDiagram
     participant K as Kernel
     participant AP as AgentPolicy
     participant J as the mandate's shape judge
+    participant PR as PolicyRecords
     EP->>K: validateUserOp(op)
     K->>AP: checkUserOpPolicy(id, op)
     AP->>AP: installed, the window, the period, who pays gas
@@ -291,6 +345,10 @@ sequenceDiagram
                 J-->>AP: the legs
                 AP->>AP: each leg judged, as the wallet makes it
             end
+        else a call of the policy's x402Authorize or orderRegister
+            AP->>PR: DELEGATECALL registerX402 or registerOrder
+            PR->>PR: a venue's decoder asked by STATICCALL (an order)
+            PR-->>AP: judged like a transfer, charged and recorded in AgentPolicy's storage
         else kind 3 alone, or not on the list
             AP->>AP: refused
         end
@@ -346,9 +404,9 @@ sequenceDiagram
     participant AP as AgentPolicy
     participant PI as PolicyInstall
     O->>AP: setGuardian(id, guardian), in the install's operation or later
-    AP->>PI: DELEGATECALL: the guardian kept for this mandate
+    AP->>PI: fallback, DELEGATECALL: the guardian kept for this mandate
     G->>AP: pause(account, id, module, true)
-    AP->>PI: DELEGATECALL: the guardian or the account only
+    AP->>PI: fallback, DELEGATECALL: the guardian or the account only
     PI->>PI: the caller's bit set for this mandate (the owner's or the guardian's): a shape judge's in each pin recorded at install, a venue decoder's beside its pin (the module itself is not called)
     Note over AP: validation: a paused module's calls are refused, the rest of the mandate runs
     G->>AP: pause(account, id, module, false): clears the guardian's bit only
@@ -436,6 +494,63 @@ a slot, a cold call and the copy of the calldata, paid only by the
 mandates that use it. Every operation pays about 150 gas for the check of
 whether its mandate names the native token's ERC-20 face (the next
 section); one that names it pays a slot more.
+
+The second step, the views behind the fallback and `PolicyInstall` on its
+own, measured on the source against the build of commit
+`39b936962895995936d4bf9e7963c3692041c213` (#531) [V `forge build --sizes`,
+`test_measure_*` in `contracts/test/AgentPermission.t.sol` and
+`test_measure_aViewThroughTheFallback` in `contracts/test/PolicyFuzz.t.sol`,
+2026-12-20]:
+
+| | Before | Now |
+|---|---|---|
+| `AgentPolicy` runtime | 23,950 bytes | 19,647 |
+| `AgentPolicy` creation code (EIP-3860 allows 49,152) | 43,980, holding `PolicyInstall`'s | 20,060 |
+| `PolicyInstall` runtime | 19,775 | 19,410 (its `paymaster` view moved out) |
+| `PolicyViews` runtime | — | 5,481 |
+| validation: a plain call | 35,075 gas | 35,097 |
+| a token transfer | 45,680 | 45,702 |
+| a Safe transaction | 50,858 | 50,881 |
+| a Safe `multiSend` of two legs | 79,444 | 79,468 |
+| an install of two entries and a token limit | 440,407 | 440,323 |
+| a view (`tokenLimit`), the policy and its storage cold | 13,568 | 17,069 |
+
+Validation's code did not change; the 22 to 24 gas are the function
+dispatcher's, which with fewer functions finds `checkUserOpPolicy` one
+comparison later [I: one comparison of the dispatcher costs 22 gas]. A
+view pays a cold DELEGATECALL and the table, which an `eth_call` does not
+pay for; a successor's install pays it for each of the two to four
+questions it asks a predecessor of this shape.
+
+The third step, the records by DELEGATECALL, measured on the source
+against the build of commit `8a611f58662767b34697f1e6ab0829e7a34f6e84`
+(#534) [V `forge build --sizes`, `test_measure_*` in
+`contracts/test/AgentPermission.t.sol` and `contracts/test/Trading.t.sol`,
+2026-12-20]:
+
+| | Before | Now |
+|---|---|---|
+| `AgentPolicy` runtime | 19,647 bytes | 15,587 |
+| `AgentPolicy` creation code | 20,060 | 16,133 |
+| `PolicyRecords` runtime | — | 6,318 |
+| `PolicyInstall`, `PolicyViews` runtime | 19,410, 5,481 | the same bytecode |
+| validation: a plain call | 35,097 gas | 34,869 |
+| a token transfer | 45,702 | 45,434 |
+| a Safe transaction | 50,881 | 50,624 |
+| a Safe `multiSend` of two legs | 79,468 | 79,211 |
+| an x402 registration, the records part cold | 85,423 | 89,152 |
+| a second x402 registration, the part warm | 85,579 | 86,808 |
+| a CoW order, the records part cold | 144,757 | 148,639 |
+| a second order, the part warm | 123,937 | 125,319 |
+| an install of two entries and a token limit | 440,323 | 440,323 |
+| a view (`tokenLimit`), the policy and its storage cold | 17,069 | 17,119 |
+
+A registration pays the DELEGATECALL and the copy of its calldata: 1,229
+to 1,382 gas with the part's address warm, 3,729 to 3,882 the first time
+in a transaction, when the address is cold (EIP-2929). An operation that
+registers nothing pays 228 to 268 gas less than before [I: the dispatcher
+and the `_judge` that lost the registrations' code; not traced]. A view
+pays one comparison of the table more.
 
 ### One budget where the native token is an ERC-20 too
 

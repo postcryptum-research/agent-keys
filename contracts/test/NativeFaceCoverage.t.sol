@@ -4,6 +4,9 @@ pragma solidity ^0.8.38;
 import {Test} from "forge-std/Test.sol";
 
 import {AgentPolicy} from "../src/AgentPolicy.sol";
+import {deployPolicy} from "./PolicyParts.sol";
+import {IAgentPolicy} from "../src/policy/IAgentPolicy.sol";
+import {PayeesFor} from "./PayeesFor.sol";
 import {SafeShapes} from "../src/judges/SafeShapes.sol";
 import {SafeNonceAssert} from "../src/SafeNonceAssert.sol";
 import {FuzzAccount} from "./PolicyFuzz.t.sol";
@@ -55,14 +58,14 @@ contract NativeFaceCoverageTest is Test {
     /// One unit of a six-decimal face in native units
     uint256 internal constant SCALE = 1e12;
 
-    AgentPolicy internal policy;
+    IAgentPolicy internal policy;
     SafeNonceAssert internal nonceAssert;
     FuzzAccount internal account;
     SixDecimalFace internal face;
 
     function setUp() public {
         nonceAssert = new SafeNonceAssert();
-        policy = new AgentPolicy(address(nonceAssert));
+        policy = deployPolicy(address(nonceAssert));
         account = new FuzzAccount();
         face = new SixDecimalFace();
     }
@@ -107,6 +110,10 @@ contract NativeFaceCoverageTest is Test {
         f.shapes = new AgentPolicy.ShapeJudge[](1);
         f.shapes[0] = AgentPolicy.ShapeJudge(judge, judge.codehash);
         f.face = AgentPolicy.NativeFace(address(face), decimals);
+        // the face is transferred and pays x402: a payee list (#514), the payee and the spender
+        address[] memory payees = new address[](2);
+        (payees[0], payees[1]) = (PAYEE, SPENDER);
+        f.payees = PayeesFor.reachedBy(f.targets, f.selectors, f.tokens, payees);
         bytes memory params = abi.encode(f);
         // drop the struct's own offset word
         assembly ("memory-safe") {

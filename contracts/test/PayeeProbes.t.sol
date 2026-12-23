@@ -130,8 +130,8 @@ contract PayeeProbes is AgentPermissionTest {
         assertTrue(_installs(a, _params(true)), "eight words with lists");
         assertFalse(policy.payeeAllowed(address(this), a, address(token), STRANGER));
         assertTrue(policy.payeeAllowed(address(this), a, address(token), PAYEE));
-        assertTrue(_installs(b, _params(false)), "seven words");
-        assertTrue(policy.payeeAllowed(address(this), b, address(token), STRANGER));
+        // seven words, its token transferred without a list: refused since #514
+        assertFalse(_installs(b, _params(false)), "seven words, an open list");
         // eight words with lists under a head that says "seven": installed, the lists would be gone
         assertFalse(_installs(c, _withHead(_params(true), 7 * 32)), "eight words under a seven-word head installed");
         // seven words under a head that says "eight", and heads that are neither
