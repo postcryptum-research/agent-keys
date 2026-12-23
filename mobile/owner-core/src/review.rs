@@ -30,6 +30,9 @@ const SELECTOR_INCREMENT: [u8; 4] = [0xd0, 0x9d, 0xe0, 0x8a];
 const SELECTOR_ERC20_TRANSFER: [u8; 4] = [0xa9, 0x05, 0x9c, 0xbb];
 const SELECTOR_ERC20_APPROVE: [u8; 4] = [0x09, 0x5e, 0xa7, 0xb3];
 const SELECTOR_ERC20_TRANSFER_FROM: [u8; 4] = [0x23, 0xb8, 0x72, 0xdd];
+/// `increaseAllowance(address,uint256)`: names a spender as `approve` does, and the policy holds
+/// it to the payee list as it holds `approve` (#567, the High).
+const SELECTOR_ERC20_INCREASE_ALLOWANCE: [u8; 4] = [0x39, 0x50, 0x93, 0x51];
 /// `deposit()` and `withdraw(uint256)` of wrapped ether (WETH9).
 const SELECTOR_WETH_DEPOSIT: [u8; 4] = [0xd0, 0xe3, 0x0d, 0xb0];
 const SELECTOR_WETH_WITHDRAW: [u8; 4] = [0x2e, 0x1a, 0x7d, 0x4d];
@@ -2402,7 +2405,8 @@ fn compare_installed(b: &mut Builder<'_>, s: usize, old: &Installed, new: &Insta
     }
     // the payees: every list, keyed by the token or by an id's asset address; one added, or a list
     // dropped. A transfer or an x402 payment of a token without a list is refused above, so what a
-    // dropped list frees is the spender of an allowance, where `approve` is on the allow-list; an
+    // dropped list frees is the spender of an allowance, where `approve` or `increaseAllowance` is on
+    // the allow-list; an
     // id's list binds its transfers, and dropped it frees them
     let mut same = true;
     let mut keys: Vec<Address> = Vec::new();
@@ -2441,7 +2445,7 @@ fn compare_installed(b: &mut Builder<'_>, s: usize, old: &Installed, new: &Insta
                 // an id's transfer without a list is refused above too; what remains on its contract is free of the list
                 let (path_remains, what) = match id_of {
                     Some((contract, _)) => (n.allow.iter().any(|(t, _)| *t == contract), "a call on its contract remains and is no longer held to the list"),
-                    None => (n.allow.iter().any(|(t, sel)| *t == k && sel.0 == SELECTOR_ERC20_APPROVE), "the spender of its allowance is no longer held to the list"),
+                    None => (n.allow.iter().any(|(t, sel)| *t == k && (sel.0 == SELECTOR_ERC20_APPROVE || sel.0 == SELECTOR_ERC20_INCREASE_ALLOWANCE)), "the spender of its allowance is no longer held to the list"),
                 };
                 if path_remains {
                     b.bold(s, "Payee list dropped", format!("{name}: {what}"));
