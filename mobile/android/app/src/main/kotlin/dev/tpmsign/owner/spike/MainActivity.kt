@@ -329,7 +329,8 @@ class MainActivity : AppCompatActivity() {
                 validator = null, gasCapWei = defaultGasCapWeiFor(e.getString("chainId").toULong()), expertMode = false, pins = pinsOf(e)
             )
         }
-        val review = openRequest(bytes, commitment, now.toULong(), enrolled)
+        // the records of the mandates this phone signed (#514, item 2): none until the app keeps them
+        val review = openRequest(bytes, commitment, now.toULong(), enrolled, emptyList())
         val text = review.text()
         val app = FfiApp(platform = "android", version = APP_VERSION)
         val verdict = review.verdict()
