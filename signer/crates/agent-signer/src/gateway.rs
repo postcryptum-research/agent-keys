@@ -216,7 +216,8 @@ pub struct TransferAsked {
     pub sponsored: bool,
 }
 
-/// The HTTP client for Circle's API: no redirect is followed, and each request ends after `timeout`.
+/// The HTTP client for Circle's API, and for the paid request of `x402 fetch`: no redirect is
+/// followed, and each request ends after `timeout`.
 pub fn client(timeout: Duration) -> Result<reqwest::Client> {
     reqwest::Client::builder().timeout(timeout).redirect(reqwest::redirect::Policy::none()).build().context("building the HTTP client")
 }

@@ -471,7 +471,8 @@ impl Server {
         };
         let http = self.client_for(url).await?;
         let s = self.session().await?;
-        let paid = s.x402_fetch(&http, Some(BODY_CAP), &request, option, within, sponsored).await?;
+        // this client follows no redirect: the paid request goes nowhere else either
+        let paid = s.x402_fetch(&http, &http, Some(BODY_CAP), &request, option, within, sponsored).await?;
         let result = json!({
             "account": s.account.to_string(),
             "url": url,
@@ -513,7 +514,7 @@ impl Server {
             // this server's own word: the body above stops at BODY_CAP bytes
             "bodyCut": paid.body_cut,
         });
-        Ok((result.to_string(), paid.status >= 400))
+        Ok((result.to_string(), paid.failed()))
     }
 
     /// The HTTP client for one URL the model named: a timeout on each request,

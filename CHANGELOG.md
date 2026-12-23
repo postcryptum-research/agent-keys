@@ -19,6 +19,20 @@ changes the behaviour of the tagged release; the rest is gathered when the
 next release is prepared, from
 `git log --merges --first-parent v0.1.0-pre.4..master`.
 
+### Security
+
+- `agent-signer`: the paid request of `x402 fetch` follows no redirect. It
+  goes to the URL that answered `402`, the last of the first request's
+  redirects, and a redirect answered to it is shown with its status and
+  its `Location`, not followed, and the command fails, saying what stays
+  booked; the MCP tool `pay_x402`, which followed no redirect already,
+  returns such an answer as its error. Before, `x402 fetch` sent the
+  request carrying `PAYMENT-SIGNATURE` on to wherever a redirect pointed,
+  another origin included, which could then present or settle the payment
+  itself, though only to the seller and for the amount signed, and printed
+  that server's answer (an external conformance check of the x402 client,
+  C7, Low).
+
 ### Changed
 
 - `contracts`: on Arc testnet the deployments file names as
@@ -218,6 +232,17 @@ next release is prepared, from
 
 Tag `v0.1.0-pre.4`. Notes: [`docs/releases/v0.1.0-pre.4.md`](docs/releases/v0.1.0-pre.4.md).
 Audit: [`audits/audit7`](audits/audit7/README.md).
+
+### Known after the release
+
+Fixed after this tag, under "Unreleased".
+
+- **2026-12-22: a Low in `x402 fetch`, not fixed in this tag (an external
+  conformance check of the x402 client, C7).** The paid request, the one
+  carrying `PAYMENT-SIGNATURE`, follows a redirect, to another origin too,
+  which receives the signed payment and could present or settle it itself,
+  though only to the seller and for the amount signed; the command prints
+  that server's answer. The MCP tool `pay_x402` follows no redirect.
 
 ### For a user, in short
 
@@ -575,7 +600,8 @@ Audit: [`audits/audit6`](audits/audit6/README.md).
 
 ### Known after the release
 
-Fixed in `0.1.0-pre.4`.
+The first is fixed in `0.1.0-pre.4`, the second after it, under
+"Unreleased".
 
 - **2026-12-18: a finding in the rule that bounds what a mandate may name,
   not fixed in this tag (the third finding of
@@ -589,6 +615,12 @@ Fixed in `0.1.0-pre.4`.
   showed such an allow-list row as an ordinary one, and refuses a venue's
   decoder its build does not know. The instances of `AgentPolicy` deployed
   on 2026-12-18 hold the rule; the ones this tag's notes name do not.
+- **2026-12-22: a Low in `x402 fetch`, not fixed in this tag (an external
+  conformance check of the x402 client, C7).** The paid request, the one
+  carrying `PAYMENT-SIGNATURE`, follows a redirect, to another origin too,
+  which receives the signed payment and could present or settle it itself,
+  though only to the seller and for the amount signed; the command prints
+  that server's answer. The MCP tool `pay_x402` follows no redirect.
 
 ### For a user, in short
 
@@ -690,7 +722,8 @@ Audit: [`audits/audit5`](audits/audit5/README.md).
 
 ### Known after the release
 
-The first two are fixed in `0.1.0-pre.3`, the third in `0.1.0-pre.4`.
+The first two are fixed in `0.1.0-pre.3`, the third in `0.1.0-pre.4`, the
+fourth after it, under "Unreleased".
 
 - **2026-12-10: the tag's lock files pin `serde_json` 1.0.154, for which
   advisories were published on 2026-12-06 (#402).** A JSON text built for
@@ -722,6 +755,12 @@ The first two are fixed in `0.1.0-pre.3`, the third in `0.1.0-pre.4`.
   showed such an allow-list row as an ordinary one, and refuses a venue's
   decoder its build does not know. The instances of `AgentPolicy` deployed
   on 2026-12-18 hold the rule; the ones this tag's notes name do not.
+- **2026-12-22: a Low in `x402 fetch`, not fixed in this tag (an external
+  conformance check of the x402 client, C7).** The paid request, the one
+  carrying `PAYMENT-SIGNATURE`, follows a redirect, to another origin too,
+  which receives the signed payment and could present or settle it itself,
+  though only to the seller and for the amount signed; the command prints
+  that server's answer. The MCP tool `pay_x402` follows no redirect.
 
 ### For a user, in short
 

@@ -102,8 +102,9 @@ impl Request {
         Ok(Self { url: url.to_string(), method, body })
     }
 
-    fn send(&self, http: &reqwest::Client) -> reqwest::RequestBuilder {
-        let asked = http.request(self.method.clone(), &self.url);
+    /// The request to `url`: the one named, or, for the paid one, the one that asked the price.
+    fn send(&self, http: &reqwest::Client, url: &str) -> reqwest::RequestBuilder {
+        let asked = http.request(self.method.clone(), url);
         match &self.body {
             Some(body) => asked.header(reqwest::header::CONTENT_TYPE, "application/json").body(body.clone()),
             None => asked,
@@ -256,6 +257,12 @@ impl Paid {
     /// own shortage, or a refusal of a signature the account accepted.
     pub fn note(&self) -> Option<&'static str> {
         self.facilitator_short().or_else(|| self.signature_refused())
+    }
+
+    /// The request did not end with the resource: an error status, or a
+    /// redirect answered to the paid request, which is not followed.
+    pub fn failed(&self) -> bool {
+        self.status >= 400 || (self.authorization.is_some() && self.status >= 300)
     }
 }
 
@@ -412,12 +419,19 @@ impl Session {
     /// `within(token, amount)` is the caller's local guard on top of the
     /// on-chain `maxPerOp` (`--max-amount`, or the MCP server's limits): an
     /// option it refuses is passed over with its error, before anything is
-    /// registered. Both requests go through `http`, the caller's client (its
-    /// timeout, and the MCP server's guard on addresses), and no body is
-    /// read beyond `body_cap`.
+    /// registered. The requests go through the caller's clients (their
+    /// timeout, and the MCP server's guard on addresses): the first through
+    /// `http`, the paid one through `paid_http`, which must follow no redirect,
+    /// so that the payment reaches no server but the one that asked the
+    /// price (an external conformance check of the x402 client, C7). The
+    /// paid request goes to the URL that answered `402`: where `http`
+    /// follows redirects, the last of them. No body is read beyond
+    /// `body_cap`.
+    #[allow(clippy::too_many_arguments)]
     pub async fn x402_fetch(
         &self,
         http: &reqwest::Client,
+        paid_http: &reqwest::Client,
         body_cap: Option<usize>,
         request: &Request,
         option: Option<usize>,
@@ -425,7 +439,8 @@ impl Session {
         sponsored: bool,
     ) -> Result<Paid> {
         let asked = format!("{} {}", request.method, request.url);
-        let first = request.send(http).send().await.with_context(|| asked.clone())?;
+        let first = request.send(http, &request.url).send().await.with_context(|| asked.clone())?;
+        let answered = first.url().clone();
         if first.status().as_u16() != 402 {
             let status = first.status().as_u16();
             let (body, body_cut) = body(first, body_cap).await.with_context(|| asked.clone())?;
@@ -439,6 +454,10 @@ impl Session {
                 serde_json::from_str(&text).context("402 without PAYMENT-REQUIRED and without a JSON body")?
             }
         };
+        if reqwest::Url::parse(&request.url).ok().as_ref() != Some(&answered) {
+            eprintln!("x402:           the price was asked at {answered}, where {} redirected: the payment goes there", request.url);
+        }
+        let asked = format!("{} {answered}", request.method);
         if required.get("x402Version").and_then(Value::as_u64) != Some(2) {
             bail!("only x402 version 2 is supported; the server sent {}", required.get("x402Version").unwrap_or(&Value::Null));
         }
@@ -567,8 +586,12 @@ impl Session {
             )
         };
         // the same request again, its method and body as before: only the payment is added
-        let resp = request.send(http).header("PAYMENT-SIGNATURE", header).send().await.with_context(paying)?;
+        let resp = request.send(paid_http, answered.as_str()).header("PAYMENT-SIGNATURE", header).send().await.with_context(paying)?;
         let status = resp.status().as_u16();
+        if resp.status().is_redirection() {
+            let to = resp.headers().get(reqwest::header::LOCATION).map(|l| l.to_str().unwrap_or("a Location that is not text"));
+            eprintln!("redirected:     {status} to {}, not followed: the payment was sent to {answered} alone", to.unwrap_or("no Location"));
+        }
         // a header that does not decode is no settlement: the error says what is registered (#417)
         let settlement = header_json(&resp, "PAYMENT-RESPONSE").with_context(paying)?;
         if status == 402 {
