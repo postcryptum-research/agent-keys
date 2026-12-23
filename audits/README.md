@@ -20,6 +20,12 @@ on test networks and holds no real funds
 | [`audit6`](audit6/README.md), 2026-12-10 | from `91e75dccc513be1adc3f065bcf211dfd9b944c40` (the commit `v0.1.0-pre.2` is on) to `4395cc0d2899bde071abf2844f9c98865a30bf81`: the second full audit; the product code changed since the tagged release, 14 files, read twice and independently, with the advisory check run as a step of its own | no Critical, High or Medium; 1 Low (#417), found by the second reading; one remark on tidiness | the Low is fixed in #418; asked for in #415 with the release `v0.1.0-pre.3`, whose tag goes on `0280438f740f317a59bc14714296afa39d99a11a` (the audited commit with #414 and #418, the difference re-read) |
 | [`audit7`](audit7/README.md), 2026-12-18 | from `0280438f740f317a59bc14714296afa39d99a11a` (the commit `v0.1.0-pre.3` is on) to `a81243add2d4d4fecc08cda765d7e3b18e6d2e9c`: the third full audit; the product code changed since the tagged release, 40 files; three independent readings | 1 High (pre-existing), 2 Medium, 1 Low | all four fixed (#494, #495, #496, #498), re-read, and deployed on the three test networks on 2026-12-18 |
 
+A reading of one part, beside the audits and in the place of none of them:
+
+| Reading | Covers | Findings | State |
+|---|---|---|---|
+| 2026-12-23, the report in [#561](https://github.com/postcryptum-research/agent-keys/issues/561) | `7acca589a310f4010b6faad119ba1277c54f8f1b` against `ff24a564f5b25996fbef04adba812822a9a32578` (the commit `v0.1.0-pre.4` is on): the contracts only. The full audit before the next release is still to be made | 1 Medium, one note on comments | filed as #561 and fixed with it: a paymaster's allowance is given with the mandate, held to one budget, and taken back with it |
+
 Earlier internal reviews, kept where they were written:
 [`docs/AUDIT-2026-10-20.md`](../docs/AUDIT-2026-10-20.md) (the first
 contracts and the signer) and

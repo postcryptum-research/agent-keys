@@ -83,9 +83,10 @@ import {VenueCalls} from "./venues/VenueCalls.sol";
 ///   `transferFrom` may pay a listed address only, `approve` and
 ///   `increaseAllowance` may name a listed spender only, and an x402
 ///   authorization may pay a listed address only. A token without a list is
-///   bound in amount only, as before: the agent picks the recipient. A
-///   listed spender can move what it was approved for wherever it likes, so
-///   list a spender only if you would list everyone it pays;
+///   paid to nobody: install refuses one beside a transfer of it or x402
+///   payments in it (#514). A listed spender can move what it was approved
+///   for wherever it likes, so list a spender only if you would list
+///   everyone it pays;
 /// - optionally, a budget per period: the native budget and every token's
 ///   start afresh in each window of `period` seconds, counted from the Unix
 ///   epoch. Validation may not read the clock (ERC-7562), so an operation
@@ -213,7 +214,8 @@ contract AgentPolicy is IPolicy, PolicyLedger {
     }
 
     /// Install-time limit for one id of an ERC-6909 contract: what `TokenCap`
-    /// is for an ERC-20 token, per `(token, id)`. No x402 and no payee list.
+    /// is for an ERC-20 token, per `(token, id)`. No x402; its payee list is
+    /// kept under its `idAsset`.
     struct IdCap {
         // The ERC-6909 contract; not zero, and not a token with a `TokenCap`
         address token;
@@ -256,7 +258,7 @@ contract AgentPolicy is IPolicy, PolicyLedger {
         // The paymaster; not zero, not the account, not this policy, once
         address paymaster;
         // The token it bills the account in, one with a `TokenCap`; zero for a
-        // sponsor, which bills nothing
+        // sponsor, for which nothing is charged
         address token;
         // The most of the token, in its smallest units, it may bill for one
         // native coin (10^18 wei) of gas: at most 2^88 - 1, and 0 exactly for
@@ -922,15 +924,17 @@ contract AgentPolicy is IPolicy, PolicyLedger {
     /// must be one the mandate names (#514): any other, the zero address
     /// and the account itself among them (#282), is refused, and so is a
     /// field shorter than its 52 fixed bytes, whose prefund the EntryPoint
-    /// would take from the account (#244). A sponsor bills nothing. A
+    /// would take from the account (#244). For a sponsor nothing is charged. A
     /// paymaster that bills a token is charged, to that token's cap per
     /// operation, budget and total, the most the operation can cost, as the
     /// EntryPoint prefunds it with a paymaster (its three gas limits and the
     /// paymaster's two, at the operation's price per gas, held to the
     /// ceiling), at the mandate's price per native coin, rounded up. What
     /// the paymaster takes is its own code's reckoning, which validation
-    /// cannot read; this charge bounds it where its price is at most the
-    /// mandate's, and the owner's allowance to it bounds it in any case.
+    /// cannot read, and it can take with no operation at all: this charge
+    /// says what the agent may spend on gas, and only the account's
+    /// allowance to the paymaster, a sponsor's too, bounds what it takes. So
+    /// that allowance is one budget at most, and a sponsor's none (#561).
     /// @param m The mandate key.
     /// @param userOp The user operation; its paymaster field is not empty.
     /// @return True if the paymaster is named and its bill fits the token's limits.

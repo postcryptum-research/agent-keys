@@ -834,14 +834,20 @@ which refuses the operation all the same [I].
 - *Paymasters.* An operation through a paymaster (the paymaster field's
   first twenty bytes, as the EntryPoint reads it) is refused unless the
   mandate names it (the twenty-three-word form, #514); a field shorter than
-  its 52 fixed bytes is refused too. A sponsor, named with no token and no
-  price, bills nothing. One named with a token and a price is charged, in
+  its 52 fixed bytes is refused too. For a sponsor, named with no token and
+  no price, nothing is charged. One named with a token and a price is charged, in
   validation, to that token's cap per operation, budget and total, the
   most the operation can cost as the EntryPoint prefunds it with a
   paymaster (`(verificationGasLimit + callGasLimit + preVerificationGas +
   paymasterVerificationGasLimit + paymasterPostOpGasLimit) *
   maxFeePerGas`) times the price per 10^18 wei, rounded up; never given
-  back. Install refuses none or more than four, the zero address, the
+  back. The charge bounds what the agent spends on gas and not what the
+  paymaster takes: that goes through the account's allowance to it, which
+  no validation sees, so the owner gives one budget of the billed token at
+  most, and a sponsor none (#561;
+  `test_paymaster_theAllowanceBoundsWhatItTakesNotTheCharge`,
+  `test_paymaster_aSponsorTakesWhatAnAllowanceLetsIt`). Install refuses
+  none or more than four, the zero address, the
   account, the policy, one named twice, a token without a price or a
   price without a token, a price past 88 bits, a token without a limit,
   and a paymaster off its token's payee list

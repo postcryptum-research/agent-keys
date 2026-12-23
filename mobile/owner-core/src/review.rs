@@ -411,6 +411,10 @@ struct Builder<'a> {
     /// What the mandates installed in this operation sell at a venue:
     /// `(token, the venue's spender, the token's budget, the venue's name)`.
     sold: Vec<(Address, Address, U256, String, &'static str)>,
+    /// The paymasters the mandate installed in this operation names (#561):
+    /// `(paymaster, the token it bills, that token's budget)`, the last two
+    /// zero for a sponsor.
+    paymasters: Vec<(Address, Address, U256)>,
     /// Every ERC-20 `approve` of this operation: `(token, spender, amount)`.
     approvals: Vec<(Address, Address, U256)>,
 }
@@ -584,6 +588,7 @@ fn open_with(
         sections: Vec::new(),
         warnings: Vec::new(),
         sold: Vec::new(),
+        paymasters: Vec::new(),
         approvals: Vec::new(),
     };
     let s = b.section("Operation");
@@ -660,7 +665,31 @@ fn open_with(
     // stands: of a token the mandate sells, only to that venue's spender, and
     // one budget at most. A laptop that put another spender there would get a
     // budget of the token outright.
+    //
+    // A paymaster takes tokens through its allowance too, past what the
+    // mandate charges for the gas (#561): of the token it bills, one budget
+    // at most, and none of any other. A sponsor bills no token and gets none.
     for (token, who, amount) in &b.approvals {
+        let bills = b.paymasters.iter().any(|p| p.0 == *who && p.1 == *token);
+        let sells = b.sold.iter().any(|v| v.0 == *token && v.1 == *who);
+        if let Some((_, billed, budget)) = b.paymasters.iter().find(|p| p.0 == *who && (p.1 == *token || !(bills || sells))) {
+            if amount.is_zero() || (bills && amount <= budget) {
+                continue;
+            }
+            let what = format!("this operation installs a mandate that names the paymaster {}", b.name(*who));
+            let why = if bills {
+                format!(
+                    "{what}, and gives it an allowance of {} of {}, more than that token's budget; refused",
+                    b.token_amount(*token, *amount),
+                    b.name(*token)
+                )
+            } else if billed.is_zero() {
+                format!("{what} as a sponsor, for which nothing is charged, and gives it an allowance of {}, which it could take; refused", b.name(*token))
+            } else {
+                format!("{what} to bill {}, and gives it an allowance of {}; refused", b.name(*billed), b.name(*token))
+            };
+            return Review::refused(c, b.sections, why);
+        }
         let venues: Vec<&(Address, Address, U256, String, &'static str)> = b.sold.iter().filter(|v| v.0 == *token).collect();
         if venues.is_empty() {
             continue;
@@ -1899,8 +1928,17 @@ fn permission_rows(b: &mut Builder<'_>, s: usize, vdata: &[u8], acct: &EnrolledA
                 b.row(s, "Paymaster", format!("none: {own}an operation through a paymaster is refused"));
             }
             for (pm, token, price) in &paymasters {
+                let budget = tokens.iter().find(|t| t.0 == *token).map(|t| t.2).unwrap_or_default();
+                b.paymasters.push((*pm, *token, budget));
                 if token.is_zero() {
-                    b.row(s, "Paymaster", format!("{}: a sponsor, which bills the account nothing", b.name(*pm)));
+                    b.row(
+                        s,
+                        "Paymaster",
+                        format!(
+                            "{}: a sponsor, for which this mandate charges nothing. It could still take a token the account gives it an allowance of, so an allowance to it in this operation is refused",
+                            b.name(*pm)
+                        ),
+                    );
                 } else {
                     let native = b.facts.native_symbol().to_string();
                     b.row(
@@ -3417,6 +3455,16 @@ fn external_call(
                         format!("{} may take {amount} for {} at {}: at most one budget of this token", b.name(who), v.4, v.3)
                     };
                     b.row(s, "Allowance to the venue", text)
+                }
+                // the allowance a paymaster of this operation's mandate takes its bill through; one past
+                // the budget, or of another token, is refused once every call is read
+                None if b.paymasters.iter().any(|p| p.0 == who && (raw.is_zero() || (p.1 == target && raw <= p.2))) => {
+                    let text = if raw.is_zero() {
+                        format!("{} — taken back", b.name(who))
+                    } else {
+                        format!("{} may take {amount} for gas: at most one budget of this token, whatever the mandate charges", b.name(who))
+                    };
+                    b.row(s, "Allowance to the paymaster", text)
                 }
                 // an approval hands spending rights to a third party
                 None => b.bold(s, "ERC-20 approve", format!("{} may spend {amount} of this token", b.name(who))),

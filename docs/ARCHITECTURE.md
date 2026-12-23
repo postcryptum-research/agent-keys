@@ -142,8 +142,8 @@ is trusted.
    pays for itself, counted against the native budget at the operation's own
    price per gas, at most the mandate's ceiling on that price. Gas through a
    paymaster: the mandate names the paymasters it accepts, and an
-   operation through any other is refused; a sponsor bills nothing, and one
-   that bills a token is charged, to that token's cap, budget and total,
+   operation through any other is refused; for a sponsor nothing is charged,
+   and one that bills a token is charged, to that token's cap, budget and total,
    the most the operation can cost (its five gas limits at its own price,
    held to the ceiling) at the mandate's price per native coin `[V
    AgentPolicy.sol, _billedByAPaymaster and _pastTheCeiling;
@@ -152,11 +152,19 @@ is trusted.
    [`AGENT_CONFIG.md`](AGENT_CONFIG.md#the-gas-a-ceiling-on-its-price)).
    What a token paymaster takes is its own code's reckoning, which
    validation cannot read (ERC-7562 keeps its storage and its price oracle
-   out of the account's validation): the charge bounds it where the
-   paymaster's price is at most the mandate's, the EntryPoint's own rule
-   that an operation costs at most its prefund holding the rest, and the
-   owner's allowance to the paymaster bounds it in any case. A paymaster is
-   named by the owner's key, as a venue is.
+   out of the account's validation), and it can take with no operation at
+   all, by the token's `transferFrom`. So the charge bounds what the agent
+   spends on gas, and the account's allowance to the paymaster bounds what
+   the paymaster takes, as at a venue. That allowance follows the mandate
+   ([#561](https://github.com/postcryptum-research/agent-keys/issues/561)):
+   the CLI gives one budget of the billed token with it, takes it back with
+   it, and leaves a sponsor none; the phone refuses a mandate that comes
+   with a larger one, with one of another token, or with any to a sponsor
+   `[V test_paymaster_theAllowanceBoundsWhatItTakesNotTheCharge;
+   test_paymaster_aSponsorTakesWhatAnAllowanceLetsIt; anvil_cli:
+   a_paymasters_allowance_comes_and_goes_with_its_mandate;
+   mobile/owner-core/tests/paymasters.rs]`. A paymaster is named by the
+   owner's key, as a venue is.
    A total over the
    mandate's life bounds the native budget, each token and each id across
    every period ([`AGENT_CONFIG.md`](AGENT_CONFIG.md#a-total-over-the-mandates-life)),
@@ -212,10 +220,11 @@ drains the account. For a mandate installed on a policy with the rules of
 [`DEPLOYMENTS.md`](DEPLOYMENTS.md)), none is known: a token and a token id
 are paid to a list or to nobody, gas is held to the mandate's ceiling, and
 a paymaster is one the owner named, whose bill in a token is charged to
-that token's limits at the owner's price. One assumption stands beside the
-policy there: that a named token paymaster's price is at most the
-mandate's; past it, what the paymaster takes beyond the charge is bounded
-by the owner's allowance to it. On the instances deployed before those
+that token's limits at the owner's price. What stands beside the policy
+there is the account's allowances: a venue's spender or a token paymaster
+that turns on the account can take the one budget of its token the owner
+gave it, whatever the policy counted, once, until the owner gives it again;
+an allowance the owner gives by hand is bounded by what the owner gave. On the instances deployed before those
 rules, gas billed by a token paymaster at a price and to a beneficiary of
 the attacker's choosing is bounded by that allowance alone, and a mandate
 installed open adds a second path until it is rotated: a transfer of a

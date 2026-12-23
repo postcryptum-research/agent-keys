@@ -2,7 +2,7 @@
 pragma solidity ^0.8.38;
 
 import "./AgentPermission.t.sol";
-import {TokenPaymasterStandIn} from "./TokenPaymasterStandIn.t.sol";
+import {TakingPaymaster, TokenPaymasterStandIn} from "./TokenPaymasterStandIn.t.sol";
 import {WhitelistPaymaster} from "../src/WhitelistPaymaster.sol";
 import {IEntryPoint as IAAEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
 import {PaymasterPin} from "../src/policy/PolicyStorage.sol";
@@ -179,6 +179,58 @@ contract GasPaymasterTest is AgentPermissionTest {
         _expectRefused(_through(GAS_ID, field, 100_000));
         assertEq(pm.taken(acct), 6_660_001, "nothing past the budget");
         assertEq(counter.count(), 3);
+    }
+
+    /// What a named paymaster takes is its own code's reckoning, which the
+    /// policy does not see: one that bills more than the mandate's price says
+    /// takes past the cap per operation and the budget, and takes with no
+    /// operation at all, whatever is charged. The owner's allowance bounds it,
+    /// so it is one budget and no more (#561), as a venue's is.
+    function test_paymaster_theAllowanceBoundsWhatItTakesNotTheCharge() public {
+        TakingPaymaster pm = _taking(address(token), 8e6);
+        bytes32 id = bytes32(PermissionId.unwrap(GAS_ID));
+        bytes memory field = abi.encodePacked(address(pm), uint128(100_000), uint128(20_000));
+        vm.prank(acct);
+        token.approve(address(pm), 20e6);
+        _send(_through(GAS_ID, field, 100_000));
+        assertEq(policy.tokenLimit(acct, id, address(token)).spent, 2_220_000, "the charge, at the mandate's price");
+        assertEq(token.balanceOf(address(pm)), 8e6, "what it took: past the cap of 5 and the charge");
+        pm.take(acct, 8e6);
+        assertEq(token.balanceOf(address(pm)), 16e6, "and again with no operation: twice the budget");
+        // one budget of an allowance: once, by whatever way, and nothing past it
+        vm.prank(acct);
+        token.approve(address(pm), 8e6);
+        pm.take(acct, 8e6);
+        vm.expectRevert();
+        pm.take(acct, 1);
+        _expectRefused(_through(GAS_ID, field, 100_000));
+        assertEq(token.balanceOf(address(pm)), 24e6);
+    }
+
+    /// A paymaster named without a token is a sponsor: the mandate charges
+    /// nothing for it, which says nothing of what it takes. With an allowance
+    /// it takes and nothing is counted; without one it cannot (#561).
+    function test_paymaster_aSponsorTakesWhatAnAllowanceLetsIt() public {
+        TakingPaymaster pm = _taking(address(0), 8e6);
+        bytes32 id = bytes32(PermissionId.unwrap(GAS_ID));
+        bytes memory field = abi.encodePacked(address(pm), uint128(100_000), uint128(20_000));
+        PackedUserOperation memory op = _through(GAS_ID, field, 100_000);
+        _expectRefused(op);
+        assertEq(token.balanceOf(address(pm)), 0, "no allowance, nothing taken");
+        vm.prank(acct);
+        token.approve(address(pm), 8e6);
+        _send(op);
+        assertEq(token.balanceOf(address(pm)), 8e6);
+        assertEq(policy.tokenLimit(acct, id, address(token)).spent, 0, "nothing counted");
+    }
+
+    /// A paymaster that takes `takes` of `token` for each operation, named in
+    /// the mandate for `billed` at 10^9 units per native coin, or as a sponsor.
+    function _taking(address billed, uint256 takes) internal returns (TakingPaymaster pm) {
+        pm = new TakingPaymaster(address(token), takes);
+        entryPoint.depositTo{value: 1 ether}(address(pm));
+        token.mint(acct, 100e6);
+        _installIdMandateWith(GAS_ID, _named(_one(address(pm), billed, billed == address(0) ? 0 : 1e9), address(token)));
     }
 
     /// A field shorter than its 52 fixed bytes names no paymaster for the

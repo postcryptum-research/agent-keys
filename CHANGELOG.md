@@ -32,6 +32,18 @@ next release is prepared, from
   itself, though only to the seller and for the amount signed, and printed
   that server's answer (an external conformance check of the x402 client,
   C7, Low).
+- `agent-signer`, `owner app`: the allowance a named token paymaster takes
+  its bill through follows the mandate (#561, Medium, of a reading of the
+  contracts). What a paymaster takes is its own reckoning, and the mandate
+  sees only the charge at the owner's price, so a paymaster that turned on
+  the account could take all it was allowed, past the cap and the budget;
+  a sponsor with an allowance could take it with nothing counted.
+  `permission add` and `permission rotate` now give the paymaster one
+  budget of the token it bills and set a sponsor's allowance of a limited
+  token to zero; `permission allowance` renews it; a rotation away and a
+  revoke take it back. The phone refuses an operation that installs a
+  mandate with a larger allowance to its paymaster, one of another token,
+  or any to a sponsor. No contract's bytecode changes.
 
 ### Changed
 

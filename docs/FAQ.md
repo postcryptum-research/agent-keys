@@ -595,15 +595,17 @@ Plan for **the user paying** — that always works. The variants:
    that takes gas in USDC. Works with any ERC-4337 paymaster; the CLI only
    speaks to the project's own paymaster today.
    **The mandate names the paymaster** (#514). An operation through a
-   paymaster the mandate does not name is refused. A sponsor bills the
-   account nothing. A token paymaster takes the account's tokens for the
+   paymaster the mandate does not name is refused. For a sponsor nothing
+   is charged, and it is to hold no allowance. A token paymaster takes the account's tokens for the
    gas, through an allowance the owner gave it; the mandate names it with
    the token and a price, and each operation through it is charged, to that
    token's limits, the most it can cost at that price
    ([`AGENT_CONFIG.md`](AGENT_CONFIG.md#the-gas-a-ceiling-on-its-price)).
    What the paymaster takes is its own reckoning: the charge bounds it
-   while its price is at most the mandate's, and the owner's allowance
-   bounds it in any case, so keep the allowance small. On a policy from
+   while its price is at most the mandate's, and the account's allowance to
+   it bounds it in any case. `permission add` and `permission rotate` give
+   that allowance with the mandate, one budget of the token, and take it
+   back with it (#561). On a policy from
    before #514 any paymaster but the account is accepted and the
    allowance alone bounds a token paymaster's take (below).
    `WhitelistPaymaster` takes nothing from the account.
@@ -700,9 +702,10 @@ is not USDC. Three things hold it:
 
 - The paymaster takes the token through an allowance, and the CLI sends no
   permit with the operation: the agent's key cannot sign one. So the owner
-  gives the allowance first, in an owner operation (an `approve` of the
-  token to the paymaster), and that allowance is all the paymaster can take.
-  Without it the CLI refuses before signing.
+  gives the allowance first, and it is all the paymaster can take. It comes
+  with a mandate that names the paymaster, one budget of the token, and
+  `permission allowance` gives it again when it is used up. Without it the
+  CLI refuses before signing.
 - The mandate's native budget does not count this gas; the token's limits
   do, where the mandate names the paymaster (#514): each operation is
   charged the most it can cost at the mandate's price, and the mandate's
@@ -712,7 +715,7 @@ is not USDC. Three things hold it:
   operation's gas limits and fee, and it may bundle its own operations, so
   that the paymaster pays it the gas and takes the tokens for it from the
   account [I: from the paymaster's terms and ERC-4337's payment; not run].
-  Give a small allowance and top it up.
+  There, give a small allowance by hand and top it up.
 - It is for the agent's operations only. An owner's operation is not sent
   through it: the phone accepts no paymaster it does not know.
 

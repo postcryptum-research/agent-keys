@@ -877,7 +877,11 @@ are not decoded and fall under the rule below. An external call the core cannot 
   project's `WhitelistPaymaster`, which has no `postOp` (V,
   `contracts/src/WhitelistPaymaster.sol`). The screen says "gas sponsored
   by `<paymaster>` (verified in this build)". Any other paymaster is
-  refused. Token-charging paymasters can come later, each with a decoder
+  refused. This is the paymaster of the operation the owner signs; those a
+  mandate names for the agent's operations are rows of the mandate (§6.3),
+  and an allowance to one of them in the same operation is held to one
+  budget of the token it bills, a sponsor's to none (#561). Token-charging
+  paymasters can come later, each with a decoder
   for its charge and a per-enrollment token cap.
 - **Shape judges (#251).** On a policy that takes shape judges, a Safe
   transaction or a batch on a mandate's allow-list needs the judge that

@@ -154,7 +154,7 @@ struct Pending {
 /// slot. An operation naming any other paymaster is refused.
 struct PaymasterPin {
     // The token it bills the account in, one of the mandate's limited tokens;
-    // zero for a sponsor, which bills the account nothing
+    // zero for a sponsor, for which nothing is charged
     address token;
     // The most of the token, in its smallest units, the owner lets it bill
     // for one native coin (10^18 wei) of gas; 0 for a sponsor. Each

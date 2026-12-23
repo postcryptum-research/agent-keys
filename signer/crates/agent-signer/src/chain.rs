@@ -2343,10 +2343,11 @@ impl Session {
     /// show --installed` lists and `permission review` holds the agent's
     /// operations to.
     pub async fn installed_terms(&self, from_block: Option<u64>) -> Result<Option<Installed>> {
-        let Some((policy, hash, block, scanned)) = self.find_install(self.cfg.permission_id()?, from_block).await? else {
+        let id = self.cfg.permission_id()?;
+        let Some((policy, hash, block, scanned)) = self.find_install(id, from_block).await? else {
             return Ok(None);
         };
-        Ok(Some(self.read_install(policy, hash, block, scanned).await?))
+        Ok(Some(self.read_install(id, policy, hash, block, scanned).await?))
     }
 
     /// Where the permission `id` was last installed: its policy, the
@@ -2452,10 +2453,9 @@ impl Session {
     /// The mandate the config's permission was installed with on `policy` by
     /// the transaction `hash` of the block `block`, read from that
     /// transaction; `scanned` are the blocks whose logs gave the install.
-    pub(crate) async fn read_install(&self, policy: Address, hash: B256, block: u64, scanned: (u64, u64)) -> Result<Installed> {
+    pub(crate) async fn read_install(&self, id: PermissionId, policy: Address, hash: B256, block: u64, scanned: (u64, u64)) -> Result<Installed> {
         use alloy::sol_types::SolValue as _;
         use owner_core::review::{mandate_terms, MandatePlace};
-        let id = self.cfg.permission_id()?;
         let data = self.installed_data(id, hash, block).await?;
         let found_in = format!("the permission {id} was last installed by the transaction {hash} (block {block})");
         // Kernel's permission data: `flag(2) ‖ module(20) ‖ initData` for each module, the policy's among them
@@ -3213,7 +3213,7 @@ impl Session {
     pub async fn revoke_calldata(&self, perm: PermissionId, old: Option<&AgentConfig>) -> Result<Bytes> {
         // with a permission go the allowances its venues were given; those the
         // config's own permission needs stay, when it is another one
-        let keep = if perm == self.cfg.permission_id()? { Vec::new() } else { self.venue_legs()? };
+        let keep = if perm == self.cfg.permission_id()? { Vec::new() } else { self.allowance_targets()? };
         // a revocation is never held up: it is the owner's move when the agent's
         // machine is lost, made from wherever the owner is
         let clear = self.stale_allowances(perm, old, &keep, false).await?;
@@ -3439,19 +3439,41 @@ impl Session {
                 bail!("allow-list entry {target} {selector} is {why}");
             }
         }
-        self.venue_allowances(false)?;
+        self.allowance_targets()?;
         Ok(())
     }
 
-    /// The owner's allowance of each sold token to each venue's spender, as
-    /// calls of the account: given with the mandate, taken back with it
-    /// (`clear`). The policy bounds what the agent can register; this bounds
-    /// what the venue's spender can ever take, whatever the policy does, and
-    /// that taking does not pass through the policy. So it is one budget and
-    /// no more, also when the mandate has a period: the owner gives the next
-    /// one (`permission allowance`) when this one is used.
-    pub fn venue_allowances(&self, clear: bool) -> Result<Vec<(Address, U256, Bytes)>> {
-        Ok(self.venue_legs()?.into_iter().map(|(token, spender, budget)| approve_call(token, spender, if clear { U256::ZERO } else { budget })).collect())
+    /// The owner's allowance of each sold token to each venue's spender, and
+    /// of each billed token to its paymaster (#561), as calls of the account:
+    /// given with the mandate, taken back with it (`stale_allowances`). The
+    /// policy bounds what the agent can register and what it charges for the
+    /// gas; this bounds what the spender or the paymaster can ever take,
+    /// whatever the policy does, and that taking does not pass through the
+    /// policy. So it is one budget and no more, also when the mandate has a
+    /// period: the owner gives the next one (`permission allowance`) when
+    /// this one is used.
+    ///
+    /// A sponsor is charged to nothing, so it is to hold no allowance: one it
+    /// has of a token the mandate limits is set to zero.
+    async fn mandate_allowances(&self) -> Result<Vec<(Address, U256, Bytes)>> {
+        let mut calls: Vec<_> = self.allowance_targets()?.into_iter().map(|(token, spender, budget)| approve_call(token, spender, budget)).collect();
+        for (sponsor, ..) in self.cfg.paymasters()?.iter().filter(|p| p.1.is_zero()) {
+            for token in self.cfg.policy.tokens.iter().map(|t| t.token) {
+                let left = self.allowance_left(token, *sponsor).await?;
+                if !left.is_zero() {
+                    eprintln!("allowances:     the sponsor {sponsor} holds an allowance of {left} of {token}, which no limit counts: set to zero in this operation");
+                    calls.push(approve_call(token, *sponsor, U256::ZERO));
+                }
+            }
+        }
+        Ok(calls)
+    }
+
+    /// What `spender` may still take of the account's `token`; zero where the
+    /// contract has no allowances.
+    async fn allowance_left(&self, token: Address, spender: Address) -> Result<U256> {
+        let on = crate::abi::IERC20Allowance::new(token, self.provider.clone());
+        Ok(answer(on.allowance(self.account, spender).call().await)?.unwrap_or_default())
     }
 
     /// The allowances a permission being removed leaves behind: for each
@@ -3469,6 +3491,11 @@ impl Session {
     /// says which venue's allowances it could not determine.
     /// Looked for: the decoders of both configs and the deployments file's;
     /// a venue under another decoder is not found here.
+    ///
+    /// With them, what the chain shows the removed mandate's paymasters still
+    /// hold of the tokens it limits (#561). They are read from the
+    /// transaction that installed it; where that cannot be read, from the
+    /// configs at hand, and the owner is told.
     async fn stale_allowances(
         &self,
         perm: PermissionId,
@@ -3548,11 +3575,56 @@ impl Session {
                 calls.push(approve_call(token, spender, U256::ZERO));
             }
         }
+        // a policy from before #514 answers nothing: its mandates name no paymaster
+        let gas = crate::abi::IAgentPolicyGas::new(*policy.address(), self.provider.clone());
+        let named = match answer(gas.paymaster(self.account, id32, Address::ZERO).call().await)? {
+            Some(_) => self.paymasters_of(perm, old).await?,
+            None => Vec::new(),
+        };
+        for (paymaster, tokens) in named {
+            for token in tokens {
+                let zero = approve_call(token, paymaster, U256::ZERO);
+                let kept = keep.iter().any(|k| k.0 == token && k.1 == paymaster) || calls.contains(&zero);
+                if !kept && !self.allowance_left(token, paymaster).await?.is_zero() {
+                    calls.push(zero);
+                }
+            }
+        }
         Ok(calls)
     }
 
-    /// `(token, spender, one budget)` for each token each venue of the config sells.
-    fn venue_legs(&self) -> Result<Vec<(Address, Address, U256)>> {
+    /// The paymasters of an installed mandate, each with the tokens an
+    /// allowance to it is looked for in: the one it bills, or for a sponsor
+    /// every token the mandate limits.
+    async fn paymasters_of(&self, perm: PermissionId, old: Option<&AgentConfig>) -> Result<Vec<(Address, Vec<Address>)>> {
+        let with_tokens = |named: Vec<(Address, Address, u128)>, limited: Vec<Address>| {
+            named.into_iter().map(|(pm, token, _)| (pm, if token.is_zero() { limited.clone() } else { vec![token] })).collect::<Vec<_>>()
+        };
+        let read = async {
+            let (policy, hash, block, scanned) = self.find_install(perm, None).await?.context("the permission is not installed")?;
+            Ok::<_, anyhow::Error>(self.read_install(perm, policy, hash, block, scanned).await?.terms)
+        };
+        match read.await {
+            Ok(terms) => Ok(with_tokens(terms.paymasters, terms.tokens.iter().map(|t| t.0).collect())),
+            Err(why) => {
+                let mut found = Vec::new();
+                for cfg in std::iter::once(&self.cfg).chain(old) {
+                    found.extend(with_tokens(cfg.paymasters()?, cfg.policy.tokens.iter().map(|t| t.token).collect()));
+                }
+                eprintln!(
+                    "allowances:     the paymasters of permission {perm} could not be read from its install ({why:#}). Checked for an \
+                     allowance to those the configs at hand name: {}. An allowance to another is left standing: clear it with the \
+                     owner key (`approve(<paymaster>, 0)` on that token)",
+                    if found.is_empty() { "none".to_string() } else { found.iter().map(|f| f.0.to_string()).collect::<Vec<_>>().join(", ") }
+                );
+                Ok(found)
+            }
+        }
+    }
+
+    /// `(token, spender, one budget)` for each token each venue of the config
+    /// sells and each token a paymaster it names bills.
+    fn allowance_targets(&self) -> Result<Vec<(Address, Address, U256)>> {
         let mut legs: Vec<(Address, Address, U256)> = Vec::new();
         let p = &self.cfg.policy;
         for v in &p.venues {
@@ -3567,15 +3639,23 @@ impl Session {
                 legs.push((token, spender, budget));
             }
         }
+        for (paymaster, token, _) in self.cfg.paymasters()? {
+            if token.is_zero() || legs.iter().any(|l| l.0 == token && l.1 == paymaster) {
+                continue;
+            }
+            let budget = self.cfg.token_budget(token)?.with_context(|| format!("the paymaster {paymaster} bills {token}, which `tokens` does not limit"))?;
+            legs.push((token, paymaster, budget));
+        }
         Ok(legs)
     }
 
-    /// Root operation signed by the owner key: set each venue's allowance
-    /// back to one budget of the token it sells.
-    pub async fn renew_venue_allowances(&self, sponsored: bool) -> Result<Included> {
-        let calls = self.venue_allowances(false)?;
+    /// Root operation signed by the owner key: set the allowance of each venue
+    /// back to one budget of the token it sells, and of each paymaster to one
+    /// budget of the token it bills.
+    pub async fn renew_allowances(&self, sponsored: bool) -> Result<Included> {
+        let calls = self.mandate_allowances().await?;
         if calls.is_empty() {
-            bail!("the config's mandate has no `venues`: there is no allowance to give");
+            bail!("the config's mandate has no `venues` and no paymaster that bills a token: there is no allowance to give");
         }
         self.send_raw(kernel::execute_batch_calldata(calls), true, sponsored).await
     }
@@ -3596,7 +3676,7 @@ impl Session {
             (self.account, U256::ZERO, kernel::install_permission_calldata(new, self.permission_data.clone(), nonce)),
             (self.account, U256::ZERO, kernel::grant_execute_calldata(new)),
         ];
-        calls.extend(self.venue_allowances(false)?);
+        calls.extend(self.mandate_allowances().await?);
         Ok(kernel::execute_batch_calldata(calls))
     }
 
@@ -3703,7 +3783,7 @@ impl Session {
             );
         }
         // what the permission being replaced leaves behind and the new one does not take over
-        let stale = self.stale_allowances(old, old_cfg, &self.venue_legs()?, true).await?;
+        let stale = self.stale_allowances(old, old_cfg, &self.allowance_targets()?, true).await?;
         let new = self.cfg.permission_id()?;
         let nonce = self.install_nonce(new).await?;
         self.gas_notice();
@@ -3772,8 +3852,10 @@ impl Session {
                 calls.push((policy, U256::ZERO, guard.pause(self.account, id32, module, true).calldata().clone()));
             }
         }
-        calls.extend(stale);
-        calls.extend(self.venue_allowances(false)?);
+        // one that billed a token before and is a sponsor now is in both
+        let given = self.mandate_allowances().await?;
+        calls.extend(stale.into_iter().filter(|c| !given.contains(c)));
+        calls.extend(given);
         Ok(kernel::execute_batch_calldata(calls))
     }
 
@@ -3848,8 +3930,7 @@ impl Session {
         let charge = pm.additionalGasCharge().call().await.with_context(|| format!("reading additionalGasCharge() of {paymaster}"))?;
         let charge = u128::try_from(charge).map_err(|_| anyhow::anyhow!("the paymaster's additionalGasCharge does not fit 128 bits"))?;
         let post_op_gas = charge.checked_add(TOKEN_PAYMASTER_POST_OP_MARGIN).context("the paymaster's postOp gas limit")?;
-        let allowance = crate::abi::IERC20Allowance::new(token, self.provider.clone()).allowance(self.account, paymaster).call().await?;
-        Ok((token, allowance, post_op_gas))
+        Ok((token, self.allowance_left(token, paymaster).await?, post_op_gas))
     }
 
     /// Sign `call_data` in hardware and submit it through `handleOps`. The
@@ -3909,8 +3990,8 @@ impl Session {
             if allowance.is_zero() {
                 bail!(
                     "the paymaster {pm} takes the token {token} from the account for gas, through an allowance, and the \
-                     owner has given it none: an owner operation that approves that token to it comes first \
-                     (`op send --root --target {token}` with an `approve`)"
+                     owner has given it none, or it is used up: `permission allowance` gives it one budget of that token, where \
+                     the config's mandate names the paymaster with it"
                 );
             }
             eprintln!("gas in a token: the paymaster {pm} takes {token} from the account, inside the owner's allowance ({allowance} left)");

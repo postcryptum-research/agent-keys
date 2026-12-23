@@ -500,7 +500,7 @@ impl Session {
             return Ok(Carried::Earlier);
         }
         Ok(match self.last_install(policy, id32, from, latest).await? {
-            Some((hash, block)) => match self.read_install(policy, hash, block, (from, latest)).await {
+            Some((hash, block)) => match self.read_install(PermissionId::from_slice(&id32[..4]), policy, hash, block, (from, latest)).await {
                 Ok(installed) => installed.terms.carry.map_or(Carried::Nothing, Carried::From),
                 Err(why) => Carried::Unknown(format!(
                     "the permission was installed in this window by the transaction {hash}, and what that install continues is not read ({why:#})"

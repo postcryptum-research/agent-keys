@@ -474,7 +474,8 @@ pays out of the native budget, so a `budget` of `"0"` needs a paymaster
 here: without one the policy refuses every operation of the agent's that
 offers a price above 0 per gas, and the phone's review says so
 `[V test_gas_aZeroBudgetPaysForNoGas]`. A sponsor (our
-`WhitelistPaymaster`) bills the account nothing. A paymaster that bills a
+`WhitelistPaymaster`) is named alone, and the mandate charges nothing for
+it. A paymaster that bills a
 token, as Circle's bills USDC, names the token and a price:
 
 ```json
@@ -490,9 +491,22 @@ USDC per ether above. What the paymaster actually takes is its own code's
 reckoning, which the account's validation cannot read (its storage and its
 price oracle are outside what ERC-7562 lets that validation touch): the
 charge is the most it takes where its price, fee included, is at most the
-mandate's, and the owner's allowance to it bounds what it takes in any case.
-So set `price` above the paymaster's price with a margin, and keep the
-allowance small. The bill is a payment to the paymaster: a token with a
+mandate's, so set `price` above the paymaster's price with a margin.
+
+What bounds it in any case is the account's allowance to it, which it can
+draw on with no operation at all (#561). `permission add` and `permission
+rotate` give it with the mandate, one budget of the token, as they do for a
+venue; `permission allowance` gives it again when it is used up; and a
+rotation away or a revoke takes it back, the old mandate's paymasters read
+from the transaction that installed it. So a paymaster that turns on the
+account takes one budget at most, beside what the agent itself spends. A
+sponsor is to hold no allowance, since nothing would count what it takes:
+one it has of a token the mandate limits is set to zero in the same
+operation. The phone refuses an operation that installs a mandate and gives
+its paymaster more, another token, or a sponsor anything `[V anvil_cli:
+a_paymasters_allowance_comes_and_goes_with_its_mandate;
+mobile/owner-core/tests/paymasters.rs]`. An allowance the owner gives by
+hand (`op send --root` with an `approve`) is not held to this. The bill is a payment to the paymaster: a token with a
 payee list has it on the list; a token paid to nobody, `"none"`, may be
 billed by the paymaster the owner names, as a venue the owner names may
 charge it `[V test_paymaster_*; anvil_cli:
@@ -823,7 +837,7 @@ asks nothing.
 | `key check --phone <label> --agent <cfg>` | the `phone` key spec, `account`, `deployments` | nothing on-chain: the phone signs a fresh digest, which shows that it still holds the key | — (the phone's user confirms) |
 | `account create` | the keys, `salt`, `deployments` (and `ownerKeyOnly`) | creates the account with a plain call of the factory, from the gas wallet; for an account made from the owner's key alone, the owner then installs the first mandate (`permission add`) | gas wallet |
 | `health` (`--owner-key <fingerprint>`, `--recovery-key <fingerprint>`) | everything; `agentPublicKey` is required | nothing: reads the chain and says what needs the owner. That is a recovery that was started, a recovery key that is root, a root or recovery key that is not the expected one (the options; without `--owner-key`, a phone's key from the config), a delay that is not the config's, a recovery key left on an earlier validator, a mandate that is not as the config says or has ended. Exits with 0 when nothing does, 2 when something does, 1 when the check could not be made. It opens no key, reads no gas wallet and needs the RPC alone, so it can run on a timer ([FAQ](FAQ.md#how-do-i-notice-that-somebody-is-recovering-my-account)). Whether a key still signs is `key check` | — |
-| `permission allowance` | `venues`, `tokens`, `account` | sets the allowance of each venue in the config back to one budget of the token it sells; under a mandate with a period the owner renews it this way | owner key |
+| `permission allowance` | `venues`, `tokens`, `account` | sets the allowance of each venue in the config back to one budget of the token it sells, and of each paymaster that bills a token to one budget of it; a sponsor's is set to zero. The owner renews a used allowance this way | owner key |
 | `account fund`, `paymaster deposit` / `sponsor` / `stake` | `account`, `deployments` | ETH transfers / paymaster settings; each fails, naming the transaction, when it was included and reverted | gas wallet / paymaster owner |
 
 Every command that takes `--agent` parses the whole file and reads
