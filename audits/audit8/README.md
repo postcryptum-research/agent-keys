@@ -13,7 +13,9 @@ the release `v0.1.0-pre.5`. It is not an external audit.
   two closed in part, AK8-03 and AK8-17, with a note on AK8-01 and one on
   AK8-10), the follow-ups of that re-read were merged the same day, and the
   auditing side re-read them at `e43ff74dccabb8be9e9c46a72bed673f30c915d6`
-  and closed the four. The findings are numbered `AK8-01` to `AK8-17`.
+  and closed the four: all seventeen closed at that commit, by its
+  reading of the code and not of this record. The findings are numbered
+  `AK8-01` to `AK8-17`.
 - **Three readings.** The range was read three times, independently and under
   different lenses: an adversarial reading of the surfaces that hold value,
   each asked to break an invariant or name the guard that holds it, which
@@ -228,7 +230,10 @@ file ending in `Decoder` that the walk does not return fails it), and the end
 of `gateway_transfers_under_a_mandate` on the local chain: the rotation
 without the old config refused and the allowance standing; with the old
 config, zero after it; the mandate installed again and revoked with a config
-that names the token and no venue, the allowance zero.
+that names the token and no venue, the allowance zero. The auditing side
+read the fix again at `e43ff74d`: the walk is an enumeration of the venue
+kinds at compile time, so a kind added later is walked by construction and
+none can be dropped the way this one was.
 
 **Left open, by design and said to the owner:** an allowance that a mandate
 gave is not swept when the mandate expires or its period rolls; the CLI takes
