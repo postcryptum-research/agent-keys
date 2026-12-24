@@ -538,8 +538,11 @@ Its creation cannot give one. When an operation creates the account,
 would write the token's `allowance[account][spender]`. By ERC-7562 that
 slot is the spender's and not the account's, so a bundler that enforces the
 rules refuses the creation, with the factory staked too `[V
-scripts/erc7562/test.mjs]`. The allowance stays what it is everywhere else,
-the owner's step. So the CLI says what is owed where the account is
+scripts/erc7562/test.mjs]`. `account create` is a plain call of the factory
+and runs under no such rule, but it carries the same init data, from which
+the account's address follows: an approve there alone would give one config
+two addresses. The allowance stays what it is everywhere else, the owner's
+step. So the CLI says what is owed where the account is
 created: `account init-data`, `account create` and the agent's operation
 that creates it print each spender, its token and the one budget
 `permission allowance` sets. And `health` holds an allowance of zero
