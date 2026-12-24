@@ -701,9 +701,14 @@ root of b), the new `P256Validator` and `P256RecoveryValidator` answer
 (AK8-16), on Base Sepolia and Arc testnet. The broadcast's own read-back,
 and its probes of all three key modules on each chain, are in #600.
 
-No account is on the new instances yet: every test account stays on the
-modules and the policy of 2026-12-22 it was on until its owner moves it, and
-the runs under the new instances are recorded after that.
+At the read-back no account was on the new instances. The owner began to
+move the test accounts the same day, on Base Sepolia from 18:25:31 UTC
+(block 76074314,
+`0x6503fac30f93ba023533449ac50ecbe178c970c842b9bffee8e75e2df334c7fa`;
+three accounts had their root on the new `P256Validator` and their mandates
+on the new policy by 18:30 UTC `[V]`); an account stays on the modules and
+the policy it was on until its owner moves it. The moves and the runs under
+the new instances are recorded apart, in `docs/REDEPLOY.md`.
 
 After the fixes, a further automated reading of what changed since the tag
 `v0.1.0-pre.4`, run before the redeploy and reported on #566 (48 files in its
