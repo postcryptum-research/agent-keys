@@ -109,10 +109,11 @@ next release is prepared, from
   bundle only after its attestation is verified and only from an immutable
   release, where it held the bundle to its `SHA256SUMS` alone, which whoever
   can replace the bundle can replace with it (AK8-08, Medium); a release
-  published without immutability fails its run where it warned. The
-  workflows that hold a write permission run every action at a full commit
-  hash, the two that publish to crates.io and to the registry included, and
-  CI refuses another (`scripts/pinned-actions.sh`; AK8-10, Low). `pack.sh`
+  published without immutability fails its run where it warned. Every
+  workflow runs every action at a full commit hash, the two that publish to
+  crates.io and to the registry included and those that only read as well
+  (#587), and CI refuses another, whatever the workflow's permissions
+  (`scripts/pinned-actions.sh`; AK8-10, Low). `pack.sh`
   refuses a change under `packaging/mcpb/` as it refused one under
   `signer/`, before it starts and again before it packs: the launcher and
   the manifest of a bundle are the commit's it names (AK8-15, Low).
