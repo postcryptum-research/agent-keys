@@ -841,7 +841,18 @@ ETH into WETH, kept by this account" and `withdraw(uint256)` as "Unwrap:
 0.002 WETH into ETH, kept by this account" (#213; the same selectors on any
 other address are calls it cannot decode) [V
 `wrapped_ether_is_wrapped_and_unwrapped_from_the_root_key`]; the Safe calls
-are not decoded and fall under the rule below. An external call the core cannot decode (D4):
+are not decoded and fall under the rule below. A direct ERC-20
+`increaseAllowance` and an EIP-2612 `permit` give a spender an allowance as
+`approve` does, and are named as that: "ERC-20 increaseAllowance: `<spender>`
+may spend 5 USDC more of this token than it may now", "ERC-20 permit:
+`<spender>` may spend 5 USDC of this token held by `<holder>`, not by this
+account". The name is for the reader: the core holds no such allowance to a
+mandate, as it holds an `approve`, so both stay under the rule below, with
+the name in the refusal and, in expert mode, in the bold row
+([#589](https://github.com/postcryptum-research/agent-keys/issues/589)) [V
+`a_direct_increase_allowance_is_named`,
+`a_direct_permit_is_named_with_its_holder`, `another_shape_is_not_named`].
+An external call the core cannot decode (D4):
 
 - is **refused by default**. From the root key it is unbounded: it can move
   everything the account holds, and the gas cap does not limit it;
