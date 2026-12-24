@@ -1492,9 +1492,10 @@ pub fn mandate_terms(init: &[u8], place: &MandatePlace, name: &dyn Fn(Address) -
     // period, since without one each budget is for the mandate's life already; one at
     // least; none below its budget, a smaller budget being the way to say less; and a
     // token's or an id's for one with a limit here, once, and not zero
-    // the twenty-two- and twenty-three-word forms may carry none (#514), and the rules hold
-    // for any they carry, as the policy holds them from the twenty-one-word form on (AK8-09)
-    if head == U256::from(21 * 32) || ((head == U256::from(22 * 32) || head == U256::from(23 * 32)) && !totals.is_none()) {
+    // the longer forms may carry none (#514), and the rules hold for any they carry, as the
+    // policy holds them from the twenty-one-word form on (AK8-09): the form is not named here
+    // again, so a longer one is held without another edit
+    if head == U256::from(21 * 32) || !totals.is_none() {
         if trading.is_none() {
             return Err("this mandate sets totals over its life and no budget period: each budget is for its whole life already, and the policy does not install it; refused".into());
         }
@@ -2237,7 +2238,23 @@ fn replaces_rows(b: &mut Builder<'_>, acct: &EnrolledAccount, id: B256, carry: O
                 last
             }
         },
-        None => last,
+        None => {
+            // no installation named: the last signed is compared, and where this phone signed
+            // other terms under the id too, the chain holds one of them at most (AK8-03)
+            let differing = mine.iter().filter(|r| r.permission_data != mine[last].permission_data).count();
+            if differing != 0 {
+                certain = false;
+                b.bold(
+                    s,
+                    "Signed more than once",
+                    format!(
+                        "this phone signed {} mandate(s) with other terms under that permission id, for this installation or earlier ones, and the chain holds one of them at most, which this phone cannot tell; compared with the last signed, and the one installed may have allowed less",
+                        differing
+                    ),
+                );
+            }
+            last
+        }
     };
     match installed_from(b, acct, &mine[at].permission_data) {
         Ok(old) => compare_installed(b, s, &old, new, certain),
@@ -2590,17 +2607,24 @@ fn compare_installed(b: &mut Builder<'_>, s: usize, old: &Installed, new: &Insta
         unchanged = unchanged.saturating_add(1);
     }
     // the native face: with it the token's charges count against the native limits too, one budget
-    // for both; without it each limit holds its own, which is more
+    // for both; without it each limit holds its own, which is more. And the policy carries the
+    // native count across installations only under the same face (`PolicyInstall._carryOver`),
+    // so a face set, removed or changed starts the native budget full, whatever the ended
+    // installation spent: each of the three is a refill, bold and counted (AK8-04)
+    const AFRESH: &str = "the native budget starts full: what the ended installation spent in the native coin is not carried across a change of face";
     match (o.native_face, n.native_face) {
         (a, c) if a == c => unchanged = unchanged.saturating_add(1),
         (None, None) => unreachable!("equal, handled above"),
-        (None, Some((face, _))) => b.row(s, "Native face set", format!("{}: its charges count against the native limits too, one budget for both", b.name(face))),
+        (None, Some((face, _))) => {
+            b.bold(s, "Native face set", format!("{}: its charges count against the native limits too, one budget for both; {AFRESH}", b.name(face)));
+            loosened = loosened.saturating_add(1);
+        }
         (Some((face, _)), None) => {
-            b.bold(s, "Native face removed", format!("{}: its charges no longer count against the native limits; each limit holds its own", b.name(face)));
+            b.bold(s, "Native face removed", format!("{}: its charges no longer count against the native limits; each limit holds its own; {AFRESH}", b.name(face)));
             loosened = loosened.saturating_add(1);
         }
         (Some((of, _)), Some((nf, _))) => {
-            b.bold(s, "Native face changed", format!("from {} to {}", b.name(of), b.name(nf)));
+            b.bold(s, "Native face changed", format!("from {} to {}; {AFRESH}", b.name(of), b.name(nf)));
             loosened = loosened.saturating_add(1);
         }
     }
@@ -2701,7 +2725,7 @@ fn compare_installed(b: &mut Builder<'_>, s: usize, old: &Installed, new: &Insta
         b.row(
             s,
             "Nothing loosens against the last signed",
-            format!("the agent may do no more than under the last mandate this phone signed for that installation, which may not be the one installed (\"Signed more than once\", above); {unchanged} term(s) unchanged"),
+            format!("the agent may do no more than under the last mandate this phone signed under that id, which may not be the one installed (\"Signed more than once\", above); {unchanged} term(s) unchanged"),
         );
     } else if loosened == 0 {
         b.row(s, "Nothing loosens", format!("the agent may do no more than under the mandate this one replaces; {unchanged} term(s) unchanged"));

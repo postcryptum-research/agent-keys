@@ -311,13 +311,18 @@ fn a_rotation_without_a_carry_is_compared_and_the_dropped_carry_marked() {
     assert_eq!(bold_rows(&r), ["Counts not carried"], "{}", r.text());
     row(&r, "Nothing loosens");
     assert!(r.needs_second_confirmation(), "{}", r.text());
-    // without a carry the record is the newest this phone signed under that id
+    // without a carry the record is the newest this phone signed under that id; an earlier one
+    // with other terms is said, since the chain holds one of them at most (AK8-03), and the
+    // summary names the record nothing loosens against
     let mut richer = params();
     richer.budget *= 2;
     let older = MandateRecord { epoch: Some(1), permission_data: old_data(&richer), ..record(&old) };
     let r = rotate(kernel::permission_data(POLICY, &p, SIGNER, &key(2)), &[older, record(&old)]);
     signed(&r);
-    row(&r, "Nothing loosens");
+    assert_eq!(bold_rows(&r), ["Signed more than once", "Counts not carried"], "{}", r.text());
+    no_row(&r, "Nothing loosens");
+    row(&r, "Nothing loosens against the last signed");
+    no_row(&r, "Budget raised");
     no_row(&r, "Installation differs");
 }
 
@@ -545,7 +550,9 @@ fn an_ids_payees_and_totals_are_compared() {
 }
 
 /// Point 4: with the face, the token's charges count against the native limits too, one budget
-/// for both; without it each limit holds its own. So the face removed loosens, and set tightens.
+/// for both; without it each limit holds its own. So the face removed loosens. And the policy
+/// carries the native count only under the same face, so a face set starts the native budget
+/// full too: bold, with the reason, though the face itself tightens (AK8-04).
 #[test]
 fn the_native_face_removed_loosens() {
     use owner_core::review::Native;
@@ -561,11 +568,15 @@ fn the_native_face_removed_loosens() {
     signed(&r);
     assert_eq!(bold_rows(&r), ["Native face removed"], "{}", r.text());
     assert!(row(&r, "Native face removed").value.contains("each limit holds its own"));
-    // set: plain
+    assert!(row(&r, "Native face removed").value.contains("starts full"));
+    no_row(&r, "Nothing loosens");
+    // set: bold too, the native count starting afresh (AK8-04)
     let r = open_with(&rotation_op(kernel::permission_data_carrying(POLICY, &p, &Trading::default(), &[], Some((USD, 6)), &carry(), SIGNER, &key(2))), &f, &[record(&bare)]);
     signed(&r);
-    assert!(!row(&r, "Native face set").emphasis, "{}", r.text());
-    assert!(section(&r).rows.iter().filter(|x| x.emphasis).all(|x| x.label == "One balance"), "{}", r.text());
+    assert_eq!(bold_rows(&r), ["Native face set"], "{}", r.text());
+    assert!(row(&r, "Native face set").value.contains("one budget for both"), "{}", r.text());
+    assert!(row(&r, "Native face set").value.contains("starts full"), "{}", r.text());
+    no_row(&r, "Nothing loosens");
 }
 
 /// Points 5 and 6: the records come in the order of signing, and the last signed counts. Two
@@ -736,5 +747,17 @@ fn a_mandate_signed_and_not_installed_does_not_hide_a_raise() {
     let r = rotate(new_data(&p), &[record(&old_data(&p)), record(&old_data(&p))]);
     signed(&r);
     assert_eq!(bold_rows(&r), Vec::<&str>::new(), "{}", r.text());
+    row(&r, "Nothing loosens");
+    // no installation named: the last signed is compared, and other terms under the id are
+    // said the same way; the counts not carried are bold on their own
+    let r = rotate(old_data(&between), &[record(&old_data(&p)), record(&old_data(&broad))]);
+    signed(&r);
+    assert_eq!(bold_rows(&r), ["Signed more than once", "Counts not carried"], "{}", r.text());
+    assert!(row(&r, "Signed more than once").value.contains("1 mandate(s) with other terms under that permission id"), "{}", r.text());
+    no_row(&r, "Nothing loosens");
+    assert!(row(&r, "Nothing loosens against the last signed").value.contains("under that id"), "{}", r.text());
+    let r = rotate(old_data(&p), &[record(&old_data(&p)), record(&old_data(&p))]);
+    signed(&r);
+    assert_eq!(bold_rows(&r), ["Counts not carried"], "{}", r.text());
     row(&r, "Nothing loosens");
 }

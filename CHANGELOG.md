@@ -25,13 +25,18 @@ next release is prepared, from
   loosening, as one that sets or shortens it is: the policy carries a count
   only under the same period, so across a change the budgets start full,
   whatever the ended installation spent. The row is bold and asks the second
-  confirmation, where lengthening and removal were plain rows (AK8-04 of the
-  eighth audit, #566).
-- `owner app`: a rotation whose named installation this phone signed more than
-  once, with other terms, says so in bold and asks the second confirmation. A
-  record is of a signature, not of an inclusion: a broad mandate signed and
-  never installed made a raise over the installed one read as a cut (AK8-03,
+  confirmation, where lengthening and removal were plain rows. The same for
+  the native face, which the policy carries the native count under alone: a
+  face set, removed or changed starts the native budget full, and the rows
+  say so, the set face bold where it was plain (AK8-04 of the eighth audit,
   #566).
+- `owner app`: a rotation whose named installation this phone signed more than
+  once, with other terms, says so in bold and asks the second confirmation,
+  and so does one that names no installation where this phone signed other
+  terms under the id; the last row then says against which record nothing
+  loosens. A record is of a signature, not of an inclusion: a broad mandate
+  signed and never installed made a raise over the installed one read as a
+  cut (AK8-03, #566).
 - `owner app`: the totals rules hold for the twenty-three-word form, the one
   with paymasters, as for the twenty-one- and twenty-two-word ones: totals
   without a budget period, a total below its budget, a total of zero or named

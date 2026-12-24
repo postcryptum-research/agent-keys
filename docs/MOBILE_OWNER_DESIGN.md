@@ -792,8 +792,10 @@ ids are compared with the tokens'. What lets the agent do more is a bold
 row (the second confirmation, §6.6): a cap raised, a window widened, a
 payee or a venue added, a budget period set, shortened, lengthened or
 removed (the policy carries a count only under the same period, so across
-a change the budgets start full), a native face removed (each limit then holds
-its own), a total raised or dropped, a payee list dropped where an
+a change the budgets start full), a native face set, removed or changed
+(the policy carries the native count only under the same face, so the
+native budget starts full; removed, each limit also holds its own), a
+total raised or dropped, a payee list dropped where an
 allowance of the token or a call on the id's contract remains free of it,
 another agent key,
 signer module or policy module. What lets it do less is a plain row,
@@ -803,9 +805,14 @@ or that the bold rows above loosen. Marked too: no record with the carried
 installation (the last record is compared, **"Installation differs"**), a
 named record that is not the last signed and differs from it (**"Not the
 last signed"**), more than one set of terms signed for the installation
-named (**"Signed more than once"**: a record is of a signature, not of an
-inclusion, so the chain holds one of them at most, and the phone cannot
-tell which), no record at all (**"Not one this phone signed"**,
+named, or under the id where none is named (**"Signed more than once"**: a
+record is of a signature, not of an inclusion, so the chain holds one of
+them at most, and the phone cannot tell which; the last row then says
+against which record nothing loosens, not that nothing does. The records
+counted are those with the installation number the rotation names, the
+laptop's at each signing: a record of the installed mandate that carries
+another number, or none, is not among them, and the comparison goes
+against the record named, until inclusion is tracked), no record at all (**"Not one this phone signed"**,
 nothing compared), and a rotation that carries no counts (**"Counts not
 carried"**, since its budgets refill). One tap only where the record is
 the one named and nothing loosens or changes. An operation that installs
