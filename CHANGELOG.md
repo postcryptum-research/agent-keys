@@ -44,6 +44,22 @@ next release is prepared, from
   revoke take it back. The phone refuses an operation that installs a
   mandate with a larger allowance to its paymaster, one of another token,
   or any to a sponsor. No contract's bytecode changes.
+- `agent-signer`: `health` says "ok" of a mandate only where it read all of
+  it (AK8-05 of the eighth audit, #566, Medium). It took the comparison of
+  `permission show`, which asks the chain for each entry the config names,
+  and that left an all-clear, exit code 0, for: a permission with no policy,
+  under which the account checks the agent's signature and nothing else; a
+  policy whose entry tells the account to pass over it; a signer or a policy
+  module the deployments file does not name; an entry on chain that the
+  config does not name; a token the config says is paid to nobody and the
+  chain pays to anyone; a paused module; and a view the RPC failed to answer
+  for, read as a view the policy lacks. Each is a `DIFF` of `permission show`
+  now, or an error, and `health` also reads the transaction that installed
+  the permission and holds its entries to the config's, as `permission show
+  --installed` does (`--from-block` as there). Where that transaction cannot
+  be read the check is not made, exit code 1. A policy on an earlier
+  instance that the deployments file does not keep as `agentPolicyV<n>` is a
+  `DIFF` where it read "an older AgentPolicy" before.
 
 ### Changed
 

@@ -179,8 +179,9 @@ enum Cmd {
         cmd: GatewayCmd,
     },
     /// Read the chain for what needs the owner: a recovery that was started,
-    /// a key that is not the expected one, a mandate that has ended or is not
-    /// as the config says. Opens no key and signs nothing, so it can run on a
+    /// a key that is not the expected one, a mandate that has ended, is
+    /// paused, is not as the config says or holds an entry the config does
+    /// not say. Opens no key and signs nothing, so it can run on a
     /// timer on the agent's machine (docs/RESILIENCE.md). Exits with 0 when
     /// nothing needs the owner, 2 when something does, 1 when the check could
     /// not be made.
@@ -194,6 +195,11 @@ enum Cmd {
         /// The recovery key's fingerprint, as `key show --keyfile` shows it.
         #[arg(long)]
         recovery_key: Option<String>,
+        /// Read the mandate's install from the policy's logs from this block
+        /// on, as `permission show --installed --from-block` does: for an RPC
+        /// that does not answer for the chain's earlier state.
+        #[arg(long)]
+        from_block: Option<u64>,
     },
     /// Demo: the agent increments the deployed counter.
     Demo {
@@ -2510,14 +2516,14 @@ async fn run() -> Result<()> {
                 println!("{}", s.gateway_status(&http, &circle.api, venue, &id).await?);
             }
         },
-        Cmd::Health { agent, owner_key, recovery_key } => {
+        Cmd::Health { agent, owner_key, recovery_key, from_block } => {
             let cfg = AgentConfig::load(&agent.agent)?.0;
             // said before the session is opened: without it the session opens the agent key for its public half
             if cfg.agent_public_key.is_none() {
                 bail!("`health` opens no key, and the config has no `agentPublicKey` to compare the chain with: add it, as `key show` prints it");
             }
             let s = Session::open(&Env::chain_only(agent.env_file.as_deref())?, cfg, &agent.agent).await?;
-            let (text, findings) = s.health_text(owner_key.as_deref(), recovery_key.as_deref()).await?;
+            let (text, findings) = s.health_text(owner_key.as_deref(), recovery_key.as_deref(), from_block).await?;
             print!("{text}");
             if findings > 0 {
                 eprintln!("health:         {findings} line(s) need the owner");
