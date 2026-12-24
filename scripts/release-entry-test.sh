@@ -87,11 +87,11 @@ fresh; echo draft > "$S/entry"; accepts "the three files on the draft, then publ
 [ "$(cat "$S/entry")" = published ] && [ "$(ls "$S/assets" | xargs)" = "SHA256SUMS $B $B.sigstore.json" ] && ok "the entry holds exactly them" || bad "the entry's files"
 [ "$(grep -nE '^(attestation|release (upload|edit))' "$S/calls" | cut -d: -f2 | cut -d' ' -f1,2 | xargs)" = "attestation verify release upload release edit" ] && ok "verified, attached, published, in that order" || bad "the order"
 grep '^attestation' "$S/calls" | grep -q -- "--signer-workflow $GITHUB_REPOSITORY/.github/workflows/mcpb.yml --source-ref refs/heads/master --deny-self-hosted-runners" && ok "the attestation is held to the workflow, master and GitHub's runners" || bad "the attestation's identity"
-! grep -q '::warning::' "$T/out" && ok "no warning on an immutable release" || bad "a warning"
 refuses "a second publication" "published already" publish $TAG "$T/d"
 fresh; accepts "without a draft one is made first (the run stopped before it)" publish $TAG "$T/d"
 grep -q '^release create' "$S/calls" && [ "$(cat "$S/entry")" = published ] || bad "the draft made on the way"
-fresh; echo false > "$S/immutable"; accepts "a repository without immutable releases" publish $TAG "$T/d"; grep -q '::warning::.*not immutable' "$T/out" && ok "is said in a warning" || bad "no warning"
+fresh; echo false > "$S/immutable"; if run publish $TAG "$T/d"; then bad "a repository without immutable releases (accepted)"; fi
+grep -q 'is published and not immutable' "$T/err" && [ "$(cat "$S/entry")" = published ] && ok "a repository without immutable releases: the release is out, and the run fails saying so" || bad "a release that is not immutable"
 fresh; rm "$T/d/$B.sigstore.json"; refuses "no attestation among the files" "holds SHA256SUMS $B, not" publish $TAG "$T/d"
 fresh; echo x > "$T/d/more"; refuses "a fourth file" "more, not" publish $TAG "$T/d"
 fresh; echo x >> "$T/d/$B"; refuses "a bundle changed after SHA256SUMS" "SHA256SUMS is not the bundle's" publish $TAG "$T/d"

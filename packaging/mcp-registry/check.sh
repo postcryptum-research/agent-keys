@@ -14,7 +14,9 @@
 # The packages are the crate and, from the first release that has one, the bundle (registryType
 # "mcpb"). Of a bundle the registry asks for the URL of a GitHub release asset, whole, with "mcp" in
 # it, and for fileSha256; it asks GitHub whether the URL answers and leaves the hash to the clients,
-# which must check it before they run the file. So the hash is checked here, on the asset itself. [V
+# which must check it before they run the file. So the hash is checked here, on the asset itself, and
+# with it what the hash cannot say: that the file is the one this repository's workflow built (its
+# attestation), from a release whose files no longer change (AK8-08 of the eighth audit, #566). [V
 # the registry's validator, internal/validators/registries/mcpb.go at
 # 35c6e054e6f3c27e13202f869fb4f3dad1e3cd29; docs/modelcontextprotocol-io/package-types.mdx at
 # 04623ed9250f633a9bf80f60e8ad2b6a46d049d6; the schema server.json names, 2025-12-11; all read
@@ -50,10 +52,13 @@ if [ $# -ge 1 ]; then
   version="$1"
   [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || fail "\"$version\" is not a version"
   # The release says whether it has a bundle; the ones up to 0.1.0-pre.4 have none. A draft is no release yet.
-  release="$(gh release view "v$version" -R "$repo" --json isDraft,assets)" || fail "no release v$version is published"
+  release="$(gh release view "v$version" -R "$repo" --json isDraft,isImmutable,assets)" || fail "no release v$version is published"
   [ "$(jq -r .isDraft <<< "$release")" = false ] || fail "the release v$version is still a draft"
   hash=""
   if jq -e '.assets[] | select(.name | endswith(".mcpb"))' <<< "$release" > /dev/null; then
+    # while a release is not immutable its files can be replaced, the bundle and SHA256SUMS together, after this check too
+    [ "$(jq -r .isImmutable <<< "$release")" = true ] \
+      || fail "the release v$version has a bundle and is not immutable: its files can still be replaced (docs/RELEASES.md, \"Once, by an admin\")"
     hash="$(fetch "$(download "$version" SHA256SUMS)" | awk -v f="$(bundle "$version")" '$2 == f { print $1 }')"
     [ -n "$hash" ] || fail "the SHA256SUMS of v$version does not name $(bundle "$version")"
   else
@@ -77,8 +82,19 @@ if [ "$(jq '.packages | length' "$entry")" = 2 ]; then
   url="$(download "$listed" "$(bundle "$listed")")"
   [ "$(jq -r '.packages[1].identifier' "$entry")" = "$url" ] || fail "the bundle's URL is not $url"
   [ "$(jq -r '.packages[1].transport.type' "$entry")" = stdio ] || fail "the bundle's transport is not stdio"
-  asset="$(fetch "$url" | shasum -a 256 | cut -d' ' -f1)" || fail "GitHub does not serve $url"
+  work="$(mktemp -d)"; trap 'rm -rf "${work:?}"' EXIT
+  file="$work/$(bundle "$listed")"
+  fetch "$url" > "$file" || fail "GitHub does not serve $url"
+  asset="$(shasum -a 256 < "$file" | cut -d' ' -f1)"
   [ "$(jq -r '.packages[1].fileSha256' "$entry")" = "$asset" ] || fail "the bundle's fileSha256 is not the asset's, $asset"
+  # The hash says that the entry names the file on the release's page now, and no more: whoever can
+  # replace the bundle there can replace SHA256SUMS with it. That this repository's workflow built
+  # the file is in its attestation, verified as a user verifies it (docs/RELEASES.md, "Checking a
+  # bundle"). A bundle without one is not listed.
+  fetch "$url.sigstore.json" > "$work/attestation.json" || fail "the release has no attestation for its bundle: $url.sigstore.json"
+  gh attestation verify "$file" --bundle "$work/attestation.json" --repo "$repo" \
+    --signer-workflow "$repo/.github/workflows/mcpb.yml" --source-ref refs/heads/master --deny-self-hosted-runners > /dev/null \
+    || fail "the attestation does not hold for the bundle at $url: the registry is given no file this repository's workflow did not build"
   crate="$crate and its bundle,"
 fi
 echo "mcp-registry: $name, $crate $listed: ok"
