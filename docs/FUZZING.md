@@ -82,12 +82,36 @@ policy) [V]. `contracts/test/NativeFaceCoverage.t.sol`
 holds the native face (#261) on the paths a review tried: value and a face
 transfer in one batch, two transfers, an approval and its withdrawal, x402,
 a Safe's transfer, a Safe's batch with value, and the budget across
-operations with a reclaim, which returns the face's budget only. Each books
-the amount once at the native cap and has one unit of the face more
-refused. A last test records that the face's decimals are the owner's word:
+operations with a reclaim, which returns the face's budget and the native
+one (below). Each books the amount once at the native cap and has one unit
+of the face more refused. A last test records that the face's decimals are the owner's word:
 a six-decimal token named with 18 counts 10^12 times too little against the
 native limits, while its own limit holds. With the face's charge removed
 from validation, all eight fail [V 2026-12-01].
+
+A reclaim of a payment in the face returns the native part too (AK8-11 of
+the eighth audit, #566): to the native count while it is in the period the
+payment was registered in, to the native total always, each giving back at
+most what it holds. `NativeFaceCoverage.t.sol` holds it without a period
+(the finding's sequence of ten rounds, the gas that does not return, and
+`testFuzz_face_reclaimsReturnWhatTheyCharged`, where a seed orders
+payments, native value and reclaims and a count kept beside the policy
+says what both budgets hold after each step), and `Totals.t.sol` under a
+period and a total (the two rules, twelve rounds against the native total,
+a token that is not the face, a registration of an earlier installation,
+and the return that stops at zero). Each rule was broken in
+`PolicyRecords._refund` once, alone, on 2026-12-24 (UTC), and tests failed
+each time [V]:
+
+| The rule, broken | The tests that failed |
+|---|---|
+| nothing native returns | seven, the fuzz test among them |
+| the native count is held to the token's period marker, not its own | `test_aReclaimAtTheFaceReturnsTheNativeBudgetAndItsTotal` |
+| any token's reclaim returns native | `test_aReclaimOfATokenThatIsNotTheFaceReturnsNothingNative` |
+| the native count's return can revert | `test_theReturnToTheNativeCountAndItsTotalStopsAtZero` |
+| the native total's return can revert | the same |
+| the native total returns only within the period | `test_aReclaimAtTheFaceReturnsTheNativeBudgetAndItsTotal` |
+| the amount is not scaled to native units | seven, the fuzz test among them |
 
 **What they do not cover.**
 
