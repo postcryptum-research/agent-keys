@@ -3261,21 +3261,22 @@ impl Session {
 
     /// Root operation signed by the owner key: remove the agent permission.
     /// Its signer key and policy entries are uninstalled; its nonce space
-    /// stays burned.
-    pub async fn revoke_permission(&self, perm: PermissionId, old: Option<&AgentConfig>, sponsored: bool) -> Result<Included> {
-        self.send_raw(self.revoke_calldata(perm, old).await?, true, sponsored).await
+    /// stays burned. `unread`: [`Unread`].
+    pub async fn revoke_permission(&self, perm: PermissionId, old: Option<&AgentConfig>, sponsored: bool, unread: Unread) -> Result<Included> {
+        self.send_raw(self.revoke_calldata(perm, old, unread).await?, true, sponsored).await
     }
 
     /// The call a revocation of `perm` makes on the account: the uninstall,
     /// alone or in a batch with the allowances its venues were given, taken
     /// back. What `permission revoke --dry-run` prints.
-    pub async fn revoke_calldata(&self, perm: PermissionId, old: Option<&AgentConfig>) -> Result<Bytes> {
+    pub async fn revoke_calldata(&self, perm: PermissionId, old: Option<&AgentConfig>, unread: Unread) -> Result<Bytes> {
         // with a permission go the allowances its venues were given; those the
         // config's own permission needs stay, when it is another one
         let keep = if perm == self.cfg.permission_id()? { Vec::new() } else { self.allowance_targets()? };
-        // a revocation is never held up: it is the owner's move when the agent's
-        // machine is lost, made from wherever the owner is
-        let clear = self.stale_allowances(perm, old, &keep, false).await?;
+        // a revocation is not held up by a venue whose terms no config holds: it is the
+        // owner's move when the agent's machine is lost, made from wherever the owner is.
+        // Its paymasters are another matter (AK8-07): `Unread`
+        let clear = self.stale_allowances(perm, old, &keep, false, unread).await?;
         if clear.is_empty() {
             return Ok(kernel::uninstall_permission_calldata(perm));
         }
@@ -3471,8 +3472,9 @@ impl Session {
         old_cfg: Option<&AgentConfig>,
         carry: bool,
         sponsored: bool,
+        unread: Unread,
     ) -> Result<Included> {
-        let call_data = self.rotate_calldata(old, old_cfg, carry).await?;
+        let call_data = self.rotate_calldata(old, old_cfg, carry, unread).await?;
         self.send_raw(call_data, true, sponsored).await
     }
 
@@ -3553,14 +3555,16 @@ impl Session {
     ///
     /// With them, what the chain shows the removed mandate's paymasters still
     /// hold of the tokens it limits (#561). They are read from the
-    /// transaction that installed it; where that cannot be read, from the
-    /// configs at hand, and the owner is told.
+    /// transaction that installed it, and where that cannot be read the
+    /// removal is refused, a revocation too, unless the owner says to go on
+    /// ([`Unread`]).
     async fn stale_allowances(
         &self,
         perm: PermissionId,
         old: Option<&AgentConfig>,
         keep: &[(Address, Address, U256)],
         strict: bool,
+        unread: Unread,
     ) -> Result<Vec<(Address, U256, Bytes)>> {
         // the policy the permission being removed was installed with; one that is
         // not installed has left nothing
@@ -3637,7 +3641,7 @@ impl Session {
         // a policy from before #514 answers nothing: its mandates name no paymaster
         let gas = crate::abi::IAgentPolicyGas::new(*policy.address(), self.provider.clone());
         let named = match answer(gas.paymaster(self.account, id32, Address::ZERO).call().await)? {
-            Some(_) => self.paymasters_of(perm, old).await?,
+            Some(_) => self.paymasters_of(perm, old, unread).await?,
             None => Vec::new(),
         };
         for (paymaster, tokens) in named {
@@ -3655,12 +3659,22 @@ impl Session {
     /// The paymasters of an installed mandate, each with the tokens an
     /// allowance to it is looked for in: the one it bills, or for a sponsor
     /// every token the mandate limits.
-    async fn paymasters_of(&self, perm: PermissionId, old: Option<&AgentConfig>) -> Result<Vec<(Address, Vec<Address>)>> {
+    ///
+    /// The chain keeps a paymaster under the hash of its address and answers
+    /// for one that is asked about, so it cannot list them: the list is in
+    /// the calldata of the transaction that installed the mandate and
+    /// nowhere else. Where that transaction cannot be read, nothing says
+    /// which paymasters still hold an allowance, and a config at hand names
+    /// those of its own mandate, which need not be the installed one. So the
+    /// removal is refused there (AK8-07 of the eighth audit, #566): an
+    /// allowance left with a paymaster outlives the mandate, and what it
+    /// takes passes through no policy. [`Unread`] is the owner's way on.
+    async fn paymasters_of(&self, perm: PermissionId, old: Option<&AgentConfig>, unread: Unread) -> Result<Vec<(Address, Vec<Address>)>> {
         let with_tokens = |named: Vec<(Address, Address, u128)>, limited: Vec<Address>| {
             named.into_iter().map(|(pm, token, _)| (pm, if token.is_zero() { limited.clone() } else { vec![token] })).collect::<Vec<_>>()
         };
         let read = async {
-            let (policy, hash, block, scanned) = self.find_install(perm, None).await?.context("the permission is not installed")?;
+            let (policy, hash, block, scanned) = self.find_install(perm, unread.from_block).await?.context("the permission is not installed")?;
             Ok::<_, anyhow::Error>(self.read_install(perm, policy, hash, block, scanned).await?.terms)
         };
         match read.await {
@@ -3670,11 +3684,22 @@ impl Session {
                 for cfg in std::iter::once(&self.cfg).chain(old) {
                     found.extend(with_tokens(cfg.paymasters()?, cfg.policy.tokens.iter().map(|t| t.token).collect()));
                 }
+                let at_hand = if found.is_empty() { "none".to_string() } else { found.iter().map(|f| f.0.to_string()).collect::<Vec<_>>().join(", ") };
+                if !unread.leave {
+                    bail!(
+                        "the paymasters of permission {perm} are named in the transaction that installed it and nowhere else on chain, and \
+                         that could not be read ({why:#}). Nothing is sent: an allowance to a paymaster of that mandate would outlive it, \
+                         and the configs at hand name those of their own mandates ({at_hand}), which need not be all of the installed \
+                         one's. `--from-block` with the block of the transaction that installed the permission, or an earlier one, finds \
+                         it in the policy's logs, for an RPC that does not serve the chain's earlier state. \
+                         `--leave-paymaster-allowances` goes on without it: the allowances to the paymasters the configs at hand name are \
+                         taken back, and one to any other is left standing"
+                    );
+                }
                 eprintln!(
                     "allowances:     the paymasters of permission {perm} could not be read from its install ({why:#}). Checked for an \
-                     allowance to those the configs at hand name: {}. An allowance to another is left standing: clear it with the \
-                     owner key (`approve(<paymaster>, 0)` on that token)",
-                    if found.is_empty() { "none".to_string() } else { found.iter().map(|f| f.0.to_string()).collect::<Vec<_>>().join(", ") }
+                     allowance to those the configs at hand name: {at_hand}. An allowance to another is left standing \
+                     (--leave-paymaster-allowances): clear it with the owner key (`approve(<paymaster>, 0)` on that token)"
                 );
                 Ok(found)
             }
@@ -3830,7 +3855,7 @@ impl Session {
         Ok(())
     }
 
-    pub async fn rotate_calldata(&self, old: PermissionId, old_cfg: Option<&AgentConfig>, carry: bool) -> Result<Bytes> {
+    pub async fn rotate_calldata(&self, old: PermissionId, old_cfg: Option<&AgentConfig>, carry: bool, unread: Unread) -> Result<Bytes> {
         self.check_mandate_targets()?;
         self.judge_for_install()?;
         // a permission that is not installed has nothing to uninstall, and the account reverts the
@@ -3842,7 +3867,7 @@ impl Session {
             );
         }
         // what the permission being replaced leaves behind and the new one does not take over
-        let stale = self.stale_allowances(old, old_cfg, &self.allowance_targets()?, true).await?;
+        let stale = self.stale_allowances(old, old_cfg, &self.allowance_targets()?, true, unread).await?;
         let new = self.cfg.permission_id()?;
         let nonce = self.install_nonce(new).await?;
         self.gas_notice();
@@ -4603,6 +4628,21 @@ fn permission_installs(calls: &[Bytes]) -> Vec<(PermissionId, Bytes)> {
 fn first_module(data: &[u8]) -> Option<Address> {
     use alloy::sol_types::SolValue as _;
     Vec::<Bytes>::abi_decode(data).ok()?.first()?.get(2..22).map(Address::from_slice)
+}
+
+/// What a removal does about the paymasters of the mandate it removes
+/// (AK8-07 of the eighth audit, #566), which are read from the transaction
+/// that installed it: `permission revoke` and `permission rotate` take both
+/// as options.
+#[derive(Clone, Copy, Default)]
+pub struct Unread {
+    /// `--from-block`: look for the install in the policy's logs from this
+    /// block on, where the RPC does not serve the chain's earlier state.
+    pub from_block: Option<u64>,
+    /// `--leave-paymaster-allowances`: where the install cannot be read, go
+    /// on with the paymasters the configs at hand name. Without it the
+    /// removal is refused there.
+    pub leave: bool,
 }
 
 /// The mandate a permission was last installed with, and where: the
