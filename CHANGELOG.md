@@ -38,6 +38,15 @@ next release is prepared, from
   itself, though only to the seller and for the amount signed, and printed
   that server's answer (an external conformance check of the x402 client,
   C7, Low).
+- `agent-signer`: `permission revoke` and `permission rotate` look for a removed
+  mandate's venue allowances at every venue decoder the deployments file names,
+  where they walked four of its five: an allowance to the fifth venue's spender
+  stood after its mandate unless a config at hand named the venue, and a
+  rotation away from it went through without the old config. The walk is over
+  every venue kind, the decoders of rules under the file's `callRules…` keys
+  and the earlier instances a redeploy keeps (`…DecoderV<n>`) included, and a
+  unit test holds it to every such key of every deployments file (AK8-02 of
+  the eighth audit, #566).
 - `owner app`: on Android, "Delete test-chain enrollments (anvil 31337)",
   which deletes every enrollment of the local chain with its key at one tap,
   with no question and no fingerprint, is in the development build alone,
