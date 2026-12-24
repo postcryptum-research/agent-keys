@@ -145,9 +145,19 @@ payee, the instance refuses it with `InvalidConfig`, where the instance it
 replaced installs it [V `eth_call` of `onInstall` from the account, to both
 instances, after each chain's transactions].
 
-**The instances lack nothing the source has.** At this record master's
-contracts are the deployed commit's [V `scripts/source-record.sh
-fd7833891db5a21163feeb7060dca434ccfb4d82` on 2026-12-22: no contract's bytecode differs].
+**The instances lack one fix the source has,** until the redeploy that
+carries it. `PolicyRecords` on master returns the native part of a
+reclaimed x402 payment in the mandate's native face (AK8-11 of the eighth
+audit, [#566](https://github.com/postcryptum-research/agent-keys/issues/566));
+the instances return the token's part alone, so there a payment registered
+and reclaimed stays charged to the native budget. It bears on Arc testnet
+alone, the one chain with a native face. Of the deployed contracts no other
+builds otherwise [V `scripts/source-record.sh
+fd7833891db5a21163feeb7060dca434ccfb4d82` on 2026-12-24: `PolicyRecords`
+differs, `TimelockedP256RecoveryValidator` is new and on no network yet,
+every other contract is identical]. At the record of 2026-12-22 master's
+contracts were the deployed commit's [V the same command on 2026-12-22: no
+contract's bytecode differed].
 Against the commit of the instance before, `AgentPolicy` and `PolicyInstall`
 build otherwise, and `PolicyViews` and `PolicyRecords` are new [V
 `scripts/source-record.sh a6315cf4c74c4d297c589c1c4ceb3a4ce9e37495` on

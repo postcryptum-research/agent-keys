@@ -140,6 +140,23 @@ contract TotalsTest is Test {
         AgentPolicy.IdCap[] ids;
     }
 
+    /// The fourteen-word form, for a native face without a carry.
+    struct Mandate14 {
+        address[] targets;
+        bytes4[] selectors;
+        uint128 maxValuePerOp;
+        uint128 budget;
+        uint48 validUntil;
+        AgentPolicy.TokenCap[] tokens;
+        uint48 validAfter;
+        AgentPolicy.TokenPayees[] payees;
+        uint32 period;
+        AgentPolicy.Venue[] venues;
+        AgentPolicy.IdCap[] ids;
+        AgentPolicy.ShapeJudge[] shapes;
+        AgentPolicy.NativeFace face;
+    }
+
     /// The eighteen-word form, for a carry without totals.
     struct Mandate18 {
         address[] targets;
@@ -225,6 +242,28 @@ contract TotalsTest is Test {
             abi.encode(
                 Mandate11(
                     m.targets, m.selectors, m.maxValuePerOp, m.budget, m.validUntil, m.tokens, m.validAfter, m.payees, m.period, m.venues, m.ids
+                )
+            )
+        );
+    }
+
+    function _as14(Mandate memory m) internal pure returns (bytes memory) {
+        return _params(
+            abi.encode(
+                Mandate14(
+                    m.targets,
+                    m.selectors,
+                    m.maxValuePerOp,
+                    m.budget,
+                    m.validUntil,
+                    m.tokens,
+                    m.validAfter,
+                    m.payees,
+                    m.period,
+                    m.venues,
+                    m.ids,
+                    m.shapes,
+                    m.face
                 )
             )
         );
@@ -749,6 +788,160 @@ contract TotalsTest is Test {
         assertTrue(_accepts(first, NEW, _token(W + 2, 0.5e6)));
         assertEq(_nativeTotalSpent(first, NEW), 2 ether);
         assertEq(_tokenTotalSpent(first, NEW), 1.3e6);
+    }
+
+    // --- a reclaim at the native face (AK8-11 of the eighth audit, #566) ---
+
+    /// `_mandate` with its token as the native face, at six decimals: one
+    /// token is one native coin. The token's own limits stay far above the
+    /// native ones, so that the native side is what holds.
+    function _faceMandate(IAgentPolicy p) internal view returns (Mandate memory m) {
+        m = _mandate(p);
+        m.face = AgentPolicy.NativeFace(TOKEN, 6);
+    }
+
+    function _nativeSpent(IAgentPolicy p, bytes32 id) internal view returns (uint128 s) {
+        (,,,, s,) = p.configs(address(account), id);
+    }
+
+    /// A reclaim of a payment in the face gives the native budget and its
+    /// total back what the registration charged them, by the token's own two
+    /// rules: the count only while it is in the period the registration was
+    /// charged in, the total always. The second half is the case where the
+    /// native count has moved on and the token's has not: the token was not
+    /// touched in the next period, so its marker is still the registration's.
+    function test_aReclaimAtTheFaceReturnsTheNativeBudgetAndItsTotal() public {
+        _install(first, NEW, _as21(_faceMandate(first)));
+        assertTrue(_accepts(first, NEW, _x402(first, W, 0.6e6, bytes32(uint256(1)))));
+        assertTrue(_accepts(first, NEW, _x402(first, W, 0.4e6, bytes32(uint256(2)))));
+        assertEq(_nativeSpent(first, NEW), 1 ether);
+        assertEq(_nativeTotalSpent(first, NEW), 1 ether);
+        vm.warp(_end(W));
+        // in the same period: back to the native budget and to its total, as to the token's
+        assertTrue(_reclaims(first, NEW, W, 0.6e6, bytes32(uint256(1))));
+        assertEq(_nativeSpent(first, NEW), 0.4 ether);
+        assertEq(_nativeTotalSpent(first, NEW), 0.4 ether);
+        assertEq(_tokenSpent(first, NEW), 0.4e6);
+        assertEq(_tokenTotalSpent(first, NEW), 0.4e6);
+        // native value in the next period: the native count no longer holds the charge, the total does
+        assertTrue(_accepts(first, NEW, _native(W + 1, 0.3 ether)));
+        assertEq(_nativeSpent(first, NEW), 0.3 ether);
+        assertEq(_nativeTotalSpent(first, NEW), 0.7 ether);
+        assertTrue(_reclaims(first, NEW, W, 0.4e6, bytes32(uint256(2))));
+        assertEq(_nativeSpent(first, NEW), 0.3 ether, "the native budget of another period");
+        assertEq(_nativeTotalSpent(first, NEW), 0.3 ether, "the native total got the charge back");
+        assertEq(_tokenTotalSpent(first, NEW), 0, "and the token's");
+        // once
+        assertFalse(_reclaims(first, NEW, W, 0.4e6, bytes32(uint256(2))));
+    }
+
+    /// The finding's sequence under a total: a payment registered in one
+    /// period and reclaimed after it, period after period, nothing ever paid.
+    /// Before the fix the native total of 2 held two rounds of 0.9 and
+    /// refused the third; now twelve rounds leave it untouched, and the
+    /// whole of it is still to spend.
+    function test_registeringAndReclaimingAtTheFaceUsesNoNativeTotalUp() public {
+        Mandate memory m = _faceMandate(first);
+        m.nativeTotal = 2 ether;
+        _install(first, NEW, _as21(m));
+        for (uint48 round; round < 12; round++) {
+            bytes32 nonce = bytes32(uint256(round) + 1);
+            assertTrue(_accepts(first, NEW, _x402(first, W + round, 0.9e6, nonce)), "a round was refused");
+            assertEq(_nativeTotalSpent(first, NEW), 0.9 ether);
+            vm.warp(_end(W + round));
+            assertTrue(_reclaims(first, NEW, W + round, 0.9e6, nonce));
+            assertEq(_nativeTotalSpent(first, NEW), 0);
+            assertEq(_nativeSpent(first, NEW), 0);
+        }
+        assertTrue(_accepts(first, NEW, _native(W + 12, 1 ether)));
+        assertTrue(_accepts(first, NEW, _native(W + 13, 1 ether)));
+        assertFalse(_accepts(first, NEW, _native(W + 14, 1)), "the total is spent");
+    }
+
+    /// A payment in a token that is not the face charged nothing native, and
+    /// its reclaim returns nothing native: here another token is the face,
+    /// and the native count holds value the account sent.
+    function test_aReclaimOfATokenThatIsNotTheFaceReturnsNothingNative() public {
+        Mandate memory m = _mandate(first);
+        AgentPolicy.TokenCap memory token = m.tokens[0];
+        m.tokens = new AgentPolicy.TokenCap[](2);
+        m.tokens[0] = token;
+        m.tokens[1] = AgentPolicy.TokenCap(OTHER_TOKEN, TOKEN_CAP, TOKEN_BUDGET, bytes32(0));
+        m.face = AgentPolicy.NativeFace(OTHER_TOKEN, 6);
+        _install(first, NEW, _as21(m));
+        assertTrue(_accepts(first, NEW, _native(W, 0.5 ether)));
+        assertTrue(_accepts(first, NEW, _x402(first, W, 0.4e6, bytes32(uint256(1)))));
+        assertEq(_nativeSpent(first, NEW), 0.5 ether, "a token that is not the face charged the native budget");
+        vm.warp(_end(W));
+        assertTrue(_reclaims(first, NEW, W, 0.4e6, bytes32(uint256(1))));
+        assertEq(_tokenSpent(first, NEW), 0);
+        assertEq(_nativeSpent(first, NEW), 0.5 ether);
+        assertEq(_nativeTotalSpent(first, NEW), 0.5 ether);
+    }
+
+    /// A rotation between the registration and the reclaim, without a
+    /// period, where the registration's marker and the native one are both 0
+    /// in every installation: a payment registered while the token was not
+    /// the face, and a later installation that names it as the face. A
+    /// reclaim reads the permission's current installation alone
+    /// (`PolicyRules.mandate` of the id and its epoch, which an uninstall
+    /// raises), so the earlier registration is not found: refused, and the
+    /// native count of the installation that never charged it stays.
+    function test_aRegistrationOfAnEarlierInstallationReturnsNothingNative() public {
+        Mandate memory m = _mandate(first);
+        // without a period there is no venue and no order
+        m.period = 0;
+        m.venues = new AgentPolicy.Venue[](0);
+        (m.targets[5], m.selectors[5]) = (address(first), IAgentPolicy.x402Reclaim.selector);
+        _install(first, NEW, _as11(m));
+        assertTrue(_accepts(first, NEW, _x402(first, W, 0.6e6, bytes32(uint256(1)))));
+        assertEq(_nativeSpent(first, NEW), 0, "no face: nothing native");
+        account.uninstall(first, NEW);
+        m.face = AgentPolicy.NativeFace(TOKEN, 6);
+        _install(first, NEW, _as14(m));
+        assertTrue(_accepts(first, NEW, _native(W, 0.7 ether)));
+        vm.warp(_end(W));
+        assertFalse(_reclaims(first, NEW, W, 0.6e6, bytes32(uint256(1))), "an earlier installation's registration was reclaimed");
+        assertEq(_nativeSpent(first, NEW), 0.7 ether);
+        // the same with the counts carried from the ended installation: still not found
+        account.uninstall(first, NEW);
+        m.carry = AgentPolicy.Predecessor(address(first), address(first).codehash, NEW, 1);
+        _install(first, NEW, _as18(m));
+        assertEq(_nativeSpent(first, NEW), 0.7 ether, "carried");
+        assertFalse(_reclaims(first, NEW, W, 0.6e6, bytes32(uint256(1))));
+        assertEq(_nativeSpent(first, NEW), 0.7 ether);
+    }
+
+    /// The return to the native count and to its total stops at zero and
+    /// never reverts, as the return to a token's total. No sequence of this
+    /// policy leaves them holding less than a registration they charged;
+    /// here both are set below it by hand, and the reclaim still passes.
+    function test_theReturnToTheNativeCountAndItsTotalStopsAtZero() public {
+        _install(first, NEW, _as21(_faceMandate(first)));
+        assertTrue(_accepts(first, NEW, _x402(first, W, 0.6e6, bytes32(uint256(1)))));
+        _setNativeSpent(first, NEW, 0.1 ether, 0.2 ether);
+        vm.warp(_end(W));
+        assertTrue(_reclaims(first, NEW, W, 0.6e6, bytes32(uint256(1))), "the reclaim reverted");
+        assertEq(_nativeSpent(first, NEW), 0);
+        assertEq(_nativeTotalSpent(first, NEW), 0);
+    }
+
+    /// `Config.spent` and `Config.totalSpent`: the upper halves of the second
+    /// and the fourth slot of the value at `configs[id][account]`, the first
+    /// mapping of the layout at slot 0 (`PolicyStorage`), beside `budget` and
+    /// `total`.
+    function _setNativeSpent(IAgentPolicy p, bytes32 id, uint128 spent, uint128 totalSpent) internal {
+        bytes32 slot = keccak256(abi.encode(address(account), keccak256(abi.encode(id, uint256(0)))));
+        (,,, uint128 budget,,) = p.configs(address(account), id);
+        (uint128 total,) = p.total(address(account), id);
+        vm.store(address(p), bytes32(uint256(slot) + 1), bytes32(uint256(budget) | (uint256(spent) << 128)));
+        vm.store(address(p), bytes32(uint256(slot) + 3), bytes32(uint256(total) | (uint256(totalSpent) << 128)));
+        assertEq(_nativeSpent(p, id), spent, "not the slot of the native count");
+        assertEq(_nativeTotalSpent(p, id), totalSpent, "not the slot of the native total's count");
+        (,,, uint128 budgetNow,,) = p.configs(address(account), id);
+        (uint128 totalNow,) = p.total(address(account), id);
+        assertEq(budgetNow, budget, "the budget was overwritten");
+        assertEq(totalNow, total, "the total was overwritten");
     }
 
     /// A token without a total in a mandate with totals is bound by its
