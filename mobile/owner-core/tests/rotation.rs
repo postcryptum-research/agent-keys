@@ -321,7 +321,7 @@ fn a_rotation_without_a_carry_is_compared_and_the_dropped_carry_marked() {
     signed(&r);
     assert_eq!(bold_rows(&r), ["Signed more than once", "Counts not carried"], "{}", r.text());
     no_row(&r, "Nothing loosens");
-    row(&r, "Nothing loosens against the last signed");
+    assert!(row(&r, "Nothing loosens against the last signed").value.contains("(\"Signed more than once\", above)"), "{}", r.text());
     no_row(&r, "Budget raised");
     no_row(&r, "Installation differs");
 }
@@ -342,16 +342,21 @@ fn another_installation_than_the_one_carried_is_marked() {
     signed(&r);
     assert_eq!(bold_rows(&r), ["Installation differs"], "{}", r.text());
     assert_eq!(row(&r, "Installation differs").value, "this phone's last record of that permission is of installation 2, and the rotation names installation 3; compared with that record");
-    row(&r, "Nothing loosens");
+    // the record compared may not be the one installed, so the last row does not say nothing
+    // loosens; it names the row that says why (#586)
+    no_row(&r, "Nothing loosens");
+    assert!(row(&r, "Nothing loosens against the last signed").value.contains("(\"Installation differs\", above)"), "{}", r.text());
     assert!(r.needs_second_confirmation());
     // the order the app kept them in does not matter
     let r = rotate(new_data(&p), &[second.clone(), first.clone()]);
     assert_eq!(bold_rows(&r), ["Installation differs"], "{}", r.text());
-    row(&r, "Nothing loosens");
+    no_row(&r, "Nothing loosens");
+    row(&r, "Nothing loosens against the last signed");
     // a record without an epoch is named as such when it is the last
     let unnumbered = MandateRecord { epoch: None, ..record(&old_data(&p)) };
     let r = rotate(new_data(&p), &[unnumbered]);
     assert!(row(&r, "Installation differs").value.starts_with("this phone's last record of that permission is of an installation the laptop gave no number for"), "{}", r.text());
+    no_row(&r, "Nothing loosens");
     // with the named installation on record, nothing differs
     let r = rotate(new_data(&p), &[first, second, record(&old_data(&p))]);
     assert_eq!(bold_rows(&r), Vec::<&str>::new(), "{}", r.text());
@@ -610,7 +615,9 @@ fn the_last_signed_record_counts() {
     signed(&r);
     assert_eq!(bold_rows(&r), ["Installation differs"], "{}", r.text());
     assert!(row(&r, "Installation differs").value.contains("is of installation 1, and the rotation names installation 3"), "{}", r.text());
-    row(&r, "Nothing loosens");
+    // compared with a record that may not be the one installed, so not "nothing loosens" (#586)
+    no_row(&r, "Nothing loosens");
+    row(&r, "Nothing loosens against the last signed");
 }
 
 /// Point 7: a rotation off a superseded policy, the one after a redeploy, is compared: the record

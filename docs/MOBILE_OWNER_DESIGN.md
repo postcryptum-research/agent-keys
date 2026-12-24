@@ -807,8 +807,10 @@ named record that is not the last signed and differs from it (**"Not the
 last signed"**), more than one set of terms signed for the installation
 named, or under the id where none is named (**"Signed more than once"**: a
 record is of a signature, not of an inclusion, so the chain holds one of
-them at most, and the phone cannot tell which; the last row then says
-against which record nothing loosens, not that nothing does. The records
+them at most, and the phone cannot tell which). Where either of those two
+rows is given, the record compared may not be the one installed, so the
+last row says against which record nothing loosens, naming the row that
+says why, not that nothing does (#586). The records
 counted are those with the installation number the rotation names, the
 laptop's at each signing: a record of the installed mandate that carries
 another number, or none, is not among them, and the comparison goes
