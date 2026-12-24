@@ -897,19 +897,34 @@ fn self_call(
                     let (key, delay) = if timelocked { vdata.split_at_checked(64).unwrap_or((vdata, &[])) } else { (vdata.as_ref(), &[][..]) };
                     let pk = decode_pubkey(key).ok_or("installValidations: validator data is not a P-256 key")?;
                     if b.facts.recovery_validators.contains(&v) {
-                        let when = if timelocked {
-                            let delay = recovery_delay(delay).ok_or(
+                        let waits = if timelocked {
+                            Some(recovery_delay(delay).ok_or(
                                 "installValidations: the recovery key's delay is not between 10 minutes and 30 days, or there is more than a delay; refused",
-                            )?;
-                            format!("{} after a start that is seen on chain", span_text(delay))
+                            )?)
                         } else {
-                            "at once, with no delay".to_string()
+                            None
+                        };
+                        let when = match waits {
+                            Some(delay) => format!("{} after a start that is seen on chain", span_text(delay)),
+                            None => "at once, with no delay".to_string(),
                         };
                         b.bold(
                             s,
                             "Install a recovery key",
                             format!("{} — it will be able to take over this account {when}", fingerprint(&pk)),
                         );
+                        // The contract takes a delay from ten minutes: for a test. Under a day the owner has
+                        // to be told what the number means, on every network (AK8-17)
+                        if let Some(delay) = waits.filter(|d| *d < SHORT_RECOVERY_DELAY) {
+                            b.bold(
+                                s,
+                                "Short recovery delay",
+                                format!(
+                                    "{} is little time to see a recovery that is not yours, and to stop it. A day or more is for an account that holds value",
+                                    span_text(delay)
+                                ),
+                            );
+                        }
                         b.row(s, "Recovery validator", b.name(v));
                     } else if b.facts.names.contains_key(&v) {
                         // v1 does not know which validators the account uses: a key on any of them is an
@@ -3642,6 +3657,13 @@ fn guardian_call(
 
 /// The shortest and the longest delay `TimelockedP256RecoveryValidator` takes, in seconds.
 pub const RECOVERY_DELAYS: std::ops::RangeInclusive<u64> = 600..=2_592_000;
+
+/// One day. A recovery key's delay under it is too little time for an owner
+/// to see a start that is not theirs and to stop it: this review says so in a
+/// row of its own, and the CLI refuses to install one outside the test
+/// networks (AK8-17 of the eighth audit). The contract's own least stays ten
+/// minutes, which a test needs.
+pub const SHORT_RECOVERY_DELAY: u64 = 86_400;
 
 /// The delay behind the key in that validator's install data: one word, within its bounds.
 fn recovery_delay(word: &[u8]) -> Option<u64> {

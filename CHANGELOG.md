@@ -48,6 +48,14 @@ next release is prepared, from
   without a budget period, a total below its budget, a total of zero or named
   twice, a total without its limit are refused, where that form passed the
   review and the policy refused the install (AK8-09, #566).
+- `agent-signer`, `owner app`: a recovery key's delay under one day is for
+  a rehearsal (AK8-17 of the eighth audit, #566, Low). The validator takes a
+  delay from ten minutes, and the CLI only warned about one under a day
+  outside the test networks. Now `owner add-recovery` and `owner
+  replace-recovery` refuse such a delay there before anything is signed,
+  naming the least, and take it on a test network as before; the owner app
+  shows any delay under one day in a bold row of its own, "Short recovery
+  delay", on every network. The contract's least stays ten minutes.
 - `agent-signer`: the paid request of `x402 fetch` follows no redirect. It
   goes to the URL that answered `402`, the last of the first request's
   redirects, and a redirect answered to it is shown with its status and
