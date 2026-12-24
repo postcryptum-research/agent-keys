@@ -3,7 +3,8 @@
 #   packaging/mcpb/pack.sh <agent-signer binary> <version> [<out dir>]
 # The binary is a macOS arm64 `distribution` build. The manifest is the template with the version
 # and the binary's commit written in; it is validated and packed with the mcpb tool pinned by this
-# folder's lock file. Beside it go signer/LICENSE, signer/NOTICE and THIRD-PARTY-LICENSES.txt, made
+# folder's lock file. Beside it go signer/LICENSE, signer/NOTICE, owner-core's NOTICE under the name
+# NOTICE-owner-core, and THIRD-PARTY-LICENSES.txt, made
 # by cargo-about (the version below) from this checkout, which must be the binary's commit with
 # nothing uncommitted, this folder's files included: pack-test.sh has the cases. Prints
 # the bundle's path and its SHA-256. Signs nothing and uploads nothing.
@@ -53,15 +54,17 @@ mcpb="$here/node_modules/.bin/mcpb"
 
 stage=$(mktemp -d)
 # the staging copy goes, file by file
-trap 'rm -f "$stage/manifest.json" "$stage/server/agent-signer" "$stage/server/launcher.sh" "$stage/LICENSE" "$stage/NOTICE" "$stage/THIRD-PARTY-LICENSES.txt"; rmdir "$stage/server" "$stage" 2>/dev/null || true' EXIT
+trap 'rm -f "$stage/manifest.json" "$stage/server/agent-signer" "$stage/server/launcher.sh" "$stage/LICENSE" "$stage/NOTICE" "$stage/NOTICE-owner-core" "$stage/THIRD-PARTY-LICENSES.txt"; rmdir "$stage/server" "$stage" 2>/dev/null || true' EXIT
 mkdir "$stage/server"
 cp "$bin" "$stage/server/agent-signer"
 chmod 0755 "$stage/server/agent-signer"
 cp "$here/launcher.sh" "$stage/server/launcher.sh"
 chmod 0644 "$stage/server/launcher.sh"
-# Apache-2.0 4(a) and 4(d): the licence and the NOTICE go with every copy
+# Apache-2.0 4(a) and 4(d): the licence and the NOTICE go with every copy. The binary holds owner-core
+# as well, whose NOTICE is its own file (#597); its LICENSE is the signer's, byte for byte
 cp "$top/signer/LICENSE" "$top/signer/NOTICE" "$stage/"
-chmod 0644 "$stage/LICENSE" "$stage/NOTICE"
+cp "$top/mobile/owner-core/NOTICE" "$stage/NOTICE-owner-core"
+chmod 0644 "$stage/LICENSE" "$stage/NOTICE" "$stage/NOTICE-owner-core"
 # the crates of the binary's build, each with its licence; a licence about.toml does not accept fails
 # here, and so does anything cargo-about warns of (a clarification whose file has changed)
 if ! warned=$(cargo about generate --locked --fail -m "$top/signer/crates/agent-signer/Cargo.toml" \

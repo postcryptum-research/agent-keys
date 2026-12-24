@@ -6,8 +6,9 @@
 # from the manifest: initialize and tools/list against a dummy config and env file, with an empty
 # HOME and no key. No key is opened: the server reads the two files at its start, and neither
 # message reaches a chain or a key (src/mcp.rs). A second start sets the max_wei field and sees a
-# call above it refused before anything else. Before that: the bundle holds the six files and no
-# other, its LICENSE and NOTICE are signer/'s, and its THIRD-PARTY-LICENSES.txt is not empty.
+# call above it refused before anything else. Before that: the bundle holds the seven files and no
+# other, its LICENSE and NOTICE are signer/'s, its NOTICE-owner-core is owner-core's NOTICE, and its
+# THIRD-PARTY-LICENSES.txt is not empty.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -20,7 +21,7 @@ fi
 
 work=$(mktemp -d)
 ext=$work/ext
-files=(manifest.json server/agent-signer server/launcher.sh LICENSE NOTICE THIRD-PARTY-LICENSES.txt)
+files=(manifest.json server/agent-signer server/launcher.sh LICENSE NOTICE NOTICE-owner-core THIRD-PARTY-LICENSES.txt)
 trap 'for f in "${files[@]}"; do rm -f "$ext/$f"; done; rm -f "$work/agent.json" "$work/agent.env"; rmdir "$ext/server" "$ext" "$work/home" "$work" 2>/dev/null || true' EXIT
 
 "$here/node_modules/.bin/mcpb" unpack "$1" "$ext"
@@ -29,6 +30,7 @@ unpacked=$(cd "$ext" && find . -type f | sed 's|^\./||' | sort | tr '\n' ' ')
 for f in LICENSE NOTICE; do
   cmp -s "$ext/$f" "$here/../../signer/$f" || die "the bundle's $f is not signer/$f"
 done
+cmp -s "$ext/NOTICE-owner-core" "$here/../../mobile/owner-core/NOTICE" || die "the bundle's NOTICE-owner-core is not mobile/owner-core/NOTICE"
 [ -s "$ext/THIRD-PARTY-LICENSES.txt" ] || die "the bundle's THIRD-PARTY-LICENSES.txt is empty"
 for f in "${files[@]}"; do chmod 0600 "$ext/$f"; done
 
