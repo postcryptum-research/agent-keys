@@ -32,6 +32,11 @@ next release is prepared, from
   itself, though only to the seller and for the amount signed, and printed
   that server's answer (an external conformance check of the x402 client,
   C7, Low).
+- `owner app`: on Android, "Delete test-chain enrollments (anvil 31337)",
+  which deletes every enrollment of the local chain with its key at one tap,
+  with no question and no fingerprint, is in the development build alone,
+  as on the iPhone. It was in every build, the release build included
+  (AK8-14 of the eighth audit, #566, Low).
 - Release tooling, three findings of the eighth audit (#566), none in what a
   user installs from a release made so far. The MCP Registry entry names a
   bundle only after its attestation is verified and only from an immutable
