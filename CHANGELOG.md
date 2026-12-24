@@ -61,6 +61,20 @@ next release is prepared, from
   revoke take it back. The phone refuses an operation that installs a
   mandate with a larger allowance to its paymaster, one of another token,
   or any to a sponsor. No contract's bytecode changes.
+- `agent-signer`: `permission revoke` and `permission rotate` are refused
+  where the paymasters of the mandate they remove cannot be read (AK8-07 of
+  the eighth audit, #566, Medium). Those are named in the transaction that
+  installed the mandate and nowhere else on chain. Where the RPC did not
+  show it, the CLI looked at the configs at hand, said so, and went on: a
+  paymaster the installed mandate named and neither config did kept its
+  allowance past the mandate, one budget of the token at most, to take
+  through no policy. Now nothing is sent there. `--from-block <block>`, new
+  on both commands, finds the install in the policy's logs on an RPC that
+  does not serve the chain's earlier state, and
+  `--leave-paymaster-allowances` is the owner's word to go on with the
+  paymasters the configs at hand name. A revocation in a hurry takes the
+  second: where it was never held up, it now stops once in this case and
+  names the option.
 - `agent-signer`: `health` says "ok" of a mandate only where it read all of
   it (AK8-05 of the eighth audit, #566, Medium). It took the comparison of
   `permission show`, which asks the chain for each entry the config names,

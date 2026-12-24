@@ -2417,10 +2417,12 @@ fn a_rotation_is_compared_with_the_mandate_it_replaces() {
     assert_eq!(recorded(), Some(0), "a new id's first installation");
 
     // a node that no longer serves the install's transaction: not compared here, with the reason, and
-    // the phone, which needs nothing of the laptop, compares all the same
+    // the phone, which needs nothing of the laptop, compares all the same. The rotation itself goes
+    // there on the owner's word alone (AK8-07): the ended mandate's paymasters are in that transaction
     let forgets = node_with(&chain, |request| (request["method"] == "eth_getTransactionByHash").then(|| json!({"result": null})));
-    let (_, phone_says, said) = rotate(Some(&forgets), &wide_path, "0x77696465", &[]);
+    let (_, phone_says, said) = rotate(Some(&forgets), &wide_path, "0x77696465", &["--leave-paymaster-allowances"]);
     assert!(said.contains("could not be read here, so it is not compared above") && said.contains("0x77696465: the RPC has the event"), "{said}");
+    assert!(said.contains("the paymasters of permission 0x77696465 could not be read from its install"), "{said}");
     assert!(phone_says.iter().any(|l| l.contains("Nothing loosens")), "{phone_says:?}");
     assert_eq!(recorded(), Some(1));
 
@@ -8808,9 +8810,12 @@ fn a_token_paymaster_takes_the_gas_in_its_token() {
 /// not through the policy, so the allowance follows the mandate. It comes
 /// with it, one budget of the token the paymaster bills; `permission
 /// allowance` gives it again; a rotation away and a revoke take it back, the
-/// old mandate's paymasters read from the transaction that installed it, or
-/// from the configs at hand where the node does not serve that. A sponsor,
-/// for which nothing is charged, is left with none.
+/// old mandate's paymasters read from the transaction that installed it.
+/// Where the node does not serve that, both are refused (AK8-07 of the
+/// eighth audit, #566): `--from-block` finds the install in the logs, and
+/// `--leave-paymaster-allowances` is the owner's word to go on with the
+/// configs at hand. A sponsor, for which nothing is charged, is left with
+/// none.
 #[test]
 fn a_paymasters_allowance_comes_and_goes_with_its_mandate() {
     use token_paymaster_291::*;
@@ -8886,13 +8891,61 @@ fn a_paymasters_allowance_comes_and_goes_with_its_mandate() {
     rotate(&named);
     assert_eq!(left(biller), budget);
     let bare = write(json!([]));
+    let through = |node: &str, args: &[&str]| {
+        let out = chain.output_through(node, args);
+        (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+    };
+    // the mandate's installation as the policy holds it: (its last second, the uninstalls of its id so far)
+    let id = B256::right_padding_from(&hex::decode(&first().permission[2..]).unwrap());
+    let installation = || {
+        let c = configsCall::abi_decode_returns(&chain.call(&chain.addr("agentPolicy"), configsCall { account, id }.abi_encode())).unwrap();
+        (c.validUntil, c.epoch)
+    };
+    let standing = installation();
+    assert!(!standing.0.is_zero(), "installed");
+    let revoke = ["permission", "revoke", "--id", first().permission, "--agent", &bare];
+    let rotate_away = ["permission", "rotate", "--agent", &bare, "--old-id", first().permission];
+
+    // AK8-07: the mandate's paymasters are in the transaction that installed it and nowhere else on chain.
+    // Where the node does not serve that transaction, the config at hand names none, and a removal that
+    // went on would leave the biller its allowance, past the mandate. A revocation and a rotation are
+    // both refused there, with the two ways on, and nothing is sent
     let forgets = node_with(&chain, |request| (request["method"] == "eth_getTransactionByHash").then(|| json!({"result": null})));
-    // where the node does not serve the install, the configs at hand are looked at, and the owner is told
-    let out = chain.output_through(&forgets, &["permission", "revoke", "--id", first().permission, "--agent", &bare, "--dry-run"]);
-    let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    assert!(said.contains("could not be read from its install") && said.contains("those the configs at hand name: none"), "{said}");
-    chain.ok(&["permission", "revoke", "--id", first().permission, "--agent", &bare]);
+    for removal in [&revoke[..], &rotate_away[..]] {
+        let (ok, said) = through(&forgets, removal);
+        assert!(!ok && said.contains("and nowhere else on chain") && said.contains("Nothing is sent"), "{said}");
+        assert!(said.contains("--from-block") && said.contains("--leave-paymaster-allowances"), "{said}");
+        assert!(said.contains("name those of their own mandates (none)"), "{said}");
+        assert_eq!((left(biller), installation()), (budget, standing), "the mandate and the allowance stand: {said}");
+    }
+    // the owner's word to go on: the configs at hand are looked at, and what is left standing is said
+    let (ok, said) = through(&forgets, &[&revoke[..], &["--leave-paymaster-allowances", "--dry-run"]].concat());
+    assert!(ok && said.contains("could not be read from its install") && said.contains("those the configs at hand name: none"), "{said}");
+    assert!(said.contains("An allowance to another is left standing (--leave-paymaster-allowances)"), "{said}");
+    // and it changes nothing where the install is read: the biller's allowance is in the batch all the same
+    let whole = chain.ok(&[&revoke[..], &["--dry-run"]].concat());
+    assert_eq!(chain.ok(&[&revoke[..], &["--leave-paymaster-allowances", "--dry-run"]].concat()), whole);
+    let zeroed = hex::encode(approveCall { spender: biller, amount: U256::ZERO }.abi_encode());
+    assert!(whole.contains(&zeroed), "{whole}");
+
+    // a node that serves no earlier state: the install's block is not found from it, the removal is
+    // refused the same way, and `--from-block` finds the install in the policy's logs
+    let recent = node_with(&chain, |request| {
+        (request["method"] == "eth_call" && request["params"][1].as_str().is_some_and(|block| block.starts_with("0x")))
+            .then(|| json!({"error": {"code": -32000, "message": "missing trie node"}}))
+    });
+    let (ok, said) = through(&recent, &[&revoke[..], &["--dry-run"]].concat());
+    assert!(!ok && said.contains("and nowhere else on chain") && said.contains("the RPC did not answer for block"), "{said}");
+    let (ok, said) = through(&recent, &[&revoke[..], &["--from-block", "0", "--dry-run"]].concat());
+    assert!(ok, "{said}");
+    assert_eq!(said, whole, "the batch a node with the chain's earlier state gives");
+    let (ok, said) = through(&recent, &[&rotate_away[..], &["--from-block", "0", "--dry-run"]].concat());
+    assert!(ok && said.contains(&zeroed), "{said}");
+    assert_eq!((left(biller), installation()), (budget, standing));
+
+    chain.ok(&revoke);
     assert_eq!(left(biller), U256::ZERO);
+    assert_eq!(installation(), (alloy::primitives::aliases::U48::ZERO, standing.1 + 1), "uninstalled");
 
     // `permission add` gives it as a rotation does
     let named = write(json!([bills]));

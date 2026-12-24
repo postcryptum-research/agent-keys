@@ -314,7 +314,13 @@ What it cannot do: sign messages for the account (no permits, no SIWE logins
 — the policy refuses ERC-1271, except x402 payments it registered within the
 mandate's token budget), change the mandate, or act beyond it.
 What you do: end the agent's key with the owner key, from another machine.
-`agent-signer permission revoke` does it at once and needs nothing else; a
+`agent-signer permission revoke` does it at once and needs nothing else.
+One case asks for a word more: the mandate names a paymaster and the RPC
+does not show the transaction that installed it, so the CLI cannot tell
+whose allowance to take back. It stops there and names two options; add
+`--leave-paymaster-allowances` to end the key now, and clear that
+paymaster's allowance afterwards
+([the gas](AGENT_CONFIG.md#the-gas-a-ceiling-on-its-price)). A
 permission for a new agent key is then installed with `permission add`,
 under the same id or another, and its spent amounts start from zero. When a
 new agent key is already at hand, `permission rotate --old-id <its own id>`

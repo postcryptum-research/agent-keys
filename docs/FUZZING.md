@@ -261,6 +261,18 @@ broken once, alone, on 2026-12-23 (UTC), and its test failed each time [V]:
 | the phone takes an allowance to a sponsor | `owner-core/src/review.rs` |
 | the phone takes an allowance of a token the paymaster does not bill | `owner-core/src/review.rs` |
 
+Taking the allowance back rests on reading the transaction that installed
+the mandate, where its paymasters are named and nowhere else on chain. A
+removal that cannot read it is refused (AK8-07 of the eighth audit, #566),
+and the same test holds that, through a node that does not serve the
+transaction and one that serves no earlier state. Each was broken once,
+alone, on 2026-12-24 (UTC), and the test failed each time [V]:
+
+| The rule, broken | Where |
+|---|---|
+| a removal goes on where the install is not read | `chain.rs`, `paymasters_of` |
+| `--from-block` is not passed to the search for the install | `chain.rs`, `paymasters_of` |
+
 The phone's refusal of paymasters for a module not known to take them was
 found unreachable by its break (a list goes with a ceiling, which that
 module's check refuses first) and was removed.
