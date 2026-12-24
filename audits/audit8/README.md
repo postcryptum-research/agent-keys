@@ -7,7 +7,7 @@ since its base. It was asked for in
 [#566](https://github.com/postcryptum-research/agent-keys/issues/566), with
 the release `v0.1.0-pre.5`. It is not an external audit.
 
-- **Date:** 2026-12-23 (UTC); the report came in at 17:50. The fixes were
+- **Date:** 2026-12-23 (UTC); the report came in at about 17:00. The fixes were
   merged on 2026-12-23 and 2026-12-24; the auditing side re-read them on
   2026-12-24 at `ff529d8c8b429a17b8d23438e13888362bc54e74` (fifteen closed,
   two closed in part, AK8-03 and AK8-17, with a note on AK8-01 and one on
@@ -144,9 +144,9 @@ Of the Medium, two are the lifecycle of an allowance a mandate gives (a
 venue's and a paymaster's, which the CLI did not always take back), two are
 the phone's comparison of a rotation with the mandate it replaces, two are
 what the CLI reports to the owner (`health`, and a bundler's word on an
-outcome), and one is the release path. Of the Low, two are in contracts
-(AK8-11, AK8-16), the rest are availability, validation and hardening
-items. Nothing in the range opens a path by which a bundler, a venue or the
+outcome), and one is the release path. Of the Low, three are in contracts
+(AK8-11, AK8-16, and AK8-17 since its follow-up), the rest are availability,
+validation and hardening items. Nothing in the range opens a path by which a bundler, a venue or the
 agent could take funds past the mandate's budget on chain; every finding
 needs a privilege (the owner's signature on a rotation, a venue's or a
 paymaster's wallet, a write to the repository) or hurts the owner's own
@@ -154,8 +154,9 @@ availability. The findings are numbered in the order of the report.
 
 This is a statement about the source at `3a438ce6` and, for the findings,
 about their fixes at `e43ff74d`. The findings were tracked on the request
-issue (#566) and in their pull requests; the follow-ups of the re-read got
-issues of their own (#584, #586, #587, #588, #589).
+issue (#566) and in their pull requests; the fix stage's own issues are
+#577, #579 and #584, and the follow-ups of the re-read got issues of their
+own (#586 to #589).
 
 ## The findings
 
@@ -226,7 +227,7 @@ readings are recorded; this record does not pick one.
 
 **The fix:** one walk over every venue kind (`VenueKind::ALL`,
 `Deployments::venue_decoders`) in place of the list by hand. Tests:
-`every_decoder_the_deployments_file_names_is_walked` (a key of a deployments
+`every_decoder_the_deployments_files_name_is_walked` (a key of a deployments
 file ending in `Decoder` that the walk does not return fails it), and the end
 of `gateway_transfers_under_a_mandate` on the local chain: the rotation
 without the old config refused and the allowance standing; with the old
@@ -553,8 +554,8 @@ and hold that it is on the curve, so the refusal rests on the new condition.
 The fix's author widened it, with the auditing side's agreement, to
 `P256Validator` and `P256Signer`, where the same point was stored and read
 as "no key" (in `P256Signer`, counted in `usedIds` for good): both refuse it
-at install now. Three contracts build otherwise and ride with the redeploy
-(below).
+at install now. Four contracts build otherwise, `P256RecoveryValidator` with
+its parent `P256Validator` among them, and ride with the redeploy (below).
 
 ### AK8-17 (Low): the recovery validator's least delay was ten minutes on every network
 
@@ -634,8 +635,9 @@ and stand as written.
 
 - The 133 Foundry tests that skip themselves without a fork or a device, and
   the Kontrol and Halmos proofs, which no reading ran itself; CI's runs on
-  the fix pull requests are the ones relied on, and none of the proofs names
-  the contracts changed by the fixes.
+  the fix pull requests are the ones relied on. The proofs build `PolicyRecords`,
+  which AK8-11's fix changed, and none of them reaches `x402Reclaim`, the
+  code that changed.
 - Physical TPM, Secure Enclave, YubiKey, Android and iOS: read as source and
   run by their authors on hardware; the audit ran none. AK8-14's fix was not
   checked on a device by the audit or by the fix.
@@ -649,16 +651,30 @@ and stand as written.
 
 ## The deployment
 
-Four contracts build otherwise after the fixes: `AgentPolicy` with its
-`PolicyRecords` part (AK8-11), `P256Validator` and `P256Signer` (the rule of
-AK8-16, #577), and `TimelockedP256RecoveryValidator` (AK8-16, AK8-17), which
-was on no network. The redeploy of the five test networks from
-`e43ff74dccabb8be9e9c46a72bed673f30c915d6` follows this record, by the
+Five contracts build otherwise after the fixes: the policy's `PolicyRecords`
+part (AK8-11), with `AgentPolicy` deployed again since its constructor takes
+the part's code hash; `P256Validator`, `P256RecoveryValidator` (which is
+`P256Validator` under its own address) and `P256Signer` (the rule of AK8-16,
+#577); and `TimelockedP256RecoveryValidator` (AK8-16, AK8-17), which was on
+no network: six deployments a chain. The rehearsal from
+`e43ff74dccabb8be9e9c46a72bed673f30c915d6` on a fork of each of the five
+networks passed on 2026-12-24: the six deployments, `MIN_DELAY()` read back
+as 600 and 599 seconds refused, the point with x = 0 refused by the three
+verifiers. The redeploy of the five test networks from that commit follows
+this record, by the
 project's redeploy procedure (`docs/REDEPLOY.md`): the rehearsal on a fork of
 each network, then the broadcast, then the record of the addresses and the
 read-back of the code against the build. That record is added to this file
 when it is in; until then the test networks run the policy of 2026-12-22,
 whose bytecode is the audited commit's.
+
+After the fixes, a further automated reading of what changed since the tag
+`v0.1.0-pre.4`, run before the redeploy and reported on #566 (48 files in its
+first part, the contracts, their tests and the deploy script among them),
+raised two items outside the owed set, neither in a contract: an example's
+reading of a bundler's answer to a signed operation (#596, fixed in #598) and
+the notices the MCP bundle carries (#597, fixed in #599). Its second part,
+the clients' side, was still to come when this record was written.
 
 `[V]` marks what was checked again, at the commits named, when this record
 was written, apart from the audit's own readings.
