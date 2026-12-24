@@ -284,6 +284,35 @@ fn a_zero_budget_refuses_a_bill_in_the_native_token() {
     }
 }
 
+/// AK8-09: the totals rules hold for the twenty-three-word form as for the twenty-one
+/// (the policy holds them from that form on): what the policy refuses at install is
+/// refused here, not shown as a mandate that installs.
+#[test]
+fn the_paymaster_form_is_held_to_the_totals_rules() {
+    let with = |period: u32, totals: Totals| {
+        let params = PolicyParams {
+            targets: vec![COUNTER],
+            selectors: vec![FixedBytes::from(INCREMENT)],
+            max_value_per_op: 0,
+            budget: 10u128.pow(16),
+            valid_until: NOW + 86_400,
+            tokens: vec![(USD, 5_000_000, 8_000_000, B256::ZERO)],
+            valid_after: 0,
+            payees: vec![],
+        };
+        let gas = Gas { max_fee_per_gas: 1_000_000_000_000, paymasters: vec![(SPONSOR, Address::ZERO, 0)] };
+        let trading = Trading { period, ..Default::default() };
+        open(kernel::permission_data_gassed(POLICY, &params, &trading, &[], None, None, &totals, Some(&gas), SIGNER, &key(2)), true)
+    };
+    let r = with(86_400, Totals { native: 10u128.pow(16), tokens: vec![(USD, 8_000_000)], ids: vec![] });
+    assert!(!matches!(r.verdict, Verdict::Refuse(_)), "{:?}", r.verdict);
+    assert!(r.text().contains("Token total"), "{}", r.text());
+    refused(&with(0, Totals { native: 10u128.pow(16), tokens: vec![], ids: vec![] }), "no budget period");
+    refused(&with(86_400, Totals { native: 10u128.pow(16) - 1, tokens: vec![], ids: vec![] }), "below its native budget");
+    refused(&with(86_400, Totals { native: 0, tokens: vec![(USD, 7_999_999)], ids: vec![] }), "below its budget");
+    refused(&with(86_400, Totals { native: 0, tokens: vec![(SPONSOR, 1)], ids: vec![] }), "no limit for it");
+}
+
 /// A native total does not change what a budget of 0 means: 0 in the install
 /// data is no total, and one above 0 gives nothing past the budget.
 #[test]
