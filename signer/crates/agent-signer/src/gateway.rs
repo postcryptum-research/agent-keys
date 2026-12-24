@@ -455,11 +455,23 @@ impl Session {
             bail!("the account does not vouch for the transfer (isValidSignature = {magic}): {booked}; nothing was sent to Circle");
         }
         request[0]["signature"] = json!(signature.to_string());
+        // The result is printed only on success. A failure from here on says what the registered
+        // transfer is checked with and sent again with, so that no second one is registered and
+        // charged (#603): its order bytes, its spec hash and the request as signed
+        let kept = format!(
+            "A second `gateway transfer` would register a second transfer, charged again. This one is the request below, which can be \
+             put to Circle's `/v1/transfer` again as it is: one spec hash is minted once at most (`gateway mint --spec-hash`), and \
+             `order vouch --order` says whether the account still vouches for it.\n\
+             order:            {order}\ntransferSpecHash: {spec_hash}\nrequest:          {request}"
+        );
+        // An answer that does not say whether Circle took the transfer: none, one cut short, a
+        // front end's, or a success that cannot be read. Only Circle's own refusal is "not delivered"
+        let unknown = |what: String| format!("booked, and whether Circle took the transfer is not known: {what}. {booked}. {kept}");
 
         // Circle reads a block up to five minutes old: a refusal of the signature is asked again while the account vouches
         let started = std::time::Instant::now();
         let (status, text) = loop {
-            let (status, text) = ask(http, api, "/v1/transfer", Some(&request)).await.with_context(|| format!("booked, not delivered: {booked}"))?;
+            let (status, text) = ask(http, api, "/v1/transfer", Some(&request)).await.with_context(|| unknown("the request had no answer that could be read".into()))?;
             let again = status == 400
                 && text.to_ascii_lowercase().contains("signature")
                 && started.elapsed().saturating_add(RETRY_EVERY) < RETRY_FOR
@@ -470,12 +482,15 @@ impl Session {
             eprintln!("circle:         {status}, the signature not yet seen; asking again in {} s", RETRY_EVERY.as_secs());
             tokio::time::sleep(RETRY_EVERY).await;
         };
-        if !(200..300).contains(&status) {
-            bail!("booked, not delivered: Circle answered {status}: {}. {booked}", said(&text));
+        if (400..500).contains(&status) {
+            bail!("booked, not delivered: Circle answered {status}: {}. {booked}. {kept}", said(&text));
         }
-        let answer: Value = serde_json::from_str(&text).with_context(|| format!("booked, not delivered: Circle's answer is not JSON: {}. {booked}", said(&text)))?;
+        if !(200..300).contains(&status) {
+            bail!("{}", unknown(format!("the answer was {status}: {}", said(&text))));
+        }
+        let answer: Value = serde_json::from_str(&text).with_context(|| unknown(format!("Circle answered {status} with what is not JSON: {}", said(&text))))?;
         let field = |name: &str| -> Result<String> {
-            answer[name].as_str().map(str::to_owned).with_context(|| format!("booked, not delivered: Circle's answer has no `{name}`. {booked}"))
+            answer[name].as_str().map(str::to_owned).with_context(|| unknown(format!("Circle answered {status} without `{name}`")))
         };
         let attestation = Bytes::from(hex::decode(field("attestation")?.trim_start_matches("0x")).context("the attestation is not hex")?);
         let operator = field("signature")?;

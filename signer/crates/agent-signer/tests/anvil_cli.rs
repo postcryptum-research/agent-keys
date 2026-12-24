@@ -12876,7 +12876,8 @@ type Attested = Arc<std::sync::Mutex<Option<(Vec<u8>, Vec<u8>)>>>;
 /// `other-recipient` and `other-amount` attest another spec than the one
 /// asked for, `set` answers a set of attestations, `refuse-once` refuses the
 /// signature once and then answers, `refuse` answers 400 for another reason,
-/// `estimate-high` estimates a fee above any cap.
+/// `estimate-high` estimates a fee above any cap, `bad-gateway` answers 502
+/// as a front end would, `silent` takes the request and answers nothing.
 fn gateway_api(chain_url: String, wallet: String, mode: Mode, attested: Attested) -> String {
     let reply = |status: &str, body: String| {
         Some(format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()))
@@ -12916,6 +12917,13 @@ fn gateway_api(chain_url: String, wallet: String, mode: Mode, attested: Attested
         assert_eq!(asked[0]["contractSigner"], json!(true), "the request names the account as a contract signer");
         if now == "refuse" {
             return reply("400 Bad Request", json!({"code": 400, "message": "insufficient balance"}).to_string());
+        }
+        // a front end's answer for Circle, and none at all: neither says whether Circle took the transfer
+        if now == "bad-gateway" {
+            return reply("502 Bad Gateway", "upstream timed out".into());
+        }
+        if now == "silent" {
+            return None;
         }
         if now == "refuse-once" {
             *mode.lock().unwrap() = "";
@@ -13216,6 +13224,37 @@ fn gateway_transfers_under_a_mandate() {
     *mode.lock().unwrap() = "refuse-once";
     let t = done(&transfer(&["--max-fee", "10000"]));
     assert!(t["attestation"].as_str().is_some(), "{t}");
+
+    // #603: an answer that does not say whether Circle took the transfer is not "not delivered":
+    // a front end's 502, and none within the time allowed. Each is said as not known, and each
+    // failure after the registration names what the registered transfer is checked and sent again with
+    assert!(spent(6_060_000));
+    let kept = |why: &str, what: &str| {
+        why.lines().find_map(|l| l.trim_start().strip_prefix(what)).unwrap_or_else(|| panic!("no `{what}` in: {why}")).trim().to_string()
+    };
+    *mode.lock().unwrap() = "refuse";
+    let why = refused(&transfer(&["--max-fee", "10000"]));
+    assert!(why.contains("booked, not delivered: Circle answered 400") && !why.contains("not known"), "{why}");
+    assert!(kept(&why, "order:").starts_with("0x") && kept(&why, "transferSpecHash:").len() == 66, "{why}");
+    *mode.lock().unwrap() = "bad-gateway";
+    let why = refused(&transfer(&["--max-fee", "10000"]));
+    assert!(why.contains("whether Circle took the transfer is not known: the answer was 502: upstream timed out"), "{why}");
+    assert!(!why.contains("not delivered") && why.contains("A second `gateway transfer` would register a second transfer, charged again"), "{why}");
+    *mode.lock().unwrap() = "silent";
+    let why = refused(&transfer(&["--max-fee", "10000", "--timeout", "1"]));
+    assert!(why.contains("whether Circle took the transfer is not known: the request had no answer that could be read"), "{why}");
+    assert!(!why.contains("not delivered") && why.contains("charged to the budget until the period turns"), "{why}");
+    assert!(spent(9_090_000));
+    // what was kept is the registered transfer: the account vouches for those bytes, the request
+    // put again as it is gets that transfer's attestation, and the agent mints it. Nothing more is charged
+    *mode.lock().unwrap() = "";
+    let (order, spec_hash, request) = (kept(&why, "order:"), kept(&why, "transferSpecHash:"), kept(&why, "request:"));
+    let vouched = chain.ok(&["order", "vouch", "--agent", &cfg, "--order", &order]);
+    assert!(vouched.contains("\"signature\":\"0x02"), "{vouched}");
+    let again: Value = serde_json::from_str(&http_post(&format!("{api}/v1/transfer"), &request)).unwrap();
+    let minted = done(&mint(again["attestation"].as_str().unwrap(), again["signature"].as_str().unwrap(), &spec_hash));
+    assert_eq!(minted["transferSpecHash"], json!(spec_hash), "{minted}");
+    assert!(spent(9_090_000), "put again, the transfer is charged once");
 
     // the mint's own checks, on attestations signed by Circle's signer: of the spec asked,
     // for this chain's domain, for a caller this account may be, before its height
