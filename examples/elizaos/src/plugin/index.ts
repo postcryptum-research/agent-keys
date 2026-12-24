@@ -80,7 +80,7 @@ function failure(e: unknown, what: string): ActionResult {
   return {
     success: false,
     text: refused
-      ? `${what} was refused by the account's on-chain mandate (AgentPolicy). Nothing was sent.`
+      ? `${what} was refused by the account's on-chain mandate (AgentPolicy). The call was not made.`
       : `${what} failed: ${reason}`,
     values: { refusedByPolicy: refused },
     error: reason,

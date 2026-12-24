@@ -52,15 +52,18 @@ kit.bridge(...) ──▶ AgentKeysAdapter (viem adapter, /next, externalSigning
   error is Circle's `createSigningRejectedError` (`isSigningRejected(error)`
   is true), with the CLI's reason in `error.cause.trace.reason`, only for a
   refusal that leaves nothing on its way to the chain: by the mandate in
-  validation (`PolicyFailed`, the EntryPoint's or a bundler's simulation
-  answering `AA23`), by the venue's rules (`WordRefused`), by a bundler
-  that answered the submission with an error before it accepted the
-  operation, or by the CLI's own checks before the key signs (a function or
+  validation (`PolicyFailed`, the EntryPoint's simulation or a bundler's
+  estimate answering `AA23`), by the venue's rules (`WordRefused`), by a
+  bundler that refused at the estimate, when the key had signed nothing
+  yet, or by the CLI's own checks before the key signs (a function or
   word the rules refuse, an allowance or balance short of the charge).
 - **Anything else is an unknown outcome, never "declined".** A CLI that
   failed after a bundler accepted the operation (`delivery: bundler
   accepted, waiting for inclusion`) or after it sent `handleOps` (`delivery:
-  self-bundled via handleOps`), a CLI stopped by the adapter's timeout, an
+  self-bundled via handleOps`), a bundler that answered the signed
+  operation with an error (it holds the operation and can still deliver it
+  while the nonce is unused, which is why the CLI's error names the nonce a
+  retry passes), a CLI stopped by the adapter's timeout, an
   answer the adapter cannot read, and any failure it cannot classify, fail
   the step with a plain error that says the operation may still be
   included, with its user operation hash and EntryPoint nonce where the CLI
@@ -173,9 +176,10 @@ CLI's hashes; the kit reaches no telemetry and no fee API; the approval is
 dropped only when it is exact; a fast transfer, the kit's own bridge
 contract, a lone approval, another sender and a chain without a config are
 refused before the CLI is started; the CLI's refusals (the recipient's word,
-`PolicyFailed` from the EntryPoint's or a bundler's simulation) reach the
-kit as "signer declined" with their reason and leave no nonce behind; an
-exit after a bundler accepted the operation, or after a timeout, is an
+`PolicyFailed` from the EntryPoint's simulation or a bundler's estimate)
+reach the kit as "signer declined" with their reason and leave no nonce
+behind; a bundler's refusal of the signed operation, an exit after a
+bundler accepted it, or after a timeout, is an
 unknown outcome and not "declined", and its retries carry its nonce and
 are never "declined" either, an `already used` among them. Each of the
 adapter's rules was broken once on purpose to see a test fail (house

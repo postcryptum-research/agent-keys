@@ -49,8 +49,8 @@ const SIGNED = /^userOpHash:\s+(0x[0-9a-fA-F]{64})\s*$/gm;
 const SELF_BUNDLED = /^delivery:\s+self-bundled via handleOps/m;
 /** The EntryPoint's simulation refused `handleOps` (AA1x, AA2x, AA3x): nothing was sent. */
 const ENTRY_POINT_REJECTED = /EntryPoint rejected the operation: AA\d\d/;
-/** A bundler that answered with an error, at the estimate or at the submission: it took nothing. */
-const bundlerRefused = (method: string, stderr: string) => stderr.includes(method) && stderr.includes("server returned an error response");
+/** A bundler that answered the estimate with an error: the key had signed nothing yet. */
+const refusedAtEstimate = (stderr: string) => stderr.includes("eth_estimateUserOperationGas") && stderr.includes("server returned an error response");
 /**
  * The CLI's own refusals before the key signs, as `order call` and the send path word
  * them (`order.rs` `order_call` and `venue`, `chain.rs` `send_raw_at`).
@@ -65,21 +65,23 @@ const REFUSED_BEFORE_SIGNING = [
 
 /**
  * Whether a failed run of the CLI leaves nothing on its way to the chain: refused by the
- * mandate in validation, by the venue's rules, by a bundler before it accepted the
- * operation, or by the CLI's own checks before signing. Anything else is an unknown
- * outcome: once signed, only the EntryPoint's simulation of `handleOps` or a bundler's
- * error answer to the submission settles it, so a failure after a bundler accepted the
- * operation, or after `handleOps` went out, never does. A retry (`retried`) is never
- * settled by its own refusal: the attempt it repeats may be the one that was included.
+ * mandate in validation, by the venue's rules, by a bundler at the estimate, or by the
+ * CLI's own checks, all before the key signs. Anything else is an unknown outcome. Once
+ * signed, only the EntryPoint's simulation of a `handleOps` the CLI was about to send
+ * itself settles it. A bundler that was given the signed operation settles nothing by
+ * its answer, an error among them: it holds the operation and can still deliver it while
+ * the nonce is unused, which is what the CLI says of that case and why it names the
+ * nonce a retry passes (#596). A retry (`retried`) is never settled by its own refusal:
+ * the attempt it repeats may be the one that was included.
  */
 export function refusedForGood(stderr: string, retried: boolean): boolean {
   if (retried) return false;
   if (SELF_BUNDLED.test(stderr)) return ENTRY_POINT_REJECTED.test(stderr);
-  if (stderr.match(SIGNED)) return bundlerRefused("eth_sendUserOperation", stderr);
+  if (stderr.match(SIGNED)) return false;
   return (
     stderr.includes(POLICY_FAILED) ||
     WORD_REFUSED.test(stderr) ||
-    bundlerRefused("eth_estimateUserOperationGas", stderr) ||
+    refusedAtEstimate(stderr) ||
     REFUSED_BEFORE_SIGNING.some((r) => r.test(stderr))
   );
 }
@@ -104,7 +106,7 @@ export class AgentSignerError extends Error {
     readonly nonce: string | undefined,
     /**
      * True only when nothing is on its way: a refusal by the mandate, the venue's
-     * rules, a bundler before it accepted, or the CLI before signing
+     * rules, a bundler at the estimate, or the CLI before signing
      * ({@link refusedForGood}). False when the operation may be included, and when
      * the CLI never ran.
      */
