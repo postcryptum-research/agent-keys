@@ -145,19 +145,27 @@ payee, the instance refuses it with `InvalidConfig`, where the instance it
 replaced installs it [V `eth_call` of `onInstall` from the account, to both
 instances, after each chain's transactions].
 
-**The instances lack one fix the source has,** until the redeploy that
-carries it. `PolicyRecords` on master returns the native part of a
-reclaimed x402 payment in the mandate's native face (AK8-11 of the eighth
-audit, [#566](https://github.com/postcryptum-research/agent-keys/issues/566));
-the instances return the token's part alone, so there a payment registered
-and reclaimed stays charged to the native budget. It bears on Arc testnet
-alone, the one chain with a native face. Of the deployed contracts no other
-builds otherwise [V `scripts/source-record.sh
-fd7833891db5a21163feeb7060dca434ccfb4d82` on 2026-12-24: `PolicyRecords`
-differs, `TimelockedP256RecoveryValidator` is new and on no network yet,
-every other contract is identical]. At the record of 2026-12-22 master's
-contracts were the deployed commit's [V the same command on 2026-12-22: no
-contract's bytecode differed].
+**The instances lack two fixes the source has,** until the redeploy that
+carries them.
+
+- `PolicyRecords` on master returns the native part of a reclaimed x402
+  payment in the mandate's native face (AK8-11 of the eighth audit,
+  [#566](https://github.com/postcryptum-research/agent-keys/issues/566));
+  the instances return the token's part alone, so there a payment
+  registered and reclaimed stays charged to the native budget. It bears on
+  Arc testnet alone, the one chain with a native face.
+- `P256Validator`, `P256RecoveryValidator` and `P256Signer` on master
+  refuse the curve's point with x = 0 at install
+  ([#577](https://github.com/postcryptum-research/agent-keys/issues/577));
+  the instances store such a key and then read it as none. A key made in a
+  chip is such a point with a chance of about 2^-255 [I].
+
+Of the deployed contracts no other builds otherwise [V
+`scripts/source-record.sh fd7833891db5a21163feeb7060dca434ccfb4d82` on
+2026-12-24: those four differ, `TimelockedP256RecoveryValidator` is new and
+on no network yet, every other contract is identical]. At the record of
+2026-12-22 master's contracts were the deployed commit's [V the same
+command on 2026-12-22: no contract's bytecode differed].
 Against the commit of the instance before, `AgentPolicy` and `PolicyInstall`
 build otherwise, and `PolicyViews` and `PolicyRecords` are new [V
 `scripts/source-record.sh a6315cf4c74c4d297c589c1c4ceb3a4ce9e37495` on

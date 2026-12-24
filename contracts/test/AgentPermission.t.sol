@@ -6,6 +6,7 @@ import {Test, Vm} from "forge-std/Test.sol";
 import {P256Validator} from "../src/P256Validator.sol";
 import {P256RecoveryValidator} from "../src/P256RecoveryValidator.sol";
 import {P256Signer} from "../src/P256Signer.sol";
+import {P256Point} from "../src/P256Point.sol";
 import {AgentPolicy} from "../src/AgentPolicy.sol";
 import {deployPolicy} from "./PolicyParts.sol";
 import {IAgentPolicy} from "../src/policy/IAgentPolicy.sol";
@@ -3135,6 +3136,23 @@ contract AgentPermissionTest is Test {
         signer.onInstall(abi.encodePacked(id, key));
         (bytes32 storedX,) = signer.publicKeys(id, address(this));
         assertEq(storedX, bytes32(x));
+    }
+
+    /// The curve's point with x = 0 passes the on-curve check, and the signer
+    /// reads x == 0 as "no key": installed, the permission would verify
+    /// nothing, count in `usedIds`, and never be uncounted, since its
+    /// uninstall finds no key (#577).
+    function test_signerRefusesThePointWithXZero() public {
+        // the y of P-256's point with x = 0: a square root of the curve's b
+        bytes32 y = 0x66485c780e2f83d72433bd5d84a06bb6541c2af31dae871728bf856a174f93f4;
+        assertTrue(P256Point.isOnCurve(bytes32(0), y), "the point is on the curve");
+        bytes32 id = bytes32(PermissionId.unwrap(PermissionId.wrap(0x787a6572))); // "xzer"
+        uint256 used = signer.usedIds(address(this));
+        vm.expectRevert(P256Signer.InvalidPublicKey.selector);
+        signer.onInstall(abi.encodePacked(id, bytes32(0), y));
+        assertEq(signer.usedIds(address(this)), used, "counted");
+        (bytes32 storedX, bytes32 storedY) = signer.publicKeys(id, address(this));
+        assertEq(abi.encode(storedX, storedY), abi.encode(bytes32(0), bytes32(0)), "the key was stored");
     }
 
     // --- cold recovery owner (docs/RESILIENCE.md, docs/KEY_POLICY.md rule 5) ---

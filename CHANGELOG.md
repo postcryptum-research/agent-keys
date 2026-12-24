@@ -71,6 +71,14 @@ next release is prepared, from
   giving back at most what it holds. The gas of the registering operation
   does not return. The test networks' instances get the fix with the next
   redeploy; it bears on a chain with a native face, Arc testnet.
+- `P256Validator`, `P256RecoveryValidator` and `P256Signer`: the install
+  refuses the curve's point with x = 0 (#577), as the timelocked recovery
+  validator's does since AK8-16. The modules read `x == 0` as "no key", so
+  such a key was stored and then verified nothing; in the signer it also
+  stayed counted among the account's permissions after its uninstall. A
+  key made in a chip is such a point with a chance of about 2^-255. The
+  test networks' instances get the rule with the next redeploy, at new
+  addresses.
 - `agent-signer`: the paid request of `x402 fetch` follows no redirect. It
   goes to the URL that answered `402`, the last of the first request's
   redirects, and a redirect answered to it is shown with its status and

@@ -44,7 +44,8 @@ contract P256Validator is IValidator {
         bytes32 y;
     }
 
-    /// @dev The install data is not exactly two words, or its point is not on P-256.
+    /// @dev The install data is not exactly two words, or its point is not on
+    /// P-256, or is the curve's point with x = 0.
     error InvalidPublicKey();
 
     /// @dev Emitted when an account enrolls its key.
@@ -72,8 +73,9 @@ contract P256Validator is IValidator {
         if (data.length != 64) revert InvalidPublicKey();
         // Decode the two words
         (bytes32 x, bytes32 y) = abi.decode(data[:64], (bytes32, bytes32));
-        // An off-curve key would fail every signature and lock the account out
-        if (!P256Point.isOnCurve(x, y)) revert InvalidPublicKey();
+        // An off-curve key would fail every signature and lock the account out. So would the
+        // curve's point with x = 0: every check here reads x == 0 as "no key" (#577)
+        if (x == 0 || !P256Point.isOnCurve(x, y)) revert InvalidPublicKey();
         // Store the key under the account and record it
         publicKeys[msg.sender] = PublicKey(x, y);
         emit P256KeyRegistered(msg.sender, x, y);
@@ -148,9 +150,8 @@ contract P256Validator is IValidator {
     }
 
     /// @dev Whether an account has a key enrolled here; `x == 0` marks an empty
-    /// slot. The curve does have two points with x = 0, (0, ±√b): such a key
-    /// would install, then read as no key and verify nothing. A key made in a
-    /// chip is one of them with a chance of about 2^-255.
+    /// slot. The curve does have two points with x = 0, (0, ±√b): `onInstall`
+    /// refuses them, so a key that is stored never reads as none (#577).
     /// @param account The account address.
     /// @return True if the account has a key, false otherwise.
     function _isInitialized(address account) internal view returns (bool) {
