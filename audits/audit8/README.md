@@ -26,7 +26,8 @@ the release `v0.1.0-pre.5`. It is not an external audit.
   its merge, without the two pull requests merged to `master` meanwhile,
   #564 and #565), published as
   [#567](https://github.com/postcryptum-research/agent-keys/pull/567) with
-  a numbering of its own, which found the High and thirteen more; and a
+  a numbering of its own and kept whole beside this record as
+  [`re-review.md`](re-review.md), which found the High and thirteen more; and a
   reading of the whole range from the first line with a proof of concept on
   a local chain, with the real binary and real P-256 keys, which found
   AK8-02. No single reading found all seventeen; the report is their union.
@@ -612,8 +613,8 @@ the fee ceiling not applied off chain to the first operation; a failed
 record save not stopping the phone's answer; a fresh `x402 fetch` after a lost
 answer; `--allow-no-attestation` as the owner's stated downgrade), and one
 documentation note (two build-assigned names not in the phone's reserved
-list). They are in [#567](https://github.com/postcryptum-research/agent-keys/pull/567)
-with their reasons, and stand as written.
+list). They are in [`re-review.md`](re-review.md) (#567) with their reasons,
+and stand as written.
 
 ## What was read, file by file
 
