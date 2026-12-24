@@ -281,7 +281,9 @@ next release is prepared, from
   validator, whose key takes root only after a start that is seen on chain
   and a delay the owner chose at install, 10 minutes to 30 days (#557).
   `P256RecoveryValidator` is unchanged. It is on no network until the next
-  deployment.
+  deployment. Its install refuses the curve's point with x = 0, a key the
+  module would hold and read as "no key" (AK8-16 of the eighth audit, #566,
+  Low).
 - `agent-signer`: the config's `recoveryDelay`, a number of seconds or
   `"none"`, says which of the two a recovery key goes on (#557). `owner
   add-recovery` and `owner replace-recovery` refuse a config without it;

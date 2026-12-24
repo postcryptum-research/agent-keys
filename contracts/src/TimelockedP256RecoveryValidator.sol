@@ -133,8 +133,10 @@ contract TimelockedP256RecoveryValidator is IValidator {
         // The data must be the key and the delay and nothing more
         if (data.length != 96) revert InvalidPublicKey();
         (bytes32 x, bytes32 y, uint256 delay) = abi.decode(data, (bytes32, bytes32, uint256));
-        // An off-curve key could never recover the account
-        if (!P256Point.isOnCurve(x, y)) revert InvalidPublicKey();
+        // An off-curve key could never recover the account. Nor could the curve's point with
+        // x = 0: every check here reads x == 0 as "no key", so that key would be installed and
+        // answer for nothing, with the account believing it has a recovery (AK8-16)
+        if (x == 0 || !P256Point.isOnCurve(x, y)) revert InvalidPublicKey();
         if (delay < MIN_DELAY || delay > MAX_DELAY) revert InvalidDelay(delay);
         // Store the key and the delay, with no recovery on record
         _recoveries[msg.sender] = Recovery(x, y, uint48(delay), 0);

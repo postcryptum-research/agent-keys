@@ -3,6 +3,7 @@ pragma solidity ^0.8.38;
 
 import {Test} from "forge-std/Test.sol";
 
+import {P256Point} from "../src/P256Point.sol";
 import {P256Validator} from "../src/P256Validator.sol";
 import {P256RecoveryValidator} from "../src/P256RecoveryValidator.sol";
 import {IKernelRoot, TimelockedP256RecoveryValidator} from "../src/TimelockedP256RecoveryValidator.sol";
@@ -518,6 +519,18 @@ contract TimelockedRecoveryTest is Test {
 
     // --- the module ---
 
+    /// The y of P-256's point with x = 0: a square root of the curve's b.
+    uint256 internal constant X_ZERO_Y = 0x66485c780e2f83d72433bd5d84a06bb6541c2af31dae871728bf856a174f93f4;
+
+    /// The point is on the curve, so the on-curve check alone lets it through: what this test's
+    /// refusal of it rests on is the module's own rule.
+    function test_thePointWithXZeroIsOnTheCurve() public pure {
+        uint256 p = 0xffffffff00000001000000000000000000000000ffffffffffffffffffffffff;
+        uint256 b = 0x5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b;
+        assertEq(mulmod(X_ZERO_Y, X_ZERO_Y, p), b);
+        assertTrue(P256Point.isOnCurve(bytes32(0), bytes32(X_ZERO_Y)));
+    }
+
     function test_installDataIsTheKeyAndADelayInBounds() public {
         address someone = makeAddr("someone");
         vm.startPrank(someone);
@@ -526,11 +539,13 @@ contract TimelockedRecoveryTest is Test {
             vm.expectRevert(abi.encodeWithSelector(TimelockedP256RecoveryValidator.InvalidDelay.selector, delays[i]));
             recovery.onInstall(_data(RECOVERY, delays[i]));
         }
-        bytes[4] memory malformed = [
+        bytes[5] memory malformed = [
             _key(RECOVERY), // the instant validator's data
             bytes.concat(_data(RECOVERY, DELAY), hex"00"),
             abi.encode(uint256(1), uint256(1), uint256(DELAY)), // off the curve
-            abi.encode(uint256(0), uint256(0), uint256(DELAY))
+            abi.encode(uint256(0), uint256(0), uint256(DELAY)),
+            // on the curve, y² = b, and x = 0: the module reads x == 0 as "no key" (AK8-16)
+            abi.encode(uint256(0), X_ZERO_Y, uint256(DELAY))
         ];
         for (uint256 i; i < malformed.length; i++) {
             vm.expectRevert(TimelockedP256RecoveryValidator.InvalidPublicKey.selector);
