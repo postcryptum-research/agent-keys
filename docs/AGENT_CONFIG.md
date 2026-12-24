@@ -475,13 +475,27 @@ gas ceiling:    20000000 wei per gas, proposed: ten times the chain's fee estima
 
 An account created with its first mandate needs `maxFeePerGas` stated,
 since its address follows from that mandate. The CLI offers at most the
-installed ceiling for each operation of the agent's, cutting a higher
-fee to it, and refuses a bundler's floor above it. `permission show` reads
+mandate's ceiling for each operation of the agent's, cutting a higher
+fee to it, and refuses a bundler's floor above it before the repriced
+operation is signed. For the operation that creates the account the
+ceiling is the config's: that operation installs it, and the policy holds
+it to it
+([#604](https://github.com/postcryptum-research/agent-keys/issues/604)).
+From then on the CLI reads it from the chain, and asks the policy the
+permission is installed with. After a redeploy that is the earlier
+instance until the owner rotates: the policy the deployments file names
+holds nothing of the account, and would answer that the mandate has no
+ceiling and names no paymaster
+([#602](https://github.com/postcryptum-research/agent-keys/issues/602)).
+`permission show` reads
 the ceiling back from the chain and from the install; the phone shows it
 in gwei and in wei. A mandate on a policy from before the ceiling, or in
 a shorter install form, has none: the native budget alone bounds the gas
 the account pays, as before `[V anvil_cli:
-a_mandate_holds_a_ceiling_on_the_price_per_gas; mobile/owner-core/tests/gas.rs]`.
+a_mandate_holds_a_ceiling_on_the_price_per_gas,
+the_operation_that_creates_the_account_offers_its_mandates_ceiling,
+a_mandate_on_an_earlier_policy_keeps_its_ceiling_and_its_paymasters;
+mobile/owner-core/tests/gas.rs]`.
 
 **Paymasters.** A mandate names the paymasters it accepts in
 `policy.paymasters`, and an operation of the agent's through any other is
@@ -528,7 +542,8 @@ billed by the paymaster the owner names, as a venue the owner names may
 charge it `[V test_paymaster_*; anvil_cli:
 a_token_paymaster_takes_the_gas_in_its_token]`. `GAS_TOKEN_PAYMASTER` and
 `--sponsored` use a paymaster for the agent's operations; the CLI refuses
-one the installed mandate does not name before anything is signed.
+one the installed mandate does not name before anything is signed, on the
+word of the policy the mandate is installed with (#602).
 
 An account created with its first mandate holds no allowance to a
 paymaster that mandate names (AK8-13 of the eighth audit,
