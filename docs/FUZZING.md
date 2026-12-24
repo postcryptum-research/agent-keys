@@ -1485,6 +1485,24 @@ time [V]:
 | the phone refuses an approval without a list as a transfer | `owner-core/src/review.rs` | `a_token_nothing_reaches_reads_as_paid_to_nobody` |
 | the phone does not say "paid to nobody" | `owner-core/src/review.rs` | `a_token_nothing_reaches_reads_as_paid_to_nobody` |
 
+An id's open list in `permission review` (#605) is held by
+`a_review_closes_an_ids_open_payee_list`: two ids installed open by the
+same root operation of the test, one transferred to an address and one
+left alone, then a second mandate with two ids of one contract. Each rule
+was broken once, alone, on 2026-12-24 (UTC), and the test failed each time
+[V]; with the config check's selector test off, the last row, two earlier
+tests failed:
+
+| The rule, broken | Where | Caught by |
+|---|---|---|
+| the review reads no id's list (the code before #605) | `review.rs` | `a_review_closes_an_ids_open_payee_list` |
+| who an id went to is not read | `review.rs` | `a_review_closes_an_ids_open_payee_list` |
+| an open id is not counted among the open lists | `review.rs` | `a_review_closes_an_ids_open_payee_list` |
+| `--out` writes a proposal with an open id without `--close-payees` | `review.rs` | `a_review_closes_an_ids_open_payee_list` |
+| an id closed to `"none"` beside a transfer of its contract that stays | `review.rs` | `a_review_closes_an_ids_open_payee_list` |
+| an id that went to nobody closed to `"none"` beside another id's transfer | `review.rs` | `a_review_closes_an_ids_open_payee_list` |
+| the config check finds no transfer beside `"none"` | `agent.rs` | `an_id_is_paid_to_a_list_or_to_nobody`, `a_token_paid_to_nobody_is_moved_by_no_call_of_the_agents` |
+
 The MCP tool's answer is the error of the code `x402 fetch` runs, held by
 the same test; the break of the message is caught there for both. The
 policy's side, that a token without a list is reached by no call of the

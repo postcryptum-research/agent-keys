@@ -4290,6 +4290,98 @@ fn an_id_is_paid_to_a_list_or_to_nobody() {
     assert!(shown.contains(&format!("  ok payees          {pool} id 7 chain anyone / config anyone")), "{shown}");
 }
 
+/// `permission review --close-payees` and an ERC-6909 id installed open (#605). The review
+/// read a token's open payee list and not an id's: it wrote a proposal with the id still open,
+/// which `permission rotate` refuses. Two ids installed with no word on who is paid, on two
+/// contracts whose transfer the mandate allows; the agent transfers one id to one address and
+/// leaves the other contract alone. The review names both OPEN with who each went to, refuses
+/// to write a proposal without `--close-payees`, and with it closes the first to that address
+/// and the second to "none", its contract's transfer being out of the allow-list as unused;
+/// the proposal rotates in, the agent still pays who it paid and no one else. An id that went
+/// to nobody beside a transfer that stays, another id's of its contract, can take neither a
+/// list nor "none": it is left as it was and named, and the rotation refuses it.
+#[test]
+fn a_review_closes_an_ids_open_payee_list() {
+    let chain = chain_or_skip!("review-ids");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    const POOL: &str = "0x0000000000000000000000000000000000006909";
+    const VAULT: &str = "0x000000000000000000000000000000000000690A";
+    const ID_TRANSFER: &str = "0x095bcdb6";
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    // as installed before #514: ids with no word on who is paid, and no gas price ceiling
+    let mandate = |name: &str, permission: &'static str, contracts: &[&str], ids: Value| {
+        let mut allow = vec![(counter.clone(), INCREMENT)];
+        allow.extend(contracts.iter().map(|c| (c.to_string(), ID_TRANSFER)));
+        let path = chain.config(
+            name,
+            &Cfg {
+                permission,
+                allow,
+                account: Some(account.clone()),
+                ..base_cfg(&owner, &agent, &counter, until)
+            },
+        );
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        v["policy"]["tokenIds"] = ids;
+        v["policy"].as_object_mut().unwrap().remove("maxFeePerGas");
+        std::fs::write(&path, v.to_string()).unwrap();
+        path
+    };
+    let limit = |contract: &str, of: &str| json!({"token": contract, "id": of, "maxPerOp": "5", "budget": "8"});
+    let transfer = |cfg: &str, to: &str, of: &str| {
+        let data = format!("0x095bcdb6{:0>64}{:0>64}{:0>64}", to.trim_start_matches("0x").to_lowercase(), of, "1");
+        chain.cli(&["op", "send", "--agent", cfg, "--target", POOL, "--data", &data])
+    };
+    let (pool, vault, payee): (Address, Address, Address) = (POOL.parse().unwrap(), VAULT.parse().unwrap(), PAYEE.parse().unwrap());
+    let elsewhere = "0x00000000000000000000000000000000000000d3";
+
+    let mut anyone = limit(VAULT, "1");
+    anyone["payees"] = json!("anyone");
+    let cfg = mandate("ids.json", "0x72696431", &[POOL, VAULT], json!([limit(POOL, "7"), anyone]));
+    install_as_written(&chain, &cfg);
+    assert!(transfer(&cfg, PAYEE, "7").status.success());
+
+    let review = chain.ok(&["permission", "review", "--agent", &cfg]);
+    assert!(review.contains(&format!("  OPEN          payees {pool} id 7: anyone may receive it or be approved; it went to {payee}")), "{review}");
+    assert!(review.contains(&format!("  OPEN          payees {vault} id 1: anyone may receive it or be approved; it went to nobody")), "{review}");
+    assert!(review.contains("; 2 open payee list(s), which no new install or rotation takes (#514)"), "{review}");
+
+    let out = chain.dir.join("ids-narrowed.json").to_string_lossy().into_owned();
+    let why = chain.fails(&["permission", "review", "--agent", &cfg, "--out", &out]);
+    assert!(why.contains(&format!("the payees of {pool} id 7 are open in the config")) && why.contains("add `--close-payees`"), "{why}");
+    assert!(!Path::new(&out).exists(), "nothing written");
+    let said = chain.ok(&["permission", "review", "--agent", &cfg, "--out", &out, "--close-payees"]);
+    assert!(said.contains("open payee lists closed: 2;") && !said.contains("LEFT OPEN"), "{said}");
+    let narrowed: Value = serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
+    let ids = narrowed["policy"]["tokenIds"].as_array().unwrap();
+    assert_eq!(ids[0]["payees"].as_array().unwrap().iter().map(|a| a.as_str().unwrap().parse::<Address>().unwrap()).collect::<Vec<_>>(), vec![payee]);
+    assert_eq!(ids[1]["payees"], json!("none"), "no transfer of its contract stays: paid to nobody");
+    let targets: Vec<Address> = narrowed["policy"]["allow"].as_array().unwrap().iter().map(|e| e["target"].as_str().unwrap().parse().unwrap()).collect();
+    assert_eq!(targets, vec![pool], "the transfer the agent made, and nothing unused");
+
+    // the proposal is one the rotation takes: before #605 it was refused, the id still open
+    chain.ok(&["permission", "rotate", "--agent", &out, "--old-id", "0x72696431"]);
+    let shown = chain.ok(&["permission", "show", "--agent", &out, "--installed", "--check"]);
+    assert!(!shown.contains("OPEN") && shown.contains(&format!("  ok payee           {pool} id 7 -> {payee}")), "{shown}");
+    assert!(transfer(&out, PAYEE, "7").status.success(), "the agent still pays who it paid");
+    assert!(!transfer(&out, elsewhere, "7").status.success(), "the closed list refuses another receiver");
+
+    // an id that went to nobody, beside a transfer of its contract that stays for another id
+    let cfg = mandate("two-ids.json", "0x72696432", &[POOL], json!([limit(POOL, "7"), limit(POOL, "8")]));
+    install_as_written(&chain, &cfg);
+    assert!(transfer(&cfg, PAYEE, "7").status.success());
+    let out = chain.dir.join("two-ids-narrowed.json").to_string_lossy().into_owned();
+    let said = chain.ok(&["permission", "review", "--agent", &cfg, "--out", &out, "--close-payees"]);
+    assert!(said.contains(&format!("open payee lists closed: 1; LEFT OPEN: the payees of {pool} id 8, which went to nobody")), "{said}");
+    let narrowed: Value = serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
+    let ids = narrowed["policy"]["tokenIds"].as_array().unwrap();
+    assert!(ids[0]["payees"].is_array() && ids[1].get("payees").is_none(), "{ids:?}");
+    let why = chain.fails(&["permission", "rotate", "--agent", &out, "--old-id", "0x72696432"]);
+    assert!(why.contains(&format!("tokenIds: {pool} id 8 does not say who it may be paid to")), "{why}");
+}
+
 /// A ceiling on the price per gas in every new mandate (#514). An account created with its
 /// first mandate needs it stated, its address following from the mandate; `permission add`
 /// proposes one from the chain's fees where the config states none, says so, and installs it
