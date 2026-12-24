@@ -1485,6 +1485,138 @@ fn health_reads_the_chain_and_opens_no_key() {
     assert!(said.contains("ALARM   mandate    ended at"), "{said}");
 }
 
+/// `agent-signer health` with no fingerprint: its exit code and what it says.
+fn health_of(chain: &Chain, config: &str) -> (Option<i32>, String) {
+    let out = chain.cli(&["health", "--agent", config]);
+    (out.status.code(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+}
+
+/// `health` says "ok" of a mandate only where it read all of it (AK8-05 of
+/// the eighth audit, #566). Each of these read "ok mandate" with exit code 0:
+/// an entry the chain holds and the config does not name, a permission whose
+/// install cannot be read, a permission of a signer alone, a policy Kernel
+/// passes over, a policy the deployments file does not name, and a view the
+/// RPC did not answer for. (A paused module: `safe_guarded`.)
+#[test]
+fn health_says_ok_of_no_mandate_it_did_not_read_whole() {
+    use owner_core::kernel;
+    let chain = chain_or_skip!("health-whole");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    const OTHER: &str = "0x12345678";
+    let two = |account: Option<String>| Cfg {
+        allow: vec![(counter.clone(), INCREMENT), (counter.clone(), OTHER)],
+        account,
+        ..base_cfg(&owner, &agent, &counter, until)
+    };
+    let account = chain.deploy(&chain.config("agent.json", &two(None)));
+    let whole = chain.config("whole.json", &two(Some(account.clone())));
+    let ok = "ok      mandate    installed, with the agent key and the terms the config says, and no entry beyond them";
+    let (code, said) = health_of(&chain, &whole);
+    assert_eq!(code, Some(0), "{said}");
+    assert!(said.contains(ok), "{said}");
+
+    // an entry the chain holds and the config does not name: every entry the config names is
+    // there, and the one it lacks is found in the transaction that installed the permission
+    let one = |id: &'static str| Cfg { permission: id, account: Some(account.clone()), ..base_cfg(&owner, &agent, &counter, until) };
+    let fewer = chain.config("fewer.json", &one("0x74657331"));
+    let (code, said) = health_of(&chain, &fewer);
+    assert_eq!(code, Some(2), "{said}");
+    assert!(said.contains("ALARM   mandate    1 entr(ies) of its install"), "{said}");
+    assert!(said.contains(&format!("{OTHER}  — on chain, NOT in the config")) && !said.contains(ok), "{said}");
+
+    // The same mandate as `one` says it, as this CLI would install it: the policy's entry, then the signer's
+    let addr = |name: &str| -> Address { chain.addr(name).parse().unwrap() };
+    let agent_key =
+        hw_signer::PublicKey { x: hex::decode(&agent.x[2..]).unwrap().try_into().unwrap(), y: hex::decode(&agent.y[2..]).unwrap().try_into().unwrap() };
+    let params = kernel::PolicyParams {
+        targets: vec![addr("demoCounter")],
+        selectors: vec![INCREMENT.parse().unwrap()],
+        max_value_per_op: 1000,
+        budget: 1_000_000_000_000_000_000,
+        valid_until: until,
+        tokens: vec![],
+        valid_after: 0,
+        payees: vec![],
+    };
+    let gas = kernel::Gas { max_fee_per_gas: 100_000_000_000, paymasters: vec![] };
+    let (policy, signer) = (addr("agentPolicy"), addr("p256Signer"));
+    let totals = kernel::Totals::default();
+    let data = kernel::permission_data_gassed(policy, &params, &kernel::Trading::default(), &[], None, None, &totals, Some(&gas), signer, &agent_key);
+    let entries = <Vec<Bytes> as SolValue>::abi_decode(&data).unwrap();
+    // installed by the account itself, as Kernel lets it
+    chain.rpc("anvil_impersonateAccount", json!([account]));
+    let install = |id: &str, entries: Vec<Bytes>| {
+        let perm = kernel::PermissionId::from_slice(&hex::decode(&id[2..]).unwrap());
+        let nonce = U256::from_be_slice(&chain.call(&account, alloy::primitives::keccak256("currentNonce()")[..4].to_vec())).to::<u32>();
+        chain.send_from(&account, Some(&account), kernel::install_permission_calldata(perm, entries.abi_encode().into(), nonce).to_vec());
+    };
+
+    // Installed whole, every term the config's, by a transaction that is no operation of the
+    // account: its entries cannot be listed, so that it holds no more is not known. The check
+    // was not made (1), and nothing says "ok"
+    install("0x77686f6c", entries.clone());
+    let (code, said) = health_of(&chain, &chain.config("as-built.json", &one("0x77686f6c")));
+    assert_eq!(code, Some(1), "{said}");
+    assert!(said.contains("its entries cannot be read from it") && !said.contains(ok), "{said}");
+
+    // a permission of a signer alone: Kernel takes it, and checks the agent's signature and nothing else
+    install("0x6e6f706f", vec![entries[1].clone()]);
+    let (code, said) = health_of(&chain, &chain.config("no-policy.json", &one("0x6e6f706f")));
+    assert_eq!(code, Some(2), "{said}");
+    assert!(said.contains("policy module   NONE: the permission holds the agent key and no policy") && !said.contains(ok), "{said}");
+
+    // a policy whose entry says to pass over it for user operations: its terms read as the
+    // config's, every one, and Kernel does not ask it
+    let mut skipped = entries[0].to_vec();
+    skipped[1] = 0x01;
+    install("0x736b6970", vec![skipped.into(), entries[1].clone()]);
+    let (code, said) = health_of(&chain, &chain.config("skipped.json", &one("0x736b6970")));
+    assert_eq!(code, Some(2), "{said}");
+    assert!(said.contains("policy flag     0x0001: Kernel passes over this policy"), "{said}");
+    assert_eq!(said.matches("DIFF").count(), 1, "the flag alone differs:\n{said}");
+
+    // a policy the deployments file does not name answers the views as it likes: said, until the
+    // file keeps it as an earlier instance
+    let elsewhere = "0x7000000000000000000000000000000000000008";
+    chain.rpc("anvil_setCode", json!([elsewhere, chain.rpc("eth_getCode", json!([chain.addr("agentPolicy"), "latest"]))]));
+    let with_deployments = |name: &str, change: &dyn Fn(&mut Value)| {
+        let mut dep: Value = serde_json::from_str(&std::fs::read_to_string(chain.dir.join("deployments.json")).unwrap()).unwrap();
+        dep["agentPolicy"] = json!(elsewhere);
+        change(&mut dep);
+        let file = chain.dir.join(format!("deployments-{name}"));
+        std::fs::write(&file, dep.to_string()).unwrap();
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&whole).unwrap()).unwrap();
+        v["deployments"] = json!(file);
+        let to = chain.dir.join(name);
+        std::fs::write(&to, v.to_string()).unwrap();
+        to.to_str().unwrap().to_string()
+    };
+    let (code, said) = health_of(&chain, &with_deployments("unnamed.json", &|_| {}));
+    assert_eq!(code, Some(2), "{said}");
+    assert!(said.contains("not the AgentPolicy the deployments file names") && !said.contains(ok), "{said}");
+    let (code, said) = health_of(&chain, &with_deployments("kept.json", &|dep| dep["agentPolicyV1"] = json!(chain.addr("agentPolicy"))));
+    assert_eq!(code, Some(0), "{said}");
+
+    // a view the RPC does not answer for is a check that was not made (1), never a line left out
+    let (upstream, view) = (chain.url.clone(), hex::encode(&alloy::primitives::keccak256("guardian(address,bytes32)")[..4]));
+    let rpc = http_stub(move |body| {
+        let reply = if body.contains(&view) {
+            let id = serde_json::from_str::<Value>(body).map(|v| v["id"].clone()).unwrap_or(Value::Null);
+            json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32603, "message": "internal error"}}).to_string()
+        } else {
+            http_post(&upstream, body)
+        };
+        Some(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len()))
+    });
+    let (code, said) = cli_in(&chain, &format!("RPC_URL={rpc}\n"), &["health", "--agent", &whole]);
+    assert_eq!(code, Some(1), "{said}");
+    assert!(!said.contains(ok), "{said}");
+    let (code, said) = cli_in(&chain, &format!("RPC_URL={}\n", chain.url), &["health", "--agent", &whole]);
+    assert_eq!(code, Some(0), "{said}");
+}
+
 /// After a redeploy the recovery key moves to the new recovery validator
 /// (docs/REDEPLOY.md): `owner add-recovery` installs it on the current one,
 /// and `owner remove-recovery --earlier` takes it off the one the deployments
@@ -8921,6 +9053,10 @@ fn safe_guarded() {
     assert!(not_a_module.contains("none of the mandate's"), "{not_a_module}");
     chain.ok(&["permission", "pause", "--agent", &cfg, "--module", &judge]);
     chain.fails(&["op", "send", "--agent", &cfg, "--target", &safe, "--data", &once, "--safe-nonce", "2"]);
+    // `health` says so while it lasts: the agent is refused there (AK8-05)
+    let (code, said) = health_of(&chain, &cfg);
+    assert_eq!(code, Some(2), "{said}");
+    assert!(said.contains("ALARM   mandate    1 module(s) of it paused") && said.contains("PAUSE module"), "{said}");
     assert_eq!(chain.counter(), before + U256::from(3));
     chain.ok(&["op", "send", "--agent", &cfg, "--target", &counter, "--data", INCREMENT]);
     assert_eq!(chain.counter(), before + U256::from(4));
@@ -8943,6 +9079,8 @@ fn safe_guarded() {
     let shown = chain.ok(&["permission", "show", "--agent", &cfg]);
     assert!(shown.contains("PAUSE module") && shown.contains("paused by the owner"), "the guardian does not lift the owner's pause: {shown}");
     chain.ok(&["permission", "pause", "--agent", &cfg, "--module", &judge, "--lift"]);
+    let (_, said) = health_of(&chain, &cfg);
+    assert!(!said.contains("paused"), "{said}");
     chain.ok(&["op", "send", "--agent", &cfg, "--target", &safe, "--data", &once, "--safe-nonce", "2"]);
     assert_eq!(chain.counter(), before + U256::from(5));
     assert!(!chain.ok(&["permission", "show", "--agent", &cfg]).contains("PAUSE module"));

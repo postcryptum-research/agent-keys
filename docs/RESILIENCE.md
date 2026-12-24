@@ -717,7 +717,11 @@ acceptable next to a no-export primary key.
    [V `recovery.rs`, `health_reads_the_chain_and_opens_no_key`]. It compares
    the root key and the recovery key with the fingerprints it is given and the
    mandate with the config, and says when a recovery was started, when the
-   recovery key is root, and when the mandate has ended. It opens no key and
+   recovery key is root, and when the mandate has ended. The mandate is read
+   whole or the check is not made: the permission must have a policy that the
+   account asks and the deployments file names, and the entries of the
+   transaction that installed it must be the config's and no more
+   [V `health_says_ok_of_no_mandate_it_did_not_read_whole`]. It opens no key and
    needs the RPC alone, so a timer can run it, on the agent's machine and on
    another one that a thief of the first cannot silence. Exit code 2 says that
    something needs the owner, 1 that the check could not be made. The two

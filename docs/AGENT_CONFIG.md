@@ -63,6 +63,16 @@ says only that the chain was read. An error, the chain not read among them,
 is 1 either way. A paused module is a state the owner or the guardian set,
 and is not counted as a difference.
 
+The terms are worth what holds the agent to them, so the command looks at the
+permission itself first, and each of these is a `DIFF`: a signer module the
+deployments file does not name; a permission with no policy, under which the
+account checks the agent's signature and nothing else; a policy whose entry
+tells the account to pass over it; a policy the deployments file names
+neither as `agentPolicy` nor as an earlier instance (`agentPolicyV<n>`),
+whose answers are its own. So is a token the config says is paid to nobody
+(`"payees": "none"`) and the chain pays to anyone. A view the RPC does not
+answer for is an error, never a line left out.
+
 **What the chain allows and the file does not name.** The lines above start
 from the file: each of its entries is looked up on chain. The chain keeps no
 list of a mandate's entries, so an entry that is on chain and absent from
@@ -836,7 +846,7 @@ asks nothing.
 | `key show --phone <label> --agent <cfg>` | the `phone` key spec with that label | nothing: prints the enrolled key from the file, no session | — |
 | `key check --phone <label> --agent <cfg>` | the `phone` key spec, `account`, `deployments` | nothing on-chain: the phone signs a fresh digest, which shows that it still holds the key | — (the phone's user confirms) |
 | `account create` | the keys, `salt`, `deployments` (and `ownerKeyOnly`) | creates the account with a plain call of the factory, from the gas wallet; for an account made from the owner's key alone, the owner then installs the first mandate (`permission add`) | gas wallet |
-| `health` (`--owner-key <fingerprint>`, `--recovery-key <fingerprint>`) | everything; `agentPublicKey` is required | nothing: reads the chain and says what needs the owner. That is a recovery that was started, a recovery key that is root, a root or recovery key that is not the expected one (the options; without `--owner-key`, a phone's key from the config), a delay that is not the config's, a recovery key left on an earlier validator, a mandate that is not as the config says or has ended. Exits with 0 when nothing does, 2 when something does, 1 when the check could not be made. It opens no key, reads no gas wallet and needs the RPC alone, so it can run on a timer ([FAQ](FAQ.md#how-do-i-notice-that-somebody-is-recovering-my-account)). Whether a key still signs is `key check` | — |
+| `health` (`--owner-key <fingerprint>`, `--recovery-key <fingerprint>`, `--from-block <n>`) | everything; `agentPublicKey` is required | nothing: reads the chain and says what needs the owner. That is a recovery that was started, a recovery key that is root, a root or recovery key that is not the expected one (the options; without `--owner-key`, a phone's key from the config), a delay that is not the config's, a recovery key left on an earlier validator, a mandate that is not as the config says (every `DIFF` of `permission show`), that holds an entry the config does not name, that has a module paused, or that has ended. For the entries beyond the config it reads the transaction that installed the permission, as `permission show --installed` does, and `--from-block` is that command's: for an RPC that does not answer for the chain's earlier state. Exits with 0 when nothing does, 2 when something does, 1 when the check could not be made: a read that failed, or an install that cannot be read, so that "nothing beyond the config" is not known. It opens no key, reads no gas wallet and needs the RPC alone, so it can run on a timer ([FAQ](FAQ.md#how-do-i-notice-that-somebody-is-recovering-my-account)). Whether a key still signs is `key check` | — |
 | `permission allowance` | `venues`, `tokens`, `account` | sets the allowance of each venue in the config back to one budget of the token it sells, and of each paymaster that bills a token to one budget of it; a sponsor's is set to zero. The owner renews a used allowance this way | owner key |
 | `account fund`, `paymaster deposit` / `sponsor` / `stake` | `account`, `deployments` | ETH transfers / paymaster settings; each fails, naming the transaction, when it was included and reverted | gas wallet / paymaster owner |
 

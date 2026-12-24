@@ -378,8 +378,9 @@ Then the thief holds the chip, and the answer depends on which key is in it
 
 `agent-signer health --agent <config>` reads the chain and says what needs the
 owner: a recovery that was started, a root or a recovery key that is not the
-one you expect, a mandate that has ended or is not as the config says. It opens
-no key, signs nothing and needs only the RPC, so it can run on a timer:
+one you expect, a mandate that has ended, is paused, is not as the config says
+or allows something the config does not name. It opens no key, signs nothing
+and needs only the RPC, so it can run on a timer:
 
 ```sh
 # every hour; a mail only when something needs you (exit code 2) or the check could not be made (1)
@@ -391,6 +392,12 @@ command can only tell a changed key from the one you expect. Whoever takes the
 agent's machine can silence what runs there, so run a second one elsewhere. A
 recovery key without a delay takes over in one step, and `health` can only tell
 you afterwards.
+
+What the mandate allows beyond the config is read from the transaction that
+installed it, which the command finds through the chain's earlier state. An
+RPC that keeps recent state alone stops answering for an install some time
+after it; the command then exits with 1 and names `--from-block`: give it the
+block of that transaction, as `permission show --installed` prints it.
 
 ### The phone scanned the code, and the laptop waits for nothing
 

@@ -1927,6 +1927,40 @@ impl Session {
             writeln!(out, "signer module:  {}", pc.signer)?;
             writeln!(out, "  WITHDRAWN       {why}: the owner moves the mandate off this signer (`permission rotate`); until then the agent's operations are refused here")?;
         }
+        // The permission as Kernel holds it (AK8-05). Kernel takes a permission of a signer alone and
+        // then checks the agent's signature and nothing else, and it passes over a policy whose entry
+        // carries a flag: neither is a mandate, whatever the lines below would read. A module the
+        // deployments file does not name answers the views as it likes
+        #[cfg(not(feature = "hybrid-experimental"))]
+        let signer_now = self.dep.p256_signer;
+        #[cfg(feature = "hybrid-experimental")]
+        let signer_now = self.cfg.signer_module(&self.dep)?;
+        if pc.signer != signer_now && !self.dep.superseded("p256Signer").contains(&pc.signer) {
+            writeln!(
+                out,
+                "{}signer module   {}: not the signer module the deployments file names ({signer_now}), nor an earlier one it keeps: \
+                 what checks the agent's signature there is not known here",
+                mark(&mut differ, false),
+                pc.signer
+            )?;
+        }
+        if !pc.permissionFlag.is_zero() {
+            writeln!(
+                out,
+                "{}permission flag {}: Kernel refuses the permission where the flag says to pass over it (0x0001 user operations, \
+                 0x0002 signatures); this CLI installs none",
+                mark(&mut differ, false),
+                pc.permissionFlag
+            )?;
+        }
+        if pc.policyData.is_empty() {
+            writeln!(
+                out,
+                "{}policy module   NONE: the permission holds the agent key and no policy. Nothing of the config's terms is enforced: \
+                 the agent key signs any call of the account",
+                mark(&mut differ, false)
+            )?;
+        }
         // signer key
         #[cfg(not(feature = "hybrid-experimental"))]
         let on_key = IP256SignerView::new(pc.signer, self.provider.clone()).publicKeys(id32, self.account).call().await?;
@@ -1967,7 +2001,26 @@ impl Session {
         // policies
         for data in &pc.policyData {
             let policy = Address::from_slice(&data[2..]);
-            writeln!(out, "policy module:  {policy}{}", if policy == self.dep.agent_policy { "" } else { " (an older AgentPolicy than deployments.agentPolicy)" })?;
+            let earlier = self.dep.superseded("agentPolicy").contains(&policy);
+            writeln!(out, "policy module:  {policy}{}", if earlier { " (an older AgentPolicy than deployments.agentPolicy)" } else { "" })?;
+            if policy != self.dep.agent_policy && !earlier {
+                writeln!(
+                    out,
+                    "{}policy module   {policy}: not the AgentPolicy the deployments file names ({}), nor an earlier one it keeps: \
+                     what it enforces is not known here, and the lines below are its own answers",
+                    mark(&mut differ, false),
+                    self.dep.agent_policy
+                )?;
+            }
+            if data[..2] != [0, 0] {
+                writeln!(
+                    out,
+                    "{}policy flag     0x{}: Kernel passes over this policy where the flag says so (0x0001 user operations, 0x0002 \
+                     signatures): the terms below are not enforced there",
+                    mark(&mut differ, false),
+                    hex::encode(&data[..2])
+                )?;
+            }
             if let Some(why) = self.dep.withdrawn.get(&policy) {
                 writeln!(out, "  WITHDRAWN       {why}: the owner moves the mandate off this policy (`permission rotate`); until then the agent's operations are refused here")?;
             }
@@ -2025,9 +2078,10 @@ impl Session {
                 writeln!(out, "{}allow           {target} {selector}{}", mark(&mut differ, allowed), if allowed { "" } else { "  — in the config, NOT allowed on chain" })?;
             }
             for (token, max, budget, domain) in &params.tokens {
-                let limit = view.tokenLimit(self.account, id32, *token).call().await;
+                // a view the policy lacks is said; a read that failed is an error, never a line (AK8-05)
+                let limit = answer(view.tokenLimit(self.account, id32, *token).call().await)?;
                 match limit {
-                    Ok(l) => {
+                    Some(l) => {
                         // x402 is on for a token when its limit holds the token's signing domain (#405):
                         // the separator is the last word `tokenLimit` returns, the sixth since payee
                         // lists and the fifth before them; a policy from before x402 returns four
@@ -2046,7 +2100,7 @@ impl Session {
                             if other_domain { "  — x402 is on for another signing domain than the token's now" } else { "" }
                         )?
                     }
-                    Err(_) => writeln!(out, "{}token           {token}: this policy version has no token limits", mark(&mut differ, false))?,
+                    None => writeln!(out, "{}token           {token}: this policy version has no token limits", mark(&mut differ, false))?,
                 }
                 let chain = match native_total {
                     Some(_) => answer(totals.tokenTotal(self.account, id32, *token).call().await)?.map(|t| (t.limit, t.spent)),
@@ -2061,12 +2115,12 @@ impl Session {
             // the limits per token id: each is a token's limit under the id's key
             let ids = crate::abi::IAgentPolicyIds::new(policy, self.provider.clone());
             for (token, id, max, budget) in self.cfg.token_ids()? {
-                let limit = match ids.idAsset(token, id).call().await {
-                    Ok(key) => view.tokenLimit(self.account, id32, key).call().await,
-                    Err(e) => Err(e),
+                let limit = match answer(ids.idAsset(token, id).call().await)? {
+                    Some(key) => answer(view.tokenLimit(self.account, id32, key).call().await)?,
+                    None => None,
                 };
                 match limit {
-                    Ok(l) => writeln!(
+                    Some(l) => writeln!(
                         out,
                         "{}token id        {token} id {id} chain {} per operation, {} budget (spent {}) / config {max} per operation, {budget} budget",
                         mark(&mut differ, l.set && l.maxPerOp == max && l.budget == budget),
@@ -2074,7 +2128,7 @@ impl Session {
                         l.budget,
                         l.spent
                     )?,
-                    Err(_) => {
+                    None => {
                         writeln!(out, "{}token id        {token} id {id}: this policy version has no limits per token id", mark(&mut differ, false))?
                     }
                 }
@@ -2087,8 +2141,8 @@ impl Session {
             }
             // the period and the venues, on a policy that has them
             let trading = crate::abi::IAgentPolicyTrading::new(policy, self.provider.clone());
-            match trading.period(self.account, id32).call().await {
-                Ok(on) => {
+            match answer(trading.period(self.account, id32).call().await)? {
+                Some(on) => {
                     writeln!(out, "{}period          chain {} s / config {} s", mark(&mut differ, on.seconds_ == p.period), on.seconds_, p.period)?;
                     for v in &p.venues {
                         let pin = trading.venue(self.account, id32, v.decoder).call().await?;
@@ -2104,16 +2158,16 @@ impl Session {
                         )?;
                     }
                 }
-                Err(_) if p.period != 0 || !p.venues.is_empty() => {
+                None if p.period != 0 || !p.venues.is_empty() => {
                     writeln!(out, "{}period/venues  this policy version has neither", mark(&mut differ, false))?
                 }
-                Err(_) => {}
+                None => {}
             }
             // payees: each listed one must be allowed, and an address nobody listed must not be
             let probe = Address::from_slice(&alloy::primitives::keccak256(b"agent-keys: not a payee")[12..]);
             for (token, ..) in &params.tokens {
                 let list = params.payees.iter().find(|p| p.0 == *token).map(|p| p.1.as_slice()).unwrap_or(&[]);
-                let Ok(open) = view.payeeAllowed(self.account, id32, *token, probe).call().await else {
+                let Some(open) = answer(view.payeeAllowed(self.account, id32, *token, probe).call().await)? else {
                     if !list.is_empty() {
                         writeln!(out, "{}payees          {token}: this policy version has no payee lists — anyone can be paid", mark(&mut differ, false))?;
                     }
@@ -2138,7 +2192,8 @@ impl Session {
                         Some(crate::agent::Payees::Word(crate::agent::PayeeWord::Anyone)) => "anyone",
                         _ => "not stated",
                     };
-                    writeln!(out, "{}payees          {token} chain {chain} / config {config}", mark(&mut differ, open))?;
+                    // "none" is paid to nobody: a chain that pays anyone is not it (AK8-05)
+                    writeln!(out, "{}payees          {token} chain {chain} / config {config}", mark(&mut differ, open && !(reached && config == "none")))?;
                     if reached {
                         writeln!(out, "  OPEN            {}", open_payees(*token, &self.config_file, id))?;
                     }
@@ -2162,7 +2217,7 @@ impl Session {
             for (contract, of, ..) in self.cfg.token_ids()? {
                 let asset = owner_core::kernel::id_asset(contract, of);
                 let list = params.payees.iter().find(|p| p.0 == asset).map(|p| p.1.as_slice()).unwrap_or(&[]);
-                let Ok(open) = view.payeeAllowed(self.account, id32, asset, probe).call().await else { continue };
+                let Some(open) = answer(view.payeeAllowed(self.account, id32, asset, probe).call().await)? else { continue };
                 if list.is_empty() {
                     let mut reached = false;
                     for selector in ID_TRANSFERS {
@@ -2181,7 +2236,11 @@ impl Session {
                         Some(crate::agent::Payees::Word(crate::agent::PayeeWord::Anyone)) => "anyone",
                         _ => "not stated",
                     };
-                    writeln!(out, "{}payees          {contract} id {of} chain {chain} / config {config}", mark(&mut differ, open))?;
+                    writeln!(
+                        out,
+                        "{}payees          {contract} id {of} chain {chain} / config {config}",
+                        mark(&mut differ, open && !(reached && config == "none"))
+                    )?;
                     if reached {
                         writeln!(out, "  OPEN            {}", open_id_payees(contract, of, &self.config_file, id))?;
                     }
@@ -2208,7 +2267,7 @@ impl Session {
                 let text = |f: Option<(Address, u8)>| f.map_or("none".to_string(), |(t, d)| format!("{t} ({d} decimals)"));
                 writeln!(out, "{}nativeFace      chain {} / config {}", mark(&mut differ, chain == config), text(chain), text(config))?;
             }
-            if let Ok(g) = guard.guardian(self.account, id32).call().await {
+            if let Some(g) = answer(guard.guardian(self.account, id32).call().await)? {
                 writeln!(out, "      guardian        {}", if g.is_zero() { "none".to_string() } else { g.to_string() })?;
                 let mut modules: Vec<Address> = self.cfg.policy.venues.iter().map(|v| v.decoder).collect();
                 modules.extend(self.dep.safe_shapes.filter(|_| self.cfg.allows_safe()));
