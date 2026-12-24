@@ -706,7 +706,7 @@ move the test accounts the same day, on Base Sepolia from 18:25:31 UTC
 (block 76074314,
 `0x6503fac30f93ba023533449ac50ecbe178c970c842b9bffee8e75e2df334c7fa`;
 three accounts had their root on the new `P256Validator` and their mandates
-on the new policy by 18:30 UTC `[V]`); an account stays on the modules and
+on the new policy by 18:31 UTC `[V]`); an account stays on the modules and
 the policy it was on until its owner moves it. The moves and the runs under
 the new instances are recorded apart, in `docs/REDEPLOY.md`.
 
