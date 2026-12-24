@@ -1462,6 +1462,28 @@ installed run above; the phone's review against the policy's install,
 open lists among the reasons it refuses more, is in
 [the section below](#the-phones-review-against-the-policys-install).
 
+### An allowance by another name (#589)
+
+A direct `increaseAllowance` or EIP-2612 `permit` from the root key is named
+in the review, and nothing else about it changes: refused where expert mode
+is off, bold with a warning where it is on, and either call in another
+shape (bytes before an address, a byte less or more) stays a call the core
+does not decode. `owner-core/tests/allowance_names.rs` holds that. Each
+rule was broken once, alone, in `allowance_named` and its caller
+(`owner-core/src/review.rs`) on 2026-12-24 (UTC), and a test failed each
+time [V]:
+
+| The rule, broken | The test that failed |
+|---|---|
+| an address word with bytes before the address is read as an address | `another_shape_is_not_named` |
+| a longer `increaseAllowance` is named too | `another_shape_is_not_named` |
+| a longer `permit` is named too | `another_shape_is_not_named` |
+| a permit's holder and spender are read the other way round | `a_direct_permit_is_named_with_its_holder` |
+| a permit's holder is always "this account" | `a_direct_permit_is_named_with_its_holder` |
+| a named call is signed with expert mode off | `a_direct_increase_allowance_is_named`, `a_direct_permit_is_named_with_its_holder` |
+| a named call carries no warning | the same two |
+| a permit of the largest number is shown as a number, not "unlimited" | `a_direct_permit_is_named_with_its_holder` |
+
 ### Fuzzing
 
 Coverage-guided fuzzing with `cargo-fuzz` (libFuzzer, a nightly toolchain)

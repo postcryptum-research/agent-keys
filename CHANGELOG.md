@@ -195,6 +195,13 @@ next release is prepared, from
 
 ### Changed
 
+- `owner app`, `agent-signer`: a direct ERC-20 `increaseAllowance` or
+  EIP-2612 `permit` sent from the root key is named in the review, with the
+  spender, the amount and a permit's holder, where it read as a call this
+  version cannot decode and, in expert mode, as "Unknown call". What is
+  signed or refused is as before: refused with expert mode off, a bold row
+  with a warning and the second confirmation with it on (#589, from the
+  re-read of the eighth audit's fixes, #566).
 - `contracts`: on Arc testnet the deployments file names as
   `kernelFactoryStaker` the `FactoryStaker` this project deployed and
   staked there (#490), `0x59BFDaFF5Ee421a89a03fc2Ffa8A227c47f54710`, in
