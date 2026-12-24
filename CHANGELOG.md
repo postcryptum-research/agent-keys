@@ -48,6 +48,14 @@ next release is prepared, from
   without a budget period, a total below its budget, a total of zero or named
   twice, a total without its limit are refused, where that form passed the
   review and the policy refused the install (AK8-09, #566).
+- `agent-signer`, `owner app`: a recovery key's delay under one day is for
+  a rehearsal (AK8-17 of the eighth audit, #566, Low). The validator takes a
+  delay from ten minutes, and the CLI only warned about one under a day
+  outside the test networks. Now `owner add-recovery` and `owner
+  replace-recovery` refuse such a delay there before anything is signed,
+  naming the least, and take it on a test network as before; the owner app
+  shows any delay under one day in a bold row of its own, "Short recovery
+  delay", on every network. The contract's least stays ten minutes.
 - `AgentPolicy` (`PolicyRecords`): a reclaimed x402 payment in the
   mandate's native face returns its native charge too (AK8-11 of the
   eighth audit, #566, Low). The registration charged the token's limits
