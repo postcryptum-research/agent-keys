@@ -2410,6 +2410,23 @@ fn phone_owner_signs_a_root_operation() {
     assert!(err.contains("the phone refused: core") && err.contains("cannot decode"), "{err}");
     assert_eq!(chain.counter(), before);
 
+    // 6-allowance. #589: a direct `increaseAllowance` is refused the same way, and both the
+    //    laptop's word before the QR and the phone's refusal say what the call is
+    let _ = std::fs::remove_file(&qr_file);
+    let sim = phone_simulator(qr_file.clone(), key(7), "sign");
+    let spender = "0x000000000000000000000000000000000000bEEF";
+    let increase = format!("0x39509351{:0>64}{:064x}", &spender[2..], 5);
+    let err = chain.fails(&[
+        "op", "send", "--agent", &cfg_path, "--root", "--target", "0x7000000000000000000000000000000000000007", "--data", &increase,
+        "--listen", "127.0.0.1:0", "--phone-qr-file", qr, "--phone-timeout", "60",
+    ]);
+    sim.join().unwrap();
+    let named = format!("is ERC-20 increaseAllowance: {spender} may spend 5 (raw units, unverified decimals) more of this token than it may now");
+    assert!(err.contains("the phone will REFUSE this operation") && err.contains("the phone refused: core"), "{err}");
+    assert_eq!(err.matches(&named).count(), 2, "{err}");
+    assert!(!err.contains("cannot decode"), "{err}");
+    assert_eq!(chain.counter(), before);
+
     // 6-stall. a host on the network that saw the session's URL opens an answer and sends no
     //     body. It holds its own connection and nothing else: the phone, a moment later, is
     //     served and signs. Before #178 the session waited on that body for all the time it

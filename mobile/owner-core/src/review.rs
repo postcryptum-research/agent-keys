@@ -33,6 +33,9 @@ const SELECTOR_ERC20_TRANSFER_FROM: [u8; 4] = [0x23, 0xb8, 0x72, 0xdd];
 /// `increaseAllowance(address,uint256)`: names a spender as `approve` does, and the policy holds
 /// it to the payee list as it holds `approve` (AK8-01).
 const SELECTOR_ERC20_INCREASE_ALLOWANCE: [u8; 4] = [0x39, 0x50, 0x93, 0x51];
+/// `permit(address,address,uint256,uint256,uint8,bytes32,bytes32)` of EIP-2612: a holder's signed
+/// word that a spender may take its tokens, which anyone may send.
+const SELECTOR_ERC20_PERMIT: [u8; 4] = [0xd5, 0x05, 0xac, 0xcf];
 /// `deposit()` and `withdraw(uint256)` of wrapped ether (WETH9).
 const SELECTOR_WETH_DEPOSIT: [u8; 4] = [0xd0, 0xe3, 0x0d, 0xb0];
 const SELECTOR_WETH_WITHDRAW: [u8; 4] = [0x2e, 0x1a, 0x7d, 0x4d];
@@ -437,6 +440,14 @@ impl Builder<'_> {
         match self.facts.tokens.get(&token) {
             Some(t) => format!("{} {}", format_units(amount, t.decimals), t.symbol),
             None => format!("{amount} (raw units, unverified decimals)"),
+        }
+    }
+    /// The amount of an allowance: the largest number is "unlimited".
+    fn allowance_amount(&self, token: Address, raw: U256) -> String {
+        match (raw == U256::MAX, self.facts.tokens.get(&token)) {
+            (true, Some(t)) => format!("unlimited {}", t.symbol),
+            (true, None) => "unlimited".to_string(),
+            (false, _) => self.token_amount(token, raw),
         }
     }
     fn section(&mut self, title: impl Into<String>) -> usize {
@@ -3506,11 +3517,7 @@ fn external_call(
         }
         let who = Address::from_slice(&data[16..36]);
         let raw = U256::from_be_slice(&data[36..68]);
-        let amount = match (raw == U256::MAX, b.facts.tokens.get(&target)) {
-            (true, Some(t)) => format!("unlimited {}", t.symbol),
-            (true, None) => "unlimited".to_string(),
-            (false, _) => b.token_amount(target, raw),
-        };
+        let amount = b.allowance_amount(target, raw);
         if selector == SELECTOR_ERC20_TRANSFER {
             // tokens are payments too: plain only to a contract the build knows
             if b.facts.names.contains_key(&who) {
@@ -3573,12 +3580,28 @@ fn external_call(
             return Ok(());
         }
     }
+    // A direct `increaseAllowance` or `permit` gives a spender an allowance as `approve` does, and
+    // is named as that (#589). What is signed does not change: this version holds no such
+    // allowance to a mandate, so it is refused as a call it does not decode is, and expert mode
+    // shows it in bold with a warning.
+    let named = allowance_named(b, target, selector, data, acct.account);
     if !acct.expert_mode {
-        return Err(format!(
-            "a call to {} with function 0x{} this version cannot decode; from the root key it can move everything the account holds (expert mode is off)",
-            target.to_checksum(None),
-            hex(&selector)
-        ));
+        return Err(match named {
+            Some((call, gives)) => format!(
+                "a call to {} is {call}: {gives}. This version signs an allowance given by `approve` only; refused (expert mode is off)",
+                target.to_checksum(None)
+            ),
+            None => format!(
+                "a call to {} with function 0x{} this version cannot decode; from the root key it can move everything the account holds (expert mode is off)",
+                target.to_checksum(None),
+                hex(&selector)
+            ),
+        });
+    }
+    if let Some((call, gives)) = named {
+        b.bold(s, call, gives);
+        b.warnings.push(format!("an {call}, which this version holds to no mandate, allowed by expert mode"));
+        return Ok(());
     }
     b.bold(
         s,
@@ -3587,6 +3610,25 @@ fn external_call(
     );
     b.warnings.push("an unknown external call, allowed by expert mode".into());
     Ok(())
+}
+
+/// A direct `increaseAllowance(spender, added)` or EIP-2612 `permit(holder, spender, value,
+/// deadline, v, r, s)` on `token`, in its canonical encoding: the row's name and what the call
+/// gives (#589). Any other call, and either of the two in another shape, is `None`.
+fn allowance_named(b: &Builder<'_>, token: Address, selector: [u8; 4], data: &[u8], account: Address) -> Option<(&'static str, String)> {
+    let address = |word: &[u8]| (word[..12] == [0u8; 12]).then(|| Address::from_slice(&word[12..]));
+    if selector == SELECTOR_ERC20_INCREASE_ALLOWANCE && data.len() == 68 {
+        let who = address(&data[4..36])?;
+        let added = b.allowance_amount(token, U256::from_be_slice(&data[36..68]));
+        return Some(("ERC-20 increaseAllowance", format!("{} may spend {added} more of this token than it may now", b.name(who))));
+    }
+    if selector == SELECTOR_ERC20_PERMIT && data.len() == 228 {
+        let (holder, who) = (address(&data[4..36])?, address(&data[36..68])?);
+        let amount = b.allowance_amount(token, U256::from_be_slice(&data[68..100]));
+        let whose = if holder == account { "this account".to_string() } else { format!("{}, not by this account", b.name(holder)) };
+        return Some(("ERC-20 permit", format!("{} may spend {amount} of this token held by {whose}: the holder's signed word, sent here", b.name(who))));
+    }
+    None
 }
 
 /// `setGuardian(id, guardian)` and `pause(account, id, module, paused)` of a
