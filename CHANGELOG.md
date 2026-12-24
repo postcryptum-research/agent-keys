@@ -203,6 +203,17 @@ next release is prepared, from
   own price (AK8-12, Low). On a chain without a base fee and with blocks
   that pay no tip it was ten times 1 wei, a mandate whose every operation
   the chain would leave unmined until the owner rotated it.
+- `agent-signer`: a mandate not yet rotated after a redeploy is asked of
+  the policy it is installed with for its gas price ceiling and its
+  paymasters (#602). The CLI asked the policy the deployments file names,
+  which holds nothing of the account: an agent's operation through a
+  paymaster its mandate names was refused before signing, and its price
+  was not cut to the ceiling, so the policy refused it.
+- `agent-signer`: the operation that creates the account offers at most
+  the ceiling its first mandate installs, and a bundler's floor above it
+  is refused before the repriced operation is signed (#604). The price
+  went uncut there, and while fees stood above the ceiling the policy
+  refused the operation the key had signed.
 
 ### Changed
 

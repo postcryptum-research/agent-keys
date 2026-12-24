@@ -4347,6 +4347,95 @@ fn a_mandate_holds_a_ceiling_on_the_price_per_gas() {
     assert!(refused.contains("policy.maxFeePerGas is \"0\""), "{refused}");
 }
 
+/// #604: the operation that creates the account installs its first mandate, and the policy
+/// holds that very operation to the mandate's ceiling. With the chain's fee above it the CLI
+/// offers the ceiling, as it does once the account exists, and the account is created: the
+/// price went uncut before, and the policy refused the operation the key had signed. A
+/// bundler's floor above the ceiling is refused before the repriced operation is signed.
+#[test]
+fn the_operation_that_creates_the_account_offers_its_mandates_ceiling() {
+    let chain = chain_or_skip!("first-op-ceiling");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let cfg = chain.config("agent.json", &base_cfg(&owner, &agent, &counter, far_future(&chain)));
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&cfg).unwrap()).unwrap();
+    v["policy"]["maxFeePerGas"] = json!("1");
+    std::fs::write(&cfg, v.to_string()).unwrap();
+    chain.ok(&["account", "fund", "--agent", &cfg, "--wei", "1000000000000000000"]);
+    let (before, block) = (chain.counter(), chain.rpc("eth_blockNumber", json!([])));
+    // a bundler that names a floor above the ceiling: said, and the account is not created
+    let floor = fake_bundler_with(chain.url.clone(), chain.addr("entryPoint"), FakeBundler::FeeFloor);
+    let refused = chain.fails(&["demo", "--agent", &cfg, "--bundler", &floor]);
+    assert!(refused.contains("above the mandate's ceiling of 1 (#514)") && refused.contains("nothing is signed"), "{refused}");
+    assert_eq!(chain.rpc("eth_blockNumber", json!([])), block, "nothing was sent");
+    // delivered by the gas wallet: offered at the ceiling, which the policy takes
+    let sent = chain.ok(&["demo", "--agent", &cfg]);
+    assert!(sent.contains("is above the mandate's ceiling: offered 1, its maxFeePerGas"), "{sent}");
+    assert_eq!(chain.counter(), before + U256::from(1), "the first operation creates the account and runs");
+    let status = chain.ok(&["account", "status", "--agent", &cfg]);
+    assert!(status.contains("deployed"), "{status}");
+}
+
+/// #602: a redeploy gives the deployments file a new policy, and a mandate stays with the one
+/// it was installed with until its owner rotates it. Its ceiling and its paymasters are that
+/// policy's to say. Asked of the new one, which holds nothing of the account, the agent's
+/// operation through the sponsor its mandate names was refused before signing, and its price
+/// went uncut, to be refused by the policy. A paymaster the mandate does not name stays
+/// refused, on the word of the policy the mandate is on.
+#[test]
+fn a_mandate_on_an_earlier_policy_keeps_its_ceiling_and_its_paymasters() {
+    let chain = chain_or_skip!("earlier-policy");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let sponsor = chain.with_paymaster();
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    // a second mandate: a ceiling of 1 wei per gas, below the chain's fee, and the sponsor named
+    let with = |name: &str, deployments: &std::path::Path| {
+        let path = chain.config(name, &Cfg { permission: "0x65706f31", account: Some(account.clone()), ..base_cfg(&owner, &agent, &counter, until) });
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        v["policy"]["maxFeePerGas"] = json!("1");
+        v["policy"]["paymasters"] = json!([{"paymaster": sponsor}]);
+        v["deployments"] = json!(deployments);
+        std::fs::write(&path, v.to_string()).unwrap();
+        path
+    };
+    let cfg = with("low.json", &chain.dir.join("deployments.json"));
+    chain.ok(&["permission", "add", "--agent", &cfg]);
+    chain.ok(&["paymaster", "deposit", "--agent", &cfg, "--wei", "1000000000000000000"]);
+    chain.ok(&["paymaster", "stake", "--agent", &cfg, "--wei", "100000000000000000"]);
+    chain.ok(&["paymaster", "sponsor", "--agent", &cfg, "--budget", "100000000000000000", "--max-per-op", "10000000000000000"]);
+
+    // the redeploy: the same code at a new address, the earlier one kept under its versioned name
+    let (earlier, current) = (chain.addr("agentPolicy"), "0x7000000000000000000000000000000000000014");
+    chain.rpc("anvil_setCode", json!([current, chain.code["contracts"]["agentPolicy"]["code"]]));
+    let redeployed = |name: &str, change: &dyn Fn(&mut Value)| {
+        let mut dep: Value = serde_json::from_str(&std::fs::read_to_string(chain.dir.join("deployments.json")).unwrap()).unwrap();
+        dep["agentPolicy"] = json!(current);
+        dep["agentPolicyV1"] = json!(earlier);
+        change(&mut dep);
+        let file = chain.dir.join(name);
+        std::fs::write(&file, dep.to_string()).unwrap();
+        file
+    };
+    let after = with("after.json", &redeployed("deployments-redeployed.json", &|_| {}));
+    let before = chain.counter();
+    // its own gas: the price cut to the ceiling the earlier policy holds it to
+    let sent = chain.ok(&["demo", "--agent", &after]);
+    assert!(sent.contains("is above the mandate's ceiling: offered 1, its maxFeePerGas"), "{sent}");
+    // through the sponsor that policy names for it
+    let sent = chain.ok(&["demo", "--agent", &after, "--sponsored"]);
+    assert!(sent.contains("gas paid by:    paymaster") && sent.contains("offered 1, its maxFeePerGas"), "{sent}");
+    assert_eq!(chain.counter(), before + U256::from(2));
+    // a sponsor it does not name: refused before signing, as on the policy of the deployments file
+    let other = "0x7000000000000000000000000000000000000015";
+    let unnamed = with("unnamed.json", &redeployed("deployments-other-sponsor.json", &|dep| dep["whitelistPaymaster"] = json!(other)));
+    let block = chain.rpc("eth_blockNumber", json!([]));
+    let refused = chain.fails(&["demo", "--agent", &unnamed, "--sponsored"]);
+    assert!(refused.to_lowercase().contains(&format!("the mandate does not name the paymaster {other} (#514)")), "{refused}");
+    assert_eq!(chain.rpc("eth_blockNumber", json!([])), block, "nothing was sent");
+}
+
 // ---------------------------------------------------------------- trading
 
 mod trading_abi {

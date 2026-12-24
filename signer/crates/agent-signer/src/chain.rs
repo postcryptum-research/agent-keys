@@ -3824,21 +3824,31 @@ impl Session {
         }
     }
 
-    /// A paymaster as the mandate installed under the config's permission on
-    /// `deployments.agentPolicy` names it (#514); `None` where the policy
-    /// predates the names.
+    /// The policy that says what the config's mandate names: the one the
+    /// permission is installed with. After a redeploy that is not
+    /// `deployments.agentPolicy` until the owner rotates, and the new policy
+    /// holds nothing of the account: asked, it answers "not named" and no
+    /// ceiling for a mandate that has both (#602). `deployments.agentPolicy`
+    /// where the permission is not installed.
+    async fn mandates_policy(&self) -> Result<Address> {
+        Ok(self.policy_if_installed(self.cfg.permission_id()?).await?.unwrap_or(self.dep.agent_policy))
+    }
+
+    /// A paymaster as the mandate installed under the config's permission
+    /// names it (#514), on the word of the policy that holds the mandate
+    /// (#602); `None` where that policy predates the names.
     async fn installed_paymaster(&self, pm: Address) -> Result<Option<crate::abi::IAgentPolicyGas::PaymasterPin>> {
         let id32 = B256::right_padding_from(self.cfg.permission_id()?.as_slice());
-        let view = crate::abi::IAgentPolicyGas::new(self.dep.agent_policy, self.provider.clone());
+        let view = crate::abi::IAgentPolicyGas::new(self.mandates_policy().await?, self.provider.clone());
         answer(view.paymaster(self.account, id32, pm).call().await)
     }
 
     /// The gas price ceiling of the mandate installed under the config's
-    /// permission on `deployments.agentPolicy` (#514); `None` where the policy
-    /// predates it or the mandate names none.
+    /// permission (#514), on the word of the policy that holds the mandate
+    /// (#602); `None` where that policy predates it or the mandate names none.
     async fn installed_gas_ceiling(&self) -> Result<Option<u128>> {
         let id32 = B256::right_padding_from(self.cfg.permission_id()?.as_slice());
-        let view = crate::abi::IAgentPolicyGas::new(self.dep.agent_policy, self.provider.clone());
+        let view = crate::abi::IAgentPolicyGas::new(self.mandates_policy().await?, self.provider.clone());
         Ok(answer(view.maxFeePerGas(self.account, id32).call().await)?.filter(|c| *c != 0).map(u128::from))
     }
 
@@ -4225,9 +4235,11 @@ impl Session {
             None => (fees.max_priority_fee_per_gas, fees.max_fee_per_gas),
         };
         // The agent's operation offers at most its mandate's ceiling (#514), which the policy
-        // holds it to: a price above it is cut to it, the priority with it
+        // holds it to: a price above it is cut to it, the priority with it. The operation that
+        // creates the account installs the config's mandate and is held to its ceiling too (#604)
         let ceiling = match sign_as {
-            SignAs::Agent if self.is_deployed().await? => self.installed_gas_ceiling().await?,
+            SignAs::Agent if deployed => self.installed_gas_ceiling().await?,
+            SignAs::Agent => self.gas.as_ref().map(|g| u128::from(g.max_fee_per_gas)),
             _ => None,
         };
         let (max_priority_fee, max_fee) = match ceiling {
