@@ -532,8 +532,21 @@ canonical encodings only [V source].
   `checkUserOpPolicy` adds what the mandate's limit of that token charged
   in the operation, scaled to 18 decimals, to the native value: it counts
   against `maxValuePerOp` and the native budget with the value sent and the
-  gas (`test_face_*`). A reclaimed x402 payment returns its charge to the
-  token's budget only.
+  gas (`test_face_*`). A reclaimed x402 payment in the face returns its
+  charge to the token's budget and, scaled the same way, to the native
+  budget and its total, by the token's own two rules: the native count
+  while it is in the period the payment was registered in, the total
+  always, each giving back at most what it holds (AK8-11 of the eighth
+  audit, [#566](https://github.com/postcryptum-research/agent-keys/issues/566);
+  `test_face_registeringAndReclaimingUsesNoBudgetUp`,
+  `test_aReclaimAtTheFaceReturnsTheNativeBudgetAndItsTotal`). Before, a
+  payment registered and reclaimed with nothing paid stayed charged to the
+  native budget, and repeating it used that budget up. The gas of the
+  registering operation does not return, and neither does anything for a
+  token that is not the face. A reclaim reads the permission's current
+  installation alone, so a payment registered under an earlier one returns
+  nothing here
+  (`test_aRegistrationOfAnEarlierInstallationReturnsNothingNative`).
 - `setGuardian(id, guardian)`: from the account (the owner's step), names
   the guardian of the permission's current mandate, or zero for none;
   reverts `NotInitialized` if the id has no mandate. Emits

@@ -265,8 +265,9 @@ contract NativeFaceCoverageTest is Test {
 
     /// The native budget across operations, with an x402 payment that
     /// expires unused and is reclaimed: the reclaim returns the face's
-    /// budget only (`docs/CONTRACTS.md`, `nativeFace`), so the native budget
-    /// still counts the payment.
+    /// budget and, in native units, the native budget too (AK8-11 of the
+    /// eighth audit, #566; `docs/CONTRACTS.md`, `nativeFace`). A payment
+    /// that was never made counts against neither.
     function test_face_theBudgetAcrossOperationsWithAReclaim() public {
         _install(6);
         bytes32 nonce = keccak256("reclaimed");
@@ -275,15 +276,98 @@ contract NativeFaceCoverageTest is Test {
         _booked(0.2 ether, 0.2e6);
         // 0.05 more and one unit would pass the native budget of 0.25
         _refused(_single(address(face), 0, _transfer(0.05e6 + 1)));
-        // the payment expires unused and is reclaimed
+        // the payment expires unused and is reclaimed: both budgets get it back
         vm.warp(VALID_BEFORE);
         account.reclaim(policy, ID, address(face), PAYEE, 0.1e6, VALID_BEFORE, nonce);
-        _booked(0.2 ether, 0.1e6);
-        // the native budget did not get it back
+        _booked(0.1 ether, 0.1e6);
+        // the native budget has 0.15 again, and not a unit more
+        _accepted(_single(address(face), 0, _transfer(0.1e6)));
         _refused(_single(address(face), 0, _transfer(0.05e6 + 1)));
         _accepted(_single(address(face), 0, _transfer(0.05e6)));
-        _booked(0.25 ether, 0.15e6);
+        _booked(0.25 ether, 0.25e6);
         _refused(_single(address(face), 0, _transfer(1)));
+    }
+
+    /// The sequence of the finding: a payment registered and reclaimed,
+    /// again and again, nothing ever paid. Before the fix the second round
+    /// was refused, the native budget of 0.25 holding the first round's 0.1
+    /// twice over; now ten rounds leave both budgets as they were.
+    function test_face_registeringAndReclaimingUsesNoBudgetUp() public {
+        _install(6);
+        vm.warp(VALID_BEFORE);
+        for (uint256 round; round < 10; round++) {
+            bytes32 nonce = bytes32(round + 1);
+            _accepted(_x402(0.1e6, nonce));
+            _booked(0.1 ether, 0.1e6);
+            account.reclaim(policy, ID, address(face), PAYEE, 0.1e6, VALID_BEFORE, nonce);
+            _booked(0, 0);
+        }
+        // the whole native budget is still there: 0.1, 0.1 and 0.05, and not a unit more
+        _accepted(_single(COUNTER, 0.1 ether, ""));
+        _accepted(_single(address(face), 0, _transfer(0.1e6)));
+        _accepted(_single(COUNTER, 0.05 ether, ""));
+        _refused(_single(COUNTER, 1, ""));
+    }
+
+    /// Payments in the face registered, native value sent and payments
+    /// reclaimed, in an order a seed gives: after every step the native
+    /// budget holds the value sent and the payments still registered, in
+    /// native units, and the face's budget those payments, as a count kept
+    /// beside the policy says. A step the count puts past a limit is refused.
+    function testFuzz_face_reclaimsReturnWhatTheyCharged(uint256 seed) public {
+        _install(6);
+        vm.warp(VALID_BEFORE);
+        uint256[] memory registered = new uint256[](24);
+        uint256 sent;
+        uint256 pending;
+        for (uint256 step; step < 24; step++) {
+            uint256 r = uint256(keccak256(abi.encode(seed, step)));
+            uint256 amount = 1 + (r >> 8) % 0.1e6;
+            if (r % 3 == 0) {
+                // native value, in the face's units for the count
+                bytes memory op = _single(COUNTER, amount * SCALE, "");
+                if ((sent + pending + amount) * SCALE > BUDGET) {
+                    _refused(op);
+                } else {
+                    _accepted(op);
+                    sent += amount;
+                }
+            } else if (r % 3 == 1) {
+                bytes memory op = _x402(amount, bytes32(step + 1));
+                if ((sent + pending + amount) * SCALE > BUDGET) {
+                    _refused(op);
+                } else {
+                    _accepted(op);
+                    registered[step] = amount;
+                    pending += amount;
+                }
+            } else {
+                // an earlier step's payment, if it registered one and it is not reclaimed yet
+                uint256 which = (r >> 136) % (step + 1);
+                if (registered[which] != 0) {
+                    account.reclaim(policy, ID, address(face), PAYEE, registered[which], VALID_BEFORE, bytes32(which + 1));
+                    pending -= registered[which];
+                    registered[which] = 0;
+                }
+            }
+            _booked((sent + pending) * SCALE, pending);
+        }
+    }
+
+    /// The gas the account paid for the registering operation was spent,
+    /// and a reclaim does not return it: only the payment's own amount.
+    function test_face_aReclaimDoesNotReturnTheGas() public {
+        _install(6);
+        bytes32 nonce = keccak256("with gas");
+        PackedUserOperation memory op = _op(_x402(0.1e6, nonce));
+        // 100,000 gas at 100 gwei: 0.01 of the native coin, the account's own
+        op.accountGasLimits = bytes32(uint256(100_000));
+        op.gasFees = bytes32(uint256(100 gwei));
+        account.validate(policy, ID, op);
+        _booked(0.11 ether, 0.1e6);
+        vm.warp(VALID_BEFORE);
+        account.reclaim(policy, ID, address(face), PAYEE, 0.1e6, VALID_BEFORE, nonce);
+        _booked(0.01 ether, 0);
     }
 
     /// The face's decimals are the owner's word: install does not ask the

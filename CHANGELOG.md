@@ -27,6 +27,19 @@ next release is prepared, from
   holds both to the list, and either names a spender the list no longer
   binds. Before, only `approve` counted and the row read as a tightening
   (AK8-01, the High of the eighth audit).
+- `AgentPolicy` (`PolicyRecords`): a reclaimed x402 payment in the
+  mandate's native face returns its native charge too (AK8-11 of the
+  eighth audit, #566, Low). The registration charged the token's limits
+  and, scaled to native units, the native budget and its total; the
+  reclaim gave back the token's part alone. An agent that registered
+  payments and reclaimed them after expiry, paying nothing, used the native
+  budget and the native total up, its own later operations refused; no
+  value left the account past the owner's limits. Now the native count
+  gets the charge back while it is in the period the payment was
+  registered in, and the native total always, as the token's do, each
+  giving back at most what it holds. The gas of the registering operation
+  does not return. The test networks' instances get the fix with the next
+  redeploy; it bears on a chain with a native face, Arc testnet.
 - `agent-signer`: the paid request of `x402 fetch` follows no redirect. It
   goes to the URL that answered `402`, the last of the first request's
   redirects, and a redirect answered to it is shown with its status and
