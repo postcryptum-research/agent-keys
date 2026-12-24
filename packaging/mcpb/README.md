@@ -50,7 +50,9 @@ on another Mac with that reason.
   checkout, and the manifest says they are that commit's. `pack.sh` looks before it starts and again
   before it packs, after cargo-about and npm have run.
 - **The license** is the crate's, `Apache-2.0` (`signer/Cargo.toml`). The bundle carries `signer/LICENSE`,
-  `signer/NOTICE` and `THIRD-PARTY-LICENSES.txt`, which `pack.sh` makes with cargo-about 0.9.3
+  `signer/NOTICE`, the NOTICE of owner-core, which the binary holds as well, as `NOTICE-owner-core`
+  (`mobile/owner-core/NOTICE`; its LICENSE is the same file as the signer's), and
+  `THIRD-PARTY-LICENSES.txt`, which `pack.sh` makes with cargo-about 0.9.3
   (`cargo install --locked --features cli cargo-about@0.9.3`): every crate compiled into the binary, with
   its version, its licence and that licence's text as the crate ships it; a licence `about.toml` does not
   accept, or any warning, stops the pack, and the manifest format has no field that names these files.
