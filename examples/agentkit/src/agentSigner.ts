@@ -38,7 +38,7 @@ export interface Included {
 /** Kernel's `PolicyFailed(uint256)` selector: a permission policy refused the operation. */
 const POLICY_FAILED = "3e4983f6";
 
-/** The operation never made it on-chain. `reason` is the CLI's own explanation. */
+/** The CLI failed. `reason` is its own explanation, which says so when the operation may still be included. */
 export class AgentSignerError extends Error {
   constructor(
     readonly reason: string,

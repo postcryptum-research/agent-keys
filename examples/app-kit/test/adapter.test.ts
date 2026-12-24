@@ -394,8 +394,8 @@ describe("the strategy", () => {
     answer(
       // the EntryPoint's simulation of handleOps refused it: nothing was sent
       { code: 1, stderr: `${signedAndSent("0x7", "self-bundled via handleOps")}Error: EntryPoint rejected the operation: ${refusal}\n` },
-      // a bundler's simulation refused it at the submission, before it accepted anything
-      { code: 1, stderr: `${signedAndSent("0x7", "").replace(/delivery:.*\n/, "")}Error: the call was not made\n\nCaused by:\n    0: eth_sendUserOperation\n    1: server returned an error response: error code -32500: ${refusal}\n` },
+      // a bundler's simulation refused it at the estimate: the key had signed nothing yet
+      { code: 1, stderr: `nonce:          0x7\nError: the call was not made\n\nCaused by:\n    0: eth_estimateUserOperationGas\n    1: server returned an error response: error code -32500: ${refusal}\n` },
       included(BURN_TX, "0x7"),
     );
     for (let i = 0; i < 2; i++) {
@@ -408,6 +408,32 @@ describe("the strategy", () => {
     // nothing is on its way, so the next attempts are new ones
     await s.execute(payload([{ to: MESSENGER, data: burn() }]), ctx);
     assert.ok(started().every((run) => !run.includes("--nonce")));
+  });
+
+  it("does not decline a bundler's refusal of the signed operation: the bundler holds it, and the retry reuses the nonce", async () => {
+    const s = strategy();
+    const p = payload([{ to: MESSENGER, data: burn() }]);
+    // the CLI's words for a bundler that answers the signed operation with an error and has not delivered it, as
+    // `calls_with_rules_under_a_mandate` gets them on a local chain (signer/crates/agent-signer/tests/anvil_cli.rs)
+    const refusedBy = (word: string) =>
+      `${signedAndSent("0x7", "").replace(/delivery:.*\n/, "")}Error: the call was not made. If nothing was sent (the calls were run first and one reverted, or the mandate refused), nothing was charged. ` +
+      "If the operation was included and its execution reverted, what the call is charged was charged to the token's budget all the same, and returns when the budget period turns\n\nCaused by:\n" +
+      `    0: the bundler refused operation ${USER_OP}, and the chain holds no such operation up to block 19. The bundler was given the signed operation all the same: ` +
+      "one that does not keep its word could still deliver it while EntryPoint nonce 0x7 is unused. A retry passes `--nonce 0x7` (op send, op batch, order call), so that the two cannot both run\n" +
+      `    1: eth_sendUserOperation\n    2: server returned an error response: error code -32500: ${word}\n`;
+    answer({ code: 1, stderr: refusedBy("the operation is refused") }, included(BURN_TX, "0x7"));
+    await assert.rejects(s.execute(p, ctx), (e: unknown) => {
+      assert.ok(!isSigningRejected(e), `declined: ${String(e)}`);
+      assert.ok(String(e).includes(`The operation may still be included (user operation ${USER_OP}, EntryPoint nonce 0x7)`), String(e));
+      return true;
+    });
+    // the bundler may deliver it yet: the same step again is the same operation, made once at most
+    await s.execute(p, ctx);
+    const runs = started();
+    assert.ok(!runs[0].includes("--nonce"));
+    assert.deepEqual(runs[1].slice(8, 10), ["--nonce", "0x7"]);
+    // the mandate's refusal is the bundler's word as well, when it comes only as its answer to the signed operation
+    assert.equal(refusedForGood(refusedBy(`AA23 reverted (op 0), inner revert 0x3e4983f6${"0".repeat(64)}`), false), false);
   });
 
   it("does not decline an exit after a bundler accepted the operation: its outcome is unknown, and every retry reuses the nonce", async () => {
