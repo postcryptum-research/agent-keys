@@ -1,5 +1,7 @@
 # Audit 8 re-review: product code at `874344e532c8395af66622608fc510dc5b9f0b71`
 
+One of the three readings of the eighth internal audit, kept here whole. The audit's record is [`README.md`](README.md): each finding below is there under its `AK8-NN` number, with the pull request that fixed it and what the re-read of the fixes added.
+
 **Status:** final; independent reviews and cited proofs are complete.
 **Date:** 2026-12-23 (UTC)
 **Base:** `ff24a564f5b25996fbef04adba812822a9a32578`, covered by audit7
