@@ -14,20 +14,33 @@ use alloy::primitives::{Address, Bytes, B256, U256};
 use alloy::sol_types::{SolCall, SolValue};
 use anyhow::{bail, Context, Result};
 use owner_core::fingerprint::fingerprint;
-use owner_core::review::span_text;
+use owner_core::review::{span_text, SHORT_RECOVERY_DELAY};
 
 use crate::abi::{IKernel, IP256ValidatorView, ITimelockedRecovery};
 use crate::agent::{open_signer, KeySpec, Role};
-use crate::chain::{done, is_test_network, Session};
+use crate::chain::{chain_text, done, is_test_network, Session};
 use crate::kernel;
 use crate::review::utc;
 
 /// What every recovery command says of an account without a recovery key.
 pub const NO_RECOVERY_KEY: &str = "no recovery key is installed on this account: `owner add-recovery` installs one";
 
-/// The delay below which `owner add-recovery` warns on a network that is not
-/// a test network: an owner has to have the time to see a start.
-const SHORT_DELAY: u64 = 86_400;
+/// A recovery key's delay under one day is installed on a test network only
+/// (AK8-17 of the eighth audit): where an account may hold value, an owner
+/// has to have the time to see a start that is not theirs and to stop it.
+/// The contract's own least is ten minutes, which a test needs.
+pub(crate) fn short_delay_allowed(chain_id: u64, delay: u64) -> Result<()> {
+    if delay < SHORT_RECOVERY_DELAY && !is_test_network(chain_id) {
+        bail!(
+            "`recoveryDelay` is {delay} ({}): little time to see a recovery that is not yours, and to stop it. On chain {} the least is \
+             {SHORT_RECOVERY_DELAY} ({}); a shorter delay is taken on a test network only",
+            span_text(delay),
+            chain_text(chain_id),
+            span_text(SHORT_RECOVERY_DELAY)
+        );
+    }
+    Ok(())
+}
 
 /// The delay of an account's recovery key and the start on record there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -178,20 +191,21 @@ impl Session {
         Ok(IKernel::new(self.account, self.provider.clone()).rootValidator().call().await? == kernel::validator_id(validator))
     }
 
-    /// What an owner is told of the delay before the key is installed with it.
-    pub(crate) fn say_recovery_delay(&self, delay: Option<u64>) {
+    /// What an owner is told of the delay before the key is installed with
+    /// it, and the refusal of a delay under one day where the account may hold
+    /// value (AK8-17): the contract takes ten minutes, for tests.
+    pub(crate) fn say_recovery_delay(&self, delay: Option<u64>) -> Result<()> {
         match delay {
             None => eprintln!("recovery delay: none: whoever holds this key can take the account over at once"),
             Some(d) => {
+                short_delay_allowed(self.dep.chain_id, d)?;
                 eprintln!(
                     "recovery delay: {}: a recovery is seen on chain that long before it takes effect; `agent-signer health` notices one",
                     span_text(d)
                 );
-                if d < SHORT_DELAY && !is_test_network(self.dep.chain_id) {
-                    eprintln!("WARNING: {} is little time to notice a recovery that is not yours, and to stop it", span_text(d));
-                }
             }
         }
+        Ok(())
     }
 
     /// Before the takeover is signed: a recovery key with a delay needs a

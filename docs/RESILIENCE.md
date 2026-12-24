@@ -651,8 +651,16 @@ how often somebody does:
 - `D` must be longer than the time within which the owner is certain to notice
   a start, plus the time to reach the owner key. `agent-signer health` on a
   timer needs no key and raises the alarm (§4, item 1).
-- Recommendation: testnet 10 minutes, mainnet 3–7 days [I]. The CLI warns
-  about less than one day off the test networks.
+- Recommendation: testnet 10 minutes, mainnet 3–7 days [I].
+- Under one day is for a rehearsal. The validator takes a delay from ten
+  minutes, and nothing in a contract tells a rehearsal from an account that
+  holds value, so that bound is kept off chain. Off the test networks
+  `owner add-recovery` and `owner replace-recovery` refuse a delay under one
+  day before anything is signed, and the owner app shows any delay under one
+  day in a bold row of its own, on every network (AK8-17 of the eighth
+  audit, [#566](https://github.com/postcryptum-research/agent-keys/issues/566)) [V
+  `a_recovery_delay_under_one_day_is_for_test_networks`,
+  `a_delay_under_one_day_gets_a_row_of_its_own`].
 - `"recoveryDelay": "none"` is a choice too, for an account where a fast
   recovery is worth more than protection against a stolen recovery file.
 

@@ -212,6 +212,12 @@ sits at `keccak256(account ‖ slot)` and the words after it [V source,
   [V `test_replacingTheKeyEndsTheStart`, `test_removingTheKeyEndsTheStart`].
 - It never vouches for an ERC-1271 signature, as `P256RecoveryValidator`
   does not, and not as root either [V `test_neverSignsMessages`].
+- `MIN_DELAY` is ten minutes so that a recovery can be rehearsed. The
+  contract cannot tell a rehearsal from an account that holds value, so the
+  bound for those is kept off chain: the CLI installs no delay under one day
+  outside the test networks, and the owner app shows one in a bold row on
+  every network (AK8-17 of the eighth audit, [#566](https://github.com/postcryptum-research/agent-keys/issues/566);
+  [`RESILIENCE.md`](RESILIENCE.md) §3.4).
 
 ## P256Signer
 
