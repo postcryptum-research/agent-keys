@@ -1248,11 +1248,16 @@ fn cli_in(chain: &Chain, env: &str, args: &[&str]) -> (Option<i32>, String) {
 /// one day: on a chain that is not a test network, `owner add-recovery` and
 /// `owner replace-recovery` refuse a second less than a day before anything
 /// is sent, and take a day. On the local test chain ten minutes go through.
+/// The chain that is not a test network has Ethereum's id: given an OP-stack
+/// chain's id (Base's 8453), anvil 1.10.0 starts as that network, without
+/// Osaka and with two system transactions in every block, which the
+/// validation traces refuse (`write_validation_traces`).
 #[test]
 fn a_recovery_delay_under_one_day_is_for_test_networks() {
-    for (id, test_network) in [(8453u64, false), (31337, true)] {
+    for (id, test_network) in [(1u64, false), (31337, true)] {
         let id_arg = id.to_string();
-        let chain = chain_or_skip!("short-delay", &["--chain-id", &id_arg]);
+        // a name for each chain, so that the traces of one do not replace the other's
+        let chain = chain_or_skip!(&format!("short-delay-{id}"), &["--chain-id", &id_arg]);
         // the harness's contracts recorded for the chain that answers
         let path = chain.dir.join("deployments.json");
         let mut dep: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
