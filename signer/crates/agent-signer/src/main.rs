@@ -2014,6 +2014,10 @@ async fn run() -> Result<()> {
                 println!("salt:     {}", s.cfg.salt()?);
                 println!("initData: {}", s.init_data()?);
                 println!("initCode: {}", s.init_code().await?);
+                // what the creation does not give (AK8-13): the mandate's allowances
+                for owed in s.creation_allowances().await? {
+                    println!("allowance: {owed}");
+                }
             }
         },
         Cmd::Op { cmd } => match cmd {

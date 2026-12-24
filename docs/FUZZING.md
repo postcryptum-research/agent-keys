@@ -273,6 +273,24 @@ alone, on 2026-12-24 (UTC), and the test failed each time [V]:
 | a removal goes on where the install is not read | `chain.rs`, `paymasters_of` |
 | `--from-block` is not passed to the search for the install | `chain.rs`, `paymasters_of` |
 
+An account created with its first mandate holds no allowance to a
+paymaster it names: a creation cannot give one, and the CLI says which are
+owed (AK8-13 of the eighth audit, #566; `docs/AGENT_CONFIG.md`, "The gas").
+`an_account_created_with_its_mandate_is_told_the_allowances_it_lacks`
+holds what is said and where, and that `health` asks only where the
+mandate is on chain as the config says: a revoked mandate's allowances are
+to be none. Each was broken once, alone, on 2026-12-24 (UTC), and the test
+failed each time [V]:
+
+| The rule, broken | Where |
+|---|---|
+| the agent's operation that creates the account says nothing | `chain.rs`, the first operation's `initCode` |
+| `account create` says nothing | `chain.rs`, `create` |
+| `account init-data` says nothing | `main.rs` |
+| `health` has a note for an allowance of zero, not a finding | `recovery.rs`, `health_text` |
+| an allowance the account holds is said to be owed | `chain.rs`, `allowances_owed` |
+| `health` asks for the allowances of a mandate that is not on chain | `recovery.rs`, `health_text` |
+
 The phone's refusal of paymasters for a module not known to take them was
 found unreachable by its break (a list goes with a ceiling, which that
 module's check refuses first) and was removed.

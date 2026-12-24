@@ -385,7 +385,9 @@ Then the thief holds the chip, and the answer depends on which key is in it
 `agent-signer health --agent <config>` reads the chain and says what needs the
 owner: a recovery that was started, a root or a recovery key that is not the
 one you expect, a mandate that has ended, is paused, is not as the config says
-or allows something the config does not name. It opens no key, signs nothing
+or allows something the config does not name, and a venue or a token
+paymaster of the mandate that holds no allowance, where the agent is
+refused until you give one. It opens no key, signs nothing
 and needs only the RPC, so it can run on a timer:
 
 ```sh
@@ -618,7 +620,9 @@ Plan for **the user paying** — that always works. The variants:
    while its price is at most the mandate's, and the account's allowance to
    it bounds it in any case. `permission add` and `permission rotate` give
    that allowance with the mandate, one budget of the token, and take it
-   back with it (#561). On a policy from
+   back with it (#561). An account created together with its first mandate
+   has none yet: a creation cannot give one, the CLI names what is owed,
+   and `permission allowance` is the owner's step. On a policy from
    before #514 any paymaster but the account is accepted and the
    allowance alone bounds a token paymaster's take (below).
    `WhitelistPaymaster` takes nothing from the account.
@@ -716,9 +720,11 @@ is not USDC. Three things hold it:
 - The paymaster takes the token through an allowance, and the CLI sends no
   permit with the operation: the agent's key cannot sign one. So the owner
   gives the allowance first, and it is all the paymaster can take. It comes
-  with a mandate that names the paymaster, one budget of the token, and
-  `permission allowance` gives it again when it is used up. Without it the
-  CLI refuses before signing.
+  with a mandate that names the paymaster, one budget of the token
+  (`permission add`, `permission rotate`), and `permission allowance` gives
+  it again when it is used up. That command also gives the first one to an
+  account created together with its mandate, whose creation gives none.
+  Without it the CLI refuses before signing.
 - The mandate's native budget does not count this gas; the token's limits
   do, where the mandate names the paymaster (#514): each operation is
   charged the most it can cost at the mandate's price, and the mandate's

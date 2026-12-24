@@ -75,6 +75,20 @@ next release is prepared, from
   paymasters the configs at hand name. A revocation in a hurry takes the
   second: where it was never held up, it now stops once in this case and
   names the option.
+- `agent-signer`: an account created with its first mandate is told the
+  allowances it lacks (AK8-13 of the eighth audit, #566, Low). Such an
+  account held no allowance to a token paymaster its mandate names, and
+  the agent's first operation paid in the token was refused, with nothing
+  said before. The creation cannot give one: when an
+  operation creates the account an `approve` would run in validation and
+  write the spender's slot of the token, which a bundler that enforces
+  ERC-7562 refuses with the factory staked (`scripts/erc7562/test.mjs`
+  holds that). So `account init-data`, `account create` and the agent's
+  operation that creates the account now name each allowance owed, with
+  the one budget `permission allowance` sets, and `health` holds an
+  allowance of zero against the mandate, a venue's or a paymaster's, as a
+  line that needs the owner. Init data, addresses and validation are
+  unchanged.
 - `agent-signer`: `health` says "ok" of a mandate only where it read all of
   it (AK8-05 of the eighth audit, #566, Medium). It took the comparison of
   `permission show`, which asks the chain for each entry the config names,

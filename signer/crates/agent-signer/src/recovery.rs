@@ -399,6 +399,20 @@ impl Session {
         if paused != 0 {
             r.alarm("mandate", &format!("{paused} module(s) of it paused: the agent's calls there are refused until `permission pause --lift`"));
         }
+        // the allowances the mandate comes with (AK8-13): one the account lacks stops the agent at
+        // that venue or with that paymaster, and only the owner gives it. An account created with
+        // its mandate starts so, and one whose budget is used up comes to it. Asked where the
+        // mandate is on chain as the config says: a mandate that is revoked or differs is said
+        // above, and its allowances are to be none
+        if differ == 0 {
+            let (owed, with) = self.allowances_owed().await?;
+            for line in &owed {
+                r.alarm("allowance", &format!("{line}. The agent is refused there until the owner gives it: `permission allowance`"));
+            }
+            if owed.is_empty() && with != 0 {
+                r.ok("allowance", &format!("{with} given: each venue's spender and each paymaster that bills a token may take some of its token"));
+            }
+        }
         let (after, until) = (self.cfg.policy.valid_after, self.cfg.policy.valid_until);
         match until.checked_sub(now) {
             None | Some(0) => r.alarm("mandate", &format!("ended at {}", utc(until))),
