@@ -113,10 +113,16 @@ class MainActivity : AppCompatActivity() {
         val sign = Button(this).apply { text = "2. Sign the golden digest (fingerprint)"; setOnClickListener { safely { signGolden() } } }
         val wipe = Button(this).apply { text = "Delete the P0 key"; setOnClickListener { safely { deleteKey() } } }
         val delete = Button(this).apply { text = "Delete an enrollment…"; setOnClickListener { safely { chooseEnrollmentToDelete() } } }
-        val wipeTest = Button(this).apply { text = "Delete test-chain enrollments (anvil 31337)"; setOnClickListener { safely { deleteTestEnrollments() } } }
         val scan = Button(this).apply { text = "3. Scan the laptop's QR and sign (P1)"; setOnClickListener { safely { startScan() } } }
         val enroll = Button(this).apply { text = "4. Enroll this phone for an account (P1)"; setOnClickListener { safely { startScan(enrollOnly = true) } } }
-        column.addView(create); column.addView(sign); column.addView(scan); column.addView(enroll); column.addView(delete); column.addView(wipe); column.addView(wipeTest); column.addView(out)
+        column.addView(create); column.addView(sign); column.addView(scan); column.addView(enroll); column.addView(delete); column.addView(wipe)
+        // The development build's own action, as on the iPhone: one tap, no question and no
+        // fingerprint. A regular build does not have it, and deletes any key, a test chain's
+        // too, by "Delete an enrollment…" alone (AK8-14)
+        if (developmentBuild()) {
+            column.addView(Button(this).apply { text = "Delete test-chain enrollments (anvil 31337)"; setOnClickListener { safely { deleteTestEnrollments() } } })
+        }
+        column.addView(out)
         setContentView(ScrollView(this).apply { addView(column) })
 
         savedInstanceState?.getCharSequence("out")?.let { out.text = it }
@@ -841,8 +847,13 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
+    /** Whether the core was built to know the local test chain (`OWNER_CORE_FEATURES=ffi,test-chains`). */
+    private fun developmentBuild() = coreVersion().contains("+test-chains")
+
     /** Development only: a local anvil is recreated on every run, so its accounts recur with new owners. */
     private fun deleteTestEnrollments() {
+        // not from the button alone: a regular build runs none of this, whatever calls it
+        if (!developmentBuild()) { problem("not a development build: nothing deleted. \"Delete an enrollment…\" deletes a key"); return }
         val gone = prefs().all.filter { JSONObject(it.value.toString()).getString("chainId") == "31337" }.keys
         if (gone.isEmpty()) { say("no test-chain enrollments"); return }
         val ed = prefs().edit()

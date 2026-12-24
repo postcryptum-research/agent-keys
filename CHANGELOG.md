@@ -32,6 +32,11 @@ next release is prepared, from
   itself, though only to the seller and for the amount signed, and printed
   that server's answer (an external conformance check of the x402 client,
   C7, Low).
+- `owner app`: on Android, "Delete test-chain enrollments (anvil 31337)",
+  which deletes every enrollment of the local chain with its key at one tap,
+  with no question and no fingerprint, is in the development build alone,
+  as on the iPhone. It was in every build, the release build included
+  (AK8-14 of the eighth audit, #566, Low).
 - Release tooling, three findings of the eighth audit (#566), none in what a
   user installs from a release made so far. The MCP Registry entry names a
   bundle only after its attestation is verified and only from an immutable
@@ -86,6 +91,26 @@ next release is prepared, from
   be read the check is not made, exit code 1. A policy on an earlier
   instance that the deployments file does not keep as `agentPolicyV<n>` is a
   `DIFF` where it read "an older AgentPolicy" before.
+
+- `agent-signer`: what a bundler says of an operation's outcome is held
+  against the chain (AK8-06 of the eighth audit, #566, Medium). A bundler's
+  report of an inclusion was taken as it came, its `success`, block and gas
+  with it, and its refusal was taken as "not made": a bundler that delivers
+  an operation and answers that it refused it had the next attempt run the
+  call a second time, and one that reports an operation it never delivered
+  had the command print `included`. Now the transaction a bundler names is
+  read from the chain's own node, and the outcome is the EntryPoint's
+  `UserOperationEvent` in it for the operation's hash, sender and nonce; an
+  event of that form from another contract is passed over, and without the
+  event the error says the operation may still be included. After a
+  bundler's refusal the chain is asked for the operation: found, the call
+  is reported as made; not found, the error keeps the bundler's reason and
+  names the `--nonce` a retry passes, under which the two cannot both run.
+- `agent-signer`: the gas price ceiling `permission add` and `permission
+  rotate` propose where the config states none is never under the node's
+  own price (AK8-12, Low). On a chain without a base fee and with blocks
+  that pay no tip it was ten times 1 wei, a mandate whose every operation
+  the chain would leave unmined until the owner rotated it.
 
 ### Changed
 

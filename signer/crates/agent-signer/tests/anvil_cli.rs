@@ -1046,6 +1046,25 @@ fn without_a_base_fee_or_tips_the_cli_pays_the_nodes_price() {
     let data = hex::decode(event["data"].as_str().unwrap().trim_start_matches("0x")).unwrap();
     let (cost, used) = (U256::from_be_slice(&data[64..96]), U256::from_be_slice(&data[96..128]));
     assert!(cost >= U256::from(price) * used, "the operation paid {cost} for {used} gas, under the node's {price} wei a gas");
+
+    // The ceiling `permission add` proposes where the config states none (AK8-12): from the
+    // same fees, so never under the node's price. From alloy's estimate alone it was ten times
+    // 1 wei here, a mandate whose every operation the chain would leave unmined
+    let account = chain.ok(&["account", "init-data", "--agent", &cfg]).lines().find_map(|l| l.strip_prefix("account:").map(|a| a.trim().to_string())).unwrap();
+    let proposed = chain.config("proposed.json", &Cfg { permission: "0x67617334", account: Some(account), ..base_cfg(&owner, &agent, &chain.addr("demoCounter"), far_future(&chain)) });
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&proposed).unwrap()).unwrap();
+    v["policy"].as_object_mut().unwrap().remove("maxFeePerGas");
+    std::fs::write(&proposed, v.to_string()).unwrap();
+    quiet();
+    let added = chain.ok(&["permission", "add", "--agent", &proposed]);
+    let line = added.lines().find(|l| l.starts_with("gas ceiling:")).unwrap_or_else(|| panic!("no gas ceiling line:\n{added}"));
+    let ceiling: u128 = line.split_whitespace().nth(2).unwrap().parse().unwrap();
+    assert!(ceiling >= price, "a ceiling of {ceiling} wei under the node's {price}: {line}");
+    assert_eq!(ceiling, price * 10, "ten times the node's price, where the estimate is under it: {line}");
+    // and the agent's operation under that mandate is priced within it and mined
+    quiet();
+    let ran = tx(&chain.ok(&["demo", "--agent", &proposed]), "included: tx ");
+    assert!(wei(&chain.rpc("eth_getTransactionReceipt", json!([ran]))["effectiveGasPrice"]) >= price);
 }
 
 /// The recovery drill of docs/RESILIENCE.md: the owner key is lost.
@@ -7313,12 +7332,30 @@ fn calls_with_rules_under_a_mandate() {
         again.extend(["--nonce".to_string(), nonce]);
         assert!(refused(&again).contains("already used"), "the bundler had taken it");
     }
-    // the bundler's own answer refuses it: not made, and the nonce is free
-    let (_, nonce, said) = through(FakeBundler::Refuses, None);
+    // the bundler's own answer refuses it, and the chain, asked, holds no such operation: not
+    // made, and the nonce is free. The bundler has the signed operation all the same, so the
+    // refusal names the nonce a retry passes (AK8-06)
+    let (hash, nonce, said) = through(FakeBundler::Refuses, None);
     assert!(said.contains("the call was not made") && said.contains("the operation is refused") && !said.contains("may still be included"), "{said}");
+    assert!(said.contains(&format!("the bundler refused operation {hash}, and the chain holds no such operation up to block ")), "{said}");
+    assert!(said.contains(&format!("A retry passes `--nonce {nonce}`")), "{said}");
     let mut again = call(&withdraw(0, acct));
     again.extend(["--nonce".to_string(), nonce]);
     called(&again);
+    // a bundler that delivers the operation and answers that it refused it: its word is held
+    // against the chain, which has the operation. The call is reported made, as it was, and
+    // nothing invites a second one; the nonce it ran under is used
+    let mut args = call(&withdraw(0, acct));
+    args.extend(["--bundler".to_string(), fake_bundler_with(chain.url.clone(), chain.addr("entryPoint"), FakeBundler::IncludesAndRefuses)]);
+    let out = run(&args);
+    let said = String::from_utf8_lossy(&out.stderr).to_string();
+    assert!(out.status.success(), "{said}");
+    assert!(said.contains("delivery:       the bundler refused the operation, and the chain holds it: tx 0x"), "{said}");
+    assert!(!said.contains("was not made") && !said.contains("the operation is refused"), "{said}");
+    let nonce = said.lines().filter_map(|l| l.strip_prefix("nonce:")).last().map(|v| v.trim().to_string()).unwrap_or_else(|| panic!("{said}"));
+    let mut again = call(&withdraw(0, acct));
+    again.extend(["--nonce".to_string(), nonce]);
+    assert!(refused(&again).contains("already used"), "it ran once");
 
     // revoking takes the pool's allowance back with the mandate
     assert!(allowance().is_zero());
@@ -8284,10 +8321,19 @@ enum FakeBundler {
     /// Delivers nothing (#492): estimates what the operation itself asks,
     /// with a placeholder of any length (under a period the policy's part of
     /// the signature names the period), keeps the signed operation in `HELD`
-    /// and reports it included. The test delivers it its own way:
+    /// and reports it included. Hostile in that (AK8-06): the transaction it
+    /// names is on the chain and carries the EntryPoint's event for this very
+    /// operation, success and all, emitted by a contract of the bundler's
+    /// own. The test delivers the operation its own way:
     /// `handleAggregatedOps`, through another contract, or beside other
     /// operations.
     Holds,
+    /// Hostile or inconsistent (AK8-06): delivers the operation, then
+    /// answers that it refused it, by a JSON-RPC error.
+    IncludesAndRefuses,
+    /// Delivers the operation and names, as its transaction, one the chain
+    /// does not have.
+    NamesNoTransaction,
 }
 
 /// What a `FakeBundler::Holds` took and did not deliver, each with its chain's URL.
@@ -8303,6 +8349,8 @@ fn fake_bundler_with(chain_url: String, entry_point: String, mode: FakeBundler) 
     std::thread::spawn(move || {
         let mut receipts: std::collections::HashMap<String, Value> = Default::default();
         let mut refused_once = false;
+        // the holding bundler's contract that copies the EntryPoint's event, once it is deployed
+        let mut copier: Option<Value> = None;
         for stream in listener.incoming() {
             let mut stream = stream.unwrap();
             let mut reader = BufReader::new(stream.try_clone().unwrap());
@@ -8377,6 +8425,7 @@ fn fake_bundler_with(chain_url: String, entry_point: String, mode: FakeBundler) 
                             | FakeBundler::TakesAnd502
                             | FakeBundler::FeeFloorAndDrops
                             | FakeBundler::Refuses
+                            | FakeBundler::IncludesAndRefuses
                     );
                     if !measures && !any_length && sig_len != 64 && sig_len != 65 {
                         Err(format!("estimate expects a 64- or 65-byte placeholder signature, got {sig_len} bytes"))
@@ -8463,9 +8512,36 @@ fn fake_bundler_with(chain_url: String, entry_point: String, mode: FakeBundler) 
                     };
                     let hash = rpc("eth_call", json!([{"to": entry_point, "data": Bytes::from(getUserOpHashCall { op: packed.clone() }.abi_encode()).to_string()}, "latest"]))["result"].clone();
                     if mode == FakeBundler::Holds {
+                        use alloy::sol_types::SolEvent;
+                        let mined = |tx: &Value| loop {
+                            let receipt = rpc("eth_getTransactionReceipt", json!([tx]))["result"].clone();
+                            if !receipt.is_null() {
+                                break receipt;
+                            }
+                            std::thread::sleep(Duration::from_millis(50));
+                        };
+                        // A contract that logs its calldata, four topics and then the data: eleven
+                        // bytes that return the runtime, and the runtime (CALLDATACOPY of what
+                        // follows the topics, the topics loaded, LOG4)
+                        let copier = copier.get_or_insert_with(|| {
+                            let code = "0x601b80600b6000396000f360803603806080600037606035604035602035600035846000a400";
+                            let made = rpc("eth_sendTransaction", json!([{"from": BUNDLER_WALLET, "data": code}]))["result"].clone();
+                            mined(&made)["contractAddress"].clone()
+                        });
+                        // the EntryPoint's event for this operation, as the EntryPoint would have
+                        // emitted it: its hash, sender, no paymaster; its nonce, success, no cost
+                        let mut event = UserOperationEvent::SIGNATURE_HASH.to_vec();
+                        event.extend(hex::decode(hash.as_str().unwrap().trim_start_matches("0x")).unwrap());
+                        event.extend(B256::left_padding_from(packed.sender.as_slice()));
+                        event.extend(B256::ZERO);
+                        event.extend(packed.nonce.to_be_bytes::<32>());
+                        event.extend(U256::from(1u8).to_be_bytes::<32>());
+                        event.extend([0u8; 64]);
+                        let copy = rpc("eth_sendTransaction", json!([{"from": BUNDLER_WALLET, "to": copier, "data": Bytes::from(event).to_string()}]))["result"].clone();
+                        mined(&copy);
                         HELD.lock().unwrap().push((chain_url.clone(), packed));
-                        let nowhere = json!({"transactionHash": B256::ZERO, "blockNumber": "0x0"});
-                        receipts.insert(hash.as_str().unwrap().to_string(), json!({"success": true, "actualGasUsed": "0x0", "receipt": nowhere}));
+                        let named = json!({"transactionHash": copy, "blockNumber": "0x0"});
+                        receipts.insert(hash.as_str().unwrap().to_string(), json!({"success": true, "actualGasUsed": "0x0", "receipt": named}));
                         break 'sent Ok(hash);
                     }
                     let data = handleOpsCall { ops: vec![packed], beneficiary: BUNDLER_WALLET.parse().unwrap() }.abi_encode();
@@ -8492,8 +8568,15 @@ fn fake_bundler_with(chain_url: String, entry_point: String, mode: FakeBundler) 
                                         } else {
                                             format!("0x{}", hex::encode(&data[96..128]))
                                         },
-                                        "receipt": {"transactionHash": tx, "blockNumber": receipt["blockNumber"]},
+                                        "receipt": {
+                                            "transactionHash": if mode == FakeBundler::NamesNoTransaction { json!(B256::ZERO) } else { tx.clone() },
+                                            "blockNumber": receipt["blockNumber"],
+                                        },
                                     }));
+                                    // delivered, and said to be refused
+                                    if mode == FakeBundler::IncludesAndRefuses {
+                                        break 'sent Err("the operation is refused".into());
+                                    }
                                     Ok(hash)
                                 }
                                 _ => Err("handleOps reverted".into()),
@@ -8947,12 +9030,26 @@ fn sponsored_and_bundled() {
         assert!(!said.contains("panicked") && !said.contains("bundler accepted"), "{said}");
     }
     assert_eq!(chain.counter(), before + U256::from(4));
-    // a receipt it cannot have given: an error naming the transaction, not a panic
+    // A receipt with a figure the bundler cannot have: none of its figures is read (AK8-06).
+    // The bundler names the transaction, and the outcome, the block and the gas are the
+    // chain's own: the operation ran, and the CLI says so, with the EntryPoint's gas figure
     let broken = fake_bundler_with(chain.url.clone(), chain.addr("entryPoint"), FakeBundler::OversizedReceipt);
-    let said = chain.fails(&["demo", "--agent", &cfg, "--bundler", &broken]);
-    assert!(said.contains("gives actualGasUsed 18446744073709551616, wider than 64 bits"), "{said}");
-    assert!(!said.contains("panicked"), "{said}");
+    let said = chain.ok(&["demo", "--agent", &cfg, "--bundler", &broken]);
+    assert!(!said.contains("18446744073709551616") && !said.contains("panicked"), "{said}");
+    let included = said.lines().find(|l| l.starts_with("included: tx ")).unwrap_or_else(|| panic!("{said}"));
+    let tx = included.split_whitespace().nth(2).unwrap();
+    let receipt = chain.rpc("eth_getTransactionReceipt", json!([tx]));
+    let block = u64::from_str_radix(receipt["blockNumber"].as_str().unwrap().trim_start_matches("0x"), 16).unwrap();
+    assert!(included.contains(&format!("(block {block}, ")), "the chain's block: {included}");
     assert_eq!(chain.counter(), before + U256::from(5));
+    // a transaction the chain does not have, named for an operation that was delivered: asked
+    // for again and never found, so the operation is not called included, and not refused
+    // either. It may still be included, and here it was: a retry under its nonce is refused
+    let nowhere = fake_bundler_with(chain.url.clone(), chain.addr("entryPoint"), FakeBundler::NamesNoTransaction);
+    let said = chain.fails(&["demo", "--agent", &cfg, "--bundler", &nowhere]);
+    assert!(said.contains("the chain's node has no receipt of that transaction") && said.contains("it may still be included"), "{said}");
+    assert!(!said.contains("included: tx"), "{said}");
+    assert_eq!(chain.counter(), before + U256::from(6));
 
     // the owner delists the account: no more sponsorship
     chain.ok(&["paymaster", "sponsor", "--agent", &cfg, "--revoke"]);
@@ -11762,6 +11859,28 @@ fn hourly_mandate(chain: &Chain, name: &str, keys: (&Key, &Key), permission: &st
     path
 }
 
+/// A command sent through the holding bundler, which never delivers the operation and says it
+/// is included, in a transaction where a contract of its own emitted the EntryPoint's event
+/// for it (AK8-06). The CLI reads that transaction from the chain, finds no event of the
+/// EntryPoint's own for the operation in it, and says the operation may still be included:
+/// never that it was, on the bundler's word or on a copy of the event.
+#[track_caller]
+fn left_held(chain: &Chain, args: &[&str]) {
+    use alloy::sol_types::SolEvent;
+    let said = chain.fails(args);
+    assert!(said.contains("the chain's receipt of it carries no UserOperationEvent of the EntryPoint for it"), "{said}");
+    assert!(said.contains("it may still be included") && !said.contains("included: tx"), "{said}");
+    // and the copy was there to be taken: the event's form, with this operation's hash, from
+    // an address that is not the EntryPoint's
+    let named = said.split("is said to be in tx ").nth(1).and_then(|t| t.split(',').next()).unwrap_or_else(|| panic!("{said}"));
+    let hash = said.lines().filter_map(|l| l.strip_prefix("userOpHash:")).last().map(|v| v.trim().to_string()).unwrap_or_else(|| panic!("{said}"));
+    let receipt = chain.rpc("eth_getTransactionReceipt", json!([named]));
+    let copies: Vec<&Value> = receipt["logs"].as_array().unwrap().iter().filter(|l| l["topics"][0] == json!(UserOperationEvent::SIGNATURE_HASH)).collect();
+    assert_eq!(copies.len(), 1, "{receipt}");
+    assert_eq!(copies[0]["topics"][1], json!(hash), "{receipt}");
+    assert_ne!(copies[0]["address"].as_str().unwrap().to_lowercase(), chain.addr("entryPoint").to_lowercase(), "{receipt}");
+}
+
 /// What the holding bundler took for this chain, taken out of it.
 fn held(chain: &Chain) -> Vec<PackedUserOperation> {
     let mut all = HELD.lock().unwrap();
@@ -11779,7 +11898,7 @@ fn signed_payment(chain: &Chain, hold: &str, cfg: &str, token: &str, amount: u64
     if let Some(n) = &nonce {
         args.extend(["--nonce", n.as_str()]);
     }
-    chain.ok(&args);
+    left_held(chain, &args);
     held(chain).pop().expect("the bundler holds the operation")
 }
 
@@ -11856,7 +11975,7 @@ fn an_operation_through_handle_aggregated_ops_is_read() {
     let (owner, agent) = (key(1), key(2));
     let account = chain.deploy(&chain.config("first.json", &base_cfg(&owner, &agent, &counter, until)));
     let cfg = hourly_mandate(&chain, "agent.json", (&owner, &agent), "0x61676731", Some(account.clone()), &tokens, until);
-    chain.ok(&["permission", "add", "--agent", &cfg, "--bundler", &hold]);
+    left_held(&chain, &["permission", "add", "--agent", &cfg, "--bundler", &hold]);
     let install = aggregated(vec![held(&chain)]);
     let shown = chain.ok(&["permission", "show", "--agent", &cfg, "--installed", "--check"]);
     assert!(shown.contains(&format!("installed:      by the transaction {install}")), "{shown}");
@@ -11960,7 +12079,7 @@ fn an_operation_not_read_is_never_taken_for_no_charge() {
     chain.to_period_start(HOUR);
 
     // the calldata of an operation that pays nothing, never delivered: what the decoy carries
-    chain.ok(&["demo", "--agent", &cfg, "--bundler", &hold]);
+    left_held(&chain, &["demo", "--agent", &cfg, "--bundler", &hold]);
     let pays_nothing = held(&chain).pop().expect("the bundler holds the operation").callData;
     // a payment of 400000 of the second token, 20% of its budget, delivered by `handleOps`
     let paid = signed_payment(&chain, &hold, &cfg, other, 400_000, None);
