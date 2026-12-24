@@ -2216,7 +2216,8 @@ fn replaces_rows(b: &mut Builder<'_>, acct: &EnrolledAccount, id: B256, carry: O
     // last this phone signed under that id. A named record that is not the last signed, with other
     // terms than the last, is said: the hint picked it, and the hint is the laptop's
     let last = mine.len().saturating_sub(1);
-    let mut certain = true;
+    // the bold row that makes the baseline uncertain, named by the last row (AK8-03, #586)
+    let mut uncertain: Option<&str> = None;
     let at = match carry {
         Some(c) => match mine.iter().rposition(|r| r.epoch == Some(c.epoch)) {
             Some(i) => {
@@ -2227,7 +2228,7 @@ fn replaces_rows(b: &mut Builder<'_>, acct: &EnrolledAccount, id: B256, carry: O
                 // twice, whatever the comparison with the last of them shows (AK8-03)
                 let differing = mine.iter().filter(|r| r.epoch == Some(c.epoch) && r.permission_data != mine[i].permission_data).count();
                 if differing != 0 {
-                    certain = false;
+                    uncertain = Some("Signed more than once");
                     b.bold(
                         s,
                         "Signed more than once",
@@ -2247,6 +2248,9 @@ fn replaces_rows(b: &mut Builder<'_>, acct: &EnrolledAccount, id: B256, carry: O
                 i
             }
             None => {
+                // the named installation is not on record: the last signed is compared, and it may
+                // not be the one installed, as where this phone signed more than once (#586)
+                uncertain = Some("Installation differs");
                 let recorded = mine[last].epoch.map_or("an installation the laptop gave no number for".to_string(), |e| format!("installation {e}"));
                 b.bold(
                     s,
@@ -2261,7 +2265,7 @@ fn replaces_rows(b: &mut Builder<'_>, acct: &EnrolledAccount, id: B256, carry: O
             // other terms under the id too, the chain holds one of them at most (AK8-03)
             let differing = mine.iter().filter(|r| r.permission_data != mine[last].permission_data).count();
             if differing != 0 {
-                certain = false;
+                uncertain = Some("Signed more than once");
                 b.bold(
                     s,
                     "Signed more than once",
@@ -2275,7 +2279,7 @@ fn replaces_rows(b: &mut Builder<'_>, acct: &EnrolledAccount, id: B256, carry: O
         }
     };
     match installed_from(b, acct, &mine[at].permission_data) {
-        Ok(old) => compare_installed(b, s, &old, new, certain),
+        Ok(old) => compare_installed(b, s, &old, new, uncertain),
         Err(why) => b.bold(
             s,
             "Not compared",
@@ -2325,7 +2329,7 @@ fn installed_from(b: &Builder<'_>, acct: &EnrolledAccount, vdata: &[u8]) -> Resu
 /// where the new mandate lets the agent do more, plain where less; the
 /// unchanged terms are counted. The order is the review's own, so that a row
 /// here is found above.
-fn compare_installed(b: &mut Builder<'_>, s: usize, old: &Installed, new: &Installed, certain: bool) {
+fn compare_installed(b: &mut Builder<'_>, s: usize, old: &Installed, new: &Installed, uncertain: Option<&str>) {
     let native = b.facts.native_symbol().to_string();
     let mut unchanged: u32 = 0;
     let mut loosened: u32 = 0;
@@ -2738,13 +2742,14 @@ fn compare_installed(b: &mut Builder<'_>, s: usize, old: &Installed, new: &Insta
     if same {
         unchanged = unchanged.saturating_add(1);
     }
-    if loosened == 0 && !certain {
-        // the baseline is one of several this phone signed for the installation (AK8-03): the
-        // summary says against which, and not that nothing loosens
+    if let (0, Some(why)) = (loosened, uncertain) {
+        // the baseline is one of several this phone signed for the installation, or not the
+        // installation named (AK8-03, #586): the summary says against which, and not that nothing
+        // loosens
         b.row(
             s,
             "Nothing loosens against the last signed",
-            format!("the agent may do no more than under the last mandate this phone signed under that id, which may not be the one installed (\"Signed more than once\", above); {unchanged} term(s) unchanged"),
+            format!("the agent may do no more than under the last mandate this phone signed under that id, which may not be the one installed (\"{why}\", above); {unchanged} term(s) unchanged"),
         );
     } else if loosened == 0 {
         b.row(s, "Nothing loosens", format!("the agent may do no more than under the mandate this one replaces; {unchanged} term(s) unchanged"));

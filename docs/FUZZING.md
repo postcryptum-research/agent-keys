@@ -357,6 +357,19 @@ each time [V]:
 | one day counts as short | `recovery.rs`, `health_text` |
 | the line is a note, and the exit code stays 0 | `recovery.rs`, `health_text` |
 
+The baseline a rotation is compared with may not be the one installed in
+two cases: this phone signed more than once under the id, or the
+installation the rotation names is not on this phone's record (#586, after
+AK8-03). In both the last row names the bold row that says why, and does not
+say that nothing loosens. `another_installation_than_the_one_carried_is_marked`
+(`rotation.rs`) holds the second case. Broken once, alone, on 2026-12-24
+(UTC), and the test failed [V]:
+
+| The rule, broken | Where |
+|---|---|
+| the unrecorded installation leaves the baseline certain | `review.rs`, the `None` arm under the named installation |
+| the last row names the wrong reason | `review.rs`, `compare_installed` |
+
 ### The policy in parts: the views behind the fallback (#251)
 
 The second step of the division moves the policy's twenty-two views into

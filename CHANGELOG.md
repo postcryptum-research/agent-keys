@@ -43,6 +43,12 @@ next release is prepared, from
   loosens. A record is of a signature, not of an inclusion: a broad mandate
   signed and never installed made a raise over the installed one read as a
   cut (AK8-03, #566).
+- `owner app`: a rotation that names an installation this phone has no record
+  of is compared with the phone's last record, as before, and the last row
+  now says against which record nothing loosens, naming "Installation
+  differs", as it does after "Signed more than once"; it no longer says that
+  nothing loosens against a record that may not be the one installed
+  (#586, after AK8-03).
 - `owner app`: the totals rules hold for the twenty-three-word form, the one
   with paymasters, as for the twenty-one- and twenty-two-word ones: totals
   without a budget period, a total below its budget, a total of zero or named
