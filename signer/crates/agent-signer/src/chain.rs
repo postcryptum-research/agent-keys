@@ -600,7 +600,7 @@ impl TxFiller<Ethereum> for NodePricedGas {
 
 /// A chain's id with its name, for the chains `contracts/deployments/` holds
 /// and the local test chain: the id alone sends a reader to look it up.
-fn chain_text(id: u64) -> String {
+pub(crate) fn chain_text(id: u64) -> String {
     let name = match id {
         84532 => "Base Sepolia",
         11155111 => "Sepolia",
@@ -1667,7 +1667,7 @@ impl Session {
             bail!("a recovery key is already installed ({on}); `owner replace-recovery` installs the config's key in its place");
         }
         self.recovery_key_stands_apart(key).await?;
-        self.say_recovery_delay(delay);
+        self.say_recovery_delay(delay)?;
         let nonce = self.install_nonce_for(kernel::validator_id(validator)).await?;
         let call = kernel::add_recovery_calldata(self.account, validator, kernel::recovery_install_data(key, delay), nonce);
         self.send_raw_at(call, SignAs::Owner, sponsored, None).await
@@ -1758,7 +1758,7 @@ impl Session {
             }
         }
         self.recovery_key_stands_apart(key).await?;
-        self.say_recovery_delay(delay);
+        self.say_recovery_delay(delay)?;
         let nonce = self.install_nonce_for(kernel::validator_id(validator)).await?;
         let on: Vec<Address> = on.into_iter().map(|(at, _)| at).collect();
         let call = kernel::replace_recovery_calldata(self.account, &on, validator, kernel::recovery_install_data(key, delay), nonce);

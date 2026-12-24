@@ -62,7 +62,9 @@ steps with the delay between them (V, `anvil_cli.rs`
 | 4c | `owner recover --agent recovery.json`, before the time | refused, with the time; nothing sent |
 | 4 | the same after it, within seven days | `the recovery key is root now: tx …` |
 
-An install with 10 minutes is enough for a rehearsal. Rehearse the other side
+An install with 10 minutes is enough for a rehearsal, and the CLI takes it on
+a test network only: on any other it installs no delay under one day
+([`RESILIENCE.md`](RESILIENCE.md) §3.4). Rehearse the other side
 once too: start a recovery and stop it with `owner replace-recovery` as the
 owner.
 

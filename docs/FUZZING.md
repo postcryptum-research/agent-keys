@@ -295,6 +295,28 @@ The phone's refusal of paymasters for a module not known to take them was
 found unreachable by its break (a list goes with a ceiling, which that
 module's check refuses first) and was removed.
 
+A recovery key's delay under one day is for a rehearsal (AK8-17 of the
+eighth audit, #566): the validator takes ten minutes, and what keeps such a
+delay off an account that holds value is the CLI, which installs none under
+one day outside the test networks, and the phone, which shows one in a bold
+row of its own. `a_recovery_delay_under_one_day_is_for_test_networks`
+(`anvil_cli.rs`) runs both commands on a local chain that answers an id of
+no test network and on the local test chain, and
+`a_delay_under_one_day_gets_a_row_of_its_own`
+(`owner-core/tests/recovery_delay.rs`) holds the row. Each was broken once,
+alone, on 2026-12-24 (UTC), and its test failed each time [V]:
+
+| The rule, broken | Where |
+|---|---|
+| a short delay is taken on any network | `recovery.rs`, `short_delay_allowed` |
+| one day counts as short | `recovery.rs`, `short_delay_allowed` |
+| a short delay is refused on a test network too | `recovery.rs`, `short_delay_allowed` |
+| `owner replace-recovery` does not ask | `chain.rs`, `replace_recovery` |
+| `owner add-recovery` does not ask | `chain.rs`, `add_recovery` |
+| the phone has no row for a short delay | `owner-core/src/review.rs` |
+| on the phone one day counts as short | `owner-core/src/review.rs` |
+| the phone's row is plain, not bold | `owner-core/src/review.rs` |
+
 ### The policy in parts: the views behind the fallback (#251)
 
 The second step of the division moves the policy's twenty-two views into

@@ -1243,6 +1243,66 @@ fn cli_in(chain: &Chain, env: &str, args: &[&str]) -> (Option<i32>, String) {
     (out.status.code(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
 }
 
+/// AK8-17: the validator takes a recovery delay from ten minutes, which a
+/// test needs. Where an account may hold value the CLI installs none under
+/// one day: on a chain that is not a test network, `owner add-recovery` and
+/// `owner replace-recovery` refuse a second less than a day before anything
+/// is sent, and take a day. On the local test chain ten minutes go through.
+#[test]
+fn a_recovery_delay_under_one_day_is_for_test_networks() {
+    for (id, test_network) in [(8453u64, false), (31337, true)] {
+        let id_arg = id.to_string();
+        let chain = chain_or_skip!("short-delay", &["--chain-id", &id_arg]);
+        // the harness's contracts recorded for the chain that answers
+        let path = chain.dir.join("deployments.json");
+        let mut dep: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        dep["chainId"] = json!(id);
+        std::fs::write(&path, dep.to_string()).unwrap();
+        let (owner, agent, recovery, other) = (key(1), key(2), key(4), key(5));
+        let counter = chain.addr("demoCounter");
+        let until = far_future(&chain);
+        let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+        let base = |r: &Key, name: &str| {
+            chain.config(name, &Cfg { owner: &owner, recovery: Some(r), account: Some(account.clone()), ..base_cfg(&owner, &agent, &counter, until) })
+        };
+        let at_once = base(&recovery, "at-once.json");
+        let module = chain.addr("timelockedP256RecoveryValidator");
+        let installed = |config: &str| chain.ok(&["owner", "status", "--agent", config]).contains(&format!("recovery:       {module} (installed = true"));
+        let refusal = "the least is 86400 (1 day); a shorter delay is taken on a test network only";
+
+        if !test_network {
+            for (seconds, span) in [(600, "10 minutes"), (DAY - 1, "86399 seconds")] {
+                let short = with_delay(&chain, &at_once, "short.json", json!(seconds));
+                let before = chain.rpc("eth_blockNumber", json!([]));
+                let refused = chain.fails(&["owner", "add-recovery", "--agent", &short]);
+                assert!(refused.contains(&format!("`recoveryDelay` is {seconds} ({span})")) && refused.contains(refusal), "{refused}");
+                assert!(refused.contains(&format!("On chain {id}")), "{refused}");
+                assert_eq!(chain.rpc("eth_blockNumber", json!([])), before, "something was sent");
+                assert!(!installed(&short));
+            }
+        }
+        // the first delay installed: ten minutes where the chain is a test network, one day where it is not
+        let first = with_delay(&chain, &at_once, "first.json", json!(if test_network { 600 } else { DAY }));
+        let said = chain.ok(&["owner", "add-recovery", "--agent", &first]);
+        assert!(said.contains(if test_network { "recovery delay: 10 minutes" } else { "recovery delay: 1 day" }), "{said}");
+        assert!(installed(&first));
+
+        // a replacement is an install too
+        let next = with_delay(&chain, &base(&other, "other.json"), "next.json", json!(3_600));
+        if test_network {
+            let said = chain.ok(&["owner", "replace-recovery", "--agent", &next]);
+            assert!(said.contains("recovery delay: 1 hour"), "{said}");
+        } else {
+            let before = chain.rpc("eth_blockNumber", json!([]));
+            let refused = chain.fails(&["owner", "replace-recovery", "--agent", &next]);
+            assert!(refused.contains("`recoveryDelay` is 3600 (1 hour)") && refused.contains(refusal), "{refused}");
+            assert_eq!(chain.rpc("eth_blockNumber", json!([])), before, "something was sent");
+            let status = chain.ok(&["owner", "status", "--agent", &first]);
+            assert!(status.contains("recovery delay: 1 day") && status.contains(&format!("recovery key:   fingerprint {}", fingerprint_of(&recovery))), "{status}");
+        }
+    }
+}
+
 /// #557: a recovery key with a delay of three days. The config has to say the
 /// delay; the takeover needs a start, which `owner status` and `health` show;
 /// it waits out the delay, and a start left unused expires.
