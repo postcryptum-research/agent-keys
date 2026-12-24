@@ -83,9 +83,27 @@ impl Deployments {
     /// The venue decoders the file names, of every kind (AK8-02): where a
     /// removed mandate's venue allowances are looked for when no config at
     /// hand names its venue. `VenueKind::ALL` is walked, so a kind the file
-    /// names a decoder for is not left out.
+    /// names a decoder for is not left out; with each kind's current
+    /// decoder come the earlier instances the file keeps (`<key>V<n>`,
+    /// [`Deployments::superseded`]), still on mandates until the owner moves
+    /// them; and the decoders of rules, one a recipe under a `callRules…`
+    /// key, earlier instances included. A decoder the owner deployed and no
+    /// file names is not here: the config at hand names it, or
+    /// `--old-config` does.
     pub fn venue_decoders(&self) -> Vec<Address> {
-        VenueKind::ALL.iter().filter_map(|k| k.listed(self)).collect()
+        let mut out: Vec<Address> = VenueKind::ALL.iter().filter_map(|k| k.listed(self)).collect();
+        for k in VenueKind::ALL {
+            if k != VenueKind::Rules {
+                out.extend(self.superseded(k.deployments_key()));
+            }
+        }
+        out.extend(
+            self.other
+                .iter()
+                .filter(|(key, _)| key.starts_with("callRules"))
+                .filter_map(|(_, v)| v.as_str()?.parse::<Address>().ok()),
+        );
+        out
     }
 }
 
@@ -523,6 +541,8 @@ impl VenueKind {
             VenueKind::Uniswap => dep.swap_router02_decoder,
             VenueKind::Seaport => dep.seaport_bid_decoder,
             VenueKind::Gateway => dep.gateway_intent_decoder,
+            // one decoder a recipe, under `callRules…` keys: none is the kind's own, and
+            // `Deployments::venue_decoders` takes them all
             VenueKind::Rules => None,
         }
     }
@@ -537,8 +557,9 @@ impl VenueKind {
             VenueKind::Uniswap => "swapRouter02Decoder",
             VenueKind::Seaport => "seaportBidDecoder",
             VenueKind::Gateway => "gatewayIntentDecoder",
-            // one decoder a contract: no key names them
-            VenueKind::Rules => "no key: a decoder of rules is named by its `codeHash`",
+            // one decoder a recipe, under `callRules…` keys (`callRulesAaveV3Pool`, …): the
+            // config names one by its `codeHash`, and no single key is the kind's
+            VenueKind::Rules => "no key of its own: a decoder of rules is named by its `codeHash`, the file's under `callRules…`",
         }
     }
 }
@@ -1673,30 +1694,45 @@ pub fn open_yubikey(
 mod deployments_tests {
     use super::*;
 
-    /// Every venue decoder a deployments file names is among the ones a
-    /// removed mandate's allowances are looked for at (AK8-02): a key of the
-    /// file ending in `Decoder`, set to an address of its own, comes back
-    /// from `venue_decoders`. A kind added with a key of the file and
-    /// without its arm in `VenueKind::listed`, or left out of `ALL`, fails
-    /// here.
+    /// Every venue decoder the deployments files name is among the ones a
+    /// removed mandate's allowances are looked for at (AK8-02): in each file
+    /// under `contracts/deployments/`, a key ending in `Decoder`, an earlier
+    /// instance kept as `…DecoderV<n>`, or a decoder of rules under
+    /// `callRules…`, set to an address of its own, comes back from
+    /// `venue_decoders`, and nothing else does. A kind added with a key of
+    /// the file and without its arm in `VenueKind::listed`, or left out of
+    /// `ALL`, fails here.
     #[test]
-    fn every_decoder_the_deployments_file_names_is_walked() {
-        let text = include_str!("../../../../contracts/deployments/84532.json");
-        let mut v: serde_json::Value = serde_json::from_str(text).unwrap();
-        let keys: Vec<String> = v.as_object().unwrap().keys().filter(|k| k.ends_with("Decoder")).cloned().collect();
-        assert!(keys.len() >= 5, "{keys:?}");
-        let mut named = Vec::new();
-        for (i, k) in keys.iter().enumerate() {
-            let a = Address::from_slice(&[&[0xd0u8; 19][..], &[0x10 + i as u8]].concat());
-            v[k] = serde_json::json!(a.to_string());
-            named.push(a);
+    fn every_decoder_the_deployments_files_name_is_walked() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../contracts/deployments");
+        let mut files: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "json")).collect();
+        files.sort();
+        assert!(files.len() >= 5, "{files:?}");
+        let names = |k: &str| k.ends_with("Decoder") || version_of(k).is_some_and(|(base, _)| base.ends_with("Decoder")) || k.starts_with("callRules");
+        let mut seen_rules = false;
+        let mut seen_superseded = false;
+        for file in &files {
+            let text = std::fs::read_to_string(file).unwrap();
+            let mut v: serde_json::Value = serde_json::from_str(&text).unwrap();
+            let keys: Vec<String> = v.as_object().unwrap().keys().filter(|k| names(k)).cloned().collect();
+            assert!(!keys.is_empty(), "{}: {keys:?}", file.display());
+            seen_rules |= keys.iter().any(|k| k.starts_with("callRules"));
+            seen_superseded |= keys.iter().any(|k| version_of(k).is_some());
+            let mut named = Vec::new();
+            for (i, k) in keys.iter().enumerate() {
+                let a = Address::from_slice(&[&[0xd0u8; 19][..], &[0x10 + i as u8]].concat());
+                v[k] = serde_json::json!(a.to_string());
+                named.push(a);
+            }
+            let dep: Deployments = serde_json::from_value(v).unwrap();
+            let walked = dep.venue_decoders();
+            for (k, a) in keys.iter().zip(&named) {
+                assert!(walked.contains(a), "{}: {k} is not walked: {walked:?}", file.display());
+            }
+            assert_eq!(walked.len(), named.len(), "{}: {walked:?}", file.display());
         }
-        let dep: Deployments = serde_json::from_value(v).unwrap();
-        let walked = dep.venue_decoders();
-        for (k, a) in keys.iter().zip(&named) {
-            assert!(walked.contains(a), "{k} is not walked: {walked:?}");
-        }
-        assert_eq!(walked.len(), named.len(), "{walked:?}");
+        // the files exercise both of the walks beyond the kinds' own keys
+        assert!(seen_rules && seen_superseded, "rules {seen_rules}, superseded {seen_superseded}");
     }
 }
 

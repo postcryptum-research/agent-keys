@@ -26,8 +26,10 @@ next release is prepared, from
   where they walked four of its five: an allowance to the fifth venue's spender
   stood after its mandate unless a config at hand named the venue, and a
   rotation away from it went through without the old config. The walk is over
-  every venue kind, and a unit test holds it to every decoder the file names
-  (AK8-02 of the eighth audit, #566).
+  every venue kind, the decoders of rules under the file's `callRules…` keys
+  and the earlier instances a redeploy keeps (`…DecoderV<n>`) included, and a
+  unit test holds it to every such key of every deployments file (AK8-02 of
+  the eighth audit, #566).
 - `agent-signer`: the paid request of `x402 fetch` follows no redirect. It
   goes to the URL that answered `402`, the last of the first request's
   redirects, and a redirect answered to it is shown with its status and
