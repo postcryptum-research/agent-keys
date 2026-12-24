@@ -18,7 +18,8 @@ on another Mac with that reason.
 |---|---|
 | `manifest.template.json` | the manifest (version `0.3`, `server.type: "binary"`), with `@VERSION@` and `@COMMIT@` for `pack.sh` to fill |
 | `launcher.sh` | `server/launcher.sh` in the bundle: sets the binary's execute bit and `exec`s it |
-| `pack.sh` | `pack.sh <agent-signer binary> <version> [<out dir>]`: checks the binary, fills the template, validates and packs; prints the bundle's path, size and SHA-256 |
+| `pack.sh` | `pack.sh <agent-signer binary> <version> [<out dir>]`: checks the binary and the checkout, fills the template, validates and packs; prints the bundle's path, size and SHA-256 |
+| `pack-test.sh` | the cases of `pack.sh`'s hold on its inputs, on a scratch repository with stand-ins for the binary and the tools: no build, no network; macOS arm64 only |
 | `smoke.sh` | `smoke.sh <bundle.mcpb>`: unpacks it and starts the server as a client does, with every file at mode 0600 |
 | `about.toml`, `about.hbs` | cargo-about's config (the licences accepted, the target) and the template of `THIRD-PARTY-LICENSES.txt` |
 | `client.mjs` | the client `smoke.sh` runs: the launch command built by the mcpb library from the manifest, then `initialize`, `tools/list` and, with a ceiling set, one call above it |
@@ -43,7 +44,11 @@ on another Mac with that reason.
 - **The tools** are listed by name; `smoke.sh` holds them equal to the server's `tools/list`.
 - **The version and the commit.** `pack.sh` writes the version given, which must be the binary's own
   (`agent-signer --version`) or a pre-release of it, and links the documentation to the commit the
-  binary names. A binary built with uncommitted changes, or that names no commit, is refused.
+  binary names. A binary built with uncommitted changes, or that names no commit, is refused. So is a
+  checkout that is not at that commit, or has a change in a tracked file under `signer/`,
+  `mobile/owner-core/` or this folder: the launcher, the manifest and the licence list come from the
+  checkout, and the manifest says they are that commit's. `pack.sh` looks before it starts and again
+  before it packs, after cargo-about and npm have run.
 - **The license** is the crate's, `Apache-2.0` (`signer/Cargo.toml`). The bundle carries `signer/LICENSE`,
   `signer/NOTICE` and `THIRD-PARTY-LICENSES.txt`, which `pack.sh` makes with cargo-about 0.9.3
   (`cargo install --locked --features cli cargo-about@0.9.3`): every crate compiled into the binary, with

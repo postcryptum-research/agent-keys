@@ -116,7 +116,7 @@ Merging the release's pull request starts it, and one approval ends it:
 | `tag` (workflow `release`) | places the tag on the commit the notes name and pushes it | `contents` |
 | `draft` | creates the entry from the notes as a **draft**, which only those who can write to the repository see | `contents` |
 | `check` (from here on the workflow `mcpb`, called by `release`) | refuses unless the notes on `master` name the tag's commit, the entry is not published yet, and the environment `release-bundles` exists with its rules | nothing |
-| `bundle` | on `macos-latest`: checks out the tagged commit, builds the binary, packs it (`packaging/mcpb/pack.sh`), starts it from the unpacked bundle (`smoke.sh`), writes `SHA256SUMS` | nothing |
+| `bundle` | on `macos-latest`: checks out the tagged commit, runs the cases of `pack.sh` (`pack-test.sh`), builds the binary, packs it (`packaging/mcpb/pack.sh`, which refuses a checkout that is not the binary's commit or has a change under `signer/`, `mobile/owner-core/` or `packaging/mcpb/`, before and after its tools have run), starts it from the unpacked bundle (`smoke.sh`), writes `SHA256SUMS` | nothing |
 | `attest` | makes the attestation of the bundle; builds nothing | `id-token`, `attestations` |
 | `publish` | waits for an approval at the environment `release-bundles`; verifies the attestation as a user does, attaches the three files to the draft, compares what GitHub holds with them, and publishes the entry; builds nothing | `contents` |
 
@@ -167,7 +167,10 @@ Before the first release with a bundle. Both are repository settings, which no w
 2. **Immutable releases.** Settings, General, the section Releases, **Enable release immutability**. It
    holds for the releases published from then on: their files and tag can no longer change, their notes can
    `[V https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases, read
-   2026-12-22]`. While it is off, a release is published all the same and the run ends with a warning.
+   2026-12-22]`. While it is off, a release is published all the same and the run then fails, saying so:
+   that release's files can still be replaced, the bundle and `SHA256SUMS` together, and the registry's
+   entry names no bundle from it (`packaging/mcp-registry/check.sh` refuses). The setting is on `[V the
+   repository's `immutable-releases` setting through GitHub's API, read 2026-12-24]`.
 
 ### Checking a bundle
 
@@ -190,7 +193,8 @@ gh release verify-asset v<version> agent-keys-<version>-darwin-arm64.mcpb --repo
 - The third, on an immutable release, says that the file is the one published under that tag. The notes
   name the tag's commit, and the bundle names it too, in its manifest (`unzip -p <bundle> manifest.json`,
   the `documentation` link): `pack.sh` writes there the commit the binary was built from, and refuses one
-  that is not the checkout's.
+  that is not the checkout's. The launcher, the manifest and the licence list in the bundle are that
+  commit's too: `pack.sh` refuses a change under `packaging/mcpb/` as it refuses one under `signer/`.
 
 **The binary inside says `0.1.0`, the bundle `0.1.0-pre.N`.** The tree's version is `0.1.0` in development
 (house rule 9), and the bundle's binary is built from the tagged tree as it is: `agent-signer --version`
@@ -349,7 +353,13 @@ publication does.
    its README and the release `v<version>` is published. `packaging/mcp-registry/check.sh <version>` writes
    the entry, `packaging/mcp-registry/server.json`: the crate, and beside it the release's bundle, a package
    of the registry's type `mcpb`, with the file's URL on the Releases page and its `fileSha256` from
-   `SHA256SUMS`, held to the file GitHub serves; for a release with no bundle, the crate alone. The registry
+   `SHA256SUMS`, held to the file GitHub serves; for a release with no bundle, the crate alone. The hash
+   says that the entry names the file on the page now, and whoever can replace the bundle there can
+   replace `SHA256SUMS` with it. So the check also verifies the bundle's attestation, the release's
+   `<bundle>.sigstore.json`, as ["Checking a bundle"](#checking-a-bundle) does, and takes a bundle from an
+   immutable release alone: a file this repository's workflow did not build, a bundle without an
+   attestation and a release whose files can still change are each refused `[V
+   `packaging/mcp-registry/check-test.sh`]`. The registry
    itself does not check that hash, and a client must before it runs the file `[V the registry's
    package-types.mdx and the schema of 2025-12-11, read 2026-12-22]`. The workflow then publishes it under
    `io.github.postcryptum-research/agent-keys`, signed in with the run's own identity. The committed file is

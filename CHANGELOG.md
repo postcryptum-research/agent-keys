@@ -32,6 +32,18 @@ next release is prepared, from
   itself, though only to the seller and for the amount signed, and printed
   that server's answer (an external conformance check of the x402 client,
   C7, Low).
+- Release tooling, three findings of the eighth audit (#566), none in what a
+  user installs from a release made so far. The MCP Registry entry names a
+  bundle only after its attestation is verified and only from an immutable
+  release, where it held the bundle to its `SHA256SUMS` alone, which whoever
+  can replace the bundle can replace with it (AK8-08, Medium); a release
+  published without immutability fails its run where it warned. The
+  workflows that hold a write permission run every action at a full commit
+  hash, the two that publish to crates.io and to the registry included, and
+  CI refuses another (`scripts/pinned-actions.sh`; AK8-10, Low). `pack.sh`
+  refuses a change under `packaging/mcpb/` as it refused one under
+  `signer/`, before it starts and again before it packs: the launcher and
+  the manifest of a bundle are the commit's it names (AK8-15, Low).
 - `agent-signer`, `owner app`: the allowance a named token paymaster takes
   its bill through follows the mandate (#561, Medium, of a reading of the
   contracts). What a paymaster takes is its own reckoning, and the mandate
