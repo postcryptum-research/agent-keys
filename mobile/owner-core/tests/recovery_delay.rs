@@ -81,7 +81,8 @@ fn a_recovery_key_is_shown_with_its_delay_or_without_one() {
     assert!(t.contains("take over this account at once, with no delay"), "{t}");
 }
 
-/// AK8-17: the validator takes a delay from ten minutes, which a test needs.
+/// AK8-17: a validator deployed for a test network takes a delay from ten
+/// minutes, which a test needs (#588).
 /// Under one day the review says what the number means in a bold row of its
 /// own, on every network; from one day on, and for a key without a delay
 /// (whose own row says "at once"), there is no such row.

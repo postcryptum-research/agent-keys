@@ -1243,26 +1243,42 @@ fn cli_in(chain: &Chain, env: &str, args: &[&str]) -> (Option<i32>, String) {
     (out.status.code(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
 }
 
-/// AK8-17: the validator takes a recovery delay from ten minutes, which a
-/// test needs. Where an account may hold value the CLI installs none under
-/// one day: on a chain that is not a test network, `owner add-recovery` and
-/// `owner replace-recovery` refuse a second less than a day before anything
-/// is sent, and take a day. On the local test chain ten minutes go through.
+/// AK8-17 and #588: the least delay of a recovery key is the chain's recovery
+/// validator's own, fixed when that instance was deployed: one day where an
+/// account may hold value, ten minutes on a test network's instance. `owner
+/// add-recovery` and `owner replace-recovery` ask the instance for it and
+/// refuse a second less before anything is sent, naming the least the chain
+/// holds. Three chains: the local test chain with the instance of ten
+/// minutes, which are taken; the local test chain with the instance of one
+/// day, where a short delay is refused: the instance decides, not the
+/// chain's id; and a chain that is no test network with the instance of ten
+/// minutes, one deployed otherwise than this project deploys: there the CLI
+/// holds one day itself, as it did before the contract did (AK8-17).
 /// The chain that is not a test network has Ethereum's id: given an OP-stack
 /// chain's id (Base's 8453), anvil 1.10.0 starts as that network, without
 /// Osaka and with two system transactions in every block, which the
 /// validation traces refuse (`write_validation_traces`).
 #[test]
 fn a_recovery_delay_under_one_day_is_for_test_networks() {
-    for (id, test_network) in [(1u64, false), (31337, true)] {
+    for (id, of_one_day) in [(31337u64, false), (31337, true), (1, false)] {
         let id_arg = id.to_string();
         // a name for each chain, so that the traces of one do not replace the other's
-        let chain = chain_or_skip!(&format!("short-delay-{id}"), &["--chain-id", &id_arg]);
+        let chain = chain_or_skip!(&format!("short-delay-{id}-{}", if of_one_day { "day" } else { "rehearsal" }), &["--chain-id", &id_arg]);
         // the harness's contracts recorded for the chain that answers
         let path = chain.dir.join("deployments.json");
         let mut dep: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         dep["chainId"] = json!(id);
         std::fs::write(&path, dep.to_string()).unwrap();
+        let module = chain.addr("timelockedP256RecoveryValidator");
+        if of_one_day {
+            // the instance as it is deployed where nothing is rehearsed: the same code, its least delay one day
+            chain.rpc("anvil_setCode", json!([module, chain.code["timelockedP256RecoveryValidatorOfOneDayCode"]]));
+        }
+        let instance_least = if of_one_day { DAY } else { 600 };
+        assert_eq!(U256::from_be_slice(&chain.call(&module, alloy::primitives::keccak256("MIN_DELAY()")[..4].to_vec())), U256::from(instance_least));
+        // what the CLI holds: the instance's least, and one day where the chain is no test network
+        let least = if id == 31337 { instance_least } else { DAY };
+        let short_refused = least == DAY;
         let (owner, agent, recovery, other) = (key(1), key(2), key(4), key(5));
         let counter = chain.addr("demoCounter");
         let until = far_future(&chain);
@@ -1271,11 +1287,14 @@ fn a_recovery_delay_under_one_day_is_for_test_networks() {
             chain.config(name, &Cfg { owner: &owner, recovery: Some(r), account: Some(account.clone()), ..base_cfg(&owner, &agent, &counter, until) })
         };
         let at_once = base(&recovery, "at-once.json");
-        let module = chain.addr("timelockedP256RecoveryValidator");
         let installed = |config: &str| chain.ok(&["owner", "status", "--agent", config]).contains(&format!("recovery:       {module} (installed = true"));
-        let refusal = "the least is 86400 (1 day); a shorter delay is taken on a test network only";
+        let refusal = if id == 31337 {
+            "the least is 86400 (1 day); this chain's recovery validator takes no shorter one"
+        } else {
+            "the least is 86400 (1 day); a shorter delay is taken on a test network only"
+        };
 
-        if !test_network {
+        if short_refused {
             for (seconds, span) in [(600, "10 minutes"), (DAY - 1, "86399 seconds")] {
                 let short = with_delay(&chain, &at_once, "short.json", json!(seconds));
                 let before = chain.rpc("eth_blockNumber", json!([]));
@@ -1286,24 +1305,24 @@ fn a_recovery_delay_under_one_day_is_for_test_networks() {
                 assert!(!installed(&short));
             }
         }
-        // the first delay installed: ten minutes where the chain is a test network, one day where it is not
-        let first = with_delay(&chain, &at_once, "first.json", json!(if test_network { 600 } else { DAY }));
+        // the first delay installed: the least that is taken here
+        let first = with_delay(&chain, &at_once, "first.json", json!(least));
         let said = chain.ok(&["owner", "add-recovery", "--agent", &first]);
-        assert!(said.contains(if test_network { "recovery delay: 10 minutes" } else { "recovery delay: 1 day" }), "{said}");
+        assert!(said.contains(if short_refused { "recovery delay: 1 day" } else { "recovery delay: 10 minutes" }), "{said}");
         assert!(installed(&first));
 
         // a replacement is an install too
         let next = with_delay(&chain, &base(&other, "other.json"), "next.json", json!(3_600));
-        if test_network {
-            let said = chain.ok(&["owner", "replace-recovery", "--agent", &next]);
-            assert!(said.contains("recovery delay: 1 hour"), "{said}");
-        } else {
+        if short_refused {
             let before = chain.rpc("eth_blockNumber", json!([]));
             let refused = chain.fails(&["owner", "replace-recovery", "--agent", &next]);
             assert!(refused.contains("`recoveryDelay` is 3600 (1 hour)") && refused.contains(refusal), "{refused}");
             assert_eq!(chain.rpc("eth_blockNumber", json!([])), before, "something was sent");
             let status = chain.ok(&["owner", "status", "--agent", &first]);
             assert!(status.contains("recovery delay: 1 day") && status.contains(&format!("recovery key:   fingerprint {}", fingerprint_of(&recovery))), "{status}");
+        } else {
+            let said = chain.ok(&["owner", "replace-recovery", "--agent", &next]);
+            assert!(said.contains("recovery delay: 1 hour"), "{said}");
         }
     }
 }

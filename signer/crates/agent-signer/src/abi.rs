@@ -334,6 +334,7 @@ sol! {
         function start(address account, bytes calldata signature) external;
         function starts(address account) external view returns (uint256);
         function recovery(address account) external view returns (uint48 delay, uint48 readyAt, uint48 expiresAt);
+        function MIN_DELAY() external view returns (uint48);
     }
 
     #[sol(rpc)]

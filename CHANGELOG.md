@@ -54,16 +54,19 @@ next release is prepared, from
   without a budget period, a total below its budget, a total of zero or named
   twice, a total without its limit are refused, where that form passed the
   review and the policy refused the install (AK8-09, #566).
-- `agent-signer`, `owner app`: a recovery key's delay under one day is for
-  a rehearsal (AK8-17 of the eighth audit, #566, Low). The validator takes a
-  delay from ten minutes, and the CLI only warned about one under a day
-  outside the test networks. Now `owner add-recovery` and `owner
-  replace-recovery` refuse such a delay there before anything is signed,
-  naming the least, and take it on a test network as before; where such a
-  delay stands on an account already, `health` gives a line that needs
-  the owner (#584); the owner app
-  shows any delay under one day in a bold row of its own, "Short recovery
-  delay", on every network. The contract's least stays ten minutes.
+- `TimelockedP256RecoveryValidator`, `agent-signer`, `owner app`: a
+  recovery key's delay under one day is for a rehearsal (AK8-17 of the
+  eighth audit, #566, Low). The validator took a delay from ten minutes on
+  every chain, and the CLI only warned about one under a day outside the
+  test networks. Now the validator's least delay is fixed when an instance
+  is deployed: one day, and ten minutes on an instance deployed for a test
+  network, so that through the instance of a network where accounts hold
+  value no tool installs a shorter one (#588). `owner add-recovery` and
+  `owner replace-recovery` ask the instance for its least and refuse a
+  delay under it before anything is signed, naming the least; where a delay
+  under one day stands on an account all the same, `health` gives a line
+  that needs the owner (#584); the owner app shows any delay under one day
+  in a bold row of its own, "Short recovery delay", on every network.
 - `AgentPolicy` (`PolicyRecords`): a reclaimed x402 payment in the
   mandate's native face returns its native charge too (AK8-11 of the
   eighth audit, #566, Low). The registration charged the token's limits
@@ -441,7 +444,8 @@ next release is prepared, from
 
 - `contracts`: `TimelockedP256RecoveryValidator`, a second recovery
   validator, whose key takes root only after a start that is seen on chain
-  and a delay the owner chose at install, 10 minutes to 30 days (#557).
+  and a delay the owner chose at install, one day to 30 days, and from 10
+  minutes on a test network's instance (#557, #588).
   `P256RecoveryValidator` is unchanged. It is on no network until the next
   deployment. Its install refuses the curve's point with x = 0, a key the
   module would hold and read as "no key" (AK8-16 of the eighth audit, #566,

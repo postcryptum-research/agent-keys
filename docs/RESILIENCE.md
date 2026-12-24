@@ -629,7 +629,8 @@ is announced first and happens later:
 1. **Start** (`owner recover --start`). The recovery key signs the start, and
    any wallet sends it. The chain records from when the takeover is possible
    and emits `RecoveryStarted`: this is what the owner is to notice.
-2. **Wait.** The delay `D` the owner chose at install, 10 minutes to 30 days.
+2. **Wait.** The delay `D` the owner chose at install, one day to 30 days
+   (from 10 minutes on a test network).
 3. **Takeover** (`owner recover`), within seven days after `D`: the recovery
    key makes itself root, by that one call and no other. The EntryPoint itself
    refuses it earlier or later.
@@ -652,17 +653,22 @@ how often somebody does:
   a start, plus the time to reach the owner key. `agent-signer health` on a
   timer needs no key and raises the alarm (§4, item 1).
 - Recommendation: testnet 10 minutes, mainnet 3–7 days [I].
-- Under one day is for a rehearsal. The validator takes a delay from ten
-  minutes, and nothing in a contract tells a rehearsal from an account that
-  holds value, so that bound is kept off chain. Off the test networks
-  `owner add-recovery` and `owner replace-recovery` refuse a delay under one
-  day before anything is signed, and the owner app shows any delay under one
-  day in a bold row of its own, on every network (AK8-17 of the eighth
-  audit, [#566](https://github.com/postcryptum-research/agent-keys/issues/566)) [V
+- Under one day is for a rehearsal, and the validator holds that itself.
+  Its least delay is fixed when an instance is deployed: one day, and ten
+  minutes on an instance deployed for a test network. Through the instance
+  of a network where accounts hold value, no tool installs a delay under
+  one day
+  ([#588](https://github.com/postcryptum-research/agent-keys/issues/588)) [V
+  `test_theLeastDelayIsFixedAtDeployment`]. `owner add-recovery` and
+  `owner replace-recovery` ask the instance for its least and refuse a
+  delay under it before anything is signed, and off the test networks under
+  one day whatever the instance answers; the owner app shows any delay
+  under one day in a bold row of its own, on every network (AK8-17 of the
+  eighth audit, [#566](https://github.com/postcryptum-research/agent-keys/issues/566)) [V
   `a_recovery_delay_under_one_day_is_for_test_networks`,
   `a_delay_under_one_day_gets_a_row_of_its_own`]. A delay under one day
-  that is on such an account already, from an earlier build of the CLI or
-  from another tool, is a line of `agent-signer health` that needs the
+  that is on such an account all the same, on an instance deployed
+  otherwise, is a line of `agent-signer health` that needs the
   owner, with the step: `owner replace-recovery` with a day or more
   ([#584](https://github.com/postcryptum-research/agent-keys/issues/584)) [V
   `health_names_a_short_recovery_delay_where_the_chain_is_no_test_network`].

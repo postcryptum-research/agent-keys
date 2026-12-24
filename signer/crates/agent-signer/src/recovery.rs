@@ -25,21 +25,36 @@ use crate::review::utc;
 /// What every recovery command says of an account without a recovery key.
 pub const NO_RECOVERY_KEY: &str = "no recovery key is installed on this account: `owner add-recovery` installs one";
 
-/// A recovery key's delay under one day is installed on a test network only
-/// (AK8-17 of the eighth audit): where an account may hold value, an owner
-/// has to have the time to see a start that is not theirs and to stop it.
-/// The contract's own least is ten minutes, which a test needs.
-pub(crate) fn short_delay_allowed(chain_id: u64, delay: u64) -> Result<()> {
-    if delay < SHORT_RECOVERY_DELAY && !is_test_network(chain_id) {
+/// The least delay a recovery key is installed with (#588, after AK8-17 of the
+/// eighth audit). It is the chain's recovery validator's own, fixed when that
+/// instance was deployed and read from it, so that the refusal names what the
+/// chain would hold, before anything is sent: one day where an account may
+/// hold value, in which an owner can see a start that is not theirs and stop
+/// it, and ten minutes on a test network's instance. Off the test networks it
+/// is one day whatever the instance answers: the rule of AK8-17 stays, for an
+/// instance that was not deployed as this project deploys.
+pub(crate) fn delay_taken(instance_least: u64, chain_id: u64, delay: u64) -> Result<()> {
+    let test_network = is_test_network(chain_id);
+    let least = if test_network { instance_least } else { instance_least.max(SHORT_RECOVERY_DELAY) };
+    if delay < least {
         bail!(
             "`recoveryDelay` is {delay} ({}): little time to see a recovery that is not yours, and to stop it. On chain {} the least is \
-             {SHORT_RECOVERY_DELAY} ({}); a shorter delay is taken on a test network only",
+             {least} ({}); {}",
             span_text(delay),
             chain_text(chain_id),
-            span_text(SHORT_RECOVERY_DELAY)
+            span_text(least),
+            if test_network { "this chain's recovery validator takes no shorter one" } else { "a shorter delay is taken on a test network only" }
         );
     }
     Ok(())
+}
+
+/// Whether a delay that stands on an account is short where the account may
+/// hold value: under one day, off the test networks (#584). An instance this
+/// project deploys takes no such delay there (#588); `health` keeps the
+/// question for an account on one that was deployed otherwise.
+pub(crate) fn short_where_value_is(chain_id: u64, delay: u64) -> bool {
+    delay < SHORT_RECOVERY_DELAY && !is_test_network(chain_id)
 }
 
 /// The delay of an account's recovery key and the start on record there.
@@ -192,13 +207,19 @@ impl Session {
     }
 
     /// What an owner is told of the delay before the key is installed with
-    /// it, and the refusal of a delay under one day where the account may hold
-    /// value (AK8-17): the contract takes ten minutes, for tests.
-    pub(crate) fn say_recovery_delay(&self, delay: Option<u64>) -> Result<()> {
+    /// it, and the refusal of a delay under the least `validator` takes, which
+    /// is asked of it (#588), or under one day where the account may hold
+    /// value (AK8-17).
+    pub(crate) async fn say_recovery_delay(&self, validator: Address, delay: Option<u64>) -> Result<()> {
         match delay {
             None => eprintln!("recovery delay: none: whoever holds this key can take the account over at once"),
             Some(d) => {
-                short_delay_allowed(self.dep.chain_id, d)?;
+                let least = ITimelockedRecovery::new(validator, self.provider.clone())
+                    .MIN_DELAY()
+                    .call()
+                    .await
+                    .with_context(|| format!("the recovery validator {validator} did not answer its least delay (MIN_DELAY)"))?;
+                delay_taken(u64::try_from(least).context("the recovery validator's least delay does not fit 64 bits")?, self.dep.chain_id, d)?;
                 eprintln!(
                     "recovery delay: {}: a recovery is seen on chain that long before it takes effect; `agent-signer health` notices one",
                     span_text(d)
@@ -359,7 +380,7 @@ impl Session {
             };
             longest = longest.max(state.delay);
             // AK8-17, #584: a delay the CLI installs nowhere but on a test network is named where it stands already
-            if short_delay_allowed(self.dep.chain_id, state.delay).is_err() {
+            if short_where_value_is(self.dep.chain_id, state.delay) {
                 r.alarm(
                     "recovery",
                     &format!(

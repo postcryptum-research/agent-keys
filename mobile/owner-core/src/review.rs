@@ -924,8 +924,8 @@ fn self_call(
                             "Install a recovery key",
                             format!("{} — it will be able to take over this account {when}", fingerprint(&pk)),
                         );
-                        // The contract takes a delay from ten minutes: for a test. Under a day the owner has
-                        // to be told what the number means, on every network (AK8-17)
+                        // An instance deployed for a test network takes a delay from ten minutes (#588).
+                        // Under a day the owner has to be told what the number means, on every network (AK8-17)
                         if let Some(delay) = waits.filter(|d| *d < SHORT_RECOVERY_DELAY) {
                             b.bold(
                                 s,

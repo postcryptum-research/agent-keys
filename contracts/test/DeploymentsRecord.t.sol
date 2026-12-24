@@ -60,6 +60,33 @@ contract DeploymentsRecordTest is Test {
         assertEq(checked, chains.length, "a chain's deployments file is missing");
     }
 
+    /// @dev The least delay a file records beside its recovery validator with a
+    /// delay (#588) is the one the deploy script gives that chain: ten minutes
+    /// on a test network, one day on any other. A file from before the
+    /// validator was deployed records none. Whether the instance holds that
+    /// delay is read on the chain, by the rehearsal and after the broadcast.
+    function test_theRecordedLeastRecoveryDelayIsTheScripts() public {
+        Deploy script = new Deploy();
+        string memory key = ".timelockedP256RecoveryValidatorMinDelay";
+        for (uint256 i; i < chains.length; ++i) {
+            string memory path = string.concat("deployments/", vm.toString(chains[i]), ".json");
+            if (!vm.exists(path)) continue;
+            string memory recorded = vm.readFile(path);
+            if (!vm.keyExistsJson(recorded, key)) continue;
+            assertTrue(
+                vm.keyExistsJson(recorded, ".timelockedP256RecoveryValidator"),
+                string.concat(path, ": a delay of no instance")
+            );
+            vm.chainId(chains[i]);
+            assertEq(vm.parseJsonUint(recorded, key), script.isTestNetwork() ? 10 minutes : 1 days, path);
+        }
+        // the two values the script can record, by the kind of chain
+        vm.chainId(84532);
+        assertTrue(script.isTestNetwork());
+        vm.chainId(1);
+        assertFalse(script.isTestNetwork());
+    }
+
     /// @dev Every address a chain's deployments file records is on
     /// docs/DEPLOYMENTS.md, written as the file writes it (checksummed), so
     /// the page cannot fall behind a deployment.
@@ -76,6 +103,8 @@ contract DeploymentsRecordTest is Test {
                 bytes32 h = keccak256(bytes(keys[k]));
                 if (h == keccak256("chainId") || h == keccak256("solc") || h == keccak256("evmVersion")) continue;
                 if (h == keccak256("withdrawn")) continue; // the marks: test_everyWithdrawnMarkIsOnTheDeploymentsPage
+                // a number of seconds: test_theRecordedLeastRecoveryDelayIsTheScripts
+                if (h == keccak256("timelockedP256RecoveryValidatorMinDelay")) continue;
                 address a = vm.parseJsonAddress(recorded, string.concat(".", keys[k]));
                 // A page that does not name the address fails, with the key and the file
                 assertTrue(
