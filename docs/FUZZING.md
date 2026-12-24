@@ -317,6 +317,22 @@ alone, on 2026-12-24 (UTC), and its test failed each time [V]:
 | on the phone one day counts as short | `owner-core/src/review.rs` |
 | the phone's row is plain, not bold | `owner-core/src/review.rs` |
 
+A short delay that is installed already is `health`'s to name (#584): off
+the test networks its line needs the owner.
+`health_names_a_short_recovery_delay_where_the_chain_is_no_test_network`
+(`anvil_cli.rs`) installs ten minutes, a second under a day and a day on
+the local test chain, and reads each again after the chain is given
+Ethereum's id (`anvil_setChainId`), since the CLI installs no short delay
+there. Broken once each, alone, on 2026-12-24 (UTC), and the test failed
+each time [V]:
+
+| The rule, broken | Where |
+|---|---|
+| `health` says nothing of a short delay | `recovery.rs`, `health_text` |
+| the line is given on a test network too | `recovery.rs`, `health_text` |
+| one day counts as short | `recovery.rs`, `health_text` |
+| the line is a note, and the exit code stays 0 | `recovery.rs`, `health_text` |
+
 ### The policy in parts: the views behind the fallback (#251)
 
 The second step of the division moves the policy's twenty-two views into

@@ -55,7 +55,9 @@ next release is prepared, from
   replace-recovery` refuse such a delay there before anything is signed,
   naming the least, and take it on a test network as before; the owner app
   shows any delay under one day in a bold row of its own, "Short recovery
-  delay", on every network. The contract's least stays ten minutes.
+  delay", on every network. The contract's least stays ten minutes. A
+  delay under one day that is on an account already is a line of `health`
+  that needs the owner, outside the test networks (#584).
 - `agent-signer`: the paid request of `x402 fetch` follows no redirect. It
   goes to the URL that answered `402`, the last of the first request's
   redirects, and a redirect answered to it is shown with its status and
