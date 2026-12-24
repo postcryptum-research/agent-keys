@@ -78,7 +78,8 @@ contract TimelockedRecoveryTest is Test {
         entryPoint = IEntryPoint(EntryPointLib.deploy());
         factory = new KernelFactory(address(new Kernel(entryPoint)));
         rootValidator = new P256Validator();
-        recovery = new TimelockedP256RecoveryValidator();
+        // an instance for rehearsals, as the test networks have: delays from ten minutes
+        recovery = new TimelockedP256RecoveryValidator(true);
         ownerVId = ValidatorLib.validatorToIdentifier(IValidator(address(rootValidator)));
         recoveryVId = ValidatorLib.validatorToIdentifier(recovery);
         counter = new Counter();
@@ -419,7 +420,7 @@ contract TimelockedRecoveryTest is Test {
         recovery.start(acct, signature);
         vm.chainId(here);
 
-        TimelockedP256RecoveryValidator elsewhere = new TimelockedP256RecoveryValidator();
+        TimelockedP256RecoveryValidator elsewhere = new TimelockedP256RecoveryValidator(true);
         vm.prank(acct);
         elsewhere.onInstall(_data(RECOVERY, DELAY));
         vm.expectRevert(TimelockedP256RecoveryValidator.InvalidStart.selector);
@@ -565,6 +566,50 @@ contract TimelockedRecoveryTest is Test {
         assertEq(delay, 30 days);
         assertTrue(recovery.isModuleType(1));
         assertFalse(recovery.isModuleType(2));
+    }
+
+    /// #588: the least delay is the instance's own, fixed when it is deployed. One day unless the
+    /// instance was deployed for rehearsals; no install goes under it; and an argument of zero, or
+    /// none, gives no instance with the short one.
+    function test_theLeastDelayIsFixedAtDeployment() public {
+        TimelockedP256RecoveryValidator held = new TimelockedP256RecoveryValidator(false);
+        assertEq(held.MIN_DELAY(), 1 days);
+        assertEq(recovery.MIN_DELAY(), 10 minutes);
+        assertEq(held.MAX_DELAY(), recovery.MAX_DELAY());
+
+        address someone = makeAddr("someone");
+        vm.startPrank(someone);
+        // what the instance for rehearsals takes, the other refuses: ten minutes, an hour, a second under a day
+        uint256[3] memory short = [uint256(10 minutes), 1 hours, 1 days - 1];
+        for (uint256 i; i < short.length; i++) {
+            vm.expectRevert(abi.encodeWithSelector(TimelockedP256RecoveryValidator.InvalidDelay.selector, short[i]));
+            held.onInstall(_data(RECOVERY, short[i]));
+            recovery.onInstall(_data(RECOVERY, short[i]));
+            recovery.onUninstall("");
+        }
+        // a day is taken by both, and it is what the account then has
+        held.onInstall(_data(RECOVERY, 1 days));
+        (uint48 delay,,) = held.recovery(someone);
+        assertEq(delay, 1 days);
+        vm.stopPrank();
+
+        // the argument as raw words: zero is the day, one the ten minutes, and nothing else deploys
+        bytes memory code = type(TimelockedP256RecoveryValidator).creationCode;
+        assertEq(
+            TimelockedP256RecoveryValidator(_create(bytes.concat(code, abi.encode(uint256(0))))).MIN_DELAY(), 1 days
+        );
+        assertEq(
+            TimelockedP256RecoveryValidator(_create(bytes.concat(code, abi.encode(uint256(1))))).MIN_DELAY(), 10 minutes
+        );
+        assertEq(_create(code), address(0), "no argument");
+        assertEq(_create(bytes.concat(code, abi.encode(uint256(2)))), address(0), "no boolean");
+        assertEq(_create(bytes.concat(code, hex"01")), address(0), "a short argument");
+    }
+
+    function _create(bytes memory code) internal returns (address at) {
+        assembly ("memory-safe") {
+            at := create(0, add(code, 0x20), mload(code))
+        }
     }
 
     /// Neither before it is root nor as root does it vouch for a message.

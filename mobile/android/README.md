@@ -563,9 +563,11 @@ No run of this build is recorded here yet.
 The review of an installed recovery key says when it could take the account
 over (#557): "at once, with no delay" on `P256RecoveryValidator`, or, on
 `TimelockedP256RecoveryValidator`, "3 days after a start that is seen on
-chain", the delay being the one in the install data. Install data the
-validator would refuse is refused here: a delay under 10 minutes or over 30
-days, no delay, or more behind it. No mandate may name that validator as a
+chain", the delay being the one in the install data. Install data every
+instance of the validator would refuse is refused here: a delay under 10
+minutes or over 30 days, no delay, or more behind it. A delay under one day
+gets a bold row of its own, "Short recovery delay"; an instance deployed
+for a network that is no test network refuses it on chain (#588). No mandate may name that validator as a
 target, as none may name the other. The delayed validator is on no network
 yet: a build knows its address from the first deployments file that names it.
 

@@ -42,12 +42,14 @@ contract VersionsTest is Test {
         // Contracts without constructor arguments
         assertEq(new P256Validator().VERSION(), FIRST, "P256Validator");
         assertEq(new P256RecoveryValidator().VERSION(), FIRST, "P256RecoveryValidator");
-        assertEq(new TimelockedP256RecoveryValidator().VERSION(), FIRST, "TimelockedP256RecoveryValidator");
         assertEq(new P256Signer().VERSION(), FIRST, "P256Signer");
         assertEq(new SafeNonceAssert().VERSION(), FIRST, "SafeNonceAssert");
         assertEq(new DemoCounter().VERSION(), FIRST, "DemoCounter");
         assertEq(new Logger(address(this), address(this), bytes32(0), bytes32(0)).VERSION(), FIRST, "Logger");
         // Contracts with constructor arguments, given stand-ins
+        // the least delay an instance is deployed with is no part of its version
+        assertEq(new TimelockedP256RecoveryValidator(false).VERSION(), FIRST, "TimelockedP256RecoveryValidator");
+        assertEq(new TimelockedP256RecoveryValidator(true).VERSION(), FIRST, "TimelockedP256RecoveryValidator");
         assertEq(deployPolicy(address(new SafeNonceAssert())).VERSION(), FIRST, "AgentPolicy");
         assertEq(new SafeShapes().VERSION(), FIRST, "SafeShapes");
         assertEq(new PolicyInstall().VERSION(), FIRST, "PolicyInstall");

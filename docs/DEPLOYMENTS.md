@@ -254,6 +254,17 @@ missing from this page.
   deploys first, each by CREATE2 of its own (the instances before that of
   2026-12-22 took the `SafeNonceAssert` address alone) [V
   `contracts/script/Deploy.s.sol`].
+- **The recovery validator with a delay has two addresses.**
+  `TimelockedP256RecoveryValidator` takes one constructor argument, which
+  fixes its least delay: ten minutes on a test network, where a recovery is
+  rehearsed, and one day on every other chain. The test networks therefore
+  share one address and every other chain shares another, so an address
+  says which least delay its instance holds. A file records that delay
+  beside the address, in seconds, as the instance answered it when the
+  script ran (`timelockedP256RecoveryValidatorMinDelay`)
+  ([#588](https://github.com/postcryptum-research/agent-keys/issues/588)) [V
+  `test_theLeastRecoveryDelayIsTenMinutesOnTheTestNetworksOnly`,
+  `test_theRecordedLeastRecoveryDelayIsTheScripts`].
 - **The paymaster is the exception.** `WhitelistPaymaster` takes its owner as
   a constructor argument, so each sponsor's instance has its own address.
   The current instance's owner, and so the sponsor, is the wallet that

@@ -174,7 +174,8 @@ sits at `keccak256(account ‖ slot)` and the words after it [V source,
 **Functions.**
 
 - `onInstall(abi.encode(x, y, delay))`: enrolls the key with its delay in
-  seconds, from `MIN_DELAY` (10 minutes) to `MAX_DELAY` (30 days). Reverts
+  seconds, from `MIN_DELAY` (one day; ten minutes on an instance deployed
+  for a test network) to `MAX_DELAY` (30 days). Reverts
   `AlreadyInitialized`, `InvalidPublicKey` (not exactly 96 bytes, a point
   off P-256, or the curve's point with x = 0, which the module would read as
   "no key") or `InvalidDelay(delay)`. Emits
@@ -212,12 +213,22 @@ sits at `keccak256(account ‖ slot)` and the words after it [V source,
   [V `test_replacingTheKeyEndsTheStart`, `test_removingTheKeyEndsTheStart`].
 - It never vouches for an ERC-1271 signature, as `P256RecoveryValidator`
   does not, and not as root either [V `test_neverSignsMessages`].
-- `MIN_DELAY` is ten minutes so that a recovery can be rehearsed. The
-  contract cannot tell a rehearsal from an account that holds value, so the
-  bound for those is kept off chain: the CLI installs no delay under one day
-  outside the test networks, and the owner app shows one in a bold row on
-  every network (AK8-17 of the eighth audit, [#566](https://github.com/postcryptum-research/agent-keys/issues/566);
-  [`RESILIENCE.md`](RESILIENCE.md) §3.4).
+- `MIN_DELAY` is fixed when an instance is deployed, by the one argument of
+  its constructor: one day, in which an owner can see a start that is not
+  theirs and stop it, or ten minutes where `rehearsal` is true, so that a
+  recovery can be rehearsed. The deploy script says true on the test
+  networks and on the local chain only, and records the instance's answer
+  beside its address (`timelockedP256RecoveryValidatorMinDelay`). No install
+  goes under the instance's least, whatever tool sends it: the bound for an
+  account that holds value is in the contract, not only in the tools
+  ([#588](https://github.com/postcryptum-research/agent-keys/issues/588), after AK8-17 of the eighth audit,
+  [#566](https://github.com/postcryptum-research/agent-keys/issues/566))
+  [V `test_theLeastDelayIsFixedAtDeployment`,
+  `test_theLeastRecoveryDelayIsTenMinutesOnTheTestNetworksOnly`]. A missing
+  or malformed argument deploys nothing, and a zero one gives one day: the
+  safe side needs no word. The CLI asks the instance for its least before an
+  install and refuses under it, and the owner app shows any delay under one
+  day in a bold row on every network ([`RESILIENCE.md`](RESILIENCE.md) §3.4).
 
 ## P256Signer
 

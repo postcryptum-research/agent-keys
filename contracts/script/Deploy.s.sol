@@ -129,6 +129,24 @@ contract Deploy is Script {
         return address(0);
     }
 
+    /// @dev Whether nothing of value is on this chain: the test networks this
+    /// project deploys to and the local one. There a recovery is rehearsed,
+    /// and the validator with a delay is deployed taking a delay from ten
+    /// minutes (#588). A chain not named here is not one, and gets one day.
+    /// @return True on a test network.
+    function isTestNetwork() public view returns (bool) {
+        uint256 id = block.chainid;
+        return id == 84532 || id == 11155111 || id == 5042002 || id == 97 || id == 421614 || id == 31337;
+    }
+
+    /// @dev The creation code of the recovery validator with a delay, as `run`
+    /// deploys it on this chain. The least delay is the instance's own, fixed
+    /// by the argument: ten minutes on a test network, where a recovery is
+    /// rehearsed, and one day on every other chain (#588).
+    function timelockedRecoveryCode() public view returns (bytes memory) {
+        return abi.encodePacked(type(TimelockedP256RecoveryValidator).creationCode, abi.encode(isTestNetwork()));
+    }
+
     /// @dev The staker an account's first operation names on this chain.
     /// @return This project's staked instance on Arc testnet and BNB Smart
     /// Chain testnet, ZeroDev's elsewhere.
@@ -161,10 +179,7 @@ contract Deploy is Script {
             recorded, "p256RecoveryValidator", "P256RecoveryValidator", type(P256RecoveryValidator).creationCode
         );
         timelockedRecovery = _reuseOrDeploy(
-            recorded,
-            "timelockedP256RecoveryValidator",
-            "TimelockedP256RecoveryValidator",
-            type(TimelockedP256RecoveryValidator).creationCode
+            recorded, "timelockedP256RecoveryValidator", "TimelockedP256RecoveryValidator", timelockedRecoveryCode()
         );
         address signer = _reuseOrDeploy(recorded, "p256Signer", "P256Signer", type(P256Signer).creationCode);
         address nonceAssert =
@@ -283,6 +298,12 @@ contract Deploy is Script {
         vm.serializeAddress(json, "p256Validator", validator);
         vm.serializeAddress(json, "p256RecoveryValidator", recoveryValidator);
         vm.serializeAddress(json, "timelockedP256RecoveryValidator", timelockedRecovery);
+        // beside the address, the least delay that instance holds, in seconds, as the instance answers it
+        vm.serializeUint(
+            json,
+            "timelockedP256RecoveryValidatorMinDelay",
+            TimelockedP256RecoveryValidator(timelockedRecovery).MIN_DELAY()
+        );
         vm.serializeAddress(json, "p256Signer", signer);
         vm.serializeAddress(json, "agentPolicy", policy);
         if (policyInstall != address(0)) vm.serializeAddress(json, "policyInstall", policyInstall);

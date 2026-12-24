@@ -984,9 +984,11 @@ mod tests {
     /// would only make value sent there look like a parameter instead of a
     /// payment; and the compiler settings the instances were built with,
     /// which are no addresses (issue #123); and the marks of withdrawn
-    /// modules, read by `withdrawn_marks` (#316).
+    /// modules, read by `withdrawn_marks` (#316); and the least delay the
+    /// recovery validator with a delay holds, a number of seconds (#588).
     const NOT_FACTS: &[&str] = &[
         "chainId", "paymasterOwner", "kernel", "kernelFactory", "kernelFactoryStaker", "kernelFactoryStakerV1", "solc", "evmVersion", "withdrawn",
+        "timelockedP256RecoveryValidatorMinDelay",
     ];
 
     /// The table cannot lag the file silently: every key is either named or

@@ -320,21 +320,40 @@ found unreachable by its break (a list goes with a ceiling, which that
 module's check refuses first) and was removed.
 
 A recovery key's delay under one day is for a rehearsal (AK8-17 of the
-eighth audit, #566): the validator takes ten minutes, and what keeps such a
-delay off an account that holds value is the CLI, which installs none under
-one day outside the test networks, and the phone, which shows one in a bold
-row of its own. `a_recovery_delay_under_one_day_is_for_test_networks`
-(`anvil_cli.rs`) runs both commands on a local chain that answers an id of
-no test network and on the local test chain, and
+eighth audit, #566), and the validator holds that itself (#588): its least
+delay is fixed when an instance is deployed, one day, or ten minutes on an
+instance deployed for a test network. The deploy script says which and
+records the instance's answer; the CLI asks the instance for its least
+before an install, and off the test networks holds one day itself; the
+phone shows a delay under one day in a bold row of its own.
+`test_theLeastDelayIsFixedAtDeployment` (`TimelockedRecovery.t.sol`) holds
+the contract's rule,
+`test_theLeastRecoveryDelayIsTenMinutesOnTheTestNetworksOnly`
+(`DeployScript.t.sol`) the script's and
+`test_theRecordedLeastRecoveryDelayIsTheScripts`
+(`DeploymentsRecord.t.sol`) the record's.
+`a_recovery_delay_under_one_day_is_for_test_networks` (`anvil_cli.rs`) runs
+both commands on three local chains: the test chain with the instance of
+ten minutes, the test chain with the instance of one day, and a chain that
+answers an id of no test network with the instance of ten minutes.
 `a_delay_under_one_day_gets_a_row_of_its_own`
 (`owner-core/tests/recovery_delay.rs`) holds the row. Each was broken once,
 alone, on 2026-12-24 (UTC), and its test failed each time [V]:
 
 | The rule, broken | Where |
 |---|---|
-| a short delay is taken on any network | `recovery.rs`, `short_delay_allowed` |
-| one day counts as short | `recovery.rs`, `short_delay_allowed` |
-| a short delay is refused on a test network too | `recovery.rs`, `short_delay_allowed` |
+| the constructor reads its argument the other way round | `TimelockedP256RecoveryValidator.sol`, the constructor |
+| ten minutes whatever the argument | `TimelockedP256RecoveryValidator.sol`, the constructor |
+| the script says a rehearsal on every chain | `Deploy.s.sol`, `timelockedRecoveryCode` |
+| Ethereum counts as a test network | `Deploy.s.sol`, `isTestNetwork` |
+| BNB Smart Chain testnet does not count as one | `Deploy.s.sol`, `isTestNetwork` |
+| a file records one day on a test network | `deployments/84532.json` |
+| a file records a least delay of 700 seconds | `deployments/84532.json`; the phone core's build stops (`build.rs`) |
+| the phone core does not know the record's key | `owner-core/src/facts.rs`, `NOT_FACTS` |
+| the instance's least is not asked | `recovery.rs`, `delay_taken` |
+| off the test networks the CLI holds no day of its own | `recovery.rs`, `delay_taken` |
+| a second under the least is taken | `recovery.rs`, `delay_taken` |
+| the least itself is refused | `recovery.rs`, `delay_taken` |
 | `owner replace-recovery` does not ask | `chain.rs`, `replace_recovery` |
 | `owner add-recovery` does not ask | `chain.rs`, `add_recovery` |
 | the phone has no row for a short delay | `owner-core/src/review.rs` |
@@ -346,15 +365,15 @@ the test networks its line needs the owner.
 `health_names_a_short_recovery_delay_where_the_chain_is_no_test_network`
 (`anvil_cli.rs`) installs ten minutes, a second under a day and a day on
 the local test chain, and reads each again after the chain is given
-Ethereum's id (`anvil_setChainId`), since the CLI installs no short delay
-there. Broken once each, alone, on 2026-12-24 (UTC), and the test failed
-each time [V]:
+Ethereum's id (`anvil_setChainId`), since neither the CLI nor an instance
+of one day installs a short delay there. Broken once each, alone, on
+2026-12-24 (UTC), and the test failed each time [V]:
 
 | The rule, broken | Where |
 |---|---|
-| `health` says nothing of a short delay | `recovery.rs`, `health_text` |
-| the line is given on a test network too | `recovery.rs`, `health_text` |
-| one day counts as short | `recovery.rs`, `health_text` |
+| `health` says nothing of a short delay | `recovery.rs`, `short_where_value_is` |
+| the line is given on a test network too | `recovery.rs`, `short_where_value_is` |
+| one day counts as short | `recovery.rs`, `short_where_value_is` |
 | the line is a note, and the exit code stays 0 | `recovery.rs`, `health_text` |
 
 ### The policy in parts: the views behind the fallback (#251)
