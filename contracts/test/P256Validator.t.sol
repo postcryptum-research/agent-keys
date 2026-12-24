@@ -4,6 +4,8 @@ pragma solidity ^0.8.38;
 import {Test} from "forge-std/Test.sol";
 
 import {P256Validator} from "../src/P256Validator.sol";
+import {P256RecoveryValidator} from "../src/P256RecoveryValidator.sol";
+import {P256Point} from "../src/P256Point.sol";
 
 import {Kernel} from "kernel/src/Kernel.sol";
 import {KernelFactory} from "kernel/src/factory/KernelFactory.sol";
@@ -87,6 +89,26 @@ contract P256ValidatorTest is Test {
         vm.prank(account);
         vm.expectRevert(P256Validator.InvalidPublicKey.selector);
         validator.onInstall(abi.encode(bytes32(0), pkY));
+    }
+
+    /// The y of P-256's point with x = 0: a square root of the curve's b.
+    uint256 internal constant X_ZERO_Y = 0x66485c780e2f83d72433bd5d84a06bb6541c2af31dae871728bf856a174f93f4;
+
+    /// The curve's point with x = 0 passes the on-curve check, and the module
+    /// reads x == 0 as "no key": installed, it would hold a key that verifies
+    /// nothing and that a second install could write over (#577). The recovery
+    /// validator installs by the same code.
+    function test_install_refusesThePointWithXZero() public {
+        assertTrue(P256Point.isOnCurve(bytes32(0), bytes32(X_ZERO_Y)), "the point is on the curve");
+        P256Validator[2] memory validators = [validator, P256Validator(new P256RecoveryValidator())];
+        for (uint256 i; i < validators.length; i++) {
+            vm.prank(account);
+            vm.expectRevert(P256Validator.InvalidPublicKey.selector);
+            validators[i].onInstall(abi.encode(bytes32(0), bytes32(X_ZERO_Y)));
+            assertFalse(validators[i].isInitialized(account));
+            (bytes32 x, bytes32 y) = validators[i].publicKeys(account);
+            assertEq(abi.encode(x, y), abi.encode(bytes32(0), bytes32(0)), "the key was stored");
+        }
     }
 
     function test_install_twiceReverts() public {

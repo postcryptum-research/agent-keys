@@ -20,13 +20,17 @@ pub fn check(path: &str, chain_id: u64) {
     for key in settings {
         assert!(map.get(key).map_or(true, |v| v.is_string()), "{path}: {key} is not a string");
     }
+    // and one is a number of seconds: the least delay the recovery validator with a delay holds,
+    // ten minutes or one day (#588)
+    let least_delay = "timelockedP256RecoveryValidatorMinDelay";
+    assert!(map.get(least_delay).is_none_or(|v| matches!(v.as_u64(), Some(600 | 86_400))), "{path}: {least_delay} is neither 600 nor 86400");
     let address = |what: &str, a: &str| {
         let hex = a.strip_prefix("0x").unwrap_or_else(|| panic!("{path}: {what} is not 0x-prefixed"));
         assert!(hex.len() == 40 && hex.bytes().all(|b| b.is_ascii_hexdigit()), "{path}: {what} is not an address");
         hex.to_ascii_lowercase()
     };
     let mut recorded = Vec::new();
-    for (key, value) in map.iter().filter(|(k, _)| !["chainId", "withdrawn"].contains(&k.as_str()) && !settings.contains(&k.as_str())) {
+    for (key, value) in map.iter().filter(|(k, _)| !["chainId", "withdrawn", least_delay].contains(&k.as_str()) && !settings.contains(&k.as_str())) {
         recorded.push(address(key, value.as_str().unwrap_or_else(|| panic!("{path}: {key} is not a string"))));
     }
     // The marks of withdrawn modules (#316), by the rules of `withdrawn_marks` in src/facts.rs,

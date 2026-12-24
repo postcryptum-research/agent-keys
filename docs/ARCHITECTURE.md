@@ -748,7 +748,10 @@ Lessons that cost real debugging time:
   `deployments/<chainid>.json`; Kernel v3.3, its factory and EntryPoint v0.7
   are ZeroDev's and eth-infinitism's canonical deployments. Today the script
   also deploys `P256RecoveryValidator`, `TimelockedP256RecoveryValidator`,
-  `SafeNonceAssert` and `WhitelistPaymaster`. The file also records `solc` and `evmVersion`: the
+  `SafeNonceAssert` and `WhitelistPaymaster`; the validator with a delay is
+  deployed with its least delay, ten minutes on a test network and one day
+  on every other chain, which the file records beside its address
+  ([#588](https://github.com/postcryptum-research/agent-keys/issues/588)). The file also records `solc` and `evmVersion`: the
   compiler settings of `foundry.toml` with which the instances under the
   unversioned names were built, so that their code can be rebuilt and
   compared (issue #123; `test/DeploymentsRecord.t.sol` holds the script,
@@ -851,7 +854,10 @@ Lessons that cost real debugging time:
     the chip signs, the paymaster pays, the bundler relays — no gas wallet
     anywhere in the path. Trust does not change: a bundler can delay or
     drop, not forge or redirect; the gas figures it proposes are bounded
-    (see the first section). Pimlico's public testnet endpoint relayed
+    (see the first section), and what it says of an operation's outcome is
+    held against the chain's own receipt
+    ([`WALKTHROUGH.md`](WALKTHROUGH.md), "Through a bundler"). Pimlico's
+    public testnet endpoint relayed
     from an unstaked paymaster; bundlers with default ERC-7562 reputation
     rules require a staked one (`paymaster stake`).
   - **TROPIC01 backend — done.** `hw-signer/src/tropic01.rs`; the owner

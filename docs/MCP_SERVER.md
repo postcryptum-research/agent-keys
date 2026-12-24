@@ -306,7 +306,9 @@ A tool that sends an operation and does not see it included, a bundler that time
 connection among the reasons, returns the command's error: the operation went out and may still be
 included, with its hash and its EntryPoint nonce. No tool takes a nonce, so calling the same tool again
 is a new operation and can do the thing twice: whether the first was included is read first, and a retry
-that cannot run twice is the command's (`op send --nonce`).
+that cannot run twice is the command's (`op send --nonce`). The same holds after a bundler's own refusal:
+the error then says that the chain holds no such operation and names the nonce, since the bundler was
+given the signed operation ([`WALKTHROUGH.md`](WALKTHROUGH.md), "Through a bundler").
 `the_mcp_server_serves_the_agents_tools_and_no_other` holds the error.
 
 ## Tests

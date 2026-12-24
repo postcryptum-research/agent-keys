@@ -65,9 +65,12 @@ contract TimelockedP256RecoveryValidator is IValidator {
     /// any change to its bytecode. A release tag names the versions it carries.
     string public constant VERSION = "0.1.0";
 
-    /// @dev The shortest delay an install may choose: enough to rehearse a
-    /// recovery on a test network, and more than a forgotten zero.
-    uint48 public constant MIN_DELAY = 10 minutes;
+    /// @dev The shortest delay an install here may choose, fixed when this
+    /// instance is deployed: one day, in which an owner can see a start that
+    /// is not theirs and stop it, or ten minutes on an instance deployed for a
+    /// test network, where a recovery is rehearsed. No install goes under it,
+    /// whatever sends it (#588).
+    uint48 public immutable MIN_DELAY;
     /// @dev The longest delay an install may choose. A delay given in
     /// milliseconds, or one no owner would live to see, is above it.
     uint48 public constant MAX_DELAY = 30 days;
@@ -123,6 +126,14 @@ contract TimelockedP256RecoveryValidator is IValidator {
     /// old starts back.
     mapping(address account => uint256) public starts;
 
+    /// @dev Fixes the least delay of this instance.
+    /// @param rehearsal True on a test network only: the least delay is then
+    /// ten minutes. False, which a zero argument is too, gives one day: the
+    /// safe side needs no word.
+    constructor(bool rehearsal) {
+        MIN_DELAY = rehearsal ? 10 minutes : 1 days;
+    }
+
     /// @dev Enrolls the account's recovery key with its delay. Kernel calls it
     /// when the account installs this validator. An account that already has a
     /// key here uninstalls first.
@@ -133,8 +144,10 @@ contract TimelockedP256RecoveryValidator is IValidator {
         // The data must be the key and the delay and nothing more
         if (data.length != 96) revert InvalidPublicKey();
         (bytes32 x, bytes32 y, uint256 delay) = abi.decode(data, (bytes32, bytes32, uint256));
-        // An off-curve key could never recover the account
-        if (!P256Point.isOnCurve(x, y)) revert InvalidPublicKey();
+        // An off-curve key could never recover the account. Nor could the curve's point with
+        // x = 0: every check here reads x == 0 as "no key", so that key would be installed and
+        // answer for nothing, with the account believing it has a recovery (AK8-16)
+        if (x == 0 || !P256Point.isOnCurve(x, y)) revert InvalidPublicKey();
         if (delay < MIN_DELAY || delay > MAX_DELAY) revert InvalidDelay(delay);
         // Store the key and the delay, with no recovery on record
         _recoveries[msg.sender] = Recovery(x, y, uint48(delay), 0);

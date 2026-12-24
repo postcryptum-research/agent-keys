@@ -43,7 +43,8 @@ contract P256Signer is ISigner {
         bytes32 y;
     }
 
-    /// @dev The install data is not exactly the id and two words, or its point is not on P-256.
+    /// @dev The install data is not exactly the id and two words, or its point
+    /// is not on P-256, or is the curve's point with x = 0.
     error InvalidPublicKey();
 
     /// @dev Emitted when an account installs a permission with this signer.
@@ -77,8 +78,10 @@ contract P256Signer is ISigner {
         if (data.length != 96) revert InvalidPublicKey();
         // Decode the two words after the id
         (bytes32 x, bytes32 y) = abi.decode(data[32:96], (bytes32, bytes32));
-        // An off-curve key would fail every signature and leave the permission dead
-        if (!P256Point.isOnCurve(x, y)) revert InvalidPublicKey();
+        // An off-curve key would fail every signature and leave the permission dead. So would
+        // the curve's point with x = 0, which every check here reads as "no key": it would be
+        // counted in `usedIds` and never uncounted, since its uninstall finds no key (#577)
+        if (x == 0 || !P256Point.isOnCurve(x, y)) revert InvalidPublicKey();
         // Store the key, count the permission, and record it
         publicKeys[id][msg.sender] = PublicKey(x, y);
         usedIds[msg.sender]++;

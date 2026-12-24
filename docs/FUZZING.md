@@ -82,12 +82,36 @@ policy) [V]. `contracts/test/NativeFaceCoverage.t.sol`
 holds the native face (#261) on the paths a review tried: value and a face
 transfer in one batch, two transfers, an approval and its withdrawal, x402,
 a Safe's transfer, a Safe's batch with value, and the budget across
-operations with a reclaim, which returns the face's budget only. Each books
-the amount once at the native cap and has one unit of the face more
-refused. A last test records that the face's decimals are the owner's word:
+operations with a reclaim, which returns the face's budget and the native
+one (below). Each books the amount once at the native cap and has one unit
+of the face more refused. A last test records that the face's decimals are the owner's word:
 a six-decimal token named with 18 counts 10^12 times too little against the
 native limits, while its own limit holds. With the face's charge removed
 from validation, all eight fail [V 2026-12-01].
+
+A reclaim of a payment in the face returns the native part too (AK8-11 of
+the eighth audit, #566): to the native count while it is in the period the
+payment was registered in, to the native total always, each giving back at
+most what it holds. `NativeFaceCoverage.t.sol` holds it without a period
+(the finding's sequence of ten rounds, the gas that does not return, and
+`testFuzz_face_reclaimsReturnWhatTheyCharged`, where a seed orders
+payments, native value and reclaims and a count kept beside the policy
+says what both budgets hold after each step), and `Totals.t.sol` under a
+period and a total (the two rules, twelve rounds against the native total,
+a token that is not the face, a registration of an earlier installation,
+and the return that stops at zero). Each rule was broken in
+`PolicyRecords._refund` once, alone, on 2026-12-24 (UTC), and tests failed
+each time [V]:
+
+| The rule, broken | The tests that failed |
+|---|---|
+| nothing native returns | seven, the fuzz test among them |
+| the native count is held to the token's period marker, not its own | `test_aReclaimAtTheFaceReturnsTheNativeBudgetAndItsTotal` |
+| any token's reclaim returns native | `test_aReclaimOfATokenThatIsNotTheFaceReturnsNothingNative` |
+| the native count's return can revert | `test_theReturnToTheNativeCountAndItsTotalStopsAtZero` |
+| the native total's return can revert | the same |
+| the native total returns only within the period | `test_aReclaimAtTheFaceReturnsTheNativeBudgetAndItsTotal` |
+| the amount is not scaled to native units | seven, the fuzz test among them |
 
 **What they do not cover.**
 
@@ -261,9 +285,109 @@ broken once, alone, on 2026-12-23 (UTC), and its test failed each time [V]:
 | the phone takes an allowance to a sponsor | `owner-core/src/review.rs` |
 | the phone takes an allowance of a token the paymaster does not bill | `owner-core/src/review.rs` |
 
+Taking the allowance back rests on reading the transaction that installed
+the mandate, where its paymasters are named and nowhere else on chain. A
+removal that cannot read it is refused (AK8-07 of the eighth audit, #566),
+and the same test holds that, through a node that does not serve the
+transaction and one that serves no earlier state. Each was broken once,
+alone, on 2026-12-24 (UTC), and the test failed each time [V]:
+
+| The rule, broken | Where |
+|---|---|
+| a removal goes on where the install is not read | `chain.rs`, `paymasters_of` |
+| `--from-block` is not passed to the search for the install | `chain.rs`, `paymasters_of` |
+
+An account created with its first mandate holds no allowance to a
+paymaster it names: a creation cannot give one, and the CLI says which are
+owed (AK8-13 of the eighth audit, #566; `docs/AGENT_CONFIG.md`, "The gas").
+`an_account_created_with_its_mandate_is_told_the_allowances_it_lacks`
+holds what is said and where, and that `health` asks only where the
+mandate is on chain as the config says: a revoked mandate's allowances are
+to be none. Each was broken once, alone, on 2026-12-24 (UTC), and the test
+failed each time [V]:
+
+| The rule, broken | Where |
+|---|---|
+| the agent's operation that creates the account says nothing | `chain.rs`, the first operation's `initCode` |
+| `account create` says nothing | `chain.rs`, `create` |
+| `account init-data` says nothing | `main.rs` |
+| `health` has a note for an allowance of zero, not a finding | `recovery.rs`, `health_text` |
+| an allowance the account holds is said to be owed | `chain.rs`, `allowances_owed` |
+| `health` asks for the allowances of a mandate that is not on chain | `recovery.rs`, `health_text` |
+
 The phone's refusal of paymasters for a module not known to take them was
 found unreachable by its break (a list goes with a ceiling, which that
 module's check refuses first) and was removed.
+
+A recovery key's delay under one day is for a rehearsal (AK8-17 of the
+eighth audit, #566), and the validator holds that itself (#588): its least
+delay is fixed when an instance is deployed, one day, or ten minutes on an
+instance deployed for a test network. The deploy script says which and
+records the instance's answer; the CLI asks the instance for its least
+before an install, and off the test networks holds one day itself; the
+phone shows a delay under one day in a bold row of its own.
+`test_theLeastDelayIsFixedAtDeployment` (`TimelockedRecovery.t.sol`) holds
+the contract's rule,
+`test_theLeastRecoveryDelayIsTenMinutesOnTheTestNetworksOnly`
+(`DeployScript.t.sol`) the script's and
+`test_theRecordedLeastRecoveryDelayIsTheScripts`
+(`DeploymentsRecord.t.sol`) the record's.
+`a_recovery_delay_under_one_day_is_for_test_networks` (`anvil_cli.rs`) runs
+both commands on three local chains: the test chain with the instance of
+ten minutes, the test chain with the instance of one day, and a chain that
+answers an id of no test network with the instance of ten minutes.
+`a_delay_under_one_day_gets_a_row_of_its_own`
+(`owner-core/tests/recovery_delay.rs`) holds the row. Each was broken once,
+alone, on 2026-12-24 (UTC), and its test failed each time [V]:
+
+| The rule, broken | Where |
+|---|---|
+| the constructor reads its argument the other way round | `TimelockedP256RecoveryValidator.sol`, the constructor |
+| ten minutes whatever the argument | `TimelockedP256RecoveryValidator.sol`, the constructor |
+| the script says a rehearsal on every chain | `Deploy.s.sol`, `timelockedRecoveryCode` |
+| Ethereum counts as a test network | `Deploy.s.sol`, `isTestNetwork` |
+| BNB Smart Chain testnet does not count as one | `Deploy.s.sol`, `isTestNetwork` |
+| a file records one day on a test network | `deployments/84532.json` |
+| a file records a least delay of 700 seconds | `deployments/84532.json`; the phone core's build stops (`build.rs`) |
+| the phone core does not know the record's key | `owner-core/src/facts.rs`, `NOT_FACTS` |
+| the instance's least is not asked | `recovery.rs`, `delay_taken` |
+| off the test networks the CLI holds no day of its own | `recovery.rs`, `delay_taken` |
+| a second under the least is taken | `recovery.rs`, `delay_taken` |
+| the least itself is refused | `recovery.rs`, `delay_taken` |
+| `owner replace-recovery` does not ask | `chain.rs`, `replace_recovery` |
+| `owner add-recovery` does not ask | `chain.rs`, `add_recovery` |
+| the phone has no row for a short delay | `owner-core/src/review.rs` |
+| on the phone one day counts as short | `owner-core/src/review.rs` |
+| the phone's row is plain, not bold | `owner-core/src/review.rs` |
+
+A short delay that is installed already is `health`'s to name (#584): off
+the test networks its line needs the owner.
+`health_names_a_short_recovery_delay_where_the_chain_is_no_test_network`
+(`anvil_cli.rs`) installs ten minutes, a second under a day and a day on
+the local test chain, and reads each again after the chain is given
+Ethereum's id (`anvil_setChainId`), since neither the CLI nor an instance
+of one day installs a short delay there. Broken once each, alone, on
+2026-12-24 (UTC), and the test failed each time [V]:
+
+| The rule, broken | Where |
+|---|---|
+| `health` says nothing of a short delay | `recovery.rs`, `short_where_value_is` |
+| the line is given on a test network too | `recovery.rs`, `short_where_value_is` |
+| one day counts as short | `recovery.rs`, `short_where_value_is` |
+| the line is a note, and the exit code stays 0 | `recovery.rs`, `health_text` |
+
+The baseline a rotation is compared with may not be the one installed in
+two cases: this phone signed more than once under the id, or the
+installation the rotation names is not on this phone's record (#586, after
+AK8-03). In both the last row names the bold row that says why, and does not
+say that nothing loosens. `another_installation_than_the_one_carried_is_marked`
+(`rotation.rs`) holds the second case. Broken once, alone, on 2026-12-24
+(UTC), and the test failed [V]:
+
+| The rule, broken | Where |
+|---|---|
+| the unrecorded installation leaves the baseline certain | `review.rs`, the `None` arm under the named installation |
+| the last row names the wrong reason | `review.rs`, `compare_installed` |
 
 ### The policy in parts: the views behind the fallback (#251)
 
@@ -1369,6 +1493,28 @@ its domain, is the contracts' own (`test_payees_*`, the x402 tests) and the
 installed run above; the phone's review against the policy's install,
 open lists among the reasons it refuses more, is in
 [the section below](#the-phones-review-against-the-policys-install).
+
+### An allowance by another name (#589)
+
+A direct `increaseAllowance` or EIP-2612 `permit` from the root key is named
+in the review, and nothing else about it changes: refused where expert mode
+is off, bold with a warning where it is on, and either call in another
+shape (bytes before an address, a byte less or more) stays a call the core
+does not decode. `owner-core/tests/allowance_names.rs` holds that. Each
+rule was broken once, alone, in `allowance_named` and its caller
+(`owner-core/src/review.rs`) on 2026-12-24 (UTC), and a test failed each
+time [V]:
+
+| The rule, broken | The test that failed |
+|---|---|
+| an address word with bytes before the address is read as an address | `another_shape_is_not_named` |
+| a longer `increaseAllowance` is named too | `another_shape_is_not_named` |
+| a longer `permit` is named too | `another_shape_is_not_named` |
+| a permit's holder and spender are read the other way round | `a_direct_permit_is_named_with_its_holder` |
+| a permit's holder is always "this account" | `a_direct_permit_is_named_with_its_holder` |
+| a named call is signed with expert mode off | `a_direct_increase_allowance_is_named`, `a_direct_permit_is_named_with_its_holder` |
+| a named call carries no warning | the same two |
+| a permit of the largest number is shown as a number, not "unlimited" | `a_direct_permit_is_named_with_its_holder` |
 
 ### Fuzzing
 

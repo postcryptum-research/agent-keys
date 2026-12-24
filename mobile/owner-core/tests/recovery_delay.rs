@@ -13,7 +13,7 @@ use owner_core::facts::of_file;
 use owner_core::fingerprint::fingerprint;
 use owner_core::kernel::{self, recovery_install_data, PolicyParams};
 use owner_core::request::{commitment, SignRequest};
-use owner_core::review::{open_request, span_text, EnrolledAccount, Facts, Review, Verdict};
+use owner_core::review::{open_request, span_text, EnrolledAccount, Facts, Review, Verdict, SHORT_RECOVERY_DELAY};
 use owner_core::user_op::PackedUserOp;
 
 const ENTRY: Address = address!("0000000071727De22E5E9d8BAf0edAc6f37da032");
@@ -79,6 +79,34 @@ fn a_recovery_key_is_shown_with_its_delay_or_without_one() {
 
     let t = add(AT_ONCE, recovery_install_data(&key(4), None)).text();
     assert!(t.contains("take over this account at once, with no delay"), "{t}");
+}
+
+/// AK8-17: a validator deployed for a test network takes a delay from ten
+/// minutes, which a test needs (#588).
+/// Under one day the review says what the number means in a bold row of its
+/// own, on every network; from one day on, and for a key without a delay
+/// (whose own row says "at once"), there is no such row.
+#[test]
+fn a_delay_under_one_day_gets_a_row_of_its_own() {
+    for (seconds, span) in [(600, "10 minutes"), (3_600, "1 hour"), (86_399, "86399 seconds")] {
+        let r = add(DELAYED, recovery_install_data(&key(4), Some(seconds)));
+        let t = r.text();
+        assert_eq!(r.verdict, Verdict::Sign, "{t}");
+        assert!(r.needs_second_confirmation());
+        let row = format!("! Short recovery delay: {span} is little time to see a recovery that is not yours, and to stop it");
+        assert!(t.contains(&row), "{seconds}: {t}");
+        assert!(t.contains(&format!("take over this account {span} after a start")), "{t}");
+    }
+    for seconds in [86_400, 86_401, 3 * 86_400, 2_592_000] {
+        let t = add(DELAYED, recovery_install_data(&key(4), Some(seconds))).text();
+        assert!(!t.contains("Short recovery delay"), "{seconds}: {t}");
+    }
+    let t = add(AT_ONCE, recovery_install_data(&key(4), None)).text();
+    assert!(!t.contains("Short recovery delay") && t.contains("at once, with no delay"), "{t}");
+    // a replacement is an install too
+    let t = open(kernel::replace_recovery_calldata(ACCOUNT, &[AT_ONCE], DELAYED, recovery_install_data(&key(4), Some(600)), 3)).text();
+    assert!(t.contains("! Short recovery delay: 10 minutes"), "{t}");
+    assert_eq!(SHORT_RECOVERY_DELAY, 86_400);
 }
 
 /// `owner replace-recovery` from the one to the other: the old key goes with

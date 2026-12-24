@@ -770,7 +770,7 @@ Kernel admin call:
 | Call | Shown as |
 |---|---|
 | `installValidations` of a **permission** id (type `0x02`) | "Install agent permission `<id>`", with the full mandate: the signer module and the policy module, each marked as in §6.7 (including "superseded version", a build fact); the agent key fingerprint; every allow entry (target, selector, and the name where known); value cap, budget, validity window, the ceiling on the price per gas in gwei and in wei, or "no ceiling" for a mandate without one, and each paymaster the mandate names with what it may bill, or "none: the account pays its own gas" (#514; a ceiling or a paymaster is refused unless the policy module is one the build knows to hold it); under a native budget of 0, a "Zero budget" row beside the budget: the account pays no gas for the agent, so each operation must go through a paymaster the mandate names, or, on a policy module not known to hold a list, through one the review cannot name; where the mandate names none, or only such as bill the chain's own gas token against that budget, the row is in bold and says that the agent can do nothing. Such a mandate is shown and not refused: it gives nothing away, and an operation that offers a price of 0 per gas, the one exception every such row names, still passes `[V test_gas_aZeroBudgetPaysForNoGas; mobile/owner-core/tests/paymasters.rs]`; token caps and x402 flags; for an ERC-6909 contract, one "Token id cap" row per limited id (raw units: the build knows no decimals of an id) and its "Token id payee" rows: "only to" each address of its list (named by the id's `idAsset` in the install data, and taken only to a policy module the build knows to hold one), or "none — paid to nobody" where neither `transfer` nor `transferFrom` of its contract is listed; an id without a list beside either is refused (#514); for a token with a limit and no payee list, what the mandate leaves to the agent (#214, #514): a `transfer` or `transferFrom` of the token on the allow-list, or an x402 signing domain for it, would let the agent pick who is paid, and the install is refused, naming the function or the x402 payment; otherwise the "Token payee" row says "none — paid to nobody", with the approval it may give for one operation where its `approve` or `increaseAllowance` is listed, the cap then bounding what a venue takes (#186; a mandate with such limits is refused unless the policy module is one the build knows to hold them). As built (2026-11): a permission whose policy or signer module is not the build's current one, superseded versions included, is refused; expert mode turns that into a bold "Unknown policy module" or "Unknown signer module" row |
-| `installValidations` of a **validator** (type `0x01`) | always an effect, since v1 does not know which validators the account uses: "**Install a key on a validator** `<fingerprint>` — it controls this account once it is root or is granted access", whether the validator is current, superseded or unknown to the build. For a recovery validator: "Install a recovery key — **it will be able to take over this account**". As built (2026-11): a validator the build does not know gets its own bold row, "Install a key on a validator this build cannot classify — it may be able to take over this account". The row of a recovery key says when it can (#557): "at once, with no delay", or "3 days after a start that is seen on chain"; install data with a delay the validator would not take is refused |
+| `installValidations` of a **validator** (type `0x01`) | always an effect, since v1 does not know which validators the account uses: "**Install a key on a validator** `<fingerprint>` — it controls this account once it is root or is granted access", whether the validator is current, superseded or unknown to the build. For a recovery validator: "Install a recovery key — **it will be able to take over this account**". As built (2026-11): a validator the build does not know gets its own bold row, "Install a key on a validator this build cannot classify — it may be able to take over this account". The row of a recovery key says when it can (#557): "at once, with no delay", or "3 days after a start that is seen on chain"; install data with a delay the validator would not take is refused. A delay under one day gets a bold row of its own, on every network: "**Short recovery delay**: 10 minutes is little time to see a recovery that is not yours, and to stop it. A day or more is for an account that holds value" (AK8-17 of the eighth audit, [#566](https://github.com/postcryptum-research/agent-keys/issues/566)) |
 | `grantAccess(vId, selector, allow)` | Kernel lets a non-root validation call a top-level selector only when it is granted here, so a grant is judged by what bounds it. Plain: a **permission's** `execute` (its policy bounds it), and any grant with `allow = false`. Bold: a **validator's** `changeRootValidator` ("**may take over this account**") and a validator's `execute` ("**this key will be able to do anything with this account**"). Every other grant — an admin selector to a permission or a validator, a selector the build cannot name — is **refused**; expert mode turns the refusal into a bold row |
 | `changeRootValidator(...)` | "**Hand control of this account to** validator `<address>`". In a `set-root` batch, the summary names the key: "**Hand control of this account to key `<fingerprint>`**" (§2.2). As built (2026-11): the key named is the one an `installValidations` of that validator in the same batch installs, and only for a validator the build knows to keep the key it is given (this phone's validator, a known recovery validator, a `P256Validator` by name); any other contract may ignore it and is named by its address. A root change that carries a key in its validator data is **refused**: Kernel installs that data only when the validator is not installed yet and ignores it otherwise, an install earlier in the same batch included [V `contracts/lib/kernel/src/Kernel.sol:149-154`], so the key it carries may not be the one taking control (issue #147). The CLI sends that data empty |
 | `uninstallValidation(vId, …)` | "Remove permission `<id>`" or "Remove validator `<address>`". If that validator holds this phone's key: "**this phone will no longer control the account**". As built (2026-11): the apps do not record which validator holds the phone's key, so every validator removal is bold, "this may be the validator holding this phone's key" |
@@ -790,9 +790,12 @@ the shape judges, the native face, the totals (of the native coin, each
 token and each id), the gas ceiling and the paymasters; the payee lists of
 ids are compared with the tokens'. What lets the agent do more is a bold
 row (the second confirmation, §6.6): a cap raised, a window widened, a
-payee or a venue added, a budget period set where the budgets were for the
-mandate's life or shortened, a native face removed (each limit then holds
-its own), a total raised or dropped, a payee list dropped where an
+payee or a venue added, a budget period set, shortened, lengthened or
+removed (the policy carries a count only under the same period, so across
+a change the budgets start full), a native face set, removed or changed
+(the policy carries the native count only under the same face, so the
+native budget starts full; removed, each limit also holds its own), a
+total raised or dropped, a payee list dropped where an
 allowance of the token or a call on the id's contract remains free of it,
 another agent key,
 signer module or policy module. What lets it do less is a plain row,
@@ -801,7 +804,17 @@ them; the last row counts the unchanged terms and says "Nothing loosens",
 or that the bold rows above loosen. Marked too: no record with the carried
 installation (the last record is compared, **"Installation differs"**), a
 named record that is not the last signed and differs from it (**"Not the
-last signed"**), no record at all (**"Not one this phone signed"**,
+last signed"**), more than one set of terms signed for the installation
+named, or under the id where none is named (**"Signed more than once"**: a
+record is of a signature, not of an inclusion, so the chain holds one of
+them at most, and the phone cannot tell which). Where either of those two
+rows is given, the record compared may not be the one installed, so the
+last row says against which record nothing loosens, naming the row that
+says why, not that nothing does (#586). The records
+counted are those with the installation number the rotation names, the
+laptop's at each signing: a record of the installed mandate that carries
+another number, or none, is not among them, and the comparison goes
+against the record named, until inclusion is tracked), no record at all (**"Not one this phone signed"**,
 nothing compared), and a rotation that carries no counts (**"Counts not
 carried"**, since its budgets refill). One tap only where the record is
 the one named and nothing loosens or changes. An operation that installs
@@ -813,7 +826,11 @@ from `--old-config`: a config edited since describes terms that never were.
 So the two may differ, and the CLI says which source each has: the phone
 marks a mandate it did not sign, which the CLI still compares; and where
 the RPC does not serve the install, the CLI says why it compares nothing
-and the phone still does.
+and the phone still does. The rotation itself is refused there until the
+owner adds `--from-block` or `--leave-paymaster-allowances`: the ended
+mandate's paymasters, whose allowances it takes back, are named in that
+transaction alone (AK8-07 of the eighth audit, #566;
+[`AGENT_CONFIG.md`](AGENT_CONFIG.md#the-gas-a-ceiling-on-its-price)).
 
 An inner call to **another** target is an external call: the target, the
 value, and the decoded function where known (ERC-20 `transfer` and
@@ -826,7 +843,18 @@ ETH into WETH, kept by this account" and `withdraw(uint256)` as "Unwrap:
 0.002 WETH into ETH, kept by this account" (#213; the same selectors on any
 other address are calls it cannot decode) [V
 `wrapped_ether_is_wrapped_and_unwrapped_from_the_root_key`]; the Safe calls
-are not decoded and fall under the rule below. An external call the core cannot decode (D4):
+are not decoded and fall under the rule below. A direct ERC-20
+`increaseAllowance` and an EIP-2612 `permit` give a spender an allowance as
+`approve` does, and are named as that: "ERC-20 increaseAllowance: `<spender>`
+may spend 5 USDC more of this token than it may now", "ERC-20 permit:
+`<spender>` may spend 5 USDC of this token held by `<holder>`, not by this
+account". The name is for the reader: the core holds no such allowance to a
+mandate, as it holds an `approve`, so both stay under the rule below, with
+the name in the refusal and, in expert mode, in the bold row
+([#589](https://github.com/postcryptum-research/agent-keys/issues/589)) [V
+`a_direct_increase_allowance_is_named`,
+`a_direct_permit_is_named_with_its_holder`, `another_shape_is_not_named`].
+An external call the core cannot decode (D4):
 
 - is **refused by default**. From the root key it is unbounded: it can move
   everything the account holds, and the gas cap does not limit it;
@@ -951,7 +979,8 @@ are not decoded and fall under the rule below. An external call the core cannot 
   IdTotal[] ids`, and owner-core writes it only for a mandate with a total
   (`kernel::permission_data_totaled`); one without keeps the bytes of the
   earlier forms. The review reads it in its canonical encoding only, and
-  refuses what the policy refuses at install: totals without a budget
+  refuses, in each form that carries totals (the twenty-one-word one and
+  the longer), what the policy refuses at install: totals without a budget
   period, the form without a total, a total below its budget, a total of 0
   in a list, a token's or an id's total without that token's or id's limit,
   and a token or an id named twice. It shows a row for each total ("Total",

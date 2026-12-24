@@ -14,20 +14,48 @@ use alloy::primitives::{Address, Bytes, B256, U256};
 use alloy::sol_types::{SolCall, SolValue};
 use anyhow::{bail, Context, Result};
 use owner_core::fingerprint::fingerprint;
-use owner_core::review::span_text;
+use owner_core::review::{span_text, SHORT_RECOVERY_DELAY};
 
 use crate::abi::{IKernel, IP256ValidatorView, ITimelockedRecovery};
 use crate::agent::{open_signer, KeySpec, Role};
-use crate::chain::{done, is_test_network, Session};
+use crate::chain::{chain_text, done, is_test_network, Session};
 use crate::kernel;
 use crate::review::utc;
 
 /// What every recovery command says of an account without a recovery key.
 pub const NO_RECOVERY_KEY: &str = "no recovery key is installed on this account: `owner add-recovery` installs one";
 
-/// The delay below which `owner add-recovery` warns on a network that is not
-/// a test network: an owner has to have the time to see a start.
-const SHORT_DELAY: u64 = 86_400;
+/// The least delay a recovery key is installed with (#588, after AK8-17 of the
+/// eighth audit). It is the chain's recovery validator's own, fixed when that
+/// instance was deployed and read from it, so that the refusal names what the
+/// chain would hold, before anything is sent: one day where an account may
+/// hold value, in which an owner can see a start that is not theirs and stop
+/// it, and ten minutes on a test network's instance. Off the test networks it
+/// is one day whatever the instance answers: the rule of AK8-17 stays, for an
+/// instance that was not deployed as this project deploys.
+pub(crate) fn delay_taken(instance_least: u64, chain_id: u64, delay: u64) -> Result<()> {
+    let test_network = is_test_network(chain_id);
+    let least = if test_network { instance_least } else { instance_least.max(SHORT_RECOVERY_DELAY) };
+    if delay < least {
+        bail!(
+            "`recoveryDelay` is {delay} ({}): little time to see a recovery that is not yours, and to stop it. On chain {} the least is \
+             {least} ({}); {}",
+            span_text(delay),
+            chain_text(chain_id),
+            span_text(least),
+            if test_network { "this chain's recovery validator takes no shorter one" } else { "a shorter delay is taken on a test network only" }
+        );
+    }
+    Ok(())
+}
+
+/// Whether a delay that stands on an account is short where the account may
+/// hold value: under one day, off the test networks (#584). An instance this
+/// project deploys takes no such delay there (#588); `health` keeps the
+/// question for an account on one that was deployed otherwise.
+pub(crate) fn short_where_value_is(chain_id: u64, delay: u64) -> bool {
+    delay < SHORT_RECOVERY_DELAY && !is_test_network(chain_id)
+}
 
 /// The delay of an account's recovery key and the start on record there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -178,20 +206,27 @@ impl Session {
         Ok(IKernel::new(self.account, self.provider.clone()).rootValidator().call().await? == kernel::validator_id(validator))
     }
 
-    /// What an owner is told of the delay before the key is installed with it.
-    pub(crate) fn say_recovery_delay(&self, delay: Option<u64>) {
+    /// What an owner is told of the delay before the key is installed with
+    /// it, and the refusal of a delay under the least `validator` takes, which
+    /// is asked of it (#588), or under one day where the account may hold
+    /// value (AK8-17).
+    pub(crate) async fn say_recovery_delay(&self, validator: Address, delay: Option<u64>) -> Result<()> {
         match delay {
             None => eprintln!("recovery delay: none: whoever holds this key can take the account over at once"),
             Some(d) => {
+                let least = ITimelockedRecovery::new(validator, self.provider.clone())
+                    .MIN_DELAY()
+                    .call()
+                    .await
+                    .with_context(|| format!("the recovery validator {validator} did not answer its least delay (MIN_DELAY)"))?;
+                delay_taken(u64::try_from(least).context("the recovery validator's least delay does not fit 64 bits")?, self.dep.chain_id, d)?;
                 eprintln!(
                     "recovery delay: {}: a recovery is seen on chain that long before it takes effect; `agent-signer health` notices one",
                     span_text(d)
                 );
-                if d < SHORT_DELAY && !is_test_network(self.dep.chain_id) {
-                    eprintln!("WARNING: {} is little time to notice a recovery that is not yours, and to stop it", span_text(d));
-                }
             }
         }
+        Ok(())
     }
 
     /// Before the takeover is signed: a recovery key with a delay needs a
@@ -275,7 +310,7 @@ impl Session {
     /// recovery is on its way. It opens no key and signs nothing, so it can
     /// run on a timer on the agent's machine. Answers with the text and the
     /// number of its lines that need the owner.
-    pub async fn health_text(&self, owner: Option<&str>, recovery: Option<&str>) -> Result<(String, usize)> {
+    pub async fn health_text(&self, owner: Option<&str>, recovery: Option<&str>, from_block: Option<u64>) -> Result<(String, usize)> {
         let now = self.chain_time().await?;
         let mut r = Report { text: String::new(), findings: 0 };
         writeln!(r.text, "account {} at {}, by the chain's clock", self.account, utc(now))?;
@@ -344,6 +379,17 @@ impl Session {
                 continue;
             };
             longest = longest.max(state.delay);
+            // AK8-17, #584: a delay the CLI installs nowhere but on a test network is named where it stands already
+            if short_where_value_is(self.dep.chain_id, state.delay) {
+                r.alarm(
+                    "recovery",
+                    &format!(
+                        "the delay is {}: little time to see a recovery that is not yours, and to stop it. A day or more is for an account \
+                         that holds value: `owner replace-recovery` with a `recoveryDelay` of {SHORT_RECOVERY_DELAY} or more",
+                        span_text(state.delay)
+                    ),
+                );
+            }
             let (from, until) = (utc(state.ready_at), utc(state.expires_at));
             match state.stage(now) {
                 Stage::None => r.ok("recovery", &format!("no recovery on record; one waits {}", span_text(state.delay))),
@@ -364,17 +410,54 @@ impl Session {
         }
 
         // the mandate: as the config says, and for how long
-        let (text, differ) = self.permission_text(true).await?;
-        if differ == 0 {
-            r.ok("mandate", "installed, with the agent key and the terms the config says");
+        let (mut text, differ) = self.permission_text(true).await?;
+        // The comparison above asks the chain for each entry the config names, and the chain keeps no
+        // list of the others: what it holds beyond the config is in the transaction that installed
+        // the permission, each entry of it read back (AK8-05). Read where the config's own entries
+        // hold: a mandate that differs is said already. Where that transaction cannot be read the
+        // check is not made, and nothing here says "ok" of half of it
+        let beyond = if differ == 0 {
+            let (installed, beyond) = self.installed_text(from_block).await.context(
+                "`health` reads the transaction that installed the permission, to say that the chain holds no entry beyond the config's, \
+                 and could not",
+            )?;
+            text.push_str(&installed);
+            beyond
         } else {
-            r.alarm("mandate", &format!("{differ} line(s) where the chain is not as the config says (`permission show`):"));
+            0
+        };
+        match (differ, beyond) {
+            (0, 0) => r.ok("mandate", "installed, with the agent key and the terms the config says, and no entry beyond them"),
+            (0, _) => r.alarm(
+                "mandate",
+                &format!("{beyond} entr(ies) of its install that the config does not say or the chain does not hold (`permission show --installed`):"),
+            ),
+            _ => r.alarm("mandate", &format!("{differ} line(s) where the chain is not as the config says (`permission show`):")),
         }
         for line in text.lines().filter(|l| ["DIFF", "PAUSE", "on chain:", "  WITHDRAWN"].iter().any(|m| l.starts_with(m))) {
             writeln!(r.text, "                   {}", line.trim())?;
         }
         if text.lines().any(|l| l.starts_with("  WITHDRAWN")) {
             r.alarm("mandate", "a module of it is withdrawn: `permission rotate` moves the mandate off it");
+        }
+        // a pause is the owner's or the guardian's, and not a difference from the config: said, since the agent is refused there
+        let paused = text.lines().filter(|l| l.starts_with("PAUSE")).count();
+        if paused != 0 {
+            r.alarm("mandate", &format!("{paused} module(s) of it paused: the agent's calls there are refused until `permission pause --lift`"));
+        }
+        // the allowances the mandate comes with (AK8-13): one the account lacks stops the agent at
+        // that venue or with that paymaster, and only the owner gives it. An account created with
+        // its mandate starts so, and one whose budget is used up comes to it. Asked where the
+        // mandate is on chain as the config says: a mandate that is revoked or differs is said
+        // above, and its allowances are to be none
+        if differ == 0 {
+            let (owed, with) = self.allowances_owed().await?;
+            for line in &owed {
+                r.alarm("allowance", &format!("{line}. The agent is refused there until the owner gives it: `permission allowance`"));
+            }
+            if owed.is_empty() && with != 0 {
+                r.ok("allowance", &format!("{with} given: each venue's spender and each paymaster that bills a token may take some of its token"));
+            }
         }
         let (after, until) = (self.cfg.policy.valid_after, self.cfg.policy.valid_until);
         match until.checked_sub(now) {

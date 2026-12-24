@@ -563,9 +563,11 @@ No run of this build is recorded here yet.
 The review of an installed recovery key says when it could take the account
 over (#557): "at once, with no delay" on `P256RecoveryValidator`, or, on
 `TimelockedP256RecoveryValidator`, "3 days after a start that is seen on
-chain", the delay being the one in the install data. Install data the
-validator would refuse is refused here: a delay under 10 minutes or over 30
-days, no delay, or more behind it. No mandate may name that validator as a
+chain", the delay being the one in the install data. Install data every
+instance of the validator would refuse is refused here: a delay under 10
+minutes or over 30 days, no delay, or more behind it. A delay under one day
+gets a bold row of its own, "Short recovery delay"; an instance deployed
+for a network that is no test network refuses it on chain (#588). No mandate may name that validator as a
 target, as none may name the other. The delayed validator is on no network
 yet: a build knows its address from the first deployments file that names it.
 
@@ -653,6 +655,20 @@ look at `agent-signer owner status` on the laptop first, which prints the
 root key's fingerprint. Then the fingerprint sensor. The Keystore entry
 goes first and its record after it; if either cannot be removed the app
 says which, and a record without its key shows as KEY MISSING.
+
+**Delete test-chain enrollments (anvil 31337)** is the development build's
+own action (`OWNER_CORE_FEATURES=ffi,test-chains`): one tap deletes every
+enrollment of the local chain with its key, with no question and no
+fingerprint, since a local chain is made anew on every run and its
+accounts recur with new owners. A regular build does not show the button,
+and the function behind it refuses there: in a regular build a key is
+deleted by the list above alone, a test chain's key too (AK8-14 of the
+eighth audit,
+[#566](https://github.com/postcryptum-research/agent-keys/issues/566)). The
+iPhone app shows its button on the same condition
+`[V mobile/ios/OwnerApp/Views.swift]`. Until this change the Android
+button was in every build, the release build of
+`io.postcryptum.agentkeys.owner` included.
 
 ### Run record — deleting enrollments on the phone (2026-11-13, app 0.4.1-p4)
 

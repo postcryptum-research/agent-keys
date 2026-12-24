@@ -3,6 +3,7 @@ pragma solidity ^0.8.38;
 
 import {Test} from "forge-std/Test.sol";
 
+import {P256Point} from "../src/P256Point.sol";
 import {P256Validator} from "../src/P256Validator.sol";
 import {P256RecoveryValidator} from "../src/P256RecoveryValidator.sol";
 import {IKernelRoot, TimelockedP256RecoveryValidator} from "../src/TimelockedP256RecoveryValidator.sol";
@@ -77,7 +78,8 @@ contract TimelockedRecoveryTest is Test {
         entryPoint = IEntryPoint(EntryPointLib.deploy());
         factory = new KernelFactory(address(new Kernel(entryPoint)));
         rootValidator = new P256Validator();
-        recovery = new TimelockedP256RecoveryValidator();
+        // an instance for rehearsals, as the test networks have: delays from ten minutes
+        recovery = new TimelockedP256RecoveryValidator(true);
         ownerVId = ValidatorLib.validatorToIdentifier(IValidator(address(rootValidator)));
         recoveryVId = ValidatorLib.validatorToIdentifier(recovery);
         counter = new Counter();
@@ -418,7 +420,7 @@ contract TimelockedRecoveryTest is Test {
         recovery.start(acct, signature);
         vm.chainId(here);
 
-        TimelockedP256RecoveryValidator elsewhere = new TimelockedP256RecoveryValidator();
+        TimelockedP256RecoveryValidator elsewhere = new TimelockedP256RecoveryValidator(true);
         vm.prank(acct);
         elsewhere.onInstall(_data(RECOVERY, DELAY));
         vm.expectRevert(TimelockedP256RecoveryValidator.InvalidStart.selector);
@@ -518,6 +520,18 @@ contract TimelockedRecoveryTest is Test {
 
     // --- the module ---
 
+    /// The y of P-256's point with x = 0: a square root of the curve's b.
+    uint256 internal constant X_ZERO_Y = 0x66485c780e2f83d72433bd5d84a06bb6541c2af31dae871728bf856a174f93f4;
+
+    /// The point is on the curve, so the on-curve check alone lets it through: what this test's
+    /// refusal of it rests on is the module's own rule.
+    function test_thePointWithXZeroIsOnTheCurve() public pure {
+        uint256 p = 0xffffffff00000001000000000000000000000000ffffffffffffffffffffffff;
+        uint256 b = 0x5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b;
+        assertEq(mulmod(X_ZERO_Y, X_ZERO_Y, p), b);
+        assertTrue(P256Point.isOnCurve(bytes32(0), bytes32(X_ZERO_Y)));
+    }
+
     function test_installDataIsTheKeyAndADelayInBounds() public {
         address someone = makeAddr("someone");
         vm.startPrank(someone);
@@ -526,11 +540,13 @@ contract TimelockedRecoveryTest is Test {
             vm.expectRevert(abi.encodeWithSelector(TimelockedP256RecoveryValidator.InvalidDelay.selector, delays[i]));
             recovery.onInstall(_data(RECOVERY, delays[i]));
         }
-        bytes[4] memory malformed = [
+        bytes[5] memory malformed = [
             _key(RECOVERY), // the instant validator's data
             bytes.concat(_data(RECOVERY, DELAY), hex"00"),
             abi.encode(uint256(1), uint256(1), uint256(DELAY)), // off the curve
-            abi.encode(uint256(0), uint256(0), uint256(DELAY))
+            abi.encode(uint256(0), uint256(0), uint256(DELAY)),
+            // on the curve, y² = b, and x = 0: the module reads x == 0 as "no key" (AK8-16)
+            abi.encode(uint256(0), X_ZERO_Y, uint256(DELAY))
         ];
         for (uint256 i; i < malformed.length; i++) {
             vm.expectRevert(TimelockedP256RecoveryValidator.InvalidPublicKey.selector);
@@ -550,6 +566,50 @@ contract TimelockedRecoveryTest is Test {
         assertEq(delay, 30 days);
         assertTrue(recovery.isModuleType(1));
         assertFalse(recovery.isModuleType(2));
+    }
+
+    /// #588: the least delay is the instance's own, fixed when it is deployed. One day unless the
+    /// instance was deployed for rehearsals; no install goes under it; and an argument of zero, or
+    /// none, gives no instance with the short one.
+    function test_theLeastDelayIsFixedAtDeployment() public {
+        TimelockedP256RecoveryValidator held = new TimelockedP256RecoveryValidator(false);
+        assertEq(held.MIN_DELAY(), 1 days);
+        assertEq(recovery.MIN_DELAY(), 10 minutes);
+        assertEq(held.MAX_DELAY(), recovery.MAX_DELAY());
+
+        address someone = makeAddr("someone");
+        vm.startPrank(someone);
+        // what the instance for rehearsals takes, the other refuses: ten minutes, an hour, a second under a day
+        uint256[3] memory short = [uint256(10 minutes), 1 hours, 1 days - 1];
+        for (uint256 i; i < short.length; i++) {
+            vm.expectRevert(abi.encodeWithSelector(TimelockedP256RecoveryValidator.InvalidDelay.selector, short[i]));
+            held.onInstall(_data(RECOVERY, short[i]));
+            recovery.onInstall(_data(RECOVERY, short[i]));
+            recovery.onUninstall("");
+        }
+        // a day is taken by both, and it is what the account then has
+        held.onInstall(_data(RECOVERY, 1 days));
+        (uint48 delay,,) = held.recovery(someone);
+        assertEq(delay, 1 days);
+        vm.stopPrank();
+
+        // the argument as raw words: zero is the day, one the ten minutes, and nothing else deploys
+        bytes memory code = type(TimelockedP256RecoveryValidator).creationCode;
+        assertEq(
+            TimelockedP256RecoveryValidator(_create(bytes.concat(code, abi.encode(uint256(0))))).MIN_DELAY(), 1 days
+        );
+        assertEq(
+            TimelockedP256RecoveryValidator(_create(bytes.concat(code, abi.encode(uint256(1))))).MIN_DELAY(), 10 minutes
+        );
+        assertEq(_create(code), address(0), "no argument");
+        assertEq(_create(bytes.concat(code, abi.encode(uint256(2)))), address(0), "no boolean");
+        assertEq(_create(bytes.concat(code, hex"01")), address(0), "a short argument");
+    }
+
+    function _create(bytes memory code) internal returns (address at) {
+        assembly ("memory-safe") {
+            at := create(0, add(code, 0x20), mload(code))
+        }
     }
 
     /// Neither before it is root nor as root does it vouch for a message.

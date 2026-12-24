@@ -30,6 +30,12 @@ const SELECTOR_INCREMENT: [u8; 4] = [0xd0, 0x9d, 0xe0, 0x8a];
 const SELECTOR_ERC20_TRANSFER: [u8; 4] = [0xa9, 0x05, 0x9c, 0xbb];
 const SELECTOR_ERC20_APPROVE: [u8; 4] = [0x09, 0x5e, 0xa7, 0xb3];
 const SELECTOR_ERC20_TRANSFER_FROM: [u8; 4] = [0x23, 0xb8, 0x72, 0xdd];
+/// `increaseAllowance(address,uint256)`: names a spender as `approve` does, and the policy holds
+/// it to the payee list as it holds `approve` (AK8-01).
+const SELECTOR_ERC20_INCREASE_ALLOWANCE: [u8; 4] = [0x39, 0x50, 0x93, 0x51];
+/// `permit(address,address,uint256,uint256,uint8,bytes32,bytes32)` of EIP-2612: a holder's signed
+/// word that a spender may take its tokens, which anyone may send.
+const SELECTOR_ERC20_PERMIT: [u8; 4] = [0xd5, 0x05, 0xac, 0xcf];
 /// `deposit()` and `withdraw(uint256)` of wrapped ether (WETH9).
 const SELECTOR_WETH_DEPOSIT: [u8; 4] = [0xd0, 0xe3, 0x0d, 0xb0];
 const SELECTOR_WETH_WITHDRAW: [u8; 4] = [0x2e, 0x1a, 0x7d, 0x4d];
@@ -434,6 +440,14 @@ impl Builder<'_> {
         match self.facts.tokens.get(&token) {
             Some(t) => format!("{} {}", format_units(amount, t.decimals), t.symbol),
             None => format!("{amount} (raw units, unverified decimals)"),
+        }
+    }
+    /// The amount of an allowance: the largest number is "unlimited".
+    fn allowance_amount(&self, token: Address, raw: U256) -> String {
+        match (raw == U256::MAX, self.facts.tokens.get(&token)) {
+            (true, Some(t)) => format!("unlimited {}", t.symbol),
+            (true, None) => "unlimited".to_string(),
+            (false, _) => self.token_amount(token, raw),
         }
     }
     fn section(&mut self, title: impl Into<String>) -> usize {
@@ -894,19 +908,34 @@ fn self_call(
                     let (key, delay) = if timelocked { vdata.split_at_checked(64).unwrap_or((vdata, &[])) } else { (vdata.as_ref(), &[][..]) };
                     let pk = decode_pubkey(key).ok_or("installValidations: validator data is not a P-256 key")?;
                     if b.facts.recovery_validators.contains(&v) {
-                        let when = if timelocked {
-                            let delay = recovery_delay(delay).ok_or(
+                        let waits = if timelocked {
+                            Some(recovery_delay(delay).ok_or(
                                 "installValidations: the recovery key's delay is not between 10 minutes and 30 days, or there is more than a delay; refused",
-                            )?;
-                            format!("{} after a start that is seen on chain", span_text(delay))
+                            )?)
                         } else {
-                            "at once, with no delay".to_string()
+                            None
+                        };
+                        let when = match waits {
+                            Some(delay) => format!("{} after a start that is seen on chain", span_text(delay)),
+                            None => "at once, with no delay".to_string(),
                         };
                         b.bold(
                             s,
                             "Install a recovery key",
                             format!("{} — it will be able to take over this account {when}", fingerprint(&pk)),
                         );
+                        // An instance deployed for a test network takes a delay from ten minutes (#588).
+                        // Under a day the owner has to be told what the number means, on every network (AK8-17)
+                        if let Some(delay) = waits.filter(|d| *d < SHORT_RECOVERY_DELAY) {
+                            b.bold(
+                                s,
+                                "Short recovery delay",
+                                format!(
+                                    "{} is little time to see a recovery that is not yours, and to stop it. A day or more is for an account that holds value",
+                                    span_text(delay)
+                                ),
+                            );
+                        }
                         b.row(s, "Recovery validator", b.name(v));
                     } else if b.facts.names.contains_key(&v) {
                         // v1 does not know which validators the account uses: a key on any of them is an
@@ -1492,8 +1521,10 @@ pub fn mandate_terms(init: &[u8], place: &MandatePlace, name: &dyn Fn(Address) -
     // period, since without one each budget is for the mandate's life already; one at
     // least; none below its budget, a smaller budget being the way to say less; and a
     // token's or an id's for one with a limit here, once, and not zero
-    // the twenty-two-word form may carry none (#514), and the rules hold for any it carries
-    if head == U256::from(21 * 32) || (head == U256::from(22 * 32) && !totals.is_none()) {
+    // the longer forms may carry none (#514), and the rules hold for any they carry, as the
+    // policy holds them from the twenty-one-word form on (AK8-09): the form is not named here
+    // again, so a longer one is held without another edit
+    if head == U256::from(21 * 32) || !totals.is_none() {
         if trading.is_none() {
             return Err("this mandate sets totals over its life and no budget period: each budget is for its whole life already, and the policy does not install it; refused".into());
         }
@@ -2196,9 +2227,28 @@ fn replaces_rows(b: &mut Builder<'_>, acct: &EnrolledAccount, id: B256, carry: O
     // last this phone signed under that id. A named record that is not the last signed, with other
     // terms than the last, is said: the hint picked it, and the hint is the laptop's
     let last = mine.len().saturating_sub(1);
+    // the bold row that makes the baseline uncertain, named by the last row (AK8-03, #586)
+    let mut uncertain: Option<&str> = None;
     let at = match carry {
         Some(c) => match mine.iter().rposition(|r| r.epoch == Some(c.epoch)) {
             Some(i) => {
+                // A record is of a signature, not of an inclusion: a mandate signed for that
+                // installation and never installed leaves one too. Where this phone signed
+                // more than one set of terms for the installation named, the chain holds one
+                // of them at most and this phone cannot tell which: said, and the owner taps
+                // twice, whatever the comparison with the last of them shows (AK8-03)
+                let differing = mine.iter().filter(|r| r.epoch == Some(c.epoch) && r.permission_data != mine[i].permission_data).count();
+                if differing != 0 {
+                    uncertain = Some("Signed more than once");
+                    b.bold(
+                        s,
+                        "Signed more than once",
+                        format!(
+                            "this phone signed {} mandate(s) with other terms for installation {}, and the chain holds one of them at most, which this phone cannot tell; compared with the last signed, and the one installed may have allowed less",
+                            differing, c.epoch
+                        ),
+                    );
+                }
                 if i != last && mine[i].permission_data != mine[last].permission_data {
                     b.bold(
                         s,
@@ -2209,6 +2259,9 @@ fn replaces_rows(b: &mut Builder<'_>, acct: &EnrolledAccount, id: B256, carry: O
                 i
             }
             None => {
+                // the named installation is not on record: the last signed is compared, and it may
+                // not be the one installed, as where this phone signed more than once (#586)
+                uncertain = Some("Installation differs");
                 let recorded = mine[last].epoch.map_or("an installation the laptop gave no number for".to_string(), |e| format!("installation {e}"));
                 b.bold(
                     s,
@@ -2218,10 +2271,26 @@ fn replaces_rows(b: &mut Builder<'_>, acct: &EnrolledAccount, id: B256, carry: O
                 last
             }
         },
-        None => last,
+        None => {
+            // no installation named: the last signed is compared, and where this phone signed
+            // other terms under the id too, the chain holds one of them at most (AK8-03)
+            let differing = mine.iter().filter(|r| r.permission_data != mine[last].permission_data).count();
+            if differing != 0 {
+                uncertain = Some("Signed more than once");
+                b.bold(
+                    s,
+                    "Signed more than once",
+                    format!(
+                        "this phone signed {} mandate(s) with other terms under that permission id, for this installation or earlier ones, and the chain holds one of them at most, which this phone cannot tell; compared with the last signed, and the one installed may have allowed less",
+                        differing
+                    ),
+                );
+            }
+            last
+        }
     };
     match installed_from(b, acct, &mine[at].permission_data) {
-        Ok(old) => compare_installed(b, s, &old, new),
+        Ok(old) => compare_installed(b, s, &old, new, uncertain),
         Err(why) => b.bold(
             s,
             "Not compared",
@@ -2271,7 +2340,7 @@ fn installed_from(b: &Builder<'_>, acct: &EnrolledAccount, vdata: &[u8]) -> Resu
 /// where the new mandate lets the agent do more, plain where less; the
 /// unchanged terms are counted. The order is the review's own, so that a row
 /// here is found above.
-fn compare_installed(b: &mut Builder<'_>, s: usize, old: &Installed, new: &Installed) {
+fn compare_installed(b: &mut Builder<'_>, s: usize, old: &Installed, new: &Installed, uncertain: Option<&str>) {
     let native = b.facts.native_symbol().to_string();
     let mut unchanged: u32 = 0;
     let mut loosened: u32 = 0;
@@ -2402,7 +2471,8 @@ fn compare_installed(b: &mut Builder<'_>, s: usize, old: &Installed, new: &Insta
     }
     // the payees: every list, keyed by the token or by an id's asset address; one added, or a list
     // dropped. A transfer or an x402 payment of a token without a list is refused above, so what a
-    // dropped list frees is the spender of an allowance, where `approve` is on the allow-list; an
+    // dropped list frees is the spender of an allowance, where `approve` or `increaseAllowance` is on
+    // the allow-list; an
     // id's list binds its transfers, and dropped it frees them
     let mut same = true;
     let mut keys: Vec<Address> = Vec::new();
@@ -2441,7 +2511,7 @@ fn compare_installed(b: &mut Builder<'_>, s: usize, old: &Installed, new: &Insta
                 // an id's transfer without a list is refused above too; what remains on its contract is free of the list
                 let (path_remains, what) = match id_of {
                     Some((contract, _)) => (n.allow.iter().any(|(t, _)| *t == contract), "a call on its contract remains and is no longer held to the list"),
-                    None => (n.allow.iter().any(|(t, sel)| *t == k && sel.0 == SELECTOR_ERC20_APPROVE), "the spender of its allowance is no longer held to the list"),
+                    None => (n.allow.iter().any(|(t, sel)| *t == k && (sel.0 == SELECTOR_ERC20_APPROVE || sel.0 == SELECTOR_ERC20_INCREASE_ALLOWANCE)), "the spender of its allowance is no longer held to the list"),
                 };
                 if path_remains {
                     b.bold(s, "Payee list dropped", format!("{name}: {what}"));
@@ -2467,12 +2537,15 @@ fn compare_installed(b: &mut Builder<'_>, s: usize, old: &Installed, new: &Insta
                 // the first clause of each: the rest of `period_text` is the same for both
                 let clause = |p: u32| period_text(p).split(". ").next().unwrap_or_default().to_string();
                 let text = format!("from {} to {}", clause(*op), clause(*np));
+                // the policy carries a count only under the same period, a count being of a
+                // window: across a change the budgets start from zero, the full new one at hand
+                // at once, whatever the ended installation spent in its window (AK8-04)
                 if np < op {
-                    b.bold(s, "Budget period shortened", format!("{text}: the budgets renew more often"));
-                    loosened = loosened.saturating_add(1);
+                    b.bold(s, "Budget period shortened", format!("{text}: the budgets renew more often, and start full: what the ended installation spent is not carried across a change of period"));
                 } else {
-                    b.row(s, "Budget period lengthened", text);
+                    b.bold(s, "Budget period lengthened", format!("{text}: the budgets start full: what the ended installation spent is not carried across a change of period"));
                 }
+                loosened = loosened.saturating_add(1);
             } else {
                 unchanged = unchanged.saturating_add(1);
             }
@@ -2503,7 +2576,7 @@ fn compare_installed(b: &mut Builder<'_>, s: usize, old: &Installed, new: &Insta
             }
         }
         (None, Some((np, nv))) => {
-            b.bold(s, "Budget period set", format!("the budgets renew {}, where they were for the mandate's whole life", period_text(*np)));
+            b.bold(s, "Budget period set", format!("the budgets renew {}, where they were for the mandate's whole life, and start full: what the ended installation spent is not carried across a change of period", period_text(*np)));
             loosened = loosened.saturating_add(1);
             if !nv.is_empty() {
                 b.bold(s, "Venues added", format!("{} venue(s), where the mandate it replaces traded nowhere", nv.len()));
@@ -2511,7 +2584,8 @@ fn compare_installed(b: &mut Builder<'_>, s: usize, old: &Installed, new: &Insta
             }
         }
         (Some((_, ov)), None) => {
-            b.row(s, "Budget period removed", "each budget is for the mandate's whole life now");
+            b.bold(s, "Budget period removed", "each budget is for the mandate's whole life now, and starts full: what the ended installation spent is not carried across a change of period");
+            loosened = loosened.saturating_add(1);
             if !ov.is_empty() {
                 b.row(s, "Venues removed", "the new mandate trades nowhere");
             }
@@ -2567,17 +2641,24 @@ fn compare_installed(b: &mut Builder<'_>, s: usize, old: &Installed, new: &Insta
         unchanged = unchanged.saturating_add(1);
     }
     // the native face: with it the token's charges count against the native limits too, one budget
-    // for both; without it each limit holds its own, which is more
+    // for both; without it each limit holds its own, which is more. And the policy carries the
+    // native count across installations only under the same face (`PolicyInstall._carryOver`),
+    // so a face set, removed or changed starts the native budget full, whatever the ended
+    // installation spent: each of the three is a refill, bold and counted (AK8-04)
+    const AFRESH: &str = "the native budget starts full: what the ended installation spent in the native coin is not carried across a change of face";
     match (o.native_face, n.native_face) {
         (a, c) if a == c => unchanged = unchanged.saturating_add(1),
         (None, None) => unreachable!("equal, handled above"),
-        (None, Some((face, _))) => b.row(s, "Native face set", format!("{}: its charges count against the native limits too, one budget for both", b.name(face))),
+        (None, Some((face, _))) => {
+            b.bold(s, "Native face set", format!("{}: its charges count against the native limits too, one budget for both; {AFRESH}", b.name(face)));
+            loosened = loosened.saturating_add(1);
+        }
         (Some((face, _)), None) => {
-            b.bold(s, "Native face removed", format!("{}: its charges no longer count against the native limits; each limit holds its own", b.name(face)));
+            b.bold(s, "Native face removed", format!("{}: its charges no longer count against the native limits; each limit holds its own; {AFRESH}", b.name(face)));
             loosened = loosened.saturating_add(1);
         }
         (Some((of, _)), Some((nf, _))) => {
-            b.bold(s, "Native face changed", format!("from {} to {}", b.name(of), b.name(nf)));
+            b.bold(s, "Native face changed", format!("from {} to {}; {AFRESH}", b.name(of), b.name(nf)));
             loosened = loosened.saturating_add(1);
         }
     }
@@ -2672,7 +2753,16 @@ fn compare_installed(b: &mut Builder<'_>, s: usize, old: &Installed, new: &Insta
     if same {
         unchanged = unchanged.saturating_add(1);
     }
-    if loosened == 0 {
+    if let (0, Some(why)) = (loosened, uncertain) {
+        // the baseline is one of several this phone signed for the installation, or not the
+        // installation named (AK8-03, #586): the summary says against which, and not that nothing
+        // loosens
+        b.row(
+            s,
+            "Nothing loosens against the last signed",
+            format!("the agent may do no more than under the last mandate this phone signed under that id, which may not be the one installed (\"{why}\", above); {unchanged} term(s) unchanged"),
+        );
+    } else if loosened == 0 {
         b.row(s, "Nothing loosens", format!("the agent may do no more than under the mandate this one replaces; {unchanged} term(s) unchanged"));
     } else {
         b.row(s, "Unchanged", format!("{unchanged} term(s); the rows in bold above let the agent do more than before"));
@@ -3432,11 +3522,7 @@ fn external_call(
         }
         let who = Address::from_slice(&data[16..36]);
         let raw = U256::from_be_slice(&data[36..68]);
-        let amount = match (raw == U256::MAX, b.facts.tokens.get(&target)) {
-            (true, Some(t)) => format!("unlimited {}", t.symbol),
-            (true, None) => "unlimited".to_string(),
-            (false, _) => b.token_amount(target, raw),
-        };
+        let amount = b.allowance_amount(target, raw);
         if selector == SELECTOR_ERC20_TRANSFER {
             // tokens are payments too: plain only to a contract the build knows
             if b.facts.names.contains_key(&who) {
@@ -3499,12 +3585,28 @@ fn external_call(
             return Ok(());
         }
     }
+    // A direct `increaseAllowance` or `permit` gives a spender an allowance as `approve` does, and
+    // is named as that (#589). What is signed does not change: this version holds no such
+    // allowance to a mandate, so it is refused as a call it does not decode is, and expert mode
+    // shows it in bold with a warning.
+    let named = allowance_named(b, target, selector, data, acct.account);
     if !acct.expert_mode {
-        return Err(format!(
-            "a call to {} with function 0x{} this version cannot decode; from the root key it can move everything the account holds (expert mode is off)",
-            target.to_checksum(None),
-            hex(&selector)
-        ));
+        return Err(match named {
+            Some((call, gives)) => format!(
+                "a call to {} is {call}: {gives}. This version signs an allowance given by `approve` only; refused (expert mode is off)",
+                target.to_checksum(None)
+            ),
+            None => format!(
+                "a call to {} with function 0x{} this version cannot decode; from the root key it can move everything the account holds (expert mode is off)",
+                target.to_checksum(None),
+                hex(&selector)
+            ),
+        });
+    }
+    if let Some((call, gives)) = named {
+        b.bold(s, call, gives);
+        b.warnings.push(format!("an {call}, which this version holds to no mandate, allowed by expert mode"));
+        return Ok(());
     }
     b.bold(
         s,
@@ -3513,6 +3615,25 @@ fn external_call(
     );
     b.warnings.push("an unknown external call, allowed by expert mode".into());
     Ok(())
+}
+
+/// A direct `increaseAllowance(spender, added)` or EIP-2612 `permit(holder, spender, value,
+/// deadline, v, r, s)` on `token`, in its canonical encoding: the row's name and what the call
+/// gives (#589). Any other call, and either of the two in another shape, is `None`.
+fn allowance_named(b: &Builder<'_>, token: Address, selector: [u8; 4], data: &[u8], account: Address) -> Option<(&'static str, String)> {
+    let address = |word: &[u8]| (word[..12] == [0u8; 12]).then(|| Address::from_slice(&word[12..]));
+    if selector == SELECTOR_ERC20_INCREASE_ALLOWANCE && data.len() == 68 {
+        let who = address(&data[4..36])?;
+        let added = b.allowance_amount(token, U256::from_be_slice(&data[36..68]));
+        return Some(("ERC-20 increaseAllowance", format!("{} may spend {added} more of this token than it may now", b.name(who))));
+    }
+    if selector == SELECTOR_ERC20_PERMIT && data.len() == 228 {
+        let (holder, who) = (address(&data[4..36])?, address(&data[36..68])?);
+        let amount = b.allowance_amount(token, U256::from_be_slice(&data[68..100]));
+        let whose = if holder == account { "this account".to_string() } else { format!("{}, not by this account", b.name(holder)) };
+        return Some(("ERC-20 permit", format!("{} may spend {amount} of this token held by {whose}: the holder's signed word, sent here", b.name(who))));
+    }
+    None
 }
 
 /// `setGuardian(id, guardian)` and `pause(account, id, module, paused)` of a
@@ -3583,6 +3704,13 @@ fn guardian_call(
 
 /// The shortest and the longest delay `TimelockedP256RecoveryValidator` takes, in seconds.
 pub const RECOVERY_DELAYS: std::ops::RangeInclusive<u64> = 600..=2_592_000;
+
+/// One day. A recovery key's delay under it is too little time for an owner
+/// to see a start that is not theirs and to stop it: this review says so in a
+/// row of its own, and the CLI refuses to install one outside the test
+/// networks (AK8-17 of the eighth audit). The contract's own least stays ten
+/// minutes, which a test needs.
+pub const SHORT_RECOVERY_DELAY: u64 = 86_400;
 
 /// The delay behind the key in that validator's install data: one word, within its bounds.
 fn recovery_delay(word: &[u8]) -> Option<u64> {

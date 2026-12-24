@@ -39,15 +39,25 @@ RUNTIME = {
     "policyRecords": "PolicyRecords.sol/PolicyRecords",
     "demoCounter": "DemoCounter.sol/DemoCounter",
 }
-# runtime code has no constructor run: an immutable is written in by hand.
+# runtime code has no constructor run: an immutable is written in by hand, the
+# address of another contract of the fixture (its key) or a number.
 # AgentPolicy's immutables are the SafeNonceAssert it is deployed with and its three parts.
+# The recovery validator with a delay holds its least delay (#588): the local chain's
+# instance is one for rehearsals, ten minutes, as each test network's is.
 IMMUTABLES = {
     "agentPolicy": {
         "NONCE_ASSERT": "safeNonceAssert",
         "INSTALL": "policyInstall",
         "VIEWS": "policyViews",
         "RECORDS": "policyRecords",
-    }
+    },
+    "timelockedP256RecoveryValidator": {"MIN_DELAY": 600},
+}
+# chain-code.json, top level: the runtime code of a contract with other immutables, which a
+# test puts in the place of the fixture's own. The validator as a chain that may hold value
+# has it: no delay under one day.
+VARIANTS = {
+    "timelockedP256RecoveryValidatorOfOneDayCode": ("timelockedP256RecoveryValidator", {"MIN_DELAY": 86400}),
 }
 # creation code, by file and key
 CREATION = {
@@ -99,20 +109,22 @@ def artifact(name, out=OUT):
     return json.loads(path.read_text())
 
 
-def runtime(key, contracts):
+def runtime(key, contracts, values=None):
     built = artifact(RUNTIME[key])["deployedBytecode"]
     code = built["object"].removeprefix("0x")
     refs = built.get("immutableReferences") or {}
-    if refs and key not in IMMUTABLES:
+    values = values or IMMUTABLES.get(key)
+    if refs and values is None:
         sys.exit(f"{key} has an immutable and this script does not know its value")
-    if key in IMMUTABLES:
+    if values is not None:
         # each immutable by its name: the build's syntax tree names the ids
         # that `immutableReferences` is keyed by
         names = immutable_names(RUNTIME[key])
-        if sorted(names.get(ref_id, "?") for ref_id in refs) != sorted(IMMUTABLES[key]):
-            sys.exit(f"{key}: immutables {sorted(IMMUTABLES[key])} expected, the build has {sorted(names.get(r, r) for r in refs)}")
+        if sorted(names.get(ref_id, "?") for ref_id in refs) != sorted(values):
+            sys.exit(f"{key}: immutables {sorted(values)} expected, the build has {sorted(names.get(r, r) for r in refs)}")
         for ref_id, places in refs.items():
-            word = contracts[IMMUTABLES[key][names[ref_id]]]["address"].removeprefix("0x").lower().rjust(64, "0")
+            value = values[names[ref_id]]
+            word = f"{value:064x}" if isinstance(value, int) else contracts[value]["address"].removeprefix("0x").lower().rjust(64, "0")
             for ref in places:
                 start, length = ref["start"] * 2, ref["length"] * 2
                 if length != 64:
@@ -158,6 +170,11 @@ def main():
                 if fixture["contracts"][key]["code"].lower() != now.lower():
                     behind.append(f"{file}: contracts.{key}.code")
                     fixture["contracts"][key]["code"] = now
+            for key, (of, values) in VARIANTS.items():
+                now = runtime(of, fixture["contracts"], values)
+                if fixture.get(key, "").lower() != now.lower():
+                    behind.append(f"{file}: {key}")
+                    fixture[key] = now
         for key, name in CREATION[file].items():
             now = artifact(name)["bytecode"]["object"]
             # a key the fixture does not have yet is behind like any other

@@ -145,9 +145,27 @@ payee, the instance refuses it with `InvalidConfig`, where the instance it
 replaced installs it [V `eth_call` of `onInstall` from the account, to both
 instances, after each chain's transactions].
 
-**The instances lack nothing the source has.** At this record master's
-contracts are the deployed commit's [V `scripts/source-record.sh
-fd7833891db5a21163feeb7060dca434ccfb4d82` on 2026-12-22: no contract's bytecode differs].
+**The instances lack two fixes the source has,** until the redeploy that
+carries them.
+
+- `PolicyRecords` on master returns the native part of a reclaimed x402
+  payment in the mandate's native face (AK8-11 of the eighth audit,
+  [#566](https://github.com/postcryptum-research/agent-keys/issues/566));
+  the instances return the token's part alone, so there a payment
+  registered and reclaimed stays charged to the native budget. It bears on
+  Arc testnet alone, the one chain with a native face.
+- `P256Validator`, `P256RecoveryValidator` and `P256Signer` on master
+  refuse the curve's point with x = 0 at install
+  ([#577](https://github.com/postcryptum-research/agent-keys/issues/577));
+  the instances store such a key and then read it as none. A key made in a
+  chip is such a point with a chance of about 2^-255 [I].
+
+Of the deployed contracts no other builds otherwise [V
+`scripts/source-record.sh fd7833891db5a21163feeb7060dca434ccfb4d82` on
+2026-12-24: those four differ, `TimelockedP256RecoveryValidator` is new and
+on no network yet, every other contract is identical]. At the record of
+2026-12-22 master's contracts were the deployed commit's [V the same
+command on 2026-12-22: no contract's bytecode differed].
 Against the commit of the instance before, `AgentPolicy` and `PolicyInstall`
 build otherwise, and `PolicyViews` and `PolicyRecords` are new [V
 `scripts/source-record.sh a6315cf4c74c4d297c589c1c4ceb3a4ce9e37495` on
@@ -236,6 +254,17 @@ missing from this page.
   deploys first, each by CREATE2 of its own (the instances before that of
   2026-12-22 took the `SafeNonceAssert` address alone) [V
   `contracts/script/Deploy.s.sol`].
+- **The recovery validator with a delay has two addresses.**
+  `TimelockedP256RecoveryValidator` takes one constructor argument, which
+  fixes its least delay: ten minutes on a test network, where a recovery is
+  rehearsed, and one day on every other chain. The test networks therefore
+  share one address and every other chain shares another, so an address
+  says which least delay its instance holds. A file records that delay
+  beside the address, in seconds, as the instance answered it when the
+  script ran (`timelockedP256RecoveryValidatorMinDelay`)
+  ([#588](https://github.com/postcryptum-research/agent-keys/issues/588)) [V
+  `test_theLeastRecoveryDelayIsTenMinutesOnTheTestNetworksOnly`,
+  `test_theRecordedLeastRecoveryDelayIsTheScripts`].
 - **The paymaster is the exception.** `WhitelistPaymaster` takes its owner as
   a constructor argument, so each sponsor's instance has its own address.
   The current instance's owner, and so the sponsor, is the wallet that

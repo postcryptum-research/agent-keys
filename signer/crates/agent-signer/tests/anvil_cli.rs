@@ -1046,6 +1046,25 @@ fn without_a_base_fee_or_tips_the_cli_pays_the_nodes_price() {
     let data = hex::decode(event["data"].as_str().unwrap().trim_start_matches("0x")).unwrap();
     let (cost, used) = (U256::from_be_slice(&data[64..96]), U256::from_be_slice(&data[96..128]));
     assert!(cost >= U256::from(price) * used, "the operation paid {cost} for {used} gas, under the node's {price} wei a gas");
+
+    // The ceiling `permission add` proposes where the config states none (AK8-12): from the
+    // same fees, so never under the node's price. From alloy's estimate alone it was ten times
+    // 1 wei here, a mandate whose every operation the chain would leave unmined
+    let account = chain.ok(&["account", "init-data", "--agent", &cfg]).lines().find_map(|l| l.strip_prefix("account:").map(|a| a.trim().to_string())).unwrap();
+    let proposed = chain.config("proposed.json", &Cfg { permission: "0x67617334", account: Some(account), ..base_cfg(&owner, &agent, &chain.addr("demoCounter"), far_future(&chain)) });
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&proposed).unwrap()).unwrap();
+    v["policy"].as_object_mut().unwrap().remove("maxFeePerGas");
+    std::fs::write(&proposed, v.to_string()).unwrap();
+    quiet();
+    let added = chain.ok(&["permission", "add", "--agent", &proposed]);
+    let line = added.lines().find(|l| l.starts_with("gas ceiling:")).unwrap_or_else(|| panic!("no gas ceiling line:\n{added}"));
+    let ceiling: u128 = line.split_whitespace().nth(2).unwrap().parse().unwrap();
+    assert!(ceiling >= price, "a ceiling of {ceiling} wei under the node's {price}: {line}");
+    assert_eq!(ceiling, price * 10, "ten times the node's price, where the estimate is under it: {line}");
+    // and the agent's operation under that mandate is priced within it and mined
+    quiet();
+    let ran = tx(&chain.ok(&["demo", "--agent", &proposed]), "included: tx ");
+    assert!(wei(&chain.rpc("eth_getTransactionReceipt", json!([ran]))["effectiveGasPrice"]) >= price);
 }
 
 /// The recovery drill of docs/RESILIENCE.md: the owner key is lost.
@@ -1222,6 +1241,132 @@ fn cli_in(chain: &Chain, env: &str, args: &[&str]) -> (Option<i32>, String) {
     }
     let out = cmd.args(args).args(["--env-file", file.to_str().unwrap()]).output().unwrap();
     (out.status.code(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+}
+
+/// AK8-17 and #588: the least delay of a recovery key is the chain's recovery
+/// validator's own, fixed when that instance was deployed: one day where an
+/// account may hold value, ten minutes on a test network's instance. `owner
+/// add-recovery` and `owner replace-recovery` ask the instance for it and
+/// refuse a second less before anything is sent, naming the least the chain
+/// holds. Three chains: the local test chain with the instance of ten
+/// minutes, which are taken; the local test chain with the instance of one
+/// day, where a short delay is refused: the instance decides, not the
+/// chain's id; and a chain that is no test network with the instance of ten
+/// minutes, one deployed otherwise than this project deploys: there the CLI
+/// holds one day itself, as it did before the contract did (AK8-17).
+/// The chain that is not a test network has Ethereum's id: given an OP-stack
+/// chain's id (Base's 8453), anvil 1.10.0 starts as that network, without
+/// Osaka and with two system transactions in every block, which the
+/// validation traces refuse (`write_validation_traces`).
+#[test]
+fn a_recovery_delay_under_one_day_is_for_test_networks() {
+    for (id, of_one_day) in [(31337u64, false), (31337, true), (1, false)] {
+        let id_arg = id.to_string();
+        // a name for each chain, so that the traces of one do not replace the other's
+        let chain = chain_or_skip!(&format!("short-delay-{id}-{}", if of_one_day { "day" } else { "rehearsal" }), &["--chain-id", &id_arg]);
+        // the harness's contracts recorded for the chain that answers
+        let path = chain.dir.join("deployments.json");
+        let mut dep: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        dep["chainId"] = json!(id);
+        std::fs::write(&path, dep.to_string()).unwrap();
+        let module = chain.addr("timelockedP256RecoveryValidator");
+        if of_one_day {
+            // the instance as it is deployed where nothing is rehearsed: the same code, its least delay one day
+            chain.rpc("anvil_setCode", json!([module, chain.code["timelockedP256RecoveryValidatorOfOneDayCode"]]));
+        }
+        let instance_least = if of_one_day { DAY } else { 600 };
+        assert_eq!(U256::from_be_slice(&chain.call(&module, alloy::primitives::keccak256("MIN_DELAY()")[..4].to_vec())), U256::from(instance_least));
+        // what the CLI holds: the instance's least, and one day where the chain is no test network
+        let least = if id == 31337 { instance_least } else { DAY };
+        let short_refused = least == DAY;
+        let (owner, agent, recovery, other) = (key(1), key(2), key(4), key(5));
+        let counter = chain.addr("demoCounter");
+        let until = far_future(&chain);
+        let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+        let base = |r: &Key, name: &str| {
+            chain.config(name, &Cfg { owner: &owner, recovery: Some(r), account: Some(account.clone()), ..base_cfg(&owner, &agent, &counter, until) })
+        };
+        let at_once = base(&recovery, "at-once.json");
+        let installed = |config: &str| chain.ok(&["owner", "status", "--agent", config]).contains(&format!("recovery:       {module} (installed = true"));
+        let refusal = if id == 31337 {
+            "the least is 86400 (1 day); this chain's recovery validator takes no shorter one"
+        } else {
+            "the least is 86400 (1 day); a shorter delay is taken on a test network only"
+        };
+
+        if short_refused {
+            for (seconds, span) in [(600, "10 minutes"), (DAY - 1, "86399 seconds")] {
+                let short = with_delay(&chain, &at_once, "short.json", json!(seconds));
+                let before = chain.rpc("eth_blockNumber", json!([]));
+                let refused = chain.fails(&["owner", "add-recovery", "--agent", &short]);
+                assert!(refused.contains(&format!("`recoveryDelay` is {seconds} ({span})")) && refused.contains(refusal), "{refused}");
+                assert!(refused.contains(&format!("On chain {id}")), "{refused}");
+                assert_eq!(chain.rpc("eth_blockNumber", json!([])), before, "something was sent");
+                assert!(!installed(&short));
+            }
+        }
+        // the first delay installed: the least that is taken here
+        let first = with_delay(&chain, &at_once, "first.json", json!(least));
+        let said = chain.ok(&["owner", "add-recovery", "--agent", &first]);
+        assert!(said.contains(if short_refused { "recovery delay: 1 day" } else { "recovery delay: 10 minutes" }), "{said}");
+        assert!(installed(&first));
+
+        // a replacement is an install too
+        let next = with_delay(&chain, &base(&other, "other.json"), "next.json", json!(3_600));
+        if short_refused {
+            let before = chain.rpc("eth_blockNumber", json!([]));
+            let refused = chain.fails(&["owner", "replace-recovery", "--agent", &next]);
+            assert!(refused.contains("`recoveryDelay` is 3600 (1 hour)") && refused.contains(refusal), "{refused}");
+            assert_eq!(chain.rpc("eth_blockNumber", json!([])), before, "something was sent");
+            let status = chain.ok(&["owner", "status", "--agent", &first]);
+            assert!(status.contains("recovery delay: 1 day") && status.contains(&format!("recovery key:   fingerprint {}", fingerprint_of(&recovery))), "{status}");
+        } else {
+            let said = chain.ok(&["owner", "replace-recovery", "--agent", &next]);
+            assert!(said.contains("recovery delay: 1 hour"), "{said}");
+        }
+    }
+}
+
+/// #584, after AK8-17: a recovery delay under one day that is on the account
+/// already. The CLI installs none where the chain is no test network, so ten
+/// minutes are installed on the local test chain, where `health` takes them
+/// as a test's delay, and the chain is then given Ethereum's id: `health`
+/// reads the same account as one that may hold value, and the line needs the
+/// owner. One second under a day is short and a day is not.
+#[test]
+fn health_names_a_short_recovery_delay_where_the_chain_is_no_test_network() {
+    let chain = chain_or_skip!("health-short-delay");
+    let (owner, agent, recovery) = (key(1), key(2), key(4));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    let at_once = chain.config("at-once.json", &Cfg { recovery: Some(&recovery), account: Some(account), ..base_cfg(&owner, &agent, &counter, until) });
+    // the chain answers `id`, and the deployments file names it
+    let answer = |id: u64| {
+        chain.rpc("anvil_setChainId", json!([id]));
+        let path = chain.dir.join("deployments.json");
+        let mut dep: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        dep["chainId"] = json!(id);
+        std::fs::write(&path, dep.to_string()).unwrap();
+    };
+    let short = |span: &str| format!("ALARM   recovery   the delay is {span}: little time to see a recovery that is not yours, and to stop it");
+    let step = "`owner replace-recovery` with a `recoveryDelay` of 86400 or more";
+
+    for (seconds, span, is_short) in [(600, "10 minutes", true), (DAY - 1, "86399 seconds", true), (DAY, "1 day", false)] {
+        let cfg = with_delay(&chain, &at_once, "delay.json", json!(seconds));
+        chain.ok(&["owner", if seconds == 600 { "add-recovery" } else { "replace-recovery" }, "--agent", &cfg]);
+        // on a test network the delay is a test's, whatever it is
+        let (code, said) = health(&chain, &cfg, &owner, &recovery);
+        assert_eq!(code, Some(0), "{said}");
+        assert!(said.contains(&format!("ok      recovery   no recovery on record; one waits {span}")) && !said.contains("little time"), "{said}");
+
+        answer(1);
+        let (code, said) = health(&chain, &cfg, &owner, &recovery);
+        assert_eq!(code, Some(if is_short { 2 } else { 0 }), "{said}");
+        assert_eq!(said.contains(&short(span)) && said.contains(step), is_short, "{said}");
+        assert_eq!(said.contains("little time"), is_short, "{said}");
+        answer(31337);
+    }
 }
 
 /// #557: a recovery key with a delay of three days. The config has to say the
@@ -1483,6 +1628,138 @@ fn health_reads_the_chain_and_opens_no_key() {
     let (code, said) = run(&locked, &[]);
     assert_eq!(code, Some(2), "{said}");
     assert!(said.contains("ALARM   mandate    ended at"), "{said}");
+}
+
+/// `agent-signer health` with no fingerprint: its exit code and what it says.
+fn health_of(chain: &Chain, config: &str) -> (Option<i32>, String) {
+    let out = chain.cli(&["health", "--agent", config]);
+    (out.status.code(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+}
+
+/// `health` says "ok" of a mandate only where it read all of it (AK8-05 of
+/// the eighth audit, #566). Each of these read "ok mandate" with exit code 0:
+/// an entry the chain holds and the config does not name, a permission whose
+/// install cannot be read, a permission of a signer alone, a policy Kernel
+/// passes over, a policy the deployments file does not name, and a view the
+/// RPC did not answer for. (A paused module: `safe_guarded`.)
+#[test]
+fn health_says_ok_of_no_mandate_it_did_not_read_whole() {
+    use owner_core::kernel;
+    let chain = chain_or_skip!("health-whole");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    const OTHER: &str = "0x12345678";
+    let two = |account: Option<String>| Cfg {
+        allow: vec![(counter.clone(), INCREMENT), (counter.clone(), OTHER)],
+        account,
+        ..base_cfg(&owner, &agent, &counter, until)
+    };
+    let account = chain.deploy(&chain.config("agent.json", &two(None)));
+    let whole = chain.config("whole.json", &two(Some(account.clone())));
+    let ok = "ok      mandate    installed, with the agent key and the terms the config says, and no entry beyond them";
+    let (code, said) = health_of(&chain, &whole);
+    assert_eq!(code, Some(0), "{said}");
+    assert!(said.contains(ok), "{said}");
+
+    // an entry the chain holds and the config does not name: every entry the config names is
+    // there, and the one it lacks is found in the transaction that installed the permission
+    let one = |id: &'static str| Cfg { permission: id, account: Some(account.clone()), ..base_cfg(&owner, &agent, &counter, until) };
+    let fewer = chain.config("fewer.json", &one("0x74657331"));
+    let (code, said) = health_of(&chain, &fewer);
+    assert_eq!(code, Some(2), "{said}");
+    assert!(said.contains("ALARM   mandate    1 entr(ies) of its install"), "{said}");
+    assert!(said.contains(&format!("{OTHER}  — on chain, NOT in the config")) && !said.contains(ok), "{said}");
+
+    // The same mandate as `one` says it, as this CLI would install it: the policy's entry, then the signer's
+    let addr = |name: &str| -> Address { chain.addr(name).parse().unwrap() };
+    let agent_key =
+        hw_signer::PublicKey { x: hex::decode(&agent.x[2..]).unwrap().try_into().unwrap(), y: hex::decode(&agent.y[2..]).unwrap().try_into().unwrap() };
+    let params = kernel::PolicyParams {
+        targets: vec![addr("demoCounter")],
+        selectors: vec![INCREMENT.parse().unwrap()],
+        max_value_per_op: 1000,
+        budget: 1_000_000_000_000_000_000,
+        valid_until: until,
+        tokens: vec![],
+        valid_after: 0,
+        payees: vec![],
+    };
+    let gas = kernel::Gas { max_fee_per_gas: 100_000_000_000, paymasters: vec![] };
+    let (policy, signer) = (addr("agentPolicy"), addr("p256Signer"));
+    let totals = kernel::Totals::default();
+    let data = kernel::permission_data_gassed(policy, &params, &kernel::Trading::default(), &[], None, None, &totals, Some(&gas), signer, &agent_key);
+    let entries = <Vec<Bytes> as SolValue>::abi_decode(&data).unwrap();
+    // installed by the account itself, as Kernel lets it
+    chain.rpc("anvil_impersonateAccount", json!([account]));
+    let install = |id: &str, entries: Vec<Bytes>| {
+        let perm = kernel::PermissionId::from_slice(&hex::decode(&id[2..]).unwrap());
+        let nonce = U256::from_be_slice(&chain.call(&account, alloy::primitives::keccak256("currentNonce()")[..4].to_vec())).to::<u32>();
+        chain.send_from(&account, Some(&account), kernel::install_permission_calldata(perm, entries.abi_encode().into(), nonce).to_vec());
+    };
+
+    // Installed whole, every term the config's, by a transaction that is no operation of the
+    // account: its entries cannot be listed, so that it holds no more is not known. The check
+    // was not made (1), and nothing says "ok"
+    install("0x77686f6c", entries.clone());
+    let (code, said) = health_of(&chain, &chain.config("as-built.json", &one("0x77686f6c")));
+    assert_eq!(code, Some(1), "{said}");
+    assert!(said.contains("its entries cannot be read from it") && !said.contains(ok), "{said}");
+
+    // a permission of a signer alone: Kernel takes it, and checks the agent's signature and nothing else
+    install("0x6e6f706f", vec![entries[1].clone()]);
+    let (code, said) = health_of(&chain, &chain.config("no-policy.json", &one("0x6e6f706f")));
+    assert_eq!(code, Some(2), "{said}");
+    assert!(said.contains("policy module   NONE: the permission holds the agent key and no policy") && !said.contains(ok), "{said}");
+
+    // a policy whose entry says to pass over it for user operations: its terms read as the
+    // config's, every one, and Kernel does not ask it
+    let mut skipped = entries[0].to_vec();
+    skipped[1] = 0x01;
+    install("0x736b6970", vec![skipped.into(), entries[1].clone()]);
+    let (code, said) = health_of(&chain, &chain.config("skipped.json", &one("0x736b6970")));
+    assert_eq!(code, Some(2), "{said}");
+    assert!(said.contains("policy flag     0x0001: Kernel passes over this policy"), "{said}");
+    assert_eq!(said.matches("DIFF").count(), 1, "the flag alone differs:\n{said}");
+
+    // a policy the deployments file does not name answers the views as it likes: said, until the
+    // file keeps it as an earlier instance
+    let elsewhere = "0x7000000000000000000000000000000000000008";
+    chain.rpc("anvil_setCode", json!([elsewhere, chain.rpc("eth_getCode", json!([chain.addr("agentPolicy"), "latest"]))]));
+    let with_deployments = |name: &str, change: &dyn Fn(&mut Value)| {
+        let mut dep: Value = serde_json::from_str(&std::fs::read_to_string(chain.dir.join("deployments.json")).unwrap()).unwrap();
+        dep["agentPolicy"] = json!(elsewhere);
+        change(&mut dep);
+        let file = chain.dir.join(format!("deployments-{name}"));
+        std::fs::write(&file, dep.to_string()).unwrap();
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&whole).unwrap()).unwrap();
+        v["deployments"] = json!(file);
+        let to = chain.dir.join(name);
+        std::fs::write(&to, v.to_string()).unwrap();
+        to.to_str().unwrap().to_string()
+    };
+    let (code, said) = health_of(&chain, &with_deployments("unnamed.json", &|_| {}));
+    assert_eq!(code, Some(2), "{said}");
+    assert!(said.contains("not the AgentPolicy the deployments file names") && !said.contains(ok), "{said}");
+    let (code, said) = health_of(&chain, &with_deployments("kept.json", &|dep| dep["agentPolicyV1"] = json!(chain.addr("agentPolicy"))));
+    assert_eq!(code, Some(0), "{said}");
+
+    // a view the RPC does not answer for is a check that was not made (1), never a line left out
+    let (upstream, view) = (chain.url.clone(), hex::encode(&alloy::primitives::keccak256("guardian(address,bytes32)")[..4]));
+    let rpc = http_stub(move |body| {
+        let reply = if body.contains(&view) {
+            let id = serde_json::from_str::<Value>(body).map(|v| v["id"].clone()).unwrap_or(Value::Null);
+            json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32603, "message": "internal error"}}).to_string()
+        } else {
+            http_post(&upstream, body)
+        };
+        Some(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len()))
+    });
+    let (code, said) = cli_in(&chain, &format!("RPC_URL={rpc}\n"), &["health", "--agent", &whole]);
+    assert_eq!(code, Some(1), "{said}");
+    assert!(!said.contains(ok), "{said}");
+    let (code, said) = cli_in(&chain, &format!("RPC_URL={}\n", chain.url), &["health", "--agent", &whole]);
+    assert_eq!(code, Some(0), "{said}");
 }
 
 /// After a redeploy the recovery key moves to the new recovery validator
@@ -2133,6 +2410,23 @@ fn phone_owner_signs_a_root_operation() {
     assert!(err.contains("the phone refused: core") && err.contains("cannot decode"), "{err}");
     assert_eq!(chain.counter(), before);
 
+    // 6-allowance. #589: a direct `increaseAllowance` is refused the same way, and both the
+    //    laptop's word before the QR and the phone's refusal say what the call is
+    let _ = std::fs::remove_file(&qr_file);
+    let sim = phone_simulator(qr_file.clone(), key(7), "sign");
+    let spender = "0x000000000000000000000000000000000000bEEF";
+    let increase = format!("0x39509351{:0>64}{:064x}", &spender[2..], 5);
+    let err = chain.fails(&[
+        "op", "send", "--agent", &cfg_path, "--root", "--target", "0x7000000000000000000000000000000000000007", "--data", &increase,
+        "--listen", "127.0.0.1:0", "--phone-qr-file", qr, "--phone-timeout", "60",
+    ]);
+    sim.join().unwrap();
+    let named = format!("is ERC-20 increaseAllowance: {spender} may spend 5 (raw units, unverified decimals) more of this token than it may now");
+    assert!(err.contains("the phone will REFUSE this operation") && err.contains("the phone refused: core"), "{err}");
+    assert_eq!(err.matches(&named).count(), 2, "{err}");
+    assert!(!err.contains("cannot decode"), "{err}");
+    assert_eq!(chain.counter(), before);
+
     // 6-stall. a host on the network that saw the session's URL opens an answer and sends no
     //     body. It holds its own connection and nothing else: the phone, a moment later, is
     //     served and signs. Before #178 the session waited on that body for all the time it
@@ -2266,10 +2560,12 @@ fn a_rotation_is_compared_with_the_mandate_it_replaces() {
     assert_eq!(recorded(), Some(0), "a new id's first installation");
 
     // a node that no longer serves the install's transaction: not compared here, with the reason, and
-    // the phone, which needs nothing of the laptop, compares all the same
+    // the phone, which needs nothing of the laptop, compares all the same. The rotation itself goes
+    // there on the owner's word alone (AK8-07): the ended mandate's paymasters are in that transaction
     let forgets = node_with(&chain, |request| (request["method"] == "eth_getTransactionByHash").then(|| json!({"result": null})));
-    let (_, phone_says, said) = rotate(Some(&forgets), &wide_path, "0x77696465", &[]);
+    let (_, phone_says, said) = rotate(Some(&forgets), &wide_path, "0x77696465", &["--leave-paymaster-allowances"]);
     assert!(said.contains("could not be read here, so it is not compared above") && said.contains("0x77696465: the RPC has the event"), "{said}");
+    assert!(said.contains("the paymasters of permission 0x77696465 could not be read from its install"), "{said}");
     assert!(phone_says.iter().any(|l| l.contains("Nothing loosens")), "{phone_says:?}");
     assert_eq!(recorded(), Some(1));
 
@@ -7179,12 +7475,30 @@ fn calls_with_rules_under_a_mandate() {
         again.extend(["--nonce".to_string(), nonce]);
         assert!(refused(&again).contains("already used"), "the bundler had taken it");
     }
-    // the bundler's own answer refuses it: not made, and the nonce is free
-    let (_, nonce, said) = through(FakeBundler::Refuses, None);
+    // the bundler's own answer refuses it, and the chain, asked, holds no such operation: not
+    // made, and the nonce is free. The bundler has the signed operation all the same, so the
+    // refusal names the nonce a retry passes (AK8-06)
+    let (hash, nonce, said) = through(FakeBundler::Refuses, None);
     assert!(said.contains("the call was not made") && said.contains("the operation is refused") && !said.contains("may still be included"), "{said}");
+    assert!(said.contains(&format!("the bundler refused operation {hash}, and the chain holds no such operation up to block ")), "{said}");
+    assert!(said.contains(&format!("A retry passes `--nonce {nonce}`")), "{said}");
     let mut again = call(&withdraw(0, acct));
     again.extend(["--nonce".to_string(), nonce]);
     called(&again);
+    // a bundler that delivers the operation and answers that it refused it: its word is held
+    // against the chain, which has the operation. The call is reported made, as it was, and
+    // nothing invites a second one; the nonce it ran under is used
+    let mut args = call(&withdraw(0, acct));
+    args.extend(["--bundler".to_string(), fake_bundler_with(chain.url.clone(), chain.addr("entryPoint"), FakeBundler::IncludesAndRefuses)]);
+    let out = run(&args);
+    let said = String::from_utf8_lossy(&out.stderr).to_string();
+    assert!(out.status.success(), "{said}");
+    assert!(said.contains("delivery:       the bundler refused the operation, and the chain holds it: tx 0x"), "{said}");
+    assert!(!said.contains("was not made") && !said.contains("the operation is refused"), "{said}");
+    let nonce = said.lines().filter_map(|l| l.strip_prefix("nonce:")).last().map(|v| v.trim().to_string()).unwrap_or_else(|| panic!("{said}"));
+    let mut again = call(&withdraw(0, acct));
+    again.extend(["--nonce".to_string(), nonce]);
+    assert!(refused(&again).contains("already used"), "it ran once");
 
     // revoking takes the pool's allowance back with the mandate
     assert!(allowance().is_zero());
@@ -8150,10 +8464,19 @@ enum FakeBundler {
     /// Delivers nothing (#492): estimates what the operation itself asks,
     /// with a placeholder of any length (under a period the policy's part of
     /// the signature names the period), keeps the signed operation in `HELD`
-    /// and reports it included. The test delivers it its own way:
+    /// and reports it included. Hostile in that (AK8-06): the transaction it
+    /// names is on the chain and carries the EntryPoint's event for this very
+    /// operation, success and all, emitted by a contract of the bundler's
+    /// own. The test delivers the operation its own way:
     /// `handleAggregatedOps`, through another contract, or beside other
     /// operations.
     Holds,
+    /// Hostile or inconsistent (AK8-06): delivers the operation, then
+    /// answers that it refused it, by a JSON-RPC error.
+    IncludesAndRefuses,
+    /// Delivers the operation and names, as its transaction, one the chain
+    /// does not have.
+    NamesNoTransaction,
 }
 
 /// What a `FakeBundler::Holds` took and did not deliver, each with its chain's URL.
@@ -8169,6 +8492,8 @@ fn fake_bundler_with(chain_url: String, entry_point: String, mode: FakeBundler) 
     std::thread::spawn(move || {
         let mut receipts: std::collections::HashMap<String, Value> = Default::default();
         let mut refused_once = false;
+        // the holding bundler's contract that copies the EntryPoint's event, once it is deployed
+        let mut copier: Option<Value> = None;
         for stream in listener.incoming() {
             let mut stream = stream.unwrap();
             let mut reader = BufReader::new(stream.try_clone().unwrap());
@@ -8243,6 +8568,7 @@ fn fake_bundler_with(chain_url: String, entry_point: String, mode: FakeBundler) 
                             | FakeBundler::TakesAnd502
                             | FakeBundler::FeeFloorAndDrops
                             | FakeBundler::Refuses
+                            | FakeBundler::IncludesAndRefuses
                     );
                     if !measures && !any_length && sig_len != 64 && sig_len != 65 {
                         Err(format!("estimate expects a 64- or 65-byte placeholder signature, got {sig_len} bytes"))
@@ -8329,9 +8655,36 @@ fn fake_bundler_with(chain_url: String, entry_point: String, mode: FakeBundler) 
                     };
                     let hash = rpc("eth_call", json!([{"to": entry_point, "data": Bytes::from(getUserOpHashCall { op: packed.clone() }.abi_encode()).to_string()}, "latest"]))["result"].clone();
                     if mode == FakeBundler::Holds {
+                        use alloy::sol_types::SolEvent;
+                        let mined = |tx: &Value| loop {
+                            let receipt = rpc("eth_getTransactionReceipt", json!([tx]))["result"].clone();
+                            if !receipt.is_null() {
+                                break receipt;
+                            }
+                            std::thread::sleep(Duration::from_millis(50));
+                        };
+                        // A contract that logs its calldata, four topics and then the data: eleven
+                        // bytes that return the runtime, and the runtime (CALLDATACOPY of what
+                        // follows the topics, the topics loaded, LOG4)
+                        let copier = copier.get_or_insert_with(|| {
+                            let code = "0x601b80600b6000396000f360803603806080600037606035604035602035600035846000a400";
+                            let made = rpc("eth_sendTransaction", json!([{"from": BUNDLER_WALLET, "data": code}]))["result"].clone();
+                            mined(&made)["contractAddress"].clone()
+                        });
+                        // the EntryPoint's event for this operation, as the EntryPoint would have
+                        // emitted it: its hash, sender, no paymaster; its nonce, success, no cost
+                        let mut event = UserOperationEvent::SIGNATURE_HASH.to_vec();
+                        event.extend(hex::decode(hash.as_str().unwrap().trim_start_matches("0x")).unwrap());
+                        event.extend(B256::left_padding_from(packed.sender.as_slice()));
+                        event.extend(B256::ZERO);
+                        event.extend(packed.nonce.to_be_bytes::<32>());
+                        event.extend(U256::from(1u8).to_be_bytes::<32>());
+                        event.extend([0u8; 64]);
+                        let copy = rpc("eth_sendTransaction", json!([{"from": BUNDLER_WALLET, "to": copier, "data": Bytes::from(event).to_string()}]))["result"].clone();
+                        mined(&copy);
                         HELD.lock().unwrap().push((chain_url.clone(), packed));
-                        let nowhere = json!({"transactionHash": B256::ZERO, "blockNumber": "0x0"});
-                        receipts.insert(hash.as_str().unwrap().to_string(), json!({"success": true, "actualGasUsed": "0x0", "receipt": nowhere}));
+                        let named = json!({"transactionHash": copy, "blockNumber": "0x0"});
+                        receipts.insert(hash.as_str().unwrap().to_string(), json!({"success": true, "actualGasUsed": "0x0", "receipt": named}));
                         break 'sent Ok(hash);
                     }
                     let data = handleOpsCall { ops: vec![packed], beneficiary: BUNDLER_WALLET.parse().unwrap() }.abi_encode();
@@ -8358,8 +8711,15 @@ fn fake_bundler_with(chain_url: String, entry_point: String, mode: FakeBundler) 
                                         } else {
                                             format!("0x{}", hex::encode(&data[96..128]))
                                         },
-                                        "receipt": {"transactionHash": tx, "blockNumber": receipt["blockNumber"]},
+                                        "receipt": {
+                                            "transactionHash": if mode == FakeBundler::NamesNoTransaction { json!(B256::ZERO) } else { tx.clone() },
+                                            "blockNumber": receipt["blockNumber"],
+                                        },
                                     }));
+                                    // delivered, and said to be refused
+                                    if mode == FakeBundler::IncludesAndRefuses {
+                                        break 'sent Err("the operation is refused".into());
+                                    }
                                     Ok(hash)
                                 }
                                 _ => Err("handleOps reverted".into()),
@@ -8593,9 +8953,12 @@ fn a_token_paymaster_takes_the_gas_in_its_token() {
 /// not through the policy, so the allowance follows the mandate. It comes
 /// with it, one budget of the token the paymaster bills; `permission
 /// allowance` gives it again; a rotation away and a revoke take it back, the
-/// old mandate's paymasters read from the transaction that installed it, or
-/// from the configs at hand where the node does not serve that. A sponsor,
-/// for which nothing is charged, is left with none.
+/// old mandate's paymasters read from the transaction that installed it.
+/// Where the node does not serve that, both are refused (AK8-07 of the
+/// eighth audit, #566): `--from-block` finds the install in the logs, and
+/// `--leave-paymaster-allowances` is the owner's word to go on with the
+/// configs at hand. A sponsor, for which nothing is charged, is left with
+/// none.
 #[test]
 fn a_paymasters_allowance_comes_and_goes_with_its_mandate() {
     use token_paymaster_291::*;
@@ -8671,18 +9034,230 @@ fn a_paymasters_allowance_comes_and_goes_with_its_mandate() {
     rotate(&named);
     assert_eq!(left(biller), budget);
     let bare = write(json!([]));
+    let through = |node: &str, args: &[&str]| {
+        let out = chain.output_through(node, args);
+        (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+    };
+    // the mandate's installation as the policy holds it: (its last second, the uninstalls of its id so far)
+    let id = B256::right_padding_from(&hex::decode(&first().permission[2..]).unwrap());
+    let installation = || {
+        let c = configsCall::abi_decode_returns(&chain.call(&chain.addr("agentPolicy"), configsCall { account, id }.abi_encode())).unwrap();
+        (c.validUntil, c.epoch)
+    };
+    let standing = installation();
+    assert!(!standing.0.is_zero(), "installed");
+    let revoke = ["permission", "revoke", "--id", first().permission, "--agent", &bare];
+    let rotate_away = ["permission", "rotate", "--agent", &bare, "--old-id", first().permission];
+
+    // AK8-07: the mandate's paymasters are in the transaction that installed it and nowhere else on chain.
+    // Where the node does not serve that transaction, the config at hand names none, and a removal that
+    // went on would leave the biller its allowance, past the mandate. A revocation and a rotation are
+    // both refused there, with the two ways on, and nothing is sent
     let forgets = node_with(&chain, |request| (request["method"] == "eth_getTransactionByHash").then(|| json!({"result": null})));
-    // where the node does not serve the install, the configs at hand are looked at, and the owner is told
-    let out = chain.output_through(&forgets, &["permission", "revoke", "--id", first().permission, "--agent", &bare, "--dry-run"]);
-    let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    assert!(said.contains("could not be read from its install") && said.contains("those the configs at hand name: none"), "{said}");
-    chain.ok(&["permission", "revoke", "--id", first().permission, "--agent", &bare]);
+    for removal in [&revoke[..], &rotate_away[..]] {
+        let (ok, said) = through(&forgets, removal);
+        assert!(!ok && said.contains("and nowhere else on chain") && said.contains("Nothing is sent"), "{said}");
+        assert!(said.contains("--from-block") && said.contains("--leave-paymaster-allowances"), "{said}");
+        assert!(said.contains("name those of their own mandates (none)"), "{said}");
+        assert_eq!((left(biller), installation()), (budget, standing), "the mandate and the allowance stand: {said}");
+    }
+    // the owner's word to go on: the configs at hand are looked at, and what is left standing is said
+    let (ok, said) = through(&forgets, &[&revoke[..], &["--leave-paymaster-allowances", "--dry-run"]].concat());
+    assert!(ok && said.contains("could not be read from its install") && said.contains("those the configs at hand name: none"), "{said}");
+    assert!(said.contains("An allowance to another is left standing (--leave-paymaster-allowances)"), "{said}");
+    // and it changes nothing where the install is read: the biller's allowance is in the batch all the same
+    let whole = chain.ok(&[&revoke[..], &["--dry-run"]].concat());
+    assert_eq!(chain.ok(&[&revoke[..], &["--leave-paymaster-allowances", "--dry-run"]].concat()), whole);
+    let zeroed = hex::encode(approveCall { spender: biller, amount: U256::ZERO }.abi_encode());
+    assert!(whole.contains(&zeroed), "{whole}");
+
+    // a node that serves no earlier state: the install's block is not found from it, the removal is
+    // refused the same way, and `--from-block` finds the install in the policy's logs
+    let recent = node_with(&chain, |request| {
+        (request["method"] == "eth_call" && request["params"][1].as_str().is_some_and(|block| block.starts_with("0x")))
+            .then(|| json!({"error": {"code": -32000, "message": "missing trie node"}}))
+    });
+    let (ok, said) = through(&recent, &[&revoke[..], &["--dry-run"]].concat());
+    assert!(!ok && said.contains("and nowhere else on chain") && said.contains("the RPC did not answer for block"), "{said}");
+    let (ok, said) = through(&recent, &[&revoke[..], &["--from-block", "0", "--dry-run"]].concat());
+    assert!(ok, "{said}");
+    assert_eq!(said, whole, "the batch a node with the chain's earlier state gives");
+    let (ok, said) = through(&recent, &[&rotate_away[..], &["--from-block", "0", "--dry-run"]].concat());
+    assert!(ok && said.contains(&zeroed), "{said}");
+    assert_eq!((left(biller), installation()), (budget, standing));
+
+    chain.ok(&revoke);
     assert_eq!(left(biller), U256::ZERO);
+    assert_eq!(installation(), (alloy::primitives::aliases::U48::ZERO, standing.1 + 1), "uninstalled");
 
     // `permission add` gives it as a rotation does
     let named = write(json!([bills]));
     chain.ok(&["permission", "add", "--agent", &named]);
     assert_eq!(left(biller), budget);
+}
+
+/// AK8-13 of the eighth audit (#566): an account created with its first
+/// mandate holds none of the allowances that mandate comes with. Its
+/// creation cannot give one: in an operation that creates the account an
+/// `approve` would run in validation and write the spender's slot, which
+/// ERC-7562 refuses. So the CLI says which are owed, each with the one
+/// budget `permission allowance` sets, wherever the account is created
+/// (`account init-data`, `account create`, the agent's operation that
+/// creates it), and `health` holds the same against the mandate until the
+/// owner has given them. After that step the agent's operation paid in the
+/// token runs. A config with venues the CLI takes only with its account
+/// pinned, where `permission add` gives the allowance; `health` holds a
+/// venue's allowance of zero the same way.
+#[test]
+fn an_account_created_with_its_mandate_is_told_the_allowances_it_lacks() {
+    use token_paymaster_291::*;
+    let chain = chain_or_skip!("first-allowance");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    // the stand-in paymaster, which bills its own token, with its deposit at the EntryPoint
+    let code = hex::decode(chain.code["tokenPaymasterStandInInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap();
+    let pm: Address = chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().parse().unwrap();
+    let deposit = json!([{"from": FACILITATOR, "to": chain.addr("entryPoint"), "value": "0xde0b6b3a7640000",
+        "data": Bytes::from(depositToCall { account: pm }.abi_encode()).to_string()}]);
+    let hash = chain.rpc("eth_sendTransaction", deposit);
+    let started = Instant::now();
+    while chain.rpc("eth_getTransactionReceipt", json!([hash])).is_null() {
+        assert!(started.elapsed() < Duration::from_secs(10), "the deposit was not mined");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // two accounts, each created with a first mandate that names the paymaster: `salt` tells them apart
+    let with_mandate = |name: &str, salt: &str| {
+        let cfg = chain.config(name, &base_cfg(&owner, &agent, &counter, until));
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&cfg).unwrap()).unwrap();
+        v["salt"] = json!(salt);
+        v["policy"]["tokens"] = json!([{"token": pm.to_string(), "maxPerOp": "10000000", "budget": "50000000", "payees": "none"}]);
+        v["policy"]["paymasters"] = json!([{"paymaster": pm.to_string(), "token": pm.to_string(), "price": "1000000000"}]);
+        std::fs::write(&cfg, v.to_string()).unwrap();
+        cfg
+    };
+    let owed = format!(
+        "the paymaster {pm} may take 0 of {pm}; one budget is 50000000. An account's creation gives no allowance: the owner gives it \
+         with `permission allowance`"
+    );
+    let said_of = |out: Output| (out.status.code(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)));
+    let with_pm = |args: &[&str]| said_of(chain.command(args).env("GAS_TOKEN_PAYMASTER", pm.to_string()).output().unwrap());
+    let left = |account: &str| {
+        let owner: Address = account.parse().unwrap();
+        U256::from_be_slice(&chain.call(&pm.to_string(), allowanceCall { owner, spender: pm }.abi_encode()))
+    };
+    let address = |cfg: &str| {
+        let init = chain.ok(&["account", "init-data", "--agent", cfg]);
+        // said before there is an account at all, beside the data that creates it
+        assert!(init.contains(&format!("allowance: {owed}\n")), "{init}");
+        init.lines().find_map(|l| l.strip_prefix("account:")).unwrap().trim().to_string()
+    };
+
+    // created by the agent's first operation: said with it, and the creation gave none
+    let first = with_mandate("first.json", "0x01");
+    let account = address(&first);
+    chain.ok(&["account", "fund", "--agent", &first, "--wei", "1000000000000000000"]);
+    let (code, said) = said_of(chain.cli(&["demo", "--agent", &first]));
+    assert!(code == Some(0) && said.contains(&format!("allowances:     {owed}\n")), "{said}");
+    assert!(chain.rpc("eth_getCode", json!([account, "latest"])).as_str().unwrap().len() > 2, "created");
+    assert_eq!(left(&account), U256::ZERO);
+    // once it exists, an operation says nothing of it: `health` does, and the refusal below
+    let (_, said) = said_of(chain.cli(&["demo", "--agent", &first]));
+    assert!(!said.contains("allowances:"), "{said}");
+
+    // `health`: the mandate is whole and the agent is still refused at the paymaster, which is a finding
+    let alarm = format!("ALARM   allowance  the paymaster {pm} may take 0 of {pm}; one budget is 50000000. The agent is refused there until the owner gives it: `permission allowance`");
+    let (code, said) = said_of(chain.cli(&["health", "--agent", &first]));
+    assert!(code == Some(2) && said.contains(&alarm) && said.contains("ok      mandate    installed"), "{said}");
+    // the agent's operation paid in the token: refused before signing, the step named
+    chain.send_from(FACILITATOR, Some(&pm.to_string()), mintCall { to: account.parse().unwrap(), amount: U256::from(100_000_000u64) }.abi_encode());
+    let (code, said) = with_pm(&["demo", "--agent", &first]);
+    assert!(code != Some(0) && said.contains("the owner has given it none, or it is used up: `permission allowance` gives it one budget"), "{said}");
+
+    // the owner's step, a copy of the line: one budget. Then `health` has nothing on it and the operation runs
+    chain.ok(&["permission", "allowance", "--agent", &first]);
+    assert_eq!(left(&account), U256::from(50_000_000u64));
+    let (code, said) = said_of(chain.cli(&["health", "--agent", &first]));
+    assert!(!said.contains("ALARM   allowance") && said.contains("ok      allowance  1 given"), "{code:?} {said}");
+    let count = chain.counter();
+    let (code, said) = with_pm(&["demo", "--agent", &first]);
+    assert!(code == Some(0) && said.contains("gas paid by:    the account, in a token through a paymaster"), "{said}");
+    assert_eq!(chain.counter(), count + U256::from(1));
+
+    // created by `account create`, the gas wallet's plain call: said there too
+    let second = with_mandate("second.json", "0x02");
+    let other = address(&second);
+    assert_ne!(other, account);
+    let (code, said) = said_of(chain.cli(&["account", "create", "--agent", &second]));
+    assert!(code == Some(0) && said.contains(&format!("created {other}")) && said.contains(&format!("allowances:     {owed}\n")), "{said}");
+    assert_eq!(left(&other), U256::ZERO);
+
+    // a venue's allowance. The CLI takes a config with venues only with its account pinned, where
+    // `permission add` gives the allowance. `health` holds a venue's allowance of zero the same
+    // way: here a settlement stand-in, under a venue of kind `cowswap`
+    let fixture: Value = serde_json::from_str(
+        &std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/trading-code.json")).unwrap(),
+    )
+    .unwrap();
+    let deploy = |name: &str, args: Vec<u8>| {
+        let mut code = hex::decode(fixture[name].as_str().unwrap().trim_start_matches("0x")).unwrap();
+        code.extend(args);
+        chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string()
+    };
+    let (sold, bought, pool) = (deploy("mockTokenInitCode", vec![]), deploy("mockTokenInitCode", vec![]), deploy("settlementInitCode", vec![]));
+    let (sold_a, pool_a): (Address, Address) = (sold.parse().unwrap(), pool.parse().unwrap());
+    let decoder = deploy("cowSwapDecoderInitCode", pool_a.abi_encode());
+    let decoder_code = chain.rpc("eth_getCode", json!([decoder, "latest"]));
+    let decoder_hash = alloy::primitives::keccak256(hex::decode(decoder_code.as_str().unwrap().trim_start_matches("0x")).unwrap());
+    let policy = chain.addr("agentPolicy");
+    let with_venue = |name: &str, account: Option<String>| {
+        let cfg = chain.config(
+            name,
+            &Cfg {
+                permission: "0x76656e31",
+                allow: vec![(counter.clone(), INCREMENT), (policy.clone(), ORDER_REGISTER)],
+                account,
+                tokens: json!([{"token": sold, "maxPerOp": "200000000", "budget": "300000000", "payees": "none"}]),
+                ..base_cfg(&owner, &agent, &counter, until)
+            },
+        );
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&cfg).unwrap()).unwrap();
+        v["policy"]["period"] = json!(30 * 86_400);
+        v["policy"]["venues"] = json!([{
+            "kind": "cowswap", "decoder": decoder, "codeHash": decoder_hash.to_string(),
+            "appData": format!("0x{}", "00".repeat(32)), "maxLife": 1800,
+            "pairs": [{"sellToken": sold, "buyToken": bought, "minBuy": "200000000000000", "perSell": "1000000"}],
+        }]);
+        std::fs::write(&cfg, v.to_string()).unwrap();
+        cfg
+    };
+    let (code, said) = said_of(chain.cli(&["account", "init-data", "--agent", &with_venue("venue-new.json", None)]));
+    assert!(code != Some(0) && said.contains("a mandate with venues goes to an existing account"), "{said}");
+    let venue = with_venue("venue.json", Some(account.clone()));
+    chain.ok(&["permission", "add", "--agent", &venue]);
+    let (_, said) = said_of(chain.cli(&["health", "--agent", &venue]));
+    assert!(!said.contains("ALARM   allowance") && said.contains("ok      allowance  1 given"), "{said}");
+    // used up, or taken back: here the owner sets it to zero
+    let none = Bytes::from(approveCall { spender: pool_a, amount: U256::ZERO }.abi_encode()).to_string();
+    chain.ok(&["op", "send", "--root", "--agent", &venue, "--target", &sold, "--data", &none]);
+    let (code, said) = said_of(chain.cli(&["health", "--agent", &venue]));
+    let at_venue = format!("ALARM   allowance  the venue's spender {pool_a} may take 0 of {sold_a}; one budget is 300000000. The agent is refused there");
+    assert!(code == Some(2) && said.contains(&at_venue), "{said}");
+
+    // a mandate that comes with no allowance says nothing, at its creation or in `health`
+    let plain = chain.config("plain.json", &base_cfg(&owner, &agent, &counter, until));
+    let init = chain.ok(&["account", "init-data", "--agent", &plain]);
+    assert!(!init.contains("allowance"), "{init}");
+    chain.deploy(&plain);
+    let (_, said) = said_of(chain.cli(&["health", "--agent", &plain]));
+    assert!(!said.contains("allowance"), "{said}");
+
+    // a mandate that is revoked: its allowance is taken back with it, and `health` says the
+    // mandate is not there, with no word to give an allowance to a paymaster it no longer names
+    chain.ok(&["permission", "revoke", "--agent", &first, "--id", base_cfg(&owner, &agent, &counter, until).permission]);
+    assert_eq!(left(&account), U256::ZERO);
+    let (code, said) = said_of(chain.cli(&["health", "--agent", &first]));
+    assert!(code == Some(2) && said.contains("ALARM   mandate") && !said.contains("allowance"), "{said}");
 }
 
 /// An account with no ETH at all: deployed and run on the paymaster's
@@ -8762,12 +9337,26 @@ fn sponsored_and_bundled() {
         assert!(!said.contains("panicked") && !said.contains("bundler accepted"), "{said}");
     }
     assert_eq!(chain.counter(), before + U256::from(4));
-    // a receipt it cannot have given: an error naming the transaction, not a panic
+    // A receipt with a figure the bundler cannot have: none of its figures is read (AK8-06).
+    // The bundler names the transaction, and the outcome, the block and the gas are the
+    // chain's own: the operation ran, and the CLI says so, with the EntryPoint's gas figure
     let broken = fake_bundler_with(chain.url.clone(), chain.addr("entryPoint"), FakeBundler::OversizedReceipt);
-    let said = chain.fails(&["demo", "--agent", &cfg, "--bundler", &broken]);
-    assert!(said.contains("gives actualGasUsed 18446744073709551616, wider than 64 bits"), "{said}");
-    assert!(!said.contains("panicked"), "{said}");
+    let said = chain.ok(&["demo", "--agent", &cfg, "--bundler", &broken]);
+    assert!(!said.contains("18446744073709551616") && !said.contains("panicked"), "{said}");
+    let included = said.lines().find(|l| l.starts_with("included: tx ")).unwrap_or_else(|| panic!("{said}"));
+    let tx = included.split_whitespace().nth(2).unwrap();
+    let receipt = chain.rpc("eth_getTransactionReceipt", json!([tx]));
+    let block = u64::from_str_radix(receipt["blockNumber"].as_str().unwrap().trim_start_matches("0x"), 16).unwrap();
+    assert!(included.contains(&format!("(block {block}, ")), "the chain's block: {included}");
     assert_eq!(chain.counter(), before + U256::from(5));
+    // a transaction the chain does not have, named for an operation that was delivered: asked
+    // for again and never found, so the operation is not called included, and not refused
+    // either. It may still be included, and here it was: a retry under its nonce is refused
+    let nowhere = fake_bundler_with(chain.url.clone(), chain.addr("entryPoint"), FakeBundler::NamesNoTransaction);
+    let said = chain.fails(&["demo", "--agent", &cfg, "--bundler", &nowhere]);
+    assert!(said.contains("the chain's node has no receipt of that transaction") && said.contains("it may still be included"), "{said}");
+    assert!(!said.contains("included: tx"), "{said}");
+    assert_eq!(chain.counter(), before + U256::from(6));
 
     // the owner delists the account: no more sponsorship
     chain.ok(&["paymaster", "sponsor", "--agent", &cfg, "--revoke"]);
@@ -8921,6 +9510,10 @@ fn safe_guarded() {
     assert!(not_a_module.contains("none of the mandate's"), "{not_a_module}");
     chain.ok(&["permission", "pause", "--agent", &cfg, "--module", &judge]);
     chain.fails(&["op", "send", "--agent", &cfg, "--target", &safe, "--data", &once, "--safe-nonce", "2"]);
+    // `health` says so while it lasts: the agent is refused there (AK8-05)
+    let (code, said) = health_of(&chain, &cfg);
+    assert_eq!(code, Some(2), "{said}");
+    assert!(said.contains("ALARM   mandate    1 module(s) of it paused") && said.contains("PAUSE module"), "{said}");
     assert_eq!(chain.counter(), before + U256::from(3));
     chain.ok(&["op", "send", "--agent", &cfg, "--target", &counter, "--data", INCREMENT]);
     assert_eq!(chain.counter(), before + U256::from(4));
@@ -8943,6 +9536,8 @@ fn safe_guarded() {
     let shown = chain.ok(&["permission", "show", "--agent", &cfg]);
     assert!(shown.contains("PAUSE module") && shown.contains("paused by the owner"), "the guardian does not lift the owner's pause: {shown}");
     chain.ok(&["permission", "pause", "--agent", &cfg, "--module", &judge, "--lift"]);
+    let (_, said) = health_of(&chain, &cfg);
+    assert!(!said.contains("paused"), "{said}");
     chain.ok(&["op", "send", "--agent", &cfg, "--target", &safe, "--data", &once, "--safe-nonce", "2"]);
     assert_eq!(chain.counter(), before + U256::from(5));
     assert!(!chain.ok(&["permission", "show", "--agent", &cfg]).contains("PAUSE module"));
@@ -11571,6 +12166,28 @@ fn hourly_mandate(chain: &Chain, name: &str, keys: (&Key, &Key), permission: &st
     path
 }
 
+/// A command sent through the holding bundler, which never delivers the operation and says it
+/// is included, in a transaction where a contract of its own emitted the EntryPoint's event
+/// for it (AK8-06). The CLI reads that transaction from the chain, finds no event of the
+/// EntryPoint's own for the operation in it, and says the operation may still be included:
+/// never that it was, on the bundler's word or on a copy of the event.
+#[track_caller]
+fn left_held(chain: &Chain, args: &[&str]) {
+    use alloy::sol_types::SolEvent;
+    let said = chain.fails(args);
+    assert!(said.contains("the chain's receipt of it carries no UserOperationEvent of the EntryPoint for it"), "{said}");
+    assert!(said.contains("it may still be included") && !said.contains("included: tx"), "{said}");
+    // and the copy was there to be taken: the event's form, with this operation's hash, from
+    // an address that is not the EntryPoint's
+    let named = said.split("is said to be in tx ").nth(1).and_then(|t| t.split(',').next()).unwrap_or_else(|| panic!("{said}"));
+    let hash = said.lines().filter_map(|l| l.strip_prefix("userOpHash:")).last().map(|v| v.trim().to_string()).unwrap_or_else(|| panic!("{said}"));
+    let receipt = chain.rpc("eth_getTransactionReceipt", json!([named]));
+    let copies: Vec<&Value> = receipt["logs"].as_array().unwrap().iter().filter(|l| l["topics"][0] == json!(UserOperationEvent::SIGNATURE_HASH)).collect();
+    assert_eq!(copies.len(), 1, "{receipt}");
+    assert_eq!(copies[0]["topics"][1], json!(hash), "{receipt}");
+    assert_ne!(copies[0]["address"].as_str().unwrap().to_lowercase(), chain.addr("entryPoint").to_lowercase(), "{receipt}");
+}
+
 /// What the holding bundler took for this chain, taken out of it.
 fn held(chain: &Chain) -> Vec<PackedUserOperation> {
     let mut all = HELD.lock().unwrap();
@@ -11588,7 +12205,7 @@ fn signed_payment(chain: &Chain, hold: &str, cfg: &str, token: &str, amount: u64
     if let Some(n) = &nonce {
         args.extend(["--nonce", n.as_str()]);
     }
-    chain.ok(&args);
+    left_held(chain, &args);
     held(chain).pop().expect("the bundler holds the operation")
 }
 
@@ -11665,7 +12282,7 @@ fn an_operation_through_handle_aggregated_ops_is_read() {
     let (owner, agent) = (key(1), key(2));
     let account = chain.deploy(&chain.config("first.json", &base_cfg(&owner, &agent, &counter, until)));
     let cfg = hourly_mandate(&chain, "agent.json", (&owner, &agent), "0x61676731", Some(account.clone()), &tokens, until);
-    chain.ok(&["permission", "add", "--agent", &cfg, "--bundler", &hold]);
+    left_held(&chain, &["permission", "add", "--agent", &cfg, "--bundler", &hold]);
     let install = aggregated(vec![held(&chain)]);
     let shown = chain.ok(&["permission", "show", "--agent", &cfg, "--installed", "--check"]);
     assert!(shown.contains(&format!("installed:      by the transaction {install}")), "{shown}");
@@ -11769,7 +12386,7 @@ fn an_operation_not_read_is_never_taken_for_no_charge() {
     chain.to_period_start(HOUR);
 
     // the calldata of an operation that pays nothing, never delivered: what the decoy carries
-    chain.ok(&["demo", "--agent", &cfg, "--bundler", &hold]);
+    left_held(&chain, &["demo", "--agent", &cfg, "--bundler", &hold]);
     let pays_nothing = held(&chain).pop().expect("the bundler holds the operation").callData;
     // a payment of 400000 of the second token, 20% of its budget, delivered by `handleOps`
     let paid = signed_payment(&chain, &hold, &cfg, other, 400_000, None);
@@ -12531,6 +13148,34 @@ fn gateway_transfers_under_a_mandate() {
     assert!(why.contains("only 0x000000000000000000000000000000000000bEEF may submit this mint"), "{why}");
     let why = try_mint(&spec_with(6, zero, 3), 1);
     assert!(why.contains("the attestation expired at block 1"), "{why}");
+
+    // The wallet's allowance goes with the mandate (AK8-02). A rotation to a mandate without
+    // the venue, the terms of the old one in no config at hand: refused, the allowance
+    // standing; with --old-config, done, and the allowance is zero after it
+    assert!(!allowance().is_zero());
+    let plain = mandate("plain.json", &|v| {
+        v["permissionId"] = json!("0x67777032");
+        v["policy"].as_object_mut().unwrap().remove("venues");
+    });
+    let why = chain.fails(&["permission", "rotate", "--agent", &plain, "--old-id", "0x67777031"]);
+    assert!(why.contains("--old-config"), "{why}");
+    assert!(!allowance().is_zero());
+    chain.ok(&["permission", "rotate", "--agent", &plain, "--old-id", "0x67777031", "--old-config", &cfg]);
+    assert!(allowance().is_zero(), "{}", allowance());
+    // installed again, the allowance with it; revoked with a config that names the token and
+    // no venue, and no old config: the venue is found through the deployments file, the
+    // allowance to its spender zeroed, and the owner told what was looked at
+    let again = mandate("again.json", &|v| v["permissionId"] = json!("0x67777033"));
+    chain.ok(&["permission", "add", "--agent", &again]);
+    assert!(!allowance().is_zero());
+    let bare = mandate("bare.json", &|v| {
+        v["permissionId"] = json!("0x67777033");
+        v["policy"].as_object_mut().unwrap().remove("venues");
+    });
+    let out = chain.ok(&["permission", "revoke", "--agent", &bare, "--id", "0x67777033"]);
+    // the CLI prints the token checksummed, the fixture deployed it in lower case
+    assert!(out.contains("under terms no config at hand holds") && out.to_lowercase().contains(&usd.to_lowercase()), "{out}");
+    assert!(allowance().is_zero(), "{}", allowance());
 }
 
 /// What the phone reads of a Gateway config (`owner_core::review::gateway_terms`)

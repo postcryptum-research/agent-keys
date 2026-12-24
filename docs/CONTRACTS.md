@@ -90,7 +90,8 @@ what `P256RecoveryValidator` and `TimelockedP256RecoveryValidator` are.
 
 - `onInstall(abi.encode(x, y))`: enrolls the key. Reverts `AlreadyInitialized`
   if the account has one here, `InvalidPublicKey` if the data is not exactly
-  64 bytes or the point is not on P-256. Emits
+  64 bytes, the point is not on P-256, or it is the curve's point with
+  x = 0, which the module would read as "no key". Emits
   `P256KeyRegistered(account, x, y)`.
 - `onUninstall(bytes)`: deletes the key; reverts `NotInitialized` if there is
   none. The data is not read.
@@ -107,7 +108,13 @@ is on P-256 with both coordinates below p, checked once at install; the
 install data is the key and nothing more, since #154: the instance before
 it, `0xdA4cd5c37a5B888826A7A9e09dF6A9033A1550c2` (`p256ValidatorV2` on Base
 Sepolia), refuses only shorter data and ignores bytes past the 64 [V source,
-`test_validatorInstallDataIsExactlyTheKey`].
+`test_validatorInstallDataIsExactlyTheKey`]. The key's x is not 0, since
+[#577](https://github.com/postcryptum-research/agent-keys/issues/577): the curve has two such points, and a key
+with x = 0 would be stored and read as none, so that it verifies nothing and
+a second install writes over it [V source,
+`test_install_refusesThePointWithXZero`]. The instance below was built
+before that rule and takes such a key until the next redeploy
+([`DEPLOYMENTS.md`](DEPLOYMENTS.md)).
 
 **Base Sepolia.** `0x9b6f7A83e10F3360af6B34F672c0AC5295f72d63`
 (`p256Validator`); earlier, `p256ValidatorV1` and `p256ValidatorV2` [V
@@ -167,9 +174,11 @@ sits at `keccak256(account ‖ slot)` and the words after it [V source,
 **Functions.**
 
 - `onInstall(abi.encode(x, y, delay))`: enrolls the key with its delay in
-  seconds, from `MIN_DELAY` (10 minutes) to `MAX_DELAY` (30 days). Reverts
-  `AlreadyInitialized`, `InvalidPublicKey` (not exactly 96 bytes, or a point
-  off P-256) or `InvalidDelay(delay)`. Emits
+  seconds, from `MIN_DELAY` (one day; ten minutes on an instance deployed
+  for a test network) to `MAX_DELAY` (30 days). Reverts
+  `AlreadyInitialized`, `InvalidPublicKey` (not exactly 96 bytes, a point
+  off P-256, or the curve's point with x = 0, which the module would read as
+  "no key") or `InvalidDelay(delay)`. Emits
   `RecoveryKeyRegistered(account, x, y, delay)`.
 - `onUninstall(bytes)`: deletes the key, the delay and any start on record.
   `starts` stays, so that no earlier signature starts a recovery again when
@@ -204,6 +213,22 @@ sits at `keccak256(account ‖ slot)` and the words after it [V source,
   [V `test_replacingTheKeyEndsTheStart`, `test_removingTheKeyEndsTheStart`].
 - It never vouches for an ERC-1271 signature, as `P256RecoveryValidator`
   does not, and not as root either [V `test_neverSignsMessages`].
+- `MIN_DELAY` is fixed when an instance is deployed, by the one argument of
+  its constructor: one day, in which an owner can see a start that is not
+  theirs and stop it, or ten minutes where `rehearsal` is true, so that a
+  recovery can be rehearsed. The deploy script says true on the test
+  networks and on the local chain only, and records the instance's answer
+  beside its address (`timelockedP256RecoveryValidatorMinDelay`). No install
+  goes under the instance's least, whatever tool sends it: the bound for an
+  account that holds value is in the contract, not only in the tools
+  ([#588](https://github.com/postcryptum-research/agent-keys/issues/588), after AK8-17 of the eighth audit,
+  [#566](https://github.com/postcryptum-research/agent-keys/issues/566))
+  [V `test_theLeastDelayIsFixedAtDeployment`,
+  `test_theLeastRecoveryDelayIsTenMinutesOnTheTestNetworksOnly`]. A missing
+  or malformed argument deploys nothing, and a zero one gives one day: the
+  safe side needs no word. The CLI asks the instance for its least before an
+  install and refuses under it, and the owner app shows any delay under one
+  day in a bold row on every network ([`RESILIENCE.md`](RESILIENCE.md) §3.4).
 
 ## P256Signer
 
@@ -243,8 +268,9 @@ are `keccak256(account ‖ keccak256(id ‖ slot))` (+1) and
 
 - `onInstall(bytes32(id) ‖ abi.encode(x, y))`: enrolls the permission's key.
   Reverts `AlreadyInitialized` if that id has a key for the account,
-  `InvalidPublicKey` if the data is not exactly 96 bytes or the point is not
-  on P-256. Increments `usedIds`. Emits `P256SignerRegistered(account, id, x, y)`.
+  `InvalidPublicKey` if the data is not exactly 96 bytes, the point is not
+  on P-256, or it is the curve's point with x = 0. Increments `usedIds`.
+  Emits `P256SignerRegistered(account, id, x, y)`.
 - `onUninstall(bytes32(id) ‖ …)`: deletes the key, decrements `usedIds`;
   reverts `NotInitialized` if that id has no key.
 - `checkUserOpSignature(id, userOp, userOpHash)`: `0` if the signature
@@ -261,7 +287,12 @@ checked at install, install data of exactly the id and the key since #154
 (the instance before it, `0xa19e6061b1C193573e5fe46c39363FfDd5CCA22E`,
 `p256SignerV2` on Base Sepolia, ignores bytes past the 96). Keys are scoped
 per (permission id, account) [V source,
-`test_signerInstallDataIsExactlyTheIdAndTheKey`].
+`test_signerInstallDataIsExactlyTheIdAndTheKey`]. The key's x is not 0,
+since [#577](https://github.com/postcryptum-research/agent-keys/issues/577): such a key would be stored and
+read as none, verify nothing, and count in `usedIds` for good, because its
+uninstall finds no key and reverts before the count is lowered [V source,
+`test_signerRefusesThePointWithXZero`]. The instance below was built before
+that rule and takes such a key until the next redeploy.
 
 **Base Sepolia.** `0xd88d25Ca3e042A28893781935756ee90Bc2d2769`
 (`p256Signer`); earlier, `p256SignerV1` and `p256SignerV2` [V
@@ -518,8 +549,26 @@ canonical encodings only [V source].
   `checkUserOpPolicy` adds what the mandate's limit of that token charged
   in the operation, scaled to 18 decimals, to the native value: it counts
   against `maxValuePerOp` and the native budget with the value sent and the
-  gas (`test_face_*`). A reclaimed x402 payment returns its charge to the
-  token's budget only.
+  gas (`test_face_*`). A reclaimed x402 payment in the face returns its
+  charge to the token's budget and, scaled the same way, to the native
+  budget and its total, by the token's own two rules: the native count
+  while it is in the period the payment was registered in, the total
+  always, each giving back at most what it holds (AK8-11 of the eighth
+  audit, [#566](https://github.com/postcryptum-research/agent-keys/issues/566);
+  `test_face_registeringAndReclaimingUsesNoBudgetUp`,
+  `test_aReclaimAtTheFaceReturnsTheNativeBudgetAndItsTotal`). Before, a
+  payment registered and reclaimed with nothing paid stayed charged to the
+  native budget, and repeating it used that budget up. The gas of the
+  registering operation does not return, and neither does anything for a
+  token that is not the face. A reclaim reads the permission's current
+  installation alone, so a payment registered under an earlier one returns
+  nothing here
+  (`test_aRegistrationOfAnEarlierInstallationReturnsNothingNative`). The
+  return rests on the token's own word that the authorization was not used
+  (`authorizationState`), as the return to the token's budget does: a face
+  that answered falsely would free native budget for value that did move.
+  The face is the chain's own ERC-20 of its gas token, and the CLI and the
+  phone take no other as one.
 - `setGuardian(id, guardian)`: from the account (the owner's step), names
   the guardian of the permission's current mandate, or zero for none;
   reverts `NotInitialized` if the id has no mandate. Emits
@@ -1129,8 +1178,9 @@ stay recorded, each with the commit named in `docs/DEPLOYMENTS.md`.
 ## P256Point
 
 `contracts/src/P256Point.sol`. A library with one internal function,
-`isOnCurve(x, y)`, compiled into `P256Validator` and `P256Signer`, which call
-it in `onInstall`; it has no instance of its own [V source]. An off-curve
+`isOnCurve(x, y)`, compiled into `P256Validator`, `P256Signer` and
+`TimelockedP256RecoveryValidator`, which call it in `onInstall`; it has no
+instance of its own [V source]. An off-curve
 key would make every signature fail and lock the account, or the
 permission, out.
 
@@ -1138,9 +1188,16 @@ permission, out.
 y² ≡ x³ + a·x + b (mod p) with P-256's a = p − 3 and b [V source]. The
 curve has two points with x = 0, (0, ±√b), since b is a square modulo p;
 the check accepts them, while the modules read `x == 0` as "no key", so such
-a key would install and then verify nothing [V source; b's Legendre symbol
+a key, once stored, would verify nothing [V source; b's Legendre symbol
 modulo p computed as 1]. A key made in a chip is one of them with a chance
-of about 2^-255 [I].
+of about 2^-255 [I]. Each module therefore refuses such a key in its own
+`onInstall`, beside this check: `TimelockedP256RecoveryValidator`, where a
+recovery that answers for nothing would not be noticed until it is needed
+(AK8-16 of the eighth audit) [V `test_installDataIsTheKeyAndADelayInBounds`],
+and `P256Validator`, `P256RecoveryValidator` with it, and `P256Signer`
+([#577](https://github.com/postcryptum-research/agent-keys/issues/577)) [V
+`test_install_refusesThePointWithXZero`,
+`test_signerRefusesThePointWithXZero`].
 
 ## SafeShapes
 

@@ -11,6 +11,7 @@ import {PolicyInstall} from "../src/policy/PolicyInstall.sol";
 import {PolicyRecords} from "../src/policy/PolicyRecords.sol";
 import {PolicyViews} from "../src/policy/PolicyViews.sol";
 import {SafeNonceAssert} from "../src/SafeNonceAssert.sol";
+import {TimelockedP256RecoveryValidator} from "../src/TimelockedP256RecoveryValidator.sol";
 import {GatewayIntentDecoder} from "../src/venues/GatewayIntentDecoder.sol";
 
 /// @dev How the deploy script names a superseded instance when a redeploy
@@ -197,6 +198,33 @@ contract DeployScriptTest is Test {
         GatewayIntentDecoder decoder = new GatewayIntentDecoder(script.gatewayWallet());
         assertEq(decoder.venue(), wallet);
         assertEq(decoder.domain(), 26);
+    }
+
+    /// #588: the validator with a delay is deployed taking a delay from ten
+    /// minutes on the test networks this project deploys to and on the local
+    /// chain, and from one day on every other: a mainnet, and a chain this
+    /// script has never heard of.
+    function test_theLeastRecoveryDelayIsTenMinutesOnTheTestNetworksOnly() public {
+        DeployInSteps steps = new DeployInSteps();
+        uint256[6] memory rehearsed = [uint256(84532), 11155111, 5042002, 97, 421614, 31337];
+        for (uint256 i; i < rehearsed.length; i++) {
+            vm.chainId(rehearsed[i]);
+            assertTrue(script.isTestNetwork());
+        }
+        uint256[8] memory others = [uint256(1), 8453, 42161, 56, 10, 137, 5042001, 0];
+        for (uint256 i; i < others.length; i++) {
+            vm.chainId(others[i]);
+            assertFalse(script.isTestNetwork());
+        }
+        // the instance `run` deploys on each kind of chain: the code it is given
+        vm.chainId(84532);
+        address short = steps.deploy("rehearsal", script.timelockedRecoveryCode());
+        assertEq(TimelockedP256RecoveryValidator(short).MIN_DELAY(), 10 minutes);
+        vm.chainId(8453);
+        address held = steps.deploy("held", script.timelockedRecoveryCode());
+        assertEq(TimelockedP256RecoveryValidator(held).MIN_DELAY(), 1 days);
+        // two instances: the address says which least delay it holds
+        assertTrue(short != held);
     }
 
     /// The swap router each chain's decoder is built for: Uniswap's

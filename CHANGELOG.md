@@ -21,6 +21,73 @@ next release is prepared, from
 
 ### Security
 
+- `owner app`: on a rotation that drops a token's payee list, the row is
+  bold and asks the second confirmation when `increaseAllowance` on the
+  token stays on the allow-list, as it is when `approve` does: the policy
+  holds both to the list, and either names a spender the list no longer
+  binds. Before, only `approve` counted and the row read as a tightening
+  (AK8-01, the High of the eighth audit).
+- `owner app`: a rotation that lengthens or removes the budget period is a
+  loosening, as one that sets or shortens it is: the policy carries a count
+  only under the same period, so across a change the budgets start full,
+  whatever the ended installation spent. The row is bold and asks the second
+  confirmation, where lengthening and removal were plain rows. The same for
+  the native face, which the policy carries the native count under alone: a
+  face set, removed or changed starts the native budget full, and the rows
+  say so, the set face bold where it was plain (AK8-04 of the eighth audit,
+  #566).
+- `owner app`: a rotation whose named installation this phone signed more than
+  once, with other terms, says so in bold and asks the second confirmation,
+  and so does one that names no installation where this phone signed other
+  terms under the id; the last row then says against which record nothing
+  loosens. A record is of a signature, not of an inclusion: a broad mandate
+  signed and never installed made a raise over the installed one read as a
+  cut (AK8-03, #566).
+- `owner app`: a rotation that names an installation this phone has no record
+  of is compared with the phone's last record, as before, and the last row
+  now says against which record nothing loosens, naming "Installation
+  differs", as it does after "Signed more than once"; it no longer says that
+  nothing loosens against a record that may not be the one installed
+  (#586, after AK8-03).
+- `owner app`: the totals rules hold for the twenty-three-word form, the one
+  with paymasters, as for the twenty-one- and twenty-two-word ones: totals
+  without a budget period, a total below its budget, a total of zero or named
+  twice, a total without its limit are refused, where that form passed the
+  review and the policy refused the install (AK8-09, #566).
+- `TimelockedP256RecoveryValidator`, `agent-signer`, `owner app`: a
+  recovery key's delay under one day is for a rehearsal (AK8-17 of the
+  eighth audit, #566, Low). The validator took a delay from ten minutes on
+  every chain, and the CLI only warned about one under a day outside the
+  test networks. Now the validator's least delay is fixed when an instance
+  is deployed: one day, and ten minutes on an instance deployed for a test
+  network, so that through the instance of a network where accounts hold
+  value no tool installs a shorter one (#588). `owner add-recovery` and
+  `owner replace-recovery` ask the instance for its least and refuse a
+  delay under it before anything is signed, naming the least; where a delay
+  under one day stands on an account all the same, `health` gives a line
+  that needs the owner (#584); the owner app shows any delay under one day
+  in a bold row of its own, "Short recovery delay", on every network.
+- `AgentPolicy` (`PolicyRecords`): a reclaimed x402 payment in the
+  mandate's native face returns its native charge too (AK8-11 of the
+  eighth audit, #566, Low). The registration charged the token's limits
+  and, scaled to native units, the native budget and its total; the
+  reclaim gave back the token's part alone. An agent that registered
+  payments and reclaimed them after expiry, paying nothing, used the native
+  budget and the native total up, its own later operations refused; no
+  value left the account past the owner's limits. Now the native count
+  gets the charge back while it is in the period the payment was
+  registered in, and the native total always, as the token's do, each
+  giving back at most what it holds. The gas of the registering operation
+  does not return. The test networks' instances get the fix with the next
+  redeploy; it bears on a chain with a native face, Arc testnet.
+- `P256Validator`, `P256RecoveryValidator` and `P256Signer`: the install
+  refuses the curve's point with x = 0 (#577), as the timelocked recovery
+  validator's does since AK8-16. The modules read `x == 0` as "no key", so
+  such a key was stored and then verified nothing; in the signer it also
+  stayed counted among the account's permissions after its uninstall. A
+  key made in a chip is such a point with a chance of about 2^-255. The
+  test networks' instances get the rule with the next redeploy, at new
+  addresses.
 - `agent-signer`: the paid request of `x402 fetch` follows no redirect. It
   goes to the URL that answered `402`, the last of the first request's
   redirects, and a redirect answered to it is shown with its status and
@@ -32,6 +99,33 @@ next release is prepared, from
   itself, though only to the seller and for the amount signed, and printed
   that server's answer (an external conformance check of the x402 client,
   C7, Low).
+- `agent-signer`: `permission revoke` and `permission rotate` look for a removed
+  mandate's venue allowances at every venue decoder the deployments file names,
+  where they walked four of its five: an allowance to the fifth venue's spender
+  stood after its mandate unless a config at hand named the venue, and a
+  rotation away from it went through without the old config. The walk is over
+  every venue kind, the decoders of rules under the file's `callRules…` keys
+  and the earlier instances a redeploy keeps (`…DecoderV<n>`) included, and a
+  unit test holds it to every such key of every deployments file (AK8-02 of
+  the eighth audit, #566).
+- `owner app`: on Android, "Delete test-chain enrollments (anvil 31337)",
+  which deletes every enrollment of the local chain with its key at one tap,
+  with no question and no fingerprint, is in the development build alone,
+  as on the iPhone. It was in every build, the release build included
+  (AK8-14 of the eighth audit, #566, Low).
+- Release tooling, three findings of the eighth audit (#566), none in what a
+  user installs from a release made so far. The MCP Registry entry names a
+  bundle only after its attestation is verified and only from an immutable
+  release, where it held the bundle to its `SHA256SUMS` alone, which whoever
+  can replace the bundle can replace with it (AK8-08, Medium); a release
+  published without immutability fails its run where it warned. Every
+  workflow runs every action at a full commit hash, the two that publish to
+  crates.io and to the registry included and those that only read as well
+  (#587), and CI refuses another, whatever the workflow's permissions
+  (`scripts/pinned-actions.sh`; AK8-10, Low). `pack.sh`
+  refuses a change under `packaging/mcpb/` as it refused one under
+  `signer/`, before it starts and again before it packs: the launcher and
+  the manifest of a bundle are the commit's it names (AK8-15, Low).
 - `agent-signer`, `owner app`: the allowance a named token paymaster takes
   its bill through follows the mandate (#561, Medium, of a reading of the
   contracts). What a paymaster takes is its own reckoning, and the mandate
@@ -44,9 +138,80 @@ next release is prepared, from
   revoke take it back. The phone refuses an operation that installs a
   mandate with a larger allowance to its paymaster, one of another token,
   or any to a sponsor. No contract's bytecode changes.
+- `agent-signer`: `permission revoke` and `permission rotate` are refused
+  where the paymasters of the mandate they remove cannot be read (AK8-07 of
+  the eighth audit, #566, Medium). Those are named in the transaction that
+  installed the mandate and nowhere else on chain. Where the RPC did not
+  show it, the CLI looked at the configs at hand, said so, and went on: a
+  paymaster the installed mandate named and neither config did kept its
+  allowance past the mandate, one budget of the token at most, to take
+  through no policy. Now nothing is sent there. `--from-block <block>`, new
+  on both commands, finds the install in the policy's logs on an RPC that
+  does not serve the chain's earlier state, and
+  `--leave-paymaster-allowances` is the owner's word to go on with the
+  paymasters the configs at hand name. A revocation in a hurry takes the
+  second: where it was never held up, it now stops once in this case and
+  names the option.
+- `agent-signer`: an account created with its first mandate is told the
+  allowances it lacks (AK8-13 of the eighth audit, #566, Low). Such an
+  account held no allowance to a token paymaster its mandate names, and
+  the agent's first operation paid in the token was refused, with nothing
+  said before. The creation cannot give one: when an
+  operation creates the account an `approve` would run in validation and
+  write the spender's slot of the token, which a bundler that enforces
+  ERC-7562 refuses with the factory staked (`scripts/erc7562/test.mjs`
+  holds that). So `account init-data`, `account create` and the agent's
+  operation that creates the account now name each allowance owed, with
+  the one budget `permission allowance` sets, and `health` holds an
+  allowance of zero against the mandate, a venue's or a paymaster's, as a
+  line that needs the owner. Init data, addresses and validation are
+  unchanged.
+- `agent-signer`: `health` says "ok" of a mandate only where it read all of
+  it (AK8-05 of the eighth audit, #566, Medium). It took the comparison of
+  `permission show`, which asks the chain for each entry the config names,
+  and that left an all-clear, exit code 0, for: a permission with no policy,
+  under which the account checks the agent's signature and nothing else; a
+  policy whose entry tells the account to pass over it; a signer or a policy
+  module the deployments file does not name; an entry on chain that the
+  config does not name; a token the config says is paid to nobody and the
+  chain pays to anyone; a paused module; and a view the RPC failed to answer
+  for, read as a view the policy lacks. Each is a `DIFF` of `permission show`
+  now, or an error, and `health` also reads the transaction that installed
+  the permission and holds its entries to the config's, as `permission show
+  --installed` does (`--from-block` as there). Where that transaction cannot
+  be read the check is not made, exit code 1. A policy on an earlier
+  instance that the deployments file does not keep as `agentPolicyV<n>` is a
+  `DIFF` where it read "an older AgentPolicy" before.
+
+- `agent-signer`: what a bundler says of an operation's outcome is held
+  against the chain (AK8-06 of the eighth audit, #566, Medium). A bundler's
+  report of an inclusion was taken as it came, its `success`, block and gas
+  with it, and its refusal was taken as "not made": a bundler that delivers
+  an operation and answers that it refused it had the next attempt run the
+  call a second time, and one that reports an operation it never delivered
+  had the command print `included`. Now the transaction a bundler names is
+  read from the chain's own node, and the outcome is the EntryPoint's
+  `UserOperationEvent` in it for the operation's hash, sender and nonce; an
+  event of that form from another contract is passed over, and without the
+  event the error says the operation may still be included. After a
+  bundler's refusal the chain is asked for the operation: found, the call
+  is reported as made; not found, the error keeps the bundler's reason and
+  names the `--nonce` a retry passes, under which the two cannot both run.
+- `agent-signer`: the gas price ceiling `permission add` and `permission
+  rotate` propose where the config states none is never under the node's
+  own price (AK8-12, Low). On a chain without a base fee and with blocks
+  that pay no tip it was ten times 1 wei, a mandate whose every operation
+  the chain would leave unmined until the owner rotated it.
 
 ### Changed
 
+- `owner app`, `agent-signer`: a direct ERC-20 `increaseAllowance` or
+  EIP-2612 `permit` sent from the root key is named in the review, with the
+  spender, the amount and a permit's holder, where it read as a call this
+  version cannot decode and, in expert mode, as "Unknown call". What is
+  signed or refused is as before: refused with expert mode off, a bold row
+  with a warning and the second confirmation with it on (#589, from the
+  re-read of the eighth audit's fixes, #566).
 - `contracts`: on Arc testnet the deployments file names as
   `kernelFactoryStaker` the `FactoryStaker` this project deployed and
   staked there (#490), `0x59BFDaFF5Ee421a89a03fc2Ffa8A227c47f54710`, in
@@ -279,9 +444,12 @@ next release is prepared, from
 
 - `contracts`: `TimelockedP256RecoveryValidator`, a second recovery
   validator, whose key takes root only after a start that is seen on chain
-  and a delay the owner chose at install, 10 minutes to 30 days (#557).
+  and a delay the owner chose at install, one day to 30 days, and from 10
+  minutes on a test network's instance (#557, #588).
   `P256RecoveryValidator` is unchanged. It is on no network until the next
-  deployment.
+  deployment. Its install refuses the curve's point with x = 0, a key the
+  module would hold and read as "no key" (AK8-16 of the eighth audit, #566,
+  Low).
 - `agent-signer`: the config's `recoveryDelay`, a number of seconds or
   `"none"`, says which of the two a recovery key goes on (#557). `owner
   add-recovery` and `owner replace-recovery` refuse a config without it;

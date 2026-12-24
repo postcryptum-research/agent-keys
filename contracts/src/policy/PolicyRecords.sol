@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.38;
 
-import {Config, Pending, TokenLimit, TokenWindow, VenuePin} from "./PolicyStorage.sol";
+import {Config, NativeFacePin, Pending, TokenLimit, TokenWindow, VenuePin} from "./PolicyStorage.sol";
 import {PolicyLedger} from "./PolicyLedger.sol";
 import {PolicyRules, TRANSFER_WITH_AUTHORIZATION} from "./PolicyRules.sol";
 import {IVenueDecoder} from "../venues/IVenueDecoder.sol";
@@ -79,8 +79,9 @@ contract PolicyRecords is PolicyLedger {
     /// @param digest The authorization's EIP-712 digest.
     /// @param value The amount the registration charged. It returns to the
     /// token's budget only if that budget still counts the period it was
-    /// charged in, and to the token's total, where it has one, always
-    /// (`_refund`).
+    /// charged in, and to the token's total, where it has one, always;
+    /// where the token is the mandate's native face, to the native budget
+    /// and its total in the same way, scaled to native units (`_refund`).
     event X402Reclaimed(address indexed account, bytes32 indexed id, bytes32 digest, uint256 value);
 
     /// @notice Validation of `x402Authorize(...)`: judged like a transfer of
@@ -202,7 +203,9 @@ contract PolicyRecords is PolicyLedger {
     /// it may read the clock and the token. Validation never reaches it. The
     /// charge returns only if the token's budget still counts the period it
     /// was charged in, and to the token's total, where it has one, always
-    /// (`_refund`, #470).
+    /// (`_refund`, #470). Where the token is the mandate's native face, what
+    /// the registration charged to the native budget and its total returns
+    /// in the same way.
     /// @param id The permission id the authorization was registered under.
     /// @param token The EIP-3009 token.
     /// @param to The payee, as registered.
@@ -235,7 +238,7 @@ contract PolicyRecords is PolicyLedger {
         if (IERC3009State(token).authorizationState(msg.sender, nonce)) revert X402Settled();
         // Record it, then give the charge back and delete the registration
         emit X402Reclaimed(msg.sender, id, digest, p.value);
-        _refund(m, digest, token, t, p.value);
+        _refund(c, m, digest, token, t, p.value);
     }
 
     /// @dev Gives a registered charge back to the token's budget, if the
@@ -244,18 +247,34 @@ contract PolicyRecords is PolicyLedger {
     /// are 0, so the charge always returns. To the token's total, where it
     /// has one, the charge always returns: the total spans the periods, and
     /// the registration charged it under the same installation (#470).
+    ///
+    /// A registration in the mandate's native face charged the native
+    /// budget and its total as well, scaled to native units (`AgentPolicy`'s
+    /// `_faceMoved`), and gets both back by the same two rules: the native
+    /// count only while it is in the period the registration was charged in,
+    /// the native total always. Otherwise an agent that registered and
+    /// reclaimed, paying nothing, would use the native budget up. The
+    /// registration's period is the operation's `PERIOD_NOW`, which is what
+    /// `Config.periodSeen` holds of the native count's period, so the two
+    /// compare as they are; both are 0 without periods. The gas of the
+    /// registering operation was spent and does not return.
+    ///
     /// Deletes the registration either way, so it is given back once.
+    /// @param c The permission's `Config`.
     /// @param m The mandate key.
     /// @param digest The registration's digest.
     /// @param token The token it was charged to.
     /// @param t The token's `TokenLimit`.
     /// @param value The amount it charged.
-    function _refund(bytes32 m, bytes32 digest, address token, TokenLimit storage t, uint128 value) internal {
+    function _refund(Config storage c, bytes32 m, bytes32 digest, address token, TokenLimit storage t, uint128 value)
+        internal
+    {
         bytes32 key = keccak256(abi.encode(m, digest));
         TokenWindow storage w = PolicyRules.window(msg.sender, m, token);
         (uint256 marker, uint256 most) = (w.seen, w.total);
+        uint256 chargedIn = _store().chargedIn[key][msg.sender];
         // Charged in the period the token's count is in: that count includes it
-        if (_store().chargedIn[key][msg.sender] == marker) {
+        if (chargedIn == marker) {
             t.spent -= value;
         }
         // A total that holds less than the charge gives back what it holds:
@@ -264,6 +283,23 @@ contract PolicyRecords is PolicyLedger {
         if (most != 0) {
             uint256 held = w.totalSpent;
             w.totalSpent = held > value ? uint128(held - value) : 0;
+        }
+        // The native face: the same amount in native units, to the native
+        // count and to its total. Each gives back what it holds, as the
+        // token's total above, so that the native side never fails a reclaim
+        if (c.nativeFace) {
+            NativeFacePin memory face = _store().nativeFaces[m][msg.sender];
+            if (face.token == token) {
+                uint256 native = uint256(value) * 10 ** face.shift;
+                if (chargedIn == c.periodSeen) {
+                    uint256 held = c.spent;
+                    c.spent = held > native ? uint128(held - native) : 0;
+                }
+                if (c.hasTotal) {
+                    uint256 held = c.totalSpent;
+                    c.totalSpent = held > native ? uint128(held - native) : 0;
+                }
+            }
         }
         delete _store().chargedIn[key][msg.sender];
         delete _store().x402[key][msg.sender];

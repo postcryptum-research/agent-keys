@@ -8,7 +8,8 @@
 # commit; an entry that is published already, which never changes. `check` refuses a run from another branch than
 # master and an environment `release-bundles` that is missing or open: GitHub creates a missing one with no rule, so
 # the job that publishes would wait for nobody. `publish` refuses other files than the three, a SHA256SUMS that is not
-# the bundle's, a bundle the attestation does not hold for, and a draft that carries anything else.
+# the bundle's, a bundle the attestation does not hold for, and a draft that carries anything else; and it fails,
+# the release published, where the release is not immutable.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 REPO=${GITHUB_REPOSITORY:-postcryptum-research/agent-keys}
@@ -71,9 +72,10 @@ publish() {
   for f in "${files[@]}"; do echo "sha256:$(shasum -a 256 < "$dir/$f" | cut -d' ' -f1) $f"; done | sort | cmp -s - "$T/attached" \
     || die "the draft of $TAG holds other files than the three: $(cat "$T/attached")"
   gh release edit "$TAG" -R "$REPO" --draft=false
-  if [ "$(gh release view "$TAG" -R "$REPO" --json isImmutable --jq .isImmutable)" != true ]; then
-    echo "::warning::$TAG is published and not immutable: the repository's setting is off (docs/RELEASES.md, \"Once, by an admin\")"
-  fi
+  # Said as a failure, though the release is out and stays: its files can still be replaced, and the
+  # registry's entry does not name a bundle from it (packaging/mcp-registry/check.sh; AK8-08)
+  [ "$(gh release view "$TAG" -R "$REPO" --json isImmutable --jq .isImmutable)" = true ] \
+    || die "$TAG is published and not immutable: the repository's setting is off (docs/RELEASES.md, \"Once, by an admin\")"
 }
 
 case "$MODE $#" in

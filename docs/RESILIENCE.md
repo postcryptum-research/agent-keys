@@ -629,7 +629,8 @@ is announced first and happens later:
 1. **Start** (`owner recover --start`). The recovery key signs the start, and
    any wallet sends it. The chain records from when the takeover is possible
    and emits `RecoveryStarted`: this is what the owner is to notice.
-2. **Wait.** The delay `D` the owner chose at install, 10 minutes to 30 days.
+2. **Wait.** The delay `D` the owner chose at install, one day to 30 days
+   (from 10 minutes on a test network).
 3. **Takeover** (`owner recover`), within seven days after `D`: the recovery
    key makes itself root, by that one call and no other. The EntryPoint itself
    refuses it earlier or later.
@@ -651,8 +652,26 @@ how often somebody does:
 - `D` must be longer than the time within which the owner is certain to notice
   a start, plus the time to reach the owner key. `agent-signer health` on a
   timer needs no key and raises the alarm (§4, item 1).
-- Recommendation: testnet 10 minutes, mainnet 3–7 days [I]. The CLI warns
-  about less than one day off the test networks.
+- Recommendation: testnet 10 minutes, mainnet 3–7 days [I].
+- Under one day is for a rehearsal, and the validator holds that itself.
+  Its least delay is fixed when an instance is deployed: one day, and ten
+  minutes on an instance deployed for a test network. Through the instance
+  of a network where accounts hold value, no tool installs a delay under
+  one day
+  ([#588](https://github.com/postcryptum-research/agent-keys/issues/588)) [V
+  `test_theLeastDelayIsFixedAtDeployment`]. `owner add-recovery` and
+  `owner replace-recovery` ask the instance for its least and refuse a
+  delay under it before anything is signed, and off the test networks under
+  one day whatever the instance answers; the owner app shows any delay
+  under one day in a bold row of its own, on every network (AK8-17 of the
+  eighth audit, [#566](https://github.com/postcryptum-research/agent-keys/issues/566)) [V
+  `a_recovery_delay_under_one_day_is_for_test_networks`,
+  `a_delay_under_one_day_gets_a_row_of_its_own`]. A delay under one day
+  that is on such an account all the same, on an instance deployed
+  otherwise, is a line of `agent-signer health` that needs the
+  owner, with the step: `owner replace-recovery` with a day or more
+  ([#584](https://github.com/postcryptum-research/agent-keys/issues/584)) [V
+  `health_names_a_short_recovery_delay_where_the_chain_is_no_test_network`].
 - `"recoveryDelay": "none"` is a choice too, for an account where a fast
   recovery is worth more than protection against a stolen recovery file.
 
@@ -717,7 +736,11 @@ acceptable next to a no-export primary key.
    [V `recovery.rs`, `health_reads_the_chain_and_opens_no_key`]. It compares
    the root key and the recovery key with the fingerprints it is given and the
    mandate with the config, and says when a recovery was started, when the
-   recovery key is root, and when the mandate has ended. It opens no key and
+   recovery key is root, and when the mandate has ended. The mandate is read
+   whole or the check is not made: the permission must have a policy that the
+   account asks and the deployments file names, and the entries of the
+   transaction that installed it must be the config's and no more
+   [V `health_says_ok_of_no_mandate_it_did_not_read_whole`]. It opens no key and
    needs the RPC alone, so a timer can run it, on the agent's machine and on
    another one that a thief of the first cannot silence. Exit code 2 says that
    something needs the owner, 1 that the check could not be made. The two
