@@ -17,8 +17,9 @@
 >    regardless of the selectors granted to it, so a recovery key could have
 >    signed permits for the account. `P256RecoveryValidator` now refuses
 >    every ERC-1271 request: the current instance
+>    (`0x44fA0e3F00Cca36cb81fB66bb5941528a44A49c4`), the one before it
 >    (`0xb7a06e6c7B5cC9852578EF89f38d161C31218047`) and the one installed
->    here on 2026-10-20 (`0x63dd80Fc5E109A44fd179F85050487E02c5e6958`), both
+>    here on 2026-10-20 (`0x63dd80Fc5E109A44fd179F85050487E02c5e6958`), all
 >    on Base Sepolia; the earlier build that did not
 >    (`0xe1dcC2CC7F5D01931d8Ee2c00A8c2f555b0dA64D`) was never installed on any account.
 > 2. `changeRootValidator` leaves the lost owner's validator installed, so
@@ -881,7 +882,9 @@ Plus:
 ### 5c. Code work
 
 **Status today [V]:** Solidity items 1 to 3 are done (§0, §3.4); the
-delayed validator is on no network yet and comes with the next deployment. In the CLI:
+delayed validator is on the five test networks since 2026-12-24, at
+`0x3c7DcC103baEeaeBC43b648dB0484f0aC7D88860`
+([`DEPLOYMENTS.md`](DEPLOYMENTS.md)). In the CLI:
 `owner add-recovery` (the key comes from the config's `recovery` entry,
 there is no `--recovery-key`; it refuses when a recovery key is already
 installed; `recoveryDelay` in the config is the delay), `owner recover

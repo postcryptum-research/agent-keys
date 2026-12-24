@@ -78,16 +78,17 @@ next release is prepared, from
   gets the charge back while it is in the period the payment was
   registered in, and the native total always, as the token's do, each
   giving back at most what it holds. The gas of the registering operation
-  does not return. The test networks' instances get the fix with the next
-  redeploy; it bears on a chain with a native face, Arc testnet.
+  does not return. The test networks' instances have the fix since the
+  redeploy of 2026-12-24; it bears on a chain with a native face, Arc
+  testnet.
 - `P256Validator`, `P256RecoveryValidator` and `P256Signer`: the install
   refuses the curve's point with x = 0 (#577), as the timelocked recovery
   validator's does since AK8-16. The modules read `x == 0` as "no key", so
   such a key was stored and then verified nothing; in the signer it also
   stayed counted among the account's permissions after its uninstall. A
   key made in a chip is such a point with a chance of about 2^-255. The
-  test networks' instances get the rule with the next redeploy, at new
-  addresses.
+  test networks' instances have the rule since the redeploy of 2026-12-24, at
+  new addresses.
 - `agent-signer`: the paid request of `x402 fetch` follows no redirect. It
   goes to the URL that answered `402`, the last of the first request's
   redirects, and a redirect answered to it is shown with its status and
@@ -446,8 +447,8 @@ next release is prepared, from
   validator, whose key takes root only after a start that is seen on chain
   and a delay the owner chose at install, one day to 30 days, and from 10
   minutes on a test network's instance (#557, #588).
-  `P256RecoveryValidator` is unchanged. It is on no network until the next
-  deployment. Its install refuses the curve's point with x = 0, a key the
+  `P256RecoveryValidator` is unchanged. It is on the test networks since
+  the redeploy of 2026-12-24. Its install refuses the curve's point with x = 0, a key the
   module would hold and read as "no key" (AK8-16 of the eighth audit, #566,
   Low).
 - `agent-signer`: the config's `recoveryDelay`, a number of seconds or

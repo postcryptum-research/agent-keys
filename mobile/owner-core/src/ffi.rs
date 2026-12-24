@@ -626,7 +626,7 @@ mod tests {
     #[test]
     fn enrollment_is_opened_with_the_builds_view_of_its_pins() {
         use alloy_primitives::{address, B256};
-        let known = address!("7F6a41092352164d66F0be0D0a5Da7e8df56CD17");
+        let known = address!("6C7D35414A2A3Fa1e7C3aa2AeB8f060bed52FF37");
         let unknown = address!("05a97329397200dF8795A882da0b5b1aD894EB97");
         let pins = [(known, "MyPolicy".to_string()), (unknown, "test paymaster".to_string())].into_iter().collect();
         let entry = address!("0000000071727De22E5E9d8BAf0edAc6f37da032");

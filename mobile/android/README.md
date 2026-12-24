@@ -539,7 +539,7 @@ No run of this build is recorded here yet.
 
 ### The policy of 2026-12-22 (version 0.4.22, core 0.3.24)
 
-The build knows the current `AgentPolicy`, deployed on 2026-12-22 on the
+The build knows the `AgentPolicy` deployed on 2026-12-22 on the
 five test networks at `0x7F6a41092352164d66F0be0D0a5Da7e8df56CD17`
 ([`docs/DEPLOYMENTS.md`](../../docs/DEPLOYMENTS.md)), with everything the build before it knew.
 
@@ -568,8 +568,9 @@ instance of the validator would refuse is refused here: a delay under 10
 minutes or over 30 days, no delay, or more behind it. A delay under one day
 gets a bold row of its own, "Short recovery delay"; an instance deployed
 for a network that is no test network refuses it on chain (#588). No mandate may name that validator as a
-target, as none may name the other. The delayed validator is on no network
-yet: a build knows its address from the first deployments file that names it.
+target, as none may name the other. The delayed validator was on no network
+before 2026-12-24: a build knows its address from the first deployments
+file that names it, and version 0.4.25 is the first with such a file.
 
 No run of this build is recorded here yet.
 
@@ -583,6 +584,40 @@ each term that lets the agent do more is in bold and asks a second time, and
 a rotation that loosens nothing is one tap. Deleting the enrollment deletes
 them. After the update from an earlier version the app has none, so the
 first rotation of a mandate reads "Not one this phone signed".
+
+No run of this build is recorded here yet.
+
+### The modules of 2026-12-24 (version 0.4.25, core 0.4.1)
+
+The build knows the instances deployed on 2026-12-24 on the five test
+networks ([`docs/DEPLOYMENTS.md`](../../docs/DEPLOYMENTS.md)), each at one
+address on all of them, with everything the build before it knew.
+
+- The current `AgentPolicy` is at
+  `0x6C7D35414A2A3Fa1e7C3aa2AeB8f060bed52FF37`. It holds what the instance
+  of 2026-12-22 held, and its records code returns the native charge of a
+  reclaimed x402 payment where the mandate has a native face (AK8-11 of the
+  eighth audit,
+  [#566](https://github.com/postcryptum-research/agent-keys/issues/566)).
+  The instance of 2026-12-22 is named as superseded, and so is its records
+  code. No new mandate is read on it, and a rotation off it to the current
+  one carries its counts, held to its code hash, as off those of
+  2026-12-18, 2026-12-17 and 2026-12-03.
+- `P256Validator`, `P256RecoveryValidator` and `P256Signer` are the
+  instances that refuse the curve's point with x = 0 at install, a key the
+  ones before them would store and then read as none
+  ([#577](https://github.com/postcryptum-research/agent-keys/issues/577)).
+  Those they replaced are named as superseded. No mandate may name a
+  validator of either age as a target, a recovery key on the superseded
+  validator is read as one that can take the account over, and a mandate is
+  read with the current signer alone.
+- `TimelockedP256RecoveryValidator` is at
+  `0x3c7DcC103baEeaeBC43b648dB0484f0aC7D88860`, on a network for the first
+  time, so this is the first build that reads a recovery key with a delay on
+  a test network. A delay under one day has a row of its own in bold,
+  "Short recovery delay" (AK8-17).
+- It is the first numbered build with what the eighth audit asked of the
+  review; [`CHANGELOG.md`](../../CHANGELOG.md) names each fix.
 
 No run of this build is recorded here yet.
 

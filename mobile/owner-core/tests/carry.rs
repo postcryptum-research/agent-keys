@@ -208,16 +208,17 @@ fn words_out_of_their_widths_are_refused() {
 }
 
 /// On the chains this build knows, the deployed policy takes the form, and
-/// the review accepts four predecessors, each with the code hash read from
-/// the chain: the deployed policy and the instances of 2026-12-18, of
-/// 2026-12-17 and of 2026-12-03 before it, which answer for an ended
+/// the review accepts five predecessors, each with the code hash read from
+/// the chain: the deployed policy and the instances of 2026-12-22, of
+/// 2026-12-18, of 2026-12-17 and of 2026-12-03 before it, which answer for an ended
 /// installation too, so that a rotation off any of them carries its counts. A
 /// mandate that continues an installation must pin the hash of the policy
 /// it names (#304). The local test chain's policy takes the form too.
 #[test]
 fn the_deployed_policy_takes_the_form_with_its_code_hash() {
-    let current = B256::from(alloy_primitives::hex!("86b563c16ae26ccba9f340632a06e357a0e7e87e987950ecdbb42943146bc289"));
+    let current = B256::from(alloy_primitives::hex!("c272c8f29659e782f17b8491e1f755b7000351073831ccd0ca7c68c7d6d05c54"));
     let earlier = [
+        (address!("7F6a41092352164d66F0be0D0a5Da7e8df56CD17"), B256::from(alloy_primitives::hex!("86b563c16ae26ccba9f340632a06e357a0e7e87e987950ecdbb42943146bc289"))),
         (address!("1fCc37F0227046d939cccb04D7Fb89C1774603B4"), B256::from(alloy_primitives::hex!("d5db1d6ce1ad43fef4de69de6074a064a8f2e53c216c3f23994acde5a11a2f73"))),
         (address!("0cE01e5dC94cCa22db64D9c846ccfb9a5F4B35Aa"), B256::from(alloy_primitives::hex!("d71d4d32001a03d77cadbb3884419a03584b92666f6d0ff9182114665cd584a2"))),
         (address!("A093527dD217A4BA397D611F3c3F161358fEEC9c"), B256::from(alloy_primitives::hex!("0216e9659b491254189203b180883fbeb70923758f428505aa9e8fe2e4dd73db"))),

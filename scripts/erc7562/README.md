@@ -120,9 +120,9 @@ one for written slots.
 - **Traces 18 and 19** are the operations `recovery-delay-0013-0` and
   `recovery-delay-0014-0` of such a run (the test
   `a_recovery_with_a_delay_is_started_seen_and_waited_for`), written with the
-  tracer set on 2026-12-23 and copied unchanged. The validator is on no
-  network yet; `0x7000000000000000000000000000000000000557` is its place in
-  the fixture. In both it reads three slots of its own, the account's, and
+  tracer set on 2026-12-23 and copied unchanged. The validator was on no
+  network then; `0x7000000000000000000000000000000000000557` was its place
+  in the fixture, which the traces keep. In both it reads three slots of its own, the account's, and
   asks the account for its root validator by STATICCALL. Neither uses
   `TIMESTAMP`: the takeover's time range is in the value it returns, and the
   EntryPoint judges it. Trace 19 has the one write, of the third slot, which

@@ -127,7 +127,7 @@ tx [`0x785332105fd8085d50e542ff9f677eba964399bbc0d71333ddd71fed03e669bb`](https:
   phone, the swap's gas paid in USDC through Circle's paymaster
   ([`docs/DAPPS.md`](DAPPS.md#on-a-chain-the-first-run-on-arbitrum-sepolia-2026-12-20)).
 - The policy that pays no one the owner did not name — on 2026-12-22 the
-  current `AgentPolicy` was deployed on all five test networks from commit
+  `AgentPolicy` of that day was deployed on all five test networks from commit
   `fd7833891db5a21163feeb7060dca434ccfb4d82`, at
   `0x7F6a41092352164d66F0be0D0a5Da7e8df56CD17` on each. It is the first
   instance with the rules of #514: a token, or an ERC-6909 id, is paid to a
@@ -143,6 +143,19 @@ tx [`0x785332105fd8085d50e542ff9f677eba964399bbc0d71333ddd71fed03e669bb`](https:
   Arc testnet, Gateway transfers both ways between it and Base Sepolia,
   USYC, and swaps on Sepolia, Arbitrum Sepolia and BNB Smart Chain testnet
   ([`docs/REDEPLOY.md`](REDEPLOY.md#moving-permissions-to-the-policy-of-2026-12-22)).
+- The fixes of the eighth audit on the test networks — on 2026-12-24 six
+  contracts were deployed on all five from commit
+  `e43ff74dccabb8be9e9c46a72bed673f30c915d6`. The current `AgentPolicy`, at
+  `0x6C7D35414A2A3Fa1e7C3aa2AeB8f060bed52FF37` on each, has a new
+  `PolicyRecords`, which returns the native charge of a reclaimed x402
+  payment (AK8-11). `P256Validator`, `P256RecoveryValidator` and
+  `P256Signer` are at new addresses and refuse the curve's point with
+  x = 0 at install (#577). `TimelockedP256RecoveryValidator`, the recovery
+  key behind a delay, is on a network for the first time, at
+  `0x3c7DcC103baEeaeBC43b648dB0484f0aC7D88860` (#557). The owner app 0.4.25
+  (core 0.4.1) knows them. The test accounts stay on the instances these
+  replaced until their owner moves them
+  ([`docs/DEPLOYMENTS.md`](DEPLOYMENTS.md)).
 - Safes — `AgentPolicy` v3 lets the agent drive a Safe its account owns
   (Olas / Jinn service Safes) and still judges the Safe transaction's
   *inner* call, or every leg of a MultiSend batch, against the mandate

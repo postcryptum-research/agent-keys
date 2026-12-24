@@ -2604,8 +2604,8 @@ fn phone_is_enrolled_then_takes_over_root() {
     assert!(err.contains("pin `account`"), "{err}");
 
     let fp = fingerprint_of(&phone);
-    // a deployment of what a build knows: the validator with a delay is on no network yet (#557),
-    // and its name is sent in `a_replaced_confirmation_does_not_cost_the_account`
+    // a deployments file without the validator with a delay (#557), as one from before it was deployed;
+    // its name is sent in `a_replaced_confirmation_does_not_cost_the_account`
     let known = chain.dir.join("deployments.json");
     let mut dep: Value = serde_json::from_str(&std::fs::read_to_string(&known).unwrap()).unwrap();
     dep.as_object_mut().unwrap().remove("timelockedP256RecoveryValidator").expect("the harness names it");

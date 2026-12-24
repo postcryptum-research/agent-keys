@@ -234,7 +234,7 @@ fn the_deployed_decoder_is_read_from_the_build_facts() {
     ] {
         let f = owner_core::facts::for_chain(chain);
         let (policy, signer) = (f.trading_policy_modules[0], f.signer_modules[0]);
-        assert_eq!(policy, address!("7F6a41092352164d66F0be0D0a5Da7e8df56CD17"));
+        assert_eq!(policy, address!("6C7D35414A2A3Fa1e7C3aa2AeB8f060bed52FF37"));
         let r = GatewayRoute { source_token: usdc, destination_domain: there, destination_contract: MINTER, destination_token: there_usdc, recipient: Address::ZERO, max_fee: U256::from(2_010_000) };
         let config = kernel::gateway_config(3600, true, &[r]);
         let show = |code_hash: B256| {
