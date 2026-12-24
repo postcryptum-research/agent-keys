@@ -40,7 +40,9 @@ fn the_policys_parts_are_named_and_never_a_module() {
 }
 
 /// The five test networks have the three parts since the redeploy of
-/// 2026-12-22, each part at one address on all of them.
+/// 2026-12-22, each part at one address on all of them. The records code
+/// is that of 2026-12-24, which returns a reclaimed payment's native charge
+/// (AK8-11); the one of 2026-12-22 is named as superseded.
 #[test]
 fn the_test_networks_name_the_policys_three_parts() {
     for chain in [84532, 11155111, 5042002, 97, 421614] {
@@ -48,7 +50,8 @@ fn the_test_networks_name_the_policys_three_parts() {
         for (part, name) in [
             (address!("33Ea6608713c08197CD604008eFBF11f6399253E"), "AgentPolicy install code"),
             (address!("E0A2D6Dc64b9DEE5C4FE23e45Ff51ABd56c8c660"), "AgentPolicy view code"),
-            (address!("Bd9882aDC5dacF0c7B4B7aC1a19cE0fceD7dd008"), "AgentPolicy records code"),
+            (address!("931204F9968676DcBd6F458eBb31b24CCb4bE1F4"), "AgentPolicy records code"),
+            (address!("Bd9882aDC5dacF0c7B4B7aC1a19cE0fceD7dd008"), "AgentPolicy records code v1 (superseded)"),
         ] {
             assert_eq!(f.names[&part], name, "{chain}");
         }

@@ -18,11 +18,19 @@ use owner_core::user_op::PackedUserOp;
 
 const ENTRY: Address = address!("0000000071727De22E5E9d8BAf0edAc6f37da032");
 const ACCOUNT: Address = address!("D62Dd4afD4e77cDFA6f8eaD1D2655745cF5af628");
-const POLICY: Address = address!("7F6a41092352164d66F0be0D0a5Da7e8df56CD17");
-/// The policy of 2026-12-19 that it replaced, and its install code.
-const REPLACED: Address = address!("1fCc37F0227046d939cccb04D7Fb89C1774603B4");
-const REPLACED_INSTALL: Address = address!("daf2F1FE1793A7c551F09dCe6b9731A99c90913b");
-const SIGNER: Address = address!("d88d25Ca3e042A28893781935756ee90Bc2d2769");
+const POLICY: Address = address!("6C7D35414A2A3Fa1e7C3aa2AeB8f060bed52FF37");
+/// The policy of 2026-12-22 that it replaced, and its records code; it ran
+/// the install and view code the current one runs.
+const REPLACED: Address = address!("7F6a41092352164d66F0be0D0a5Da7e8df56CD17");
+const REPLACED_RECORDS: Address = address!("Bd9882aDC5dacF0c7B4B7aC1a19cE0fceD7dd008");
+/// The policy of 2026-12-19 before it, and its install code.
+const FIRST: Address = address!("1fCc37F0227046d939cccb04D7Fb89C1774603B4");
+const FIRST_INSTALL: Address = address!("daf2F1FE1793A7c551F09dCe6b9731A99c90913b");
+const SIGNER: Address = address!("45bEDc30Fa5096c71A989006aB96d3268974538F");
+/// The modules of 2026-12-19 that the redeploy of 2026-12-24 replaced.
+const REPLACED_SIGNER: Address = address!("d88d25Ca3e042A28893781935756ee90Bc2d2769");
+const REPLACED_VALIDATOR: Address = address!("9b6f7A83e10F3360af6B34F672c0AC5295f72d63");
+const REPLACED_RECOVERY: Address = address!("b7a06e6c7B5cC9852578EF89f38d161C31218047");
 const SEAPORT_DECODER: Address = address!("713165a6157a4B2952A775A9D1C9948D9a703128");
 const SEAPORT: Address = address!("0000000000000068F116a894984e2DB1123eB395");
 const CONDUIT: Address = address!("1E0049783F008A0085193E00003D00cd54003c71");
@@ -37,8 +45,11 @@ fn key(n: u8) -> PublicKey {
 /// On both chains: the modules at the addresses of the other three, the
 /// current policy read with every feature and pinned by the code hash read
 /// there, `SafeShapes` with its code hash, the paymaster, the demo counter;
-/// and the one policy it replaced there, named as superseded with its install
-/// code, no longer read, and a predecessor with its own code hash.
+/// and the two policies before it there, each named as superseded with the
+/// part that went with it, no longer read, and a predecessor with its own
+/// code hash. The modules that hold keys which the redeploy replaced are
+/// named as superseded: a validator of either age holds a key of the
+/// accounts on it, and a recovery validator of either age takes over one.
 #[test]
 fn both_chains_know_the_current_modules() {
     for chain in [97, 421614] {
@@ -61,14 +72,21 @@ fn both_chains_know_the_current_modules() {
         assert_eq!(
             f.carry_policy_modules,
             BTreeMap::from([
-                (POLICY, Some(b256!("86b563c16ae26ccba9f340632a06e357a0e7e87e987950ecdbb42943146bc289"))),
-                (REPLACED, Some(b256!("d5db1d6ce1ad43fef4de69de6074a064a8f2e53c216c3f23994acde5a11a2f73"))),
+                (POLICY, Some(b256!("c272c8f29659e782f17b8491e1f755b7000351073831ccd0ca7c68c7d6d05c54"))),
+                (REPLACED, Some(b256!("86b563c16ae26ccba9f340632a06e357a0e7e87e987950ecdbb42943146bc289"))),
+                (FIRST, Some(b256!("d5db1d6ce1ad43fef4de69de6074a064a8f2e53c216c3f23994acde5a11a2f73"))),
             ]),
             "{chain}"
         );
         assert_eq!(f.signer_modules, vec![SIGNER], "{chain}");
-        assert_eq!(f.validator_modules, vec![address!("9b6f7A83e10F3360af6B34F672c0AC5295f72d63")], "{chain}");
-        assert_eq!(f.recovery_validators, vec![address!("b7a06e6c7B5cC9852578EF89f38d161C31218047")], "{chain}");
+        let (validator, recovery, delayed) = (
+            address!("cF7EC314c43E801c358e6e9F23Af183740aDF26e"),
+            address!("44fA0e3F00Cca36cb81fB66bb5941528a44A49c4"),
+            address!("3c7DcC103baEeaeBC43b648dB0484f0aC7D88860"),
+        );
+        assert_eq!(f.validator_modules, vec![validator, REPLACED_VALIDATOR], "{chain}");
+        assert_eq!(f.recovery_validators, vec![recovery, REPLACED_RECOVERY, delayed], "{chain}");
+        assert_eq!(f.timelocked_recovery_validators, vec![delayed], "{chain}");
         assert_eq!(f.sponsoring_paymasters, vec![address!("657792557C1D40f2Da031FD7aB277078D2c0a4cb")], "{chain}");
         assert_eq!(f.demo_counter, Some(address!("29da894F3E456CAC92b3EC76710524E74411E99f")), "{chain}");
         assert_eq!(f.entry_point, Some(ENTRY), "{chain}");
@@ -79,16 +97,24 @@ fn both_chains_know_the_current_modules() {
             (POLICY, "AgentPolicy"),
             (address!("33Ea6608713c08197CD604008eFBF11f6399253E"), "AgentPolicy install code"),
             (address!("E0A2D6Dc64b9DEE5C4FE23e45Ff51ABd56c8c660"), "AgentPolicy view code"),
-            (address!("Bd9882aDC5dacF0c7B4B7aC1a19cE0fceD7dd008"), "AgentPolicy records code"),
-            (REPLACED, "AgentPolicy v1 (superseded)"),
-            (REPLACED_INSTALL, "AgentPolicy install code v1 (superseded)"),
+            (address!("931204F9968676DcBd6F458eBb31b24CCb4bE1F4"), "AgentPolicy records code"),
+            (REPLACED, "AgentPolicy v2 (superseded)"),
+            (REPLACED_RECORDS, "AgentPolicy records code v1 (superseded)"),
+            (FIRST, "AgentPolicy v1 (superseded)"),
+            (FIRST_INSTALL, "AgentPolicy install code v1 (superseded)"),
             (SIGNER, "P256Signer"),
+            (validator, "P256Validator"),
+            (recovery, "P256RecoveryValidator"),
+            (delayed, "TimelockedP256RecoveryValidator"),
+            (REPLACED_SIGNER, "P256Signer v1 (superseded)"),
+            (REPLACED_VALIDATOR, "P256Validator v1 (superseded)"),
+            (REPLACED_RECOVERY, "P256RecoveryValidator v1 (superseded)"),
             (address!("29f600cBcdC5221a63bD5c88F4a75E20c5CBe219"), "SafeNonceAssert"),
             (judge, "SafeShapes"),
         ] {
             assert_eq!(f.names[&addr], name, "{chain}");
         }
-        assert_eq!(f.names.values().filter(|n| n.contains("superseded")).count(), 2, "{chain}: no other earlier instance");
+        assert_eq!(f.names.values().filter(|n| n.contains("superseded")).count(), 7, "{chain}: no other earlier instance");
         assert!(f.withdrawn.is_empty(), "{chain}");
     }
 }

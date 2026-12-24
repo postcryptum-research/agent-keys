@@ -22,11 +22,11 @@ but the decoders that read a chain's venues
 
 | Contract | What it is | Who calls it | Base Sepolia |
 |---|---|---|---|
-| `P256Validator` | the owner key, as the account's root | Kernel, from the account | `0x9b6f7A83e10F3360af6B34F672c0AC5295f72d63` |
-| `P256RecoveryValidator` | the recovery key, granted only `changeRootValidator` | Kernel, from the account | `0xb7a06e6c7B5cC9852578EF89f38d161C31218047` |
-| `TimelockedP256RecoveryValidator` | the recovery key behind a delay, granted only `changeRootValidator` | Kernel, from the account; any wallet, to start a recovery | none yet: it comes with the next deployment |
-| `P256Signer` | the agent key, as one Kernel permission | Kernel, from the account | `0xd88d25Ca3e042A28893781935756ee90Bc2d2769` |
-| `AgentPolicy` | the agent's mandate, as that permission's policy | Kernel, from the account; the account, for x402 and orders | `0x7F6a41092352164d66F0be0D0a5Da7e8df56CD17` |
+| `P256Validator` | the owner key, as the account's root | Kernel, from the account | `0xcF7EC314c43E801c358e6e9F23Af183740aDF26e` |
+| `P256RecoveryValidator` | the recovery key, granted only `changeRootValidator` | Kernel, from the account | `0x44fA0e3F00Cca36cb81fB66bb5941528a44A49c4` |
+| `TimelockedP256RecoveryValidator` | the recovery key behind a delay, granted only `changeRootValidator` | Kernel, from the account; any wallet, to start a recovery | `0x3c7DcC103baEeaeBC43b648dB0484f0aC7D88860` |
+| `P256Signer` | the agent key, as one Kernel permission | Kernel, from the account | `0x45bEDc30Fa5096c71A989006aB96d3268974538F` |
+| `AgentPolicy` | the agent's mandate, as that permission's policy | Kernel, from the account; the account, for x402 and orders | `0x6C7D35414A2A3Fa1e7C3aa2AeB8f060bed52FF37` |
 | `P256Point` | the on-curve check (library) | the key modules, at install | none: compiled into them |
 | `SafeNonceAssert` | the replay guard of an agent's Safe transaction | the account, in a batch | `0x29f600cBcdC5221a63bD5c88F4a75E20c5CBe219` |
 | `IShapeJudge` | what a shape judge is to the policy (interface, #251) | the policy; `PolicyInstall` | none: an interface |
@@ -36,7 +36,7 @@ but the decoders that read a chain's venues
 | `PolicyLedger` | the per-operation sums, notes and charges the policy's validation and `PolicyRecords` share (abstract contract, #251) | the policy and `PolicyRecords` | none: compiled into them |
 | `PolicyInstall` | the install of a mandate, as fixed code of the policy (#251) | the policy, by DELEGATECALL, in the owner's operation | `0x33Ea6608713c08197CD604008eFBF11f6399253E` |
 | `PolicyViews` | the views of a mandate, as fixed code of the policy (#251) | the policy's fallback, by DELEGATECALL, for anyone who reads the policy | `0xE0A2D6Dc64b9DEE5C4FE23e45Ff51ABd56c8c660` |
-| `PolicyRecords` | the registration of x402 authorizations and of a venue's orders, and the reclaim of an authorization, as fixed code of the policy (#251) | the policy, by DELEGATECALL: in validation, and through its fallback for the reclaim | `0xBd9882aDC5dacF0c7B4B7aC1a19cE0fceD7dd008` |
+| `PolicyRecords` | the registration of x402 authorizations and of a venue's orders, and the reclaim of an authorization, as fixed code of the policy (#251) | the policy, by DELEGATECALL: in validation, and through its fallback for the reclaim | `0x931204F9968676DcBd6F458eBb31b24CCb4bE1F4` |
 | `IAgentPolicy` | the whole interface at the policy's address: its own functions and those its fallback sends to its parts (interface) | the tests; `PolicyInstall`, asking a predecessor | none: an interface |
 | `WhitelistPaymaster` | a gas sponsor with a budget per account | the EntryPoint; its owner | `0x657792557C1D40f2Da031FD7aB277078D2c0a4cb` |
 | `IVenueDecoder` | what a trading venue is to the policy (interface) | the policy; the owner's tools | none: an interface |
@@ -112,13 +112,13 @@ Sepolia), refuses only shorter data and ignores bytes past the 64 [V source,
 [#577](https://github.com/postcryptum-research/agent-keys/issues/577): the curve has two such points, and a key
 with x = 0 would be stored and read as none, so that it verifies nothing and
 a second install writes over it [V source,
-`test_install_refusesThePointWithXZero`]. The instance below was built
-before that rule and takes such a key until the next redeploy
-([`DEPLOYMENTS.md`](DEPLOYMENTS.md)).
+`test_install_refusesThePointWithXZero`]. The instance below has the rule;
+the one it replaced on 2026-12-24 was built before it and takes such a key
+([`DEPLOYMENTS.md`](DEPLOYMENTS.md#the-modules-that-hold-keys-as-they-were-before)).
 
-**Base Sepolia.** `0x9b6f7A83e10F3360af6B34F672c0AC5295f72d63`
-(`p256Validator`); earlier, `p256ValidatorV1` and `p256ValidatorV2` [V
-`contracts/deployments/84532.json`].
+**Base Sepolia.** `0xcF7EC314c43E801c358e6e9F23Af183740aDF26e`
+(`p256Validator`); earlier, `p256ValidatorV1`, `p256ValidatorV2` and
+`p256ValidatorV3` [V `contracts/deployments/84532.json`].
 
 ## P256RecoveryValidator
 
@@ -144,9 +144,10 @@ installed validator to check one without looking at the selectors granted
 to it, so a recovery key that could sign messages would sign permits for the
 account without ever becoming root [V source; `docs/RESILIENCE.md` §0, item 5].
 
-**Base Sepolia.** `0xb7a06e6c7B5cC9852578EF89f38d161C31218047`
-(`p256RecoveryValidator`); earlier, `p256RecoveryValidatorV1` and
-`p256RecoveryValidatorV2` [V `contracts/deployments/84532.json`].
+**Base Sepolia.** `0x44fA0e3F00Cca36cb81fB66bb5941528a44A49c4`
+(`p256RecoveryValidator`); earlier, `p256RecoveryValidatorV1`,
+`p256RecoveryValidatorV2` and `p256RecoveryValidatorV3` [V
+`contracts/deployments/84532.json`].
 
 ## TimelockedP256RecoveryValidator
 
@@ -291,12 +292,12 @@ per (permission id, account) [V source,
 since [#577](https://github.com/postcryptum-research/agent-keys/issues/577): such a key would be stored and
 read as none, verify nothing, and count in `usedIds` for good, because its
 uninstall finds no key and reverts before the count is lowered [V source,
-`test_signerRefusesThePointWithXZero`]. The instance below was built before
-that rule and takes such a key until the next redeploy.
+`test_signerRefusesThePointWithXZero`]. The instance below has the rule; the
+one it replaced on 2026-12-24 was built before it and takes such a key.
 
-**Base Sepolia.** `0xd88d25Ca3e042A28893781935756ee90Bc2d2769`
-(`p256Signer`); earlier, `p256SignerV1` and `p256SignerV2` [V
-`contracts/deployments/84532.json`].
+**Base Sepolia.** `0x45bEDc30Fa5096c71A989006aB96d3268974538F`
+(`p256Signer`); earlier, `p256SignerV1`, `p256SignerV2` and `p256SignerV3`
+[V `contracts/deployments/84532.json`].
 
 ## AgentPolicy
 
@@ -1103,16 +1104,27 @@ which refuses the operation all the same [I].
   the CLI builds the plain form only; a hook needs those two, not a new
   policy.
 
-**Instances.** The current one, `0x7F6a41092352164d66F0be0D0a5Da7e8df56CD17`,
+**Instances.** The current one, `0x6C7D35414A2A3Fa1e7C3aa2AeB8f060bed52FF37`,
 is `agentPolicy` on the five test networks: the divided policy (#251), built
-from commit `fd7833891db5a21163feeb7060dca434ccfb4d82` and deployed on
-2026-12-22, with every rule of this section and its parts at
+from commit `e43ff74dccabb8be9e9c46a72bed673f30c915d6` and deployed on
+2026-12-24, with every rule of this section and its parts at
 `0x33Ea6608713c08197CD604008eFBF11f6399253E` (`PolicyInstall`),
 `0xE0A2D6Dc64b9DEE5C4FE23e45Ff51ABd56c8c660` (`PolicyViews`) and
-`0xBd9882aDC5dacF0c7B4B7aC1a19cE0fceD7dd008` (`PolicyRecords`) [V the files in
+`0x931204F9968676DcBd6F458eBb31b24CCb4bE1F4` (`PolicyRecords`) [V the files in
 `contracts/deployments/`, `docs/DEPLOYMENTS.md`]. The instances it replaced
 stay recorded, each with the commit named in `docs/DEPLOYMENTS.md`.
 
+- On the five chains: `0x7F6a41092352164d66F0be0D0a5Da7e8df56CD17`
+  (`agentPolicyV18` on Base Sepolia, `agentPolicyV11` on Sepolia,
+  `agentPolicyV6` on Arc testnet, `agentPolicyV2` on BNB Smart Chain testnet
+  and Arbitrum Sepolia), built from
+  `fd7833891db5a21163feeb7060dca434ccfb4d82`: the instance of 2026-12-22,
+  with its records code at `0xBd9882aDC5dacF0c7B4B7aC1a19cE0fceD7dd008`
+  (`policyRecordsV1`) and the current one's other two parts. It has every
+  rule of this section but one: a reclaimed x402 payment in the native
+  token's face returns its charge to the token's budget and not to the
+  native one (AK8-11). It answers its counts and totals, so a rotation off
+  it carries them.
 - On the five chains: `0x1fCc37F0227046d939cccb04D7Fb89C1774603B4`
   (`agentPolicyV17` on Base Sepolia, `agentPolicyV10` on Sepolia,
   `agentPolicyV5` on Arc testnet, `agentPolicyV1` on BNB Smart Chain testnet

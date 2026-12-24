@@ -644,8 +644,8 @@ hashes repeat, and they cover the signatures].
 The fixture was then as commit `226e396d0cb9b0a1698b829b1007c01e93bac88b`
 left it: the policy at `0xA093527dD217A4BA397D611F3c3F161358fEEC9c`, the
 address and the code of the instance then current on the test networks.
-The fixture now holds the policy of 2026-12-22, at
-`0x7F6a41092352164d66F0be0D0a5Da7e8df56CD17`
+The fixture now holds the policy of 2026-12-24, at
+`0x6C7D35414A2A3Fa1e7C3aa2AeB8f060bed52FF37`
 ([`DEPLOYMENTS.md`](DEPLOYMENTS.md)). The mandate names its policy and the
 account's address follows from the mandate, so with the fixture as it is
 now the same commands give another account address and other hashes [I].

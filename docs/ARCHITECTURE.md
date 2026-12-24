@@ -216,8 +216,8 @@ is trusted.
 The table above says what each control protects against; this list says
 whether the controls, together, leave an operation that passes them and
 drains the account. For a mandate installed on a policy with the rules of
-#514 (the test networks' current instance,
-[`DEPLOYMENTS.md`](DEPLOYMENTS.md)), none is known: a token and a token id
+#514 (the test networks' current instance and the one of 2026-12-22 before
+it, [`DEPLOYMENTS.md`](DEPLOYMENTS.md)), none is known: a token and a token id
 are paid to a list or to nobody, gas is held to the mandate's ceiling, and
 a paymaster is one the owner named, whose bill in a token is charged to
 that token's limits at the owner's price. What stands beside the policy
@@ -267,11 +267,12 @@ so it was divided (#251), step by step, each step measured. The goal:
 one policy at one address for good, and every part that may change, or be
 switched off, outside it. This section describes the division as it
 stands in the source, which is what the test networks run: the instance
-they have now was deployed on 2026-12-22 from
-commit `fd7833891db5a21163feeb7060dca434ccfb4d82`
+they have now was deployed on 2026-12-24 from
+commit `e43ff74dccabb8be9e9c46a72bed673f30c915d6`
 ([`DEPLOYMENTS.md`](DEPLOYMENTS.md)). The first instance of the division, of
 2026-11-28, had the install alone in a part of its own, created by the
-policy's constructor. The one of 2026-12-22 goes two steps further: the
+policy's constructor. The one of 2026-12-22 went two steps further, and the
+current one keeps them: the
 policy's views, and `setGuardian` and `pause`, are reached through its
 fallback in fixed parts, and the registration of an x402 authorization and
 of a venue's order runs in a fixed `PolicyRecords`, which validation reaches

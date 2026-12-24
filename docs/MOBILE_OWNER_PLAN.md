@@ -47,7 +47,7 @@ sync to the cloud): [`PHONE_OWNER.md`](PHONE_OWNER.md).
 
 **On-chain: nothing changes.** The owner key is a P-256 key checked by
 `P256Validator` (`contracts/src/P256Validator.sol`, Base Sepolia
-`0x9b6f7A83e10F3360af6B34F672c0AC5295f72d63`). It expects exactly 64
+`0xcF7EC314c43E801c358e6e9F23Af183740aDF26e`). It expects exactly 64
 bytes, `r ‖ s` over the 32-byte `userOpHash`. The phone only has to produce
 that.
 
