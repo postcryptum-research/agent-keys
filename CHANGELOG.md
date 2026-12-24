@@ -198,6 +198,12 @@ next release is prepared, from
   bundler's refusal the chain is asked for the operation: found, the call
   is reported as made; not found, the error keeps the bundler's reason and
   names the `--nonce` a retry passes, under which the two cannot both run.
+- `agent-signer`: `gateway transfer` says "booked, not delivered" only for
+  Circle's own refusal (#603). An answer that does not say whether Circle
+  took the transfer (none in time, one cut short, a 500 or a 502) is said
+  as not known, and every failure after the registration prints the
+  transfer's order bytes, its spec hash and the signed request, so that
+  the same transfer is put again in place of a second one, charged again.
 - `agent-signer`: the gas price ceiling `permission add` and `permission
   rotate` propose where the config states none is never under the node's
   own price (AK8-12, Low). On a chain without a base fee and with blocks
