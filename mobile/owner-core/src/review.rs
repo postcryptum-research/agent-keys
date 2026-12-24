@@ -31,7 +31,7 @@ const SELECTOR_ERC20_TRANSFER: [u8; 4] = [0xa9, 0x05, 0x9c, 0xbb];
 const SELECTOR_ERC20_APPROVE: [u8; 4] = [0x09, 0x5e, 0xa7, 0xb3];
 const SELECTOR_ERC20_TRANSFER_FROM: [u8; 4] = [0x23, 0xb8, 0x72, 0xdd];
 /// `increaseAllowance(address,uint256)`: names a spender as `approve` does, and the policy holds
-/// it to the payee list as it holds `approve` (#567, the High).
+/// it to the payee list as it holds `approve` (AK8-01).
 const SELECTOR_ERC20_INCREASE_ALLOWANCE: [u8; 4] = [0x39, 0x50, 0x93, 0x51];
 /// `deposit()` and `withdraw(uint256)` of wrapped ether (WETH9).
 const SELECTOR_WETH_DEPOSIT: [u8; 4] = [0xd0, 0xe3, 0x0d, 0xb0];

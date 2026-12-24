@@ -26,7 +26,7 @@ next release is prepared, from
   token stays on the allow-list, as it is when `approve` does: the policy
   holds both to the list, and either names a spender the list no longer
   binds. Before, only `approve` counted and the row read as a tightening
-  (#567, the High of the eighth audit's second reading).
+  (AK8-01, the High of the eighth audit).
 - `agent-signer`: the paid request of `x402 fetch` follows no redirect. It
   goes to the URL that answered `402`, the last of the first request's
   redirects, and a redirect answered to it is shown with its status and
