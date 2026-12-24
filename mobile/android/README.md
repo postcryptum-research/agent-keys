@@ -654,6 +654,20 @@ root key's fingerprint. Then the fingerprint sensor. The Keystore entry
 goes first and its record after it; if either cannot be removed the app
 says which, and a record without its key shows as KEY MISSING.
 
+**Delete test-chain enrollments (anvil 31337)** is the development build's
+own action (`OWNER_CORE_FEATURES=ffi,test-chains`): one tap deletes every
+enrollment of the local chain with its key, with no question and no
+fingerprint, since a local chain is made anew on every run and its
+accounts recur with new owners. A regular build does not show the button,
+and the function behind it refuses there: in a regular build a key is
+deleted by the list above alone, a test chain's key too (AK8-14 of the
+eighth audit,
+[#566](https://github.com/postcryptum-research/agent-keys/issues/566)). The
+iPhone app shows its button on the same condition
+`[V mobile/ios/OwnerApp/Views.swift]`. Until this change the Android
+button was in every build, the release build of
+`io.postcryptum.agentkeys.owner` included.
+
 ### Run record — deleting enrollments on the phone (2026-11-13, app 0.4.1-p4)
 
 On the same TEE-only phone, which held ten enrollments left by the test

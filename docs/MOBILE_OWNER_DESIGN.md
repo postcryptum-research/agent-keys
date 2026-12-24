@@ -813,7 +813,11 @@ from `--old-config`: a config edited since describes terms that never were.
 So the two may differ, and the CLI says which source each has: the phone
 marks a mandate it did not sign, which the CLI still compares; and where
 the RPC does not serve the install, the CLI says why it compares nothing
-and the phone still does.
+and the phone still does. The rotation itself is refused there until the
+owner adds `--from-block` or `--leave-paymaster-allowances`: the ended
+mandate's paymasters, whose allowances it takes back, are named in that
+transaction alone (AK8-07 of the eighth audit, #566;
+[`AGENT_CONFIG.md`](AGENT_CONFIG.md#the-gas-a-ceiling-on-its-price)).
 
 An inner call to **another** target is an external call: the target, the
 value, and the decoded function where known (ERC-20 `transfer` and

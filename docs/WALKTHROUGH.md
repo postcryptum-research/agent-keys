@@ -376,11 +376,27 @@ goes over the bundler's JSON-RPC [V `signer/crates/agent-signer/src/bundler.rs`]
 3. `eth_sendUserOperation`; the hash the bundler returns must be the one
    computed.
 4. `eth_getUserOperationReceipt`, asked every two seconds for up to 120.
+   Of the bundler's answer one thing is read: the transaction it names.
+5. That transaction's receipt is read from the chain's own node, and the
+   outcome is the EntryPoint's `UserOperationEvent` in it for this
+   operation's hash, sender and nonce: whether it ran, its block and its
+   gas. A log of another contract with the event's form is passed over.
 
 A bundler can delay or drop an operation. It cannot change one: the
 signature covers every field. The bounds in step 1 are there because the
 gas figures are the one thing a bundler proposes, and they pay it
 ([`FAQ.md`](FAQ.md#do-i-need-a-bundler-or-a-gas-wallet)).
+
+Nor is its word on the outcome taken, in either direction (AK8-06 of the
+eighth audit). A bundler that reports an operation included which the
+chain does not show, or shows in no event of the EntryPoint's, gets "it
+may still be included" from the CLI, never "included". A bundler that
+answers with a refusal has the signed operation all the same, so the CLI
+asks the chain: if the operation is there, the command reports it as
+made; if it is not, the command fails with the bundler's reason and names
+the nonce a retry passes (`--nonce`), under which the two cannot both run
+[V `calls_with_rules_under_a_mandate`, `sponsored_and_bundled`,
+`an_operation_not_read_is_never_taken_for_no_charge`].
 
 ### The EntryPoint's two phases
 

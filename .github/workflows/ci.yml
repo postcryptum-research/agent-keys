@@ -100,7 +100,8 @@ jobs:
   # A release's tag is declared by docs/releases/<tag>.md and placed by the
   # release workflow on the merge; here the declaration is checked, and the
   # script's own cases run (docs/RELEASES.md), with those of the script that
-  # drafts the release's entry and publishes it with the MCP bundle.
+  # drafts the release's entry and publishes it with the MCP bundle, and of
+  # the one that holds the publishing workflows' actions to full commit hashes.
   release-tag:
     runs-on: ubuntu-latest
     steps:
@@ -110,6 +111,7 @@ jobs:
           fetch-depth: 0
       - run: scripts/release-tag-test.sh
       - run: scripts/release-entry-test.sh
+      - run: scripts/pinned-actions-test.sh   # and the workflows as they are: no action by a tag where a job can write
       - run: scripts/release-tag.sh        # "tag=<tag> commit=<commit>" if merging this tree would place one
 
   rust:

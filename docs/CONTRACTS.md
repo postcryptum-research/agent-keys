@@ -168,8 +168,9 @@ sits at `keccak256(account ‖ slot)` and the words after it [V source,
 
 - `onInstall(abi.encode(x, y, delay))`: enrolls the key with its delay in
   seconds, from `MIN_DELAY` (10 minutes) to `MAX_DELAY` (30 days). Reverts
-  `AlreadyInitialized`, `InvalidPublicKey` (not exactly 96 bytes, or a point
-  off P-256) or `InvalidDelay(delay)`. Emits
+  `AlreadyInitialized`, `InvalidPublicKey` (not exactly 96 bytes, a point
+  off P-256, or the curve's point with x = 0, which the module would read as
+  "no key") or `InvalidDelay(delay)`. Emits
   `RecoveryKeyRegistered(account, x, y, delay)`.
 - `onUninstall(bytes)`: deletes the key, the delay and any start on record.
   `starts` stays, so that no earlier signature starts a recovery again when
@@ -1140,7 +1141,11 @@ curve has two points with x = 0, (0, ±√b), since b is a square modulo p;
 the check accepts them, while the modules read `x == 0` as "no key", so such
 a key would install and then verify nothing [V source; b's Legendre symbol
 modulo p computed as 1]. A key made in a chip is one of them with a chance
-of about 2^-255 [I].
+of about 2^-255 [I]. `TimelockedP256RecoveryValidator` refuses such a key in
+its own `onInstall`, where a recovery that answers for nothing would not be
+noticed until it is needed [V `test_installDataIsTheKeyAndADelayInBounds`];
+`P256Validator` and `P256Signer` take it, and the first operation signed
+with it fails.
 
 ## SafeShapes
 

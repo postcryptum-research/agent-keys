@@ -59,7 +59,7 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
       # Refused here, before anything is built: a number or a commit of the
@@ -87,7 +87,7 @@ jobs:
           grep -Fq "$COMMIT" "$notes" || { echo "$notes does not name $COMMIT: no agreed release of it"; exit 1; }
           echo "v$VERSION is on $COMMIT, and $notes, the agreement to the tag, names it"
       - name: the tagged commit
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ inputs.commit }}
           path: release
@@ -111,7 +111,7 @@ jobs:
       contents: read
     steps:
       - name: the tagged commit
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ inputs.commit }}
           persist-credentials: false

@@ -851,7 +851,10 @@ Lessons that cost real debugging time:
     the chip signs, the paymaster pays, the bundler relays — no gas wallet
     anywhere in the path. Trust does not change: a bundler can delay or
     drop, not forge or redirect; the gas figures it proposes are bounded
-    (see the first section). Pimlico's public testnet endpoint relayed
+    (see the first section), and what it says of an operation's outcome is
+    held against the chain's own receipt
+    ([`WALKTHROUGH.md`](WALKTHROUGH.md), "Through a bundler"). Pimlico's
+    public testnet endpoint relayed
     from an unstaked paymaster; bundlers with default ERC-7562 reputation
     rules require a staked one (`paymaster stake`).
   - **TROPIC01 backend — done.** `hw-signer/src/tropic01.rs`; the owner

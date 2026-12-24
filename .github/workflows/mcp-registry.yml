@@ -39,12 +39,14 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
       - name: The check's own cases
         run: packaging/mcp-registry/check-test.sh
       - name: The entry against the registry's rules
+        env:
+          GH_TOKEN: ${{ github.token }}   # verifies the attestation of a bundle the entry names
         run: packaging/mcp-registry/check.sh
 
   publish:
@@ -58,12 +60,13 @@ jobs:
       MCP_PUBLISHER_VERSION: v1.8.1
       VERSION: ${{ inputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
       # Writes the version into the entry, with the release's bundle and its
       # hash, and refuses unless crates.io serves that version of the crate
-      # with the entry's name in its README and the hash is the asset's.
+      # with the entry's name in its README, the hash is the asset's, the
+      # asset's attestation holds and the release is immutable.
       - name: The entry, for the version to list
         env:
           GH_TOKEN: ${{ github.token }}   # reads the release
