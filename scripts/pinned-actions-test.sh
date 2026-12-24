@@ -35,9 +35,18 @@ case_ "a write permission on one job holds the whole file" refuses "actions/cach
       contents: write
     steps:
       - uses: actions/checkout@$H"
-case_ "a tag, with read permissions alone" accepts <<< "permissions:
+case_ "a tag, with read permissions alone" refuses "a.yml:4: actions/checkout@v4" <<< "permissions:
   contents: read
 steps:
   - uses: actions/checkout@v4"
+case_ "a tag, with no permissions named" refuses "actions/cache@v4" <<< "steps:
+  - uses: actions/cache@v4"
+case_ "a tag, with write-all" refuses "actions/checkout@v4" <<< "permissions: write-all
+steps:
+  - uses: actions/checkout@v4"
+case_ "a full hash, with read permissions alone" accepts <<< "permissions:
+  contents: read
+steps:
+  - uses: actions/checkout@$H # v4.4.0"
 "$here/pinned-actions.sh" > "$T/out" 2>&1 && ok "the repository's workflows" || bad "the repository's workflows"
 echo "pinned-actions: ALL PASS"
