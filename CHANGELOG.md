@@ -116,6 +116,13 @@ next release is prepared, from
   refuses a change under `packaging/mcpb/` as it refused one under
   `signer/`, before it starts and again before it packs: the launcher and
   the manifest of a bundle are the commit's it names (AK8-15, Low).
+- CI: the five workflows that hold read permissions alone run their actions
+  at a full commit hash too, the commits the write-holding workflows already
+  name for the same actions, so one rule reads the same in every file; and
+  `scripts/pinned-actions.sh` takes `permissions: write-all` as the write
+  permission it is, which its test for `contents: write` and the like did
+  not (#587, after AK8-10). Nothing that runs changed: each moving tag
+  pointed at the commit now named.
 - `agent-signer`, `owner app`: the allowance a named token paymaster takes
   its bill through follows the mandate (#561, Medium, of a reading of the
   contracts). What a paymaster takes is its own reckoning, and the mandate

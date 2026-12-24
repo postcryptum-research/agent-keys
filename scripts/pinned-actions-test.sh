@@ -35,6 +35,14 @@ case_ "a write permission on one job holds the whole file" refuses "actions/cach
       contents: write
     steps:
       - uses: actions/checkout@$H"
+case_ "a tag, with every permission at once" refuses "actions/checkout@v4" <<< "permissions: write-all
+steps:
+  - uses: actions/checkout@v4"
+case_ "a tag, with every permission at once on one job" refuses "actions/checkout@v4" <<< "jobs:
+  a:
+    permissions: write-all
+    steps:
+      - uses: actions/checkout@v4"
 case_ "a tag, with read permissions alone" accepts <<< "permissions:
   contents: read
 steps:
