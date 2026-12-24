@@ -1282,15 +1282,17 @@ impl AgentConfig {
     /// the operation that gives it, so only what that operation calls can
     /// take the token.
     pub fn check_payees_stated(&self) -> Result<()> {
-        // transfer, transferFrom: the two that name a recipient
-        const TRANSFERS: [&str; 2] = ["a9059cbb", "23b872dd"];
+        // An allow entry's selector among `list`. The functions that name a recipient are the
+        // one list `permission show` and `permission review` read too (`chain::TRANSFERS`,
+        // `chain::ID_TRANSFERS`): a copy here could fall behind it (#605)
+        let among = |selector: &str, list: &[[u8; 4]]| {
+            hex::decode(selector.trim_start_matches("0x")).is_ok_and(|s| list.iter().any(|l| l.as_slice() == s.as_slice()))
+        };
         for t in &self.policy.tokens {
             match &t.payees {
                 Some(Payees::Only(_)) => {}
                 Some(Payees::Word(PayeeWord::None)) => {
-                    if let Some(a) = self.policy.allow.iter().find(|a| {
-                        a.target == t.token && TRANSFERS.contains(&a.selector.trim_start_matches("0x").to_lowercase().as_str())
-                    }) {
+                    if let Some(a) = self.policy.allow.iter().find(|a| a.target == t.token && among(&a.selector, &crate::chain::TRANSFERS)) {
                         anyhow::bail!(
                             "tokens: {} is paid to nobody (\"payees\": \"none\"), and `allow` lists {} on it, a transfer whose recipient the \
                              agent would name; remove the entry, or give the token a payee list (\"payees\": [\"<address>\", …])",
@@ -1321,15 +1323,12 @@ impl AgentConfig {
         }
         // The same for an id (#514): a list, or "none" with neither of ERC-6909's
         // `transfer` and `transferFrom` of its contract on the allow-list
-        const ID_TRANSFERS: [&str; 2] = ["095bcdb6", "fe99049a"];
         for t in &self.policy.token_ids {
             let what = format!("{} id {}", t.token, t.id);
             match &t.payees {
                 Some(Payees::Only(_)) => {}
                 Some(Payees::Word(PayeeWord::None)) => {
-                    if let Some(a) = self.policy.allow.iter().find(|a| {
-                        a.target == t.token && ID_TRANSFERS.contains(&a.selector.trim_start_matches("0x").to_lowercase().as_str())
-                    }) {
+                    if let Some(a) = self.policy.allow.iter().find(|a| a.target == t.token && among(&a.selector, &crate::chain::ID_TRANSFERS)) {
                         anyhow::bail!(
                             "tokenIds: {what} is paid to nobody (\"payees\": \"none\"), and `allow` lists {} on its contract, a transfer \
                              whose receiver the agent would name; remove the entry, or give the id a payee list (\"payees\": [\"<address>\", …])",

@@ -21,6 +21,12 @@ next release is prepared, from
 
 ### Security
 
+- `agent-signer`: `permission review --out --close-payees` closes an
+  ERC-6909 id's open payee list too (#605): to the addresses the id went
+  to, or to "none" where no transfer of its contract stays on the
+  allow-list. It closed a token's only, and wrote a proposal that
+  `permission rotate` refused. The review names such an id `OPEN`, and
+  `LEFT OPEN` in the one case it cannot close.
 - `owner app`: on a rotation that drops a token's payee list, the row is
   bold and asks the second confirmation when `increaseAllowance` on the
   token stays on the allow-list, as it is when `approve` does: the policy

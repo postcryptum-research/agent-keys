@@ -40,6 +40,11 @@ const TRANSFER: [u8; 4] = [0xa9, 0x05, 0x9c, 0xbb];
 const TRANSFER_FROM: [u8; 4] = [0x23, 0xb8, 0x72, 0xdd];
 const APPROVE: [u8; 4] = [0x09, 0x5e, 0xa7, 0xb3];
 const INCREASE_ALLOWANCE: [u8; 4] = [0x39, 0x50, 0x93, 0x51];
+/// ERC-6909's `transfer(receiver, id, amount)` and `transferFrom(sender, receiver, id, amount)`,
+/// from the one list of them, and `approve(spender, id, amount)`.
+const ID_TRANSFER: [u8; 4] = crate::chain::ID_TRANSFERS[0];
+const ID_TRANSFER_FROM: [u8; 4] = crate::chain::ID_TRANSFERS[1];
+const ID_APPROVE: [u8; 4] = [0x42, 0x6a, 0x84, 0x93];
 /// `Safe.execTransaction(...)`: what a mandate's wallet entry admits.
 const SAFE_EXEC: [u8; 4] = [0x6a, 0x76, 0x12, 0x02];
 /// The roles a shape judge gives its selectors (`IShapeJudge.sol`).
@@ -91,6 +96,9 @@ struct Usage {
     /// The tokens paid to a recipient the agent named: by `transfer`,
     /// `transferFrom` or x402, not by an approval alone (#514).
     transferred: BTreeSet<Address>,
+    /// Who each ERC-6909 id went to, by a transfer or an approval: what an
+    /// open list of its is closed to (#605). Its amounts are not counted.
+    id_recipients: BTreeMap<(Address, U256), BTreeSet<Address>>,
     /// A token's largest charge in one operation.
     token_op_max: HashMap<Address, U256>,
     /// A token's charges per window.
@@ -255,7 +263,8 @@ fn bound(by_budget: U256, total: Option<&(U256, U256)>) -> String {
 impl Usage {
     /// Counts one operation's calls against the mandate's entries. `tokens`
     /// are the mandate's limited tokens, `policy` the policy module.
-    fn tally(&mut self, op: &Op, tokens: &BTreeSet<Address>, policy: Address, period: u64) -> Result<()> {
+    /// `id_contracts`: the ERC-6909 contracts the mandate limits ids of.
+    fn tally(&mut self, op: &Op, tokens: &BTreeSet<Address>, id_contracts: &BTreeSet<Address>, policy: Address, period: u64) -> Result<()> {
         self.ops = self.ops.saturating_add(1);
         if !op.success {
             self.reverted = self.reverted.saturating_add(1);
@@ -293,6 +302,16 @@ impl Usage {
                         self.transferred.insert(*target);
                     }
                     add(charged.entry(*target).or_default(), U256::from_be_slice(amount))?;
+                }
+            }
+            if id_contracts.contains(target) {
+                let (who, of) = match selector.0 {
+                    ID_TRANSFER | ID_APPROVE => (word_address(data, 0), word(data, 1)),
+                    ID_TRANSFER_FROM => (word_address(data, 1), word(data, 2)),
+                    _ => (None, None),
+                };
+                if let (Some(who), Some(of)) = (who, of) {
+                    self.id_recipients.entry((*target, U256::from_be_slice(of))).or_default().insert(who);
                 }
             }
             if *target == policy {
@@ -562,9 +581,10 @@ impl Session {
         let judges = self.judges(&installed).await?;
         let ops = self.agent_operations(id, installed.block, latest, &judges).await?;
         let tokens: BTreeSet<Address> = terms.tokens.iter().map(|t| t.0).collect();
+        let id_contracts: BTreeSet<Address> = terms.ids.iter().map(|i| i.0).collect();
         let mut usage = Usage::default();
         for op in &ops {
-            usage.tally(op, &tokens, installed.policy, period)?;
+            usage.tally(op, &tokens, &id_contracts, installed.policy, period)?;
         }
 
         let mut t = String::new();
@@ -641,6 +661,26 @@ impl Session {
                 format!(
                     "payees {token}: anyone may be paid or approved; {}",
                     if paid.is_empty() { "it went to nobody".to_string() } else { format!("it went to {}", paid.join(", ")) }
+                ),
+            )?;
+        }
+        // an id without a list: paid to nobody, or open where its contract's transfer is allowed (#514)
+        for (contract, of, ..) in &terms.ids {
+            if terms.payees.iter().any(|p| p.0 == owner_core::kernel::id_asset(*contract, *of)) {
+                continue;
+            }
+            if !terms.allow.iter().any(|(t, s)| t == contract && crate::chain::ID_TRANSFERS.contains(&s.0)) {
+                line(&mut t, "none", format!("payees {contract} id {of}: paid to nobody"))?;
+                continue;
+            }
+            let went = usage.id_recipients.get(&(*contract, *of)).map(|r| r.iter().map(|a| a.to_string()).collect::<Vec<_>>()).unwrap_or_default();
+            open_lists = open_lists.saturating_add(1);
+            line(
+                &mut t,
+                "OPEN",
+                format!(
+                    "payees {contract} id {of}: anyone may receive it or be approved; {}",
+                    if went.is_empty() { "it went to nobody".to_string() } else { format!("it went to {}", went.join(", ")) }
                 ),
             )?;
         }
@@ -750,6 +790,18 @@ impl Session {
                     "the payees of {} are open in the config (\"anyone\", or not stated), and a config with an open list is installed \
                      and rotated to no more (#514): add `--close-payees`, which closes it to the addresses the agent paid",
                     open.token
+                );
+            }
+        }
+        // and an id's (#605): `permission rotate` refuses it as it refuses a token's
+        if let Some(open) = self.cfg.policy.token_ids.iter().find(|t| matches!(t.payees, None | Some(Payees::Word(PayeeWord::Anyone)))) {
+            if !close_payees {
+                bail!(
+                    "the payees of {} id {} are open in the config (\"anyone\", or not stated), and a config with an open list is \
+                     installed and rotated to no more (#514): add `--close-payees`, which closes it to the addresses the id went to, \
+                     or to \"none\" where no transfer of its contract stays on the allow-list",
+                    open.token,
+                    open.id
                 );
             }
         }
@@ -871,7 +923,7 @@ impl Session {
             let mut usage = Usage::default();
             let set: BTreeSet<Address> = tokens.iter().copied().collect();
             for op in ops.iter().filter(|op| op.time >= start) {
-                usage.tally(op, &set, policy, period)?;
+                usage.tally(op, &set, &BTreeSet::new(), policy, period)?;
             }
             Some((usage.token_window.keys().map(|(k, _)| *k).collect(), usage.opaque, usage.unread))
         };
@@ -1047,8 +1099,8 @@ fn history_dropped(e: &anyhow::Error) -> bool {
 /// face, which the mandate needs, and none at all once the agent registered
 /// an order, whose token is not read). A payee list is never emptied, which
 /// would open it; with `close_payees` an open one is closed to the addresses
-/// the token went to, or to `"none"` where it went to nobody. Says what it
-/// took out.
+/// the token went to, or to `"none"` where it went to nobody, and an id's
+/// open list likewise where that can be said (#605). Says what it took out.
 fn narrow(v: &mut serde_json::Value, usage: &Usage, terms: &owner_core::review::MandateTerms, close_payees: bool) -> Result<String> {
     let policy = v.get_mut("policy").context("the config has no `policy`")?;
     let parse_address = |x: &serde_json::Value| x.as_str().and_then(|s| s.parse::<Address>().ok());
@@ -1097,14 +1149,66 @@ fn narrow(v: &mut serde_json::Value, usage: &Usage, terms: &owner_core::review::
             }
         }
     }
+    // An id's open list (#605). On chain an id without a list is paid to nobody unless a
+    // transfer of its contract is allowed, so: "none" where the allow-list as narrowed keeps
+    // neither transfer of the contract; where one stays, the addresses the id went to. An id
+    // that went to nobody beside a transfer that stays (another id's) has no list to take and
+    // cannot say "none": it is left as it is and named, and `permission rotate` refuses it
+    let mut left_open = Vec::new();
+    if close_payees {
+        let transfers_stay: Vec<Address> = policy
+            .get("allow")
+            .and_then(|a| a.as_array())
+            .map(|allow| {
+                let named = |e: &serde_json::Value| {
+                    let selector = e.get("selector").and_then(|s| s.as_str()).and_then(|s| s.parse::<Selector>().ok())?;
+                    crate::chain::ID_TRANSFERS.contains(&selector.0).then(|| e.get("target").and_then(parse_address)).flatten()
+                };
+                allow.iter().filter_map(named).collect()
+            })
+            .unwrap_or_default();
+        for e in policy.get_mut("tokenIds").and_then(|a| a.as_array_mut()).into_iter().flatten() {
+            let open = match e.get("payees") {
+                None => true,
+                Some(serde_json::Value::String(s)) => s == "anyone",
+                _ => false,
+            };
+            let contract = e.get("token").and_then(parse_address);
+            let of = e.get("id").and_then(|i| i.as_str()).and_then(|i| i.parse::<U256>().ok());
+            let (true, Some(contract), Some(of)) = (open, contract, of) else { continue };
+            let went = usage.id_recipients.get(&(contract, of));
+            if !transfers_stay.contains(&contract) {
+                e["payees"] = serde_json::Value::String("none".into());
+            } else if let Some(went) = went {
+                e["payees"] = serde_json::Value::Array(went.iter().map(|a| serde_json::Value::String(a.to_string())).collect());
+            } else {
+                left_open.push(format!("{contract} id {of}"));
+                continue;
+            }
+            taken.4 = taken.4.saturating_add(1);
+        }
+    }
     if let Some(venues) = policy.get_mut("venues").and_then(|a| a.as_array_mut()) {
         let before = venues.len();
         venues.retain(|e| e.get("decoder").and_then(parse_address).is_none_or(|d| usage.venues.contains_key(&d)));
         taken.3 = before.saturating_sub(venues.len());
     }
     Ok(format!(
-        "taken out: {} allow entries, {} tokens, {} payees, {} venues; open payee lists closed: {}",
-        taken.0, taken.1, taken.2, taken.3, taken.4
+        "taken out: {} allow entries, {} tokens, {} payees, {} venues; open payee lists closed: {}{}",
+        taken.0,
+        taken.1,
+        taken.2,
+        taken.3,
+        taken.4,
+        if left_open.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "; LEFT OPEN: the payees of {}, which went to nobody while a transfer of its contract stays on the allow-list: \
+                 state its `payees` in the proposal before rotating to it, as `permission rotate` refuses it open",
+                left_open.join(", ")
+            )
+        }
     ))
 }
 
