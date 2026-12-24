@@ -3581,10 +3581,9 @@ impl Session {
         let mut known: Vec<&crate::agent::VenueEntry> = self.cfg.policy.venues.iter().collect();
         known.extend(old.iter().flat_map(|c| c.policy.venues.iter()));
         let mut decoders: Vec<Address> = known.iter().map(|v| v.decoder).collect();
-        decoders.extend(self.dep.cow_swap_decoder);
-        decoders.extend(self.dep.one_inch_limit_order_decoder);
-        decoders.extend(self.dep.swap_router02_decoder);
-        decoders.extend(self.dep.seaport_bid_decoder);
+        // and every venue decoder the deployments file names, of every kind (AK8-02): the venue
+        // of a mandate no config at hand names is found through them, or not at all
+        decoders.extend(self.dep.venue_decoders());
         decoders.sort();
         decoders.dedup();
         let mut calls = Vec::new();
