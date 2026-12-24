@@ -73,6 +73,26 @@ next release is prepared, from
   instance that the deployments file does not keep as `agentPolicyV<n>` is a
   `DIFF` where it read "an older AgentPolicy" before.
 
+- `agent-signer`: what a bundler says of an operation's outcome is held
+  against the chain (AK8-06 of the eighth audit, #566, Medium). A bundler's
+  report of an inclusion was taken as it came, its `success`, block and gas
+  with it, and its refusal was taken as "not made": a bundler that delivers
+  an operation and answers that it refused it had the next attempt run the
+  call a second time, and one that reports an operation it never delivered
+  had the command print `included`. Now the transaction a bundler names is
+  read from the chain's own node, and the outcome is the EntryPoint's
+  `UserOperationEvent` in it for the operation's hash, sender and nonce; an
+  event of that form from another contract is passed over, and without the
+  event the error says the operation may still be included. After a
+  bundler's refusal the chain is asked for the operation: found, the call
+  is reported as made; not found, the error keeps the bundler's reason and
+  names the `--nonce` a retry passes, under which the two cannot both run.
+- `agent-signer`: the gas price ceiling `permission add` and `permission
+  rotate` propose where the config states none is never under the node's
+  own price (AK8-12, Low). On a chain without a base fee and with blocks
+  that pay no tip it was ten times 1 wei, a mandate whose every operation
+  the chain would leave unmined until the owner rotated it.
+
 ### Changed
 
 - `contracts`: on Arc testnet the deployments file names as

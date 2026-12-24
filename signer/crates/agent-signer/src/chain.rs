@@ -870,7 +870,9 @@ impl Session {
         let gas = match (takes_gas, cfg.max_fee_per_gas()?) {
             (true, Some(stated)) => Some(kernel::Gas { max_fee_per_gas: stated, paymasters }),
             (true, None) => {
-                let now = provider.estimate_eip1559_fees().await?.max_fee_per_gas;
+                // as the agent's operations are priced, never under the node's own price: on a
+                // chain without a base fee or tips alloy's estimate alone is 1 wei (AK8-12)
+                let now = node_fees(&provider).await?.max_fee_per_gas;
                 let proposed = propose_gas_ceiling(now, cfg.bundler_fee_floor()?);
                 // an account created with its first mandate has its address from that mandate:
                 // a figure read from the chain would move it from one command to the next
@@ -4330,10 +4332,15 @@ impl Session {
             }
         );
 
+        let sender = op.sender;
         if let Some(bundler) = &self.bundler {
             eprintln!("userOpHash:     {user_op_hash}");
+            // where a search of the chain for the operation starts, and every signed form of it
+            // the bundler is given: one nonce, so at most one of them runs (AK8-06)
+            let from_block = self.provider.get_block_number().await.context("reading the chain's block number")?;
+            let mut given = vec![user_op_hash];
             let sent = match bundler.send(&op, user_op_hash).await {
-                Ok(hash) => hash,
+                Ok(hash) => Ok(hash),
                 Err(e) => match Bundler::fee_floor(&e) {
                     // The bundler's floor moved under us (or it publishes no
                     // prices): lift both fees to it and sign once more. The
@@ -4373,36 +4380,58 @@ impl Session {
                         user_op_hash = self.user_op_hash_checked(&ep, &op).await?;
                         op.signature = frame(&self.sign_op(signer.as_ref(), &op, user_op_hash, sign_as, &beside)?, Some(user_op_hash))?;
                         eprintln!("userOpHash:     {user_op_hash}");
-                        bundler.send(&op, user_op_hash).await?
+                        given.push(user_op_hash);
+                        bundler.send(&op, user_op_hash).await
                     }
-                    None => return Err(e),
+                    None => Err(e),
                 },
             };
-            // from here the bundler has taken an operation: a failure leaves its outcome open
+            // from here a bundler was given a signed operation: a failure leaves its outcome open
             let went_out = MayBeIncluded { user_op_hash, nonce };
-            if sent != user_op_hash {
-                return Err(anyhow!("bundler reports userOpHash {sent}, we computed {user_op_hash}").context(went_out));
-            }
-            eprintln!("delivery:       bundler accepted, waiting for inclusion");
-            let receipt = bundler.wait(user_op_hash, Duration::from_secs(120)).await.context(went_out)?;
-            if !receipt.success {
+            let tx = match sent {
+                Ok(sent) => {
+                    if sent != user_op_hash {
+                        return Err(anyhow!("bundler reports userOpHash {sent}, we computed {user_op_hash}").context(went_out));
+                    }
+                    eprintln!("delivery:       bundler accepted, waiting for inclusion");
+                    bundler.wait(user_op_hash, Duration::from_secs(120)).await.context(went_out)?
+                }
+                // its answer never came, or was none: it may have taken the operation
+                Err(e) if e.downcast_ref::<MayBeIncluded>().is_some() => return Err(e),
+                // The bundler's own answer refuses it. That is its word, and it was given the
+                // signed operation: whether the operation is on the chain is the chain's to say
+                Err(e) => match self.find_operation(&given, from_block).await {
+                    Ok((Some(tx), _)) => {
+                        eprintln!("delivery:       the bundler refused the operation, and the chain holds it: tx {tx}");
+                        tx
+                    }
+                    Ok((None, block)) => {
+                        return Err(e.context(format!(
+                            "the bundler refused operation {user_op_hash}, and the chain holds no such operation up to block {block}. \
+                             The bundler was given the signed operation all the same: one that does not keep its word could still \
+                             deliver it while EntryPoint nonce {nonce:#x} is unused. A retry passes `--nonce {nonce:#x}` (op send, \
+                             op batch, order call), so that the two cannot both run"
+                        )))
+                    }
+                    Err(unread) => {
+                        return Err(e.context(format!("the bundler refused the operation, and the chain could not be asked whether it holds it: {unread:#}")).context(went_out))
+                    }
+                },
+            };
+            // The bundler names a transaction, and that is all it is believed for: how the
+            // operation ended is in the chain's own receipt of it, by the EntryPoint's event
+            let outcome = self.outcome_of(tx, &given, sender, nonce).await.context(went_out)?;
+            if !outcome.success {
                 bail!(
-                    "operation {user_op_hash} was included in tx {} but its execution reverted: {}",
-                    receipt.receipt.transaction_hash,
-                    receipt.reason.unwrap_or_default()
+                    "operation {} was included in tx {tx} but its execution reverted: 0x{}",
+                    outcome.user_op_hash,
+                    outcome.revert_reason.map(hex::encode).unwrap_or_default()
                 );
             }
-            let tx = receipt.receipt.transaction_hash;
-            let narrow = |name, v: U256| {
-                u64::try_from(v).map_err(|_| anyhow!("the bundler's receipt for tx {tx} gives {name} {v}, wider than 64 bits"))
-            };
-            return Ok(Included {
-                user_op_hash,
-                nonce,
-                tx,
-                block: narrow("block number", receipt.receipt.block_number)?,
-                gas_used: narrow("actualGasUsed", receipt.actual_gas_used)?,
-            });
+            let gas_used = u64::try_from(outcome.gas_used)
+                .map_err(|_| anyhow!("the EntryPoint's event in tx {tx} gives actualGasUsed {}, wider than 64 bits", outcome.gas_used))
+                .context(went_out)?;
+            return Ok(Included { user_op_hash: outcome.user_op_hash, nonce, tx, block: outcome.block, gas_used });
         }
         eprintln!("userOpHash:     {user_op_hash}");
         eprintln!("delivery:       self-bundled via handleOps");
@@ -4434,25 +4463,12 @@ impl Session {
         // The outer transaction succeeds even when the operation's execution
         // phase reverts: the EntryPoint charges for it and reports through
         // events. Only UserOperationEvent.success == true means it ran.
-        let mut executed = None;
-        let mut revert_reason = None;
-        for log in receipt.logs() {
-            if let Ok(ev) = IEntryPoint::UserOperationEvent::decode_log(&log.inner) {
-                if ev.userOpHash == user_op_hash {
-                    executed = Some(ev.success);
-                }
-            } else if let Ok(ev) = IEntryPoint::UserOperationRevertReason::decode_log(&log.inner) {
-                if ev.userOpHash == user_op_hash {
-                    revert_reason = Some(ev.revertReason.clone());
-                }
-            }
-        }
-        match executed {
-            Some(true) => {}
-            Some(false) => bail!(
+        match outcome_in(&receipt, self.dep.entry_point, sender, &[user_op_hash], nonce) {
+            Some(Outcome { success: true, .. }) => {}
+            Some(outcome) => bail!(
                 "operation {user_op_hash} was included in tx {} but its execution reverted: 0x{}",
                 receipt.transaction_hash,
-                revert_reason.map(hex::encode).unwrap_or_default()
+                outcome.revert_reason.map(hex::encode).unwrap_or_default()
             ),
             None => bail!("tx {} carries no UserOperationEvent for {user_op_hash}", receipt.transaction_hash),
         }
@@ -4524,6 +4540,83 @@ fn frame_inputs(trace: &serde_json::Value, out: &mut Vec<Bytes>) {
     }
 }
 
+impl Session {
+    /// The transaction that carries one of `hashes` at the EntryPoint, in the
+    /// blocks from `from` on, and the block the chain was read up to: the
+    /// chain's own word on an operation a bundler was given and says it
+    /// refused (AK8-06).
+    async fn find_operation(&self, hashes: &[B256], from: u64) -> Result<(Option<B256>, u64)> {
+        let to = self.provider.get_block_number().await.context("reading the chain's block number")?;
+        if to < from {
+            bail!("the chain's node answers at block {to}, behind block {from}, where it was when the operation went out");
+        }
+        let base = alloy::rpc::types::Filter::new()
+            .address(self.dep.entry_point)
+            .event_signature(IEntryPoint::UserOperationEvent::SIGNATURE_HASH)
+            .topic1(hashes.to_vec());
+        let (logs, _) = crate::x402::scan_in_chunks(from, to, |lo, hi| {
+            let filter = base.clone().from_block(lo).to_block(hi);
+            async move { Ok(self.provider.get_logs(&filter).await?) }
+        })
+        .await?;
+        // the RPC's answer is held to the question asked: the EntryPoint's log, one of these hashes
+        let carried = logs.into_iter().find(|l| {
+            l.address() == self.dep.entry_point && IEntryPoint::UserOperationEvent::decode_log(&l.inner).is_ok_and(|ev| hashes.contains(&ev.userOpHash))
+        });
+        // a log of it that names no transaction is no "the chain holds none"
+        let tx = carried.map(|l| l.transaction_hash.context("the node's log of the operation names no transaction")).transpose()?;
+        Ok((tx, to))
+    }
+
+    /// How the operation ended in `tx`, by the chain's own receipt of it. The
+    /// receipt is asked for again while the node has none: a bundler's node
+    /// may be a block ahead of the one that answers here.
+    async fn outcome_of(&self, tx: B256, hashes: &[B256], sender: Address, nonce: U256) -> Result<Outcome> {
+        let receipt = ask_again(|| self.provider.get_transaction_receipt(tx), |r| matches!(r, Ok(Some(_))), ASK_AGAIN, ASK_EVERY)
+            .await
+            .with_context(|| format!("reading the chain's receipt of tx {tx}"))?
+            .with_context(|| format!("the operation is said to be in tx {tx}, and the chain's node has no receipt of that transaction"))?;
+        outcome_in(&receipt, self.dep.entry_point, sender, hashes, nonce).with_context(|| {
+            format!("the operation is said to be in tx {tx}, and the chain's receipt of it carries no UserOperationEvent of the EntryPoint for it")
+        })
+    }
+}
+
+/// How an operation ended, by the chain's receipt of the transaction that
+/// carried it.
+struct Outcome {
+    /// Which signed form of the operation ran.
+    user_op_hash: B256,
+    block: u64,
+    success: bool,
+    /// The operation's own gas: the EntryPoint's `actualGasUsed`.
+    gas_used: U256,
+    revert_reason: Option<Bytes>,
+}
+
+/// The operation's end in `receipt`: the event the EntryPoint itself emitted
+/// for one of `hashes` (the signed forms of one operation: one nonce, so at
+/// most one ran), this sender and this nonce (AK8-06). A log of another
+/// contract in the transaction that copies the event's form is not the
+/// EntryPoint's and is passed over.
+fn outcome_in(receipt: &alloy::rpc::types::TransactionReceipt, entry_point: Address, sender: Address, hashes: &[B256], nonce: U256) -> Option<Outcome> {
+    let mut found = None;
+    let mut revert_reason = None;
+    for log in receipt.logs().iter().filter(|l| l.address() == entry_point) {
+        if let Ok(ev) = IEntryPoint::UserOperationEvent::decode_log(&log.inner) {
+            if hashes.contains(&ev.userOpHash) && ev.sender == sender && ev.nonce == nonce {
+                found = Some((ev.userOpHash, ev.success, ev.actualGasUsed));
+            }
+        } else if let Ok(ev) = IEntryPoint::UserOperationRevertReason::decode_log(&log.inner) {
+            if hashes.contains(&ev.userOpHash) {
+                revert_reason = Some(ev.revertReason.clone());
+            }
+        }
+    }
+    let (user_op_hash, success, gas_used) = found?;
+    Some(Outcome { user_op_hash, block: receipt.block_number.unwrap_or_default(), success, gas_used, revert_reason })
+}
+
 /// An operation's inclusion: its hash, the bundling transaction, its block,
 /// and the gas used (the outer transaction's when self-bundled, the
 /// operation's actual gas through a bundler).
@@ -4551,7 +4644,8 @@ impl std::fmt::Display for MayBeIncluded {
             f,
             "operation {} (EntryPoint nonce {:#x}) went out and was not seen included: it may still be included. \
              Read whether it was before anything new is tried: the EntryPoint's UserOperationEvent for that hash \
-             (a bundler's eth_getUserOperationReceipt), or `permission review` for the agent's operations. \
+             on the chain (a bundler's eth_getUserOperationReceipt names its transaction), or `permission review` \
+             for the agent's operations. \
              A retry passes `--nonce {:#x}` (op send, op batch, order call), so that it cannot run twice",
             self.user_op_hash, self.nonce, self.nonce
         )

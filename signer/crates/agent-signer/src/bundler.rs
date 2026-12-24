@@ -284,21 +284,19 @@ pub struct GasEstimate {
     pub paymaster_post_op_gas_limit: Option<U256>,
 }
 
+/// A bundler's receipt, as far as it is believed: the transaction it names.
+/// Whether the operation is in that transaction, and how it ended there, is
+/// read from the chain (`Session::send_op`; AK8-06 of the eighth audit): its
+/// `success`, gas and block are the bundler's word and are not read.
 #[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UserOpReceipt {
-    pub success: bool,
-    pub actual_gas_used: U256,
-    #[serde(default)]
-    pub reason: Option<String>,
-    pub receipt: InnerReceipt,
+struct UserOpReceipt {
+    receipt: InnerReceipt,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct InnerReceipt {
-    pub transaction_hash: B256,
-    pub block_number: U256,
+struct InnerReceipt {
+    transaction_hash: B256,
 }
 
 pub struct Bundler {
@@ -374,10 +372,12 @@ impl Bundler {
     }
 
     /// Submit `op`, whose hash is `user_op_hash`, and return the bundler's
-    /// userOpHash. Only the bundler's own answer, a JSON-RPC error, refuses
-    /// it. Any other failure (a timeout, a dropped connection, a gateway's
-    /// 429 or 502, an answer that does not parse) may come after the bundler
-    /// took it, and is a [`MayBeIncluded`](crate::chain::MayBeIncluded).
+    /// userOpHash. The bundler's own answer, a JSON-RPC error, is its
+    /// refusal, returned as it is: the caller holds it against the chain,
+    /// since a bundler's word is not where the operation is (AK8-06). Any
+    /// other failure (a timeout, a dropped connection, a gateway's 429 or
+    /// 502, an answer that does not parse) may come after the bundler took
+    /// it, and is a [`MayBeIncluded`](crate::chain::MayBeIncluded).
     pub async fn send(&self, op: &PackedUserOperation, user_op_hash: B256) -> Result<B256> {
         let sent = self.rpc.raw_request("eth_sendUserOperation".into(), (to_rpc(op), self.entry_point)).await;
         let refused = sent.as_ref().is_err_and(|e| e.is_error_resp());
@@ -395,8 +395,10 @@ impl Bundler {
         min_priority_fee_from_error(&format!("{error:#}"))
     }
 
-    /// Poll until the operation is included (or `timeout` passes).
-    pub async fn wait(&self, user_op_hash: B256, timeout: Duration) -> Result<UserOpReceipt> {
+    /// Poll until the bundler names the transaction it says the operation is
+    /// in (or `timeout` passes): that transaction's hash, for the caller to
+    /// read from the chain.
+    pub async fn wait(&self, user_op_hash: B256, timeout: Duration) -> Result<B256> {
         let started = std::time::Instant::now();
         loop {
             let receipt: Option<UserOpReceipt> = self
@@ -405,7 +407,7 @@ impl Bundler {
                 .await
                 .context("eth_getUserOperationReceipt")?;
             if let Some(r) = receipt {
-                return Ok(r);
+                return Ok(r.receipt.transaction_hash);
             }
             if started.elapsed() > timeout {
                 bail!("operation {user_op_hash} not included within {timeout:?}");
