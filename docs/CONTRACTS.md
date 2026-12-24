@@ -546,7 +546,12 @@ canonical encodings only [V source].
   token that is not the face. A reclaim reads the permission's current
   installation alone, so a payment registered under an earlier one returns
   nothing here
-  (`test_aRegistrationOfAnEarlierInstallationReturnsNothingNative`).
+  (`test_aRegistrationOfAnEarlierInstallationReturnsNothingNative`). The
+  return rests on the token's own word that the authorization was not used
+  (`authorizationState`), as the return to the token's budget does: a face
+  that answered falsely would free native budget for value that did move.
+  The face is the chain's own ERC-20 of its gas token, and the CLI and the
+  phone take no other as one.
 - `setGuardian(id, guardian)`: from the account (the owner's step), names
   the guardian of the permission's current mandate, or zero for none;
   reverts `NotInitialized` if the id has no mandate. Emits
