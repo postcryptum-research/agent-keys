@@ -1241,7 +1241,11 @@ impl Session {
         if simulated != self.account {
             bail!("the account-creation simulation returned {simulated}, expected {}", self.account);
         }
-        done("account create", &create.send().await?.get_receipt().await?)
+        let created = done("account create", &create.send().await?.get_receipt().await?)?;
+        for owed in self.creation_allowances().await? {
+            eprintln!("allowances:     {owed}");
+        }
+        Ok(created)
     }
 
     /// Send ETH from the gas wallet to the (possibly counterfactual) account.
@@ -3735,6 +3739,45 @@ impl Session {
         Ok(legs)
     }
 
+    /// The allowances the config's mandate comes with that the account does
+    /// not hold, a line each (the spender, the token, and the one budget
+    /// `permission allowance` sets), and how many the mandate comes with.
+    ///
+    /// An account created with its mandate starts with every one of them
+    /// owed (AK8-13 of the eighth audit, #566): in practice the paymasters',
+    /// since a config with venues is taken only with its account pinned
+    /// (`open`), and `permission add` gives a venue's. Its creation cannot
+    /// give them. When an operation creates the account, `initialize` runs in
+    /// that operation's validation, and an `approve` there writes the
+    /// token's `allowance[account][spender]`: by ERC-7562 the spender's
+    /// slot, not the account's, so a bundler that enforces the rules
+    /// refuses the creation, with the factory staked too
+    /// (`scripts/erc7562`). It stays the owner's step, as everywhere else,
+    /// and what the CLI can do is say so: at the creation, and in `health`.
+    pub(crate) async fn allowances_owed(&self) -> Result<(Vec<String>, usize)> {
+        let (targets, paymasters) = (self.allowance_targets()?, self.cfg.paymasters()?);
+        let mut owed = Vec::new();
+        for (token, spender, budget) in &targets {
+            if self.allowance_left(*token, *spender).await?.is_zero() {
+                let who = if paymasters.iter().any(|p| p.0 == *spender) { "the paymaster" } else { "the venue's spender" };
+                owed.push(format!("{who} {spender} may take 0 of {token}; one budget is {budget}"));
+            }
+        }
+        Ok((owed, targets.len()))
+    }
+
+    /// What is said where an account is created with its mandate: `account
+    /// init-data`, `account create`, and the agent's operation that creates
+    /// it. Empty for a mandate that comes with no allowance.
+    pub async fn creation_allowances(&self) -> Result<Vec<String>> {
+        if self.cfg.owner_key_only() {
+            // its mandate comes later, with `permission add`, which gives them
+            return Ok(Vec::new());
+        }
+        let owed = self.allowances_owed().await?.0;
+        Ok(owed.into_iter().map(|o| format!("{o}. An account's creation gives no allowance: the owner gives it with `permission allowance`")).collect())
+    }
+
     /// Root operation signed by the owner key: set the allowance of each venue
     /// back to one budget of the token it sells, and of each paymaster to one
     /// budget of the token it bills.
@@ -4114,6 +4157,13 @@ impl Session {
         } else {
             // the first operation installs the mandate: same rule as `permission add`
             self.check_mandate_targets()?;
+            // ... and gives no allowance with it (AK8-13). Said where no owner is at hand to
+            // know it: an owner's own first operation may be the `permission allowance` itself
+            if sign_as == SignAs::Agent {
+                for owed in self.creation_allowances().await? {
+                    eprintln!("allowances:     {owed}");
+                }
+            }
             self.init_code().await?
         };
 

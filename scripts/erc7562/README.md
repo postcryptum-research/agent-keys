@@ -218,6 +218,16 @@ EntryPoint put into trace 7 is refused in either case; trace 9 without its
 operation is read as with it; a file that is not a trace gets one line and
 exit 1.
 
+It also holds the reason an account's creation gives no token allowance
+(AK8-13 of the eighth audit, #566). Trace 15 is a first operation that
+passes with its factory staked. With one more access in the factory's part,
+a write of a token's `allowance[account][spender]`, it is refused: a
+Solidity token keeps that at `keccak(spender ‖ keccak(account ‖ p))`, which
+begins with the spender, and the checker counts a slot as an address's when
+a keccak input begins with that address. A write at `keccak(account ‖ p)`
+of the same token passes. The access is added to a recorded trace; it is
+not the trace of a creation that approves.
+
 A trace of your own, with nothing spent:
 
 1. A local fork: `anvil --fork-url <Base Sepolia RPC> --hardfork osaka --port 8545`.

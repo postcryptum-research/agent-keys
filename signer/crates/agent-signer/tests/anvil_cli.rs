@@ -8953,6 +8953,170 @@ fn a_paymasters_allowance_comes_and_goes_with_its_mandate() {
     assert_eq!(left(biller), budget);
 }
 
+/// AK8-13 of the eighth audit (#566): an account created with its first
+/// mandate holds none of the allowances that mandate comes with. Its
+/// creation cannot give one: in an operation that creates the account an
+/// `approve` would run in validation and write the spender's slot, which
+/// ERC-7562 refuses. So the CLI says which are owed, each with the one
+/// budget `permission allowance` sets, wherever the account is created
+/// (`account init-data`, `account create`, the agent's operation that
+/// creates it), and `health` holds the same against the mandate until the
+/// owner has given them. After that step the agent's operation paid in the
+/// token runs. A config with venues the CLI takes only with its account
+/// pinned, where `permission add` gives the allowance; `health` holds a
+/// venue's allowance of zero the same way.
+#[test]
+fn an_account_created_with_its_mandate_is_told_the_allowances_it_lacks() {
+    use token_paymaster_291::*;
+    let chain = chain_or_skip!("first-allowance");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    // the stand-in paymaster, which bills its own token, with its deposit at the EntryPoint
+    let code = hex::decode(chain.code["tokenPaymasterStandInInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap();
+    let pm: Address = chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().parse().unwrap();
+    let deposit = json!([{"from": FACILITATOR, "to": chain.addr("entryPoint"), "value": "0xde0b6b3a7640000",
+        "data": Bytes::from(depositToCall { account: pm }.abi_encode()).to_string()}]);
+    let hash = chain.rpc("eth_sendTransaction", deposit);
+    let started = Instant::now();
+    while chain.rpc("eth_getTransactionReceipt", json!([hash])).is_null() {
+        assert!(started.elapsed() < Duration::from_secs(10), "the deposit was not mined");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // two accounts, each created with a first mandate that names the paymaster: `salt` tells them apart
+    let with_mandate = |name: &str, salt: &str| {
+        let cfg = chain.config(name, &base_cfg(&owner, &agent, &counter, until));
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&cfg).unwrap()).unwrap();
+        v["salt"] = json!(salt);
+        v["policy"]["tokens"] = json!([{"token": pm.to_string(), "maxPerOp": "10000000", "budget": "50000000", "payees": "none"}]);
+        v["policy"]["paymasters"] = json!([{"paymaster": pm.to_string(), "token": pm.to_string(), "price": "1000000000"}]);
+        std::fs::write(&cfg, v.to_string()).unwrap();
+        cfg
+    };
+    let owed = format!(
+        "the paymaster {pm} may take 0 of {pm}; one budget is 50000000. An account's creation gives no allowance: the owner gives it \
+         with `permission allowance`"
+    );
+    let said_of = |out: Output| (out.status.code(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)));
+    let with_pm = |args: &[&str]| said_of(chain.command(args).env("GAS_TOKEN_PAYMASTER", pm.to_string()).output().unwrap());
+    let left = |account: &str| {
+        let owner: Address = account.parse().unwrap();
+        U256::from_be_slice(&chain.call(&pm.to_string(), allowanceCall { owner, spender: pm }.abi_encode()))
+    };
+    let address = |cfg: &str| {
+        let init = chain.ok(&["account", "init-data", "--agent", cfg]);
+        // said before there is an account at all, beside the data that creates it
+        assert!(init.contains(&format!("allowance: {owed}\n")), "{init}");
+        init.lines().find_map(|l| l.strip_prefix("account:")).unwrap().trim().to_string()
+    };
+
+    // created by the agent's first operation: said with it, and the creation gave none
+    let first = with_mandate("first.json", "0x01");
+    let account = address(&first);
+    chain.ok(&["account", "fund", "--agent", &first, "--wei", "1000000000000000000"]);
+    let (code, said) = said_of(chain.cli(&["demo", "--agent", &first]));
+    assert!(code == Some(0) && said.contains(&format!("allowances:     {owed}\n")), "{said}");
+    assert!(chain.rpc("eth_getCode", json!([account, "latest"])).as_str().unwrap().len() > 2, "created");
+    assert_eq!(left(&account), U256::ZERO);
+    // once it exists, an operation says nothing of it: `health` does, and the refusal below
+    let (_, said) = said_of(chain.cli(&["demo", "--agent", &first]));
+    assert!(!said.contains("allowances:"), "{said}");
+
+    // `health`: the mandate is whole and the agent is still refused at the paymaster, which is a finding
+    let alarm = format!("ALARM   allowance  the paymaster {pm} may take 0 of {pm}; one budget is 50000000. The agent is refused there until the owner gives it: `permission allowance`");
+    let (code, said) = said_of(chain.cli(&["health", "--agent", &first]));
+    assert!(code == Some(2) && said.contains(&alarm) && said.contains("ok      mandate    installed"), "{said}");
+    // the agent's operation paid in the token: refused before signing, the step named
+    chain.send_from(FACILITATOR, Some(&pm.to_string()), mintCall { to: account.parse().unwrap(), amount: U256::from(100_000_000u64) }.abi_encode());
+    let (code, said) = with_pm(&["demo", "--agent", &first]);
+    assert!(code != Some(0) && said.contains("the owner has given it none, or it is used up: `permission allowance` gives it one budget"), "{said}");
+
+    // the owner's step, a copy of the line: one budget. Then `health` has nothing on it and the operation runs
+    chain.ok(&["permission", "allowance", "--agent", &first]);
+    assert_eq!(left(&account), U256::from(50_000_000u64));
+    let (code, said) = said_of(chain.cli(&["health", "--agent", &first]));
+    assert!(!said.contains("ALARM   allowance") && said.contains("ok      allowance  1 given"), "{code:?} {said}");
+    let count = chain.counter();
+    let (code, said) = with_pm(&["demo", "--agent", &first]);
+    assert!(code == Some(0) && said.contains("gas paid by:    the account, in a token through a paymaster"), "{said}");
+    assert_eq!(chain.counter(), count + U256::from(1));
+
+    // created by `account create`, the gas wallet's plain call: said there too
+    let second = with_mandate("second.json", "0x02");
+    let other = address(&second);
+    assert_ne!(other, account);
+    let (code, said) = said_of(chain.cli(&["account", "create", "--agent", &second]));
+    assert!(code == Some(0) && said.contains(&format!("created {other}")) && said.contains(&format!("allowances:     {owed}\n")), "{said}");
+    assert_eq!(left(&other), U256::ZERO);
+
+    // a venue's allowance. The CLI takes a config with venues only with its account pinned, where
+    // `permission add` gives the allowance. `health` holds a venue's allowance of zero the same
+    // way: here a settlement stand-in, under a venue of kind `cowswap`
+    let fixture: Value = serde_json::from_str(
+        &std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/trading-code.json")).unwrap(),
+    )
+    .unwrap();
+    let deploy = |name: &str, args: Vec<u8>| {
+        let mut code = hex::decode(fixture[name].as_str().unwrap().trim_start_matches("0x")).unwrap();
+        code.extend(args);
+        chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string()
+    };
+    let (sold, bought, pool) = (deploy("mockTokenInitCode", vec![]), deploy("mockTokenInitCode", vec![]), deploy("settlementInitCode", vec![]));
+    let (sold_a, pool_a): (Address, Address) = (sold.parse().unwrap(), pool.parse().unwrap());
+    let decoder = deploy("cowSwapDecoderInitCode", pool_a.abi_encode());
+    let decoder_code = chain.rpc("eth_getCode", json!([decoder, "latest"]));
+    let decoder_hash = alloy::primitives::keccak256(hex::decode(decoder_code.as_str().unwrap().trim_start_matches("0x")).unwrap());
+    let policy = chain.addr("agentPolicy");
+    let with_venue = |name: &str, account: Option<String>| {
+        let cfg = chain.config(
+            name,
+            &Cfg {
+                permission: "0x76656e31",
+                allow: vec![(counter.clone(), INCREMENT), (policy.clone(), ORDER_REGISTER)],
+                account,
+                tokens: json!([{"token": sold, "maxPerOp": "200000000", "budget": "300000000", "payees": "none"}]),
+                ..base_cfg(&owner, &agent, &counter, until)
+            },
+        );
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&cfg).unwrap()).unwrap();
+        v["policy"]["period"] = json!(30 * 86_400);
+        v["policy"]["venues"] = json!([{
+            "kind": "cowswap", "decoder": decoder, "codeHash": decoder_hash.to_string(),
+            "appData": format!("0x{}", "00".repeat(32)), "maxLife": 1800,
+            "pairs": [{"sellToken": sold, "buyToken": bought, "minBuy": "200000000000000", "perSell": "1000000"}],
+        }]);
+        std::fs::write(&cfg, v.to_string()).unwrap();
+        cfg
+    };
+    let (code, said) = said_of(chain.cli(&["account", "init-data", "--agent", &with_venue("venue-new.json", None)]));
+    assert!(code != Some(0) && said.contains("a mandate with venues goes to an existing account"), "{said}");
+    let venue = with_venue("venue.json", Some(account.clone()));
+    chain.ok(&["permission", "add", "--agent", &venue]);
+    let (_, said) = said_of(chain.cli(&["health", "--agent", &venue]));
+    assert!(!said.contains("ALARM   allowance") && said.contains("ok      allowance  1 given"), "{said}");
+    // used up, or taken back: here the owner sets it to zero
+    let none = Bytes::from(approveCall { spender: pool_a, amount: U256::ZERO }.abi_encode()).to_string();
+    chain.ok(&["op", "send", "--root", "--agent", &venue, "--target", &sold, "--data", &none]);
+    let (code, said) = said_of(chain.cli(&["health", "--agent", &venue]));
+    let at_venue = format!("ALARM   allowance  the venue's spender {pool_a} may take 0 of {sold_a}; one budget is 300000000. The agent is refused there");
+    assert!(code == Some(2) && said.contains(&at_venue), "{said}");
+
+    // a mandate that comes with no allowance says nothing, at its creation or in `health`
+    let plain = chain.config("plain.json", &base_cfg(&owner, &agent, &counter, until));
+    let init = chain.ok(&["account", "init-data", "--agent", &plain]);
+    assert!(!init.contains("allowance"), "{init}");
+    chain.deploy(&plain);
+    let (_, said) = said_of(chain.cli(&["health", "--agent", &plain]));
+    assert!(!said.contains("allowance"), "{said}");
+
+    // a mandate that is revoked: its allowance is taken back with it, and `health` says the
+    // mandate is not there, with no word to give an allowance to a paymaster it no longer names
+    chain.ok(&["permission", "revoke", "--agent", &first, "--id", base_cfg(&owner, &agent, &counter, until).permission]);
+    assert_eq!(left(&account), U256::ZERO);
+    let (code, said) = said_of(chain.cli(&["health", "--agent", &first]));
+    assert!(code == Some(2) && said.contains("ALARM   mandate") && !said.contains("allowance"), "{said}");
+}
+
 /// An account with no ETH at all: deployed and run on the paymaster's
 /// deposit; then operations delivered through an ERC-4337 bundler, sponsored
 /// and not.
