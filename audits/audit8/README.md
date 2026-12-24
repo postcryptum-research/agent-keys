@@ -44,8 +44,8 @@ the release `v0.1.0-pre.5`. It is not an external audit.
   re-review (#567) read from there, so the fixes of audit7 were read by two
   of the three readings here and by audit7's own re-read.
 - **The audited commit:** `3a438ce60ea1717a3e28f1b255863403bc5efdf1`,
-  `master` at the request. The contracts in it are the ones live on the five
-  test networks, deployed on 2026-12-22 from
+  `master` at the request. The contracts in it were the ones live on the five
+  test networks at the request, deployed on 2026-12-22 from
   `fd7833891db5a21163feeb7060dca434ccfb4d82` (#554, #555): between that
   commit and the audited one no contract's bytecode differs (#563's change to
   three policy files leaves their bytecode as it was) `[V]`, and
@@ -555,7 +555,8 @@ The fix's author widened it, with the auditing side's agreement, to
 `P256Validator` and `P256Signer`, where the same point was stored and read
 as "no key" (in `P256Signer`, counted in `usedIds` for good): both refuse it
 at install now. Four contracts build otherwise, `P256RecoveryValidator` with
-its parent `P256Validator` among them, and ride with the redeploy (below).
+its parent `P256Validator` among them, and rode with the redeploy of
+2026-12-24 (below).
 
 ### AK8-17 (Low): the recovery validator's least delay was ten minutes on every network
 
@@ -660,13 +661,54 @@ no network: six deployments a chain. The rehearsal from
 `e43ff74dccabb8be9e9c46a72bed673f30c915d6` on a fork of each of the five
 networks passed on 2026-12-24: the six deployments, `MIN_DELAY()` read back
 as 600 and 599 seconds refused, the point with x = 0 refused by the three
-verifiers. The redeploy of the five test networks from that commit follows
-this record, by the
-project's redeploy procedure (`docs/REDEPLOY.md`): the rehearsal on a fork of
-each network, then the broadcast, then the record of the addresses and the
-read-back of the code against the build. That record is added to this file
-when it is in; until then the test networks run the policy of 2026-12-22,
-whose bytecode is the audited commit's.
+verifiers.
+
+The redeploy was done on 2026-12-24, in blocks of 17:03 to 17:14 UTC, by
+the project's redeploy procedure (`docs/REDEPLOY.md`), and is recorded in
+[#600](https://github.com/postcryptum-research/agent-keys/pull/600): the
+deployments files, `docs/DEPLOYMENTS.md` with every transaction, and the
+phone core's facts (core 0.4.1, apps 0.4.25). Six contracts went on each of
+Base Sepolia, Sepolia, Arc testnet, BNB Smart Chain testnet and Arbitrum
+Sepolia, at one address on all five, in thirty transactions, all
+successful:
+
+| Contract | Address on the five test networks |
+|---|---|
+| `P256Validator` | `0xcF7EC314c43E801c358e6e9F23Af183740aDF26e` |
+| `P256RecoveryValidator` | `0x44fA0e3F00Cca36cb81fB66bb5941528a44A49c4` |
+| `TimelockedP256RecoveryValidator` | `0x3c7DcC103baEeaeBC43b648dB0484f0aC7D88860` |
+| `P256Signer` | `0x45bEDc30Fa5096c71A989006aB96d3268974538F` |
+| `PolicyRecords` | `0x931204F9968676DcBd6F458eBb31b24CCb4bE1F4` |
+| `AgentPolicy` | `0x6C7D35414A2A3Fa1e7C3aa2AeB8f060bed52FF37` |
+
+`PolicyInstall` and `PolicyViews` are those of 2026-12-22, found at their
+addresses and left. Read back when this addition was written, on 2026-12-24
+from 18:00 to 18:20 UTC, through public nodes and with calls that send
+nothing `[V]`: the thirty transactions have status 1 and the block, the gas
+used and the gas limit the deployments page records, each sent by the one
+wallet to the CREATE2 deployer; the code at each of the thirty addresses is
+the build's byte for byte, by the signer's fixture of the current build
+(`chain-code.json`), the policy's hashing to
+`0xc272c8f29659e782f17b8491e1f755b7000351073831ccd0ca7c68c7d6d05c54` and the
+delayed validator's to
+`0x058c25d2a0d0d0f1f1dc5811d801ea42bb7b1105260848c56552f4904bddf7d4` on every
+chain; `VERSION()` is 0.1.0 on all thirty; `MIN_DELAY()` is 600 on each
+chain, the floor of a test network's instance (AK8-17); the policy answers
+`INSTALL()`, `VIEWS()`, `RECORDS()` and `NONCE_ASSERT()` with the recorded
+addresses; asked to install the curve's own point with x = 0 (y the square
+root of b), the new `P256Validator` and `P256RecoveryValidator` answer
+`InvalidPublicKey` where the ones they replaced return without error
+(AK8-16), on Base Sepolia and Arc testnet. The broadcast's own read-back,
+and its probes of all three key modules on each chain, are in #600.
+
+At the read-back no account was on the new instances. The owner began to
+move the test accounts the same day, on Base Sepolia from 18:25:31 UTC
+(block 76074314,
+`0x6503fac30f93ba023533449ac50ecbe178c970c842b9bffee8e75e2df334c7fa`;
+three accounts had their root on the new `P256Validator` and their mandates
+on the new policy by 18:31 UTC `[V]`); an account stays on the modules and
+the policy it was on until its owner moves it. The moves and the runs under
+the new instances are recorded apart, in `docs/REDEPLOY.md`.
 
 After the fixes, a further automated reading of what changed since the tag
 `v0.1.0-pre.4`, run before the redeploy and reported on #566 (48 files in its
