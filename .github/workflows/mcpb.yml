@@ -85,6 +85,9 @@ jobs:
           node-version: 22
       - name: the toolchain
         run: rustup toolchain install "$TOOLCHAIN" --profile minimal
+      # no build and no network: what pack.sh refuses of a checkout that is not the binary's commit
+      - name: pack.sh's own cases
+        run: packaging/mcpb/pack-test.sh
       - name: the binary
         working-directory: signer
         run: cargo "+$TOOLCHAIN" build --release --locked -p agent-signer --features "$FEATURES"

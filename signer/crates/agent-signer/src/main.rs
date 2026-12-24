@@ -179,8 +179,9 @@ enum Cmd {
         cmd: GatewayCmd,
     },
     /// Read the chain for what needs the owner: a recovery that was started,
-    /// a key that is not the expected one, a mandate that has ended or is not
-    /// as the config says. Opens no key and signs nothing, so it can run on a
+    /// a key that is not the expected one, a mandate that has ended, is
+    /// paused, is not as the config says or holds an entry the config does
+    /// not say. Opens no key and signs nothing, so it can run on a
     /// timer on the agent's machine (docs/RESILIENCE.md). Exits with 0 when
     /// nothing needs the owner, 2 when something does, 1 when the check could
     /// not be made.
@@ -194,6 +195,11 @@ enum Cmd {
         /// The recovery key's fingerprint, as `key show --keyfile` shows it.
         #[arg(long)]
         recovery_key: Option<String>,
+        /// Read the mandate's install from the policy's logs from this block
+        /// on, as `permission show --installed --from-block` does: for an RPC
+        /// that does not answer for the chain's earlier state.
+        #[arg(long)]
+        from_block: Option<u64>,
     },
     /// Demo: the agent increments the deployed counter.
     Demo {
@@ -518,6 +524,18 @@ enum PermissionCmd {
         /// longer holds its venue's terms: its allowances are taken back.
         #[arg(long)]
         old_config: Option<PathBuf>,
+        /// Look for the permission's install in the policy's logs from this
+        /// block on, as `permission show --installed --from-block` does: the
+        /// paymasters whose allowances are taken back are read from it.
+        #[arg(long)]
+        from_block: Option<u64>,
+        /// Go on where the transaction that installed the permission cannot
+        /// be read. Its paymasters are named there and nowhere else on
+        /// chain, so without this the revocation is refused. With it the
+        /// allowances to the paymasters this config and `--old-config` name
+        /// are taken back, and one to any other is left standing.
+        #[arg(long)]
+        leave_paymaster_allowances: bool,
         /// Let the paymaster pay the gas.
         #[arg(long)]
         sponsored: bool,
@@ -685,6 +703,19 @@ enum PermissionCmd {
         /// does not limit and for one paid to nobody (`"none"`).
         #[arg(long, num_args = 2, value_names = ["TOKEN", "ADDRESS"])]
         add_payee: Option<Vec<Address>>,
+        /// Look for the old permission's install in the policy's logs from
+        /// this block on, as `permission show --installed --from-block`
+        /// does: the paymasters whose allowances are taken back are read
+        /// from it.
+        #[arg(long)]
+        from_block: Option<u64>,
+        /// Go on where the transaction that installed the old permission
+        /// cannot be read. Its paymasters are named there and nowhere else
+        /// on chain, so without this the rotation is refused. With it the
+        /// allowances to the paymasters this config and `--old-config` name
+        /// are taken back, and one to any other is left standing.
+        #[arg(long)]
+        leave_paymaster_allowances: bool,
         /// Let the paymaster pay the gas.
         #[arg(long)]
         sponsored: bool,
@@ -1983,6 +2014,10 @@ async fn run() -> Result<()> {
                 println!("salt:     {}", s.cfg.salt()?);
                 println!("initData: {}", s.init_data()?);
                 println!("initCode: {}", s.init_code().await?);
+                // what the creation does not give (AK8-13): the mandate's allowances
+                for owed in s.creation_allowances().await? {
+                    println!("allowance: {owed}");
+                }
             }
         },
         Cmd::Op { cmd } => match cmd {
@@ -2182,15 +2217,16 @@ async fn run() -> Result<()> {
             }
         },
         Cmd::Permission { cmd } => match cmd {
-            PermissionCmd::Revoke { agent, id, old_config, sponsored, dry_run } => {
+            PermissionCmd::Revoke { agent, id, old_config, from_block, leave_paymaster_allowances, sponsored, dry_run } => {
                 let s = session(&agent).await?;
                 let old = old_config.as_deref().map(AgentConfig::load).transpose()?.map(|c| c.0);
+                let unread = chain::Unread { from_block, leave: leave_paymaster_allowances };
                 if dry_run {
                     println!("account:  {}", s.account);
-                    println!("callData: {}", s.revoke_calldata(parse_permission_id(&id)?, old.as_ref()).await?);
+                    println!("callData: {}", s.revoke_calldata(parse_permission_id(&id)?, old.as_ref(), unread).await?);
                     return Ok(());
                 }
-                let inc = s.revoke_permission(parse_permission_id(&id)?, old.as_ref(), sponsored).await?;
+                let inc = s.revoke_permission(parse_permission_id(&id)?, old.as_ref(), sponsored, unread).await?;
                 println!("revoked permission {id}: tx {} (block {}, {} gas)", inc.tx, inc.block, inc.gas_used);
             }
             PermissionCmd::Show { agent, check, installed, from_block } => {
@@ -2270,7 +2306,8 @@ async fn run() -> Result<()> {
                 let done = if lift { "pause lifted" } else { "paused" };
                 println!("{module} in {perm}: {done}: tx {} (block {}, {} gas)", inc.tx, inc.block, inc.gas_used);
             }
-            PermissionCmd::Rotate { agent, old_id, old_config, no_carry, add_payee, sponsored, dry_run } => {
+            PermissionCmd::Rotate { agent, old_id, old_config, no_carry, add_payee, from_block, leave_paymaster_allowances, sponsored, dry_run } => {
+                let unread = chain::Unread { from_block, leave: leave_paymaster_allowances };
                 let old = old_config.as_deref().map(AgentConfig::load).transpose()?.map(|c| c.0);
                 // `--add-payee`: the widened config is what is rotated to, and written once that is on chain
                 let widened = match add_payee.as_deref() {
@@ -2293,10 +2330,10 @@ async fn run() -> Result<()> {
                 }
                 if dry_run {
                     println!("account:  {}", s.account);
-                    println!("callData: {}", s.rotate_calldata(parse_permission_id(&old_id)?, old.as_ref(), !no_carry).await?);
+                    println!("callData: {}", s.rotate_calldata(parse_permission_id(&old_id)?, old.as_ref(), !no_carry, unread).await?);
                     return Ok(());
                 }
-                let inc = s.rotate_permission(parse_permission_id(&old_id)?, old.as_ref(), !no_carry, sponsored).await?;
+                let inc = s.rotate_permission(parse_permission_id(&old_id)?, old.as_ref(), !no_carry, sponsored, unread).await?;
                 println!(
                     "rotated {old_id} -> {}: tx {} (block {}, {} gas)",
                     s.cfg.permission_id, inc.tx, inc.block, inc.gas_used
@@ -2510,14 +2547,14 @@ async fn run() -> Result<()> {
                 println!("{}", s.gateway_status(&http, &circle.api, venue, &id).await?);
             }
         },
-        Cmd::Health { agent, owner_key, recovery_key } => {
+        Cmd::Health { agent, owner_key, recovery_key, from_block } => {
             let cfg = AgentConfig::load(&agent.agent)?.0;
             // said before the session is opened: without it the session opens the agent key for its public half
             if cfg.agent_public_key.is_none() {
                 bail!("`health` opens no key, and the config has no `agentPublicKey` to compare the chain with: add it, as `key show` prints it");
             }
             let s = Session::open(&Env::chain_only(agent.env_file.as_deref())?, cfg, &agent.agent).await?;
-            let (text, findings) = s.health_text(owner_key.as_deref(), recovery_key.as_deref()).await?;
+            let (text, findings) = s.health_text(owner_key.as_deref(), recovery_key.as_deref(), from_block).await?;
             print!("{text}");
             if findings > 0 {
                 eprintln!("health:         {findings} line(s) need the owner");

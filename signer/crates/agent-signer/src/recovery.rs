@@ -275,7 +275,7 @@ impl Session {
     /// recovery is on its way. It opens no key and signs nothing, so it can
     /// run on a timer on the agent's machine. Answers with the text and the
     /// number of its lines that need the owner.
-    pub async fn health_text(&self, owner: Option<&str>, recovery: Option<&str>) -> Result<(String, usize)> {
+    pub async fn health_text(&self, owner: Option<&str>, recovery: Option<&str>, from_block: Option<u64>) -> Result<(String, usize)> {
         let now = self.chain_time().await?;
         let mut r = Report { text: String::new(), findings: 0 };
         writeln!(r.text, "account {} at {}, by the chain's clock", self.account, utc(now))?;
@@ -364,17 +364,54 @@ impl Session {
         }
 
         // the mandate: as the config says, and for how long
-        let (text, differ) = self.permission_text(true).await?;
-        if differ == 0 {
-            r.ok("mandate", "installed, with the agent key and the terms the config says");
+        let (mut text, differ) = self.permission_text(true).await?;
+        // The comparison above asks the chain for each entry the config names, and the chain keeps no
+        // list of the others: what it holds beyond the config is in the transaction that installed
+        // the permission, each entry of it read back (AK8-05). Read where the config's own entries
+        // hold: a mandate that differs is said already. Where that transaction cannot be read the
+        // check is not made, and nothing here says "ok" of half of it
+        let beyond = if differ == 0 {
+            let (installed, beyond) = self.installed_text(from_block).await.context(
+                "`health` reads the transaction that installed the permission, to say that the chain holds no entry beyond the config's, \
+                 and could not",
+            )?;
+            text.push_str(&installed);
+            beyond
         } else {
-            r.alarm("mandate", &format!("{differ} line(s) where the chain is not as the config says (`permission show`):"));
+            0
+        };
+        match (differ, beyond) {
+            (0, 0) => r.ok("mandate", "installed, with the agent key and the terms the config says, and no entry beyond them"),
+            (0, _) => r.alarm(
+                "mandate",
+                &format!("{beyond} entr(ies) of its install that the config does not say or the chain does not hold (`permission show --installed`):"),
+            ),
+            _ => r.alarm("mandate", &format!("{differ} line(s) where the chain is not as the config says (`permission show`):")),
         }
         for line in text.lines().filter(|l| ["DIFF", "PAUSE", "on chain:", "  WITHDRAWN"].iter().any(|m| l.starts_with(m))) {
             writeln!(r.text, "                   {}", line.trim())?;
         }
         if text.lines().any(|l| l.starts_with("  WITHDRAWN")) {
             r.alarm("mandate", "a module of it is withdrawn: `permission rotate` moves the mandate off it");
+        }
+        // a pause is the owner's or the guardian's, and not a difference from the config: said, since the agent is refused there
+        let paused = text.lines().filter(|l| l.starts_with("PAUSE")).count();
+        if paused != 0 {
+            r.alarm("mandate", &format!("{paused} module(s) of it paused: the agent's calls there are refused until `permission pause --lift`"));
+        }
+        // the allowances the mandate comes with (AK8-13): one the account lacks stops the agent at
+        // that venue or with that paymaster, and only the owner gives it. An account created with
+        // its mandate starts so, and one whose budget is used up comes to it. Asked where the
+        // mandate is on chain as the config says: a mandate that is revoked or differs is said
+        // above, and its allowances are to be none
+        if differ == 0 {
+            let (owed, with) = self.allowances_owed().await?;
+            for line in &owed {
+                r.alarm("allowance", &format!("{line}. The agent is refused there until the owner gives it: `permission allowance`"));
+            }
+            if owed.is_empty() && with != 0 {
+                r.ok("allowance", &format!("{with} given: each venue's spender and each paymaster that bills a token may take some of its token"));
+            }
         }
         let (after, until) = (self.cfg.policy.valid_after, self.cfg.policy.valid_until);
         match until.checked_sub(now) {

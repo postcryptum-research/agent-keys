@@ -12,6 +12,13 @@ url=${!#}; cat "$W/$(tr / _ <<< "$url")" 2>/dev/null || { echo "curl: (22) 404: 
 STUB
 cat > "$T/bin/gh" <<'STUB'
 #!/usr/bin/env bash
+# the attestation of a file, here: a file that says "attests <the file's SHA-256>"; and held to the workflow, master and GitHub's runners
+if [ "$1 $2" = "attestation verify" ]; then
+  held="--repo postcryptum-research/agent-keys --signer-workflow postcryptum-research/agent-keys/.github/workflows/mcpb.yml --source-ref refs/heads/master --deny-self-hosted-runners"
+  [ "$4" = --bundle ] && [ "${*:6}" = "$held" ] || { echo "the stub does not know: $*" >&2; exit 2; }
+  [ "$(cat "$5")" = "attests $(shasum -a 256 < "$3" | cut -d' ' -f1)" ] || { echo "Error: verifying" >&2; exit 1; }
+  exit 0
+fi
 [ "$1 $2 $4 $5" = "release view -R postcryptum-research/agent-keys" ] || { echo "the stub does not know: $*" >&2; exit 2; }
 cat "$W/release-$3" 2>/dev/null || { echo "release not found" >&2; exit 1; }
 STUB
@@ -28,8 +35,11 @@ fresh() { rm -rf "${W:?}"; mkdir "$W"
   jq '.packages = .packages[:1]' "$root/packaging/mcp-registry/server.json" > "$E"
   echo '{"version": {"yanked": false}}' | serve "$CRATE"
   echo "mcp-name: io.github.postcryptum-research/agent-keys" | serve "$CRATE/readme"
-  echo '{"isDraft": false, "assets": [{"name": "'"$B"'"}, {"name": "SHA256SUMS"}]}' > "$W/release-v$V"
-  echo "the bundle" | serve "$URL/$B"; echo "$(echo "the bundle" | sum)  $B" | serve "$URL/SHA256SUMS"; }
+  echo '{"isDraft": false, "isImmutable": true, "assets": [{"name": "'"$B"'"}, {"name": "'"$B"'.sigstore.json"}, {"name": "SHA256SUMS"}]}' > "$W/release-v$V"
+  echo "the bundle" | serve "$URL/$B"; echo "$(echo "the bundle" | sum)  $B" | serve "$URL/SHA256SUMS"
+  echo "attests $(echo "the bundle" | sum)" | serve "$URL/$B.sigstore.json"; }
+# the bundle and its SHA256SUMS replaced together, as one who can write the release's files replaces them
+replaced() { echo "another bundle" | serve "$URL/$B"; echo "$(echo "another bundle" | sum)  $B" | serve "$URL/SHA256SUMS"; }
 set_() { jq "$1" "$E" > "$T/e" && mv "$T/e" "$E"; }
 ok() { echo "  PASS $1"; }; bad() { echo "  FAIL $1"; cat "$T/out"; exit 1; }
 accepts() { local c=$1; shift; if "$T/r/packaging/mcp-registry/check.sh" "$@" > "$T/out" 2>&1; then ok "$c"; else bad "$c (refused)"; fi; }
@@ -55,10 +65,16 @@ changed '.packages += [.packages[1]]'; refuses "a third package" 'the packages a
 changed '.packages |= reverse'; refuses "the bundle first" 'the packages are "mcpb cargo"'
 changed '.packages[0].registryType = "npm"'; refuses "another registry's package" 'the packages are "npm mcpb"'
 fresh; echo "another bundle" | serve "$URL/$B"; refuses "a SHA256SUMS that is not the asset's" "fileSha256 is not the asset's" $V
+# AK8-08: the hash holds, and the file is not the attested one
+fresh; replaced; refuses "a bundle replaced with its SHA256SUMS" "the attestation does not hold" $V
+changed .; replaced; set_ '.packages[1].fileSha256 = "'"$(echo "another bundle" | sum)"'"'; refuses "the same, in an entry that names the new hash" "the attestation does not hold"
+fresh; rm "$(served "$URL/$B.sigstore.json")"; refuses "a bundle without an attestation" "has no attestation for its bundle" $V
+fresh; echo "attests nothing" | serve "$URL/$B.sigstore.json"; refuses "an attestation of another file" "the attestation does not hold" $V
+fresh; jq '.isImmutable = false' "$W/release-v$V" > "$T/e" && mv "$T/e" "$W/release-v$V"; refuses "a bundle on a release that is not immutable" "is not immutable" $V
 fresh; echo "$(echo "the bundle" | sum)  other.mcpb" | serve "$URL/SHA256SUMS"; refuses "a SHA256SUMS that names another file" "does not name $B" $V
 fresh; rm "$(served "$URL/SHA256SUMS")"; refuses "a release without SHA256SUMS" "404: $URL/SHA256SUMS" $V
 fresh; rm "$(served "$URL/$B")"; refuses "a bundle GitHub does not serve" "does not serve $URL/$B" $V
-changed .; echo '{"isDraft": false, "assets": []}' > "$W/release-v$V"; accepts "a release without a bundle" $V
+changed .; echo '{"isDraft": false, "isImmutable": false, "assets": []}' > "$W/release-v$V"; accepts "a release without a bundle, immutable or not" $V
 [ "$(jq '.packages | length' "$E")" = 1 ] && grep -q "has no bundle" "$T/out" && ok "is listed with the crate alone, and said so" || bad "the packages"
 fresh; rm "${W:?}/release-v$V"; refuses "a release that does not exist" "no release v$V is published" $V
 fresh; echo '{"isDraft": true, "assets": []}' > "$W/release-v$V"; refuses "a release still a draft" "still a draft" $V

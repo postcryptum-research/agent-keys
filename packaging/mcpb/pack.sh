@@ -4,7 +4,8 @@
 # The binary is a macOS arm64 `distribution` build. The manifest is the template with the version
 # and the binary's commit written in; it is validated and packed with the mcpb tool pinned by this
 # folder's lock file. Beside it go signer/LICENSE, signer/NOTICE and THIRD-PARTY-LICENSES.txt, made
-# by cargo-about (the version below) from this checkout, which must be the binary's commit. Prints
+# by cargo-about (the version below) from this checkout, which must be the binary's commit with
+# nothing uncommitted, this folder's files included: pack-test.sh has the cases. Prints
 # the bundle's path and its SHA-256. Signs nothing and uploads nothing.
 set -euo pipefail
 
@@ -32,10 +33,16 @@ commit=$(sed -n 's/^agent-signer [^ ]* (commit \([0-9a-f]\{40\}\))$/\1/p' <<<"$b
 base=$(cut -d' ' -f2 <<<"$built")
 [ "$version" = "$base" ] || [[ $version == "$base"-* ]] || die "$version is not the binary's version $base or a pre-release of it"
 
-# the third-party licences are read from this checkout's lock file and manifests
+# The bundle is made of this checkout as well as of the binary: the third-party licences from its lock
+# file and manifests, and the launcher, the manifest and the licence settings from this folder. All of it
+# is the binary's commit, the one the manifest names, with nothing uncommitted (AK8-15)
 top=$(git -C "$here" rev-parse --show-toplevel)
-[ "$(git -C "$top" rev-parse HEAD)" = "$commit" ] && [ -z "$(git -C "$top" status --porcelain --untracked-files=no -- signer mobile/owner-core)" ] \
-  || die "this checkout must be the binary's commit $commit, with nothing uncommitted under signer/ or mobile/owner-core/"
+inputs=(signer mobile/owner-core packaging/mcpb)
+clean() {
+  [ "$(git -C "$top" rev-parse HEAD)" = "$commit" ] && [ -z "$(git -C "$top" status --porcelain --untracked-files=no -- "${inputs[@]}")" ] \
+    || die "this checkout must be the binary's commit $commit, with nothing uncommitted under ${inputs[*]}$1"
+}
+clean ""
 [ "$(cargo about --version 2>/dev/null)" = "cargo-about $about_version" ] \
   || die "cargo-about $about_version is needed: cargo install --locked --features cli cargo-about@$about_version"
 
@@ -72,6 +79,8 @@ node -e '
   fs.writeFileSync(manifest, JSON.stringify(JSON.parse(text), null, 2) + "\n");
 ' "$here/manifest.template.json" "$stage/manifest.json" "$version" "$commit"
 
+# and again, now that cargo-about and npm have run here: nothing that goes in changed under them
+clean ": a file changed while the bundle was made"
 "$mcpb" validate "$stage/manifest.json"
 mkdir -p "$out"
 bundle="$out/agent-keys-$version-darwin-arm64.mcpb"

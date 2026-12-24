@@ -870,7 +870,9 @@ impl Session {
         let gas = match (takes_gas, cfg.max_fee_per_gas()?) {
             (true, Some(stated)) => Some(kernel::Gas { max_fee_per_gas: stated, paymasters }),
             (true, None) => {
-                let now = provider.estimate_eip1559_fees().await?.max_fee_per_gas;
+                // as the agent's operations are priced, never under the node's own price: on a
+                // chain without a base fee or tips alloy's estimate alone is 1 wei (AK8-12)
+                let now = node_fees(&provider).await?.max_fee_per_gas;
                 let proposed = propose_gas_ceiling(now, cfg.bundler_fee_floor()?);
                 // an account created with its first mandate has its address from that mandate:
                 // a figure read from the chain would move it from one command to the next
@@ -1239,7 +1241,11 @@ impl Session {
         if simulated != self.account {
             bail!("the account-creation simulation returned {simulated}, expected {}", self.account);
         }
-        done("account create", &create.send().await?.get_receipt().await?)
+        let created = done("account create", &create.send().await?.get_receipt().await?)?;
+        for owed in self.creation_allowances().await? {
+            eprintln!("allowances:     {owed}");
+        }
+        Ok(created)
     }
 
     /// Send ETH from the gas wallet to the (possibly counterfactual) account.
@@ -1927,6 +1933,40 @@ impl Session {
             writeln!(out, "signer module:  {}", pc.signer)?;
             writeln!(out, "  WITHDRAWN       {why}: the owner moves the mandate off this signer (`permission rotate`); until then the agent's operations are refused here")?;
         }
+        // The permission as Kernel holds it (AK8-05). Kernel takes a permission of a signer alone and
+        // then checks the agent's signature and nothing else, and it passes over a policy whose entry
+        // carries a flag: neither is a mandate, whatever the lines below would read. A module the
+        // deployments file does not name answers the views as it likes
+        #[cfg(not(feature = "hybrid-experimental"))]
+        let signer_now = self.dep.p256_signer;
+        #[cfg(feature = "hybrid-experimental")]
+        let signer_now = self.cfg.signer_module(&self.dep)?;
+        if pc.signer != signer_now && !self.dep.superseded("p256Signer").contains(&pc.signer) {
+            writeln!(
+                out,
+                "{}signer module   {}: not the signer module the deployments file names ({signer_now}), nor an earlier one it keeps: \
+                 what checks the agent's signature there is not known here",
+                mark(&mut differ, false),
+                pc.signer
+            )?;
+        }
+        if !pc.permissionFlag.is_zero() {
+            writeln!(
+                out,
+                "{}permission flag {}: Kernel refuses the permission where the flag says to pass over it (0x0001 user operations, \
+                 0x0002 signatures); this CLI installs none",
+                mark(&mut differ, false),
+                pc.permissionFlag
+            )?;
+        }
+        if pc.policyData.is_empty() {
+            writeln!(
+                out,
+                "{}policy module   NONE: the permission holds the agent key and no policy. Nothing of the config's terms is enforced: \
+                 the agent key signs any call of the account",
+                mark(&mut differ, false)
+            )?;
+        }
         // signer key
         #[cfg(not(feature = "hybrid-experimental"))]
         let on_key = IP256SignerView::new(pc.signer, self.provider.clone()).publicKeys(id32, self.account).call().await?;
@@ -1967,7 +2007,26 @@ impl Session {
         // policies
         for data in &pc.policyData {
             let policy = Address::from_slice(&data[2..]);
-            writeln!(out, "policy module:  {policy}{}", if policy == self.dep.agent_policy { "" } else { " (an older AgentPolicy than deployments.agentPolicy)" })?;
+            let earlier = self.dep.superseded("agentPolicy").contains(&policy);
+            writeln!(out, "policy module:  {policy}{}", if earlier { " (an older AgentPolicy than deployments.agentPolicy)" } else { "" })?;
+            if policy != self.dep.agent_policy && !earlier {
+                writeln!(
+                    out,
+                    "{}policy module   {policy}: not the AgentPolicy the deployments file names ({}), nor an earlier one it keeps: \
+                     what it enforces is not known here, and the lines below are its own answers",
+                    mark(&mut differ, false),
+                    self.dep.agent_policy
+                )?;
+            }
+            if data[..2] != [0, 0] {
+                writeln!(
+                    out,
+                    "{}policy flag     0x{}: Kernel passes over this policy where the flag says so (0x0001 user operations, 0x0002 \
+                     signatures): the terms below are not enforced there",
+                    mark(&mut differ, false),
+                    hex::encode(&data[..2])
+                )?;
+            }
             if let Some(why) = self.dep.withdrawn.get(&policy) {
                 writeln!(out, "  WITHDRAWN       {why}: the owner moves the mandate off this policy (`permission rotate`); until then the agent's operations are refused here")?;
             }
@@ -2025,9 +2084,10 @@ impl Session {
                 writeln!(out, "{}allow           {target} {selector}{}", mark(&mut differ, allowed), if allowed { "" } else { "  — in the config, NOT allowed on chain" })?;
             }
             for (token, max, budget, domain) in &params.tokens {
-                let limit = view.tokenLimit(self.account, id32, *token).call().await;
+                // a view the policy lacks is said; a read that failed is an error, never a line (AK8-05)
+                let limit = answer(view.tokenLimit(self.account, id32, *token).call().await)?;
                 match limit {
-                    Ok(l) => {
+                    Some(l) => {
                         // x402 is on for a token when its limit holds the token's signing domain (#405):
                         // the separator is the last word `tokenLimit` returns, the sixth since payee
                         // lists and the fifth before them; a policy from before x402 returns four
@@ -2046,7 +2106,7 @@ impl Session {
                             if other_domain { "  — x402 is on for another signing domain than the token's now" } else { "" }
                         )?
                     }
-                    Err(_) => writeln!(out, "{}token           {token}: this policy version has no token limits", mark(&mut differ, false))?,
+                    None => writeln!(out, "{}token           {token}: this policy version has no token limits", mark(&mut differ, false))?,
                 }
                 let chain = match native_total {
                     Some(_) => answer(totals.tokenTotal(self.account, id32, *token).call().await)?.map(|t| (t.limit, t.spent)),
@@ -2061,12 +2121,12 @@ impl Session {
             // the limits per token id: each is a token's limit under the id's key
             let ids = crate::abi::IAgentPolicyIds::new(policy, self.provider.clone());
             for (token, id, max, budget) in self.cfg.token_ids()? {
-                let limit = match ids.idAsset(token, id).call().await {
-                    Ok(key) => view.tokenLimit(self.account, id32, key).call().await,
-                    Err(e) => Err(e),
+                let limit = match answer(ids.idAsset(token, id).call().await)? {
+                    Some(key) => answer(view.tokenLimit(self.account, id32, key).call().await)?,
+                    None => None,
                 };
                 match limit {
-                    Ok(l) => writeln!(
+                    Some(l) => writeln!(
                         out,
                         "{}token id        {token} id {id} chain {} per operation, {} budget (spent {}) / config {max} per operation, {budget} budget",
                         mark(&mut differ, l.set && l.maxPerOp == max && l.budget == budget),
@@ -2074,7 +2134,7 @@ impl Session {
                         l.budget,
                         l.spent
                     )?,
-                    Err(_) => {
+                    None => {
                         writeln!(out, "{}token id        {token} id {id}: this policy version has no limits per token id", mark(&mut differ, false))?
                     }
                 }
@@ -2087,8 +2147,8 @@ impl Session {
             }
             // the period and the venues, on a policy that has them
             let trading = crate::abi::IAgentPolicyTrading::new(policy, self.provider.clone());
-            match trading.period(self.account, id32).call().await {
-                Ok(on) => {
+            match answer(trading.period(self.account, id32).call().await)? {
+                Some(on) => {
                     writeln!(out, "{}period          chain {} s / config {} s", mark(&mut differ, on.seconds_ == p.period), on.seconds_, p.period)?;
                     for v in &p.venues {
                         let pin = trading.venue(self.account, id32, v.decoder).call().await?;
@@ -2104,16 +2164,16 @@ impl Session {
                         )?;
                     }
                 }
-                Err(_) if p.period != 0 || !p.venues.is_empty() => {
+                None if p.period != 0 || !p.venues.is_empty() => {
                     writeln!(out, "{}period/venues  this policy version has neither", mark(&mut differ, false))?
                 }
-                Err(_) => {}
+                None => {}
             }
             // payees: each listed one must be allowed, and an address nobody listed must not be
             let probe = Address::from_slice(&alloy::primitives::keccak256(b"agent-keys: not a payee")[12..]);
             for (token, ..) in &params.tokens {
                 let list = params.payees.iter().find(|p| p.0 == *token).map(|p| p.1.as_slice()).unwrap_or(&[]);
-                let Ok(open) = view.payeeAllowed(self.account, id32, *token, probe).call().await else {
+                let Some(open) = answer(view.payeeAllowed(self.account, id32, *token, probe).call().await)? else {
                     if !list.is_empty() {
                         writeln!(out, "{}payees          {token}: this policy version has no payee lists — anyone can be paid", mark(&mut differ, false))?;
                     }
@@ -2138,7 +2198,8 @@ impl Session {
                         Some(crate::agent::Payees::Word(crate::agent::PayeeWord::Anyone)) => "anyone",
                         _ => "not stated",
                     };
-                    writeln!(out, "{}payees          {token} chain {chain} / config {config}", mark(&mut differ, open))?;
+                    // "none" is paid to nobody: a chain that pays anyone is not it (AK8-05)
+                    writeln!(out, "{}payees          {token} chain {chain} / config {config}", mark(&mut differ, open && !(reached && config == "none")))?;
                     if reached {
                         writeln!(out, "  OPEN            {}", open_payees(*token, &self.config_file, id))?;
                     }
@@ -2162,7 +2223,7 @@ impl Session {
             for (contract, of, ..) in self.cfg.token_ids()? {
                 let asset = owner_core::kernel::id_asset(contract, of);
                 let list = params.payees.iter().find(|p| p.0 == asset).map(|p| p.1.as_slice()).unwrap_or(&[]);
-                let Ok(open) = view.payeeAllowed(self.account, id32, asset, probe).call().await else { continue };
+                let Some(open) = answer(view.payeeAllowed(self.account, id32, asset, probe).call().await)? else { continue };
                 if list.is_empty() {
                     let mut reached = false;
                     for selector in ID_TRANSFERS {
@@ -2181,7 +2242,11 @@ impl Session {
                         Some(crate::agent::Payees::Word(crate::agent::PayeeWord::Anyone)) => "anyone",
                         _ => "not stated",
                     };
-                    writeln!(out, "{}payees          {contract} id {of} chain {chain} / config {config}", mark(&mut differ, open))?;
+                    writeln!(
+                        out,
+                        "{}payees          {contract} id {of} chain {chain} / config {config}",
+                        mark(&mut differ, open && !(reached && config == "none"))
+                    )?;
                     if reached {
                         writeln!(out, "  OPEN            {}", open_id_payees(contract, of, &self.config_file, id))?;
                     }
@@ -2208,7 +2273,7 @@ impl Session {
                 let text = |f: Option<(Address, u8)>| f.map_or("none".to_string(), |(t, d)| format!("{t} ({d} decimals)"));
                 writeln!(out, "{}nativeFace      chain {} / config {}", mark(&mut differ, chain == config), text(chain), text(config))?;
             }
-            if let Ok(g) = guard.guardian(self.account, id32).call().await {
+            if let Some(g) = answer(guard.guardian(self.account, id32).call().await)? {
                 writeln!(out, "      guardian        {}", if g.is_zero() { "none".to_string() } else { g.to_string() })?;
                 let mut modules: Vec<Address> = self.cfg.policy.venues.iter().map(|v| v.decoder).collect();
                 modules.extend(self.dep.safe_shapes.filter(|_| self.cfg.allows_safe()));
@@ -3202,21 +3267,22 @@ impl Session {
 
     /// Root operation signed by the owner key: remove the agent permission.
     /// Its signer key and policy entries are uninstalled; its nonce space
-    /// stays burned.
-    pub async fn revoke_permission(&self, perm: PermissionId, old: Option<&AgentConfig>, sponsored: bool) -> Result<Included> {
-        self.send_raw(self.revoke_calldata(perm, old).await?, true, sponsored).await
+    /// stays burned. `unread`: [`Unread`].
+    pub async fn revoke_permission(&self, perm: PermissionId, old: Option<&AgentConfig>, sponsored: bool, unread: Unread) -> Result<Included> {
+        self.send_raw(self.revoke_calldata(perm, old, unread).await?, true, sponsored).await
     }
 
     /// The call a revocation of `perm` makes on the account: the uninstall,
     /// alone or in a batch with the allowances its venues were given, taken
     /// back. What `permission revoke --dry-run` prints.
-    pub async fn revoke_calldata(&self, perm: PermissionId, old: Option<&AgentConfig>) -> Result<Bytes> {
+    pub async fn revoke_calldata(&self, perm: PermissionId, old: Option<&AgentConfig>, unread: Unread) -> Result<Bytes> {
         // with a permission go the allowances its venues were given; those the
         // config's own permission needs stay, when it is another one
         let keep = if perm == self.cfg.permission_id()? { Vec::new() } else { self.allowance_targets()? };
-        // a revocation is never held up: it is the owner's move when the agent's
-        // machine is lost, made from wherever the owner is
-        let clear = self.stale_allowances(perm, old, &keep, false).await?;
+        // a revocation is not held up by a venue whose terms no config holds: it is the
+        // owner's move when the agent's machine is lost, made from wherever the owner is.
+        // Its paymasters are another matter (AK8-07): `Unread`
+        let clear = self.stale_allowances(perm, old, &keep, false, unread).await?;
         if clear.is_empty() {
             return Ok(kernel::uninstall_permission_calldata(perm));
         }
@@ -3412,8 +3478,9 @@ impl Session {
         old_cfg: Option<&AgentConfig>,
         carry: bool,
         sponsored: bool,
+        unread: Unread,
     ) -> Result<Included> {
-        let call_data = self.rotate_calldata(old, old_cfg, carry).await?;
+        let call_data = self.rotate_calldata(old, old_cfg, carry, unread).await?;
         self.send_raw(call_data, true, sponsored).await
     }
 
@@ -3494,14 +3561,16 @@ impl Session {
     ///
     /// With them, what the chain shows the removed mandate's paymasters still
     /// hold of the tokens it limits (#561). They are read from the
-    /// transaction that installed it; where that cannot be read, from the
-    /// configs at hand, and the owner is told.
+    /// transaction that installed it, and where that cannot be read the
+    /// removal is refused, a revocation too, unless the owner says to go on
+    /// ([`Unread`]).
     async fn stale_allowances(
         &self,
         perm: PermissionId,
         old: Option<&AgentConfig>,
         keep: &[(Address, Address, U256)],
         strict: bool,
+        unread: Unread,
     ) -> Result<Vec<(Address, U256, Bytes)>> {
         // the policy the permission being removed was installed with; one that is
         // not installed has left nothing
@@ -3578,7 +3647,7 @@ impl Session {
         // a policy from before #514 answers nothing: its mandates name no paymaster
         let gas = crate::abi::IAgentPolicyGas::new(*policy.address(), self.provider.clone());
         let named = match answer(gas.paymaster(self.account, id32, Address::ZERO).call().await)? {
-            Some(_) => self.paymasters_of(perm, old).await?,
+            Some(_) => self.paymasters_of(perm, old, unread).await?,
             None => Vec::new(),
         };
         for (paymaster, tokens) in named {
@@ -3596,12 +3665,22 @@ impl Session {
     /// The paymasters of an installed mandate, each with the tokens an
     /// allowance to it is looked for in: the one it bills, or for a sponsor
     /// every token the mandate limits.
-    async fn paymasters_of(&self, perm: PermissionId, old: Option<&AgentConfig>) -> Result<Vec<(Address, Vec<Address>)>> {
+    ///
+    /// The chain keeps a paymaster under the hash of its address and answers
+    /// for one that is asked about, so it cannot list them: the list is in
+    /// the calldata of the transaction that installed the mandate and
+    /// nowhere else. Where that transaction cannot be read, nothing says
+    /// which paymasters still hold an allowance, and a config at hand names
+    /// those of its own mandate, which need not be the installed one. So the
+    /// removal is refused there (AK8-07 of the eighth audit, #566): an
+    /// allowance left with a paymaster outlives the mandate, and what it
+    /// takes passes through no policy. [`Unread`] is the owner's way on.
+    async fn paymasters_of(&self, perm: PermissionId, old: Option<&AgentConfig>, unread: Unread) -> Result<Vec<(Address, Vec<Address>)>> {
         let with_tokens = |named: Vec<(Address, Address, u128)>, limited: Vec<Address>| {
             named.into_iter().map(|(pm, token, _)| (pm, if token.is_zero() { limited.clone() } else { vec![token] })).collect::<Vec<_>>()
         };
         let read = async {
-            let (policy, hash, block, scanned) = self.find_install(perm, None).await?.context("the permission is not installed")?;
+            let (policy, hash, block, scanned) = self.find_install(perm, unread.from_block).await?.context("the permission is not installed")?;
             Ok::<_, anyhow::Error>(self.read_install(perm, policy, hash, block, scanned).await?.terms)
         };
         match read.await {
@@ -3611,11 +3690,22 @@ impl Session {
                 for cfg in std::iter::once(&self.cfg).chain(old) {
                     found.extend(with_tokens(cfg.paymasters()?, cfg.policy.tokens.iter().map(|t| t.token).collect()));
                 }
+                let at_hand = if found.is_empty() { "none".to_string() } else { found.iter().map(|f| f.0.to_string()).collect::<Vec<_>>().join(", ") };
+                if !unread.leave {
+                    bail!(
+                        "the paymasters of permission {perm} are named in the transaction that installed it and nowhere else on chain, and \
+                         that could not be read ({why:#}). Nothing is sent: an allowance to a paymaster of that mandate would outlive it, \
+                         and the configs at hand name those of their own mandates ({at_hand}), which need not be all of the installed \
+                         one's. `--from-block` with the block of the transaction that installed the permission, or an earlier one, finds \
+                         it in the policy's logs, for an RPC that does not serve the chain's earlier state. \
+                         `--leave-paymaster-allowances` goes on without it: the allowances to the paymasters the configs at hand name are \
+                         taken back, and one to any other is left standing"
+                    );
+                }
                 eprintln!(
                     "allowances:     the paymasters of permission {perm} could not be read from its install ({why:#}). Checked for an \
-                     allowance to those the configs at hand name: {}. An allowance to another is left standing: clear it with the \
-                     owner key (`approve(<paymaster>, 0)` on that token)",
-                    if found.is_empty() { "none".to_string() } else { found.iter().map(|f| f.0.to_string()).collect::<Vec<_>>().join(", ") }
+                     allowance to those the configs at hand name: {at_hand}. An allowance to another is left standing \
+                     (--leave-paymaster-allowances): clear it with the owner key (`approve(<paymaster>, 0)` on that token)"
                 );
                 Ok(found)
             }
@@ -3647,6 +3737,45 @@ impl Session {
             legs.push((token, paymaster, budget));
         }
         Ok(legs)
+    }
+
+    /// The allowances the config's mandate comes with that the account does
+    /// not hold, a line each (the spender, the token, and the one budget
+    /// `permission allowance` sets), and how many the mandate comes with.
+    ///
+    /// An account created with its mandate starts with every one of them
+    /// owed (AK8-13 of the eighth audit, #566): in practice the paymasters',
+    /// since a config with venues is taken only with its account pinned
+    /// (`open`), and `permission add` gives a venue's. Its creation cannot
+    /// give them. When an operation creates the account, `initialize` runs in
+    /// that operation's validation, and an `approve` there writes the
+    /// token's `allowance[account][spender]`: by ERC-7562 the spender's
+    /// slot, not the account's, so a bundler that enforces the rules
+    /// refuses the creation, with the factory staked too
+    /// (`scripts/erc7562`). It stays the owner's step, as everywhere else,
+    /// and what the CLI can do is say so: at the creation, and in `health`.
+    pub(crate) async fn allowances_owed(&self) -> Result<(Vec<String>, usize)> {
+        let (targets, paymasters) = (self.allowance_targets()?, self.cfg.paymasters()?);
+        let mut owed = Vec::new();
+        for (token, spender, budget) in &targets {
+            if self.allowance_left(*token, *spender).await?.is_zero() {
+                let who = if paymasters.iter().any(|p| p.0 == *spender) { "the paymaster" } else { "the venue's spender" };
+                owed.push(format!("{who} {spender} may take 0 of {token}; one budget is {budget}"));
+            }
+        }
+        Ok((owed, targets.len()))
+    }
+
+    /// What is said where an account is created with its mandate: `account
+    /// init-data`, `account create`, and the agent's operation that creates
+    /// it. Empty for a mandate that comes with no allowance.
+    pub async fn creation_allowances(&self) -> Result<Vec<String>> {
+        if self.cfg.owner_key_only() {
+            // its mandate comes later, with `permission add`, which gives them
+            return Ok(Vec::new());
+        }
+        let owed = self.allowances_owed().await?.0;
+        Ok(owed.into_iter().map(|o| format!("{o}. An account's creation gives no allowance: the owner gives it with `permission allowance`")).collect())
     }
 
     /// Root operation signed by the owner key: set the allowance of each venue
@@ -3771,7 +3900,7 @@ impl Session {
         Ok(())
     }
 
-    pub async fn rotate_calldata(&self, old: PermissionId, old_cfg: Option<&AgentConfig>, carry: bool) -> Result<Bytes> {
+    pub async fn rotate_calldata(&self, old: PermissionId, old_cfg: Option<&AgentConfig>, carry: bool, unread: Unread) -> Result<Bytes> {
         self.check_mandate_targets()?;
         self.judge_for_install()?;
         // a permission that is not installed has nothing to uninstall, and the account reverts the
@@ -3783,7 +3912,7 @@ impl Session {
             );
         }
         // what the permission being replaced leaves behind and the new one does not take over
-        let stale = self.stale_allowances(old, old_cfg, &self.allowance_targets()?, true).await?;
+        let stale = self.stale_allowances(old, old_cfg, &self.allowance_targets()?, true, unread).await?;
         let new = self.cfg.permission_id()?;
         let nonce = self.install_nonce(new).await?;
         self.gas_notice();
@@ -4028,6 +4157,13 @@ impl Session {
         } else {
             // the first operation installs the mandate: same rule as `permission add`
             self.check_mandate_targets()?;
+            // ... and gives no allowance with it (AK8-13). Said where no owner is at hand to
+            // know it: an owner's own first operation may be the `permission allowance` itself
+            if sign_as == SignAs::Agent {
+                for owed in self.creation_allowances().await? {
+                    eprintln!("allowances:     {owed}");
+                }
+            }
             self.init_code().await?
         };
 
@@ -4271,10 +4407,15 @@ impl Session {
             }
         );
 
+        let sender = op.sender;
         if let Some(bundler) = &self.bundler {
             eprintln!("userOpHash:     {user_op_hash}");
+            // where a search of the chain for the operation starts, and every signed form of it
+            // the bundler is given: one nonce, so at most one of them runs (AK8-06)
+            let from_block = self.provider.get_block_number().await.context("reading the chain's block number")?;
+            let mut given = vec![user_op_hash];
             let sent = match bundler.send(&op, user_op_hash).await {
-                Ok(hash) => hash,
+                Ok(hash) => Ok(hash),
                 Err(e) => match Bundler::fee_floor(&e) {
                     // The bundler's floor moved under us (or it publishes no
                     // prices): lift both fees to it and sign once more. The
@@ -4314,36 +4455,58 @@ impl Session {
                         user_op_hash = self.user_op_hash_checked(&ep, &op).await?;
                         op.signature = frame(&self.sign_op(signer.as_ref(), &op, user_op_hash, sign_as, &beside)?, Some(user_op_hash))?;
                         eprintln!("userOpHash:     {user_op_hash}");
-                        bundler.send(&op, user_op_hash).await?
+                        given.push(user_op_hash);
+                        bundler.send(&op, user_op_hash).await
                     }
-                    None => return Err(e),
+                    None => Err(e),
                 },
             };
-            // from here the bundler has taken an operation: a failure leaves its outcome open
+            // from here a bundler was given a signed operation: a failure leaves its outcome open
             let went_out = MayBeIncluded { user_op_hash, nonce };
-            if sent != user_op_hash {
-                return Err(anyhow!("bundler reports userOpHash {sent}, we computed {user_op_hash}").context(went_out));
-            }
-            eprintln!("delivery:       bundler accepted, waiting for inclusion");
-            let receipt = bundler.wait(user_op_hash, Duration::from_secs(120)).await.context(went_out)?;
-            if !receipt.success {
+            let tx = match sent {
+                Ok(sent) => {
+                    if sent != user_op_hash {
+                        return Err(anyhow!("bundler reports userOpHash {sent}, we computed {user_op_hash}").context(went_out));
+                    }
+                    eprintln!("delivery:       bundler accepted, waiting for inclusion");
+                    bundler.wait(user_op_hash, Duration::from_secs(120)).await.context(went_out)?
+                }
+                // its answer never came, or was none: it may have taken the operation
+                Err(e) if e.downcast_ref::<MayBeIncluded>().is_some() => return Err(e),
+                // The bundler's own answer refuses it. That is its word, and it was given the
+                // signed operation: whether the operation is on the chain is the chain's to say
+                Err(e) => match self.find_operation(&given, from_block).await {
+                    Ok((Some(tx), _)) => {
+                        eprintln!("delivery:       the bundler refused the operation, and the chain holds it: tx {tx}");
+                        tx
+                    }
+                    Ok((None, block)) => {
+                        return Err(e.context(format!(
+                            "the bundler refused operation {user_op_hash}, and the chain holds no such operation up to block {block}. \
+                             The bundler was given the signed operation all the same: one that does not keep its word could still \
+                             deliver it while EntryPoint nonce {nonce:#x} is unused. A retry passes `--nonce {nonce:#x}` (op send, \
+                             op batch, order call), so that the two cannot both run"
+                        )))
+                    }
+                    Err(unread) => {
+                        return Err(e.context(format!("the bundler refused the operation, and the chain could not be asked whether it holds it: {unread:#}")).context(went_out))
+                    }
+                },
+            };
+            // The bundler names a transaction, and that is all it is believed for: how the
+            // operation ended is in the chain's own receipt of it, by the EntryPoint's event
+            let outcome = self.outcome_of(tx, &given, sender, nonce).await.context(went_out)?;
+            if !outcome.success {
                 bail!(
-                    "operation {user_op_hash} was included in tx {} but its execution reverted: {}",
-                    receipt.receipt.transaction_hash,
-                    receipt.reason.unwrap_or_default()
+                    "operation {} was included in tx {tx} but its execution reverted: 0x{}",
+                    outcome.user_op_hash,
+                    outcome.revert_reason.map(hex::encode).unwrap_or_default()
                 );
             }
-            let tx = receipt.receipt.transaction_hash;
-            let narrow = |name, v: U256| {
-                u64::try_from(v).map_err(|_| anyhow!("the bundler's receipt for tx {tx} gives {name} {v}, wider than 64 bits"))
-            };
-            return Ok(Included {
-                user_op_hash,
-                nonce,
-                tx,
-                block: narrow("block number", receipt.receipt.block_number)?,
-                gas_used: narrow("actualGasUsed", receipt.actual_gas_used)?,
-            });
+            let gas_used = u64::try_from(outcome.gas_used)
+                .map_err(|_| anyhow!("the EntryPoint's event in tx {tx} gives actualGasUsed {}, wider than 64 bits", outcome.gas_used))
+                .context(went_out)?;
+            return Ok(Included { user_op_hash: outcome.user_op_hash, nonce, tx, block: outcome.block, gas_used });
         }
         eprintln!("userOpHash:     {user_op_hash}");
         eprintln!("delivery:       self-bundled via handleOps");
@@ -4375,25 +4538,12 @@ impl Session {
         // The outer transaction succeeds even when the operation's execution
         // phase reverts: the EntryPoint charges for it and reports through
         // events. Only UserOperationEvent.success == true means it ran.
-        let mut executed = None;
-        let mut revert_reason = None;
-        for log in receipt.logs() {
-            if let Ok(ev) = IEntryPoint::UserOperationEvent::decode_log(&log.inner) {
-                if ev.userOpHash == user_op_hash {
-                    executed = Some(ev.success);
-                }
-            } else if let Ok(ev) = IEntryPoint::UserOperationRevertReason::decode_log(&log.inner) {
-                if ev.userOpHash == user_op_hash {
-                    revert_reason = Some(ev.revertReason.clone());
-                }
-            }
-        }
-        match executed {
-            Some(true) => {}
-            Some(false) => bail!(
+        match outcome_in(&receipt, self.dep.entry_point, sender, &[user_op_hash], nonce) {
+            Some(Outcome { success: true, .. }) => {}
+            Some(outcome) => bail!(
                 "operation {user_op_hash} was included in tx {} but its execution reverted: 0x{}",
                 receipt.transaction_hash,
-                revert_reason.map(hex::encode).unwrap_or_default()
+                outcome.revert_reason.map(hex::encode).unwrap_or_default()
             ),
             None => bail!("tx {} carries no UserOperationEvent for {user_op_hash}", receipt.transaction_hash),
         }
@@ -4465,6 +4615,83 @@ fn frame_inputs(trace: &serde_json::Value, out: &mut Vec<Bytes>) {
     }
 }
 
+impl Session {
+    /// The transaction that carries one of `hashes` at the EntryPoint, in the
+    /// blocks from `from` on, and the block the chain was read up to: the
+    /// chain's own word on an operation a bundler was given and says it
+    /// refused (AK8-06).
+    async fn find_operation(&self, hashes: &[B256], from: u64) -> Result<(Option<B256>, u64)> {
+        let to = self.provider.get_block_number().await.context("reading the chain's block number")?;
+        if to < from {
+            bail!("the chain's node answers at block {to}, behind block {from}, where it was when the operation went out");
+        }
+        let base = alloy::rpc::types::Filter::new()
+            .address(self.dep.entry_point)
+            .event_signature(IEntryPoint::UserOperationEvent::SIGNATURE_HASH)
+            .topic1(hashes.to_vec());
+        let (logs, _) = crate::x402::scan_in_chunks(from, to, |lo, hi| {
+            let filter = base.clone().from_block(lo).to_block(hi);
+            async move { Ok(self.provider.get_logs(&filter).await?) }
+        })
+        .await?;
+        // the RPC's answer is held to the question asked: the EntryPoint's log, one of these hashes
+        let carried = logs.into_iter().find(|l| {
+            l.address() == self.dep.entry_point && IEntryPoint::UserOperationEvent::decode_log(&l.inner).is_ok_and(|ev| hashes.contains(&ev.userOpHash))
+        });
+        // a log of it that names no transaction is no "the chain holds none"
+        let tx = carried.map(|l| l.transaction_hash.context("the node's log of the operation names no transaction")).transpose()?;
+        Ok((tx, to))
+    }
+
+    /// How the operation ended in `tx`, by the chain's own receipt of it. The
+    /// receipt is asked for again while the node has none: a bundler's node
+    /// may be a block ahead of the one that answers here.
+    async fn outcome_of(&self, tx: B256, hashes: &[B256], sender: Address, nonce: U256) -> Result<Outcome> {
+        let receipt = ask_again(|| self.provider.get_transaction_receipt(tx), |r| matches!(r, Ok(Some(_))), ASK_AGAIN, ASK_EVERY)
+            .await
+            .with_context(|| format!("reading the chain's receipt of tx {tx}"))?
+            .with_context(|| format!("the operation is said to be in tx {tx}, and the chain's node has no receipt of that transaction"))?;
+        outcome_in(&receipt, self.dep.entry_point, sender, hashes, nonce).with_context(|| {
+            format!("the operation is said to be in tx {tx}, and the chain's receipt of it carries no UserOperationEvent of the EntryPoint for it")
+        })
+    }
+}
+
+/// How an operation ended, by the chain's receipt of the transaction that
+/// carried it.
+struct Outcome {
+    /// Which signed form of the operation ran.
+    user_op_hash: B256,
+    block: u64,
+    success: bool,
+    /// The operation's own gas: the EntryPoint's `actualGasUsed`.
+    gas_used: U256,
+    revert_reason: Option<Bytes>,
+}
+
+/// The operation's end in `receipt`: the event the EntryPoint itself emitted
+/// for one of `hashes` (the signed forms of one operation: one nonce, so at
+/// most one ran), this sender and this nonce (AK8-06). A log of another
+/// contract in the transaction that copies the event's form is not the
+/// EntryPoint's and is passed over.
+fn outcome_in(receipt: &alloy::rpc::types::TransactionReceipt, entry_point: Address, sender: Address, hashes: &[B256], nonce: U256) -> Option<Outcome> {
+    let mut found = None;
+    let mut revert_reason = None;
+    for log in receipt.logs().iter().filter(|l| l.address() == entry_point) {
+        if let Ok(ev) = IEntryPoint::UserOperationEvent::decode_log(&log.inner) {
+            if hashes.contains(&ev.userOpHash) && ev.sender == sender && ev.nonce == nonce {
+                found = Some((ev.userOpHash, ev.success, ev.actualGasUsed));
+            }
+        } else if let Ok(ev) = IEntryPoint::UserOperationRevertReason::decode_log(&log.inner) {
+            if hashes.contains(&ev.userOpHash) {
+                revert_reason = Some(ev.revertReason.clone());
+            }
+        }
+    }
+    let (user_op_hash, success, gas_used) = found?;
+    Some(Outcome { user_op_hash, block: receipt.block_number.unwrap_or_default(), success, gas_used, revert_reason })
+}
+
 /// An operation's inclusion: its hash, the bundling transaction, its block,
 /// and the gas used (the outer transaction's when self-bundled, the
 /// operation's actual gas through a bundler).
@@ -4492,7 +4719,8 @@ impl std::fmt::Display for MayBeIncluded {
             f,
             "operation {} (EntryPoint nonce {:#x}) went out and was not seen included: it may still be included. \
              Read whether it was before anything new is tried: the EntryPoint's UserOperationEvent for that hash \
-             (a bundler's eth_getUserOperationReceipt), or `permission review` for the agent's operations. \
+             on the chain (a bundler's eth_getUserOperationReceipt names its transaction), or `permission review` \
+             for the agent's operations. \
              A retry passes `--nonce {:#x}` (op send, op batch, order call), so that it cannot run twice",
             self.user_op_hash, self.nonce, self.nonce
         )
@@ -4544,6 +4772,21 @@ fn permission_installs(calls: &[Bytes]) -> Vec<(PermissionId, Bytes)> {
 fn first_module(data: &[u8]) -> Option<Address> {
     use alloy::sol_types::SolValue as _;
     Vec::<Bytes>::abi_decode(data).ok()?.first()?.get(2..22).map(Address::from_slice)
+}
+
+/// What a removal does about the paymasters of the mandate it removes
+/// (AK8-07 of the eighth audit, #566), which are read from the transaction
+/// that installed it: `permission revoke` and `permission rotate` take both
+/// as options.
+#[derive(Clone, Copy, Default)]
+pub struct Unread {
+    /// `--from-block`: look for the install in the policy's logs from this
+    /// block on, where the RPC does not serve the chain's earlier state.
+    pub from_block: Option<u64>,
+    /// `--leave-paymaster-allowances`: where the install cannot be read, go
+    /// on with the paymasters the configs at hand name. Without it the
+    /// removal is refused there.
+    pub leave: bool,
 }
 
 /// The mandate a permission was last installed with, and where: the

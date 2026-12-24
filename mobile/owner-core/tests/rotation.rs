@@ -659,6 +659,29 @@ fn a_dropped_payee_list_is_bold_only_where_it_frees_a_path() {
     row(&r, "Nothing loosens");
 }
 
+/// The High of #567: `increaseAllowance` names a spender as `approve` does, and the policy holds
+/// both to the payee list; a mandate that drops the list and keeps `increaseAllowance` on the
+/// token frees the spender just the same, and the row is bold.
+#[test]
+fn a_dropped_payee_list_is_bold_with_increase_allowance_kept() {
+    const INCREASE_ALLOWANCE: [u8; 4] = [0x39, 0x50, 0x93, 0x51];
+    let mut listed = params();
+    listed.tokens = vec![(USD, 1_000_000, 10_000_000, B256::ZERO)];
+    listed.payees = vec![(USD, vec![COUNTER])];
+    listed.targets.push(USD);
+    listed.selectors.push(FixedBytes::from(INCREASE_ALLOWANCE));
+    let mut increasing = params();
+    increasing.tokens = vec![(USD, 1_000_000, 10_000_000, B256::ZERO)];
+    increasing.targets.push(USD);
+    increasing.selectors.push(FixedBytes::from(INCREASE_ALLOWANCE));
+    let r = rotate(new_data(&increasing), &[record(&old_data(&listed))]);
+    signed(&r);
+    assert_eq!(bold_rows(&r), ["Payee list dropped"], "{}", r.text());
+    assert!(row(&r, "Payee list dropped").value.contains("the spender of its allowance is no longer held to the list"), "{}", r.text());
+    assert!(r.needs_second_confirmation(), "{}", r.text());
+    no_row(&r, "Nothing loosens");
+}
+
 /// Point 9: another x402 domain, one non-zero to another, hands the payments to another
 /// verifying contract; marked.
 #[test]
