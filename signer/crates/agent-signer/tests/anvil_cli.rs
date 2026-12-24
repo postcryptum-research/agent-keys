@@ -1308,6 +1308,48 @@ fn a_recovery_delay_under_one_day_is_for_test_networks() {
     }
 }
 
+/// #584, after AK8-17: a recovery delay under one day that is on the account
+/// already. The CLI installs none where the chain is no test network, so ten
+/// minutes are installed on the local test chain, where `health` takes them
+/// as a test's delay, and the chain is then given Ethereum's id: `health`
+/// reads the same account as one that may hold value, and the line needs the
+/// owner. One second under a day is short and a day is not.
+#[test]
+fn health_names_a_short_recovery_delay_where_the_chain_is_no_test_network() {
+    let chain = chain_or_skip!("health-short-delay");
+    let (owner, agent, recovery) = (key(1), key(2), key(4));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    let at_once = chain.config("at-once.json", &Cfg { recovery: Some(&recovery), account: Some(account), ..base_cfg(&owner, &agent, &counter, until) });
+    // the chain answers `id`, and the deployments file names it
+    let answer = |id: u64| {
+        chain.rpc("anvil_setChainId", json!([id]));
+        let path = chain.dir.join("deployments.json");
+        let mut dep: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        dep["chainId"] = json!(id);
+        std::fs::write(&path, dep.to_string()).unwrap();
+    };
+    let short = |span: &str| format!("ALARM   recovery   the delay is {span}: little time to see a recovery that is not yours, and to stop it");
+    let step = "`owner replace-recovery` with a `recoveryDelay` of 86400 or more";
+
+    for (seconds, span, is_short) in [(600, "10 minutes", true), (DAY - 1, "86399 seconds", true), (DAY, "1 day", false)] {
+        let cfg = with_delay(&chain, &at_once, "delay.json", json!(seconds));
+        chain.ok(&["owner", if seconds == 600 { "add-recovery" } else { "replace-recovery" }, "--agent", &cfg]);
+        // on a test network the delay is a test's, whatever it is
+        let (code, said) = health(&chain, &cfg, &owner, &recovery);
+        assert_eq!(code, Some(0), "{said}");
+        assert!(said.contains(&format!("ok      recovery   no recovery on record; one waits {span}")) && !said.contains("little time"), "{said}");
+
+        answer(1);
+        let (code, said) = health(&chain, &cfg, &owner, &recovery);
+        assert_eq!(code, Some(if is_short { 2 } else { 0 }), "{said}");
+        assert_eq!(said.contains(&short(span)) && said.contains(step), is_short, "{said}");
+        assert_eq!(said.contains("little time"), is_short, "{said}");
+        answer(31337);
+    }
+}
+
 /// #557: a recovery key with a delay of three days. The config has to say the
 /// delay; the takeover needs a start, which `owner status` and `health` show;
 /// it waits out the delay, and a start left unused expires.

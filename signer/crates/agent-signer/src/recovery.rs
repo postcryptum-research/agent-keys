@@ -358,6 +358,17 @@ impl Session {
                 continue;
             };
             longest = longest.max(state.delay);
+            // AK8-17, #584: a delay the CLI installs nowhere but on a test network is named where it stands already
+            if short_delay_allowed(self.dep.chain_id, state.delay).is_err() {
+                r.alarm(
+                    "recovery",
+                    &format!(
+                        "the delay is {}: little time to see a recovery that is not yours, and to stop it. A day or more is for an account \
+                         that holds value: `owner replace-recovery` with a `recoveryDelay` of {SHORT_RECOVERY_DELAY} or more",
+                        span_text(state.delay)
+                    ),
+                );
+            }
             let (from, until) = (utc(state.ready_at), utc(state.expires_at));
             match state.stage(now) {
                 Stage::None => r.ok("recovery", &format!("no recovery on record; one waits {}", span_text(state.delay))),

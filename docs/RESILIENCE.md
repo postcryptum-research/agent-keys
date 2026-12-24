@@ -660,7 +660,12 @@ how often somebody does:
   day in a bold row of its own, on every network (AK8-17 of the eighth
   audit, [#566](https://github.com/postcryptum-research/agent-keys/issues/566)) [V
   `a_recovery_delay_under_one_day_is_for_test_networks`,
-  `a_delay_under_one_day_gets_a_row_of_its_own`].
+  `a_delay_under_one_day_gets_a_row_of_its_own`]. A delay under one day
+  that is on such an account already, from an earlier build of the CLI or
+  from another tool, is a line of `agent-signer health` that needs the
+  owner, with the step: `owner replace-recovery` with a day or more
+  ([#584](https://github.com/postcryptum-research/agent-keys/issues/584)) [V
+  `health_names_a_short_recovery_delay_where_the_chain_is_no_test_network`].
 - `"recoveryDelay": "none"` is a choice too, for an account where a fast
   recovery is worth more than protection against a stolen recovery file.
 

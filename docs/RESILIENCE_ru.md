@@ -656,7 +656,12 @@ https://man.archlinux.org/man/extra/tpm2-tools/tpm2_clearcontrol.1.en].
   выделенной строкой, в любой сети (AK8-17 восьмого аудита,
   [#566](https://github.com/postcryptum-research/agent-keys/issues/566)) [V
   `a_recovery_delay_under_one_day_is_for_test_networks`,
-  `a_delay_under_one_day_gets_a_row_of_its_own`].
+  `a_delay_under_one_day_gets_a_row_of_its_own`]. Задержка меньше суток,
+  которая на таком аккаунте уже стоит (от прежней сборки CLI или от другого
+  инструмента), — это строка `agent-signer health`, требующая владельца, с
+  шагом: `owner replace-recovery` с сутками или больше
+  ([#584](https://github.com/postcryptum-research/agent-keys/issues/584)) [V
+  `health_names_a_short_recovery_delay_where_the_chain_is_no_test_network`].
 - `"recoveryDelay": "none"` — тоже выбор: для аккаунта, где быстрое
   восстановление важнее защиты от украденного recovery-файла.
 
