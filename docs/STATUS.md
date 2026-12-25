@@ -158,7 +158,7 @@ tx [`0x785332105fd8085d50e542ff9f677eba964399bbc0d71333ddd71fed03e669bb`](https:
   operations, nineteen signed on the phone, and the agent has since run
   under the moved mandates: among others an x402 payment, Gateway
   transfers both ways between Arc testnet and Base Sepolia, USYC, and
-  swaps on Sepolia and Arbitrum Sepolia
+  swaps on Sepolia, Arbitrum Sepolia and BNB Smart Chain testnet
   ([`docs/REDEPLOY.md`](REDEPLOY.md#moving-accounts-to-the-instances-of-2026-12-24)).
 - Safes — `AgentPolicy` v3 lets the agent drive a Safe its account owns
   (Olas / Jinn service Safes) and still judges the Safe transaction's
