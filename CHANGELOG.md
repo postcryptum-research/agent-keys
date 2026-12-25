@@ -19,7 +19,7 @@ changes the behaviour of the tagged release; the rest is gathered when the
 next release is prepared, from
 `git log --merges --first-parent v0.1.0-pre.5..master`.
 
-## 0.1.0-pre.5, DATE-TO-FILL
+## 0.1.0-pre.5, 2026-12-25
 
 Tag `v0.1.0-pre.5`. Notes: [`docs/releases/v0.1.0-pre.5.md`](docs/releases/v0.1.0-pre.5.md).
 Audit: [`audits/audit8`](audits/audit8/README.md).
