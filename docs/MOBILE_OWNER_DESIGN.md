@@ -1039,6 +1039,13 @@ An external call the core cannot decode (D4):
 - **Anything with `SHA256withECDSA`** except the plan-B WebAuthn envelope
   that `owner-core` builds itself around a `userOpHash` it has reviewed
   (§11.1). Never over a `clientDataJSON` from the laptop.
+- **A mandate that could never be used.** One whose window is never open
+  (`validUntil` zero, or not after `validAfter`), which the policy does not
+  install, and one with a budget period of one second, which it does: the
+  policy takes an operation only in a window of two seconds or more, so
+  nothing would ever validate under it (#568). The second is refused where
+  a mandate is installed; one already on chain is still read, so that the
+  review of its removal can say what ends.
 - **Unknown external calls and unknown paymasters,** unless expert mode
   allows the former (§6.3). Unknown paymasters are refused in every mode.
 

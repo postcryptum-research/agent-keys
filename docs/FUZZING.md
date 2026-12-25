@@ -1534,6 +1534,23 @@ time [V]:
 | a named call carries no warning | the same two |
 | a permit of the largest number is shown as a number, not "unlimited" | `a_direct_permit_is_named_with_its_holder` |
 
+### A budget period of one second (#568)
+
+The policy cuts an operation's window to its period's first and last
+second and refuses a window whose first second is its last, so a mandate
+with a period of one second installs and never validates (`Totals.t.sol`,
+`test_aWindowOfOneSecondIsRefused`). The command line refuses what would
+install it, and the phone's review refuses the install. Both read a
+mandate of that period already on chain as before: the refusal is kept
+with the command line's other install-only refusals, and in the review of
+an install, outside `mandate_terms`. Each rule was broken once, alone, on
+2026-12-25 (UTC), and a test failed each time [V]:
+
+| The rule, broken | The test that failed |
+|---|---|
+| the phone's review shows the install of a mandate with a period of one second | `a_period_of_one_second_is_refused_at_install` (`owner-core/tests/totals.rs`), with "budget period is one second: Sign"; and `the_phone_reads_a_mandate_as_the_policy_installs_it`, with "no mandate with a period of one second was installed and not shown" |
+| the command line builds a rotation to a period of one second | `trading_orders_under_a_mandate` (`anvil_cli.rs`): the rotation it expects to fail goes through |
+
 ### Fuzzing
 
 Coverage-guided fuzzing with `cargo-fuzz` (libFuzzer, a nightly toolchain)
@@ -1692,13 +1709,13 @@ same bytes; Kernel's `installValidations` is not run here.
   data (the fourteen-word form, with the native token's ERC-20 face, the
   review refuses on the local chain, whose gas token is ether and has no
   face; its install is held by `test_face_*` and the CLI's
-  `the_native_face_counts_as_native_value`): a normal run of 400 has 62 mandates shown and installed, 7 of them
+  `the_native_face_counts_as_native_value`): a normal run of 400 has 61 mandates shown and installed, 6 of them
   in the ten-word form, 5 in the eleven-word one, 3 in the twelve-word
   one, 11 in the twenty-two-word one and 1 in the twenty-three-word one,
-  and a run of 2,000 has 351, 48 in the eleven-word form, 34 in the
-  twelve-word one, 55 in the twenty-two-word one and 12 in the
-  twenty-three-word one [V the runs of 2026-12-20, after the policy's
-  rules of #514]; a venue it does not reach, since the
+  and a run of 2,000 has 335, 28 in the ten-word form, 44 in the
+  eleven-word one, 32 in the twelve-word one, 51 in the twenty-two-word
+  one and 10 in the twenty-three-word one [V the runs of 2026-12-25,
+  after the review's rule of #568]; a venue it does not reach, since the
   local chain has none. Since #514 a token without a payee list beside a
   transfer of it or x402 in it, and an id without one beside its
   contract's transfer or transferFrom, gets a list seven times in eight,
@@ -1713,9 +1730,14 @@ same bytes; Kernel's `installValidations` is not run here.
   reads the eleven-word form's last word and its array by hand, so one
   such mandate in six is damaged there: the word replaced by another
   array's offset, or the count of limits one more or one less.
-- The review refuses a mandate the policy installs for one reason only:
-  bytes the policy decodes although they are not the one encoding of
-  their values. An open payee list, a token without a list beside a
+- The review refuses a mandate the policy installs for two reasons only.
+  One is bytes the policy decodes although they are not the one encoding
+  of their values. The other is a budget period of one second, under
+  which the policy validates nothing (#568): the generator gives a
+  mandate that period one time in twelve and a period of two seconds as
+  often, the test holds the reason to the period the policy stored
+  (`period` answers 1), and from 200 mandates on it fails where no such
+  mandate was installed and not shown. An open payee list, a token without a list beside a
   `transfer` or `transferFrom` of it or x402 in it, both refuse since the
   policy's install rule of #514; between item 1 of #514 and that rule the
   policy installed it and the review refused it. Any other reason fails
@@ -1725,8 +1747,11 @@ same bytes; Kernel's `installValidations` is not run here.
   installed and not shown. The first floor guards the generator and not
   the rule: every mandate is compared whatever the share. Runs gave 18.8
   to 20.0 percent shown and installed before #514 (75 of 400, 3,990 of
-  20,000) and give 15.5 and 17.6 since the policy's rules of #514 (62 of
-  400, 351 of 2,000; installed and not shown 8 and 31), so a
+  20,000), gave 15.5 and 17.6 after the policy's rules of #514 (62 of
+  400, 351 of 2,000; installed and not shown 8 and 31), and give 15.3 and
+  16.8 since the review refuses a period of one second (61 of 400, 335 of
+  2,000; installed and not shown 9 and 47, 1 and 16 of them for that
+  period), so a
   floor of a seventh (14.3) leaves room for a seed's luck while a
   generator that stops producing installable mandates still fails.
 
