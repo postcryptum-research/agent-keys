@@ -586,8 +586,10 @@ no path that charges the token is missed. Naming a face only adds a limit:
 the policy takes any of the mandate's limited tokens, and the owner's
 phone takes only the face its build knows for the chain, at its decimals.
 An x402 payment that is reclaimed gives its charge back to the token's
-budget, not to the native one. The steps, and what was measured at each, are on
-#251.
+budget and, scaled the same way, to the native budget and its total (AK8-11
+of the eighth audit, #566); the instances from before 2026-12-24 return it
+to the token's budget alone ([`DEPLOYMENTS.md`](DEPLOYMENTS.md)). The steps,
+and what was measured at each, are on #251.
 
 ## The signer trait
 

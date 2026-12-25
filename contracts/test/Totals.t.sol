@@ -749,6 +749,55 @@ contract TotalsTest is Test {
         assertEq(read, value, "not the slot of the total's count");
     }
 
+    /// A window of one second counts as an empty one (`from >= until` where
+    /// validation ends). So the mandate's last second is not usable where it
+    /// is the first second of its period's window, nor its first second
+    /// where that is a window's last; the window before, or after, is. And
+    /// under a period of one second no operation passes at all.
+    function test_aWindowOfOneSecondIsRefused() public {
+        Mandate memory m = _mandate(first);
+        // the mandate's last second is the first of window W + 1
+        m.validUntil = uint48(_end(W));
+        _install(first, NEW, _as21(m));
+        assertTrue(_accepts(first, NEW, _native(W, 1)), "the control: the window before");
+        assertFalse(_accepts(first, NEW, _native(W + 1, 1)), "a window of the mandate's last second alone");
+        // the mandate's first second is the last of window W
+        m.validUntil = UNTIL;
+        m.validAfter = uint48(_end(W) - 1);
+        _install(first, OLD, _as21(m));
+        assertFalse(_accepts(first, OLD, _native(W, 1)), "a window of the mandate's first second alone");
+        assertTrue(_accepts(first, OLD, _native(W + 1, 1)), "the control: the window after");
+        // a period of one second: every window is one second
+        m.validAfter = 0;
+        m.period = 1;
+        _install(second, NEW, _as21(m));
+        assertFalse(_accepts(second, NEW, _native(W * DAY, 1)), "under a period of one second");
+    }
+
+    /// An authorization is recorded once, and charged again only after its
+    /// reclaim. While its registration stands a second one is refused,
+    /// expired or not, since validation reads no clock; once it is reclaimed
+    /// the same authorization registers again and is charged again. One of
+    /// no value is refused: a value of zero is how the record says "none".
+    function test_anAuthorizationRegistersAgainOnlyAfterItsReclaim() public {
+        bytes32 nonce = bytes32(uint256(1));
+        _install(first, NEW, _as21(_mandate(first)));
+        assertFalse(_accepts(first, NEW, _x402(first, W, 0, nonce)), "an authorization of no value");
+        assertTrue(_accepts(first, NEW, _x402(first, W, 60e6, nonce)));
+        assertFalse(_accepts(first, NEW, _x402(first, W, 60e6, nonce)), "registered twice");
+        vm.warp(_end(W));
+        assertFalse(_accepts(first, NEW, _x402(first, W, 60e6, nonce)), "registered twice, expired");
+        assertEq(_tokenSpent(first, NEW), 60e6, "charged once");
+        assertTrue(_reclaims(first, NEW, W, 60e6, nonce));
+        assertEq(_tokenSpent(first, NEW), 0);
+        assertTrue(_accepts(first, NEW, _x402(first, W, 60e6, nonce)), "after its reclaim");
+        assertEq(_tokenSpent(first, NEW), 60e6, "charged again");
+        assertEq(_tokenTotalSpent(first, NEW), 60e6);
+        assertTrue(_reclaims(first, NEW, W, 60e6, nonce), "and reclaimed again");
+        assertEq(_tokenSpent(first, NEW), 0);
+        assertEq(_tokenTotalSpent(first, NEW), 0);
+    }
+
     /// A venue's order is charged to the token's total, and stays charged.
     function test_anOrderIsChargedToTheTotal() public {
         Mandate memory m = _paidToNobody(first);
