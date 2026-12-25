@@ -80,10 +80,12 @@ instances of 2026-12-24,** in thirty operations: each root to the current
 thirteen mandates to the current `P256Signer` and `AgentPolicy`
 ([`REDEPLOY.md`](REDEPLOY.md#moving-accounts-to-the-instances-of-2026-12-24)).
 The instance of 2026-12-22 holds no mandate of the test accounts since.
-The six mandates on the instance of 2026-12-18 stay there, and the two
-accounts named with them keep their roots on the earlier `P256Validator`
-[V `usedIds(account)` on every instance the deployments files name, read
-on 2026-12-25 at 07:54 UTC].
+Of the six mandates on the instance of 2026-12-18 five stay there: the
+first mandate on BNB Smart Chain testnet was rotated to the current
+instance on 2026-12-25, after the moves. The two accounts named with them
+keep their roots on the earlier `P256Validator` [V `usedIds(account)` on
+every instance the deployments files name, read on 2026-12-25 at 07:54
+UTC, and for the account on BNB Smart Chain testnet again at 08:57 UTC].
 
 **The current `AgentPolicy`** was deployed on 2026-12-24 on all five test
 networks from commit `e43ff74dccabb8be9e9c46a72bed673f30c915d6`, at
