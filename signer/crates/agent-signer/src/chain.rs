@@ -514,6 +514,12 @@ fn total_line(
     }
 }
 
+/// A mandate's paymasters, each with the tokens an allowance to it is looked
+/// for in: the one it bills, or for a sponsor every token the mandate limits.
+fn billed(named: Vec<(Address, Address, u128)>, limited: Vec<Address>) -> Vec<(Address, Vec<Address>)> {
+    named.into_iter().map(|(paymaster, token, _)| (paymaster, if token.is_zero() { limited.clone() } else { vec![token] })).collect()
+}
+
 /// A view's answer: `Some` when the contract answers, `None` when it does not
 /// have the view (the call reverts, or no data comes back). A failure to ask
 /// (the connection, the node) is an error, never `None`.
@@ -3556,14 +3562,18 @@ impl Session {
     /// left standing. A revocation is not: it removes the permission, zeroes
     /// what the chain shows for the tokens the configs at hand name, and
     /// says which venue's allowances it could not determine.
-    /// Looked for: the decoders of both configs and the deployments file's;
-    /// a venue under another decoder is not found here.
     ///
     /// With them, what the chain shows the removed mandate's paymasters still
-    /// hold of the tokens it limits (#561). They are read from the
-    /// transaction that installed it, and where that cannot be read the
-    /// removal is refused, a revocation too, unless the owner says to go on
-    /// ([`Unread`]).
+    /// hold of the tokens it limits (#561).
+    ///
+    /// Which venues and which paymasters: those of the transaction that
+    /// installed the mandate ([`Session::removed_mandate`]), so a venue
+    /// under a decoder no file names is found like any other (#579). Where
+    /// that transaction cannot be read the removal is refused, a revocation
+    /// too, unless the owner says to go on ([`Unread`]); then the decoders
+    /// looked under are those of both configs and the deployments file's
+    /// (AK8-02), the paymasters those of both configs, and a venue under
+    /// another decoder is not found.
     async fn stale_allowances(
         &self,
         perm: PermissionId,
@@ -3580,10 +3590,20 @@ impl Session {
         let id32 = B256::right_padding_from(perm.as_slice());
         let mut known: Vec<&crate::agent::VenueEntry> = self.cfg.policy.venues.iter().collect();
         known.extend(old.iter().flat_map(|c| c.policy.venues.iter()));
-        let mut decoders: Vec<Address> = known.iter().map(|v| v.decoder).collect();
-        // and every venue decoder the deployments file names, of every kind (AK8-02): the venue
-        // of a mandate no config at hand names is found through them, or not at all
-        decoders.extend(self.dep.venue_decoders());
+        // The policy answers for a decoder and for a paymaster it is asked about and lists
+        // neither: the mandate's own are in the transaction that installed it. A policy from
+        // before venues lacks the first view and one from before #514 the second; a mandate on
+        // a policy with neither left nothing there to read
+        let gas = crate::abi::IAgentPolicyGas::new(*policy.address(), self.provider.clone());
+        let names_paymasters = answer(gas.paymaster(self.account, id32, Address::ZERO).call().await)?.is_some();
+        let pins_venues = answer(policy.venue(self.account, id32, Address::ZERO).call().await)?.is_some();
+        let installed = if pins_venues || names_paymasters { self.removed_mandate(perm, old, unread).await? } else { None };
+        let mut decoders: Vec<Address> = match &installed {
+            Some(terms) => terms.trading.iter().flat_map(|(_, venues)| venues.iter().map(|v| v.0)).collect(),
+            // not read, on the owner's word: the configs' decoders and every one the deployments
+            // file names, of every kind (AK8-02)
+            None => known.iter().map(|v| v.decoder).chain(self.dep.venue_decoders()).collect(),
+        };
         decoders.sort();
         decoders.dedup();
         let mut calls = Vec::new();
@@ -3643,10 +3663,10 @@ impl Session {
                 calls.push(approve_call(token, spender, U256::ZERO));
             }
         }
-        // a policy from before #514 answers nothing: its mandates name no paymaster
-        let gas = crate::abi::IAgentPolicyGas::new(*policy.address(), self.provider.clone());
-        let named = match answer(gas.paymaster(self.account, id32, Address::ZERO).call().await)? {
-            Some(_) => self.paymasters_of(perm, old, unread).await?,
+        let named = match &installed {
+            Some(terms) => billed(terms.paymasters.clone(), terms.tokens.iter().map(|t| t.0).collect()),
+            None if names_paymasters => self.paymasters_at_hand(old)?,
+            // a policy from before #514: its mandates name no paymaster
             None => Vec::new(),
         };
         for (paymaster, tokens) in named {
@@ -3661,54 +3681,61 @@ impl Session {
         Ok(calls)
     }
 
-    /// The paymasters of an installed mandate, each with the tokens an
-    /// allowance to it is looked for in: the one it bills, or for a sponsor
-    /// every token the mandate limits.
+    /// The mandate a permission being removed was installed with, read from
+    /// the transaction that installed it: its venues and its paymasters are
+    /// listed there and nowhere else on chain.
     ///
-    /// The chain keeps a paymaster under the hash of its address and answers
-    /// for one that is asked about, so it cannot list them: the list is in
-    /// the calldata of the transaction that installed the mandate and
-    /// nowhere else. Where that transaction cannot be read, nothing says
-    /// which paymasters still hold an allowance, and a config at hand names
-    /// those of its own mandate, which need not be the installed one. So the
-    /// removal is refused there (AK8-07 of the eighth audit, #566): an
-    /// allowance left with a paymaster outlives the mandate, and what it
-    /// takes passes through no policy. [`Unread`] is the owner's way on.
-    async fn paymasters_of(&self, perm: PermissionId, old: Option<&AgentConfig>, unread: Unread) -> Result<Vec<(Address, Vec<Address>)>> {
-        let with_tokens = |named: Vec<(Address, Address, u128)>, limited: Vec<Address>| {
-            named.into_iter().map(|(pm, token, _)| (pm, if token.is_zero() { limited.clone() } else { vec![token] })).collect::<Vec<_>>()
-        };
+    /// The policy keeps a venue under its decoder and a paymaster under the
+    /// hash of its address, and answers for one that is asked about, so it
+    /// cannot list either. Where that transaction cannot be read, nothing
+    /// says which venue's spender or which paymaster still holds an
+    /// allowance: a config at hand names those of its own mandate, which
+    /// need not be the installed one, and the deployments file names the
+    /// decoders it knows. So the removal is refused there (AK8-07 of the
+    /// eighth audit, #566, for the paymasters; #579 for the venues): an
+    /// allowance left standing outlives the mandate, and what it takes
+    /// passes through no policy. [`Unread`] is the owner's way on, and
+    /// `None` is the answer then.
+    async fn removed_mandate(&self, perm: PermissionId, old: Option<&AgentConfig>, unread: Unread) -> Result<Option<owner_core::review::MandateTerms>> {
         let read = async {
             let (policy, hash, block, scanned) = self.find_install(perm, unread.from_block).await?.context("the permission is not installed")?;
             Ok::<_, anyhow::Error>(self.read_install(perm, policy, hash, block, scanned).await?.terms)
         };
-        match read.await {
-            Ok(terms) => Ok(with_tokens(terms.paymasters, terms.tokens.iter().map(|t| t.0).collect())),
-            Err(why) => {
-                let mut found = Vec::new();
-                for cfg in std::iter::once(&self.cfg).chain(old) {
-                    found.extend(with_tokens(cfg.paymasters()?, cfg.policy.tokens.iter().map(|t| t.token).collect()));
-                }
-                let at_hand = if found.is_empty() { "none".to_string() } else { found.iter().map(|f| f.0.to_string()).collect::<Vec<_>>().join(", ") };
-                if !unread.leave {
-                    bail!(
-                        "the paymasters of permission {perm} are named in the transaction that installed it and nowhere else on chain, and \
-                         that could not be read ({why:#}). Nothing is sent: an allowance to a paymaster of that mandate would outlive it, \
-                         and the configs at hand name those of their own mandates ({at_hand}), which need not be all of the installed \
-                         one's. `--from-block` with the block of the transaction that installed the permission, or an earlier one, finds \
-                         it in the policy's logs, for an RPC that does not serve the chain's earlier state. \
-                         `--leave-paymaster-allowances` goes on without it: the allowances to the paymasters the configs at hand name are \
-                         taken back, and one to any other is left standing"
-                    );
-                }
-                eprintln!(
-                    "allowances:     the paymasters of permission {perm} could not be read from its install ({why:#}). Checked for an \
-                     allowance to those the configs at hand name: {at_hand}. An allowance to another is left standing \
-                     (--leave-paymaster-allowances): clear it with the owner key (`approve(<paymaster>, 0)` on that token)"
-                );
-                Ok(found)
-            }
+        let why = match read.await {
+            Ok(terms) => return Ok(Some(terms)),
+            Err(why) => why,
+        };
+        let found = self.paymasters_at_hand(old)?;
+        let at_hand = if found.is_empty() { "none".to_string() } else { found.iter().map(|f| f.0.to_string()).collect::<Vec<_>>().join(", ") };
+        if !unread.leave {
+            bail!(
+                "the venues and the paymasters of permission {perm} are listed in the transaction that installed it and nowhere else \
+                 on chain, and that could not be read ({why:#}). Nothing is sent: an allowance to a venue's spender or to a paymaster \
+                 of that mandate would outlive it, and the configs at hand name the paymasters of their own mandates ({at_hand}), \
+                 which need not be all of the installed one's. `--from-block` with the block of the transaction that installed the \
+                 permission, or an earlier one, finds it in the policy's logs, for an RPC that does not serve the chain's earlier \
+                 state. `--leave-unread-allowances` goes on without it: the allowances to the venues and the paymasters that the \
+                 configs at hand and the deployments file name are taken back, and one to any other is left standing"
+            );
         }
+        eprintln!(
+            "allowances:     the venues and the paymasters of permission {perm} could not be read from its install ({why:#}). \
+             Looked for instead: its venues under the decoders the configs at hand and the deployments file name, and an allowance \
+             to the paymasters the configs at hand name: {at_hand}. An allowance to another venue's spender or to another \
+             paymaster is left standing (--leave-unread-allowances): clear it with the owner key (`approve(<spender>, 0)` on \
+             that token)"
+        );
+        Ok(None)
+    }
+
+    /// The paymasters the configs at hand name, as [`billed`] pairs them
+    /// with tokens: what a removal goes by where the install is not read.
+    fn paymasters_at_hand(&self, old: Option<&AgentConfig>) -> Result<Vec<(Address, Vec<Address>)>> {
+        let mut found = Vec::new();
+        for cfg in std::iter::once(&self.cfg).chain(old) {
+            found.extend(billed(cfg.paymasters()?, cfg.policy.tokens.iter().map(|t| t.token).collect()));
+        }
+        Ok(found)
     }
 
     /// `(token, spender, one budget)` for each token each venue of the config
@@ -4785,18 +4812,18 @@ fn first_module(data: &[u8]) -> Option<Address> {
     Vec::<Bytes>::abi_decode(data).ok()?.first()?.get(2..22).map(Address::from_slice)
 }
 
-/// What a removal does about the paymasters of the mandate it removes
-/// (AK8-07 of the eighth audit, #566), which are read from the transaction
-/// that installed it: `permission revoke` and `permission rotate` take both
-/// as options.
+/// What a removal does about the venues and the paymasters of the mandate
+/// it removes (AK8-07 of the eighth audit, #566; #579), which are read from
+/// the transaction that installed it: `permission revoke` and `permission
+/// rotate` take both as options.
 #[derive(Clone, Copy, Default)]
 pub struct Unread {
     /// `--from-block`: look for the install in the policy's logs from this
     /// block on, where the RPC does not serve the chain's earlier state.
     pub from_block: Option<u64>,
-    /// `--leave-paymaster-allowances`: where the install cannot be read, go
-    /// on with the paymasters the configs at hand name. Without it the
-    /// removal is refused there.
+    /// `--leave-unread-allowances`: where the install cannot be read, go on
+    /// with the venues and the paymasters the configs at hand and the
+    /// deployments file name. Without it the removal is refused there.
     pub leave: bool,
 }
 

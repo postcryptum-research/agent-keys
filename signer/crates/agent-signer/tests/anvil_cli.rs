@@ -2563,6 +2563,7 @@ fn a_rotation_is_compared_with_the_mandate_it_replaces() {
     // the phone, which needs nothing of the laptop, compares all the same. The rotation itself goes
     // there on the owner's word alone (AK8-07): the ended mandate's paymasters are in that transaction
     let forgets = node_with(&chain, |request| (request["method"] == "eth_getTransactionByHash").then(|| json!({"result": null})));
+    // (the flag's earlier name, which is still taken)
     let (_, phone_says, said) = rotate(Some(&forgets), &wide_path, "0x77696465", &["--leave-paymaster-allowances"]);
     assert!(said.contains("could not be read here, so it is not compared above") && said.contains("0x77696465: the RPC has the event"), "{said}");
     assert!(said.contains("the paymasters of permission 0x77696465 could not be read from its install"), "{said}");
@@ -7430,7 +7431,9 @@ mod pool_abi {
 /// is made and charged, and its retry with the same `--nonce` is refused, a
 /// withdrawal to it is not charged; the same for
 /// somebody else, a function the owner did not list and an amount past the
-/// limits go nowhere; revoking takes the allowance back.
+/// limits go nowhere; revoking takes the allowance back, and with a config
+/// that no longer names the venue a removal finds it in the transaction
+/// that installed the mandate (#579).
 #[test]
 fn calls_with_rules_under_a_mandate() {
     let chain = chain_or_skip!("rules");
@@ -7686,6 +7689,44 @@ fn calls_with_rules_under_a_mandate() {
     chain.ok(&["permission", "revoke", "--agent", &cfg, "--id", "0x72756c65"]);
     assert!(allowance().is_zero());
     chain.fails(&["demo", "--agent", &cfg]);
+
+    // #579: a decoder of rules is the owner's own, one a contract, and no deployments file names
+    // this one. The mandate's venues are in the transaction that installed it, and a removal reads
+    // them there. Installed again, the pool's allowance with it; then removed with a config that
+    // names the token and no venue, and no old config
+    let again = mandate("again.json", &|v| v["permissionId"] = json!("0x72756c66"));
+    chain.ok(&["permission", "add", "--agent", &again]);
+    assert!(!allowance().is_zero());
+    let bare = |name: &str, id: &str| {
+        mandate(name, &|v| {
+            v["permissionId"] = json!(id);
+            v["policy"].as_object_mut().unwrap().remove("venues");
+        })
+    };
+    // a rotation is refused and the allowance stands: the tokens sold there are in the old config
+    let why = chain.fails(&["permission", "rotate", "--agent", &bare("next.json", "0x72756c67"), "--old-id", "0x72756c66"]);
+    assert!(why.to_lowercase().contains(&format!("the venue of decoder {}", decoder.to_lowercase())) && why.contains("--old-config"), "{why}");
+    assert!(!allowance().is_zero());
+    // where the node does not serve that transaction, the removal is refused for the venues too;
+    // on the owner's word it goes by the decoders the files name, and says what that leaves
+    let gone = bare("bare.json", "0x72756c66");
+    let revoke = ["permission", "revoke", "--agent", &gone, "--id", "0x72756c66"];
+    let forgets = node_with(&chain, |request| (request["method"] == "eth_getTransactionByHash").then(|| json!({"result": null})));
+    let through = |args: &[&str]| {
+        let out = chain.output_through(&forgets, args);
+        (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+    };
+    let (ok, said) = through(&revoke);
+    assert!(!ok && said.contains("the venues and the paymasters of permission 0x72756c66") && said.contains("Nothing is sent"), "{said}");
+    let (ok, said) = through(&[&revoke[..], &["--leave-unread-allowances", "--dry-run"]].concat());
+    assert!(ok && said.contains("An allowance to another venue's spender or to another paymaster is left standing"), "{said}");
+    assert!(!said.contains("under terms no config at hand holds"), "the files name no such decoder: {said}");
+    assert!(!allowance().is_zero());
+    // a revocation that reads it goes on: the venue is found, the allowance to its spender
+    // zeroed for the token the config names, and the owner told what was looked at
+    let out = chain.ok(&revoke);
+    assert!(out.contains("under terms no config at hand holds") && out.to_lowercase().contains(&decoder.to_lowercase()), "{out}");
+    assert!(allowance().is_zero(), "{}", allowance());
 }
 
 /// A function at a venue of rules that pulls a token its rules do not
@@ -9137,7 +9178,7 @@ fn a_token_paymaster_takes_the_gas_in_its_token() {
 /// old mandate's paymasters read from the transaction that installed it.
 /// Where the node does not serve that, both are refused (AK8-07 of the
 /// eighth audit, #566): `--from-block` finds the install in the logs, and
-/// `--leave-paymaster-allowances` is the owner's word to go on with the
+/// `--leave-unread-allowances` is the owner's word to go on with the
 /// configs at hand. A sponsor, for which nothing is charged, is left with
 /// none.
 #[test]
@@ -9238,17 +9279,17 @@ fn a_paymasters_allowance_comes_and_goes_with_its_mandate() {
     for removal in [&revoke[..], &rotate_away[..]] {
         let (ok, said) = through(&forgets, removal);
         assert!(!ok && said.contains("and nowhere else on chain") && said.contains("Nothing is sent"), "{said}");
-        assert!(said.contains("--from-block") && said.contains("--leave-paymaster-allowances"), "{said}");
-        assert!(said.contains("name those of their own mandates (none)"), "{said}");
+        assert!(said.contains("--from-block") && said.contains("--leave-unread-allowances"), "{said}");
+        assert!(said.contains("name the paymasters of their own mandates (none)"), "{said}");
         assert_eq!((left(biller), installation()), (budget, standing), "the mandate and the allowance stand: {said}");
     }
     // the owner's word to go on: the configs at hand are looked at, and what is left standing is said
-    let (ok, said) = through(&forgets, &[&revoke[..], &["--leave-paymaster-allowances", "--dry-run"]].concat());
-    assert!(ok && said.contains("could not be read from its install") && said.contains("those the configs at hand name: none"), "{said}");
-    assert!(said.contains("An allowance to another is left standing (--leave-paymaster-allowances)"), "{said}");
+    let (ok, said) = through(&forgets, &[&revoke[..], &["--leave-unread-allowances", "--dry-run"]].concat());
+    assert!(ok && said.contains("could not be read from its install") && said.contains("the paymasters the configs at hand name: none"), "{said}");
+    assert!(said.contains("to another paymaster is left standing (--leave-unread-allowances)"), "{said}");
     // and it changes nothing where the install is read: the biller's allowance is in the batch all the same
     let whole = chain.ok(&[&revoke[..], &["--dry-run"]].concat());
-    assert_eq!(chain.ok(&[&revoke[..], &["--leave-paymaster-allowances", "--dry-run"]].concat()), whole);
+    assert_eq!(chain.ok(&[&revoke[..], &["--leave-unread-allowances", "--dry-run"]].concat()), whole);
     let zeroed = hex::encode(approveCall { spender: biller, amount: U256::ZERO }.abi_encode());
     assert!(whole.contains(&zeroed), "{whole}");
 

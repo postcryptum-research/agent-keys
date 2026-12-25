@@ -526,16 +526,19 @@ enum PermissionCmd {
         old_config: Option<PathBuf>,
         /// Look for the permission's install in the policy's logs from this
         /// block on, as `permission show --installed --from-block` does: the
-        /// paymasters whose allowances are taken back are read from it.
+        /// venues and the paymasters whose allowances are taken back are
+        /// read from it.
         #[arg(long)]
         from_block: Option<u64>,
         /// Go on where the transaction that installed the permission cannot
-        /// be read. Its paymasters are named there and nowhere else on
-        /// chain, so without this the revocation is refused. With it the
-        /// allowances to the paymasters this config and `--old-config` name
-        /// are taken back, and one to any other is left standing.
-        #[arg(long)]
-        leave_paymaster_allowances: bool,
+        /// be read. Its venues and its paymasters are listed there and
+        /// nowhere else on chain, so without this the revocation is refused.
+        /// With it the allowances to the venues and the paymasters that this
+        /// config, `--old-config` and the deployments file name are taken
+        /// back, and one to any other is left standing. Its earlier name,
+        /// `--leave-paymaster-allowances`, is still taken.
+        #[arg(long, alias = "leave-paymaster-allowances")]
+        leave_unread_allowances: bool,
         /// Let the paymaster pay the gas.
         #[arg(long)]
         sponsored: bool,
@@ -705,17 +708,19 @@ enum PermissionCmd {
         add_payee: Option<Vec<Address>>,
         /// Look for the old permission's install in the policy's logs from
         /// this block on, as `permission show --installed --from-block`
-        /// does: the paymasters whose allowances are taken back are read
-        /// from it.
+        /// does: the venues and the paymasters whose allowances are taken
+        /// back are read from it.
         #[arg(long)]
         from_block: Option<u64>,
         /// Go on where the transaction that installed the old permission
-        /// cannot be read. Its paymasters are named there and nowhere else
-        /// on chain, so without this the rotation is refused. With it the
-        /// allowances to the paymasters this config and `--old-config` name
-        /// are taken back, and one to any other is left standing.
-        #[arg(long)]
-        leave_paymaster_allowances: bool,
+        /// cannot be read. Its venues and its paymasters are listed there
+        /// and nowhere else on chain, so without this the rotation is
+        /// refused. With it the allowances to the venues and the paymasters
+        /// that this config, `--old-config` and the deployments file name
+        /// are taken back, and one to any other is left standing. Its
+        /// earlier name, `--leave-paymaster-allowances`, is still taken.
+        #[arg(long, alias = "leave-paymaster-allowances")]
+        leave_unread_allowances: bool,
         /// Let the paymaster pay the gas.
         #[arg(long)]
         sponsored: bool,
@@ -2217,10 +2222,10 @@ async fn run() -> Result<()> {
             }
         },
         Cmd::Permission { cmd } => match cmd {
-            PermissionCmd::Revoke { agent, id, old_config, from_block, leave_paymaster_allowances, sponsored, dry_run } => {
+            PermissionCmd::Revoke { agent, id, old_config, from_block, leave_unread_allowances, sponsored, dry_run } => {
                 let s = session(&agent).await?;
                 let old = old_config.as_deref().map(AgentConfig::load).transpose()?.map(|c| c.0);
-                let unread = chain::Unread { from_block, leave: leave_paymaster_allowances };
+                let unread = chain::Unread { from_block, leave: leave_unread_allowances };
                 if dry_run {
                     println!("account:  {}", s.account);
                     println!("callData: {}", s.revoke_calldata(parse_permission_id(&id)?, old.as_ref(), unread).await?);
@@ -2306,8 +2311,8 @@ async fn run() -> Result<()> {
                 let done = if lift { "pause lifted" } else { "paused" };
                 println!("{module} in {perm}: {done}: tx {} (block {}, {} gas)", inc.tx, inc.block, inc.gas_used);
             }
-            PermissionCmd::Rotate { agent, old_id, old_config, no_carry, add_payee, from_block, leave_paymaster_allowances, sponsored, dry_run } => {
-                let unread = chain::Unread { from_block, leave: leave_paymaster_allowances };
+            PermissionCmd::Rotate { agent, old_id, old_config, no_carry, add_payee, from_block, leave_unread_allowances, sponsored, dry_run } => {
+                let unread = chain::Unread { from_block, leave: leave_unread_allowances };
                 let old = old_config.as_deref().map(AgentConfig::load).transpose()?.map(|c| c.0);
                 // `--add-payee`: the widened config is what is rotated to, and written once that is on chain
                 let widened = match add_payee.as_deref() {
