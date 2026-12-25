@@ -978,7 +978,24 @@ not with the print.
   reads the replaced mandate from the chain, and on Arbitrum Sepolia
   that print could not read it (#611). The mandates signed in these
   moves, from the app 0.4.25, are kept, and the next rotation of each is
-  compared with the phone's own record [I, the same way].
+  compared with the phone's own record [V for one of them, next; I for
+  the others, the same way].
+- **The comparison was then seen on the phone, on a fork.** At 08:24 UTC
+  on 2026-12-25 a rotation of `0x61726234`, the swap mandate on Arbitrum
+  Sepolia that the phone had signed forty minutes before, was prepared
+  against a local fork of that chain: the same mandate under another id,
+  its USDC total raised from 4000000 to 5000000 units. On the fork the
+  account's owner nonce was moved far ahead first, so that a signature
+  made there fits no real chain. Under "Against the mandate it replaces"
+  the phone named the installation it compared with, showed one row in
+  bold with a warning sign, "USDC (verified in this build) total raised:
+  from 4 USDC to 5 USDC" after the token's address, and under it
+  "Unchanged: 18 term(s); the rows in bold above let the agent do more
+  than before". On Sign it asked "Are you sure?", repeated that row and
+  offered Refuse and "Yes, sign". The owner refused: nothing was signed
+  and nothing was sent [V the phone's screen as the owner saw it, the
+  owner app 0.4.25 with core 0.4.1, and the CLI's "the phone refused";
+  the CLI's print of the review carried the same row].
 - **One total arrived used up.** The bridge mandate on Base Sepolia,
   `0x6172634e`, carries 5000000 of its 5000000 units of USDC: it is
   installed and refuses every charge to that token until a later rotation
@@ -1017,7 +1034,10 @@ agent's key and by no owner key.
 | Arc testnet | that transfer, attested by Circle and minted by the agent under `0x67776d33` | `0xf7e9a8db2a26185947c10d6d13ea2c346d98aadb7a0b0e306f60b13c43557d21` | 79148618, 07:25:05 |
 | Sepolia | a sale of 200000000000000 wei of WETH for 8891414 units of USDC at Uniswap under `0x72637038`; the agent asked at least 8846956, and the mandate's least for that amount is 4000000 | `0x9f89894cc1402011a16fa1bd8aac1f0219cc10d46c5f39769a6a417d652e269f` | 12408364, 07:50:48 |
 | Arbitrum Sepolia | a sale of 100000 units of USDC for 690074461959559 wei of WETH at Uniswap under `0x61726234`, the gas paid in USDC through Circle's paymaster `0x31BE08D380A21fc740883c0BC434FcFc88740b58` | `0x2b9c2e6e48b05f9352f15a3ace41388b9439ca340f0639a6ced101b3e0f7e21f` | 340831874, 07:51:14 |
-| BNB Smart Chain testnet | a wrap of 200000000000000 wei under the first mandate `0x62736330`, which stays on the policy of 2026-12-18; its one budget of 1500000000000000 wei counted 1445000000000000 | refused in validation by that policy: `AA23`, Kernel's `PolicyFailed(0)`; nothing included | none |
+| BNB Smart Chain testnet | a wrap of 200000000000000 wei under the first mandate `0x62736330`, then on the policy of 2026-12-18; its one budget of 1500000000000000 wei counted 1445000000000000 | refused in validation by that policy: `AA23`, Kernel's `PolicyFailed(0)`; nothing included | none |
+| BNB Smart Chain testnet | the same wrap under `0x62736335`, the wrap mandate the owner rotated that first one to (below) | `0xa754b11e9d97992178dbc7b358db597befd286623df6904b0ac8909c279f277a` | 150506751, 08:54:57 |
+| BNB Smart Chain testnet | a sale of those 200000000000000 wei of WBNB at PancakeSwap under `0x62736334`, sent through a public node that names 1000000000 wei as the gas price: at that price the operation's largest gas cost, 628169000000000 wei, is above the mandate's native budget of 300000000000000 wei a period | refused in validation: `AA23`, Kernel's `PolicyFailed(0)`; nothing included | none |
+| BNB Smart Chain testnet | the same sale through a node that names 100000000 wei, the price the chain's blocks include at: 200000000000000 wei of WBNB for 2020509280568916351 units of BUSD `0xeD24FC36d5Ee211Ea25A80239Fb8C4Cfd80f12Ee` in the pair's pool of the 1% fee, the one whose quote was above the mandate's least; the agent asked at least 2010406734166071769, and the mandate's least for that amount is 2000000000000000000 | `0xf8779e59a99de13ec164b5bc1b153eaadfe7bd74087a807d75ed638c2cb62c71` | 150507025, 08:57:00 |
 
 One operation of that day ran under a mandate not yet moved: at 19:25:01
 UTC the agent sold 100000 units of USDC at Uniswap on Arbitrum Sepolia for
@@ -1032,22 +1052,42 @@ fixed in #606.
 The agent's operations of 2026-12-25 were sent by the CLI built from
 commit `4febcc3871e2c56c3f6a6acbeac393fc1aac08fe`, which holds that fix.
 
-- **Not shown by these runs:** a swap on BNB Smart Chain testnet under
-  `0x62736334`, which sells WBNB that the refused wrap was to supply; a
-  CCTP transfer, whose mandate on Base Sepolia arrived with its total used
-  up; the other venues of the Sepolia mandate and the payments in EURC and
-  cirBTC on Arc testnet; a recovery through
-  `TimelockedP256RecoveryValidator` on these accounts, which the
+**One more rotation, after the moves.** The refused wrap left the
+account on BNB Smart Chain testnet without WBNB to sell, so at 08:23:40
+UTC on 2026-12-25 its owner rotated the first mandate there, `0x62736330`
+on the policy of 2026-12-18 with the earlier `P256Signer`, to `0x62736335`
+on the current ones: WBNB's `deposit` and nothing else, at most
+1000000000000000 wei an operation and 3000000000000000 wei in all, until
+2027-01-31, with the 1445000000000000 wei the first one had counted
+carried over
+(`0x297716242882f01ebfe30c6af80e8b063eaaea28c509a3150f00b525b5e2fa62`,
+block 150502584, 517246 gas; signed on the phone, with the CLI and the
+app of the moves). It raises that budget from 1500000000000000 wei, which
+the CLI's print put in bold, "Budget raised", beside the two modules
+changed; the phone had no record of that mandate either [I, as above].
+After it `permission show --check` found the mandate
+equal to its config, and after the agent's wrap it counted
+2195000000000000 wei: the amount carried, the 200000000000000 wrapped,
+and the wrap's gas at the most it could cost, 550000000000000 [V the
+receipt and its `UserOperationEvent` through another node; `permission
+show`]. The swap mandate `0x62736334` counted 1400000000000000 of its
+total of 2000000000000000 wei of WBNB after the sale.
+
+- **Not shown by these runs:** a CCTP transfer, whose mandate on Base
+  Sepolia arrived with its total used up; the other venues of the Sepolia
+  mandate and the payments in EURC and cirBTC on Arc testnet; a recovery
+  through `TimelockedP256RecoveryValidator` on these accounts, which the
   contracts' tests and the CLI's on a local chain hold; what the phone's
-  screen showed; the iOS owner app.
+  screen showed at the moves themselves; the iOS owner app.
 
 **What stays on the earlier instances** [V `usedIds(account)` on every
-instance the deployments files name, read on 2026-12-25 at 07:54 UTC]. The
+instance the deployments files name, read on 2026-12-25 at 07:54 UTC, and
+for the account on BNB Smart Chain testnet again at 08:57 UTC]. The
 instance of 2026-12-22 holds no mandate of these accounts. The instance of
-2026-12-18 holds what it held: the four first mandates, `0x61726347` on
-Arc testnet, `0x636f7732` on Sepolia, `0x62736330` on BNB Smart Chain
-testnet and `0x61726230` on Arbitrum Sepolia, each with the earlier
-`P256Signer`, which end by themselves; and the mandates of
+2026-12-18 holds three first mandates, `0x61726347` on Arc testnet,
+`0x636f7732` on Sepolia and `0x61726230` on Arbitrum Sepolia, each with
+the earlier `P256Signer`, which end by themselves, and none of the account
+on BNB Smart Chain testnet since the rotation above; and the mandates of
 `0x6bB73920bA44155C76ff9c11bA53c54968b1BF6B` and
 `0x1204128332071656eb2fc339200E5CeF42301Cda` on Base Sepolia, two accounts
 that were not part of these moves and keep their roots on the earlier
