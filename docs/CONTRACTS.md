@@ -12,10 +12,8 @@ versioned names. Each contract answers `VERSION()`: 0.1.0 for every
 contract in development, until the commit given to the first external
 audit or deployed first to a mainnet is tagged; from then on a change to a
 contract's bytecode raises it (house rule 9). The instances listed are as
-commit `0359e51a09c18f1e93902587fc8373c4350668da` builds them, but
-`AgentPolicy` and its `PolicyInstall`, redeployed on 2026-12-18 as commit
-`a6315cf4c74c4d297c589c1c4ceb3a4ce9e37495`
-builds them; every contract is at 0.1.0, and Sepolia, Arc testnet, BNB
+commit `e43ff74dccabb8be9e9c46a72bed673f30c915d6` builds them, the commit
+of the redeploy of 2026-12-24; every contract is at 0.1.0, and Sepolia, Arc testnet, BNB
 Smart Chain testnet and Arbitrum Sepolia have them at the same addresses,
 but the decoders that read a chain's venues
 ([`docs/DEPLOYMENTS.md`](DEPLOYMENTS.md)).
@@ -394,7 +392,7 @@ window, the call a decoder judged in the leg before), are kept in
 transient storage, in the account's slots too [V source;
 `test_senderStorage_transientTotalsAreInTheAccountsSlots`].
 
-**Install data.** `bytes32(id) ‖ abi.encode(...)` in one of seven forms,
+**Install data.** `bytes32(id) ‖ abi.encode(...)` in one of ten forms,
 told apart by the first word, the offset of `targets`; a mandate is
 encoded in the shortest form that holds it [V source]:
 
@@ -525,7 +523,10 @@ canonical encodings only [V source].
     [`MOBILE_OWNER_DESIGN.md`](MOBILE_OWNER_DESIGN.md)).
   - A carried window that starts at or after the mandate's own last second
     refuses the install as well: each window is cut to `validUntil`, so no
-    operation could ever pass.
+    operation could ever pass. Both checks are of the native window. A
+    token's or an id's carried window refuses nothing: under any window
+    but its own, that count starts afresh at its next charge
+    [V `PolicyLedger._tokenSpent`].
   - A window that is reachable, inside the mandate's validity, but far
     ahead would refuse every operation until it comes. The contract cannot
     tell it from the clock at install
@@ -554,7 +555,10 @@ canonical encodings only [V source].
   charge to the token's budget and, scaled the same way, to the native
   budget and its total, by the token's own two rules: the native count
   while it is in the period the payment was registered in, the total
-  always, each giving back at most what it holds (AK8-11 of the eighth
+  always, each giving back at most what it holds; the token's own count of
+  the period is the one of the four that is subtracted exactly, by an
+  operation that would revert, and the reclaim with it, if the count held
+  less (AK8-11 of the eighth
   audit, [#566](https://github.com/postcryptum-research/agent-keys/issues/566);
   `test_face_registeringAndReclaimingUsesNoBudgetUp`,
   `test_aReclaimAtTheFaceReturnsTheNativeBudgetAndItsTotal`). Before, a
@@ -914,7 +918,12 @@ which refuses the operation all the same [I].
   it (`test_schedule_windowIsEnforced`). The window `checkUserOpPolicy`
   returns is never empty and never ends at 0, which the EntryPoint would
   read as no end [V source; `_parseValidationData` in
-  `contracts/lib/account-abstraction/contracts/core/Helpers.sol`].
+  `contracts/lib/account-abstraction/contracts/core/Helpers.sol`]. A
+  window of one second counts as empty (`from >= until`): under a period,
+  the mandate's last second is not usable where it is the first second of
+  its period's window, nor its first second where that is a window's last,
+  and under a period of one second no operation passes at all [V source:
+  `_enterPeriod` and the last check of `checkUserOpPolicy`].
 - *Payee lists.* For a token with a list, `transfer` and `transferFrom`
   pay a listed address only, `approve` and `increaseAllowance` name a
   listed spender only, and an x402 authorization pays a listed address
@@ -1335,7 +1344,7 @@ Base's figure carries the cost of the operation's data on L1;
 ## PolicyInstall
 
 `contracts/src/policy/PolicyInstall.sol`. The install of a mandate, moved
-out of `AgentPolicy` (#251): the decoding of the five forms of install
+out of `AgentPolicy` (#251): the decoding of the forms of install
 data, the shape judges and their selectors, the allow-list with each
 entry's kind and its forbidden targets, the token limits, the payee lists,
 the period and venues, the id limits, and the rules that tie them

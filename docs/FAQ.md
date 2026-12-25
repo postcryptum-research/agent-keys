@@ -97,7 +97,7 @@ with it left in, `account status` prints that account, not yours. Then set:
   ([`RESILIENCE.md`](RESILIENCE.md) §3.4 says how to choose);
 - the **mandate** in `"policy"`: which contracts and functions the agent may
   call (`allow`), `maxValuePerOp` and `budget` in wei, `validUntil` (a Unix
-  time), and for tokens a `tokens` entry with per-operation and total limits
+  time), and for tokens a `tokens` entry with a limit per operation and a budget
   (for $100 in USDC: e.g. `maxPerOp` 20 USDC, `budget` 100 USDC, in 6-decimal
   units) that also says who may be paid: a list of the only addresses the
   token may go to, x402 sellers among them, or `"none"` for a token only a

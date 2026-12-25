@@ -908,8 +908,9 @@ within its period. It prints `spent amounts:  carried over from <old> (its
 installation <n> on <policy>) to <new>`, and the owner's phone shows the
 same as a "Continues" row. This takes both policies to answer for an
 ended installation: the old permission's, and the one the deployments file
-names for the new one. The current instances do (deployed on 2026-12-22),
-and so do the three before them (deployed on 2026-12-18 at
+names for the new one. The current instances do (deployed on 2026-12-24),
+and so do the four before them (deployed on 2026-12-22 at
+`0x7F6a41092352164d66F0be0D0a5Da7e8df56CD17`, on 2026-12-18 at
 `0x1fCc37F0227046d939cccb04D7Fb89C1774603B4`, on 2026-12-17 at
 `0x0cE01e5dC94cCa22db64D9c846ccfb9a5F4B35Aa`, and on 2026-12-03, on Arc
 testnet 2026-12-04, at `0xA093527dD217A4BA397D611F3c3F161358fEEC9c`): a

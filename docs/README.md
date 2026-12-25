@@ -18,6 +18,10 @@ RIP-7212's price and half again as much at Ethereum's (EIP-7951), and the
 whole agent path adds about 86k to 89k gas per operation.
 Each contract, who calls it, what it keeps and what it refuses:
 [`docs/CONTRACTS.md`](CONTRACTS.md).
+The mandate's accounting as a transition specification, every count and
+what moves it, written from these pages and then held against the
+contract, with the questions that leaves open:
+[`docs/ACCOUNTING_SPEC.md`](ACCOUNTING_SPEC.md).
 What an agent can do at well-known protocols under a mandate — Aave on
 Ethereum, Base and four more networks, Compound, Morpho, Lido and other
 staking, vaults, Curve, Circle's bridge and Base's — which calls to allow,
