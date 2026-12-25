@@ -62,6 +62,13 @@ steps with the delay between them (V, `anvil_cli.rs`
 | 4c | `owner recover --agent recovery.json`, before the time | refused, with the time; nothing sent |
 | 4 | the same after it, within seven days | `the recovery key is root now: tx …` |
 
+Steps 4a, 4 and 5 ran this way on Arbitrum Sepolia on 2026-12-25, with the
+ten minutes between them, and steps 8 and 9 after
+([`REDEPLOY.md`](REDEPLOY.md#moving-accounts-to-the-instances-of-2026-12-24)).
+The root went back to the key the account had, a phone's, so there was no
+lost key for steps 6 and 7 to try. Steps 4b and 4c are held by the test
+named above.
+
 An install with 10 minutes is enough for a rehearsal, and a test network's
 validator takes it: on any other network the validator's least delay is one
 day, and the CLI refuses a shorter one before anything is signed
@@ -165,8 +172,9 @@ when L1–L3 have each passed within the periods in §5.
 ## 6. What the drill does not cover
 
 - **Coercion** of the passphrase holder (T8 of the mobile design): a
-  timelock on recovery (`RESILIENCE.md` §3.4) is the answer, and is not
-  built yet.
+  timelock on recovery (`RESILIENCE.md` §3.4) is the answer. It is built
+  as `TimelockedP256RecoveryValidator` (#557), the delay of §2; what the
+  owner does within the delay is not part of this drill.
 - **A compromised laptop during step 5** substituting the new key (T2):
   mitigated by the third-device check in §3.2, which is why it is a pass
   criterion.

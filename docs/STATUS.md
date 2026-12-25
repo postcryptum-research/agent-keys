@@ -157,8 +157,11 @@ tx [`0x785332105fd8085d50e542ff9f677eba964399bbc0d71333ddd71fed03e669bb`](https:
   test accounts moved seven of them to these instances in thirty
   operations, nineteen signed on the phone, and the agent has since run
   under the moved mandates: among others an x402 payment, Gateway
-  transfers both ways between Arc testnet and Base Sepolia, USYC, and
-  swaps on Sepolia, Arbitrum Sepolia and BNB Smart Chain testnet
+  transfers both ways between Arc testnet and Base Sepolia, a CCTP
+  transfer into Arc testnet, USYC, and swaps on Sepolia, Arbitrum Sepolia
+  and BNB Smart Chain testnet. On 2026-12-25 a recovery ran through the
+  validator with a delay on Arbitrum Sepolia: the start, the takeover
+  after ten minutes and the root handed back to the phone's key
   ([`docs/REDEPLOY.md`](REDEPLOY.md#moving-accounts-to-the-instances-of-2026-12-24)).
 - Safes — `AgentPolicy` v3 lets the agent drive a Safe its account owns
   (Olas / Jinn service Safes) and still judges the Safe transaction's
