@@ -599,7 +599,33 @@ that period already on chain is still read, so that the review of its
 removal can say what ends. The build knows the modules of the build before
 it and nothing else changes.
 
-No run of this build is recorded here yet.
+What was run, on 2026-12-25 (UTC), with the regular build of this version
+(commit `b6930ade1e91795cf20cdbeeaf4f96420b6401da`) put over version 0.4.25
+in place:
+
+- **The refusal, on a fork.** A rotation of `0x61726234`, the swap mandate
+  of `0x7aB9A3CCB9DA40483454f1E38e1454A618715dA0` on Arbitrum Sepolia
+  ([`docs/REDEPLOY.md`](../../docs/REDEPLOY.md#moving-accounts-to-the-instances-of-2026-12-24)),
+  to the same terms under another id with a budget period of one second
+  was prepared against a local fork of that chain, so nothing went to a
+  real one. It was prepared with `agent-signer` 0.1.0-pre.5, the release
+  before the rule: the tool of today refuses such a config itself and
+  would have asked the phone nothing. That tool's own print of the review
+  read "Budgets renew: every 1 seconds" and refused nothing. The phone
+  refused, and the tool ended with status 1 and the phone's reason:
+  "the phone refused: core (this mandate's budget period is one second:
+  the policy takes an operation only in a window of two seconds or more,
+  so the mandate would install and never be used; refused)". On the fork
+  the mandate `0x61726234` was as before `[V the tool's output; the
+  phone's screen was not recorded]`.
+- **A health check through the cable.** The phone showed that it holds the
+  account's owner key and signed a fresh digest, in a session whose code
+  the tool drew itself with `--phone-host`
+  ([`docs/PHONE_SESSION.md`](../../docs/PHONE_SESSION.md#over-the-usb-cable-android))
+  `[V the tool's output]`.
+
+Not run: a mandate of that period that is already on chain, read at its
+removal; the same refusal for a first install, with no mandate replaced.
 
 ### The modules of 2026-12-24 (version 0.4.25, core 0.4.1)
 
