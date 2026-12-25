@@ -442,6 +442,13 @@ fn lan_session<T>(
         Some(addr) => addr,
         None => SocketAddr::new(default_route_ip().ok_or_else(no_network)?, 0),
     };
+    // With a host named, the code does not name the address bound, so the
+    // phone's refusal no longer holds that address to a local one. The
+    // listener's own reason does (#303): it is not put where the internet
+    // reaches it
+    if let Some(why) = opts.phone_host.and_then(|_| linked_listen_refusal(bind)) {
+        return Err(SessionError::Backend(why));
+    }
     let server = tiny_http::Server::http(bind).map_err(|e| SessionError::Backend(format!("LAN session on {bind}: {e}")))?;
     let local = server.server_addr().to_ip().ok_or_else(|| SessionError::Backend("no socket address".into()))?;
     // The address bound is the one the code names, and the one checked. The
@@ -676,6 +683,20 @@ fn session_host_refusal(host: IpAddr) -> Option<String> {
         format!(
             "{host} is not a local network address (a VPN's tunnel?), and the phone refuses a session there: \
              pass --listen <this computer's Wi-Fi or Ethernet address>:0; scripts/phone-reach.sh prints it (docs/PHONE_SESSION.md)"
+        )
+    })
+}
+
+/// Why a listener a link is to reach (`--phone-host`) is not opened on
+/// `bind`, or `None`: the link ends at an address of this computer's own,
+/// its loopback one or one of a local network, never at a public one.
+fn linked_listen_refusal(bind: SocketAddr) -> Option<String> {
+    (!owner_core::request::is_local_host(&bind.ip().to_string())).then(|| {
+        format!(
+            "--listen {bind}: with --phone-host the listener is reached through a link, and {} is not an address of this \
+             computer's loopback or of a local network: a listener there would answer on a public interface. Through the USB \
+             debugging link, pass --listen 127.0.0.1:<port> (docs/PHONE_SESSION.md)",
+            bind.ip()
         )
     })
 }

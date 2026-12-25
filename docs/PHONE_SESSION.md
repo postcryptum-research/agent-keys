@@ -144,7 +144,11 @@ adb reverse --remove tcp:47001                             # afterwards
 
 `--phone-host` names the address the code carries, apart from the one the
 CLI binds. The port is `--listen`'s, so name a port there and not `0`:
-the link is set before the code appears. A private address is `10.…`,
+the link is set before the code appears. The address bound is this
+computer's loopback one, where the link ends, or one of a local network:
+with `--phone-host` any other is refused before the listener opens, since
+the code no longer names it and nothing else would keep it off a public
+interface `[V anvil_cli: phone_is_enrolled_then_takes_over_root]`. A private address is `10.…`,
 `192.168.…` or `172.16.…` to `172.31.…`, and it does not matter which
 network it belongs to: the phone connects to itself, and the link carries
 that connection to the laptop.

@@ -2909,6 +2909,11 @@ fn phone_is_enrolled_then_takes_over_root() {
         assert!(err.contains(&format!("--phone-host {refused}: the phone takes a session at a private or link-local address alone")), "{err}");
         assert!(!qr_file.exists(), "{refused}: no code was written");
     }
+    // the listener a link reaches is on this computer's own loopback or local address, never on a
+    // public one, which the code would no longer name: refused before it opens, with no code
+    let err = chain.fails(&["key", "check", "--phone", "owner-phone", "--agent", phone_cfg, "--listen", "8.8.8.8:47001", "--phone-host", named, "--phone-qr-file", qr, "--phone-timeout", "5"]);
+    assert!(err.contains("--listen 8.8.8.8:47001: with --phone-host the listener is reached through a link") && err.contains("public interface"), "{err}");
+    assert!(!qr_file.exists(), "no code was written");
     // and it is named with the address bound, never alone
     let err = chain.fails(&["key", "check", "--phone", "owner-phone", "--agent", phone_cfg, "--phone-host", named, "--phone-timeout", "5"]);
     assert!(err.contains("--listen"), "{err}");
