@@ -963,11 +963,22 @@ not with the print.
   Sepolia, from 2000000 to 4000000 units. 1948210 of the 2000000 were
   used, so the mandate as it was would have refused the agent's next
   swap; the one made after the move brought the count to 2226663 [V
-  `permission show`]. It is the one term of these moves that loosens. The
-  phone compares a rotation with its own record of the mandate it
-  replaces, here `0x61726233`, and puts a loosened term in bold behind a
-  second confirmation
-  ([`MOBILE_OWNER_DESIGN.md`](MOBILE_OWNER_DESIGN.md)).
+  `permission show`]. It is the one term of these moves that loosens.
+- **The phone had no record of the mandates it replaced.** Its seven
+  rotations ended the mandates it had signed on 2026-12-22 from the
+  owner app 0.4.22 (the moves of that day, above), and an app keeps what
+  it signs from 0.4.24 on (#514). An app updated from before the records
+  starts with none: at the first rotation of each mandate it compares
+  nothing, reads "Not one this phone signed" in bold, shows the new
+  mandate whole and asks a second confirmation
+  ([`MOBILE_OWNER_DESIGN.md`](MOBILE_OWNER_DESIGN.md)) [I from the two
+  builds; the phone's screen was not recorded]. So the raised total was
+  before the owner as a term of the new mandate, 4 USDC, and not as a
+  raise. The comparison that names a raise was the CLI's print, which
+  reads the replaced mandate from the chain, and on Arbitrum Sepolia
+  that print could not read it (#611). The mandates signed in these
+  moves, from the app 0.4.25, are kept, and the next rotation of each is
+  compared with the phone's own record [I, the same way].
 - **One total arrived used up.** The bridge mandate on Base Sepolia,
   `0x6172634e`, carries 5000000 of its 5000000 units of USDC: it is
   installed and refuses every charge to that token until a later rotation
