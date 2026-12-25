@@ -190,8 +190,34 @@ impl Drop for Chain {
     }
 }
 
+/// A port no test of this process was given before. Binding port 0 gets a
+/// free ephemeral port from the kernel, but the port is free again the moment
+/// the listener is dropped, and two tests asking at about the same time have
+/// been given the same one (master `3be03162625119c7376c30673d71c35390378c9f`,
+/// 2026-12-25: one test's anvil answered the other's calls, "nonce too low"
+/// in one, a refused connection in the other once the first had ended). The
+/// set keeps every port handed out here, so no two tests of one run share
+/// one. A port another process takes in between is still possible; anvil
+/// then fails to bind, and `start_from` says so instead of talking to
+/// whatever answers.
 fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+    static GIVEN: std::sync::Mutex<std::collections::BTreeSet<u16>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
+    let mut given = GIVEN.lock().unwrap();
+    loop {
+        let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        if given.insert(port) {
+            return port;
+        }
+    }
+}
+
+/// The ports the tests are given do not repeat within a process: a thousand
+/// draws, a thousand ports. (Without the set, the kernel's draws repeat well
+/// within a thousand.)
+#[test]
+fn a_test_port_is_given_once() {
+    let ports: std::collections::BTreeSet<u16> = (0..1000).map(|_| free_port()).collect();
+    assert_eq!(ports.len(), 1000, "a port was given twice");
 }
 
 /// A plain blocking JSON-RPC call over HTTP/1.1 (no async runtime needed).
@@ -325,6 +351,10 @@ impl Chain {
                 .ok()?;
             loop {
                 if TcpStream::connect(format!("127.0.0.1:{port}")).is_ok() {
+                    // the port answers; if this anvil has ended, another process answers on it
+                    if let Ok(Some(status)) = child.try_wait() {
+                        panic!("anvil did not start: port {port} answers, but anvil ended with {status}; another process holds the port");
+                    }
                     anvil = Some(child);
                     break 'sets;
                 }
