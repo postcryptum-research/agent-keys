@@ -21,6 +21,13 @@ next release is prepared, from
 
 ### Changed
 
+- `agent-signer`, `owner app`: a mandate with a budget period of one second
+  (`policy.period` of `1`) is refused where it would be installed: by
+  `permission add`, `permission rotate` and the creation of an account with
+  it, and by the phone's review of the install (#568). The policy takes an
+  operation only in a window of two seconds or more, so such a mandate
+  installs and never validates. In `0.1.0-pre.5` it is built, shown and
+  installed. One already on chain is read and removed as before.
 - `agent-signer`: `permission revoke` and `permission rotate` read the
   venues of the mandate they remove from the transaction that installed it,
   as they read its paymasters (#579). In `0.1.0-pre.5` the venues are looked

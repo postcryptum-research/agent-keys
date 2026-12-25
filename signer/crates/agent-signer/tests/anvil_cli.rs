@@ -4853,6 +4853,13 @@ fn trading_orders_under_a_mandate() {
     std::fs::write(&no_period, v.to_string()).unwrap();
     let why = chain.fails(&["permission", "rotate", "--agent", &no_period.display().to_string(), "--old-id", "0x74726431"]);
     assert!(why.contains("no budget period"), "{why}");
+    // a period of one second: the policy would install it and never validate under it, so what
+    // installs it is refused before anything is built
+    v["policy"]["period"] = json!(1);
+    let one_second = chain.dir.join("one-second.json");
+    std::fs::write(&one_second, v.to_string()).unwrap();
+    let why = chain.fails(&["permission", "rotate", "--agent", &one_second.display().to_string(), "--old-id", "0x74726431"]);
+    assert!(why.contains("is 1 second") && why.contains("at least 2 seconds"), "{why}");
 
     // a new period, a new budget; but the venue's allowance is one budget and no more,
     // whatever the period: the owner gives the next one
@@ -10565,6 +10572,8 @@ fn the_phone_reads_a_mandate_as_the_policy_installs_it() {
     let judge_hash = alloy::primitives::keccak256(&judge_code);
     let (safe_exec, multi_send) = (alloy::primitives::FixedBytes::<4>::from([0x6a, 0x76, 0x12, 0x02]), alloy::primitives::FixedBytes::<4>::from([0x8d, 0x80, 0xff, 0x0a]));
     let (mut both, mut chain_only, mut neither) = (0u64, 0u64, 0u64);
+    // of those installed and not shown: for a budget period of one second
+    let mut one_second = 0u64;
     // of those shown and installed: in the ten-, eleven- and twelve-word forms
     let (mut with_period, mut with_ids, mut with_shapes, mut with_gas, mut with_paymasters) = (0u64, 0u64, 0u64, 0u64, 0u64);
 
@@ -10648,9 +10657,12 @@ fn the_phone_reads_a_mandate_as_the_policy_installs_it() {
         }
         // A budget period, in the forms that carry one; and seldom a venue no build
         // knows and no chain has code for, which both sides refuse
+        // one second, which the policy installs and the review refuses (#568), and two,
+        // the shortest it shows
         let period: u32 = match rng.below(12) {
             0 => 0,
-            1 | 2 => 1,
+            1 => 1,
+            2 => 2,
             3 | 4 => u32::MAX,
             _ => 86_400,
         };
@@ -10876,14 +10888,19 @@ fn the_phone_reads_a_mandate_as_the_policy_installs_it() {
 
         match (shown, installed) {
             (false, false) => neither += 1,
-            // Installed, and not shown. The one known reason: bytes the policy decodes
-            // although they are not the one encoding of their values. An open payee list,
-            // a token without one beside its transfer or x402 in it, both refuse since
-            // #514. Any other reason is a review that refuses a mandate it should show.
+            // Installed, and not shown. Two known reasons. Bytes the policy decodes although
+            // they are not the one encoding of their values. And a budget period of one
+            // second (#568), under which the policy validates nothing: that reason is held
+            // to the period the policy stored. An open payee list, a token without one
+            // beside its transfer or x402 in it, both refuse since #514. Any other reason
+            // is a review that refuses a mandate it should show.
             (false, true) => {
                 chain_only += 1;
+                let no_window = matches!(&review.verdict, Verdict::Refuse(why) if why.contains("budget period is one second"))
+                    && periodCall::abi_decode_returns(&chain.call(&chain.addr("agentPolicy"), periodCall { account: acct, id }.abi_encode())).unwrap().seconds_ == 1;
+                one_second += u64::from(no_window);
                 assert!(
-                    matches!(&review.verdict, Verdict::Refuse(why) if why.contains("not canonical")),
+                    no_window || matches!(&review.verdict, Verdict::Refuse(why) if why.contains("not canonical")),
                     "case {case}: the review refuses a mandate the policy installs: {:?}",
                     review.verdict
                 );
@@ -11007,12 +11024,13 @@ fn the_phone_reads_a_mandate_as_the_policy_installs_it() {
         }
     }
     eprintln!(
-        "mandates: {cases}; shown and installed {both} ({with_period} with a period, {with_ids} with limits per id, {with_shapes} with a shape judge, {with_gas} with a gas price ceiling, {with_paymasters} naming paymasters), installed and not shown {chain_only}, neither {neither}"
+        "mandates: {cases}; shown and installed {both} ({with_period} with a period, {with_ids} with limits per id, {with_shapes} with a shape judge, {with_gas} with a gas price ceiling, {with_paymasters} naming paymasters), installed and not shown {chain_only} ({one_second} for a period of one second), neither {neither}"
     );
     // the twelve-word form is shown and installed too, once there are cases enough
     assert!(cases < 200 || with_shapes > 0, "no mandate with a shape judge was shown and installed");
     assert!(cases < 200 || with_gas > 0, "no mandate with a gas price ceiling was shown and installed");
     assert!(cases < 2000 || with_paymasters > 0, "no mandate naming paymasters was shown and installed");
+    assert!(cases < 200 || one_second > 0, "no mandate with a period of one second was installed and not shown");
     // the generator reaches each side's yes and no, and the one-way difference between them
     assert!(both * 7 >= cases && neither * 5 >= cases && chain_only * 100 >= cases, "the generator has drifted: {both} / {chain_only} / {neither}");
 }

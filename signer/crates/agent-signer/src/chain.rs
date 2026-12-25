@@ -304,8 +304,9 @@ pub struct Session {
     /// What the chain says of the config's venue decoders.
     pub venues: std::collections::HashMap<Address, VenueOnChain>,
     /// Why the config's Safe transaction or batch has no shape judge to pin,
-    /// on a policy that takes judges (#251): the operations that install the
-    /// mandate are refused for it, the others run.
+    /// on a policy that takes judges (#251), or why its mandate would
+    /// install and never validate (a period of one second, #568): the
+    /// operations that install the mandate are refused for it, the others run.
     install_refusal: Option<String>,
     /// The notice of a withdrawn module among those the config's mandate
     /// would be installed with (#316): what installs the mandate is refused
@@ -828,6 +829,17 @@ impl Session {
         // guardian, and installs such a mandate without a judge.
         let mut judge_missing = None;
         let mut install_refusal = None;
+        // A period of one second has no window (#568): the policy cuts an operation's window to
+        // the period's first and last second and refuses one whose first second is its last, so
+        // the mandate would install and never validate. What installs it is refused; the other
+        // operations run, the removal of such a mandate among them
+        if trading.period == 1 {
+            install_refusal = Some(
+                "the config's budget period (`policy.period`) is 1 second: the policy takes an operation only in a window of two seconds or more, \
+                 so a mandate of this period installs and never validates. Give a period of at least 2 seconds"
+                    .to_string(),
+            );
+        }
         let mut shapes = vec![];
         if cfg.allows_safe() {
             let guard = crate::abi::IAgentPolicyGuardian::new(dep.agent_policy, provider.clone());

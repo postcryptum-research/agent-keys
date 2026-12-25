@@ -1789,6 +1789,13 @@ fn permission_rows(b: &mut Builder<'_>, s: usize, vdata: &[u8], acct: &EnrolledA
             let b = &*b;
             mandate_terms(&p[22..], &place, &|a| b.name(a))?
         };
+        // What installs and never validates (#568): the policy cuts an operation's window to the
+        // period's first and last second and refuses one whose first second is its last, so a
+        // period of one second has none. Refused here, where a mandate is installed, and not in
+        // `mandate_terms`, which also reads the mandates already on chain
+        if matches!(terms.trading, Some((1, _))) {
+            return Err("this mandate's budget period is one second: the policy takes an operation only in a window of two seconds or more, so the mandate would install and never be used; refused".into());
+        }
         if installs.is_none() {
             installs = Some((terms.carry, terms.clone()));
         }
