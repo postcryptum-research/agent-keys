@@ -74,10 +74,18 @@ instance of 2026-12-18: four first mandates, which end by themselves, and
 one each of `0x6bB73920bA44155C76ff9c11bA53c54968b1BF6B` and
 `0x1204128332071656eb2fc339200E5CeF42301Cda` on Base Sepolia
 ([`REDEPLOY.md`](REDEPLOY.md#moving-permissions-to-the-policy-of-2026-12-22)).
-**Since the redeploy of 2026-12-24 every test account is on instances it
-replaced,** until its owner moves it: the root to the current
-`P256Validator`, the recovery key to a current recovery validator, and each
-permission to the current `P256Signer` and `AgentPolicy`.
+**On 2026-12-24 and 2026-12-25 their owner moved seven accounts to the
+instances of 2026-12-24,** in thirty operations: each root to the current
+`P256Validator`, each recovery key to a current recovery validator, and
+thirteen mandates to the current `P256Signer` and `AgentPolicy`
+([`REDEPLOY.md`](REDEPLOY.md#moving-accounts-to-the-instances-of-2026-12-24)).
+The instance of 2026-12-22 holds no mandate of the test accounts since.
+Of the six mandates on the instance of 2026-12-18 five stay there: the
+first mandate on BNB Smart Chain testnet was rotated to the current
+instance on 2026-12-25, after the moves. The two accounts named with them
+keep their roots on the earlier `P256Validator` [V `usedIds(account)` on
+every instance the deployments files name, read on 2026-12-25 at 07:54
+UTC, and for the account on BNB Smart Chain testnet again at 08:57 UTC].
 
 **The current `AgentPolicy`** was deployed on 2026-12-24 on all five test
 networks from commit `e43ff74dccabb8be9e9c46a72bed673f30c915d6`, at
@@ -106,7 +114,9 @@ at one address on all five:
   at `0x3c7DcC103baEeaeBC43b648dB0484f0aC7D88860`, on a network for the first
   time: a recovery key that takes the account over only after a delay the
   owner chose, counted from a start that is seen on chain (#557;
-  [`RESILIENCE.md`](RESILIENCE.md)).
+  [`RESILIENCE.md`](RESILIENCE.md)). A recovery ran through it on Arbitrum
+  Sepolia on 2026-12-25
+  ([`REDEPLOY.md`](REDEPLOY.md#moving-accounts-to-the-instances-of-2026-12-24)).
 
 `PolicyRecords` goes before the policy, because the policy's constructor
 takes each part's address and code hash and refuses a part without that

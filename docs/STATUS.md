@@ -153,9 +153,16 @@ tx [`0x785332105fd8085d50e542ff9f677eba964399bbc0d71333ddd71fed03e669bb`](https:
   x = 0 at install (#577). `TimelockedP256RecoveryValidator`, the recovery
   key behind a delay, is on a network for the first time, at
   `0x3c7DcC103baEeaeBC43b648dB0484f0aC7D88860` (#557). The owner app 0.4.25
-  (core 0.4.1) knows them. The test accounts stay on the instances these
-  replaced until their owner moves them
-  ([`docs/DEPLOYMENTS.md`](DEPLOYMENTS.md)).
+  (core 0.4.1) knows them. On 2026-12-24 and 2026-12-25 the owner of the
+  test accounts moved seven of them to these instances in thirty
+  operations, nineteen signed on the phone, and the agent has since run
+  under the moved mandates: among others an x402 payment, Gateway
+  transfers both ways between Arc testnet and Base Sepolia, a CCTP
+  transfer into Arc testnet, USYC, and swaps on Sepolia, Arbitrum Sepolia
+  and BNB Smart Chain testnet. On 2026-12-25 a recovery ran through the
+  validator with a delay on Arbitrum Sepolia: the start, the takeover
+  after ten minutes and the root handed back to the phone's key
+  ([`docs/REDEPLOY.md`](REDEPLOY.md#moving-accounts-to-the-instances-of-2026-12-24)).
 - Safes — `AgentPolicy` v3 lets the agent drive a Safe its account owns
   (Olas / Jinn service Safes) and still judges the Safe transaction's
   *inner* call, or every leg of a MultiSend batch, against the mandate
@@ -231,13 +238,14 @@ tx [`0x785332105fd8085d50e542ff9f677eba964399bbc0d71333ddd71fed03e669bb`](https:
   `io.github.postcryptum-research/agent-keys` since 2026-12-11 (UTC), with
   `0.1.0-pre.4` as its latest version since 2026-12-18:
   [`docs/MCP_SERVER.md`](MCP_SERVER.md).
-- Releases: `v0.1.0-pre.4` (2026-12-18, UTC) is the
-  latest, a pre-release for test networks, tagged on the commit the third
-  full internal audit covered with the fixes of its four findings, re-read
-  by the auditing side:
-  [`docs/releases/v0.1.0-pre.4.md`](releases/v0.1.0-pre.4.md),
-  [`audits/audit7`](../audits/audit7/README.md). Before it,
-  `v0.1.0-pre.3` (2026-12-11), after the second such audit, and
+- Releases: `v0.1.0-pre.5` (2026-12-25, UTC) is the
+  latest, a pre-release for test networks, tagged on the commit the fourth
+  full internal audit covered with the fixes of its seventeen findings,
+  re-read by the auditing side:
+  [`docs/releases/v0.1.0-pre.5.md`](releases/v0.1.0-pre.5.md),
+  [`audits/audit8`](../audits/audit8/README.md). Before it,
+  `v0.1.0-pre.4` (2026-12-18), after the third such audit,
+  `v0.1.0-pre.3` (2026-12-11), after the second, and
   `v0.1.0-pre.2` (2026-12-08), after the first. What changed since the
   tag: [`CHANGELOG.md`](../CHANGELOG.md).
 

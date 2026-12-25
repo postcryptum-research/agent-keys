@@ -716,7 +716,19 @@ first part, the contracts, their tests and the deploy script among them),
 raised two items outside the owed set, neither in a contract: an example's
 reading of a bundler's answer to a signed operation (#596, fixed in #598) and
 the notices the MCP bundle carries (#597, fixed in #599). Its second part,
-the clients' side, was still to come when this record was written.
+the clients' side, came on 2026-12-24 after the redeploy and raised six
+items in four issues, none in a contract and all in `agent-signer`: a
+mandate not yet rotated after a redeploy was asked for its gas ceiling and
+its paymasters of the current policy and not of the one it is installed
+with (#602); `gateway transfer` said "booked, not delivered" of every
+failed request, and printed nothing to check the transfer with (#603); the
+mandate's gas ceiling was not applied to the operation that creates the
+account (#604); and three smaller items (#605). They were fixed in #606
+(#602 and #604), #607 (#603) and #608 (two of #605's three; the third, the
+ceiling asked on every command, is left as it is, with the reason on the
+issue), each read by the auditing side, with a break test of its own,
+before it merged. These fixes are after the commit the re-read closed at
+and before the tag: the release's notes name them.
 
 `[V]` marks what was checked again, at the commits named, when this record
 was written, apart from the audit's own readings.

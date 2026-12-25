@@ -872,6 +872,299 @@ the experiment in `experimental/hybrid`, and
 `0xEdB645B14e2f952C5784e34949b58F0826fBc9E9` on Base Sepolia, were not part
 of these moves.
 
+### Moving accounts to the instances of 2026-12-24
+
+The redeploy of 2026-12-24 replaced the modules that hold the keys as well
+as the policy: `P256Validator` `0xcF7EC314c43E801c358e6e9F23Af183740aDF26e`
+in place of `0x9b6f7A83e10F3360af6B34F672c0AC5295f72d63`,
+`P256RecoveryValidator` `0x44fA0e3F00Cca36cb81fB66bb5941528a44A49c4` in
+place of `0xb7a06e6c7B5cC9852578EF89f38d161C31218047`, `P256Signer`
+`0x45bEDc30Fa5096c71A989006aB96d3268974538F` in place of
+`0xd88d25Ca3e042A28893781935756ee90Bc2d2769`, and `AgentPolicy`
+`0x6C7D35414A2A3Fa1e7C3aa2AeB8f060bed52FF37` in place of
+`0x7F6a41092352164d66F0be0D0a5Da7e8df56CD17`. So an account needed every
+kind of step this time: `owner set-root` for its root, `owner add-recovery`
+and `owner remove-recovery --earlier` where it holds a recovery key, and
+`permission rotate` for each permission. Thirty operations moved seven
+accounts on the five test networks: seven handovers of a root, five
+recovery keys each put on a current validator and taken off the earlier
+one, and thirteen rotations. Eleven were made on Base Sepolia on
+2026-12-24 between 18:25 and 18:31 UTC, and nineteen on the other four
+networks on 2026-12-25 between 06:47 and 07:44 UTC, each of those signed
+on the phone. The CLI and the phone's app were built from
+commit `19224c7b074ecb940d0f2b39fd9ef50ecdc4cab6` (#600): the Android owner
+app 0.4.25 with core 0.4.1, the first build whose facts name these
+instances. Each step is one operation signed by the account's owner key
+and delivered through the CLI's own `handleOps`. Every one succeeded; after
+each handover `owner status` showed the new validator, and after each
+rotation `permission show --check` found the installed mandate equal to its
+config [V each receipt and its `UserOperationEvent`, read through other
+nodes than the run used; each account's root, recovery key and permissions
+read from the chain after the moves].
+
+| Chain | Account | Step | Signed | Transaction | Block, time (UTC) |
+|---|---|---|---|---|---|
+| Base Sepolia | `0xae7b1a3f214d27C55129896CD92B742C311C8BC8` | the root | the owner's key, in secure hardware | `0x6503fac30f93ba023533449ac50ecbe178c970c842b9bffee8e75e2df334c7fa` | 76074314, 2026-12-24 18:25:31 |
+| Base Sepolia | the same | `0x6172634b` → `0x6172634d`, the counter and a Safe | the same key | `0x09905e1e21250a2abd206ba07df56314b110554baf284a5d96ebe0ca0babd130` | 76074443, 18:25:57 |
+| Base Sepolia | the same | `0x6172634c` → `0x6172634e`, CCTP into Arc testnet | the same key | `0x9282455ad1b6671abf9686ece43a2c512421a5411928e5ef5fed47b5f39b2a8a` | 76074573, 18:26:23 |
+| Base Sepolia | the same | `0x67777032` → `0x67777033`, Gateway transfers | the same key | `0xe4b8fdc8cde94546f2e929f9a3174e98e40491d1676c6d8dc07cce83398f01e5` | 76074707, 18:26:50 |
+| Base Sepolia | the same | `0x67776d32` → `0x67776d33`, Gateway's mint | the same key | `0x0d485f70745d89a5d051c55e0b8b2897b6f80f31a437e83379c65191c3251d90` | 76074835, 18:27:15 |
+| Base Sepolia | `0x2F8bcBc474d842B69b97f6E85e13a7Cf8E0A7CB6` | the root | its owner key, in secure hardware | `0x536f823be7ec62cbe71484849068b30a5f2045bfa803b3e4eae3680c6ad96da7` | 76074891, 18:27:27 |
+| Base Sepolia | the same | `0x6b6c7333` → `0x6b6c7334`, the counter | the same key | `0xfaa4c4c6f856b58a2de20e268c75a710b90b3b9d42d976292aa00810a27c1c07` | 76074998, 18:27:48 |
+| Base Sepolia | `0xD62Dd4afD4e77cDFA6f8eaD1D2655745cF5af628` | the root | its owner key, in secure hardware | `0xf9a8392a44a6335394ef5b755f28de015669004412360b5956459e121e990a73` | 76075395, 18:29:07 |
+| Base Sepolia | the same | the recovery key onto the current `P256RecoveryValidator`, no delay | the same key | `0x0635bf5edc26df9ddbb5e0f2d17b72327d715e870dd565dd5a4605f8819515aa` | 76075466, 18:29:22 |
+| Base Sepolia | the same | the recovery key off the earlier validator | the same key | `0xe3968cd2c19081ca4eab38f63186767b6942afe10b7d6fab33fce86f95c0890c` | 76075555, 18:29:39 |
+| Base Sepolia | the same | `0x73653039` → `0x73653130`, x402 payments to one seller | the same key | `0x81635b3c3e5b3f11c1d06748afa117a2d780bee02cb4b547f6c2a07c2f7db357` | 76075720, 18:30:12 |
+| Arc testnet | `0xae7b1a3f214d27C55129896CD92B742C311C8BC8` | the root | the phone | `0xda9cedb5fea8ae98a8daa08d063b9f4fc0f1420e8a43347c8bd87f3b6af8e095` | 79144074, 2026-12-25 06:47:13 |
+| Arc testnet | the same | the recovery key onto `TimelockedP256RecoveryValidator`, a delay of ten minutes | the phone | `0x87f7bccbe21effeb9a8190e2159a10b6784e1ca7b092330d129ea32f77f80a78` | 79144126, 06:47:39 |
+| Arc testnet | the same | the recovery key off the earlier validator | the phone | `0xe9754d0d43c956a80ee128c1affc2dbb9d335b351e1a325d5476cc30ddee7902` | 79144188, 06:48:10 |
+| Arc testnet | the same | `0x61726349` → `0x6172634f`, payments in USDC, EURC and cirBTC | the phone | `0x0d324b8f480101ce265a496be644f44e54f8e86483a97302384303f4257b1f16` | 79144283, 06:48:57 |
+| Arc testnet | the same | `0x67777032` → `0x67777033`, Gateway transfers | the phone | `0xbdb97bc46cf84a7bc800e1191b808f2da3e866df10e7d7e686fdde360a2a4c97` | 79144395, 06:49:53 |
+| Arc testnet | the same | `0x67776d32` → `0x67776d33`, Gateway's mint | the phone | `0x7c80f2f83ade4f2af78125762031e2460874e3c5fa7ef271ecffd37b29edfc69` | 79144493, 06:50:42 |
+| Arc testnet | the same | `0x75737964` → `0x75737965`, USYC's Teller | the phone | `0xced85b4a814cc06b133825b91987a20d56dd22ca7913889a16770aa23736e455` | 79144594, 06:51:33 |
+| Sepolia | `0xeAb60Ce78Af6e62E268dfF4af9186b7C61c2bcEd` | the root | the phone | `0xfbb4cbded723300244d777590be90f2758d8eb85b8a1926b4431d3442da4868a` | 12408155, 07:06:48 |
+| Sepolia | the same | the recovery key onto `TimelockedP256RecoveryValidator`, a delay of ten minutes | the phone | `0x29cf710a27a35123dffb60715d48b613289d3ea20624ca666364e78e52bb23d3` | 12408159, 07:07:36 |
+| Sepolia | the same | the recovery key off the earlier validator | the phone | `0x678db7e8698223c706c9bad254954db9dd21b75063d1a269f672392b35e6ccd3` | 12408163, 07:08:24 |
+| Sepolia | the same | `0x72637037` → `0x72637038`, six venues: CoW Swap, Uniswap, Aave, CCTP, Compound and a Uniswap position | the phone | `0x1d791fe77409036d2a5e5a596657217b05a6955d8344ae3ea6d9c623e9a71166` | 12408296, 07:37:00 |
+| BNB Smart Chain testnet | `0xB6fB5D2C5645b01192C6B4FF9b7c9173c5D581AE` | the root | the phone | `0x680c5537bed966ab8196e0e1a007d861f1c3b3a2dee99be6862e3920816fc6fd` | 150496563, 07:38:27 |
+| BNB Smart Chain testnet | the same | the recovery key onto `TimelockedP256RecoveryValidator`, a delay of ten minutes | the phone | `0x00bdedd9d3d182b913cb8254a54765f1c9136150c361a828755c14bc56f20a3a` | 150496646, 07:39:05 |
+| BNB Smart Chain testnet | the same | the recovery key off the earlier validator | the phone | `0xe9cc84b858adf93e09068765922563ed49cae45e7d27f6bd3479e1a511800fa3` | 150496749, 07:39:51 |
+| BNB Smart Chain testnet | the same | `0x62736333` → `0x62736334`, swaps at PancakeSwap | the phone | `0xd3e6ef8a4848c41d1a52585401d2c974c914ff74c751529e599e977fd22469a7` | 150496906, 07:41:02 |
+| Arbitrum Sepolia | `0x7aB9A3CCB9DA40483454f1E38e1454A618715dA0` | the root | the phone | `0x00c5f7195e8a0a95572805c155c6ffcdd6990b7e421da8aceb58268ad7ac5025` | 340829744, 07:41:40 |
+| Arbitrum Sepolia | the same | the recovery key onto `TimelockedP256RecoveryValidator`, a delay of ten minutes | the phone | `0xfd72192a0c14b59f243c7056146344d7f6437d2ebab2788fd546f1881fa75fcf` | 340829854, 07:42:11 |
+| Arbitrum Sepolia | the same | the recovery key off the earlier validator | the phone | `0xb7ca54f21361139ab41fe851fd4829d0ef48e93742788b9d2b82d7542bf9a8d1` | 340829992, 07:42:47 |
+| Arbitrum Sepolia | the same | `0x61726233` → `0x61726234`, swaps at Uniswap with the gas in USDC through Circle's paymaster; its USDC total raised | the phone | `0x619374f3378bcf3dc3e069749e67f82db6ccfc3c66f8dc76f0be3c326c2e3bef` | 340830256, 07:43:54 |
+
+Two starts on Sepolia stopped before a QR was shown, one on the public
+node's time limit and one on its internal error. Nothing had been signed;
+the steps were run again, the rotation through another node.
+
+On BNB Smart Chain testnet and Arbitrum Sepolia the CLI's print of the
+review did not compare the rotation with the mandate it replaces. The
+public node no longer served the earlier state that the print's search
+for the install's block reads, and the print does not take the command's
+`--from-block` (#611). The rotation itself read the install from the
+policy's logs with that flag, and the phone compares with its own record,
+not with the print.
+
+**What is different from the mandates and keys as they were.**
+
+- **The recovery key of the phone's accounts waits.** On the four of
+  them, on Arc testnet, Sepolia, BNB Smart Chain testnet and Arbitrum
+  Sepolia, it is on `TimelockedP256RecoveryValidator`
+  `0x3c7DcC103baEeaeBC43b648dB0484f0aC7D88860` with a delay of ten minutes,
+  the least a test network's instance takes, where it took the account
+  over at once; the review says so in a bold row, "Short recovery delay".
+  The account `0xD62Dd4afD4e77cDFA6f8eaD1D2655745cF5af628` keeps a recovery
+  key without a delay (`"recoveryDelay": "none"`), and
+  `0xae7b1a3f214d27C55129896CD92B742C311C8BC8` on Base Sepolia holds none,
+  as before.
+- **One total was raised:** the USDC total of the swap mandate on Arbitrum
+  Sepolia, from 2000000 to 4000000 units. 1948210 of the 2000000 were
+  used, so the mandate as it was would have refused the agent's next
+  swap; the one made after the move brought the count to 2226663 [V
+  `permission show`]. It is the one term of these moves that loosens.
+- **The phone had no record of the mandates it replaced.** Its seven
+  rotations ended the mandates it had signed on 2026-12-22 from the
+  owner app 0.4.22 (the moves of that day, above), and an app keeps what
+  it signs from 0.4.24 on (#514). An app updated from before the records
+  starts with none: at the first rotation of each mandate it compares
+  nothing, reads "Not one this phone signed" in bold, shows the new
+  mandate whole and asks a second confirmation
+  ([`MOBILE_OWNER_DESIGN.md`](MOBILE_OWNER_DESIGN.md)) [I from the two
+  builds; the phone's screen was not recorded]. So the raised total was
+  before the owner as a term of the new mandate, 4 USDC, and not as a
+  raise. The comparison that names a raise was the CLI's print, which
+  reads the replaced mandate from the chain, and on Arbitrum Sepolia
+  that print could not read it (#611). The mandates signed in these
+  moves, from the app 0.4.25, are kept, and the next rotation of each is
+  compared with the phone's own record [V for one of them, next; I for
+  the others, the same way].
+- **The comparison was then seen on the phone, on a fork.** At 08:24 UTC
+  on 2026-12-25 a rotation of `0x61726234`, the swap mandate on Arbitrum
+  Sepolia that the phone had signed forty minutes before, was prepared
+  against a local fork of that chain: the same mandate under another id,
+  its USDC total raised from 4000000 to 5000000 units. On the fork the
+  account's owner nonce was moved far ahead first, so that a signature
+  made there fits no real chain. Under "Against the mandate it replaces"
+  the phone named the installation it compared with, showed one row in
+  bold with a warning sign, "USDC (verified in this build) total raised:
+  from 4 USDC to 5 USDC" after the token's address, and under it
+  "Unchanged: 18 term(s); the rows in bold above let the agent do more
+  than before". On Sign it asked "Are you sure?", repeated that row and
+  offered Refuse and "Yes, sign". The owner refused: nothing was signed
+  and nothing was sent [V the phone's screen as the owner saw it, the
+  owner app 0.4.25 with core 0.4.1, and the CLI's "the phone refused";
+  the CLI's print of the review carried the same row].
+- **One total arrived used up.** The bridge mandate on Base Sepolia,
+  `0x6172634e`, carries 5000000 of its 5000000 units of USDC: it is
+  installed and refuses every charge to that token until a later rotation
+  raises the total, which `permission rotate` said before the owner signed.
+  The owner raised it on 2026-12-25 (below).
+- **Every other term is as it was:** each limit, token, venue, payee and
+  end. The rotations read the transaction that installed the mandate they
+  end, since the paymasters it names are in no other place (AK8-07).
+
+**The counts and the totals moved with each mandate** (#287, #470), off the
+instance of 2026-12-22. The Gateway mandate on Base Sepolia, for one,
+arrived with 4044000 of its total of 20000000 units of USDC charged [V
+`permission rotate`'s `totals:` line before the owner signed, and
+`permission show --check` after].
+
+**The agent's operations under the new mandates**, each signed by the
+agent's key and by no owner key.
+
+| Chain | What | Result | Block, time (UTC) |
+|---|---|---|---|
+| Base Sepolia | the demo counter, under `0x6172634d` | `0x00d3d7d31ed938e89ac02949efcc9820582d9665b22d1069abdcdf14db5cde0d` | 76078207, 2026-12-24 18:38:30 |
+| Base Sepolia | the demo counter, under `0x6b6c7334` | `0x229f45e5b50945d6ac46d91d5745e8da402198245c5e4dca4678c797c21e66d1` | 76078425, 18:39:13 |
+| Base Sepolia | an x402 payment of 1000 units of USDC under `0x73653130`, registered; the seller offered twenty-two options, and the CLI took the cheapest within the mandate's cap | `0x106af4b2a4bd70ac69548e7943325aa2c4895ba3b254b7d0120f38b4b30d584c` | 76078351, 18:38:59 |
+| Base Sepolia | the same payment, settled by the seller's facilitator; the seller answered | `0xcd9f3eeb9868be64fc4c4b9bd2946c13d915f588efdf692233b268af17bd64f5` | 76078368, 18:39:02 |
+| Base Sepolia | the same payment asked with `--max-amount 0` | refused by the CLI before anything was registered or signed | none |
+| Base Sepolia | a CCTP burn for another recipient, `0x52370eE170c0E2767B32687166791973a0dE7966`, under `0x6172634e` | refused by the venue's rules before anything was signed: `WordRefused(2)`, `0xd5de82780000000000000000000000000000000000000000000000000000000000000002` | none |
+| Base Sepolia | that call sent straight to the messenger, outside the rules | signed by the agent's key and refused in validation: `AA23`, Kernel's `PolicyFailed(0)`, `0x3e4983f60000000000000000000000000000000000000000000000000000000000000000`; nothing included | none |
+| Base Sepolia | a burn of 1000 units, with the total of `0x6172634e` used up | the same `AA23` and `PolicyFailed(0)`; nothing included | none |
+| Arc testnet | a deposit of 1000000 units of USDC at USYC's Teller under `0x75737965`, charged to the token's budget; it gave the account 870627 units of USYC | `0x271e1e4c76961f9c0d336ac776decc05d79b266ce2502865c01f57c602ee9573` | 79146028, 2026-12-25 07:03:30 |
+| Arc testnet | the redemption of those 870627 units, charged to no budget, which the phone's review of the mandate says of that call in bold | `0x567b270c6f9a84ceb6d84c13a4d875c9ffd9d5a95167e743bad778da032cc26e` | 79146055, 07:03:43 |
+| Arc testnet | a payment of 1000 units of USDC under `0x6172634f` to `0x52370eE170c0E2767B32687166791973a0dE7966`, one of the two payees the mandate lists for that token | `0x93db37aecc17b2c922f789befc41498b299faf5477ffbc506d2ef22e657d9507` | 79148729, 07:26:00 |
+| Arc testnet | Gateway, out of Arc testnet: a deposit of 1050000 units of USDC into Circle's Gateway wallet under `0x67777033`, not charged | `0xcefebad4d1ccc55d99b910d7660be04a5d6926afd01ba47294ec30be3e627d3b` | 79146465, 07:07:08 |
+| Arc testnet | a transfer of 1000000 units to the account itself on Base Sepolia, registered; the policy charged 1003850 units, the amount and Circle's fee at the most it may be | `0xef50b96df24dd105ad2a5e5b1b1cbf2a1fe20381e8ec9690c95e6bf600628ef4` | 79146508, 07:07:30 |
+| Base Sepolia | that transfer, attested by Circle and minted by the agent under `0x67776d33` | `0x7611bc908cd9b9f2906ef381c22657dc3905f40516e2956202293b6801aae615` | 76302961, 07:07:41 |
+| Base Sepolia | Gateway, into Arc testnet: a deposit of 100000 units under `0x67777033`, not charged; Circle counted it about eighteen minutes later | `0x22f36cd35fbaa9ad0f8772fd949f712773f19d98188a013a5f16e6f4778f6877` | 76302516, 07:06:12 |
+| Base Sepolia | a transfer of 1000000 units to the account itself on Arc testnet, registered; the policy charged 1011000 units | `0x3a1b94983297722e375c4eb013bcc47d50cac067eb4741b4d73cadff321e7884` | 76308059, 07:24:40 |
+| Arc testnet | that transfer, attested by Circle and minted by the agent under `0x67776d33` | `0xf7e9a8db2a26185947c10d6d13ea2c346d98aadb7a0b0e306f60b13c43557d21` | 79148618, 07:25:05 |
+| Sepolia | a sale of 200000000000000 wei of WETH for 8891414 units of USDC at Uniswap under `0x72637038`; the agent asked at least 8846956, and the mandate's least for that amount is 4000000 | `0x9f89894cc1402011a16fa1bd8aac1f0219cc10d46c5f39769a6a417d652e269f` | 12408364, 07:50:48 |
+| Arbitrum Sepolia | a sale of 100000 units of USDC for 690074461959559 wei of WETH at Uniswap under `0x61726234`, the gas paid in USDC through Circle's paymaster `0x31BE08D380A21fc740883c0BC434FcFc88740b58` | `0x2b9c2e6e48b05f9352f15a3ace41388b9439ca340f0639a6ced101b3e0f7e21f` | 340831874, 07:51:14 |
+| Arbitrum Sepolia | the same sale after the recovery drill below, under the same `0x61726234`: 100000 units of USDC for 33435633537875 wei of WETH; the agent asked at least 33268455370185, and the mandate's least for that amount is 19000000000000 | `0x891afdf62dacf5de34ee9e36e38991bf4249c0989d410723ae4d06dacc4eef43` | 340866670, 10:19:54 |
+| BNB Smart Chain testnet | a wrap of 200000000000000 wei under the first mandate `0x62736330`, then on the policy of 2026-12-18; its one budget of 1500000000000000 wei counted 1445000000000000 | refused in validation by that policy: `AA23`, Kernel's `PolicyFailed(0)`; nothing included | none |
+| BNB Smart Chain testnet | the same wrap under `0x62736335`, the wrap mandate the owner rotated that first one to (below) | `0xa754b11e9d97992178dbc7b358db597befd286623df6904b0ac8909c279f277a` | 150506751, 08:54:57 |
+| BNB Smart Chain testnet | a sale of those 200000000000000 wei of WBNB at PancakeSwap under `0x62736334`, sent through a public node that names 1000000000 wei as the gas price: at that price the operation's largest gas cost, 628169000000000 wei, is above the mandate's native budget of 300000000000000 wei a period | refused in validation: `AA23`, Kernel's `PolicyFailed(0)`; nothing included | none |
+| BNB Smart Chain testnet | the same sale through a node that names 100000000 wei, the price the chain's blocks include at: 200000000000000 wei of WBNB for 2020509280568916351 units of BUSD `0xeD24FC36d5Ee211Ea25A80239Fb8C4Cfd80f12Ee` in the pair's pool of the 1% fee, the one whose quote was above the mandate's least; the agent asked at least 2010406734166071769, and the mandate's least for that amount is 2000000000000000000 | `0xf8779e59a99de13ec164b5bc1b153eaadfe7bd74087a807d75ed638c2cb62c71` | 150507025, 08:57:00 |
+
+One operation of that day ran under a mandate not yet moved: at 19:25:01
+UTC the agent sold 100000 units of USDC at Uniswap on Arbitrum Sepolia for
+1590514111931250 wei of WETH under `0x61726233`, on the policy of
+2026-12-22, the gas paid in USDC through Circle's paymaster
+(`0x4dc36452067184606a8e20282943faa628a624beb468bf22e1ecb3500d5df162`,
+block 340663562). The policy it is installed with judged it, as it does
+until the owner rotates the mandate; the CLI of that hour asked the current
+policy for the mandate's gas ceiling and its paymasters, which is #602,
+fixed in #606.
+
+The agent's operations of 2026-12-25 were sent by the CLI built from
+commit `4febcc3871e2c56c3f6a6acbeac393fc1aac08fe`, which holds that fix.
+
+**One more rotation, after the moves.** The refused wrap left the
+account on BNB Smart Chain testnet without WBNB to sell, so at 08:23:40
+UTC on 2026-12-25 its owner rotated the first mandate there, `0x62736330`
+on the policy of 2026-12-18 with the earlier `P256Signer`, to `0x62736335`
+on the current ones: WBNB's `deposit` and nothing else, at most
+1000000000000000 wei an operation and 3000000000000000 wei in all, until
+2027-01-31, with the 1445000000000000 wei the first one had counted
+carried over
+(`0x297716242882f01ebfe30c6af80e8b063eaaea28c509a3150f00b525b5e2fa62`,
+block 150502584, 517246 gas; signed on the phone, with the CLI and the
+app of the moves). It raises that budget from 1500000000000000 wei, which
+the CLI's print put in bold, "Budget raised", beside the two modules
+changed; the phone had no record of that mandate either [I, as above].
+After it `permission show --check` found the mandate
+equal to its config, and after the agent's wrap it counted
+2195000000000000 wei: the amount carried, the 200000000000000 wrapped,
+and the wrap's gas at the most it could cost, 550000000000000 [V the
+receipt and its `UserOperationEvent` through another node; `permission
+show`]. The swap mandate `0x62736334` counted 1400000000000000 of its
+total of 2000000000000000 wei of WBNB after the sale.
+
+**The bridge mandate's total raised, and a CCTP transfer under it.** At
+09:23:38 UTC on 2026-12-25 the owner of the account on Base Sepolia rotated
+`0x6172634e` to `0x61726350`: every term as it was but the total of USDC,
+6000000 units in place of 5000000, with the 5000000 counted carried over,
+which `permission rotate` said before the owner signed
+(`0x69472ef3e57e9ee906b4478a1472e4c56cc6f33bcfdf9b2e4f4b5f4c007f0455`,
+block 76343748, 750606 gas; the owner's key, in secure hardware, with the
+CLI of the moves). After it `permission show --check` found the mandate
+equal to its config. The agent then moved 100000 units of USDC to the
+account's own address on Arc testnet, each step signed by its key alone:
+
+| Chain | What | Transaction | Block, time (UTC) |
+|---|---|---|---|
+| Base Sepolia | 100000 units of USDC burned at CCTP's messenger `0x8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA` for the account's own address on Arc testnet, under `0x61726350` | `0xdcff15f83f137a8f21390c2a2c7151e49d0b552bf1beadb0e3e6e123bc09cd22` | 76345673, 2026-12-25 09:30:03 |
+| Arc testnet | that transfer, attested by Circle some twenty-one minutes after the burn and delivered by the agent to CCTP's `MessageTransmitterV2` `0xE737e5cEBEEBa77EFE34D4aa090756590b1CE275` under `0x6172634f`, through a bundler: 100000 units of USDC minted to the account | `0xa5528a55292e15133d93e73e1a9c4fbb3ac767668d3aceda7d286faf33585e82` | 79166162, 09:51:17 |
+
+After the burn the mandate counts 5100000 of its 6000000 units [V the
+three receipts and their `UserOperationEvent`s through other nodes than
+the runs used, the burn's and the mint's transfers of 100000 units in
+them, and Circle's attestation, which names the amount, the recipient and
+a fee of 0; `permission show`].
+
+**A recovery through the delayed validator, on Arbitrum Sepolia.** The
+account `0x7aB9A3CCB9DA40483454f1E38e1454A618715dA0` has kept its recovery
+key on `TimelockedP256RecoveryValidator` with a delay of ten minutes since
+the moves. On 2026-12-25 its owner ran the drill of
+[`RECOVERY_DRILL.md`](RECOVERY_DRILL.md) there, with the CLI of the moves:
+the recovery key took the account over after the delay and handed the root
+back to the phone's key.
+
+| Step | What | Transaction | Block, time (UTC) |
+|---|---|---|---|
+| before | `key check --phone`: the phone showed that it holds the root key, by signing a fresh digest | none, nothing is sent | 2026-12-25, before the start |
+| the start | `owner recover --start`, signed by the recovery key: the validator's `RecoveryStarted`, with the takeover possible from 10:16:28 and until 2027-01-01 10:16:28; `owner status` then said `STARTED`, with both times to the minute | `0x2c90a66242abc93c3766673d84e9e97ca7c6136ee0ea29ec0e606223f5cad350` | 340863565, 10:06:28 |
+| the takeover | `owner recover`, 59 seconds after the delay had passed: the recovery key made its validator the root, the one call the account allows it | `0x12c45213af28c3567e409371936862c9faa1fa70e391bed7def25d93c222cc20` | 340866096, 10:17:27 |
+| the handover | `owner set-root --as-recovery --to-phone`: the phone showed again that it holds its key, and the recovery key, as root, put the root back on `P256Validator` `0xcF7EC314c43E801c358e6e9F23Af183740aDF26e` with the phone's key | `0x57c91ea7d0734e6a0172868deda066cb2dfe7f05760b3b9a522027f008a4eed4` | 340866190, 10:17:50 |
+
+The recovery key was root for 23 seconds. After the handover, read
+through another node than the drill used:
+
+```
+root validator: 0xcF7EC314c43E801c358e6e9F23Af183740aDF26e (type 0x01)
+root key:       fingerprint WGRJR-3IBFA-D2S5L-ND5YJ
+recovery:       0x3c7DcC103baEeaeBC43b648dB0484f0aC7D88860 (installed = true, may take root = true, is root now = false)
+recovery key:   fingerprint CJZ2R-4FSTX-6YGXU-2XT4S
+recovery delay: 10 minutes
+recovery start: none on record
+```
+
+The key that validator holds for the account is the phone's, the one it
+held before the drill, and the recovery key stays where it was, able to
+start again. The agent's mandate `0x61726234` went through the drill
+untouched: `permission show --check` found it equal to its config, and
+two minutes later the agent sold under it (the last row of the agent's
+table above) [V the three receipts through another node, the start's
+`RecoveryStarted` and the two operations' `UserOperationEvent`s in them;
+`owner status`, `publicKeys(account)` on the validator and `permission
+show --check` after].
+
+The phone's two sessions of the drill went through the USB debugging link
+and not over a local network: the CLI listened on the laptop's loopback
+address, the port was linked with `adb reverse`, and the code the phone
+scanned was the CLI's own URI with the host replaced by a private address
+of the phone's own, drawn by a script that is not in the repository. The
+commitment and the session's secret were the CLI's (#616).
+
+- **Not shown by these runs:** the other venues of the Sepolia mandate and
+  the payments in EURC and cirBTC on Arc testnet; in the recovery drill,
+  the alarm of `health` on a start, a takeover tried before its time, and
+  a start ended by `owner replace-recovery`, which the contracts' tests
+  and the CLI's on a local chain hold, and a handover to another key than
+  the one the account had, with the root operation refused for the key
+  left behind; what the phone's screen showed at the moves themselves; the
+  iOS owner app.
+
+**What stays on the earlier instances** [V `usedIds(account)` on every
+instance the deployments files name, read on 2026-12-25 at 07:54 UTC, and
+for the account on BNB Smart Chain testnet again at 08:57 UTC]. The
+instance of 2026-12-22 holds no mandate of these accounts. The instance of
+2026-12-18 holds three first mandates, `0x61726347` on Arc testnet,
+`0x636f7732` on Sepolia and `0x61726230` on Arbitrum Sepolia, each with
+the earlier `P256Signer`, which end by themselves, and none of the account
+on BNB Smart Chain testnet since the rotation above; and the mandates of
+`0x6bB73920bA44155C76ff9c11bA53c54968b1BF6B` and
+`0x1204128332071656eb2fc339200E5CeF42301Cda` on Base Sepolia, two accounts
+that were not part of these moves and keep their roots on the earlier
+`P256Validator`. The accounts of the experiment in `experimental/hybrid`,
+and `0xEdB645B14e2f952C5784e34949b58F0826fBc9E9` on Base Sepolia, were not
+part of them either.
+
 ## Withdrawing a module
 
 A redeploy replaces an instance and leaves the old one in use until each
