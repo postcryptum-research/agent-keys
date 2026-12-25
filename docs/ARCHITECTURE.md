@@ -81,8 +81,8 @@ chip holds the key. A policy is sound when it has five properties; the one
 test that covers them is: *state the policy, then exhibit the operation that
 satisfies it and drains the account*. Where such an operation exists, the
 policy is vacuous, incomplete, inconsistent or unenforced on that path. This
-is how the five stand for agent-keys, with the mechanism each rests on and,
-where one was not met in full when this was written, what closed it. What a sound policy keeps is this claim: *nothing
+is how the five stand for agent-keys, with the mechanism each rests on,
+what is still not met in full, and what closed the rest. What a sound policy keeps is this claim: *nothing
 leaves the account but to a destination the owner's key named, and no more
 than the owner's limits.* Whoever holds the agent's machine can still spend
 within those limits to those destinations, for answers worth nothing; the
@@ -234,7 +234,8 @@ owner's revoke stops it; `permission show` names it. Enforceability and
 authority hold as stated; non-vacuity and completeness hold for mandates on
 a policy with the rules of #514, and consistency since the owner's review
 names what a rotation loosens, from the phone's own record (#559, #562; the
-two findings of the eighth audit on that review, #569 and #571, fixed).
+eighth audit's four findings on that review, AK8-01, AK8-03, AK8-04 and
+AK8-09, fixed in #569 and #570).
 
 ## System
 
