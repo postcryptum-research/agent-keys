@@ -304,8 +304,8 @@ that would no longer package fails there.
 
 Each crate carries `LICENSE` and `NOTICE` in its own folder, copies of `signer/`'s (`mobile/`'s for
 `agent-keys`), since cargo packs nothing outside a crate's folder; the script refuses to package when a
-copy differs from its original. The crates published up to `0.1.0-pre.4` carry neither file; the next
-publication does.
+copy differs from its original. The crates published up to `0.1.0-pre.4` carry neither file;
+`0.1.0-pre.5` is the first that does.
 
 ## Publishing (the owner's steps)
 
@@ -326,7 +326,8 @@ publication does.
      `publish-crates.yml` and the environment `crates-io` (the owner's step, made on 2026-12-12). Its
      first upload was `0.1.0-pre.4`, on 2026-12-18 (UTC): started by one owner, approved by the other,
      and crates.io records each of the three as published by the workflow `[V the crates.io API, read
-     on 2026-12-18]`. A mismatch between an entry and the run stops it before anything is uploaded.
+     on 2026-12-18]`, and `0.1.0-pre.5` on 2026-12-25 the same way. A mismatch between an entry and the
+     run stops it before anything is uploaded.
    - **By hand,** as the releases so far were: `cargo login` with a crates.io token made for the day
      (scope: publishing new versions of these three crates; revoked afterwards), then from a clean
      checkout of the tagged commit: `VERSION=<the release's number> scripts/publish-crates.sh` (the
@@ -334,7 +335,7 @@ publication does.
    `for c in hw-signer agent-keys agent-signer; do cargo owner --add github:postcryptum-research:devs "$c"; done`
    (`cargo owner` takes one crate at a time). Published as `0.1.0-pre.1` on 2026-11-30 and as `0.1.0-pre.3`
    on 2026-12-11 (UTC, crates.io), the second from its tag; `0.1.0-pre.4` was published by the workflow
-   on 2026-12-18.
+   on 2026-12-18, and `0.1.0-pre.5` on 2026-12-25.
 2. **npm.** Create the organisations `agent-keys`, `agent-signer` and `hw-signer` on npmjs.com (free for
    public packages). Then, logged in with two-factor authentication, in each folder under
    `packaging/npm/`: `npm publish --access public` (done for `agent-signer` and `hw-signer` on 2026-11-30, UTC).
@@ -364,11 +365,11 @@ publication does.
    itself does not check that hash, and a client must before it runs the file `[V the registry's
    package-types.mdx and the schema of 2025-12-11, read 2026-12-22]`. The workflow then publishes it under
    `io.github.postcryptum-research/agent-keys`, signed in with the run's own identity. The committed file is
-   the last entry published, the crate `0.1.0-pre.4` alone until the first release with a bundle; the pull
-   request that records a release's publication brings it up, with the same command. `agent-signer`
+   the last entry published, since `0.1.0-pre.5` the crate with the bundle; the pull request that records a
+   release's publication brings it up, with the same command. `agent-signer`
    `0.1.0-pre.3` is the first published version that carries the name in its README, and the registry
-   lists the server with it since 2026-12-11 (UTC); with `0.1.0-pre.4` as its latest version since
-   2026-12-18, 19:43 UTC.
+   lists the server with it since 2026-12-11 (UTC); with `0.1.0-pre.5`, the first with a bundle, as its
+   latest version since 2026-12-25, 14:16 UTC.
 4. **PyPI.** With a PyPI account (two-factor authentication) and an API token whose scope is the whole
    account (a new project cannot be named in a token before it exists), in each folder under
    `packaging/pypi/`: `uv build`, then `uv publish --token <token>` (done for `agent-signer` and `hw-signer`

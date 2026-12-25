@@ -3,7 +3,7 @@
   "name": "io.github.postcryptum-research/agent-keys",
   "title": "agent-keys",
   "description": "An AI agent's tools on a hardware-held key: calls and x402 payments within its owner's limits",
-  "version": "0.1.0-pre.4",
+  "version": "0.1.0-pre.5",
   "repository": {
     "url": "https://github.com/postcryptum-research/agent-keys",
     "source": "github",
@@ -14,10 +14,15 @@
     {
       "registryType": "cargo",
       "identifier": "agent-signer",
-      "version": "0.1.0-pre.4",
-      "transport": { "type": "stdio" },
+      "version": "0.1.0-pre.5",
+      "transport": {
+        "type": "stdio"
+      },
       "packageArguments": [
-        { "type": "positional", "value": "mcp" },
+        {
+          "type": "positional",
+          "value": "mcp"
+        },
         {
           "type": "named",
           "name": "--agent",
@@ -46,6 +51,15 @@
           "isRepeated": true
         }
       ]
+    },
+    {
+      "registryType": "mcpb",
+      "identifier": "https://github.com/postcryptum-research/agent-keys/releases/download/v0.1.0-pre.5/agent-keys-0.1.0-pre.5-darwin-arm64.mcpb",
+      "version": "0.1.0-pre.5",
+      "fileSha256": "9ae595e39b5208fdac18763af051abd59e8fb0f307dab6ccb4d5486fa025d831",
+      "transport": {
+        "type": "stdio"
+      }
     }
   ]
 }
