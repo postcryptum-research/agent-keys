@@ -467,6 +467,20 @@ it had kept of the first: "Nothing loosens", and Sign did not ask a second
 time. The next signature, a change of the root key, did. The run on a phone
 is not recorded here yet.
 
+## A budget period of one second (version 0.4.26, core 0.4.2)
+
+The review refuses the install of a mandate whose budget period is one
+second ([#568](https://github.com/postcryptum-research/agent-keys/issues/568),
+[#628](https://github.com/postcryptum-research/agent-keys/pull/628)). The
+policy takes an operation only in a window of two seconds or more, so such
+a mandate would install and nothing would ever validate under it: the
+owner would have confirmed a mandate that can never be used. A mandate of
+that period already on chain is still read, so that the review of its
+removal can say what ends. The build knows the modules of the build before
+it and nothing else changes.
+
+No run of this build is recorded here yet.
+
 ## The modules of 2026-12-24 (version 0.4.25, core 0.4.1)
 
 The build knows the instances deployed on 2026-12-24 on the five test

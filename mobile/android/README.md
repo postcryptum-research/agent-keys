@@ -587,6 +587,20 @@ first rotation of a mandate reads "Not one this phone signed".
 
 No run of this build is recorded here yet.
 
+### A budget period of one second (version 0.4.26, core 0.4.2)
+
+The review refuses the install of a mandate whose budget period is one
+second ([#568](https://github.com/postcryptum-research/agent-keys/issues/568),
+[#628](https://github.com/postcryptum-research/agent-keys/pull/628)). The
+policy takes an operation only in a window of two seconds or more, so such
+a mandate would install and nothing would ever validate under it: the
+owner would have confirmed a mandate that can never be used. A mandate of
+that period already on chain is still read, so that the review of its
+removal can say what ends. The build knows the modules of the build before
+it and nothing else changes.
+
+No run of this build is recorded here yet.
+
 ### The modules of 2026-12-24 (version 0.4.25, core 0.4.1)
 
 The build knows the instances deployed on 2026-12-24 on the five test
@@ -619,7 +633,9 @@ address on all of them, with everything the build before it knew.
 - It is the first numbered build with what the eighth audit asked of the
   review; [`CHANGELOG.md`](../../CHANGELOG.md) names each fix.
 
-No run of this build is recorded here yet.
+Its runs are in [`docs/REDEPLOY.md`](../../docs/REDEPLOY.md#moving-accounts-to-the-instances-of-2026-12-24):
+nineteen operations signed on the phone on 2026-12-25 (UTC), on four test
+networks.
 
 ### A chain whose gas token is not ether (versions 0.4.5 to 0.4.7)
 

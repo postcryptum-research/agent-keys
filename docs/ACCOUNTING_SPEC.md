@@ -533,16 +533,23 @@ corrections of 10.2.
   how every refund's test holds there. The model should keep that form, so
   that window 0 and "none" stay apart.
 
-### 10.3 Open, for the issue
+### 10.3 Three questions, and what was decided
+
+Each was put to the owner in #568 and decided on 2026-12-25 (UTC). None
+changes the contract, and the model follows the contract as it is.
 
 - **A total across a change of face (Q9).** The native total is carried to
   a mandate with another face, or none, and the native count of the period
-  is not. Both are in wei. Is the difference meant?
+  is not. Both are in wei. It stays: a carried total can only refuse more,
+  and nothing passes with it that would not pass without it.
 - **A registration open at a rotation (Q10).** Its charge is carried and
   its refund is lost: for the rest of its period in a budget, for good in
-  a total over the mandate's life. The docs now say to reclaim before a
-  rotation that carries (`ERC1271.md`, "x402"). Is the loss meant, or
-  should a carry take the open registrations' charges out?
-- **A period of one second (D4).** It installs and never validates. Should
-  the install refuse it?
+  a total over the mandate's life. It stays, for the same reason: the loss
+  is on the refusing side, and to give the refund back the new
+  installation would have to read its predecessor's records. The owner
+  reclaims before a rotation that carries (`ERC1271.md`, "x402").
+- **A period of one second (D4).** It installs and never validates. The
+  install stays as it is; the command line refuses what would install
+  such a mandate, and the phone's review refuses the install (#568). One
+  already on chain is still read, so that it can be removed.
 

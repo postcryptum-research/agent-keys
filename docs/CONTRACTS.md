@@ -923,7 +923,9 @@ which refuses the operation all the same [I].
   the mandate's last second is not usable where it is the first second of
   its period's window, nor its first second where that is a window's last,
   and under a period of one second no operation passes at all [V source:
-  `_enterPeriod` and the last check of `checkUserOpPolicy`].
+  `_enterPeriod` and the last check of `checkUserOpPolicy`]. The install
+  takes such a period; the command line refuses what would install it and
+  the phone's review refuses the install (#568).
 - *Payee lists.* For a token with a list, `transfer` and `transferFrom`
   pay a listed address only, `approve` and `increaseAllowance` name a
   listed spender only, and an x402 authorization pays a listed address

@@ -54,7 +54,7 @@ jobs:
     outputs:
       commit: ${{ steps.check.outputs.commit }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - id: check
@@ -76,13 +76,14 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.check.outputs.commit }}   # the tagged commit; empty: the run's own
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
+          package-manager-cache: false
       - name: the toolchain
         run: rustup toolchain install "$TOOLCHAIN" --profile minimal
       # no build and no network: what pack.sh refuses of a checkout that is not the binary's commit
@@ -114,7 +115,7 @@ jobs:
         run: packaging/mcpb/smoke.sh "$RUNNER_TEMP"/bundle/*.mcpb
       - name: SHA256SUMS
         run: cd "$RUNNER_TEMP/bundle" && shasum -a 256 agent-keys-*.mcpb | tee SHA256SUMS
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mcpb-darwin-arm64
           path: ${{ runner.temp }}/bundle/
@@ -144,7 +145,7 @@ jobs:
         run: |
           mkdir attestation
           cp "$ATTESTATION" "attestation/$(basename bundle/*.mcpb).sigstore.json"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mcpb-attestation
           path: attestation/
@@ -160,7 +161,7 @@ jobs:
     permissions:
       contents: write   # the release's entry and its files
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

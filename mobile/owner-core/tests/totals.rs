@@ -278,6 +278,25 @@ fn a_predecessor_is_none_only_with_its_four_words_zero() {
     shown(&open_install(totaled(&daily(), None, &all()), &no_carry));
 }
 
+/// A period of one second installs and never validates: the policy cuts an
+/// operation's window to the period's first and last second and refuses a
+/// window whose first second is its last (`checkUserOpPolicy`). The review
+/// refuses the install, in the form with totals and in the one without, and
+/// shows a period of two seconds. A mandate already on chain is still read:
+/// what removes it has to name what it removes. (House rule 2: a review
+/// without the rule shows a mandate that can never be used.)
+#[test]
+fn a_period_of_one_second_is_refused_at_install() {
+    let f = facts();
+    let second = Trading { period: 1, ..daily() };
+    refused(&open_install(totaled(&second, None, &all()), &f), "budget period is one second");
+    let none = Totals { native: 0, tokens: vec![], ids: vec![] };
+    refused(&open_install(totaled(&second, None, &none), &f), "budget period is one second");
+    shown(&open_install(totaled(&Trading { period: 2, ..daily() }, None, &all()), &f));
+    let read = mandate_terms(&policy_init(&totaled(&second, None, &all())), &everywhere(), &|a| a.to_string());
+    assert_eq!(read.unwrap().trading.map(|t| t.0), Some(1));
+}
+
 /// What the policy refuses at install, the review refuses, one case per rule
 /// (`_installTotals`, `_installTotal`). (House rule 2: a review without the
 /// rule shows a mandate that does not install.)
