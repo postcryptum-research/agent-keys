@@ -19,6 +19,26 @@ changes the behaviour of the tagged release; the rest is gathered when the
 next release is prepared, from
 `git log --merges --first-parent v0.1.0-pre.5..master`.
 
+### Changed
+
+- `agent-signer`: `permission revoke` and `permission rotate` read the
+  venues of the mandate they remove from the transaction that installed it,
+  as they read its paymasters (#579). In `0.1.0-pre.5` the venues are looked
+  for under the decoders the configs at hand and the deployments file name,
+  so a venue under another decoder, one of rules the owner deployed, kept
+  the allowance to its spender unless `--old-config` named it. Now it is
+  found like any other. Where that transaction cannot be read, a removal
+  was refused already on a policy that names paymasters, which the current
+  instances are, and is now refused on an earlier policy that holds venues
+  as well. `--from-block <block>` finds the install in the policy's logs,
+  as before, and the option to go on without it is now
+  `--leave-unread-allowances`: it covers the venues too, goes by the
+  decoders the configs at hand and the deployments file name, and says
+  what it leaves standing. Its earlier name,
+  `--leave-paymaster-allowances`, is still taken. The tokens sold at a
+  venue still come from a config, since the install carries a venue's terms
+  as a hash.
+
 ## 0.1.0-pre.5, 2026-12-25
 
 Tag `v0.1.0-pre.5`. Notes: [`docs/releases/v0.1.0-pre.5.md`](docs/releases/v0.1.0-pre.5.md).
