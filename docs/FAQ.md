@@ -416,7 +416,9 @@ after it is unlocked and has scanned. `scripts/phone-reach.sh` checks the
 connection in two minutes and prints the address to give owner commands
 (`--listen <address>:0`); with an Android phone on USB, `--adb` checks it
 from the phone itself (keep that phone unlocked: a locked one holds its
-traffic back). A code that does not scan, and the rest:
+traffic back). Where no network carries the connection at all, an Android
+phone can run the session over its USB cable (`--phone-host`). That, a
+code that does not scan, and the rest:
 [`PHONE_SESSION.md`](PHONE_SESSION.md).
 
 ### How do I move the owner key to a new device?

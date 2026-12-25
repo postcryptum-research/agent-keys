@@ -121,16 +121,62 @@ public one included, while the code names one address (#303)
   [V `NSLocalNetworkUsageDescription` in `mobile/ios/OwnerApp/Info.plist`].
   If it was declined, turn it on in the Settings app under Privacy &
   Security → Local Network [I].
-- **USB alone does not do it with the CLI as it is.** Forwarding a port
-  over USB (`adb reverse`) makes the laptop the phone's own loopback
-  address, and the phone refuses a session there [V `parse_qr` in
-  `mobile/owner-core/src/ffi.rs`]; it accepts a private or link-local
-  address only [V `is_local_host` in `mobile/owner-core/src/request.rs`].
-  The forwarded port answers at every address of the phone's own, a
-  private one among them, and a session whose code names that address
-  runs [V 2026-12-25, a health check and a handover's proof of possession,
-  the Android owner app 0.4.25 with core 0.4.1]. The CLI's code names the
-  address the CLI listens on and no other, so it cannot ask for such a
-  session by itself (#616).
+- **No network that carries it, and an Android phone on USB:** the
+  session can run over the cable, with `--phone-host`
+  ([below](#over-the-usb-cable-android)).
 - **No shared Wi-Fi at all:** the laptop can join the phone's hotspot. The
   laptop then reaches the chain through the phone's mobile data [I].
+
+## Over the USB cable (Android)
+
+Where no network carries the phone's connection to the laptop, an Android
+phone with USB debugging on can run the session over its cable: with a VPN
+on the laptop that drops what comes from the local network, a phone on
+mobile data, or a guest network that keeps its clients apart. An iPhone
+has no such link.
+
+```sh
+adb reverse tcp:47001 tcp:47001                            # the phone's port 47001 now leads to this computer's 127.0.0.1:47001
+adb shell ip -4 -o addr | awk '{print $4}' | cut -d/ -f1   # the phone's own addresses: take a private one
+agent-signer … --listen 127.0.0.1:47001 --phone-host <that address>
+adb reverse --remove tcp:47001                             # afterwards
+```
+
+`--phone-host` names the address the code carries, apart from the one the
+CLI binds. The port is `--listen`'s, so name a port there and not `0`:
+the link is set before the code appears. A private address is `10.…`,
+`192.168.…` or `172.16.…` to `172.31.…`, and it does not matter which
+network it belongs to: the phone connects to itself, and the link carries
+that connection to the laptop.
+
+It has to be an address of the phone's own other than `127.0.0.1`. The
+linked port answers at every address of the phone's, and the phone refuses
+a session at its loopback address [V `parse_qr` in
+`mobile/owner-core/src/ffi.rs`] while it accepts a private or link-local
+one [V `is_local_host` in `mobile/owner-core/src/request.rs`]. A
+`--phone-host` the phone would refuse, the CLI refuses before it opens
+anything, and a session that nothing reached ends by naming the link
+`[V anvil_cli: phone_is_enrolled_then_takes_over_root]`.
+
+What the phone signs is what it signs over a network. The code's
+commitment binds the request the phone fetches, whatever address serves
+it, and the answer comes back under the code's secret: the address named
+chooses nothing about either (#616). The listener is on the laptop's
+loopback address, which nothing but the laptop and the link reaches.
+
+USB debugging is a developer setting, and a computer the phone has
+authorised for it can do much with the phone: use the owner's own
+computer, and turn the setting off afterwards where it is not otherwise
+in use ([`MOBILE_DEV_MODE.md`](MOBILE_DEV_MODE.md)) [I].
+
+What was run. A health check and a handover's proof of possession went
+this way on 2026-12-25 with the Android owner app 0.4.25 (core 0.4.1),
+the code then drawn outside the CLI with the address replaced
+([`REDEPLOY.md`](REDEPLOY.md), "Moving accounts to the instances of
+2026-12-24") `[V]`. The option writes the same code in the CLI, and the
+local-chain suite runs its session with a simulated phone that reaches the
+listener at another address than the code's `[V anvil_cli:
+phone_is_enrolled_then_takes_over_root]`. Not run: the option with a
+phone; a phone with no private address on any of its interfaces, which
+has none to name; an Android version whose debugging service links the
+port at fewer addresses than the one seen `[I]`.

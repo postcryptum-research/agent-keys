@@ -278,7 +278,7 @@ the only path.
 
 | Aspect | Rule |
 |---|---|
-| Bind | one address: the default-route interface, or `--listen <ip:port>` (port 0 for an ephemeral one). Never `0.0.0.0` or `::`: an unspecified `--listen` is refused before the session opens, since it would bind every interface, a public one included, while the code names one address; the address checked as local is the one bound (#303) |
+| Bind | one address: the default-route interface, or `--listen <ip:port>` (port 0 for an ephemeral one). Never `0.0.0.0` or `::`: an unspecified `--listen` is refused before the session opens, since it would bind every interface, a public one included, while the code names one address; the address checked as local is the one bound (#303). With `--phone-host <address>` beside `--listen`, the code names that address and the port bound, for a session that a link carries from the phone to the listener; it is checked as the phone checks it, with the phone's own loopback address refused as well, before anything binds (#616, [`PHONE_SESSION.md`](PHONE_SESSION.md#over-the-usb-cable-android)) |
 | Port | random ephemeral, unless given |
 | Lifetime | 120 s from the QR being shown (`--phone-timeout`), or until a valid response arrives |
 | `GET /s/<token>` | returns the request bytes (`application/json`). Allowed again within the lifetime, so the phone can retry |
@@ -1256,7 +1256,7 @@ hold (I). A stop is preferred to a wrong screen.
 | `key show --phone <label>` | prints the configured public key and fingerprint, and what the enrollment recorded: attestation, revocation, boot state (no session) |
 | `key evict --phone <label>` | refuses: a phone's key is deleted on the phone (§5.4), and says to look at `owner status` first |
 | `owner status` | also prints the root key's fingerprint, which is what the owner compares with the phone's screen before deleting a key there |
-| every owner command | unchanged syntax; with a phone owner they open a session. New flags `--listen`, `--phone-timeout`, `--qr-light` (the code drawn for a light terminal background; also `TPMSIGN_QR_LIGHT=1`, [`PHONE_SESSION.md`](PHONE_SESSION.md)) |
+| every owner command | unchanged syntax; with a phone owner they open a session. New flags `--listen`, `--phone-host`, `--phone-timeout`, `--qr-light` (the code drawn for a light terminal background; also `TPMSIGN_QR_LIGHT=1`, [`PHONE_SESSION.md`](PHONE_SESSION.md)) |
 
 ### 8.3 Signing path (`chain.rs`)
 

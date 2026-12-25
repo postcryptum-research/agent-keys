@@ -34,6 +34,10 @@ use rand_core::{OsRng, RngCore};
 #[derive(Clone, Debug)]
 pub struct PhoneOptions {
     pub listen: Option<SocketAddr>,
+    /// The address the code names, where it is not the one bound: a link
+    /// carries the phone's connection from there to the listener (#616,
+    /// docs/PHONE_SESSION.md, "Through the USB debugging link").
+    pub phone_host: Option<IpAddr>,
     pub timeout: Duration,
     pub qr_file: Option<PathBuf>,
     /// Draw the QR for a light terminal background (docs/PHONE_SESSION.md).
@@ -47,7 +51,7 @@ pub fn configure(opts: PhoneOptions) {
 }
 
 pub fn options() -> PhoneOptions {
-    OPTIONS.get().cloned().unwrap_or(PhoneOptions { listen: None, timeout: Duration::from_secs(120), qr_file: None, qr_light: false })
+    OPTIONS.get().cloned().unwrap_or(PhoneOptions { listen: None, phone_host: None, timeout: Duration::from_secs(120), qr_file: None, qr_light: false })
 }
 
 /// The enrolled phone key: signs operations, never bare digests.
@@ -426,6 +430,11 @@ fn lan_session<T>(
     let mut secret = [0u8; SESSION_SECRET_BYTES];
     OsRng.fill_bytes(&mut secret);
     let secret = B64URL.encode(secret);
+    // A host named for the code: what the phone would refuse of it is
+    // refused here, before anything binds
+    if let Some(why) = opts.phone_host.and_then(phone_host_refusal) {
+        return Err(SessionError::Backend(why));
+    }
     let bind = match opts.listen {
         // Every interface, a public one included, while the code names one
         // address: refused before anything binds (#303)
@@ -436,11 +445,19 @@ fn lan_session<T>(
     let server = tiny_http::Server::http(bind).map_err(|e| SessionError::Backend(format!("LAN session on {bind}: {e}")))?;
     let local = server.server_addr().to_ip().ok_or_else(|| SessionError::Backend("no socket address".into()))?;
     // The address bound is the one the code names, and the one checked. The
-    // phone would refuse it after the scan: say so now, not after the timeout
-    let host = local.ip();
-    if let Some(why) = session_host_refusal(host) {
-        return Err(SessionError::Backend(why));
-    }
+    // phone would refuse it after the scan: say so now, not after the timeout.
+    // With a host named apart (#616) the code names that one, with the port
+    // bound; the commitment and the secret are the same either way
+    let host = match opts.phone_host {
+        Some(named) => named,
+        None => {
+            let host = local.ip();
+            if let Some(why) = session_host_refusal(host) {
+                return Err(SessionError::Backend(why));
+            }
+            host
+        }
+    };
     let url = match host {
         IpAddr::V4(ip) => format!("http://{ip}:{}/s/{token}", local.port()),
         IpAddr::V6(ip) => format!("http://[{ip}]:{}/s/{token}", local.port()),
@@ -456,6 +473,13 @@ fn lan_session<T>(
     }
     // the secret is in the QR, not in text: a terminal log or a pasted transcript travels further than a screen
     eprintln!("{}", uri.replace(&secret, "<in the QR only>"));
+    if opts.phone_host.is_some() {
+        eprintln!(
+            "the code names {host}; this computer listens on {local}. The link that carries port {} from there to here is yours to \
+             set, before the scan (docs/PHONE_SESSION.md)",
+            local.port()
+        );
+    }
     eprintln!("waiting up to {}s for the phone…", opts.timeout.as_secs());
     if let Some(path) = &opts.qr_file {
         // the URI carries the session secret: owner-only, like the enrollment records (#154)
@@ -481,7 +505,10 @@ fn lan_session<T>(
     let mut reading = 0u32;
     loop {
         let Some(left) = remaining() else {
-            return Err(SessionError::Backend(no_answer(opts.timeout, host)));
+            return Err(SessionError::Backend(match opts.phone_host {
+                Some(_) => no_answer_over_a_link(opts.timeout, host, local),
+                None => no_answer(opts.timeout, host),
+            }));
         };
         let (req, mac, body) = match bodies.try_recv() {
             Ok(answer) => {
@@ -651,6 +678,32 @@ fn session_host_refusal(host: IpAddr) -> Option<String> {
              pass --listen <this computer's Wi-Fi or Ethernet address>:0; scripts/phone-reach.sh prints it (docs/PHONE_SESSION.md)"
         )
     })
+}
+
+/// Why the phone would refuse a code that names `host` (`--phone-host`), or
+/// `None`. It takes a private or link-local address, as `is_local_host`
+/// says, and no loopback one: on a phone that is the phone itself
+/// (`parse_qr` in owner-core), which only the laptop's own tests use.
+fn phone_host_refusal(host: IpAddr) -> Option<String> {
+    (host.is_loopback() || !owner_core::request::is_local_host(&host.to_string())).then(|| {
+        format!(
+            "--phone-host {host}: the phone takes a session at a private or link-local address alone, and its own loopback \
+             address not at all. Through the USB debugging link, name an address of one of the phone's own network interfaces \
+             (docs/PHONE_SESSION.md)"
+        )
+    })
+}
+
+/// The same end where the code named a host apart from the address bound:
+/// the link is where to look.
+fn no_answer_over_a_link(timeout: Duration, host: IpAddr, local: SocketAddr) -> String {
+    format!(
+        "no answer from the phone within {}s: the code named {host}, and nothing arrived at {local}. Check the link that \
+         carries port {} from the phone to this computer (`adb reverse --list`), and that {host} is still an address of the \
+         phone's (docs/PHONE_SESSION.md)",
+        timeout.as_secs(),
+        local.port()
+    )
 }
 
 /// The end of a session the phone never answered, with where to look.

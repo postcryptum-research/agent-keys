@@ -2081,6 +2081,35 @@ fn phone_simulator(qr_file: std::path::PathBuf, key: Key, mode: &'static str) ->
     phone_simulator_after(qr_file, key, mode, Duration::ZERO)
 }
 
+/// What a link does for a session whose code names an address apart from the one bound (#616):
+/// a connection the phone makes to `named` arrives at the laptop's listener. The simulated phone
+/// connects to the host of its code, so the code the CLI wrote to `from`, checked to name `named`,
+/// is written to `to` with the listener's own address in its place. Its commitment and its
+/// secret are the CLI's, untouched.
+fn carried_by_a_link(from: PathBuf, to: PathBuf, named: &'static str) -> std::thread::JoinHandle<()> {
+    use owner_core::request::QrPayload;
+    std::thread::spawn(move || {
+        let started = Instant::now();
+        let uri = loop {
+            if let Ok(u) = std::fs::read_to_string(&from) {
+                if u.starts_with("tpmsign:") {
+                    break u;
+                }
+            }
+            assert!(started.elapsed() < Duration::from_secs(30), "the CLI never showed a QR");
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        let qr = QrPayload::parse(&uri).expect("a code the phone takes");
+        let rest = qr.url.strip_prefix(&format!("http://{named}:")).unwrap_or_else(|| panic!("the code names {named}: {}", qr.url));
+        let linked = QrPayload { url: format!("http://127.0.0.1:{rest}"), ..qr }.to_uri();
+        let mut file = std::fs::OpenOptions::new();
+        file.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut file, 0o600);
+        file.open(&to).unwrap().write_all(linked.as_bytes()).unwrap();
+    })
+}
+
 /// `delay` holds the answer back, so another "phone" can post first.
 fn phone_simulator_after(qr_file: std::path::PathBuf, key: Key, mode: &'static str, delay: Duration) -> std::thread::JoinHandle<bool> {
     phone_simulator_keeping(qr_file, key, mode, delay, Default::default())
@@ -2854,6 +2883,35 @@ fn phone_is_enrolled_then_takes_over_root() {
     assert!(sim.join().unwrap());
     assert!(text.contains(&format!("OK: phone owner-phone holds its key {fp}")), "{text}");
     let _ = std::fs::remove_file(&qr_file);
+    // the same check with no network between the two (#616): the code names an address of the
+    // phone's own, the listener is on this computer's loopback address, and a link carries the one
+    // to the other. The CLI writes that code itself
+    let (named, linked) = ("10.0.0.7", chain.dir.join("phone-qr-linked"));
+    let through = |host: &'static str, timeout: &'static str| {
+        ["key", "check", "--phone", "owner-phone", "--agent", phone_cfg, "--listen", "127.0.0.1:0", "--phone-host", host, "--phone-qr-file", qr, "--phone-timeout", timeout]
+    };
+    let link = carried_by_a_link(qr_file.clone(), linked.clone(), named);
+    let sim = phone_simulator(linked.clone(), key(9), "prove");
+    let text = chain.ok(&through(named, "60"));
+    link.join().unwrap();
+    assert!(sim.join().unwrap());
+    assert!(text.contains(&format!("OK: phone owner-phone holds its key {fp}")), "{text}");
+    assert!(text.contains(&format!("the code names {named}; this computer listens on 127.0.0.1:")), "{text}");
+    let _ = (std::fs::remove_file(&qr_file), std::fs::remove_file(&linked));
+    // a link that is not set: the end says where to look
+    let err = chain.fails(&through(named, "2"));
+    assert!(err.contains(&format!("the code named {named}, and nothing arrived at 127.0.0.1:")) && err.contains("adb reverse --list"), "{err}");
+    let _ = std::fs::remove_file(&qr_file);
+    // an address the phone would refuse after the scan is refused before any code: its own loopback
+    // address, which the laptop's tests alone use, and one that is not a local network's
+    for refused in ["127.0.0.1", "8.8.8.8"] {
+        let err = chain.fails(&through(refused, "5"));
+        assert!(err.contains(&format!("--phone-host {refused}: the phone takes a session at a private or link-local address alone")), "{err}");
+        assert!(!qr_file.exists(), "{refused}: no code was written");
+    }
+    // and it is named with the address bound, never alone
+    let err = chain.fails(&["key", "check", "--phone", "owner-phone", "--agent", phone_cfg, "--phone-host", named, "--phone-timeout", "5"]);
+    assert!(err.contains("--listen"), "{err}");
     let sim = phone_simulator(qr_file.clone(), key(9), "prove-lost");
     let err = chain.fails(&check);
     sim.join().unwrap();
