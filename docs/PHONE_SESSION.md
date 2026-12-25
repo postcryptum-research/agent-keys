@@ -121,10 +121,16 @@ public one included, while the code names one address (#303)
   [V `NSLocalNetworkUsageDescription` in `mobile/ios/OwnerApp/Info.plist`].
   If it was declined, turn it on in the Settings app under Privacy &
   Security → Local Network [I].
-- **USB alone does not do it.** Forwarding a port over USB (`adb
-  reverse`) makes the laptop the phone's own loopback address, and the
-  phone refuses a session there [V `parse_qr` in
+- **USB alone does not do it with the CLI as it is.** Forwarding a port
+  over USB (`adb reverse`) makes the laptop the phone's own loopback
+  address, and the phone refuses a session there [V `parse_qr` in
   `mobile/owner-core/src/ffi.rs`]; it accepts a private or link-local
   address only [V `is_local_host` in `mobile/owner-core/src/request.rs`].
+  The forwarded port answers at every address of the phone's own, a
+  private one among them, and a session whose code names that address
+  runs [V 2026-12-25, a health check and a handover's proof of possession,
+  the Android owner app 0.4.25 with core 0.4.1]. The CLI's code names the
+  address the CLI listens on and no other, so it cannot ask for such a
+  session by itself (#616).
 - **No shared Wi-Fi at all:** the laptop can join the phone's hotspot. The
   laptop then reaches the chain through the phone's mobile data [I].
