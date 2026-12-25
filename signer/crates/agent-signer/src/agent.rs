@@ -88,8 +88,8 @@ impl Deployments {
     /// [`Deployments::superseded`]), still on mandates until the owner moves
     /// them; and the decoders of rules, one a recipe under a `callRules…`
     /// key, earlier instances included. A decoder the owner deployed and no
-    /// file names is not here: the config at hand names it, or
-    /// `--old-config` does.
+    /// file names is not here: the transaction that installed the mandate
+    /// names it, which is what a removal reads first (#579).
     pub fn venue_decoders(&self) -> Vec<Address> {
         let mut out: Vec<Address> = VenueKind::ALL.iter().filter_map(|k| k.listed(self)).collect();
         for k in VenueKind::ALL {

@@ -315,11 +315,11 @@ What it cannot do: sign messages for the account (no permits, no SIWE logins
 mandate's token budget), change the mandate, or act beyond it.
 What you do: end the agent's key with the owner key, from another machine.
 `agent-signer permission revoke` does it at once and needs nothing else.
-One case asks for a word more: the mandate names a paymaster and the RPC
-does not show the transaction that installed it, so the CLI cannot tell
-whose allowance to take back. It stops there and names two options; add
-`--leave-paymaster-allowances` to end the key now, and clear that
-paymaster's allowance afterwards
+One case asks for a word more: the RPC does not show the transaction that
+installed the mandate, where its venues and its paymasters are listed, so
+the CLI cannot tell whose allowance to take back. It stops there and names
+two options; add `--leave-unread-allowances` to end the key now, and clear
+what allowance is left afterwards
 ([the gas](AGENT_CONFIG.md#the-gas-a-ceiling-on-its-price)). A
 permission for a new agent key is then installed with `permission add`,
 under the same id or another, and its spent amounts start from zero. When a
