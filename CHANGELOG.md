@@ -808,8 +808,9 @@ testnet, the first transfer and the spends (#524, #527); the App Kit
 bridge (#521); BNB Smart Chain testnet and Arbitrum Sepolia (#532) and
 the first run on each (#537, #538); seven x402 payments (#533); the
 redeploy of 2026-12-22 (#555) and the moves onto it (#556); the redeploy
-of 2026-12-24 (#600). The moves of 2026-12-18 (#501) and the publication
-of `0.1.0-pre.4` (#506) are of the release before.
+of 2026-12-24 (#600) and the moves onto it (#612). The moves of
+2026-12-18 (#501) and the publication of `0.1.0-pre.4` (#506) are of the
+release before.
 
 **Audits and docs.** The record of the seventh audit (#503) and the notes
 of `0.1.0-pre.4` (#504); the record of the eighth (#595), its re-review
