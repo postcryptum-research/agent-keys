@@ -14,19 +14,89 @@ reach it and a release claims nothing about it. Its dated list is in
 
 ## Unreleased
 
-Since `v0.1.0-pre.4`. This section holds the fixes of findings and what
+Since `v0.1.0-pre.5`. This section holds the fixes of findings and what
 changes the behaviour of the tagged release; the rest is gathered when the
 next release is prepared, from
-`git log --merges --first-parent v0.1.0-pre.4..master`.
+`git log --merges --first-parent v0.1.0-pre.5..master`.
+
+## 0.1.0-pre.5, DATE-TO-FILL
+
+Tag `v0.1.0-pre.5`. Notes: [`docs/releases/v0.1.0-pre.5.md`](docs/releases/v0.1.0-pre.5.md).
+Audit: [`audits/audit8`](audits/audit8/README.md).
+
+### For a user, in short
+
+- **A mandate can no longer say "pay anyone".** A token, and an ERC-6909
+  id, says who it may be paid to: a list, or `"none"`. The policy, the
+  command line and the phone's review refuse an open one. A mandate
+  installed open before keeps working until it is rotated; `permission
+  show` names it `OPEN`, and `permission rotate --add-payee` or
+  `permission review --close-payees` closes it.
+- **A mandate holds a ceiling on the price per gas and names its
+  paymasters.** The policy refuses an operation that offers more, or that
+  goes through a paymaster the mandate does not name, and charges a token
+  paymaster's bill to that token's limits. The allowance a paymaster
+  takes its bill through comes and goes with the mandate.
+- **On a rotation the phone says what the new mandate loosens.** The
+  review compares it with the phone's own record of the mandate that
+  ends: each term that lets the agent do more is bold and asks a second
+  confirmation. An app updated from an earlier version has no records
+  yet, and says so at the first rotation of each mandate.
+- **A recovery key can wait.** With `recoveryDelay` it takes the account
+  over only after a start that is seen on chain and a delay of one day to
+  thirty, or from ten minutes on a test network. `agent-signer health`
+  reads the chain, opens no key, and exits with 2 when a started
+  recovery, a key, a mandate or an allowance needs the owner. The delayed
+  validator is on the five test networks since 2026-12-24.
+- **Five test networks, and new instances on each.** BNB Smart Chain
+  testnet and Arbitrum Sepolia join Base Sepolia, Sepolia and Arc
+  testnet. The policy is four contracts now, deployed anew on 2026-12-22
+  and again on 2026-12-24 with the audit's contract fixes, beside new
+  modules for the keys. A permission on an earlier instance keeps
+  working, held to its mandate, until its owner rotates it; the rotation
+  carries what was spent, and the new mandate has to say who each token
+  is paid to. The phone signs for the instances of 2026-12-24 from the
+  owner app 0.4.25.
+- **Circle's Gateway and USYC under a mandate.** A `gateway` venue names
+  the routes the agent may transfer along, and `gateway deposit`,
+  `transfer`, `mint`, `balance` and `status` run them; USYC is bought and
+  sold at its Teller on Arc testnet by rules. An example adapter bridges
+  USDC through Circle's App Kit.
+- **x402 payments are chosen and reported more carefully.** `x402 fetch`
+  and `pay_x402` pay the cheapest option within the caller's cap and the
+  mandate's, or the one named; send a method and a JSON body; follow no
+  redirect with the payment; send the server's `extensions` back; and
+  count an authorization's end from the later of the chain's clock and
+  the machine's.
+- **What a bundler says of an operation is held against the chain.** An
+  inclusion is read from the chain's own node, a refusal is checked
+  there, and an operation that went out and was not seen included is said
+  to be possibly included, with the `--nonce` a retry passes, which
+  `order call` now takes too: a call is made once at most.
+- **The MCP server comes as a bundle for Claude on macOS,** for Macs with
+  Apple silicon, with an attestation of its build and its checksum on the
+  release's entry. The owner app's release id is
+  `io.postcryptum.agentkeys.owner`, and the command line pins its signing
+  certificate.
+- **The eighth internal audit: seventeen findings, all fixed and
+  re-read:** 1 High, 7 Medium and 9 Low in the report. The High is in
+  what the phone showed of a rotation, not in what the chain enforces; by
+  the audit's record, nothing in the range lets a bundler, a venue or the
+  agent take funds past the mandate's budget on chain. An automated
+  reading made after it raised eight items more, none in a contract, all
+  fixed (#596, #597, #602 to #605).
 
 ### Security
 
-- `agent-signer`: `permission review --out --close-payees` closes an
-  ERC-6909 id's open payee list too (#605): to the addresses the id went
-  to, or to "none" where no transfer of its contract stays on the
-  allow-list. It closed a token's only, and wrote a proposal that
-  `permission rotate` refused. The review names such an id `OPEN`, and
-  `LEFT OPEN` in the one case it cannot close.
+Fixes of the seventeen findings of
+[`audits/audit8`](audits/audit8/README.md), AK8-01 to AK8-17 (#566): no
+Critical, 1 High, 7 Medium and 9 Low in the report, all in the tagged
+commit and re-read by the auditing side; of a Medium from a reading of
+the contracts (#561); of a Low from an external conformance check of the
+x402 client (C7); and of the items an automated reading of the clients'
+side raised after the audit (#602 to #605), each fix read by the auditing
+side before it merged.
+
 - `owner app`: on a rotation that drops a token's payee list, the row is
   bold and asks the second confirmation when `increaseAllowance` on the
   token stays on the allow-list, as it is when `approve` does: the policy
@@ -226,9 +296,143 @@ next release is prepared, from
   is refused before the repriced operation is signed (#604). The price
   went uncut there, and while fees stood above the ceiling the policy
   refused the operation the key had signed.
+- `agent-signer`: `permission review --out --close-payees` closes an
+  ERC-6909 id's open payee list too (#605): to the addresses the id went
+  to, or to "none" where no transfer of its contract stays on the
+  allow-list. It closed a token's only, and wrote a proposal that
+  `permission rotate` refused. The review names such an id `OPEN`, and
+  `LEFT OPEN` in the one case it cannot close.
 
 ### Changed
 
+- `contracts`, `agent-signer`, `owner app`: two more test networks, BNB
+  Smart Chain testnet (chain 97) and Arbitrum Sepolia (chain 421614),
+  five in all. The modules were deployed on both on 2026-12-19 from
+  `0a6ac8815240323b35ff1c6f38591715095eb7f0`, each at the address it has
+  on the other test networks, and `contracts/deployments/97.json` and
+  `421614.json` name them; `Deploy.s.sol` deploys to both. On BNB Smart
+  Chain testnet the swap decoder,
+  `0x1aa0562c7552e3B8b944f52C7F7ECa902C31416F`, is for PancakeSwap's
+  SmartRouter, and the account factory's staker is this project's,
+  `0x59BFDaFF5Ee421a89a03fc2Ffa8A227c47f54710`, as on Arc testnet; its
+  file names no CoW, 1inch, rules or Gateway decoder. On Arbitrum Sepolia
+  the swap decoder, `0xEE9f07eB167602C2538E5d47091d6fE7C4fcDb52`, is for
+  Uniswap's SwapRouter02, and Circle's Gateway has its decoder there. The
+  CLI names both chains, and names the coin, tBNB on chain 97, where an
+  account holds nothing to pay with. The owner app knows both chains'
+  modules and venues (core 0.3.20, apps 0.4.18), shows native amounts on
+  chain 97 in tBNB, and from core 0.3.21 and apps 0.4.19 shows WBNB and
+  BUSD there by name and names the swap decoder there after PancakeSwap,
+  where it showed the two tokens by address in raw units and the decoder
+  as Uniswap's. The first run on each is in `docs/DAPPS.md` (#537, #538).
+- `contracts`: on the five test networks `AgentPolicy` was deployed anew
+  on 2026-12-22 from `fd7833891db5a21163feeb7060dca434ccfb4d82`, as four
+  contracts, each at one address on every chain: the policy
+  `0x7F6a41092352164d66F0be0D0a5Da7e8df56CD17`, its install code
+  `0x33Ea6608713c08197CD604008eFBF11f6399253E` (`policyInstall`), its
+  views `0xE0A2D6Dc64b9DEE5C4FE23e45Ff51ABd56c8c660` (`policyViews`) and
+  its records `0xBd9882aDC5dacF0c7B4B7aC1a19cE0fceD7dd008`
+  (`policyRecords`): the rules of #514 and the division of #251. Sepolia
+  got `GatewayIntentDecoder` with it. Every other contract is where it
+  was. The instance of 2026-12-18,
+  `0x1fCc37F0227046d939cccb04D7Fb89C1774603B4`, with its install code at
+  `0xdaf2F1FE1793A7c551F09dCe6b9731A99c90913b`, holds the permissions on
+  it to their mandates as before and is recorded as `agentPolicyV17`
+  (Base Sepolia), `agentPolicyV10` (Sepolia), `agentPolicyV5` (Arc
+  testnet) and `agentPolicyV1` (BNB Smart Chain testnet and Arbitrum
+  Sepolia): it lacks those rules. A rotation off it to a later instance
+  carries the spent amounts and what each total was charged, and the new
+  mandate has to say who each token is paid to (#555).
+- `contracts`: the current instances on the five test
+  networks are of 2026-12-24, deployed from
+  `e43ff74dccabb8be9e9c46a72bed673f30c915d6` with the eighth audit's
+  fixes in contract code, each at one address on every chain:
+  `AgentPolicy` `0x6C7D35414A2A3Fa1e7C3aa2AeB8f060bed52FF37` with its
+  records part at `0x931204F9968676DcBd6F458eBb31b24CCb4bE1F4` (AK8-11;
+  its install and view parts are where they were), `P256Validator`
+  `0xcF7EC314c43E801c358e6e9F23Af183740aDF26e`, `P256RecoveryValidator`
+  `0x44fA0e3F00Cca36cb81fB66bb5941528a44A49c4` and `P256Signer`
+  `0x45bEDc30Fa5096c71A989006aB96d3268974538F` (#577), and
+  `TimelockedP256RecoveryValidator`
+  `0x3c7DcC103baEeaeBC43b648dB0484f0aC7D88860`, on a network for the
+  first time, with a least delay of ten minutes, which each file records
+  as `timelockedP256RecoveryValidatorMinDelay` (#588). The policy of
+  2026-12-22 is recorded as `agentPolicyV18` (Base Sepolia),
+  `agentPolicyV11` (Sepolia), `agentPolicyV6` (Arc testnet) and
+  `agentPolicyV2` (BNB Smart Chain testnet and Arbitrum Sepolia), its
+  records part as `policyRecordsV1`, and the three replaced key modules
+  as `p256ValidatorV3`, `p256RecoveryValidatorV3` and `p256SignerV3`
+  (Base Sepolia), `p256ValidatorV2`, `p256RecoveryValidatorV2` and
+  `p256SignerV2` (Sepolia), and `p256ValidatorV1`,
+  `p256RecoveryValidatorV1` and `p256SignerV1` (the other three). An
+  account made before keeps the modules it has, and a permission its
+  policy, until the owner moves them; a rotation off the policy of
+  2026-12-22 carries the spent amounts and what each total was charged
+  (#600).
+- `owner app`, `owner-core`: the apps know the policy of 2026-12-22 on
+  the five test networks from core 0.3.24 and apps 0.4.22; an earlier
+  build refuses a mandate for it, as for any policy module it does not
+  know. The instance of 2026-12-18 stays a predecessor of a carry, so a
+  rotation off it is shown with its spent amounts carried.
+  Core 0.4.1 and the apps 0.4.25 know the instances of 2026-12-24: the
+  new policy with the policy of 2026-12-22 as a predecessor, the new key
+  modules with the replaced ones as superseded, and the delayed recovery
+  validator by its address; before, the review named it as the laptop
+  sent it, unverified.
+- `contracts`: `GatewayIntentDecoder`, a new venue decoder: a transfer at
+  Circle's Gateway under a mandate (#518). A burn intent passes only as
+  the account's own (the account its depositor and its signer, no
+  delegate), from this chain's Gateway wallet, along one of the mandate's
+  routes (the source token, the destination's domain, minter and token,
+  and a recipient, the account itself or one address), with a fee cap
+  within the route's. It is charged its amount and its fee cap to the
+  source token's limits when it is registered, with no reclaim, and the
+  account vouches for it for an hour at most (`MAX_LIFE`). A deposit
+  passes only as `deposit(token, value)` of a route's token, where the
+  mandate allows deposits, and is charged nothing; every other call of
+  the wallet is refused. A revoke or a pause stops an intent Circle has
+  not yet accepted, not one it has, and deposited funds are in Circle's
+  wallet, behind a transfer or a withdrawal of about seven days. The
+  decoder is at `0x2404898Ca32b6c05EB3F0f33cA6a034F69661099`, recorded as
+  `gatewayIntentDecoder`: on Base Sepolia and Arc testnet since
+  2026-12-19 (built from `3630cd648b3997e4dd52773f757c4cb44c30619f`), on
+  Arbitrum Sepolia, and on Sepolia since 2026-12-22. `Deploy.s.sol`
+  deploys it where Circle's wallet has code.
+- `agent-signer`: Gateway under a mandate (#522). A venue of the kind
+  `"gateway"` in the config has `maxLife`, `deposits` and `routes`; its
+  terms go to the decoder before anything is signed, `permission add` and
+  `permission rotate` pin them, and `permission show --check` reads them
+  back. Where deposits are allowed, the owner's install gives the wallet
+  an allowance of one budget of each route's token; the agent approves
+  nothing. New commands: `gateway deposit <amount>`; `gateway transfer
+  --to-domain <n> --amount <units>` (`--to`, `--token`, `--max-fee`,
+  `--vouch-for`, `--dry-run`), which registers the intent, signs it as
+  the account, asks Circle's API for the attestation and refuses one that
+  does not carry the registered intent byte for byte; `gateway mint`, the
+  agent's operation on the destination; `gateway balance` and `gateway
+  status`, which send nothing; and `order vouch --order <hex>`, the
+  account's signature for an order the policy holds registered and not
+  ended. A failure after the registration says that the amount is booked,
+  and whether Circle refused the transfer or its outcome is not known
+  (#603, under Security).
+- `owner app`: the review shows a Gateway venue's routes: the chain, the
+  recipient in bold where it is not the account, the fee cap, deposits
+  with the wallet's allowance, and in bold that Circle asks the account
+  once and that deposits come back by a transfer or a withdrawal of about
+  seven days. It refuses an unknown minter or domain and a fee cap above
+  the token's cap per operation (core 0.3.17), and knows the decoder on
+  Base Sepolia and Arc testnet from core 0.3.18 and apps 0.4.16.
+- `contracts`, `owner app`: USYC at its Teller on Arc testnet, as a venue
+  of rules. A `CallRulesDecoder` for the Teller,
+  `0x9fdF14c5B14173D74C08Af27AebFf39240dC105A`, is at
+  `0x98E846cf22F0Cbe3485C633e44f0A04d67CC1438` since 2026-12-19, recorded
+  as `callRulesUsycTeller` and built from
+  `8a55776138ee75169d5d2335f7ec1dec4dac60da`. Under its rules the agent's
+  `deposit` pays USDC it is charged for and receives to the account, its
+  `redeem` pays the account for the account's own shares, and nothing
+  else at the Teller passes. The owner's install gives the Teller its
+  allowance; the agent approves nothing. The owner app knows the decoder
+  from core 0.3.16 and apps 0.4.15. The recipe is in `docs/DAPPS.md`.
 - `owner app`, `agent-signer`: a direct ERC-20 `increaseAllowance` or
   EIP-2612 `permit` sent from the root key is named in the review, with the
   spender, the amount and a permit's holder, where it read as a call this
@@ -273,8 +477,8 @@ next release is prepared, from
   of period carries nothing, as before.
 - `owner app`: the review's "Totals continue" row says that a total
   continues also where the predecessor renewed its budgets by another
-  period, where each budget per period starts from zero (#487), from the
-  next build of the app.
+  period, where each budget per period starts from zero (#487), from core
+  0.3.16 and the apps 0.4.15.
 - `agent-signer`: `order call` takes `--nonce`, the EntryPoint nonce an
   earlier attempt printed, as `op send` and `op batch` do: a call at a
   venue of rules retried after a timeout, a CCTP burn say, is then the
@@ -431,6 +635,23 @@ next release is prepared, from
   the variable that set the ceiling. A blank `--max-wei` or `--max-payment`
   amount is refused when the server starts; before, it was read as a
   ceiling of 0.
+- The MCP server comes as a bundle: from this release on a release's
+  entry carries `agent-keys-<version>-darwin-arm64.mcpb`, one file that
+  Claude for macOS installs, for Macs with Apple silicon (#541, #549). It
+  holds a `distribution` build of `agent-signer` with the Secure Enclave
+  and YubiKey backends, asks for the agent config and the env file, and
+  takes the two ceilings as optional fields. Beside it go its Sigstore
+  build-provenance attestation (`<bundle>.sigstore.json`) and
+  `SHA256SUMS`, and the MCP Registry entry names the bundle with its
+  SHA-256; `docs/RELEASES.md`, "Checking a bundle", has the three
+  commands and what each proves. There is no Windows bundle yet, and
+  `cargo install` stays the way elsewhere. The binary inside says `0.1.0`
+  and its commit, the bundle the release's number. A `distribution`
+  build has no `--android-app-digest`: it accepts the released owner app
+  by its pinned certificate and nothing else.
+- The published crates (`hw-signer`, `agent-keys`, `agent-signer`) carry
+  their `LICENSE` and `NOTICE`; those published up to `0.1.0-pre.4` held
+  neither (#542). The licensing is unchanged.
 - `agent-signer`: `x402 fetch` and the MCP tool `pay_x402` pass over an
   option above its token's `maxPerOp` in the config, naming the cap,
   before anything is registered, and choose among the rest; with
@@ -486,6 +707,9 @@ next release is prepared, from
   started recovery, a root or recovery key that is not the expected one, a
   mandate that has ended or is not as the config says (#557). It opens no
   key, needs the RPC alone, and exits with 2 when something does.
+  `--owner-key` and `--recovery-key` give the fingerprints the keys on
+  chain are held to; without the first, the config's is taken where the
+  owner key is a phone's.
 - `owner app`: the review says when a recovery key could take the account
   over, "at once, with no delay" or a delay after a start, and refuses
   install data the validator would not take (core 0.3.25, apps 0.4.23).
@@ -505,6 +729,102 @@ next release is prepared, from
   `agent-signer` gives the hint, and prints the same section before the
   QR, compared with the mandate as the transaction that installed it
   carried it; `permission show` gives the installation's number.
+
+### By pull request
+
+**The fixes of the audit's findings.** The phone's review of a rotation:
+a dropped payee list beside `increaseAllowance` (#569, AK8-01); a mandate
+signed and never installed taken as the baseline, a change of the budget
+period, and the twenty-three-word form (#570, AK8-03, AK8-04, AK8-09); an
+installation the phone has no record of (#590, for #586); and a direct
+`increaseAllowance` or `permit` named in the review (#593, for #589). The
+allowances a removed mandate leaves: at every kind of venue (#571,
+AK8-02), to a paymaster whose install cannot be read (#578, AK8-07), and
+the first mandate's allowance to its token paymaster (#580, AK8-13). What
+the command line reports: `health` (#572, AK8-05), a bundler's word on an
+outcome and the proposed gas ceiling (#575, AK8-06, AK8-12). The
+contracts: a reclaimed x402 payment in the native face (#581, AK8-11),
+the point with x = 0 (#574, AK8-16, and #582 for #577 in the other key
+modules), and the recovery validator's least delay (#583 and #585,
+AK8-17, and #594 for #588). The release path: the registry's check of a
+bundle, the pinned actions and the packaging folder (#573, AK8-08,
+AK8-10, AK8-15, and #592 for #587), and the Android development actions
+(#576, AK8-14). A paymaster's allowance that follows the mandate (#563,
+for #561).
+
+**The items of the automated reading.** An example's reading of a
+bundler's answer (#598, for #596) and the notices the MCP bundle carries
+(#599, for #597), neither with an entry above: the first is in an
+example, and no bundle had been released. The clients' side: the policy a
+mandate is installed with asked for its ceiling and its paymasters, and
+the ceiling of the operation that creates the account (#606, for #602 and
+#604); what `gateway transfer` says after a failed request (#607, for
+#603); an id's open payee list in `permission review`, and one list of
+the transfer selectors (#608, for #605).
+
+**The policy and its contracts.** A token and an ERC-6909 id paid to a
+list or to nobody (#529, #531), the gas price ceiling and the named
+paymasters (#531), and the policy divided twice more, into its views and
+its records (#534, #535), all for #514 and #251. `GatewayIntentDecoder`
+(#518). `TimelockedP256RecoveryValidator` (#558). The deploy script for
+BNB Smart Chain testnet and Arbitrum Sepolia (#530), and its gas estimate
+with the policy's parts (#554). A Halmos run in CI (#553).
+
+**The command line.** `x402 fetch` and `pay_x402`: the cheapest option
+within the caps, a method and a body (#510), the server's `extensions`
+sent back (#564), and, inside #539, no redirect with the payment (#546),
+an option above the mandate's cap passed over by name (#547) and an
+offer beside an answer that is not a 402 never paid (#548). `permission
+rotate` carries the totals across a change of the budget period (#511,
+#512). `order call --nonce` (#517). Gateway's commands (#522). Fees never
+under the node's own price (#536). The recovery delay, `owner recover`
+and `health` (#558). An authorization's end from the later clock, and a
+config without `account` (#560). `mcp` reads its ceilings from the
+environment (#540, inside #539). A bundler that gives no answer may have
+taken the operation, and `gateway balance` (#551, inside #539). The
+Arc testnet staker in the deployments file (#507).
+
+**The phone.** No install without a payee list (#529, #531); the gas
+price ceiling, the paymasters and a zero native budget (#531, #552); a
+Gateway venue's routes (#522); the rotation compared with the mandate it
+replaces, in the core (#559) and in the apps, with the records they keep
+(#562); a paymaster's allowance (#563); the recovery delay (#558); BNB
+Smart Chain testnet's tokens and decoders by name (#536); and the release
+id `io.postcryptum.agentkeys.owner` (#539).
+
+**Packaging and releases.** The MCP bundle for macOS on Apple silicon,
+built and tested in CI (#541), and its release: built from the tag,
+attested, approved, then published with its checksums (#549); the
+published crates carry `LICENSE` and `NOTICE` (#542); all three inside
+#539.
+
+**Examples.** `examples/app-kit/`, an adapter for Circle's App Kit: the
+kit builds the calls of a USDC bridge and `agent-signer` sends them as
+the account's operation, under the owner's mandate (#517).
+
+**Deployments and their records.** USYC's rules decoder on Arc testnet
+(#516) and its runs (#520); Gateway's decoder on Base Sepolia and Arc
+testnet, the first transfer and the spends (#524, #527); the App Kit
+bridge (#521); BNB Smart Chain testnet and Arbitrum Sepolia (#532) and
+the first run on each (#537, #538); seven x402 payments (#533); the
+redeploy of 2026-12-22 (#555) and the moves onto it (#556); the redeploy
+of 2026-12-24 (#600). The moves of 2026-12-18 (#501) and the publication
+of `0.1.0-pre.4` (#506) are of the release before.
+
+**Audits and docs.** The record of the seventh audit (#503) and the notes
+of `0.1.0-pre.4` (#504); the record of the eighth (#595), its re-review
+kept whole (#567) and its deployment (#601); the soundness review of the
+policy (#515); hex values written out in the docs (#523).
+
+**Tests.** The hourly budget's tests across the top of the hour (#508,
+for #499), a hostile bundler's test (#513, for #509), the local chain's
+start (#526, for #525) and a decoder's constructor test (#528, for #519).
+
+**The experiment** (outside what a release claims): the checks over BNB
+Smart Chain's precompiles and their records (#543, #544, #545), the
+creation block found on a node that keeps little state (#550, inside
+#539), `health` of the experimental build (#565), and the manifesto's
+pages (#505, #609).
 
 ## 0.1.0-pre.4, 2026-12-18
 

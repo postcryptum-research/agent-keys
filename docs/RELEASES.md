@@ -233,6 +233,7 @@ section and keep the tagged commit, the numbers, the deployments and the audit.
 
 | Tag | Date (UTC) | Commit | Audit | Notes |
 |---|---|---|---|---|
+| `v0.1.0-pre.5` | DATE-TO-FILL | `TO-FILL-THE-TAGGED-COMMIT` | [`audit8`](../audits/audit8/README.md) | [`releases/v0.1.0-pre.5.md`](releases/v0.1.0-pre.5.md) |
 | `v0.1.0-pre.4` | 2026-12-18 | `ff24a564f5b25996fbef04adba812822a9a32578` | [`audit7`](../audits/audit7/README.md) | [`releases/v0.1.0-pre.4.md`](releases/v0.1.0-pre.4.md) |
 | `v0.1.0-pre.3` | 2026-12-11 | `0280438f740f317a59bc14714296afa39d99a11a` | [`audit6`](../audits/audit6/README.md) | [`releases/v0.1.0-pre.3.md`](releases/v0.1.0-pre.3.md) |
 | `v0.1.0-pre.2` | 2026-12-08 | `91e75dccc513be1adc3f065bcf211dfd9b944c40` | [`audit5`](../audits/audit5/README.md) | [`releases/v0.1.0-pre.2.md`](releases/v0.1.0-pre.2.md) |
