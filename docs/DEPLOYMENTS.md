@@ -74,10 +74,16 @@ instance of 2026-12-18: four first mandates, which end by themselves, and
 one each of `0x6bB73920bA44155C76ff9c11bA53c54968b1BF6B` and
 `0x1204128332071656eb2fc339200E5CeF42301Cda` on Base Sepolia
 ([`REDEPLOY.md`](REDEPLOY.md#moving-permissions-to-the-policy-of-2026-12-22)).
-**Since the redeploy of 2026-12-24 every test account is on instances it
-replaced,** until its owner moves it: the root to the current
-`P256Validator`, the recovery key to a current recovery validator, and each
-permission to the current `P256Signer` and `AgentPolicy`.
+**On 2026-12-24 and 2026-12-25 their owner moved seven accounts to the
+instances of 2026-12-24,** in thirty operations: each root to the current
+`P256Validator`, each recovery key to a current recovery validator, and
+thirteen mandates to the current `P256Signer` and `AgentPolicy`
+([`REDEPLOY.md`](REDEPLOY.md#moving-accounts-to-the-instances-of-2026-12-24)).
+The instance of 2026-12-22 holds no mandate of the test accounts since.
+The six mandates on the instance of 2026-12-18 stay there, and the two
+accounts named with them keep their roots on the earlier `P256Validator`
+[V `usedIds(account)` on every instance the deployments files name, read
+on 2026-12-25 at 07:54 UTC].
 
 **The current `AgentPolicy`** was deployed on 2026-12-24 on all five test
 networks from commit `e43ff74dccabb8be9e9c46a72bed673f30c915d6`, at
