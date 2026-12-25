@@ -830,7 +830,10 @@ and the phone still does. The rotation itself is refused there until the
 owner adds `--from-block` or `--leave-unread-allowances`: the ended
 mandate's venues and paymasters, whose allowances it takes back, are
 listed in that transaction alone (AK8-07 of the eighth audit, #566; #579;
-[`AGENT_CONFIG.md`](AGENT_CONFIG.md#the-gas-a-ceiling-on-its-price)).
+[`AGENT_CONFIG.md`](AGENT_CONFIG.md#the-gas-a-ceiling-on-its-price)). With
+`--from-block` the print finds the install where the rotation does, in the
+policy's logs, and compares (#611); on the owner's word alone it compares
+nothing here.
 
 An inner call to **another** target is an external call: the target, the
 value, and the decoded function where known (ERC-20 `transfer` and

@@ -1426,8 +1426,10 @@ impl Session {
     ///   carried it. Not rebuilt from `--old-config`: a config edited since
     ///   describes terms that never were. One that cannot be read leaves the
     ///   section uncompared here, with the reason; the phone reads its own
-    ///   records and nothing of these.
-    async fn beside_request(&self, op: &IEntryPoint::PackedUserOperation) -> Result<BesideRequest> {
+    ///   records and nothing of these. `from_block` is the command's
+    ///   `--from-block`: the install is looked for as the rotation's own
+    ///   reads look for it (#611).
+    async fn beside_request(&self, op: &IEntryPoint::PackedUserOperation, from_block: Option<u64>) -> Result<BesideRequest> {
         let calls = self.self_calls(&op.initCode, &op.callData);
         let Some((new, data)) = permission_installs(&calls).pop() else { return Ok(BesideRequest::default()) };
         let ended: Vec<PermissionId> = calls
@@ -1449,7 +1451,7 @@ impl Session {
         }
         for old in ended {
             let read = async {
-                let (policy, hash, block, _) = self.find_install(old, None).await?.with_context(|| format!("{old} is not installed"))?;
+                let (policy, hash, block, _) = self.find_install(old, from_block).await?.with_context(|| format!("{old} is not installed"))?;
                 let permission_data = self.installed_data(old, hash, block).await?;
                 let (_, epoch) = configs(policy, old).await?;
                 Ok::<_, anyhow::Error>(owner_core::review::MandateRecord {
@@ -3487,7 +3489,7 @@ impl Session {
         unread: Unread,
     ) -> Result<Included> {
         let call_data = self.rotate_calldata(old, old_cfg, carry, unread).await?;
-        self.send_raw(call_data, true, sponsored).await
+        self.send_raw_from(call_data, SignAs::Owner, sponsored, None, unread.from_block).await
     }
 
     /// The batch a rotation executes, for inspection (`--dry-run`).
@@ -4105,12 +4107,20 @@ impl Session {
         self.send_raw_at(call_data, SignAs::from_root(as_root), sponsored, None).await
     }
 
-    async fn send_raw_at(
+    async fn send_raw_at(&self, call_data: Bytes, sign_as: SignAs, sponsored: bool, pinned: Option<U256>) -> Result<Included> {
+        self.send_raw_from(call_data, sign_as, sponsored, pinned, None).await
+    }
+
+    /// [`Session::send_raw_at`] for an operation that ends a mandate, with
+    /// the command's `--from-block`: where the print of the review looks for
+    /// the install of the mandate it compares with (#611).
+    async fn send_raw_from(
         &self,
         call_data: Bytes,
         sign_as: SignAs,
         sponsored: bool,
         pinned: Option<U256>,
+        from_block: Option<u64>,
     ) -> Result<Included> {
         // Without a bundler we submit handleOps ourselves: check that we can
         // before the hardware signs anything.
@@ -4425,7 +4435,7 @@ impl Session {
             );
         }
         let mut user_op_hash = self.user_op_hash_checked(&ep, &op).await?;
-        let beside = if signer.needs_request() { self.beside_request(&op).await? } else { BesideRequest::default() };
+        let beside = if signer.needs_request() { self.beside_request(&op, from_block).await? } else { BesideRequest::default() };
         op.signature = frame(&self.sign_op(signer.as_ref(), &op, user_op_hash, sign_as, &beside)?, Some(user_op_hash))?;
         eprintln!(
             "path:           {}",

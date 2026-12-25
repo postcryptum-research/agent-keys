@@ -598,7 +598,10 @@ one's. So the rotation or the revoke is refused there, and nothing is sent
 [#566](https://github.com/postcryptum-research/agent-keys/issues/566)).
 Two options take it on. `--from-block <block>` finds the install in the
 policy's logs from that block, for an RPC that does not serve the chain's
-earlier state, as it does for `permission show --installed`. And
+earlier state, as it does for `permission show --installed`; the print of
+a rotation's review, before the QR, reads the mandate it replaces the same
+way (#611) `[V anvil_cli:
+a_rotation_is_compared_with_the_mandate_it_replaces]`. And
 `--leave-unread-allowances` is the owner's word to go on without the
 install: the allowances to the paymasters this config and `--old-config`
 name are taken back, and one to any other paymaster is left standing, to be

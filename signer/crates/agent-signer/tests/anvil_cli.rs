@@ -2578,6 +2578,27 @@ fn a_rotation_is_compared_with_the_mandate_it_replaces() {
     sim.join().unwrap();
     assert!(!said.contains(TITLE), "{said}");
     assert_eq!((recorded(), store.lock().unwrap().records.len()), (Some(0), 5));
+
+    // #611: a node that keeps no earlier state. The print looks for the install as the rotation does:
+    // with `--from-block`, in the policy's logs, and the section is here as on the phone; without it
+    // the rotation goes on the owner's word alone, and the print says why it compares nothing
+    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let earlier = asked.clone();
+    let recent = node_with(&chain, move |request| {
+        let old = request["method"] == "eth_call" && request["params"][1].as_str().is_some_and(|block| block.starts_with("0x"));
+        old.then(|| {
+            earlier.fetch_add(1, Ordering::SeqCst);
+            json!({"error": {"code": -32000, "message": "missing trie node"}})
+        })
+    });
+    let (here, phone_says, said) = rotate(Some(&recent), &wide_path, "0x77696465", &["--from-block", "0"]);
+    assert_eq!(asked.load(Ordering::SeqCst), 0, "with the flag no earlier state is asked for, by the print either: {said}");
+    assert_eq!(here, phone_says, "{said}");
+    assert!(here.iter().any(|l| l.contains("Nothing loosens")) && !said.contains("could not be read here"), "{said}");
+    let (_, phone_says, said) = rotate(Some(&recent), &wide_path, "0x77696465", &["--leave-unread-allowances"]);
+    assert!(asked.load(Ordering::SeqCst) > 0, "no earlier state was asked for: the case this checks");
+    assert!(said.contains("could not be read here, so it is not compared above") && said.contains("--from-block"), "{said}");
+    assert!(phone_says.iter().any(|l| l.contains("Nothing loosens")), "{phone_says:?}");
 }
 
 /// Design §2.1 and §9.4: enrollment on the (simulated) phone, the handover

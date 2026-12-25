@@ -38,6 +38,15 @@ next release is prepared, from
   `--leave-paymaster-allowances`, is still taken. The tokens sold at a
   venue still come from a config, since the install carries a venue's terms
   as a hash.
+- `agent-signer`: the review that `permission rotate` prints before the QR
+  reads the mandate it replaces with the command's `--from-block` (#611).
+  In `0.1.0-pre.5` the print looked for that mandate's install in the
+  chain's earlier state whatever the command was given, so on a node that
+  serves recent state only the section "Against the mandate it replaces"
+  was missing on the laptop, with a note that named the flag already
+  given, while the rotation itself read the install from the policy's
+  logs. Nothing on chain and nothing on the phone differed: the phone
+  compares with its own record.
 
 ## 0.1.0-pre.5, 2026-12-25
 
