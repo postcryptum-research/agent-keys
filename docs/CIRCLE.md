@@ -58,8 +58,9 @@ USYC there and the one for CCTP on Base Sepolia. A run of each that day:
 The instance current since 2026-12-24,
 `0x6C7D35414A2A3Fa1e7C3aa2AeB8f060bed52FF37`, has them since 2026-12-25 on
 Arc testnet, the payments mandate as permission `0x6172634f`, and since
-2026-12-24 on Base Sepolia. A run of each but CCTP, whose mandate arrived
-with its total used up:
+2026-12-24 on Base Sepolia. A run of each, CCTP's on 2026-12-25 under
+`0x61726350`, after the owner raised the total its mandate had arrived
+with used up:
 [`REDEPLOY.md`](REDEPLOY.md#moving-accounts-to-the-instances-of-2026-12-24).
 It is the first instance that returns a reclaimed x402 payment's native
 charge on Arc (AK8-11, [`DEPLOYMENTS.md`](DEPLOYMENTS.md)).

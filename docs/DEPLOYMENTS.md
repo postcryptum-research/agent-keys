@@ -114,7 +114,9 @@ at one address on all five:
   at `0x3c7DcC103baEeaeBC43b648dB0484f0aC7D88860`, on a network for the first
   time: a recovery key that takes the account over only after a delay the
   owner chose, counted from a start that is seen on chain (#557;
-  [`RESILIENCE.md`](RESILIENCE.md)).
+  [`RESILIENCE.md`](RESILIENCE.md)). A recovery ran through it on Arbitrum
+  Sepolia on 2026-12-25
+  ([`REDEPLOY.md`](REDEPLOY.md#moving-accounts-to-the-instances-of-2026-12-24)).
 
 `PolicyRecords` goes before the policy, because the policy's constructor
 takes each part's address and code hash and refuses a part without that
