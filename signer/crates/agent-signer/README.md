@@ -5,7 +5,7 @@ its on-chain actions with a key held in hardware, and its ERC-4337 smart account
 the owner's mandate, checked on chain in every operation.
 
 ```sh
-cargo install agent-signer --version 0.1.0-pre.5 --features tpm            # Linux, TPM 2.0 (needs libtss2-dev)
+cargo install agent-signer --version 0.1.0-pre.5 --features tpm            # Linux, TPM 2.0 (needs libtss2-dev and libclang-dev)
 cargo install agent-signer --version 0.1.0-pre.5 --features secure-enclave # macOS
 cargo install agent-signer --version 0.1.0-pre.5 --features windows-tpm    # Windows
 ```
