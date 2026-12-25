@@ -560,9 +560,17 @@ fn on_this_machine(url: &reqwest::Url) -> Option<String> {
 /// The tip is raised to the node's price less the base fee and the fee cap to
 /// the node's price, so that at this base fee the gas is paid at least at the
 /// node's price; an estimate above it stays as it is.
-fn at_node_price(gas_price: u128) -> Eip1559Estimator {
+///
+/// `blocks_paid`, where given, takes what the last blocks paid per gas by
+/// the same history, the base fee and alloy's tip (#615). Not where the
+/// tip is alloy's floor of 1 wei: no paid transaction was seen in those
+/// blocks, and nothing says what one would pay.
+fn at_node_price(gas_price: u128, blocks_paid: Option<std::sync::Arc<std::sync::OnceLock<u128>>>) -> Eip1559Estimator {
     Eip1559Estimator::new(move |base_fee, rewards| {
         let alloy = eip1559_default_estimator(base_fee, rewards);
+        if let Some(paid) = blocks_paid.as_ref().filter(|_| alloy.max_priority_fee_per_gas > 1) {
+            let _ = paid.set(base_fee.saturating_add(alloy.max_priority_fee_per_gas));
+        }
         Eip1559Estimation {
             max_fee_per_gas: alloy.max_fee_per_gas.max(gas_price),
             // no tip to add where the base fee alone reaches the node's price
@@ -573,9 +581,24 @@ fn at_node_price(gas_price: u128) -> Eip1559Estimator {
 
 /// The fees of an operation, and the node's figure a bundler's are bounded
 /// by: as the CLI's own transactions are priced (`at_node_price`).
-async fn node_fees(provider: &DynProvider) -> Result<Eip1559Estimation> {
+///
+/// With them, a line to say where the node names more than twice what the
+/// last blocks paid (#615). An operation offers no less than the node's
+/// price, and the mandate's native budget is charged at the price offered:
+/// on such a node a budget that the chain's own prices leave room in can
+/// refuse an operation. A note and no refusal: on a busy chain the two
+/// differ for good reasons.
+async fn node_fees(provider: &DynProvider) -> Result<(Eip1559Estimation, Option<String>)> {
     let gas_price = provider.get_gas_price().await.context("reading the node's gas price (eth_gasPrice)")?;
-    Ok(provider.estimate_eip1559_fees_with(at_node_price(gas_price)).await?)
+    let blocks_paid = std::sync::Arc::new(std::sync::OnceLock::new());
+    let fees = provider.estimate_eip1559_fees_with(at_node_price(gas_price, Some(blocks_paid.clone()))).await?;
+    let note = blocks_paid.get().filter(|paid| paid.checked_mul(2).is_some_and(|twice| gas_price > twice)).map(|paid| {
+        format!(
+            "gas prices:     the node names {gas_price} wei per gas (eth_gasPrice), more than twice the {paid} wei the last blocks \
+             paid; no less than the node's price is offered"
+        )
+    });
+    Ok((fees, note))
 }
 
 /// alloy's gas filler with the fees of `at_node_price`, for every
@@ -595,7 +618,7 @@ impl TxFiller<Ethereum> for NodePricedGas {
 
     async fn prepare<P: Provider<Ethereum>>(&self, provider: &P, tx: &TransactionRequest) -> TransportResult<GasFillable> {
         let mut gas = GasFiller::default();
-        gas.estimator = at_node_price(provider.get_gas_price().await?);
+        gas.estimator = at_node_price(provider.get_gas_price().await?, None);
         TxFiller::<Ethereum>::prepare(&gas, provider, tx).await
     }
 
@@ -878,7 +901,7 @@ impl Session {
             (true, None) => {
                 // as the agent's operations are priced, never under the node's own price: on a
                 // chain without a base fee or tips alloy's estimate alone is 1 wei (AK8-12)
-                let now = node_fees(&provider).await?.max_fee_per_gas;
+                let now = node_fees(&provider).await?.0.max_fee_per_gas;
                 let proposed = propose_gas_ceiling(now, cfg.bundler_fee_floor()?);
                 // an account created with its first mandate has its address from that mandate:
                 // a figure read from the chain would move it from one command to the next
@@ -3872,6 +3895,76 @@ impl Session {
         answer(view.paymaster(self.account, id32, pm).call().await)
     }
 
+    /// Refuses, with the figures, an operation of the agent's that the
+    /// mandate's native budget or its native total does not cover (#615).
+    ///
+    /// The policy charges an operation whose gas the account pays the most
+    /// that gas can cost at the price it offers, and the value its calls
+    /// send (`AgentPolicy._maxGasCost`), and refuses one past either limit
+    /// in validation, where the refusal names no limit: on a node that
+    /// names a high price the owner was left to work out that it was the
+    /// gas and not the call. Counted here is the least the policy charges
+    /// (it adds what a native face's token moved), against the counts as
+    /// the chain shows them now, which only grow within a period. So what
+    /// is refused here the policy refuses, and the policy's check stays
+    /// what decides.
+    ///
+    /// `period` is the budget period the operation names: under one the
+    /// policy's count is of the period last charged, and an operation that
+    /// names a later one starts from nothing.
+    async fn native_budget_covers(&self, op: &IEntryPoint::PackedUserOperation, period: Option<u64>) -> Result<()> {
+        let (verification, call) = crate::bundler::split_gas(op.accountGasLimits);
+        let (_, max_fee) = crate::bundler::split_gas(op.gasFees);
+        let gas = U256::from(verification)
+            .checked_add(U256::from(call))
+            .and_then(|gas| gas.checked_add(op.preVerificationGas))
+            .context("the operation's gas limits do not add up")?;
+        let cost = gas.checked_mul(U256::from(max_fee)).context("the operation's largest gas cost is past 2^256")?;
+        let sent = kernel::decode_execute(&op.callData)
+            .unwrap_or_default()
+            .iter()
+            .try_fold(U256::ZERO, |sum, call| sum.checked_add(call.1))
+            .context("the value the operation's calls send is past 2^256")?;
+        let charged = cost.checked_add(sent).context("what the operation is charged is past 2^256")?;
+        let policy = self.mandates_policy().await?;
+        let id32 = B256::right_padding_from(self.cfg.permission_id()?.as_slice());
+        // configs(account, id): validUntil, epoch, maxValuePerOp, budget, spent[, validAfter]
+        let raw = self.provider.call(self.configs_request(policy, id32)).await?;
+        let word = |i: usize| raw.chunks_exact(32).nth(i).map(U256::from_be_slice).unwrap_or_default();
+        let (budget, counted) = (word(3), word(4));
+        let spent = match period {
+            Some(named) => {
+                // the policy's marker is the period last charged, plus one
+                let seen = answer(crate::abi::IAgentPolicyTrading::new(policy, self.provider.clone()).period(self.account, id32).call().await)?
+                    .map(|p| u64::try_from(p.seen).context("a period marker past 64 bits"))
+                    .transpose()?;
+                if seen == named.checked_add(1) { counted } else { U256::ZERO }
+            }
+            None => counted,
+        };
+        let left = budget.saturating_sub(spent);
+        // a policy from before totals answers nothing, and a total of 0 is none
+        let total = answer(crate::abi::IAgentPolicyTotals::new(policy, self.provider.clone()).total(self.account, id32).call().await)?
+            .filter(|t| t.limit != 0)
+            .map(|t| (U256::from(t.limit), U256::from(t.limit).saturating_sub(U256::from(t.spent))));
+        let past_total = total.is_some_and(|(_, left)| charged > left);
+        if charged <= left && !past_total {
+            return Ok(());
+        }
+        let which = if charged > left { "native budget" } else { "native total" };
+        let sends = if sent.is_zero() { String::new() } else { format!(", and its calls send {sent} wei") };
+        let in_period = if period.is_some() { " in this budget period" } else { "" };
+        let of_total = total.map(|(total, left)| format!("; the native total has {left} wei left of {total}")).unwrap_or_default();
+        bail!(
+            "the mandate's {which} does not cover this operation, and nothing is signed. Its gas can cost {cost} wei, {gas} gas at the \
+             {max_fee} wei per gas it offers{sends}. The native budget has {left} wei left of {budget}{in_period}{of_total}. The \
+             policy charges an operation whose gas the account pays the most that gas can cost, and refuses one past the budget or \
+             the total in validation, where the refusal names no limit. The price offered is the node's or the bundler's, at most \
+             the mandate's maxFeePerGas: a node that names a lower price, a paymaster the mandate names, or a larger budget (the \
+             owner's `permission rotate`) lets it through"
+        );
+    }
+
     /// The gas price ceiling of the mandate installed under the config's
     /// permission (#514), on the word of the policy that holds the mandate
     /// (#602); `None` where that policy predates it or the mandate names none.
@@ -4244,7 +4337,7 @@ impl Session {
             Some(b) => b.gas_price().await,
             None => None,
         };
-        let fees = node_fees(&self.provider).await?;
+        let (fees, node_names_more) = node_fees(&self.provider).await?;
         let node_max_fee = fees.max_fee_per_gas;
         // Not under a paymaster, sponsored or paid in a token: there its
         // deposit pays, which the mandate's budget does not bound, so the
@@ -4269,7 +4362,13 @@ impl Session {
                     crate::bundler::bounded_fee("maxFeePerGas", p.max_fee_per_gas, node_max_fee, fee_floor)?,
                 )
             }
-            None => (fees.max_priority_fee_per_gas, fees.max_fee_per_gas),
+            None => {
+                // the node's price is what is offered here: said where it is far above the blocks' (#615)
+                if let Some(note) = &node_names_more {
+                    eprintln!("{note}");
+                }
+                (fees.max_priority_fee_per_gas, fees.max_fee_per_gas)
+            }
         };
         // The agent's operation offers at most its mandate's ceiling (#514), which the policy
         // holds it to: a price above it is cut to it, the priority with it. The operation that
@@ -4433,6 +4532,12 @@ impl Session {
                 "bundler est.:   preVerification {}, verification {} (+20% margin), call {}",
                 est.pre_verification_gas, est.verification_gas_limit, est.call_gas_limit
             );
+        }
+        // The reason, before the agent's key signs what the policy would refuse without one (#615).
+        // An account not yet created has nothing spent and no count to read: its first operation
+        // is the policy's to judge
+        if deployed && sign_as == SignAs::Agent && op.paymasterAndData.is_empty() {
+            self.native_budget_covers(&op, period).await?;
         }
         let mut user_op_hash = self.user_op_hash_checked(&ep, &op).await?;
         let beside = if signer.needs_request() { self.beside_request(&op, from_block).await? } else { BesideRequest::default() };
