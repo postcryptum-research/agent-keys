@@ -47,7 +47,8 @@ Audit: [`audits/audit8`](audits/audit8/README.md).
   thirty, or from ten minutes on a test network. `agent-signer health`
   reads the chain, opens no key, and exits with 2 when a started
   recovery, a key, a mandate or an allowance needs the owner. The delayed
-  validator is on the five test networks since 2026-12-24.
+  validator is on the five test networks since 2026-12-24, and a recovery
+  ran through it on Arbitrum Sepolia on 2026-12-25 (#617).
 - **Five test networks, and new instances on each.** BNB Smart Chain
   testnet and Arbitrum Sepolia join Base Sepolia, Sepolia and Arc
   testnet. The policy is four contracts now, deployed anew on 2026-12-22
@@ -808,7 +809,9 @@ testnet, the first transfer and the spends (#524, #527); the App Kit
 bridge (#521); BNB Smart Chain testnet and Arbitrum Sepolia (#532) and
 the first run on each (#537, #538); seven x402 payments (#533); the
 redeploy of 2026-12-22 (#555) and the moves onto it (#556); the redeploy
-of 2026-12-24 (#600) and the moves onto it (#612). The moves of
+of 2026-12-24 (#600) and the moves onto it (#612, #613, #614), with a
+CCTP transfer and a recovery through the delayed validator on Arbitrum
+Sepolia after them (#617). The moves of
 2026-12-18 (#501) and the publication of `0.1.0-pre.4` (#506) are of the
 release before.
 
