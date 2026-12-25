@@ -190,8 +190,69 @@ impl Drop for Chain {
     }
 }
 
+/// A port no test of this process was given before. Binding port 0 gets a
+/// free ephemeral port from the kernel, but the port is free again the moment
+/// the listener is dropped, and two tests asking at about the same time have
+/// been given the same one (master `3be03162625119c7376c30673d71c35390378c9f`,
+/// 2026-12-25: one test's anvil answered the other's calls, "nonce too low"
+/// in one, a refused connection in the other once the first had ended). The
+/// set keeps every port handed out here, so no two tests of one run share
+/// one. A listener the set does not know of can still hold a port (a test's
+/// stand-in server, the CLI under test, another process): `start_from` looks
+/// before it starts anvil and draws again where the port answers.
 fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+    static GIVEN: std::sync::Mutex<std::collections::BTreeSet<u16>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
+    let me = std::thread::current().id();
+    {
+        let mut next = NEXT_PORT.lock().unwrap();
+        if let Some(i) = next.iter().position(|(thread, _)| *thread == me) {
+            return next.remove(i).1;
+        }
+    }
+    let mut given = GIVEN.lock().unwrap();
+    loop {
+        let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        if given.insert(port) {
+            return port;
+        }
+    }
+}
+
+/// The ports the tests are given do not repeat within a process: a thousand
+/// draws, a thousand ports. (Without the set, the kernel's draws repeat well
+/// within a thousand.)
+#[test]
+fn a_test_port_is_given_once() {
+    let ports: std::collections::BTreeSet<u16> = (0..1000).map(|_| free_port()).collect();
+    assert_eq!(ports.len(), 1000, "a port was given twice");
+}
+
+/// The port `free_port` gives next, per thread: a test's way of putting a
+/// port of its choosing in front of the harness.
+static NEXT_PORT: std::sync::Mutex<Vec<(std::thread::ThreadId, u16)>> = std::sync::Mutex::new(Vec::new());
+
+fn next_port_for_this_thread(port: u16) {
+    NEXT_PORT.lock().unwrap().push((std::thread::current().id(), port));
+}
+
+/// A port a listener holds is not this test's chain: the harness looks before
+/// it starts anvil and draws again. The listener here accepts and closes, as a
+/// test's stand-in server does, and is kept for the whole test. (House rule 2:
+/// without the look, anvil cannot bind the port, the listener answers in its
+/// place, and `install` fails on it.)
+#[test]
+fn a_port_a_listener_holds_is_drawn_again() {
+    let held = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = held.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for s in held.incoming() {
+            drop(s);
+        }
+    });
+    next_port_for_this_thread(port);
+    let Some(chain) = Chain::start("held-port") else { return };
+    assert_ne!(chain.url, format!("http://127.0.0.1:{port}"), "the held port was taken for the chain's");
+    assert_eq!(chain.rpc("eth_chainId", json!([])), json!("0x7a69"));
 }
 
 /// A plain blocking JSON-RPC call over HTTP/1.1 (no async runtime needed).
@@ -299,7 +360,14 @@ impl Chain {
 
     /// The same, with the anvil binary named: a stand-in in the test of #525.
     fn start_from(bin: &str, test: &str, more: &[&str]) -> Option<Chain> {
-        let port = free_port();
+        // a port that answers before this test's anvil exists is another listener's (a test's
+        // stand-in server, the CLI under test, another process): draw again
+        let port = loop {
+            let port = free_port();
+            if TcpStream::connect(format!("127.0.0.1:{port}")).is_err() {
+                break port;
+            }
+        };
         let code: Value = serde_json::from_str(
             &std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/chain-code.json")).unwrap(),
         )
@@ -325,6 +393,11 @@ impl Chain {
                 .ok()?;
             loop {
                 if TcpStream::connect(format!("127.0.0.1:{port}")).is_ok() {
+                    // the port answers; an anvil that has ended by now could not have bound it,
+                    // and another listener answers in its place (one that appeared after the look)
+                    if let Ok(Some(status)) = child.try_wait() {
+                        panic!("anvil did not start: port {port} answers, but anvil ended with {status}; another listener holds the port");
+                    }
                     anvil = Some(child);
                     break 'sets;
                 }
