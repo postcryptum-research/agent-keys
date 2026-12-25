@@ -833,7 +833,7 @@ Audit: [`audits/audit7`](audits/audit7/README.md).
 
 ### Known after the release
 
-Fixed after this tag, under "Unreleased".
+Fixed in `0.1.0-pre.5`.
 
 - **2026-12-22: a Low in `x402 fetch`, not fixed in this tag (an external
   conformance check of the x402 client, C7).** The paid request, the one
@@ -841,6 +841,76 @@ Fixed after this tag, under "Unreleased".
   which receives the signed payment and could present or settle it itself,
   though only to the seller and for the amount signed; the command prints
   that server's answer. The MCP tool `pay_x402` follows no redirect.
+- **2026-12-23: a finding in the allowances a removed mandate leaves behind,
+  in part in this tag (AK8-02 of [`audits/audit8`](audits/audit8/README.md),
+  #566, Medium, held at High by its re-read; fixed in #571).** The kind of
+  venue the audit showed it with, Circle's Gateway, came after this tag. The
+  list it comes from is in it: `permission revoke` and `permission rotate`
+  look for the removed mandate's venues under the decoders of the configs at
+  hand and under four that the deployments file names, and not under a
+  decoder of rules (the file's `callRules…` keys) or an earlier instance's
+  (`cowSwapDecoderV1`). So with a config that no longer names such a venue,
+  and no `--old-config`, the venue's spender keeps its allowance, one budget
+  of each token sold there, after the mandate is gone, and a rotation goes
+  through where it should ask for the old config. This is read from the
+  tag's lines and was not run on it; the tag's own comment on the function
+  says that a venue under another decoder is not found.
+- **2026-12-23: a Medium in what `agent-signer` takes from a bundler, not
+  fixed in this tag (AK8-06 of [`audits/audit8`](audits/audit8/README.md),
+  #566; fixed in #575).** What a bundler says of an operation is taken as
+  fact. Its error to `eth_sendUserOperation` ends the command as not made,
+  so a bundler that delivered the operation and answered with an error has
+  the next attempt run the call again under a fresh nonce; and its report of
+  an inclusion is printed with no look at the chain, so an operation never
+  delivered prints as included. Losses stay within the mandate and need a
+  retry or a dependent next step. It bears on a config that names a bundler:
+  an operation sent by `handleOps` from the gas wallet asks none.
+- **2026-12-23: a Medium in the comparison of an installed mandate with its
+  config, in part in this tag (AK8-05 of
+  [`audits/audit8`](audits/audit8/README.md), #566; fixed in #572).**
+  `health`, which the finding names, came after this tag. `permission show
+  --check` and the MCP tool `mandate_show` are in it and make the same
+  comparison, with no `DIFF` and exit code 0 for a permission with no
+  policy, under which the account checks the agent's signature and nothing
+  else; for a policy whose entry tells the account to pass over it; and for
+  a signer or a policy module the deployments file does not name. Such a
+  permission has to have been installed, with the owner's signature, by
+  something other than this CLI. The command reports to the owner and moves
+  nothing.
+- **2026-12-23: a Low in the policy's reclaim of an x402 payment, not fixed
+  in this tag (AK8-11 of [`audits/audit8`](audits/audit8/README.md), #566;
+  fixed in #581).** Where a mandate's token is the native token's ERC-20
+  face, as USDC is on Arc testnet, registering an x402 payment charges the
+  token's limits and, in native units, the native budget and its total; a
+  reclaim after the payment's end gives back the token's part alone. An
+  agent that registers payments and reclaims them, paying nobody, uses the
+  native budget and the native total up, and its own later operations are
+  refused. No value leaves the account past the owner's limits. The instance
+  of `AgentPolicy` this tag's notes name,
+  `0x1fCc37F0227046d939cccb04D7Fb89C1774603B4`, is without the fix; the
+  instance of 2026-12-24, `0x6C7D35414A2A3Fa1e7C3aa2AeB8f060bed52FF37`, has
+  it.
+- **2026-12-23: a Low in the Android owner app, not fixed in this tag
+  (AK8-14 of [`audits/audit8`](audits/audit8/README.md), #566; fixed in
+  #576).** "Delete test-chain enrollments (anvil 31337)" is on the screen of
+  every build and deletes every enrollment of chain 31337 with its key in
+  one tap, without the two questions and the fingerprint the ordinary
+  deletion asks. It needs an unlocked phone and an enrollment of the test
+  chain, which only a development build makes. This tag refuses to make a
+  release build of the app: its id was not decided yet.
+- **2026-12-24: a Low in the key modules, a limit this tag's source states
+  (#577, which is AK8-16 of [`audits/audit8`](audits/audit8/README.md) in
+  the two modules deployed then; fixed in #582).** `P256Validator`, and
+  `P256RecoveryValidator` with it, and `P256Signer` install the curve's
+  point with x = 0, which is then read as no key and verifies nothing. It
+  takes a provisioning tool that is broken or hostile: a key made in a chip
+  is such a point with a chance of about 2^-255. The instances this tag's
+  deployments files name, `0x9b6f7A83e10F3360af6B34F672c0AC5295f72d63`,
+  `0xb7a06e6c7B5cC9852578EF89f38d161C31218047` and
+  `0xd88d25Ca3e042A28893781935756ee90Bc2d2769`, install such a key; those of
+  2026-12-24, `0xcF7EC314c43E801c358e6e9F23Af183740aDF26e`,
+  `0x44fA0e3F00Cca36cb81fB66bb5941528a44A49c4` and
+  `0x45bEDc30Fa5096c71A989006aB96d3268974538F`, refuse it.
 
 ### For a user, in short
 
@@ -1198,8 +1268,7 @@ Audit: [`audits/audit6`](audits/audit6/README.md).
 
 ### Known after the release
 
-The first is fixed in `0.1.0-pre.4`, the second after it, under
-"Unreleased".
+The first is fixed in `0.1.0-pre.4`, the others in `0.1.0-pre.5`.
 
 - **2026-12-18: a finding in the rule that bounds what a mandate may name,
   not fixed in this tag (the third finding of
@@ -1219,6 +1288,18 @@ The first is fixed in `0.1.0-pre.4`, the second after it, under
   which receives the signed payment and could present or settle it itself,
   though only to the seller and for the amount signed; the command prints
   that server's answer. The MCP tool `pay_x402` follows no redirect.
+- **2026-12-23: six findings of the eighth internal audit that this tag has
+  too ([`audits/audit8`](audits/audit8/README.md), #566).** They are set out
+  under `0.1.0-pre.4` above and hold here as there, but where said: the
+  venues a removal looks for (AK8-02, in part); a bundler's word on an
+  operation's outcome (AK8-06, Medium); no `DIFF` in `permission show` for a
+  permission the account holds to no policy (AK8-05, in part; this tag has
+  no `--check`, so no exit code goes by it); a reclaimed x402 payment in the
+  native face (AK8-11, Low; the native budget alone, as this tag has no
+  total over a mandate's life, and the instance of `AgentPolicy` its
+  deployments files name is `0xA093527dD217A4BA397D611F3c3F161358fEEC9c`);
+  the Android app's deletion of the test chain's enrollments in one tap
+  (AK8-14, Low); and a key whose x is 0 (#577, Low).
 
 ### For a user, in short
 
@@ -1321,7 +1402,7 @@ Audit: [`audits/audit5`](audits/audit5/README.md).
 ### Known after the release
 
 The first two are fixed in `0.1.0-pre.3`, the third in `0.1.0-pre.4`, the
-fourth after it, under "Unreleased".
+others in `0.1.0-pre.5`.
 
 - **2026-12-10: the tag's lock files pin `serde_json` 1.0.154, for which
   advisories were published on 2026-12-06 (#402).** A JSON text built for
@@ -1359,6 +1440,18 @@ fourth after it, under "Unreleased".
   which receives the signed payment and could present or settle it itself,
   though only to the seller and for the amount signed; the command prints
   that server's answer. The MCP tool `pay_x402` follows no redirect.
+- **2026-12-23: six findings of the eighth internal audit that this tag has
+  too ([`audits/audit8`](audits/audit8/README.md), #566).** They are set out
+  under `0.1.0-pre.4` above and hold here as there, but where said: the
+  venues a removal looks for (AK8-02, in part); a bundler's word on an
+  operation's outcome (AK8-06, Medium); no `DIFF` in `permission show` for a
+  permission the account holds to no policy (AK8-05, in part; this tag has
+  no `--check`, so no exit code goes by it); a reclaimed x402 payment in the
+  native face (AK8-11, Low; the native budget alone, as this tag has no
+  total over a mandate's life, and the instance of `AgentPolicy` its
+  deployments files name is `0xA093527dD217A4BA397D611F3c3F161358fEEC9c`);
+  the Android app's deletion of the test chain's enrollments in one tap
+  (AK8-14, Low); and a key whose x is 0 (#577, Low).
 
 ### For a user, in short
 
