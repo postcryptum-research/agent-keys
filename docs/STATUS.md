@@ -153,9 +153,13 @@ tx [`0x785332105fd8085d50e542ff9f677eba964399bbc0d71333ddd71fed03e669bb`](https:
   x = 0 at install (#577). `TimelockedP256RecoveryValidator`, the recovery
   key behind a delay, is on a network for the first time, at
   `0x3c7DcC103baEeaeBC43b648dB0484f0aC7D88860` (#557). The owner app 0.4.25
-  (core 0.4.1) knows them. The test accounts stay on the instances these
-  replaced until their owner moves them
-  ([`docs/DEPLOYMENTS.md`](DEPLOYMENTS.md)).
+  (core 0.4.1) knows them. On 2026-12-24 and 2026-12-25 the owner of the
+  test accounts moved seven of them to these instances in thirty
+  operations, nineteen signed on the phone, and the agent has since run
+  under the moved mandates: among others an x402 payment, Gateway
+  transfers both ways between Arc testnet and Base Sepolia, USYC, and
+  swaps on Sepolia and Arbitrum Sepolia
+  ([`docs/REDEPLOY.md`](REDEPLOY.md#moving-accounts-to-the-instances-of-2026-12-24)).
 - Safes — `AgentPolicy` v3 lets the agent drive a Safe its account owns
   (Olas / Jinn service Safes) and still judges the Safe transaction's
   *inner* call, or every leg of a MultiSend batch, against the mandate
