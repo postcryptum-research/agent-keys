@@ -180,7 +180,13 @@ the code then drawn outside the CLI with the address replaced
 2026-12-24") `[V]`. The option writes the same code in the CLI, and the
 local-chain suite runs its session with a simulated phone that reaches the
 listener at another address than the code's `[V anvil_cli:
-phone_is_enrolled_then_takes_over_root]`. Not run: the option with a
-phone; a phone with no private address on any of its interfaces, which
-has none to name; an Android version whose debugging service links the
-port at fewer addresses than the one seen `[I]`.
+phone_is_enrolled_then_takes_over_root]`. With the option, a health check
+went this way later that day: the CLI of master
+`3be03162625119c7376c30673d71c35390378c9f` drew the code itself, naming
+the phone's address, and the Android owner app 0.4.26 (core 0.4.2)
+answered with a signature over a fresh digest `[V the CLI's output]`.
+Not run: an operation signed through the option with a phone, the session
+being the one of the health check; a phone with no private address on any
+of its interfaces, which has none to name; an Android version whose
+debugging service links the port at fewer addresses than the one seen
+`[I]`.
