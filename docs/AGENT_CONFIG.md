@@ -511,6 +511,29 @@ the_operation_that_creates_the_account_offers_its_mandates_ceiling,
 a_mandate_on_an_earlier_policy_keeps_its_ceiling_and_its_paymasters;
 mobile/owner-core/tests/gas.rs]`.
 
+**What the native budget has to cover.** For an operation whose gas the
+account pays, the policy charges the native budget, and the native total
+where the mandate has one, the most that gas can cost: the operation's
+three gas limits together, at the price it offers, with the value its
+calls send. That is charged whatever the gas then costs, and an operation
+past either limit is refused in validation, where the refusal names no
+limit. So a budget has to hold, per period, as many times that figure as
+the agent is to make operations, at a price up to `maxFeePerGas`. The
+price offered is the chain's fee estimate and never under the node's own
+(`eth_gasPrice`), so a node that names more than the chain's blocks pay
+uses the budget up faster, or refuses an operation that the chain's own
+price would let through
+([#615](https://github.com/postcryptum-research/agent-keys/issues/615)).
+The CLI says both before the agent's key signs. Where the node names more
+than twice what the last blocks paid, it prints the two figures. And
+where the budget or the total has less left than the operation is
+charged, it signs nothing and gives the figures: the gas and the price,
+what the budget has left in this period, and what the total has left.
+The policy's check stays what decides; a node with a lower price, a
+paymaster the mandate names, or a larger budget by a rotation is the way
+on `[V anvil_cli:
+an_operation_the_native_budget_does_not_cover_is_refused_with_its_figures]`.
+
 **Paymasters.** A mandate names the paymasters it accepts in
 `policy.paymasters`, and an operation of the agent's through any other is
 refused by the policy; with none named, the account pays its own gas. It

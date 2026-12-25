@@ -11988,6 +11988,76 @@ mod totals_470 {
     }
 }
 
+/// #615: the mandate's native budget and its native total are charged the most an
+/// operation's gas can cost at the price it offers, and the policy's refusal names no limit.
+/// The CLI offers no less than the node's price, so on a node that names a high one a budget
+/// with room at the chain's own prices refuses. The CLI says so before the agent's key signs,
+/// with the figures, for the budget and for the total, and says where the node names more
+/// than twice what the last blocks paid. Through the chain's own node the same operation runs.
+#[test]
+fn an_operation_the_native_budget_does_not_cover_is_refused_with_its_figures() {
+    let chain = chain_or_skip!("native-reason");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    const PERIOD: u64 = 3600;
+    // An operation's gas on this chain without a bundler is 550,000 (verification 300,000, the
+    // call 150,000, before verification 100,000). The budget per hour is that at 90 gwei, and the
+    // total is one budget; the mandate's ceiling is 100 gwei
+    const GAS: u128 = 550_000;
+    const BUDGET: u128 = GAS * 90_000_000_000;
+    let first = base_cfg(&owner, &agent, &counter, until);
+    let account = chain.deploy(&chain.config("agent.json", &first));
+    // its counts from zero: what creating the account cost is not in them
+    let pinned = chain.config("pinned.json", &Cfg { account: Some(account), ..first });
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&pinned).unwrap()).unwrap();
+    v["policy"]["period"] = json!(PERIOD);
+    v["policy"]["budget"] = json!(BUDGET.to_string());
+    v["policy"]["total"] = json!(BUDGET.to_string());
+    std::fs::write(&pinned, v.to_string()).unwrap();
+    chain.to_period_start(PERIOD);
+    chain.ok(&["permission", "rotate", "--agent", &pinned, "--old-id", "0x74657331", "--no-carry"]);
+    // a node that names a price of its own. No operation is sent at such a price here: anvil's own
+    // price follows what its last transactions paid
+    let naming = |gwei: u128| {
+        let price = gwei * 1_000_000_000;
+        node_with(&chain, move |request| (request["method"] == "eth_gasPrice").then(|| json!({"result": format!("{price:#x}")})))
+    };
+    let increment = ["op", "send", "--agent", &pinned, "--target", &counter, "--data", INCREMENT];
+    let through = |url: &str| {
+        let out = chain.output_through(url, &increment);
+        (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+    };
+    let whole = format!("The native budget has {BUDGET} wei left of {BUDGET} in this budget period; the native total has ");
+    let before = chain.counter();
+
+    // 95 gwei: past the hour's budget. Refused here with the figures, the node's price said beside
+    // what the blocks paid, and nothing signed or sent
+    let (ok, said) = through(&naming(95));
+    assert!(!ok && said.contains("the mandate's native budget does not cover this operation, and nothing is signed"), "{said}");
+    assert!(said.contains("the node names 95000000000 wei per gas (eth_gasPrice), more than twice the "), "{said}");
+    let cost = GAS * 95_000_000_000;
+    assert!(said.contains(&format!("Its gas can cost {cost} wei, {GAS} gas at the 95000000000 wei per gas it offers. {whole}{BUDGET} wei left of {BUDGET}.")), "{said}");
+    assert!(!said.contains("path:  "), "the agent's key signed nothing: {said}");
+    assert_eq!(chain.counter(), before);
+
+    // through the chain's own node the price is the chain's, and the same operation runs
+    let said = chain.ok(&increment);
+    assert!(!said.contains("more than twice"), "{said}");
+    assert_eq!(chain.counter(), before + U256::from(1));
+
+    // the next hour, at 90 gwei: the hour's budget is whole and covers the operation to the wei;
+    // the total, charged in every period, no longer does, and is the one named
+    chain.to_period_start(PERIOD);
+    let (ok, said) = through(&naming(90));
+    assert!(!ok && said.contains("the mandate's native total does not cover this operation, and nothing is signed"), "{said}");
+    assert!(said.contains(&format!("Its gas can cost {BUDGET} wei, {GAS} gas at the 90000000000 wei per gas it offers. {whole}")), "{said}");
+    assert_eq!(chain.counter(), before + U256::from(1));
+    // and at the chain's own price the total has room for it
+    chain.ok(&increment);
+    assert_eq!(chain.counter(), before + U256::from(2));
+}
+
 /// #470 through the CLI: a total over the mandate's life beside its budget per period, for
 /// the native budget, a token and an ERC-6909 id. A config whose totals the policy would
 /// refuse is refused when it is read. The rotation into the totals continues a mandate that

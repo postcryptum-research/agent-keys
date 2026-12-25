@@ -47,6 +47,17 @@ next release is prepared, from
   given, while the rotation itself read the install from the policy's
   logs. Nothing on chain and nothing on the phone differed: the phone
   compares with its own record.
+- `agent-signer`: an operation of the agent's that the mandate's native
+  budget or native total does not cover is refused before the agent's key
+  signs, with the figures (#615): the most its gas can cost at the price
+  it offers, what the budget has left in this period, and what the total
+  has left. In `0.1.0-pre.5` it was signed and sent, and the policy
+  refused it in validation in a word that names no limit (`AA23`, Kernel's
+  `PolicyFailed`), which left the owner to work out that it was the gas
+  price and not the call: the CLI offers no less than the node's
+  `eth_gasPrice`, and a node may name far more than the chain's blocks
+  pay. Where the node names more than twice what the last blocks paid, the
+  CLI now prints both figures. What a mandate allows is unchanged.
 
 ## 0.1.0-pre.5, 2026-12-25
 
