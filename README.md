@@ -21,30 +21,6 @@ enforced on chain, so whoever steers it can go no further.
   <img src="docs/img/how-it-works-light.svg" alt="A key in a file against a key inside a chip, how one action goes, the mandate, and what happens when a device is stolen">
 </picture>
 
-## What you get
-
-- **No agent key file.** The agent's key is generated inside a TPM 2.0, an Apple Secure Enclave or a TROPIC01. It
-  cannot be read or copied: not by malware, not by you.
-- **Limits the chain enforces.** The owner sets a mandate: which contracts and functions, how much per action,
-  a budget (in all or per period), a time window, token limits. Anything else is refused on chain, whatever
-  the agent is told to do.
-- **One step to stop it.** The owner revokes the agent, or replaces its key, in one transaction.
-- **The owner's key on a separate device.** A YubiKey today; phone apps exist as development builds. The
-  agent's machine never holds it.
-- **A cold recovery key.** It can replace a lost owner key and do nothing else, at once or, if the owner chose
-  so, after a delay in which a recovery that is not theirs can be seen and stopped.
-- **On top of the agent stack you have.** In Coinbase AgentKit, ElizaOS, Olas, Jinn and x402 payments, one
-  command (`agent-signer op send --json`) replaces the key file or the custodial wallet
-  ([`examples/`](examples/README.md), and
-  [what each showed on Base Sepolia](examples/README.md#what-each-example-shows-on-base-sepolia)). Agent
-  skills serve Claude Code and any agent that reads the Agent Skills format
-  ([agent-keys-skills](https://github.com/postcryptum-research/agent-keys-skills)), and `agent-signer mcp`
-  serves any MCP client the agent's own tools, and none of the owner's
-  ([`docs/MCP_SERVER.md`](docs/MCP_SERVER.md)).
-
-**What you do not get yet:** an external audit, and a mainnet deployment. It is testnet only today: see
-[Status](#status).
-
 ## See it work
 
 A run on Base Sepolia with the agent's key in a Mac's Secure Enclave
@@ -99,9 +75,57 @@ Error: eth_estimateUserOperationGas
     UserOperation reverted during simulation with reason: AA23 reverted 0x3e4983f60000000000000000000000000000000000000000000000000000000000000000
 ```
 
+## What you get
+
+- **No agent key file.** The agent's key is generated inside a TPM 2.0, an Apple Secure Enclave or a TROPIC01. It
+  cannot be read or copied: not by malware, not by you.
+- **Limits the chain enforces.** The owner sets a mandate: which contracts and functions, how much per action,
+  a budget (in all or per period), a time window, token limits. Anything else is refused on chain, whatever
+  the agent is told to do.
+- **One step to stop it.** The owner revokes the agent, or replaces its key, in one transaction.
+- **The owner's key on a separate device.** A YubiKey today; phone apps exist as development builds. The
+  agent's machine never holds it.
+- **A cold recovery key.** It can replace a lost owner key and do nothing else, at once or, if the owner chose
+  so, after a delay in which a recovery that is not theirs can be seen and stopped.
+- **On top of the agent stack you have.** In Coinbase AgentKit, ElizaOS, Olas, Jinn and x402 payments, one
+  command (`agent-signer op send --json`) replaces the key file or the custodial wallet
+  ([`examples/`](examples/README.md), and
+  [what each showed on Base Sepolia](examples/README.md#what-each-example-shows-on-base-sepolia)). Agent
+  skills serve Claude Code and any agent that reads the Agent Skills format
+  ([agent-keys-skills](https://github.com/postcryptum-research/agent-keys-skills)), and `agent-signer mcp`
+  serves any MCP client the agent's own tools, and none of the owner's
+  ([`docs/MCP_SERVER.md`](docs/MCP_SERVER.md)).
+
+**What you do not get yet:** an external audit, and a mainnet deployment. It is testnet only today: see
+[Status](#status).
+
 ## Quick start
 
-No hardware is needed: a software backend stands in for the chip, for development and CI only.
+**Install the release** with the feature for the machine's chip. It takes Rust 1.94.1 or later: `alloy`, which
+the tool is built on, requires it, and cargo refuses an older one.
+
+```sh
+cargo install agent-signer --version 0.1.0-pre.5 --locked --features tpm            # Linux, TPM 2.0 (needs libtss2-dev and libclang-dev)
+cargo install agent-signer --version 0.1.0-pre.5 --locked --features secure-enclave # macOS
+cargo install agent-signer --version 0.1.0-pre.5 --locked --features windows-tpm    # Windows
+```
+
+`--version` is needed while every published version is a pre-release, and `--locked` builds with the
+dependency versions the release was tested with, where cargo would otherwise take the newest. The tool reads
+an account's config and the modules' addresses on its chain, both files of this repository: an account of
+your own on Base Sepolia, through a public bundler,
+[step by step](docs/GETTING_STARTED.md#run-an-agent-account-on-base-sepolia).
+
+**Give an agent the skills.** In Claude Code (2.1.275 or later), all four in one step:
+
+```
+/plugin install agent-keys --marketplace postcryptum-research/agent-keys-skills
+```
+
+Other agents take them as folders:
+[agent-keys-skills](https://github.com/postcryptum-research/agent-keys-skills#install).
+
+**Try it without hardware.** A software backend stands in for the chip, for development and CI only:
 
 ```sh
 git clone --recurse-submodules https://github.com/postcryptum-research/agent-keys
@@ -110,8 +134,7 @@ cargo test -p agent-signer --features insecure-software-keys --test anvil_cli   
 ```
 
 The contracts' tests, a TPM on Linux and the other platforms:
-[`docs/GETTING_STARTED.md`](docs/GETTING_STARTED.md#quick-start). An account of your own on Base Sepolia,
-through a public bundler: [step by step](docs/GETTING_STARTED.md#run-an-agent-account-on-base-sepolia).
+[`docs/GETTING_STARTED.md`](docs/GETTING_STARTED.md#quick-start).
 
 ## If the worst happens
 

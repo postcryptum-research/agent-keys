@@ -242,6 +242,10 @@ section and keep the tagged commit, the numbers, the deployments and the audit.
 `42bc6cf5e821a979295483bce1f721e106bc0f29` before this rule, with no tag
 and no full audit.
 
+Two pages give a reader the line that installs the latest published version, with its number:
+the repository's README ("Quick start") and the crate's (`signer/crates/agent-signer/README.md`). The pull
+request that records a release's publication moves both, once crates.io serves the version.
+
 ## The owner app on Android
 
 Decided by the owner on 2026-12-20 (UTC), answering questions 3 and 7 of
