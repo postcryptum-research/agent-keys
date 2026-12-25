@@ -83,6 +83,12 @@ struct PhoneSessionArgs {
     /// Default: the default-route interface, an ephemeral port.
     #[arg(long)]
     listen: Option<std::net::SocketAddr>,
+    /// Phone owner: the address the QR names for the session, where the
+    /// phone does not reach the one --listen binds and a link carries its
+    /// connection there. Through the USB debugging link it is an address of
+    /// the phone's own (docs/PHONE_SESSION.md). The port is --listen's.
+    #[arg(long, requires = "listen")]
+    phone_host: Option<std::net::IpAddr>,
     /// Phone owner: seconds to wait for the phone's answer.
     #[arg(long, default_value_t = 120)]
     phone_timeout: u64,
@@ -102,6 +108,7 @@ impl PhoneSessionArgs {
     fn configure(&self) {
         phone::configure(phone::PhoneOptions {
             listen: self.listen,
+            phone_host: self.phone_host,
             timeout: std::time::Duration::from_secs(self.phone_timeout),
             qr_file: self.phone_qr_file.clone().or_else(|| std::env::var_os("TPMSIGN_PHONE_QR_FILE").map(PathBuf::from)),
             qr_light: self.qr_light || std::env::var("TPMSIGN_QR_LIGHT").is_ok_and(|v| !v.is_empty() && v != "0"),
