@@ -814,7 +814,8 @@ of `0.1.0-pre.4` (#506) are of the release before.
 **Audits and docs.** The record of the seventh audit (#503) and the notes
 of `0.1.0-pre.4` (#504); the record of the eighth (#595), its re-review
 kept whole (#567) and its deployment (#601); the soundness review of the
-policy (#515); hex values written out in the docs (#523).
+policy (#515), and its closing sentence once the review of a rotation was
+in (#610); hex values written out in the docs (#523).
 
 **Tests.** The hourly budget's tests across the top of the hour (#508,
 for #499), a hostile bundler's test (#513, for #509), the local chain's
