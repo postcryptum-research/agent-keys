@@ -22,6 +22,10 @@
 #   answer for the MCP fetch (#391);
 # - agent-signer's README: its install lines name the version being
 #   published, whatever number the tree's README carries;
+# - agent-keys and agent-signer: no `tests/` folder in the package. The
+#   core's integration tests name the crate `owner_core` and do not build
+#   under its published name, and the CLI's need the repository around
+#   them; the tests run from a clone (#657);
 # - path dependencies carry that version; each manifest records the commit.
 set -euo pipefail
 MODE="${1:-}"
@@ -72,6 +76,8 @@ mkdir -p "$ws/agent-keys/deployments"
 cp "$work"/contracts/deployments/*.json "$ws/agent-keys/deployments/"
 # The CLI's test fixture, which the core's development feature (`test-chains`) reads: inside the
 # crate as well, so that the test build installs from the registry as it builds from the tree (#645).
+# Copied here, before cargo packs anything: the CLI's package leaves its `tests/` out (below), and
+# the core's copy of the file must not depend on what that package holds.
 mkdir -p "$ws/agent-keys/fixtures"
 cp "$ws/agent-signer/tests/fixtures/chain-code.json" "$ws/agent-keys/fixtures/"
 cp "$work/packaging/crates/agent-keys/README.md" "$ws/agent-keys/README.md"
@@ -91,10 +97,12 @@ def edit(path, pairs, times=1):
         s = re.sub(old, new, s, flags=re.M)
     open(p, "w").write(s)
 
-def meta(keywords, categories):
+def meta(keywords, categories, tests=True):
     kw = ", ".join(f'"{k}"' for k in keywords)
     cat = ", ".join(f'"{c}"' for c in categories)
-    return f'readme = "README.md"\nkeywords = [{kw}]\ncategories = [{cat}]\n'
+    # without its integration tests (#657): they do not build from the package
+    out = "" if tests else 'exclude = ["/tests/"]\n'
+    return f'readme = "README.md"\nkeywords = [{kw}]\ncategories = [{cat}]\n{out}'
 
 source = f'\n[package.metadata.source]\ncommit = "{rev}"\n'
 
@@ -123,7 +131,7 @@ edit("agent-keys/Cargo.toml",
                               'enforced on chain): Kernel v3.3 encodings, ERC-4337 hashing and the owner\'s mandate '
                               'review, shared by agent-signer and the owner apps"\n'
                               + meta(["erc-4337", "ai-agents", "p256", "account-abstraction", "kernel"],
-                                     ["cryptography::cryptocurrencies"]).rstrip("\n")),
+                                     ["cryptography::cryptocurrencies"], tests=False).rstrip("\n")),
       (r'^publish = false\n', ''),
       (r'^hw-signer = \{ path = "\.\./\.\./signer/crates/hw-signer",',
        f'hw-signer = {{ path = "../hw-signer", version = "={version}",'),
@@ -143,7 +151,8 @@ edit("agent-keys/src/facts.rs",
 edit("agent-signer/Cargo.toml",
      [(r'^version = "0\.1\.0"$', f'version = "{version}"'),
       (r'^(description = .*)$', r'\1\n' + meta(["ai-agents", "erc-4337", "p256", "tpm", "cli"],
-                                               ["command-line-utilities", "cryptography::cryptocurrencies"]).rstrip("\n")),
+                                               ["command-line-utilities", "cryptography::cryptocurrencies"],
+                                               tests=False).rstrip("\n")),
       (r'^tropic01 = \["hw-signer/tropic01"\]\n', ''),
       # the hybrid experiment's feature and its signer, which is in no registry (experimental/hybrid)
       (r'^hybrid-experimental = \["dep:leansphincs-signer", "hw-signer/seal", "hw-signer/mldsa65"\]\n', ''),
@@ -177,8 +186,26 @@ if [ "$MODE" = "--publish" ]; then
   ${CARGO:-cargo} publish --workspace --allow-dirty "$@"
 else
   ${CARGO:-cargo} publish --workspace --allow-dirty --dry-run "$@"
-  # The test build, from the copies (#645). `insecure-software-keys` turns on the core's
-  # `test-chains`, which reads a file by its path; the packaging above builds the default
-  # features alone, so a path that leaves a crate passed it and failed an install.
-  ${CARGO:-cargo} check -p agent-signer --features insecure-software-keys
+  # What the registry would give (#645, #657): the three packages unpacked, and the test build
+  # made from them, each crate from its own package. `insecure-software-keys` turns on the core's
+  # `test-chains`, which reads a file by its path. The packaging above builds the default
+  # features alone, and a build in this workspace of copies would still find a file that left
+  # its crate for a neighbour's folder; a build from the unpacked packages finds neither.
+  ${CARGO:-cargo} package --workspace --allow-dirty --no-verify
+  mkdir "$work/packages"
+  for crate in hw-signer agent-keys agent-signer; do
+    tar -xzf "target/package/$crate-$VERSION.crate" -C "$work/packages"
+  done
+  for crate in agent-keys agent-signer; do
+    if [ -e "$work/packages/$crate-$VERSION/tests" ]; then
+      echo "the package of $crate holds its tests/ folder, which does not build from it (#657)" >&2
+      exit 1
+    fi
+  done
+  (
+    cd "$work/packages/agent-signer-$VERSION"
+    CARGO_TARGET_DIR="$work/packages/target" ${CARGO:-cargo} check --features insecure-software-keys \
+      --config "patch.crates-io.hw-signer.path=\"$work/packages/hw-signer-$VERSION\"" \
+      --config "patch.crates-io.agent-keys.path=\"$work/packages/agent-keys-$VERSION\""
+  )
 fi
