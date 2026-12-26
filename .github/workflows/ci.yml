@@ -291,11 +291,22 @@ jobs:
       - name: The recorded traces give the recorded verdicts
         working-directory: scripts/erc7562
         run: npm run check
+      # The AgentKit example (examples/agentkit), so that it cannot fall
+      # behind the CLI unnoticed: its types here, and its smoke run on the
+      # local chain among the tests below
+      # (`the_agentkit_examples_smoke_runs_on_the_local_chain`). That test
+      # passes over a missing `node_modules` on a developer's machine;
+      # AGENTKIT_EXAMPLE makes it fail here if the packages are not there.
+      - name: The AgentKit example's packages, from the lock file, and its types
+        working-directory: examples/agentkit
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run typecheck
       - name: agent-signer's tests, every operation of the local-chain ones traced
         working-directory: signer
         run: |
           node ../scripts/erc7562/write-tracer.mjs "$RUNNER_TEMP/tracer.js"
-          ERC7562_TRACER="$RUNNER_TEMP/tracer.js" ERC7562_TRACE_DIR="$RUNNER_TEMP/traces" \
+          ERC7562_TRACER="$RUNNER_TEMP/tracer.js" ERC7562_TRACE_DIR="$RUNNER_TEMP/traces" AGENTKIT_EXAMPLE=1 \
             cargo test --locked -p agent-signer --features insecure-software-keys,mcp-test-resolver
       # The hybrid experiment (docs/POST_QUANTUM.md), on a build of its own, so
       # that the tests above run on the build without the experiment. Every

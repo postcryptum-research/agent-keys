@@ -4669,6 +4669,69 @@ fn the_quick_starts_config_creates_its_account_with_the_first_operation() {
     assert!(status.contains("0x61676e74 installed"), "{status}");
 }
 
+/// The AgentKit example (`examples/agentkit`) on the local chain, so that it cannot fall behind
+/// the CLI unnoticed. Its smoke run drives AgentKit's own actions over the example's wallet
+/// provider, which sends every call through this build of `agent-signer`: the wallet's details
+/// name the account and the chain of the deployments file, the counter's increment, which the
+/// mandate allows, is included, and the transfer to an outsider that a prompt injection would
+/// ask for is refused by the account's mandate, so the outsider holds nothing after it.
+///
+/// It needs the example's packages (`npm ci --ignore-scripts` in `examples/agentkit`). Without
+/// them the test says so and passes, unless `AGENTKIT_EXAMPLE` is set, as CI sets it.
+#[test]
+fn the_agentkit_examples_smoke_runs_on_the_local_chain() {
+    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../examples/agentkit");
+    let tsx = example.join("node_modules/.bin/tsx");
+    if !tsx.exists() {
+        assert!(std::env::var_os("AGENTKIT_EXAMPLE").is_none(), "AGENTKIT_EXAMPLE is set and examples/agentkit has no packages");
+        eprintln!("skipping: examples/agentkit has no packages (`npm ci --ignore-scripts` there)");
+        return;
+    }
+    let chain = chain_or_skip!("agentkit-example");
+    let (owner, agent) = (key(1), key(2));
+    let mut c = Cfg {
+        owner: &owner,
+        agent: &agent,
+        permission: "0x61676b74",
+        allow: vec![(chain.addr("demoCounter"), "0xd09de08a")],
+        account: None,
+        recovery: None,
+        valid_after: 0,
+        valid_until: far_future(&chain),
+        tokens: Value::Null,
+    };
+    let account = chain.deploy(&chain.config("agentkit.json", &c));
+    // the example's provider takes the account from the config
+    c.account = Some(account.clone());
+    let cfg = chain.config("agentkit.json", &c);
+    let outsider = "0x000000000000000000000000000000000000dEaD";
+    assert_eq!(chain.rpc("eth_getBalance", json!([outsider, "latest"])), "0x0");
+    let before = chain.counter();
+
+    // Run from the chain's own folder: the example also reads a `.env` where it is run, and
+    // there that is this chain's, never a developer's.
+    let mut smoke = Command::new(&tsx);
+    smoke
+        .args(["--tsconfig", example.join("tsconfig.json").to_str().unwrap(), example.join("src/smoke.ts").to_str().unwrap()])
+        .current_dir(&chain.dir)
+        .env("AGENT_SIGNER_BIN", env!("CARGO_BIN_EXE_agent-signer"))
+        .env("AGENT_CONFIG", &cfg)
+        .env("AGENT_ENV_FILE", chain.dir.join(".env"))
+        .env("AGENT_SPONSORED", "0");
+    for var in ["BASE_SEPOLIA_RPC_URL", "RPC_URL", "BUNDLER_URL", "GAS_WALLET_KEYFILE", "GAS_TOKEN_PAYMASTER", "RPC_TIMEOUT_SECS"] {
+        smoke.env_remove(var);
+    }
+    let out = smoke.output().unwrap();
+    let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(out.status.success(), "the example's smoke run failed:\n{said}");
+    assert!(said.contains("OK: allowed call executed, out-of-mandate transfer refused"), "{said}");
+    // AgentKit was told the account and the chain of this deployments file, not Base Sepolia
+    assert!(said.to_lowercase().contains(&account.to_lowercase()) && said.contains("31337"), "{said}");
+    assert!(said.contains("refused by the account's on-chain mandate"), "the transfer failed otherwise than by the mandate: {said}");
+    assert_eq!(chain.counter(), before + U256::from(1), "the allowed call was included once");
+    assert_eq!(chain.rpc("eth_getBalance", json!([outsider, "latest"])), "0x0", "the outsider was paid");
+}
+
 /// #644: a key pasted into the config with one digit wrong is a pair that is no point of the
 /// curve. The tool refuses the file where it reads it, naming the field, before anything is
 /// read from a chain: the RPC of this run is an address nobody answers, and what the tool says
