@@ -229,7 +229,7 @@ contract BudgetProof {
     uint128 internal constant TOTAL = 1.6 ether;
     // Gas (#663): the limits of the proof with a symbolic price per gas, each not 0
     uint128 internal constant VERIFICATION_GAS = 100_000;
-    uint128 internal constant CALL_GAS = 100_000;
+    uint128 internal constant CALL_GAS = 70_000;
     uint256 internal constant PRE_VERIFICATION_GAS = 21_000;
 
     function setUp() public {
@@ -659,17 +659,21 @@ contract BudgetProof {
     /// The limits are fixed, not symbolic: the product's overflow check
     /// divides by its first factor, the sum of the limits, and with that sum
     /// symbolic the solver does not finish (docs/FUZZING.md). Each limit is
-    /// not 0, so a term left out of the sum shows.
+    /// not 0 and no two are equal, so a term left out of the sum shows, and
+    /// so does one half of `accountGasLimits` read for the other. A refusal
+    /// has one of two reasons, the cap on the value or the budget on value
+    /// and gas: so the cap holds the value alone, and nothing else refuses.
     function check_nativeTransfer_gasCharged(uint256 value, uint128 maxFeePerGas) public {
         uint256 r = _validate(
             _priced(_single(PAYEE, value, ""), VERIFICATION_GAS, CALL_GAS, PRE_VERIFICATION_GAS, maxFeePerGas)
         );
+        // the product is under 2^146 and the sum is reached only with value <= MAX_VALUE: nothing wraps here
+        uint256 gas = (uint256(VERIFICATION_GAS) + CALL_GAS + PRE_VERIFICATION_GAS) * maxFeePerGas;
         if (r == 1) {
             assert(_nativeSpent() == 0);
+            assert(value > MAX_VALUE || value + gas > BUDGET);
         } else {
             assert(value <= MAX_VALUE);
-            // accepted, so nothing wrapped in the policy's own sums: nothing wraps here
-            uint256 gas = (uint256(VERIFICATION_GAS) + CALL_GAS + PRE_VERIFICATION_GAS) * maxFeePerGas;
             assert(_nativeSpent() == value + gas);
             assert(_nativeSpent() <= BUDGET);
         }

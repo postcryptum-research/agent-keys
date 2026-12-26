@@ -96,6 +96,9 @@ BREAKS = [
      "uint256 gas = (limits >> 128) + uint128(limits);"),
     ("gas-not-priced", "BudgetProof.check_nativeTransfer_gasCharged", "_maxGasCost",
      "return gas * uint128(uint256(userOp.gasFees));", "return gas;"),
+    ("call-gas-limit-read-as-verification", "BudgetProof.check_nativeTransfer_gasCharged", "_maxGasCost",
+     "uint256 gas = (limits >> 128) + uint128(limits) + userOp.preVerificationGas;",
+     "uint256 gas = (limits >> 128) + (limits >> 128) + userOp.preVerificationGas;"),
     # a budget per period: a count is of the period the operation names, and no earlier one is admitted (#663)
     ("period-not-marked", "BudgetProof.check_period_native_sameDay", "_enterPeriod",
      "c.periodSeen = uint48(seen);", ""),
