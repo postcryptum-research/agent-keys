@@ -281,6 +281,8 @@ struct Server {
     env: Env,
     limits: Limits,
     reach: Reach,
+    /// `--x402-record`: the file each payment's line is appended to.
+    record: Option<PathBuf>,
     /// What a tool's result must not carry: the env's URLs and their parts that can hold a key.
     secrets: Vec<String>,
     initialized: bool,
@@ -288,14 +290,18 @@ struct Server {
 
 /// `agent-signer mcp`: one JSON-RPC message per line on standard input, one
 /// answer per line on standard output, until the client closes the stream.
-pub async fn serve(agent: PathBuf, env_file: Option<PathBuf>, limits: Limits, reach: Reach) -> Result<()> {
+pub async fn serve(agent: PathBuf, env_file: Option<PathBuf>, limits: Limits, reach: Reach, record: Option<PathBuf>) -> Result<()> {
     let env = Env::load(env_file.as_deref(), None)?;
     // read once and kept; a wrong path or a bad config stops the server here,
     // where the user sees it, not at a tool call
     let config = std::fs::read(&agent).with_context(|| format!("reading {}", agent.display()))?;
     AgentConfig::parse(&config)?;
     let secrets = secrets_of([Some(env.rpc_url.as_str()), env.bundler_url.as_deref()]);
-    let mut server = Server { config, file: agent.clone(), env, limits, reach, secrets, initialized: false };
+    // `--x402-record`: a file that cannot be appended to stops the server here, not at the first payment
+    if let Some(path) = &record {
+        crate::x402::open_record(path)?;
+    }
+    let mut server = Server { config, file: agent.clone(), env, limits, reach, record, secrets, initialized: false };
     eprintln!("agent-signer mcp: the agent of {}, on standard input and output", agent.display());
     let mut raw = Vec::new();
     loop {
@@ -472,7 +478,7 @@ impl Server {
         let http = self.client_for(url).await?;
         let s = self.session().await?;
         // this client follows no redirect: the paid request goes nowhere else either
-        let paid = s.x402_fetch(&http, &http, Some(BODY_CAP), &request, option, within, sponsored).await?;
+        let paid = s.x402_fetch(&http, &http, Some(BODY_CAP), &request, option, within, sponsored, self.record.as_deref()).await?;
         let result = json!({
             "account": s.account.to_string(),
             "url": url,
@@ -486,6 +492,17 @@ impl Server {
                 // the idempotency key sent, where the server announced x402's `payment-identifier` (#667)
                 "paymentId": paid.payment_id,
             })),
+            // ours, about what the seller signed (x402's `offer-receipt`, #665): who signed the offer of
+            // the option paid and the receipt, whether the offer is for this URL and the receipt of this
+            // payment. This server's words only: what the artifacts themselves say is the seller's text,
+            // and stays under `fromServer` and in the record. Neither says that a payment took place:
+            // that is `usedAtToken`
+            "signedOffer": paid.signed_offer.as_ref().map(|o| {
+                json!({"check": o.signer.word(), "signer": o.signer.address().map(|a| a.to_string()), "forThisUrl": o.for_url_asked, "validUntil": o.valid_until})
+            }),
+            "receipt": paid.receipt.as_ref().map(|r| {
+                json!({"check": r.signer.word(), "signer": r.signer.address().map(|a| a.to_string()), "ofThisPayment": r.of_this_payment()})
+            }),
             "registration": paid.registered.as_ref().map(|inc| crate::included_json(&s, inc)),
             // ours, not the server's (#405, #417): what the token said of the authorization right after
             // the server's answer (true: used; false: not used; null: not asked or no answer), a payment
