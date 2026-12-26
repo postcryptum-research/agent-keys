@@ -48,12 +48,13 @@ the release gives.
 | 6 | `mutations.py`: each of 21 rules of the model broken alone (section 6) | a proof that passes whatever the rule says |
 
 `[V]` Run on 2026-12-26 (UTC) on a Linux x86-64 machine with Lean 4.37.1
-(commit `6be762c4573d467cf3159beda61a8e74cc269a36`): the build completes; 93
+(commit `6be762c4573d467cf3159beda61a8e74cc269a36`): the build completes; 102
 theorems, each on the three axioms or on none; 7 modules replayed;
-`nanoda_bin` 0.4.31 "Checked 63128 declarations with no typechecker errors";
-21 of 21 mutations caught; 55 seconds in all. Checks 1, 3 and 5 were each
+`nanoda_bin` 0.4.31 "Checked 63144 declarations with no typechecker errors";
+21 of 21 mutations caught; 53 seconds in all. Checks 1, 3 and 5 were each
 seen to refuse: a `sorry` put into a proof stops check 1; with check 1
-weakened it stops check 3 (92 of 93 theorems on the standard axioms); with
+weakened it stops check 3 (one theorem fewer on the standard axioms than
+were asked); with
 checks 1 and 3 both weakened, check 5 refuses the declaration that "depends
 on sorryAx". A theorem taken out of `Axioms.lean` stops check 3 by name.
 
@@ -65,7 +66,7 @@ on sorryAx". A theorem taken out of `Axioms.lean` stops check 3 by name.
 | `Accounting/Accepted.lean` | 99 | the transitions again as a relation, `Accepted s a s'`, proven to agree with `step` (`step_eq_some`); P3 |
 | `Accounting/Bounds.lean` | 146 | P1 and P2 |
 | `Accounting/Records.lean` | 488 | what every open registration is backed by; P4 and P6 |
-| `Accounting/History.lean` | 560 | P5, P7 and P8, over whole histories |
+| `Accounting/History.lean` | 641 | P5, P7 and P8, over whole histories; a budget over a window and a turn |
 | `Accounting/Widths.lean` | 208 | the widths (section 5) |
 | `Accounting/Witness.lean` | 104 | concrete histories, run by the kernel (section 6) |
 
@@ -125,6 +126,7 @@ goes on.
 | P7 | `count_conserved`, `native_conserved` | over a history that stays in one window, a count as that window sees it is what it was, plus the charges, less the refunds of registrations charged in that window and reclaimed while the marker is still that window |
 | P7 | `turn_drops_the_count`, `turn_drops_the_native_count` | an operation that names another window than a count's marker starts that count from its own amount; an asset it does not charge keeps its count and marker |
 | P7 | `carry_raises_no_count`, `no_reclaim_after_install` | a carry starts each count and total at or below what the predecessor answered; after an install, plain or carrying, no reclaim is accepted until a new registration |
+| a budget over a window and over a turn | `window_spends_one_budget`, `two_windows_two_budgets`, and `window_spends_one_native_budget`, `two_windows_two_native_budgets` for the native side | over a history that stays in one window, from any reachable state, what the accepted operations charge of an asset is at most its budget and what that window's reclaims gave back; over one window and then another, at most two budgets and those refunds. It is the sentence of 4.2: across a boundary up to two budgets can be spent in a short time, and no more |
 | P8 | `charge_native_exact`, `faceAmount_some` | an accepted operation adds to the native count exactly its value, its gas and what it moves of the face times `10^(18 - decimals)`, and the value with that scaled amount is within `capN` |
 | P8 | `reclaim_exact`, `totalN_conserved` | a refund at the face takes exactly the recorded value times the scale off again; the native total is the scaled charges less the scaled refunds, with the values and the gas |
 
@@ -243,8 +245,9 @@ two guards are held by a witness here, and on the contract by its tests.
   `[V ACCOUNTING_SPEC.md, 10]`. The contract's tests reach what the theorems
   assume (section 6), and the proofs under Halmos and Kontrol hold some of
   the same rules on the contract itself for every amount
-  `[V FUZZING.md, "Beyond fuzzing: a proof of the budget"]`. A replay of the
-  same histories through the model and through the contract is not built
+  `[V FUZZING.md, "Beyond fuzzing: a proof of the budget"]`; the table below
+  says which rule of the model each holds there. A replay of the same
+  histories through the model and through the contract is not built
   (section 8).
 - **The token.** A reclaim takes the token's word on the nonce as an input,
   and the theorems hold whatever it answers. That the word is true, and that
@@ -260,6 +263,18 @@ two guards are held by a witness here, and on the contract by its tests.
   form (section 5).
 - **Arithmetic.** Natural numbers, with `Widths.lean` for the contract's
   widths (section 5).
+
+| Proof on the contract (`contracts/test/BudgetProof.t.sol`) | The rule of the model it holds on the contract |
+|---|---|
+| `check_tokenTransfer_oneOp`, `check_nativeTransfer_oneOp` | one charge: the cap and the budget of `AssetOk` and `ChargeOk`, and the count after it as `applyCharge` writes it; a refused one books nothing (P3) |
+| `check_tokenTransfer_twoOps`, `check_nativeTransfer_twoOps` | two charges in one window: the count is the sum of the accepted ones (`count_conserved` and `native_conserved`, at two steps) and stays within the budget (P1) |
+| `check_tokenBatch_twoLegs`, `check_nativeBatch_twoLegs` | `Op.metered`: the amounts of one operation are summed before the cap is held |
+| `check_carried_token`, `check_carried_native` | `applyCarry`: a count starts from the predecessor's answer, cut to the budget |
+| `check_total_token_twoPeriods`, `check_total_native_twoPeriods` | a total across a turn: `applyCharge` on the totals, and the count that starts afresh (`turn_drops_the_count`) |
+| `check_total_carried_token`, `check_total_carried_native` | `applyCarry` on the totals |
+
+The rules of a reclaim (`ReclaimOk`, `applyReclaim`) have no proof of that
+kind on master: on the contract they are held by the tests of section 6.
 
 ## 8. What is not done
 

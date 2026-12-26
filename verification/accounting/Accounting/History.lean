@@ -491,6 +491,87 @@ theorem turn_drops_the_count {s : State} {op : Op} (x : Asset) :
   · simp [charge_count, hin, Count.cur, hne]
   · simp [charge_count, hin]
 
+/-! ### One budget in a window, two across a turn -/
+
+theorem run_append (s : State) (h₁ h₂ : List Action) : run s (h₁ ++ h₂) = run (run s h₁) h₂ := by
+  induction h₁ generalizing s with
+  | nil => rfl
+  | cons a t ih => exact ih (next s a)
+
+theorem reachable_run {s : State} (hs : Reachable s) (h : List Action) : Reachable (run s h) := by
+  obtain ⟨h0, rfl⟩ := hs
+  exact ⟨h0 ++ h, (run_append init h0 h).symm⟩
+
+theorem run_cfg : ∀ (h : List Action) (s : State), (∀ a ∈ h, a.inPlace) → (run s h).cfg = s.cfg
+  | [], _, _ => rfl
+  | a :: t, s, hin => by
+    have h1 := run_cfg t (next s a) (fun b hb => hin b (List.mem_cons_of_mem _ hb))
+    have h2 := next_cfg (s := s) (hin a (List.mem_cons_self ..))
+    simp only [run]
+    rw [h1, h2]
+
+theorem sumOver_append (f : State → Action → Nat) (s : State) (h₁ h₂ : List Action) :
+    sumOver f s (h₁ ++ h₂) = sumOver f s h₁ + sumOver f (run s h₁) h₂ := by
+  induction h₁ generalizing s with
+  | nil => simp [sumOver, run]
+  | cons a t ih => simp only [List.cons_append, sumOver, run, ih (next s a)]; omega
+
+theorem cur_le_spent (c : Count) (m : Nat) : c.cur m ≤ c.spent := by
+  unfold Count.cur
+  split
+  · exact Nat.le_refl _
+  · exact Nat.zero_le _
+
+/-- **One budget in a window.** Over a history that stays in one window, from any
+reachable state, what the accepted operations charge of an asset is at most its budget and
+what that window's reclaims gave back: net of refunds, no sequence of operations and
+reclaims, of any length, spends more than one budget of a window. -/
+theorem window_spends_one_budget (m : Nat) (x : Asset) (h : List Action) {s : State} (hs : Reachable s)
+    (hin : ∀ a ∈ h, a.inWindow s.cfg m) :
+    sumOver (chargedOf x) s h ≤ s.cfg.budget x + sumOver (refundedAt m x) s h := by
+  have hc := count_conserved m x h s (reachable_backed hs) hin
+  have hb := (period_counts_within_budget (reachable_run hs h)).2 x
+  rw [run_cfg h s (fun a ha => inPlace_of_inWindow (hin a ha))] at hb
+  have hle := cur_le_spent ((run s h).count x) m
+  omega
+
+/-- The same on the native side: value, gas and the face's scaled amounts of one window
+are within the native budget and that window's refunds in wei. -/
+theorem window_spends_one_native_budget (m : Nat) (h : List Action) {s : State} (hs : Reachable s)
+    (hin : ∀ a ∈ h, a.inWindow s.cfg m) :
+    sumOver chargedN s h ≤ s.cfg.budgetN + sumOver (refundedNAt m) s h := by
+  have hc := native_conserved m h s (reachable_backed hs) hin
+  have hb := (period_counts_within_budget (reachable_run hs h)).1
+  rw [run_cfg h s (fun a ha => inPlace_of_inWindow (hin a ha))] at hb
+  have hle := cur_le_spent (run s h).native m
+  omega
+
+/-- **Two budgets across a turn.** Over a history that stays in one window and then in
+another, the accepted operations charge of an asset at most two budgets and what the
+reclaims gave back to each window: the most that the turn of a period lets through. -/
+theorem two_windows_two_budgets (m₁ m₂ : Nat) (x : Asset) (h₁ h₂ : List Action) {s : State}
+    (hs : Reachable s) (hin₁ : ∀ a ∈ h₁, a.inWindow s.cfg m₁) (hin₂ : ∀ a ∈ h₂, a.inWindow s.cfg m₂) :
+    sumOver (chargedOf x) s (h₁ ++ h₂) ≤
+      2 * s.cfg.budget x + sumOver (refundedAt m₁ x) s h₁ + sumOver (refundedAt m₂ x) (run s h₁) h₂ := by
+  have e := run_cfg h₁ s (fun a ha => inPlace_of_inWindow (hin₁ a ha))
+  have a1 := window_spends_one_budget m₁ x h₁ hs hin₁
+  have a2 := window_spends_one_budget m₂ x h₂ (reachable_run hs h₁) (by rw [e]; exact hin₂)
+  rw [e] at a2
+  rw [sumOver_append]
+  omega
+
+/-- The same on the native side. -/
+theorem two_windows_two_native_budgets (m₁ m₂ : Nat) (h₁ h₂ : List Action) {s : State}
+    (hs : Reachable s) (hin₁ : ∀ a ∈ h₁, a.inWindow s.cfg m₁) (hin₂ : ∀ a ∈ h₂, a.inWindow s.cfg m₂) :
+    sumOver chargedN s (h₁ ++ h₂) ≤
+      2 * s.cfg.budgetN + sumOver (refundedNAt m₁) s h₁ + sumOver (refundedNAt m₂) (run s h₁) h₂ := by
+  have e := run_cfg h₁ s (fun a ha => inPlace_of_inWindow (hin₁ a ha))
+  have a1 := window_spends_one_native_budget m₁ h₁ hs hin₁
+  have a2 := window_spends_one_native_budget m₂ h₂ (reachable_run hs h₁) (by rw [e]; exact hin₂)
+  rw [e] at a2
+  rw [sumOver_append]
+  omega
+
 /-! ### Rotation -/
 
 /-- **P7**, a rotation: an install that carries raises no count. Each starts at or below

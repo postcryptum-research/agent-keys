@@ -50,6 +50,15 @@ open Accounting
 #print axioms native_conserved
 #print axioms turn_drops_the_native_count
 #print axioms turn_drops_the_count
+#print axioms run_append
+#print axioms reachable_run
+#print axioms run_cfg
+#print axioms sumOver_append
+#print axioms cur_le_spent
+#print axioms window_spends_one_budget
+#print axioms window_spends_one_native_budget
+#print axioms two_windows_two_budgets
+#print axioms two_windows_two_native_budgets
 #print axioms carry_raises_no_count
 #print axioms no_reclaim_after_install
 #print axioms faceAmount_some
