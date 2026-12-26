@@ -13,8 +13,9 @@
 # - one version for the three, the release's;
 # - hw-signer: no TROPIC01 backend, whose library comes from git, which
 #   crates.io refuses (it stays a build from source);
-# - agent-keys is mobile/owner-core under its published name, with the two
-#   deployment files it embeds copied into the crate;
+# - agent-keys is mobile/owner-core under its published name, with the
+#   deployment files it embeds copied into the crate, and the CLI's test
+#   fixture that its development feature reads (#645);
 # - agent-signer: no `hybrid-experimental` feature, whose signer is the
 #   experiment's and is in no registry (experimental/hybrid);
 # - agent-signer: no `mcp-test-resolver` feature, the test build's resolver
@@ -69,6 +70,10 @@ mv "$work/signer/crates/hw-signer" "$work/signer/crates/agent-signer" "$ws/"
 mv "$work/mobile/owner-core" "$ws/agent-keys"
 mkdir -p "$ws/agent-keys/deployments"
 cp "$work"/contracts/deployments/*.json "$ws/agent-keys/deployments/"
+# The CLI's test fixture, which the core's development feature (`test-chains`) reads: inside the
+# crate as well, so that the test build installs from the registry as it builds from the tree (#645).
+mkdir -p "$ws/agent-keys/fixtures"
+cp "$ws/agent-signer/tests/fixtures/chain-code.json" "$ws/agent-keys/fixtures/"
 cp "$work/packaging/crates/agent-keys/README.md" "$ws/agent-keys/README.md"
 cp "$work/signer/Cargo.toml" "$work/signer/Cargo.lock" "$work/signer/clippy.toml" "$ws/"
 
@@ -76,13 +81,13 @@ python3 - "$ws" "$VERSION" "$rev" $ids_facts <<'PY'
 import re, sys
 ws, version, rev, *ids = sys.argv[1:]
 
-def edit(path, pairs):
+def edit(path, pairs, times=1):
     p = f"{ws}/{path}"
     s = open(p).read()
     for old, new in pairs:
         n = len(re.findall(old, s, flags=re.M))
-        if n != 1:
-            sys.exit(f"{path}: expected one match of {old!r}, found {n}")
+        if n != times:
+            sys.exit(f"{path}: expected {times} of {old!r}, found {n}")
         s = re.sub(old, new, s, flags=re.M)
     open(p, "w").write(s)
 
@@ -129,6 +134,10 @@ edit("agent-keys/src/facts.rs",
       for i in ids])
 edit("agent-keys/build.rs",
      [(rf'"\.\./\.\./contracts/deployments/{i}\.json"', f'"deployments/{i}.json"') for i in ids])
+# and the fixture: read by the development feature and by its test
+edit("agent-keys/src/facts.rs",
+     [(r'include_str!\("\.\./\.\./\.\./signer/crates/agent-signer/tests/fixtures/chain-code\.json"\)',
+       'include_str!("../fixtures/chain-code.json")')], times=2)
 
 # agent-signer: the two crates above by version; no TROPIC01 feature
 edit("agent-signer/Cargo.toml",
@@ -168,4 +177,8 @@ if [ "$MODE" = "--publish" ]; then
   ${CARGO:-cargo} publish --workspace --allow-dirty "$@"
 else
   ${CARGO:-cargo} publish --workspace --allow-dirty --dry-run "$@"
+  # The test build, from the copies (#645). `insecure-software-keys` turns on the core's
+  # `test-chains`, which reads a file by its path; the packaging above builds the default
+  # features alone, so a path that leaves a crate passed it and failed an install.
+  ${CARGO:-cargo} check -p agent-signer --features insecure-software-keys
 fi
