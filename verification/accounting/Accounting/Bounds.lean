@@ -59,7 +59,13 @@ theorem bounded_charge {s : State} {now : Nat} {op : Op} (hb : Bounded s) (h : C
       · exact this.elim
       · next l hl => simp only [hl]; exact this.2.1
     · exact (ha a).1
-  · show (if s.cfg.total a = 0 then s.totalSpent a else s.totalSpent a + op.metered a) ≤ s.cfg.total a
+  · have hle : (applyCharge s op).totalSpent a ≤
+        (if s.cfg.total a = 0 then s.totalSpent a else s.totalSpent a + op.metered a) := by
+      unfold applyCharge Op.metered
+      dsimp only
+      by_cases hc : s.cfg.total a = 0 <;> simp only [hc, ↓reduceIte] <;> omega
+    refine Nat.le_trans hle ?_
+    show (if s.cfg.total a = 0 then s.totalSpent a else s.totalSpent a + op.metered a) ≤ s.cfg.total a
     split
     · exact (ha a).2
     · next hne =>
@@ -72,28 +78,20 @@ theorem bounded_charge {s : State} {now : Nat} {op : Op} (hb : Bounded s) (h : C
         · next l hl => simp only [hl] at hne ⊢; omega
       · have := (ha a).2; rw [metered_eq_zero hin]; omega
 
+/-- A reclaim raises no counter, whatever it gives back. -/
+theorem reclaim_lowers (s : State) (g : Digest) (r : Reg) :
+    (applyReclaim s g r).native.spent ≤ s.native.spent ∧ (applyReclaim s g r).totalSpentN ≤ s.totalSpentN ∧
+    ∀ a, ((applyReclaim s g r).count a).spent ≤ (s.count a).spent ∧
+      (applyReclaim s g r).totalSpent a ≤ s.totalSpent a := by
+  unfold applyReclaim
+  dsimp only
+  refine ⟨?_, ?_, fun a => ⟨?_, ?_⟩⟩ <;> split <;> first | exact Nat.sub_le _ _ | exact Nat.le_refl _
+
 theorem bounded_reclaim {s : State} {g : Digest} {r : Reg} (hb : Bounded s) : Bounded (applyReclaim s g r) := by
   obtain ⟨hn, ht, ha⟩ := hb
-  refine ⟨?_, ?_, fun a => ⟨?_, ?_⟩⟩
-  · show (if s.native.seen = r.chargedIn then
-        (⟨s.native.spent - min (r.value * s.cfg.scaleOf r.token) s.native.spent, s.native.seen⟩ : Count)
-        else s.native).spent ≤ s.cfg.budgetN
-    split
-    · show s.native.spent - _ ≤ _; omega
-    · exact hn
-  · show (if s.cfg.totalN ≠ 0 then s.totalSpentN - min (r.value * s.cfg.scaleOf r.token) s.totalSpentN
-        else s.totalSpentN) ≤ s.cfg.totalN
-    split <;> omega
-  · show (if a = r.token ∧ (s.count a).seen = r.chargedIn then
-        (⟨(s.count a).spent - r.value, (s.count a).seen⟩ : Count) else s.count a).spent ≤ s.cfg.budget a
-    have := (ha a).1
-    split
-    · show (s.count a).spent - r.value ≤ _; omega
-    · exact this
-  · show (if a = r.token ∧ s.cfg.total a ≠ 0 then s.totalSpent a - min r.value (s.totalSpent a)
-        else s.totalSpent a) ≤ s.cfg.total a
-    have := (ha a).2
-    split <;> omega
+  obtain ⟨ln, lt, la⟩ := reclaim_lowers s g r
+  exact ⟨Nat.le_trans ln hn, Nat.le_trans lt ht,
+    fun a => ⟨Nat.le_trans (la a).1 (ha a).1, Nat.le_trans (la a).2 (ha a).2⟩⟩
 
 theorem bounded_fresh (s : State) (c : Config) : Bounded (fresh s c) :=
   ⟨Nat.zero_le _, Nat.zero_le _, fun _ => ⟨Nat.zero_le _, Nat.zero_le _⟩⟩

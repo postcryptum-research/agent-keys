@@ -1,0 +1,102 @@
+import Accounting
+
+/-!
+The axioms each theorem of the model rests on. `check.sh` runs this file, accepts only
+`propext`, `Classical.choice` and `Quot.sound`, and holds the list to every theorem the
+model states.
+-/
+open Accounting
+
+#print axioms step_eq_some
+#print axioms refused_changes_nothing
+#print axioms next_cases
+#print axioms invariant_run
+#print axioms invariant_reachable
+#print axioms legsOf_eq_zero
+#print axioms regsOf_eq_zero
+#print axioms metered_eq_zero
+#print axioms bounded_init
+#print axioms bounded_charge
+#print axioms reclaim_lowers
+#print axioms bounded_reclaim
+#print axioms bounded_fresh
+#print axioms bounded_carry
+#print axioms bounded_step
+#print axioms period_counts_within_budget
+#print axioms totals_within_limit
+#print axioms backed_next
+#print axioms not_mem_erase_self
+#print axioms registers_step
+#print axioms refunds_le_registrations
+#print axioms no_refund_without_registration
+#print axioms accepted_cfg
+#print axioms next_cfg
+#print axioms conserved
+#print axioms next_charge_pos
+#print axioms next_charge_neg
+#print axioms next_reclaim_none
+#print axioms next_reclaim_pos
+#print axioms next_reclaim_neg
+#print axioms next_uninstall_fields
+#print axioms reclaim_exact_of
+#print axioms total_step
+#print axioms total_conserved
+#print axioms totalN_step
+#print axioms totalN_conserved
+#print axioms inPlace_of_inWindow
+#print axioms count_step
+#print axioms count_conserved
+#print axioms native_step
+#print axioms native_conserved
+#print axioms turn_drops_the_native_count
+#print axioms turn_drops_the_count
+#print axioms carry_raises_no_count
+#print axioms no_reclaim_after_install
+#print axioms faceAmount_some
+#print axioms faceAmount_none
+#print axioms charge_native_exact
+#print axioms openAt_append
+#print axioms openAll_append
+#print axioms openAt_mkRegs_le
+#print axioms openAll_mkRegs
+#print axioms openAt_eq_zero
+#print axioms openAt_erase
+#print axioms openAll_erase
+#print axioms mem_of_mem_erase
+#print axioms lookup_mem
+#print axioms key_mem_of_mem_erase
+#print axioms erase_keys_nodup
+#print axioms mkRegs_keys
+#print axioms token_mem_touched
+#print axioms regsOf_le_metered
+#print axioms metered_scale_le
+#print axioms backed_of_no_regs
+#print axioms charge_count
+#print axioms backed_charge
+#print axioms reclaim_count
+#print axioms reclaim_native
+#print axioms reclaim_seen
+#print axioms reclaim_native_seen
+#print axioms value_le_openAt
+#print axioms value_le_openAll
+#print axioms scaleOf_two
+#print axioms refund_held
+#print axioms refund_keeps
+#print axioms backed_reclaim
+#print axioms backed_init
+#print axioms backed_step
+#print axioms reachable_backed
+#print axioms reclaim_exact
+#print axioms reclaim_leaves_other_windows
+#print axioms limits_fit
+#print axioms mark_lt
+#print axioms installed_wf
+#print axioms marksFit_init
+#print axioms marksFit_step
+#print axioms marksFit_run
+#print axioms stored_values_fit
+#print axioms charge_fits
+#print axioms scaleOf_le
+#print axioms refund_fits
+#print axioms window_fits
+#print axioms carry_fits

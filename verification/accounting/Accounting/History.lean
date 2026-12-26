@@ -401,6 +401,85 @@ theorem count_conserved (m : Nat) (x : Asset) (h : List Action) (s : State) (hb 
     (fun t a hI hok => ⟨backed_next hI.1 a, by rw [next_cfg (inPlace_of_inWindow hok)]; exact hI.2⟩)
     (fun t a hI hok => count_step m x t a hI.1 (by rw [hI.2]; exact hok)) h s ⟨hb, rfl⟩ hin
 
+/-- The wei an accepted reclaim gives back to the native count that the window of marker
+`m` sees: its record is of that window, and the native marker is still that window. -/
+def refundedNAt (m : Nat) (s : State) : Action → Nat
+  | .reclaim now used g =>
+    match lookup g s.regs with
+    | some r =>
+      if ReclaimOk s now used r ∧ s.native.seen = r.chargedIn ∧ r.chargedIn = m then
+        r.value * s.cfg.scaleOf r.token
+      else 0
+    | none => 0
+  | _ => 0
+
+theorem native_step (m : Nat) (s : State) (a : Action) (hb : Backed s) (hin : a.inWindow s.cfg m) :
+    (next s a).native.cur m + refundedNAt m s a = s.native.cur m + chargedN s a := by
+  cases a with
+  | charge now op =>
+    have hm : s.cfg.mark op.window = m := hin
+    by_cases hc : ChargeOk s now op
+    · rw [next_charge_pos hc]
+      show (if s.cfg.mark op.window = m then s.native.cur (s.cfg.mark op.window) + op.chargeN s.cfg else 0) + 0 =
+        s.native.cur m + (if ChargeOk s now op then op.chargeN s.cfg else 0)
+      simp only [hc, hm, ↓reduceIte, Nat.add_zero]
+    · rw [next_charge_neg hc]
+      show _ + 0 = s.native.cur m + (if ChargeOk s now op then op.chargeN s.cfg else 0)
+      simp only [hc, ↓reduceIte]
+  | reclaim now used g =>
+    cases hr : lookup g s.regs with
+    | none =>
+      have e : refundedNAt m s (.reclaim now used g) = 0 := by simp [refundedNAt, hr]
+      rw [next_reclaim_none hr, e]; rfl
+    | some r =>
+      by_cases hok : ReclaimOk s now used r
+      · have e : refundedNAt m s (.reclaim now used g) =
+            if s.native.seen = r.chargedIn ∧ r.chargedIn = m then r.value * s.cfg.scaleOf r.token else 0 := by
+          simp [refundedNAt, hr, hok]
+        obtain ⟨-, hseen, hspent, -⟩ := reclaim_exact_of hb hr hok
+        rw [next_reclaim_pos hr hok, e]
+        show _ = s.native.cur m + 0
+        unfold Count.cur
+        rw [hseen]
+        by_cases h1 : s.native.seen = m
+        · simp only [h1, ↓reduceIte] at hspent ⊢
+          split at hspent
+          · next h2 =>
+            split
+            · omega
+            · next h3 => exact (h3 ⟨h2, h2.symm⟩).elim
+          · next h2 =>
+            split
+            · next h3 => exact (h2 h3.1).elim
+            · omega
+        · have hcond : ¬ (s.native.seen = r.chargedIn ∧ r.chargedIn = m) := fun h => h1 (h.1.trans h.2)
+          simp only [h1, hcond, ↓reduceIte]
+      · have e : refundedNAt m s (.reclaim now used g) = 0 := by simp [refundedNAt, hr, hok]
+        rw [next_reclaim_neg hr hok, e]; rfl
+  | install c => exact hin.elim
+  | carry c p => exact hin.elim
+  | uninstall =>
+    rw [(next_uninstall_fields s).2.2.2]; rfl
+
+/-- **P7** and **P8**, the native count of a period: over a history that stays in one
+window, the native count as that window sees it is what it was, plus each accepted
+operation's value, gas and face amount, less the wei of the refunds of registrations
+charged in that window and reclaimed while the native marker is still that window. -/
+theorem native_conserved (m : Nat) (h : List Action) (s : State) (hb : Backed s)
+    (hin : ∀ a ∈ h, a.inWindow s.cfg m) :
+    (run s h).native.cur m + sumOver (refundedNAt m) s h = s.native.cur m + sumOver chargedN s h :=
+  conserved (I := fun t => Backed t ∧ t.cfg = s.cfg) (ok := Action.inWindow s.cfg m)
+    (X := fun t => t.native.cur m)
+    (fun t a hI hok => ⟨backed_next hI.1 a, by rw [next_cfg (inPlace_of_inWindow hok)]; exact hI.2⟩)
+    (fun t a hI hok => native_step m t a hI.1 (by rw [hI.2]; exact hok)) h s ⟨hb, rfl⟩ hin
+
+/-- **P7**, the turn of a period, the native side: an accepted operation that names
+another window than the native marker starts the native count from its own charge. -/
+theorem turn_drops_the_native_count {s : State} {op : Op} (h : s.native.seen ≠ s.cfg.mark op.window) :
+    (applyCharge s op).native = ⟨op.chargeN s.cfg, s.cfg.mark op.window⟩ := by
+  show (⟨s.native.cur (s.cfg.mark op.window) + op.chargeN s.cfg, s.cfg.mark op.window⟩ : Count) = _
+  simp [Count.cur, h]
+
 /-- **P7**, the turn of a period: an accepted operation that names another window than an
 asset's marker starts that asset's count from its own amount; an asset it does not charge
 keeps its count and its marker. -/
