@@ -534,6 +534,15 @@ corrections of 10.2.
   seen"; without a period `chargedIn` and both markers are zero, which is
   how every refund's test holds there. The model should keep that form, so
   that window 0 and "none" stay apart.
+- **D7. An operation registers a digest once** (4.3). The contract reads an
+  operation's registrations in order, and each writes its record before the
+  next is read (Q12): the same digest a second time in one operation finds
+  the record of the first and is refused, as it is in a later operation,
+  and the whole operation with it (`PolicyRecords._recordX402`;
+  `test_anAuthorizationRegistersOnceInAnOperation`). Section 4.3 states
+  `reg[g]` absent of one registration, read before the operation. Correct
+  the specification: add "and `g` is not registered earlier in the same
+  operation" to the guard.
 
 ### 10.3 Three questions, and what was decided
 

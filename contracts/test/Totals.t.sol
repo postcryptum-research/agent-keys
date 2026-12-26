@@ -361,6 +361,22 @@ contract TotalsTest is Test {
         );
     }
 
+    /// Two authorizations of `value` in one operation
+    function _x402Pair(IAgentPolicy p, uint48 period, uint256 value, bytes32 nonce1, bytes32 nonce2)
+        internal
+        view
+        returns (PackedUserOperation memory)
+    {
+        Execution[] memory legs = new Execution[](2);
+        legs[0] = Execution(
+            address(p), 0, abi.encodeCall(AgentPolicy.x402Authorize, (TOKEN, address(account), PAYEE, value, 0, _end(period), nonce1))
+        );
+        legs[1] = Execution(
+            address(p), 0, abi.encodeCall(AgentPolicy.x402Authorize, (TOKEN, address(account), PAYEE, value, 0, _end(period), nonce2))
+        );
+        return _batch(period, legs);
+    }
+
     /// An order the saying decoder prices at `mostSold` of the token
     function _order(IAgentPolicy p, uint48 period, uint256 mostSold, bytes32 digest)
         internal
@@ -796,6 +812,23 @@ contract TotalsTest is Test {
         assertTrue(_reclaims(first, NEW, W, 60e6, nonce), "and reclaimed again");
         assertEq(_tokenSpent(first, NEW), 0);
         assertEq(_tokenTotalSpent(first, NEW), 0);
+    }
+
+    /// An operation's registrations are read in order, and each writes its
+    /// record before the next is read: the same authorization twice in one
+    /// operation is refused as its second registration in a later one is,
+    /// and nothing of the operation is charged. The two together are within
+    /// the cap and the budget, so the refusal is the record's alone. Two
+    /// authorizations that differ in their nonce register together.
+    function test_anAuthorizationRegistersOnceInAnOperation() public {
+        bytes32 nonce = bytes32(uint256(1));
+        _install(first, NEW, _as21(_mandate(first)));
+        assertFalse(_accepts(first, NEW, _x402Pair(first, W, 40e6, nonce, nonce)), "twice in one operation");
+        assertEq(_tokenSpent(first, NEW), 0, "nothing charged");
+        assertEq(_tokenTotalSpent(first, NEW), 0);
+        assertTrue(_accepts(first, NEW, _x402Pair(first, W, 40e6, nonce, bytes32(uint256(2)))), "two authorizations");
+        assertEq(_tokenSpent(first, NEW), 80e6, "each charged once");
+        assertEq(_tokenTotalSpent(first, NEW), 80e6);
     }
 
     /// A venue's order is charged to the token's total, and stays charged.

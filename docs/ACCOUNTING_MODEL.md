@@ -87,7 +87,7 @@ the function.
 | 3, an operation | `Op`: the window it names, its value, the gas the account pays, the amounts it moves (`legs`), its registrations (`regs`), and one flag, `allowed`, for every rule outside the accounting |
 | 4.1, charge | `ChargeOk`, `AssetOk`; `applyCharge` |
 | 4.2, the turn of a period | `Config.mark` and `Count.cur`: a count is read as 0 by a window other than its marker's; the marker is the window's index plus one, 0 for none (D6) |
-| 4.3, registration | `RegOk` (with D2); `mkRegs` |
+| 4.3, registration | `RegOk` (with D2), and in `ChargeOk` that no digest is twice among an operation's registrations (`Nodup`, D7): the model takes them together, where the contract reads them one after another; `mkRegs` |
 | 4.4, reclaim | `ReclaimOk` (with D1); `applyReclaim` |
 | 4.5, settle and cancel | the input `used` of a reclaim: the token's word on the nonce |
 | 4.6, an order or a priced call | an amount among the operation's `legs`; an order's own end is not modelled |
@@ -246,7 +246,8 @@ two guards are held by a witness here, and on the contract by its tests.
   assume (section 6), and the proofs under Halmos and Kontrol hold some of
   the same rules on the contract itself for every amount
   `[V FUZZING.md, "Beyond fuzzing: a proof of the budget"]`; the table below
-  says which rule of the model each holds there. A replay of the same
+  says which rule of the model each of twelve holds there, and the lines
+  after it what the file's other five hold. A replay of the same
   histories through the model and through the contract is not built
   (section 8).
 - **The token.** A reclaim takes the token's word on the nonce as an input,
@@ -272,6 +273,13 @@ two guards are held by a witness here, and on the contract by its tests.
 | `check_carried_token`, `check_carried_native` | `applyCarry`: a count starts from the predecessor's answer, cut to the budget |
 | `check_total_token_twoPeriods`, `check_total_native_twoPeriods` | a total across a turn: `applyCharge` on the totals, and the count that starts afresh (`turn_drops_the_count`) |
 | `check_total_carried_token`, `check_total_carried_native` | `applyCarry` on the totals |
+
+The file's five other proofs hold rules the model leaves out, under its one
+flag `allowed` or after validation: `check_safe_innerValue` and
+`check_safe_multiSend_twoLegs` the value a Safe's transaction sends,
+`check_allowance_mustBeWithdrawn` that no allowance of the agent's outlives
+its operation, `check_faithful_single` and `check_faithful_batch` that the
+account executes what was booked.
 
 The rules of a reclaim (`ReclaimOk`, `applyReclaim`) have no proof of that
 kind on master: on the contract they are held by the tests of section 6.
