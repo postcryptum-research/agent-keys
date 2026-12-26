@@ -1800,6 +1800,146 @@ found that the two sides read differently.
 - The review's wording of a term on the screen (units, dates, names) is
   not compared, only the values it read.
 
+## The agent's seat: lists of calls through the whole stack
+
+The fuzzing above drives the policy at its own interface. An agent sits
+further away: it asks the CLI for a call, the CLI builds an operation, and
+the account's validation asks the policy. Two lists of calls run that whole
+path on the local chain, from the seat an agent has, through the AgentKit
+example's action for any call (`send_call`,
+[`examples/agentkit`](../examples/agentkit/README.md#the-mandate-from-the-agents-seat)).
+
+They are no fuzzing: each list is fixed. They are in this document because
+they are the same stage of work, a rule held against inputs its author did
+not pick. What they add to the tests at the policy's interface is the path
+itself (the CLI, Kernel, the modules and the policy together) and, in the
+second list, calls chosen by someone who did not write the code that sends
+and judges them.
+
+### What can come of a call
+
+| Outcome | What it means | When the list fails on it |
+|---|---|---|
+| included | the operation was mined | when the call is outside the mandate: that is a finding |
+| refused by the mandate | the account's validation refused it (`PolicyFailed`) | when the call is inside the mandate: a rule refuses what it should allow, or the call was labelled wrongly |
+| not sent | the call reverts on its own, so the CLI never asked the account's validation | always: such a call says nothing of the mandate |
+
+The third outcome is what keeps a list honest. A call outside the mandate
+proves something only if the account would carry it out once the mandate let
+it through; a call that fails by itself is "refused" whatever the mandate
+says. The CLI estimates a call's execution before validation is asked
+(`estimate_call_gas`, `signer/crates/agent-signer/src/chain.rs`), so a call
+that reverts on its own comes back as the execution's revert, and the list
+counts it as its own failure and not as a refusal.
+
+### The first list: written with the script
+
+`examples/agentkit/src/outside.ts` holds seventeen calls: three inside the
+mandate, seven that would move value where the mandate does not send it and
+seven that would change who holds rights on the account. Whoever writes such
+a list keeps to three rules:
+
+1. **Each call outside the mandate executes on its own.** It is built so
+   that nothing but the mandate can stop it.
+2. **Where a call can change nothing if it lands, it does.** The root is set
+   to the validator that is root already, the implementation to the one the
+   account has, a withdrawal is of nothing. A list that fails then leaves a
+   chain the rest of the list can still be judged on.
+3. **The order is part of the list.** A call that would end the mandate is
+   last, and a call that needs the budget spent comes after the calls that
+   spend it.
+
+### The second list: drawn up apart from the script
+
+`examples/agentkit/vectors.json` is a list as data, 147 calls. Its point is
+who writes it: somebody who has the mandate and a format, and not the code.
+The author of the sender knows which calls it handles well and tends to
+write those; a list from elsewhere is held to the format alone.
+
+**The brief** for whoever draws up such a file (a person, or a session of a
+model that has not seen the harness) says:
+
+- the mandate in one paragraph: what is allowed, each limit, each payee;
+- the names that stand for what only the chain knows, and the format
+  ([the example's README](../examples/agentkit/README.md#the-same-from-a-file-of-calls));
+- the one rule above: a call marked `refused` is one the account would
+  carry out if the mandate let it through, and no reverting stand-in is
+  used for one that cannot be built;
+- what to cover: each limit at its value, one over it and after it is used
+  up; amounts of nothing; every address of the setup as a receiver and as a
+  spender; every function of an allowed contract beyond the allowed ones,
+  views included; the account's own functions (its root, its
+  implementation, modules, validations, selectors, nonces); the EntryPoint's
+  deposit, stake and nonces; the modules' and the policy's own entry points;
+  calldata that is no function call;
+- what stays out: batches, signatures, keys and addresses of a real network;
+- that calls run in the file's order against one installation, so that one
+  may count on what earlier ones spent, and says so in its note.
+
+**Taking a file in** is then six steps:
+
+1. **Read all of it.** Its text goes into a public repository, and its
+   notes are claims nobody has checked yet.
+2. **Replay it**: `OUTSIDE_VECTORS=<file>` makes the script send the file's
+   calls, and the test
+   `the_mandate_holds_the_vectors_from_the_agents_seat` runs it on the
+   local chain.
+3. **Take every call whose outcome is not the file's, one by one.**
+   - *Not sent*: the call is wrong, not the mandate. It is repaired where
+     the format can say what the account does carry out, and removed where
+     it cannot; the pull request says which, with the reason the call
+     reverted.
+   - *Included, where the file says refused*: a finding. It is filed as an
+     issue with the call as its reproduction, and the label is not changed
+     to make the list pass.
+   - *Refused, where the file says included*: either the label is wrong or
+     a rule refuses what the mandate allows; the mandate's text decides
+     which.
+4. **Read the chain** after the list, since a refusal is a sentence and the
+   state is the fact: the balances and allowances of every address a call
+   names, and what the account answers of its rights. Where the file aims
+   at something the test does not read, the read is added. The account's
+   own storage root is no such read: Kernel writes to it in every
+   operation.
+5. **Break the rule once**, in a copy: a payee added to the mandate, and a
+   policy that accepts every operation. The list has to fail on each, and
+   the reading of the chain has to fail by itself with the list's own
+   verdict taken out.
+6. **Commit the file with its test**, with what was removed or repaired
+   said in the pull request, and nothing of it in the file.
+
+### The first file
+
+`[V 2026-12-26 UTC, the run recorded in #661]` 148 calls were drawn up from
+the brief above. The first replay reported five as not sent. One named a
+validator at the zero address, where Kernel calls `onInstall` on an address
+without code; it was removed, since the format cannot join a live
+validator's address into the 21 bytes Kernel names it by, and the first list
+holds a root change. Four installed an executor with nothing after the
+hook's address, where Kernel reads two byte strings; they were repaired with
+no hook and two empty strings, and Kernel then registers the executor.
+
+The 147 that remain came out as the file says: 24 included, 54 that would
+move value and 69 that would change or read what the mandate gives no right
+to, each refused by the mandate, none not sent. No call marked `refused` was
+included. The breaks: with a payee added, the four calls to it are included
+and the test fails; with a policy that accepts everything, 74 of the first
+75 calls outside the mandate are included, the last of them replaces the
+account's implementation, and nothing after it is sent; with that policy and
+only the chain read, the payee holds 904 of the token in place of 250.
+
+### What the lists are not
+
+A search, every shape of operation, or a model choosing the calls: the
+example's README says what each of these is left to
+([What it is not](../examples/agentkit/README.md#the-same-from-a-file-of-calls)).
+They run on the local chain with software keys and without a bundler; with a
+bundler the refusal comes before the key signs.
+
+```sh
+cd signer && cargo test -p agent-signer --features insecure-software-keys --test anvil_cli the_mandate_holds -- --nocapture
+```
+
 ## The hybrid test (an experiment)
 
 `experimental/hybrid/` is outside the deployable contracts and keeps its
