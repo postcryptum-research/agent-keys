@@ -302,14 +302,22 @@ Decided by the owner on 2026-12-20 (UTC), answering questions 3 and 7 of
   `insecure-software-keys`) builds from the registry as it does from a clone (#645);
 - `agent-signer` has no `hybrid-experimental` feature: the feature's one dependency is the experiment's
   signer (`experimental/hybrid/signer`), which is in no registry;
+- `agent-keys` and `agent-signer` are packaged without their `tests/` folders (#657): the core's
+  integration tests name the crate `owner_core` and do not build under its published name, and the CLI's
+  need the repository around them. The tests are the repository's and run from a clone. One exception
+  remains in a package: `agent-signer`'s unit tests are in its `src/` and so in its package, and they do
+  not build from it, since `src/agent.rs` reads two example configs from `signer/`, outside the crate.
+  `hw-signer`'s tests are in its package and build from it;
 - path dependencies carry the version;
 - `agent-signer`'s README, which is the crate's page on crates.io, names the version being published in
   its install lines, whatever number the tree's README carries.
 
 The code is otherwise the repository's. CI runs the script's check on every pull request, so a change
 that would no longer package fails there. The check packages and builds the three with their default
-features, and then builds the test build from the same copies: a file read by a path that leaves its
-crate fails the second build, where the first does not see it.
+features, and then unpacks the three packages and builds the test build from them, each crate from its own
+package, as an install from the registry has them: a file read by a path that leaves its crate fails the
+second build, where the first does not see it. It also refuses a package of `agent-keys` or `agent-signer`
+that holds a `tests/` folder.
 
 Each crate carries `LICENSE` and `NOTICE` in its own folder, copies of `signer/`'s (`mobile/`'s for
 `agent-keys`), since cargo packs nothing outside a crate's folder; the script refuses to package when a
