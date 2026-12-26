@@ -165,6 +165,12 @@ If any item fails, the owner key is as reachable as the agent key.
   in a session (`--to-phone`); any other key signs a challenge
   (`--not-a-phone` with `--new-key`, or `key prove` on the key's machine).
   The exception has to be stated: `--no-proof-of-possession`.
+- The root is never the agent's key. A config that writes the agent's key
+  as the owner's is refused where it is read (#647), a root change to the
+  agent's key is refused before any key is asked for a proof (#653), and a
+  recovery key that is the agent's key is refused when it is installed:
+  with the agent's key as root, or one step from it, the account would
+  answer to the agent alone and the mandate would bound nothing.
 - Selecting a software key must be an explicit test-only choice: a build
   feature (`insecure-software-keys`) that release builds never enable.
   Without it a software key is refused in every role; with it any role may
