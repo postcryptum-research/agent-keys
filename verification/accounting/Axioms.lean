@@ -109,3 +109,4 @@ open Accounting
 #print axioms refund_fits
 #print axioms window_fits
 #print axioms carry_fits
+#print axioms scale_exact

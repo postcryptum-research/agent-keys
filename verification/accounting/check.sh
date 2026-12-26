@@ -17,6 +17,13 @@ if grep -n -w -E 'sorry|admit|native_decide|axiom|unsafe|implemented_by|extern|p
   echo "check: a source file uses what the model may not" >&2; exit 1
 fi
 
+# Lean's subtraction stops at zero where the contract's reverts: each one in the model's
+# definitions is among those docs/ACCOUNTING_MODEL.md accounts for (section 5)
+subtractions=$(grep -v -E '^[[:space:]]*(--|/-)' Accounting/Model.lean | grep -c -E '[[:alnum:]_)] - [[:alnum:]_(]' || true)
+if [ "$subtractions" -ne 7 ]; then
+  echo "check: Model.lean subtracts in $subtractions lines, and section 5 of docs/ACCOUNTING_MODEL.md accounts for 7" >&2; exit 1
+fi
+
 rm -rf .lake
 lake build
 

@@ -205,4 +205,15 @@ theorem carry_fits {c : Config} {p : State} (hwf : c.WF) (hp : p.native.seen < 2
   calc (p.native.seen - 1) * c.period ≤ 2 ^ 48 * 2 ^ 32 := Nat.mul_le_mul (by omega) (Nat.le_of_lt hwf.2.2.1)
     _ < 2 ^ 256 := by decide
 
+/-- **Widths**, below zero: Lean's subtraction stops at zero where the contract's reverts,
+so `18 - decimals` would be 0 for a face of more than 18 decimals, and its scale 1. A
+mandate in form has a face of at most 18, as the contract refuses any other, and one unit
+of it is then exactly the wei its decimals say. -/
+theorem scale_exact {c : Config} (hwf : c.WF) {f : Face} (hf : c.face = some f) :
+    f.scale * 10 ^ f.decimals = 10 ^ 18 := by
+  have hok := hwf.2.2.2.2.2.2.2.1
+  simp only [Config.FaceOk, hf] at hok
+  unfold Face.scale
+  rw [← Nat.pow_add, Nat.sub_add_cancel hok.1]
+
 end Accounting
