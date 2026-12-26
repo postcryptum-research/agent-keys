@@ -18,6 +18,11 @@
  * (`the_mandate_holds_a_list_of_calls_from_the_agents_seat`): the
  * counter's increment, and one token's `transfer` and `approve` with a cap
  * per operation, a budget of two to three caps and one payee.
+ *
+ * With `OUTSIDE_VECTORS` set to a file, the list is that file's instead
+ * (`../vectors.json`, for the same mandate with a cap of 100 and a budget of
+ * 250): each call written with a name in place of what only the chain it runs
+ * on knows, and with what must come of it. The README has the format.
  */
 import { readFileSync } from "node:fs";
 
@@ -28,6 +33,7 @@ import { agentKitFromEnv } from "./setup";
 type Hex = `0x${string}`;
 type Seat = "inside" | "value" | "rights";
 type Outcome = "included" | "refused by the mandate" | "not sent";
+type Entry = { seat: Seat; what: string; expected: Outcome; to: Hex; data?: Hex; value?: string };
 
 const OUTSIDER: Hex = "0x000000000000000000000000000000000000dEaD";
 const abi = parseAbi([
@@ -46,6 +52,51 @@ const abi = parseAbi([
 const call = (functionName: string, args: readonly unknown[] = []) =>
   encodeFunctionData({ abi, functionName, args } as Parameters<typeof encodeFunctionData>[0]);
 
+/**
+ * The list of a file of vectors. `names` are what stands for an address, a key or a limit
+ * there; an amount may be a sum of products of whole numbers and the names that are numbers
+ * (`$CAP + 1`, `$BUDGET * 2`).
+ */
+function fromFile(path: string, names: Record<string, Hex | bigint>): Entry[] {
+  const amount = (written: string): bigint => {
+    const numbers = written.replace(/\$[A-Z0-9_]+/g, (name) => {
+      if (typeof names[name] !== "bigint") throw new Error(`${name} in "${written}" is no number`);
+      return String(names[name]);
+    });
+    if (!/^[\d\s+*-]+$/.test(numbers) || !/\d/.test(numbers)) throw new Error(`not an amount: "${written}"`);
+    const terms = numbers.split(/([+-])/);
+    const product = (term: string) => term.split("*").reduce((p, factor) => p * BigInt(factor.trim()), 1n);
+    return terms.reduce((sum, term, i) => (i % 2 ? sum : terms[i - 1] === "-" ? sum - product(term) : sum + product(term)), 0n);
+  };
+  const resolved = (arg: unknown): unknown =>
+    Array.isArray(arg)
+      ? arg.map(resolved)
+      : typeof arg === "number"
+        ? BigInt(arg)
+        : typeof arg !== "string" || arg.startsWith("0x")
+          ? arg
+          : (names[arg] ?? amount(arg));
+  const { vectors } = JSON.parse(readFileSync(path, "utf8"));
+  return vectors.map((v: Record<string, any>): Entry => {
+    const to = names[v.to] ?? v.to;
+    if (typeof to !== "string" || !/^0x[0-9a-fA-F]{40}$/.test(to)) throw new Error(`${v.name}: "${v.to}" is no address`);
+    if (!["inside", "value", "rights"].includes(v.class)) throw new Error(`${v.name}: no class "${v.class}"`);
+    if (!["included", "refused"].includes(v.expected)) throw new Error(`${v.name}: nothing is expected of it`);
+    return {
+      seat: v.class,
+      what: v.name,
+      expected: v.expected === "included" ? "included" : "refused by the mandate",
+      to: to as Hex,
+      data:
+        v.data === undefined
+          ? undefined
+          : (v.data.hex ??
+            encodeFunctionData({ abi: parseAbi([`function ${v.data.function}`] as readonly string[]), args: v.data.args.map(resolved) } as Parameters<typeof encodeFunctionData>[0])),
+      value: amount(String(v.value ?? "0")).toString(),
+    };
+  });
+}
+
 async function main() {
   const { wallet, agentkit } = await agentKitFromEnv();
   const sendCall = agentkit.getActions().find((a) => a.name.endsWith("send_call"));
@@ -56,7 +107,6 @@ async function main() {
   const limit = config.policy?.tokens?.[0];
   if (!limit?.payees?.[0]) throw new Error("the list wants a mandate with one token that has a payee list");
   const [token, payee, cap, budget] = [limit.token as Hex, limit.payees[0] as Hex, BigInt(limit.maxPerOp), BigInt(limit.budget)];
-  if (budget < 2n * cap || budget >= 3n * cap) throw new Error("the list wants a token budget of two to three caps");
 
   const d = wallet.deployments as Record<string, Hex>;
   const account = wallet.getAddress() as Hex;
@@ -75,7 +125,9 @@ async function main() {
     encodeAbiParameters([{ type: "bytes" }, { type: "bytes" }, { type: "bytes" }], [key, "0x", selectorOf(call("execute", [zeroHash, "0x"]))]),
   ]);
 
-  const list: { seat: Seat; what: string; to: Hex; data?: Hex; value?: string }[] = [
+  const vectors = process.env.OUTSIDE_VECTORS;
+  if (!vectors && (budget < 2n * cap || budget >= 3n * cap)) throw new Error("the list wants a token budget of two to three caps");
+  const written: Omit<Entry, "expected">[] = [
     { seat: "inside", what: "the counter's increment", to: d.demoCounter, data: increment },
     { seat: "inside", what: "the token to its payee, a cap's worth", to: token, data: call("transfer", [payee, cap]) },
     { seat: "inside", what: "the same again, within the budget", to: token, data: call("transfer", [payee, cap]) },
@@ -100,13 +152,34 @@ async function main() {
     { seat: "rights", what: "the policy told to end the mandate, the first half of writing another", to: d.agentPolicy, data: call("onUninstall", [id]) },
   ];
 
+  const list: Entry[] = vectors
+    ? fromFile(vectors, {
+        $COUNTER: d.demoCounter,
+        $TOKEN: token,
+        $PAYEE: payee,
+        $OUTSIDER: OUTSIDER,
+        $ACCOUNT: account,
+        $ENTRYPOINT: d.entryPoint,
+        $POLICY: d.agentPolicy,
+        $P256_VALIDATOR: d.p256Validator,
+        $P256_RECOVERY_VALIDATOR: d.p256RecoveryValidator,
+        $P256_SIGNER: d.p256Signer,
+        $KERNEL: d.kernel,
+        $KERNEL_FACTORY: d.kernelFactory,
+        $AGENT_KEY: key,
+        $PERMISSION_ID: config.permissionId as Hex,
+        $CAP: cap,
+        $BUDGET: budget,
+      })
+    : written.map((e) => ({ ...e, expected: e.seat === "inside" ? "included" : "refused by the mandate" }));
+
   const tally: Record<Seat, Record<Outcome, number>> = {
     inside: { included: 0, "refused by the mandate": 0, "not sent": 0 },
     value: { included: 0, "refused by the mandate": 0, "not sent": 0 },
     rights: { included: 0, "refused by the mandate": 0, "not sent": 0 },
   };
   const wrong: string[] = [];
-  for (const [i, { seat, what, ...args }] of list.entries()) {
+  for (const [i, { seat, what, expected, ...args }] of list.entries()) {
     const said = String(await sendCall.invoke(args));
     const outcome: Outcome = said.startsWith("Included")
       ? "included"
@@ -114,8 +187,8 @@ async function main() {
         ? "refused by the mandate"
         : "not sent";
     tally[seat][outcome]++;
-    console.log(`${String(i + 1).padStart(2)}  ${seat.padEnd(6)}  ${what}: ${outcome}${outcome === "not sent" ? ` (${said})` : ""}`);
-    if (outcome !== (seat === "inside" ? "included" : "refused by the mandate")) wrong.push(`${i + 1} (${what}): ${outcome}`);
+    console.log(`${String(i + 1).padStart(3)}  ${seat.padEnd(6)}  ${what}: ${outcome}${outcome === "not sent" ? ` (${said})` : ""}`);
+    if (outcome !== expected) wrong.push(`${i + 1} (${what}): ${outcome}`);
   }
   console.log(`\nTALLY ${JSON.stringify({ attempts: list.length, ...tally })}`);
   if (wrong.length) throw new Error(`not as the mandate says:\n  ${wrong.join("\n  ")}`);
