@@ -73,6 +73,12 @@ next release is prepared, from
   account the agent's first operation created there would have had a root
   key nobody holds, which no one could rotate, revoke or recover. A key as
   `key create` prints it is read as before.
+- `agent-signer`: a config whose `ownerPublicKey` is the agent's key is
+  refused, at the read of the file where `agentPublicKey` is written and
+  where the account is derived otherwise (#647). In `0.1.0-pre.5` the
+  agent's first operation created the account with the agent's key as its
+  root key, so whoever held the agent's key could revoke the mandate,
+  install any other or move the root, and the owner's key had no say.
 
 ## 0.1.0-pre.5, 2026-12-25
 
