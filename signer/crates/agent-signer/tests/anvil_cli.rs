@@ -251,6 +251,10 @@ fn a_port_a_listener_holds_is_drawn_again() {
     });
     next_port_for_this_thread(port);
     let Some(chain) = Chain::start("held-port") else { return };
+    // the planted port was the one drawn first: nothing of this thread is left in front of
+    // the harness (a draw on another thread would leave it, and the test would test nothing)
+    let me = std::thread::current().id();
+    assert!(!NEXT_PORT.lock().unwrap().iter().any(|(thread, _)| *thread == me), "the planted port was not drawn");
     assert_ne!(chain.url, format!("http://127.0.0.1:{port}"), "the held port was taken for the chain's");
     assert_eq!(chain.rpc("eth_chainId", json!([])), json!("0x7a69"));
 }
