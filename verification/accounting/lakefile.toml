@@ -1,0 +1,6 @@
+name = "accounting"
+version = "0.1.0"
+defaultTargets = ["Accounting"]
+
+[[lean_lib]]
+name = "Accounting"

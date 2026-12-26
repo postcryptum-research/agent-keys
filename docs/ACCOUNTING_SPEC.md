@@ -7,9 +7,11 @@ This document states the accounting of an agent's mandate under
 and every transition that moves a counter. It is written from the
 documentation alone (`docs/`, `CHANGELOG.md`, the reports in `audits/`) and
 not from the code, so that it can be held against the code: where the two
-disagree, one of them is wrong or the docs have a gap. It is a draft for
-review, the first step of issue #568 (priority 0); a Lean model is to be
-built from it and replayed against the contract. The rules are those the
+disagree, one of them is wrong or the docs have a gap. It is the first
+step of issue #568 (priority 0). The model in Lean built from it, with the
+properties of section 5 proven, is in
+[`ACCOUNTING_MODEL.md`](ACCOUNTING_MODEL.md); its replay against the
+contract is not built. The rules are those the
 docs give for the policy deployed to the test networks on 2026-12-24 `[V
 CONTRACTS.md, "AgentPolicy", Instances]`. Sections 2 to 9 are that
 reading and were written without the code; section 10 holds them against
@@ -491,7 +493,7 @@ corrections of 10.2.
 | Q11 | a revert, `X402NotRegistered` | the same | stands |
 | Q12 | both in validation: the registration runs under `checkUserOpPolicy` and writes the record and the charge there | `AgentPolicy._register`; `PolicyRecords.registerX402` | stands |
 | Q13 | the native window alone, and only where the native count is carried | `PolicyInstall._carryOver` | differs: D5 |
-| Q14 | no path was found on which a refund exceeds a counter. Three of the four counters stop at zero; the token's count of the period is subtracted with a checked operation (D1) | `PolicyRecords._refund` | stands as P4, to be proven |
+| Q14 | no path was found on which a refund exceeds a counter. Three of the four counters stop at zero; the token's count of the period is subtracted with a checked operation (D1) | `PolicyRecords._refund` | stands as P4, proven in the model (`reclaim_exact`, [`ACCOUNTING_MODEL.md`](ACCOUNTING_MODEL.md)) |
 
 ### 10.2 Where the contract differs from sections 2 to 6
 

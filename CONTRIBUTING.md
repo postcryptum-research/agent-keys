@@ -99,6 +99,8 @@ scripts/     source-record.sh (bytecode and VERSION against a commit),
              rules), testnet_usdc.py (gas-wallet ETH -> Base Sepolia USDC)
 audits/      the internal audits' reports, each finding with its issue and PR
 experimental/ experiments outside the deployable contracts (hybrid/)
+verification/ accounting/: the mandate's accounting as a model in Lean, with
+             its proofs (docs/ACCOUNTING_MODEL.md)
 packaging/   the packages published under the project's names (crates.io, npm, PyPI)
 legacy/      the original Python / tpm2-tools prototype, kept for reference
 ```

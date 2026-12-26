@@ -1827,7 +1827,10 @@ a developer's machine or on any machine that holds a key.
 amounts, so a proof holds it for every value, not for the values a
 generator tried. Kontrol (KEVM, by Runtime Verification) proves it, in
 hours, and Halmos (a16z) checks the same statements in minutes ("The same
-proofs under Halmos", below).
+proofs under Halmos", below). Each proof is of one or two operations on
+the contract itself. A history of any length is beyond them, and is held
+in a model of the accounting in Lean, apart from the contract:
+[`ACCOUNTING_MODEL.md`](ACCOUNTING_MODEL.md).
 
 | Proof | What holds, for any amounts |
 |---|---|

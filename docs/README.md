@@ -22,6 +22,10 @@ The mandate's accounting as a transition specification, every count and
 what moves it, written from these pages and then held against the
 contract, with the questions that leaves open:
 [`docs/ACCOUNTING_SPEC.md`](ACCOUNTING_SPEC.md).
+That specification as a model in Lean, with its properties proven for
+every history of operations, reclaims and rotations, what the proofs rest
+on and what they do not reach:
+[`docs/ACCOUNTING_MODEL.md`](ACCOUNTING_MODEL.md).
 What an agent can do at well-known protocols under a mandate — Aave on
 Ethereum, Base and four more networks, Compound, Morpho, Lido and other
 staking, vaults, Curve, Circle's bridge and Base's — which calls to allow,
