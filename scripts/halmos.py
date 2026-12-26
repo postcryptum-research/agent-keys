@@ -4,9 +4,10 @@
     scripts/halmos.py [--loop N]      # HALMOS names the program, `halmos` by default; JOBS how many run at once, 4 by default
 
 The harnesses are those Kontrol proves in .github/workflows/kontrol.yml. Required here:
-- every `check_` function of BudgetProof, VenueCallProof and PayeeProof passes;
+- every `check_` function of BudgetProof, VenueCallProof, PayeeProof and NativeFaceProof passes;
 - each rule broken alone, in a copy of the policy (scripts/kontrol-break.py), fails its proof with a counterexample;
-- both witnesses of PayeeWitness do too: transfers are accepted in the search, so check_payee_listed is about them.
+- both witnesses of PayeeWitness do too: transfers are accepted in the search, so check_payee_listed is about them;
+- and both of NativeFaceWitness: a registration is accepted and a reclaim succeeds in the search (#568).
 A run that ends in anything else (a timeout, an instruction Halmos does not know, every path reverting) is a failure.
 So is a pass with a loop cut at the bound: Halmos only warns of it, and has not looked at every path.
 """
@@ -23,8 +24,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 CONTRACTS = ROOT / "contracts"
 BREAK = ROOT / "scripts" / "kontrol-break.py"
-PROOFS = ["BudgetProof", "VenueCallProof", "PayeeProof"]
-WITNESS = "PayeeWitness"
+PROOFS = ["BudgetProof", "VenueCallProof", "PayeeProof", "NativeFaceProof"]
+WITNESSES = ["PayeeWitness", "NativeFaceWitness"]
 PASSED, COUNTEREXAMPLE = 0, 1  # halmos: Exitcode
 
 
@@ -39,7 +40,7 @@ def project(at):
     shutil.copytree(CONTRACTS / "src", at / "src")
     shutil.copy(CONTRACTS / "foundry.toml", at)
     (at / "lib").symlink_to(CONTRACTS / "lib")
-    for name in [f"{c}.t.sol" for c in [*PROOFS, WITNESS]] + ["ShapedMandate.sol", "PolicyParts.sol"]:
+    for name in [f"{c}.t.sol" for c in [*PROOFS, *WITNESSES]] + ["ShapedMandate.sol", "PolicyParts.sol"]:
         shutil.copy(CONTRACTS / "test" / name, at / "test")
     return at
 
@@ -85,9 +86,9 @@ def main():
             results, output = run(project(Path(tmp, contract)), contract, loop)
             return judge(f"{contract}: {len(checks(contract))} proofs pass", results, checks(contract), passed, output)
 
-        def witness():
-            results, output = run(project(Path(tmp, WITNESS)), WITNESS, loop, "check_witness_")
-            return judge(f"{WITNESS}: accepted transfers are reached", results, checks(WITNESS), refuted, output)
+        def witness(contract):
+            results, output = run(project(Path(tmp, contract)), contract, loop, "check_witness_")
+            return judge(f"{contract}: what its proofs are about is reached", results, checks(contract), refuted, output)
 
         def bite(name):
             at = project(Path(tmp, name))
@@ -100,7 +101,7 @@ def main():
             return judge(f"{name} broken: {proof} fails", results, {proof}, refuted, output)
 
         with ThreadPoolExecutor(int(os.environ.get("JOBS", "4"))) as pool:
-            jobs = [pool.submit(prove, c) for c in PROOFS] + [pool.submit(witness)] + [pool.submit(bite, b) for b in breaks]
+            jobs = [pool.submit(prove, c) for c in PROOFS] + [pool.submit(witness, w) for w in WITNESSES] + [pool.submit(bite, b) for b in breaks]
             verdicts = [j.result() for j in jobs]
     print(f"{sum(verdicts)} of {len(verdicts)} as they must be: {len(PROOFS)} harnesses, the witnesses, {len(breaks)} breaks")
     sys.exit(0 if all(verdicts) and breaks else 1)
