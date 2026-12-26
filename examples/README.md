@@ -14,7 +14,7 @@ their first attempt, so a retry can never execute it twice.
 
 | Example | Stack | What changes | Status |
 |---|---|---|---|
-| [`agentkit/`](agentkit/) | Coinbase AgentKit (TS) + LangChain/Claude | a new `EvmWalletProvider` | smoke test verified on Base Sepolia |
+| [`agentkit/`](agentkit/) | Coinbase AgentKit (TS) + LangChain/Claude | a new `EvmWalletProvider` | smoke test verified on Base Sepolia; run on the local test chain by CI on every pull request |
 | [agent-keys-skills](https://github.com/postcryptum-research/agent-keys-skills) | Claude Code, and any agent that reads the Agent Skills format | four skills that teach the agent the CLI: act within the mandate, review it, pay with x402, respond to a lost device; Claude Code installs them in one line | run by fresh agents on a local fork of Base Sepolia, with test keys and with keys in the Apple Secure Enclave |
 | [`jinn/`](jinn/) | Jinn operator (Olas ecosystem) | a Safe broadcaster with a Kernel owner (`v = 1`) | adapter + demo verified on Base Sepolia; integration plan; first patch series for `Jinn-Network/mono`: Jinn's full solution loop (claim → deliver → settle) passes on its hermetic Anvil snapshot with a Kernel-owned Safe and the agent key in TROPIC01 |
 | [`olas/`](olas/) | Olas / open-autonomy (Python) | Safe owner and keeper become the Kernel; consensus key stays, without funds | `transaction_settlement_abci` path verified on Base Sepolia; upstream plan |

@@ -22,8 +22,9 @@ export function walletFromEnv(): TpmKernelWalletProvider {
   dotenv.config({ path: envFile });
   dotenv.config();
 
-  const rpcUrl = process.env.BASE_SEPOLIA_RPC_URL;
-  if (!rpcUrl) throw new Error("set BASE_SEPOLIA_RPC_URL (or AGENT_ENV_FILE pointing at a .env with it)");
+  // the node the CLI itself reads: `BASE_SEPOLIA_RPC_URL`, or `RPC_URL`
+  const rpcUrl = process.env.BASE_SEPOLIA_RPC_URL ?? process.env.RPC_URL;
+  if (!rpcUrl) throw new Error("set BASE_SEPOLIA_RPC_URL or RPC_URL (or AGENT_ENV_FILE pointing at a .env with one)");
 
   return new TpmKernelWalletProvider({
     rpcUrl,
