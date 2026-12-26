@@ -21,6 +21,16 @@ next release is prepared, from
 
 ### Changed
 
+- `agent-signer`, `agent-keys` (the crates on crates.io): the test build
+  installs from the registry (#645). In `0.1.0-pre.5`,
+  `cargo install agent-signer --features insecure-software-keys` stops with
+  a compile error in `agent-keys`, which cannot read `chain-code.json`: the
+  feature turns on the core's `test-chains`, which reads the CLI's test
+  fixture by a path that leaves the crate. From the next published version
+  the core carries that file, and the check that packages the crates builds
+  the test build from the copies. The regular builds from the registry do
+  not turn that feature on and were not affected, nor was any build from a
+  clone.
 - `agent-signer`, `owner app`: a mandate with a budget period of one second
   (`policy.period` of `1`) is refused where it would be installed: by
   `permission add`, `permission rotate` and the creation of an account with
