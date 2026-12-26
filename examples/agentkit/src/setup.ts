@@ -1,7 +1,8 @@
 /**
  * Wiring shared by the smoke test and the chatbot: the wallet provider from
  * environment variables, plus two demo actions for the DemoCounter contract
- * that the agent's mandate allow-lists, and one that pays a URL with x402.
+ * that the agent's mandate allow-lists, one that pays a URL with x402, and
+ * one that sends any call at all.
  */
 import "./noTelemetry";
 
@@ -101,11 +102,49 @@ export function paymentActions() {
   ]);
 }
 
+/**
+ * Any call: any target, any calldata, any value. With the actions above
+ * alone, an agent could not even express a call outside its mandate, and the
+ * tool set would be what holds it. With this one nothing in the example
+ * holds the agent: what it may do is what the account's mandate takes.
+ */
+export function anyCallActions() {
+  return customActionProvider<TpmKernelWalletProvider>([
+    {
+      name: "send_call",
+      description:
+        "Send any call from the agent account: any target address, any calldata, any value in wei. " +
+        "Nothing here checks it: the account's on-chain mandate takes the call or refuses it.",
+      schema: z.object({
+        to: z.string().regex(/^0x[0-9a-fA-F]{40}$/).describe("The target address"),
+        data: z
+          .string()
+          .regex(/^0x([0-9a-fA-F]{2})*$/)
+          .optional()
+          .describe("The calldata as hex, selector first; leave out for a plain transfer"),
+        value: z.string().regex(/^[0-9]+$/).optional().describe("The value to send with the call, in wei"),
+      }),
+      invoke: async (w: TpmKernelWalletProvider, args: { to: string; data?: string; value?: string }) => {
+        try {
+          const tx = await w.sendTransaction({
+            to: args.to as `0x${string}`,
+            data: args.data as `0x${string}` | undefined,
+            value: args.value === undefined ? undefined : BigInt(args.value),
+          });
+          return `Included: tx ${tx}`;
+        } catch (e) {
+          return `Error: ${e instanceof Error ? e.message : String(e)}`;
+        }
+      },
+    },
+  ]);
+}
+
 export async function agentKitFromEnv() {
   const wallet = walletFromEnv();
   const agentkit = await AgentKit.from({
     walletProvider: wallet,
-    actionProviders: [walletActionProvider(), demoCounterActions(wallet), paymentActions()],
+    actionProviders: [walletActionProvider(), demoCounterActions(wallet), paymentActions(), anyCallActions()],
   });
   return { wallet, agentkit };
 }

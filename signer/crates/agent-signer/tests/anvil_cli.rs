@@ -4764,6 +4764,12 @@ fn the_quick_starts_config_creates_its_account_with_the_first_operation() {
 /// mandate allows, is included, and the transfer to an outsider that a prompt injection would
 /// ask for is refused by the account's mandate, so the outsider holds nothing after it.
 ///
+/// Then the example's action for any call, `send_call`, so that the mandate and not the list of
+/// tools is what holds the agent: the counter's increment as raw calldata is included, and three
+/// calls outside the mandate are refused, each for the mandate's reason (a selector it does not
+/// allow, a target it does not name, and the account itself told to set its root, to the
+/// validator it has already, which it would carry out if the mandate let the call through).
+///
 /// Then the example's payment action, `x402_fetch`, against a local x402 server: the price is
 /// paid to the payee from the mandate's token budget and the content comes back, and the same
 /// request with a cap of one unit pays nothing.
@@ -4823,7 +4829,10 @@ fn the_agentkit_examples_smoke_runs_on_the_local_chain() {
     // AgentKit was told the account and the chain of this deployments file, not Base Sepolia
     assert!(said.to_lowercase().contains(&account.to_lowercase()) && said.contains("31337"), "{said}");
     assert!(said.contains("refused by the account's on-chain mandate"), "the transfer failed otherwise than by the mandate: {said}");
-    assert_eq!(chain.counter(), before + U256::from(1), "the allowed call was included once");
+    // the action for any call: one more increment, by raw calldata, and three refusals by the mandate
+    assert!(said.contains("OK: any call may be asked for, and the three outside the mandate were refused"), "{said}");
+    assert_eq!(said.matches("refused by the account's on-chain mandate").count(), 4, "the transfer and the three calls: {said}");
+    assert_eq!(chain.counter(), before + U256::from(2), "the allowed call was included twice, once by each action");
     assert_eq!(chain.rpc("eth_getBalance", json!([outsider, "latest"])), "0x0", "the outsider was paid");
     // the payment action: the content came back for the price, once; the capped request paid nothing
     assert!(said.contains("OK: x402 payment made under the mandate, a price over the cap not paid"), "{said}");
