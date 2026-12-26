@@ -1161,9 +1161,108 @@ on BNB Smart Chain testnet since the rotation above; and the mandates of
 `0x6bB73920bA44155C76ff9c11bA53c54968b1BF6B` and
 `0x1204128332071656eb2fc339200E5CeF42301Cda` on Base Sepolia, two accounts
 that were not part of these moves and keep their roots on the earlier
-`P256Validator`. The accounts of the experiment in `experimental/hybrid`,
-and `0xEdB645B14e2f952C5784e34949b58F0826fBc9E9` on Base Sepolia, were not
-part of them either.
+`P256Validator`; they were moved on 2026-12-26
+([below](#moving-two-accounts-on-base-sepolia-2026-12-26)). The accounts of
+the experiment in `experimental/hybrid`, and
+`0xEdB645B14e2f952C5784e34949b58F0826fBc9E9` on Base Sepolia, were not part
+of them either.
+
+### Moving two accounts on Base Sepolia, 2026-12-26
+
+Two accounts on Base Sepolia had stayed where they were through the moves
+of 2026-12-22 and of 2026-12-24:
+`0x1204128332071656eb2fc339200E5CeF42301Cda` and
+`0x6bB73920bA44155C76ff9c11bA53c54968b1BF6B`, each with its root on the
+earlier `P256Validator` and one mandate on the policy instance of
+2026-12-18. The first was in the middle of a run: its agent sent one
+operation every two hours for seven days and paid the gas of each in USDC
+([`CIRCLE.md`](CIRCLE.md#gas-only-in-usdc-for-seven-days-on-base-sepolia-2026-12-19-to-2026-12-26)),
+and a move would have changed the mandate under it. The run ended on
+2026-12-26 at 07:09 UTC, and that day their owner moved both accounts in
+four operations: each root to the current `P256Validator`
+`0xcF7EC314c43E801c358e6e9F23Af183740aDF26e` with `owner set-root`, and
+each mandate to the current `P256Signer`
+`0x45bEDc30Fa5096c71A989006aB96d3268974538F` and `AgentPolicy`
+`0x6C7D35414A2A3Fa1e7C3aa2AeB8f060bed52FF37` with `permission rotate`. The
+CLI was the released 0.1.0-pre.5, built from commit
+`b32a7b6356d26db4629881d1c08b6a23624866d9`. Each operation was signed by the
+account's owner key, delivered through the CLI's own `handleOps`, and paid
+in ETH by the account. Every one succeeded; after each handover
+`owner status` showed the new validator, and after each rotation
+`permission show --check` found the installed mandate equal to its config
+[V each receipt and its `UserOperationEvent`, which names the account as
+the sender, no paymaster and success, with the operation's hash as the CLI
+printed it, read through another node than the moves used, on 2026-12-26
+at 13:29 UTC; each account's root and its key on the current validator
+read from the chain after the moves].
+
+| Account | Step | Signed | Transaction | Block, time (UTC) |
+|---|---|---|---|---|
+| `0x1204128332071656eb2fc339200E5CeF42301Cda` | the root | its owner key, in secure hardware | `0x02b886a8fb9d8d1186199cc5e1c1d0ae707b373b030f03c671895721f707b707` | 76846745, 2026-12-26 13:20:17 |
+| the same | `0x74706d31` → `0x74706d32`, the counter, with its gas in USDC through Circle's paymaster | the same key | `0x52a10ca850b5ffc0b4b17fd9089505f8a57810b14c9bb101df0f9fdc0a549561` | 76846866, 13:20:42 |
+| `0x6bB73920bA44155C76ff9c11bA53c54968b1BF6B` | the root | its owner key, in secure hardware | `0x6d41bf504dbddf78cab787ee2bfd893337acd9b9a59178694af48f587d709b4e` | 76846992, 13:21:07 |
+| the same | `0x64656d33` → `0x64656d34`, the same terms | the same key | `0x84c9725dca1fe08be2934c3f5eb074ef0aa8d0590a9937a419917f9aa8943375` | 76847148, 13:21:38 |
+
+The moves were rehearsed first on a local fork of the chain, with keys made
+for the rehearsal, and each rotation's batch was built against the chain
+itself without being sent [V the rehearsal's record of 2026-12-26, 07:57
+UTC: for both accounts the root on the current validator, the earlier one
+emptied, the mandate equal to its config, the earlier permission gone, the
+allowance at one day's budget, and `health` with exit 0].
+
+**What is different from the mandates as they were.** Both allow the one
+call they allowed before, `increment()` of the counter
+`0x29da894F3E456CAC92b3EC76710524E74411E99f`, with no value, until
+2027-03-31 00:00 UTC. What changed is who may be paid for the gas, and how
+much. The earlier mandates had a native budget of 0.005 ETH and could name
+no paymaster, since the instance of 2026-12-18 is from before a mandate
+could ([#531](https://github.com/postcryptum-research/agent-keys/pull/531)):
+in the seven days the owner's allowance was all that bounded what Circle's
+paymaster took. The new ones are the other way round:
+
+- **No ETH for the agent.** The native budget and the value per operation
+  are 0.
+- **One paymaster, named.** Circle's paymaster
+  `0x31BE08D380A21fc740883c0BC434FcFc88740b58`, billing USDC
+  (`0x036CbD53842c5426634e7929541eC2318f3dCF7e`), with at most 5000 USDC
+  billed for one ETH of gas. An operation of the agent's through any other
+  paymaster is refused
+  ([`AGENT_CONFIG.md`](AGENT_CONFIG.md#the-gas-a-ceiling-on-its-price)).
+- **Its bill inside the mandate's limits.** USDC is limited to 1 USDC an
+  operation, 1 USDC a day and 5 USDC over the mandate's life, and the
+  paymaster's bill is charged to all three.
+- **A ceiling on the price of gas.** 0.2 gwei: an operation that offers more
+  per gas is refused.
+- **The allowance.** Each rotation set the owner's allowance to the
+  paymaster to 1 USDC, one day's budget; on the first account it had stood
+  at 1962246 units after the run.
+
+[V `permission show --check` after each rotation, every term the chain's
+and the config's; `allowance(account, paymaster)` is 1000000 for each
+account; the earlier permissions are gone from both accounts and the
+earlier validator holds no key of either; `health` exits 0 for both; read
+on 2026-12-26 between 13:22 and 13:29 UTC]
+
+**The counts started from zero.** The earlier mandates had no period and
+the new ones renew each day, and the policy carries a count only within
+its window; and the earlier mandates kept no total of USDC, so the new
+total counts from the rotation on [V the CLI's print at each rotation;
+`permission show --check` after it: 0 spent of the native budget, of the
+day's USDC and of the USDC total].
+
+- **Not shown:** an operation of either agent under the new mandates, so
+  no bill of the paymaster's charged to these limits is recorded here.
+
+**What stays on the earlier instances** [V `usedIds(account)` for both
+accounts on each of the nineteen policy instances that
+`contracts/deployments/84532.json` names, read on 2026-12-26 at 13:32
+UTC]: nothing of these two accounts. Each has one permission, on the
+current instance. The instance of 2026-12-18 still holds the three first
+mandates on Arc testnet, Sepolia and Arbitrum Sepolia named above, which
+were not read again that day. The accounts of the experiment in
+`experimental/hybrid`, and
+`0xEdB645B14e2f952C5784e34949b58F0826fBc9E9` on Base Sepolia, were not
+part of this move either.
 
 ## Withdrawing a module
 
