@@ -69,7 +69,8 @@ for (const [what, signer, payload] of receipts) {
   out.receipts.push({ what, signer: signer.address, digest: x.hashReceiptTypedData(payload), signed });
 }
 // the jws format, as the package writes it: read here for its terms, its signature not checked, so the
-// signature is 64 bytes of a fixed pattern and no key's
+// third part, where a signature goes, is the text "sig" sixteen times and no key's signature
+// (`.gitleaks.toml` lets these two strings pass by that part)
 const jws = { kid: "did:web:api.example.com#key-1", format: "jws", algorithm: "ES256K", sign: async () => "c2ln".repeat(16) };
 out.jws.offer = { format: "jws", acceptIndex: 0, signature: await x.createJWS(offers[0][2], jws) };
 out.jws.receipt = { format: "jws", signature: await x.createJWS(receipts[1][2], jws) };
