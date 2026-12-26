@@ -2,13 +2,15 @@ name: lean
 # The model of the mandate's accounting in Lean (verification/accounting;
 # docs/ACCOUNTING_MODEL.md): a build from nothing, the axioms of every
 # theorem, the compiled proofs replayed, the exported proofs through a second
-# type checker, and each rule of the model broken alone. It runs on every pull
-# request that touches the model.
+# type checker, the histories the contract is replayed on against what the
+# model prints, and each rule of the model broken alone. It runs on every pull
+# request that touches the model or those histories.
 on:
   workflow_dispatch:
   pull_request:
     paths:
       - verification/**
+      - contracts/test/vectors/accounting-histories.txt
       - .github/workflows/lean.yml
 permissions:
   contents: read

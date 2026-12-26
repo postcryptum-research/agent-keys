@@ -170,12 +170,14 @@ def Config.WF (c : Config) : Prop :=
 instance (c : Config) : Decidable c.WF := by
   unfold Config.WF; infer_instance
 
-/-- With a period: the clock is in the window named, and that window, cut to the mandate's,
-is longer than one second (D4). -/
+/-- With a period: the clock is in the window named, that window, cut to the mandate's,
+is longer than one second (D4), and its last second is before the last that 48 bits hold
+(D8). -/
 def WindowOk (c : Config) (now w : Nat) : Prop :=
   c.period = 0 ∨
     (now / c.period = w ∧
-      max c.validAfter (w * c.period) < min c.validUntil ((w + 1) * c.period - 1))
+      max c.validAfter (w * c.period) < min c.validUntil ((w + 1) * c.period - 1) ∧
+      (w + 1) * c.period < 2 ^ 48)
 
 instance (c : Config) (now w : Nat) : Decidable (WindowOk c now w) := by
   unfold WindowOk; infer_instance
@@ -207,7 +209,7 @@ def RegOk (s : State) (op : Op) (r : Registration) : Prop :=
 instance (s : State) (op : Op) (r : Registration) : Decidable (RegOk s op r) := by
   unfold RegOk; infer_instance
 
-/-- The guard of a charge (4.1, with D3 and D4). -/
+/-- The guard of a charge (4.1, with D3, D4 and D8). -/
 def ChargeOk (s : State) (now : Nat) (op : Op) : Prop :=
   s.installed = true ∧ s.cfg.validAfter ≤ now ∧ now ≤ s.cfg.validUntil ∧
   s.native.seen ≤ s.cfg.mark op.window ∧ WindowOk s.cfg now op.window ∧
@@ -232,12 +234,13 @@ def ReclaimOk (s : State) (now : Nat) (used : Bool) (r : Reg) : Prop :=
 instance (s : State) (now : Nat) (used : Bool) (r : Reg) : Decidable (ReclaimOk s now used r) := by
   unfold ReclaimOk; infer_instance
 
-/-- The guard of a carry beyond that of an install (4.8, with D5): the predecessor has
-ended, and a carried native window can be reached and starts before the mandate ends. -/
+/-- The guard of a carry beyond that of an install (4.8, with D5 and D8): the predecessor
+has ended, and a carried native window ends within 48-bit time and starts before the
+mandate ends. -/
 def CarryOk (c : Config) (p : State) : Prop :=
   p.installed = false ∧
   (c.period = p.cfg.period → c.face = p.cfg.face → p.native.seen ≠ 0 →
-    (p.native.seen - 1) * c.period < 2 ^ 48 ∧ (p.native.seen - 1) * c.period < c.validUntil)
+    p.native.seen * c.period < 2 ^ 48 ∧ (p.native.seen - 1) * c.period < c.validUntil)
 
 instance (c : Config) (p : State) : Decidable (CarryOk c p) := by
   unfold CarryOk; infer_instance

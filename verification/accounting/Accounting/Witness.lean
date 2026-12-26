@@ -7,7 +7,8 @@ face is accepted and charged, its reclaim is accepted and gives everything back,
 in a later window returns to the totals alone, a carry is accepted and keeps the counts.
 And that the refusals are refusals: a second reclaim, one before its time, one of a used
 nonce, a second registration of an open digest, an amount one unit over its cap, any
-operation under a period of one second.
+operation under a period of one second, an operation in the window that 48-bit time cuts
+short, a carry of that window's marker.
 -/
 namespace Accounting.Witness
 
@@ -100,5 +101,22 @@ example : everySecond.WF := by decide
 example : (step (run init [.install everySecond])
     (.charge 7300 { window := 7300, value := 0, gas := 0, legs := [], regs := [], allowed := true })).isSome = false := by
   decide
+
+/-! The end of 48-bit time (D8): the last hour it holds whole takes an operation, the hour
+it cuts short takes none, and a carry refuses the marker of that hour. -/
+
+def toTheEnd : Config := { cfg with validUntil := 2 ^ 48 - 1 }
+def lastHour : Nat := 2 ^ 48 / 3600 - 1
+def inHour (w : Nat) : Action :=
+  .charge (w * 3600) { window := w, value := 0, gas := 0, legs := [], regs := [], allowed := true }
+/-- An ended installation that answers the marker `seen`. -/
+def endedAt (seen : Nat) : State :=
+  { run init [.install toTheEnd, .uninstall] with native := ⟨0, seen⟩ }
+
+example : toTheEnd.WF := by decide
+example : (step (run init [.install toTheEnd]) (inHour lastHour)).isSome = true := by decide
+example : (step (run init [.install toTheEnd]) (inHour (lastHour + 1))).isSome = false := by decide
+example : (step (endedAt (lastHour + 1)) (.carry toTheEnd (endedAt (lastHour + 1)))).isSome = true := by decide
+example : (step (endedAt (lastHour + 2)) (.carry toTheEnd (endedAt (lastHour + 2)))).isSome = false := by decide
 
 end Accounting.Witness

@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+"""The replay of the accounting model's histories on the policy, and each rule of the ledger broken under it.
+
+    scripts/replay-breaks.py      # JOBS how many run at once, 4 by default
+
+contracts/test/AccountingReplay.t.sol makes every step of
+contracts/test/vectors/accounting-histories.txt on the policy and holds the
+contract to what the model answers (docs/ACCOUNTING_MODEL.md, "The replay").
+Required here:
+- the replay passes on the policy as it is;
+- with each rule of the ledger broken alone, in a copy of the policy
+  (scripts/kontrol-break.py), the replay fails by the model's answers alone: a
+  history of the corpus reaches that rule, and the contract's state differs
+  there from the model's.
+Each break's line also says whether the rules the test states itself, without
+the model, fail too; the breaks they miss are named in BY_THE_MODEL_ONLY.
+A break that the corpus does not reach is named in OUTSIDE with the reason, so
+that a break added to scripts/kontrol-break.py is either caught by the replay or
+named here. A copy that does not build is a failure, not a break caught.
+"""
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+CONTRACTS = ROOT / "contracts"
+BREAK = ROOT / "scripts" / "kontrol-break.py"
+REPLAY = "AccountingReplayTest"
+# The breaks of rules that no history reaches: the corpus moves value, tokens
+# and x402 authorizations through the account's own batch, to one listed payee.
+OUTSIDE = {
+    "safe-inner-value": "no call through a Safe",
+    "multisend-legs-summed": "no MultiSend",
+    "allowance-left-open": "no approval",
+    "venue-call-value-counted": "no venue",
+    "venue-call-price-capped": "no venue",
+    "venue-call-is-the-registered-one": "no venue",
+    "venue-call-registration-alone": "no venue",
+    "payee-list-ignored": "every transfer goes to the listed payee",
+    "payee-high-bits-ignored": "every transfer goes to the listed payee",
+}
+# The breaks that only the model's answers notice: the rules the test states
+# itself hold a carry to raising no count, and these lower one.
+BY_THE_MODEL_ONLY = {
+    "carried-token-count-ignored",
+    "carried-native-count-ignored",
+    "carried-token-total-ignored",
+    "carried-native-total-ignored",
+}
+
+
+def project(at):
+    """The policy, the replay and its corpus alone: with the whole suite the build takes far longer."""
+    (at / "test" / "vectors").mkdir(parents=True)
+    shutil.copytree(CONTRACTS / "src", at / "src")
+    shutil.copy(CONTRACTS / "foundry.toml", at)
+    (at / "lib").symlink_to(CONTRACTS / "lib")
+    for name in ["AccountingReplay.t.sol", "PolicyParts.sol"]:
+        shutil.copy(CONTRACTS / "test" / name, at / "test")
+    shutil.copy(CONTRACTS / "test" / "vectors" / "accounting-histories.txt", at / "test" / "vectors")
+    return at
+
+
+def replay(at, hold="both"):
+    """The replay in a project, held to the model's answers, to the test's own rules or to both:
+    whether it built, how many tests passed and failed, and forge's output."""
+    done = subprocess.run(
+        ["forge", "test", "--evm-version", "osaka", "--match-contract", f"^{REPLAY}$"],
+        cwd=at, env={**os.environ, "REPLAY_HOLD": hold}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    out = done.stdout
+    built = "Compiler run failed" not in out and "Suite result:" in out
+    return built, out.count("\n[PASS]"), out.count("\n[FAIL"), out
+
+
+def say(ok, what, output=""):
+    print(f"{'ok  ' if ok else 'FAIL'} {what}" + ("" if ok else f"\n{output}"), flush=True)
+    return ok
+
+
+def main():
+    if sys.argv[1:]:
+        sys.exit(__doc__)
+    listed = subprocess.run([sys.executable, str(BREAK), "--list"], check=True, capture_output=True, text=True).stdout.split()
+    unknown = sorted(set(OUTSIDE) - set(listed))
+    if unknown:
+        sys.exit(f"named as outside the corpus, and not a break: {', '.join(unknown)}")
+    breaks = [b for b in listed if b not in OUTSIDE]
+
+    with tempfile.TemporaryDirectory() as tmp:
+        # the policy as it is; its build is the start of every copy's
+        base = project(Path(tmp, "unbroken"))
+        built, passes, fails, output = replay(base)
+        verdicts = [say(built and passes > 0 and fails == 0, f"the replay passes on the policy as it is: {passes} tests", output)]
+
+        def bite(name):
+            at = Path(tmp, name)
+            shutil.copytree(base, at, symlinks=True)
+            applied = subprocess.run([sys.executable, str(BREAK), name, str(at / "src" / "AgentPolicy.sol")], capture_output=True, text=True)
+            if applied.returncode:
+                return say(False, f"{name}: not applied", applied.stderr)
+            built, _, fails, output = replay(at, "model")
+            first = next((line for line in output.splitlines() if line.startswith("[FAIL")), "")
+            rules_built, _, rules_fail, rules_output = replay(at, "rules")
+            if not rules_built or (rules_fail == 0) != (name in BY_THE_MODEL_ONLY):
+                return say(False, f"{name} broken: the test's own rules {'fail' if rules_fail else 'pass'}, against BY_THE_MODEL_ONLY", rules_output)
+            also = "the model's answer only" if name in BY_THE_MODEL_ONLY else "the model's answer, and the test's own rules"
+            return say(built and fails > 0, f"{name} broken: the replay fails, by {also}: {first[7:first.find(': history')]}", output)
+
+        if verdicts[0]:
+            with ThreadPoolExecutor(int(os.environ.get("JOBS", "4"))) as pool:
+                verdicts += list(pool.map(bite, breaks))
+    for name in sorted(OUTSIDE):
+        print(f"--   {name}: outside the corpus ({OUTSIDE[name]})")
+    print(f"{sum(verdicts)} of {1 + len(breaks)} as they must be: the replay, {len(breaks)} breaks")
+    sys.exit(0 if all(verdicts) and len(verdicts) == 1 + len(breaks) and breaks else 1)
+
+
+if __name__ == "__main__":
+    main()

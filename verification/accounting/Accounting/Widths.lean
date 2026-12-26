@@ -35,7 +35,7 @@ theorem mark_lt {c : Config} {now w : Nat} (hu : c.validUntil < 2 ^ 48) (hnow : 
     cases hw with
     | inl h0 => exact (hp h0).elim
     | inr h =>
-      obtain ⟨hdiv, hlt⟩ := h
+      obtain ⟨hdiv, hlt, _⟩ := h
       have h2 : 2 ≤ c.period := by
         have e : (w + 1) * c.period = w * c.period + c.period := by rw [Nat.add_mul, Nat.one_mul]
         rw [e] at hlt

@@ -10,8 +10,8 @@ not from the code, so that it can be held against the code: where the two
 disagree, one of them is wrong or the docs have a gap. It is the first
 step of issue #568 (priority 0). The model in Lean built from it, with the
 properties of section 5 proven, is in
-[`ACCOUNTING_MODEL.md`](ACCOUNTING_MODEL.md); its replay against the
-contract is not built. The rules are those the
+[`ACCOUNTING_MODEL.md`](ACCOUNTING_MODEL.md), with the replay of its
+histories on the contract. The rules are those the
 docs give for the policy deployed to the test networks on 2026-12-24 `[V
 CONTRACTS.md, "AgentPolicy", Instances]`. Sections 2 to 9 are that
 reading and were written without the code; section 10 holds them against
@@ -543,6 +543,21 @@ corrections of 10.2.
   `reg[g]` absent of one registration, read before the operation. Correct
   the specification: add "and `g` is not registered earlier in the same
   operation" to the guard.
+- **D8. The window that 48-bit time cuts short takes no operation** (4.1,
+  guard 2; 4.8). Under a period the contract refuses a window whose last
+  second, `(w + 1) * period - 1`, is not before `2^48 - 1`, so that the
+  marker `w + 1` and the next window's first second fit 48 bits
+  (`AgentPolicy._enterPeriod`;
+  `test_period_theCountOfPeriodsNeverWrapsToZero`). A mandate whose
+  `validUntil` lies in that window is not usable in it. A carry holds the
+  predecessor's marker `s` to the same bound, `s * period <= 2^48 - 1`: it
+  is the carried window's last second that has to be within 48 bits, where
+  4.8 reads as its first (`PolicyInstall._carryOver`;
+  `test_refusesAWindowNoOperationCanReach`). The replay of the model's
+  histories holds the first on the contract, in the history "the end of
+  48-bit time" `[V ACCOUNTING_MODEL.md, 7]`. Correct the specification: add
+  `(w + 1) * period < 2^48` to guard 2, and in 4.8 read "within 48 bits" as
+  `s * period < 2^48` with `s` the marker.
 
 ### 10.3 Three questions, and what was decided
 

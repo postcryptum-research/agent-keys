@@ -21,7 +21,8 @@ It was written from the specification and not from the Solidity sources, so
 that an omission in the code is not copied into the model.
 
 Every theorem here is about the model. None is about the contract's
-bytecode: section 7 says what ties the two and what does not.
+bytecode: section 7 puts the same histories through the model and through
+the contract, and section 8 says what ties the two and what does not.
 
 ## 2. Running it
 
@@ -32,11 +33,11 @@ cd verification/accounting && ./check.sh
 The script needs the `bin` folder of the Lean release that `lean-toolchain`
 names (4.37.1) on the `PATH`. The model has no dependency beyond Lean's own
 library: `lake-manifest.json` lists none. CI runs the same script on every
-pull request that touches `verification/` (`.github/workflows/lean.yml`),
-after it downloads the release's Linux archive and holds it to the SHA-256
-the release gives.
+pull request that touches `verification/` or the histories of section 7
+(`.github/workflows/lean.yml`), after it downloads the release's Linux
+archive and holds it to the SHA-256 the release gives.
 
-`check.sh` runs six checks in order, and stops at the first that fails:
+`check.sh` runs seven checks in order, and stops at the first that fails:
 
 | # | Check | What it refuses |
 |---|---|---|
@@ -45,30 +46,33 @@ the release gives.
 | 3 | `#print axioms` for every theorem (`Axioms.lean`), and every theorem the sources state is in that list | a theorem that rests on anything but `propext`, `Classical.choice` and `Quot.sound` |
 | 4 | `leanchecker` replays each compiled module through the kernel | a compiled file that holds what the kernel did not accept |
 | 5 | `leanexport` writes the model's declarations with all of Lean's own that they rest on, and `nanoda_bin` checks them: a type checker written apart from Lean's kernel, in another language, which the release ships | a proof that only Lean's own kernel accepts; an axiom beyond the three is not admitted, so a proof that used one does not check |
-| 6 | `mutations.py`: each of 21 rules of the model broken alone (section 6) | a proof that passes whatever the rule says |
+| 6 | `lake exe corpus` is compared with `contracts/test/vectors/accounting-histories.txt` (section 7) | histories on the contract's side that are not the model's own, or carry answers the model no longer gives |
+| 7 | `mutations.py`: each of 23 rules of the model broken alone (section 6) | a proof that passes whatever the rule says |
 
 `[V]` Run on 2026-12-26 (UTC) on a Linux x86-64 machine with Lean 4.37.1
 (commit `6be762c4573d467cf3159beda61a8e74cc269a36`): the build completes; 102
 theorems, each on the three axioms or on none; 7 modules replayed;
-`nanoda_bin` 0.4.31 "Checked 63144 declarations with no typechecker errors";
-21 of 21 mutations caught; 53 seconds in all. Checks 1, 3 and 5 were each
-seen to refuse: a `sorry` put into a proof stops check 1; with check 1
-weakened it stops check 3 (one theorem fewer on the standard axioms than
-were asked); with
+`nanoda_bin` 0.4.31 "Checked 63148 declarations with no typechecker errors";
+the 68 histories as the model prints them; 23 of 23 mutations caught; 55
+seconds in all. Checks 1, 3, 5 and 6 were each seen to refuse: a `sorry` put
+into a proof stops check 1; with check 1 weakened it stops check 3 (one
+theorem fewer on the standard axioms than were asked); with
 checks 1 and 3 both weakened, check 5 refuses the declaration that "depends
-on sorryAx". A theorem taken out of `Axioms.lean` stops check 3 by name.
+on sorryAx". A theorem taken out of `Axioms.lean` stops check 3 by name, and
+one digit changed in the file of histories stops check 6 at that line.
 
 ## 3. The model
 
 | File | Lines | What it holds |
 |---|---|---|
-| `Accounting/Model.lean` | 337 | the state, the inputs, the guards, the effects and the transition function `step`; everything a theorem speaks of is defined here |
+| `Accounting/Model.lean` | 340 | the state, the inputs, the guards, the effects and the transition function `step`; everything a theorem speaks of is defined here |
 | `Accounting/Accepted.lean` | 99 | the transitions again as a relation, `Accepted s a s'`, proven to agree with `step` (`step_eq_some`); P3 |
 | `Accounting/Bounds.lean` | 146 | P1 and P2 |
 | `Accounting/Records.lean` | 488 | what every open registration is backed by; P4 and P6 |
 | `Accounting/History.lean` | 641 | P5, P7 and P8, over whole histories; a budget over a window and a turn |
 | `Accounting/Widths.lean` | 208 | the widths (section 5) |
-| `Accounting/Witness.lean` | 104 | concrete histories, run by the kernel (section 6) |
+| `Accounting/Witness.lean` | 122 | concrete histories, run by the kernel (section 6) |
+| `Corpus.lean` | 464 | the histories of the replay, printed with the answer `step` gives after each step (section 7); a program, and no theorem rests on it |
 
 To review the model is to read `Model.lean` and the statements of the
 theorems of section 4. A proof need not be read: the checks of section 2
@@ -85,14 +89,14 @@ the function.
 | 2, the state | `State`: `installed`, `epoch`, the configuration `cfg`, the native count and marker `native`, `totalSpentN`, `count a` and `totalSpent a` for each asset, the records `regs` |
 | 2, the configuration and its ranges | `Config`, `Limit`, `Face`; `Config.WF` |
 | 3, an operation | `Op`: the window it names, its value, the gas the account pays, the amounts it moves (`legs`), its registrations (`regs`), and one flag, `allowed`, for every rule outside the accounting |
-| 4.1, charge | `ChargeOk`, `AssetOk`; `applyCharge` |
+| 4.1, charge | `ChargeOk`, `AssetOk`, and `WindowOk` for the window named (with D4 and D8); `applyCharge` |
 | 4.2, the turn of a period | `Config.mark` and `Count.cur`: a count is read as 0 by a window other than its marker's; the marker is the window's index plus one, 0 for none (D6) |
 | 4.3, registration | `RegOk` (with D2), and in `ChargeOk` that no digest is twice among an operation's registrations (`Nodup`, D7): the model takes them together, where the contract reads them one after another; `mkRegs` |
 | 4.4, reclaim | `ReclaimOk` (with D1); `applyReclaim` |
 | 4.5, settle and cancel | the input `used` of a reclaim: the token's word on the nonce |
 | 4.6, an order or a priced call | an amount among the operation's `legs`; an order's own end is not modelled |
 | 4.7, install | `Config.WF`; `fresh` |
-| 4.8, carry | `CarryOk` (with D5); `applyCarry`; the predecessor's answer is an input, the state `p`, and may be any state |
+| 4.8, carry | `CarryOk` (with D5 and D8); `applyCarry`; the predecessor's answer is an input, the state `p`, and may be any state |
 | 4.9, rotation | `uninstall`, then `install` or `carry` |
 | 4.10, revoke | `uninstall` |
 
@@ -157,7 +161,7 @@ transition forms reaches 2^256. `Widths.lean` proves both:
 | `charge_fits` | in an accepted operation the value, the gas, the face's scaled amount, their sum, and what it moves of each asset are below 2^128 |
 | `refund_fits` | the product a reclaim forms, a record's value times the scale, is below 2^256 |
 | `window_fits`, `carry_fits` | the products that place a window, of an operation or of a carried count, are below 2^256 |
-| `mark_lt` | a marker fits 48 bits because a window of one second is refused (D4): under a period, an accepted window is longer than a second, so the period is at least two seconds and the index of the window at most half of 2^48 |
+| `mark_lt` | a marker fits 48 bits because a window of one second is refused (D4): under a period, an accepted window is longer than a second, so the period is at least two seconds and the index of the window at most half of 2^48. The proof does not use the guard on a window's last second (D8), which gives the same bound on the contract |
 
 `stored_values_fit` has one assumption, `Action.answersInForm`: the markers
 a predecessor answers at a carry are below 2^48. The contract refuses an
@@ -178,8 +182,10 @@ USDC as the native face at six decimals, totals and x402 is installed; an
 operation with a transfer and a registration is accepted and charges
 exactly what the tables of 4.11 say; its reclaim is accepted and returns
 every counter; a reclaim in a later window returns to the totals alone; a
-rotation that carries keeps the counts and loses the record. Each
-assumption of a theorem is reached there, and on the contract by a test:
+rotation that carries keeps the counts and loses the record; the last hour
+that 48-bit time holds whole takes an operation and the hour it cuts short
+takes none (D8). Each assumption of a theorem is reached there, and on the
+contract by a test:
 
 | What a theorem assumes | Reached in the model | Reached on the contract |
 |---|---|---|
@@ -190,6 +196,7 @@ assumption of a theorem is reached there, and on the contract by a test:
 | a second registration of an open digest refused | the example after `overCap` | `AgentPermission.t.sol`, `test_x402_sameAuthorizationRegistersOnce` |
 | an accepted carry, and a registration open at it | `rotated` | `CarryOver.t.sol`, `test_carriesTheCountsOnTheSamePolicyAndId`; `Totals.t.sol`, `test_aReclaimAfterARotationIntoATotal` |
 | a period of one second installs and refuses every operation | `everySecond` | `Totals.t.sol`, `test_aWindowOfOneSecondIsRefused` |
+| a window whose last second is not before the last of 48-bit time refuses every operation, and a carry refuses its marker | `toTheEnd` | `AccountingReplay.t.sol`, the history "the end of 48-bit time" (section 7); `CarryOver.t.sol`, `test_refusesAWindowNoOperationCanReach` |
 
 **Mutations.** `mutations.py` changes one rule of `Model.lean` in a scratch
 copy and builds the copy. A mutation counts where the build fails inside
@@ -220,13 +227,159 @@ pass.
 | `cap-off-by-one` | an asset's cap of one operation admits one unit more | widths | `charge_fits` |
 | `reclaim-before-its-time` | a reclaim before `validBefore` is accepted | a witness | an example of `Witness.lean` |
 | `reclaim-of-a-used-nonce` | a reclaim of a used nonce is accepted | a witness | an example of `Witness.lean` |
+| `last-window-accepted` | an operation is accepted in the window that 48-bit time cuts short | a witness | an example of `Witness.lean` |
+| `carried-last-window-accepted` | a carry takes the marker of that window | a witness | an example of `Witness.lean` |
 
-The last two fail no theorem, and that is a limit of the model worth
-knowing: it holds the policy's counters and not the token's balances, so
-it cannot say that the refund of a payment that settled is a loss. Those
-two guards are held by a witness here, and on the contract by its tests.
+The last four fail no theorem. For the two of a reclaim that is a limit of
+the model worth knowing: it holds the policy's counters and not the
+token's balances, so it cannot say that the refund of a payment that
+settled is a loss. The two of the last window bound nothing a theorem
+states: the marker's width follows without them (`mark_lt`). All four
+guards are held by a witness here, and on the contract by its tests and by
+the replay of section 7.
 
-## 7. What the proofs rest on
+## 7. The replay on the contract
+
+The model runs: `step` is a function, and a program can call it. The replay
+uses that to hold the contract against the model directly. `Corpus.lean`
+writes histories and prints each step with the model's answer after it,
+and a Foundry test makes the same steps on the policy and compares. This is
+differential testing: it shows that the two agree on the histories tried,
+and it proves nothing of any other history. No theorem of section 4 becomes
+a theorem about the contract by it.
+
+**The histories.** `lake exe corpus` prints
+`contracts/test/vectors/accounting-histories.txt`, and check 6 of section 2
+holds that file to what the model prints now. It has 68 histories and 1,642
+steps, of which the model accepts 1,021 and refuses 621: 1,035 operations
+(640 accepted), 375 reclaims (191), 124 installs (86), 45 carries (42) and
+63 uninstalls.
+
+- 28 are written by hand, one for each case with a name: a reclaim in the
+  period of its registration and in a later one, a nonce used or cancelled
+  at the token, each budget, cap and total at its last unit and one past
+  it, a registration out of form, rotations that keep the period, change it
+  or drop the face, a carried count cut to a smaller budget, a face of no
+  decimals and one of eighteen, the mandate's first and last second (D4), a
+  period of one second, the end of 48-bit time (D8), fifteen configurations
+  outside their ranges, and every limit at the last value its width holds.
+- 40 come from a generator with a fixed seed, 36 steps each, over the same
+  mandates. About three steps in ten are drawn without regard to the
+  limits: any amount, any window, a reclaim of any authorization at any
+  time. The others stay within what a budget has left, so that a history
+  keeps being accepted and reaches the states that come late.
+
+A line is a step, its numbers in decimal, and the `E` line after it is the
+model's answer:
+
+| Line | Its fields, in order |
+|---|---|
+| `T` | the history's name. A history starts on an id that was never installed |
+| `I`, `K` | an install, and an install that carries from the id's own ended installation: `validAfter`, `validUntil`, the period, the native cap, budget and total, the face's asset and decimals (`0 0` for none), the number of limits, and for each its asset, cap, budget, total and whether it takes x402 |
+| `U` | an uninstall |
+| `C` | an operation: its time, the window it names, its native value, the gas the account pays for, the number of metered amounts and each as asset and amount, the number of registrations and each as digest, asset, value and `validBefore` |
+| `R` | a reclaim: its time, the token's word on the nonce (0 not used, 1 used, 2 cancelled), and the authorization as digest, asset, value and `validBefore` |
+| `E` | accepted (1) or refused (0), installed or not, the epoch, the native count, marker and total, the count, marker and total of asset 1 and of asset 2, the number of open records and their digests |
+
+**The test.** `contracts/test/AccountingReplay.t.sol` builds the policy from
+the sources as they are and makes each step through an account that stands
+where Kernel and the EntryPoint stand. An install is the twenty-two-word
+form with every number in a full word, so that a value past its width
+reaches the policy's own decoder. An operation is the account's batch: the
+value to an allowed target, each metered amount as a `transfer` to the
+listed payee, each registration as `x402Authorize`, six bytes of signature
+that name the window, and its gas at 1 wei. The account reverts where the
+policy answers 1, and where the block's time is outside the window the
+policy returns, read as EntryPoint v0.7 reads it. A reclaim is
+`x402Reclaim`, after a stand-in for the token was told the nonce's word.
+After every step the test holds two things:
+
+- **The model's answer.** Accepted or refused, and every field of the `E`
+  line against the contract's views: `configs`, `period`, `total`,
+  `tokenLimit`, `tokenTotal`, `x402Pending`, and after an uninstall the
+  views a successor reads. A token's marker has no view while its
+  installation stands; it is read from its storage slot, and held to
+  `tokenSpentBefore` once the installation has ended.
+- **Rules the test states itself, without the model.** No count is past
+  its budget and no total past its limit. A refused step changes nothing
+  that is read. An accepted operation is within its caps and books exactly
+  what it moved, each count from its own window's. A reclaim is accepted
+  only of a record that stands, at or after its end, with its nonce not
+  used, and gives back exactly what its registration charged. A plain
+  install starts from zero, and a carry raises no count.
+
+`[V]` Run on 2026-12-26 (UTC), with Foundry 1.8.5 on macOS and with Foundry
+1.10.0 on Linux x86-64, on the policy's sources of
+`82956b218998a998c7445ec28d75f673c88ee951`: all 1,642 steps agree, in about
+a second.
+
+**What it found.** One difference, at the end of 48-bit time. Under a
+period the contract refuses a window whose last second is not before
+`2^48 - 1` (`AgentPolicy._enterPeriod`), so that the marker and the next
+window's first second fit 48 bits. A mandate valid to that last second
+therefore takes no operation in the window that time cuts short. The
+specification did not say so, and the model written from it accepted
+there: the history "the end of 48-bit time" failed at its third step, where
+the contract refused and the model answered accepted. The contract stays
+as it is. The specification has the correction D8
+`[V ACCOUNTING_SPEC.md, 10.2]`, the model has the guard in `WindowOk` and
+its counterpart for a carried marker in `CarryOk`, and the history is in
+the corpus.
+
+**Each rule broken.** `scripts/replay-breaks.py` breaks one rule of the
+ledger at a time in a copy of the policy, with the replacements of
+`scripts/kontrol-break.py`, and runs the replay on the copy twice: held to
+the model's answers alone, and to the test's own rules alone
+(`REPLAY_HOLD=model` and `rules`). The first has to fail. CI runs the
+script on every pull request that touches the contracts
+(`.github/workflows/replay.yml`).
+
+| Break | Where the contract first differs from the model | The test's own rules fail too |
+|---|---|---|
+| `native-cap`, `native-budget`, `native-total-passed` | an operation the model refuses is accepted | yes |
+| `token-cap`, `token-budget`, `token-total-passed` | an operation the model refuses is accepted | yes |
+| `token-sum-per-operation`, `batch-legs-summed`, `call-value-counted` | the native count | yes |
+| `token-amount-booked-short` | a token's count | yes |
+| `token-total-booked-short`, `native-total-booked-short` | that total | yes |
+| `carried-token-count-ignored`, `carried-native-count-ignored` | that count, after the carry | no |
+| `carried-token-total-ignored`, `carried-native-total-ignored` | that total, after the carry | no |
+
+The four of a carry pass the test's own rules because those hold a carry
+only to raising no count, and these breaks lower one: what a carried count
+has to be is the model's to say. Nine breaks of `scripts/kontrol-break.py`
+are outside the corpus and are named in the script with the reason: the
+two of a Safe's transaction, the one of an allowance, the four of a venue's
+call and the two of a payee list. A break added to that file is caught by
+the replay or named there, or the script fails.
+
+`[V]` Run on 2026-12-26 (UTC), Foundry 1.10.0 on Linux x86-64, three copies
+at a time: the replay passes on the policy as it is and fails on each of
+the 16 copies, 17 of 17 as they must be, in 28 seconds.
+
+**What it does not reach.** A history has one account and one id, the
+native asset and two tokens, one payee, and gas the account pays. It has
+no venue and no order, no Safe, no approval, no limit of an id, no
+paymaster and no pause: everything the flag `allowed` stands for is outside
+the model and so outside the replay. A carry names the id's own ended
+installation on the same policy, so no history carries from another id,
+another policy, or a predecessor that answers what this policy never
+stores; those are `CarryOver.t.sol`'s. Each mandate names a token once: the
+contract refuses a second limit for a token at install, where the model
+reads the first. And the records of an ended installation, which the model
+keeps listed until the next install, are compared only while an
+installation stands; after an uninstall the test holds that none can be
+read.
+
+To write the histories again after a change to the model or to
+`Corpus.lean`, and to run both sides:
+
+```sh
+cd verification/accounting && lake exe corpus > ../../contracts/test/vectors/accounting-histories.txt
+cd ../../contracts && forge test --evm-version osaka --match-contract AccountingReplayTest
+cd .. && scripts/replay-breaks.py
+```
+
+## 8. What the proofs rest on
 
 - **The checker.** Lean's kernel at 4.37.1 accepts each proof, and a second
   type checker written apart from it accepts the same declarations (check 5
@@ -239,17 +392,17 @@ two guards are held by a witness here, and on the contract by its tests.
   of the specification, and the theorems' statements against its section 5.
   It is the work of a reviewer who did not write the proofs.
 - **The model and the contract.** The model has no semantics of the EVM or
-  of Yul in it and no theorem connects it to the compiled code. Three things
+  of Yul in it and no theorem connects it to the compiled code. Four things
   tie the two, and none is a proof. The specification was held against the
   sources of master `82956b218998a998c7445ec28d75f673c88ee951` by reading
   `[V ACCOUNTING_SPEC.md, 10]`. The contract's tests reach what the theorems
-  assume (section 6), and the proofs under Halmos and Kontrol hold some of
-  the same rules on the contract itself for every amount
+  assume (section 6). The replay makes the model's own histories on the
+  contract and finds the same answer after every step (section 7). And the
+  proofs under Halmos and Kontrol hold some of the same rules on the
+  contract itself for every amount
   `[V FUZZING.md, "Beyond fuzzing: a proof of the budget"]`; the table below
   says which rule of the model each of twelve holds there, and the lines
-  after it what the file's other five hold. A replay of the same
-  histories through the model and through the contract is not built
-  (section 8).
+  after it what the file's other five hold.
 - **The token.** A reclaim takes the token's word on the nonce as an input,
   and the theorems hold whatever it answers. That the word is true, and that
   a nonce once used stays used, is assumption 3 of the specification and
@@ -282,13 +435,16 @@ its operation, `check_faithful_single` and `check_faithful_batch` that the
 account executes what was booked.
 
 The rules of a reclaim (`ReclaimOk`, `applyReclaim`) have no proof of that
-kind on master: on the contract they are held by the tests of section 6.
+kind on master: on the contract they are held by the tests of section 6 and
+by the replay, whose histories reclaim 375 times, in the period of a
+registration and after it (section 7).
 
-## 8. What is not done
+## 9. What is not done
 
-- **A replay against the contract.** The model runs (`step` is a function),
-  and the same histories put through it and through the untouched contract
-  in Foundry would show where the two part. It is the next piece of #568.
+- **More of the contract under the replay.** The histories of section 7
+  stay within what the model has: venues, Safes, ids, a paymaster's bill
+  and a predecessor on another policy are not in them, and no break of a
+  reclaim's rules is run under them yet.
 - **A proof about the compiled code.** A refinement from the bytecode to a
   transition of the model, and with it the EVM's semantics in the trusted
   base, is a later and separate piece of #568, for code that no longer

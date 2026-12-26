@@ -22,7 +22,7 @@ The idea on one page: `docs/HOW_IT_WORKS.md`. The design:
 | `docs/` | platform guides, FAQ, resilience, the agent config (`AGENT_CONFIG.md`) |
 | `audits/` | the reports of the audits, each with its commit and the issue and pull request of each finding |
 | `experimental/` | experiments, each a project of its own: on no mainnet, on a test network only as an experiment's deployment under its own name, installed by no regular build, outside the deployable contracts (`hybrid/`: the test of [`docs/POST_QUANTUM.md`](docs/POST_QUANTUM.md)) |
-| `verification/` | `accounting/`: the mandate's accounting as a model in Lean 4, with its proofs and their checks ([`docs/ACCOUNTING_MODEL.md`](docs/ACCOUNTING_MODEL.md)) |
+| `verification/` | `accounting/`: the mandate's accounting as a model in Lean 4, with its proofs, their checks and the histories replayed on the contract ([`docs/ACCOUNTING_MODEL.md`](docs/ACCOUNTING_MODEL.md)) |
 
 ## Commands that work
 
@@ -38,7 +38,8 @@ gitleaks git . --redact --log-opts="--all" --exit-code 1    # what CI runs, over
 cargo audit --deny yanked                         # in signer/, mobile/owner-core/ and its fuzz/: the lock file against the advisory database (CI: every pull request, and weekly)
 scripts/source-record.sh                          # every contract's bytecode and VERSION against origin/master (house rules 3 and 9)
 scripts/test-fixtures.py                          # the contract code in the CLI's test fixtures against the build; --write after changing a contract
-verification/accounting/check.sh                  # the Lean model: build, axioms, both type checkers, mutations; needs the Lean release of its lean-toolchain on the PATH
+verification/accounting/check.sh                  # the Lean model: build, axioms, both type checkers, the replay's histories, mutations; needs the Lean release of its lean-toolchain on the PATH
+scripts/replay-breaks.py                          # the model's histories replayed on the policy, and each rule of the ledger broken under them
 ```
 
 - Rust 1.94.1 or newer.

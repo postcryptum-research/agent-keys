@@ -4,3 +4,7 @@ defaultTargets = ["Accounting"]
 
 [[lean_lib]]
 name = "Accounting"
+
+[[lean_exe]]
+name = "corpus"
+root = "Corpus"
