@@ -426,7 +426,9 @@ code that does not scan, and the rest:
 One command, signed by the current owner key (or by the recovery key after
 `owner recover`, with `--as-recovery`). The new key first shows that it can
 sign: the handover is a single step with no way back except the recovery
-key, and a key nobody can sign with takes the account with it.
+key, and a key nobody can sign with takes the account with it. The agent's
+key is refused as the new root (#653): the account would then answer to
+the agent alone, and the mandate would bound nothing.
 
 ```sh
 # the new key is on this machine: name it as the config will

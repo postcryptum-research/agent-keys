@@ -2083,6 +2083,94 @@ fn owner_rotates_its_key_on_the_root_validator() {
     chain.ok(&["demo", "--agent", &new_cfg]);
 }
 
+/// #653: a root change to the agent's key is the state #647 describes, reached by the owner's own
+/// slip: the agent key's `x` and `y` pasted for `--public-key`, or its spec given as `--new-key`.
+/// The proof of possession does not catch it, since the agent's key can sign. The tool compares the
+/// new key with the config's agent key before the challenge, from `agentPublicKey` where it is
+/// written and from the key itself where it is not, and refuses with nothing sent: the root stays
+/// with the owner, and a change to a key of the owner's goes through after it.
+#[test]
+fn a_root_change_to_the_agents_key_is_refused() {
+    let chain = chain_or_skip!("set-root-not-agents");
+    let (owner, agent, recovery, new_owner) = (key(1), key(2), key(4), key(6));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    let cfg = chain.config(
+        "owner.json",
+        &Cfg { recovery: Some(&recovery), account: Some(account.clone()), ..base_cfg(&owner, &agent, &counter, until) },
+    );
+    chain.ok(&["owner", "add-recovery", "--agent", &cfg]);
+    // the same config without `agentPublicKey`: the agent's key is opened for its public half
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&cfg).unwrap()).unwrap();
+    v.as_object_mut().unwrap().remove("agentPublicKey").expect("the harness writes agentPublicKey");
+    let unwritten = chain.dir.join("owner-unwritten.json").to_str().unwrap().to_string();
+    std::fs::write(&unwritten, v.to_string()).unwrap();
+    let validator = chain.addr("p256Validator");
+    let pasted = format!("{},{}", agent.x, agent.y);
+    let agent_spec = spec(&agent);
+    let counter_before = chain.counter();
+
+    for config in [&cfg, &unwritten] {
+        let base = ["owner", "set-root", "--agent", config, "--validator", &validator, "--retire", &validator, "--not-a-phone"];
+        // the agent key's x and y pasted, the challenge to be answered by the agent's key itself
+        let refused = chain.fails(&[&base[..], &["--public-key", &pasted, "--new-key", &agent_spec]].concat());
+        assert!(refused.contains("the new root key is the agent's key") && refused.contains("Nothing sent"), "{refused}");
+        assert!(!refused.contains("new root key:") && !refused.contains("holds the key"), "refused before the challenge: {refused}");
+        // the agent key's spec alone as the new key
+        let refused = chain.fails(&[&base[..], &["--new-key", &agent_spec]].concat());
+        assert!(refused.contains("the new root key is the agent's key"), "{refused}");
+        // the pair pasted with no proof asked of any key: the comparison comes before that choice
+        let refused = chain.fails(&[&base[..], &["--public-key", &pasted, "--no-proof-of-possession"]].concat());
+        assert!(refused.contains("the new root key is the agent's key"), "{refused}");
+    }
+    // the root stayed with the owner: it signs a root operation
+    chain.ok(&["op", "send", "--agent", &cfg, "--root", "--target", &counter, "--data", INCREMENT]);
+    assert_eq!(chain.counter(), counter_before + U256::from(1));
+
+    // a key of the owner's goes through after the refusals, and is root
+    chain.ok(&[
+        "owner", "set-root", "--agent", &cfg, "--validator", &validator, "--retire", &validator, "--not-a-phone", "--new-key",
+        &spec(&new_owner),
+    ]);
+    let new_cfg = chain.config(
+        "new-owner.json",
+        &Cfg { owner: &new_owner, recovery: Some(&recovery), account: Some(account.clone()), ..base_cfg(&new_owner, &agent, &counter, until) },
+    );
+    chain.ok(&["op", "send", "--agent", &new_cfg, "--root", "--target", &counter, "--data", INCREMENT]);
+    assert_eq!(chain.counter(), counter_before + U256::from(2));
+
+    // the way back (the changelog's sentence). The root goes to the mandate's agent key by a config that
+    // calls another key the agent's: the tool knows the agent's key by the config alone
+    let other = key(8);
+    let elsewhere = chain.config(
+        "elsewhere.json",
+        &Cfg { recovery: Some(&recovery), account: Some(account.clone()), ..base_cfg(&new_owner, &other, &counter, until) },
+    );
+    chain.ok(&[
+        "owner", "set-root", "--agent", &elsewhere, "--validator", &validator, "--retire", &validator, "--not-a-phone", "--new-key",
+        &agent_spec,
+    ]);
+    // its truthful config names one key as both, which is refused where the owner's public key is written (#647)
+    let truthful = chain.config(
+        "agent-is-root.json",
+        &Cfg { recovery: Some(&recovery), account: Some(account.clone()), ..base_cfg(&agent, &agent, &counter, until) },
+    );
+    let refused = chain.fails(&["owner", "status", "--agent", &truthful]);
+    assert!(refused.contains("ownerPublicKey is the agent's key"), "{refused}");
+    // and is read with it left out: the agent's key, as the root, hands the root to the owner's key
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&truthful).unwrap()).unwrap();
+    v.as_object_mut().unwrap().remove("ownerPublicKey").expect("the harness writes ownerPublicKey");
+    let way_back = chain.dir.join("agent-is-root-way-back.json").to_str().unwrap().to_string();
+    std::fs::write(&way_back, v.to_string()).unwrap();
+    chain.ok(&[
+        "owner", "set-root", "--agent", &way_back, "--validator", &validator, "--retire", &validator, "--not-a-phone", "--new-key",
+        &spec(&owner),
+    ]);
+    chain.ok(&["op", "send", "--agent", &cfg, "--root", "--target", &counter, "--data", INCREMENT]);
+    assert_eq!(chain.counter(), counter_before + U256::from(3));
+}
+
 // ---------------------------------------------------------------- phone owner (P1)
 
 /// GET over the harness's bare TCP client (the CLI's LAN session is plain HTTP).

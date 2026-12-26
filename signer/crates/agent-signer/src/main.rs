@@ -2196,6 +2196,7 @@ async fn run() -> Result<()> {
                     }
                 }
                 let s = session(&agent).await?;
+                s.new_root_stands_apart(&key)?;
                 eprintln!("new root key:   fingerprint {fp}");
                 if let Some(label) = &to_phone {
                     // a handover to a phone waits for the phone to show the key (design §2.2): nothing is
