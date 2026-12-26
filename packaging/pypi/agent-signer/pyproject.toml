@@ -4,10 +4,11 @@ build-backend = "uv_build"
 
 [project]
 name = "agent-signer"
-version = "0.0.2"
+version = "0.0.3"
 description = "Not a Python package: agent-keys gives an AI agent a signing key held in hardware, limited on chain by its owner; its command line, agent-signer, is a Rust program. This only says where to get it."
 readme = "README.md"
-license = "MIT"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 requires-python = ">=3.8"
 keywords = ["agent-keys", "ai-agents", "erc-4337", "hardware-wallet", "tpm"]
 

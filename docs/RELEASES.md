@@ -345,7 +345,11 @@ copy differs from its original. The crates published up to `0.1.0-pre.4` carry n
    `packaging/npm/`: `npm publish --access public` (done for `agent-signer` and `hw-signer` on 2026-11-30, UTC).
    A pointer is published again only when its text changes: `agent-signer` `0.0.2`, whose install line
    names `--version` (no published version of the crate is picked by `cargo install` without it), was
-   published on 2026-12-13 (UTC); `hw-signer` names no install line and stays at `0.0.1`.
+   published on 2026-12-13 (UTC); `hw-signer` names no install line and stayed at `0.0.1`. The next
+   version of each, `agent-signer` `0.0.3` and `hw-signer` `0.0.2`, states the license of the tool it
+   names, Apache-2.0, where the pages said MIT, and carries its text
+   ([`LICENSING.md`](LICENSING.md)), and `agent-signer`'s install line names `--locked` as the README's
+   does; they are in the repository and not published yet.
 3. **The MCP Registry**, after the crates of that version are on crates.io and the release's entry is
    published with its bundle. The environment `mcp-registry`
    has to exist with two rules before the workflow is ever run (GitHub creates a missing environment with
@@ -380,7 +384,8 @@ copy differs from its original. The crates published up to `0.1.0-pre.4` carry n
    on 2026-11-30, UTC). Revoke the token afterwards, and add a second owner to each project. A later
    version needs only a token scoped to that project. `0.0.2` of both, whose install line names
    `--version`, was published on 2026-12-13 (UTC), each with a token scoped to its project and revoked
-   after.
+   after. `0.0.3` of both states Apache-2.0 and carries its text, as on npm, and its install line names
+   `--locked`; in the repository and not published yet.
 5. **The agent skills.** In [agent-keys-skills](https://github.com/postcryptum-research/agent-keys-skills),
    a pull request sets `version` in `.claude-plugin/plugin.json` to the release's number, with the skills'
    texts as they were last run ("Run on" in that repository's README). Claude Code installs a plugin at
