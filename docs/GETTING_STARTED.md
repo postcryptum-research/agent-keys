@@ -115,9 +115,18 @@ created from a key nobody holds could never be recovered (#644)
 fills the config as above, sends its address 0.001 ETH and has the first
 operation create the account at the mandate's ceiling price;
 `a_config_key_that_is_no_point_of_the_curve_is_refused_before_the_chain_is_read`
-has both refusals from a tool whose RPC nobody answers; the steps up to the
-address were followed with the released 0.1.0-pre.5 from crates.io on a
-new Ubuntu 26.04, with a software TPM, on 2026-12-26].
+has both refusals from a tool whose RPC nobody answers].
+
+On 2026-12-26 these steps were followed on a new Ubuntu 26.04, with the
+released 0.1.0-pre.5 from crates.io and a software TPM in the chip's place,
+from the install line to the first operation. On Base Sepolia, transaction
+`0xa77f4ce893dc8526c7655187f6730538a21f52cf1ccb0f82c436cbde0b532270`
+(block 76885636, 15:29:56 UTC) created the account
+`0xdC87Dd6bFBDd9233988906547171109f05b74470` through the public bundler and
+moved the demo counter from 110 to 111. The account paid its gas,
+4538710000000 wei of the 0.001 ETH sent to it, and `permission show --check`
+then found the mandate on the chain equal to the config in every field
+[V the chain, read through two public nodes; the tool's own output].
 
 This, step by step, with the agent's key in a Secure Enclave:
 [`SECURE_ENCLAVE.md`, section 14](SECURE_ENCLAVE.md#14-an-account-with-no-gas-wallet-a-public-bundler-2026-12-12).
