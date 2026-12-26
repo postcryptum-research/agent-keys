@@ -29,7 +29,7 @@ import {
 } from "viem";
 import { baseSepolia } from "viem/chains";
 
-import { AgentSignerOptions, sendCall } from "./agentSigner";
+import { AgentSignerOptions, PaidResponse, sendCall, x402Fetch } from "./agentSigner";
 
 export interface TpmKernelWalletConfig extends AgentSignerOptions {
   rpcUrl: string;
@@ -112,6 +112,15 @@ export class TpmKernelWalletProvider extends EvmWalletProvider {
 
   async nativeTransfer(to: string, value: string): Promise<string> {
     return this.sendTransaction({ to: to as `0x${string}`, value: BigInt(value) });
+  }
+
+  /**
+   * GET `url`, paying with x402 when the server asks (`agent-signer x402
+   * fetch`): the payment is registered under the mandate's token budget and
+   * signed in hardware. `maxAmount` is in the token's smallest units.
+   */
+  x402Fetch(url: string, maxAmount?: bigint): Promise<PaidResponse> {
+    return x402Fetch(this.#opts, url, maxAmount);
   }
 
   waitForTransactionReceipt(txHash: `0x${string}`): Promise<TransactionReceipt> {
