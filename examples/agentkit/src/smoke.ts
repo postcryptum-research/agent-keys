@@ -4,7 +4,9 @@
  *  1. wallet details — reads only;
  *  2. demo_counter_increment — allowed by the mandate, must land on-chain;
  *  3. native_transfer to an outsider — what a prompt injection would ask for;
- *     the hardware signs, the account's AgentPolicy must refuse it.
+ *     the hardware signs, the account's AgentPolicy must refuse it;
+ *  4. with X402_URL set, and a mandate that pays x402: x402_fetch pays that
+ *     URL, and with a cap of one unit it pays nothing.
  */
 import { agentKitFromEnv } from "./setup";
 
@@ -32,6 +34,15 @@ async function main() {
     throw new Error("the transfer to an outsider went through — the mandate did not hold");
   }
   console.log("\nOK: allowed call executed, out-of-mandate transfer refused on-chain policy.");
+
+  const url = process.env.X402_URL;
+  if (url) {
+    const paid = await run("x402_fetch", { url });
+    if (!paid.startsWith("HTTP 200")) throw new Error("the x402 payment did not go through");
+    const capped = await run("x402_fetch", { url, maxAmount: "1" });
+    if (!capped.startsWith("Error")) throw new Error("a price over the cap of one unit was paid");
+    console.log("\nOK: x402 payment made under the mandate, a price over the cap not paid.");
+  }
 }
 
 main().catch((e) => {

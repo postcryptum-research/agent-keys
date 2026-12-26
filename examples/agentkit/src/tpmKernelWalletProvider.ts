@@ -13,12 +13,13 @@
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 
-import { EvmWalletProvider, Network } from "@coinbase/agentkit";
+import { CHAIN_ID_TO_NETWORK_ID, EvmWalletProvider, Network } from "@coinbase/agentkit";
 import {
   Abi,
   ContractFunctionArgs,
   ContractFunctionName,
   createPublicClient,
+  defineChain,
   http,
   PublicClient,
   ReadContractParameters,
@@ -28,7 +29,7 @@ import {
 } from "viem";
 import { baseSepolia } from "viem/chains";
 
-import { AgentSignerOptions, sendCall } from "./agentSigner";
+import { AgentSignerOptions, PaidResponse, sendCall, x402Fetch } from "./agentSigner";
 
 export interface TpmKernelWalletConfig extends AgentSignerOptions {
   rpcUrl: string;
@@ -43,6 +44,7 @@ export class TpmKernelWalletProvider extends EvmWalletProvider {
   readonly #opts: AgentSignerOptions;
   readonly #client: PublicClient;
   readonly #account: `0x${string}`;
+  readonly #chainId: number;
   /** Contract addresses of this deployment (demoCounter, entryPoint, ...). */
   readonly deployments: Record<string, string>;
 
@@ -59,12 +61,22 @@ export class TpmKernelWalletProvider extends EvmWalletProvider {
       readFileSync(resolve(dirname(config.agentConfig), file.deployments), "utf8"),
     );
     this.#opts = config;
+    // The chain is the deployments file's, as it is for the CLI: Base Sepolia
+    // with its own formatters, any other (a local test chain) as a plain one.
+    this.#chainId = Number(this.deployments.chainId);
+    if (!Number.isInteger(this.#chainId)) throw new Error(`${file.deployments} has no "chainId"`);
+    const chain =
+      this.#chainId === baseSepolia.id
+        ? baseSepolia
+        : defineChain({
+            id: this.#chainId,
+            name: `chain ${this.#chainId}`,
+            nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
+            rpcUrls: { default: { http: [config.rpcUrl] } },
+          });
     // Base's OP-stack formatters make the client's type narrower than the
     // generic PublicClient AgentKit declares; the runtime object is the same.
-    this.#client = createPublicClient({
-      chain: baseSepolia,
-      transport: http(config.rpcUrl),
-    }) as unknown as PublicClient;
+    this.#client = createPublicClient({ chain, transport: http(config.rpcUrl) }) as unknown as PublicClient;
   }
 
   getAddress(): string {
@@ -72,7 +84,7 @@ export class TpmKernelWalletProvider extends EvmWalletProvider {
   }
 
   getNetwork(): Network {
-    return { protocolFamily: "evm", networkId: "base-sepolia", chainId: String(baseSepolia.id) };
+    return { protocolFamily: "evm", networkId: CHAIN_ID_TO_NETWORK_ID[this.#chainId], chainId: String(this.#chainId) };
   }
 
   getName(): string {
@@ -100,6 +112,15 @@ export class TpmKernelWalletProvider extends EvmWalletProvider {
 
   async nativeTransfer(to: string, value: string): Promise<string> {
     return this.sendTransaction({ to: to as `0x${string}`, value: BigInt(value) });
+  }
+
+  /**
+   * GET `url`, paying with x402 when the server asks (`agent-signer x402
+   * fetch`): the payment is registered under the mandate's token budget and
+   * signed in hardware. `maxAmount` is in the token's smallest units.
+   */
+  x402Fetch(url: string, maxAmount?: bigint): Promise<PaidResponse> {
+    return x402Fetch(this.#opts, url, maxAmount);
   }
 
   waitForTransactionReceipt(txHash: `0x${string}`): Promise<TransactionReceipt> {

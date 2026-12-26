@@ -17,10 +17,10 @@ LLM ──tools──▶ AgentKit actions ──▶ TpmKernelWalletProvider
 
 | File | What it does |
 |---|---|
-| `src/tpmKernelWalletProvider.ts` | The provider: `sendTransaction` / `nativeTransfer` go through the CLI; `sign*` refuse (ERC-1271 is off for the agent) |
-| `src/agentSigner.ts` | Spawns `agent-signer op send --json`, maps a policy refusal (`PolicyFailed`) to a readable error |
-| `src/setup.ts` | Builds AgentKit from env, plus `demo_counter_read` / `demo_counter_increment` actions |
-| `src/smoke.ts` | No LLM: an allowed call lands, a transfer to an outsider is refused |
+| `src/tpmKernelWalletProvider.ts` | The provider: `sendTransaction` / `nativeTransfer` go through the CLI; `sign*` refuse (ERC-1271 is off for the agent). Its chain is the one the config's deployments file names |
+| `src/agentSigner.ts` | Spawns `agent-signer op send --json`, maps a policy refusal (`PolicyFailed`) to a readable error; `agent-signer x402 fetch` for a payment |
+| `src/setup.ts` | Builds AgentKit from env, plus `demo_counter_read` / `demo_counter_increment` actions and `x402_fetch`, which pays a URL with x402 under the mandate |
+| `src/smoke.ts` | No LLM: an allowed call lands, a transfer to an outsider is refused; with `X402_URL` set, that URL is paid, and with a cap of one unit it is not |
 | `src/chatbot.ts` | Interactive Claude agent (LangChain + LangGraph) with the same tools |
 | `src/noTelemetry.ts` | Blocks AgentKit's built-in analytics (see below) |
 
@@ -30,14 +30,37 @@ LLM ──tools──▶ AgentKit actions ──▶ TpmKernelWalletProvider
 cd signer && cargo build -p agent-signer --features tpm,tropic01 && cd -
 cd examples/agentkit && npm install
 
-npm run smoke          # needs BASE_SEPOLIA_RPC_URL / BUNDLER_URL (../../../.env by default)
+npm run smoke          # needs BASE_SEPOLIA_RPC_URL (or RPC_URL) / BUNDLER_URL (../../../.env by default)
 ANTHROPIC_API_KEY=… npm run chat
 ```
 
 Environment: `AGENT_CONFIG` (default `signer/agent.tropic01.base-sepolia.json`),
 `AGENT_SIGNER_BIN`, `AGENT_ENV_FILE`, `AGENT_SPONSORED=0` to make the account
-pay its own gas, `ANTHROPIC_MODEL`. The hardware needs group `tss` (TPM) or
+pay its own gas, `ANTHROPIC_MODEL`, and for the smoke run `X402_URL`, a URL
+that asks an x402 payment the mandate allows
+([`signer/agent.x402.base-sepolia.json`](../../signer/agent.x402.base-sepolia.json)
+is a config with such a mandate). The hardware needs group `tss` (TPM) or
 `dialout` (TROPIC01) for the user running the agent.
+
+## Run by CI on the local test chain
+
+Every pull request runs `npm run typecheck` and, on a local chain with this
+project's contracts, the smoke run above against the build of `agent-signer`
+under test, with a software key in the chip's place
+[V `signer/crates/agent-signer/tests/anvil_cli.rs`,
+`the_agentkit_examples_smoke_runs_on_the_local_chain`]: the wallet's details
+name the account and the chain of the deployments file, the counter's
+increment is included, and the transfer to an outsider is refused by the
+mandate, with nothing reaching the outsider. Then `x402_fetch` pays a local
+x402 server from the mandate's token budget, the payee receives the price
+once, and the same request with a cap of one unit pays nothing. To run it
+yourself, with
+Foundry on the `PATH`:
+
+```sh
+cd examples/agentkit && npm ci --ignore-scripts && cd -
+cd signer && cargo test -p agent-signer --features insecure-software-keys --test anvil_cli the_agentkit_examples_smoke
+```
 
 ## Verified on Base Sepolia (2026-10-20)
 
@@ -55,5 +78,8 @@ pay its own gas, `ANTHROPIC_MODEL`. The hardware needs group `tss` (TPM) or
   requests locally.
 - **viem** is pinned to the version AgentKit bundles; two copies make the
   `PublicClient` types incompatible.
-- Actions that need off-chain signatures (x402 `eip3009`, Permit2, SIWE) fail
-  by design — see `docs/ERC1271.md`.
+- AgentKit's own actions that need off-chain signatures (its x402 actions,
+  Permit2, SIWE) fail by design: see `docs/ERC1271.md`. To pay with x402 the
+  example has its own action, `x402_fetch`: it goes through
+  `agent-signer x402 fetch`, which registers each payment under the mandate's
+  token budget before the account signs it.
