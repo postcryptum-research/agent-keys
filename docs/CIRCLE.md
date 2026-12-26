@@ -17,7 +17,7 @@ Test networks only: nothing here is on a mainnet, and nothing is audited
 | **USDC as gas** (Arc) | on Arc the gas token is USDC. An account pays its own gas in it, and a mandate bounds it by its native budget | [V] the first account on Arc testnet was created by the agent's own operation, its gas paid in USDC: [`0x9bf9be3f5d81203d1cf2310f40518cd55c0d649d995911a7e3851cf6574684fc`](https://explorer.testnet.arc.io/tx/0x9bf9be3f5d81203d1cf2310f40518cd55c0d649d995911a7e3851cf6574684fc) (2026-11-27) |
 | **CCTP** (V2) | `depositForBurn` by rules: the recipient is the account's own address on the other chain, the destination, the token, the fee and the finality are set, the amount is charged ([`DAPPS.md`](DAPPS.md)) | [V] Sepolia to Base Sepolia under a mandate on 2026-11-27: burn [`0xfd8b7209986aed74d7cee6a0534c3af83e6f4033a05c77fb583043ce42c35be9`](https://sepolia.etherscan.io/tx/0xfd8b7209986aed74d7cee6a0534c3af83e6f4033a05c77fb583043ce42c35be9), mint [`0xa145a77742a009b57bb24e51530d22b2c1aae0a9e65fbf40e40a5dfd46d084a5`](https://sepolia.basescan.org/tx/0xa145a77742a009b57bb24e51530d22b2c1aae0a9e65fbf40e40a5dfd46d084a5). Out of Arc testnet to Base Sepolia the same day: burn [`0xdbf8dd582909f0d8f3617125b29fb36e9142d567c94ca0b713ae61a010f80d95`](https://explorer.testnet.arc.io/tx/0xdbf8dd582909f0d8f3617125b29fb36e9142d567c94ca0b713ae61a010f80d95), attested by Circle, mint on Base Sepolia [`0x5b7e5d0e4d158877f12638f6b22443f51a9c6da4c37d1f44ee4069040b42113e`](https://sepolia.basescan.org/tx/0x5b7e5d0e4d158877f12638f6b22443f51a9c6da4c37d1f44ee4069040b42113e) (delivered by our gas wallet, as anyone may): 1 USDC at the account's own address there. Into Arc testnet from Base Sepolia on 2026-12-18, three times, 1 USDC each: every burn the agent's operation under a mandate, every mint delivered on Arc by the agent itself, the account paying the gas in USDC; the first, burn [`0xa46866edc1950ec1adaa0330751101a50a392b0008fa9960efde5791d1563000`](https://sepolia.basescan.org/tx/0xa46866edc1950ec1adaa0330751101a50a392b0008fa9960efde5791d1563000), mint [`0xb036259453ee71d63614a94a1f2292978e4f57176199cdc9daa98d1c37dc9cd8`](https://explorer.testnet.arc.io/tx/0xb036259453ee71d63614a94a1f2292978e4f57176199cdc9daa98d1c37dc9cd8), and the others [below](#cctp-into-arc-testnet-2026-12-18). The rules decoder for the messenger is deployed on Sepolia, Base Sepolia and Arc testnet ([`DEPLOYMENTS.md`](DEPLOYMENTS.md)) |
 | **App Kit** (its bridge) | Circle's SDK drives the account through an adapter, [`examples/app-kit/`](../examples/app-kit/): the kit's burn becomes the agent's `order call` under the bridge mandate above, its mint the agent's `op send` under a mandate on the other chain, and its approval is dropped, since the owner gave the messenger its allowance. Chains are passed as `direct(chain)`, so the kit burns at CCTP's messenger and not through its own bridge contract, and transfers are `SLOW`, the recipe's finality | [V] Base Sepolia into Arc testnet through the kit, 2026-12-19, the account `0xae7b1a3f214d27C55129896CD92B742C311C8BC8` on both chains, every operation the agent's: 1 USDC burned under the bridge mandate `0x61726348` in [`0xc05b08db34b606648928aa2306b5fd21a2a15de992efb2db36ad56a16fc51076`](https://sepolia.basescan.org/tx/0xc05b08db34b606648928aa2306b5fd21a2a15de992efb2db36ad56a16fc51076) (block 73727372, 08:02:23 UTC, delivered by the gas wallet, the kit's approval dropped) and the full 1 USDC minted to the account under the payments mandate `0x61726345` in [`0x85dc65cdad80f53dbda75bd1f135bc733b16325b30859aae2cbc1d968fcd9870`](https://explorer.testnet.arc.io/tx/0x85dc65cdad80f53dbda75bd1f135bc733b16325b30859aae2cbc1d968fcd9870) (block 78121235, 08:21:56 UTC, through the bundler, 0.008273 USDC of gas), after Circle's attestation; before it, the same bridge to another recipient was declined by the signer at the mint recipient's word, nothing signed and the mandate's count unmoved. Tested before that against the pinned kit (`@circle-fin/app-kit` 1.24.2, `@circle-fin/adapter-viem-v2` 1.20.7) with a stand-in CLI and RPC: a fast transfer, the kit's own bridge contract and other approvals are refused before the CLI is asked |
-| **Paymaster** (gas in USDC where gas is not USDC) | with `GAS_TOKEN_PAYMASTER` set, the agent's operations go with Circle's paymaster, which takes USDC from the account through an allowance the owner gave ([`FAQ.md`](FAQ.md)). No permit is sent: the agent's key cannot sign one, so the owner's allowance is all the paymaster can take, and the mandate's native budget is not touched | [V] Base Sepolia, 2026-11-27: the owner's approval of 5 USDC to the paymaster `0x31BE08D380A21fc740883c0BC434FcFc88740b58` in [`0x9a9a97137d7322590db081e1437880f9019757a7cabf4de27b6973a537fd7f60`](https://sepolia.basescan.org/tx/0x9a9a97137d7322590db081e1437880f9019757a7cabf4de27b6973a537fd7f60); then an agent's operation delivered by a bundler paid 0.006296 USDC for gas and no ETH: [`0x3d7ba1d1bbe8d28f836bd7836ce84ebab457075f6a2704e19faf3193576cae70`](https://sepolia.basescan.org/tx/0x3d7ba1d1bbe8d28f836bd7836ce84ebab457075f6a2704e19faf3193576cae70). [V] Arbitrum Sepolia, 2026-12-20, the first time an agent-keys account paid its gas in USDC through Circle's paymaster on that chain, and the first time an operation through Circle's paymaster was delivered on a chain by the CLI's own `handleOps` and not by a bundler: the owner's approval of 1 USDC to the same paymaster address in [`0x131cfb54cce3624bcb7b4b5c96609e70fbde2b4d80ff45daf84a6c77241edf08`](https://sepolia.arbiscan.io/tx/0x131cfb54cce3624bcb7b4b5c96609e70fbde2b4d80ff45daf84a6c77241edf08); then the agent's swap of 1 USDC at Uniswap, under a mandate approved on the phone, paid 0.033012 USDC for gas and no ETH: [`0x97a25cec9c345c38dd7f7e37105c0fdb1f1aa7dde74ddd5c36d3148f22c81809`](https://sepolia.arbiscan.io/tx/0x97a25cec9c345c38dd7f7e37105c0fdb1f1aa7dde74ddd5c36d3148f22c81809) ([below](#gas-in-usdc-through-circles-paymaster-on-arbitrum-sepolia-2026-12-20)). For EntryPoint v0.7, which these accounts use, Circle lists its paymaster on Base and Arbitrum and their test networks. On the instances deployed before #514 the owner's allowance is outside the mandate's limits, and an agent that sets its own fee and bundles its own operations can take it as the bundler's refund in a few operations ([`FAQ.md`](FAQ.md#do-i-need-a-bundler-or-a-gas-wallet)); since the instance of 2026-12-22 the mandate names the paymaster with a price per ether in USDC, and each operation's most cost is charged to the USDC limits, and the CLI gives and takes back the allowance with the mandate, one budget of USDC ([`AGENT_CONFIG.md`](AGENT_CONFIG.md#the-gas-a-ceiling-on-its-price), [#561](https://github.com/postcryptum-research/agent-keys/issues/561)). The CLI's side is also held by a local-chain test against a stand-in paymaster ([#291](https://github.com/postcryptum-research/agent-keys/issues/291)) |
+| **Paymaster** (gas in USDC where gas is not USDC) | with `GAS_TOKEN_PAYMASTER` set, the agent's operations go with Circle's paymaster, which takes USDC from the account through an allowance the owner gave ([`FAQ.md`](FAQ.md)). No permit is sent: the agent's key cannot sign one, so the owner's allowance is all the paymaster can take, and the mandate's native budget is not touched | [V] Base Sepolia, 2026-11-27: the owner's approval of 5 USDC to the paymaster `0x31BE08D380A21fc740883c0BC434FcFc88740b58` in [`0x9a9a97137d7322590db081e1437880f9019757a7cabf4de27b6973a537fd7f60`](https://sepolia.basescan.org/tx/0x9a9a97137d7322590db081e1437880f9019757a7cabf4de27b6973a537fd7f60); then an agent's operation delivered by a bundler paid 0.006296 USDC for gas and no ETH: [`0x3d7ba1d1bbe8d28f836bd7836ce84ebab457075f6a2704e19faf3193576cae70`](https://sepolia.basescan.org/tx/0x3d7ba1d1bbe8d28f836bd7836ce84ebab457075f6a2704e19faf3193576cae70). [V] Arbitrum Sepolia, 2026-12-20, the first time an agent-keys account paid its gas in USDC through Circle's paymaster on that chain, and the first time an operation through Circle's paymaster was delivered on a chain by the CLI's own `handleOps` and not by a bundler: the owner's approval of 1 USDC to the same paymaster address in [`0x131cfb54cce3624bcb7b4b5c96609e70fbde2b4d80ff45daf84a6c77241edf08`](https://sepolia.arbiscan.io/tx/0x131cfb54cce3624bcb7b4b5c96609e70fbde2b4d80ff45daf84a6c77241edf08); then the agent's swap of 1 USDC at Uniswap, under a mandate approved on the phone, paid 0.033012 USDC for gas and no ETH: [`0x97a25cec9c345c38dd7f7e37105c0fdb1f1aa7dde74ddd5c36d3148f22c81809`](https://sepolia.arbiscan.io/tx/0x97a25cec9c345c38dd7f7e37105c0fdb1f1aa7dde74ddd5c36d3148f22c81809) ([below](#gas-in-usdc-through-circles-paymaster-on-arbitrum-sepolia-2026-12-20)). [V] Base Sepolia, 2026-12-19 to 2026-12-26: 85 operations of one agent, one every two hours for seven days, each paid in USDC through the same paymaster address and none in ETH, 0.427674 USDC in all ([below](#gas-only-in-usdc-for-seven-days-on-base-sepolia-2026-12-19-to-2026-12-26)). For EntryPoint v0.7, which these accounts use, Circle lists its paymaster on Base and Arbitrum and their test networks. On the instances deployed before #514 the owner's allowance is outside the mandate's limits, and an agent that sets its own fee and bundles its own operations can take it as the bundler's refund in a few operations ([`FAQ.md`](FAQ.md#do-i-need-a-bundler-or-a-gas-wallet)); since the instance of 2026-12-22 the mandate names the paymaster with a price per ether in USDC, and each operation's most cost is charged to the USDC limits, and the CLI gives and takes back the allowance with the mandate, one budget of USDC ([`AGENT_CONFIG.md`](AGENT_CONFIG.md#the-gas-a-ceiling-on-its-price), [#561](https://github.com/postcryptum-research/agent-keys/issues/561)). The CLI's side is also held by a local-chain test against a stand-in paymaster ([#291](https://github.com/postcryptum-research/agent-keys/issues/291)) |
 | **EURC**, **cirBTC** (Arc testnet) | a mandate's limits hold any ERC-20: a limit per operation and per period and a payee list for each. The phone names both there: EURC `0x89B50855Aa3bE2F677cD6303Cec089B5F319D72a` (6 decimals) and cirBTC `0xf0C4a4CE82A5746AbAAd9425360Ab04fbBA432BF` (8 decimals), each with the signing domain its name and version give | [V] Arc testnet, 2026-11-27: 0.5 EURC to the listed payee in [`0x25393df680297f3fe5969d2523a0d5eaedf4b4d3f5c25cf5b47de17ecd1487d1`](https://explorer.testnet.arc.io/tx/0x25393df680297f3fe5969d2523a0d5eaedf4b4d3f5c25cf5b47de17ecd1487d1), 0.00005 cirBTC in [`0xe2ffbf8c8640f2a69b35d4b822d50df2d9999db4edf1bc6cfd7f3e03db42c618`](https://explorer.testnet.arc.io/tx/0xe2ffbf8c8640f2a69b35d4b822d50df2d9999db4edf1bc6cfd7f3e03db42c618); EURC to an address that is not its payee was refused. Both again on 2026-12-15 ([below](#runs-on-arc-testnet-2026-12-15)) |
 | **x402 Facilitator Service** | Circle's hosted x402 facilitator is the seller's side of a payment: it verifies the buyer's EIP-3009 authorization and settles it through its own relayer. The account is the buyer: it registers the authorization under the mandate and vouches for it by ERC-1271 | [V] Arc testnet, 2026-11-27, with a seller of our own in the facilitator's keyless trial: the authorization of 0.01 USDC registered in [`0x1a634ce402cbeda626bd540781559cc493f85c20669ccddc90f98bd71e5247ef`](https://explorer.testnet.arc.io/tx/0x1a634ce402cbeda626bd540781559cc493f85c20669ccddc90f98bd71e5247ef); `/verify` answered valid with the account as payer; `/settle` settled it in [`0xbd8a9bdd9ae9e2fa44a1b8b82113d6e9afb8a8936b1b2de25fa5e210b5b5a987`](https://explorer.testnet.arc.io/tx/0xbd8a9bdd9ae9e2fa44a1b8b82113d6e9afb8a8936b1b2de25fa5e210b5b5a987), sent by Circle's relayer. Again on 2026-12-15 ([below](#runs-on-arc-testnet-2026-12-15)) |
 | **USYC** (Arc testnet) | buying the fund at its Teller with the account's USDC and selling it back to the account, by rules: the receiver of a deposit, and the receiver and the account of a redemption, are the account ([`DAPPS.md`](DAPPS.md)) | [V] on a fork of Arc testnet, 2026-12-18; the decoder for the Teller deployed on Arc testnet on 2026-12-19, [`0xe59bb93e9ebf26e9b7ff0d78fd8df16b39fd35e9830286218411d05d65863310`](https://explorer.testnet.arc.io/tx/0xe59bb93e9ebf26e9b7ff0d78fd8df16b39fd35e9830286218411d05d65863310); run on Arc testnet on 2026-12-19: the owner's mandate approved on the phone, a deposit of 1 USDC and its redemption by the agent, and the two refusals ([below](#usyc-at-its-teller-on-arc-testnet)) |
@@ -1040,6 +1040,168 @@ owner's operations and the account's creation were paid in ETH: the CLI
 sends only the agent's operations through a token paymaster, and an
 account that does not exist has given no allowance.
 
+## Gas only in USDC for seven days on Base Sepolia, 2026-12-19 to 2026-12-26
+
+An account on Base Sepolia (chain 84532),
+[`0x1204128332071656eb2fc339200E5CeF42301Cda`](https://sepolia.basescan.org/address/0x1204128332071656eb2fc339200E5CeF42301Cda),
+sent one operation of its agent every two hours for seven days, 85 in
+all, and paid the gas of each in USDC through Circle's paymaster
+`0x31BE08D380A21fc740883c0BC434FcFc88740b58`. Every slot gave an included
+operation, every operation was executed, and the account's ETH did not
+move. No person took part in an operation: the agent's key is a TPM 2.0
+key on a Linux machine, and the owner's part was one approval before the
+run.
+
+| | |
+|---|---|
+| The account | created on 2026-12-19 by its agent's first operation, [`0x7ce15a0221943731c49e34912d35fdc6ded112977893260b6b2daec6a3ab550a`](https://sepolia.basescan.org/tx/0x7ce15a0221943731c49e34912d35fdc6ded112977893260b6b2daec6a3ab550a), which it paid in ETH: an account that does not exist has given no allowance |
+| The agent's key | P-256, in a TPM 2.0: `agent-signer` with its `tpm` backend, built from commit `77d2b35fbfb6e6aaff9e2e31e26d56b075301d38` |
+| The mandate | permission `0x74706d31` on the policy instance of 2026-12-18, `0x1fCc37F0227046d939cccb04D7Fb89C1774603B4`: one call, `increment()` of the counter `0x29da894F3E456CAC92b3EC76710524E74411E99f`, with no value, a native budget of 0.005 ETH, until 2027-03-31 00:00 UTC |
+| The owner's allowance to the paymaster | 3 USDC, given on 2026-12-19 before the first slot, in [`0xe7df9886ae2ada5c202c14e5d07824cd42773768088221cf6ed1f2c975881229`](https://sepolia.basescan.org/tx/0xe7df9886ae2ada5c202c14e5d07824cd42773768088221cf6ed1f2c975881229) |
+| Delivered by | a bundler |
+| Operations | 85, one in each of 85 slots 7,200 s apart: the first in block 73711424 at 2026-12-19T07:09:13Z, the last in block 76735419 at 2026-12-26T07:09:12Z |
+| Paid for gas | 0.427674 USDC in all and no ETH: 5,030 to 5,061 USDC-units an operation, 5,031 on average, 5,030 in 74 of the 85 |
+| What the allowance fell by | 1.037754 USDC, each operation's prefund: what the paymaster gave back came as USDC, not as allowance |
+
+[V, each operation's receipt read from the chain again after the run, on
+2026-12-26 at 07:47 UTC, through one public node; a read that timed out
+was repeated]
+
+- **Who paid.** In all 85 the EntryPoint's `UserOperationEvent` names the
+  account as the sender and Circle's paymaster as the paymaster, with
+  success: the transaction succeeded and the operation's call did not
+  revert.
+- **What it cost.** The USDC the paymaster took from the account in
+  validation, less what it sent back in its `postOp`, summed over the 85.
+- **No ETH.** The account's ETH balance and its deposit at the EntryPoint
+  are the same in the block before each operation and in its own block,
+  and the same in the block before the first operation and in the block of
+  the last.
+- **Nothing else in between.** The sequence of the permission's nonce went
+  from 1 to 86 and the root's did not move: the 85 are all the operations
+  the account sent in those seven days, the agent's or the owner's.
+- **The mandate's native budget was not charged.** It reads 8280651692640
+  wei spent, charged for the operation that created the account, before
+  the run and after it [V `permission show --check`, on 2026-12-19 and on
+  2026-12-26 at 07:11 UTC]. The allowance reads 1962246 USDC-units after
+  the run, 3000000 less the 1037754 above [V the same minute].
+
+**What the run met.** The bundler and the paymaster took every operation
+they were given. The public node the agent reads through did not answer
+four times. Twice that was before signing (slots 63 and 77): the slot's
+operation went out at the next attempt and was included 11 min 30 s and
+11 min 58 s into its slot, where the other 83 were included within two
+minutes. Twice
+it was the run's own reading of the balances after an inclusion (slots 54
+and 55), which the reading above repeated. The base fee stayed under the
+run's own limit of 0.05 gwei at every slot, so none waited for a fee.
+
+**What bounded the gas.** The account's mandate is on the instance of
+2026-12-18, deployed before a mandate could name its paymasters
+([#531](https://github.com/postcryptum-research/agent-keys/pull/531)): the
+owner's allowance of 3 USDC was all the paymaster could take, outside the
+mandate's limits, and the mandate's native budget bounded nothing here.
+The account stayed on that instance for the seven days, which is why the
+moves of [2026-12-22](REDEPLOY.md#moving-permissions-to-the-policy-of-2026-12-22)
+and of [2026-12-24](REDEPLOY.md#moving-accounts-to-the-instances-of-2026-12-24)
+left it where it was.
+On the instances since 2026-12-22 a token paymaster's bill is charged to
+the token's limits; no run of this length under them is recorded here.
+
+**What it does not show.** One account, one kind of call that moves no
+value, one test network, and a bundler and a paymaster that answered every
+time: it says nothing of what an agent does when either is down, nor of a
+week on a chain whose fee swings. The readings went through one node.
+
+| Slot | Its block's time | Block | Transaction | USDC-units for gas |
+|---|---|---|---|---|
+| 0 | 2026-12-19T07:09:13Z | 73711424 | [`0xf1ef323723853bfdb85efbd3a45088ca386896755b202e92be9e07db57b8497f`](https://sepolia.basescan.org/tx/0xf1ef323723853bfdb85efbd3a45088ca386896755b202e92be9e07db57b8497f) | 5032 |
+| 1 | 2026-12-19T09:09:11Z | 73747413 | [`0x8eaee61c227bd8d387b2557de95d39ffd6ef9ada96cd9c4577491cd5cffa1a68`](https://sepolia.basescan.org/tx/0x8eaee61c227bd8d387b2557de95d39ffd6ef9ada96cd9c4577491cd5cffa1a68) | 5030 |
+| 2 | 2026-12-19T11:09:11Z | 73783414 | [`0x71d4e819ad849e6340bb1be6f0a3c7c89bdbb01708066662ca5d9818966c6161`](https://sepolia.basescan.org/tx/0x71d4e819ad849e6340bb1be6f0a3c7c89bdbb01708066662ca5d9818966c6161) | 5030 |
+| 3 | 2026-12-19T13:09:12Z | 73819416 | [`0xf8e6e54b41b091551940e5c3275fa7e58b3b1bf4c02ad12932ab2fceb33154b8`](https://sepolia.basescan.org/tx/0xf8e6e54b41b091551940e5c3275fa7e58b3b1bf4c02ad12932ab2fceb33154b8) | 5030 |
+| 4 | 2026-12-19T15:09:12Z | 73855416 | [`0x0dfe8e4e2388dea4735ae8892ec82a92430c71b1df593e072e807541e7bfe085`](https://sepolia.basescan.org/tx/0x0dfe8e4e2388dea4735ae8892ec82a92430c71b1df593e072e807541e7bfe085) | 5030 |
+| 5 | 2026-12-19T17:09:12Z | 73891416 | [`0x91cc1c1a27397e8bc85e390b89be3353b23b82b8ec963f1056b4c04e855887e9`](https://sepolia.basescan.org/tx/0x91cc1c1a27397e8bc85e390b89be3353b23b82b8ec963f1056b4c04e855887e9) | 5030 |
+| 6 | 2026-12-19T19:09:12Z | 73927416 | [`0x70b39d2a71586e5750b0ed158f60870b3130d5d51c4d8c9fac5e49f0793164b2`](https://sepolia.basescan.org/tx/0x70b39d2a71586e5750b0ed158f60870b3130d5d51c4d8c9fac5e49f0793164b2) | 5030 |
+| 7 | 2026-12-19T21:09:12Z | 73963416 | [`0xf891f81316a8bb3c5381a596279e98eca7e08a7f41fb9a2a2881a0f9d0d0df8a`](https://sepolia.basescan.org/tx/0xf891f81316a8bb3c5381a596279e98eca7e08a7f41fb9a2a2881a0f9d0d0df8a) | 5030 |
+| 8 | 2026-12-19T23:09:11Z | 73999412 | [`0xe3460395ed4547c2d44517447754f0e7fe5c9bded038147f4e01124998a80797`](https://sepolia.basescan.org/tx/0xe3460395ed4547c2d44517447754f0e7fe5c9bded038147f4e01124998a80797) | 5030 |
+| 9 | 2026-12-20T01:09:12Z | 74035416 | [`0x30630b2516a2ded50c6fcd2088b1fdfdcae5c003a741ac8be548093521f9e925`](https://sepolia.basescan.org/tx/0x30630b2516a2ded50c6fcd2088b1fdfdcae5c003a741ac8be548093521f9e925) | 5030 |
+| 10 | 2026-12-20T03:09:11Z | 74071414 | [`0x9b08e87238ee60c59a13b640c9c42f966dab4df6840c9de7f34f7db5a022a7a8`](https://sepolia.basescan.org/tx/0x9b08e87238ee60c59a13b640c9c42f966dab4df6840c9de7f34f7db5a022a7a8) | 5030 |
+| 11 | 2026-12-20T05:09:11Z | 74107412 | [`0x6353c2577dfd202d5ea268c0e97d98b789749a4c8f32db96b9deb35adc7ad66b`](https://sepolia.basescan.org/tx/0x6353c2577dfd202d5ea268c0e97d98b789749a4c8f32db96b9deb35adc7ad66b) | 5030 |
+| 12 | 2026-12-20T07:09:11Z | 74143414 | [`0x7595909512c73ab5b8faaf15e1e5ebe85b479419648705c339dce9250ff8a800`](https://sepolia.basescan.org/tx/0x7595909512c73ab5b8faaf15e1e5ebe85b479419648705c339dce9250ff8a800) | 5052 |
+| 13 | 2026-12-20T09:09:12Z | 74179417 | [`0xd23f68451792fb795ba1cbf74d4bcd714bdca4cb5be01b9465b87aa52bf0de4f`](https://sepolia.basescan.org/tx/0xd23f68451792fb795ba1cbf74d4bcd714bdca4cb5be01b9465b87aa52bf0de4f) | 5030 |
+| 14 | 2026-12-20T11:09:11Z | 74215412 | [`0xbd1cc915c2276c46cade7a214733765a332422ce31b83c84b1ad1cc71caf3d25`](https://sepolia.basescan.org/tx/0xbd1cc915c2276c46cade7a214733765a332422ce31b83c84b1ad1cc71caf3d25) | 5030 |
+| 15 | 2026-12-20T13:09:11Z | 74251412 | [`0xd84ca561b86661c628e16f76d8a45b202eda248fee97f6395d4cdc4baf03da9c`](https://sepolia.basescan.org/tx/0xd84ca561b86661c628e16f76d8a45b202eda248fee97f6395d4cdc4baf03da9c) | 5030 |
+| 16 | 2026-12-20T15:09:11Z | 74287413 | [`0x9f46523a15f3087edbb5e1534f260d1e6bb885adbdd130694f154dec3e3fe70e`](https://sepolia.basescan.org/tx/0x9f46523a15f3087edbb5e1534f260d1e6bb885adbdd130694f154dec3e3fe70e) | 5030 |
+| 17 | 2026-12-20T17:09:11Z | 74323413 | [`0xdcd99fc1c0a62f1830867c20a91ec8da83be46c5a10ffe13e3473b01f34bc27d`](https://sepolia.basescan.org/tx/0xdcd99fc1c0a62f1830867c20a91ec8da83be46c5a10ffe13e3473b01f34bc27d) | 5030 |
+| 18 | 2026-12-20T19:09:11Z | 74359414 | [`0xdb142a0d7ea2e337dc6a4ab727a742942512c3ccb2007209b1a1550a08df9841`](https://sepolia.basescan.org/tx/0xdb142a0d7ea2e337dc6a4ab727a742942512c3ccb2007209b1a1550a08df9841) | 5030 |
+| 19 | 2026-12-20T21:09:12Z | 74395416 | [`0x23ba45353f29adfc29c24b1dcc8e9d8b61da96454e568f5759d1bd97b8319677`](https://sepolia.basescan.org/tx/0x23ba45353f29adfc29c24b1dcc8e9d8b61da96454e568f5759d1bd97b8319677) | 5030 |
+| 20 | 2026-12-20T23:09:11Z | 74431413 | [`0xf005e3bab40da07b46111c90def71d6d91cc67fa47c375117ee68cd0371a3913`](https://sepolia.basescan.org/tx/0xf005e3bab40da07b46111c90def71d6d91cc67fa47c375117ee68cd0371a3913) | 5030 |
+| 21 | 2026-12-21T01:09:11Z | 74467413 | [`0x045224b1d9159b3a305dbad8cf68ef0b435af46153bf41786ba38c00d8e82ced`](https://sepolia.basescan.org/tx/0x045224b1d9159b3a305dbad8cf68ef0b435af46153bf41786ba38c00d8e82ced) | 5030 |
+| 22 | 2026-12-21T03:09:11Z | 74503414 | [`0xbc117576f9073ed7618ae2b13d5c33e8c0c7c1bdfcc14cc2d4dc980e2d53e688`](https://sepolia.basescan.org/tx/0xbc117576f9073ed7618ae2b13d5c33e8c0c7c1bdfcc14cc2d4dc980e2d53e688) | 5030 |
+| 23 | 2026-12-21T05:09:11Z | 74539415 | [`0x8adbb343a28e537d60bb22be1fd9427cd95d0ad6929f08d3409c29ec1c99b6d6`](https://sepolia.basescan.org/tx/0x8adbb343a28e537d60bb22be1fd9427cd95d0ad6929f08d3409c29ec1c99b6d6) | 5030 |
+| 24 | 2026-12-21T07:09:12Z | 74575417 | [`0x2ae4c7ab24e072de4ce44b76225d84a07f841bb76010b67b687b136799c64a36`](https://sepolia.basescan.org/tx/0x2ae4c7ab24e072de4ce44b76225d84a07f841bb76010b67b687b136799c64a36) | 5030 |
+| 25 | 2026-12-21T09:09:11Z | 74611414 | [`0xd9f9168c3c8762227defa1eab3b674a3587a94f0468ffb34d4e6f31d2a4f20cd`](https://sepolia.basescan.org/tx/0xd9f9168c3c8762227defa1eab3b674a3587a94f0468ffb34d4e6f31d2a4f20cd) | 5030 |
+| 26 | 2026-12-21T11:09:22Z | 74647466 | [`0x06c7de85ea81d7414775b2b34d1b26f6a8e3544a2c9e131bf2a8c219860257d4`](https://sepolia.basescan.org/tx/0x06c7de85ea81d7414775b2b34d1b26f6a8e3544a2c9e131bf2a8c219860257d4) | 5030 |
+| 27 | 2026-12-21T13:09:12Z | 74683416 | [`0xcc02e1f8c87ba60e856f53dff108896a05887d3e551e4755587c23614802ac16`](https://sepolia.basescan.org/tx/0xcc02e1f8c87ba60e856f53dff108896a05887d3e551e4755587c23614802ac16) | 5030 |
+| 28 | 2026-12-21T15:09:11Z | 74719412 | [`0x0cae4502c2a39d71a7d44c8cfbbe2cfe4c7cd39c7b01e1de6872756d63a95e81`](https://sepolia.basescan.org/tx/0x0cae4502c2a39d71a7d44c8cfbbe2cfe4c7cd39c7b01e1de6872756d63a95e81) | 5030 |
+| 29 | 2026-12-21T17:09:11Z | 74755412 | [`0x7c126c520f7d7feb829846e427661409fe693ab0d9262557a5c62317d121cd25`](https://sepolia.basescan.org/tx/0x7c126c520f7d7feb829846e427661409fe693ab0d9262557a5c62317d121cd25) | 5030 |
+| 30 | 2026-12-21T19:09:11Z | 74791413 | [`0x4296175914c9d59a42cb3e1082702f5b3e45b2d05c85865a6f6f69605575e7cc`](https://sepolia.basescan.org/tx/0x4296175914c9d59a42cb3e1082702f5b3e45b2d05c85865a6f6f69605575e7cc) | 5030 |
+| 31 | 2026-12-21T21:09:12Z | 74827416 | [`0x8529b53be808aca314a2253e4adeed946fcd70d6e969997144f805667ed446f9`](https://sepolia.basescan.org/tx/0x8529b53be808aca314a2253e4adeed946fcd70d6e969997144f805667ed446f9) | 5030 |
+| 32 | 2026-12-21T23:09:11Z | 74863413 | [`0x93c1a869c143a8331395eb41b90184231b5560eeae7384a034c78df87b48f8bd`](https://sepolia.basescan.org/tx/0x93c1a869c143a8331395eb41b90184231b5560eeae7384a034c78df87b48f8bd) | 5030 |
+| 33 | 2026-12-22T01:09:11Z | 74899415 | [`0x95769c75afd454752a2c3d093ebf156f7a0c4f2978a71b4950f9837b6f58fed9`](https://sepolia.basescan.org/tx/0x95769c75afd454752a2c3d093ebf156f7a0c4f2978a71b4950f9837b6f58fed9) | 5030 |
+| 34 | 2026-12-22T03:09:11Z | 74935414 | [`0x35a2347419a05e5d7320e45d631941fa2037393acdf58d97886c288fa40b4ed9`](https://sepolia.basescan.org/tx/0x35a2347419a05e5d7320e45d631941fa2037393acdf58d97886c288fa40b4ed9) | 5030 |
+| 35 | 2026-12-22T05:09:11Z | 74971412 | [`0x71723aa7cb1277be46bdf021672577d83c9460c0c8208561a3e3fa366ec3ab6e`](https://sepolia.basescan.org/tx/0x71723aa7cb1277be46bdf021672577d83c9460c0c8208561a3e3fa366ec3ab6e) | 5030 |
+| 36 | 2026-12-22T07:09:11Z | 75007415 | [`0x018b3e161082d18efdcbe447c84f5448666e547892f0bcb91173966b9fae9c92`](https://sepolia.basescan.org/tx/0x018b3e161082d18efdcbe447c84f5448666e547892f0bcb91173966b9fae9c92) | 5030 |
+| 37 | 2026-12-22T09:09:11Z | 75043413 | [`0xfce8441402d11e041ab3988a9a687c68cca58b7e790d3edf43c90bdb24616bf5`](https://sepolia.basescan.org/tx/0xfce8441402d11e041ab3988a9a687c68cca58b7e790d3edf43c90bdb24616bf5) | 5030 |
+| 38 | 2026-12-22T11:09:12Z | 75079416 | [`0x7885db6ec1c4853ecc101b0228854dcf4c86c47fe1287f3c459af89f5e4a86aa`](https://sepolia.basescan.org/tx/0x7885db6ec1c4853ecc101b0228854dcf4c86c47fe1287f3c459af89f5e4a86aa) | 5030 |
+| 39 | 2026-12-22T13:09:15Z | 75115433 | [`0xb93938f33b5290b1d6e250c6a7f25b6385914a6f29f5080d4921341e8f250fca`](https://sepolia.basescan.org/tx/0xb93938f33b5290b1d6e250c6a7f25b6385914a6f29f5080d4921341e8f250fca) | 5030 |
+| 40 | 2026-12-22T15:09:14Z | 75151429 | [`0xcbfd47941afe0f244f21fef96bec546cdabada51ca7583682e54a7c27e910ec7`](https://sepolia.basescan.org/tx/0xcbfd47941afe0f244f21fef96bec546cdabada51ca7583682e54a7c27e910ec7) | 5030 |
+| 41 | 2026-12-22T17:10:14Z | 75187729 | [`0x44726ed5dfa6ccc62c045bfd77f6d71018c32d2ad19f048be7f2fc93f61d173f`](https://sepolia.basescan.org/tx/0x44726ed5dfa6ccc62c045bfd77f6d71018c32d2ad19f048be7f2fc93f61d173f) | 5030 |
+| 42 | 2026-12-22T19:09:14Z | 75223426 | [`0x16c4cf5c423a71ba00b3571eaf307d48cfada01f798bbbf322cc0776df362bfa`](https://sepolia.basescan.org/tx/0x16c4cf5c423a71ba00b3571eaf307d48cfada01f798bbbf322cc0776df362bfa) | 5030 |
+| 43 | 2026-12-22T21:09:47Z | 75259595 | [`0x55529d533a6c68c9c97f98bcc459eadd92cd5e6377630bccb070301625e18d9f`](https://sepolia.basescan.org/tx/0x55529d533a6c68c9c97f98bcc459eadd92cd5e6377630bccb070301625e18d9f) | 5030 |
+| 44 | 2026-12-22T23:09:12Z | 75295419 | [`0xd21a75fc7e5bec284d3090418bcffd22585b81a053751dd6d098ca28999b8a3a`](https://sepolia.basescan.org/tx/0xd21a75fc7e5bec284d3090418bcffd22585b81a053751dd6d098ca28999b8a3a) | 5030 |
+| 45 | 2026-12-23T01:09:42Z | 75331567 | [`0xbeaff5fb245b4e0948a9ff1897085ea775dd45967fd6f3727fdc4543a26ac8ae`](https://sepolia.basescan.org/tx/0xbeaff5fb245b4e0948a9ff1897085ea775dd45967fd6f3727fdc4543a26ac8ae) | 5030 |
+| 46 | 2026-12-23T03:09:41Z | 75367565 | [`0xfb0c34ed807da1b474d889893cae99f3acd995a89d4e3953249aeb4415f6555a`](https://sepolia.basescan.org/tx/0xfb0c34ed807da1b474d889893cae99f3acd995a89d4e3953249aeb4415f6555a) | 5061 |
+| 47 | 2026-12-23T05:09:11Z | 75403415 | [`0x816db13f1605055c7d1a32fee2a6777f8ac1b6cc78dbb539a24c13ab84565ba2`](https://sepolia.basescan.org/tx/0x816db13f1605055c7d1a32fee2a6777f8ac1b6cc78dbb539a24c13ab84565ba2) | 5041 |
+| 48 | 2026-12-23T07:09:12Z | 75439418 | [`0x1225c82b8ba356d2e75f3590c54127457d37567f943e69b9adc88b1d2e191994`](https://sepolia.basescan.org/tx/0x1225c82b8ba356d2e75f3590c54127457d37567f943e69b9adc88b1d2e191994) | 5030 |
+| 49 | 2026-12-23T09:10:14Z | 75475729 | [`0x093a0ee199d1803b08a85584cee6b7e59486ae123f666e5e829bda0ed443b431`](https://sepolia.basescan.org/tx/0x093a0ee199d1803b08a85584cee6b7e59486ae123f666e5e829bda0ed443b431) | 5030 |
+| 50 | 2026-12-23T11:10:13Z | 75511723 | [`0x1762c5bb5314ac8b8d785ac1a762416bd3f9b3124961b65f048e50cb8bb7914c`](https://sepolia.basescan.org/tx/0x1762c5bb5314ac8b8d785ac1a762416bd3f9b3124961b65f048e50cb8bb7914c) | 5030 |
+| 51 | 2026-12-23T13:10:12Z | 75547720 | [`0x2e1dbbed98255550efac546f0a72dfe6404e82b7e9b81b5bd9b9e0d4ca6b3b0a`](https://sepolia.basescan.org/tx/0x2e1dbbed98255550efac546f0a72dfe6404e82b7e9b81b5bd9b9e0d4ca6b3b0a) | 5030 |
+| 52 | 2026-12-23T15:09:13Z | 75583422 | [`0xe65d1971f1e92abd0c0341c17d437c90d71f9ff58ef51fbab541a0c95aaa7de3`](https://sepolia.basescan.org/tx/0xe65d1971f1e92abd0c0341c17d437c90d71f9ff58ef51fbab541a0c95aaa7de3) | 5030 |
+| 53 | 2026-12-23T17:09:12Z | 75619417 | [`0x3c60fc34820d43ebf77b6a00e906e645eb759986c2c8693e6a7022caf35b9619`](https://sepolia.basescan.org/tx/0x3c60fc34820d43ebf77b6a00e906e645eb759986c2c8693e6a7022caf35b9619) | 5030 |
+| 54 | 2026-12-23T19:09:41Z | 75655565 | [`0xc4924a2afdc7d73b4b69c4c6187de5999fc6aae6d3d5f1c910c9d0114bc8738b`](https://sepolia.basescan.org/tx/0xc4924a2afdc7d73b4b69c4c6187de5999fc6aae6d3d5f1c910c9d0114bc8738b) | 5030 |
+| 55 | 2026-12-23T21:10:43Z | 75691871 | [`0xf0be0e6e7a274bda89511c326d37c5a277840a2fd588618292f6873d3ff8ae93`](https://sepolia.basescan.org/tx/0xf0be0e6e7a274bda89511c326d37c5a277840a2fd588618292f6873d3ff8ae93) | 5030 |
+| 56 | 2026-12-23T23:09:42Z | 75727568 | [`0xaf4f2de6643d677b853f46c0cba0ec51d9cec8fc2700cd9312f5aec6b73b8f07`](https://sepolia.basescan.org/tx/0xaf4f2de6643d677b853f46c0cba0ec51d9cec8fc2700cd9312f5aec6b73b8f07) | 5030 |
+| 57 | 2026-12-24T01:09:42Z | 75763569 | [`0x98930196ef04bc3af53c2f852cb695aa4617c1772e7826721d4f57c2437e4658`](https://sepolia.basescan.org/tx/0x98930196ef04bc3af53c2f852cb695aa4617c1772e7826721d4f57c2437e4658) | 5030 |
+| 58 | 2026-12-24T03:10:12Z | 75799719 | [`0x7ec49e3d313d65bdddc7ff120e930a5efcb2ca1db79d30f4d430c803c29537d7`](https://sepolia.basescan.org/tx/0x7ec49e3d313d65bdddc7ff120e930a5efcb2ca1db79d30f4d430c803c29537d7) | 5030 |
+| 59 | 2026-12-24T05:09:42Z | 75835568 | [`0xf3adf67be72fb3646893e05ded405a4e0f1fc5fbc1ebd41ad0dbf154dc963e28`](https://sepolia.basescan.org/tx/0xf3adf67be72fb3646893e05ded405a4e0f1fc5fbc1ebd41ad0dbf154dc963e28) | 5032 |
+| 60 | 2026-12-24T07:09:42Z | 75871568 | [`0x3dbc316416f6232f164349f75c411f5410a9fc6be601d9a97bad404576ff4901`](https://sepolia.basescan.org/tx/0x3dbc316416f6232f164349f75c411f5410a9fc6be601d9a97bad404576ff4901) | 5030 |
+| 61 | 2026-12-24T09:10:12Z | 75907720 | [`0xcc43546adabbbc2d001e89878d29521ff703ef2f6232981f892376c7ca85a392`](https://sepolia.basescan.org/tx/0xcc43546adabbbc2d001e89878d29521ff703ef2f6232981f892376c7ca85a392) | 5030 |
+| 62 | 2026-12-24T11:09:42Z | 75943570 | [`0xf44e0c404006b589d7c8800389c8ccf6982d924a4f70466de603fa1399e75b82`](https://sepolia.basescan.org/tx/0xf44e0c404006b589d7c8800389c8ccf6982d924a4f70466de603fa1399e75b82) | 5030 |
+| 63 | 2026-12-24T13:20:32Z | 75982819 | [`0x7c321c5a6490100c07aa48c955645a96496ed4491965b6967e1f1365a05e0d1e`](https://sepolia.basescan.org/tx/0x7c321c5a6490100c07aa48c955645a96496ed4491965b6967e1f1365a05e0d1e) | 5030 |
+| 64 | 2026-12-24T15:09:43Z | 76015574 | [`0xa441e022b049e864b9237c2edff0eb160b5def432ede315f74db8584b0979708`](https://sepolia.basescan.org/tx/0xa441e022b049e864b9237c2edff0eb160b5def432ede315f74db8584b0979708) | 5031 |
+| 65 | 2026-12-24T17:09:15Z | 76051433 | [`0x72f0c7b7650e8657200d6377ab9fdea65fa0c714175ca299773ced535775d9b5`](https://sepolia.basescan.org/tx/0x72f0c7b7650e8657200d6377ab9fdea65fa0c714175ca299773ced535775d9b5) | 5057 |
+| 66 | 2026-12-24T19:09:43Z | 76087572 | [`0xb3dc0e0ef36a3f238c2ecbaacd6dcbc1b7e001f70421e03ddfe3d847ebf3a98e`](https://sepolia.basescan.org/tx/0xb3dc0e0ef36a3f238c2ecbaacd6dcbc1b7e001f70421e03ddfe3d847ebf3a98e) | 5030 |
+| 67 | 2026-12-24T21:10:13Z | 76123722 | [`0x21ecf4837c5a8412f7093a54af901003129a3daa60a3d876e3ca36839f8e5d02`](https://sepolia.basescan.org/tx/0x21ecf4837c5a8412f7093a54af901003129a3daa60a3d876e3ca36839f8e5d02) | 5030 |
+| 68 | 2026-12-24T23:09:42Z | 76159568 | [`0x4bf3b9cd7e350353702039839356b0930b7c6f7170a5928acaa60e75a027a8f7`](https://sepolia.basescan.org/tx/0x4bf3b9cd7e350353702039839356b0930b7c6f7170a5928acaa60e75a027a8f7) | 5030 |
+| 69 | 2026-12-25T01:09:42Z | 76195567 | [`0xc1c72e0cd188f36320b66e23c6e59ea8ba76cae0022df79eab8bf6bf8d1ca252`](https://sepolia.basescan.org/tx/0xc1c72e0cd188f36320b66e23c6e59ea8ba76cae0022df79eab8bf6bf8d1ca252) | 5030 |
+| 70 | 2026-12-25T03:09:11Z | 76231414 | [`0x9f5680535fb9d6fc74aafad9c46aac5f5b48d2075d0eb35f6e7c6e8e5e2cef57`](https://sepolia.basescan.org/tx/0x9f5680535fb9d6fc74aafad9c46aac5f5b48d2075d0eb35f6e7c6e8e5e2cef57) | 5048 |
+| 71 | 2026-12-25T05:09:12Z | 76267417 | [`0xc5386ee42f26e074e66390628c0fe183b9b6c56cf43e7f56c12b8f0eef5781c5`](https://sepolia.basescan.org/tx/0xc5386ee42f26e074e66390628c0fe183b9b6c56cf43e7f56c12b8f0eef5781c5) | 5037 |
+| 72 | 2026-12-25T07:10:12Z | 76303719 | [`0xbe12b770aacff81d93f887fd3b3de1b446ff1dc9217540b5ac09b336960f0565`](https://sepolia.basescan.org/tx/0xbe12b770aacff81d93f887fd3b3de1b446ff1dc9217540b5ac09b336960f0565) | 5030 |
+| 73 | 2026-12-25T09:09:12Z | 76339416 | [`0x8abcbd100801ca2858e9e255511fa1caad3c7dfebdfb0de5406ab9c0d1263811`](https://sepolia.basescan.org/tx/0x8abcbd100801ca2858e9e255511fa1caad3c7dfebdfb0de5406ab9c0d1263811) | 5030 |
+| 74 | 2026-12-25T11:10:44Z | 76375880 | [`0xd04853568e2d594afdc0f8811bcae0aa94417241f3de530215cf7728bc6219f2`](https://sepolia.basescan.org/tx/0xd04853568e2d594afdc0f8811bcae0aa94417241f3de530215cf7728bc6219f2) | 5030 |
+| 75 | 2026-12-25T13:10:13Z | 76411724 | [`0x090b297a1d59c488dbbe11b874c8cfd0fb7013f89026fa354d49625cc117ca85`](https://sepolia.basescan.org/tx/0x090b297a1d59c488dbbe11b874c8cfd0fb7013f89026fa354d49625cc117ca85) | 5030 |
+| 76 | 2026-12-25T15:09:16Z | 76447437 | [`0x93fd316d2c43de79b75a7aff3acb2e47365bcad390faf1b534c4b1afcd61b3f8`](https://sepolia.basescan.org/tx/0x93fd316d2c43de79b75a7aff3acb2e47365bcad390faf1b534c4b1afcd61b3f8) | 5030 |
+| 77 | 2026-12-25T17:21:00Z | 76486956 | [`0x75bdb296b1eb433777310e4b3e2d3cc5635af0a25eb534eb5e106e516947ecac`](https://sepolia.basescan.org/tx/0x75bdb296b1eb433777310e4b3e2d3cc5635af0a25eb534eb5e106e516947ecac) | 5030 |
+| 78 | 2026-12-25T19:09:14Z | 76519429 | [`0x2695b67f4378a7ff06e3ef0ad98f9455ed9c6ca33b872b4b0606ac3e885a361f`](https://sepolia.basescan.org/tx/0x2695b67f4378a7ff06e3ef0ad98f9455ed9c6ca33b872b4b0606ac3e885a361f) | 5030 |
+| 79 | 2026-12-25T21:09:43Z | 76555571 | [`0xa4275241748e48840e6a256cddadbd9c0bc2cdb56554cf2763ebfe1ee6f12482`](https://sepolia.basescan.org/tx/0xa4275241748e48840e6a256cddadbd9c0bc2cdb56554cf2763ebfe1ee6f12482) | 5030 |
+| 80 | 2026-12-25T23:09:12Z | 76591417 | [`0xb9976a1445cb0392d7d922112953cf908254c6c08bca3ffd800dd41224b5af93`](https://sepolia.basescan.org/tx/0xb9976a1445cb0392d7d922112953cf908254c6c08bca3ffd800dd41224b5af93) | 5030 |
+| 81 | 2026-12-26T01:09:11Z | 76627413 | [`0x1592056b1ed6d626c28bc7c2dd8d8939fbb43cd282c585ae2b48f08a823d9599`](https://sepolia.basescan.org/tx/0x1592056b1ed6d626c28bc7c2dd8d8939fbb43cd282c585ae2b48f08a823d9599) | 5030 |
+| 82 | 2026-12-26T03:09:42Z | 76663566 | [`0x6acd3a8aadae894c8a3eb8b23cf18eda4ee23b375739e52e9f0e16f25191007b`](https://sepolia.basescan.org/tx/0x6acd3a8aadae894c8a3eb8b23cf18eda4ee23b375739e52e9f0e16f25191007b) | 5032 |
+| 83 | 2026-12-26T05:09:12Z | 76699418 | [`0x6b45b1358da1531f449b7aee75244635b98cfda664a342b32c99a8a4acaa15b6`](https://sepolia.basescan.org/tx/0x6b45b1358da1531f449b7aee75244635b98cfda664a342b32c99a8a4acaa15b6) | 5030 |
+| 84 | 2026-12-26T07:09:12Z | 76735419 | [`0xbdaa6f625e3d3d2e1e5950c325234ab279e1d5e9d149adf3533a8922ad311648`](https://sepolia.basescan.org/tx/0xbdaa6f625e3d3d2e1e5950c325234ab279e1d5e9d149adf3533a8922ad311648) | 5031 |
+
+
 ## Could be added
 
 | Product | How it would fit | What it takes |
@@ -1064,8 +1226,9 @@ Circle Contracts and Circle Mint.
 ## What this page does not show
 
 - **No mainnet and no audit.** Every address above is on a test network.
-- **One run of each, two of Circle's paymaster, three of CCTP into Arc,
-  five of Gateway, ten x402 payments to one listed service.** The transactions are single runs with
+- **One run of each, two of Circle's paymaster and one of 85 operations
+  over seven days, three of CCTP into Arc, five of Gateway, ten x402
+  payments to one listed service.** The transactions are single runs with
   small amounts.
 - **Circle's side is read, not tested by us beyond what is stated.** Where
   a row cites Circle's documentation, the claim is theirs [I] until a run
