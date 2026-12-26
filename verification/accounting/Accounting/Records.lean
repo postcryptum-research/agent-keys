@@ -414,7 +414,7 @@ theorem reachable_backed {s : State} (h : Reachable s) : Backed s :=
 exactly the recorded value, or that value in wei on the native side, and changes no other:
 each "after, plus the refund" is the "before". So no `min` of the specification's 4.4
 binds, and the refusal of its correction D1 never comes. -/
-theorem reclaim_is_exact {s s' : State} {now : Nat} {used : Bool} {g : Digest} (hs : Reachable s)
+theorem reclaim_exact {s s' : State} {now : Nat} {used : Bool} {g : Digest} (hb : Backed s)
     (h : Accepted s (.reclaim now used g) s') :
     ∃ r, lookup g s.regs = some r ∧
       (∀ a, (s'.count a).seen = (s.count a).seen ∧
@@ -429,7 +429,7 @@ theorem reclaim_is_exact {s s' : State} {now : Nat} {used : Bool} {g : Digest} (
   cases h with
   | reclaim hr hok =>
     rename_i r
-    have hh := refund_held (reachable_backed hs) hr
+    have hh := refund_held hb hr
     refine ⟨r, hr, fun a => ⟨reclaim_seen .., ?_, ?_⟩, reclaim_native_seen .., ?_, ?_, rfl, rfl, rfl, rfl⟩
     · rw [reclaim_count]
       split
@@ -461,5 +461,28 @@ theorem reclaim_is_exact {s s' : State} {now : Nat} {used : Bool} {g : Digest} (
         have := hh.2.2.2 ht
         rw [Nat.min_eq_left this]; omega
       · omega
+
+/-- **P6.** A reclaim changes no period count as a window other than the record's sees
+it: a registration of an earlier window returns to the totals alone. -/
+theorem reclaim_leaves_other_windows {s s' : State} {now : Nat} {used : Bool} {g : Digest}
+    (h : Accepted s (.reclaim now used g) s') :
+    ∃ r, lookup g s.regs = some r ∧ ∀ m, m ≠ r.chargedIn →
+      (∀ a, (s'.count a).cur m = (s.count a).cur m) ∧ s'.native.cur m = s.native.cur m := by
+  cases h with
+  | reclaim hr hok =>
+    rename_i r
+    refine ⟨r, hr, fun m hm => ⟨fun a => ?_, ?_⟩⟩
+    · rw [reclaim_count]
+      split
+      · next hc =>
+        have hne : ¬ (s.count a).seen = m := fun e => hm (e.symm.trans hc.2)
+        simp [Count.cur, hne]
+      · rfl
+    · rw [reclaim_native]
+      split
+      · next hc =>
+        have hne : ¬ s.native.seen = m := fun e => hm (e.symm.trans hc)
+        simp [Count.cur, hne]
+      · rfl
 
 end Accounting
