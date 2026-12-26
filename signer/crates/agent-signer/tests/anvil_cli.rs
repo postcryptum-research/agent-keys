@@ -4823,6 +4823,376 @@ fn x402_reads_the_sellers_signed_offer_and_receipt_and_keeps_a_record() {
     assert!(spent(to_payee + booked));
 }
 
+mod payments_666 {
+    alloy::sol! {
+        function cancelAuthorization(address authorizer, bytes32 nonce) external;
+        function x402Authorize(address token, address from, address to, uint256 value, uint256 validAfter, uint256 validBefore, bytes32 nonce) external;
+    }
+
+    /// A number as a node writes it, in hexadecimal; none of a block's tag or anything else.
+    pub fn hex_number(n: &serde_json::Value) -> Option<u64> {
+        u64::from_str_radix(n.as_str()?.strip_prefix("0x")?, 16).ok()
+    }
+
+    pub fn number(n: &serde_json::Value) -> u64 {
+        hex_number(n).unwrap_or_else(|| panic!("{n} is no number of a node's"))
+    }
+}
+
+/// #666: `x402 payments` lists the account's x402 registrations from the chain, each in its
+/// state and with the transaction of that state, and sends nothing. One account, two
+/// permissions, two tokens: one that says which transaction marked a nonce (USDC's two events)
+/// and one that emits nothing. A payment settled at each token; one registered and left to
+/// expire; one reclaimed; one of the second permission, still live; one cancelled at the token;
+/// and two events of the policy that no operation carried, which booked nothing. Held to the
+/// chain's own numbers: each transaction named is the one the settlement, the reclaim or the
+/// cancellation was sent in, and what the list counts as charged is what the policy says each
+/// permission spent. The same list from the other permission's config, from a later block, as
+/// CSV, through a node that answers `eth_getLogs` for 64 blocks at most, and joined with the
+/// record `x402 fetch --record` wrote.
+#[test]
+fn x402_payments_are_listed_from_the_chain_each_in_its_state() {
+    use payments_666::*;
+    let chain = chain_or_skip!("x402-payments");
+    let (owner, agent, second_agent) = (key(1), key(2), key(3));
+    let counter = chain.addr("demoCounter");
+    let policy = chain.addr("agentPolicy");
+    let until = far_future(&chain);
+    let deploy = |code: &str| {
+        let made = chain.send_from(FACILITATOR, None, hex::decode(chain.code[code].as_str().unwrap().trim_start_matches("0x")).unwrap());
+        made["contractAddress"].as_str().unwrap().to_string()
+    };
+    let (saying, silent) = (deploy("usdcEventsStandInInitCode"), deploy("mockUsdcInitCode"));
+    let tokens = json!([
+        {"token": saying, "maxPerOp": "1000000", "budget": "5000000", "x402": true, "payees": [PAYEE]},
+        {"token": silent, "maxPerOp": "1000000", "budget": "5000000", "x402": true, "payees": [PAYEE]},
+    ]);
+    const FIRST: &str = "0x74657331";
+    const SECOND: &str = "0x326e6421";
+    let cfg_for = |name: &str, agent: &Key, permission: &str, account: Option<String>| {
+        chain.config(
+            name,
+            &Cfg {
+                permission,
+                allow: vec![(counter.clone(), INCREMENT), (policy.clone(), X402_AUTHORIZE), (policy.clone(), X402_RECLAIM)],
+                account,
+                tokens: tokens.clone(),
+                ..base_cfg(&owner, agent, &counter, until)
+            },
+        )
+    };
+    let account = chain.deploy(&cfg_for("agent.json", &agent, FIRST, None));
+    let cfg = cfg_for("pinned.json", &agent, FIRST, Some(account.clone()));
+    for token in [&saying, &silent] {
+        chain.send_from(FACILITATOR, Some(token), mintCall { to: account.parse().unwrap(), amount: U256::from(10_000_000u64) }.abi_encode());
+    }
+    let latest = || number(&chain.rpc("eth_blockNumber", json!([])));
+    let json_of = |out: &Output| -> Value {
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("stdout is not one JSON object ({e}): {}", String::from_utf8_lossy(&out.stdout)))
+    };
+    let listed = |cfg: &str, more: &[&str]| json_of(&chain.cli(&[&["x402", "payments", "--agent", cfg, "--json"], more].concat()));
+    let same = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
+
+    // nothing registered yet: an empty list that says which blocks it looked at, and how to look further
+    let nothing = chain.ok(&["x402", "payments", "--agent", &cfg]);
+    assert!(nothing.to_lowercase().contains(&format!("0 x402 registration(s) of {} at the policy {}, looking at blocks 0 to ", account.to_lowercase(), policy.to_lowercase())), "{nothing}");
+    assert!(nothing.contains("(the last 50000; an older registration needs --from-block)") && !nothing.contains("sum:"), "{nothing}");
+    let empty = listed(&cfg, &[]);
+    assert_eq!((&empty["payments"], &empty["sums"], &empty["record"]), (&json!([]), &json!([]), &Value::Null), "{empty}");
+    assert_eq!((empty["blocks"]["from"].as_u64(), empty["blocks"]["to"].as_u64(), empty["chainId"].as_u64()), (Some(0), Some(latest()), Some(31337)));
+
+    let record = chain.dir.join("payments.jsonl");
+    let record = record.to_str().unwrap();
+    let (paying, never) = (Arc::new(AtomicBool::new(true)), Arc::new(AtomicBool::new(false)));
+    let seller = |token: &String, amount: u64, settles: &Arc<AtomicBool>, lifetime: u64| x402_server(chain.url.clone(), token.clone(), amount, settles.clone(), lifetime);
+    let recorded = || -> Vec<Value> { std::fs::read_to_string(record).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect() };
+
+    // 100000: paid at the token that says so; 200000: paid at the one that says nothing
+    let url_paid = seller(&saying, 100_000, &paying, 60);
+    assert!(chain.ok(&["x402", "fetch", "--agent", &cfg, &url_paid, "--record", record]).contains("paid content"));
+    assert!(chain.ok(&["x402", "fetch", "--agent", &cfg, &seller(&silent, 200_000, &paying, 60), "--record", record]).contains("paid content"));
+    // blocks between, so that a node with a range limit reads the list in several ranges
+    chain.rpc("anvil_mine", json!(["0x60"]));
+    // 300000 and 400000: registered, never settled, a minute to live
+    chain.fails(&["x402", "fetch", "--agent", &cfg, &seller(&saying, 300_000, &never, 60), "--record", record]);
+    let left = chain.fails(&["x402", "fetch", "--agent", &cfg, &seller(&saying, 400_000, &never, 60), "--record", record]);
+    let registered_in = |said: &str| said.split("registered:     tx ").nth(1).and_then(|r| r.split("(block ").nth(1)).and_then(|r| r.split(')').next()).unwrap().to_string();
+    let from_400 = registered_in(&left);
+    chain.advance(400);
+    // ... and only the later one reclaimed: the reclaim looks from its block on
+    let reclaimed = chain.ok(&["x402", "reclaim", "--agent", &cfg, "--from-block", &from_400]);
+    assert!(reclaimed.contains("reclaimed 1 expired"), "{reclaimed}");
+    let reclaim_tx = reclaimed.split(" — tx ").nth(1).and_then(|r| r.split_whitespace().next()).unwrap().to_string();
+    chain.rpc("anvil_mine", json!(["0x60"]));
+    // 500000: registered under a second permission of the same account, an hour to live
+    let cfg_second = cfg_for("second.json", &second_agent, SECOND, Some(account.clone()));
+    chain.ok(&["permission", "add", "--agent", &cfg_second]);
+    chain.fails(&["x402", "fetch", "--agent", &cfg_second, &seller(&saying, 500_000, &never, 3600), "--record", record]);
+    // 600000: registered, then cancelled at the token
+    chain.fails(&["x402", "fetch", "--agent", &cfg, &seller(&saying, 600_000, &never, 3600), "--record", record]);
+    let lines = recorded();
+    assert_eq!(lines.len(), 6, "a line for each payment registered");
+    let cancelled_nonce: B256 = lines[5]["nonce"].as_str().unwrap().parse().unwrap();
+    let cancel = chain.send_from(FACILITATOR, Some(&saying), cancelAuthorizationCall { authorizer: account.parse().unwrap(), nonce: cancelled_nonce }.abi_encode());
+    // 700000 and 800000: the policy's event from a call of the account that no operation carried,
+    // one still within its time and one past it. Validation never saw either: nothing is booked
+    chain.rpc("anvil_impersonateAccount", json!([account]));
+    for (value, valid_before, nonce) in [(700_000u64, chain.now() + 3600, 0x71u8), (800_000, 1, 0x72)] {
+        let call = x402AuthorizeCall {
+            token: saying.parse().unwrap(),
+            from: account.parse().unwrap(),
+            to: PAYEE.parse().unwrap(),
+            value: U256::from(value),
+            validAfter: U256::ZERO,
+            validBefore: U256::from(valid_before),
+            nonce: B256::repeat_byte(nonce),
+        };
+        chain.send_from(&account, Some(&policy), call.abi_encode());
+    }
+    chain.rpc("anvil_stopImpersonatingAccount", json!([account]));
+
+    // the list, with the record
+    let all = listed(&cfg, &["--from-block", "0", "--record", record]);
+    let payments = all["payments"].as_array().unwrap();
+    assert_eq!(payments.len(), 8, "{all}");
+    let row = |amount: &str| payments.iter().find(|p| p["amount"] == amount).unwrap_or_else(|| panic!("no payment of {amount} in {all}"));
+    let of = |amount: &str| lines.iter().find(|l| l["amount"] == amount).unwrap();
+    for (amount, token, state, permission) in [
+        ("100000", &saying, "settled", Some(FIRST)),
+        ("200000", &silent, "settled", Some(FIRST)),
+        ("300000", &saying, "expired", Some(FIRST)),
+        ("400000", &saying, "reclaimed", Some(FIRST)),
+        ("500000", &saying, "booked", Some(SECOND)),
+        ("600000", &saying, "cancelled", Some(FIRST)),
+        ("700000", &saying, "not booked", None),
+        ("800000", &saying, "not booked", None),
+    ] {
+        let p = row(amount);
+        assert_eq!(p["state"], state, "{amount}: {p}");
+        assert!(same(p["token"].as_str().unwrap(), token) && same(p["payee"].as_str().unwrap(), PAYEE), "{p}");
+        assert_eq!(p["permission"].as_str(), permission, "{amount}: {p}");
+        // the registration's transaction, block and time are the chain's
+        let tx = chain.rpc("eth_getTransactionReceipt", json!([p["registration"]["tx"]]));
+        assert_eq!(number(&tx["blockNumber"]), p["registration"]["block"].as_u64().unwrap(), "{p}");
+        let block = chain.rpc("eth_getBlockByNumber", json!([tx["blockNumber"], false]));
+        assert_eq!(number(&block["timestamp"]), p["registration"]["time"].as_u64().unwrap(), "{p}");
+        // joined with its line of the record by token and nonce: the URL asked, the registration the CLI saw
+        if permission.is_some() {
+            let line = of(amount);
+            assert_eq!(&p["record"], line, "{amount}");
+            assert_eq!((&p["nonce"], &p["validBefore"], &p["registration"]["tx"]), (&line["nonce"], &line["validBefore"], &line["registration"]["tx"]), "{p}");
+            assert!(p["record"]["url"].as_str().unwrap().starts_with("http://127.0.0.1:"), "{p}");
+        } else {
+            assert_eq!(p["record"], Value::Null, "{p}");
+        }
+    }
+    // each state's transaction is the one it happened in
+    assert_eq!(row("100000")["stateTx"], of("100000")["settlement"]["transaction"], "the transaction the seller's facilitator sent");
+    assert_eq!(row("100000")["note"], Value::Null);
+    assert_eq!(row("200000")["stateTx"], Value::Null, "a token that emits nothing names no transaction");
+    assert!(row("200000")["note"].as_str().unwrap().starts_with("the token named no transaction for it in the blocks looked at"), "{}", row("200000"));
+    assert!(same(row("400000")["stateTx"].as_str().unwrap(), &reclaim_tx), "{} is not the reclaim {reclaim_tx}", row("400000"));
+    assert_eq!(row("600000")["stateTx"], cancel["transactionHash"], "the cancellation");
+    for none in ["300000", "500000", "700000", "800000"] {
+        assert_eq!((&row(none)["stateTx"], &row(none)["note"]), (&Value::Null, &Value::Null), "{}", row(none));
+    }
+    // the order is the chain's
+    let blocks: Vec<u64> = payments.iter().map(|p| p["registration"]["block"].as_u64().unwrap()).collect();
+    assert!(blocks.windows(2).all(|w| w[0] < w[1]), "{blocks:?}");
+    // the sums, by token and state; the blocks looked at; the chain's time; all of the record joined
+    let sum = |token: &String, state: &str| {
+        let s = all["sums"].as_array().unwrap().iter().find(|s| same(s["token"].as_str().unwrap(), token) && s["state"] == state);
+        s.map(|s| (s["count"].as_u64().unwrap(), s["amount"].as_str().unwrap().to_string()))
+    };
+    for (token, state, count, amount) in [
+        (&saying, "settled", 1, "100000"),
+        (&silent, "settled", 1, "200000"),
+        (&saying, "expired", 1, "300000"),
+        (&saying, "reclaimed", 1, "400000"),
+        (&saying, "booked", 1, "500000"),
+        (&saying, "cancelled", 1, "600000"),
+        (&saying, "not booked", 2, "1500000"),
+    ] {
+        assert_eq!(sum(token, state), Some((count, amount.to_string())), "{state} of {token}: {}", all["sums"]);
+    }
+    assert_eq!(all["sums"].as_array().unwrap().len(), 7, "{}", all["sums"]);
+    assert_eq!((all["blocks"]["from"].as_u64(), all["blocks"]["to"].as_u64(), all["chainTime"].as_u64()), (Some(0), Some(latest()), Some(chain.now())));
+    assert!(same(all["account"].as_str().unwrap(), &account) && same(all["policy"].as_str().unwrap(), &policy), "{all}");
+    assert_eq!(all["record"], json!({"linesNotRead": 0, "noRegistration": []}));
+    // what the list counts as charged is what the policy says each permission spent: settled,
+    // cancelled, expired and booked stay charged; the reclaimed one came back; the two that no
+    // operation carried were never charged
+    let spent = |cfg: &str| chain.ok(&["permission", "show", "--agent", cfg]);
+    assert!(spent(&cfg).contains("5000000 budget (spent 1000000)") && spent(&cfg).contains("5000000 budget (spent 200000)"), "{}", spent(&cfg));
+    assert!(spent(&cfg_second).contains("5000000 budget (spent 500000)") && spent(&cfg_second).contains("5000000 budget (spent 0)"), "{}", spent(&cfg_second));
+    // and the list moved nothing: the same block as before it
+    let before = latest();
+    listed(&cfg, &["--from-block", "0"]);
+    assert_eq!(latest(), before, "a list sends nothing");
+
+    // the list is the account's: the same from the other permission's config, record aside
+    let without = |v: &Value| -> Vec<Value> {
+        v["payments"].as_array().unwrap().iter().cloned().map(|mut p| { p["record"] = Value::Null; p }).collect()
+    };
+    assert_eq!(without(&listed(&cfg_second, &["--from-block", "0"])), without(&all));
+    assert_eq!(without(&listed(&cfg, &[])), without(&all), "the default window reaches block 0 on this chain");
+
+    // as text: a line a registration, its state in front, then the sums and the blocks
+    let text = chain.cli(&["x402", "payments", "--agent", &cfg, "--from-block", "0", "--record", record]);
+    let text = String::from_utf8_lossy(&text.stdout).into_owned();
+    for (label, times) in [("settled:        ", 2), ("expired:        ", 1), ("reclaimed:      ", 1), ("booked:         ", 1), ("cancelled:      ", 1), ("not booked:     ", 2), ("sum:            ", 7)] {
+        assert_eq!(text.lines().filter(|l| l.starts_with(label)).count(), times, "{label:?} in\n{text}");
+    }
+    let paid = text.lines().find(|l| l.starts_with("settled:        100000 of ")).unwrap();
+    assert!(paid.contains(&format!(", permission {FIRST}; registered in tx 0x")) && paid.contains("; used at the token in tx 0x") && paid.contains(&format!("; asked at {url_paid:?}")), "{paid}");
+    let live = text.lines().find(|l| l.starts_with("booked:         500000 of ")).unwrap();
+    assert!(live.contains(&format!(", permission {SECOND}; ")) && live.contains("; not used: it may settle until the chain's time passes its end"), "{live}");
+    let unowned = text.lines().find(|l| l.starts_with("not booked:     800000 of ")).unwrap();
+    assert!(unowned.contains(", no permission; ") && unowned.ends_with("the mandate booked nothing for it"), "{unowned}");
+    assert!(text.lines().any(|l| l.starts_with("sum:            not booked: 2 of ") && l.ends_with(", 1500000 in all")), "{text}");
+    let last = text.lines().last().unwrap();
+    assert!(last.starts_with("8 x402 registration(s) of ") && last.ends_with(&format!(", looking at blocks 0 to {}", latest())), "{last}");
+
+    // as CSV: the rows alone on stdout, a header first; the sums and the blocks on stderr
+    let csv = chain.cli(&["x402", "payments", "--agent", &cfg, "--from-block", "0", "--record", record, "--csv"]);
+    let (rows, beside) = (String::from_utf8_lossy(&csv.stdout).into_owned(), String::from_utf8_lossy(&csv.stderr).into_owned());
+    assert!(csv.status.success(), "{beside}");
+    let rows: Vec<&str> = rows.lines().collect();
+    assert_eq!(rows.len(), 9, "{rows:?}");
+    assert_eq!(rows[0], "state,token,payee,amount,nonce,validAfter,validBefore,permission,registeredTx,registeredBlock,registeredTime,stateTx,url,paymentId,receipt,note");
+    let fields: Vec<&str> = rows[1].split(',').collect();
+    assert_eq!((fields[0], fields[3], fields[7], fields[12]), ("settled", "100000", FIRST, url_paid.as_str()), "{}", rows[1]);
+    assert!(same(fields[11], of("100000")["settlement"]["transaction"].as_str().unwrap()), "{}", rows[1]);
+    assert!(rows[8].starts_with("not booked,") && rows[8].contains(",800000,"), "{}", rows[8]);
+    assert!(beside.contains("sum:            settled: 1 of ") && beside.contains("8 x402 registration(s) of "), "{beside}");
+    // one form at a time
+    let both = chain.fails(&["x402", "payments", "--agent", &cfg, "--json", "--csv"]);
+    assert!(both.contains("cannot be used with"), "{both}");
+
+    // from a later block: what was registered before it is not listed, and a reclaim of one of
+    // those is nobody's in the list
+    let later = (from_400.parse::<u64>().unwrap() + 1).to_string();
+    let since = listed(&cfg, &["--from-block", &later]);
+    let amounts: Vec<&str> = since["payments"].as_array().unwrap().iter().map(|p| p["amount"].as_str().unwrap()).collect();
+    assert_eq!(amounts, ["500000", "600000", "700000", "800000"], "{since}");
+    assert_eq!(since["blocks"]["from"].as_u64(), later.parse().ok());
+    let said = chain.ok(&["x402", "payments", "--agent", &cfg, "--from-block", &later]);
+    assert!(!said.contains("an older registration needs --from-block"), "{said}");
+
+    // a node that answers eth_getLogs for 64 blocks at most: the same list, read in ranges
+    let ranges = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let read = ranges.clone();
+    let limited = node_with(&chain, move |request| {
+        if request["method"] != "eth_getLogs" {
+            return None;
+        }
+        // a range asked by a block's tag or hash is the chain's to answer
+        let (Some(from), Some(to)) = (hex_number(&request["params"][0]["fromBlock"]), hex_number(&request["params"][0]["toBlock"])) else { return None };
+        if to - from + 1 > 64 {
+            return Some(json!({"error": {"code": -32602, "message": "query exceeds max block range 64"}}));
+        }
+        read.fetch_add(1, Ordering::SeqCst);
+        None
+    });
+    let through = chain.output_through(&limited, &["x402", "payments", "--agent", &cfg, "--from-block", "0", "--record", record, "--json"]);
+    assert_eq!(json_of(&through)["payments"], all["payments"], "the same list through a node with a range limit");
+    let noted = String::from_utf8_lossy(&through.stderr).into_owned();
+    assert!(noted.contains("payments:       this node answers eth_getLogs for at most 50 blocks a request; read in ranges of 50"), "{noted}");
+    assert!(ranges.load(Ordering::SeqCst) as u64 >= 2 * (latest() / 50), "{} ranges for {} blocks, twice over", ranges.load(Ordering::SeqCst), latest());
+
+    // a node that adds logs nobody emitted to its answers: an `AuthorizationUsed` of another
+    // authorizer for the nonce the silent token used, and one of this account from a contract
+    // that is no token of the list; a cancellation of the paid nonce after its payment; a
+    // registration of this account from a contract that is not the policy, and one from the
+    // policy of another account. None of them is this account's record: the same list
+    let topic = |event: &str| alloy::primitives::keccak256(event).to_string();
+    let (used, canceled) = (topic("AuthorizationUsed(address,bytes32)"), topic("AuthorizationCanceled(address,bytes32)"));
+    let authorized = topic("X402Authorized(address,address,address,uint256,uint256,uint256,bytes32)");
+    let word = |address: &str| format!("0x{}{}", "0".repeat(24), address.trim_start_matches("0x").to_lowercase());
+    let at = latest();
+    let forged = |address: &str, topics: Vec<String>, data: Vec<u8>, tx: u8| {
+        json!({"address": address, "topics": topics, "data": Bytes::from(data).to_string(), "blockNumber": format!("0x{at:x}"),
+               "blockHash": B256::repeat_byte(0xb1), "transactionHash": B256::repeat_byte(tx), "transactionIndex": "0x0",
+               "logIndex": format!("0x{tx:x}"), "removed": false})
+    };
+    let terms = |value: u64, nonce: u8| (U256::from(value), U256::ZERO, U256::from(u64::MAX), B256::repeat_byte(nonce)).abi_encode();
+    let (nonce_100, nonce_200) = (of("100000")["nonce"].as_str().unwrap().to_string(), of("200000")["nonce"].as_str().unwrap().to_string());
+    let of_tokens = vec![
+        forged(&silent, vec![used.clone(), word(PAYEE), nonce_200.clone()], vec![], 0xf1),
+        forged(PAYEE, vec![used.clone(), word(&account), nonce_200], vec![], 0xf2),
+        forged(&saying, vec![canceled, word(&account), nonce_100], vec![], 0xf5),
+    ];
+    let of_policy = vec![
+        forged(PAYEE, vec![authorized.clone(), word(&account), word(&saying), word(PAYEE)], terms(900_000, 0x73), 0xf3),
+        forged(&policy, vec![authorized.clone(), word(PAYEE), word(&saying), word(PAYEE)], terms(950_000, 0x74), 0xf4),
+    ];
+    let (added, upstream) = (Arc::new(std::sync::atomic::AtomicUsize::new(0)), chain.url.clone());
+    let adds = added.clone();
+    let lying = node_with(&chain, move |request| {
+        let asked = &request["params"][0];
+        if request["method"] != "eth_getLogs" || hex_number(&asked["toBlock"]) != Some(at) {
+            return None;
+        }
+        let events = asked["topics"][0].as_array()?;
+        let more = if events.contains(&json!(authorized)) { &of_policy } else if events.contains(&json!(used)) { &of_tokens } else { return None };
+        let mut answer: Value = serde_json::from_str(&http_post(&upstream, &request.to_string())).unwrap();
+        answer["result"].as_array_mut()?.extend(more.iter().cloned());
+        adds.fetch_add(more.len(), Ordering::SeqCst);
+        Some(json!({"result": answer["result"]}))
+    });
+    let lied_to = chain.output_through(&lying, &["x402", "payments", "--agent", &cfg, "--from-block", "0", "--record", record, "--json"]);
+    assert_eq!(json_of(&lied_to)["payments"], all["payments"], "logs nobody emitted are in the list");
+    assert_eq!(added.load(Ordering::SeqCst), 5, "the node added its logs to both of the list's reads");
+
+    // the list follows the chain. First the expired registration's own terms once more, in an
+    // event that no operation carried: nothing is booked for it. Then the reclaim: it returns what
+    // was booked, so it is the registration's, with its transaction, and the later event keeps none
+    let ended = of("300000");
+    let again = x402AuthorizeCall {
+        token: saying.parse().unwrap(),
+        from: account.parse().unwrap(),
+        to: PAYEE.parse().unwrap(),
+        value: U256::from(300_000u64),
+        validAfter: ended["validAfter"].as_str().unwrap().parse().unwrap(),
+        validBefore: ended["validBefore"].as_str().unwrap().parse().unwrap(),
+        nonce: ended["nonce"].as_str().unwrap().parse().unwrap(),
+    };
+    chain.rpc("anvil_impersonateAccount", json!([account]));
+    chain.send_from(&account, Some(&policy), again.abi_encode());
+    chain.rpc("anvil_stopImpersonatingAccount", json!([account]));
+    let reclaimed = chain.ok(&["x402", "reclaim", "--agent", &cfg, "--from-block", "0"]);
+    assert!(reclaimed.contains("reclaimed 1 expired"), "{reclaimed}");
+    let second_reclaim = reclaimed.split(" — tx ").nth(1).and_then(|r| r.split_whitespace().next()).unwrap().to_string();
+    let after = listed(&cfg, &["--from-block", "0"]);
+    let of_these_terms: Vec<&Value> = after["payments"].as_array().unwrap().iter().filter(|p| p["amount"] == "300000").collect();
+    assert_eq!(of_these_terms.len(), 2, "{after}");
+    let (was_expired, never_booked) = (of_these_terms[0], of_these_terms[1]);
+    assert!(was_expired["state"] == "reclaimed" && same(was_expired["stateTx"].as_str().unwrap(), &second_reclaim) && was_expired["permission"] == FIRST, "{was_expired}");
+    assert_eq!((&never_booked["state"], &never_booked["stateTx"], &never_booked["permission"]), (&json!("not booked"), &Value::Null, &Value::Null), "{never_booked}");
+    let still = after["payments"].as_array().unwrap().iter().find(|p| p["amount"] == "400000").unwrap();
+    assert!(same(still["stateTx"].as_str().unwrap(), &reclaim_tx), "each reclaim with its own registration: {still}");
+    assert!(spent(&cfg).contains("5000000 budget (spent 700000)"), "{}", spent(&cfg));
+
+    // a record with lines that are no payment's, a line of this account for a nonce never
+    // registered, and a line of another account: counted, said, and the list is the same
+    let stray = json!({"account": account, "chainId": 31337, "token": saying, "nonce": B256::repeat_byte(0x99).to_string(), "url": "http://nowhere.example/"});
+    let others = json!({"account": PAYEE, "chainId": 31337, "token": saying, "nonce": lines[0]["nonce"], "url": "http://another.example/"});
+    let mut file = std::fs::OpenOptions::new().append(true).open(record).unwrap();
+    writeln!(file, "not a line of the record\n{stray}\n\n{others}").unwrap();
+    let with_more = listed(&cfg, &["--from-block", "0", "--record", record]);
+    assert_eq!(with_more["record"], json!({"linesNotRead": 1, "noRegistration": [stray]}), "{}", with_more["record"]);
+    assert_eq!(with_more["payments"].as_array().unwrap().iter().find(|p| p["amount"] == "100000").unwrap()["record"], lines[0], "another account's line is not this payment's");
+    let said = chain.ok(&["x402", "payments", "--agent", &cfg, "--from-block", "0", "--record", record]);
+    assert!(said.contains("record:         1 line(s) of the record are not a payment's line and were not read"), "{said}");
+    assert!(said.contains("record:         1 line(s) of this account in the record name no registration in the blocks looked at"), "{said}");
+    // a record that cannot be read is said, and no list is given in its place
+    let missing = chain.dir.join("no-such-record.jsonl");
+    let refused = chain.cli(&["x402", "payments", "--agent", &cfg, "--from-block", "0", "--record", missing.to_str().unwrap()]);
+    assert!(!refused.status.success() && refused.stdout.is_empty(), "{}", String::from_utf8_lossy(&refused.stdout));
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("no-such-record.jsonl cannot be read"), "{}", String::from_utf8_lossy(&refused.stderr));
+}
+
 /// An option above the mandate's cap per operation for its token is passed over by name, before
 /// anything is registered, and the choice goes on among the rest (an external conformance check
 /// of the x402 client, C2). Before, the cheapest rule took the token of the first option the
