@@ -41,25 +41,27 @@ archive and holds it to the SHA-256 the release gives.
 
 | # | Check | What it refuses |
 |---|---|---|
-| 1 | the sources are searched for `sorry`, `admit`, `native_decide`, `axiom`, `unsafe`, `implemented_by`, `extern`, `partial` | a proof left open, or one that rests on compiled code or on a new axiom |
+| 1 | the sources are searched for `sorry`, `admit`, `native_decide`, `axiom`, `unsafe`, `implemented_by`, `extern`, `partial`, and `Model.lean` for a subtraction beyond the seven that section 5 accounts for | a proof left open, or one that rests on compiled code or on a new axiom; a subtraction that stops at zero where the contract's reverts and nobody looked |
 | 2 | `lake build`, after the build folder is removed | a proof that does not check |
 | 3 | `#print axioms` for every theorem (`Axioms.lean`), and every theorem the sources state is in that list | a theorem that rests on anything but `propext`, `Classical.choice` and `Quot.sound` |
 | 4 | `leanchecker` replays each compiled module through the kernel | a compiled file that holds what the kernel did not accept |
 | 5 | `leanexport` writes the model's declarations with all of Lean's own that they rest on, and `nanoda_bin` checks them: a type checker written apart from Lean's kernel, in another language, which the release ships | a proof that only Lean's own kernel accepts; an axiom beyond the three is not admitted, so a proof that used one does not check |
 | 6 | `lake exe corpus` is compared with `contracts/test/vectors/accounting-histories.txt` (section 7) | histories on the contract's side that are not the model's own, or carry answers the model no longer gives |
-| 7 | `mutations.py`: each of 23 rules of the model broken alone (section 6) | a proof that passes whatever the rule says |
+| 7 | `mutations.py`: each of 24 rules of the model broken alone (section 6) | a proof that passes whatever the rule says |
 
 `[V]` Run on 2026-12-26 (UTC) on a Linux x86-64 machine with Lean 4.37.1
-(commit `6be762c4573d467cf3159beda61a8e74cc269a36`): the build completes; 102
+(commit `6be762c4573d467cf3159beda61a8e74cc269a36`): the build completes; 103
 theorems, each on the three axioms or on none; 7 modules replayed;
-`nanoda_bin` 0.4.31 "Checked 63148 declarations with no typechecker errors";
-the 68 histories as the model prints them; 23 of 23 mutations caught; 55
+`nanoda_bin` 0.4.31 "Checked 63152 declarations with no typechecker errors";
+the 68 histories as the model prints them; 24 of 24 mutations caught; 57
 seconds in all. Checks 1, 3, 5 and 6 were each seen to refuse: a `sorry` put
 into a proof stops check 1; with check 1 weakened it stops check 3 (one
 theorem fewer on the standard axioms than were asked); with
 checks 1 and 3 both weakened, check 5 refuses the declaration that "depends
 on sorryAx". A theorem taken out of `Axioms.lean` stops check 3 by name, and
-one digit changed in the file of histories stops check 6 at that line.
+one digit changed in the file of histories stops check 6 at that line. A
+subtraction added to a definition of `Model.lean` stops check 1: "Model.lean
+subtracts in 8 lines".
 
 ## 3. The model
 
@@ -70,7 +72,7 @@ one digit changed in the file of histories stops check 6 at that line.
 | `Accounting/Bounds.lean` | 146 | P1 and P2 |
 | `Accounting/Records.lean` | 488 | what every open registration is backed by; P4 and P6 |
 | `Accounting/History.lean` | 641 | P5, P7 and P8, over whole histories; a budget over a window and a turn |
-| `Accounting/Widths.lean` | 208 | the widths (section 5) |
+| `Accounting/Widths.lean` | 219 | the widths, and subtraction (section 5) |
 | `Accounting/Witness.lean` | 122 | concrete histories, run by the kernel (section 6) |
 | `Corpus.lean` | 464 | the histories of the replay, printed with the answer `step` gives after each step (section 7); a program, and no theorem rests on it |
 
@@ -170,6 +172,31 @@ answer out of its widths
 That the contract keeps each value in the width named is the
 specification's reading of the sources, and no theorem of the model.
 
+**Below zero.** The model's numbers do not go below zero either, and here
+Lean does not refuse: a subtraction of more than there is gives 0, where the
+contract's checked arithmetic reverts. A subtraction in the model's
+definitions is therefore a place where the two can part with every proof
+still passing, each of them true of a model that is no longer the contract.
+`Model.lean` subtracts in seven lines, and check 1 refuses an eighth until
+it is accounted for here:
+
+| The model | The contract | Why the model's does not stop at zero where the contract's would revert |
+|---|---|---|
+| `Face.scale`: `10 ^ (18 - decimals)` | `_installFace` refuses a face of more than 18 decimals (`InvalidConfig`) and stores `18 - decimals` | a mandate in form has `decimals ≤ 18` (`Config.FaceOk`), and `scale_exact` rests on it: `scale * 10 ^ decimals = 10 ^ 18` |
+| `WindowOk`: a window's last second, `(w + 1) * period - 1` | `_enterPeriod`: `start + c.period - 1`, under a period | under a period the product is at least 1; without one the other arm of `WindowOk` decides |
+| `CarryOk`: `(seen - 1) * period` | `_carryOver`: `before.seen != 0 && uint256(before.seen - 1) * c.period >= c.validUntil` | both stand under a marker that is not 0 |
+| `applyReclaim`, the token's count: `spent - value` | `_refund`: `t.spent -= value`, checked | in a reachable state the count holds the value of every record charged in its window (`refund_held`), which is what `reclaim_exact` (P4) states: the count falls by exactly the value |
+| `applyReclaim`, the token's total, the native count and the native total: each `x - min v x` | `_refund`: `held > v ? held - v : 0`, three times | the clamp is written out on both sides |
+
+`[V contracts/src/policy/PolicyInstall.sol, contracts/src/policy/PolicyRecords.sol, contracts/src/AgentPolicy.sol, the functions named]`
+
+| Theorem | In words |
+|---|---|
+| `scale_exact` | one unit of the face of a mandate in form is exactly the wei its decimals say: `scale * 10 ^ decimals = 10 ^ 18`. `scaleOf_le`, the bound the widths use, holds whatever the decimals, so this is the theorem that rests on the 18 |
+
+On the contract's side the replay installs a face of 19 decimals and sees it
+refused (`refusedConfigs` of `Corpus.lean`, section 7).
+
 ## 6. Witnesses and mutations
 
 A proof of "every accepted operation keeps the budget" is true, and says
@@ -222,6 +249,7 @@ pass.
 | `registration-not-in-total` | a registration is not charged to its token's total | P7 | `backed_charge` |
 | `records-survive-install` | an install keeps the records | P7 | `backed_step` |
 | `face-charged-without-scale` | the face's amount is charged to the native side without its scale | P8 | `metered_scale_le` |
+| `face-of-any-decimals` | a face of more than 18 decimals is in form | widths | `scale_exact` |
 | `one-second-window` | a window of one second is accepted | widths | `mark_lt` |
 | `record-value-over-its-width` | a registration of 2^128 units is accepted | widths | `marksFit_step` |
 | `cap-off-by-one` | an asset's cap of one operation admits one unit more | widths | `charge_fits` |
@@ -422,7 +450,7 @@ cd .. && scripts/replay-breaks.py
   P1, P2 and P7 hold whatever it answers; the widths need its markers in
   form (section 5).
 - **Arithmetic.** Natural numbers, with `Widths.lean` for the contract's
-  widths (section 5).
+  widths and for subtraction, which in Lean stops at zero (section 5).
 
 | Proof on the contract (`contracts/test/BudgetProof.t.sol`) | The rule of the model it holds on the contract |
 |---|---|
