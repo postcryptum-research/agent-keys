@@ -27,6 +27,11 @@ every history of operations, reclaims and rotations, the model's histories
 replayed on the contract, what the proofs rest on and what they do not
 reach:
 [`docs/ACCOUNTING_MODEL.md`](ACCOUNTING_MODEL.md).
+The fuzzing of the contracts, the CLI and the phone's review, each rule
+broken once to see a test catch it, and the budget rules proved on the
+contract itself for every amount, with Kontrol and with Halmos:
+[`docs/FUZZING.md`](FUZZING.md), the proofs in its section
+["Beyond fuzzing: a proof of the budget"](FUZZING.md#beyond-fuzzing-a-proof-of-the-budget).
 What an agent can do at well-known protocols under a mandate — Aave on
 Ethereum, Base and four more networks, Compound, Morpho, Lido and other
 staking, vaults, Curve, Circle's bridge and Base's — which calls to allow,

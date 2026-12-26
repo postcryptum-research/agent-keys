@@ -159,6 +159,12 @@ networks on the commit the fourth full internal audit covered, with the fixes of
 [notes](docs/releases/v0.1.0-pre.5.md) · [the audit](audits/audit8/README.md) ·
 [changes since](CHANGELOG.md) · [what runs where, and how it is audited](docs/README.md#status-and-records).
 
+**Formal verification.** Beyond tests and fuzzing, the mandate's budget rules are proved on the contract
+with Kontrol and with Halmos, for every amount over one or two operations, and its accounting over
+a history of any length is proved in a model in Lean 4, whose histories are replayed on the contract. It is
+our own work and does not stand in for the external audit:
+[the proofs](docs/FUZZING.md#beyond-fuzzing-a-proof-of-the-budget) · [the model](docs/ACCOUNTING_MODEL.md).
+
 ## Docs
 
 New here? [How it works](docs/HOW_IT_WORKS.md), the idea on one page, and
