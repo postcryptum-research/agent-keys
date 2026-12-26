@@ -282,8 +282,22 @@ pub struct PublicKeyJson {
 }
 
 impl PublicKeyJson {
-    pub fn parse(&self) -> Result<PublicKey> {
-        Ok(PublicKey { x: parse32(&self.x)?, y: parse32(&self.y)? })
+    /// The key as the file writes it, checked to be a point of P-256, with
+    /// `field` (`ownerPublicKey`, `agentPublicKey`, a phone's `publicKey`)
+    /// named in a refusal. A newcomer pastes the owner key's halves by hand
+    /// (docs/GETTING_STARTED.md), and one digit wrong gives a pair that is
+    /// no point of the curve: taken, it would name an address, and the
+    /// account the agent's first operation creates there would have a root
+    /// key nobody holds, which no one could rotate, revoke or recover (#644).
+    pub fn parse(&self, field: &str) -> Result<PublicKey> {
+        let half = |name: &str, text: &str| {
+            parse32(text).with_context(|| format!("{field}.{name} is not 32 bytes of hex: paste the {name} that `key create` printed"))
+        };
+        let key = PublicKey { x: half("x", &self.x)?, y: half("y", &self.y)? };
+        if !hw_signer::valid_public_key(&key) {
+            anyhow::bail!("{field} is not a point of P-256: check the x and y that `key create` printed");
+        }
+        Ok(key)
     }
 }
 
@@ -869,6 +883,7 @@ impl AgentConfig {
         for second in [&cfg.second_key, &cfg.owner_second_key, &cfg.recovery_second_key].into_iter().flatten() {
             second.allowed()?;
         }
+        cfg.check_public_keys()?;
         cfg.check_listed_once()?;
         cfg.totals()?;
         cfg.pre_verification_factor()?;
@@ -959,6 +974,25 @@ impl AgentConfig {
                 u64::MAX
             ),
         }
+    }
+
+    /// Every public key the file writes is a point of P-256, checked where
+    /// the file is read and not where the key is first used, so that a digit
+    /// wrong in a pasted key is refused, with the field named, before anything
+    /// is read from a chain or derived from the key (#644).
+    pub fn check_public_keys(&self) -> Result<()> {
+        if let Some(pk) = &self.owner_public_key {
+            pk.parse("ownerPublicKey")?;
+        }
+        if let Some(pk) = &self.agent_public_key {
+            pk.parse("agentPublicKey")?;
+        }
+        for (name, spec) in [("owner", Some(&self.owner)), ("agent", Some(&self.agent)), ("recovery", self.recovery.as_ref())] {
+            if let Some(KeySpec::Phone { public_key, .. }) = spec {
+                public_key.parse(&format!("{name}.publicKey"))?;
+            }
+        }
+        Ok(())
     }
 
     /// A token or a venue listed twice is refused here. The phone's review
@@ -1602,7 +1636,7 @@ pub fn open_signer(spec: &KeySpec, role: Role) -> Result<Box<dyn HardwareSigner>
                      it cannot be the agent key, and recovery on a phone is not supported yet"
                 );
             }
-            let pk = public_key.parse()?;
+            let pk = public_key.parse("owner.publicKey")?;
             let actual = owner_core::fingerprint::fingerprint(&pk);
             if !fingerprint.eq_ignore_ascii_case(&actual) {
                 anyhow::bail!(
@@ -2065,5 +2099,72 @@ mod file_mode_tests {
         assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
         assert_eq!(std::fs::read(&path).unwrap(), b"{\"again\": true}");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod public_key_tests {
+    use super::*;
+
+    /// The quick start's template with the owner key's halves pasted, as its
+    /// page has a newcomer do.
+    fn pasted(x: &str, y: &str) -> Vec<u8> {
+        let mut v: serde_json::Value = serde_json::from_str(include_str!("../../../agent.quickstart.base-sepolia.json")).unwrap();
+        v["ownerPublicKey"] = serde_json::json!({"x": x, "y": y});
+        v.to_string().into_bytes()
+    }
+
+    /// A key of the kind `key create` prints.
+    fn a_key() -> (String, String) {
+        let point = p256::ecdsa::SigningKey::from_bytes(&[7u8; 32].into()).unwrap().verifying_key().to_sec1_point(false);
+        (format!("0x{}", hex::encode(point.x().unwrap())), format!("0x{}", hex::encode(point.y().unwrap())))
+    }
+
+    /// The last digit of a hex string changed.
+    fn one_digit_wrong(hex: &str) -> String {
+        let mut s = hex.to_string();
+        let last = s.pop().unwrap();
+        s.push(if last == '0' { '1' } else { '0' });
+        s
+    }
+
+    /// #644: the template as tracked, with prose in place of the key, is
+    /// refused with the field and its half named; the key pasted as printed
+    /// is taken; with one digit of it changed, or all zeros, it is a pair
+    /// that is no point of the curve, refused with the field named. All at
+    /// the read of the file: `AgentConfig::parse` has no chain.
+    #[test]
+    fn a_public_key_in_the_config_is_a_point_of_the_curve_or_the_file_is_refused() {
+        let template = include_str!("../../../agent.quickstart.base-sepolia.json").as_bytes();
+        let text = format!("{:#}", AgentConfig::parse(template).unwrap_err());
+        assert!(text.contains("ownerPublicKey.x is not 32 bytes of hex") && text.contains("bad hex"), "{text}");
+
+        let (x, y) = a_key();
+        AgentConfig::parse(&pasted(&x, &y)).unwrap();
+
+        let text = format!("{:#}", AgentConfig::parse(&pasted(&one_digit_wrong(&x), &y)).unwrap_err());
+        assert!(text.contains("ownerPublicKey is not a point of P-256"), "{text}");
+        let text = format!("{:#}", AgentConfig::parse(&pasted(&x, &one_digit_wrong(&y))).unwrap_err());
+        assert!(text.contains("ownerPublicKey is not a point of P-256"), "{text}");
+
+        let zero = format!("0x{}", "00".repeat(32));
+        let text = format!("{:#}", AgentConfig::parse(&pasted(&zero, &zero)).unwrap_err());
+        assert!(text.contains("ownerPublicKey is not a point of P-256"), "{text}");
+
+        // a half short by a byte names the half
+        let text = format!("{:#}", AgentConfig::parse(&pasted(&x, &y[..y.len() - 2])).unwrap_err());
+        assert!(text.contains("ownerPublicKey.y is not 32 bytes of hex") && text.contains("expected 32 bytes, got 31"), "{text}");
+
+        // the agent's key the same
+        let mut v: serde_json::Value = serde_json::from_slice(&pasted(&x, &y)).unwrap();
+        v["agentPublicKey"] = serde_json::json!({"x": one_digit_wrong(&x), "y": y});
+        let text = format!("{:#}", AgentConfig::parse(v.to_string().as_bytes()).unwrap_err());
+        assert!(text.contains("agentPublicKey is not a point of P-256"), "{text}");
+
+        // and a phone's, under the owner
+        let mut v: serde_json::Value = serde_json::from_slice(&pasted(&x, &y)).unwrap();
+        v["owner"] = serde_json::json!({"phone": {"label": "owner-phone", "publicKey": {"x": x, "y": one_digit_wrong(&y)}, "fingerprint": "0000"}});
+        let text = format!("{:#}", AgentConfig::parse(v.to_string().as_bytes()).unwrap_err());
+        assert!(text.contains("owner.publicKey is not a point of P-256"), "{text}");
     }
 }
