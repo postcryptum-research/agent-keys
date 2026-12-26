@@ -6,3 +6,5 @@ Not a Python package. agent-keys gives an AI agent a signing key held in hardwar
 published version is a pre-release, which cargo does not pick by itself). This package holds the name so that nothing else can use it: it installs
 nothing, importing from it raises `ImportError`, and its command, if it has one, prints where the real
 tool comes from.
+
+License: Apache-2.0, the license of the tool this package points to.

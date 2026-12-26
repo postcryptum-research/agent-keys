@@ -7,3 +7,5 @@ number>` (the number is needed while every published version is a pre-release, w
 by itself). This package holds the
 name so that nothing else can use it; running it prints where the real tool comes from, and installs
 nothing.
+
+License: Apache-2.0, the license of the tool this package points to.
