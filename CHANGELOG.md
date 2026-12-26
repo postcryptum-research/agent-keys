@@ -65,6 +65,14 @@ next release is prepared, from
   `eth_gasPrice`, and a node may name far more than the chain's blocks
   pay. Where the node names more than twice what the last blocks paid, the
   CLI now prints both figures. What a mandate allows is unchanged.
+- `agent-signer`: a public key written in the config (`ownerPublicKey`,
+  `agentPublicKey`, a phone's `publicKey`) is checked to be a point of
+  P-256 where the file is read, and a refusal names the field and, for a
+  half that is no hex, the half (#644). In `0.1.0-pre.5` a pair that is no
+  point was taken: `account status` derived an address from it, and the
+  account the agent's first operation created there would have had a root
+  key nobody holds, which no one could rotate, revoke or recover. A key as
+  `key create` prints it is read as before.
 
 ## 0.1.0-pre.5, 2026-12-25
 

@@ -4744,6 +4744,48 @@ fn the_agentkit_examples_smoke_runs_on_the_local_chain() {
     assert_eq!(payee_balance(), U256::from(250_000), "the payee holds one price");
 }
 
+/// #644: a key pasted into the config with one digit wrong is a pair that is no point of the
+/// curve. The tool refuses the file where it reads it, naming the field, before anything is
+/// read from a chain: the RPC of this run is an address nobody answers, and what the tool says
+/// is the key's refusal, not the connection's. The template as tracked, with its prose in
+/// place of the key, is refused the same way, naming the half that is no hex. The key as
+/// printed is taken, and the address derived from it.
+#[test]
+fn a_config_key_that_is_no_point_of_the_curve_is_refused_before_the_chain_is_read() {
+    let chain = chain_or_skip!("config-key-on-curve");
+    let (owner, agent) = (key(1), key(2));
+    let template = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../agent.quickstart.base-sepolia.json");
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(template).unwrap()).unwrap();
+    v["owner"] = json!({"software": owner.scalar});
+    v["agent"] = json!({"software": agent.scalar});
+    v["deployments"] = json!(chain.dir.join("deployments.json"));
+    let cfg = chain.dir.join("wrong-key.json").to_str().unwrap().to_string();
+    let nobody = "RPC_URL=http://127.0.0.1:9\n";
+
+    // the template's prose in place of the key
+    std::fs::write(&cfg, v.to_string()).unwrap();
+    let (code, text) = cli_in(&chain, nobody, &["account", "status", "--agent", &cfg]);
+    assert_ne!(code, Some(0), "{text}");
+    assert!(text.contains("ownerPublicKey.x is not 32 bytes of hex") && text.contains("bad hex"), "{text}");
+
+    // one digit of x changed
+    let mut x = owner.x.clone();
+    let last = x.pop().unwrap();
+    x.push(if last == '0' { '1' } else { '0' });
+    v["ownerPublicKey"] = json!({"x": x, "y": owner.y});
+    std::fs::write(&cfg, v.to_string()).unwrap();
+    let (code, text) = cli_in(&chain, nobody, &["account", "status", "--agent", &cfg]);
+    assert_ne!(code, Some(0), "{text}");
+    assert!(text.contains("ownerPublicKey is not a point of P-256"), "{text}");
+    assert!(!text.contains("127.0.0.1:9") && !text.to_lowercase().contains("connect"), "the chain was read first: {text}");
+
+    // the key as printed is taken, and the address derived from it
+    v["ownerPublicKey"] = json!({"x": owner.x, "y": owner.y});
+    std::fs::write(&cfg, v.to_string()).unwrap();
+    let status = chain.ok(&["account", "status", "--agent", &cfg]);
+    assert!(status.contains("(derived from keys + mandate)"), "{status}");
+}
+
 /// #602: a redeploy gives the deployments file a new policy, and a mandate stays with the one
 /// it was installed with until its owner rotates it. Its ceiling and its paymasters are that
 /// policy's to say. Asked of the new one, which holds nothing of the account, the agent's
