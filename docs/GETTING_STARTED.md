@@ -106,12 +106,18 @@ Two answers of the tool on the way. Where `key create` says that there is
 no storage parent at `0x81000001`, as on a new virtual machine, the TPM
 needs one made once: [`FAQ.md`](FAQ.md), question 1, "Create the keys".
 And until the owner key's `x` and `y` are in the copy, `account status`
-answers `bad hex` [V `anvil_cli`:
+answers that `ownerPublicKey.x` is not 32 bytes of hex; pasted with one
+digit wrong, they are no point of the curve, and the file is refused with
+the field named before anything is read from the chain, since an account
+created from a key nobody holds could never be recovered (#644)
+[V `anvil_cli`:
 `the_quick_starts_config_creates_its_account_with_the_first_operation`
 fills the config as above, sends its address 0.001 ETH and has the first
-operation create the account at the mandate's ceiling price; the steps up
-to the address were followed with the released 0.1.0-pre.5 from crates.io
-on a new Ubuntu 26.04, with a software TPM, on 2026-12-26].
+operation create the account at the mandate's ceiling price;
+`a_config_key_that_is_no_point_of_the_curve_is_refused_before_the_chain_is_read`
+has both refusals from a tool whose RPC nobody answers; the steps up to the
+address were followed with the released 0.1.0-pre.5 from crates.io on a
+new Ubuntu 26.04, with a software TPM, on 2026-12-26].
 
 This, step by step, with the agent's key in a Secure Enclave:
 [`SECURE_ENCLAVE.md`, section 14](SECURE_ENCLAVE.md#14-an-account-with-no-gas-wallet-a-public-bundler-2026-12-12).
