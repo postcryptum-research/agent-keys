@@ -2,7 +2,11 @@
 
 `agent-signer` reads one JSON file per agent permission — for example
 `signer/agent.base-sepolia.json`, `signer/agent.tropic01.base-sepolia.json`,
-`signer/agent.window-demo.base-sepolia.json`. This document lists every
+`signer/agent.window-demo.base-sepolia.json`. Those are the project's own
+accounts; `signer/agent.quickstart.base-sepolia.json` is the one to start an
+account of your own from
+([`GETTING_STARTED.md`](GETTING_STARTED.md#run-an-agent-account-on-base-sepolia)).
+This document lists every
 field, its syntax and allowed values, and — just as important — how the file
 relates to what the smart contracts enforce.
 

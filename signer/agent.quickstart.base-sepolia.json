@@ -1,0 +1,22 @@
+{
+  "deployments": "../contracts/deployments/84532.json",
+  "owner": { "tpm": "0x81010010" },
+  "ownerPublicKey": {
+    "x": "paste here the x that key create printed for the owner key",
+    "y": "paste here its y"
+  },
+  "agent": { "tpm": "0x81010011" },
+  "permissionId": "0x61676e74",
+  "policy": {
+    "allow": [
+      {
+        "target": "0x29da894F3E456CAC92b3EC76710524E74411E99f",
+        "selector": "0xd09de08a"
+      }
+    ],
+    "maxValuePerOp": "0",
+    "budget": "3000000000000000",
+    "validUntil": 1830297600,
+    "maxFeePerGas": "200000000"
+  }
+}

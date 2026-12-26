@@ -47,9 +47,28 @@ YubiKey: `--features yubikey`, [`docs/YUBIKEY.md`](YUBIKEY.md).
 
 ## Run an agent account on Base Sepolia
 
-The `.env` stays outside the repository, and with a bundler it holds no key:
-`BASE_SEPOLIA_RPC_URL` and `BUNDLER_URL` (Pimlico's free endpoint,
-`https://public.pimlico.io/v2/84532/rpc`, serves Base Sepolia). The bundler
+The tool reads two files of this repository: the account's config, and the
+modules' addresses on its chain, `contracts/deployments/84532.json` (`forge
+script script/Deploy.s.sol` writes it; CREATE2 with salt 0, so they are the
+same on every chain). So the repository is cloned here also where the tool
+came from `cargo install`:
+
+```sh
+git clone https://github.com/postcryptum-research/agent-keys
+cd agent-keys/signer
+B=agent-signer    # as installed; built here with `cargo build -p agent-signer --features tpm`, it is target/debug/agent-signer
+```
+
+The `.env` stays outside the repository, and with a bundler it holds no key,
+only two addresses:
+
+```
+BASE_SEPOLIA_RPC_URL=https://sepolia.base.org
+BUNDLER_URL=https://public.pimlico.io/v2/84532/rpc
+```
+
+The first is Base's public endpoint, and any provider's will do; the second
+is Pimlico's free one, which serves Base Sepolia. The bundler
 puts each operation on chain from its own wallet and is repaid from the
 account's balance, through the EntryPoint, within the mandate's budget: no
 deposit has to be made first. To pay the
@@ -57,23 +76,42 @@ agent's gas in a token through another party's paymaster, add
 `GAS_TOKEN_PAYMASTER` ([`FAQ.md`](FAQ.md)). `RPC_TIMEOUT_SECS` (120 by
 default) is the most one request to the RPC or the bundler may take: an
 endpoint that stops answering ends the command with an error instead of
-hanging it. The account itself is described
-by `signer/agent.base-sepolia.json`: two TPM handles, a permission id and the
-agent's mandate. Module addresses come from `contracts/deployments/84532.json`
-(`forge script script/Deploy.s.sol` writes it; CREATE2 with salt 0, so they
-are the same on every chain).
+hanging it.
+
+The account itself is described by its config, and
+`signer/agent.quickstart.base-sepolia.json` is one to start from: two TPM
+handles, a permission id, and a mandate that lets the agent call
+`increment()` of the demo counter and nothing else, with 0.003 ETH for its
+gas at no more than 0.2 gwei per gas, until 2028-01-01
+([every field](AGENT_CONFIG.md)). An account's address follows from its two
+keys and its first mandate, so the copy needs the owner key's public half
+before the tool can name the address: `key create` prints it. The other
+`agent.*.json` files of `signer/` are the project's own accounts, each with
+its `account` pinned: with one of those `account status` shows that
+account, and not yours.
 
 ```sh
-cd signer && cargo build -p agent-signer --features tpm
-B=target/debug/agent-signer; A=agent.base-sepolia.json; E=../../.env
+A=agent.mine.json; E=../../.env        # the file with the two lines above
 
-$B key create --handle 0x81010010      # owner key, stays in the TPM
+$B key create --handle 0x81010010      # owner key, stays in the TPM; prints its public half, x and y
 $B key create --handle 0x81010011      # agent key, stays in the TPM
+cp agent.quickstart.base-sepolia.json $A     # then put that x and y of the owner key in the copy's "ownerPublicKey"
 $B account status --agent $A --env-file $E   # the address, before the account exists
-# send some ETH to that address from any wallet: the account pays its own gas
+# send some test ETH to that address from any wallet (0.001 is plenty): the account pays its own gas
 $B demo           --agent $A --env-file $E   # the first operation creates the account, through the bundler
 $B op send --agent $A --env-file $E --target 0x... --data 0x...   # anything the mandate allows
 ```
+
+Two answers of the tool on the way. Where `key create` says that there is
+no storage parent at `0x81000001`, as on a new virtual machine, the TPM
+needs one made once: [`FAQ.md`](FAQ.md), question 1, "Create the keys".
+And until the owner key's `x` and `y` are in the copy, `account status`
+answers `bad hex` [V `anvil_cli`:
+`the_quick_starts_config_creates_its_account_with_the_first_operation`
+fills the config as above, sends its address 0.001 ETH and has the first
+operation create the account at the mandate's ceiling price; the steps up
+to the address were followed with the released 0.1.0-pre.5 from crates.io
+on a new Ubuntu 26.04, with a software TPM, on 2026-12-26].
 
 This, step by step, with the agent's key in a Secure Enclave:
 [`SECURE_ENCLAVE.md`, section 14](SECURE_ENCLAVE.md#14-an-account-with-no-gas-wallet-a-public-bundler-2026-12-12).

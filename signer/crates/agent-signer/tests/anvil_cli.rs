@@ -4630,6 +4630,45 @@ fn the_operation_that_creates_the_account_offers_its_mandates_ceiling() {
     assert!(status.contains("deployed"), "{status}");
 }
 
+/// The config the quick start hands a newcomer (`signer/agent.quickstart.base-sepolia.json`;
+/// docs/GETTING_STARTED.md, "Run an agent account on Base Sepolia"), filled in as that page
+/// says: the owner's public key pasted, and nothing else of it changed. What stands in for a
+/// machine is the test's: its two keys for the two TPM handles, and the local chain's
+/// deployments file and counter. The tool derives an account from it, and the agent's first
+/// operation creates the account and runs under the mandate. A template that falls behind
+/// what a first mandate needs fails here, as one without `maxFeePerGas` does (#514), and so
+/// does one whose mandate has ended.
+#[test]
+fn the_quick_starts_config_creates_its_account_with_the_first_operation() {
+    let chain = chain_or_skip!("quickstart-config");
+    let (owner, agent) = (key(1), key(2));
+    let template = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../agent.quickstart.base-sepolia.json");
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(template).unwrap()).unwrap();
+    // as it is in the repository: the two handles the page's commands make, and nothing of an
+    // account of ours: no address pinned, no public key
+    assert_eq!(v["owner"], json!({"tpm": "0x81010010"}));
+    assert_eq!(v["agent"], json!({"tpm": "0x81010011"}));
+    assert!(v.get("account").is_none() && v.get("agentPublicKey").is_none(), "{v}");
+    for half in ["x", "y"] {
+        assert!(!v["ownerPublicKey"][half].as_str().unwrap().starts_with("0x"), "a key in the template: {v}");
+    }
+    v["ownerPublicKey"] = json!({"x": owner.x, "y": owner.y});
+    v["owner"] = json!({"software": owner.scalar});
+    v["agent"] = json!({"software": agent.scalar});
+    v["deployments"] = json!(chain.dir.join("deployments.json"));
+    v["policy"]["allow"][0]["target"] = json!(chain.addr("demoCounter"));
+    let cfg = chain.dir.join("quickstart.json").to_str().unwrap().to_string();
+    std::fs::write(&cfg, v.to_string()).unwrap();
+    let status = chain.ok(&["account", "status", "--agent", &cfg]);
+    assert!(status.contains("(derived from keys + mandate)") && status.contains("0x61676e74 not installed"), "{status}");
+    chain.ok(&["account", "fund", "--agent", &cfg, "--wei", "1000000000000000"]);
+    let before = chain.counter();
+    chain.ok(&["demo", "--agent", &cfg]);
+    assert_eq!(chain.counter(), before + U256::from(1), "the first operation creates the account and runs");
+    let status = chain.ok(&["account", "status", "--agent", &cfg]);
+    assert!(status.contains("0x61676e74 installed"), "{status}");
+}
+
 /// #602: a redeploy gives the deployments file a new policy, and a mandate stays with the one
 /// it was installed with until its owner rotates it. Its ceiling and its paymasters are that
 /// policy's to say. Asked of the new one, which holds nothing of the account, the agent's
