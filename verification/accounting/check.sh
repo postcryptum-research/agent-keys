@@ -2,7 +2,8 @@
 # Every check of the accounting model, as CI runs them (docs/ACCOUNTING_MODEL.md):
 # the sources, a build from nothing, the axioms of each theorem, a replay of the
 # compiled proofs through the checker the toolchain ships, the exported proofs through
-# its second type checker, and each rule broken alone.
+# its second type checker, the histories the contract is replayed on, and each rule
+# broken alone.
 # It needs the `bin` of the Lean release in `lean-toolchain` on the PATH.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -12,7 +13,7 @@ have=$(lean --version | sed -n 's/^Lean (version \([^,]*\),.*/\1/p')
 [ "$have" = "$want" ] || { echo "check: Lean $have on the PATH, lean-toolchain says $want" >&2; exit 1; }
 
 # nothing in the sources that widens what a proof rests on
-if grep -n -w -E 'sorry|admit|native_decide|axiom|unsafe|implemented_by|extern|partial' Accounting.lean Accounting/*.lean; then
+if grep -n -w -E 'sorry|admit|native_decide|axiom|unsafe|implemented_by|extern|partial' Accounting.lean Accounting/*.lean Corpus.lean; then
   echo "check: a source file uses what the model may not" >&2; exit 1
 fi
 
@@ -57,6 +58,14 @@ second=$(nanoda_bin "$tmp/config.json" 2>&1) || { echo "$second" >&2; echo "chec
 echo "$second" | head -n 1
 echo "$second" | grep -q -E '^Checked [0-9]+ declarations with no typechecker errors' \
   || { echo "check: the second type checker did not say it checked" >&2; exit 1; }
+
+# the histories that contracts/test/AccountingReplay.t.sol makes on the policy are
+# the ones the model prints now, with its answers
+corpus=../../contracts/test/vectors/accounting-histories.txt
+lake exe corpus > "$tmp/corpus"
+cmp "$tmp/corpus" "$corpus" \
+  || { echo "check: $corpus is not what \`lake exe corpus\` prints; write it again from the model" >&2; exit 1; }
+echo "corpus: $(grep -c '^T ' "$corpus") histories, as the model prints them"
 
 python3 mutations.py
 echo "check: all passed"

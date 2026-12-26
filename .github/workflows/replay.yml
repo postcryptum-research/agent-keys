@@ -1,0 +1,33 @@
+name: replay
+# The histories the accounting model prints, made step by step on the policy
+# (contracts/test/AccountingReplay.t.sol; docs/ACCOUNTING_MODEL.md, "The
+# replay"), and each rule of the ledger broken alone in a copy of the policy:
+# the replay must then fail by the model's answers (scripts/replay-breaks.py).
+# Differential testing: it shows the contract and the model agree on those
+# histories. It runs on every pull request that touches the contracts.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - contracts/**
+      - scripts/replay-breaks.py
+      - scripts/kontrol-break.py
+      - .github/actions/foundry/**
+      - .github/workflows/replay.yml
+permissions:
+  contents: read
+concurrency:
+  group: replay-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+jobs:
+  replay-and-break:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: ./.github/actions/foundry
+      - name: The replay passes, and fails with each rule of the ledger broken
+        run: scripts/replay-breaks.py

@@ -1830,7 +1830,10 @@ hours, and Halmos (a16z) checks the same statements in minutes ("The same
 proofs under Halmos", below). Each proof is of one or two operations on
 the contract itself. A history of any length is beyond them, and is held
 in a model of the accounting in Lean, apart from the contract:
-[`ACCOUNTING_MODEL.md`](ACCOUNTING_MODEL.md).
+[`ACCOUNTING_MODEL.md`](ACCOUNTING_MODEL.md). The model's own histories are
+made on the contract step by step, and each rule of the ledger is broken
+under them (`contracts/test/AccountingReplay.t.sol`,
+`scripts/replay-breaks.py`; that page's section 7).
 
 | Proof | What holds, for any amounts |
 |---|---|
