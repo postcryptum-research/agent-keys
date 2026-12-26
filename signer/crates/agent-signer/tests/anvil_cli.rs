@@ -3415,7 +3415,10 @@ fn x402_seller(
     x402_seller_announcing(chain_url, usdc, settle, report, None, accepts)
 }
 
-/// [`x402_seller`] whose offer carries `extensions`, where given.
+/// [`x402_seller`] whose offer carries `extensions`, where given. One that
+/// requires x402's `payment-identifier` (`info.required` the boolean `true`)
+/// answers `400 Bad Request` to a payment without an id of the extension's
+/// form, as the extension has a server do (#667), and settles nothing.
 fn x402_seller_announcing(
     chain_url: String,
     usdc: String,
@@ -3465,6 +3468,11 @@ fn x402_seller_announcing(
                 required["extensions"] = e.clone();
             }
             log.lock().unwrap().push(asked);
+            let requires_id = extensions.as_ref().and_then(|e| e.pointer("/payment-identifier/info/required")) == Some(&Value::Bool(true));
+            if payment.is_some() && requires_id && sent_payment_id(payment.as_ref()).is_none() {
+                write!(stream, "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+                continue;
+            }
             let refuse = |s: &mut TcpStream| {
                 let h = B64.encode(required.to_string());
                 write!(s, "HTTP/1.1 402 Payment Required\r\nPAYMENT-REQUIRED: {h}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
@@ -3512,6 +3520,15 @@ fn x402_seller_announcing(
         }
     });
     (url, seen)
+}
+
+/// The id a payment (or the `extensions` of one, under `extensions`) carries
+/// for x402's `payment-identifier`, where it has the extension's form: a
+/// string of 16 to 128 letters, digits, hyphens and underscores.
+fn sent_payment_id(payment: Option<&Value>) -> Option<String> {
+    let id = payment?.pointer("/extensions/payment-identifier/info/id")?.as_str()?;
+    let formed = (16..=128).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    formed.then(|| id.to_string())
 }
 
 /// An x402 server that settles nothing: it asks for `amount`, and answers the
@@ -4186,6 +4203,136 @@ fn x402_pays_the_option_chosen_with_the_request_asked() {
     }
     assert_eq!((balance(PAYEE), balance(ELSEWHERE)), (U256::from(1_680_000u64), U256::from(20_000u64)), "what an extension says moves no payment");
     assert!(spent(1_950_000));
+}
+
+/// #667: a seller that announces x402's `payment-identifier` gets this client's id with the
+/// payment, whether it requires one or not: `pay_` and 32 hexadecimal characters, another for each
+/// payment, printed by `x402 fetch` and returned by `pay_x402`. Before, the server's `extensions`
+/// went back as they came, so a seller that requires the id answered 400 and the amount stayed
+/// booked for nothing. Everything else of the `extensions` still goes back as it came; an id the
+/// server put into its own announcement is replaced and a line says so; and an announcement that
+/// is not of the extension's shape is answered with nothing of ours.
+#[test]
+fn x402_answers_a_payment_identifier_the_seller_announces() {
+    let chain = chain_or_skip!("x402-payment-id");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let policy = chain.addr("agentPolicy");
+    let until = far_future(&chain);
+    let deployed = chain.send_from(FACILITATOR, None, hex::decode(chain.code["mockUsdcInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap());
+    let usdc = deployed["contractAddress"].as_str().unwrap().to_string();
+    let cfg_for = |name: &str, account: Option<String>| {
+        chain.config(
+            name,
+            &Cfg {
+                allow: vec![(counter.clone(), INCREMENT), (policy.clone(), X402_AUTHORIZE), (policy.clone(), X402_RECLAIM)],
+                account,
+                tokens: json!([{"token": usdc, "maxPerOp": "1000000", "budget": "5000000", "x402": true, "payees": [PAYEE]}]),
+                ..base_cfg(&owner, &agent, &counter, until)
+            },
+        )
+    };
+    let account = chain.deploy(&cfg_for("agent.json", None));
+    let cfg = cfg_for("pinned.json", Some(account.clone()));
+    chain.send_from(FACILITATOR, Some(&usdc), mintCall { to: account.parse().unwrap(), amount: U256::from(10_000_000u64) }.abi_encode());
+    let balance = |who: &str| U256::from_be_slice(&chain.call(&usdc, balanceOfCall { account: who.parse::<Address>().unwrap() }.abi_encode()));
+    let spent = |n: u64| chain.ok(&["permission", "show", "--agent", &cfg]).contains(&format!("(spent {n})"));
+    let listed = json!({"scheme": "exact", "network": "eip155:31337", "amount": "10000", "asset": usdc, "payTo": PAYEE,
+                        "maxTimeoutSeconds": 60, "extra": {"name": "USDC", "version": "2"}});
+    let seller = |announced: Value| {
+        let listed = listed.clone();
+        x402_seller_announcing(chain.url.clone(), usdc.clone(), Arc::new(AtomicBool::new(true)), true, Some(announced), move |_| vec![listed.clone()])
+    };
+    // what the seller took: the first request with no payment, then the payment and its `extensions`
+    let echoed = |heard: &Arc<std::sync::Mutex<Vec<Asked>>>| {
+        let heard = heard.lock().unwrap();
+        assert_eq!(heard.iter().map(|a| a.paying).collect::<Vec<_>>(), [false, true], "{heard:?}");
+        heard[1].extensions.clone().unwrap_or_else(|| panic!("the payment carried no extensions: {heard:?}"))
+    };
+    // the id on the `payment id:` line, the one line that names it
+    let printed = |out: &str| -> Option<String> {
+        let lines: Vec<_> = out.lines().filter_map(|l| l.strip_prefix("payment id:")).map(|id| id.trim().to_string()).collect();
+        assert!(lines.len() <= 1, "{out}");
+        lines.into_iter().next()
+    };
+    let ours = |id: &str| id.len() == 36 && id.strip_prefix("pay_").is_some_and(|hex| hex.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)));
+    let schema = json!({"$schema": "https://json-schema.org/draft/2020-12/schema", "type": "object",
+                        "properties": {"required": {"type": "boolean"}, "id": {"type": "string", "minLength": 16, "maxLength": 128}},
+                        "required": ["required"]});
+    let bazaar = json!({"info": {"input": {"type": "http", "method": "GET"}, "output": {"type": "json", "example": {"score": 8.5}}},
+                        "schema": {"$schema": "https://json-schema.org/draft/2020-12/schema", "type": "object"}, "routeTemplate": "/quote"});
+    let (mut ids, mut payments) = (Vec::new(), 0u64);
+
+    // ---- required or not, the id is sent: the seller that requires one settles, where before it answered 400
+    for required in [true, false, true] {
+        let announced = json!({"bazaar": bazaar, "payment-identifier": {"info": {"required": required}, "schema": schema}});
+        let (url, heard) = seller(announced.clone());
+        let paid = chain.ok(&["x402", "fetch", "--agent", &cfg, &url]);
+        payments += 1;
+        assert!(paid.contains("paid content") && paid.contains("status:         200"), "{paid}");
+        let id = printed(&paid).unwrap_or_else(|| panic!("no `payment id:` line: {paid}"));
+        assert!(ours(&id), "{id}");
+        let got = echoed(&heard);
+        assert_eq!(sent_payment_id(Some(&json!({"extensions": got}))), Some(id.clone()), "the id printed is the id sent");
+        // the announcement, with the id beside `required` and nothing else moved
+        let mut expected = announced.clone();
+        expected["payment-identifier"]["info"]["id"] = json!(id);
+        assert_eq!(got, expected);
+        assert_eq!(balance(PAYEE), U256::from(payments * 10_000));
+        ids.push(id);
+    }
+
+    // ---- an id the server put into its own announcement is replaced, and a line says so
+    let theirs = "pay_00000000000000000000000000000000";
+    let (url, heard) = seller(json!({"payment-identifier": {"info": {"required": true, "id": theirs}, "schema": schema}}));
+    let paid = chain.ok(&["x402", "fetch", "--agent", &cfg, &url]);
+    payments += 1;
+    assert!(paid.contains(&format!(r#"the server's payment-identifier came with an id of its own ("{theirs}"): this payment carries the client's"#)), "{paid}");
+    let id = printed(&paid).unwrap();
+    assert!(ours(&id) && id != theirs, "{id}");
+    assert_eq!(echoed(&heard), json!({"payment-identifier": {"info": {"required": true, "id": id}, "schema": schema}}));
+    ids.push(id);
+
+    // ---- an announcement that is not of the extension's shape goes back as it came, with no id and no line
+    for announced in [
+        json!({"payment-identifier": {"schema": schema}}),
+        json!({"payment-identifier": {"info": {}, "schema": schema}}),
+        json!({"payment-identifier": {"info": {"required": "true"}, "schema": schema}}),
+        json!({"payment-identifier": {"info": [true]}}),
+        json!({"payment-identifier": true}),
+        json!({"payment_identifier": {"info": {"required": true}}}),
+        json!({"bazaar": bazaar}),
+    ] {
+        let (url, heard) = seller(announced.clone());
+        let paid = chain.ok(&["x402", "fetch", "--agent", &cfg, &url]);
+        payments += 1;
+        assert!(paid.contains("paid content") && printed(&paid).is_none(), "{announced}: {paid}");
+        assert_eq!(echoed(&heard), announced, "as it came");
+    }
+
+    // ---- the MCP tool: the same id in the payment and in its result, and none where none was asked
+    let mut mcp = Mcp::start(&chain, &cfg, None, &["--allow-private-urls"]);
+    mcp.init();
+    let (url, heard) = seller(json!({"payment-identifier": {"info": {"required": true}, "schema": schema}}));
+    let result: Value = serde_json::from_str(&mcp.ok("pay_x402", json!({"url": url, "max_amount": "10000"}))).unwrap();
+    payments += 1;
+    let id = result["payment"]["paymentId"].as_str().unwrap_or_else(|| panic!("no paymentId: {result}")).to_string();
+    assert!(ours(&id), "{id}");
+    assert_eq!(sent_payment_id(Some(&json!({"extensions": echoed(&heard)}))), Some(id.clone()));
+    assert_eq!((&result["fromServer"]["status"], &result["usedAtToken"]), (&json!(200), &json!(true)), "{result}");
+    ids.push(id);
+    let (url, heard) = seller(json!({"bazaar": bazaar}));
+    let result: Value = serde_json::from_str(&mcp.ok("pay_x402", json!({"url": url, "max_amount": "10000"}))).unwrap();
+    payments += 1;
+    assert_eq!(result["payment"]["paymentId"], Value::Null, "{result}");
+    assert_eq!(echoed(&heard), json!({"bazaar": bazaar}));
+
+    // ---- no two payments shared an id, and the id moved no money: one price each, to the one payee
+    let distinct: std::collections::HashSet<_> = ids.iter().collect();
+    assert_eq!((ids.len(), distinct.len()), (5, 5), "{ids:?}");
+    assert_eq!(balance(PAYEE), U256::from(payments * 10_000));
+    assert_eq!(balance(&account), U256::from(10_000_000 - payments * 10_000));
+    assert!(spent(payments * 10_000));
 }
 
 /// An option above the mandate's cap per operation for its token is passed over by name, before

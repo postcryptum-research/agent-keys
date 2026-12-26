@@ -169,6 +169,9 @@ pub struct Paid {
     /// The first answer was not a 402 and still carried `PAYMENT-REQUIRED`:
     /// an offer that was not paid (see `note`).
     pub offered: bool,
+    /// The idempotency key the payment carried, where the server announced
+    /// x402's `payment-identifier` (#667).
+    pub payment_id: Option<String>,
 }
 
 impl Paid {
@@ -421,6 +424,33 @@ fn eip712_domain(name: &str, version: &str, chain_id: u64, verifying_contract: A
     keccak256(&encoded)
 }
 
+/// x402's `payment-identifier` extension, as a server's `extensions` names it.
+const PAYMENT_IDENTIFIER: &str = "payment-identifier";
+
+/// A payment's idempotency key (#667): `pay_` and 32 hexadecimal characters
+/// from the system's random source, the form x402's own clients send. The
+/// extension takes 16 to 128 letters, digits, hyphens and underscores.
+fn fresh_payment_id() -> String {
+    let mut raw = [0u8; 16];
+    OsRng.fill_bytes(&mut raw);
+    format!("pay_{}", hex::encode(raw))
+}
+
+/// The server's `extensions` with `id` put into the `payment-identifier` it
+/// announced, as the extension asks of a client ("echoes the extension and
+/// appends an `id`"): everything else as it came. `None` where the server
+/// announced none in the extension's shape, an `info` object with a boolean
+/// `required`: such `extensions` go back as they came, with nothing of ours
+/// in them. An `id` the server put there itself is replaced: the key is the
+/// client's to choose.
+fn with_payment_id(extensions: &Value, id: &str) -> Option<Value> {
+    let mut answered = extensions.clone();
+    let info = answered.get_mut(PAYMENT_IDENTIFIER)?.get_mut("info")?.as_object_mut()?;
+    info.get("required")?.as_bool()?;
+    info.insert("id".to_string(), Value::String(id.to_string()));
+    Some(answered)
+}
+
 impl Session {
     /// The AgentPolicy module this file's permission was installed with.
     pub async fn installed_policy(&self) -> Result<Address> {
@@ -468,7 +498,7 @@ impl Session {
             // an offer beside an answer that is not a 402 is named, never paid (C5)
             let offered = first.headers().contains_key("PAYMENT-REQUIRED");
             let (body, body_cut) = body(first, body_cap).await.with_context(|| asked.clone())?;
-            return Ok(Paid { status, body, body_cut, settlement: None, authorization: None, option: None, registered: None, at_token: None, offered });
+            return Ok(Paid { status, body, body_cut, settlement: None, authorization: None, option: None, registered: None, at_token: None, offered, payment_id: None });
         }
         // v2 carries the requirements in a header; v1 servers in the body.
         let required = match header_json(&first, "PAYMENT-REQUIRED")? {
@@ -615,9 +645,22 @@ impl Session {
                 },
             },
         });
-        // what the server announced goes back as it came, nothing added (x402 v2, section 5.1.2)
+        // what the server announced goes back as it came (x402 v2, section 5.1.2). One thing is
+        // added, where the server asked for it: this payment's id in a `payment-identifier` (#667)
+        let mut payment_id = None;
         if let Some(extensions) = required.get("extensions").filter(|e| e.is_object()) {
-            payload["extensions"] = extensions.clone();
+            let id = fresh_payment_id();
+            payload["extensions"] = match with_payment_id(extensions, &id) {
+                Some(answered) => {
+                    if let Some(theirs) = extensions.pointer("/payment-identifier/info/id") {
+                        eprintln!("x402:           the server's payment-identifier came with an id of its own ({theirs}): this payment carries the client's");
+                    }
+                    eprintln!("payment id:     {id}");
+                    payment_id = Some(id);
+                    answered
+                }
+                None => extensions.clone(),
+            };
         }
         let header = B64.encode(serde_json::to_vec(&payload)?);
         // registered and signed: a request that fails from here on (a timeout
@@ -661,7 +704,7 @@ impl Session {
                 }
             }
         }
-        Ok(Paid { status, body, body_cut, settlement, authorization: Some(auth), option: Some(chosen), registered: Some(inc), at_token, offered: false })
+        Ok(Paid { status, body, body_cut, settlement, authorization: Some(auth), option: Some(chosen), registered: Some(inc), at_token, offered: false, payment_id })
     }
 
     /// The agent's ERC-1271 signature for `auth`, checked on-chain the way
@@ -913,7 +956,147 @@ mod tests {
             valid_before: U256::from(1_000u64),
             nonce: B256::repeat_byte(3),
         });
-        Paid { status: 200, body: String::new(), body_cut: false, settlement, authorization, option: None, registered: None, at_token, offered: false }
+        Paid {
+            status: 200,
+            body: String::new(),
+            body_cut: false,
+            settlement,
+            authorization,
+            option: None,
+            registered: None,
+            at_token,
+            offered: false,
+            payment_id: None,
+        }
+    }
+
+    /// The schema a server sends beside its `payment-identifier`: as x402's
+    /// own package declares it (`declarePaymentIdentifierExtension` of
+    /// `@x402/extensions` 2.28.0), which adds the pattern to the extension's text.
+    fn id_schema() -> Value {
+        json!({"$schema": "https://json-schema.org/draft/2020-12/schema", "type": "object",
+               "properties": {"required": {"type": "boolean"},
+                              "id": {"type": "string", "minLength": 16, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$"}},
+               "required": ["required"]})
+    }
+
+    /// #667: an id of ours is what the extension takes (16 to 128 letters,
+    /// digits, hyphens and underscores), in the form x402's own clients
+    /// send, and no two are the same.
+    #[test]
+    fn a_payment_id_has_the_extensions_form_and_is_fresh_each_time() {
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..2_000 {
+            let id = fresh_payment_id();
+            assert_eq!(id.len(), 36, "{id}");
+            assert!((16..=128).contains(&id.len()), "{id}");
+            let rest = id.strip_prefix("pay_").unwrap_or_else(|| panic!("{id} does not start with pay_"));
+            assert!(rest.len() == 32 && rest.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)), "{id}");
+            assert!(id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'), "{id}");
+            assert!(seen.insert(id.clone()), "{id} came twice");
+        }
+    }
+
+    /// #667: the id goes into a `payment-identifier` the server announced in
+    /// the extension's shape, whether it requires one or not, and nothing
+    /// else of the server's `extensions` moves.
+    #[test]
+    fn the_id_goes_into_an_announced_payment_identifier_and_nothing_else_moves() {
+        let id = "pay_7d5d747be160e280504c099d984bcfe0";
+        for required in [true, false] {
+            let bazaar = json!({"info": {"input": {"type": "http", "method": "GET"}}, "schema": {"type": "object"}});
+            let announced = json!({
+                "bazaar": bazaar,
+                "payment-identifier": {"info": {"required": required}, "schema": id_schema()},
+                "of-the-future": [1, "two", null, {"three": 3.5}],
+            });
+            let answered = with_payment_id(&announced, id).expect("announced in the extension's shape");
+            // the extension's own example of a payload: the announcement with `id` beside `required`
+            assert_eq!(answered["payment-identifier"], json!({"info": {"required": required, "id": id}, "schema": id_schema()}));
+            // everything else as it came
+            assert_eq!(answered["bazaar"], bazaar);
+            assert_eq!(answered["of-the-future"], announced["of-the-future"]);
+            assert_eq!(answered.as_object().map(|o| o.len()), Some(3), "no key added beside the server's");
+            // taken out again, the answer is the announcement
+            let mut without = answered.clone();
+            without["payment-identifier"]["info"].as_object_mut().unwrap().remove("id");
+            assert_eq!(without, announced);
+            // the announcement itself is not written to
+            assert!(announced.pointer("/payment-identifier/info/id").is_none());
+        }
+        // further fields of `info` and of the extension are the server's and stay
+        let more = json!({"payment-identifier": {"info": {"required": true, "ttl": 300}, "schema": id_schema(), "note": "x"}});
+        assert_eq!(
+            with_payment_id(&more, id),
+            Some(json!({"payment-identifier": {"info": {"required": true, "ttl": 300, "id": id}, "schema": id_schema(), "note": "x"}}))
+        );
+        // no schema beside it: `info` is what says the extension is asked for
+        assert_eq!(
+            with_payment_id(&json!({"payment-identifier": {"info": {"required": false}}}), id),
+            Some(json!({"payment-identifier": {"info": {"required": false, "id": id}}}))
+        );
+    }
+
+    /// #667: an id the server put into its own announcement is replaced: the
+    /// key is the client's to choose, and two payments must not share one
+    /// because a server said so.
+    #[test]
+    fn an_id_the_server_announced_itself_is_replaced() {
+        for theirs in [json!("pay_00000000000000000000000000000000"), json!(""), json!(null), json!(7), json!({"id": "nested"})] {
+            let announced = json!({"payment-identifier": {"info": {"required": true, "id": theirs}}});
+            assert_eq!(
+                with_payment_id(&announced, "pay_11111111111111111111111111111111"),
+                Some(json!({"payment-identifier": {"info": {"required": true, "id": "pay_11111111111111111111111111111111"}}}))
+            );
+        }
+    }
+
+    /// #667: where the server announced no `payment-identifier` in the
+    /// extension's shape, nothing is invented: there is no answer, and the
+    /// caller sends the `extensions` back as they came.
+    #[test]
+    fn no_id_is_invented_where_none_is_asked_in_the_extensions_shape() {
+        let id = "pay_7d5d747be160e280504c099d984bcfe0";
+        let not_asked = [
+            // not announced at all
+            json!({}),
+            json!({"bazaar": {"info": {"required": true}}}),
+            // a neighbour's name
+            json!({"payment_identifier": {"info": {"required": true}}}),
+            json!({"Payment-Identifier": {"info": {"required": true}}}),
+            json!({"payment-identifier ": {"info": {"required": true}}}),
+            // the extension is no object
+            json!({"payment-identifier": null}),
+            json!({"payment-identifier": true}),
+            json!({"payment-identifier": "required"}),
+            json!({"payment-identifier": [{"info": {"required": true}}]}),
+            // no `info`, or one that is no object
+            json!({"payment-identifier": {}}),
+            json!({"payment-identifier": {"schema": id_schema()}}),
+            json!({"payment-identifier": {"required": true}}),
+            json!({"payment-identifier": {"info": null}}),
+            json!({"payment-identifier": {"info": true}}),
+            json!({"payment-identifier": {"info": "required"}}),
+            json!({"payment-identifier": {"info": [{"required": true}]}}),
+            json!({"payment-identifier": {"info": [true]}}),
+            // `required` missing, or no boolean
+            json!({"payment-identifier": {"info": {}}}),
+            json!({"payment-identifier": {"info": {"id": "pay_00000000000000000000000000000000"}}}),
+            json!({"payment-identifier": {"info": {"required": null}}}),
+            json!({"payment-identifier": {"info": {"required": "true"}}}),
+            json!({"payment-identifier": {"info": {"required": 1}}}),
+            json!({"payment-identifier": {"info": {"required": [true]}}}),
+            json!({"payment-identifier": {"info": {"required": {"value": true}}}}),
+            json!({"payment-identifier": {"info": {"Required": true}}}),
+            // `extensions` that are no object never reach here in a payment; they get no answer either
+            json!(null),
+            json!([]),
+            json!("payment-identifier"),
+            json!(1),
+        ];
+        for announced in not_asked {
+            assert_eq!(with_payment_id(&announced, id), None, "{announced}");
+        }
     }
 
     /// #405, #417: the token decides; the server's header only words the line,
