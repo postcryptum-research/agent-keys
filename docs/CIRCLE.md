@@ -1109,7 +1109,10 @@ On the instances since 2026-12-22 a token paymaster's bill is charged to
 the token's limits; no run of this length under them is recorded here.
 After the run, on 2026-12-26, its owner moved the account to the instances
 of 2026-12-24, under a mandate that names this paymaster and limits its
-USDC ([`REDEPLOY.md`](REDEPLOY.md#moving-two-accounts-on-base-sepolia-2026-12-26)).
+USDC, and the agent sent one operation under it: the paymaster billed 6215
+units of USDC, and the mandate counted 22989, the most that operation
+could cost
+([`REDEPLOY.md`](REDEPLOY.md#moving-two-accounts-on-base-sepolia-2026-12-26)).
 
 **What it does not show.** One account, one kind of call that moves no
 value, one test network, and a bundler and a paymaster that answered every

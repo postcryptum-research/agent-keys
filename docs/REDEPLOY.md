@@ -1199,9 +1199,9 @@ read from the chain after the moves].
 | Account | Step | Signed | Transaction | Block, time (UTC) |
 |---|---|---|---|---|
 | `0x1204128332071656eb2fc339200E5CeF42301Cda` | the root | its owner key, in secure hardware | `0x02b886a8fb9d8d1186199cc5e1c1d0ae707b373b030f03c671895721f707b707` | 76846745, 2026-12-26 13:20:17 |
-| the same | `0x74706d31` → `0x74706d32`, the counter, with its gas in USDC through Circle's paymaster | the same key | `0x52a10ca850b5ffc0b4b17fd9089505f8a57810b14c9bb101df0f9fdc0a549561` | 76846866, 13:20:42 |
+| the same | the mandate, `0x74706d31` → `0x74706d32` | the same key | `0x52a10ca850b5ffc0b4b17fd9089505f8a57810b14c9bb101df0f9fdc0a549561` | 76846866, 13:20:42 |
 | `0x6bB73920bA44155C76ff9c11bA53c54968b1BF6B` | the root | its owner key, in secure hardware | `0x6d41bf504dbddf78cab787ee2bfd893337acd9b9a59178694af48f587d709b4e` | 76846992, 13:21:07 |
-| the same | `0x64656d33` → `0x64656d34`, the same terms | the same key | `0x84c9725dca1fe08be2934c3f5eb074ef0aa8d0590a9937a419917f9aa8943375` | 76847148, 13:21:38 |
+| the same | the mandate, `0x64656d33` → `0x64656d34`, on the same terms | the same key | `0x84c9725dca1fe08be2934c3f5eb074ef0aa8d0590a9937a419917f9aa8943375` | 76847148, 13:21:38 |
 
 The moves were rehearsed first on a local fork of the chain, with keys made
 for the rehearsal, and each rotation's batch was built against the chain
@@ -1250,8 +1250,43 @@ total counts from the rotation on [V the CLI's print at each rotation;
 `permission show --check` after it: 0 spent of the native budget, of the
 day's USDC and of the USDC total].
 
-- **Not shown:** an operation of either agent under the new mandates, so
-  no bill of the paymaster's charged to these limits is recorded here.
+**One operation under the new mandate.** About an hour after the moves
+the agent of `0x1204128332071656eb2fc339200E5CeF42301Cda` sent one operation
+under `0x74706d32`: the counter's `increment()`, signed by its key in a
+TPM 2.0, delivered by a public bundler, with the gas billed in USDC by
+Circle's paymaster. The CLI was the released 0.1.0-pre.5, installed from
+crates.io with `--features tpm`. The policy charged the operation 22989
+units of USDC, the most its gas limits could cost at the price it offered
+and at the mandate's 5000 USDC for one ETH
+([`AGENT_CONFIG.md`](AGENT_CONFIG.md#the-gas-a-ceiling-on-its-price)); the
+paymaster billed 6215.
+
+| | |
+|---|---|
+| Transaction | `0xccd5d77a59c38ab597ad49e60d9aef425d9fc350c946b38dfd06c4c53dcc0fd0`, block 76864645, 2026-12-26 14:19:57 UTC |
+| Operation | `0x2287306335207c20cb546e82c97ecf2ffbd8466a8139822775aeb444961d7c27`: 317510 gas, 1920935500000 wei |
+| The paymaster's bill | 6215 units of USDC (0.006215 USDC): 14565 taken, 8350 returned |
+| Charged to the mandate | 22989 units, of the day's 1000000 and of the total of 5000000: gas limits of 625535 in all, at the 7350000 wei per gas the operation offered, at 5000 USDC for one ETH, rounded up |
+| The allowance after it | 985435 units of 1000000 |
+| The counter | 109 → 110 |
+
+[V the receipt and its `UserOperationEvent`, which names the account as the
+sender, Circle's paymaster and success, with the operation's hash as the
+CLI printed it, and the two USDC transfers between the account and the
+paymaster, read through two public nodes; `allowance(account, paymaster)`;
+`permission show --check`, every term the chain's and the config's, with
+22989 spent of the day's USDC and of the total and 0 of the native budget;
+the account's ETH the same before and after; `health` exits 0; read on
+2026-12-26 between 14:20 and 14:26 UTC; the charge recomputed from the
+operation's five gas limits and its `maxFeePerGas`, as its transaction
+carries them]. The operation was rehearsed first
+on a local fork of the chain, with a key made for the rehearsal in the
+agent's place [V the rehearsal's record of 2026-12-26, 14:17 UTC: the
+operation included, the mandate equal to its config after it].
+
+- **Not shown:** an operation of the second account's agent; more than one
+  operation under these limits; an operation refused at one of them, which
+  the tests show on a local chain and which was not tried on a real one.
 
 **What stays on the earlier instances** [V `usedIds(account)` for both
 accounts on each of the nineteen policy instances that
