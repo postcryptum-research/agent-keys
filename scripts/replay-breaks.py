@@ -42,6 +42,8 @@ OUTSIDE = {
     "venue-call-registration-alone": "no venue",
     "payee-list-ignored": "every transfer goes to the listed payee",
     "payee-high-bits-ignored": "every transfer goes to the listed payee",
+    "pre-verification-gas-not-counted": "the gas an operation pays for is its call gas limit alone, at 1 wei",
+    "gas-not-priced": "every operation pays 1 wei per gas",
 }
 # The breaks that only the model's answers notice: the rules the test states
 # itself hold a carry to raising no count, and these lower one.
