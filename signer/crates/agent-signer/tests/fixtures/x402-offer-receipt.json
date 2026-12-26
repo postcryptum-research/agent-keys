@@ -1,0 +1,169 @@
+{
+  "package": "@x402/extensions 2.28.0",
+  "payee": "0x7E5F4552091A69125d5DfCb7b8C2659029395Bdf",
+  "another": "0x2B5AD5c4795c026514f8317c7a215E218DcCD6cF",
+  "offers": [
+    {
+      "what": "the extension's own example of an offer, signed by the payee",
+      "signer": "0x7E5F4552091A69125d5DfCb7b8C2659029395Bdf",
+      "digest": "0x7f1cd5268b1ee2d0cf58a58ec5019ad7ffac2144ecd9da16441bc8fe2fb1f377",
+      "signed": {
+        "format": "eip712",
+        "acceptIndex": 0,
+        "payload": {
+          "version": 1,
+          "resourceUrl": "https://api.example.com/premium-data",
+          "scheme": "exact",
+          "network": "eip155:8453",
+          "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+          "payTo": "0x7E5F4552091A69125d5DfCb7b8C2659029395Bdf",
+          "amount": "10000",
+          "validUntil": 1703123516
+        },
+        "signature": "0x0707eba08d7fee5e19be0badc3deecad9b4b765720852ecebe28fd2f738aec1468dc4fea1b473a67f6e533e83037b6685930a12c4ec8ff5be0967837d98166a01b"
+      }
+    },
+    {
+      "what": "an offer with no end",
+      "signer": "0x7E5F4552091A69125d5DfCb7b8C2659029395Bdf",
+      "digest": "0x381dc16d28c1ba60462800ed63f4b805c23d925d4c882527c9644ad8361845ba",
+      "signed": {
+        "format": "eip712",
+        "acceptIndex": 0,
+        "payload": {
+          "version": 1,
+          "resourceUrl": "http://127.0.0.1:4021/quote",
+          "scheme": "exact",
+          "network": "eip155:84532",
+          "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+          "payTo": "0x7E5F4552091A69125d5DfCb7b8C2659029395Bdf",
+          "amount": "1000",
+          "validUntil": 0
+        },
+        "signature": "0xccbd5fd485ae38ad962e8c5f4764a2f08fc0e15b5e1c2ee132a882c2009cfa4d4f96918dd6594a9467b3449c38e6bea173faed56e035de709fcb4d1b33f5bf3e1c"
+      }
+    },
+    {
+      "what": "a URL with a query, a fragment and letters outside ASCII; the largest amount",
+      "signer": "0x7E5F4552091A69125d5DfCb7b8C2659029395Bdf",
+      "digest": "0x184871acf8b05f585912b4354832b595a187a4779e928a481357c6b57dcbcdce",
+      "signed": {
+        "format": "eip712",
+        "acceptIndex": 0,
+        "payload": {
+          "version": 1,
+          "resourceUrl": "https://пример.example/цена?q=a,b&x=\"y\"#z",
+          "scheme": "exact",
+          "network": "eip155:5042002",
+          "asset": "0x036cbd53842c5426634e7929541ec2318f3dcf7e",
+          "payTo": "0x7e5f4552091a69125d5dfcb7b8c2659029395bdf",
+          "amount": "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+          "validUntil": 4102444800
+        },
+        "signature": "0x379008bfe4e401e6cf17b84e428250053065aeb9b898cfd689976dae9f7f7f234967b63a4a82282323ce4b9082a4adfc915a7e0b05539b67961a141b876439c01c"
+      }
+    },
+    {
+      "what": "an offer signed by another key than the payee's",
+      "signer": "0x2B5AD5c4795c026514f8317c7a215E218DcCD6cF",
+      "digest": "0x7f1cd5268b1ee2d0cf58a58ec5019ad7ffac2144ecd9da16441bc8fe2fb1f377",
+      "signed": {
+        "format": "eip712",
+        "acceptIndex": 0,
+        "payload": {
+          "version": 1,
+          "resourceUrl": "https://api.example.com/premium-data",
+          "scheme": "exact",
+          "network": "eip155:8453",
+          "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+          "payTo": "0x7E5F4552091A69125d5DfCb7b8C2659029395Bdf",
+          "amount": "10000",
+          "validUntil": 1703123516
+        },
+        "signature": "0x253d66d9df01949ca211a12e0cb4582f56088a509f2376109495f84a2db1dca962909a64d4ec9798bafe4522db747e14d974701a702d98e6dfc7e6b27dd128901b"
+      }
+    }
+  ],
+  "receipts": [
+    {
+      "what": "the extension's own example of a receipt, naming no transaction",
+      "signer": "0x7E5F4552091A69125d5DfCb7b8C2659029395Bdf",
+      "digest": "0x060dbcfb87035bac821d6baa07fdab2ec109e6f06deaa00e037c2c1f4fbe6f8b",
+      "signed": {
+        "format": "eip712",
+        "payload": {
+          "version": 1,
+          "network": "eip155:8453",
+          "resourceUrl": "https://api.example.com/premium-data",
+          "payer": "0x857b06519E91e3A54538791bDbb0E22373e36b66",
+          "issuedAt": 1703123456,
+          "transaction": ""
+        },
+        "signature": "0xff049792da52c472e8edbede70f055ccd5c3bc2bb01d3ffd002290270fc1b21009e5a517ff9c68e28a35ef47af2ea90df2820c52c65ca2de9fa4efae247a33091c"
+      }
+    },
+    {
+      "what": "a receipt that names its transaction",
+      "signer": "0x7E5F4552091A69125d5DfCb7b8C2659029395Bdf",
+      "digest": "0xf80149e3ba5bb507dac4ca65236b03679fba2b9ee50158bc0ce3402966654179",
+      "signed": {
+        "format": "eip712",
+        "payload": {
+          "version": 1,
+          "network": "eip155:84532",
+          "resourceUrl": "http://127.0.0.1:4021/quote",
+          "payer": "0x857b06519E91e3A54538791bDbb0E22373e36b66",
+          "issuedAt": 1766793600,
+          "transaction": "0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef"
+        },
+        "signature": "0x2e6b296bf434eb9eb86a572922372f1ae07e357ce3755449c93bf4c8f9d5042b18687c6c37ed03fee7ff681033a3f2fab98a2ca18b3395ccc459ef30135682cf1c"
+      }
+    },
+    {
+      "what": "a receipt signed by another key than the payee's",
+      "signer": "0x2B5AD5c4795c026514f8317c7a215E218DcCD6cF",
+      "digest": "0x060dbcfb87035bac821d6baa07fdab2ec109e6f06deaa00e037c2c1f4fbe6f8b",
+      "signed": {
+        "format": "eip712",
+        "payload": {
+          "version": 1,
+          "network": "eip155:8453",
+          "resourceUrl": "https://api.example.com/premium-data",
+          "payer": "0x857b06519E91e3A54538791bDbb0E22373e36b66",
+          "issuedAt": 1703123456,
+          "transaction": ""
+        },
+        "signature": "0xf894b98d9f2364a5a7532535acddee3f5733603281f4ba739a8297aad71716461526210332cb57d9649be587c73a13fd401121fbcd77a4ebe23133e64acb38251b"
+      }
+    }
+  ],
+  "jws": {
+    "offer": {
+      "format": "jws",
+      "acceptIndex": 0,
+      "signature": "eyJhbGciOiJFUzI1NksiLCJraWQiOiJkaWQ6d2ViOmFwaS5leGFtcGxlLmNvbSNrZXktMSJ9.eyJhbW91bnQiOiIxMDAwMCIsImFzc2V0IjoiMHg4MzM1ODlmQ0Q2ZURiNkUwOGY0YzdDMzJENGY3MWI1NGJkQTAyOTEzIiwibmV0d29yayI6ImVpcDE1NTo4NDUzIiwicGF5VG8iOiIweDdFNUY0NTUyMDkxQTY5MTI1ZDVEZkNiN2I4QzI2NTkwMjkzOTVCZGYiLCJyZXNvdXJjZVVybCI6Imh0dHBzOi8vYXBpLmV4YW1wbGUuY29tL3ByZW1pdW0tZGF0YSIsInNjaGVtZSI6ImV4YWN0IiwidmFsaWRVbnRpbCI6MTcwMzEyMzUxNiwidmVyc2lvbiI6MX0.c2lnc2lnc2lnc2lnc2lnc2lnc2lnc2lnc2lnc2lnc2lnc2lnc2lnc2lnc2lnc2ln"
+    },
+    "receipt": {
+      "format": "jws",
+      "signature": "eyJhbGciOiJFUzI1NksiLCJraWQiOiJkaWQ6d2ViOmFwaS5leGFtcGxlLmNvbSNrZXktMSJ9.eyJpc3N1ZWRBdCI6MTc2Njc5MzYwMCwibmV0d29yayI6ImVpcDE1NTo4NDUzMiIsInBheWVyIjoiMHg4NTdiMDY1MTlFOTFlM0E1NDUzODc5MWJEYmIwRTIyMzczZTM2YjY2IiwicmVzb3VyY2VVcmwiOiJodHRwOi8vMTI3LjAuMC4xOjQwMjEvcXVvdGUiLCJ0cmFuc2FjdGlvbiI6IjB4MTIzNDU2Nzg5MGFiY2RlZjEyMzQ1Njc4OTBhYmNkZWYxMjM0NTY3ODkwYWJjZGVmMTIzNDU2Nzg5MGFiY2RlZiIsInZlcnNpb24iOjF9.c2lnc2lnc2lnc2lnc2lnc2lnc2lnc2lnc2lnc2lnc2lnc2lnc2lnc2lnc2lnc2ln"
+    },
+    "offerPayload": {
+      "amount": "10000",
+      "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+      "network": "eip155:8453",
+      "payTo": "0x7E5F4552091A69125d5DfCb7b8C2659029395Bdf",
+      "resourceUrl": "https://api.example.com/premium-data",
+      "scheme": "exact",
+      "validUntil": 1703123516,
+      "version": 1
+    },
+    "receiptPayload": {
+      "issuedAt": 1766793600,
+      "network": "eip155:84532",
+      "payer": "0x857b06519E91e3A54538791bDbb0E22373e36b66",
+      "resourceUrl": "http://127.0.0.1:4021/quote",
+      "transaction": "0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef",
+      "version": 1
+    }
+  }
+}

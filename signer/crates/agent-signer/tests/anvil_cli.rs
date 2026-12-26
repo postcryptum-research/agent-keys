@@ -3415,7 +3415,10 @@ fn x402_seller(
     x402_seller_announcing(chain_url, usdc, settle, report, None, accepts)
 }
 
-/// [`x402_seller`] whose offer carries `extensions`, where given.
+/// [`x402_seller`] whose offer carries `extensions`, where given. One that
+/// requires x402's `payment-identifier` (`info.required` the boolean `true`)
+/// answers `400 Bad Request` to a payment without an id of the extension's
+/// form, as the extension has a server do (#667), and settles nothing.
 fn x402_seller_announcing(
     chain_url: String,
     usdc: String,
@@ -3424,9 +3427,27 @@ fn x402_seller_announcing(
     extensions: Option<Value>,
     accepts: impl Fn(&Asked) -> Vec<Value> + Send + 'static,
 ) -> (String, Arc<std::sync::Mutex<Vec<Asked>>>) {
+    x402_seller_signing(chain_url, usdc, settle, report, |_| extensions, |_, _, _| None, accepts)
+}
+
+/// [`x402_seller_announcing`] whose `extensions` the seller makes once its URL
+/// is known (`announce`), and whose settlement response carries the
+/// `extensions` that `settled` makes from that URL, the payment as it came and
+/// the settlement's transaction: a seller that signs its offers and a
+/// receipt, as x402's `offer-receipt` has it (#665).
+fn x402_seller_signing(
+    chain_url: String,
+    usdc: String,
+    settle: Arc<AtomicBool>,
+    report: bool,
+    announce: impl FnOnce(&str) -> Option<Value>,
+    settled: impl Fn(&str, &Value, &str) -> Option<Value> + Send + 'static,
+    accepts: impl Fn(&Asked) -> Vec<Value> + Send + 'static,
+) -> (String, Arc<std::sync::Mutex<Vec<Asked>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/quote", listener.local_addr().unwrap());
     let resource = url.clone();
+    let extensions = announce(&url);
     let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
     let log = seen.clone();
     std::thread::spawn(move || {
@@ -3465,6 +3486,11 @@ fn x402_seller_announcing(
                 required["extensions"] = e.clone();
             }
             log.lock().unwrap().push(asked);
+            let requires_id = extensions.as_ref().and_then(|e| e.pointer("/payment-identifier/info/required")) == Some(&Value::Bool(true));
+            if payment.is_some() && requires_id && sent_payment_id(payment.as_ref()).is_none() {
+                write!(stream, "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+                continue;
+            }
             let refuse = |s: &mut TcpStream| {
                 let h = B64.encode(required.to_string());
                 write!(s, "HTTP/1.1 402 Payment Required\r\nPAYMENT-REQUIRED: {h}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
@@ -3499,7 +3525,11 @@ fn x402_seller_announcing(
                         false
                     });
                     if ok {
-                        let settled = B64.encode(json!({"success": true, "transaction": sent["result"]}).to_string());
+                        let mut response = json!({"success": true, "transaction": sent["result"]});
+                        if let Some(e) = settled(&resource, &v, sent["result"].as_str().unwrap()) {
+                            response["extensions"] = e;
+                        }
+                        let settled = B64.encode(response.to_string());
                         let content = "paid content";
                         let header = if report { format!("PAYMENT-RESPONSE: {settled}\r\n") } else { String::new() };
                         write!(stream, "HTTP/1.1 200 OK\r\n{header}Content-Length: {}\r\nConnection: close\r\n\r\n{content}", content.len()).unwrap();
@@ -3512,6 +3542,114 @@ fn x402_seller_announcing(
         }
     });
     (url, seen)
+}
+
+/// The id a payment (or the `extensions` of one, under `extensions`) carries
+/// for x402's `payment-identifier`, where it has the extension's form: a
+/// string of 16 to 128 letters, digits, hyphens and underscores.
+fn sent_payment_id(payment: Option<&Value>) -> Option<String> {
+    let id = payment?.pointer("/extensions/payment-identifier/info/id")?.as_str()?;
+    let formed = (16..=128).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    formed.then(|| id.to_string())
+}
+
+/// x402's `offer-receipt` types as the extension gives them, hashed in
+/// [`seller_signs`] by alloy's EIP-712: another implementation than the
+/// CLI's own, so that the two are held to each other (#665).
+mod offer_receipt_types {
+    alloy::sol! {
+        struct Offer { uint256 version; string resourceUrl; string scheme; string network; string asset; string payTo; string amount; uint256 validUntil; }
+        struct Receipt { uint256 version; string network; string resourceUrl; string payer; uint256 issuedAt; string transaction; }
+    }
+}
+
+/// A stand-in seller's secp256k1 key: the scalar `n`, a test key that holds nothing.
+fn seller_key(n: u8) -> alloy::signers::local::PrivateKeySigner {
+    alloy::signers::local::PrivateKeySigner::from_bytes(&B256::with_last_byte(n)).unwrap()
+}
+
+/// `payload` signed by [`seller_key`] `key` as x402's `offer-receipt` has an
+/// offer (a payload with a `scheme`) or a receipt signed in its `eip712`
+/// format: under the extension's own domain, chain id 1, no contract.
+fn seller_signs(key: u8, payload: &Value) -> Value {
+    use alloy::signers::SignerSync;
+    use alloy::sol_types::{eip712_domain, SolStruct};
+    let s = |k: &str| payload[k].as_str().unwrap().to_string();
+    let n = |k: &str| U256::from(payload[k].as_u64().unwrap());
+    let digest = if payload.get("scheme").is_some() {
+        let offer = offer_receipt_types::Offer {
+            version: n("version"),
+            resourceUrl: s("resourceUrl"),
+            scheme: s("scheme"),
+            network: s("network"),
+            asset: s("asset"),
+            payTo: s("payTo"),
+            amount: s("amount"),
+            validUntil: n("validUntil"),
+        };
+        offer.eip712_signing_hash(&eip712_domain! { name: "x402 offer", version: "1", chain_id: 1, })
+    } else {
+        let receipt = offer_receipt_types::Receipt {
+            version: n("version"),
+            network: s("network"),
+            resourceUrl: s("resourceUrl"),
+            payer: s("payer"),
+            issuedAt: n("issuedAt"),
+            transaction: s("transaction"),
+        };
+        receipt.eip712_signing_hash(&eip712_domain! { name: "x402 receipt", version: "1", chain_id: 1, })
+    };
+    let signature = seller_key(key).sign_hash_sync(&digest).unwrap();
+    json!({"format": "eip712", "payload": payload, "signature": format!("0x{}", hex::encode(signature.as_bytes()))})
+}
+
+/// The payload of a signed offer of `option` at `url` that ends at `until`.
+fn offer_payload(url: &str, option: &Value, until: u64) -> Value {
+    json!({"version": 1, "resourceUrl": url, "scheme": option["scheme"], "network": option["network"], "asset": option["asset"],
+           "payTo": option["payTo"], "amount": option["amount"], "validUntil": until})
+}
+
+/// The payload of a receipt of `payment`, settled in `tx`, for `url`, issued now.
+fn receipt_payload(url: &str, payment: &Value, tx: &str) -> Value {
+    json!({"version": 1, "network": "eip155:31337", "resourceUrl": url, "payer": payment["payload"]["authorization"]["from"],
+           "issuedAt": wall_clock(), "transaction": tx})
+}
+
+/// This machine's time, in seconds: what a seller's `validUntil` and `issuedAt` go by.
+fn wall_clock() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs()
+}
+
+/// An x402 server that asks `amount` for `payee` and hangs up on the paid
+/// request without an answer: a payment registered and signed whose request
+/// fails.
+fn x402_server_hanging_up(usdc: String, payee: String, amount: u64) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/quote", listener.local_addr().unwrap());
+    let resource = url.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut paying = false;
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                    break;
+                }
+                paying |= line.split_once(':').is_some_and(|(name, _)| name.trim().eq_ignore_ascii_case("payment-signature"));
+            }
+            if paying {
+                continue;
+            }
+            let required = json!({"x402Version": 2, "resource": {"url": resource}, "accepts": [
+                {"scheme": "exact", "network": "eip155:31337", "amount": amount.to_string(), "asset": usdc,
+                 "payTo": payee, "maxTimeoutSeconds": 120, "extra": {"name": "USDC", "version": "2"}}]});
+            let head = format!("HTTP/1.1 402 Payment Required\r\nPAYMENT-REQUIRED: {}\r\n", B64.encode(required.to_string()));
+            let _ = write!(stream, "{head}Content-Length: 0\r\nConnection: close\r\n\r\n");
+        }
+    });
+    url
 }
 
 /// An x402 server that settles nothing: it asks for `amount`, and answers the
@@ -4186,6 +4324,503 @@ fn x402_pays_the_option_chosen_with_the_request_asked() {
     }
     assert_eq!((balance(PAYEE), balance(ELSEWHERE)), (U256::from(1_680_000u64), U256::from(20_000u64)), "what an extension says moves no payment");
     assert!(spent(1_950_000));
+}
+
+/// #667: a seller that announces x402's `payment-identifier` gets this client's id with the
+/// payment, whether it requires one or not: `pay_` and 32 hexadecimal characters, another for each
+/// payment, printed by `x402 fetch` and returned by `pay_x402`. Before, the server's `extensions`
+/// went back as they came, so a seller that requires the id answered 400 and the amount stayed
+/// booked for nothing. Everything else of the `extensions` still goes back as it came; an id the
+/// server put into its own announcement is replaced and a line says so; and an announcement that
+/// is not of the extension's shape is answered with nothing of ours.
+#[test]
+fn x402_answers_a_payment_identifier_the_seller_announces() {
+    let chain = chain_or_skip!("x402-payment-id");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let policy = chain.addr("agentPolicy");
+    let until = far_future(&chain);
+    let deployed = chain.send_from(FACILITATOR, None, hex::decode(chain.code["mockUsdcInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap());
+    let usdc = deployed["contractAddress"].as_str().unwrap().to_string();
+    let cfg_for = |name: &str, account: Option<String>| {
+        chain.config(
+            name,
+            &Cfg {
+                allow: vec![(counter.clone(), INCREMENT), (policy.clone(), X402_AUTHORIZE), (policy.clone(), X402_RECLAIM)],
+                account,
+                tokens: json!([{"token": usdc, "maxPerOp": "1000000", "budget": "5000000", "x402": true, "payees": [PAYEE]}]),
+                ..base_cfg(&owner, &agent, &counter, until)
+            },
+        )
+    };
+    let account = chain.deploy(&cfg_for("agent.json", None));
+    let cfg = cfg_for("pinned.json", Some(account.clone()));
+    chain.send_from(FACILITATOR, Some(&usdc), mintCall { to: account.parse().unwrap(), amount: U256::from(10_000_000u64) }.abi_encode());
+    let balance = |who: &str| U256::from_be_slice(&chain.call(&usdc, balanceOfCall { account: who.parse::<Address>().unwrap() }.abi_encode()));
+    let spent = |n: u64| chain.ok(&["permission", "show", "--agent", &cfg]).contains(&format!("(spent {n})"));
+    let listed = json!({"scheme": "exact", "network": "eip155:31337", "amount": "10000", "asset": usdc, "payTo": PAYEE,
+                        "maxTimeoutSeconds": 60, "extra": {"name": "USDC", "version": "2"}});
+    let seller = |announced: Value| {
+        let listed = listed.clone();
+        x402_seller_announcing(chain.url.clone(), usdc.clone(), Arc::new(AtomicBool::new(true)), true, Some(announced), move |_| vec![listed.clone()])
+    };
+    // what the seller took: the first request with no payment, then the payment and its `extensions`
+    let echoed = |heard: &Arc<std::sync::Mutex<Vec<Asked>>>| {
+        let heard = heard.lock().unwrap();
+        assert_eq!(heard.iter().map(|a| a.paying).collect::<Vec<_>>(), [false, true], "{heard:?}");
+        heard[1].extensions.clone().unwrap_or_else(|| panic!("the payment carried no extensions: {heard:?}"))
+    };
+    // the id on the `payment id:` line, the one line that names it
+    let printed = |out: &str| -> Option<String> {
+        let lines: Vec<_> = out.lines().filter_map(|l| l.strip_prefix("payment id:")).map(|id| id.trim().to_string()).collect();
+        assert!(lines.len() <= 1, "{out}");
+        lines.into_iter().next()
+    };
+    let ours = |id: &str| id.len() == 36 && id.strip_prefix("pay_").is_some_and(|hex| hex.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)));
+    let schema = json!({"$schema": "https://json-schema.org/draft/2020-12/schema", "type": "object",
+                        "properties": {"required": {"type": "boolean"}, "id": {"type": "string", "minLength": 16, "maxLength": 128}},
+                        "required": ["required"]});
+    let bazaar = json!({"info": {"input": {"type": "http", "method": "GET"}, "output": {"type": "json", "example": {"score": 8.5}}},
+                        "schema": {"$schema": "https://json-schema.org/draft/2020-12/schema", "type": "object"}, "routeTemplate": "/quote"});
+    let (mut ids, mut payments) = (Vec::new(), 0u64);
+
+    // ---- required or not, the id is sent: the seller that requires one settles, where before it answered 400
+    for required in [true, false, true] {
+        let announced = json!({"bazaar": bazaar, "payment-identifier": {"info": {"required": required}, "schema": schema}});
+        let (url, heard) = seller(announced.clone());
+        let paid = chain.ok(&["x402", "fetch", "--agent", &cfg, &url]);
+        payments += 1;
+        assert!(paid.contains("paid content") && paid.contains("status:         200"), "{paid}");
+        let id = printed(&paid).unwrap_or_else(|| panic!("no `payment id:` line: {paid}"));
+        assert!(ours(&id), "{id}");
+        let got = echoed(&heard);
+        assert_eq!(sent_payment_id(Some(&json!({"extensions": got}))), Some(id.clone()), "the id printed is the id sent");
+        // the announcement, with the id beside `required` and nothing else moved
+        let mut expected = announced.clone();
+        expected["payment-identifier"]["info"]["id"] = json!(id);
+        assert_eq!(got, expected);
+        assert_eq!(balance(PAYEE), U256::from(payments * 10_000));
+        ids.push(id);
+    }
+
+    // ---- an id the server put into its own announcement is replaced, and a line says so
+    let theirs = "pay_00000000000000000000000000000000";
+    let (url, heard) = seller(json!({"payment-identifier": {"info": {"required": true, "id": theirs}, "schema": schema}}));
+    let paid = chain.ok(&["x402", "fetch", "--agent", &cfg, &url]);
+    payments += 1;
+    assert!(paid.contains(&format!(r#"the server's payment-identifier came with an id of its own ("{theirs}"): this payment carries the client's"#)), "{paid}");
+    let id = printed(&paid).unwrap();
+    assert!(ours(&id) && id != theirs, "{id}");
+    assert_eq!(echoed(&heard), json!({"payment-identifier": {"info": {"required": true, "id": id}, "schema": schema}}));
+    ids.push(id);
+
+    // ---- an announcement that is not of the extension's shape goes back as it came, with no id and no line
+    for announced in [
+        json!({"payment-identifier": {"schema": schema}}),
+        json!({"payment-identifier": {"info": {}, "schema": schema}}),
+        json!({"payment-identifier": {"info": {"required": "true"}, "schema": schema}}),
+        json!({"payment-identifier": {"info": [true]}}),
+        json!({"payment-identifier": true}),
+        json!({"payment_identifier": {"info": {"required": true}}}),
+        json!({"bazaar": bazaar}),
+    ] {
+        let (url, heard) = seller(announced.clone());
+        let paid = chain.ok(&["x402", "fetch", "--agent", &cfg, &url]);
+        payments += 1;
+        assert!(paid.contains("paid content") && printed(&paid).is_none(), "{announced}: {paid}");
+        assert_eq!(echoed(&heard), announced, "as it came");
+    }
+
+    // ---- the MCP tool: the same id in the payment and in its result, and none where none was asked
+    let mut mcp = Mcp::start(&chain, &cfg, None, &["--allow-private-urls"]);
+    mcp.init();
+    let (url, heard) = seller(json!({"payment-identifier": {"info": {"required": true}, "schema": schema}}));
+    let result: Value = serde_json::from_str(&mcp.ok("pay_x402", json!({"url": url, "max_amount": "10000"}))).unwrap();
+    payments += 1;
+    let id = result["payment"]["paymentId"].as_str().unwrap_or_else(|| panic!("no paymentId: {result}")).to_string();
+    assert!(ours(&id), "{id}");
+    assert_eq!(sent_payment_id(Some(&json!({"extensions": echoed(&heard)}))), Some(id.clone()));
+    assert_eq!((&result["fromServer"]["status"], &result["usedAtToken"]), (&json!(200), &json!(true)), "{result}");
+    ids.push(id);
+    let (url, heard) = seller(json!({"bazaar": bazaar}));
+    let result: Value = serde_json::from_str(&mcp.ok("pay_x402", json!({"url": url, "max_amount": "10000"}))).unwrap();
+    payments += 1;
+    assert_eq!(result["payment"]["paymentId"], Value::Null, "{result}");
+    assert_eq!(echoed(&heard), json!({"bazaar": bazaar}));
+
+    // ---- no two payments shared an id, and the id moved no money: one price each, to the one payee
+    let distinct: std::collections::HashSet<_> = ids.iter().collect();
+    assert_eq!((ids.len(), distinct.len()), (5, 5), "{ids:?}");
+    assert_eq!(balance(PAYEE), U256::from(payments * 10_000));
+    assert_eq!(balance(&account), U256::from(10_000_000 - payments * 10_000));
+    assert!(spent(payments * 10_000));
+}
+
+/// The seller's signed offer and receipt (x402's `offer-receipt`) are read,
+/// their signers named, and each payment kept as one line of a record (#665).
+/// Before, the client sent the server's `extensions` back and looked at none
+/// of them, and kept nothing of a payment. The stand-in seller signs with
+/// alloy's EIP-712, another implementation than the CLI's own: with the
+/// payee's key, with another key, with a field changed after signing, for
+/// another URL, with an `acceptIndex` that points at other terms, with an
+/// end in the past, in the `jws` format, and with values that are no offers.
+/// An option whose own signed offer has ended is passed over before anything
+/// is registered. The record is opened first: where it cannot be, nothing is
+/// registered; and a payment whose request fails after its registration
+/// still has its line. Neither artifact moves anything: what was paid is
+/// what the options asked.
+#[test]
+fn x402_reads_the_sellers_signed_offer_and_receipt_and_keeps_a_record() {
+    let chain = chain_or_skip!("x402-offer-receipt");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let policy = chain.addr("agentPolicy");
+    let until = far_future(&chain);
+    let deployed = chain.send_from(FACILITATOR, None, hex::decode(chain.code["mockUsdcInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap());
+    let usdc = deployed["contractAddress"].as_str().unwrap().to_string();
+    // the seller's own key, and a key that is not the payee's
+    let (payee, another) = (seller_key(9).address().to_string(), seller_key(10).address().to_string());
+    let cfg_for = |name: &str, account: Option<String>| {
+        chain.config(
+            name,
+            &Cfg {
+                allow: vec![(counter.clone(), INCREMENT), (policy.clone(), X402_AUTHORIZE), (policy.clone(), X402_RECLAIM)],
+                account,
+                tokens: json!([{"token": usdc, "maxPerOp": "1000000", "budget": "5000000", "x402": true, "payees": [payee, PAYEE]}]),
+                ..base_cfg(&owner, &agent, &counter, until)
+            },
+        )
+    };
+    let account = chain.deploy(&cfg_for("agent.json", None));
+    let cfg = cfg_for("pinned.json", Some(account.clone()));
+    chain.send_from(FACILITATOR, Some(&usdc), mintCall { to: account.parse().unwrap(), amount: U256::from(10_000_000u64) }.abi_encode());
+    let balance = |who: &str| U256::from_be_slice(&chain.call(&usdc, balanceOfCall { account: who.parse::<Address>().unwrap() }.abi_encode()));
+    let spent = |n: u64| chain.ok(&["permission", "show", "--agent", &cfg]).contains(&format!("(spent {n})"));
+    let option = |amount: u64| {
+        json!({"scheme": "exact", "network": "eip155:31337", "amount": amount.to_string(), "asset": usdc, "payTo": payee,
+               "maxTimeoutSeconds": 60, "extra": {"name": "USDC", "version": "2"}})
+    };
+    let (cheap, dear) = (option(10_000), option(20_000));
+    type MakesReceipt = Box<dyn Fn(&str, &Value, &str) -> Option<Value> + Send>;
+    // a seller of `options`: its 402 carries the offers `offers` makes from its URL, its settlement the receipt of `receipt`
+    let sells = |options: Vec<Value>, offers: &dyn Fn(&str) -> Value, receipt: MakesReceipt| {
+        x402_seller_signing(
+            chain.url.clone(),
+            usdc.clone(),
+            Arc::new(AtomicBool::new(true)),
+            true,
+            |url| Some(json!({"offer-receipt": {"info": {"offers": offers(url)}}})),
+            move |url, payment, tx| receipt(url, payment, tx).map(|r| json!({"offer-receipt": {"info": {"receipt": r}}})),
+            move |_| options.clone(),
+        )
+    };
+    let receipt_by = |key: u8| -> MakesReceipt { Box::new(move |url, payment, tx| Some(seller_signs(key, &receipt_payload(url, payment, tx)))) };
+    let no_receipt = || -> MakesReceipt { Box::new(|_, _, _| None) };
+    let record = chain.dir.join("payments.jsonl");
+    let kept = |file: &Path| -> Vec<Value> {
+        std::fs::read_to_string(file).unwrap_or_default().lines().map(|l| serde_json::from_str(l).unwrap_or_else(|e| panic!("{e}: {l}"))).collect()
+    };
+    let fetch = |url: &str, more: &[&str]| {
+        let mut args = vec!["x402", "fetch", "--agent", &cfg, "--record", record.to_str().unwrap()];
+        args.extend_from_slice(more);
+        args.push(url);
+        chain.ok(&args)
+    };
+    // the one line of that name, without the name
+    let said = |out: &str, name: &str| -> Vec<String> { out.lines().filter_map(|l| l.strip_prefix(name)).map(|l| l.trim().to_string()).collect() };
+    let same_address = |a: &Value, b: &str| a.as_str().is_some_and(|a| a.eq_ignore_ascii_case(b));
+    let hash = |v: &Value| v.as_str().is_some_and(|h| h.len() == 66 && h.starts_with("0x") && h[2..].bytes().all(|b| b.is_ascii_hexdigit()));
+    let ends = wall_clock() + 600;
+    let (mut to_payee, mut booked) = (0u64, 0u64);
+
+    // ---- signed by the payee: said so, and kept with the payment
+    let (url, heard) = sells(vec![cheap.clone()], &|url| json!([seller_signs(9, &offer_payload(url, &cheap, ends))]), receipt_by(9));
+    let paid = fetch(&url, &[]);
+    to_payee += 10_000;
+    assert!(paid.contains("paid content") && paid.contains("status:         200"), "{paid}");
+    assert_eq!(said(&paid, "signed offer:"), [format!("signed by the payee, {payee}, for {url:?}, valid until {ends}")], "{paid}");
+    let receipt_said = said(&paid, "receipt:");
+    assert_eq!(receipt_said.len(), 1, "{paid}");
+    assert!(receipt_said[0].starts_with(&format!("signed by the payee, {payee}, issued at ")), "{paid}");
+    assert!(receipt_said[0].contains(", naming transaction \"0x") && !receipt_said[0].contains("not of this payment"), "{paid}");
+    let offer = seller_signs(9, &offer_payload(&url, &cheap, ends));
+    {
+        // what the seller was sent with the payment: its `extensions` as they came
+        let heard = heard.lock().unwrap();
+        assert_eq!(heard.iter().map(|a| a.paying).collect::<Vec<_>>(), [false, true], "{heard:?}");
+        assert_eq!(heard[1].extensions, Some(json!({"offer-receipt": {"info": {"offers": [offer]}}})));
+    }
+    let lines = kept(&record);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    let first = lines[0].clone();
+    assert_eq!(
+        (&first["url"], &first["method"], &first["option"], &first["amount"], &first["chainId"], &first["status"], &first["usedAtToken"]),
+        (&json!(url), &json!("GET"), &json!(0), &json!("10000"), &json!(31337), &json!(200), &json!(true)),
+        "{first}"
+    );
+    assert!(same_address(&first["account"], &account) && same_address(&first["token"], &usdc) && same_address(&first["payee"], &payee), "{first}");
+    assert!(hash(&first["nonce"]) && hash(&first["registration"]["tx"]) && first["registration"]["block"].as_u64().is_some(), "{first}");
+    assert!(first["validBefore"].as_str().is_some_and(|t| t.parse::<u64>().is_ok_and(|t| t > chain.now())) && first["validAfter"] == "0", "{first}");
+    assert!(first["time"].as_u64().is_some_and(|t| t.abs_diff(wall_clock()) < 600) && first["permissionId"].is_string(), "{first}");
+    assert_eq!((&first["settlement"]["success"], first.get("error"), &first["paymentId"]), (&json!(true), None, &Value::Null), "{first}");
+    assert_eq!(first["signedOffer"], json!({"check": "payee", "signer": payee, "why": null, "forThisUrl": true, "signed": offer}));
+    let receipt = &first["receipt"];
+    assert_eq!((&receipt["check"], &receipt["signer"], &receipt["ofThisPayment"], &receipt["other"]), (&json!("payee"), &json!(payee), &json!(true), &json!([])), "{first}");
+    // the receipt as it came: this account the payer, and the transaction the settlement names
+    assert_eq!(receipt["signed"], first["settlement"]["extensions"]["offer-receipt"]["info"]["receipt"]);
+    assert!(same_address(&receipt["signed"]["payload"]["payer"], &account) && hash(&receipt["signed"]["payload"]["transaction"]), "{first}");
+    assert_eq!(receipt["signed"]["payload"]["transaction"], first["settlement"]["transaction"]);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&record).unwrap().permissions().mode() & 0o777, 0o600, "the record is its owner's alone");
+    }
+
+    // ---- signed by another key: named, and not taken for the seller's own
+    let as_it_was = std::fs::read_to_string(&record).unwrap();
+    let (url, _) = sells(vec![cheap.clone()], &|url| json!([seller_signs(10, &offer_payload(url, &cheap, ends))]), receipt_by(10));
+    let paid = fetch(&url, &[]);
+    to_payee += 10_000;
+    let not_looked_up = format!("signed by another key than the payee's, {another}: whether that key signs for the seller is not looked up here");
+    assert_eq!(said(&paid, "signed offer:"), [format!("{not_looked_up}, for {url:?}, valid until {ends}")], "{paid}");
+    assert!(said(&paid, "receipt:")[0].starts_with(&format!("{not_looked_up}, issued at ")), "{paid}");
+    // appended: the lines before it are as they were, byte for byte
+    assert!(std::fs::read_to_string(&record).unwrap().starts_with(&as_it_was));
+    let lines = kept(&record);
+    assert_eq!((lines.len(), &lines[0]), (2, &first));
+    let line = &lines[1];
+    assert_eq!((&line["signedOffer"]["check"], &line["signedOffer"]["signer"]), (&json!("another key"), &json!(another)), "{line}");
+    assert_eq!((&line["receipt"]["check"], &line["receipt"]["signer"], &line["receipt"]["ofThisPayment"]), (&json!("another key"), &json!(another), &json!(false)), "{line}");
+    assert_eq!((&line["status"], &line["usedAtToken"]), (&json!(200), &json!(true)), "the payment is the same payment: {line}");
+
+    // ---- a field changed after the payee signed: no longer the payee's statement
+    let (url, _) = sells(
+        vec![cheap.clone()],
+        &|url| {
+            let mut offer = seller_signs(9, &offer_payload(url, &cheap, ends));
+            offer["payload"]["validUntil"] = json!(ends + 86_400);
+            json!([offer])
+        },
+        Box::new(|url, payment, tx| {
+            let mut receipt = seller_signs(9, &receipt_payload(url, payment, tx));
+            receipt["payload"]["issuedAt"] = json!(receipt["payload"]["issuedAt"].as_u64().unwrap() + 1);
+            Some(receipt)
+        }),
+    );
+    let paid = fetch(&url, &[]);
+    to_payee += 10_000;
+    let line = kept(&record).pop().unwrap();
+    for artifact in [&line["signedOffer"], &line["receipt"]] {
+        let by = artifact["signer"].as_str().unwrap_or_else(|| panic!("{line}"));
+        assert!(artifact["check"] == "another key" && by != payee && by != another, "{line}");
+    }
+    assert_eq!(line["receipt"]["ofThisPayment"], false, "{line}");
+    assert!(said(&paid, "signed offer:")[0].starts_with("signed by another key than the payee's, 0x") && !paid.contains("signed by the payee"), "{paid}");
+
+    // ---- signed by the payee, and not of this request: an offer for another URL, a receipt of another payer and a third URL
+    let (elsewhere, third) = ("https://elsewhere.example/quote", "https://third.example/quote");
+    let (url, _) = sells(
+        vec![cheap.clone()],
+        &|_| json!([seller_signs(9, &offer_payload(elsewhere, &cheap, 0))]),
+        Box::new(|_, payment, tx| {
+            let mut payload = receipt_payload(third, payment, tx);
+            payload["payer"] = json!(FACILITATOR);
+            Some(seller_signs(9, &payload))
+        }),
+    );
+    let paid = fetch(&url, &[]);
+    to_payee += 10_000;
+    // an offer with no end says none
+    assert_eq!(said(&paid, "signed offer:"), [format!("signed by the payee, {payee}, for {elsewhere:?} (the URL asked was {url})")], "{paid}");
+    let line = kept(&record).pop().unwrap();
+    assert_eq!((&line["signedOffer"]["check"], &line["signedOffer"]["forThisUrl"]), (&json!("payee"), &json!(false)), "{line}");
+    assert_eq!((&line["receipt"]["check"], &line["receipt"]["ofThisPayment"]), (&json!("payee"), &json!(false)), "{line}");
+    let not_this = [format!("its payer is {FACILITATOR:?}"), format!("it is for {third:?}, which is not the URL asked nor the signed offer's")];
+    assert_eq!(line["receipt"]["other"], json!(not_this), "{line}");
+    assert!(said(&paid, "receipt:")[0].ends_with(&format!("; not of this payment: {}", not_this.join("; "))), "{paid}");
+    // a receipt for the offer's URL, where that is not the URL asked, is the payment's: a seller may sign either
+    let (url, _) = sells(
+        vec![cheap.clone()],
+        &|_| json!([seller_signs(9, &offer_payload(elsewhere, &cheap, 0))]),
+        Box::new(|_, payment, tx| Some(seller_signs(9, &receipt_payload(elsewhere, payment, tx)))),
+    );
+    fetch(&url, &[]);
+    to_payee += 10_000;
+    let line = kept(&record).pop().unwrap();
+    assert_eq!((&line["signedOffer"]["forThisUrl"], &line["receipt"]["ofThisPayment"], &line["receipt"]["other"]), (&json!(false), &json!(true), &json!([])), "{line}");
+
+    // ---- an offer that points at an option by `acceptIndex` and is of another's terms is not taken for it
+    let pointing_astray = |url: &str| {
+        let mut offer = seller_signs(9, &offer_payload(url, &dear, ends));
+        offer["acceptIndex"] = json!(0);
+        json!([offer])
+    };
+    let (url, _) = sells(vec![cheap.clone(), dear.clone()], &pointing_astray, no_receipt());
+    let paid = fetch(&url, &[]);
+    to_payee += 10_000;
+    assert!(paid.contains("option 0 of 2"), "{paid}");
+    assert_eq!(
+        said(&paid, "signed offer:"),
+        [
+            "the server sent 1 signed offer(s), none of this option's terms",
+            "1 offer(s) name this option by acceptIndex and are not of its terms: not taken for it"
+        ],
+        "{paid}"
+    );
+    let line = kept(&record).pop().unwrap();
+    assert_eq!((&line["signedOffer"], &line["receipt"], &line["amount"]), (&Value::Null, &Value::Null, &json!("10000")), "{line}");
+    assert!(said(&paid, "receipt:").is_empty(), "{paid}");
+    // and it is the dear option's own, whatever index it carries
+    let (url, _) = sells(vec![cheap.clone(), dear.clone()], &pointing_astray, no_receipt());
+    let paid = fetch(&url, &["--option", "1"]);
+    to_payee += 20_000;
+    assert_eq!(said(&paid, "signed offer:"), [format!("signed by the payee, {payee}, for {url:?}, valid until {ends}")], "{paid}");
+    assert_eq!(kept(&record).pop().unwrap()["amount"], "20000");
+
+    // ---- an option whose own signed offer has ended is passed over before anything is registered
+    let past = wall_clock() - 30;
+    let one_ended = |url: &str| json!([seller_signs(9, &offer_payload(url, &cheap, past)), seller_signs(9, &offer_payload(url, &dear, ends))]);
+    let (url, _) = sells(vec![cheap.clone(), dear.clone()], &one_ended, receipt_by(9));
+    let paid = fetch(&url, &[]);
+    to_payee += 20_000;
+    assert!(paid.contains(&format!("x402:           passed over option 0: its signed offer ended at {past} (")), "{paid}");
+    assert!(paid.contains("option 1 of 2") && paid.contains("paid content"), "{paid}");
+    let line = kept(&record).pop().unwrap();
+    assert_eq!((&line["option"], &line["amount"], &line["signedOffer"]["check"], &line["receipt"]["ofThisPayment"]), (&json!(1), &json!("20000"), &json!("payee"), &json!(true)), "{line}");
+    let paid_so_far = kept(&record).len();
+    assert!(spent(to_payee));
+    // named, it is refused; and where every option's offer has ended, so is the request
+    let both_ended = |url: &str| json!([seller_signs(9, &offer_payload(url, &cheap, past)), seller_signs(10, &offer_payload(url, &dear, 1))]);
+    let record_arg = record.to_str().unwrap();
+    for (offers, option, why) in [
+        (&one_ended as &dyn Fn(&str) -> Value, Some("0"), format!("option 0, the one named, cannot be paid: its signed offer ended at {past} (")),
+        (&both_ended, None, "no payment option this account can pay; nothing was registered or signed (".to_string()),
+    ] {
+        let (url, heard) = sells(vec![cheap.clone(), dear.clone()], offers, receipt_by(9));
+        let mut args = vec!["x402", "fetch", "--agent", &cfg, "--record", record_arg];
+        args.extend(option.iter().flat_map(|o| ["--option", o]));
+        args.push(&url);
+        let refused = chain.fails(&args);
+        assert!(refused.contains(&why) && refused.contains("nothing was registered or signed"), "{refused}");
+        assert_eq!(heard.lock().unwrap().iter().map(|a| a.paying).collect::<Vec<_>>(), [false], "no payment was sent");
+        if option.is_none() {
+            // an end is held to whoever signed the offer
+            assert!(refused.contains(&format!("option 0: its signed offer ended at {past} (")) && refused.contains("option 1: its signed offer ended at 1 ("), "{refused}");
+        }
+    }
+    assert_eq!(kept(&record).len(), paid_so_far, "a request refused before its registration writes no line");
+    assert!(spent(to_payee));
+
+    // ---- the jws format: read for its terms, its signature not checked
+    let jws = |payload: &Value| {
+        use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64URL;
+        let header = json!({"alg": "ES256K", "kid": "did:web:seller.example#key-1"});
+        json!({"format": "jws", "signature": format!("{}.{}.{}", B64URL.encode(header.to_string()), B64URL.encode(payload.to_string()), B64URL.encode([7u8; 64]))})
+    };
+    let (url, _) = sells(
+        vec![cheap.clone()],
+        &|url| json!([jws(&offer_payload(url, &cheap, ends))]),
+        Box::new(move |url, payment, tx| Some(jws(&receipt_payload(url, payment, tx)))),
+    );
+    let paid = fetch(&url, &[]);
+    to_payee += 10_000;
+    assert_eq!(said(&paid, "signed offer:"), [format!("in the jws format: read, its signature not checked, for {url:?}, valid until {ends}")], "{paid}");
+    assert!(said(&paid, "receipt:")[0].starts_with("in the jws format: read, its signature not checked, issued at "), "{paid}");
+    let line = kept(&record).pop().unwrap();
+    let unchecked = "the jws format's signature is not checked by this client";
+    assert_eq!((&line["signedOffer"]["check"], &line["signedOffer"]["signer"], &line["signedOffer"]["why"]), (&json!("not checked"), &Value::Null, &json!(unchecked)), "{line}");
+    assert_eq!((&line["receipt"]["check"], &line["receipt"]["ofThisPayment"], &line["receipt"]["other"]), (&json!("not checked"), &json!(false), &json!([])), "{line}");
+
+    // ---- values that are no offers and no receipt: said, kept as they came, and the payment is the same payment
+    let (url, heard) = sells(vec![cheap.clone()], &|_| json!([1, "offer", null, [], {}, {"format": "eip712"}]), Box::new(|_, _, _| Some(json!(7))));
+    let paid = fetch(&url, &[]);
+    to_payee += 10_000;
+    assert!(paid.contains("paid content"), "{paid}");
+    assert_eq!(said(&paid, "signed offer:"), ["the server sent 6 signed offer(s), none of this option's terms"], "{paid}");
+    assert_eq!(said(&paid, "receipt:"), ["not valid (`format` is not a string): it states nothing"], "{paid}");
+    let line = kept(&record).pop().unwrap();
+    assert_eq!((&line["signedOffer"], &line["receipt"]["check"], &line["receipt"]["signed"], &line["usedAtToken"]), (&Value::Null, &json!("not valid"), &json!(7), &json!(true)), "{line}");
+    assert_eq!(heard.lock().unwrap()[1].extensions, Some(json!({"offer-receipt": {"info": {"offers": [1, "offer", null, [], {}, {"format": "eip712"}]}}})));
+    // and an extension of another shape altogether is nothing to read: no line of either
+    for announced in [json!({"offer-receipt": 5}), json!({"offer-receipt": {"info": {"offers": "all"}}}), json!({"offer-receipt": {"offers": [offer]}})] {
+        let listed = cheap.clone();
+        let seller = x402_seller_announcing(chain.url.clone(), usdc.clone(), Arc::new(AtomicBool::new(true)), true, Some(announced.clone()), move |_| vec![listed.clone()]);
+        let paid = fetch(&seller.0, &[]);
+        to_payee += 10_000;
+        assert!(paid.contains("paid content") && said(&paid, "signed offer:").is_empty() && said(&paid, "receipt:").is_empty(), "{announced}: {paid}");
+        assert_eq!(seller.1.lock().unwrap()[1].extensions, Some(announced));
+        let line = kept(&record).pop().unwrap();
+        assert_eq!((&line["signedOffer"], &line["receipt"], &line["status"]), (&Value::Null, &Value::Null, &json!(200)), "{line}");
+    }
+    assert_eq!(balance(&payee), U256::from(to_payee));
+    assert!(spent(to_payee));
+
+    // ---- a record that cannot be opened stops the command before the registration
+    let paid_so_far = kept(&record).len();
+    let no_folder = chain.dir.join("no-such-folder").join("payments.jsonl");
+    for unusable in [no_folder.as_path(), chain.dir.as_path()] {
+        let (url, heard) = sells(vec![cheap.clone()], &|url| json!([seller_signs(9, &offer_payload(url, &cheap, ends))]), receipt_by(9));
+        let refused = chain.fails(&["x402", "fetch", "--agent", &cfg, "--record", unusable.to_str().unwrap(), &url]);
+        assert!(refused.contains(&format!("the record {} cannot be opened to append to; nothing was registered or signed", unusable.display())), "{refused}");
+        assert!(!refused.contains("registered:") && !refused.contains("userOpHash"), "{refused}");
+        assert_eq!(heard.lock().unwrap().iter().map(|a| a.paying).collect::<Vec<_>>(), [false], "no payment was sent");
+    }
+    assert!(!no_folder.exists() && spent(to_payee) && kept(&record).len() == paid_so_far);
+
+    // ---- a payment whose request fails after its registration has its line all the same
+    let not_settling = x402_server_not_settling(usdc.clone(), 30_000, Arc::new(std::sync::Mutex::new(None)), None);
+    let out = chain.fails(&["x402", "fetch", "--agent", &cfg, "--record", record_arg, &not_settling]);
+    booked += 30_000;
+    let line = kept(&record).pop().unwrap();
+    assert!(out.contains("registered:") && hash(&line["registration"]["tx"]), "{out}");
+    assert_eq!((&line["status"], &line["usedAtToken"], &line["settlement"], &line["amount"], line.get("error")), (&json!(402), &json!(false), &Value::Null, &json!("30000"), None), "{line}");
+    assert!(same_address(&line["payee"], PAYEE), "{line}");
+    let hanging_up = x402_server_hanging_up(usdc.clone(), payee.clone(), 40_000);
+    let out = chain.fails(&["x402", "fetch", "--agent", &cfg, "--record", record_arg, &hanging_up]);
+    booked += 40_000;
+    let line = kept(&record).pop().unwrap();
+    assert!(out.contains("with the payment registered in tx"), "{out}");
+    let error = line["error"].as_str().unwrap_or_else(|| panic!("no error in {line}"));
+    assert!(error.contains(&format!("with the payment registered in tx {}", line["registration"]["tx"].as_str().unwrap())), "{line}");
+    assert_eq!((&line["amount"], line.get("status"), line.get("usedAtToken"), &line["url"]), (&json!("40000"), None, None, &json!(hanging_up)), "{line}");
+    assert_eq!(kept(&record).len(), paid_so_far + 2);
+    assert!(spent(to_payee + booked));
+
+    // ---- the MCP server: the same checks in the tool's result, in this server's words, and the same record
+    let mcp_record = chain.dir.join("mcp-payments.jsonl");
+    let mut mcp = Mcp::start(&chain, &cfg, None, &["--allow-private-urls", "--x402-record", mcp_record.to_str().unwrap()]);
+    mcp.init();
+    assert!(mcp_record.exists() && kept(&mcp_record).is_empty(), "opened when the server starts");
+    let (url, _) = sells(vec![cheap.clone()], &|url| json!([seller_signs(9, &offer_payload(url, &cheap, ends))]), receipt_by(9));
+    let result: Value = serde_json::from_str(&mcp.ok("pay_x402", json!({"url": url, "max_amount": "10000"}))).unwrap();
+    to_payee += 10_000;
+    assert_eq!(result["signedOffer"], json!({"check": "payee", "signer": payee, "forThisUrl": true, "validUntil": ends}), "{result}");
+    assert_eq!(result["receipt"], json!({"check": "payee", "signer": payee, "ofThisPayment": true}), "{result}");
+    assert_eq!((&result["fromServer"]["status"], &result["usedAtToken"]), (&json!(200), &json!(true)), "{result}");
+    // the receipt as it came is the server's, under what the server sent
+    assert_eq!(result["fromServer"]["settlement"]["extensions"]["offer-receipt"]["info"]["receipt"]["payload"]["transaction"], result["fromServer"]["settlement"]["transaction"]);
+    let (url, _) = sells(vec![cheap.clone()], &|_| json!([seller_signs(10, &offer_payload(elsewhere, &cheap, 0))]), receipt_by(10));
+    let result: Value = serde_json::from_str(&mcp.ok("pay_x402", json!({"url": url, "max_amount": "10000"}))).unwrap();
+    to_payee += 10_000;
+    assert_eq!(result["signedOffer"], json!({"check": "another key", "signer": another, "forThisUrl": false, "validUntil": 0}), "{result}");
+    assert_eq!(result["receipt"], json!({"check": "another key", "signer": another, "ofThisPayment": false}), "{result}");
+    let listed = cheap.clone();
+    let (url, _) = x402_seller(chain.url.clone(), usdc.clone(), Arc::new(AtomicBool::new(true)), true, move |_| vec![listed.clone()]);
+    let result: Value = serde_json::from_str(&mcp.ok("pay_x402", json!({"url": url, "max_amount": "10000"}))).unwrap();
+    to_payee += 10_000;
+    assert_eq!((&result["signedOffer"], &result["receipt"]), (&Value::Null, &Value::Null), "{result}");
+    let lines = kept(&mcp_record);
+    assert_eq!(lines.iter().map(|l| l["signedOffer"]["check"].clone()).collect::<Vec<_>>(), [json!("payee"), json!("another key"), Value::Null], "{lines:?}");
+    assert!(lines.iter().all(|l| l["status"] == 200 && l["usedAtToken"] == true && same_address(&l["account"], &account)), "{lines:?}");
+    // a record that cannot be opened stops the server where its user sees it: at the start
+    let refused = chain.fails(&["mcp", "--agent", &cfg, "--x402-record", no_folder.to_str().unwrap()]);
+    assert!(refused.contains(&format!("the record {} cannot be opened to append to", no_folder.display())), "{refused}");
+
+    // ---- no artifact moved anything: each payment was its option's price, to its option's payee
+    assert_eq!(balance(&payee), U256::from(to_payee));
+    assert_eq!(balance(PAYEE), U256::ZERO);
+    assert_eq!(balance(&account), U256::from(10_000_000 - to_payee));
+    assert!(spent(to_payee + booked));
 }
 
 /// An option above the mandate's cap per operation for its token is passed over by name, before

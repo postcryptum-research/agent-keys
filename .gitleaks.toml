@@ -16,4 +16,9 @@ regexes = [
   '''0x1ae9a2ba487af015d3e9c1864cf310d79f2e9f6b8ca8057182aee15038977194''', # mobile/ios/README.md, the iPhone loop (public key)
   '''0x5665946ca9f042d38f9b1484ce35cbb36954f3f0700a8fe4dbe967892a5f1dff''', # mobile/android/README.md, the key shown before the handover (public key)
   '''0x7e5d97fdb4db9426b8b7b2701fcf09ea68ceb26a5a909bfaf97a1af07f03ac2b''', # mobile/android/README.md, the P3 enrollment (public key)
+  # Test vectors of x402's `offer-receipt` extension in its jws format, 2026-12-26 UTC
+  # (signer/crates/agent-signer/tests/fixtures/x402-offer-receipt.json, written by the script beside it):
+  # the third part of each, where a signature goes, is the text "sig" sixteen times, so the rule for a
+  # JSON Web Token fires on a string that is no key's signature and opens nothing
+  '''\.(c2ln){16}''',
 ]

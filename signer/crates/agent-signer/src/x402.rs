@@ -14,6 +14,8 @@
 //! An authorization that expires unused is returned to the budget with
 //! `x402 reclaim`.
 
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use alloy::primitives::{Address, Bytes, B256, U256};
@@ -31,6 +33,7 @@ use crate::abi::{IAgentPolicyX402, IEip3009Token, IErc1271, IKernel, X402Events}
 use crate::agent::{open_signer, Role};
 use crate::chain::{ask_again, Session, ASK_AGAIN, ASK_EVERY};
 use crate::kernel;
+use crate::offer_receipt::{self, Offer, Receipt};
 
 /// `isValidSignature` magic value.
 const ERC1271_MAGIC: [u8; 4] = [0x16, 0x26, 0xba, 0x7e];
@@ -169,6 +172,14 @@ pub struct Paid {
     /// The first answer was not a 402 and still carried `PAYMENT-REQUIRED`:
     /// an offer that was not paid (see `note`).
     pub offered: bool,
+    /// The idempotency key the payment carried, where the server announced
+    /// x402's `payment-identifier` (#667).
+    pub payment_id: Option<String>,
+    /// The seller's signed offer of the option paid, and its signed receipt,
+    /// where the server sent them (x402's `offer-receipt`, #665), each with
+    /// who signed it. Statements of the seller's: neither moves anything.
+    pub signed_offer: Option<Offer>,
+    pub receipt: Option<Receipt>,
 }
 
 impl Paid {
@@ -421,6 +432,47 @@ fn eip712_domain(name: &str, version: &str, chain_id: u64, verifying_contract: A
     keccak256(&encoded)
 }
 
+/// The file a payment's record is appended to (`--record`), opened before
+/// anything is registered: created where it is not there, for its owner
+/// alone, since it lists what someone bought and from whom.
+pub(crate) fn open_record(path: &Path) -> Result<(std::fs::File, PathBuf)> {
+    let mut options = std::fs::OpenOptions::new();
+    options.append(true).create(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let file = options
+        .open(path)
+        .with_context(|| format!("the record {} cannot be opened to append to; nothing was registered or signed", path.display()))?;
+    Ok((file, path.to_path_buf()))
+}
+
+/// x402's `payment-identifier` extension, as a server's `extensions` names it.
+const PAYMENT_IDENTIFIER: &str = "payment-identifier";
+
+/// A payment's idempotency key (#667): `pay_` and 32 hexadecimal characters
+/// from the system's random source, the form x402's own clients send. The
+/// extension takes 16 to 128 letters, digits, hyphens and underscores.
+fn fresh_payment_id() -> String {
+    let mut raw = [0u8; 16];
+    OsRng.fill_bytes(&mut raw);
+    format!("pay_{}", hex::encode(raw))
+}
+
+/// The server's `extensions` with `id` put into the `payment-identifier` it
+/// announced, as the extension asks of a client ("echoes the extension and
+/// appends an `id`"): everything else as it came. `None` where the server
+/// announced none in the extension's shape, an `info` object with a boolean
+/// `required`: such `extensions` go back as they came, with nothing of ours
+/// in them. An `id` the server put there itself is replaced: the key is the
+/// client's to choose.
+fn with_payment_id(extensions: &Value, id: &str) -> Option<Value> {
+    let mut answered = extensions.clone();
+    let info = answered.get_mut(PAYMENT_IDENTIFIER)?.get_mut("info")?.as_object_mut()?;
+    info.get("required")?.as_bool()?;
+    info.insert("id".to_string(), Value::String(id.to_string()));
+    Some(answered)
+}
+
 impl Session {
     /// The AgentPolicy module this file's permission was installed with.
     pub async fn installed_policy(&self) -> Result<Address> {
@@ -449,6 +501,13 @@ impl Session {
     /// paid request goes to the URL that answered `402`: where `http`
     /// follows redirects, the last of them. No body is read beyond
     /// `body_cap`.
+    ///
+    /// The seller's signed offer of the option paid and its signed receipt
+    /// are read and their signers named (`offer_receipt.rs`, #665); an
+    /// option whose own signed offer has ended is passed over. With `record`,
+    /// one JSON line of the payment is appended to that file: it is opened
+    /// before anything is registered, and written whatever became of the
+    /// payment after its registration, an error included.
     #[allow(clippy::too_many_arguments)]
     pub async fn x402_fetch(
         &self,
@@ -459,6 +518,7 @@ impl Session {
         option: Option<usize>,
         within: impl Fn(Address, U256) -> Result<()>,
         sponsored: bool,
+        record: Option<&Path>,
     ) -> Result<Paid> {
         let asked = format!("{} {}", request.method, request.url);
         let first = request.send(http, &request.url).send().await.with_context(|| asked.clone())?;
@@ -468,7 +528,7 @@ impl Session {
             // an offer beside an answer that is not a 402 is named, never paid (C5)
             let offered = first.headers().contains_key("PAYMENT-REQUIRED");
             let (body, body_cut) = body(first, body_cap).await.with_context(|| asked.clone())?;
-            return Ok(Paid { status, body, body_cut, settlement: None, authorization: None, option: None, registered: None, at_token: None, offered });
+            return Ok(Paid { status, body, body_cut, settlement: None, authorization: None, option: None, registered: None, at_token: None, offered, payment_id: None, signed_offer: None, receipt: None });
         }
         // v2 carries the requirements in a header; v1 servers in the body.
         let required = match header_json(&first, "PAYMENT-REQUIRED")? {
@@ -481,7 +541,6 @@ impl Session {
         if reqwest::Url::parse(&request.url).ok().as_ref() != Some(&answered) {
             eprintln!("x402:           the price was asked at {answered}, where {} redirected: the payment goes there", request.url);
         }
-        let asked = format!("{} {answered}", request.method);
         if required.get("x402Version").and_then(Value::as_u64) != Some(2) {
             bail!("only x402 version 2 is supported; the server sent {}", required.get("x402Version").unwrap_or(&Value::Null));
         }
@@ -507,6 +566,22 @@ impl Session {
                 Ok(terms)
             })
             .collect();
+        // The seller's signed offers (x402's `offer-receipt`, #665): each option's own, found by
+        // its signed terms. An option whose own offer has ended is passed over: the server may
+        // refuse a payment of it, and the amount would stay booked for nothing
+        let offers = offer_receipt::offers(&required);
+        let signed: Vec<Option<Offer>> = accepts.iter().map(|a| offer_receipt::offer_for(offers, a, answered.as_str())).collect();
+        let at = now();
+        let judged: Vec<Result<Terms, String>> = judged
+            .into_iter()
+            .zip(&signed)
+            .map(|(terms, offer)| match offer {
+                Some(o) if terms.is_ok() && o.ended(at) => {
+                    Err(format!("its signed offer ended at {} ({} s ago)", o.valid_until, at.saturating_sub(o.valid_until)))
+                }
+                _ => terms,
+            })
+            .collect();
         let chosen = match option {
             Some(n) => match judged.get(n) {
                 Some(Ok(_)) => n,
@@ -530,6 +605,16 @@ impl Session {
         let (accepted, token, to, value) = (accepted.clone(), *token, *to, *value);
         let how = if option.is_some() { "the one named" } else { "the cheapest this account can pay within the limits given" };
         eprintln!("x402:           option {chosen} of {}: {how}", accepts.len());
+        let signed_offer = signed.get(chosen).cloned().flatten();
+        match &signed_offer {
+            Some(offer) => eprintln!("signed offer:   {}", offer.line(answered.as_str())),
+            None if !offers.is_empty() => eprintln!("signed offer:   the server sent {} signed offer(s), none of this option's terms", offers.len()),
+            None => {}
+        }
+        let astray = offer_receipt::misdirected(offers, &accepted, chosen);
+        if astray > 0 {
+            eprintln!("signed offer:   {astray} offer(s) name this option by acceptIndex and are not of its terms: not taken for it");
+        }
         // An offer that names no whole signing domain has none to compare with
         // the token's: the authorization is signed in the token's own, read from
         // the chain, and the line says so (#305)
@@ -576,6 +661,9 @@ impl Session {
         };
         eprintln!("x402:           pay {value} of {token} to {to}, valid until {}", auth.valid_before);
 
+        // the record is opened before anything is registered: no payment is made where its record cannot be written (#665)
+        let mut record = record.map(open_record).transpose()?;
+
         // 1. register — the mandate judges it like any other operation
         let policy = self.installed_policy().await?;
         let call = IAgentPolicyX402::x402AuthorizeCall {
@@ -589,7 +677,64 @@ impl Session {
         };
         let inc = self.send_op(policy, U256::ZERO, call.abi_encode().into(), false, sponsored, None).await?;
         eprintln!("registered:     tx {} (block {})", inc.tx, inc.block);
+        // what the record says of the payment whatever becomes of it from here on
+        let mut line = json!({
+            "time": now(),
+            "account": self.account.to_string(),
+            "chainId": self.dep.chain_id,
+            "permissionId": self.cfg.permission_id.to_string(),
+            "url": answered.as_str(),
+            "method": request.method.as_str(),
+            "option": chosen,
+            "token": token.to_string(),
+            "payee": to.to_string(),
+            "amount": value.to_string(),
+            "nonce": auth.nonce.to_string(),
+            "validAfter": auth.valid_after.to_string(),
+            "validBefore": auth.valid_before.to_string(),
+            "registration": {"tx": inc.tx.to_string(), "block": inc.block},
+            "signedOffer": signed_offer.as_ref().map(Offer::json),
+        });
+        let outcome = self.x402_pay(request, paid_http, body_cap, &answered, &required, &accepted, chosen, auth, inc, signed_offer).await;
+        match &outcome {
+            Ok(paid) => {
+                line["status"] = json!(paid.status);
+                line["settlement"] = json!(paid.settlement);
+                line["usedAtToken"] = json!(paid.at_token);
+                line["paymentId"] = json!(paid.payment_id);
+                line["receipt"] = json!(paid.receipt.as_ref().map(Receipt::json));
+            }
+            Err(e) => line["error"] = json!(format!("{e:#}")),
+        }
+        if let Some((file, path)) = &mut record {
+            // one write of the whole line, so that two commands appending to one file do not mix theirs
+            if let Err(e) = file.write_all(format!("{line}\n").as_bytes()) {
+                eprintln!("record:         {} could not be written ({e}); its line: {line}", path.display());
+            }
+        }
+        outcome
+    }
 
+    /// The rest of a payment once its authorization is registered: sign,
+    /// send the request again with the payment, read the answer and ask the
+    /// token. Apart from `x402_fetch` so that the record gets its line
+    /// whether this ends in a payment or in an error.
+    #[allow(clippy::too_many_arguments)]
+    async fn x402_pay(
+        &self,
+        request: &Request,
+        paid_http: &reqwest::Client,
+        body_cap: Option<usize>,
+        answered: &reqwest::Url,
+        required: &Value,
+        accepted: &Value,
+        chosen: usize,
+        auth: Authorization,
+        inc: crate::chain::Included,
+        signed_offer: Option<Offer>,
+    ) -> Result<Paid> {
+        let asked = format!("{} {answered}", request.method);
+        let (to, value) = (auth.to, auth.value);
         // 2. sign the authorization under the permission
         let signature = self.x402_sign(&auth).await.with_context(|| {
             format!(
@@ -615,9 +760,22 @@ impl Session {
                 },
             },
         });
-        // what the server announced goes back as it came, nothing added (x402 v2, section 5.1.2)
+        // what the server announced goes back as it came (x402 v2, section 5.1.2). One thing is
+        // added, where the server asked for it: this payment's id in a `payment-identifier` (#667)
+        let mut payment_id = None;
         if let Some(extensions) = required.get("extensions").filter(|e| e.is_object()) {
-            payload["extensions"] = extensions.clone();
+            let id = fresh_payment_id();
+            payload["extensions"] = match with_payment_id(extensions, &id) {
+                Some(answered) => {
+                    if let Some(theirs) = extensions.pointer("/payment-identifier/info/id") {
+                        eprintln!("x402:           the server's payment-identifier came with an id of its own ({theirs}): this payment carries the client's");
+                    }
+                    eprintln!("payment id:     {id}");
+                    payment_id = Some(id);
+                    answered
+                }
+                None => extensions.clone(),
+            };
         }
         let header = B64.encode(serde_json::to_vec(&payload)?);
         // registered and signed: a request that fails from here on (a timeout
@@ -661,7 +819,27 @@ impl Session {
                 }
             }
         }
-        Ok(Paid { status, body, body_cut, settlement, authorization: Some(auth), option: Some(chosen), registered: Some(inc), at_token, offered: false })
+        // the seller's signed receipt, where the settlement carries one (#665): read against this payment
+        let network = format!("eip155:{}", self.dep.chain_id);
+        let payment = offer_receipt::Payment { payee: auth.to, payer: self.account, network: &network, asked: answered.as_str(), offer: signed_offer.as_ref(), now: now() };
+        let receipt = offer_receipt::receipt(settlement.as_ref(), &payment);
+        if let Some(receipt) = &receipt {
+            eprintln!("receipt:        {}", receipt.line());
+        }
+        Ok(Paid {
+            status,
+            body,
+            body_cut,
+            settlement,
+            authorization: Some(auth),
+            option: Some(chosen),
+            registered: Some(inc),
+            at_token,
+            offered: false,
+            payment_id,
+            signed_offer,
+            receipt,
+        })
     }
 
     /// The agent's ERC-1271 signature for `auth`, checked on-chain the way
@@ -913,7 +1091,149 @@ mod tests {
             valid_before: U256::from(1_000u64),
             nonce: B256::repeat_byte(3),
         });
-        Paid { status: 200, body: String::new(), body_cut: false, settlement, authorization, option: None, registered: None, at_token, offered: false }
+        Paid {
+            status: 200,
+            body: String::new(),
+            body_cut: false,
+            settlement,
+            authorization,
+            option: None,
+            registered: None,
+            at_token,
+            offered: false,
+            payment_id: None,
+            signed_offer: None,
+            receipt: None,
+        }
+    }
+
+    /// The schema a server sends beside its `payment-identifier`: as x402's
+    /// own package declares it (`declarePaymentIdentifierExtension` of
+    /// `@x402/extensions` 2.28.0), which adds the pattern to the extension's text.
+    fn id_schema() -> Value {
+        json!({"$schema": "https://json-schema.org/draft/2020-12/schema", "type": "object",
+               "properties": {"required": {"type": "boolean"},
+                              "id": {"type": "string", "minLength": 16, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$"}},
+               "required": ["required"]})
+    }
+
+    /// #667: an id of ours is what the extension takes (16 to 128 letters,
+    /// digits, hyphens and underscores), in the form x402's own clients
+    /// send, and no two are the same.
+    #[test]
+    fn a_payment_id_has_the_extensions_form_and_is_fresh_each_time() {
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..2_000 {
+            let id = fresh_payment_id();
+            assert_eq!(id.len(), 36, "{id}");
+            assert!((16..=128).contains(&id.len()), "{id}");
+            let rest = id.strip_prefix("pay_").unwrap_or_else(|| panic!("{id} does not start with pay_"));
+            assert!(rest.len() == 32 && rest.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)), "{id}");
+            assert!(id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'), "{id}");
+            assert!(seen.insert(id.clone()), "{id} came twice");
+        }
+    }
+
+    /// #667: the id goes into a `payment-identifier` the server announced in
+    /// the extension's shape, whether it requires one or not, and nothing
+    /// else of the server's `extensions` moves.
+    #[test]
+    fn the_id_goes_into_an_announced_payment_identifier_and_nothing_else_moves() {
+        let id = "pay_7d5d747be160e280504c099d984bcfe0";
+        for required in [true, false] {
+            let bazaar = json!({"info": {"input": {"type": "http", "method": "GET"}}, "schema": {"type": "object"}});
+            let announced = json!({
+                "bazaar": bazaar,
+                "payment-identifier": {"info": {"required": required}, "schema": id_schema()},
+                "of-the-future": [1, "two", null, {"three": 3.5}],
+            });
+            let answered = with_payment_id(&announced, id).expect("announced in the extension's shape");
+            // the extension's own example of a payload: the announcement with `id` beside `required`
+            assert_eq!(answered["payment-identifier"], json!({"info": {"required": required, "id": id}, "schema": id_schema()}));
+            // everything else as it came
+            assert_eq!(answered["bazaar"], bazaar);
+            assert_eq!(answered["of-the-future"], announced["of-the-future"]);
+            assert_eq!(answered.as_object().map(|o| o.len()), Some(3), "no key added beside the server's");
+            // taken out again, the answer is the announcement
+            let mut without = answered.clone();
+            without["payment-identifier"]["info"].as_object_mut().unwrap().remove("id");
+            assert_eq!(without, announced);
+            // the announcement itself is not written to
+            assert!(announced.pointer("/payment-identifier/info/id").is_none());
+        }
+        // further fields of `info` and of the extension are the server's and stay
+        let more = json!({"payment-identifier": {"info": {"required": true, "ttl": 300}, "schema": id_schema(), "note": "x"}});
+        assert_eq!(
+            with_payment_id(&more, id),
+            Some(json!({"payment-identifier": {"info": {"required": true, "ttl": 300, "id": id}, "schema": id_schema(), "note": "x"}}))
+        );
+        // no schema beside it: `info` is what says the extension is asked for
+        assert_eq!(
+            with_payment_id(&json!({"payment-identifier": {"info": {"required": false}}}), id),
+            Some(json!({"payment-identifier": {"info": {"required": false, "id": id}}}))
+        );
+    }
+
+    /// #667: an id the server put into its own announcement is replaced: the
+    /// key is the client's to choose, and two payments must not share one
+    /// because a server said so.
+    #[test]
+    fn an_id_the_server_announced_itself_is_replaced() {
+        for theirs in [json!("pay_00000000000000000000000000000000"), json!(""), json!(null), json!(7), json!({"id": "nested"})] {
+            let announced = json!({"payment-identifier": {"info": {"required": true, "id": theirs}}});
+            assert_eq!(
+                with_payment_id(&announced, "pay_11111111111111111111111111111111"),
+                Some(json!({"payment-identifier": {"info": {"required": true, "id": "pay_11111111111111111111111111111111"}}}))
+            );
+        }
+    }
+
+    /// #667: where the server announced no `payment-identifier` in the
+    /// extension's shape, nothing is invented: there is no answer, and the
+    /// caller sends the `extensions` back as they came.
+    #[test]
+    fn no_id_is_invented_where_none_is_asked_in_the_extensions_shape() {
+        let id = "pay_7d5d747be160e280504c099d984bcfe0";
+        let not_asked = [
+            // not announced at all
+            json!({}),
+            json!({"bazaar": {"info": {"required": true}}}),
+            // a neighbour's name
+            json!({"payment_identifier": {"info": {"required": true}}}),
+            json!({"Payment-Identifier": {"info": {"required": true}}}),
+            json!({"payment-identifier ": {"info": {"required": true}}}),
+            // the extension is no object
+            json!({"payment-identifier": null}),
+            json!({"payment-identifier": true}),
+            json!({"payment-identifier": "required"}),
+            json!({"payment-identifier": [{"info": {"required": true}}]}),
+            // no `info`, or one that is no object
+            json!({"payment-identifier": {}}),
+            json!({"payment-identifier": {"schema": id_schema()}}),
+            json!({"payment-identifier": {"required": true}}),
+            json!({"payment-identifier": {"info": null}}),
+            json!({"payment-identifier": {"info": true}}),
+            json!({"payment-identifier": {"info": "required"}}),
+            json!({"payment-identifier": {"info": [{"required": true}]}}),
+            json!({"payment-identifier": {"info": [true]}}),
+            // `required` missing, or no boolean
+            json!({"payment-identifier": {"info": {}}}),
+            json!({"payment-identifier": {"info": {"id": "pay_00000000000000000000000000000000"}}}),
+            json!({"payment-identifier": {"info": {"required": null}}}),
+            json!({"payment-identifier": {"info": {"required": "true"}}}),
+            json!({"payment-identifier": {"info": {"required": 1}}}),
+            json!({"payment-identifier": {"info": {"required": [true]}}}),
+            json!({"payment-identifier": {"info": {"required": {"value": true}}}}),
+            json!({"payment-identifier": {"info": {"Required": true}}}),
+            // `extensions` that are no object never reach here in a payment; they get no answer either
+            json!(null),
+            json!([]),
+            json!("payment-identifier"),
+            json!(1),
+        ];
+        for announced in not_asked {
+            assert_eq!(with_payment_id(&announced, id), None, "{announced}");
+        }
     }
 
     /// #405, #417: the token decides; the server's header only words the line,

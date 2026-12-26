@@ -14,6 +14,7 @@ mod recovery;
 mod possession;
 mod order;
 mod review;
+mod offer_receipt;
 mod x402;
 
 use std::path::{Path, PathBuf};
@@ -248,6 +249,12 @@ enum Cmd {
         /// default, since the model names the URL.
         #[arg(long)]
         allow_private_urls: bool,
+        /// Append one JSON line of each `pay_x402` payment to this file, as
+        /// `x402 fetch --record` does. Opened when the server starts, so a
+        /// path that cannot be written stops it there, and again before
+        /// each payment's registration. No tool names or reads the file.
+        #[arg(long)]
+        x402_record: Option<PathBuf>,
     },
 }
 
@@ -504,6 +511,14 @@ enum X402Cmd {
         /// longer default than the MCP server's.
         #[arg(long, default_value_t = 120, value_parser = clap::value_parser!(u64).range(1..))]
         timeout: u64,
+        /// Append one JSON line of the payment to this file: what was asked
+        /// and paid, its registration, the server's settlement, what the
+        /// token said, and the seller's signed offer and receipt with who
+        /// signed each. The file is opened before anything is registered
+        /// (created for its owner alone where it is not there): no payment
+        /// is made where its record cannot be written.
+        #[arg(long)]
+        record: Option<PathBuf>,
     },
     /// Return to the budget the authorizations that expired unused.
     Reclaim {
@@ -2390,7 +2405,7 @@ async fn run() -> Result<()> {
             }
         },
         Cmd::X402 { cmd } => match cmd {
-            X402Cmd::Fetch { agent, url, method, data, data_file, option, max_amount, sponsored, timeout } => {
+            X402Cmd::Fetch { agent, url, method, data, data_file, option, max_amount, sponsored, timeout, record } => {
                 let data = match data_file {
                     Some(file) => Some(std::fs::read_to_string(&file).with_context(|| format!("--data-file {}", file.display()))?),
                     None => data,
@@ -2409,7 +2424,7 @@ async fn run() -> Result<()> {
                     .timeout(timeout)
                     .build()
                     .context("building the HTTP client")?;
-                let paid = s.x402_fetch(&http, &gateway::client(timeout)?, None, &request, option, within, sponsored).await?;
+                let paid = s.x402_fetch(&http, &gateway::client(timeout)?, None, &request, option, within, sponsored, record.as_deref()).await?;
                 eprintln!("status:         {}", paid.status);
                 if let Some(a) = &paid.authorization {
                     eprintln!("authorization:  nonce {} (valid before {})", a.nonce, a.valid_before);
@@ -2583,10 +2598,10 @@ async fn run() -> Result<()> {
             println!("included: tx {} (block {}, {} gas)", inc.tx, inc.block, inc.gas_used);
             println!("counter:  {before} -> {after}");
         }
-        Cmd::Mcp { agent, env_file, max_wei, max_payments, fetch_timeout, allow_private_urls } => {
+        Cmd::Mcp { agent, env_file, max_wei, max_payments, fetch_timeout, allow_private_urls, x402_record } => {
             let limits = mcp::Limits::parse(max_wei, max_payments)?;
             let reach = mcp::Reach { timeout: std::time::Duration::from_secs(fetch_timeout), private: allow_private_urls };
-            mcp::serve(agent, env_file, limits, reach).await?
+            mcp::serve(agent, env_file, limits, reach, x402_record).await?
         }
     }
     Ok(())
