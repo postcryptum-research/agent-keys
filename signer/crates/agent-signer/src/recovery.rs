@@ -110,7 +110,7 @@ fn start_digest(chain_id: u64, validator: Address, account: Address, starts: U25
 /// opening the key: a phone's, from the config, and a key file's.
 fn public_half(spec: &KeySpec) -> Option<hw_signer::PublicKey> {
     match spec {
-        KeySpec::Phone { public_key, .. } => public_key.parse().ok(),
+        KeySpec::Phone { public_key, .. } => public_key.parse("publicKey").ok(),
         KeySpec::Keyfile(path) => crate::keyfile::public_key(path).ok(),
         _ => None,
     }
