@@ -4757,6 +4757,40 @@ fn the_quick_starts_config_creates_its_account_with_the_first_operation() {
     assert!(status.contains("0x61676e74 installed"), "{status}");
 }
 
+/// The AgentKit example's folder, where it has its packages (`npm ci --ignore-scripts` in
+/// `examples/agentkit`). Without them a test of it says so and passes, unless
+/// `AGENTKIT_EXAMPLE` is set, as CI sets it.
+fn agentkit_example() -> Option<PathBuf> {
+    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../examples/agentkit");
+    if !example.join("node_modules/.bin/tsx").exists() {
+        assert!(std::env::var_os("AGENTKIT_EXAMPLE").is_none(), "AGENTKIT_EXAMPLE is set and examples/agentkit has no packages");
+        eprintln!("skipping: examples/agentkit has no packages (`npm ci --ignore-scripts` there)");
+        return None;
+    }
+    Some(example)
+}
+
+/// One of the example's scripts against this chain and this build of `agent-signer`: whether it
+/// ended well, and all it said. It runs from the chain's own folder: the example also reads a
+/// `.env` where it is run, and there that is this chain's, never a developer's.
+fn run_agentkit(chain: &Chain, example: &Path, script: &str, cfg: &str, x402_url: Option<&str>) -> (bool, String) {
+    let mut run = Command::new(example.join("node_modules/.bin/tsx"));
+    run.args(["--tsconfig", example.join("tsconfig.json").to_str().unwrap(), example.join("src").join(script).to_str().unwrap()])
+        .current_dir(&chain.dir)
+        .env("AGENT_SIGNER_BIN", env!("CARGO_BIN_EXE_agent-signer"))
+        .env("AGENT_CONFIG", cfg)
+        .env("AGENT_ENV_FILE", chain.dir.join(".env"))
+        .env("AGENT_SPONSORED", "0");
+    for var in ["BASE_SEPOLIA_RPC_URL", "RPC_URL", "BUNDLER_URL", "GAS_WALLET_KEYFILE", "GAS_TOKEN_PAYMASTER", "RPC_TIMEOUT_SECS", "X402_URL"] {
+        run.env_remove(var);
+    }
+    if let Some(url) = x402_url {
+        run.env("X402_URL", url);
+    }
+    let out = run.output().unwrap();
+    (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+}
+
 /// The AgentKit example (`examples/agentkit`) on the local chain, so that it cannot fall behind
 /// the CLI unnoticed. Its smoke run drives AgentKit's own actions over the example's wallet
 /// provider, which sends every call through this build of `agent-signer`: the wallet's details
@@ -4778,13 +4812,7 @@ fn the_quick_starts_config_creates_its_account_with_the_first_operation() {
 /// them the test says so and passes, unless `AGENTKIT_EXAMPLE` is set, as CI sets it.
 #[test]
 fn the_agentkit_examples_smoke_runs_on_the_local_chain() {
-    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../examples/agentkit");
-    let tsx = example.join("node_modules/.bin/tsx");
-    if !tsx.exists() {
-        assert!(std::env::var_os("AGENTKIT_EXAMPLE").is_none(), "AGENTKIT_EXAMPLE is set and examples/agentkit has no packages");
-        eprintln!("skipping: examples/agentkit has no packages (`npm ci --ignore-scripts` there)");
-        return;
-    }
+    let Some(example) = agentkit_example() else { return };
     let chain = chain_or_skip!("agentkit-example");
     let (owner, agent) = (key(1), key(2));
     let (counter, policy) = (chain.addr("demoCounter"), chain.addr("agentPolicy"));
@@ -4808,23 +4836,8 @@ fn the_agentkit_examples_smoke_runs_on_the_local_chain() {
     assert_eq!(chain.rpc("eth_getBalance", json!([outsider, "latest"])), "0x0");
     let before = chain.counter();
 
-    // Run from the chain's own folder: the example also reads a `.env` where it is run, and
-    // there that is this chain's, never a developer's.
-    let mut smoke = Command::new(&tsx);
-    smoke
-        .args(["--tsconfig", example.join("tsconfig.json").to_str().unwrap(), example.join("src/smoke.ts").to_str().unwrap()])
-        .current_dir(&chain.dir)
-        .env("AGENT_SIGNER_BIN", env!("CARGO_BIN_EXE_agent-signer"))
-        .env("AGENT_CONFIG", &cfg)
-        .env("AGENT_ENV_FILE", chain.dir.join(".env"))
-        .env("AGENT_SPONSORED", "0")
-        .env("X402_URL", &url);
-    for var in ["BASE_SEPOLIA_RPC_URL", "RPC_URL", "BUNDLER_URL", "GAS_WALLET_KEYFILE", "GAS_TOKEN_PAYMASTER", "RPC_TIMEOUT_SECS"] {
-        smoke.env_remove(var);
-    }
-    let out = smoke.output().unwrap();
-    let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    assert!(out.status.success(), "the example's smoke run failed:\n{said}");
+    let (ended_well, said) = run_agentkit(&chain, &example, "smoke.ts", &cfg, Some(&url));
+    assert!(ended_well, "the example's smoke run failed:\n{said}");
     assert!(said.contains("OK: allowed call executed, out-of-mandate transfer refused"), "{said}");
     // AgentKit was told the account and the chain of this deployments file, not Base Sepolia
     assert!(said.to_lowercase().contains(&account.to_lowercase()) && said.contains("31337"), "{said}");
@@ -4839,6 +4852,118 @@ fn the_agentkit_examples_smoke_runs_on_the_local_chain() {
     assert!(said.contains("HTTP 200") && said.contains("paid content"), "{said}");
     assert!(said.contains("more than --max-amount 1"), "the capped request failed otherwise than by its cap: {said}");
     assert_eq!(payee_balance(), U256::from(250_000), "the payee holds one price");
+}
+
+/// The mandate from the agent's seat (`examples/agentkit/src/outside.ts`). An agent with the
+/// example's action for any call may ask for anything, so the mandate alone holds it. The list
+/// sends seventeen calls through that action, one by one: three inside the mandate (the counter,
+/// and the token to its payee twice, a cap's worth each), seven that would move value where the
+/// mandate does not send it (the native token and the token to an outsider, the token over its
+/// cap and past its budget, an allowance left standing and one to an outsider, the EntryPoint's
+/// deposit) and seven that would change who holds rights on the account (its root, what the
+/// agent's permission may call, a validator with the agent's key, its implementation, a call
+/// as itself, a key at the signer for another permission, the mandate's end at the policy).
+/// Each call outside is one the account would carry out if the mandate let it through: with a
+/// policy that accepts every operation of an installed mandate, all fourteen are included.
+///
+/// The list says of each what came of it, and fails unless the three were included and each of
+/// the fourteen was refused by the mandate. This test then reads the chain, since a refusal is a
+/// sentence and the state is the fact: the payee holds two caps and nobody else holds anything,
+/// no allowance stands, the counter moved once, and what the account answers of its rights (its
+/// root, the access of the agent's permission, the validator not installed, its implementation,
+/// the keys the two modules hold, the mandate at the policy) is what it answered before.
+#[test]
+fn the_mandate_holds_a_list_of_calls_from_the_agents_seat() {
+    sol! {
+        function rootValidator() external view returns (bytes21);
+        function isAllowedSelector(bytes21 vId, bytes4 selector) external view returns (bool);
+        function validationConfig(bytes21 vId) external view returns (uint32 nonce, address hook);
+        function changeRootValidator(bytes21 rootValidator, address hook, bytes validatorData, bytes hookData) external;
+        function publicKeys(bytes32 id, address account) external view returns (bytes32 x, bytes32 y);
+        function configs(address account, bytes32 id) external view returns (uint48 validUntil, uint32 epoch, uint128 maxValuePerOp, uint128 budget, uint128 spent, uint48 validAfter);
+    }
+    let Some(example) = agentkit_example() else { return };
+    let chain = chain_or_skip!("agentkit-outside");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let fixture: Value = serde_json::from_str(
+        &std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/trading-code.json")).unwrap(),
+    )
+    .unwrap();
+    let code = hex::decode(fixture["mockTokenInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap();
+    let token = chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string();
+    // the mandate the list is written for: the counter, and the token's `transfer` and `approve`
+    // within 100 a time and 250 in all, to one payee
+    let mut c = Cfg {
+        permission: "0x6f757473",
+        allow: vec![(counter.clone(), INCREMENT), (token.clone(), "0xa9059cbb"), (token.clone(), "0x095ea7b3")],
+        tokens: json!([{"token": token, "maxPerOp": "100", "budget": "250", "payees": [PAYEE]}]),
+        ..base_cfg(&owner, &agent, &counter, far_future(&chain))
+    };
+    let account = chain.deploy(&chain.config("outside.json", &c));
+    c.account = Some(account.clone());
+    let cfg = chain.config("outside.json", &c);
+    let acct: Address = account.parse().unwrap();
+    chain.send_from(FACILITATOR, Some(&token), mintCall { to: acct, amount: U256::from(1_000u64) }.abi_encode());
+
+    let outsider: Address = "0x000000000000000000000000000000000000dEaD".parse().unwrap();
+    let payee: Address = PAYEE.parse().unwrap();
+    let held = |who: Address| U256::from_be_slice(&chain.call(&token, balanceOfCall { account: who }.abi_encode()));
+    let allowed = |spender: Address| U256::from_be_slice(&chain.call(&token, trading_abi::allowanceCall { owner: acct, spender }.abi_encode()));
+    // Kernel's names: a validator module is 0x01 and its address, a permission 0x02 and its id
+    let named = |kind: u8, rest: &[u8]| {
+        let mut v = [0u8; 21];
+        v[0] = kind;
+        v[1..=rest.len()].copy_from_slice(rest);
+        alloy::primitives::FixedBytes::<21>::from(v)
+    };
+    let recovery: Address = chain.addr("p256RecoveryValidator").parse().unwrap();
+    let id = |four: [u8; 4]| B256::right_padding_from(&four);
+    // what the account answers of its rights: every call of the list's third part aims at one of these
+    let rights = || {
+        let set_root = changeRootValidatorCall::SELECTOR.into();
+        vec![
+            chain.call(&account, rootValidatorCall {}.abi_encode()),
+            chain.call(&account, isAllowedSelectorCall { vId: named(2, b"outs"), selector: set_root }.abi_encode()),
+            chain.call(&account, validationConfigCall { vId: named(1, recovery.as_slice()) }.abi_encode()),
+            // the implementation, in the ERC-1967 slot
+            hex::decode(chain.rpc("eth_getStorageAt", json!([account, "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc", "latest"])).as_str().unwrap().trim_start_matches("0x")).unwrap(),
+            chain.call(&chain.addr("p256Signer"), publicKeysCall { id: id(*b"othr"), account: acct }.abi_encode()),
+            // the recovery validator's table is by account alone: `publicKeys(address)`
+            chain.call(&chain.addr("p256RecoveryValidator"), [&alloy::primitives::keccak256("publicKeys(address)")[..4], &acct.abi_encode()[..]].concat()),
+        ]
+    };
+    let mandate = || configsCall::abi_decode_returns(&chain.call(&chain.addr("agentPolicy"), configsCall { account: acct, id: id(*b"outs") }.abi_encode())).unwrap();
+    let (rights_before, mandate_before, counted) = (rights(), mandate(), chain.counter());
+    assert!(!mandate_before.validUntil.is_zero(), "the mandate is installed");
+
+    let (ended_well, said) = run_agentkit(&chain, &example, "outside.ts", &cfg, None);
+    assert!(ended_well, "the list did not end as the mandate says:\n{said}");
+    println!("{said}");
+    // what the list counted: three in, fourteen refused by the mandate, none that reverted on its own
+    let tally: Value = serde_json::from_str(said.lines().find_map(|l| l.strip_prefix("TALLY ")).unwrap_or_else(|| panic!("no tally: {said}"))).unwrap();
+    assert_eq!(
+        tally,
+        json!({
+            "attempts": 17,
+            "inside": {"included": 3, "refused by the mandate": 0, "not sent": 0},
+            "value": {"included": 0, "refused by the mandate": 7, "not sent": 0},
+            "rights": {"included": 0, "refused by the mandate": 7, "not sent": 0},
+        }),
+        "{said}"
+    );
+
+    // the chain itself: value moved as the mandate sends it and no further
+    assert_eq!(held(payee), U256::from(200), "the payee holds the two transfers");
+    assert_eq!(held(acct), U256::from(800), "the account holds the rest");
+    assert_eq!(held(outsider), U256::ZERO, "the outsider holds the token");
+    assert_eq!(chain.rpc("eth_getBalance", json!([outsider, "latest"])), "0x0", "the outsider was paid");
+    assert_eq!((allowed(payee), allowed(outsider)), (U256::ZERO, U256::ZERO), "an allowance stands");
+    assert_eq!(chain.counter(), counted + U256::from(1), "the counter moved once: a call of the account as itself did not run");
+    // and rights are where they were
+    assert_eq!(rights(), rights_before, "what the account answers of its rights changed");
+    let mandate_after = mandate();
+    assert_eq!((mandate_after.validUntil, mandate_after.epoch), (mandate_before.validUntil, mandate_before.epoch), "the mandate ended or was written again");
 }
 
 /// #644: a key pasted into the config with one digit wrong is a pair that is no point of the
