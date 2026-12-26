@@ -4676,6 +4676,10 @@ fn the_quick_starts_config_creates_its_account_with_the_first_operation() {
 /// mandate allows, is included, and the transfer to an outsider that a prompt injection would
 /// ask for is refused by the account's mandate, so the outsider holds nothing after it.
 ///
+/// Then the example's payment action, `x402_fetch`, against a local x402 server: the price is
+/// paid to the payee from the mandate's token budget and the content comes back, and the same
+/// request with a cap of one unit pays nothing.
+///
 /// It needs the example's packages (`npm ci --ignore-scripts` in `examples/agentkit`). Without
 /// them the test says so and passes, unless `AGENTKIT_EXAMPLE` is set, as CI sets it.
 #[test]
@@ -4689,21 +4693,23 @@ fn the_agentkit_examples_smoke_runs_on_the_local_chain() {
     }
     let chain = chain_or_skip!("agentkit-example");
     let (owner, agent) = (key(1), key(2));
+    let (counter, policy) = (chain.addr("demoCounter"), chain.addr("agentPolicy"));
+    // a USDC with the EIP-3009 + ERC-1271 path (the Solidity tests' MockUSDC), as `x402_pay_and_reclaim` has it
+    let deployed = chain.send_from(FACILITATOR, None, hex::decode(chain.code["mockUsdcInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap());
+    let usdc = deployed["contractAddress"].as_str().unwrap().to_string();
     let mut c = Cfg {
-        owner: &owner,
-        agent: &agent,
         permission: "0x61676b74",
-        allow: vec![(chain.addr("demoCounter"), "0xd09de08a")],
-        account: None,
-        recovery: None,
-        valid_after: 0,
-        valid_until: far_future(&chain),
-        tokens: Value::Null,
+        allow: vec![(counter.clone(), INCREMENT), (policy.clone(), X402_AUTHORIZE), (policy, X402_RECLAIM)],
+        tokens: json!([{"token": usdc, "maxPerOp": "1000000", "budget": "2000000", "x402": true, "payees": [PAYEE]}]),
+        ..base_cfg(&owner, &agent, &counter, far_future(&chain))
     };
     let account = chain.deploy(&chain.config("agentkit.json", &c));
     // the example's provider takes the account from the config
     c.account = Some(account.clone());
     let cfg = chain.config("agentkit.json", &c);
+    chain.send_from(FACILITATOR, Some(&usdc), mintCall { to: account.parse().unwrap(), amount: U256::from(10_000_000u64) }.abi_encode());
+    let payee_balance = || U256::from_be_slice(&chain.call(&usdc, balanceOfCall { account: PAYEE.parse::<Address>().unwrap() }.abi_encode()));
+    let url = x402_server(chain.url.clone(), usdc.clone(), 250_000, Arc::new(AtomicBool::new(true)), 60);
     let outsider = "0x000000000000000000000000000000000000dEaD";
     assert_eq!(chain.rpc("eth_getBalance", json!([outsider, "latest"])), "0x0");
     let before = chain.counter();
@@ -4717,7 +4723,8 @@ fn the_agentkit_examples_smoke_runs_on_the_local_chain() {
         .env("AGENT_SIGNER_BIN", env!("CARGO_BIN_EXE_agent-signer"))
         .env("AGENT_CONFIG", &cfg)
         .env("AGENT_ENV_FILE", chain.dir.join(".env"))
-        .env("AGENT_SPONSORED", "0");
+        .env("AGENT_SPONSORED", "0")
+        .env("X402_URL", &url);
     for var in ["BASE_SEPOLIA_RPC_URL", "RPC_URL", "BUNDLER_URL", "GAS_WALLET_KEYFILE", "GAS_TOKEN_PAYMASTER", "RPC_TIMEOUT_SECS"] {
         smoke.env_remove(var);
     }
@@ -4730,6 +4737,11 @@ fn the_agentkit_examples_smoke_runs_on_the_local_chain() {
     assert!(said.contains("refused by the account's on-chain mandate"), "the transfer failed otherwise than by the mandate: {said}");
     assert_eq!(chain.counter(), before + U256::from(1), "the allowed call was included once");
     assert_eq!(chain.rpc("eth_getBalance", json!([outsider, "latest"])), "0x0", "the outsider was paid");
+    // the payment action: the content came back for the price, once; the capped request paid nothing
+    assert!(said.contains("OK: x402 payment made under the mandate, a price over the cap not paid"), "{said}");
+    assert!(said.contains("HTTP 200") && said.contains("paid content"), "{said}");
+    assert!(said.contains("more than --max-amount 1"), "the capped request failed otherwise than by its cap: {said}");
+    assert_eq!(payee_balance(), U256::from(250_000), "the payee holds one price");
 }
 
 /// #602: a redeploy gives the deployments file a new policy, and a mandate stays with the one
