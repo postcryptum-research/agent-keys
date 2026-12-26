@@ -204,7 +204,7 @@ pub fn account_material(
     gas: Option<&kernel::Gas>,
 ) -> Result<(Bytes, Option<Bytes>)> {
     let agent_key = match &cfg.agent_public_key {
-        Some(pk) => pk.parse()?,
+        Some(pk) => pk.parse("agentPublicKey")?,
         None => open_signer(&cfg.agent, Role::Agent)?.public_key()?,
     };
     let perm = cfg.permission_id()?;
@@ -244,8 +244,8 @@ pub fn account_material(
         }
     };
     let init_data = match &cfg.owner_public_key {
-        Some(pk) if cfg.owner_key_only() => Some(kernel::init_data_owner_key_only(dep.p256_validator, &pk.parse()?)),
-        Some(pk) => Some(kernel::init_data(dep.p256_validator, &pk.parse()?, perm, permission_data.clone())),
+        Some(pk) if cfg.owner_key_only() => Some(kernel::init_data_owner_key_only(dep.p256_validator, &pk.parse("ownerPublicKey")?)),
+        Some(pk) => Some(kernel::init_data(dep.p256_validator, &pk.parse("ownerPublicKey")?, perm, permission_data.clone())),
         None => None,
     };
     Ok((permission_data, init_data))
@@ -1547,7 +1547,7 @@ impl Session {
         // read before any key signs: an account whose validators cannot all be read is refused here (#378)
         let off = self.validators_off(recovery_module, [present_root, root_module]).await?;
         let owner_key: hw_signer::PublicKey = match &self.cfg.owner_public_key {
-            Some(pk) => pk.parse()?,
+            Some(pk) => pk.parse("ownerPublicKey")?,
             None => open_signer(&self.cfg.owner, Role::Owner)?.public_key()?,
         };
         let recovery_key = match self.cfg.recovery.as_ref().context("the config has no `recovery` key: its P-256 half goes into the recovery pair")? {
@@ -1618,7 +1618,7 @@ impl Session {
         let p256_root = self.dep.p256_validator;
         let p256_recovery = self.recovery_validator_for(None)?;
         let owner_key: hw_signer::PublicKey = match &self.cfg.owner_public_key {
-            Some(pk) => pk.parse()?,
+            Some(pk) => pk.parse("ownerPublicKey")?,
             None => open_signer(&self.cfg.owner, Role::Owner)?.public_key()?,
         };
         let recovery_key = match self.cfg.recovery.as_ref().context("the config has no `recovery` key: the P-256 recovery comes back with the root")? {
@@ -1677,7 +1677,7 @@ impl Session {
         // read before any key signs: an account whose validators cannot all be read is refused here (#378)
         let off = self.validators_off(recovery_module, [recovery_module, root_module]).await?;
         let owner_key: hw_signer::PublicKey = match &self.cfg.owner_public_key {
-            Some(pk) => pk.parse()?,
+            Some(pk) => pk.parse("ownerPublicKey")?,
             None => open_signer(&self.cfg.owner, Role::Owner)?.public_key()?,
         };
         let second = crate::hybrid::SecondKey::open(owner_second)?;
@@ -1738,7 +1738,7 @@ impl Session {
             eprintln!("root validator {validator} is not one of this repository's P-256 validators; the recovery key is not compared with the root key");
         }
         let agent = match &self.cfg.agent_public_key {
-            Some(pk) => Some(pk.parse()?),
+            Some(pk) => Some(pk.parse("agentPublicKey")?),
             None => open_signer(&self.cfg.agent, Role::Agent).and_then(|s| Ok(s.public_key()?)).ok(),
         };
         match agent {
@@ -2025,7 +2025,7 @@ impl Session {
             }
         };
         let cfg_key = match &self.cfg.agent_public_key {
-            Some(pk) => pk.parse()?,
+            Some(pk) => pk.parse("agentPublicKey")?,
             None => open_signer(&self.cfg.agent, Role::Agent)?.public_key()?,
         };
         let same_key = on_key.x.0 == cfg_key.x && on_key.y.0 == cfg_key.y;

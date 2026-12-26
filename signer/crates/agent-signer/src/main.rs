@@ -1652,7 +1652,7 @@ fn phone_key(label: &str, cfg_path: &Path, op: KeyOp) -> Result<()> {
     let KeySpec::Phone { public_key, fingerprint, attestation, revocation, boot_state, .. } = spec else { unreachable!() };
     match op {
         KeyOp::Show => {
-            let pk = public_key.parse()?;
+            let pk = public_key.parse(&format!("phone {label}: publicKey"))?;
             let actual = owner_core::fingerprint::fingerprint(&pk);
             print_key(format!("phone {label}"), &pk)?;
             if fingerprint.eq_ignore_ascii_case(&actual) {
@@ -1672,7 +1672,7 @@ fn phone_key(label: &str, cfg_path: &Path, op: KeyOp) -> Result<()> {
              takes the account with it"
         ),
         KeyOp::Check { .. } => {
-            let pk = public_key.parse()?;
+            let pk = public_key.parse(&format!("phone {label}: publicKey"))?;
             let account = cfg.account.context("the health check names the account the key is for: pin `account` in the config first")?;
             phone::prove_possession(label, cfg.load_deployments(&base)?.chain_id, account, &pk)?;
             println!("OK: phone {label} holds its key {} (signed a fresh digest)", owner_core::fingerprint::fingerprint(&pk));
