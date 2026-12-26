@@ -483,6 +483,8 @@ impl Server {
                 "amount": a.value.to_string(),
                 "validBefore": a.valid_before.to_string(),
                 "nonce": a.nonce.to_string(),
+                // the idempotency key sent, where the server announced x402's `payment-identifier` (#667)
+                "paymentId": paid.payment_id,
             })),
             "registration": paid.registered.as_ref().map(|inc| crate::included_json(&s, inc)),
             // ours, not the server's (#405, #417): what the token said of the authorization right after

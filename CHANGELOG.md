@@ -21,6 +21,14 @@ next release is prepared, from
 
 ### Changed
 
+- `agent-signer`: `x402 fetch` and `pay_x402` answer x402's
+  `payment-identifier` (#667). Where a seller announces it, the payment
+  carries an id of the client's (`pay_` and 32 hexadecimal characters, a
+  new one for each payment), printed on a `payment id:` line and returned
+  as `paymentId`. In `0.1.0-pre.5` the server's `extensions` go back as
+  they came, so a seller that requires the id answers `400` and the
+  amount registered for the payment stays booked until `x402 reclaim`.
+  The rest of the `extensions` goes back unchanged, as before.
 - `agent-signer`, `agent-keys` (the crates on crates.io): the test build
   installs from the registry (#645). In `0.1.0-pre.5`,
   `cargo install agent-signer --features insecure-software-keys` stops with
