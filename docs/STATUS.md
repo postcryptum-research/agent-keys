@@ -206,11 +206,13 @@ tx [`0x785332105fd8085d50e542ff9f677eba964399bbc0d71333ddd71fed03e669bb`](https:
   operation through a public bundler, paying its gas in USDC; payments in
   USDC, EURC and cirBTC to listed payees under a mandate approved on a
   phone; CCTP transfers out of Arc and into it, burned and minted; an x402
-  payment verified and settled by Circle's hosted facilitator; and, on
+  payment verified and settled by Circle's hosted facilitator; on
   Base Sepolia and on Arbitrum Sepolia, an agent's operation whose gas was
   paid in USDC through Circle's paymaster, the second delivered by the
-  CLI's own `handleOps`. Each with its transaction:
-  [`docs/CIRCLE.md`](CIRCLE.md).
+  CLI's own `handleOps`; and, on Base Sepolia from 2026-12-19 to
+  2026-12-26, 85 operations of one agent, one every two hours for seven
+  days, each paid in USDC through that paymaster and none in ETH. Each
+  with its transaction: [`docs/CIRCLE.md`](CIRCLE.md).
 - Existing agent frameworks on top — Coinbase AgentKit, Jinn, Olas and
   ElizaOS, each run on Base Sepolia, and agent skills for Claude Code
   ([agent-keys-skills](https://github.com/postcryptum-research/agent-keys-skills)), run on a local fork of it; the
