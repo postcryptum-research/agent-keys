@@ -64,6 +64,7 @@ CREATION = {
     "chain-code.json": {
         "whitelistPaymasterInitCode": "WhitelistPaymaster.sol/WhitelistPaymaster",
         "mockUsdcInitCode": "AgentPermission.t.sol/MockUSDC",
+        "usdcEventsStandInInitCode": "UsdcEventsStandIn.t.sol/UsdcEventsStandIn",
         "tokenPaymasterStandInInitCode": "TokenPaymasterStandIn.t.sol/TokenPaymasterStandIn",
     },
     "trading-code.json": {

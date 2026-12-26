@@ -15,6 +15,7 @@ mod possession;
 mod order;
 mod review;
 mod offer_receipt;
+mod payments;
 mod x402;
 
 use std::path::{Path, PathBuf};
@@ -530,6 +531,30 @@ enum X402Cmd {
         from_block: Option<u64>,
         #[arg(long)]
         sponsored: bool,
+    },
+    /// List the account's x402 registrations from the chain, each with what
+    /// became of it: settled, cancelled, reclaimed, booked, expired or not
+    /// booked. Reads the chain and sends nothing. The sums by token and
+    /// state and the blocks looked at come after the list.
+    Payments {
+        #[command(flatten)]
+        agent: AgentArgs,
+        /// Look for registrations from this block (default: the last 50,000
+        /// blocks).
+        #[arg(long)]
+        from_block: Option<u64>,
+        /// One JSON object: the payments, the sums, the blocks looked at.
+        #[arg(long, conflicts_with = "csv")]
+        json: bool,
+        /// Comma-separated values, a header and then a row for each
+        /// registration; the sums and the blocks looked at go to stderr.
+        #[arg(long)]
+        csv: bool,
+        /// Join each payment with its line of this file, written by
+        /// `x402 fetch --record`, by token and nonce: the URL asked, the
+        /// payment's id, who signed the receipt.
+        #[arg(long)]
+        record: Option<PathBuf>,
     },
 }
 
@@ -2488,6 +2513,22 @@ async fn run() -> Result<()> {
                     String::new()
                 };
                 println!("reclaimed {} expired authorization(s), looking at blocks {from} to {to}{older}", done.len());
+            }
+            X402Cmd::Payments { agent, from_block, json, csv, record } => {
+                let s = session(&agent).await?;
+                let found = s.x402_payments(from_block, record.as_deref()).await?;
+                // the sums first: one that does not fit is an error before anything is printed
+                let summary = found.summary(s.account, from_block.is_some())?;
+                if json {
+                    println!("{}", found.json(s.account, s.dep.chain_id)?);
+                } else if csv {
+                    // the rows alone on stdout, for the program that reads them
+                    print!("{}", found.csv());
+                    summary.iter().for_each(|line| eprintln!("{line}"));
+                } else {
+                    found.rows.iter().for_each(|p| println!("{}", p.line()));
+                    summary.iter().for_each(|line| println!("{line}"));
+                }
             }
         },
         Cmd::Order { cmd } => match cmd {
