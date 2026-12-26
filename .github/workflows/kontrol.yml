@@ -1,11 +1,14 @@
 name: kontrol
 # The budget proofs of contracts/test/BudgetProof.t.sol and the proofs of a
-# decoder's call of contracts/test/VenueCallProof.t.sol and the payee list's of
-# contracts/test/PayeeProof.t.sol under Kontrol (KEVM), issues #130 and #225, and each rule of the policy broken alone to see its
-# proof fail.
-# It takes one to two hours, so it does not run on every pull request: by
-# hand, once a week (on master), and on a pull request that changes the
-# policy, the harness, the breaks, the compiler settings or this file.
+# decoder's call of contracts/test/VenueCallProof.t.sol, the payee list's of
+# contracts/test/PayeeProof.t.sol and those of an x402 authorization in the
+# native token's face of contracts/test/NativeFaceProof.t.sol under Kontrol
+# (KEVM), issues #130, #225 and #568, and each rule of the policy broken alone
+# to see its proof fail.
+# It takes hours (each job's limit is below), so it does not run on every
+# pull request: by hand, once a week (on master), and on a pull request that
+# changes the policy, the harness, the breaks, the compiler settings or this
+# file.
 on:
   workflow_dispatch:
   schedule:
@@ -20,6 +23,8 @@ on:
       - contracts/test/VenueCallProof.t.sol
       - contracts/test/PayeeProof.t.sol
       - contracts/test/PayeeWitness.t.sol
+      - contracts/test/NativeFaceProof.t.sol
+      - contracts/test/NativeFaceLemmas.k
       - contracts/test/ShapedMandate.sol
       - contracts/test/PolicyParts.sol
       - scripts/kontrol-break.py
@@ -33,6 +38,21 @@ concurrency:
 env:
   # The release the proof first passed with (issue #124), pinned by digest.
   KONTROL_IMAGE: runtimeverificationinc/kontrol:ubuntu-jammy-1.0.255@sha256:858f004144d61b005997f56bb8b7cd15673850286c96e0e5ec0502d9c9a9e204
+  # Four proofs of the native face install the mandate again in their body,
+  # and Kontrol does not finish such a proof (docs/FUZZING.md). They, and the
+  # two breaks whose proof is one of them, are held by Halmos alone
+  # (.github/workflows/halmos.yml). So is a third break here,
+  # earlier-period-refunded: Kontrol fails its proof with it, in 2 h 29 min
+  # 38 s on a workstation (docs/FUZZING.md), which a hosted runner's six
+  # hours would not hold. Each is a regular expression of names.
+  FACE_HALMOS_ONLY_PROOFS: check_reclaim_carriedTotals|check_reclaim_earlierInstallation|check_scale_eighteenDecimals|check_scale_noDecimals
+  FACE_HALMOS_ONLY_BREAKS: face-refund-short|native-total-not-refunded|earlier-period-refunded
+  # contracts/test/NativeFaceLemmas.k has two modules. FACE-BUFFER is a
+  # theorem KEVM lacks, and every proof of the native face is built with it.
+  # FACE-OFFSETS adds an assumption about storage locations: only the proofs
+  # named here, which do not close without it, and their breaks are built
+  # with it (docs/FUZZING.md).
+  FACE_OFFSET_PROOFS: check_reclaim_exactlyOnce|check_reclaim_earlierPeriod
 jobs:
   prove:
     runs-on: ubuntu-latest
@@ -77,6 +97,88 @@ jobs:
           n="$(cat contracts/test/BudgetProof.t.sol contracts/test/VenueCallProof.t.sol contracts/test/PayeeProof.t.sol | grep -cE '^[[:space:]]*function check_')"
           grep -q "Finished $n/$n completed\. $n passed\. 0 failed\." "$RUNNER_TEMP/prove.log" \
             || { echo "not all $n proofs ran and passed"; exit 1; }
+
+  # The names of the native face's proofs, from the harness, less those left
+  # to Halmos
+  face-proofs:
+    runs-on: ubuntu-latest
+    outputs:
+      list: ${{ steps.list.outputs.list }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: list
+        run: |
+          set -euo pipefail
+          all="$(grep -oE '^[[:space:]]*function check_[A-Za-z0-9_]+' contracts/test/NativeFaceProof.t.sol | awk '{print $2}')"
+          # a name above that is no proof of the harness would hide a renamed one
+          for p in ${FACE_HALMOS_ONLY_PROOFS//|/ } ${FACE_OFFSET_PROOFS//|/ }; do
+            grep -qx "$p" <<<"$all" || { echo "$p is named in this workflow and is not a proof of the harness"; exit 1; }
+          done
+          list="$(grep -vxE "$FACE_HALMOS_ONLY_PROOFS" <<<"$all" | jq -R . | jq -sc .)"
+          [ "$(jq length <<<"$list")" -gt 0 ] || { echo "no proof found in the harness"; exit 1; }
+          echo "list=$list" >> "$GITHUB_OUTPUT"
+
+  # The proofs of an x402 authorization in the native token's face
+  # (contracts/test/NativeFaceProof.t.sol, issue #568), each in a job of its
+  # own: one of them takes about as long as the longest proof of the three
+  # harnesses above, since a registration and its reclaim run the policy's
+  # fallback and its DELEGATECALL into PolicyRecords (docs/FUZZING.md), so
+  # the six beside the others would run past that job's limit. They are
+  # built with a module of contracts/test/NativeFaceLemmas.k, two of them
+  # with the one that holds an assumption about storage locations; no other
+  # harness is. A proof none of whose paths reach an accepted registration
+  # would pass here too: the breaks below hold that, each of which must fail
+  # its proof.
+  face:
+    needs: face-proofs
+    runs-on: ubuntu-latest
+    # With this image, four processors and 12 GB on a workstation, the six
+    # took from 12 min 6 s to 1 h 23 min 7 s each and the build 2 min
+    # (docs/FUZZING.md). Between three and four times the longest, until a
+    # run here says what a runner takes. A timeout fails the job, never
+    # passes it.
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        proof: ${{ fromJSON(needs.face-proofs.outputs.list) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: The policy and the harness of the native face
+        env:
+          PROOF: ${{ matrix.proof }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/proof"
+          mkdir -p "$dir/test"
+          cp -R contracts/src contracts/lib contracts/foundry.toml "$dir/"
+          cp contracts/test/NativeFaceProof.t.sol contracts/test/ShapedMandate.sol contracts/test/PolicyParts.sol "$dir/test/"
+          cp contracts/test/NativeFaceLemmas.k "$dir/"
+          module=FACE-BUFFER
+          [[ "$PROOF" =~ ^($FACE_OFFSET_PROOFS)$ ]] && module=FACE-OFFSETS
+          echo "built with the module $module"
+          printf "[build.default]\nrequire = 'NativeFaceLemmas.k'\nmodule-import = 'NativeFaceProof:%s'\n" "$module" > "$dir/kontrol.toml"
+          chmod -R a+rwX "$dir"
+      - name: NativeFaceProof.${{ matrix.proof }} must pass
+        env:
+          PROOF: NativeFaceProof.${{ matrix.proof }}
+        run: |
+          set -euo pipefail
+          [[ "$PROOF" =~ ^NativeFaceProof\.check_[A-Za-z0-9_]+$ ]] || { echo "not a proof name: $PROOF"; exit 1; }
+          docker run --rm \
+            -e KPROFILE_TELEMETRY_DISABLED=true -e PROOF \
+            -v "$RUNNER_TEMP/proof:/home/user/workspace" -w /home/user/workspace \
+            "$KONTROL_IMAGE" \
+            bash -c 'kontrol version && time kontrol build && time kontrol prove --match-test "$PROOF"' \
+            2>&1 | tee "$RUNNER_TEMP/prove.log"
+          # passed, by Kontrol's own wording, and nothing failed beside it
+          grep -q "PROOF PASSED" "$RUNNER_TEMP/prove.log" && ! grep -q "PROOF FAILED" "$RUNNER_TEMP/prove.log" \
+            || { echo "$PROOF did not pass"; exit 1; }
 
   # Does the payee proof reach an accepted transfer? Each witness asserts that
   # none is accepted (contracts/test/PayeeWitness.t.sol). Found on 2026-12-01
@@ -131,7 +233,8 @@ jobs:
         with:
           persist-credentials: false
       - id: list
-        run: echo "list=$(python3 scripts/kontrol-break.py --list | jq -R . | jq -sc .)" >> "$GITHUB_OUTPUT"
+        # a break whose proof Kontrol does not finish is Halmos's alone
+        run: echo "list=$(python3 scripts/kontrol-break.py --list | grep -vxE "$FACE_HALMOS_ONLY_BREAKS" | jq -R . | jq -sc .)" >> "$GITHUB_OUTPUT"
 
   # Each rule broken alone, in a copy of the policy: its proof must fail with
   # a counterexample. A proof that passed with its rule broken would not be
@@ -142,8 +245,14 @@ jobs:
     # The longest bite, token-total-passed, took 57 min 48 s of an hour on
     # the head of #531 (run 50525661545) and ran past the hour on #534's first
     # run: with the policy in parts it takes about a tenth longer, run side
-    # by side with the same image (docs/FUZZING.md). Twice the longest seen.
-    timeout-minutes: 120
+    # by side with the same image (docs/FUZZING.md). That was twice the
+    # longest seen. The breaks of the two native-face proofs built with
+    # FACE-OFFSETS take longer: on a workstation 1 h 31 min 20 s and
+    # 1 h 57 min 33 s, part of it Kontrol's report of the failure after it
+    # found one (docs/FUZZING.md). The limit
+    # is near the six hours a hosted runner allows, until a run here says
+    # what they take. A timeout fails the job, never passes it.
+    timeout-minutes: 350
     strategy:
       fail-fast: false
       matrix:
@@ -162,9 +271,21 @@ jobs:
           dir="$RUNNER_TEMP/proof"
           mkdir -p "$dir/test"
           cp -R contracts/src contracts/lib contracts/foundry.toml "$dir/"
-          cp contracts/test/BudgetProof.t.sol contracts/test/VenueCallProof.t.sol contracts/test/PayeeProof.t.sol contracts/test/ShapedMandate.sol contracts/test/PolicyParts.sol "$dir/test/"
           proof="$(python3 scripts/kontrol-break.py "$BREAK" "$dir/src/AgentPolicy.sol")"
           [[ "$proof" =~ ^[A-Za-z]+Proof\.check_[A-Za-z0-9_]+$ ]] || { echo "not a proof name: $proof"; exit 1; }
+          if [[ "$proof" == NativeFaceProof.* ]]; then
+            # the native face's harness alone, built as its proofs' jobs build it
+            [[ ! "${proof#NativeFaceProof.}" =~ ^($FACE_HALMOS_ONLY_PROOFS)$ ]] \
+              || { echo "$BREAK breaks $proof, which Kontrol does not finish: name it in FACE_HALMOS_ONLY_BREAKS"; exit 1; }
+            cp contracts/test/NativeFaceProof.t.sol contracts/test/ShapedMandate.sol contracts/test/PolicyParts.sol "$dir/test/"
+            cp contracts/test/NativeFaceLemmas.k "$dir/"
+            module=FACE-BUFFER
+            [[ "${proof#NativeFaceProof.}" =~ ^($FACE_OFFSET_PROOFS)$ ]] && module=FACE-OFFSETS
+            echo "built with the module $module"
+            printf "[build.default]\nrequire = 'NativeFaceLemmas.k'\nmodule-import = 'NativeFaceProof:%s'\n" "$module" > "$dir/kontrol.toml"
+          else
+            cp contracts/test/BudgetProof.t.sol contracts/test/VenueCallProof.t.sol contracts/test/PayeeProof.t.sol contracts/test/ShapedMandate.sol contracts/test/PolicyParts.sol "$dir/test/"
+          fi
           git diff --no-index contracts/src "$dir/src" || true
           echo "proof=$proof" >> "$GITHUB_OUTPUT"
           chmod -R a+rwX "$dir"

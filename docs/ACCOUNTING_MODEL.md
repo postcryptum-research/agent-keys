@@ -236,7 +236,8 @@ token's balances, so it cannot say that the refund of a payment that
 settled is a loss. The two of the last window bound nothing a theorem
 states: the marker's width follows without them (`mark_lt`). All four
 guards are held by a witness here, and on the contract by its tests and by
-the replay of section 7.
+the replay of section 7; the two of a reclaim also by a proof each
+(`check_reclaim_live`, `check_reclaim_settled`, section 8).
 
 ## 7. The replay on the contract
 
@@ -343,6 +344,10 @@ script on every pull request that touches the contracts
 | `token-total-booked-short`, `native-total-booked-short` | that total | yes |
 | `carried-token-count-ignored`, `carried-native-count-ignored` | that count, after the carry | no |
 | `carried-token-total-ignored`, `carried-native-total-ignored` | that total, after the carry | no |
+| `face-charge-not-native`, `face-refund-not-native`, `face-refund-short`, `earlier-period-refunded` | the native count | yes |
+| `native-total-not-refunded` | the native total | yes |
+| `reclaimed-while-live`, `reclaimed-though-settled` | a reclaim the model refuses is accepted | yes |
+| `reclaimed-twice` | the number of records that stand | yes |
 
 The four of a carry pass the test's own rules because those hold a carry
 only to raising no count, and these breaks lower one: what a carried count
@@ -354,7 +359,7 @@ the replay or named there, or the script fails.
 
 `[V]` Run on 2026-12-26 (UTC), Foundry 1.10.0 on Linux x86-64, three copies
 at a time: the replay passes on the policy as it is and fails on each of
-the 16 copies, 17 of 17 as they must be, in 28 seconds.
+the 24 copies, 25 of 25 as they must be, in 38 seconds.
 
 **What it does not reach.** A history has one account and one id, the
 native asset and two tokens, one payee, and gas the account pays. It has
@@ -401,8 +406,9 @@ cd .. && scripts/replay-breaks.py
   proofs under Halmos and Kontrol hold some of the same rules on the
   contract itself for every amount
   `[V FUZZING.md, "Beyond fuzzing: a proof of the budget"]`; the table below
-  says which rule of the model each of twelve holds there, and the lines
-  after it what the file's other five hold.
+  says which rule of the model each of twelve holds there, the lines
+  after it what the file's other five hold, and a second table the ten of
+  the native face and of a reclaim.
 - **The token.** A reclaim takes the token's word on the nonce as an input,
   and the theorems hold whatever it answers. That the word is true, and that
   a nonce once used stays used, is assumption 3 of the specification and
@@ -434,17 +440,31 @@ flag `allowed` or after validation: `check_safe_innerValue` and
 its operation, `check_faithful_single` and `check_faithful_batch` that the
 account executes what was booked.
 
-The rules of a reclaim (`ReclaimOk`, `applyReclaim`) have no proof of that
-kind on master: on the contract they are held by the tests of section 6 and
-by the replay, whose histories reclaim 375 times, in the period of a
-registration and after it (section 7).
+The rules of the native face and of a reclaim have their own file of
+proofs. Each follows one authorization, with one transfer beside it where an
+earlier charge is needed
+`[V FUZZING.md, "An authorization in the native token's face"]`:
+
+| Proof on the contract (`contracts/test/NativeFaceProof.t.sol`) | The rule of the model it holds on the contract |
+|---|---|
+| `check_register_oneOp`, `check_register_twoOps` | a registration at the face: `Op.faceAmount` in the native cap and the native budget of `ChargeOk`, and all four counts as `applyCharge` writes them (`charge_native_exact`, P8); a refused one books nothing (P3) |
+| `check_reclaim_exactlyOnce` | `applyReclaim`: every count back by exactly what the registration charged (`reclaim_exact`, P4), and no second reclaim of it (`refunds_le_registrations`, P5) |
+| `check_reclaim_live`, `check_reclaim_settled` | the two guards of `ReclaimOk` that fail no theorem when left out (section 6): no reclaim before `validBefore`, and none of a nonce the token calls used |
+| `check_reclaim_earlierPeriod` | a reclaim in a later window than the registration's: the counts of the current window keep what they have (`reclaim_leaves_other_windows`, P6) and both totals get the value back (`reclaim_exact`, P4) |
+| `check_reclaim_carriedTotals` | `applyCarry` on the totals, and over a registration and its reclaim the totals are again what was carried (`total_conserved`, `totalN_conserved`, P7) |
+| `check_reclaim_earlierInstallation` | a registration of an ended installation is not reclaimed under the next (`no_reclaim_after_install`, P7) |
+| `check_scale_eighteenDecimals`, `check_scale_noDecimals` | `Face.scale` at its two ends, a wei and 10^18 wei for a unit, in the charge (`faceAmount_some`) and in the refund (`reclaim_exact`), P8 |
+
+Kontrol proves six of the ten and Halmos all of them; which, and under what
+assumption, is on that page. A history of reclaims longer than these is the
+replay's (section 7), whose histories reclaim 375 times, in the period of a
+registration and after it.
 
 ## 9. What is not done
 
 - **More of the contract under the replay.** The histories of section 7
   stay within what the model has: venues, Safes, ids, a paymaster's bill
-  and a predecessor on another policy are not in them, and no break of a
-  reclaim's rules is run under them yet.
+  and a predecessor on another policy are not in them.
 - **A proof about the compiled code.** A refinement from the bytecode to a
   transition of the model, and with it the EVM's semantics in the trusted
   base, is a later and separate piece of #568, for code that no longer

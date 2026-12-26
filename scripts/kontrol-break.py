@@ -4,9 +4,11 @@
     scripts/kontrol-break.py <break> <path to AgentPolicy.sol>   # prints the proof, as Contract.name
     scripts/kontrol-break.py --list                               # the breaks, one per line
 
-Each rule that contracts/test/BudgetProof.t.sol proves of the budget, and
-that contracts/test/VenueCallProof.t.sol proves of a call a venue's decoder
-judged (issue #225), is broken here alone, and
+Each rule that contracts/test/BudgetProof.t.sol proves of the budget, that
+contracts/test/VenueCallProof.t.sol proves of a call a venue's decoder
+judged (issue #225), and that contracts/test/NativeFaceProof.t.sol proves of
+an x402 authorization in the native token's ERC-20 face (issue #568), is
+broken here alone, and
 .github/workflows/kontrol.yml requires its proof to fail (issue #130, item
 3): a proof that still passed with its rule broken would prove nothing
 about that rule.
@@ -85,6 +87,27 @@ BREAKS = [
      "w.totalSpent = carried < total ? uint128(carried) : total;", "w.totalSpent = 0;", "policy/PolicyInstall.sol"),
     ("carried-native-total-ignored", "BudgetProof.check_total_carried_native", "_installTotals",
      "c.totalSpent = before.totalSpent < native ? uint128(before.totalSpent) : native;", "c.totalSpent = 0;", "policy/PolicyInstall.sol"),
+    # an x402 authorization in the native token's ERC-20 face: what its
+    # registration charges, and what its reclaim gives back, when, and once (#568)
+    ("face-charge-not-native", "NativeFaceProof.check_register_oneOp", "checkUserOpPolicy",
+     "if (face) value += _faceMoved(m);", "if (false) value += _faceMoved(m);"),
+    ("face-refund-not-native", "NativeFaceProof.check_reclaim_exactlyOnce", "_refund",
+     "if (face.token == token) {", "if (false) {", "policy/PolicyRecords.sol"),
+    ("face-refund-short", "NativeFaceProof.check_scale_noDecimals", "_refund",
+     "uint256 native = uint256(value) * 10 ** face.shift;", "uint256 native = uint256(value) * 10 ** face.shift / 2;",
+     "policy/PolicyRecords.sol"),
+    ("reclaimed-twice", "NativeFaceProof.check_reclaim_exactlyOnce", "_refund",
+     "delete _store().x402[key][msg.sender];", "", "policy/PolicyRecords.sol"),
+    ("reclaimed-while-live", "NativeFaceProof.check_reclaim_live", "x402Reclaim",
+     "if (block.timestamp < validBefore) revert X402StillLive();", "if (false) revert X402StillLive();",
+     "policy/PolicyRecords.sol"),
+    ("reclaimed-though-settled", "NativeFaceProof.check_reclaim_settled", "x402Reclaim",
+     "if (IERC3009State(token).authorizationState(msg.sender, nonce)) revert X402Settled();", "if (false) revert X402Settled();",
+     "policy/PolicyRecords.sol"),
+    ("earlier-period-refunded", "NativeFaceProof.check_reclaim_earlierPeriod", "_refund",
+     "if (chargedIn == c.periodSeen) {", "if (true) {", "policy/PolicyRecords.sol"),
+    ("native-total-not-refunded", "NativeFaceProof.check_reclaim_carriedTotals", "_refund",
+     "if (c.hasTotal) {", "if (false) {", "policy/PolicyRecords.sol"),
 ]
 
 
