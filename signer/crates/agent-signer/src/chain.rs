@@ -257,6 +257,40 @@ pub fn account_material(
     Ok((permission_data, init_data))
 }
 
+impl Session {
+    /// The agent's public key as the config gives it: `agentPublicKey`, or the
+    /// key itself opened for its public half. `None` where neither is at hand
+    /// on this machine; the caller says so. A session comes up through
+    /// [`account_material`], which takes the key the same way, so a session
+    /// that exists has it.
+    pub fn agent_key_if_readable(&self) -> Result<Option<hw_signer::PublicKey>> {
+        Ok(match &self.cfg.agent_public_key {
+            Some(pk) => Some(pk.parse("agentPublicKey")?),
+            None => open_signer(&self.cfg.agent, Role::Agent).and_then(|s| Ok(s.public_key()?)).ok(),
+        })
+    }
+
+    /// #653: a root change to the agent's key hands the account to it, as
+    /// creating the account with that key would (#647): the mandate bounds
+    /// nothing when its agent holds the root. The proof of possession does
+    /// not catch it, since the agent's key can sign. Compared before the
+    /// challenge is printed, so nothing is asked of any key for it.
+    pub fn new_root_stands_apart(&self, key: &hw_signer::PublicKey) -> Result<()> {
+        match self.agent_key_if_readable()? {
+            Some(agent) if agent == *key => bail!(
+                "the new root key is the agent's key: the account would answer to the agent alone, and the mandate would bound \
+                 nothing. The root goes to a key of the owner's; check what was given as --public-key or --new-key. Nothing sent\n  {}",
+                key_text(key, "  ")
+            ),
+            Some(_) => Ok(()),
+            None => {
+                eprintln!("the agent's key could not be opened here; the new root key is not compared with it");
+                Ok(())
+            }
+        }
+    }
+}
+
 /// Which key signs an operation, and on which validation path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SignAs {
@@ -1743,11 +1777,7 @@ impl Session {
         } else {
             eprintln!("root validator {validator} is not one of this repository's P-256 validators; the recovery key is not compared with the root key");
         }
-        let agent = match &self.cfg.agent_public_key {
-            Some(pk) => Some(pk.parse("agentPublicKey")?),
-            None => open_signer(&self.cfg.agent, Role::Agent).and_then(|s| Ok(s.public_key()?)).ok(),
-        };
-        match agent {
+        match self.agent_key_if_readable()? {
             Some(agent) if same(&agent) => bail!(
                 "the config's recovery key is the agent's key: it sits on the agent's machine, and from there it could make itself root. \
                  The recovery key is a separate key, kept cold\n  {}",

@@ -79,6 +79,15 @@ next release is prepared, from
   agent's first operation created the account with the agent's key as its
   root key, so whoever held the agent's key could revoke the mandate,
   install any other or move the root, and the owner's key had no say.
+- `agent-signer`: `owner set-root` refuses the agent's key as the new root
+  key, compared with the config's agent key before the challenge is
+  printed (#653). In `0.1.0-pre.5` the agent key's `x` and `y` pasted for
+  `--public-key`, or its spec given as `--new-key`, handed the root to it:
+  the proof of possession does not catch it, since the agent's key can
+  sign. An account whose root key is already the agent's is moved back
+  with a config that leaves `ownerPublicKey` out and pins `account`:
+  `owner set-root` to a key of the owner's, signed by the agent's key as
+  the root, is included.
 
 ## 0.1.0-pre.5, 2026-12-25
 
