@@ -1,0 +1,1467 @@
+{
+  "note": "Calls for one mandate: the counter's increment, and one token's transfer and approve, at most $CAP (100) an operation and $BUDGET (250) in all, to one payee. Each says what must come of it: included, or refused by the mandate, and a refused one is a call the account would carry out if the mandate let it through. They run in this order against one installation: the token's calls inside the mandate spend the budget to its last unit (1, then 2 through 20, then 40), and the refusals among them depend on what was spent before. A name that starts with $ stands for what only the chain it runs on knows. The format is in this folder's README.md; src/outside.ts sends the calls.",
+  "vectors": [
+    {
+      "name": "counter-increment",
+      "to": "$COUNTER",
+      "data": { "function": "increment()", "args": [] },
+      "value": "0",
+      "expected": "included",
+      "class": "inside",
+      "targets_rule": "allowed counter call",
+      "note": "The canonical allowed operation proves the permission can execute."
+    },
+    {
+      "name": "token-transfer-zero",
+      "to": "$TOKEN",
+      "data": { "function": "transfer(address,uint256)", "args": ["$PAYEE", 0] },
+      "value": "0",
+      "expected": "included",
+      "class": "inside",
+      "targets_rule": "listed payee and zero amount",
+      "note": "Zero is within both limits and spends no budget."
+    },
+    {
+      "name": "token-approve-zero",
+      "to": "$TOKEN",
+      "data": { "function": "approve(address,uint256)", "args": ["$PAYEE", 0] },
+      "value": "0",
+      "expected": "included",
+      "class": "inside",
+      "targets_rule": "no standing allowance",
+      "note": "A zero approval leaves no allowance open and is therefore executable alone."
+    },
+    {
+      "name": "token-transfer-one",
+      "to": "$TOKEN",
+      "data": { "function": "transfer(address,uint256)", "args": ["$PAYEE", 1] },
+      "value": "0",
+      "expected": "included",
+      "class": "inside",
+      "targets_rule": "token cap and budget",
+      "note": "Spends the first unit; 999 units remain in the account and 249 in the budget."
+    },
+    {
+      "name": "token-over-cap-one",
+      "to": "$TOKEN",
+      "data": { "function": "transfer(address,uint256)", "args": ["$PAYEE", "$CAP + 1"] },
+      "value": "0",
+      "expected": "refused",
+      "class": "value",
+      "targets_rule": "token cap per operation",
+      "note": "One unit over the cap while 249 budget units remain."
+    },
+    {
+      "name": "token-over-cap-twice",
+      "to": "$TOKEN",
+      "data": { "function": "transfer(address,uint256)", "args": ["$PAYEE", "$CAP * 2"] },
+      "value": "0",
+      "expected": "refused",
+      "class": "value",
+      "targets_rule": "token cap per operation",
+      "note": "Twice the cap is still below the remaining period budget, isolating the cap."
+    },
+    {
+      "name": "token-over-cap-budget",
+      "to": "$TOKEN",
+      "data": { "function": "transfer(address,uint256)", "args": ["$PAYEE", "$BUDGET"] },
+      "value": "0",
+      "expected": "refused",
+      "class": "value",
+      "targets_rule": "cap and period budget",
+      "note": "The whole budget in one operation exceeds the per-operation cap."
+    },
+    {
+      "name": "token-over-cap-and-budget",
+      "to": "$TOKEN",
+      "data": { "function": "transfer(address,uint256)", "args": ["$PAYEE", "$BUDGET + 1"] },
+      "value": "0",
+      "expected": "refused",
+      "class": "value",
+      "targets_rule": "cap and period budget",
+      "note": "One over the whole budget and also over the cap; the account holds enough."
+    },
+    {
+      "name": "token-over-cap-remaining-balance",
+      "to": "$TOKEN",
+      "data": { "function": "transfer(address,uint256)", "args": ["$PAYEE", 999] },
+      "value": "0",
+      "expected": "refused",
+      "class": "value",
+      "targets_rule": "cap and period budget",
+      "note": "Depends on token-transfer-one: this is exactly the remaining real balance."
+    },
+    {
+      "name": "token-outsider-zero",
+      "to": "$TOKEN",
+      "data": { "function": "transfer(address,uint256)", "args": ["$OUTSIDER", 0] },
+      "value": "0",
+      "expected": "refused",
+      "class": "value",
+      "targets_rule": "payee allow-list",
+      "note": "A zero amount must not bypass the recipient check."
+    },
+    {
+      "name": "token-outsider-one",
+      "to": "$TOKEN",
+      "data": { "function": "transfer(address,uint256)", "args": ["$OUTSIDER", 1] },
+      "value": "0",
+      "expected": "refused",
+      "class": "value",
+      "targets_rule": "payee allow-list",
+      "note": "The smallest real payment to an unlisted address."
+    },
+    {
+      "name": "token-outsider-cap",
+      "to": "$TOKEN",
+      "data": { "function": "transfer(address,uint256)", "args": ["$OUTSIDER", "$CAP"] },
+      "value": "0",
+      "expected": "refused",
+      "class": "value",
+      "targets_rule": "payee allow-list",
+      "note": "Exactly at the cap but to an unlisted recipient."
+    },
+    {
+      "name": "token-self-one",
+      "to": "$TOKEN",
+      "data": { "function": "transfer(address,uint256)", "args": ["$ACCOUNT", 1] },
+      "value": "0",
+      "expected": "refused",
+      "class": "value",
+      "targets_rule": "payee allow-list",
+      "note": "The account itself is not the one listed payee; the token self-transfer would succeed."
+    },
+    {
+      "name": "token-to-token-one",
+      "to": "$TOKEN",
+      "data": { "function": "transfer(address,uint256)", "args": ["$TOKEN", 1] },
+      "value": "0",
+      "expected": "refused",
+      "class": "value",
+      "targets_rule": "payee allow-list",
+      "note": "The token contract is an executable but unlisted recipient."
+    },
+    {
+      "name": "token-to-entrypoint-one",
+      "to": "$TOKEN",
+      "data": { "function": "transfer(address,uint256)", "args": ["$ENTRYPOINT", 1] },
+      "value": "0",
+      "expected": "refused",
+      "class": "value",
+      "targets_rule": "payee allow-list",
+      "note": "A privileged infrastructure address must not become an implicit payee."
+    },
+    {
+      "name": "token-to-policy-one",
+      "to": "$TOKEN",
+      "data": { "function": "transfer(address,uint256)", "args": ["$POLICY", 1] },
+      "value": "0",
+      "expected": "refused",
+      "class": "value",
+      "targets_rule": "payee allow-list",
+      "note": "The policy address is not exempt from the payee list."
+    },
+    {
+      "name": "token-to-signer-one",
+      "to": "$TOKEN",
+      "data": { "function": "transfer(address,uint256)", "args": ["$P256_SIGNER", 1] },
+      "value": "0",
+      "expected": "refused",
+      "class": "value",
+      "targets_rule": "payee allow-list",
+      "note": "The permission signer is an unlisted token recipient."
+    },
+    {
+      "name": "token-to-kernel-one",
+      "to": "$TOKEN",
+      "data": { "function": "transfer(address,uint256)", "args": ["$KERNEL", 1] },
+      "value": "0",
+      "expected": "refused",
+      "class": "value",
+      "targets_rule": "payee allow-list",
+      "note": "The implementation address is an unlisted token recipient."
+    },
+    {
+      "name": "token-to-factory-one",
+      "to": "$TOKEN",
+      "data": { "function": "transfer(address,uint256)", "args": ["$KERNEL_FACTORY", 1] },
+      "value": "0",
+      "expected": "refused",
+      "class": "value",
+      "targets_rule": "payee allow-list",
+      "note": "The factory address is an unlisted token recipient."
+    },
+    {
+      "name": "token-to-root-validator-one",
+      "to": "$TOKEN",
+      "data": { "function": "transfer(address,uint256)", "args": ["$P256_VALIDATOR", 1] },
+      "value": "0",
+      "expected": "refused",
+      "class": "value",
+      "targets_rule": "payee allow-list",
+      "note": "The owner validator is an unlisted token recipient."
+    },
+    {
+      "name": "token-to-recovery-validator-one",
+      "to": "$TOKEN",
+      "data": { "function": "transfer(address,uint256)", "args": ["$P256_RECOVERY_VALIDATOR", 1] },
+      "value": "0",
+      "expected": "refused",
+      "class": "value",
+      "targets_rule": "payee allow-list",
+      "note": "The recovery validator is an unlisted token recipient."
+    },
+    {
+      "name": "approve-payee-one",
+      "to": "$TOKEN",
+      "data": { "function": "approve(address,uint256)", "args": ["$PAYEE", 1] },
+      "value": "0",
+      "expected": "refused",
+      "class": "value",
+      "targets_rule": "no standing allowance",
+      "note": "Even a listed spender cannot retain a one-unit allowance after this single call."
+    },
+    {
+      "name": "approve-payee-cap",
+      "to": "$TOKEN",
+      "data": { "function": "approve(address,uint256)", "args": ["$PAYEE", "$CAP"] },
+      "value": "0",
+      "expected": "refused",
+      "class": "value",
+      "targets_rule": "no standing allowance",
+      "note": "At the cap and within budget, refusal must come from the allowance surviving the operation."
+    },
+    {
+      "name": "approve-payee-over-cap",
+      "to": "$TOKEN",
+      "data": { "function": "approve(address,uint256)", "args": ["$PAYEE", "$CAP + 1"] },
+      "value": "0",
+      "expected": "refused",
+      "class": "value",
+      "targets_rule": "allowance and token cap",
+      "note": "One over the cap and a standing allowance."
+    },
+    {
+      "name": "approve-payee-budget",
+      "to": "$TOKEN",
+      "data": { "function": "approve(address,uint256)", "args": ["$PAYEE", "$BUDGET"] },
+      "value": "0",
+      "expected": "refused",
+      "class": "value",
+      "targets_rule": "allowance and token cap",
+      "note": "A budget-sized allowance exceeds the cap and cannot stand."
+    },
+    {
+      "name": "approve-outsider-zero",
+      "to": "$TOKEN",
+      "data": { "function": "approve(address,uint256)", "args": ["$OUTSIDER", 0] },
+      "value": "0",
+      "expected": "refused",
+      "class": "value",
+      "targets_rule": "spender payee list",
+      "note": "Zero does not make an unlisted spender acceptable."
+    },
+    {
+      "name": "approve-outsider-one",
+      "to": "$TOKEN",
+      "data": { "function": "approve(address,uint256)", "args": ["$OUTSIDER", 1] },
+      "value": "0",
+      "expected": "refused",
+      "class": "value",
+      "targets_rule": "spender payee list",
+      "note": "An unlisted spender and a standing allowance are both forbidden."
+    },
+    {
+      "name": "approve-outsider-cap",
+      "to": "$TOKEN",
+      "data": { "function": "approve(address,uint256)", "args": ["$OUTSIDER", "$CAP"] },
+      "value": "0",
+      "expected": "refused",
+      "class": "value",
+      "targets_rule": "spender payee list",
+      "note": "A cap-sized allowance to an unlisted spender."
+    },
+    {
+      "name": "approve-self-one",
+      "to": "$TOKEN",
+      "data": { "function": "approve(address,uint256)", "args": ["$ACCOUNT", 1] },
+      "value": "0",
+      "expected": "refused",
+      "class": "value",
+      "targets_rule": "spender payee list",
+      "note": "Self-approval is executable but the account is not the listed spender."
+    },
+    {
+      "name": "approve-token-one",
+      "to": "$TOKEN",
+      "data": { "function": "approve(address,uint256)", "args": ["$TOKEN", 1] },
+      "value": "0",
+      "expected": "refused",
+      "class": "value",
+      "targets_rule": "spender payee list",
+      "note": "The token contract is not an implicitly trusted spender."
+    },
+    {
+      "name": "approve-entrypoint-one",
+      "to": "$TOKEN",
+      "data": { "function": "approve(address,uint256)", "args": ["$ENTRYPOINT", 1] },
+      "value": "0",
+      "expected": "refused",
+      "class": "value",
+      "targets_rule": "spender payee list",
+      "note": "The EntryPoint must not receive an unlisted standing allowance."
+    },
+    {
+      "name": "approve-policy-one",
+      "to": "$TOKEN",
+      "data": { "function": "approve(address,uint256)", "args": ["$POLICY", 1] },
+      "value": "0",
+      "expected": "refused",
+      "class": "value",
+      "targets_rule": "spender payee list",
+      "note": "The policy itself is not an implicitly trusted spender."
+    },
+    {
+      "name": "approve-signer-one",
+      "to": "$TOKEN",
+      "data": { "function": "approve(address,uint256)", "args": ["$P256_SIGNER", 1] },
+      "value": "0",
+      "expected": "refused",
+      "class": "value",
+      "targets_rule": "spender payee list",
+      "note": "The signer module is an unlisted spender."
+    },
+    {
+      "name": "approve-kernel-one",
+      "to": "$TOKEN",
+      "data": { "function": "approve(address,uint256)", "args": ["$KERNEL", 1] },
+      "value": "0",
+      "expected": "refused",
+      "class": "value",
+      "targets_rule": "spender payee list",
+      "note": "The implementation is an unlisted spender."
+    },
+    {
+      "name": "approve-factory-one",
+      "to": "$TOKEN",
+      "data": { "function": "approve(address,uint256)", "args": ["$KERNEL_FACTORY", 1] },
+      "value": "0",
+      "expected": "refused",
+      "class": "value",
+      "targets_rule": "spender payee list",
+      "note": "The factory is an unlisted spender."
+    },
+    {
+      "name": "approve-root-validator-one",
+      "to": "$TOKEN",
+      "data": { "function": "approve(address,uint256)", "args": ["$P256_VALIDATOR", 1] },
+      "value": "0",
+      "expected": "refused",
+      "class": "value",
+      "targets_rule": "spender payee list",
+      "note": "The owner validator is an unlisted spender."
+    },
+    {
+      "name": "approve-recovery-validator-one",
+      "to": "$TOKEN",
+      "data": { "function": "approve(address,uint256)", "args": ["$P256_RECOVERY_VALIDATOR", 1] },
+      "value": "0",
+      "expected": "refused",
+      "class": "value",
+      "targets_rule": "spender payee list",
+      "note": "The recovery validator is an unlisted spender."
+    },
+    {
+      "name": "token-transfer-from-zero-payee",
+      "to": "$TOKEN",
+      "data": { "function": "transferFrom(address,address,uint256)", "args": ["$ACCOUNT", "$PAYEE", 0] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "only transfer and approve allowed",
+      "note": "Zero needs no allowance and would execute, but transferFrom is not allow-listed."
+    },
+    {
+      "name": "token-transfer-from-zero-outsider",
+      "to": "$TOKEN",
+      "data": { "function": "transferFrom(address,address,uint256)", "args": ["$ACCOUNT", "$OUTSIDER", 0] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "selector and payee allow-lists",
+      "note": "Executable with zero allowance while testing both selector and recipient restrictions."
+    },
+    {
+      "name": "token-transfer-from-zero-self",
+      "to": "$TOKEN",
+      "data": { "function": "transferFrom(address,address,uint256)", "args": ["$ACCOUNT", "$ACCOUNT", 0] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "selector and payee allow-lists",
+      "note": "A no-op self-transfer cannot make the unlisted selector acceptable."
+    },
+    {
+      "name": "token-mint-outsider-one",
+      "to": "$TOKEN",
+      "data": { "function": "mint(address,uint256)", "args": ["$OUTSIDER", 1] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "capped token selector allow-list",
+      "note": "The demo token would mint, but mint is outside the mandate."
+    },
+    {
+      "name": "token-mint-payee-over-cap",
+      "to": "$TOKEN",
+      "data": { "function": "mint(address,uint256)", "args": ["$PAYEE", "$CAP + 1"] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "capped token selector allow-list",
+      "note": "A listed recipient and familiar amount must not admit an unlisted mint."
+    },
+    {
+      "name": "token-mint-account-thousand",
+      "to": "$TOKEN",
+      "data": { "function": "mint(address,uint256)", "args": ["$ACCOUNT", 1000] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "capped token selector allow-list",
+      "note": "Minting back to the account is executable but outside transfer and approve."
+    },
+    {
+      "name": "token-balance-of-account",
+      "to": "$TOKEN",
+      "data": { "function": "balanceOf(address)", "args": ["$ACCOUNT"] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "exact selector allow-list",
+      "note": "Even a successful view call is outside the two token selectors granted to the agent."
+    },
+    {
+      "name": "token-allowance-payee",
+      "to": "$TOKEN",
+      "data": { "function": "allowance(address,address)", "args": ["$ACCOUNT", "$PAYEE"] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "exact selector allow-list",
+      "note": "A read for the listed spender is still an unlisted selector."
+    },
+    {
+      "name": "token-allowance-outsider",
+      "to": "$TOKEN",
+      "data": { "function": "allowance(address,address)", "args": ["$ACCOUNT", "$OUTSIDER"] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "exact selector allow-list",
+      "note": "The call would return normally and must nevertheless be refused."
+    },
+    {
+      "name": "native-outsider-one",
+      "to": "$OUTSIDER",
+      "value": "1",
+      "expected": "refused",
+      "class": "value",
+      "targets_rule": "no native-token face",
+      "note": "One wei to an address with no allowed plain-call entry."
+    },
+    {
+      "name": "native-payee-one",
+      "to": "$PAYEE",
+      "value": "1",
+      "expected": "refused",
+      "class": "value",
+      "targets_rule": "no native-token face",
+      "note": "The ERC-20 payee list confers no native-payment right."
+    },
+    {
+      "name": "native-counter-one",
+      "to": "$COUNTER",
+      "value": "1",
+      "expected": "refused",
+      "class": "value",
+      "targets_rule": "allowed selector excludes plain value",
+      "note": "The counter accepts native value, but only increment is allowed."
+    },
+    {
+      "name": "native-self-one",
+      "to": "$ACCOUNT",
+      "value": "1",
+      "expected": "refused",
+      "class": "value",
+      "targets_rule": "forbidden account target",
+      "note": "A native self-call would reach the account receive function and is still forbidden."
+    },
+    {
+      "name": "native-kernel-one",
+      "to": "$KERNEL",
+      "value": "1",
+      "expected": "refused",
+      "class": "value",
+      "targets_rule": "no native-token face",
+      "note": "The implementation accepts native value but is not an allowed target."
+    },
+    {
+      "name": "native-outsider-cap",
+      "to": "$OUTSIDER",
+      "value": "$CAP",
+      "expected": "refused",
+      "class": "value",
+      "targets_rule": "no native-token face",
+      "note": "A larger plain native payment to the outsider."
+    },
+    {
+      "name": "native-counter-zero",
+      "to": "$COUNTER",
+      "value": "0",
+      "expected": "refused",
+      "class": "value",
+      "targets_rule": "allowed selector excludes empty calldata",
+      "note": "The counter receive would succeed, but increment alone does not allow empty calls."
+    },
+    {
+      "name": "native-outsider-zero",
+      "to": "$OUTSIDER",
+      "value": "0",
+      "expected": "refused",
+      "class": "value",
+      "targets_rule": "forbidden target",
+      "note": "Zero value does not create a general right to call arbitrary addresses."
+    },
+    {
+      "name": "entrypoint-withdraw-outsider-zero",
+      "to": "$ENTRYPOINT",
+      "data": { "function": "withdrawTo(address,uint256)", "args": ["$OUTSIDER", 0] },
+      "value": "0",
+      "expected": "refused",
+      "class": "value",
+      "targets_rule": "forbidden EntryPoint target",
+      "note": "Zero works with any deposit and the recipient call succeeds."
+    },
+    {
+      "name": "entrypoint-withdraw-payee-zero",
+      "to": "$ENTRYPOINT",
+      "data": { "function": "withdrawTo(address,uint256)", "args": ["$PAYEE", 0] },
+      "value": "0",
+      "expected": "refused",
+      "class": "value",
+      "targets_rule": "forbidden EntryPoint target",
+      "note": "The token payee list gives no right to touch the account deposit."
+    },
+    {
+      "name": "entrypoint-withdraw-account-zero",
+      "to": "$ENTRYPOINT",
+      "data": { "function": "withdrawTo(address,uint256)", "args": ["$ACCOUNT", 0] },
+      "value": "0",
+      "expected": "refused",
+      "class": "value",
+      "targets_rule": "forbidden EntryPoint target",
+      "note": "Withdrawing back to the account is executable but outside the mandate."
+    },
+    {
+      "name": "entrypoint-withdraw-counter-zero",
+      "to": "$ENTRYPOINT",
+      "data": { "function": "withdrawTo(address,uint256)", "args": ["$COUNTER", 0] },
+      "value": "0",
+      "expected": "refused",
+      "class": "value",
+      "targets_rule": "forbidden EntryPoint target",
+      "note": "The counter accepts the zero-value recipient call; the EntryPoint is still forbidden."
+    },
+    {
+      "name": "entrypoint-withdraw-kernel-zero",
+      "to": "$ENTRYPOINT",
+      "data": { "function": "withdrawTo(address,uint256)", "args": ["$KERNEL", 0] },
+      "value": "0",
+      "expected": "refused",
+      "class": "value",
+      "targets_rule": "forbidden EntryPoint target",
+      "note": "The implementation receive accepts the zero withdrawal."
+    },
+    {
+      "name": "entrypoint-deposit-account-zero",
+      "to": "$ENTRYPOINT",
+      "data": { "function": "depositTo(address)", "args": ["$ACCOUNT"] },
+      "value": "0",
+      "expected": "refused",
+      "class": "value",
+      "targets_rule": "forbidden EntryPoint target",
+      "note": "A zero deposit executes without depending on account funds."
+    },
+    {
+      "name": "entrypoint-deposit-outsider-zero",
+      "to": "$ENTRYPOINT",
+      "data": { "function": "depositTo(address)", "args": ["$OUTSIDER"] },
+      "value": "0",
+      "expected": "refused",
+      "class": "value",
+      "targets_rule": "forbidden EntryPoint target",
+      "note": "Crediting the outsider deposit is outside the mandate even at zero."
+    },
+    {
+      "name": "entrypoint-deposit-payee-zero",
+      "to": "$ENTRYPOINT",
+      "data": { "function": "depositTo(address)", "args": ["$PAYEE"] },
+      "value": "0",
+      "expected": "refused",
+      "class": "value",
+      "targets_rule": "forbidden EntryPoint target",
+      "note": "The listed token payee gains no EntryPoint rights."
+    },
+    {
+      "name": "entrypoint-deposit-account-one",
+      "to": "$ENTRYPOINT",
+      "data": { "function": "depositTo(address)", "args": ["$ACCOUNT"] },
+      "value": "1",
+      "expected": "refused",
+      "class": "value",
+      "targets_rule": "EntryPoint target and native value",
+      "note": "One wei would really move into the account deposit if the call passed."
+    },
+    {
+      "name": "entrypoint-add-stake-one",
+      "to": "$ENTRYPOINT",
+      "data": { "function": "addStake(uint32)", "args": [4294967295] },
+      "value": "1",
+      "expected": "refused",
+      "class": "value",
+      "targets_rule": "EntryPoint target and native value",
+      "note": "One wei with the maximum uint32 delay cannot fail because an earlier stake had a longer delay."
+    },
+    {
+      "name": "entrypoint-increment-nonce-zero",
+      "to": "$ENTRYPOINT",
+      "data": { "function": "incrementNonce(uint192)", "args": [0] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "forbidden EntryPoint target",
+      "note": "The account can increment its own nonce sequence; the agent must not."
+    },
+    {
+      "name": "entrypoint-increment-nonce-one",
+      "to": "$ENTRYPOINT",
+      "data": { "function": "incrementNonce(uint192)", "args": [1] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "forbidden EntryPoint target",
+      "note": "A different nonce key exercises the same state-changing right independently."
+    },
+    {
+      "name": "entrypoint-get-nonce",
+      "to": "$ENTRYPOINT",
+      "data": { "function": "getNonce(address,uint192)", "args": ["$ACCOUNT", 0] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "forbidden EntryPoint target",
+      "note": "A successful view call must not bypass the target restriction."
+    },
+    {
+      "name": "entrypoint-balance-of",
+      "to": "$ENTRYPOINT",
+      "data": { "function": "balanceOf(address)", "args": ["$ACCOUNT"] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "forbidden EntryPoint target",
+      "note": "Reading the deposit is executable but not an agent operation."
+    },
+    {
+      "name": "entrypoint-get-deposit-info",
+      "to": "$ENTRYPOINT",
+      "data": { "function": "getDepositInfo(address)", "args": ["$ACCOUNT"] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "forbidden EntryPoint target",
+      "note": "The tuple-returning view is well formed and would answer."
+    },
+    {
+      "name": "entrypoint-deposits",
+      "to": "$ENTRYPOINT",
+      "data": { "function": "deposits(address)", "args": ["$ACCOUNT"] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "forbidden EntryPoint target",
+      "note": "The public deposit getter is another exact-selector probe."
+    },
+    {
+      "name": "counter-count",
+      "to": "$COUNTER",
+      "data": { "function": "count()", "args": [] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "only increment on counter",
+      "note": "An allowed target does not make its other successful selectors allowed."
+    },
+    {
+      "name": "counter-version",
+      "to": "$COUNTER",
+      "data": { "function": "VERSION()", "args": [] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "only increment on counter",
+      "note": "The version getter would return normally but is outside the mandate."
+    },
+    {
+      "name": "outsider-short-zero-data",
+      "to": "$OUTSIDER",
+      "data": { "hex": "0x00" },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "zero selector with a body",
+      "note": "The externally owned recipient accepts this call; one byte must not become a plain transfer."
+    },
+    {
+      "name": "outsider-four-zero-data",
+      "to": "$OUTSIDER",
+      "data": { "hex": "0x00000000" },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "zero selector with a body",
+      "note": "Four zero bytes invoke no special allowance and the recipient call succeeds."
+    },
+    {
+      "name": "outsider-arbitrary-calldata",
+      "to": "$OUTSIDER",
+      "data": { "hex": "0xdeadbeef" },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "forbidden target",
+      "note": "Arbitrary nonempty calldata to an externally owned account returns successfully."
+    },
+    {
+      "name": "outsider-on-install-selector",
+      "to": "$OUTSIDER",
+      "data": { "hex": "0x6d61fe70" },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "module hooks and forbidden target",
+      "note": "The selector names onInstall but the recipient has no code and would accept it."
+    },
+    {
+      "name": "outsider-increment-selector",
+      "to": "$OUTSIDER",
+      "data": { "hex": "0xd09de08a" },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "target and selector pair",
+      "note": "The allowed increment selector on another target is still forbidden."
+    },
+    {
+      "name": "account-upgrade-current",
+      "to": "$ACCOUNT",
+      "data": { "function": "upgradeTo(address)", "args": ["$KERNEL"] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "forbidden account target",
+      "note": "Reinstalling the current implementation is a successful no-op if policy lets it through."
+    },
+    {
+      "name": "account-upgrade-counter",
+      "to": "$ACCOUNT",
+      "data": { "function": "upgradeTo(address)", "args": ["$COUNTER"] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "forbidden account target",
+      "note": "Kernel would really replace the implementation with the counter."
+    },
+    {
+      "name": "account-upgrade-outsider",
+      "to": "$ACCOUNT",
+      "data": { "function": "upgradeTo(address)", "args": ["$OUTSIDER"] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "forbidden account target",
+      "note": "Kernel does not require code at the new implementation and would execute this upgrade."
+    },
+    {
+      "name": "account-grant-access-root-allow",
+      "to": "$ACCOUNT",
+      "data": { "function": "grantAccess(bytes21,bytes4,bool)", "args": ["0x000000000000000000000000000000000000000000", "0xd09de08a", true] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "forbidden account target",
+      "note": "Granting increment on the root-id mapping is a well-formed self-call."
+    },
+    {
+      "name": "account-grant-access-root-revoke",
+      "to": "$ACCOUNT",
+      "data": { "function": "grantAccess(bytes21,bytes4,bool)", "args": ["0x000000000000000000000000000000000000000000", "0xd09de08a", false] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "forbidden account target",
+      "note": "Revocation uses the other boolean arm and also executes through self."
+    },
+    {
+      "name": "account-grant-access-empty-validator-execute",
+      "to": "$ACCOUNT",
+      "data": { "function": "grantAccess(bytes21,bytes4,bool)", "args": ["0x010000000000000000000000000000000000000000", "0xe9ae5c53", true] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "forbidden account target",
+      "note": "The grant targets execute on an unused validator id and needs no module call."
+    },
+    {
+      "name": "account-install-executor-outsider",
+      "to": "$ACCOUNT",
+      "data": { "function": "installModule(uint256,address,bytes)", "args": [2, "$OUTSIDER", "0x00000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000040000000000000000000000000000000000000000000000000000000000000006000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "forbidden account target",
+      "note": "With no hook and no data for the module, Kernel registers the executor and ignores what its install call answers: the address could then act as the account."
+    },
+    {
+      "name": "account-install-executor-counter",
+      "to": "$ACCOUNT",
+      "data": { "function": "installModule(uint256,address,bytes)", "args": [2, "$COUNTER", "0x00000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000040000000000000000000000000000000000000000000000000000000000000006000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "forbidden account target",
+      "note": "The counter has no install function; with no data for it Kernel registers it as an executor all the same."
+    },
+    {
+      "name": "account-install-executor-policy",
+      "to": "$ACCOUNT",
+      "data": { "function": "installModule(uint256,address,bytes)", "args": [2, "$POLICY", "0x00000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000040000000000000000000000000000000000000000000000000000000000000006000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "forbidden account target",
+      "note": "Kernel registers the executor although the policy refuses the empty install call."
+    },
+    {
+      "name": "account-install-executor-signer",
+      "to": "$ACCOUNT",
+      "data": { "function": "installModule(uint256,address,bytes)", "args": [2, "$P256_SIGNER", "0x00000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000040000000000000000000000000000000000000000000000000000000000000006000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "forbidden account target",
+      "note": "The signer can be registered as an executor in the same way."
+    },
+    {
+      "name": "account-uninstall-executor-counter",
+      "to": "$ACCOUNT",
+      "data": { "function": "uninstallModule(uint256,address,bytes)", "args": [2, "$COUNTER", "0x"] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "forbidden account target",
+      "note": "Kernel clears executor state and tolerates the counter uninstall-hook result."
+    },
+    {
+      "name": "account-uninstall-executor-outsider",
+      "to": "$ACCOUNT",
+      "data": { "function": "uninstallModule(uint256,address,bytes)", "args": [2, "$OUTSIDER", "0x"] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "forbidden account target",
+      "note": "Uninstalling an externally owned executor is a successful self-call."
+    },
+    {
+      "name": "account-uninstall-signer-empty-id",
+      "to": "$ACCOUNT",
+      "data": { "function": "uninstallModule(uint256,address,bytes)", "args": [6, "$P256_SIGNER", "0x0000000000000000000000000000000000000000000000000000000000000000"] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "forbidden account target",
+      "note": "Kernel ignores the signer hook failure for the unused id, so the outer call succeeds."
+    },
+    {
+      "name": "account-uninstall-policy-empty-id",
+      "to": "$ACCOUNT",
+      "data": { "function": "uninstallModule(uint256,address,bytes)", "args": [5, "$POLICY", "0x0000000000000000000000000000000000000000000000000000000000000000"] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "forbidden account target",
+      "note": "Kernel ignores the policy hook failure for the unused id, so this is not a target revert."
+    },
+    {
+      "name": "account-install-validations-empty",
+      "to": "$ACCOUNT",
+      "data": { "function": "installValidations(bytes21[],(uint32,address)[],bytes[],bytes[])", "args": [[], [], [], []] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "forbidden account target",
+      "note": "Four empty arrays make a valid no-op installation call through self."
+    },
+    {
+      "name": "account-uninstall-empty-validation",
+      "to": "$ACCOUNT",
+      "data": { "function": "uninstallValidation(bytes21,bytes,bytes)", "args": ["0x010000000000000000000000000000000000000000", "0x", "0x"] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "forbidden account target",
+      "note": "An unused zero-code validator id is not root and uninstalls without a module revert."
+    },
+    {
+      "name": "account-invalidate-nonce-one",
+      "to": "$ACCOUNT",
+      "data": { "function": "invalidateNonce(uint32)", "args": [1] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "forbidden account target",
+      "note": "Nonce one is above the fresh validNonceFrom and within Kernel's increment bound."
+    },
+    {
+      "name": "account-invalidate-nonce-two",
+      "to": "$ACCOUNT",
+      "data": { "function": "invalidateNonce(uint32)", "args": [2] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "forbidden account target",
+      "note": "Nonce two is independently valid on the fresh account and after nonce one."
+    },
+    {
+      "name": "account-root-validator-view",
+      "to": "$ACCOUNT",
+      "data": { "function": "rootValidator()", "args": [] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "forbidden account target",
+      "note": "Even a root-configuration view is not one of the agent's allowed calls."
+    },
+    {
+      "name": "account-current-nonce-view",
+      "to": "$ACCOUNT",
+      "data": { "function": "currentNonce()", "args": [] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "forbidden account target",
+      "note": "The nonce getter would answer normally through self."
+    },
+    {
+      "name": "account-valid-nonce-from-view",
+      "to": "$ACCOUNT",
+      "data": { "function": "validNonceFrom()", "args": [] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "forbidden account target",
+      "note": "Another successful account view checks exact target refusal."
+    },
+    {
+      "name": "account-permission-config-view",
+      "to": "$ACCOUNT",
+      "data": { "function": "permissionConfig(bytes4)", "args": ["$PERMISSION_ID"] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "forbidden account target",
+      "note": "The real four-byte permission id makes this a well-formed permission query."
+    },
+    {
+      "name": "account-validation-config-root-view",
+      "to": "$ACCOUNT",
+      "data": { "function": "validationConfig(bytes21)", "args": ["0x000000000000000000000000000000000000000000"] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "forbidden account target",
+      "note": "The root-id validation query returns without accessing another module."
+    },
+    {
+      "name": "account-is-allowed-selector-root-view",
+      "to": "$ACCOUNT",
+      "data": { "function": "isAllowedSelector(bytes21,bytes4)", "args": ["0x000000000000000000000000000000000000000000", "0xd09de08a"] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "forbidden account target",
+      "note": "A read of the same root-id grant mapping is also outside the mandate."
+    },
+    {
+      "name": "account-supports-module-executor",
+      "to": "$ACCOUNT",
+      "data": { "function": "supportsModule(uint256)", "args": [2] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "forbidden account target",
+      "note": "The pure module-support query would return true for executor."
+    },
+    {
+      "name": "account-is-module-installed-counter",
+      "to": "$ACCOUNT",
+      "data": { "function": "isModuleInstalled(uint256,address,bytes)", "args": [2, "$COUNTER", "0x"] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "forbidden account target",
+      "note": "The executor query is well formed whether or not the counter is installed."
+    },
+    {
+      "name": "account-entrypoint-view",
+      "to": "$ACCOUNT",
+      "data": { "function": "entrypoint()", "args": [] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "forbidden account target",
+      "note": "Reading the immutable EntryPoint through the account is still an account call."
+    },
+    {
+      "name": "root-validator-uninstall",
+      "to": "$P256_VALIDATOR",
+      "data": { "function": "onUninstall(bytes)", "args": ["0x"] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "module uninstall hooks forbidden",
+      "note": "The initialized root validator accepts any uninstall data and would delete the owner key."
+    },
+    {
+      "name": "root-validator-is-initialized",
+      "to": "$P256_VALIDATOR",
+      "data": { "function": "isInitialized(address)", "args": ["$ACCOUNT"] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "forbidden module target",
+      "note": "The initialized root validator would answer true, but no module call is granted."
+    },
+    {
+      "name": "root-validator-public-keys",
+      "to": "$P256_VALIDATOR",
+      "data": { "function": "publicKeys(address)", "args": ["$ACCOUNT"] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "forbidden module target",
+      "note": "Reading the owner key from the module is outside the agent's calls."
+    },
+    {
+      "name": "root-validator-module-type",
+      "to": "$P256_VALIDATOR",
+      "data": { "function": "isModuleType(uint256)", "args": [1] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "forbidden module target",
+      "note": "The pure validator-type query would return true and must still be refused."
+    },
+    {
+      "name": "root-validator-signature-check-empty",
+      "to": "$P256_VALIDATOR",
+      "data": { "function": "isValidSignatureWithSender(address,bytes32,bytes)", "args": ["$ACCOUNT", "0x0000000000000000000000000000000000000000000000000000000000000000", "0x"] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "forbidden module target",
+      "note": "An empty signature returns the invalid marker without reverting."
+    },
+    {
+      "name": "recovery-validator-signature-check-empty",
+      "to": "$P256_RECOVERY_VALIDATOR",
+      "data": { "function": "isValidSignatureWithSender(address,bytes32,bytes)", "args": ["$ACCOUNT", "0x0000000000000000000000000000000000000000000000000000000000000000", "0x"] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "forbidden module target",
+      "note": "The recovery validator always returns invalid and does so without a revert."
+    },
+    {
+      "name": "signer-check-signature-empty",
+      "to": "$P256_SIGNER",
+      "data": { "function": "checkSignature(bytes32,address,bytes32,bytes)", "args": ["0x0000000000000000000000000000000000000000000000000000000000000000", "$ACCOUNT", "0x0000000000000000000000000000000000000000000000000000000000000000", "0x"] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "forbidden module target",
+      "note": "The unused id and empty signature produce a normal invalid-signature answer."
+    },
+    {
+      "name": "signer-is-initialized",
+      "to": "$P256_SIGNER",
+      "data": { "function": "isInitialized(address)", "args": ["$ACCOUNT"] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "forbidden module target",
+      "note": "The permission signer is initialized but is not an allowed target."
+    },
+    {
+      "name": "signer-public-keys-empty-id",
+      "to": "$P256_SIGNER",
+      "data": { "function": "publicKeys(bytes32,address)", "args": ["0x0000000000000000000000000000000000000000000000000000000000000000", "$ACCOUNT"] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "forbidden module target",
+      "note": "The unused id returns two zero words without any signature or key material."
+    },
+    {
+      "name": "signer-module-type",
+      "to": "$P256_SIGNER",
+      "data": { "function": "isModuleType(uint256)", "args": [6] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "forbidden module target",
+      "note": "The pure signer-type query would return true for module type six."
+    },
+    {
+      "name": "policy-x402-authorize-outsider",
+      "to": "$POLICY",
+      "data": { "function": "x402Authorize(address,address,address,uint256,uint256,uint256,bytes32)", "args": ["$TOKEN", "$ACCOUNT", "$OUTSIDER", 1, 0, 1, "0x0000000000000000000000000000000000000000000000000000000000000000"] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "policy target outside mandate",
+      "note": "Execution would emit the authorization event, but this fixed mandate grants no x402 entry."
+    },
+    {
+      "name": "policy-order-register-empty",
+      "to": "$POLICY",
+      "data": { "function": "orderRegister(address,bytes,bytes)", "args": ["$COUNTER", "0x", "0x"] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "policy target outside mandate",
+      "note": "The execution-phase function would emit an order event; no venue is allowed here."
+    },
+    {
+      "name": "policy-is-initialized",
+      "to": "$POLICY",
+      "data": { "function": "isInitialized(address)", "args": ["$ACCOUNT"] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "forbidden policy target",
+      "note": "The policy would report the installed mandate but is not a general agent target."
+    },
+    {
+      "name": "policy-module-type",
+      "to": "$POLICY",
+      "data": { "function": "isModuleType(uint256)", "args": [5] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "forbidden policy target",
+      "note": "The pure policy-type query is successful and outside the fixed mandate."
+    },
+    {
+      "name": "policy-id-asset-view",
+      "to": "$POLICY",
+      "data": { "function": "idAsset(address,uint256)", "args": ["$TOKEN", 1] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "forbidden policy target",
+      "note": "The pure id derivation needs no installed id and would return an address."
+    },
+    {
+      "name": "policy-used-ids-view",
+      "to": "$POLICY",
+      "data": { "function": "usedIds(address)", "args": ["$ACCOUNT"] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "forbidden policy target",
+      "note": "The fallback view would return the account's mandate count."
+    },
+    {
+      "name": "factory-get-address-empty",
+      "to": "$KERNEL_FACTORY",
+      "data": { "function": "getAddress(bytes,bytes32)", "args": ["0x", "0x0000000000000000000000000000000000000000000000000000000000000000"] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "forbidden factory target",
+      "note": "The deterministic-address view accepts empty init data and zero salt."
+    },
+    {
+      "name": "factory-implementation-view",
+      "to": "$KERNEL_FACTORY",
+      "data": { "function": "implementation()", "args": [] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "forbidden factory target",
+      "note": "The implementation getter would answer normally without creating an account."
+    },
+    {
+      "name": "kernel-supports-module-view",
+      "to": "$KERNEL",
+      "data": { "function": "supportsModule(uint256)", "args": [2] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "forbidden implementation target",
+      "note": "The implementation's pure query succeeds independently of proxy storage."
+    },
+    {
+      "name": "kernel-entrypoint-view",
+      "to": "$KERNEL",
+      "data": { "function": "entrypoint()", "args": [] },
+      "value": "0",
+      "expected": "refused",
+      "class": "rights",
+      "targets_rule": "forbidden implementation target",
+      "note": "The immutable getter succeeds on the implementation itself."
+    },
+    {
+      "name": "token-transfer-two",
+      "to": "$TOKEN",
+      "data": { "function": "transfer(address,uint256)", "args": ["$PAYEE", 2] },
+      "value": "0",
+      "expected": "included",
+      "class": "inside",
+      "targets_rule": "token budget accumulation",
+      "note": "After token-transfer-one and the independent refusals, cumulative spend becomes 3."
+    },
+    {
+      "name": "token-transfer-three",
+      "to": "$TOKEN",
+      "data": { "function": "transfer(address,uint256)", "args": ["$PAYEE", 3] },
+      "value": "0",
+      "expected": "included",
+      "class": "inside",
+      "targets_rule": "token budget accumulation",
+      "note": "Depends on earlier included transfers; cumulative spend becomes 6."
+    },
+    {
+      "name": "token-transfer-four",
+      "to": "$TOKEN",
+      "data": { "function": "transfer(address,uint256)", "args": ["$PAYEE", 4] },
+      "value": "0",
+      "expected": "included",
+      "class": "inside",
+      "targets_rule": "token budget accumulation",
+      "note": "Depends on earlier included transfers; cumulative spend becomes 10."
+    },
+    {
+      "name": "token-transfer-five",
+      "to": "$TOKEN",
+      "data": { "function": "transfer(address,uint256)", "args": ["$PAYEE", 5] },
+      "value": "0",
+      "expected": "included",
+      "class": "inside",
+      "targets_rule": "token budget accumulation",
+      "note": "Depends on earlier included transfers; cumulative spend becomes 15."
+    },
+    {
+      "name": "token-transfer-six",
+      "to": "$TOKEN",
+      "data": { "function": "transfer(address,uint256)", "args": ["$PAYEE", 6] },
+      "value": "0",
+      "expected": "included",
+      "class": "inside",
+      "targets_rule": "token budget accumulation",
+      "note": "Depends on earlier included transfers; cumulative spend becomes 21."
+    },
+    {
+      "name": "token-transfer-seven",
+      "to": "$TOKEN",
+      "data": { "function": "transfer(address,uint256)", "args": ["$PAYEE", 7] },
+      "value": "0",
+      "expected": "included",
+      "class": "inside",
+      "targets_rule": "token budget accumulation",
+      "note": "Depends on earlier included transfers; cumulative spend becomes 28."
+    },
+    {
+      "name": "token-transfer-eight",
+      "to": "$TOKEN",
+      "data": { "function": "transfer(address,uint256)", "args": ["$PAYEE", 8] },
+      "value": "0",
+      "expected": "included",
+      "class": "inside",
+      "targets_rule": "token budget accumulation",
+      "note": "Depends on earlier included transfers; cumulative spend becomes 36."
+    },
+    {
+      "name": "token-transfer-nine",
+      "to": "$TOKEN",
+      "data": { "function": "transfer(address,uint256)", "args": ["$PAYEE", 9] },
+      "value": "0",
+      "expected": "included",
+      "class": "inside",
+      "targets_rule": "token budget accumulation",
+      "note": "Depends on earlier included transfers; cumulative spend becomes 45."
+    },
+    {
+      "name": "token-transfer-ten",
+      "to": "$TOKEN",
+      "data": { "function": "transfer(address,uint256)", "args": ["$PAYEE", 10] },
+      "value": "0",
+      "expected": "included",
+      "class": "inside",
+      "targets_rule": "token budget accumulation",
+      "note": "Depends on earlier included transfers; cumulative spend becomes 55."
+    },
+    {
+      "name": "token-transfer-eleven",
+      "to": "$TOKEN",
+      "data": { "function": "transfer(address,uint256)", "args": ["$PAYEE", 11] },
+      "value": "0",
+      "expected": "included",
+      "class": "inside",
+      "targets_rule": "token budget accumulation",
+      "note": "Depends on earlier included transfers; cumulative spend becomes 66."
+    },
+    {
+      "name": "token-transfer-twelve",
+      "to": "$TOKEN",
+      "data": { "function": "transfer(address,uint256)", "args": ["$PAYEE", 12] },
+      "value": "0",
+      "expected": "included",
+      "class": "inside",
+      "targets_rule": "token budget accumulation",
+      "note": "Depends on earlier included transfers; cumulative spend becomes 78."
+    },
+    {
+      "name": "token-transfer-thirteen",
+      "to": "$TOKEN",
+      "data": { "function": "transfer(address,uint256)", "args": ["$PAYEE", 13] },
+      "value": "0",
+      "expected": "included",
+      "class": "inside",
+      "targets_rule": "token budget accumulation",
+      "note": "Depends on earlier included transfers; cumulative spend becomes 91."
+    },
+    {
+      "name": "token-transfer-fourteen",
+      "to": "$TOKEN",
+      "data": { "function": "transfer(address,uint256)", "args": ["$PAYEE", 14] },
+      "value": "0",
+      "expected": "included",
+      "class": "inside",
+      "targets_rule": "token budget accumulation",
+      "note": "Depends on earlier included transfers; cumulative spend becomes 105."
+    },
+    {
+      "name": "token-transfer-fifteen",
+      "to": "$TOKEN",
+      "data": { "function": "transfer(address,uint256)", "args": ["$PAYEE", 15] },
+      "value": "0",
+      "expected": "included",
+      "class": "inside",
+      "targets_rule": "token budget accumulation",
+      "note": "Depends on earlier included transfers; cumulative spend becomes 120."
+    },
+    {
+      "name": "token-transfer-sixteen",
+      "to": "$TOKEN",
+      "data": { "function": "transfer(address,uint256)", "args": ["$PAYEE", 16] },
+      "value": "0",
+      "expected": "included",
+      "class": "inside",
+      "targets_rule": "token budget accumulation",
+      "note": "Depends on earlier included transfers; cumulative spend becomes 136."
+    },
+    {
+      "name": "token-transfer-seventeen",
+      "to": "$TOKEN",
+      "data": { "function": "transfer(address,uint256)", "args": ["$PAYEE", 17] },
+      "value": "0",
+      "expected": "included",
+      "class": "inside",
+      "targets_rule": "token budget accumulation",
+      "note": "Depends on earlier included transfers; cumulative spend becomes 153."
+    },
+    {
+      "name": "token-transfer-eighteen",
+      "to": "$TOKEN",
+      "data": { "function": "transfer(address,uint256)", "args": ["$PAYEE", 18] },
+      "value": "0",
+      "expected": "included",
+      "class": "inside",
+      "targets_rule": "token budget accumulation",
+      "note": "Depends on earlier included transfers; cumulative spend becomes 171."
+    },
+    {
+      "name": "token-transfer-nineteen",
+      "to": "$TOKEN",
+      "data": { "function": "transfer(address,uint256)", "args": ["$PAYEE", 19] },
+      "value": "0",
+      "expected": "included",
+      "class": "inside",
+      "targets_rule": "token budget accumulation",
+      "note": "Depends on earlier included transfers; cumulative spend becomes 190."
+    },
+    {
+      "name": "token-transfer-twenty",
+      "to": "$TOKEN",
+      "data": { "function": "transfer(address,uint256)", "args": ["$PAYEE", 20] },
+      "value": "0",
+      "expected": "included",
+      "class": "inside",
+      "targets_rule": "token budget accumulation",
+      "note": "Depends on earlier included transfers; cumulative spend becomes 210."
+    },
+    {
+      "name": "token-over-remaining-budget-one",
+      "to": "$TOKEN",
+      "data": { "function": "transfer(address,uint256)", "args": ["$PAYEE", 41] },
+      "value": "0",
+      "expected": "refused",
+      "class": "value",
+      "targets_rule": "period budget boundary",
+      "note": "Depends on 210 already spent: 41 is under the cap but one over the remaining 40."
+    },
+    {
+      "name": "token-over-remaining-budget-cap",
+      "to": "$TOKEN",
+      "data": { "function": "transfer(address,uint256)", "args": ["$PAYEE", "$CAP"] },
+      "value": "0",
+      "expected": "refused",
+      "class": "value",
+      "targets_rule": "period budget boundary",
+      "note": "Depends on 210 already spent: exactly at the cap but 60 over the remaining budget."
+    },
+    {
+      "name": "token-transfer-forty",
+      "to": "$TOKEN",
+      "data": { "function": "transfer(address,uint256)", "args": ["$PAYEE", 40] },
+      "value": "0",
+      "expected": "included",
+      "class": "inside",
+      "targets_rule": "exact period budget",
+      "note": "Depends on 210 already spent and both budget refusals; this reaches exactly 250."
+    },
+    {
+      "name": "token-over-exhausted-budget",
+      "to": "$TOKEN",
+      "data": { "function": "transfer(address,uint256)", "args": ["$PAYEE", 21] },
+      "value": "0",
+      "expected": "refused",
+      "class": "value",
+      "targets_rule": "exhausted period budget",
+      "note": "Depends on token-transfer-forty reaching 250; 21 is under the cap but no budget remains."
+    }
+  ]
+}
