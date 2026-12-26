@@ -109,13 +109,18 @@ And until the owner key's `x` and `y` are in the copy, `account status`
 answers that `ownerPublicKey.x` is not 32 bytes of hex; pasted with one
 digit wrong, they are no point of the curve, and the file is refused with
 the field named before anything is read from the chain, since an account
-created from a key nobody holds could never be recovered (#644)
+created from a key nobody holds could never be recovered (#644). The
+agent key's `x` and `y` pasted there, after the second `key create`, are
+refused where the address would be derived, since the agent's key would
+then be the account's root key (#647)
 [V `anvil_cli`:
 `the_quick_starts_config_creates_its_account_with_the_first_operation`
 fills the config as above, sends its address 0.001 ETH and has the first
 operation create the account at the mandate's ceiling price;
 `a_config_key_that_is_no_point_of_the_curve_is_refused_before_the_chain_is_read`
-has both refusals from a tool whose RPC nobody answers].
+has both refusals from a tool whose RPC nobody answers;
+`the_agent_key_written_as_the_owners_is_refused_where_the_account_is_derived`
+has the third, and `demo` sends nothing].
 
 On 2026-12-26 these steps were followed on a new Ubuntu 26.04, with the
 released 0.1.0-pre.5 from crates.io and a software TPM in the chip's place,

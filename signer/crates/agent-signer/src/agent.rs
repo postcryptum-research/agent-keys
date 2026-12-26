@@ -272,6 +272,14 @@ pub enum Role {
     Recovery,
 }
 
+/// The refusal of a config whose `ownerPublicKey` is the agent's key (#647):
+/// the account's root key would be the agent's, so whoever holds the agent's
+/// key could revoke the mandate, install any other or move the root, and
+/// the owner's own key would have no say. Said at the read of the file where
+/// both keys are written, and where the account is derived otherwise.
+pub const OWNER_KEY_IS_THE_AGENTS: &str =
+    "ownerPublicKey is the agent's key: paste the x and y that `key create` printed for the owner key, not the agent key";
+
 /// Public key coordinates in a config (`{"x": "0x…", "y": "0x…"}`), as
 /// `key show` prints them.
 #[derive(Debug, Deserialize)]
@@ -981,11 +989,12 @@ impl AgentConfig {
     /// wrong in a pasted key is refused, with the field named, before anything
     /// is read from a chain or derived from the key (#644).
     pub fn check_public_keys(&self) -> Result<()> {
-        if let Some(pk) = &self.owner_public_key {
-            pk.parse("ownerPublicKey")?;
-        }
-        if let Some(pk) = &self.agent_public_key {
-            pk.parse("agentPublicKey")?;
+        let owner = self.owner_public_key.as_ref().map(|pk| pk.parse("ownerPublicKey")).transpose()?;
+        let agent = self.agent_public_key.as_ref().map(|pk| pk.parse("agentPublicKey")).transpose()?;
+        // #647: one key written as both; where the agent's is not written, the derivation of
+        // the account compares (`chain::account_material`)
+        if owner.is_some() && owner == agent {
+            anyhow::bail!("{OWNER_KEY_IS_THE_AGENTS}");
         }
         for (name, spec) in [("owner", Some(&self.owner)), ("agent", Some(&self.agent)), ("recovery", self.recovery.as_ref())] {
             if let Some(KeySpec::Phone { public_key, .. }) = spec {
@@ -2166,5 +2175,21 @@ mod public_key_tests {
         v["owner"] = serde_json::json!({"phone": {"label": "owner-phone", "publicKey": {"x": x, "y": one_digit_wrong(&y)}, "fingerprint": "0000"}});
         let text = format!("{:#}", AgentConfig::parse(v.to_string().as_bytes()).unwrap_err());
         assert!(text.contains("owner.publicKey is not a point of P-256"), "{text}");
+    }
+
+    /// #647: the owner's key and the agent's written as one key is refused at
+    /// the read; two keys are taken. The case where the agent's key is not
+    /// written is the derivation's, in `anvil_cli`.
+    #[test]
+    fn one_key_written_as_the_owners_and_the_agents_is_refused() {
+        let (x, y) = a_key();
+        let mut v: serde_json::Value = serde_json::from_slice(&pasted(&x, &y)).unwrap();
+        v["agentPublicKey"] = serde_json::json!({"x": x, "y": y});
+        let text = format!("{:#}", AgentConfig::parse(v.to_string().as_bytes()).unwrap_err());
+        assert!(text.contains("ownerPublicKey is the agent's key"), "{text}");
+
+        let point = p256::ecdsa::SigningKey::from_bytes(&[8u8; 32].into()).unwrap().verifying_key().to_sec1_point(false);
+        v["agentPublicKey"] = serde_json::json!({"x": format!("0x{}", hex::encode(point.x().unwrap())), "y": format!("0x{}", hex::encode(point.y().unwrap()))});
+        AgentConfig::parse(v.to_string().as_bytes()).unwrap();
     }
 }

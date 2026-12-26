@@ -243,9 +243,15 @@ pub fn account_material(
                 .context("the permission's data holds no signer's entry")?
         }
     };
-    let init_data = match &cfg.owner_public_key {
-        Some(pk) if cfg.owner_key_only() => Some(kernel::init_data_owner_key_only(dep.p256_validator, &pk.parse("ownerPublicKey")?)),
-        Some(pk) => Some(kernel::init_data(dep.p256_validator, &pk.parse("ownerPublicKey")?, perm, permission_data.clone())),
+    let owner_key = cfg.owner_public_key.as_ref().map(|pk| pk.parse("ownerPublicKey")).transpose()?;
+    // #647: the quick start has the owner key's halves pasted by hand after two `key create`;
+    // the agent key's pasted there would make the agent's key the account's root key
+    if owner_key == Some(agent_key) {
+        anyhow::bail!("{}", crate::agent::OWNER_KEY_IS_THE_AGENTS);
+    }
+    let init_data = match owner_key {
+        Some(key) if cfg.owner_key_only() => Some(kernel::init_data_owner_key_only(dep.p256_validator, &key)),
+        Some(key) => Some(kernel::init_data(dep.p256_validator, &key, perm, permission_data.clone())),
         None => None,
     };
     Ok((permission_data, init_data))
@@ -5251,15 +5257,26 @@ mod tests {
     /// The agent session's key material never opens the owner key. The owner
     /// here is a software key, which `open_signer` refuses outright for the
     /// owner role in a normal build — so success proves it was not opened.
+    /// The owner's public key is a key of its own: the agent's written as the
+    /// owner's is refused where the account is derived (#647).
     #[test]
     fn agent_session_never_opens_the_owner_key() {
         let dep: Deployments = serde_json::from_str(DEPLOYMENTS).unwrap();
         let owner = r#"{"software": "0x0000000000000000000000000000000000000000000000000000000000000001"}"#;
-        let cfg = config(owner, &format!(r#""ownerPublicKey": {{"x": "{X}", "y": "{Y}"}},"#));
+        let mut two = [0u8; 32];
+        two[31] = 2;
+        let point = p256::ecdsa::SigningKey::from_bytes(&two.into()).unwrap().verifying_key().to_sec1_point(false);
+        let (ox, oy) = (format!("0x{}", hex::encode(point.x().unwrap())), format!("0x{}", hex::encode(point.y().unwrap())));
+        let cfg = config(owner, &format!(r#""ownerPublicKey": {{"x": "{ox}", "y": "{oy}"}},"#));
         let none = std::collections::HashMap::new();
         let (_, init_data) = account_material(&cfg, &dep, &none, &kernel::Trading::default(), &[], None, None).unwrap();
         assert!(init_data.is_some(), "the owner's public key from the config derives initData");
         assert_eq!(open_signer(&cfg.owner, Role::Owner).is_err(), !cfg!(feature = "insecure-software-keys"));
+
+        // #647: the agent's key (`config` writes it as `agentPublicKey`) pasted as the owner's
+        let cfg = config(owner, &format!(r#""ownerPublicKey": {{"x": "{X}", "y": "{Y}"}},"#));
+        let refused = account_material(&cfg, &dep, &none, &kernel::Trading::default(), &[], None, None).unwrap_err().to_string();
+        assert!(refused.contains("ownerPublicKey is the agent's key"), "{refused}");
 
         // without the owner's public key there is simply no initData — not a
         // fallback to opening the owner's key

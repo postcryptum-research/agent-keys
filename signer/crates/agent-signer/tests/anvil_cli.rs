@@ -4711,6 +4711,38 @@ fn a_config_key_that_is_no_point_of_the_curve_is_refused_before_the_chain_is_rea
     assert!(status.contains("(derived from keys + mandate)"), "{status}");
 }
 
+/// #647: the quick start runs `key create` twice, and the agent key's `x` and `y` pasted as
+/// the owner's are a point of the curve the curve check takes. Taken, they would make the
+/// agent's key the account's root key. The tool refuses the config where it derives the
+/// account, naming the field: `account status` says so, and `demo` sends nothing. With the
+/// owner key's halves the address is derived.
+#[test]
+fn the_agent_key_written_as_the_owners_is_refused_where_the_account_is_derived() {
+    let chain = chain_or_skip!("owner-key-not-agents");
+    let (owner, agent) = (key(1), key(2));
+    let template = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../agent.quickstart.base-sepolia.json");
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(template).unwrap()).unwrap();
+    v["owner"] = json!({"software": owner.scalar});
+    v["agent"] = json!({"software": agent.scalar});
+    v["deployments"] = json!(chain.dir.join("deployments.json"));
+    v["policy"]["allow"][0]["target"] = json!(chain.addr("demoCounter"));
+    v["ownerPublicKey"] = json!({"x": agent.x, "y": agent.y});
+    let cfg = chain.dir.join("agents-key-as-owners.json").to_str().unwrap().to_string();
+    std::fs::write(&cfg, v.to_string()).unwrap();
+
+    let text = chain.fails(&["account", "status", "--agent", &cfg]);
+    assert!(text.contains("ownerPublicKey is the agent's key"), "{text}");
+    let before = chain.counter();
+    let text = chain.fails(&["demo", "--agent", &cfg]);
+    assert!(text.contains("ownerPublicKey is the agent's key"), "{text}");
+    assert_eq!(chain.counter(), before, "nothing was sent");
+
+    v["ownerPublicKey"] = json!({"x": owner.x, "y": owner.y});
+    std::fs::write(&cfg, v.to_string()).unwrap();
+    let status = chain.ok(&["account", "status", "--agent", &cfg]);
+    assert!(status.contains("(derived from keys + mandate)"), "{status}");
+}
+
 /// #602: a redeploy gives the deployments file a new policy, and a mandate stays with the one
 /// it was installed with until its owner rotates it. Its ceiling and its paymasters are that
 /// policy's to say. Asked of the new one, which holds nothing of the account, the agent's
