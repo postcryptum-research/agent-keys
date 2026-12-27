@@ -1,0 +1,38 @@
+name: codeql
+# GitHub's CodeQL over the code it reads without a build: the Rust signer and
+# the phone's core, the examples and scripts, and these workflows. On every
+# pull request, on master and once a week, when its queries may have grown.
+# What it finds is under the repository's Security tab and on the pull request.
+# It does not read Solidity, and Swift and Kotlin only from a build of the apps.
+on:
+  push:
+    branches: [master]
+  pull_request:
+  schedule:
+    - cron: "53 5 * * 1"
+permissions:
+  contents: read
+concurrency:
+  group: codeql-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+jobs:
+  codeql:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write   # the results, for the Security tab
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [actions, javascript-typescript, python, rust]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: /language:${{ matrix.language }}
