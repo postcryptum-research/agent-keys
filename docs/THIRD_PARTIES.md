@@ -280,3 +280,5 @@ yanked from crates.io (`ecdsa` 0.17.0, `serde` 1.0.229, `pin-project-lite`
 - The copies in the experiment:
   `experimental/hybrid/third_party/check-upstream.sh`, which also runs once
   a week in CI.
+- How the repository itself is kept: the OpenSSF Scorecard, once a week in CI
+  (`scorecard.yml`). The table is in the run's summary; it is not published.
