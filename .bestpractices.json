@@ -1,6 +1,6 @@
 {
   "name": "agent-keys",
-  "description": "An AI agent's key, generated in a secure element, and an on-chain spending mandate set by its owner.",
+  "description": "Hardware-held keys and on-chain spending limits for AI agents: the chip signs, the chain enforces the owner's mandate.",
   "license": "MIT AND Apache-2.0",
   "implementation_languages": "Rust, Solidity, Swift, Kotlin, TypeScript, Python",
   "description_good_status": "Met",
