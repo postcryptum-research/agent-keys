@@ -1,0 +1,1004 @@
+//! `x402 payments`: the account's x402 registrations, listed from the chain
+//! (#666).
+//!
+//! `permission spent` gives a sum, and `x402 reclaim` names only what it
+//! returns or leaves. This reads the chain and sends nothing: every
+//! registration of the account at the policy now installed, in the blocks
+//! looked at (the policy's `X402Authorized`), each with what became of it.
+//!
+//! - What says that a payment took place is the token (`authorizationState`).
+//!   The token's own event names the transaction, where the token emits
+//!   one, and tells a nonce used by a transfer from one its authorizer
+//!   cancelled: both leave the state true, and only the first paid anybody.
+//! - A reclaim is the policy's `X402Reclaimed`, of the registration of its
+//!   digest that stands before it.
+//! - The permission is read from the operation that carried the
+//!   registration: the EntryPoint's event for it, in the same transaction,
+//!   holds the operation's nonce, and a Kernel nonce names the permission
+//!   that validated it. A registration's event that no permission's
+//!   operation carried booked nothing: the policy charges in validation.
+//!
+//! With a record (`x402 fetch --record`), a payment's line there is joined
+//! to it by token and nonce: the URL asked, the seller's signed receipt. The
+//! record is this machine's file and holds the seller's words: nothing in it
+//! moves a state.
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::Path;
+
+use alloy::primitives::{Address, B256, U256};
+use alloy::providers::Provider;
+use alloy::rpc::types::{Filter, TransactionReceipt};
+use alloy::sol_types::SolEvent;
+use anyhow::{Context, Result};
+use serde_json::{json, Value};
+
+use crate::abi::{Eip3009Events, IEip3009Token, IEntryPoint, X402Events};
+use crate::chain::Session;
+use crate::kernel::{self, PermissionId};
+use crate::x402::{scan_in_chunks, Authorization, RECLAIM_WINDOW};
+
+/// What became of a registration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum State {
+    /// The token says the nonce is used.
+    Settled,
+    /// The token says so because the authorizer cancelled it: nobody was
+    /// paid, and the charge stays (`x402Reclaim` refuses a used nonce).
+    Cancelled,
+    /// Returned with `x402Reclaim`.
+    Reclaimed,
+    /// Not used, and the chain's time is before its `validBefore`: it may
+    /// yet settle.
+    Booked,
+    /// Not used and past its `validBefore`, and not reclaimed in the blocks
+    /// looked at.
+    Expired,
+    /// Not used, and no permission's operation carried its event: nothing
+    /// was booked for it.
+    NotBooked,
+}
+
+impl State {
+    pub fn word(self) -> &'static str {
+        match self {
+            State::Settled => "settled",
+            State::Cancelled => "cancelled",
+            State::Reclaimed => "reclaimed",
+            State::Booked => "booked",
+            State::Expired => "expired",
+            State::NotBooked => "not booked",
+        }
+    }
+}
+
+/// Where a log stands on the chain: its block and its index in the block.
+type At = (u64, u64);
+
+/// A registration, as the policy's event gives it, and the permission whose
+/// operation carried the event.
+struct Registered {
+    auth: Authorization,
+    digest: B256,
+    at: At,
+    tx: B256,
+    permission: Option<PermissionId>,
+}
+
+/// A reclaim, as the policy's event gives it.
+struct Reclaimed {
+    digest: B256,
+    at: At,
+    tx: B256,
+}
+
+/// What a token's own event says of a nonce, with its transaction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mark {
+    Used(B256),
+    Cancelled(B256),
+}
+
+/// A registration's state as the chain's records give it, the transaction of
+/// that state where one is named, and what a reader has to know beside it.
+#[derive(Debug, PartialEq, Eq)]
+struct Fate {
+    state: State,
+    tx: Option<B256>,
+    note: Option<String>,
+}
+
+/// Each registration's fate, in the registrations' order. `regs` and
+/// `reclaims` are in the chain's order; `used` is the token's answer for a
+/// token and nonce, `marks` the token's event for it.
+///
+/// A reclaim is of the registration of its digest that stands before it and
+/// is not yet reclaimed: the same terms registered again after a reclaim are
+/// another registration, with its own fate. The token's state decides
+/// whether a nonce is used; its event only names the transaction. The policy
+/// books in validation: an event that no permission's operation carried
+/// booked nothing, so it has nothing to expire and no reclaim is its own.
+fn fates(regs: &[Registered], reclaims: &[Reclaimed], used: &HashMap<(Address, B256), bool>, marks: &HashMap<(Address, B256), Mark>, chain_time: u64) -> Vec<Fate> {
+    let mut reclaimed: Vec<Option<B256>> = vec![None; regs.len()];
+    let mut open: HashMap<B256, usize> = HashMap::new();
+    let mut later = reclaims.iter().peekable();
+    for (i, reg) in regs.iter().enumerate() {
+        while let Some(back) = later.next_if(|back| back.at < reg.at) {
+            if let Some(slot) = open.remove(&back.digest).and_then(|j| reclaimed.get_mut(j)) {
+                *slot = Some(back.tx);
+            }
+        }
+        // a reclaim returns what was booked
+        if reg.permission.is_some() {
+            open.insert(reg.digest, i);
+        }
+    }
+    for back in later {
+        if let Some(slot) = open.remove(&back.digest).and_then(|j| reclaimed.get_mut(j)) {
+            *slot = Some(back.tx);
+        }
+    }
+    // a token uses a nonce once: where several registrations that were not reclaimed share one,
+    // its one mark is not any one registration's
+    let mut sharing: HashMap<(Address, B256), usize> = HashMap::new();
+    for (reg, back) in regs.iter().zip(&reclaimed) {
+        if back.is_none() {
+            let n = sharing.entry((reg.auth.token, reg.auth.nonce)).or_default();
+            *n = n.saturating_add(1);
+        }
+    }
+    regs.iter()
+        .zip(reclaimed)
+        .map(|(reg, back)| {
+            let key = (reg.auth.token, reg.auth.nonce);
+            if let Some(tx) = back {
+                return Fate { state: State::Reclaimed, tx: Some(tx), note: None };
+            }
+            if used.get(&key) != Some(&true) {
+                let state = if reg.permission.is_none() {
+                    State::NotBooked
+                // as the policy's reclaim judges it: still live while the chain's time is before `validBefore`
+                } else if reg.auth.valid_before > U256::from(chain_time) {
+                    State::Booked
+                } else {
+                    State::Expired
+                };
+                return Fate { state, tx: None, note: None };
+            }
+            let shared = sharing.get(&key).copied().unwrap_or(0);
+            let shared = (shared > 1)
+                .then(|| format!("{shared} registrations in the blocks looked at share this nonce, and a token uses a nonce once: at most one of them was paid"));
+            match marks.get(&key) {
+                Some(Mark::Used(tx)) => Fate { state: State::Settled, tx: Some(*tx), note: shared },
+                Some(Mark::Cancelled(tx)) => Fate { state: State::Cancelled, tx: Some(*tx), note: shared },
+                None => {
+                    let unnamed = "the token named no transaction for it in the blocks looked at: used, or cancelled, at the token";
+                    Fate { state: State::Settled, tx: None, note: Some(shared.map_or(unnamed.to_string(), |s| format!("{unnamed}; {s}"))) }
+                }
+            }
+        })
+        .collect()
+}
+
+/// The permission whose operation carried the log at `index` of this
+/// transaction: the EntryPoint emits an operation's event after the
+/// operation's own logs, so it is the first such event after the log. None
+/// where there is none, where it is another sender's, or where the nonce
+/// names no permission (a plain validator's operation, the owner's).
+fn carried_under(receipt: &TransactionReceipt, entry_point: Address, account: Address, index: u64) -> Option<PermissionId> {
+    let ev = receipt
+        .logs()
+        .iter()
+        .filter(|l| l.address() == entry_point && l.log_index.is_some_and(|i| i > index))
+        .filter_map(|l| Some((l.log_index?, IEntryPoint::UserOperationEvent::decode_log(&l.inner).ok()?)))
+        .min_by_key(|(i, _)| *i)?
+        .1;
+    let nonce = ev.nonce.to_be_bytes::<32>();
+    // a Kernel nonce: a mode byte, the validation type, then the validation's id; a
+    // permission's id is its first four bytes
+    let id = PermissionId::from_slice(&nonce[2..6]);
+    (ev.sender == account && kernel::permission_nonce_key(id).to_be_bytes::<24>()[1..6] == nonce[1..6]).then_some(id)
+}
+
+/// The lines of an `x402 fetch --record` file that are of this account on
+/// this chain, by token and nonce, and how many lines could not be read as a
+/// payment's. A later line of the same token and nonce replaces an earlier
+/// one. Lines of another account or chain are passed over: one file may hold
+/// several agents' payments.
+fn record_lines(text: &str, account: Address, chain_id: u64) -> (BTreeMap<(Address, B256), Value>, usize) {
+    let mut lines = BTreeMap::new();
+    let mut unread = 0usize;
+    for line in text.lines().filter(|l| !l.trim().is_empty()) {
+        let read = serde_json::from_str::<Value>(line).ok().and_then(|v| {
+            let of = v["account"].as_str()?.parse::<Address>().ok()?;
+            let chain = v["chainId"].as_u64()?;
+            let key = (v["token"].as_str()?.parse::<Address>().ok()?, v["nonce"].as_str()?.parse::<B256>().ok()?);
+            Some((of, chain, key, v))
+        });
+        match read {
+            Some((of, chain, key, v)) if of == account && chain == chain_id => {
+                lines.insert(key, v);
+            }
+            Some(_) => {}
+            None => unread = unread.saturating_add(1),
+        }
+    }
+    (lines, unread)
+}
+
+/// One value of a CSV row. A value with a comma, a quote or a line break is
+/// quoted, its quotes doubled, so that it stays one field. A value a
+/// spreadsheet would run as a formula gets an apostrophe in front: a URL or
+/// an id from the record is text, whatever it begins with.
+fn csv_field(value: &str) -> String {
+    let value = if value.starts_with(['=', '+', '-', '@', '\t', '\r']) { format!("'{value}") } else { value.to_string() };
+    if value.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", value.replace('"', "\"\""))
+    } else {
+        value
+    }
+}
+
+const CSV_HEADER: &str =
+    "state,token,payee,amount,nonce,validAfter,validBefore,permission,registeredTx,registeredBlock,registeredTime,stateTx,url,paymentId,receipt,note";
+
+/// One x402 registration of the account, with what became of it.
+pub struct Payment {
+    pub auth: Authorization,
+    /// The registration's transaction, its block and the block's time.
+    pub tx: B256,
+    pub block: u64,
+    pub time: u64,
+    /// The permission whose operation carried it.
+    pub permission: Option<PermissionId>,
+    pub state: State,
+    /// The transaction of the state, where the chain names one: the
+    /// settlement, the cancellation or the reclaim.
+    pub state_tx: Option<B256>,
+    pub note: Option<String>,
+    /// Its line of the record, where a record was given and has one.
+    pub record: Option<Value>,
+}
+
+impl Payment {
+    fn recorded(&self, field: &str) -> Option<&str> {
+        self.record.as_ref()?.get(field)?.as_str()
+    }
+
+    /// Who signed the receipt, as the record's line says.
+    fn receipt(&self) -> Option<&str> {
+        self.record.as_ref()?.get("receipt")?.get("check")?.as_str()
+    }
+
+    /// One line of text. The URL comes from the record, which holds what a
+    /// server answered: it is written in quotes, escaped.
+    pub fn line(&self) -> String {
+        let a = &self.auth;
+        let permission = self.permission.map_or("no permission".to_string(), |id| format!("permission {id}"));
+        let tx = |tx: Option<B256>| tx.map_or(String::new(), |tx| format!(" in tx {tx}"));
+        let what = match self.state {
+            State::Settled => format!("used at the token{}", tx(self.state_tx)),
+            State::Cancelled => format!("cancelled at the token{}: nobody was paid, and the charge stays", tx(self.state_tx)),
+            State::Reclaimed => format!("reclaimed{}", tx(self.state_tx)),
+            State::Booked => "not used: it may settle until the chain's time passes its end".to_string(),
+            State::Expired => "not used and ended: `x402 reclaim` returns what the mandate holds of it".to_string(),
+            State::NotBooked => "not used, and no permission's operation carried it: the mandate booked nothing for it".to_string(),
+        };
+        let mut line = format!(
+            "{:<16}{} of {} to {}, nonce {}, {permission}; registered in tx {} (block {}, at {}), valid before {}; {what}",
+            format!("{}:", self.state.word()),
+            a.value,
+            a.token,
+            a.to,
+            a.nonce,
+            self.tx,
+            self.block,
+            self.time,
+            a.valid_before
+        );
+        if let Some(url) = self.recorded("url") {
+            line.push_str(&format!("; asked at {url:?}"));
+        }
+        if let Some(note) = &self.note {
+            line.push_str(&format!("; {note}"));
+        }
+        line
+    }
+
+    pub fn json(&self) -> Value {
+        let a = &self.auth;
+        json!({
+            "state": self.state.word(),
+            "token": a.token.to_string(),
+            "payee": a.to.to_string(),
+            "amount": a.value.to_string(),
+            "nonce": a.nonce.to_string(),
+            "validAfter": a.valid_after.to_string(),
+            "validBefore": a.valid_before.to_string(),
+            "permission": self.permission.map(|id| id.to_string()),
+            "registration": {"tx": self.tx.to_string(), "block": self.block, "time": self.time},
+            "stateTx": self.state_tx.map(|tx| tx.to_string()),
+            "note": self.note,
+            "record": self.record,
+        })
+    }
+
+    fn csv_row(&self) -> String {
+        let a = &self.auth;
+        [
+            self.state.word().to_string(),
+            a.token.to_string(),
+            a.to.to_string(),
+            a.value.to_string(),
+            a.nonce.to_string(),
+            a.valid_after.to_string(),
+            a.valid_before.to_string(),
+            self.permission.map(|id| id.to_string()).unwrap_or_default(),
+            self.tx.to_string(),
+            self.block.to_string(),
+            self.time.to_string(),
+            self.state_tx.map(|tx| tx.to_string()).unwrap_or_default(),
+            self.recorded("url").unwrap_or_default().to_string(),
+            self.recorded("paymentId").unwrap_or_default().to_string(),
+            self.receipt().unwrap_or_default().to_string(),
+            self.note.clone().unwrap_or_default(),
+        ]
+        .iter()
+        .map(|field| csv_field(field))
+        .collect::<Vec<_>>()
+        .join(",")
+    }
+}
+
+/// The amounts by token and state, with the number of registrations in
+/// each. A sum is checked: one that passes 256 bits is refused, not wrapped.
+pub fn sums(rows: &[Payment]) -> Result<BTreeMap<(Address, State), (u64, U256)>> {
+    let mut out: BTreeMap<(Address, State), (u64, U256)> = BTreeMap::new();
+    for p in rows {
+        let (count, amount) = out.entry((p.auth.token, p.state)).or_default();
+        *count = count.saturating_add(1);
+        *amount = amount
+            .checked_add(p.auth.value)
+            .with_context(|| format!("the {} amounts of {} do not sum within 256 bits: no sum is given", p.state.word(), p.auth.token))?;
+    }
+    Ok(out)
+}
+
+/// What `x402 payments` found.
+pub struct Payments {
+    pub rows: Vec<Payment>,
+    pub policy: Address,
+    /// The blocks looked at, so that an empty list is not read as "nothing
+    /// was paid" (#116).
+    pub blocks: (u64, u64),
+    /// The latest block's time: expiry is judged by it, as the policy does.
+    pub chain_time: u64,
+    /// With a record: how many of its lines could not be read as a
+    /// payment's, and this account's lines that name no registration in the
+    /// blocks looked at.
+    pub record: Option<(usize, Vec<Value>)>,
+}
+
+impl Payments {
+    /// The rows as CSV, a header first.
+    pub fn csv(&self) -> String {
+        let mut out = format!("{CSV_HEADER}\n");
+        for p in &self.rows {
+            out.push_str(&p.csv_row());
+            out.push('\n');
+        }
+        out
+    }
+
+    pub fn json(&self, account: Address, chain_id: u64) -> Result<Value> {
+        let sums: Vec<Value> = sums(&self.rows)?
+            .into_iter()
+            .map(|((token, state), (count, amount))| json!({"token": token.to_string(), "state": state.word(), "count": count, "amount": amount.to_string()}))
+            .collect();
+        Ok(json!({
+            "account": account.to_string(),
+            "chainId": chain_id,
+            "policy": self.policy.to_string(),
+            "blocks": {"from": self.blocks.0, "to": self.blocks.1},
+            "chainTime": self.chain_time,
+            "payments": self.rows.iter().map(Payment::json).collect::<Vec<_>>(),
+            "sums": sums,
+            "record": self.record.as_ref().map(|(unread, alone)| json!({"linesNotRead": unread, "noRegistration": alone})),
+        }))
+    }
+
+    /// The lines after the list: the sums, the blocks looked at, and what
+    /// of the record was not joined.
+    pub fn summary(&self, account: Address, widened: bool) -> Result<Vec<String>> {
+        let mut out: Vec<String> = sums(&self.rows)?
+            .into_iter()
+            .map(|((token, state), (count, amount))| format!("{:<16}{}: {count} of {token}, {amount} in all", "sum:", state.word()))
+            .collect();
+        let older = if widened { String::new() } else { format!(" (the last {RECLAIM_WINDOW}; an older registration needs --from-block)") };
+        out.push(format!(
+            "{} x402 registration(s) of {account} at the policy {}, looking at blocks {} to {}{older}",
+            self.rows.len(),
+            self.policy,
+            self.blocks.0,
+            self.blocks.1
+        ));
+        if let Some((unread, alone)) = &self.record {
+            if *unread > 0 {
+                out.push(format!("{:<16}{unread} line(s) of the record are not a payment's line and were not read", "record:"));
+            }
+            if !alone.is_empty() {
+                out.push(format!("{:<16}{} line(s) of this account in the record name no registration in the blocks looked at", "record:", alone.len()));
+            }
+        }
+        Ok(out)
+    }
+}
+
+impl Session {
+    /// The account's x402 registrations at the installed policy since
+    /// `from_block` (default: the last `RECLAIM_WINDOW` blocks), each with
+    /// its state. With `record`, each joined with its line there.
+    pub async fn x402_payments(&self, from_block: Option<u64>, record: Option<&Path>) -> Result<Payments> {
+        // a record that cannot be read is said before the chain is asked
+        let mut lines = match record {
+            Some(path) => {
+                let text = std::fs::read_to_string(path).with_context(|| format!("the record {} cannot be read", path.display()))?;
+                Some(record_lines(&text, self.account, self.dep.chain_id))
+            }
+            None => None,
+        };
+        let policy = self.installed_policy().await?;
+        // one block gives both the last block looked at and the time expiry is judged by
+        let head = self.provider.get_block_by_number(alloy::eips::BlockNumberOrTag::Latest).await?.context("no latest block")?.header;
+        let (latest, chain_time) = (head.number, head.timestamp);
+        let start = from_block.unwrap_or(latest.saturating_sub(RECLAIM_WINDOW));
+        let account = B256::left_padding_from(self.account.as_slice());
+        let narrowed = |chunk: Option<u64>| {
+            if let Some(chunk) = chunk {
+                eprintln!("payments:       this node answers eth_getLogs for at most {chunk} blocks a request; read in ranges of {chunk}");
+            }
+        };
+
+        // 1. the policy's two events of this account: registrations and reclaims
+        let base = Filter::new()
+            .address(policy)
+            .event_signature(vec![X402Events::X402Authorized::SIGNATURE_HASH, X402Events::X402Reclaimed::SIGNATURE_HASH])
+            .topic1(account);
+        let (logs, chunk) = scan_in_chunks(start, latest, |lo, hi| {
+            let filter = base.clone().from_block(lo).to_block(hi);
+            async move { Ok(self.provider.get_logs(&filter).await?) }
+        })
+        .await?;
+        narrowed(chunk);
+        let mut domains = self.token_domains.clone();
+        let (mut regs, mut reclaims) = (Vec::new(), Vec::new());
+        for log in &logs {
+            // the node's answer is held to the question asked: this policy, this account
+            if log.address() != policy || log.topics().get(1) != Some(&account) {
+                continue;
+            }
+            let (Some(tx), Some(block), Some(index)) = (log.transaction_hash, log.block_number, log.log_index) else { continue };
+            if let Ok(ev) = X402Events::X402Authorized::decode_log(&log.inner) {
+                let auth = Authorization {
+                    token: ev.token,
+                    to: ev.to,
+                    value: ev.value,
+                    valid_after: ev.validAfter,
+                    valid_before: ev.validBefore,
+                    nonce: ev.nonce,
+                };
+                // a token of an earlier mandate is no longer in the config: its domain is the token's own answer
+                let domain = match domains.get(&auth.token) {
+                    Some(domain) => *domain,
+                    None => {
+                        let domain = IEip3009Token::new(auth.token, self.provider.clone())
+                            .DOMAIN_SEPARATOR()
+                            .call()
+                            .await
+                            .with_context(|| format!("the token {} of a registration in tx {tx} does not give its signing domain", auth.token))?;
+                        domains.insert(auth.token, domain);
+                        domain
+                    }
+                };
+                let digest =
+                    kernel::transfer_with_authorization_digest(domain, self.account, auth.to, auth.value, auth.valid_after, auth.valid_before, auth.nonce);
+                regs.push(Registered { auth, digest, at: (block, index), tx, permission: None });
+            } else if let Ok(ev) = X402Events::X402Reclaimed::decode_log(&log.inner) {
+                reclaims.push(Reclaimed { digest: ev.digest, at: (block, index), tx });
+            }
+        }
+        regs.sort_by_key(|r| r.at);
+        reclaims.sort_by_key(|r| r.at);
+        // the permission whose operation carried each registration, from its transaction's receipt
+        let mut receipts: HashMap<B256, TransactionReceipt> = HashMap::new();
+        for reg in &mut regs {
+            if let std::collections::hash_map::Entry::Vacant(slot) = receipts.entry(reg.tx) {
+                let receipt = self
+                    .provider
+                    .get_transaction_receipt(reg.tx)
+                    .await?
+                    .with_context(|| format!("the RPC has a registration's event and not the receipt of its transaction {}", reg.tx))?;
+                slot.insert(receipt);
+            }
+            reg.permission = receipts.get(&reg.tx).and_then(|receipt| carried_under(receipt, self.dep.entry_point, self.account, reg.at.1));
+        }
+
+        // 2. the tokens' own events for this account's nonces, from the first registration on,
+        //    and each token's answer for each nonce
+        let mut marks: HashMap<(Address, B256), Mark> = HashMap::new();
+        let mut used: HashMap<(Address, B256), bool> = HashMap::new();
+        if let Some(first) = regs.first() {
+            let mut tokens: Vec<Address> = regs.iter().map(|r| r.auth.token).collect();
+            tokens.sort();
+            tokens.dedup();
+            let base = Filter::new()
+                .address(tokens)
+                .event_signature(vec![Eip3009Events::AuthorizationUsed::SIGNATURE_HASH, Eip3009Events::AuthorizationCanceled::SIGNATURE_HASH])
+                .topic1(account);
+            let (mut logs, chunk) = scan_in_chunks(first.at.0, latest, |lo, hi| {
+                let filter = base.clone().from_block(lo).to_block(hi);
+                async move { Ok(self.provider.get_logs(&filter).await?) }
+            })
+            .await?;
+            narrowed(chunk);
+            logs.sort_by_key(|l| (l.block_number, l.log_index));
+            for log in &logs {
+                let Some(tx) = log.transaction_hash else { continue };
+                let (authorizer, nonce, mark) = if let Ok(ev) = Eip3009Events::AuthorizationUsed::decode_log(&log.inner) {
+                    (ev.authorizer, ev.nonce, Mark::Used(tx))
+                } else if let Ok(ev) = Eip3009Events::AuthorizationCanceled::decode_log(&log.inner) {
+                    (ev.authorizer, ev.nonce, Mark::Cancelled(tx))
+                } else {
+                    continue;
+                };
+                // a token marks a nonce once: its first event for it. Kept under the address that
+                // emitted it, so another contract's event is no token's word
+                if authorizer == self.account {
+                    marks.entry((log.address(), nonce)).or_insert(mark);
+                }
+            }
+            for reg in &regs {
+                let key = (reg.auth.token, reg.auth.nonce);
+                if let std::collections::hash_map::Entry::Vacant(slot) = used.entry(key) {
+                    slot.insert(IEip3009Token::new(key.0, self.provider.clone()).authorizationState(self.account, key.1).call().await?);
+                }
+            }
+        }
+
+        // 3. each registration's fate, and its block's time
+        let fates = fates(&regs, &reclaims, &used, &marks, chain_time);
+        let mut times: HashMap<u64, u64> = HashMap::new();
+        let mut rows = Vec::with_capacity(regs.len());
+        for (reg, fate) in regs.into_iter().zip(fates) {
+            let (block, _) = reg.at;
+            let time = match times.get(&block) {
+                Some(time) => *time,
+                None => {
+                    let time = self
+                        .provider
+                        .get_block_by_number(block.into())
+                        .await?
+                        .with_context(|| format!("the RPC does not serve block {block}"))?
+                        .header
+                        .timestamp;
+                    times.insert(block, time);
+                    time
+                }
+            };
+            let record = lines.as_mut().and_then(|(lines, _)| lines.remove(&(reg.auth.token, reg.auth.nonce)));
+            rows.push(Payment { auth: reg.auth, tx: reg.tx, block, time, permission: reg.permission, state: fate.state, state_tx: fate.tx, note: fate.note, record });
+        }
+        Ok(Payments {
+            rows,
+            policy,
+            blocks: (start, latest),
+            chain_time,
+            record: lines.map(|(alone, unread)| (unread, alone.into_values().collect())),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloy::primitives::{address, b256};
+
+    const TOKEN: Address = address!("0x00000000000000000000000000000000000000a1");
+    const OTHER_TOKEN: Address = address!("0x00000000000000000000000000000000000000a2");
+    const PAYEE: Address = address!("0x000000000000000000000000000000000000bEEF");
+    const ACCOUNT: Address = address!("0x00000000000000000000000000000000000000ac");
+    const ENTRY_POINT: Address = address!("0x0000000071727De22E5E9d8BAf0edAc6f37da032");
+    const NOW: u64 = 1_000;
+
+    fn h(n: u8) -> B256 {
+        B256::repeat_byte(n)
+    }
+
+    fn auth(token: Address, nonce: u8, valid_before: u64) -> Authorization {
+        Authorization { token, to: PAYEE, value: U256::from(250_000u64), valid_after: U256::ZERO, valid_before: U256::from(valid_before), nonce: h(nonce) }
+    }
+
+    /// A registration of `nonce` at `block` that a permission's operation carried, its digest
+    /// `digest` and its transaction the block's number.
+    fn reg(nonce: u8, digest: u8, block: u64, valid_before: u64) -> Registered {
+        Registered {
+            auth: auth(TOKEN, nonce, valid_before),
+            digest: h(digest),
+            at: (block, 0),
+            tx: B256::with_last_byte(u8::try_from(block).unwrap()),
+            permission: Some(PermissionId::from([0x74, 0x65, 0x73, 0x31])),
+        }
+    }
+
+    /// The same event, carried by no permission's operation.
+    fn unowned(nonce: u8, digest: u8, block: u64, valid_before: u64) -> Registered {
+        Registered { permission: None, ..reg(nonce, digest, block, valid_before) }
+    }
+
+    fn back(digest: u8, block: u64) -> Reclaimed {
+        Reclaimed { digest: h(digest), at: (block, 0), tx: B256::with_last_byte(u8::try_from(block).unwrap()) }
+    }
+
+    fn says(pairs: &[(u8, bool)]) -> HashMap<(Address, B256), bool> {
+        pairs.iter().map(|(nonce, used)| ((TOKEN, h(*nonce)), *used)).collect()
+    }
+
+    fn fate(state: State, tx: Option<B256>) -> Fate {
+        Fate { state, tx, note: None }
+    }
+
+    #[test]
+    fn a_state_is_the_tokens_word_with_the_transaction_its_event_names() {
+        let (paid, cancel) = (b256!("0x00000000000000000000000000000000000000000000000000000000000000f1"), h(0xf2));
+        let regs = [reg(1, 11, 10, NOW + 60), reg(2, 12, 11, NOW + 60), reg(3, 13, 12, NOW + 60), reg(4, 14, 13, NOW + 1), reg(5, 15, 14, NOW), reg(6, 16, 15, NOW - 1)];
+        let used = says(&[(1, true), (2, true), (3, true), (4, false), (5, false), (6, false)]);
+        let marks: HashMap<_, _> = [((TOKEN, h(1)), Mark::Used(paid)), ((TOKEN, h(2)), Mark::Cancelled(cancel)), ((TOKEN, h(4)), Mark::Used(paid))].into();
+        let got = fates(&regs, &[], &used, &marks, NOW);
+        // used, the token's event names the transaction; cancelled, the same, and it is not a payment
+        assert_eq!(got[0], fate(State::Settled, Some(paid)));
+        assert_eq!(got[1], fate(State::Cancelled, Some(cancel)));
+        // used, and the token emitted nothing: settled, no transaction, and the reader is told
+        assert_eq!(got[2].state, State::Settled);
+        assert_eq!(got[2].tx, None);
+        assert!(got[2].note.as_deref().unwrap().starts_with("the token named no transaction for it"), "{:?}", got[2].note);
+        // an event without the token's own word moves nothing: the state is the token's answer
+        assert_eq!(got[3], fate(State::Booked, None));
+        // the end is the policy's: live while the chain's time is before `validBefore`, expired at it
+        assert_eq!(got[4], fate(State::Expired, None));
+        assert_eq!(got[5], fate(State::Expired, None));
+        // a token that was not asked is not taken for one that said yes
+        assert_eq!(fates(&[reg(7, 17, 10, NOW + 60)], &[], &HashMap::new(), &marks, NOW), [fate(State::Booked, None)]);
+        // another token's event for the same nonce is not this token's
+        let elsewhere: HashMap<_, _> = [((OTHER_TOKEN, h(3)), Mark::Used(paid))].into();
+        assert_eq!(fates(&[reg(3, 13, 12, NOW + 60)], &[], &used, &elsewhere, NOW)[0].tx, None);
+    }
+
+    #[test]
+    fn an_event_no_permissions_operation_carried_booked_nothing_and_no_reclaim_is_its_own() {
+        // not used: nothing booked for it, whether its time runs or is over
+        let got = fates(&[unowned(1, 11, 10, NOW + 60), unowned(2, 12, 11, NOW - 1)], &[], &says(&[(1, false), (2, false)]), &HashMap::new(), NOW);
+        assert_eq!(got, [fate(State::NotBooked, None), fate(State::NotBooked, None)]);
+        // used at the token: that is the token's word, whoever signed for it
+        let marks: HashMap<_, _> = [((TOKEN, h(1)), Mark::Used(h(0xf1)))].into();
+        assert_eq!(fates(&[unowned(1, 11, 10, NOW + 60)], &[], &says(&[(1, true)]), &marks, NOW), [fate(State::Settled, Some(h(0xf1)))]);
+        // a reclaim returns what was booked: the same terms in such an event, after the
+        // registration and before its reclaim, do not take the reclaim from it
+        let got = fates(&[reg(1, 11, 10, NOW - 500), unowned(1, 11, 15, NOW - 500)], &[back(11, 20)], &says(&[(1, false)]), &HashMap::new(), NOW);
+        assert_eq!(got, [fate(State::Reclaimed, Some(B256::with_last_byte(20))), fate(State::NotBooked, None)]);
+        // and alone it has none: the reclaim is of a registration before the blocks looked at
+        assert_eq!(fates(&[unowned(1, 11, 15, NOW - 500)], &[back(11, 20)], &says(&[(1, false)]), &HashMap::new(), NOW), [fate(State::NotBooked, None)]);
+    }
+
+    #[test]
+    fn a_reclaim_is_of_the_registration_before_it_and_the_same_terms_again_are_another() {
+        // registered, reclaimed, registered again with the same terms, and then used
+        let regs = [reg(1, 11, 10, NOW - 500), reg(1, 11, 30, NOW - 500)];
+        let used = says(&[(1, true)]);
+        let marks: HashMap<_, _> = [((TOKEN, h(1)), Mark::Used(h(0xf1)))].into();
+        let got = fates(&regs, &[back(11, 20)], &used, &marks, NOW);
+        assert_eq!(got, [fate(State::Reclaimed, Some(B256::with_last_byte(20))), fate(State::Settled, Some(h(0xf1)))]);
+        // reclaimed twice, each registration its own reclaim
+        let got = fates(&regs, &[back(11, 20), back(11, 40)], &says(&[(1, false)]), &HashMap::new(), NOW);
+        assert_eq!(got, [fate(State::Reclaimed, Some(B256::with_last_byte(20))), fate(State::Reclaimed, Some(B256::with_last_byte(40)))]);
+        // a reclaim of a registration before the blocks looked at is nobody's here, and neither is
+        // a second reclaim of one registration or a reclaim of another digest
+        let got = fates(&regs, &[back(11, 5), back(12, 15), back(11, 20), back(11, 25)], &says(&[(1, false)]), &HashMap::new(), NOW);
+        assert_eq!(got, [fate(State::Reclaimed, Some(B256::with_last_byte(20))), fate(State::Expired, None)]);
+        // in one block the log's index orders them: a reclaim after the registration in the block is its own
+        let mut same_block = [reg(1, 11, 10, NOW - 500), reg(2, 12, 10, NOW - 500)];
+        same_block[1].at = (10, 5);
+        let reclaims = [Reclaimed { digest: h(12), at: (10, 3), tx: h(0xe1) }, Reclaimed { digest: h(11), at: (10, 4), tx: h(0xe2) }];
+        let got = fates(&same_block, &reclaims, &says(&[(1, false), (2, false)]), &HashMap::new(), NOW);
+        assert_eq!(got, [fate(State::Reclaimed, Some(h(0xe2))), fate(State::Expired, None)], "a reclaim before its registration in the block is not of it");
+        // a reclaimed registration is reclaimed whatever the token says of its nonce since
+        assert_eq!(fates(&regs[..1], &[back(11, 20)], &used, &marks, NOW), [fate(State::Reclaimed, Some(B256::with_last_byte(20)))]);
+    }
+
+    #[test]
+    fn registrations_that_share_a_nonce_are_said_to() {
+        // one nonce under two sets of terms: the token uses it once, for one of them
+        let regs = [reg(1, 11, 10, NOW + 60), reg(1, 12, 11, NOW + 90), reg(2, 13, 12, NOW + 60)];
+        let used = says(&[(1, true), (2, true)]);
+        let marks: HashMap<_, _> = [((TOKEN, h(1)), Mark::Used(h(0xf1))), ((TOKEN, h(2)), Mark::Used(h(0xf2)))].into();
+        let got = fates(&regs, &[], &used, &marks, NOW);
+        for shared in &got[..2] {
+            assert_eq!((shared.state, shared.tx), (State::Settled, Some(h(0xf1))));
+            assert!(shared.note.as_deref().unwrap().starts_with("2 registrations in the blocks looked at share this nonce"), "{:?}", shared.note);
+        }
+        assert_eq!(got[2], fate(State::Settled, Some(h(0xf2))), "a nonce of its own carries no such note");
+        // with no event both notes are said, the transaction's first
+        let got = fates(&regs[..2], &[], &used, &HashMap::new(), NOW);
+        let note = got[0].note.as_deref().unwrap();
+        assert!(note.starts_with("the token named no transaction") && note.contains("; 2 registrations in the blocks looked at share this nonce"), "{note}");
+        // one of the two reclaimed before the other was registered: the nonce is the other's alone
+        let got = fates(&regs[..2], &[Reclaimed { digest: h(11), at: (10, 9), tx: h(0xe1) }], &used, &marks, NOW);
+        assert_eq!(got, [fate(State::Reclaimed, Some(h(0xe1))), fate(State::Settled, Some(h(0xf1)))]);
+        // while nothing is used there is nothing to attribute
+        assert_eq!(fates(&regs[..2], &[], &says(&[(1, false)]), &HashMap::new(), NOW), [fate(State::Booked, None), fate(State::Booked, None)]);
+    }
+
+    fn payment(token: Address, value: U256, state: State) -> Payment {
+        Payment {
+            auth: Authorization { value, ..auth(token, 1, NOW + 60) },
+            tx: h(0xaa),
+            block: 7,
+            time: 990,
+            permission: Some(PermissionId::from([0x61, 0x67, 0x6e, 0x74])),
+            state,
+            state_tx: None,
+            note: None,
+            record: None,
+        }
+    }
+
+    #[test]
+    fn the_sums_are_by_token_and_state_and_one_that_does_not_fit_is_refused() {
+        let rows = [
+            payment(TOKEN, U256::from(5u64), State::Settled),
+            payment(TOKEN, U256::from(7u64), State::Settled),
+            payment(TOKEN, U256::from(11u64), State::Booked),
+            payment(OTHER_TOKEN, U256::from(13u64), State::Settled),
+        ];
+        let got = sums(&rows).unwrap();
+        assert_eq!(got.len(), 3);
+        assert_eq!(got[&(TOKEN, State::Settled)], (2, U256::from(12u64)));
+        assert_eq!(got[&(TOKEN, State::Booked)], (1, U256::from(11u64)));
+        assert_eq!(got[&(OTHER_TOKEN, State::Settled)], (1, U256::from(13u64)));
+        assert!(sums(&[]).unwrap().is_empty());
+        // the largest amount there is, once: a sum; with one unit more: refused, not wrapped to 0
+        assert_eq!(sums(&[payment(TOKEN, U256::MAX, State::Settled)]).unwrap()[&(TOKEN, State::Settled)], (1, U256::MAX));
+        let over = [payment(TOKEN, U256::MAX, State::Expired), payment(TOKEN, U256::from(1u64), State::Expired)];
+        let refused = format!("{:#}", sums(&over).unwrap_err());
+        assert!(refused.contains("the expired amounts of") && refused.contains("do not sum within 256 bits"), "{refused}");
+        // each state is summed apart: the same two amounts in two states are two sums
+        let apart = [payment(TOKEN, U256::MAX, State::Expired), payment(TOKEN, U256::from(1u64), State::Booked)];
+        assert_eq!(sums(&apart).unwrap().len(), 2);
+        // and the whole answer goes with it: no list in JSON and no summary where a sum is refused
+        let all = |rows| Payments { rows, policy: PAYEE, blocks: (0, 9), chain_time: NOW, record: None };
+        assert!(all(over.into()).json(ACCOUNT, 1).is_err());
+        let over = vec![payment(TOKEN, U256::MAX, State::Expired), payment(TOKEN, U256::from(1u64), State::Expired)];
+        assert!(all(over).summary(ACCOUNT, true).is_err());
+    }
+
+    /// The fields of one CSV line, read back as RFC 4180 has it: a quoted
+    /// field runs to its closing quote, a doubled quote inside is one.
+    fn csv_fields(text: &str) -> Vec<Vec<String>> {
+        let (mut rows, mut row, mut field, mut quoted) = (Vec::new(), Vec::new(), String::new(), false);
+        let mut chars = text.chars().peekable();
+        while let Some(c) = chars.next() {
+            match (c, quoted) {
+                ('"', true) if chars.peek() == Some(&'"') => {
+                    chars.next();
+                    field.push('"');
+                }
+                ('"', _) => quoted = !quoted,
+                (',', false) => row.push(std::mem::take(&mut field)),
+                ('\n', false) => {
+                    row.push(std::mem::take(&mut field));
+                    rows.push(std::mem::take(&mut row));
+                }
+                (c, _) => field.push(c),
+            }
+        }
+        rows
+    }
+
+    #[test]
+    fn a_value_with_a_comma_a_quote_and_a_line_break_comes_back_as_one_csv_field() {
+        let url = "https://seller.example/a,b?q=\"x\"\r\nsettled,0x00,=1+1";
+        let mut with_record = payment(TOKEN, U256::from(250_000u64), State::Settled);
+        with_record.record = Some(json!({"url": url, "paymentId": "pay_0123456789abcdef0123456789abcdef", "receipt": {"check": "another key"}}));
+        with_record.note = Some("a note, with a comma".into());
+        let plain = payment(OTHER_TOKEN, U256::from(1u64), State::NotBooked);
+        let found = Payments { rows: vec![with_record, plain], policy: PAYEE, blocks: (0, 9), chain_time: NOW, record: None };
+        let text = found.csv();
+        let rows = csv_fields(&text);
+        let header: Vec<&str> = CSV_HEADER.split(',').collect();
+        assert_eq!(rows.len(), 3, "a header and a row for each registration, whatever a value holds:\n{text}");
+        assert_eq!(rows[0], header);
+        for row in &rows {
+            assert_eq!(row.len(), header.len(), "{row:?}");
+        }
+        let at = |name: &str| header.iter().position(|h| *h == name).unwrap();
+        assert_eq!(rows[1][at("url")], url, "the URL as it was, in its one field");
+        assert_eq!(rows[1][at("state")], "settled");
+        assert_eq!(rows[1][at("amount")], "250000");
+        assert_eq!(rows[1][at("permission")], "0x61676e74");
+        assert_eq!(rows[1][at("paymentId")], "pay_0123456789abcdef0123456789abcdef");
+        assert_eq!(rows[1][at("receipt")], "another key");
+        assert_eq!(rows[1][at("note")], "a note, with a comma");
+        assert_eq!(rows[1][at("registeredBlock")], "7");
+        assert_eq!(rows[2][at("state")], "not booked");
+        assert_eq!((rows[2][at("url")].as_str(), rows[2][at("stateTx")].as_str()), ("", ""), "what is not known is an empty field");
+        // a value a spreadsheet would compute is text: an apostrophe in front, the value after it whole
+        for formula in ["=HYPERLINK(\"http://x\",\"y\")", "+1", "-1", "@SUM(A1)", "\tx", "\rx"] {
+            let field = csv_field(formula);
+            let back = &csv_fields(&format!("{field}\n"))[0][0];
+            assert_eq!(back, &format!("'{formula}"), "{field}");
+        }
+        // an address, a hash and a number are written as they are
+        for plain in ["0x00000000000000000000000000000000000000a1", "250000", "settled", ""] {
+            assert_eq!(csv_field(plain), plain);
+        }
+    }
+
+    #[test]
+    fn a_line_keeps_the_records_text_inside_quotes() {
+        let mut p = payment(TOKEN, U256::from(250_000u64), State::Settled);
+        p.state_tx = Some(h(0xf1));
+        p.record = Some(json!({"url": "https://seller.example/x\nreclaimed:      9 of nothing\u{1b}[2J"}));
+        let line = p.line();
+        assert!(!line.contains('\n') && !line.contains('\u{1b}'), "{line:?}");
+        assert!(line.contains(r#"; asked at "https://seller.example/x\nreclaimed:      9 of nothing\u{1b}[2J""#), "{line}");
+        assert!(line.starts_with("settled:        250000 of 0x00000000000000000000000000000000000000A1 to 0x000000000000000000000000000000000000bEEF, nonce 0x0101"), "{line}");
+        assert!(line.contains(", permission 0x61676e74; registered in tx 0xaaaa") && line.contains("(block 7, at 990), valid before 1060; used at the token in tx 0xf1f1"), "{line}");
+        // every state says what it is, and none of them says another's words
+        let said = |state| payment(TOKEN, U256::from(1u64), state).line();
+        assert!(said(State::Settled).ends_with("; used at the token"));
+        assert!(said(State::Cancelled).ends_with("; cancelled at the token: nobody was paid, and the charge stays"));
+        assert!(said(State::Reclaimed).ends_with("; reclaimed"));
+        assert!(said(State::Booked).starts_with("booked:         ") && said(State::Booked).ends_with("; not used: it may settle until the chain's time passes its end"));
+        assert!(said(State::Expired).starts_with("expired:        ") && said(State::Expired).contains("`x402 reclaim` returns what the mandate holds of it"));
+        assert!(said(State::NotBooked).starts_with("not booked:     ") && said(State::NotBooked).ends_with("the mandate booked nothing for it"));
+        let mut unowned = payment(TOKEN, U256::from(1u64), State::NotBooked);
+        unowned.permission = None;
+        assert!(unowned.line().contains(", no permission; registered in tx "), "{}", unowned.line());
+        assert_eq!(unowned.json()["permission"], Value::Null);
+        // the JSON row holds every field, the unknown ones as null
+        let row = p.json();
+        for field in ["state", "token", "payee", "amount", "nonce", "validAfter", "validBefore", "permission", "registration", "stateTx", "note", "record"] {
+            assert!(row.get(field).is_some(), "{field} is missing from {row}");
+        }
+        assert_eq!((row["amount"].as_str(), row["registration"]["block"].as_u64(), &row["note"]), (Some("250000"), Some(7), &Value::Null));
+    }
+
+    #[test]
+    fn a_records_line_is_joined_by_its_account_chain_token_and_nonce() {
+        let line = |account: Address, chain: u64, token: Address, nonce: u8, url: &str| {
+            json!({"account": account.to_string(), "chainId": chain, "token": token.to_string(), "nonce": h(nonce).to_string(), "url": url}).to_string()
+        };
+        let text = [
+            line(ACCOUNT, 31337, TOKEN, 1, "first"),
+            String::new(),
+            line(PAYEE, 31337, TOKEN, 2, "another account's"),
+            line(ACCOUNT, 1, TOKEN, 3, "another chain's"),
+            "not json".to_string(),
+            "   ".to_string(),
+            json!({"account": ACCOUNT.to_string(), "chainId": 31337, "token": TOKEN.to_string()}).to_string(),
+            json!({"account": ACCOUNT.to_string(), "chainId": "31337", "token": TOKEN.to_string(), "nonce": h(4).to_string()}).to_string(),
+            json!([1, 2]).to_string(),
+            line(ACCOUNT, 31337, OTHER_TOKEN, 1, "the same nonce at another token"),
+            line(ACCOUNT, 31337, TOKEN, 1, "the later line of the same payment"),
+            // the account written without its checksum is the same account
+            line(ACCOUNT, 31337, TOKEN, 5, "lower case").replace(&ACCOUNT.to_string(), &ACCOUNT.to_string().to_lowercase()),
+        ]
+        .join("\n");
+        let (lines, unread) = record_lines(&text, ACCOUNT, 31337);
+        assert_eq!(unread, 4, "not JSON, no nonce, a chain id that is no number, no object");
+        assert_eq!(lines.len(), 3);
+        assert_eq!(lines[&(TOKEN, h(1))]["url"], "the later line of the same payment");
+        assert_eq!(lines[&(OTHER_TOKEN, h(1))]["url"], "the same nonce at another token");
+        assert_eq!(lines[&(TOKEN, h(5))]["url"], "lower case");
+        assert_eq!(record_lines("", ACCOUNT, 31337), (BTreeMap::new(), 0));
+        // what was not joined is said after the list, and nothing is said of a record that was all joined
+        let found = |record| Payments { rows: vec![], policy: PAYEE, blocks: (3, 9), chain_time: NOW, record };
+        let said = found(Some((4, lines.into_values().collect()))).summary(ACCOUNT, true).unwrap().join("\n");
+        assert!(said.contains("record:         4 line(s) of the record are not a payment's line and were not read"), "{said}");
+        assert!(said.contains("record:         3 line(s) of this account in the record name no registration in the blocks looked at"), "{said}");
+        assert!(said.contains(&format!("0 x402 registration(s) of {ACCOUNT} at the policy {PAYEE}, looking at blocks 3 to 9")), "{said}");
+        assert!(!said.contains("--from-block"), "{said}");
+        let said = found(Some((0, vec![]))).summary(ACCOUNT, false).unwrap().join("\n");
+        assert!(!said.contains("record:") && said.contains("(the last 50000; an older registration needs --from-block)"), "{said}");
+        assert_eq!(found(None).json(ACCOUNT, 31337).unwrap()["record"], Value::Null);
+        assert_eq!(found(Some((2, vec![json!({"url": "x"})]))).json(ACCOUNT, 31337).unwrap()["record"], json!({"linesNotRead": 2, "noRegistration": [{"url": "x"}]}));
+    }
+
+    /// A transaction's receipt with these logs, each an address and what it emitted, in order.
+    fn receipt(logs: &[(Address, alloy::primitives::LogData)]) -> TransactionReceipt {
+        let logs: Vec<Value> = logs
+            .iter()
+            .enumerate()
+            .map(|(i, (address, data))| {
+                json!({"address": address, "topics": data.topics(), "data": data.data, "blockNumber": "0x7", "blockHash": h(0xb1),
+                       "transactionHash": h(0xaa), "transactionIndex": "0x0", "logIndex": format!("0x{i:x}"), "removed": false})
+            })
+            .collect();
+        serde_json::from_value(json!({
+            "transactionHash": h(0xaa), "transactionIndex": "0x0", "blockHash": h(0xb1), "blockNumber": "0x7", "from": PAYEE, "to": ENTRY_POINT,
+            "cumulativeGasUsed": "0x1", "gasUsed": "0x1", "effectiveGasPrice": "0x1", "contractAddress": null, "status": "0x1", "type": "0x2",
+            "logsBloom": format!("0x{}", "00".repeat(256)), "logs": logs,
+        }))
+        .unwrap()
+    }
+
+    /// The EntryPoint's event for an operation of `sender` whose nonce starts with these bytes.
+    fn operation(sender: Address, nonce_start: &[u8]) -> alloy::primitives::LogData {
+        let mut nonce = [0u8; 32];
+        nonce[..nonce_start.len()].copy_from_slice(nonce_start);
+        nonce[31] = 9;
+        IEntryPoint::UserOperationEvent {
+            userOpHash: h(0x0f),
+            sender,
+            paymaster: Address::ZERO,
+            nonce: U256::from_be_bytes(nonce),
+            success: true,
+            actualGasCost: U256::from(1u64),
+            actualGasUsed: U256::from(1u64),
+        }
+        .encode_log_data()
+    }
+
+    #[test]
+    fn the_permission_is_that_of_the_operation_that_carried_the_event() {
+        let registered = X402Events::X402Authorized {
+            account: ACCOUNT,
+            token: TOKEN,
+            to: PAYEE,
+            value: U256::from(1u64),
+            validAfter: U256::ZERO,
+            validBefore: U256::from(9u64),
+            nonce: h(1),
+        }
+        .encode_log_data();
+        let agent = PermissionId::from([0x61, 0x67, 0x6e, 0x74]);
+        let second = PermissionId::from([0x32, 0x6e, 0x64, 0x21]);
+        let of = |id: PermissionId| [&[0u8, 2][..], id.as_slice()].concat();
+        let policy = PAYEE;
+        let under = |logs: &[(Address, alloy::primitives::LogData)], index: u64| carried_under(&receipt(logs), ENTRY_POINT, ACCOUNT, index);
+
+        // the operation's event comes after the operation's logs: the first after the registration is its own
+        let one = [(policy, registered.clone()), (ENTRY_POINT, operation(ACCOUNT, &of(agent)))];
+        assert_eq!(under(&one, 0), Some(agent));
+        // the same key read with a mode byte and a parallel nonce key set: still that permission
+        let mut enabled = of(agent);
+        enabled[0] = 1;
+        enabled.resize(24, 0);
+        enabled[23] = 7;
+        assert_eq!(under(&[(policy, registered.clone()), (ENTRY_POINT, operation(ACCOUNT, &enabled))], 0), Some(agent));
+        // two operations in one transaction, two permissions: each registration under its own
+        let two = [
+            (policy, registered.clone()),
+            (ENTRY_POINT, operation(ACCOUNT, &of(agent))),
+            (policy, registered.clone()),
+            (ENTRY_POINT, operation(ACCOUNT, &of(second))),
+        ];
+        assert_eq!((under(&two, 0), under(&two, 2)), (Some(agent), Some(second)));
+        // an operation of a plain validator (the owner's): no permission carried it
+        let validator = [&[0u8, 1][..], PAYEE.as_slice()].concat();
+        assert_eq!(under(&[(policy, registered.clone()), (ENTRY_POINT, operation(ACCOUNT, &validator))], 0), None);
+        // the root's nonce key is all zero
+        assert_eq!(under(&[(policy, registered.clone()), (ENTRY_POINT, operation(ACCOUNT, &[0, 0]))], 0), None);
+        // no operation's event after it (a call that came through no operation), or only one before it
+        assert_eq!(under(&[(policy, registered.clone())], 0), None);
+        assert_eq!(under(&[(ENTRY_POINT, operation(ACCOUNT, &of(agent))), (policy, registered.clone())], 1), None);
+        // the operation that carried it is another sender's: not this account's permission
+        assert_eq!(under(&[(policy, registered.clone()), (ENTRY_POINT, operation(PAYEE, &of(agent)))], 0), None);
+        // and another sender's operation between is the one that carried it: this account's later one is not
+        let between = [(policy, registered.clone()), (ENTRY_POINT, operation(PAYEE, &of(agent))), (ENTRY_POINT, operation(ACCOUNT, &of(agent)))];
+        assert_eq!(under(&between, 0), None);
+        // a log of the event's form from another contract is not the EntryPoint's: passed over
+        let copied = [(policy, registered.clone()), (TOKEN, operation(ACCOUNT, &of(second))), (ENTRY_POINT, operation(ACCOUNT, &of(agent)))];
+        assert_eq!(under(&copied, 0), Some(agent));
+        assert_eq!(under(&[(policy, registered), (TOKEN, operation(ACCOUNT, &of(agent)))], 0), None);
+    }
+}

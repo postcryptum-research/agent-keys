@@ -6,7 +6,7 @@ the server names a price, the client signs a USDC
 here is the agent's Kernel account, so the signature is checked with
 ERC-1271 — and `AgentPolicy` vouches only for payments the agent registered
 first, inside the mandate's USDC budget. How and why:
-[`docs/ERC1271.md`](../../docs/ERC1271.md#x402--registered-authorizations-implemented-agentpolicy-v6).
+[`docs/ERC1271.md`](../../docs/ERC1271.md#x402--registered-authorizations-implemented-since-agentpolicy-v6).
 
 The server below is an ordinary x402 server (`@x402/express`, the public
 x402.org facilitator): nothing on its side knows about smart accounts.
@@ -69,6 +69,18 @@ at, so that `reclaimed 0` is not read as nothing being booked.
 It also names each registration it found and left, with the reason:
 `settled` (the token says it was paid), or `not expired` (its `valid before`
 beside the time of the chain's latest block, which the contract judges by).
+
+What the account paid, and what became of each payment, is read from the
+chain:
+
+```sh
+agent-signer x402 payments --agent agent.x402.base-sepolia.json --env-file ../../.env --from-block <the block x402 fetch printed>
+```
+
+One line for each registration, with its state (`settled`, `cancelled`,
+`reclaimed`, `booked`, `expired`, `not booked`), the transaction of that
+state, and the sums by token and state; `--json` or `--csv` for a program
+([`docs/ERC1271.md`](../../docs/ERC1271.md#x402--registered-authorizations-implemented-since-agentpolicy-v6)).
 
 ## Cost
 
