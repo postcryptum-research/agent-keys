@@ -16,6 +16,11 @@ enforced on chain, so whoever steers it can go no further.
 ![test networks: Base Sepolia, Sepolia, Arc, BNB testnet, Arbitrum Sepolia](https://img.shields.io/badge/test%20networks-Base%20Sepolia%20%C2%B7%20Sepolia%20%C2%B7%20Arc%20%C2%B7%20BNB%20testnet%20%C2%B7%20Arbitrum%20Sepolia-0052FF)
 [![external audit: not yet](https://img.shields.io/badge/external%20audit-not%20yet-red)](#status)
 
+**Standards:** [ERC-4337](docs/ARCHITECTURE.md) account · [ERC-7579](docs/CONTRACTS.md) modules ·
+[ERC-1271](docs/ERC1271.md) signatures (registered payments and orders only) ·
+[x402](docs/ERC1271.md#x402--registered-authorizations-implemented-since-agentpolicy-v6) `exact` payments ·
+[ERC-8004](docs/ERC8004.md) identity (local chain only so far) · [MCP](docs/MCP_SERVER.md) server
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/how-it-works-dark.svg">
   <img src="docs/img/how-it-works-light.svg" alt="A key in a file against a key inside a chip, how one action goes, the mandate, and what happens when a device is stolen">
