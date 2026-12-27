@@ -54,15 +54,48 @@ pub struct Read {
     /// What the read could not establish. Empty: the mandate shown is the
     /// whole of what the permission allows, every entry of it confirmed by
     /// the chain now, through code this build's deployments record.
-    pub not_established: Vec<String>,
+    pub not_established: Vec<(Kind, String)>,
 }
 
-/// A line's mark: `ok`, or `NOT` with the reason kept for the closing list.
-fn mark(missing: &mut Vec<String>, why: Option<String>) -> &'static str {
+/// Why a point is not established, as the JSON names it beside the sentence
+/// (#693): a script that holds a venue's terms to their hash itself can
+/// still require that nothing of another kind is open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// A venue's terms: the chain holds their hash.
+    OffChain,
+    /// The policy, the signer, a venue's decoder or a shape judge that is not
+    /// what this build's deployments record, with the code recorded, pinned
+    /// and on chain now.
+    UnknownCode,
+    /// An entry or a number of the install that the chain does not confirm
+    /// now, the agent's key among them.
+    NotConfirmed,
+    /// A flag on the permission or on its policy's entry.
+    Flag,
+    /// A permission that holds no policy.
+    NoPolicy,
+}
+
+impl Kind {
+    pub fn word(self) -> &'static str {
+        match self {
+            Kind::OffChain => "offChain",
+            Kind::UnknownCode => "unknownCode",
+            Kind::NotConfirmed => "notConfirmed",
+            Kind::Flag => "flag",
+            Kind::NoPolicy => "noPolicy",
+        }
+    }
+}
+
+/// A line's mark: `ok`, or `NOT` with the reason and its kind kept for the
+/// closing list.
+fn mark(missing: &mut Vec<(Kind, String)>, kind: Kind, why: Option<String>) -> &'static str {
     match why {
         None => "  ok ",
         Some(why) => {
-            missing.push(why);
+            missing.push((kind, why));
             " NOT "
         }
     }
@@ -230,7 +263,7 @@ pub async fn read(provider: &DynProvider, account: Address, id: PermissionId, fr
     };
     let id32 = B256::right_padding_from(id.as_slice());
     let mut out = String::new();
-    let mut missing: Vec<String> = Vec::new();
+    let mut missing: Vec<(Kind, String)> = Vec::new();
 
     // ---- the account's own code: nothing is asked of an account that is not Kernel's
     let code = provider.get_code_at(account).await?;
@@ -277,7 +310,7 @@ pub async fn read(provider: &DynProvider, account: Address, id: PermissionId, fr
              signatures), so the agent's key does not act that way under it, whatever the terms allow",
             pc.permissionFlag
         );
-        writeln!(out, "{}permission flag {}", mark(&mut missing, Some(why)), pc.permissionFlag)?;
+        writeln!(out, "{}permission flag {}", mark(&mut missing, Kind::Flag, Some(why)), pc.permissionFlag)?;
     }
     let policy = match pc.policyData.as_slice() {
         [] => None,
@@ -292,7 +325,7 @@ pub async fn read(provider: &DynProvider, account: Address, id: PermissionId, fr
     writeln!(
         out,
         "{}signer          {} code hash {signer_code}: {}",
-        mark(&mut missing, why),
+        mark(&mut missing, Kind::UnknownCode, why),
         pc.signer,
         recorded_text(chain_id, pc.signer)
     )?;
@@ -308,7 +341,7 @@ pub async fn read(provider: &DynProvider, account: Address, id: PermissionId, fr
     // Without a policy, or with one Kernel passes over (`ValidationManager`: a policy whose
     // flag says so is not asked), the install's terms are not what the account enforces: they
     // are not read, so that nothing below could be taken for a limit
-    let unenforced = |mut out: String, missing: Vec<String>| {
+    let unenforced = |mut out: String, missing: Vec<(Kind, String)>| {
         if let Some(key) = &on_key {
             let _ = writeln!(out, "      agent key       {}", key_text(key, "                      "));
         }
@@ -317,20 +350,18 @@ pub async fn read(provider: &DynProvider, account: Address, id: PermissionId, fr
     };
     let Some((policy, policy_flag)) = policy else {
         let why = "the permission has no policy: the agent's key signs any call of the account".to_string();
-        writeln!(out, "{}policy          NONE: the permission holds an agent key and no policy. That key signs any call of the account", mark(&mut missing, Some(why)))?;
+        writeln!(out, "{}policy          NONE: the permission holds an agent key and no policy. That key signs any call of the account", mark(&mut missing, Kind::NoPolicy, Some(why)))?;
         return Ok(unenforced(out, missing));
     };
     let policy_code = code_hash(provider, policy).await?;
     let why = policy_gap(&facts, policy, policy_code);
-    writeln!(out, "{}policy          {policy} code hash {policy_code}: {}", mark(&mut missing, why), recorded_text(chain_id, policy))?;
+    writeln!(out, "{}policy          {policy} code hash {policy_code}: {}", mark(&mut missing, Kind::UnknownCode, why), recorded_text(chain_id, policy))?;
     if policy_flag != [0, 0] {
         let why = format!(
             "the policy's entry carries the flag 0x{}: Kernel passes over the policy where the flag says so (0x0001 user operations, 0x0002 signatures)",
             hex::encode(policy_flag)
         );
-        writeln!(out, "{}policy flag     0x{}", mark(&mut missing, Some(why)), hex::encode(policy_flag))?;
-    }
-    if policy_flag != [0, 0] {
+        writeln!(out, "{}policy flag     0x{}", mark(&mut missing, Kind::Flag, Some(why)), hex::encode(policy_flag))?;
         return Ok(unenforced(out, missing));
     }
 
@@ -360,11 +391,11 @@ pub async fn read(provider: &DynProvider, account: Address, id: PermissionId, fr
     match (&on_key, &installed_key) {
         (Some(now), Some(then)) => {
             let why = (now != then).then(|| "the signer holds another key now than the install gave it".to_string());
-            writeln!(out, "{}agent key       {}", mark(&mut missing, why), key_text(now, "                      "))?;
+            writeln!(out, "{}agent key       {}", mark(&mut missing, Kind::NotConfirmed, why), key_text(now, "                      "))?;
         }
         (Some(now), None) => {
             let why = "the install's entry for the signer is not a P-256 key, so the key the signer holds is not held to it".to_string();
-            writeln!(out, "{}agent key       {}", mark(&mut missing, Some(why)), key_text(now, "                      "))?;
+            writeln!(out, "{}agent key       {}", mark(&mut missing, Kind::NotConfirmed, Some(why)), key_text(now, "                      "))?;
         }
         // said at the signer's line: nothing is asked of a module this build does not know
         (None, _) => writeln!(out, "      agent key       not read: the signer module is not this build's")?,
@@ -378,7 +409,7 @@ pub async fn read(provider: &DynProvider, account: Address, id: PermissionId, fr
     writeln!(out, "      installation    {epoch} of this id on this policy")?;
     let mut number = |label: &str, text: String, chain: U256, install: U256| {
         let why = (chain != install).then(|| format!("{label}: the install says {install} and the chain holds {chain} now"));
-        writeln!(out, "{}{label:<16}{text}", mark(&mut missing, why))
+        writeln!(out, "{}{label:<16}{text}", mark(&mut missing, Kind::NotConfirmed, why))
     };
     number("validAfter", format!("{} ({})", terms.valid_after, when(terms.valid_after)), after, U256::from(terms.valid_after))?;
     number("validUntil", format!("{} ({})", terms.valid_until, when(terms.valid_until)), until, U256::from(terms.valid_until))?;
@@ -394,6 +425,8 @@ pub async fn read(provider: &DynProvider, account: Address, id: PermissionId, fr
     let mut judges = Vec::new();
     for entry in reader.entries(id, policy, &terms).await? {
         let mut why = (entry.held == Some(false)).then(|| format!("{} {}: in the install, and the chain does not confirm it now", entry.label, entry.what));
+        // an entry the chain does not confirm is said as that, whatever its module's code is
+        let kind = if why.is_some() { Kind::NotConfirmed } else { Kind::UnknownCode };
         let mut note = String::new();
         // what stays open after the line, whatever the line says
         let mut beyond = None;
@@ -426,8 +459,8 @@ pub async fn read(provider: &DynProvider, account: Address, id: PermissionId, fr
             }
             _ => {}
         }
-        writeln!(out, "{}{:<16}{}{note}", mark(&mut missing, why), entry.label, entry.what)?;
-        missing.extend(beyond);
+        writeln!(out, "{}{:<16}{}{note}", mark(&mut missing, kind, why), entry.label, entry.what)?;
+        missing.extend(beyond.map(|what| (Kind::OffChain, what)));
     }
     if let Some(carry) = terms.carry {
         writeln!(
@@ -484,7 +517,7 @@ fn when(time: u64) -> String {
 
 /// The closing lines: what was not established, or that nothing was left
 /// open, and in either case whom the mandate does not bind.
-fn finish(mut text: String, not_established: Vec<String>, mut json: Value) -> Read {
+fn finish(mut text: String, not_established: Vec<(Kind, String)>, mut json: Value) -> Read {
     if not_established.is_empty() {
         text.push_str(
             "Every entry above is in the permission's last install, the chain confirms it now, and the account, the policy and the \
@@ -492,7 +525,7 @@ fn finish(mut text: String, not_established: Vec<String>, mut json: Value) -> Re
         );
     } else {
         text.push_str(&format!("NOT ESTABLISHED ({}):\n", not_established.len()));
-        for why in &not_established {
+        for (_, why) in &not_established {
             text.push_str(&format!("  - {why}\n"));
         }
     }
@@ -501,7 +534,8 @@ fn finish(mut text: String, not_established: Vec<String>, mut json: Value) -> Re
          owner's own key and any other permission of the account are not bound by it.\n",
     );
     if let Value::Object(map) = &mut json {
-        map.insert("notEstablished".into(), json!(not_established));
+        let items: Vec<Value> = not_established.iter().map(|(kind, what)| json!({ "kind": kind.word(), "what": what })).collect();
+        map.insert("notEstablished".into(), json!(items));
     }
     Read { text, json, not_established }
 }

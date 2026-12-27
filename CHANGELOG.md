@@ -183,7 +183,9 @@ next release is prepared, from
   entry the chain does not confirm, a venue's terms, which are on chain as
   a hash alone. The exit code is 2 where anything is not established and 1
   for an error. `--json` gives the same, with the mandate in the form of a
-  config's `policy`. In `0.1.0-pre.5` a mandate is read from the chain by
+  config's `policy`, and each thing not established with its kind
+  (`offChain`, `unknownCode`, `notConfirmed`, `flag`, `noPolicy`; #693). In
+  `0.1.0-pre.5` a mandate is read from the chain by
   `permission show --installed` alone, which needs the agent's config.
 
 ## 0.1.0-pre.5, 2026-12-25

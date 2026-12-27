@@ -297,7 +297,7 @@ number), `modules` (the account's implementation, the policy, the signer,
 each venue with its decoder, its pinned `codeHash` and the `configHash` of
 its terms, each shape judge; `recordedAs` is the key in the build's
 deployments, or `null`), `agentPublicKey`, `guardian`, `paused`,
-`notEstablished`, and under `policy` the mandate in the form of this file's
+`notEstablished` (below), and under `policy` the mandate in the form of this file's
 [`policy`](#policy--the-mandate), amounts as decimal strings and addresses
 checksummed. Put into a config in place of its `policy`, it describes the
 mandate on chain: `permission show --installed --check` with that config
@@ -305,6 +305,21 @@ finds no difference
 `[V a_mandate_is_read_from_the_chain_with_no_config_and_goes_back_into_one]`.
 It has no `venues`, for the reason above; with the venues' entries from the
 owner added, the same check holds them to their hashes.
+
+Each item of `notEstablished` is the sentence the text gives (`what`) and
+its `kind`, so that a script need not read the sentence:
+
+| `kind` | What is open |
+|---|---|
+| `offChain` | a venue's terms, which the chain holds as a hash |
+| `unknownCode` | the policy, the signer, a venue's decoder or a shape judge is not what the build's deployments record: another address, a withdrawn module, other code than recorded, than pinned, or than on chain now |
+| `notConfirmed` | an entry or a number of the install that the chain does not confirm now, the agent's key among them |
+| `flag` | a flag on the permission or on its policy's entry |
+| `noPolicy` | the permission holds no policy |
+
+A script that has a venue's terms from the owner and holds them to the
+`configHash` itself can so require that every item is `offChain`. The exit
+code is 2 with any item, of any kind.
 
 What the command does not say: how much of a budget is spent (`permission
 spent`, with the config), whether the account holds what the mandate lets

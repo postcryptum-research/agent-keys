@@ -17246,6 +17246,11 @@ fn permission_read(chain: &Chain, rpc: &str, account: &str, id: &str, more: &[&s
     (out.status.code(), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
 }
 
+/// The kinds of a `permission read --json`'s `notEstablished`, in order (#693).
+fn kinds(found: &Value) -> Vec<&str> {
+    found["notEstablished"].as_array().unwrap().iter().map(|item| item["kind"].as_str().unwrap()).collect()
+}
+
 /// A JSON value with every letter in lower case: addresses compare whatever their checksum case.
 fn lower(v: &Value) -> Value {
     serde_json::from_str(&v.to_string().to_lowercase()).unwrap()
@@ -17530,6 +17535,9 @@ fn a_mandate_is_read_from_the_chain_with_no_config_and_goes_back_into_one() {
     assert_eq!(code, Some(2), "{text}{err}");
     assert!(text.contains(" NOT permission flag 0x0001") && text.contains("Kernel refuses the permission where the flag says so"), "{text}");
     assert!(text.contains("  ok allow") && text.contains("NOT ESTABLISHED (1):") && !text.contains(WHOLE), "{text}");
+    let found: Value = serde_json::from_str(&read("0x70666c67", &["--json"]).1).unwrap();
+    assert_eq!(kinds(&found), ["flag"], "{found}");
+    assert!(found["notEstablished"][0]["what"].as_str().unwrap().starts_with("the permission's flag is 0x0001"), "the sentence the text gives: {found}");
     // a signer module at an address no deployments file of the build names, with the signer's own
     // code: named unknown, and its key is not asked for, since such a module answers as it likes.
     // The policy is the build's and holds whoever signs to the terms, which are listed
@@ -17547,10 +17555,11 @@ fn a_mandate_is_read_from_the_chain_with_no_config_and_goes_back_into_one() {
     let (_, out, _) = read("0x7369676e", &["--json"]);
     let found: Value = serde_json::from_str(&out).unwrap();
     assert_eq!((&found["agentPublicKey"], &found["modules"]["signer"]["recordedAs"]), (&Value::Null, &Value::Null), "{out}");
-    for (id, flagged, line, why) in [
-        ("0x6e6f706f", None, " NOT policy          NONE: the permission holds an agent key and no policy", "the permission has no policy"),
-        ("0x736b6970", Some(0x01u8), " NOT policy flag     0x0001", "Kernel passes over the policy where the flag says so"),
-        ("0x736b7332", Some(0x02u8), " NOT policy flag     0x0002", "Kernel passes over the policy where the flag says so"),
+    assert_eq!(kinds(&found), ["unknownCode"], "{out}");
+    for (id, flagged, line, why, kind) in [
+        ("0x6e6f706f", None, " NOT policy          NONE: the permission holds an agent key and no policy", "the permission has no policy", "noPolicy"),
+        ("0x736b6970", Some(0x01u8), " NOT policy flag     0x0001", "Kernel passes over the policy where the flag says so", "flag"),
+        ("0x736b7332", Some(0x02u8), " NOT policy flag     0x0002", "Kernel passes over the policy where the flag says so", "flag"),
     ] {
         let mut policy_entry = entries[0].to_vec();
         policy_entry[1] = flagged.unwrap_or(0);
@@ -17563,7 +17572,7 @@ fn a_mandate_is_read_from_the_chain_with_no_config_and_goes_back_into_one() {
         assert!(text.to_lowercase().contains(&agent.x[2..]) && err.contains("read:           1 thing(s) not established"), "{id}: {text}{err}");
         let (code, out, _) = read(id, &["--json"]);
         let found: Value = serde_json::from_str(&out).unwrap();
-        assert_eq!((code, &found["policy"], found["notEstablished"].as_array().map(Vec::len)), (Some(2), &Value::Null, Some(1)), "{out}");
+        assert_eq!((code, &found["policy"], kinds(&found)), (Some(2), &Value::Null, vec![kind]), "{out}");
     }
 
     // ---- a node that answers otherwise than the install says: an allowed call it denies, and a
@@ -17594,6 +17603,8 @@ fn a_mandate_is_read_from_the_chain_with_no_config_and_goes_back_into_one() {
     assert!(text.contains(" NOT maxValuePerOp   1000 wei") && text.contains("maxValuePerOp: the install says 1000 and the chain holds 1001 now"), "{text}");
     assert!(text.contains(" NOT allow           ") && text.contains(": in the install, and the chain does not confirm it now"), "{text}");
     assert!(text.contains("NOT ESTABLISHED (2):") && !text.contains(WHOLE), "{text}");
+    let found: Value = serde_json::from_str(&permission_read(&chain, &lying, &account, "0x74657331", &["--json"]).1).unwrap();
+    assert_eq!(kinds(&found), ["notConfirmed", "notConfirmed"], "a number and an entry: {found}");
 
     // ---- a signer that holds another key than the install gave it. Code at an address does not
     // change on a real chain; here it is replaced, by code that answers every call with the key (1, 2)
@@ -17604,6 +17615,8 @@ fn a_mandate_is_read_from_the_chain_with_no_config_and_goes_back_into_one() {
     assert_eq!(code, Some(2), "{text}{err}");
     assert!(text.contains(" NOT agent key       ") && text.contains("the signer holds another key now than the install gave it"), "{text}");
     assert!(!text.to_lowercase().contains(&agent.x[2..]), "the key shown is the one the signer holds:\n{text}");
+    let found: Value = serde_json::from_str(&read("0x74657331", &["--json"]).1).unwrap();
+    assert_eq!(kinds(&found), ["notConfirmed"], "{found}");
     chain.rpc("anvil_setCode", json!([signer, signer_code]));
     assert_eq!(read("0x74657331", &[]).0, Some(0));
 
@@ -17635,7 +17648,7 @@ fn a_mandate_is_read_from_the_chain_with_no_config_and_goes_back_into_one() {
     assert!(err.contains("read:           1 thing(s) not established"), "{err}");
     let (code, out, _) = read("0x6f746872", &["--json"]);
     let found: Value = serde_json::from_str(&out).unwrap();
-    assert_eq!((code, &found["modules"]["policy"]["recordedAs"], found["notEstablished"].as_array().map(Vec::len)), (Some(2), &Value::Null, Some(1)), "{out}");
+    assert_eq!((code, &found["modules"]["policy"]["recordedAs"], kinds(&found)), (Some(2), &Value::Null, vec!["unknownCode"]), "{out}");
     // the policy of the build's deployments on the same account still reads whole
     assert_eq!(read("0x74657331", &[]).0, Some(0));
 }
@@ -17720,7 +17733,10 @@ fn a_trading_mandate_is_read_with_its_venue_named_and_its_terms_said_to_be_off_c
     assert_eq!(lower(&venue["decoder"]), json!(decoder.to_lowercase()));
     assert_eq!((venue["codeHash"].as_str(), &venue["recordedAs"]), (Some(decoder_hash.to_string().as_str()), &Value::Null));
     assert!(venue["configHash"].as_str().is_some_and(|h| h.len() == 66 && h != decoder_hash.to_string()), "{out}");
-    assert_eq!((found["modules"]["venues"].as_array().map(Vec::len), found["notEstablished"].as_array().map(Vec::len)), (Some(1), Some(2)));
+    assert_eq!(found["modules"]["venues"].as_array().map(Vec::len), Some(1));
+    // the decoder is no deployments file's on a local chain, and the venue's terms are a hash on any
+    assert_eq!(kinds(&found), ["unknownCode", "offChain"], "{found}");
+    assert!(found["notEstablished"][1]["what"].as_str().unwrap().starts_with("what the agent may do at the venue 0x"), "{found}");
     assert_eq!(found["policy"]["period"], json!(PERIOD));
     assert_eq!(found["policy"]["tokens"], json!([{"token": found["policy"]["tokens"][0]["token"], "maxPerOp": "200000000", "budget": "300000000", "total": "900000000", "payees": "none"}]));
     assert!(found["policy"].get("venues").is_none(), "a venue's terms are not on chain, and none is made up:\n{out}");
@@ -17814,6 +17830,8 @@ fn a_mandate_with_a_judge_a_guardian_and_a_pause_is_read_from_the_chain() {
     assert_eq!(code, Some(2), "{text}{err}");
     assert!(text.to_lowercase().contains(&format!(" not shape judge     {}", judge.to_lowercase())), "{text}");
     assert!(text.contains("now, and the mandate pins 0x") && text.contains(": the policy refuses its calls") && text.contains("NOT ESTABLISHED (1):"), "{text}");
+    let found: Value = serde_json::from_str(&read(&["--json"]).1).unwrap();
+    assert_eq!(kinds(&found), ["unknownCode"], "{found}");
     chain.rpc("anvil_setCode", json!([judge, code_before]));
     assert_eq!(read(&[]).0, Some(0));
 }
