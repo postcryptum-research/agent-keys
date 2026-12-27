@@ -70,6 +70,8 @@ made a mistake or decided something: that is "the review", "the owner" and the i
 
 - One topic. Say what it changes and why, what you ran and what it showed, what you did not check, and which
   commit of `master` it was built on.
+- CodeQL reads the Rust, the JavaScript, the Python and the workflows of every pull request (`codeql.yml`), and
+  says there what it finds.
 - The secret scan runs on every push and pull request. Run it before pushing:
   `gitleaks git . --redact --log-opts="--all" --exit-code 1`.
 - A maintainer reviews it. What changes rights on a real chain (installing or revoking a mandate, changing a
