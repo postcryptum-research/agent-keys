@@ -17,8 +17,10 @@ import {SafeProxyFactory} from "safe-smart-account/proxies/SafeProxyFactory.sol"
 import {MultiSend} from "safe-smart-account/libraries/MultiSend.sol";
 import {Vm} from "forge-std/Vm.sol";
 
-/// Faithfulness inside a Safe (#663, item A), proven with Kontrol and Halmos
-/// as `BudgetProof.t.sol` is: an accepted Safe transaction, executed through
+/// Faithfulness inside a Safe (#663, item A), proven with Halmos (under
+/// Kontrol's gas model the Safe's own gas check, GS010, stops every Safe
+/// transaction before its inner call; docs/FUZZING.md): an accepted Safe
+/// transaction, executed through
 /// the account as Kernel v3.3 executes it and through the Safe's own code
 /// (`lib/safe-smart-account`, a 1-of-1 Safe the account owns), delivers to
 /// the payee exactly what the policy booked, or fails as a whole and delivers
