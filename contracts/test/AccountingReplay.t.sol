@@ -6,7 +6,6 @@ import {Test, Vm} from "forge-std/Test.sol";
 import {AgentPolicy} from "../src/AgentPolicy.sol";
 import {IAgentPolicy} from "../src/policy/IAgentPolicy.sol";
 import {Pending} from "../src/policy/PolicyStorage.sol";
-import {SafeNonceAssert} from "../src/SafeNonceAssert.sol";
 import {deployPolicy} from "./PolicyParts.sol";
 
 import {Kernel} from "kernel/src/Kernel.sol";
@@ -14,6 +13,7 @@ import {PackedUserOperation} from "kernel/src/interfaces/PackedUserOperation.sol
 import {Execution} from "kernel/src/types/Structs.sol";
 import {ExecMode} from "kernel/src/types/Types.sol";
 import {ExecLib} from "kernel/src/utils/ExecLib.sol";
+import {deployed} from "./Deployed.sol";
 
 /// Stands where the Kernel account and the EntryPoint stand for the policy.
 /// As Kernel, it is the caller of `onInstall`, `onUninstall`,
@@ -181,7 +181,7 @@ contract AccountingReplayTest is Test {
     }
 
     function setUp() public {
-        policy = deployPolicy(address(new SafeNonceAssert()));
+        policy = deployPolicy(deployed("SafeNonceAssert"));
         account = new ReplayAccount();
         typeHash = policy.TRANSFER_WITH_AUTHORIZATION_TYPEHASH();
         bytes32 hold = keccak256(bytes(vm.envOr("REPLAY_HOLD", string("both"))));

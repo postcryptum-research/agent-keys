@@ -5,6 +5,32 @@ neither. The tests hold what someone thought of; the audit is a careful
 read; fuzzing tries a great many inputs nobody wrote down and checks them
 against a rule that must hold for all of them.
 
+## Contracts: the code the tests run
+
+`contracts/foundry.toml` compiles the contracts through solc's IR and the
+tests through the direct pipeline, which is the only one that takes them
+("stack too deep" in the other). A contract that a test makes with `new X()`
+is compiled with the test, so it would be code that no chain has. Every test
+therefore makes the project's contracts with `deployed("X", arguments)` of
+`contracts/test/Deployed.sol`, which takes the creation code of the build
+that is deployed. The fuzzing, the tests against real protocols, the gas
+measurements and the replay of the accounting model all run that code.
+
+Halmos and Kontrol read one build of one mode. For them
+`scripts/deployed-code.py <copy>` builds the contracts of a copy, a broken
+rule in it included, and writes their code into the copy's `Deployed.sol`, so
+that a proof is of the deployed bytecode as well
+(`.github/workflows/halmos.yml`, `kontrol.yml`).
+
+```sh
+scripts/deployed-code.py --check
+```
+
+fails when a test makes one of the project's contracts another way, when the
+build's code of a contract is not the IR's, or when a deploy script carries
+other code than that build. CI runs it on every pull request. A `new
+P256Validator()` put back into a test fails it [V 2026-12-27].
+
 ## Contracts: `AgentPolicy`
 
 `contracts/test/PolicyFuzz.t.sol`. The policy is driven at its own

@@ -17,6 +17,7 @@ import {PackedUserOperation} from "kernel/src/interfaces/PackedUserOperation.sol
 import {Execution} from "kernel/src/types/Structs.sol";
 import {ExecMode} from "kernel/src/types/Types.sol";
 import {ExecLib} from "kernel/src/utils/ExecLib.sol";
+import {deployed} from "./Deployed.sol";
 
 /// A predecessor that answers whatever the test sets, its totals included
 /// (#470). A predecessor the owner pinned by code hash can only answer
@@ -93,7 +94,7 @@ contract TotalsTest is Test {
     SayingDecoder internal decoder;
 
     function setUp() public {
-        SafeNonceAssert nonceAssert = new SafeNonceAssert();
+        SafeNonceAssert nonceAssert = SafeNonceAssert(deployed("SafeNonceAssert"));
         first = deployPolicy(address(nonceAssert));
         second = deployPolicy(address(nonceAssert));
         account = new FuzzAccount();

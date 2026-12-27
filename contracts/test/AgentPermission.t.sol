@@ -49,6 +49,7 @@ import {Safe} from "safe-smart-account/Safe.sol";
 import {SafeProxyFactory} from "safe-smart-account/proxies/SafeProxyFactory.sol";
 import {Enum} from "safe-smart-account/common/Enum.sol";
 import {MultiSendCallOnly} from "safe-smart-account/libraries/MultiSendCallOnly.sol";
+import {deployed} from "./Deployed.sol";
 
 /// A minimal ERC-20 for the token-limit tests.
 contract MockToken {
@@ -350,7 +351,7 @@ contract ListJudge is IShapeJudge {
 /// would keep itself from being paused if `pause` asked it which selectors
 /// it reads.
 contract SilencedJudge is IShapeJudge {
-    SafeShapes internal immutable honest = new SafeShapes();
+    SafeShapes internal immutable honest = SafeShapes(deployed("SafeShapes"));
     bool public silent;
 
     function silence() external {
@@ -370,7 +371,7 @@ contract SilencedJudge is IShapeJudge {
 /// A judge that answers what the test tells it (#263): the honest judge's
 /// answer, given bytes, a revert, or a loop that burns all its gas.
 contract RawJudge is IShapeJudge {
-    SafeShapes internal immutable honest = new SafeShapes();
+    SafeShapes internal immutable honest = SafeShapes(deployed("SafeShapes"));
     uint8 public mode; // 0 honest, 1 the given bytes, 2 revert, 3 burn
     bytes internal given;
 
@@ -479,15 +480,15 @@ contract AgentPermissionTest is Test {
         entryPoint = IEntryPoint(EntryPointLib.deploy());
         Kernel impl = new Kernel(entryPoint);
         KernelFactory factory = new KernelFactory(address(impl));
-        rootValidator = new P256Validator();
-        signer = new P256Signer();
-        nonceAssert = new SafeNonceAssert();
+        rootValidator = P256Validator(deployed("P256Validator"));
+        signer = P256Signer(deployed("P256Signer"));
+        nonceAssert = SafeNonceAssert(deployed("SafeNonceAssert"));
         policy = deployPolicy(address(nonceAssert));
         // the policy's records part, where it has one (#251): read here, as a
         // read in a test would warm the policy for the gas measured after it
         (bool parted, bytes memory records) = address(policy).staticcall(abi.encodeWithSignature("RECORDS()"));
         if (parted) recordsPart = abi.decode(records, (address));
-        shapesJudge = new SafeShapes();
+        shapesJudge = SafeShapes(deployed("SafeShapes"));
         token = new MockToken();
         counter = new Counter();
         forbidden = new Counter();
@@ -3099,7 +3100,7 @@ contract AgentPermissionTest is Test {
         bytes32 id = bytes32(PermissionId.unwrap(PermissionId.wrap(0x6f666663))); // "offc"
         vm.expectRevert();
         signer.onInstall(abi.encodePacked(id, bytes32(x), bytes32(y + 1)));
-        P256Validator fresh = new P256Validator();
+        P256Validator fresh = P256Validator(deployed("P256Validator"));
         vm.expectRevert();
         fresh.onInstall(abi.encode(bytes32(x), bytes32(y ^ 1)));
         // the real key installs
@@ -3111,7 +3112,8 @@ contract AgentPermissionTest is Test {
     function test_validatorInstallDataIsExactlyTheKey() public {
         (uint256 x, uint256 y) = vm.publicKeyP256(AGENT2);
         bytes memory key = abi.encode(bytes32(x), bytes32(y));
-        P256Validator[2] memory validators = [new P256Validator(), P256Validator(new P256RecoveryValidator())];
+        P256Validator[2] memory validators =
+            [P256Validator(deployed("P256Validator")), P256Validator(deployed("P256RecoveryValidator"))];
         for (uint256 i; i < validators.length; i++) {
             vm.expectRevert(P256Validator.InvalidPublicKey.selector);
             validators[i].onInstall(abi.encodePacked(key, bytes1(0))); // 65 bytes
@@ -3166,7 +3168,7 @@ contract AgentPermissionTest is Test {
     /// The owner installs a second validator holding the recovery key and
     /// grants it one selector: `changeRootValidator`.
     function _withRecovery() internal returns (P256Validator recovery, ValidationId rVId) {
-        recovery = new P256RecoveryValidator();
+        recovery = P256RecoveryValidator(deployed("P256RecoveryValidator"));
         rVId = ValidatorLib.validatorToIdentifier(IValidator(address(recovery)));
         (uint256 x, uint256 y) = vm.publicKeyP256(RECOVERY);
 
@@ -3450,7 +3452,7 @@ contract AgentPermissionTest is Test {
         _installRefusedTarget(id, address(forbidden), MODULE_ON_UNINSTALL);
 
         // a validator this account never installed, under an ordinary function: no rule of this policy
-        P256Validator stranger = new P256Validator();
+        P256Validator stranger = P256Validator(deployed("P256Validator"));
         vm.prank(acct);
         policy.onInstall(_oneTargetMandate(id, address(stranger), any));
         assertTrue(policy.isAllowed(acct, id, address(stranger), any));

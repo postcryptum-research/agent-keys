@@ -3,6 +3,7 @@ pragma solidity ^0.8.38;
 
 import {Test} from "forge-std/Test.sol";
 import {Deploy} from "../script/Deploy.s.sol";
+import {DeployCallRules} from "../script/DeployCallRules.s.sol";
 
 /// @dev The compiler settings recorded in the deployments files (issue #123)
 /// are the ones `foundry.toml` builds with. The deploy script writes them, so
@@ -19,13 +20,25 @@ contract DeploymentsRecordTest is Test {
         string memory toml = vm.readFile("foundry.toml");
         string memory solc = vm.parseTomlString(toml, ".profile.default.solc");
         string memory evmVersion = vm.parseTomlString(toml, ".profile.default.evm_version");
+        bool viaIR = vm.parseTomlBool(toml, ".profile.default.via_ir");
 
         // The deploy script writes its own constants into the file it records
         Deploy script = new Deploy();
         assertEq(script.SOLC(), solc, "Deploy.s.sol SOLC differs from foundry.toml");
         assertEq(script.EVM_VERSION(), evmVersion, "Deploy.s.sol EVM_VERSION differs from foundry.toml");
+        assertEq(script.VIA_IR(), viaIR, "Deploy.s.sol VIA_IR differs from foundry.toml");
 
-        // Every chain's recorded file carries the same two values
+        // and a run of it in another mode than the one it records stops: this script
+        // is compiled with the test, in the tests' mode
+        assertFalse(script.compiledThroughIR(), "the tests are compiled through the IR");
+        vm.expectRevert(bytes("not the code that is deployed: run `forge clean` and this again"));
+        script.run();
+        DeployCallRules rules = new DeployCallRules();
+        vm.expectRevert(bytes("not the code that is deployed: run `forge clean` and this again"));
+        rules.rules("Any", address(this), address(this));
+
+        // Every chain's recorded file carries the same values. One without
+        // `viaIR` is from before that setting: its instances were not built through the IR
         uint256 checked;
         for (uint256 i; i < chains.length; ++i) {
             string memory path = string.concat("deployments/", vm.toString(chains[i]), ".json");
@@ -33,6 +46,9 @@ contract DeploymentsRecordTest is Test {
             string memory recorded = vm.readFile(path);
             assertEq(vm.parseJsonString(recorded, ".solc"), solc, string.concat(path, ": solc"));
             assertEq(vm.parseJsonString(recorded, ".evmVersion"), evmVersion, string.concat(path, ": evmVersion"));
+            if (vm.keyExistsJson(recorded, ".viaIR")) {
+                assertEq(vm.parseJsonBool(recorded, ".viaIR"), viaIR, string.concat(path, ": viaIR"));
+            }
             ++checked;
         }
         // Base Sepolia's file at least: the test is not vacuous
@@ -102,6 +118,7 @@ contract DeploymentsRecordTest is Test {
                 // The keys that are not addresses
                 bytes32 h = keccak256(bytes(keys[k]));
                 if (h == keccak256("chainId") || h == keccak256("solc") || h == keccak256("evmVersion")) continue;
+                if (h == keccak256("viaIR")) continue;
                 if (h == keccak256("withdrawn")) continue; // the marks: test_everyWithdrawnMarkIsOnTheDeploymentsPage
                 // a number of seconds: test_theRecordedLeastRecoveryDelayIsTheScripts
                 if (h == keccak256("timelockedP256RecoveryValidatorMinDelay")) continue;

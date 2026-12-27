@@ -7,6 +7,7 @@ import {WhitelistPaymaster} from "../src/WhitelistPaymaster.sol";
 import {IEntryPoint as IAAEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
 import {PaymasterPin} from "../src/policy/PolicyStorage.sol";
 import {IAgentPolicy} from "../src/policy/IAgentPolicy.sol";
+import {deployed} from "./Deployed.sol";
 
 /// The gas of an agent's operation under its mandate (#514): a ceiling on
 /// the price per gas, `maxFeePerGas`, written in the mandate (the
@@ -117,7 +118,9 @@ contract GasPaymasterTest is AgentPermissionTest {
     /// native budget and the account's ether does not move. Any paymaster
     /// the mandate does not name is refused, by the policy.
     function test_paymaster_aSponsorBillsNothing() public {
-        WhitelistPaymaster sponsor = new WhitelistPaymaster(IAAEntryPoint(address(entryPoint)), address(this));
+        WhitelistPaymaster sponsor = WhitelistPaymaster(
+            deployed("WhitelistPaymaster", abi.encode(IAAEntryPoint(address(entryPoint)), address(this)))
+        );
         sponsor.deposit{value: 1 ether}();
         sponsor.setSponsored(acct, 1 ether, 0.1 ether);
         _installIdMandateWith(GAS_ID, _named(_one(address(sponsor), address(0), 0), address(0)));
@@ -131,7 +134,9 @@ contract GasPaymasterTest is AgentPermissionTest {
         assertEq(_spent(GAS_ID), 0, "nothing counted for the account");
         assertEq(acct.balance + entryPoint.balanceOf(acct), ether_, "the account's ether did not move");
         // another sponsor, as able to pay, but not named: refused
-        WhitelistPaymaster other = new WhitelistPaymaster(IAAEntryPoint(address(entryPoint)), address(this));
+        WhitelistPaymaster other = WhitelistPaymaster(
+            deployed("WhitelistPaymaster", abi.encode(IAAEntryPoint(address(entryPoint)), address(this)))
+        );
         other.deposit{value: 1 ether}();
         other.setSponsored(acct, 1 ether, 0.1 ether);
         _expectRefused(_through(GAS_ID, abi.encodePacked(address(other), uint128(100_000), uint128(0)), 100_000));

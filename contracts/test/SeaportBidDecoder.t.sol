@@ -4,6 +4,7 @@ pragma solidity ^0.8.38;
 import {Test} from "forge-std/Test.sol";
 import {SeaportBidDecoder} from "../src/venues/SeaportBidDecoder.sol";
 import {VenuePairs} from "../src/venues/VenuePairs.sol";
+import {deployed} from "./Deployed.sol";
 
 /// Seaport as far as the decoder reads it: its description of itself, its
 /// hash of an order's components and its record of an order. The hash is
@@ -159,7 +160,7 @@ abstract contract SeaportBidBase is Test {
         ConduitControllerStandIn controller = new ConduitControllerStandIn(KEY, CONDUIT);
         // at Seaport's own address: its separator names it
         deployCodeTo("SeaportBidDecoder.t.sol:SeaportReadsStandIn", abi.encode(address(controller)), SEAPORT);
-        decoder = new SeaportBidDecoder(SEAPORT, KEY);
+        decoder = SeaportBidDecoder(deployed("SeaportBidDecoder", abi.encode(SEAPORT, KEY)));
         weth = address(new Code());
         apes = address(new Says(abi.encode(true)));
     }
@@ -249,7 +250,7 @@ contract SeaportBidDecoderTest is SeaportBidBase {
     /// bid of the address 1, so the decoder judges it.
     function test_theRecordedOrder() public {
         vm.chainId(84532);
-        SeaportBidDecoder there = new SeaportBidDecoder(SEAPORT, KEY);
+        SeaportBidDecoder there = SeaportBidDecoder(deployed("SeaportBidDecoder", abi.encode(SEAPORT, KEY)));
         assertEq(
             there.domainSeparator(),
             0x4778aa25cd18fc3b8e9d053bb369734ae2ce8511b24dd9b00010466bdb496b45,
@@ -549,7 +550,7 @@ contract SeaportBidDecoderTest is SeaportBidBase {
         o.conduitKey = bytes32(uint256(KEY) ^ 1);
         _refused(o, abi.encodeWithSelector(SeaportBidDecoder.NotThisConduit.selector, o.conduitKey));
         // a decoder for Seaport itself takes the key of zero and no other
-        SeaportBidDecoder direct = new SeaportBidDecoder(SEAPORT, bytes32(0));
+        SeaportBidDecoder direct = SeaportBidDecoder(deployed("SeaportBidDecoder", abi.encode(SEAPORT, bytes32(0))));
         assertEq(direct.spender(), SEAPORT);
         o.conduitKey = bytes32(0);
         direct.judge(account, abi.encode(_config()), abi.encode(o));
@@ -745,7 +746,7 @@ contract SeaportBidDecoderTest is SeaportBidBase {
     /// A deployment as a call of its own: an expected revert of a direct
     /// `new` would end the test where it stands, and what follows would not run (#519).
     function build(address seaport_, bytes32 conduitKey_) external returns (SeaportBidDecoder) {
-        return new SeaportBidDecoder(seaport_, conduitKey_);
+        return SeaportBidDecoder(deployed("SeaportBidDecoder", abi.encode(seaport_, conduitKey_)));
     }
 
     function test_aKeyWithoutAConduit() public {

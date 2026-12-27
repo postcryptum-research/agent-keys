@@ -19,6 +19,7 @@ import {CALLTYPE_BATCH} from "kernel/src/types/Constants.sol";
 import {ExecLib} from "kernel/src/utils/ExecLib.sol";
 import {ValidatorLib} from "kernel/src/utils/ValidationTypeLib.sol";
 import {ValidationManager} from "kernel/src/core/ValidationManager.sol";
+import {deployed} from "./Deployed.sol";
 
 /// Where a job stands at the escrow, in the order the deployed code numbers them.
 enum JobStatus {
@@ -178,7 +179,7 @@ contract JobEscrowDecoderTest is Test {
     function setUp() public {
         usd = new MockToken();
         escrow = new JobEscrowStandIn(usd);
-        jobs = new JobEscrowDecoder(address(escrow));
+        jobs = JobEscrowDecoder(deployed("JobEscrowDecoder", abi.encode(address(escrow))));
     }
 
     function _config() internal view returns (JobEscrowDecoder.Config memory c) {
@@ -566,7 +567,7 @@ contract JobEscrowDecoderTest is Test {
 
     /// Deployed through a call of its own, so that the revert is the constructor's.
     function build(address place) external returns (JobEscrowDecoder) {
-        return new JobEscrowDecoder(place);
+        return JobEscrowDecoder(deployed("JobEscrowDecoder", abi.encode(place)));
     }
 
     function test_decoder_whatItIs() public {
@@ -609,7 +610,7 @@ contract JobEscrowTradingTest is TradingTest {
     function _withJobs() internal {
         _world();
         escrow = IJobs(_newEscrow());
-        jobs = new JobEscrowDecoder(address(escrow));
+        jobs = JobEscrowDecoder(deployed("JobEscrowDecoder", abi.encode(address(escrow))));
         assertTrue(jobs.checkConfig(_jobConfig(provider)));
         _install(TRD_ID, _jobParams(provider));
     }

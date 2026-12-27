@@ -60,7 +60,7 @@ the copies with their sources and says when a source has moved.
 
 | Tool | Ours | Latest | Notes |
 |---|---|---|---|
-| solc | 0.8.38 | 0.8.39, 2026-11-19 [V] | The one bug listed for 0.8.38 (SOL-2026-8, a storage corruption when copying overlapping recursive structs) does not reach us: `contracts/src` has no recursive struct [V by scan]. A new compiler changes every contract's bytecode and address, so it comes with a redeploy only (house rules 3 and 9) |
+| solc | 0.8.38 | 0.9.0 [V 2026-12-27] | Four bugs are listed for 0.8.38 [V `docs/bugs.json` of `ethereum/solidity`, 2026-12-27], and none reaches the contracts. SOL-2026-8, a storage corruption when copying overlapping recursive structs: `contracts/src` has no recursive struct [V by scan]. SOL-2026-9: only with ABI coder v1, which no file selects. SOL-2026-10, a write the optimizer may wrongly remove: the nightly builds just before and just after its fix give the same code, byte for byte, for every contract, through the IR and directly, and differ on the bug report's own example [V]. SOL-2026-11, wrong offsets where a contract compiled through the IR uses `type(C).runtimeCode`: only `Deploy.s.sol` does, and `scripts/deployed-code.py --check` holds that the code it carries is the build's. The last two are fixed in 0.9.1, not released yet. A new compiler changes every contract's bytecode and address, so it comes with a redeploy only (house rules 3 and 9) |
 | Foundry | 1.8.x | v1.10.0, 2026-11-19 [V] | 1.10.0 replaces revm and changes gas snapshots, remappings and test discovery [V]: a move to try on a branch |
 | Kontrol | `runtimeverificationinc/kontrol:ubuntu-jammy-1.0.255` | v1.0.255 [V] | current |
 

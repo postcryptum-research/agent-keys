@@ -10,7 +10,6 @@ import {IAgentPolicy} from "../src/policy/IAgentPolicy.sol";
 import {PolicyInstall} from "../src/policy/PolicyInstall.sol";
 import {PolicyRecords} from "../src/policy/PolicyRecords.sol";
 import {PolicyViews} from "../src/policy/PolicyViews.sol";
-import {SafeNonceAssert} from "../src/SafeNonceAssert.sol";
 import {TimelockedP256RecoveryValidator} from "../src/TimelockedP256RecoveryValidator.sol";
 import {GatewayIntentDecoder} from "../src/venues/GatewayIntentDecoder.sol";
 import {JobEscrowDecoder} from "../src/venues/JobEscrowDecoder.sol";
@@ -23,6 +22,7 @@ import {ConduitStandIn} from "./SeaportTrading.t.sol";
 import {GatewayWalletStandIn} from "./GatewayIntentDecoder.t.sol";
 import {JobEscrowStandIn} from "./JobEscrow.t.sol";
 import {MockToken} from "./AgentPermission.t.sol";
+import {deployed} from "./Deployed.sol";
 
 /// @dev The script, one deployment at a time.
 contract DeployInSteps is Deploy {
@@ -45,8 +45,8 @@ contract DeployScriptTest is Test {
         assertEq(base, "p256Validator");
         assertEq(n, 12);
         // Negative: no number, a leading zero, no name, no `V`, a current key
-        string[7] memory not_ =
-            ["agentPolicyV", "agentPolicyV08", "V1", "agentPolicy8", "p256Validator", "solc", "evmVersion"];
+        string[8] memory not_ =
+            ["agentPolicyV", "agentPolicyV08", "V1", "agentPolicy8", "p256Validator", "solc", "evmVersion", "viaIR"];
         for (uint256 i; i < not_.length; i++) {
             (v,,) = script.versionOf(not_[i]);
             assertFalse(v, not_[i]);
@@ -58,7 +58,7 @@ contract DeployScriptTest is Test {
     /// the view and the records code likewise, which the instances on the test
     /// networks lack.
     function test_theInstallCodeIsReadOnlyFromAPolicyThatHasIt() public {
-        address nonceAssert = address(new SafeNonceAssert());
+        address nonceAssert = deployed("SafeNonceAssert");
         IAgentPolicy policy = deployPolicy(nonceAssert);
         assertEq(script.installOf(address(policy)), policy.INSTALL());
         assertTrue(policy.INSTALL() != address(0));
@@ -115,7 +115,7 @@ contract DeployScriptTest is Test {
     function test_thePolicyIsDeployedAfterItsPartsAtTheirAddresses() public {
         address deployer = 0x4e59b44847b379578588920cA78FbF26c0B4956C;
         if (deployer.code.length == 0) vm.etch(deployer, CREATE2_DEPLOYER_CODE);
-        address nonceAssert = address(new SafeNonceAssert());
+        address nonceAssert = deployed("SafeNonceAssert");
         address install = vm.computeCreate2Address(0, keccak256(type(PolicyInstall).creationCode));
         address views = vm.computeCreate2Address(0, keccak256(type(PolicyViews).creationCode));
         address records = vm.computeCreate2Address(0, keccak256(type(PolicyRecords).creationCode));
@@ -198,7 +198,8 @@ contract DeployScriptTest is Test {
         // the stand-in's domain and signing domain are immutables: its code carries them
         bytes32 separator = 0x23a37920eca61226c76d13c4462857a362147e4b18da665dba894fa297ae4f34;
         vm.etch(wallet, address(new GatewayWalletStandIn(26, separator)).code);
-        GatewayIntentDecoder decoder = new GatewayIntentDecoder(script.gatewayWallet());
+        GatewayIntentDecoder decoder =
+            GatewayIntentDecoder(deployed("GatewayIntentDecoder", abi.encode(script.gatewayWallet())));
         assertEq(decoder.venue(), wallet);
         assertEq(decoder.domain(), 26);
     }
@@ -218,7 +219,7 @@ contract DeployScriptTest is Test {
         // the stand-in's token is an immutable: its code carries it
         MockToken paidIn = new MockToken();
         vm.etch(escrow, address(new JobEscrowStandIn(paidIn)).code);
-        JobEscrowDecoder decoder = new JobEscrowDecoder(script.jobEscrow());
+        JobEscrowDecoder decoder = JobEscrowDecoder(deployed("JobEscrowDecoder", abi.encode(script.jobEscrow())));
         assertEq(decoder.venue(), escrow);
         assertEq(decoder.token(), address(paidIn));
     }
@@ -348,7 +349,7 @@ contract DeployScriptTest is Test {
     /// the deployment lacks on the chain as it is.
     function test_theEstimateIsAskedWithWhatTheRunDeployedBefore() public {
         DeployInSteps steps = new DeployInSteps();
-        address nonceAssert = address(new SafeNonceAssert());
+        address nonceAssert = deployed("SafeNonceAssert");
         address create2 = 0x4e59b44847b379578588920cA78FbF26c0B4956C;
         // nothing deployed before it: the call alone
         assertEq(

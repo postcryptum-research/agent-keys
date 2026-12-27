@@ -315,6 +315,16 @@ fn builds(json: &str, name: &str) -> bool {
     std::panic::catch_unwind(move || build_script::check(&path, 84532)).is_ok()
 }
 
+/// The compiler settings a file may record beside its addresses: the text of two, and whether
+/// the contracts were compiled through the IR, a yes or a no. Another value stops the build.
+#[test]
+fn the_build_takes_the_compiler_mode_as_a_yes_or_a_no() {
+    let with = |value: &str| file(None).replacen('{', &format!(r#"{{"viaIR": {value}, "#), 1);
+    for (value, sound) in [("true", true), ("false", true), (r#""true""#, false), ("1", false), ("null", false)] {
+        assert_eq!(builds(&with(value), "via-ir"), sound, "viaIR: {value}");
+    }
+}
+
 /// The marks of a file: read where they are sound, and the whole file
 /// refused where one is not. The reader the phone and the CLI use, and the
 /// build script that guards the app's build, give the same answer for each.

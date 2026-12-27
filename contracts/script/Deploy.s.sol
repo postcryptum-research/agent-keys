@@ -23,6 +23,7 @@ import {JobEscrowDecoder} from "../src/venues/JobEscrowDecoder.sol";
 import {WhitelistPaymaster} from "../src/WhitelistPaymaster.sol";
 import {DemoCounter} from "../src/demo/DemoCounter.sol";
 import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
+import {AfterItsBase} from "./AfterItsBase.sol";
 
 /// Deploys the modules, the demo target and, where a venue runs, its
 /// decoder (CoW Protocol, 1inch, Uniswap's SwapRouter02, Seaport, Circle's
@@ -172,8 +173,23 @@ contract Deploy is Script {
     // holds them equal to foundry.toml and to the recorded files.
     string public constant SOLC = "0.8.38";
     string public constant EVM_VERSION = "cancun";
+    bool public constant VIA_IR = true;
 
-    function run() external {
+    /// @dev Whether this script, and with it every contract it carries, was compiled through
+    /// solc's IR. forge may run it with the code of the tests' build, which is not: after
+    /// `forge test`, with nothing changed since the last run of the script.
+    /// @return True through the IR, false from the direct pipeline.
+    function compiledThroughIR() public returns (bool) {
+        return new AfterItsBase().seen();
+    }
+
+    /// @dev A deployment is of the code the tests and the proofs ran, or it is none.
+    modifier ofTheDeployedCode() {
+        require(compiledThroughIR() == VIA_IR, "not the code that is deployed: run `forge clean` and this again");
+        _;
+    }
+
+    function run() external ofTheDeployedCode {
         require(ENTRY_POINT.code.length > 0, "EntryPoint v0.7 missing on this chain");
         require(KERNEL_FACTORY.code.length > 0, "Kernel v3.3 factory missing on this chain");
 
@@ -310,6 +326,7 @@ contract Deploy is Script {
         vm.serializeUint(json, "chainId", block.chainid);
         vm.serializeString(json, "solc", SOLC);
         vm.serializeString(json, "evmVersion", EVM_VERSION);
+        vm.serializeBool(json, "viaIR", VIA_IR);
         vm.serializeAddress(json, "entryPoint", ENTRY_POINT);
         vm.serializeAddress(json, "kernel", KERNEL);
         vm.serializeAddress(json, "kernelFactory", KERNEL_FACTORY);

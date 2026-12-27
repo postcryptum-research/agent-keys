@@ -5,7 +5,6 @@ import {AgentPolicy} from "../src/AgentPolicy.sol";
 import {PolicySlots, deployPolicy} from "./PolicyParts.sol";
 import {IAgentPolicy} from "../src/policy/IAgentPolicy.sol";
 import {ShapedMandate} from "./ShapedMandate.sol";
-import {SafeShapes} from "../src/judges/SafeShapes.sol";
 import {SafeNonceAssert} from "../src/SafeNonceAssert.sol";
 import {Kernel} from "kernel/src/Kernel.sol";
 import {PackedUserOperation} from "kernel/src/interfaces/PackedUserOperation.sol";
@@ -16,6 +15,7 @@ import {Safe} from "safe-smart-account/Safe.sol";
 import {SafeProxyFactory} from "safe-smart-account/proxies/SafeProxyFactory.sol";
 import {MultiSend} from "safe-smart-account/libraries/MultiSend.sol";
 import {Vm} from "forge-std/Vm.sol";
+import {deployed} from "./Deployed.sol";
 
 /// Faithfulness inside a Safe (#663, item A), proven with Halmos (under
 /// Kontrol's gas model the Safe's own gas check, GS010, stops every Safe
@@ -153,7 +153,7 @@ contract SafeFaithfulProof {
     uint256 internal constant SAFE_TOKENS = 60;
 
     function setUp() public {
-        nonceAssert = new SafeNonceAssert();
+        nonceAssert = SafeNonceAssert(deployed("SafeNonceAssert"));
         policy = deployPolicy(address(nonceAssert));
         acct = new SafeAcct();
         token = address(new Ledger());
@@ -181,7 +181,7 @@ contract SafeFaithfulProof {
         AgentPolicy.TokenPayees[] memory payees = new AgentPolicy.TokenPayees[](1);
         payees[0] = AgentPolicy.TokenPayees(token, listed);
         bytes memory mandate = abi.encode(targets, selectors, MAX_VALUE, BUDGET, UNTIL, tokens, uint48(0), payees);
-        acct.install(policy, abi.encodePacked(ID, ShapedMandate.shaped(mandate, address(new SafeShapes()))));
+        acct.install(policy, abi.encodePacked(ID, ShapedMandate.shaped(mandate, deployed("SafeShapes"))));
     }
 
     // --- the proofs ---

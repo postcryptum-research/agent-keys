@@ -110,7 +110,13 @@ def artifact(name, out=OUT):
     path = out / f"{name}.json"
     if not path.is_file():
         sys.exit(f"{path.relative_to(ROOT)} is missing: the build did not produce it")
-    return json.loads(path.read_text())
+    found = json.loads(path.read_text())
+    settings = found["metadata"]["settings"]
+    # A build of test files alone leaves a contract's code of the tests' mode under this name, and
+    # a later build keeps it (contracts/foundry.toml has two modes; the chain gets the IR's).
+    if out == OUT and next(iter(settings["compilationTarget"])).startswith("src/") and settings.get("viaIR") is not True:
+        sys.exit(f"{path.relative_to(ROOT)} is not the code that is deployed: run `forge clean` in contracts/ and this again")
+    return found
 
 
 def runtime(key, contracts, values=None):

@@ -9,6 +9,7 @@ import {VenuePairs} from "../src/venues/VenuePairs.sol";
 import {Kernel} from "kernel/src/Kernel.sol";
 import {PermissionId, ValidationId} from "kernel/src/types/Types.sol";
 import {ValidatorLib} from "kernel/src/utils/ValidationTypeLib.sol";
+import {deployed} from "./Deployed.sol";
 
 /// An order as Seaport is handed it to fill: the components without the
 /// counter (Seaport reads the offerer's current one), and how many of the
@@ -363,7 +364,7 @@ contract SeaportTradingTest is TradingTest {
         seaport = ISeaportForTests(_seaport());
         _world();
         apes = new MockNft();
-        bids = new SeaportBidDecoder(address(seaport), KEY);
+        bids = SeaportBidDecoder(deployed("SeaportBidDecoder", abi.encode(address(seaport), KEY)));
         conduit = bids.spender();
         _install(TRD_ID, _params(DAY, _twoVenues()));
         // the owner's allowance to the conduit, one budget of the token (the install gave CoW's)

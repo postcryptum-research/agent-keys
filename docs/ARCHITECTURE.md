@@ -575,6 +575,39 @@ registers nothing pays 228 to 268 gas less than before [I: the dispatcher
 and the `_judge` that lost the registrations' code; not traced]. A view
 pays one comparison of the table more.
 
+The contracts are compiled through solc's IR (`via_ir` in
+`contracts/foundry.toml`), which optimizes a contract as a whole where the
+direct pipeline optimizes piece by piece. The source is the same in both
+columns [V the runtime code of `forge inspect`, `contracts/benchmarks/gas.json`
+with forge 1.8.5, 2026-12-27]:
+
+| | Direct pipeline | Through the IR |
+|---|---|---|
+| `AgentPolicy` runtime | 15,683 bytes | 13,170 |
+| `PolicyInstall` runtime | 19,189 | 14,484 |
+| `PolicyRecords` runtime | 9,612 | 8,343 |
+| `PolicyViews` runtime | 5,923 | 4,921 |
+| `P256Signer`, `P256Validator` runtime | 2,407, 2,036 | 1,810, 1,586 |
+| an agent operation, the policy's storage cold | 106,751 gas | 103,405 |
+| the same with totals | 109,407 | 105,913 |
+| a token transfer, the policy's storage cold | 115,965 | 112,642 |
+| the same with a token total | 121,682 | 118,093 |
+
+The gas is that of the whole `handleOps` call: 2,196 to 2,605 of the
+difference is the policy's, 293 the agent key's signer, 691 the paymaster's.
+What the tests and the proofs run is this code too
+([`FUZZING.md`](FUZZING.md#contracts-the-code-the-tests-run)). Solidity's
+documentation lists what the two pipelines do differently for the same source
+([its page](https://docs.soliditylang.org/en/latest/ir-breaking-changes.html)),
+and `contracts/src` uses none of it: no state variable has an initial value,
+no contract of ours has a modifier, no expression changes a variable that it
+also reads, the arguments of `addmod` and `mulmod` are plain values, and the one
+assembly block that reads a value narrower than a word (`_isDelegation`) is
+followed by a comparison, which cleans it [V the syntax trees of the build, and
+a run of that block on memory full of ones, 2026-12-27]. The instances on the
+test networks are from the direct pipeline until the next redeploy
+([`DEPLOYMENTS.md`](DEPLOYMENTS.md)).
+
 ### One budget where the native token is an ERC-20 too
 
 On Arc, USDC is the gas token (18 decimals) and the ERC-20 at
@@ -761,10 +794,10 @@ Lessons that cost real debugging time:
   `SafeNonceAssert` and `WhitelistPaymaster`; the validator with a delay is
   deployed with its least delay, ten minutes on a test network and one day
   on every other chain, which the file records beside its address
-  ([#588](https://github.com/postcryptum-research/agent-keys/issues/588)). The file also records `solc` and `evmVersion`: the
+  ([#588](https://github.com/postcryptum-research/agent-keys/issues/588)). The file also records `solc`, `evmVersion` and `viaIR`: the
   compiler settings of `foundry.toml` with which the instances under the
   unversioned names were built, so that their code can be rebuilt and
-  compared (issue #123; `test/DeploymentsRecord.t.sol` holds the script,
+  compared; a file without `viaIR` is of instances from the direct pipeline (issue #123; `test/DeploymentsRecord.t.sol` holds the script,
   `foundry.toml` and each chain's file equal). [V] Compared on chain for Base
   Sepolia on 2026-11-24 (the instances then current, now kept under
   versioned names), against a build of commit `175acbf3a3127e804a45a3e4dd097165f0a4c922` with solc 0.8.38

@@ -35,7 +35,13 @@ not move]
 | 10 kB | 88,868 | 96,074 | 99,885 | 196,412 |
 | 100 kB | 956,236 | 1,026,826 | 1,068,223 | 1,304,468 |
 
-The agent column is the 2026-11-29 measurement (`gas.json`) of the policy
+The table is the measurement of 2026-11-29. `gas.json` holds the newest one,
+of the source since its contracts are compiled through the IR
+([`ARCHITECTURE.md`](ARCHITECTURE.md#what-it-costs)): 90,448 in the agent
+column at 10 B, the other columns within 150 gas of the table up to 100 B. At
+100 kB the two columns that check a signature in `Logger` are 6% higher.
+
+The agent column is the measurement of the policy
 deployed on 2026-11-28 (source `0359e51`), at EIP-7951's price; at
 RIP-7212's it is 89,015 at 10 B. The source of 2026-11-24 measured 86,016
 at 10 B at RIP-7212's price, so the changes since, the division of the

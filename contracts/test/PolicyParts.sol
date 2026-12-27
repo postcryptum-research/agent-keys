@@ -1,14 +1,11 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.38;
 
-import {AgentPolicy} from "../src/AgentPolicy.sol";
 import {IAgentPolicy} from "../src/policy/IAgentPolicy.sol";
-import {PolicyInstall} from "../src/policy/PolicyInstall.sol";
-import {PolicyRecords} from "../src/policy/PolicyRecords.sol";
-import {PolicyViews} from "../src/policy/PolicyViews.sol";
 import {PolicyRules} from "../src/policy/PolicyRules.sol";
 import {SafeNonceAssert} from "../src/SafeNonceAssert.sol";
 import {Vm} from "forge-std/Vm.sol";
+import {deployed} from "./Deployed.sol";
 
 /// @dev A policy as the deploy script makes one: its three fixed parts
 /// first, then the policy with each part's address and code hash. Read
@@ -19,14 +16,15 @@ import {Vm} from "forge-std/Vm.sol";
 /// @return The policy.
 function deployPolicy(address nonceAssert) returns (IAgentPolicy) {
     if (nonceAssert.code.length == 0) {
-        Vm(address(uint160(uint256(keccak256("hevm cheat code"))))).etch(nonceAssert, type(SafeNonceAssert).runtimeCode);
+        Vm(address(uint160(uint256(keccak256("hevm cheat code"))))).etch(nonceAssert, deployed("SafeNonceAssert").code);
     }
-    address install = address(new PolicyInstall());
-    address views = address(new PolicyViews());
-    address records = address(new PolicyRecords());
+    address install = deployed("PolicyInstall");
+    address views = deployed("PolicyViews");
+    address records = deployed("PolicyRecords");
     return IAgentPolicy(
-        address(
-            new AgentPolicy(nonceAssert, install, install.codehash, views, views.codehash, records, records.codehash)
+        deployed(
+            "AgentPolicy",
+            abi.encode(nonceAssert, install, install.codehash, views, views.codehash, records, records.codehash)
         )
     );
 }

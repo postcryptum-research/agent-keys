@@ -4,7 +4,6 @@ pragma solidity ^0.8.38;
 import {Test} from "forge-std/Test.sol";
 
 import {P256Validator} from "../src/P256Validator.sol";
-import {P256RecoveryValidator} from "../src/P256RecoveryValidator.sol";
 import {P256Point} from "../src/P256Point.sol";
 
 import {Kernel} from "kernel/src/Kernel.sol";
@@ -22,6 +21,7 @@ import {
 import {ValidatorLib} from "kernel/src/utils/ValidationTypeLib.sol";
 import {ExecLib} from "kernel/src/utils/ExecLib.sol";
 import {EntryPointLib} from "kernel/test/base/erc4337Util.sol";
+import {deployed} from "./Deployed.sol";
 
 contract Counter {
     uint256 public count;
@@ -47,7 +47,7 @@ contract P256ValidatorTest is Test {
     bytes32 internal pkY;
 
     function setUp() public {
-        validator = new P256Validator();
+        validator = P256Validator(deployed("P256Validator"));
         (uint256 x, uint256 y) = vm.publicKeyP256(PRIV);
         pkX = bytes32(x);
         pkY = bytes32(y);
@@ -100,7 +100,7 @@ contract P256ValidatorTest is Test {
     /// validator installs by the same code.
     function test_install_refusesThePointWithXZero() public {
         assertTrue(P256Point.isOnCurve(bytes32(0), bytes32(X_ZERO_Y)), "the point is on the curve");
-        P256Validator[2] memory validators = [validator, P256Validator(new P256RecoveryValidator())];
+        P256Validator[2] memory validators = [validator, P256Validator(deployed("P256RecoveryValidator"))];
         for (uint256 i; i < validators.length; i++) {
             vm.prank(account);
             vm.expectRevert(P256Validator.InvalidPublicKey.selector);
