@@ -13,7 +13,7 @@ enforced on chain, so whoever steers it can go no further.
 [![license: MIT and Apache-2.0](https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-blue)](#license)
 [![tests](https://github.com/postcryptum-research/agent-keys/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/postcryptum-research/agent-keys/actions/workflows/ci.yml?query=branch%3Amaster)
 [![secret scan](https://github.com/postcryptum-research/agent-keys/actions/workflows/gitleaks.yml/badge.svg)](https://github.com/postcryptum-research/agent-keys/actions/workflows/gitleaks.yml)
-[![OpenSSF Scorecard: 8.8](docs/img/openssf-scorecard.svg)](https://scorecard.dev/viewer/?uri=github.com/postcryptum-research/agent-keys)
+[![OpenSSF Scorecard](docs/img/openssf-scorecard.svg)](https://scorecard.dev/viewer/?uri=github.com/postcryptum-research/agent-keys)
 [![crates.io](https://img.shields.io/crates/v/agent-signer)](https://crates.io/crates/agent-signer)
 ![status: testnet](https://img.shields.io/badge/status-testnet-orange)
 ![test networks: Base Sepolia, Sepolia, Arc, BNB testnet, Arbitrum Sepolia](https://img.shields.io/badge/test%20networks-Base%20Sepolia%20%C2%B7%20Sepolia%20%C2%B7%20Arc%20%C2%B7%20BNB%20testnet%20%C2%B7%20Arbitrum%20Sepolia-0052FF)
