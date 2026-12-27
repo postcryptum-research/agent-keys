@@ -11,7 +11,9 @@ and works nowhere else, so there is nothing to copy. The agent spends only withi
 enforced on chain, so whoever steers it can go no further.
 
 [![license: MIT and Apache-2.0](https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-blue)](#license)
+[![tests](https://img.shields.io/github/actions/workflow/status/postcryptum-research/agent-keys/ci.yml?branch=master&label=tests)](https://github.com/postcryptum-research/agent-keys/actions/workflows/ci.yml?query=branch%3Amaster)
 [![secret scan](https://github.com/postcryptum-research/agent-keys/actions/workflows/gitleaks.yml/badge.svg)](https://github.com/postcryptum-research/agent-keys/actions/workflows/gitleaks.yml)
+[![crates.io](https://img.shields.io/crates/v/agent-signer)](https://crates.io/crates/agent-signer)
 ![status: testnet](https://img.shields.io/badge/status-testnet-orange)
 ![test networks: Base Sepolia, Sepolia, Arc, BNB testnet, Arbitrum Sepolia](https://img.shields.io/badge/test%20networks-Base%20Sepolia%20%C2%B7%20Sepolia%20%C2%B7%20Arc%20%C2%B7%20BNB%20testnet%20%C2%B7%20Arbitrum%20Sepolia-0052FF)
 [![external audit: not yet](https://img.shields.io/badge/external%20audit-not%20yet-red)](#status)
