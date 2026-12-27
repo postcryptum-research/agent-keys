@@ -19,7 +19,9 @@ as a state machine, and proves the nine properties of its section 5 for
 every finite history, with the widths of the contract's storage beside them.
 The ninth is of the transition the contract gained last, a venue's refund
 (the specification's 4.12; #674 and #673): its rules were stated on the
-issue, written into the code of #728 and proven here.
+issue, written into the code of #728 and proven here. Two statements more
+are proven that no single history shows: that a carry only refuses more
+(4.8) and that no marker is ahead of the clock (D3).
 It was written from the specification and not from the Solidity sources, so
 that an omission in the code is not copied into the model.
 
@@ -50,7 +52,7 @@ archive and holds it to the SHA-256 the release gives.
 | 4 | `leanchecker` replays each compiled module through the kernel | a compiled file that holds what the kernel did not accept |
 | 5 | `leanexport` writes the model's declarations with all of Lean's own that they rest on, and `nanoda_bin` checks them: a type checker written apart from Lean's kernel, in another language, which the release ships | a proof that only Lean's own kernel accepts; an axiom beyond the three is not admitted, so a proof that used one does not check |
 | 6 | `lake exe corpus` is compared with `contracts/test/vectors/accounting-histories.txt` (section 7) | histories on the contract's side that are not the model's own, or carry answers the model no longer gives |
-| 7 | `mutations.py`: each of 36 rules of the model broken alone (section 6) | a proof that passes whatever the rule says |
+| 7 | `mutations.py`: each of 39 rules of the model broken alone (section 6) | a proof that passes whatever the rule says |
 
 `[V]` Run on 2026-12-26 (UTC) on a Linux x86-64 machine with Lean 4.37.1
 (commit `6be762c4573d467cf3159beda61a8e74cc269a36`): the build completes; 103
@@ -67,11 +69,12 @@ subtraction added to a definition of `Model.lean` stops check 1: "Model.lean
 subtracts in 8 lines".
 
 `[V]` Run again on 2026-12-27 (UTC), on the same machine and release, with
-the venue's refund of section 4.12 in the model: the build completes; 177
-theorems, each on the three axioms or on none; 8 modules replayed;
-`nanoda_bin` "Checked 63514 declarations with no typechecker errors";
-the 68 histories unchanged; 36 of 36 mutations caught; 2 minutes 20 seconds in all,
-under a memory limit of 6 GB.
+the venue's refund of section 4.12 in the model and the two theorems of
+section 4 that compare histories or speak of the clock: the build
+completes; 202 theorems, each on the three axioms or on none; 10 modules
+replayed; `nanoda_bin` "Checked 63581 declarations with no typechecker
+errors"; the 68 histories unchanged; 39 of 39 mutations caught; 2 minutes 29 seconds in
+all, under a memory limit of 6 GB.
 
 ## 3. The model
 
@@ -83,6 +86,8 @@ under a memory limit of 6 GB.
 | `Accounting/Funds.lean` | 485 | the records of what a venue was paid, under the payments of an operation: what the records of a token and a window sum to, that a payment keeps each record's form and its keys distinct; lemmas, no property of its own |
 | `Accounting/Records.lean` | 851 | what every open registration and every venue record is backed by; P4 and P6, and P9's exactness |
 | `Accounting/History.lean` | 892 | P5, P7 and P8, over whole histories, with the refunds of P9 beside the reclaims; a budget over a window and a turn |
+| `Accounting/Carry.lean` | 328 | a carry only refuses more (4.8): a simulation, `Dom`, between a plain install and a carry of the same mandate, and the sentence itself over any history |
+| `Accounting/Clock.lean` | 123 | no marker ahead of the clock (D3), along histories whose times do not run backwards |
 | `Accounting/Widths.lean` | 272 | the widths, and subtraction (section 5) |
 | `Accounting/Witness.lean` | 224 | concrete histories, run by the kernel (section 6) |
 | `Corpus.lean` | 464 | the histories of the replay, printed with the answer `step` gives after each step (section 7); a program, and no theorem rests on it |
@@ -118,7 +123,8 @@ the function.
 Four things come from outside and are inputs of an action, so that no
 theorem assumes more of them than it says. The time `now` is in each charge
 and each reclaim, and no order between two times is assumed: the theorems
-hold for any sequence of them. The token's word `used` is in each reclaim.
+hold for any sequence of them, but for the one of D3 (section 4), which
+says what it asks of the times. The token's word `used` is in each reclaim.
 The predecessor's answer `p` is in each carry. The growth `x` of the
 account's balance is in each venue-reclaim, and may be any number: the
 record caps what comes back.
@@ -155,6 +161,8 @@ goes on.
 | P9 | `returns_le_fundings` | over any history the accepted refunds under a key are at most its accepted payments plus what its record held at the start |
 | P9 | `ret_leaves_other_windows`, `no_return_after_install` | an accepted venue-reclaim leaves every count as any window other than the record's period sees it; after an install no refund is accepted until a new payment |
 | P7 with P9 | `total_conserved`, `totalN_conserved`, `count_conserved`, `native_conserved` | the conservation theorems carry the venue's refunds beside the reclaims: less what both gave back |
+| 4.8 | `carry_only_refuses_more`, by `dom_step` | whatever the predecessor answers, a history the installation that carries from it accepts is accepted by the same mandate installed plainly, and along it the plain installation's counters stay at or below the carrying one's |
+| D3 | `no_marker_ahead_of_the_clock`, by `clock_step` | along a history whose times do not run backwards, and whose carries take a predecessor whose markers are within the clock, no marker, the native one or an asset's, names a window after the one the clock is in |
 
 P4 is the one that needed an invariant found for it, and P9 rides on the
 same one. `Backed` says what every open record is backed by: each count
@@ -169,6 +177,25 @@ every accepted transition keeps it. The guard of 4.1 that refuses a window
 before the native marker is what keeps it: without that guard a count could
 leave a window and come back to it without the registrations it still owes
 a refund to (the mutation `earlier-window-accepted`).
+
+The two last rows compare histories or speak of the clock, which no other
+theorem does. `Dom s₂ s₁` holds `s₂` at least as permissive as `s₁`: the
+same installation, configuration and records, every counter at or below,
+and `Backed s₂`, because the guard D1 of a reclaim is the one guard that
+asks a counter to be large enough; the lower state holds the refund too,
+since the refund is backed by its own record. `dom_step` is the
+simulation: what `s₁` accepts, `s₂` accepts, and the results stay in the
+order; a plain install is below every carry of the same mandate
+(`dom_fresh_carry`), and the sentence of 4.8 follows over any history.
+`Clock s t` says that no marker names a window after the one `t` is in.
+It has what the specification's D3 says it needs: times that do not run
+backwards along the history (`Timed`), and at a carry a predecessor whose
+markers are within the clock under the new configuration
+(`Action.answersWithin`), which the policy cannot check against a clock it
+may not read. The install starts every marker from none; an accepted
+operation writes the window its time is in (`mark_of_window`, by
+`WindowOk`); a reclaim and a venue-reclaim keep the markers; a carry takes
+the predecessor's.
 
 ## 5. Machine widths
 
@@ -265,10 +292,10 @@ the contract by a test:
 | a window whose last second is not before the last of 48-bit time refuses every operation, and a carry refuses its marker | `toTheEnd` | `AccountingReplay.t.sol`, the history "the end of 48-bit time" (section 7); `CarryOver.t.sol`, `test_refusesAWindowNoOperationCanReach` |
 
 **Mutations.** `mutations.py` changes one rule of `Model.lean` in a scratch
-copy and builds the copy. A mutation counts where the build fails inside
-the declaration named, in a file other than the model's: the rule is what
-that proof rests on. The model without a change is built first and has to
-pass.
+copy and builds the copy. A mutation counts where the build fails in the
+file, or files, it names, none the model's, and inside the declaration
+named: the rule is what that proof rests on. The model without a change is
+built first and has to pass.
 
 | Mutation | The rule, broken | Property | The build fails in |
 |---|---|---|---|
@@ -295,6 +322,9 @@ pass.
 | `sum-kept-at-a-return` | a venue-reclaim leaves the record's sum | P9 | `backed_ret`, `sumsAll_ret` |
 | `funding-not-recorded` | a payment at a venue is charged and not recorded | P9 | `backed_charge`, `charge_recs` |
 | `record-of-another-token-funded` | a payment is recorded under a key of another token | P9 | `fundsFit_of_ok`, `tokens_fundRecs` |
+| `install-not-from-zero` | a plain install starts the native marker at 1, not at none | 4.8, D3 | `dom_fresh_carry`; also `clock_step`, `marksFit_step` |
+| `window-after-the-clock` | an operation may name a window after the one its time is in | D3 | `mark_of_window`; also `window_fits`, `mark_lt` |
+| `marker-without-a-period` | without a period a marker is the window named plus one, which nothing holds to the clock (D6) | D3 | `mark_of_window`; also `mark_lt` |
 | `funded-sum-over-its-width` | a record's sum may reach 2^128 | widths | `fundsFit_of_ok` |
 | `funded-sum-checked-before-the-operation` | each payment of an operation is checked against the records before the operation, so two under one key may pass the width together | the records | `fundsFit_of_ok` |
 | `return-without-an-installation` | a venue-reclaim is accepted with no mandate | P3 | `frozen_without_installation` |
@@ -567,17 +597,6 @@ registration and after it.
   transition of the model, and with it the EVM's semantics in the trusted
   base, is a later and separate piece of #568, for code that no longer
   changes.
-- **A carry only refuses more.** The specification says that whatever a
-  predecessor answers, the new installation accepts nothing the same
-  mandate installed plainly would refuse (4.8). The model proves that a
-  carry raises no count above the answer and cuts each to its limit
-  (`carry_raises_no_count`, P1, P2), and not that sentence itself, which
-  compares two histories. On the contract a fuzz test holds it
-  `[V contracts/test/CarryOver.t.sol, testFuzz_aCarryNeverAcceptsWhatAPlainInstallRefuses]`.
-- **No marker ahead of the clock.** The invariant the specification's D3
-  names is not stated in the model: it needs times that do not run
-  backwards, and at a carry it rests on the predecessor's word alone. No
-  theorem here uses it.
 - **Outside the accounting.** An order's own end, the rounding of a
   paymaster's bill, the ceiling on the gas price, and everything the flag
   `allowed` stands for.
