@@ -4,10 +4,11 @@
     scripts/halmos.py [--loop N]      # HALMOS names the program, `halmos` by default; JOBS how many run at once, 4 by default
 
 The harnesses are those Kontrol proves in .github/workflows/kontrol.yml. Required here:
-- every `check_` function of BudgetProof, VenueCallProof, PayeeProof and NativeFaceProof passes;
+- every `check_` function of BudgetProof, VenueCallProof, PayeeProof, NativeFaceProof and SafeFaithfulProof passes;
 - each rule broken alone, in a copy of the policy (scripts/kontrol-break.py), fails its proof with a counterexample;
 - both witnesses of PayeeWitness do too: transfers are accepted in the search, so check_payee_listed is about them;
-- and both of NativeFaceWitness: a registration is accepted and a reclaim succeeds in the search (#568).
+- both of NativeFaceWitness: a registration is accepted and a reclaim succeeds in the search (#568);
+- and the three of SafeFaithfulWitness: a Safe transaction the policy accepted executes in the search (#663).
 A run that ends in anything else (a timeout, an instruction Halmos does not know, every path reverting) is a failure.
 So is a pass with a loop cut at the bound: Halmos only warns of it, and has not looked at every path.
 """
@@ -24,8 +25,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 CONTRACTS = ROOT / "contracts"
 BREAK = ROOT / "scripts" / "kontrol-break.py"
-PROOFS = ["BudgetProof", "VenueCallProof", "PayeeProof", "NativeFaceProof"]
-WITNESSES = ["PayeeWitness", "NativeFaceWitness"]
+PROOFS = ["BudgetProof", "VenueCallProof", "PayeeProof", "NativeFaceProof", "SafeFaithfulProof"]
+WITNESSES = ["PayeeWitness", "NativeFaceWitness", "SafeFaithfulWitness"]
 PASSED, COUNTEREXAMPLE = 0, 1  # halmos: Exitcode
 
 

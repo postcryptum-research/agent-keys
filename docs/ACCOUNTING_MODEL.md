@@ -470,7 +470,9 @@ flag `allowed` or after validation: `check_safe_innerValue` and
 `check_safe_multiSend_twoLegs` the value a Safe's transaction sends,
 `check_allowance_mustBeWithdrawn` that no allowance of the agent's outlives
 its operation, `check_faithful_single` and `check_faithful_batch` that the
-account executes what was booked.
+account executes what was booked. `contracts/test/SafeFaithfulProof.t.sol`
+holds the last of these for a Safe the account owns, under Halmos
+`[V FUZZING.md, "Faithfulness inside a Safe"]`.
 
 The rules of the native face and of a reclaim have their own file of
 proofs. Each follows one authorization, with one transfer beside it where an
