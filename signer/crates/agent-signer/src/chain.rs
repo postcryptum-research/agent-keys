@@ -314,6 +314,455 @@ impl SignAs {
     }
 }
 
+/// One entry of an install, with what the chain says of it now: a line of
+/// `permission show --installed` and of `permission read`.
+pub(crate) struct Entry {
+    pub key: EntryKey,
+    pub label: &'static str,
+    pub what: String,
+    /// `None` where the policy has no view to ask.
+    pub held: Option<bool>,
+}
+
+/// What an entry is, for a reader that holds it to something else: the
+/// config, or a list of its own.
+pub(crate) enum EntryKey {
+    Allow(Address, alloy::primitives::FixedBytes<4>),
+    Token(Address),
+    /// A payee of a token's list, or of an id's under its `idAsset`.
+    Payee(Address, Address),
+    /// A token, or an id of an ERC-6909 contract, installed without a payee
+    /// list: `open` where the install allows a transfer of it (or x402 in
+    /// it), and paid to nobody otherwise (#514).
+    NoPayees { token: Address, id: Option<U256>, open: bool },
+    Period(u32),
+    Venue(Address),
+    TokenId(Address, U256),
+    ShapeJudge(Address),
+    Paymaster(Address, Address, u128),
+    MaxFeePerGas(u64),
+    NativeFace(Address, u8),
+    Total,
+    TokenTotal(Address),
+    IdTotal(Address, U256),
+}
+
+/// What reads an account's installs from a chain: a provider, the account
+/// and the chain's EntryPoint. No config and no deployments file, so that
+/// `permission read` (#671) reads another account's mandate the way
+/// `permission show --installed` reads this one's; a [`Session`] has one for
+/// its own account ([`Session::reader`]).
+/// The closing note of a list of an install's entries: what it rests on
+/// that the install read is the permission's last.
+pub(crate) fn install_note(from_block: Option<u64>, (start, end): (u64, u64)) -> String {
+    format!(
+        "(every entry of that install is listed, and the policy adds none after an install. That it is the permission's \
+         last install rests on the RPC: {})",
+        if from_block.is_some() {
+            format!("its logs for the blocks {start}..{end}")
+        } else {
+            format!("the policy's state at earlier blocks, which puts the install in block {start}, and that block's logs")
+        }
+    )
+}
+
+/// The line that says `module` is paused for the permission `id32` of
+/// `account` on `policy`, and by whom (#264); `None` where it is not.
+pub(crate) async fn pause_line(provider: &DynProvider, policy: Address, account: Address, id32: B256, module: Address) -> Result<Option<String>> {
+    let guard = crate::abi::IAgentPolicyGuardian::new(policy, provider.clone());
+    if !guard.paused(account, id32, module).call().await? {
+        return Ok(None);
+    }
+    // a policy from before the view answers nothing
+    let by = match answer(guard.pauseFlags(account, id32, module).call().await)? {
+        Some(f) if f.byOwner && f.byGuardian => " (paused by the owner and the guardian)",
+        Some(f) if f.byOwner => " (paused by the owner: the guardian cannot lift it)",
+        Some(f) if f.byGuardian => " (paused by the guardian)",
+        _ => "",
+    };
+    Ok(Some(format!("PAUSE module          {module}: the policy refuses its calls until the pause is lifted{by}")))
+}
+
+pub(crate) struct Reader {
+    pub provider: DynProvider,
+    pub account: Address,
+    pub entry_point: Address,
+}
+
+impl Reader {
+    /// The signing domain a token's limit holds on chain: zero when x402 is
+    /// off for the token. `tokenLimit` returns it as its last word, after
+    /// `set` and, since payee lists, `payeesOnly`; the typed call above reads
+    /// the first four words only.
+    pub(crate) async fn token_limit_domain(&self, policy: Address, id32: B256, token: Address) -> Result<B256> {
+        let mut call = Vec::with_capacity(100);
+        call.extend_from_slice(&alloy::primitives::keccak256("tokenLimit(address,bytes32,address)")[..4]);
+        call.extend_from_slice(&B256::left_padding_from(self.account.as_slice()).0);
+        call.extend_from_slice(&id32.0);
+        call.extend_from_slice(&B256::left_padding_from(token.as_slice()).0);
+        let raw = self.provider.call(TransactionRequest::default().with_to(policy).with_input(Bytes::from(call))).await?;
+        // the fifth word before payee lists, the sixth since (PolicyStorage.sol, `TokenLimit`)
+        let word = |i: usize| raw.chunks_exact(32).nth(i).map(B256::from_slice);
+        Ok(match raw.chunks_exact(32).count() {
+            5 => word(4),
+            n if n >= 6 => word(5),
+            _ => None,
+        }
+        .unwrap_or_default())
+    }
+
+    /// `configs(account, id)` on a policy: `validUntil`, `epoch`,
+    /// `maxValuePerOp`, `budget`, `spent` and, since #287, `validAfter`, a
+    /// word each. Sent raw, since the versions differ in the words they
+    /// return.
+    pub(crate) fn configs_request(&self, policy: Address, id32: B256) -> TransactionRequest {
+        let mut call = Vec::with_capacity(68);
+        call.extend_from_slice(&alloy::primitives::keccak256("configs(address,bytes32)")[..4]);
+        call.extend_from_slice(&B256::left_padding_from(self.account.as_slice()).0);
+        call.extend_from_slice(&id32.0);
+        TransactionRequest::default().with_to(policy).with_input(Bytes::from(call))
+    }
+
+    /// The block the permission's installation of now was made in: the first
+    /// where the policy holds it. An id's `epoch` counts its uninstalls and
+    /// its `validUntil` is zero from an uninstall to the next install
+    /// (`AgentPolicy.onUninstall`), so "this epoch, and installed" is false
+    /// before that block and true from it on. The search steps back from the
+    /// latest block by steps that double until it is false, then halves the
+    /// last step: about twice the logarithm of how far back the install is
+    /// (some thirty reads for one a day old on a chain of two-second blocks),
+    /// and only of blocks from shortly before the install on, which a node
+    /// that keeps recent state alone still serves (#405: Sepolia's public
+    /// RPC). A step that lands before the oldest block the RPC serves is
+    /// taken back by halves; an install from before that block is an error
+    /// that names `--from-block`.
+    pub(crate) async fn install_block(&self, policy: Address, id32: B256, latest: u64) -> Result<u64> {
+        let request = self.configs_request(policy, id32);
+        // (validUntil, epoch); zero where the policy has no code yet
+        let at = |n: u64| {
+            let request = request.clone();
+            async move {
+                let raw = self.provider.call(request).block(BlockId::number(n)).await.with_context(|| {
+                    format!(
+                        "the block of the permission's install is found from the chain's earlier state, and the RPC did not answer \
+                         for block {n}. `--from-block` with the block of the transaction that installed it, or an earlier one, reads \
+                         the policy's logs from there instead"
+                    )
+                })?;
+                let word = |i: usize| raw.chunks_exact(32).nth(i).map(U256::from_be_slice).unwrap_or_default();
+                Ok::<_, anyhow::Error>((word(0), word(1)))
+            }
+        };
+        let (until, epoch) = at(latest).await?;
+        if until.is_zero() {
+            bail!("the policy {policy} holds no installation of this permission at block {latest}");
+        }
+        // Back from the latest block, by steps that double, to a block before the install. A
+        // step can overshoot past the oldest block the RPC serves while the install is inside
+        // what it serves (a node keeping recent state alone): a block it does not answer for
+        // halves the distance back to the last block known in force, until a block before the
+        // install is answered, or no block between the two is left.
+        let (mut lo, mut hi, mut step) = (0u64, latest, 1u64);
+        // the newest block the RPC did not answer for, with its error
+        let mut unserved: Option<(u64, anyhow::Error)> = None;
+        loop {
+            let floor = unserved.as_ref().map_or(0, |(b, _)| b.saturating_add(1));
+            let probe = hi.saturating_sub(step).max(floor);
+            if probe == hi {
+                match unserved {
+                    Some((_, e)) => return Err(e),
+                    None => break,
+                }
+            }
+            match at(probe).await {
+                Ok((until, then)) if !until.is_zero() && then == epoch => {
+                    hi = probe;
+                    step = step.saturating_mul(2);
+                }
+                Ok(_) => {
+                    lo = probe.checked_add(1).context("the block number is at its largest")?;
+                    break;
+                }
+                Err(e) => {
+                    step = hi.abs_diff(probe).checked_div(2).unwrap_or(0).max(1);
+                    unserved = Some((probe, e));
+                }
+            }
+        }
+        while lo < hi {
+            let mid = lo.midpoint(hi);
+            let (until, then) = at(mid).await?;
+            if !until.is_zero() && then == epoch {
+                hi = mid;
+            } else {
+                lo = mid.checked_add(1).context("the block number is at its largest")?;
+            }
+        }
+        Ok(hi)
+    }
+
+    /// Where the permission `id` was last installed: its policy, the
+    /// transaction, that transaction's block, and the blocks whose logs were
+    /// read for it; `None` when it is not installed.
+    pub(crate) async fn find_install(&self, id: PermissionId, from_block: Option<u64>) -> Result<Option<(Address, B256, u64, (u64, u64))>> {
+        let id32 = B256::right_padding_from(id.as_slice());
+        let pc = IKernel::new(self.account, self.provider.clone()).permissionConfig(id).call().await?;
+        let policy = match pc.policyData.as_slice() {
+            [] => return Ok(None),
+            [one] => Address::from_slice(&one[2..]),
+            more => bail!("the permission {id} has {} policy modules: `--installed` reads a permission with one", more.len()),
+        };
+
+        // The last install of this id on this policy for this account: in the block the policy's
+        // state puts it in, or, with `--from-block`, in the logs from that block on
+        let latest = self.provider.get_block_number().await?;
+        let (start, end) = match from_block {
+            Some(from) => (from, latest),
+            None => {
+                let at = self.install_block(policy, id32, latest).await?;
+                (at, at)
+            }
+        };
+        let Some((hash, block)) = self.last_install(policy, id32, start, end).await? else {
+            bail!(
+                "no install of the permission {id} on the policy {policy} in the logs of the blocks {start}..{end}: its entries \
+                 cannot be listed{}",
+                if from_block.is_some() {
+                    ". `--from-block` with the block of the transaction that installed it, or an earlier one, reads further back"
+                } else {
+                    ", though the policy's state puts its install in that block"
+                }
+            );
+        };
+        Ok(Some((policy, hash, block, (start, end))))
+    }
+
+    /// The last install of the permission `id32` on `policy` for this account
+    /// in the policy's logs of the blocks `start..=end`: its transaction and
+    /// its block. `None` when those logs hold none; a log read that fails is
+    /// an error, never `None`.
+    pub(crate) async fn last_install(&self, policy: Address, id32: B256, start: u64, end: u64) -> Result<Option<(B256, u64)>> {
+        use crate::abi::IAgentPolicyEvents::AgentPolicySet;
+        let topics = [AgentPolicySet::SIGNATURE_HASH, B256::left_padding_from(self.account.as_slice()), id32];
+        let base = alloy::rpc::types::Filter::new().address(policy).event_signature(topics[0]).topic1(topics[1]).topic2(topics[2]);
+        let (logs, _) = crate::x402::scan_in_chunks(start, end, |lo, hi| {
+            let filter = base.clone().from_block(lo).to_block(hi);
+            async move { Ok(self.provider.get_logs(&filter).await?) }
+        })
+        .await?;
+        // the RPC's answer is held to the question asked
+        Ok(logs
+            .iter()
+            .filter(|l| l.address() == policy && l.topics().get(..3) == Some(&topics[..]))
+            .max_by_key(|l| (l.block_number, l.log_index))
+            .and_then(|l| Some((l.transaction_hash?, l.block_number?))))
+    }
+
+    /// The account's calls of itself in an operation: the self-calls of its
+    /// `execute` (or its call itself), and those of the account's creation,
+    /// which Kernel's `initialize` runs from `initConfig`.
+    pub(crate) fn self_calls(&self, init_code: &[u8], call_data: &Bytes) -> Vec<Bytes> {
+        let mut calls = match kernel::decode_execute(call_data) {
+            Some(batch) => batch.into_iter().filter(|c| c.0 == self.account).map(|c| c.2).collect(),
+            None => vec![call_data.clone()],
+        };
+        calls.extend(creation_calls(init_code.get(20..).unwrap_or_default()));
+        calls
+    }
+
+    /// The permission data `id` was installed with by the transaction `hash`
+    /// of the block `block`, every policy entry and the signer entry, as
+    /// `installValidations` carried it.
+    pub(crate) async fn installed_data(&self, id: PermissionId, hash: B256, block: u64) -> Result<Bytes> {
+        use alloy::consensus::Transaction as _;
+        let tx = self
+            .provider
+            .get_transaction_by_hash(hash)
+            .await?
+            .with_context(|| format!("the RPC has the event of the permission's install and not its transaction {hash}"))?;
+        // an operation's own calls, or the account's creation by a plain call of the factory or of
+        // the staked factory (`account create`)
+        let calls: Vec<Bytes> = if tx.to() == Some(self.entry_point) {
+            handed_operations(tx.to(), tx.input(), self.entry_point)
+                .iter()
+                .filter(|op| op.sender == self.account)
+                .flat_map(|op| self.self_calls(&op.initCode, &op.callData))
+                .collect()
+        } else {
+            creation_calls(tx.input())
+        };
+        permission_installs(&calls).into_iter().filter(|(of, _)| *of == id).map(|(_, data)| data).next_back().with_context(|| {
+            format!(
+                "the permission {id} was last installed by the transaction {hash} (block {block}), which is neither an operation of \
+                 the account through the EntryPoint {} nor the account's creation by the factory: its entries cannot be read from \
+                 it, and nothing is listed",
+                self.entry_point
+            )
+        })
+    }
+
+    /// The mandate the config's permission was installed with on `policy` by
+    /// the transaction `hash` of the block `block`, read from that
+    /// transaction; `scanned` are the blocks whose logs gave the install.
+    pub(crate) async fn read_install(&self, id: PermissionId, policy: Address, hash: B256, block: u64, scanned: (u64, u64)) -> Result<Installed> {
+        use alloy::sol_types::SolValue as _;
+        use owner_core::review::{mandate_terms, MandatePlace};
+        let data = self.installed_data(id, hash, block).await?;
+        let found_in = format!("the permission {id} was last installed by the transaction {hash} (block {block})");
+        // Kernel's permission data: `flag(2) ‖ module(20) ‖ initData` for each module, the policy's among them
+        let entries = Vec::<Bytes>::abi_decode(&data).unwrap_or_default();
+        let Some(init) = entries.iter().find(|e| e.get(2..22) == Some(policy.as_slice())).and_then(|e| e.get(22..)) else {
+            bail!("{found_in}, and its data has no entry for the policy {policy}: nothing is listed");
+        };
+        // every form the policy takes: what it does not enforce is not confirmed below
+        let place = MandatePlace {
+            account: self.account,
+            entry_point: self.entry_point,
+            policy,
+            payees_enforced: true,
+            trading_enforced: true,
+            ids_enforced: true,
+            shapes_enforced: true,
+            face_enforced: true,
+            carry_enforced: true,
+        };
+        let terms = mandate_terms(init, &place, &|a| a.to_string())
+            .map_err(|why| anyhow!("{found_in}, and the policy's parameters in it are not read as a mandate: {why}"))?;
+        Ok(Installed { policy, hash, block, terms, scanned })
+    }
+
+    /// Every entry of the mandate `terms` that `policy` holds for the
+    /// permission `id`, each read back from the chain as it stands now, in
+    /// the order `permission show --installed` lists them. `held` is `None`
+    /// where the policy has no view to ask.
+    pub(crate) async fn entries(&self, id: PermissionId, policy: Address, terms: &owner_core::review::MandateTerms) -> Result<Vec<Entry>> {
+        use crate::abi::IAgentPolicyView;
+        let id32 = B256::right_padding_from(id.as_slice());
+        let mut out = Vec::new();
+        let view = IAgentPolicyView::new(policy, self.provider.clone());
+        for (target, selector) in &terms.allow {
+            let held = view.isAllowed(self.account, id32, *target, *selector).call().await?;
+            out.push(Entry { key: EntryKey::Allow(*target, *selector), label: "allow", what: format!("{target} {selector}"), held: Some(held) });
+        }
+        for (token, max, budget, domain) in &terms.tokens {
+            let held = match answer(view.tokenLimit(self.account, id32, *token).call().await)? {
+                Some(l) => {
+                    l.set
+                        && U256::from(l.maxPerOp) == *max
+                        && U256::from(l.budget) == *budget
+                        && self.token_limit_domain(policy, id32, *token).await? == *domain
+                }
+                None => false,
+            };
+            let what = format!("{token} {max} per operation, {budget} budget, x402 {}", if domain.is_zero() { "off" } else { "on" });
+            out.push(Entry { key: EntryKey::Token(*token), label: "token", what, held: Some(held) });
+        }
+        // a list is in force when an address nobody listed is refused
+        let probe = Address::from_slice(&alloy::primitives::keccak256(b"agent-keys: not a payee")[12..]);
+        for (token, list) in &terms.payees {
+            let closed = answer(view.payeeAllowed(self.account, id32, *token, probe).call().await)? == Some(false);
+            // an id's list is under its `idAsset` (#514): named by its contract and id
+            let named = match terms.ids.iter().find(|i| owner_core::kernel::id_asset(i.0, i.1) == *token) {
+                Some((contract, of, ..)) => format!("{contract} id {of}"),
+                None => token.to_string(),
+            };
+            for payee in list {
+                let held = closed && answer(view.payeeAllowed(self.account, id32, *token, *payee).call().await)? == Some(true);
+                out.push(Entry { key: EntryKey::Payee(*token, *payee), label: "payee", what: format!("{named} -> {payee}"), held: Some(held) });
+            }
+        }
+        // an id installed without a list: paid to nobody, or open where its contract's transfer is allowed (#514)
+        for (contract, of, ..) in &terms.ids {
+            if terms.payees.iter().any(|p| p.0 == owner_core::kernel::id_asset(*contract, *of)) {
+                continue;
+            }
+            let open = terms.allow.iter().any(|(t, s)| t == contract && ID_TRANSFERS.contains(&s.0));
+            let what = if open {
+                format!("{contract} id {of}: installed open, anyone the agent picks may receive it")
+            } else {
+                format!("{contract} id {of}: none, paid to nobody: the install lists no transfer of its contract")
+            };
+            out.push(Entry { key: EntryKey::NoPayees { token: *contract, id: Some(*of), open }, label: "payees", what, held: None });
+        }
+        // a token installed without a list: paid to nobody, or open where a transfer of it or x402 is allowed (#514)
+        for (token, _, _, domain) in &terms.tokens {
+            if terms.payees.iter().any(|p| p.0 == *token) {
+                continue;
+            }
+            let open = !domain.is_zero() || terms.allow.iter().any(|(t, s)| t == token && TRANSFERS.contains(&s.0));
+            let what = if open {
+                format!("{token}: installed open, anyone the agent picks may be paid")
+            } else {
+                format!("{token}: none, paid to nobody: the install lists no transfer of it and no x402 in it")
+            };
+            out.push(Entry { key: EntryKey::NoPayees { token: *token, id: None, open }, label: "payees", what, held: None });
+        }
+        if let Some((period, venues)) = &terms.trading {
+            let trading = crate::abi::IAgentPolicyTrading::new(policy, self.provider.clone());
+            let held = answer(trading.period(self.account, id32).call().await)?.is_some_and(|on| on.seconds_ == *period);
+            out.push(Entry { key: EntryKey::Period(*period), label: "period", what: format!("{period} s"), held: Some(held) });
+            for (decoder, code, config) in venues {
+                let held = answer(trading.venue(self.account, id32, *decoder).call().await)?
+                    .is_some_and(|pin| pin.codeHash == *code && pin.configHash == *config);
+                let what = format!("{decoder} code {code} config {config}");
+                out.push(Entry { key: EntryKey::Venue(*decoder), label: "venue", what, held: Some(held) });
+            }
+        }
+        let ids = crate::abi::IAgentPolicyIds::new(policy, self.provider.clone());
+        for (token, of, max, budget) in &terms.ids {
+            // an id's limit is a token's limit under the id's key
+            let held = match answer(ids.idAsset(*token, *of).call().await)? {
+                Some(key) => answer(view.tokenLimit(self.account, id32, key).call().await)?
+                    .is_some_and(|l| l.set && U256::from(l.maxPerOp) == *max && U256::from(l.budget) == *budget),
+                None => false,
+            };
+            let what = format!("{token} id {of} {max} per operation, {budget} budget");
+            out.push(Entry { key: EntryKey::TokenId(*token, *of), label: "token id", what, held: Some(held) });
+        }
+        for (judge, code) in &terms.shapes {
+            // the policy has no view of a judge's pin
+            out.push(Entry { key: EntryKey::ShapeJudge(*judge), label: "shape judge", what: format!("{judge} code {code}"), held: None });
+        }
+        // the paymasters the install named (#514)
+        let gas = crate::abi::IAgentPolicyGas::new(policy, self.provider.clone());
+        for (pm, token, price) in &terms.paymasters {
+            let held = answer(gas.paymaster(self.account, id32, *pm).call().await)?
+                .is_some_and(|pin| pin.named && pin.token == *token && u128::try_from(pin.price).ok() == Some(*price));
+            let what = format!("{pm} {}", paymaster_text(*token, *price));
+            out.push(Entry { key: EntryKey::Paymaster(*pm, *token, *price), label: "paymaster", what, held: Some(held) });
+        }
+        // the gas price ceiling the install named (#514)
+        if terms.max_fee_per_gas != 0 {
+            let held = answer(gas.maxFeePerGas(self.account, id32).call().await)?.is_some_and(|c| c == terms.max_fee_per_gas);
+            let what = format!("{} wei", terms.max_fee_per_gas);
+            out.push(Entry { key: EntryKey::MaxFeePerGas(terms.max_fee_per_gas), label: "maxFeePerGas", what, held: Some(held) });
+        }
+        if let Some((token, decimals)) = terms.native_face {
+            let guard = crate::abi::IAgentPolicyGuardian::new(policy, self.provider.clone());
+            let held = answer(guard.nativeFace(self.account, id32).call().await)?.is_some_and(|f| f.token == token && f.decimals == decimals);
+            let what = format!("{token} ({decimals} decimals)");
+            out.push(Entry { key: EntryKey::NativeFace(token, decimals), label: "nativeFace", what, held: Some(held) });
+        }
+        // the totals over the mandate's life (#470), each read back through its view
+        let on = crate::abi::IAgentPolicyTotals::new(policy, self.provider.clone());
+        let totals = &terms.totals;
+        if totals.native != 0 {
+            let held = answer(on.total(self.account, id32).call().await)?.is_some_and(|t| t.limit == totals.native);
+            out.push(Entry { key: EntryKey::Total, label: "total", what: format!("{} wei", totals.native), held: Some(held) });
+        }
+        for (token, total) in &totals.tokens {
+            let held = answer(on.tokenTotal(self.account, id32, *token).call().await)?.is_some_and(|t| t.limit == *total);
+            out.push(Entry { key: EntryKey::TokenTotal(*token), label: "token total", what: format!("{token} {total}"), held: Some(held) });
+        }
+        for (token, of, total) in &totals.ids {
+            let held = answer(on.idTotal(self.account, id32, *token, *of).call().await)?.is_some_and(|t| t.limit == *total);
+            let what = format!("{token} id {of} {total}");
+            out.push(Entry { key: EntryKey::IdTotal(*token, *of), label: "token id total", what, held: Some(held) });
+        }
+        Ok(out)
+    }
+}
+
 pub struct Session {
     pub provider: DynProvider,
     /// The hot wallet that submits `handleOps` and pays for funding, if any.
@@ -1980,25 +2429,9 @@ impl Session {
         self.send_raw_at(kernel::execute_batch_calldata(calls), sign_as, sponsored, None).await
     }
 
-    /// The signing domain a token's limit holds on chain: zero when x402 is
-    /// off for the token. `tokenLimit` returns it as its last word, after
-    /// `set` and, since payee lists, `payeesOnly`; the typed call above reads
-    /// the first four words only.
+    /// [`Reader::token_limit_domain`], for this session's account.
     async fn token_limit_domain(&self, policy: Address, id32: B256, token: Address) -> Result<B256> {
-        let mut call = Vec::with_capacity(100);
-        call.extend_from_slice(&alloy::primitives::keccak256("tokenLimit(address,bytes32,address)")[..4]);
-        call.extend_from_slice(&B256::left_padding_from(self.account.as_slice()).0);
-        call.extend_from_slice(&id32.0);
-        call.extend_from_slice(&B256::left_padding_from(token.as_slice()).0);
-        let raw = self.provider.call(TransactionRequest::default().with_to(policy).with_input(Bytes::from(call))).await?;
-        // the fifth word before payee lists, the sixth since (PolicyStorage.sol, `TokenLimit`)
-        let word = |i: usize| raw.chunks_exact(32).nth(i).map(B256::from_slice);
-        Ok(match raw.chunks_exact(32).count() {
-            5 => word(4),
-            n if n >= 6 => word(5),
-            _ => None,
-        }
-        .unwrap_or_default())
+        self.reader().token_limit_domain(policy, id32, token).await
     }
 
     /// What the chain holds for the config's permission, next to what the
@@ -2380,15 +2813,8 @@ impl Session {
                 let mut modules: Vec<Address> = self.cfg.policy.venues.iter().map(|v| v.decoder).collect();
                 modules.extend(self.dep.safe_shapes.filter(|_| self.cfg.allows_safe()));
                 for module in modules {
-                    if guard.paused(self.account, id32, module).call().await? {
-                        // who paused it (#264); a policy from before the view answers nothing
-                        let by = match answer(guard.pauseFlags(self.account, id32, module).call().await)? {
-                            Some(f) if f.byOwner && f.byGuardian => " (paused by the owner and the guardian)",
-                            Some(f) if f.byOwner => " (paused by the owner: the guardian cannot lift it)",
-                            Some(f) if f.byGuardian => " (paused by the guardian)",
-                            _ => "",
-                        };
-                        writeln!(out, "PAUSE module          {module}: the policy refuses its calls until the pause is lifted{by}")?;
+                    if let Some(line) = pause_line(&self.provider, policy, self.account, id32, module).await? {
+                        writeln!(out, "{line}")?;
                     }
                 }
             }
@@ -2403,16 +2829,14 @@ impl Session {
         Ok((out, differ))
     }
 
-    /// `configs(account, id)` on a policy: `validUntil`, `epoch`,
-    /// `maxValuePerOp`, `budget`, `spent` and, since #287, `validAfter`, a
-    /// word each. Sent raw, since the versions differ in the words they
-    /// return.
+    /// The reader of this session's account.
+    pub(crate) fn reader(&self) -> Reader {
+        Reader { provider: self.provider.clone(), account: self.account, entry_point: self.dep.entry_point }
+    }
+
+    /// [`Reader::configs_request`], for this session's account.
     fn configs_request(&self, policy: Address, id32: B256) -> TransactionRequest {
-        let mut call = Vec::with_capacity(68);
-        call.extend_from_slice(&alloy::primitives::keccak256("configs(address,bytes32)")[..4]);
-        call.extend_from_slice(&B256::left_padding_from(self.account.as_slice()).0);
-        call.extend_from_slice(&id32.0);
-        TransactionRequest::default().with_to(policy).with_input(Bytes::from(call))
+        self.reader().configs_request(policy, id32)
     }
 
     /// Whether the policy held the permission's installation `epoch` at the
@@ -2424,84 +2848,6 @@ impl Session {
         let raw = self.provider.call(self.configs_request(policy, id32)).block(BlockId::number(block)).await.ok()?;
         let word = |i: usize| raw.chunks_exact(32).nth(i).map(U256::from_be_slice).unwrap_or_default();
         Some(!word(0).is_zero() && word(1) == U256::from(epoch))
-    }
-
-    /// The block the permission's installation of now was made in: the first
-    /// where the policy holds it. An id's `epoch` counts its uninstalls and
-    /// its `validUntil` is zero from an uninstall to the next install
-    /// (`AgentPolicy.onUninstall`), so "this epoch, and installed" is false
-    /// before that block and true from it on. The search steps back from the
-    /// latest block by steps that double until it is false, then halves the
-    /// last step: about twice the logarithm of how far back the install is
-    /// (some thirty reads for one a day old on a chain of two-second blocks),
-    /// and only of blocks from shortly before the install on, which a node
-    /// that keeps recent state alone still serves (#405: Sepolia's public
-    /// RPC). A step that lands before the oldest block the RPC serves is
-    /// taken back by halves; an install from before that block is an error
-    /// that names `--from-block`.
-    async fn install_block(&self, policy: Address, id32: B256, latest: u64) -> Result<u64> {
-        let request = self.configs_request(policy, id32);
-        // (validUntil, epoch); zero where the policy has no code yet
-        let at = |n: u64| {
-            let request = request.clone();
-            async move {
-                let raw = self.provider.call(request).block(BlockId::number(n)).await.with_context(|| {
-                    format!(
-                        "the block of the permission's install is found from the chain's earlier state, and the RPC did not answer \
-                         for block {n}. `--from-block` with the block of the transaction that installed it, or an earlier one, reads \
-                         the policy's logs from there instead"
-                    )
-                })?;
-                let word = |i: usize| raw.chunks_exact(32).nth(i).map(U256::from_be_slice).unwrap_or_default();
-                Ok::<_, anyhow::Error>((word(0), word(1)))
-            }
-        };
-        let (until, epoch) = at(latest).await?;
-        if until.is_zero() {
-            bail!("the policy {policy} holds no installation of this permission at block {latest}");
-        }
-        // Back from the latest block, by steps that double, to a block before the install. A
-        // step can overshoot past the oldest block the RPC serves while the install is inside
-        // what it serves (a node keeping recent state alone): a block it does not answer for
-        // halves the distance back to the last block known in force, until a block before the
-        // install is answered, or no block between the two is left.
-        let (mut lo, mut hi, mut step) = (0u64, latest, 1u64);
-        // the newest block the RPC did not answer for, with its error
-        let mut unserved: Option<(u64, anyhow::Error)> = None;
-        loop {
-            let floor = unserved.as_ref().map_or(0, |(b, _)| b.saturating_add(1));
-            let probe = hi.saturating_sub(step).max(floor);
-            if probe == hi {
-                match unserved {
-                    Some((_, e)) => return Err(e),
-                    None => break,
-                }
-            }
-            match at(probe).await {
-                Ok((until, then)) if !until.is_zero() && then == epoch => {
-                    hi = probe;
-                    step = step.saturating_mul(2);
-                }
-                Ok(_) => {
-                    lo = probe.checked_add(1).context("the block number is at its largest")?;
-                    break;
-                }
-                Err(e) => {
-                    step = hi.abs_diff(probe).checked_div(2).unwrap_or(0).max(1);
-                    unserved = Some((probe, e));
-                }
-            }
-        }
-        while lo < hi {
-            let mid = lo.midpoint(hi);
-            let (until, then) = at(mid).await?;
-            if !until.is_zero() && then == epoch {
-                hi = mid;
-            } else {
-                lo = mid.checked_add(1).context("the block number is at its largest")?;
-            }
-        }
-        Ok(hi)
     }
 
     /// The mandate the permission was last installed with, read from the
@@ -2517,134 +2863,29 @@ impl Session {
         Ok(Some(self.read_install(id, policy, hash, block, scanned).await?))
     }
 
-    /// Where the permission `id` was last installed: its policy, the
-    /// transaction, that transaction's block, and the blocks whose logs were
-    /// read for it; `None` when it is not installed.
+    /// [`Reader::find_install`], for this session's account.
     async fn find_install(&self, id: PermissionId, from_block: Option<u64>) -> Result<Option<(Address, B256, u64, (u64, u64))>> {
-        let id32 = B256::right_padding_from(id.as_slice());
-        let pc = IKernel::new(self.account, self.provider.clone()).permissionConfig(id).call().await?;
-        let policy = match pc.policyData.as_slice() {
-            [] => return Ok(None),
-            [one] => Address::from_slice(&one[2..]),
-            more => bail!("the permission {id} has {} policy modules: `--installed` reads a permission with one", more.len()),
-        };
-
-        // The last install of this id on this policy for this account: in the block the policy's
-        // state puts it in, or, with `--from-block`, in the logs from that block on
-        let latest = self.provider.get_block_number().await?;
-        let (start, end) = match from_block {
-            Some(from) => (from, latest),
-            None => {
-                let at = self.install_block(policy, id32, latest).await?;
-                (at, at)
-            }
-        };
-        let Some((hash, block)) = self.last_install(policy, id32, start, end).await? else {
-            bail!(
-                "no install of the permission {id} on the policy {policy} in the logs of the blocks {start}..{end}: its entries \
-                 cannot be listed{}",
-                if from_block.is_some() {
-                    ". `--from-block` with the block of the transaction that installed it, or an earlier one, reads further back"
-                } else {
-                    ", though the policy's state puts its install in that block"
-                }
-            );
-        };
-        Ok(Some((policy, hash, block, (start, end))))
+        self.reader().find_install(id, from_block).await
     }
 
-    /// The last install of the permission `id32` on `policy` for this account
-    /// in the policy's logs of the blocks `start..=end`: its transaction and
-    /// its block. `None` when those logs hold none; a log read that fails is
-    /// an error, never `None`.
+    /// [`Reader::last_install`], for this session's account.
     pub(crate) async fn last_install(&self, policy: Address, id32: B256, start: u64, end: u64) -> Result<Option<(B256, u64)>> {
-        use crate::abi::IAgentPolicyEvents::AgentPolicySet;
-        let topics = [AgentPolicySet::SIGNATURE_HASH, B256::left_padding_from(self.account.as_slice()), id32];
-        let base = alloy::rpc::types::Filter::new().address(policy).event_signature(topics[0]).topic1(topics[1]).topic2(topics[2]);
-        let (logs, _) = crate::x402::scan_in_chunks(start, end, |lo, hi| {
-            let filter = base.clone().from_block(lo).to_block(hi);
-            async move { Ok(self.provider.get_logs(&filter).await?) }
-        })
-        .await?;
-        // the RPC's answer is held to the question asked
-        Ok(logs
-            .iter()
-            .filter(|l| l.address() == policy && l.topics().get(..3) == Some(&topics[..]))
-            .max_by_key(|l| (l.block_number, l.log_index))
-            .and_then(|l| Some((l.transaction_hash?, l.block_number?))))
+        self.reader().last_install(policy, id32, start, end).await
     }
 
-    /// The account's calls of itself in an operation: the self-calls of its
-    /// `execute` (or its call itself), and those of the account's creation,
-    /// which Kernel's `initialize` runs from `initConfig`.
+    /// [`Reader::self_calls`], for this session's account.
     fn self_calls(&self, init_code: &[u8], call_data: &Bytes) -> Vec<Bytes> {
-        let mut calls = match kernel::decode_execute(call_data) {
-            Some(batch) => batch.into_iter().filter(|c| c.0 == self.account).map(|c| c.2).collect(),
-            None => vec![call_data.clone()],
-        };
-        calls.extend(creation_calls(init_code.get(20..).unwrap_or_default()));
-        calls
+        self.reader().self_calls(init_code, call_data)
     }
 
-    /// The permission data `id` was installed with by the transaction `hash`
-    /// of the block `block`, every policy entry and the signer entry, as
-    /// `installValidations` carried it.
+    /// [`Reader::installed_data`], for this session's account.
     async fn installed_data(&self, id: PermissionId, hash: B256, block: u64) -> Result<Bytes> {
-        use alloy::consensus::Transaction as _;
-        let tx = self
-            .provider
-            .get_transaction_by_hash(hash)
-            .await?
-            .with_context(|| format!("the RPC has the event of the permission's install and not its transaction {hash}"))?;
-        // an operation's own calls, or the account's creation by a plain call of the factory or of
-        // the staked factory (`account create`)
-        let calls: Vec<Bytes> = if tx.to() == Some(self.dep.entry_point) {
-            handed_operations(tx.to(), tx.input(), self.dep.entry_point)
-                .iter()
-                .filter(|op| op.sender == self.account)
-                .flat_map(|op| self.self_calls(&op.initCode, &op.callData))
-                .collect()
-        } else {
-            creation_calls(tx.input())
-        };
-        permission_installs(&calls).into_iter().filter(|(of, _)| *of == id).map(|(_, data)| data).next_back().with_context(|| {
-            format!(
-                "the permission {id} was last installed by the transaction {hash} (block {block}), which is neither an operation of \
-                 the account through the EntryPoint {} nor the account's creation by the factory: its entries cannot be read from \
-                 it, and nothing is listed",
-                self.dep.entry_point
-            )
-        })
+        self.reader().installed_data(id, hash, block).await
     }
 
-    /// The mandate the config's permission was installed with on `policy` by
-    /// the transaction `hash` of the block `block`, read from that
-    /// transaction; `scanned` are the blocks whose logs gave the install.
+    /// [`Reader::read_install`], for this session's account.
     pub(crate) async fn read_install(&self, id: PermissionId, policy: Address, hash: B256, block: u64, scanned: (u64, u64)) -> Result<Installed> {
-        use alloy::sol_types::SolValue as _;
-        use owner_core::review::{mandate_terms, MandatePlace};
-        let data = self.installed_data(id, hash, block).await?;
-        let found_in = format!("the permission {id} was last installed by the transaction {hash} (block {block})");
-        // Kernel's permission data: `flag(2) ‖ module(20) ‖ initData` for each module, the policy's among them
-        let entries = Vec::<Bytes>::abi_decode(&data).unwrap_or_default();
-        let Some(init) = entries.iter().find(|e| e.get(2..22) == Some(policy.as_slice())).and_then(|e| e.get(22..)) else {
-            bail!("{found_in}, and its data has no entry for the policy {policy}: nothing is listed");
-        };
-        // every form the policy takes: what it does not enforce is not confirmed below
-        let place = MandatePlace {
-            account: self.account,
-            entry_point: self.dep.entry_point,
-            policy,
-            payees_enforced: true,
-            trading_enforced: true,
-            ids_enforced: true,
-            shapes_enforced: true,
-            face_enforced: true,
-            carry_enforced: true,
-        };
-        let terms = mandate_terms(init, &place, &|a| a.to_string())
-            .map_err(|why| anyhow!("{found_in}, and the policy's parameters in it are not read as a mandate: {why}"))?;
-        Ok(Installed { policy, hash, block, terms, scanned })
+        self.reader().read_install(id, policy, hash, block, scanned).await
     }
 
     /// The entries the permission was installed with, read from the
@@ -2667,11 +2908,9 @@ impl Session {
     /// read as whole. Answers with the text and the number of its `DIFF`
     /// lines.
     pub async fn installed_text(&self, from_block: Option<u64>) -> Result<(String, usize)> {
-        use crate::abi::IAgentPolicyView;
         let mut out = String::new();
         let mut differ = 0usize;
         let id = self.cfg.permission_id()?;
-        let id32 = B256::right_padding_from(id.as_slice());
         let Some(Installed { policy, hash, block, terms, scanned: (start, end) }) = self.installed_terms(from_block).await? else {
             // said above, and counted there
             writeln!(out, "installed:      nothing: the permission is not installed")?;
@@ -2680,128 +2919,34 @@ impl Session {
 
         writeln!(out, "installed:      by the transaction {hash} (block {block}); each entry of it is read back from the chain")?;
         let params = self.cfg.policy_params(&self.token_domains)?;
-        let view = IAgentPolicyView::new(policy, self.provider.clone());
-        for (target, selector) in &terms.allow {
-            let held = view.isAllowed(self.account, id32, *target, *selector).call().await?;
-            let named = params.targets.iter().zip(&params.selectors).any(|(t, s)| t == target && s == selector);
-            installed_line(&mut out, &mut differ, "allow", format!("{target} {selector}"), Some(held), named)?;
-        }
-        for (token, max, budget, domain) in &terms.tokens {
-            let held = match answer(view.tokenLimit(self.account, id32, *token).call().await)? {
-                Some(l) => {
-                    l.set
-                        && U256::from(l.maxPerOp) == *max
-                        && U256::from(l.budget) == *budget
-                        && self.token_limit_domain(policy, id32, *token).await? == *domain
+        let (token_ids, paymasters, totals) = (self.cfg.token_ids()?, self.cfg.paymasters()?, self.cfg.totals()?);
+        for entry in self.reader().entries(id, policy, &terms).await? {
+            // whether the config names the entry
+            let named = match &entry.key {
+                EntryKey::Allow(target, selector) => params.targets.iter().zip(&params.selectors).any(|(t, s)| t == target && s == selector),
+                EntryKey::Token(token) => params.tokens.iter().any(|t| t.0 == *token),
+                EntryKey::Payee(asset, payee) => params.payees.iter().find(|p| p.0 == *asset).is_some_and(|p| p.1.contains(payee)),
+                // nothing of the config to hold it to: said, and with the owner's ways to close one that is open
+                EntryKey::NoPayees { token, id: of, open } => {
+                    match (open, of) {
+                        (true, Some(of)) => writeln!(out, "  OPEN            {}", open_id_payees(*token, *of, &self.config_file, id))?,
+                        (true, None) => writeln!(out, "  OPEN            {}", open_payees(*token, &self.config_file, id))?,
+                        (false, _) => writeln!(out, "     {:<16}{}", entry.label, entry.what)?,
+                    }
+                    continue;
                 }
-                None => false,
+                EntryKey::Period(period) => self.cfg.policy.period == *period,
+                EntryKey::Venue(decoder) => self.cfg.policy.venues.iter().any(|v| v.decoder == *decoder),
+                EntryKey::TokenId(token, of) => token_ids.iter().any(|i| i.0 == *token && i.1 == *of),
+                EntryKey::ShapeJudge(judge) => self.shapes.iter().any(|s| s.0 == *judge),
+                EntryKey::Paymaster(pm, token, price) => paymasters.contains(&(*pm, *token, *price)),
+                EntryKey::MaxFeePerGas(ceiling) => self.cfg.max_fee_per_gas()?.is_none_or(|c| c == *ceiling),
+                EntryKey::NativeFace(token, decimals) => self.cfg.policy.native_face.is_some_and(|f| f.token == *token && f.decimals == *decimals),
+                EntryKey::Total => totals.native != 0,
+                EntryKey::TokenTotal(token) => totals.tokens.iter().any(|t| t.0 == *token),
+                EntryKey::IdTotal(token, of) => totals.ids.iter().any(|i| i.0 == *token && i.1 == *of),
             };
-            let what = format!("{token} {max} per operation, {budget} budget, x402 {}", if domain.is_zero() { "off" } else { "on" });
-            installed_line(&mut out, &mut differ, "token", what, Some(held), params.tokens.iter().any(|t| t.0 == *token))?;
-        }
-        // a list is in force when an address nobody listed is refused
-        let probe = Address::from_slice(&alloy::primitives::keccak256(b"agent-keys: not a payee")[12..]);
-        for (token, list) in &terms.payees {
-            let closed = answer(view.payeeAllowed(self.account, id32, *token, probe).call().await)? == Some(false);
-            let in_config = params.payees.iter().find(|p| p.0 == *token).map(|p| p.1.as_slice()).unwrap_or(&[]);
-            // an id's list is under its `idAsset` (#514): named by its contract and id
-            let named = match terms.ids.iter().find(|i| owner_core::kernel::id_asset(i.0, i.1) == *token) {
-                Some((contract, of, ..)) => format!("{contract} id {of}"),
-                None => token.to_string(),
-            };
-            for payee in list {
-                let held = closed && answer(view.payeeAllowed(self.account, id32, *token, *payee).call().await)? == Some(true);
-                installed_line(&mut out, &mut differ, "payee", format!("{named} -> {payee}"), Some(held), in_config.contains(payee))?;
-            }
-        }
-        // an id installed without a list: paid to nobody, or open where its contract's transfer is allowed (#514)
-        for (contract, of, ..) in &terms.ids {
-            if terms.payees.iter().any(|p| p.0 == owner_core::kernel::id_asset(*contract, *of)) {
-                continue;
-            }
-            if terms.allow.iter().any(|(t, s)| t == contract && ID_TRANSFERS.contains(&s.0)) {
-                writeln!(out, "  OPEN            {}", open_id_payees(*contract, *of, &self.config_file, id))?;
-            } else {
-                writeln!(out, "     {:<16}{contract} id {of}: none, paid to nobody: the install lists no transfer of its contract", "payees")?;
-            }
-        }
-        // a token installed without a list: paid to nobody, or open where a transfer of it or x402 is allowed (#514)
-        for (token, _, _, domain) in &terms.tokens {
-            if terms.payees.iter().any(|p| p.0 == *token) {
-                continue;
-            }
-            if !domain.is_zero() || terms.allow.iter().any(|(t, s)| t == token && TRANSFERS.contains(&s.0)) {
-                writeln!(out, "  OPEN            {}", open_payees(*token, &self.config_file, id))?;
-            } else {
-                writeln!(out, "     {:<16}{token}: none, paid to nobody: the install lists no transfer of it and no x402 in it", "payees")?;
-            }
-        }
-        if let Some((period, venues)) = &terms.trading {
-            let trading = crate::abi::IAgentPolicyTrading::new(policy, self.provider.clone());
-            let held = answer(trading.period(self.account, id32).call().await)?.is_some_and(|on| on.seconds_ == *period);
-            installed_line(&mut out, &mut differ, "period", format!("{period} s"), Some(held), self.cfg.policy.period == *period)?;
-            for (decoder, code, config) in venues {
-                let held = answer(trading.venue(self.account, id32, *decoder).call().await)?
-                    .is_some_and(|pin| pin.codeHash == *code && pin.configHash == *config);
-                let named = self.cfg.policy.venues.iter().any(|v| v.decoder == *decoder);
-                installed_line(&mut out, &mut differ, "venue", format!("{decoder} code {code} config {config}"), Some(held), named)?;
-            }
-        }
-        let ids = crate::abi::IAgentPolicyIds::new(policy, self.provider.clone());
-        let in_config = self.cfg.token_ids()?;
-        for (token, of, max, budget) in &terms.ids {
-            // an id's limit is a token's limit under the id's key
-            let held = match answer(ids.idAsset(*token, *of).call().await)? {
-                Some(key) => answer(view.tokenLimit(self.account, id32, key).call().await)?
-                    .is_some_and(|l| l.set && U256::from(l.maxPerOp) == *max && U256::from(l.budget) == *budget),
-                None => false,
-            };
-            let what = format!("{token} id {of} {max} per operation, {budget} budget");
-            installed_line(&mut out, &mut differ, "token id", what, Some(held), in_config.iter().any(|i| i.0 == *token && i.1 == *of))?;
-        }
-        for (judge, code) in &terms.shapes {
-            // the policy has no view of a judge's pin
-            let named = self.shapes.iter().any(|s| s.0 == *judge);
-            installed_line(&mut out, &mut differ, "shape judge", format!("{judge} code {code}"), None, named)?;
-        }
-        // the paymasters the install named (#514)
-        let gas_view = crate::abi::IAgentPolicyGas::new(policy, self.provider.clone());
-        let in_config = self.cfg.paymasters()?;
-        for (pm, token, price) in &terms.paymasters {
-            let held = answer(gas_view.paymaster(self.account, id32, *pm).call().await)?
-                .is_some_and(|pin| pin.named && pin.token == *token && u128::try_from(pin.price).ok() == Some(*price));
-            let named = in_config.contains(&(*pm, *token, *price));
-            installed_line(&mut out, &mut differ, "paymaster", format!("{pm} {}", paymaster_text(*token, *price)), Some(held), named)?;
-        }
-        // the gas price ceiling the install named (#514)
-        if terms.max_fee_per_gas != 0 {
-            let gas = crate::abi::IAgentPolicyGas::new(policy, self.provider.clone());
-            let held = answer(gas.maxFeePerGas(self.account, id32).call().await)?.is_some_and(|c| c == terms.max_fee_per_gas);
-            let named = self.cfg.max_fee_per_gas()?.is_none_or(|c| c == terms.max_fee_per_gas);
-            installed_line(&mut out, &mut differ, "maxFeePerGas", format!("{} wei", terms.max_fee_per_gas), Some(held), named)?;
-        }
-        if let Some((token, decimals)) = terms.native_face {
-            let guard = crate::abi::IAgentPolicyGuardian::new(policy, self.provider.clone());
-            let held = answer(guard.nativeFace(self.account, id32).call().await)?.is_some_and(|f| f.token == token && f.decimals == decimals);
-            let named = self.cfg.policy.native_face.is_some_and(|f| f.token == token && f.decimals == decimals);
-            installed_line(&mut out, &mut differ, "nativeFace", format!("{token} ({decimals} decimals)"), Some(held), named)?;
-        }
-        // the totals over the mandate's life (#470), each read back through its view
-        let on = crate::abi::IAgentPolicyTotals::new(policy, self.provider.clone());
-        let named = self.cfg.totals()?;
-        let totals = &terms.totals;
-        if totals.native != 0 {
-            let held = answer(on.total(self.account, id32).call().await)?.is_some_and(|t| t.limit == totals.native);
-            installed_line(&mut out, &mut differ, "total", format!("{} wei", totals.native), Some(held), named.native != 0)?;
-        }
-        for (token, total) in &totals.tokens {
-            let held = answer(on.tokenTotal(self.account, id32, *token).call().await)?.is_some_and(|t| t.limit == *total);
-            installed_line(&mut out, &mut differ, "token total", format!("{token} {total}"), Some(held), named.tokens.iter().any(|t| t.0 == *token))?;
-        }
-        for (token, of, total) in &totals.ids {
-            let held = answer(on.idTotal(self.account, id32, *token, *of).call().await)?.is_some_and(|t| t.limit == *total);
-            let in_config = named.ids.iter().any(|i| i.0 == *token && i.1 == *of);
-            installed_line(&mut out, &mut differ, "token id total", format!("{token} id {of} {total}"), Some(held), in_config)?;
+            installed_line(&mut out, &mut differ, entry.label, entry.what, entry.held, named)?;
         }
         if let Some(carry) = terms.carry {
             writeln!(
@@ -2813,16 +2958,7 @@ impl Session {
                 carry.id, carry.policy, carry.epoch
             )?;
         }
-        writeln!(
-            out,
-            "(every entry of that install is listed, and the policy adds none after an install. That it is the permission's \
-             last install rests on the RPC: {})",
-            if from_block.is_some() {
-                format!("its logs for the blocks {start}..{end}")
-            } else {
-                format!("the policy's state at earlier blocks, which puts the install in block {start}, and that block's logs")
-            }
-        )?;
+        writeln!(out, "{}", install_note(from_block, (start, end)))?;
         Ok((out, differ))
     }
 
