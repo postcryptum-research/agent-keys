@@ -4886,6 +4886,7 @@ mod payments_666 {
     alloy::sol! {
         function cancelAuthorization(address authorizer, bytes32 nonce) external;
         function x402Authorize(address token, address from, address to, uint256 value, uint256 validAfter, uint256 validBefore, bytes32 nonce) external;
+        function x402Reclaim(bytes32 id, address token, address to, uint256 value, uint256 validAfter, uint256 validBefore, bytes32 nonce) external;
     }
 
     /// A number as a node writes it, in hexadecimal; none of a block's tag or anything else.
@@ -5250,6 +5251,349 @@ fn x402_payments_are_listed_from_the_chain_each_in_its_state() {
     let refused = chain.cli(&["x402", "payments", "--agent", &cfg, "--from-block", "0", "--record", missing.to_str().unwrap()]);
     assert!(!refused.status.success() && refused.stdout.is_empty(), "{}", String::from_utf8_lossy(&refused.stdout));
     assert!(String::from_utf8_lossy(&refused.stderr).contains("no-such-record.jsonl cannot be read"), "{}", String::from_utf8_lossy(&refused.stderr));
+}
+
+/// #679: the policy books an x402 registration when it validates the operation and announces
+/// it when the operation runs, so an operation that fails in execution leaves a registration
+/// that is charged and has no event. Here the agent's operation registers a payment and then
+/// calls a contract that reverts whenever a gas price is paid (the estimate, at no price,
+/// passes): the operation is included and fails, the budget shows the charge, and the policy
+/// emitted nothing. `x402 payments` lists the registration all the same, read from the failed
+/// operation's calls, as booked and then as expired, and `x402 reclaim` returns it; a second
+/// permission's is listed under that permission and left by the first one's reclaim; the
+/// owner's failed operation with the same call booked nothing and is not listed; a failed
+/// operation with no registration in it adds nothing.
+#[test]
+fn x402_a_registration_whose_operation_failed_is_listed_and_reclaimed() {
+    use payments_666::*;
+    // GASPRICE ISZERO PUSH1 08 JUMPI PUSH0 PUSH0 REVERT JUMPDEST STOP
+    const REVERTS_WHEN_PAID: &str = "0x3a156008575f5ffd5b00";
+    const FIRST: &str = "0x74657331";
+    const SECOND: &str = "0x326e6421";
+    let chain = chain_or_skip!("x402-failed-operation");
+    let (owner, agent, second_agent) = (key(1), key(2), key(3));
+    let counter = chain.addr("demoCounter");
+    let policy = chain.addr("agentPolicy");
+    let until = far_future(&chain);
+    let made = chain.send_from(FACILITATOR, None, hex::decode(chain.code["usdcEventsStandInInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap());
+    let token = made["contractAddress"].as_str().unwrap().to_string();
+    let cfg_for = |name: &str, agent: &Key, permission: &str, account: Option<String>| {
+        chain.config(
+            name,
+            &Cfg {
+                permission,
+                allow: vec![(counter.clone(), INCREMENT), (policy.clone(), X402_AUTHORIZE), (policy.clone(), X402_RECLAIM)],
+                account,
+                tokens: json!([{"token": token, "maxPerOp": "1000000", "budget": "5000000", "x402": true, "payees": [PAYEE]}]),
+                ..base_cfg(&owner, agent, &counter, until)
+            },
+        )
+    };
+    let account = chain.deploy(&cfg_for("agent.json", &agent, FIRST, None));
+    let cfg = cfg_for("pinned.json", &agent, FIRST, Some(account.clone()));
+    let cfg_second = cfg_for("second.json", &second_agent, SECOND, Some(account.clone()));
+    chain.ok(&["permission", "add", "--agent", &cfg_second]);
+    chain.send_from(FACILITATOR, Some(&token), mintCall { to: account.parse().unwrap(), amount: U256::from(10_000_000u64) }.abi_encode());
+    let latest = || number(&chain.rpc("eth_blockNumber", json!([])));
+    let listed = |cfg: &str| -> Value {
+        let out = chain.cli(&["x402", "payments", "--agent", cfg, "--from-block", "0", "--json"]);
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+    let spent = |cfg: &str, amount: u64| {
+        let shown = chain.ok(&["permission", "show", "--agent", cfg]);
+        assert!(shown.contains(&format!("5000000 budget (spent {amount})")), "not {amount} spent: {shown}");
+    };
+    let register = |value: u64, valid_before: u64, nonce: u8| {
+        let call = x402AuthorizeCall {
+            token: token.parse().unwrap(),
+            from: account.parse().unwrap(),
+            to: PAYEE.parse().unwrap(),
+            value: U256::from(value),
+            validAfter: U256::ZERO,
+            validBefore: U256::from(valid_before),
+            nonce: B256::repeat_byte(nonce),
+        };
+        format!("{policy}:0:0x{}", hex::encode(call.abi_encode()))
+    };
+    let increment = format!("{counter}:0:{INCREMENT}");
+    let end = chain.now() + 600;
+
+    // while the counter is itself, the same batch runs and the policy says so with its event
+    let ran = chain.ok(&["op", "batch", "--agent", &cfg, "--call", &register(100_000, end, 0x01), "--call", &increment]);
+    assert!(ran.contains("tx 0x"), "{ran}");
+    spent(&cfg, 100_000);
+    let policys_events = |n: usize| {
+        let logs = chain.rpc("eth_getLogs", json!([{"address": policy, "fromBlock": "0x0", "toBlock": "latest", "topics": [format!("{}", alloy::primitives::keccak256("X402Authorized(address,address,address,uint256,uint256,uint256,bytes32)"))]}]));
+        assert_eq!(logs.as_array().unwrap().len(), n, "{logs}");
+    };
+    policys_events(1);
+
+    // the counter reverts whenever a gas price is paid: an estimate passes, the operation fails
+    chain.rpc("anvil_setCode", json!([counter, REVERTS_WHEN_PAID]));
+    let failed = chain.fails(&["op", "batch", "--agent", &cfg, "--call", &register(300_000, end, 0x03), "--call", &increment]);
+    assert!(failed.contains("was included in tx 0x") && failed.contains("but its execution reverted"), "{failed}");
+    let failed_tx = failed.split("was included in tx ").nth(1).and_then(|r| r.split_whitespace().next()).unwrap().to_string();
+    // charged, and no event of the policy for it
+    spent(&cfg, 400_000);
+    policys_events(1);
+    // a second permission's failed operation, with two registrations in it (together within the cap per operation)
+    let failed_second = chain.fails(&["op", "batch", "--agent", &cfg_second, "--call", &register(500_000, end, 0x05), "--call", &register(200_000, end + 3000, 0x06), "--call", &increment]);
+    assert!(failed_second.contains("but its execution reverted"), "{failed_second}");
+    spent(&cfg_second, 700_000);
+    // the owner's failed operation with such a call: no policy judged it, nothing is booked
+    let by_owner = chain.fails(&["op", "batch", "--agent", &cfg, "--root", "--call", &register(700_000, end, 0x07), "--call", &increment]);
+    assert!(by_owner.contains("but its execution reverted"), "{by_owner}");
+    // a failed operation of the agent's with no registration in it
+    let plain = chain.fails(&["op", "batch", "--agent", &cfg, "--call", &increment]);
+    assert!(plain.contains("but its execution reverted"), "{plain}");
+    spent(&cfg, 400_000);
+    spent(&cfg_second, 700_000);
+    policys_events(1);
+
+    // the list: the one the policy announced, and the three it did not, each under its permission
+    let all = listed(&cfg);
+    let payments = all["payments"].as_array().unwrap();
+    assert_eq!(payments.len(), 4, "{all}");
+    let row = |v: &Value, amount: &str| v["payments"].as_array().unwrap().iter().find(|p| p["amount"] == amount).cloned().unwrap_or_else(|| panic!("no payment of {amount} in {v}"));
+    let unannounced = "no event of the policy names it: its operation failed in execution, after validation had booked it, and it is read from that operation's calls";
+    for (amount, permission, note) in [("100000", FIRST, None), ("300000", FIRST, Some(unannounced)), ("500000", SECOND, Some(unannounced)), ("200000", SECOND, Some(unannounced))] {
+        let p = row(&all, amount);
+        assert_eq!((p["state"].as_str(), p["permission"].as_str(), p["note"].as_str()), (Some("booked"), Some(permission), note), "{p}");
+        assert!(p["token"].as_str().unwrap().eq_ignore_ascii_case(&token) && p["payee"].as_str().unwrap().eq_ignore_ascii_case(PAYEE), "{p}");
+        assert_eq!(p["validBefore"], if amount == "200000" { (end + 3000).to_string() } else { end.to_string() }, "{p}");
+    }
+    // the transaction named is the failed operation's, with its block and that block's time
+    let p = row(&all, "300000");
+    assert!(p["registration"]["tx"].as_str().unwrap().eq_ignore_ascii_case(&failed_tx), "{p} is not of {failed_tx}");
+    let receipt = chain.rpc("eth_getTransactionReceipt", json!([failed_tx]));
+    assert_eq!(number(&receipt["blockNumber"]), p["registration"]["block"].as_u64().unwrap(), "{p}");
+    assert_eq!(p["nonce"], format!("{}", B256::repeat_byte(0x03)), "{p}");
+    assert_eq!(all["failedOperationsNotRead"], json!([]), "{all}");
+    // what the list counts as booked is what the policy holds for each permission
+    let booked = |v: &Value, permission: &str| -> u64 {
+        v["payments"].as_array().unwrap().iter().filter(|p| p["permission"] == permission && p["state"] != "reclaimed").map(|p| p["amount"].as_str().unwrap().parse::<u64>().unwrap()).sum()
+    };
+    assert_eq!((booked(&all, FIRST), booked(&all, SECOND)), (400_000, 700_000));
+    // as text, with the note; and the list sent nothing
+    let before = latest();
+    let text = chain.ok(&["x402", "payments", "--agent", &cfg, "--from-block", "0"]);
+    let line = text.lines().find(|l| l.starts_with("booked:         300000 of ")).unwrap_or_else(|| panic!("{text}"));
+    assert!(line.contains(&format!(", permission {FIRST}; registered in tx {failed_tx}")) && line.ends_with(&format!("; {unannounced}")), "{line}");
+    assert!(text.lines().last().unwrap().starts_with("4 x402 registration(s) of "), "{text}");
+    assert_eq!(latest(), before, "a list sends nothing");
+    // from a later block the failed operation is outside the blocks looked at, as an event would be
+    let later = (p["registration"]["block"].as_u64().unwrap() + 1).to_string();
+    let out = chain.cli(&["x402", "payments", "--agent", &cfg, "--from-block", &later, "--json"]);
+    let from_later: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let amounts: Vec<&str> = from_later["payments"].as_array().unwrap().iter().map(|p| p["amount"].as_str().unwrap()).collect();
+    assert_eq!(amounts, ["500000", "200000"], "{from_later}");
+
+    // before its end a reclaim leaves it, by name
+    let early = chain.ok(&["x402", "reclaim", "--agent", &cfg, "--from-block", "0"]);
+    assert!(early.contains("reclaimed 0 expired") && early.contains("300000") && early.contains("100000"), "{early}");
+    spent(&cfg, 400_000);
+
+    // after the end: expired in the list, and the reclaim returns both of the first permission
+    chain.advance(700);
+    let expired = listed(&cfg);
+    for (amount, state) in [("100000", "expired"), ("300000", "expired"), ("500000", "expired"), ("200000", "booked")] {
+        assert_eq!(row(&expired, amount)["state"], state, "{amount}: {expired}");
+    }
+    let back = chain.ok(&["x402", "reclaim", "--agent", &cfg, "--from-block", "0"]);
+    assert!(back.contains("reclaimed 2 expired"), "{back}");
+    spent(&cfg, 0);
+    // the second permission's are not the first one's to return
+    spent(&cfg_second, 700_000);
+    let after = listed(&cfg);
+    for (amount, state) in [("100000", "reclaimed"), ("300000", "reclaimed"), ("500000", "expired"), ("200000", "booked")] {
+        let p = row(&after, amount);
+        assert_eq!(p["state"], state, "{amount}: {after}");
+        assert_eq!(p["stateTx"].is_string(), state == "reclaimed", "{p}");
+    }
+    assert_eq!(row(&after, "300000")["note"], unannounced, "the note stays with a reclaimed one");
+    assert_eq!((booked(&after, FIRST), booked(&after, SECOND)), (0, 700_000));
+    // a second reclaim finds nothing left of the first permission
+    let again = chain.ok(&["x402", "reclaim", "--agent", &cfg, "--from-block", "0"]);
+    assert!(again.contains("reclaimed 0 expired"), "{again}");
+    // and the second permission's own reclaim returns its expired one and leaves the live one
+    let second_back = chain.ok(&["x402", "reclaim", "--agent", &cfg_second, "--from-block", "0"]);
+    assert!(second_back.contains("reclaimed 1 expired"), "{second_back}");
+    spent(&cfg_second, 200_000);
+    assert_eq!(row(&listed(&cfg_second), "500000")["state"], "reclaimed");
+}
+
+/// A node in front of the chain that answers `eth_getLogs` with each log of the EntryPoint's
+/// `UserOperationEvent` as `alter` leaves it, and everything else as the chain does.
+fn altering_operation_events(chain: &Chain, alter: impl Fn(&mut Value) + Send + 'static) -> String {
+    use alloy::sol_types::SolEvent;
+    let (upstream, event) = (chain.url.clone(), json!(UserOperationEvent::SIGNATURE_HASH));
+    http_stub(move |body| {
+        let request: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+        let mut answer = http_post(&upstream, body);
+        if request["method"] == "eth_getLogs" {
+            let mut served: Value = serde_json::from_str(&answer).unwrap();
+            if let Some(logs) = served["result"].as_array_mut() {
+                logs.iter_mut().filter(|log| log["topics"][0] == event).for_each(&alter);
+            }
+            answer = served.to_string();
+        }
+        Some(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}", answer.len()))
+    })
+}
+
+/// #679, by the way the failed operation reached the EntryPoint (#492). Handed over by
+/// `handleAggregatedOps` it is read as one handed over by `handleOps`, and its registration is
+/// listed and reclaimed. Handed to a contract that passes it on, it is not read from the
+/// transaction, and the list and the reclaim say so with the transaction: the mandate holds a
+/// charge that neither names. And the node is held to the question asked: an event of another
+/// contract, an event of another sender, and a transaction served with another operation in
+/// the failed one's place list nothing; the last is said as an operation not read.
+#[test]
+fn x402_a_failed_operation_is_read_as_it_was_handed_over_and_said_when_it_is_not() {
+    use payments_666::*;
+    // GASPRICE ISZERO PUSH1 08 JUMPI PUSH0 PUSH0 REVERT JUMPDEST STOP
+    const REVERTS_WHEN_PAID: &str = "0x3a156008575f5ffd5b00";
+    const FIRST: &str = "0x74657331";
+    let chain = chain_or_skip!("x402-failed-handed-over");
+    let (owner, agent) = (key(1), key(2));
+    let (counter, policy, entry_point) = (chain.addr("demoCounter"), chain.addr("agentPolicy"), chain.addr("entryPoint"));
+    let until = far_future(&chain);
+    let made = chain.send_from(FACILITATOR, None, hex::decode(chain.code["usdcEventsStandInInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap());
+    let token = made["contractAddress"].as_str().unwrap().to_string();
+    let cfg_for = |name: &str, account: Option<String>| {
+        chain.config(
+            name,
+            &Cfg {
+                permission: FIRST,
+                allow: vec![(counter.clone(), INCREMENT), (policy.clone(), X402_AUTHORIZE), (policy.clone(), X402_RECLAIM)],
+                account,
+                tokens: json!([{"token": token, "maxPerOp": "1000000", "budget": "5000000", "x402": true, "payees": [PAYEE]}]),
+                ..base_cfg(&owner, &agent, &counter, until)
+            },
+        )
+    };
+    let account = chain.deploy(&cfg_for("agent.json", None));
+    let cfg = cfg_for("pinned.json", Some(account.clone()));
+    chain.send_from(FACILITATOR, Some(&token), mintCall { to: account.parse().unwrap(), amount: U256::from(10_000_000u64) }.abi_encode());
+    let beneficiary: Address = FACILITATOR.parse().unwrap();
+    let hold = fake_bundler_with(chain.url.clone(), entry_point.clone(), FakeBundler::Holds);
+    let end = chain.now() + 600;
+    let call_of = |value: u64, nonce: u8| x402AuthorizeCall {
+        token: token.parse().unwrap(),
+        from: account.parse().unwrap(),
+        to: PAYEE.parse().unwrap(),
+        value: U256::from(value),
+        validAfter: U256::ZERO,
+        validBefore: U256::from(end),
+        nonce: B256::repeat_byte(nonce),
+    };
+    // the agent's batch of a registration and the counter's call, signed and left with the holding bundler
+    let signed = |value: u64, nonce: u8| -> PackedUserOperation {
+        let register = format!("{policy}:0:0x{}", hex::encode(call_of(value, nonce).abi_encode()));
+        let increment = format!("{counter}:0:{INCREMENT}");
+        left_held(&chain, &["op", "batch", "--agent", &cfg, "--bundler", &hold, "--call", &register, "--call", &increment]);
+        held(&chain).pop().expect("the bundler holds the operation")
+    };
+    // `data` sent to `to`: the transaction, in which the EntryPoint says one operation failed
+    let failed_in = |to: &str, data: Vec<u8>| -> String {
+        use alloy::sol_types::SolEvent;
+        let receipt = chain.send_from(FACILITATOR, Some(to), data);
+        let events: Vec<&Value> = receipt["logs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|l| l["topics"][0] == json!(UserOperationEvent::SIGNATURE_HASH) && l["address"].as_str().unwrap().eq_ignore_ascii_case(&entry_point))
+            .collect();
+        assert_eq!(events.len(), 1, "one operation in {receipt}");
+        // nonce, success, actualGasCost, actualGasUsed
+        assert_eq!(hex::decode(events[0]["data"].as_str().unwrap().trim_start_matches("0x")).unwrap()[63], 0, "the operation ran: {receipt}");
+        receipt["transactionHash"].as_str().unwrap().to_string()
+    };
+    let listed_through = |rpc: &str| -> Value {
+        let out = chain.output_through(rpc, &["x402", "payments", "--agent", &cfg, "--from-block", "0", "--json"]);
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+    let amounts = |v: &Value| -> Vec<String> { v["payments"].as_array().unwrap().iter().map(|p| p["amount"].as_str().unwrap().to_string()).collect() };
+    let spent = |amount: u64| {
+        let shown = chain.ok(&["permission", "show", "--agent", &cfg]);
+        assert!(shown.contains(&format!("5000000 budget (spent {amount})")), "not {amount} spent: {shown}");
+    };
+    let unannounced = "no event of the policy names it: its operation failed in execution, after validation had booked it, and it is read from that operation's calls";
+
+    // the counter reverts whenever a gas price is paid: what the bundler's estimate passed fails when included
+    chain.rpc("anvil_setCode", json!([counter, REVERTS_WHEN_PAID]));
+
+    // handed over by `handleAggregatedOps`, under no aggregator: read, listed, charged
+    let first = signed(150_000, 0x11);
+    let groups = vec![UserOpsPerAggregator { userOps: vec![first.clone()], aggregator: Address::ZERO, signature: Bytes::new() }];
+    let input = handleAggregatedOpsCall { opsPerAggregator: groups, beneficiary }.abi_encode();
+    let tx = failed_in(&entry_point, input);
+    spent(150_000);
+    let all = listed_through(&chain.url);
+    assert_eq!((amounts(&all), &all["failedOperationsNotRead"]), (vec!["150000".to_string()], &json!([])), "{all}");
+    let p = &all["payments"][0];
+    assert_eq!((p["state"].as_str(), p["permission"].as_str(), p["note"].as_str()), (Some("booked"), Some(FIRST), Some(unannounced)), "{p}");
+    assert!(p["registration"]["tx"].as_str().unwrap().eq_ignore_ascii_case(&tx), "{p} is not of {tx}");
+
+    // the node is held to the question asked: the events as another contract's, and as another sender's
+    let others = altering_operation_events(&chain, |log| log["address"] = json!(PAYEE));
+    let none = listed_through(&others);
+    assert_eq!((amounts(&none), &none["failedOperationsNotRead"]), (vec![], &json!([])), "an event that is not the EntryPoint's: {none}");
+    let sender = format!("0x{}", hex::encode(B256::left_padding_from(PAYEE.parse::<Address>().unwrap().as_slice())));
+    let anothers = altering_operation_events(&chain, move |log| log["topics"][2] = json!(sender));
+    let none = listed_through(&anothers);
+    assert_eq!((amounts(&none), &none["failedOperationsNotRead"]), (vec![], &json!([])), "an event of another sender: {none}");
+    // the transaction served with another operation under the same sender and nonce: its calls are
+    // not the failed operation's, whose hash the event gives, so nothing is listed from them
+    let decoy = PackedUserOperation { callData: signed(999_999, 0x19).callData, ..first.clone() };
+    let groups = vec![UserOpsPerAggregator { userOps: vec![decoy], aggregator: Address::ZERO, signature: Bytes::new() }];
+    let served = Bytes::from(handleAggregatedOpsCall { opsPerAggregator: groups, beneficiary }.abi_encode()).to_string();
+    let lied = listed_through(&serving_input(&chain, &tx, served));
+    assert_eq!(amounts(&lied), Vec::<String>::new(), "{lied}");
+    let not_read = lied["failedOperationsNotRead"].as_array().unwrap();
+    assert!(not_read.len() == 1 && not_read[0].as_str().unwrap().eq_ignore_ascii_case(&tx), "{lied}");
+
+    // handed to a contract that passes it on to the EntryPoint: charged, and not read
+    chain.rpc("anvil_setCode", json!([VIA_492, forwarder(&entry_point)]));
+    let through = signed(250_000, 0x12);
+    let tx_through = failed_in(VIA_492, handleOpsCall { ops: vec![through], beneficiary }.abi_encode());
+    spent(400_000);
+    let all = listed_through(&chain.url);
+    assert_eq!(amounts(&all), ["150000"], "{all}");
+    let not_read = all["failedOperationsNotRead"].as_array().unwrap();
+    assert!(not_read.len() == 1 && not_read[0].as_str().unwrap().eq_ignore_ascii_case(&tx_through), "{all}");
+    let said = format!(
+        "1 operation(s) of the account that failed in execution could not be read from a call of the EntryPoint (`handleOps`, `handleAggregatedOps`), \
+         or their calldata is not an `execute` this reads: a registration one of them made is booked and not found here. Their transactions: {tx_through}"
+    );
+    let text = chain.ok(&["x402", "payments", "--agent", &cfg, "--from-block", "0"]);
+    assert!(text.to_lowercase().contains(&format!("not read:       {said}").to_lowercase()), "{text}");
+    // as CSV the rows alone are on stdout, and the line is beside them
+    let csv = chain.cli(&["x402", "payments", "--agent", &cfg, "--from-block", "0", "--csv"]);
+    assert_eq!(String::from_utf8_lossy(&csv.stdout).lines().count(), 2, "{}", String::from_utf8_lossy(&csv.stdout));
+    assert!(String::from_utf8_lossy(&csv.stderr).contains("not read:       1 operation(s) of the account that failed in execution"), "{}", String::from_utf8_lossy(&csv.stderr));
+
+    // after the end the reclaim returns the one it read, and says what it did not read
+    chain.advance(700);
+    let back = chain.ok(&["x402", "reclaim", "--agent", &cfg, "--from-block", "0"]);
+    assert!(back.contains("reclaimed 1 expired"), "{back}");
+    assert!(back.to_lowercase().contains(&format!("reclaim:        {said}").to_lowercase()), "{back}");
+    spent(250_000);
+    assert_eq!(listed_through(&chain.url)["payments"][0]["state"], "reclaimed");
+    // what neither command found the agent returns by the terms themselves, which the policy
+    // holds against its own record: one unit off the amount is refused, the terms are taken
+    let by_hand = |value: u64| {
+        let c = call_of(value, 0x12);
+        let reclaim = x402ReclaimCall { id: B256::right_padding_from(&hex::decode(&FIRST[2..]).unwrap()), token: c.token, to: c.to, value: c.value, validAfter: c.validAfter, validBefore: c.validBefore, nonce: c.nonce };
+        chain.cli(&["op", "send", "--agent", &cfg, "--target", &policy, "--data", &format!("0x{}", hex::encode(reclaim.abi_encode()))])
+    };
+    assert!(!by_hand(249_999).status.success(), "other terms than the record's");
+    spent(250_000);
+    let done = by_hand(250_000);
+    assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+    spent(0);
 }
 
 /// An option above the mandate's cap per operation for its token is passed over by name, before

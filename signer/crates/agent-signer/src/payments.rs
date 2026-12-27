@@ -17,6 +17,12 @@
 //!   holds the operation's nonce, and a Kernel nonce names the permission
 //!   that validated it. A registration's event that no permission's
 //!   operation carried booked nothing: the policy charges in validation.
+//! - For the same reason a registration can stand with no event (#679): an
+//!   operation that passed validation and failed in execution is charged,
+//!   and the event its call would have emitted went with the execution. It
+//!   is read from what the chain keeps of such an operation: the
+//!   EntryPoint's event for it, which says it failed, and its calls in the
+//!   transaction that carried it.
 //!
 //! With a record (`x402 fetch --record`), a payment's line there is joined
 //! to it by token and nonce: the URL asked, the seller's signed receipt. The
@@ -26,15 +32,16 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
-use alloy::primitives::{Address, B256, U256};
+use alloy::consensus::Transaction as _;
+use alloy::primitives::{Address, Bytes, B256, U256};
 use alloy::providers::Provider;
 use alloy::rpc::types::{Filter, TransactionReceipt};
-use alloy::sol_types::SolEvent;
+use alloy::sol_types::{SolCall, SolEvent};
 use anyhow::{Context, Result};
 use serde_json::{json, Value};
 
-use crate::abi::{Eip3009Events, IEip3009Token, IEntryPoint, X402Events};
-use crate::chain::Session;
+use crate::abi::{Eip3009Events, IAgentPolicyX402, IEip3009Token, IEntryPoint, X402Events};
+use crate::chain::{handed_operations, Session};
 use crate::kernel::{self, PermissionId};
 use crate::x402::{scan_in_chunks, Authorization, RECLAIM_WINDOW};
 
@@ -76,13 +83,66 @@ impl State {
 type At = (u64, u64);
 
 /// A registration, as the policy's event gives it, and the permission whose
-/// operation carried the event.
+/// operation carried the event. One with no event (`unannounced`) is as the
+/// call of a failed operation gives it, and stands where the EntryPoint's
+/// event for that operation stands.
 struct Registered {
     auth: Authorization,
     digest: B256,
     at: At,
     tx: B256,
     permission: Option<PermissionId>,
+    unannounced: bool,
+}
+
+/// A registration that no event announces (#679): the call of an operation
+/// that failed in execution, under the permission that validated it.
+pub(crate) struct Unannounced {
+    pub auth: Authorization,
+    /// The EntryPoint's event for the operation: its block and its index there.
+    pub at: At,
+    pub tx: B256,
+    pub permission: PermissionId,
+}
+
+/// What is said of a registration read from a failed operation.
+const UNANNOUNCED: &str =
+    "no event of the policy names it: its operation failed in execution, after validation had booked it, and it is read from that operation's calls";
+
+/// The length of a call of `x402Authorize`: the selector and seven words.
+const X402_AUTHORIZE_LEN: usize = 228;
+
+/// The registrations among an operation's calls, by the policy's own rule
+/// for one (`AgentPolicy._judge`, `PolicyRecords.registerX402`): a call of
+/// the account to `policy` with no value, of `x402Authorize` with its seven
+/// words exactly, in the account's own name. The policy books such a call
+/// when it validates the operation, whatever the execution then does, and
+/// refuses the operation for any other call of that function.
+fn registrations_among(calls: &[(Address, U256, Bytes)], policy: Address, account: Address) -> Vec<Authorization> {
+    calls
+        .iter()
+        .filter(|(target, _, _)| *target == policy)
+        .filter(|(_, value, data)| value.is_zero() && data.len() == X402_AUTHORIZE_LEN)
+        .filter_map(|(_, _, data)| IAgentPolicyX402::x402AuthorizeCall::abi_decode(data).ok())
+        .filter(|call| call.from == account)
+        .map(|call| Authorization {
+            token: call.token,
+            to: call.to,
+            value: call.value,
+            valid_after: call.validAfter,
+            valid_before: call.validBefore,
+            nonce: call.nonce,
+        })
+        .collect()
+}
+
+/// The permission a Kernel nonce names: a mode byte, the validation type,
+/// then the validation's id, of which a permission's id is the first four
+/// bytes. None for a plain validator's nonce (the owner's).
+fn permission_of(nonce: U256) -> Option<PermissionId> {
+    let nonce = nonce.to_be_bytes::<32>();
+    let id = PermissionId::from_slice(&nonce[2..6]);
+    (kernel::permission_nonce_key(id).to_be_bytes::<24>()[1..6] == nonce[1..6]).then_some(id)
 }
 
 /// A reclaim, as the policy's event gives it.
@@ -193,11 +253,7 @@ fn carried_under(receipt: &TransactionReceipt, entry_point: Address, account: Ad
         .filter_map(|l| Some((l.log_index?, IEntryPoint::UserOperationEvent::decode_log(&l.inner).ok()?)))
         .min_by_key(|(i, _)| *i)?
         .1;
-    let nonce = ev.nonce.to_be_bytes::<32>();
-    // a Kernel nonce: a mode byte, the validation type, then the validation's id; a
-    // permission's id is its first four bytes
-    let id = PermissionId::from_slice(&nonce[2..6]);
-    (ev.sender == account && kernel::permission_nonce_key(id).to_be_bytes::<24>()[1..6] == nonce[1..6]).then_some(id)
+    permission_of(ev.nonce).filter(|_| ev.sender == account)
 }
 
 /// The lines of an `x402 fetch --record` file that are of this account on
@@ -364,6 +420,17 @@ pub fn sums(rows: &[Payment]) -> Result<BTreeMap<(Address, State), (u64, U256)>>
     Ok(out)
 }
 
+/// What is said of the failed operations whose calls could not be read.
+pub(crate) fn unread_line(unread: &[B256]) -> String {
+    format!(
+        "{} operation(s) of the account that failed in execution could not be read from a call of the EntryPoint (`handleOps`, \
+         `handleAggregatedOps`), or their calldata is not an `execute` this reads: a registration one of them made is booked and not found here. \
+         Their transactions: {}",
+        unread.len(),
+        unread.iter().map(|tx| tx.to_string()).collect::<Vec<_>>().join(", ")
+    )
+}
+
 /// What `x402 payments` found.
 pub struct Payments {
     pub rows: Vec<Payment>,
@@ -377,6 +444,9 @@ pub struct Payments {
     /// payment's, and this account's lines that name no registration in the
     /// blocks looked at.
     pub record: Option<(usize, Vec<Value>)>,
+    /// The transactions of the account's failed operations whose calls
+    /// could not be read: a registration one of them made is not listed.
+    pub unread: Vec<B256>,
 }
 
 impl Payments {
@@ -404,6 +474,7 @@ impl Payments {
             "payments": self.rows.iter().map(Payment::json).collect::<Vec<_>>(),
             "sums": sums,
             "record": self.record.as_ref().map(|(unread, alone)| json!({"linesNotRead": unread, "noRegistration": alone})),
+            "failedOperationsNotRead": self.unread.iter().map(|tx| tx.to_string()).collect::<Vec<_>>(),
         }))
     }
 
@@ -422,6 +493,9 @@ impl Payments {
             self.blocks.0,
             self.blocks.1
         ));
+        if !self.unread.is_empty() {
+            out.push(format!("{:<16}{}", "not read:", unread_line(&self.unread)));
+        }
         if let Some((unread, alone)) = &self.record {
             if *unread > 0 {
                 out.push(format!("{:<16}{unread} line(s) of the record are not a payment's line and were not read", "record:"));
@@ -435,6 +509,65 @@ impl Payments {
 }
 
 impl Session {
+    /// The registrations of this account at `policy` that no event announces
+    /// (#679), in the blocks `start..=latest`: those among the calls of each
+    /// operation of the account that failed in execution and that a
+    /// permission validated. With them, the transactions of such operations
+    /// whose calls could not be read, and the node's range limit where it
+    /// has one.
+    ///
+    /// The operation is the one among those its transaction handed the
+    /// EntryPoint that hashes to the event's `userOpHash`, as `permission
+    /// review` reads one (#492). An operation of the owner's is passed over:
+    /// no policy judged it, and nothing was booked.
+    pub(crate) async fn x402_unannounced(&self, policy: Address, start: u64, latest: u64) -> Result<(Vec<Unannounced>, Vec<B256>, Option<u64>)> {
+        use IEntryPoint::UserOperationEvent;
+        let base = Filter::new()
+            .address(self.dep.entry_point)
+            .event_signature(UserOperationEvent::SIGNATURE_HASH)
+            .topic2(B256::left_padding_from(self.account.as_slice()));
+        let (mut logs, chunk) = scan_in_chunks(start, latest, |lo, hi| {
+            let filter = base.clone().from_block(lo).to_block(hi);
+            async move { Ok(self.provider.get_logs(&filter).await?) }
+        })
+        .await?;
+        logs.sort_by_key(|l| (l.block_number, l.log_index));
+        let mut carried: HashMap<B256, Vec<IEntryPoint::PackedUserOperation>> = HashMap::new();
+        let (mut found, mut unread) = (Vec::new(), Vec::new());
+        for log in &logs {
+            // the node's answer is held to the question asked: the EntryPoint, this account
+            if log.address() != self.dep.entry_point {
+                continue;
+            }
+            let Ok(ev) = UserOperationEvent::decode_log(&log.inner) else { continue };
+            // an operation that ran to its end emitted its events: those are the policy's own word
+            if ev.sender != self.account || ev.success {
+                continue;
+            }
+            let Some(permission) = permission_of(ev.nonce) else { continue };
+            let (Some(tx), Some(block), Some(index)) = (log.transaction_hash, log.block_number, log.log_index) else { continue };
+            if let std::collections::hash_map::Entry::Vacant(slot) = carried.entry(tx) {
+                let sent = self
+                    .provider
+                    .get_transaction_by_hash(tx)
+                    .await?
+                    .with_context(|| format!("the RPC has an operation's event and not its transaction {tx}"))?;
+                slot.insert(handed_operations(sent.to(), sent.input(), self.dep.entry_point));
+            }
+            let calls = carried
+                .get(&tx)
+                .and_then(|ops| ops.iter().find(|op| owner_core::user_op::user_op_hash(&Self::packed(op), self.dep.entry_point, self.dep.chain_id) == ev.userOpHash))
+                .and_then(|op| kernel::decode_execute(&op.callData));
+            match calls {
+                Some(calls) => found.extend(
+                    registrations_among(&calls, policy, self.account).into_iter().map(|auth| Unannounced { auth, at: (block, index), tx, permission }),
+                ),
+                None => unread.push(tx),
+            }
+        }
+        Ok((found, unread, chunk))
+    }
+
     /// The account's x402 registrations at the installed policy since
     /// `from_block` (default: the last `RECLAIM_WINDOW` blocks), each with
     /// its state. With `record`, each joined with its line there.
@@ -502,16 +635,35 @@ impl Session {
                 };
                 let digest =
                     kernel::transfer_with_authorization_digest(domain, self.account, auth.to, auth.value, auth.valid_after, auth.valid_before, auth.nonce);
-                regs.push(Registered { auth, digest, at: (block, index), tx, permission: None });
+                regs.push(Registered { auth, digest, at: (block, index), tx, permission: None, unannounced: false });
             } else if let Ok(ev) = X402Events::X402Reclaimed::decode_log(&log.inner) {
                 reclaims.push(Reclaimed { digest: ev.digest, at: (block, index), tx });
             }
+        }
+        // 1b. the registrations no event announces: those of the account's failed operations (#679)
+        let (unannounced, unread, chunk) = self.x402_unannounced(policy, start, latest).await?;
+        narrowed(chunk);
+        for Unannounced { auth, at, tx, permission } in unannounced {
+            let domain = match domains.get(&auth.token) {
+                Some(domain) => *domain,
+                None => {
+                    let domain = IEip3009Token::new(auth.token, self.provider.clone())
+                        .DOMAIN_SEPARATOR()
+                        .call()
+                        .await
+                        .with_context(|| format!("the token {} of a registration in tx {tx} does not give its signing domain", auth.token))?;
+                    domains.insert(auth.token, domain);
+                    domain
+                }
+            };
+            let digest = kernel::transfer_with_authorization_digest(domain, self.account, auth.to, auth.value, auth.valid_after, auth.valid_before, auth.nonce);
+            regs.push(Registered { auth, digest, at, tx, permission: Some(permission), unannounced: true });
         }
         regs.sort_by_key(|r| r.at);
         reclaims.sort_by_key(|r| r.at);
         // the permission whose operation carried each registration, from its transaction's receipt
         let mut receipts: HashMap<B256, TransactionReceipt> = HashMap::new();
-        for reg in &mut regs {
+        for reg in regs.iter_mut().filter(|reg| !reg.unannounced) {
             if let std::collections::hash_map::Entry::Vacant(slot) = receipts.entry(reg.tx) {
                 let receipt = self
                     .provider
@@ -586,7 +738,13 @@ impl Session {
                 }
             };
             let record = lines.as_mut().and_then(|(lines, _)| lines.remove(&(reg.auth.token, reg.auth.nonce)));
-            rows.push(Payment { auth: reg.auth, tx: reg.tx, block, time, permission: reg.permission, state: fate.state, state_tx: fate.tx, note: fate.note, record });
+            // said of a registration read from a failed operation, before what its fate adds
+            let note = match (reg.unannounced, fate.note) {
+                (true, Some(more)) => Some(format!("{UNANNOUNCED}; {more}")),
+                (true, None) => Some(UNANNOUNCED.to_string()),
+                (false, note) => note,
+            };
+            rows.push(Payment { auth: reg.auth, tx: reg.tx, block, time, permission: reg.permission, state: fate.state, state_tx: fate.tx, note, record });
         }
         Ok(Payments {
             rows,
@@ -594,6 +752,7 @@ impl Session {
             blocks: (start, latest),
             chain_time,
             record: lines.map(|(alone, unread)| (unread, alone.into_values().collect())),
+            unread,
         })
     }
 }
@@ -627,6 +786,7 @@ mod tests {
             at: (block, 0),
             tx: B256::with_last_byte(u8::try_from(block).unwrap()),
             permission: Some(PermissionId::from([0x74, 0x65, 0x73, 0x31])),
+            unannounced: false,
         }
     }
 
@@ -774,7 +934,7 @@ mod tests {
         let apart = [payment(TOKEN, U256::MAX, State::Expired), payment(TOKEN, U256::from(1u64), State::Booked)];
         assert_eq!(sums(&apart).unwrap().len(), 2);
         // and the whole answer goes with it: no list in JSON and no summary where a sum is refused
-        let all = |rows| Payments { rows, policy: PAYEE, blocks: (0, 9), chain_time: NOW, record: None };
+        let all = |rows| Payments { rows, policy: PAYEE, blocks: (0, 9), chain_time: NOW, record: None, unread: vec![] };
         assert!(all(over.into()).json(ACCOUNT, 1).is_err());
         let over = vec![payment(TOKEN, U256::MAX, State::Expired), payment(TOKEN, U256::from(1u64), State::Expired)];
         assert!(all(over).summary(ACCOUNT, true).is_err());
@@ -810,7 +970,7 @@ mod tests {
         with_record.record = Some(json!({"url": url, "paymentId": "pay_0123456789abcdef0123456789abcdef", "receipt": {"check": "another key"}}));
         with_record.note = Some("a note, with a comma".into());
         let plain = payment(OTHER_TOKEN, U256::from(1u64), State::NotBooked);
-        let found = Payments { rows: vec![with_record, plain], policy: PAYEE, blocks: (0, 9), chain_time: NOW, record: None };
+        let found = Payments { rows: vec![with_record, plain], policy: PAYEE, blocks: (0, 9), chain_time: NOW, record: None, unread: vec![] };
         let text = found.csv();
         let rows = csv_fields(&text);
         let header: Vec<&str> = CSV_HEADER.split(',').collect();
@@ -901,7 +1061,7 @@ mod tests {
         assert_eq!(lines[&(TOKEN, h(5))]["url"], "lower case");
         assert_eq!(record_lines("", ACCOUNT, 31337), (BTreeMap::new(), 0));
         // what was not joined is said after the list, and nothing is said of a record that was all joined
-        let found = |record| Payments { rows: vec![], policy: PAYEE, blocks: (3, 9), chain_time: NOW, record };
+        let found = |record| Payments { rows: vec![], policy: PAYEE, blocks: (3, 9), chain_time: NOW, record, unread: vec![] };
         let said = found(Some((4, lines.into_values().collect()))).summary(ACCOUNT, true).unwrap().join("\n");
         assert!(said.contains("record:         4 line(s) of the record are not a payment's line and were not read"), "{said}");
         assert!(said.contains("record:         3 line(s) of this account in the record name no registration in the blocks looked at"), "{said}");
@@ -1000,5 +1160,90 @@ mod tests {
         let copied = [(policy, registered.clone()), (TOKEN, operation(ACCOUNT, &of(second))), (ENTRY_POINT, operation(ACCOUNT, &of(agent)))];
         assert_eq!(under(&copied, 0), Some(agent));
         assert_eq!(under(&[(policy, registered), (TOKEN, operation(ACCOUNT, &of(agent)))], 0), None);
+    }
+
+    /// #679: what a failed operation registered is read from its calls. A registration is a call
+    /// to the policy with no value, of `x402Authorize` with its seven words, in the account's own
+    /// name: the same bytes sent to another contract, another call of the policy, a call in
+    /// another's name, one cut short, one with a word more and one with a value are none. Two in
+    /// one operation are two, in the calls' order.
+    #[test]
+    fn the_registrations_of_an_operation_are_its_calls_of_the_policy_in_the_accounts_name() {
+        let policy = address!("0x00000000000000000000000000000000000000b0");
+        let register = |from: Address, value: u64, nonce: u8| -> Bytes {
+            IAgentPolicyX402::x402AuthorizeCall {
+                token: TOKEN,
+                from,
+                to: PAYEE,
+                value: U256::from(value),
+                validAfter: U256::from(3u64),
+                validBefore: U256::from(9u64),
+                nonce: h(nonce),
+            }
+            .abi_encode()
+            .into()
+        };
+        let reclaim: Bytes = IAgentPolicyX402::x402ReclaimCall {
+            id: h(7),
+            token: TOKEN,
+            to: PAYEE,
+            value: U256::from(250_000u64),
+            validAfter: U256::from(3u64),
+            validBefore: U256::from(9u64),
+            nonce: h(1),
+        }
+        .abi_encode()
+        .into();
+        let cut: Bytes = register(ACCOUNT, 5, 5)[..100].to_vec().into();
+        let longer: Bytes = [&register(ACCOUNT, 6, 6)[..], &[0u8; 32][..]].concat().into();
+        assert_eq!(register(ACCOUNT, 1, 1).len(), X402_AUTHORIZE_LEN);
+        let calls = vec![
+            (policy, U256::ZERO, register(ACCOUNT, 250_000, 1)),
+            (TOKEN, U256::ZERO, register(ACCOUNT, 1, 2)),
+            (policy, U256::ZERO, reclaim),
+            (policy, U256::ZERO, register(PAYEE, 1, 3)),
+            (policy, U256::ZERO, cut),
+            (policy, U256::ZERO, Bytes::new()),
+            (policy, U256::ZERO, longer),
+            (policy, U256::from(1u64), register(ACCOUNT, 7, 7)),
+            (policy, U256::ZERO, register(ACCOUNT, 400_000, 4)),
+        ];
+        let found = registrations_among(&calls, policy, ACCOUNT);
+        let terms: Vec<_> = found.iter().map(|a| (a.token, a.to, a.value, a.valid_after, a.valid_before, a.nonce)).collect();
+        assert_eq!(
+            terms,
+            [
+                (TOKEN, PAYEE, U256::from(250_000u64), U256::from(3u64), U256::from(9u64), h(1)),
+                (TOKEN, PAYEE, U256::from(400_000u64), U256::from(3u64), U256::from(9u64), h(4)),
+            ]
+        );
+        // no call of the policy, and no call at all
+        assert!(registrations_among(&calls[1..2], policy, ACCOUNT).is_empty());
+        assert!(registrations_among(&[], policy, ACCOUNT).is_empty());
+    }
+
+    /// A registration read from a failed operation has what an announced one has: it may settle
+    /// until its end, it expires, and a reclaim after it is its own. And the permission a nonce
+    /// names is read as for an operation that carried an event: none for the owner's.
+    #[test]
+    fn a_registration_no_event_announces_has_the_fate_of_one_that_was_booked() {
+        let unannounced = |nonce: u8, digest: u8, block: u64, valid_before: u64| Registered { unannounced: true, ..reg(nonce, digest, block, valid_before) };
+        let regs = [unannounced(1, 0xd1, 3, NOW + 1), unannounced(2, 0xd2, 4, NOW), unannounced(3, 0xd3, 5, 1), unannounced(4, 0xd4, 6, NOW + 1)];
+        let fates = fates(&regs, &[back(0xd3, 8)], &says(&[(4, true)]), &HashMap::new(), NOW);
+        assert_eq!(fates[0], fate(State::Booked, None));
+        assert_eq!(fates[1], fate(State::Expired, None));
+        assert_eq!(fates[2], fate(State::Reclaimed, Some(B256::with_last_byte(8))));
+        assert_eq!(fates[3].state, State::Settled);
+
+        let agent = PermissionId::from([0x61, 0x67, 0x6e, 0x74]);
+        let nonce = |start: &[u8]| {
+            let mut nonce = [0u8; 32];
+            nonce[..start.len()].copy_from_slice(start);
+            nonce[31] = 9;
+            U256::from_be_bytes(nonce)
+        };
+        assert_eq!(permission_of(nonce(&[&[0u8, 2][..], agent.as_slice()].concat())), Some(agent));
+        assert_eq!(permission_of(nonce(&[&[0u8, 1][..], PAYEE.as_slice()].concat())), None);
+        assert_eq!(permission_of(nonce(&[0, 0])), None);
     }
 }

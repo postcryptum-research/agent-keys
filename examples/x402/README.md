@@ -79,6 +79,10 @@ at, so that `reclaimed 0` is not read as nothing being booked.
 It also names each registration it found and left, with the reason:
 `settled` (the token says it was paid), or `not expired` (its `valid before`
 beside the time of the chain's latest block, which the contract judges by).
+A registration whose operation was included and then failed is charged all
+the same and has no event of the policy: both this command and the list
+below read it from the failed operation
+([`docs/ERC1271.md`](../../docs/ERC1271.md#a-registration-whose-operation-failed)).
 
 What the account paid, and what became of each payment, is read from the
 chain:

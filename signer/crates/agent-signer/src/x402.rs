@@ -1026,9 +1026,11 @@ impl Session {
     /// Return to the token budget every authorization of this permission
     /// that expired unused. Registrations are found from the policy's
     /// `X402Authorized` events since `from_block` (default: the last
-    /// `RECLAIM_WINDOW` blocks). Also returns the registrations of this
-    /// permission it found and left, each with its reason, and the blocks
-    /// looked at.
+    /// `RECLAIM_WINDOW` blocks), and from the calls of the account's
+    /// operations that failed in execution, whose registrations the policy
+    /// booked and announced with no event (#679). Also returns the
+    /// registrations of this permission it found and left, each with its
+    /// reason, and the blocks looked at.
     pub async fn x402_reclaim(&self, from_block: Option<u64>, sponsored: bool) -> Result<Reclaim> {
         let policy = self.installed_policy().await?;
         let id = self.cfg.permission_id()?;
@@ -1059,17 +1061,27 @@ impl Session {
             // one line, not one per halving: the node's limit, not its error text
             eprintln!("reclaim:        this node answers eth_getLogs for at most {chunk} blocks a request; read in ranges of {chunk}");
         }
+        let mut registered = Vec::with_capacity(logs.len());
+        for log in logs {
+            let ev = X402Events::X402Authorized::decode_log_data(log.data())?;
+            registered.push(Authorization {
+                token: ev.token,
+                to: ev.to,
+                value: ev.value,
+                valid_after: ev.validAfter,
+                valid_before: ev.validBefore,
+                nonce: ev.nonce,
+            });
+        }
+        // and those no event announces: of the account's operations that failed in execution. Another
+        // permission's has no record under this one, and is passed over below as its events are
+        let (unannounced, unread, _) = self.x402_unannounced(policy, start, latest).await?;
+        if !unread.is_empty() {
+            eprintln!("reclaim:        {}", crate::payments::unread_line(&unread));
+        }
+        registered.extend(unannounced.into_iter().map(|found| found.auth));
         {
-            for log in logs {
-                let ev = X402Events::X402Authorized::decode_log_data(log.data())?;
-                let auth = Authorization {
-                    token: ev.token,
-                    to: ev.to,
-                    value: ev.value,
-                    valid_after: ev.validAfter,
-                    valid_before: ev.validBefore,
-                    nonce: ev.nonce,
-                };
+            for auth in registered {
                 let Some(domain) = self.token_domains.get(&auth.token) else { continue };
                 let digest = kernel::transfer_with_authorization_digest(
                     *domain,
