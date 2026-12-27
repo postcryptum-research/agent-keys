@@ -71,9 +71,9 @@ subtracts in 8 lines".
 `[V]` Run again on 2026-12-27 (UTC), on the same machine and release, with
 the venue's refund of section 4.12 in the model and the two theorems of
 section 4 that compare histories or speak of the clock: the build
-completes; 202 theorems, each on the three axioms or on none; 10 modules
-replayed; `nanoda_bin` "Checked 63581 declarations with no typechecker
-errors"; the 68 histories unchanged; 39 of 39 mutations caught; 2 minutes 29 seconds in
+completes; 204 theorems, each on the three axioms or on none; 10 modules
+replayed; `nanoda_bin` "Checked 63590 declarations with no typechecker
+errors"; the 68 histories unchanged; 39 of 39 mutations caught; 2 minutes 27 seconds in
 all, under a memory limit of 6 GB.
 
 ## 3. The model
@@ -87,9 +87,9 @@ all, under a memory limit of 6 GB.
 | `Accounting/Records.lean` | 851 | what every open registration and every venue record is backed by; P4 and P6, and P9's exactness |
 | `Accounting/History.lean` | 892 | P5, P7 and P8, over whole histories, with the refunds of P9 beside the reclaims; a budget over a window and a turn |
 | `Accounting/Carry.lean` | 328 | a carry only refuses more (4.8): a simulation, `Dom`, between a plain install and a carry of the same mandate, and the sentence itself over any history |
-| `Accounting/Clock.lean` | 123 | no marker ahead of the clock (D3), along histories whose times do not run backwards |
+| `Accounting/Clock.lean` | 129 | no marker ahead of the clock (D3), along histories with the time of each step |
 | `Accounting/Widths.lean` | 272 | the widths, and subtraction (section 5) |
-| `Accounting/Witness.lean` | 224 | concrete histories, run by the kernel (section 6) |
+| `Accounting/Witness.lean` | 251 | concrete histories, run by the kernel (section 6) |
 | `Corpus.lean` | 464 | the histories of the replay, printed with the answer `step` gives after each step (section 7); a program, and no theorem rests on it |
 
 To review the model is to read `Model.lean` and the statements of the
@@ -162,7 +162,7 @@ goes on.
 | P9 | `ret_leaves_other_windows`, `no_return_after_install` | an accepted venue-reclaim leaves every count as any window other than the record's period sees it; after an install no refund is accepted until a new payment |
 | P7 with P9 | `total_conserved`, `totalN_conserved`, `count_conserved`, `native_conserved` | the conservation theorems carry the venue's refunds beside the reclaims: less what both gave back |
 | 4.8 | `carry_only_refuses_more`, by `dom_step` | whatever the predecessor answers, a history the installation that carries from it accepts is accepted by the same mandate installed plainly, and along it the plain installation's counters stay at or below the carrying one's |
-| D3 | `no_marker_ahead_of_the_clock`, by `clock_step` | along a history whose times do not run backwards, and whose carries take a predecessor whose markers are within the clock, no marker, the native one or an asset's, names a window after the one the clock is in |
+| D3 | `no_marker_ahead_of_the_clock`, by `clock_step` | along a history with the time of each step, whose times do not run backwards and whose carries under the same period, the one that carries the markers, take a predecessor whose markers are within the clock, no marker, the native one or an asset's, names a window after the one the clock is in |
 
 P4 is the one that needed an invariant found for it, and P9 rides on the
 same one. `Backed` says what every open record is backed by: each count
@@ -188,14 +188,18 @@ simulation: what `s₁` accepts, `s₂` accepts, and the results stay in the
 order; a plain install is below every carry of the same mandate
 (`dom_fresh_carry`), and the sentence of 4.8 follows over any history.
 `Clock s t` says that no marker names a window after the one `t` is in.
-It has what the specification's D3 says it needs: times that do not run
-backwards along the history (`Timed`), and at a carry a predecessor whose
-markers are within the clock under the new configuration
-(`Action.answersWithin`), which the policy cannot check against a clock it
-may not read. The install starts every marker from none; an accepted
-operation writes the window its time is in (`mark_of_window`, by
-`WindowOk`); a reclaim and a venue-reclaim keep the markers; a carry takes
-the predecessor's.
+It has what the specification's D3 says it needs: the time of each step,
+and times that do not run backwards along the history (`Timed`); and at a
+carry under the predecessor's period, the one that carries the markers, a
+predecessor whose markers are within the clock under the new
+configuration (`Action.answersWithin`), which the policy cannot check
+against a clock it may not read. Under another period a carry takes no
+marker and is asked nothing. The install starts every marker from none;
+an accepted operation writes the window its time is in (`mark_of_window`,
+by `WindowOk`); a reclaim and a venue-reclaim keep the markers; a carry
+takes the predecessor's. Two rotations hold the hypothesis to this
+(section 6): a history that begins with a carry, whose time is then the
+first of the history, and a carry to another period.
 
 ## 5. Machine widths
 
@@ -275,8 +279,12 @@ alone; a second token under the same call has a record of its own; two
 payments under one key in one operation add up in one record; a refund
 under an unknown key, one that brings nothing back, one of a record that
 holds nothing, a payment in a token without a limit and a refund after a
-rotation are refused. Each assumption of a theorem is reached there, and on
-the contract by a test:
+rotation are refused. Two rotations the clock's theorem (D3, section 4)
+has to admit are run as well: a history that begins with a carry, whose
+time is then the first of the history, and a carry to another period,
+which takes no marker of the predecessor's; both are accepted, and both
+are `Timed` at their times. Each assumption of a theorem is reached there,
+and on the contract by a test:
 
 | What a theorem assumes | Reached in the model | Reached on the contract |
 |---|---|---|
@@ -289,6 +297,7 @@ the contract by a test:
 | a period of one second installs and refuses every operation | `everySecond` | `Totals.t.sol`, `test_aWindowOfOneSecondIsRefused` |
 | a payment recorded at a charge, its refund in the period, one past the record, one after a turn, a second payment, a second token, and two payments under one key in one operation | `funded`, `returned`, `overReturned`, `fundedAgain`, `returnedLater`, `turnedThenReturned`, `twoTokens`, `fundedTwice` | `VenueReclaim.t.sol`, `test_reclaim_whatTheAccountReceived`, `test_reclaim_inParts`, `test_reclaim_inALaterPeriod`, `test_reclaim_paidInTwoPeriods`, `test_reclaim_thePartAlone`, `test_reclaim_inTheNativeFace`, `test_reclaim_paidTwiceInOneOperation` |
 | a refund refused: of nothing, of a record that holds nothing, under a later installation | the refusals after `twoTokens` | `VenueReclaim.t.sol`, `test_reclaim_nothingCameBack`, `test_reclaim_whatWasNotPaid`, `test_reclaim_notUnderALaterInstallation` |
+| the clock's hypothesis (D3): a history that begins with a carry, and a carry to another period, each accepted and `Timed` | `rotatedFirst`, `rotatedToDays`, with `rotatedFirst_timed` and `rotatedToDays_timed` | `CarryOver.t.sol`, `test_carriesTheCountsOnTheSamePolicyAndId`, `test_anotherPeriodStartsAfresh` |
 | a window whose last second is not before the last of 48-bit time refuses every operation, and a carry refuses its marker | `toTheEnd` | `AccountingReplay.t.sol`, the history "the end of 48-bit time" (section 7); `CarryOver.t.sol`, `test_refusesAWindowNoOperationCanReach` |
 
 **Mutations.** `mutations.py` changes one rule of `Model.lean` in a scratch

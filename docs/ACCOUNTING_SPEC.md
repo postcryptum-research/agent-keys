@@ -415,7 +415,8 @@ budget where the native token is an ERC-20 too"]`.
   contract is held to these rules over histories by
   `testFuzz_reclaim_anyHistory`.
 - **No marker ahead of the clock** (D3). In every reachable state, under
-  times that do not run backwards and carries whose predecessor kept this,
+  times that do not run backwards and carries under the same period whose
+  predecessor kept this (under another period a carry takes no marker),
   `seenN <= win(now) + 1` and `seen[a] <= win(now) + 1` for every asset
   with a period, and every marker is 0 without one (D6). An operation
   writes the window its time is in, a reclaim and a

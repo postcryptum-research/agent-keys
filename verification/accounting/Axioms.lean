@@ -208,3 +208,7 @@ open Accounting
 #print axioms clock_run
 #print axioms clock_init
 #print axioms no_marker_ahead_of_the_clock
+open Accounting.Witness in
+#print axioms rotatedFirst_timed
+open Accounting.Witness in
+#print axioms rotatedToDays_timed
