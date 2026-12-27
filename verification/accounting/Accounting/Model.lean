@@ -241,17 +241,45 @@ def RegOk (s : State) (op : Op) (r : Registration) : Prop :=
 instance (s : State) (op : Op) (r : Registration) : Decidable (RegOk s op r) := by
   unfold RegOk; infer_instance
 
-/-- The guards of a funding beyond those of its charge: a token with a limit (and,
-outside the model, without a payee list); a record under the name, if any, of the same
-token; and the record's sum, which the contract keeps in 128 bits, within them after it. -/
-def FundOk (s : State) (f : Funding) : Prop :=
-  (s.cfg.limit f.token).isSome = true ∧
-  match lookup f.key s.recs with
+def erase {α β : Type} [DecidableEq α] (k : α) : List (α × β) → List (α × β)
+  | [] => []
+  | (j, v) :: t => if j = k then t else (j, v) :: erase k t
+
+/-- The record after a funding of `f` in the window of marker `m`: a new charge adds to
+the sum, and to the part where the period is the same, else starts it. -/
+def fundRec (m : Nat) (recs : List (Key × Rec)) (f : Funding) : List (Key × Rec) :=
+  match lookup f.key recs with
+  | some r => (f.key, ⟨f.token, r.sum + f.amount, (if r.period = m then r.part + f.amount else f.amount), m⟩) :: erase f.key recs
+  | none => (f.key, ⟨f.token, f.amount, f.amount, m⟩) :: recs
+
+def fundRecs (m : Nat) (recs : List (Key × Rec)) : List Funding → List (Key × Rec)
+  | [] => recs
+  | f :: t => fundRecs m (fundRec m recs f) t
+
+/-- The guard of one funding beyond those of its charge: the record's sum, which the
+contract keeps in 128 bits, within them after it. -/
+def FundFits (recs : List (Key × Rec)) (f : Funding) : Prop :=
+  match lookup f.key recs with
   | some r => r.sum + f.amount < 2 ^ 128
   | none => f.amount < 2 ^ 128
 
-instance (s : State) (f : Funding) : Decidable (FundOk s f) := by
-  unfold FundOk; split <;> infer_instance
+instance (recs : List (Key × Rec)) (f : Funding) : Decidable (FundFits recs f) := by
+  unfold FundFits; split <;> infer_instance
+
+/-- The guards of an operation's fundings: each a token with a limit (and, outside the
+model, without a payee list), and each within the width, checked one after the other
+against the records the ones before it leave, as the contract books them: two payments
+under one key in an operation add up in one record. -/
+def FundsOk (c : Config) (m : Nat) : List (Key × Rec) → List Funding → Prop
+  | _, [] => True
+  | recs, f :: t => (c.limit f.token).isSome = true ∧ FundFits recs f ∧ FundsOk c m (fundRec m recs f) t
+
+instance decFundsOk (c : Config) (m : Nat) :
+    (recs : List (Key × Rec)) → (fs : List Funding) → Decidable (FundsOk c m recs fs)
+  | _, [] => isTrue trivial
+  | recs, f :: t =>
+    have : ∀ l, Decidable (FundsOk c m l t) := fun l => decFundsOk c m l t
+    by show Decidable ((c.limit f.token).isSome = true ∧ FundFits recs f ∧ _); exact inferInstance
 
 /-- The guard of a charge (4.1, with D3, D4 and D8). -/
 def ChargeOk (s : State) (now : Nat) (op : Op) : Prop :=
@@ -264,8 +292,7 @@ def ChargeOk (s : State) (now : Nat) (op : Op) : Prop :=
   (∀ a ∈ op.touched, AssetOk s op a) ∧
   (∀ r ∈ op.regs, RegOk s op r) ∧
   (op.regs.map (·.digest)).Nodup ∧
-  (∀ f ∈ op.funds, FundOk s f) ∧
-  (op.funds.map (·.key)).Nodup
+  FundsOk s.cfg (s.cfg.mark op.window) s.recs op.funds
 
 instance (s : State) (now : Nat) (op : Op) : Decidable (ChargeOk s now op) := by
   unfold ChargeOk; infer_instance
@@ -296,21 +323,6 @@ instance (c : Config) (p : State) : Decidable (CarryOk c p) := by
 /-- The records an operation's registrations leave, charged in the window of marker `m`. -/
 def mkRegs (m : Nat) (l : List Registration) : List (Digest × Reg) :=
   l.map (fun r => (r.digest, ⟨r.token, r.value, r.validBefore, m⟩))
-
-def erase {α β : Type} [DecidableEq α] (k : α) : List (α × β) → List (α × β)
-  | [] => []
-  | (j, v) :: t => if j = k then t else (j, v) :: erase k t
-
-/-- The record after a funding of `f` in the window of marker `m`: a new charge adds to
-the sum, and to the part where the period is the same, else starts it. -/
-def fundRec (m : Nat) (recs : List (Key × Rec)) (f : Funding) : List (Key × Rec) :=
-  match lookup f.key recs with
-  | some r => (f.key, ⟨f.token, r.sum + f.amount, (if r.period = m then r.part + f.amount else f.amount), m⟩) :: erase f.key recs
-  | none => (f.key, ⟨f.token, f.amount, f.amount, m⟩) :: recs
-
-def fundRecs (m : Nat) (recs : List (Key × Rec)) : List Funding → List (Key × Rec)
-  | [] => recs
-  | f :: t => fundRecs m (fundRec m recs f) t
 
 def applyCharge (s : State) (op : Op) : State :=
   let m := s.cfg.mark op.window

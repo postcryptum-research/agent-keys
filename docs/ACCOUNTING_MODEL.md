@@ -19,7 +19,7 @@ as a state machine, and proves the nine properties of its section 5 for
 every finite history, with the widths of the contract's storage beside them.
 The ninth is of the transition the contract gained last, a venue's refund
 (the specification's 4.12; #674 and #673): its rules were stated on the
-issue, proven here, and then written into the code.
+issue, written into the code of #728 and proven here.
 It was written from the specification and not from the Solidity sources, so
 that an omission in the code is not copied into the model.
 
@@ -50,7 +50,7 @@ archive and holds it to the SHA-256 the release gives.
 | 4 | `leanchecker` replays each compiled module through the kernel | a compiled file that holds what the kernel did not accept |
 | 5 | `leanexport` writes the model's declarations with all of Lean's own that they rest on, and `nanoda_bin` checks them: a type checker written apart from Lean's kernel, in another language, which the release ships | a proof that only Lean's own kernel accepts; an axiom beyond the three is not admitted, so a proof that used one does not check |
 | 6 | `lake exe corpus` is compared with `contracts/test/vectors/accounting-histories.txt` (section 7) | histories on the contract's side that are not the model's own, or carry answers the model no longer gives |
-| 7 | `mutations.py`: each of 35 rules of the model broken alone (section 6) | a proof that passes whatever the rule says |
+| 7 | `mutations.py`: each of 36 rules of the model broken alone (section 6) | a proof that passes whatever the rule says |
 
 `[V]` Run on 2026-12-26 (UTC) on a Linux x86-64 machine with Lean 4.37.1
 (commit `6be762c4573d467cf3159beda61a8e74cc269a36`): the build completes; 103
@@ -67,24 +67,24 @@ subtraction added to a definition of `Model.lean` stops check 1: "Model.lean
 subtracts in 8 lines".
 
 `[V]` Run again on 2026-12-27 (UTC), on the same machine and release, with
-the venue's refund of section 4.12 in the model: the build completes; 176
+the venue's refund of section 4.12 in the model: the build completes; 177
 theorems, each on the three axioms or on none; 8 modules replayed;
-`nanoda_bin` "Checked 63508 declarations with no typechecker errors"; the
-68 histories unchanged; 35 of 35 mutations caught; 2 minutes 13 seconds in all, under a
-memory limit of 6 GB.
+`nanoda_bin` "Checked 63514 declarations with no typechecker errors";
+the 68 histories unchanged; 36 of 36 mutations caught; 2 minutes 20 seconds in all,
+under a memory limit of 6 GB.
 
 ## 3. The model
 
 | File | Lines | What it holds |
 |---|---|---|
-| `Accounting/Model.lean` | 449 | the state, the inputs, the guards, the effects and the transition function `step`; everything a theorem speaks of is defined here |
+| `Accounting/Model.lean` | 461 | the state, the inputs, the guards, the effects and the transition function `step`; everything a theorem speaks of is defined here |
 | `Accounting/Accepted.lean` | 110 | the transitions again as a relation, `Accepted s a s'`, proven to agree with `step` (`step_eq_some`); P3 |
 | `Accounting/Bounds.lean` | 170 | P1 and P2 |
-| `Accounting/Funds.lean` | 489 | the records of what a venue was paid, under the payments of an operation: what the records of a token and a window sum to, that a payment keeps each record's form and its keys distinct; lemmas, no property of its own |
+| `Accounting/Funds.lean` | 485 | the records of what a venue was paid, under the payments of an operation: what the records of a token and a window sum to, that a payment keeps each record's form and its keys distinct; lemmas, no property of its own |
 | `Accounting/Records.lean` | 851 | what every open registration and every venue record is backed by; P4 and P6, and P9's exactness |
 | `Accounting/History.lean` | 892 | P5, P7 and P8, over whole histories, with the refunds of P9 beside the reclaims; a budget over a window and a turn |
 | `Accounting/Widths.lean` | 272 | the widths, and subtraction (section 5) |
-| `Accounting/Witness.lean` | 213 | concrete histories, run by the kernel (section 6) |
+| `Accounting/Witness.lean` | 224 | concrete histories, run by the kernel (section 6) |
 | `Corpus.lean` | 464 | the histories of the replay, printed with the answer `step` gives after each step (section 7); a program, and no theorem rests on it |
 
 To review the model is to read `Model.lean` and the statements of the
@@ -112,7 +112,7 @@ the function.
 | 4.8, carry | `CarryOk` (with D5 and D8); `applyCarry`; the predecessor's answer is an input, the state `p`, and may be any state |
 | 4.9, rotation | `uninstall`, then `install` or `carry` |
 | 4.10, revoke | `uninstall` |
-| 4.12, the record | `FundOk` in `ChargeOk`, with one payment per key in an operation (`Nodup`); `fundRecs` writes `paid[p]` with the charge |
+| 4.12, the record | `FundsOk` in `ChargeOk`: the payments of an operation checked one after the other, each against the records the ones before it leave, so that two under one key add up as the contract books them; `fundRecs` writes `paid[p]` with the charge |
 | 4.12, venue-reclaim | `RetOk`: a mandate stands and `min(x, sum) > 0` (`NothingPaid`, `NothingCameBack`); `applyRet`; the growth `x` of the account's balance is an input; the venue's own guards (named, pinned, not paused, one refund at a time) are outside the accounting |
 
 Four things come from outside and are inputs of an action, so that no
@@ -244,7 +244,8 @@ the record keeps the rest; more than the record holds returns the record's
 sum and no more; a second payment in the next period adds to the sum and
 starts the part, and a refund then gives the count back the part at most
 and the total the whole; a refund after the period turned moves the totals
-alone; a second token under the same call has a record of its own; a refund
+alone; a second token under the same call has a record of its own; two
+payments under one key in one operation add up in one record; a refund
 under an unknown key, one that brings nothing back, one of a record that
 holds nothing, a payment in a token without a limit and a refund after a
 rotation are refused. Each assumption of a theorem is reached there, and on
@@ -259,7 +260,7 @@ the contract by a test:
 | a second registration of an open digest refused | the example after `overCap` | `AgentPermission.t.sol`, `test_x402_sameAuthorizationRegistersOnce` |
 | an accepted carry, and a registration open at it | `rotated` | `CarryOver.t.sol`, `test_carriesTheCountsOnTheSamePolicyAndId`; `Totals.t.sol`, `test_aReclaimAfterARotationIntoATotal` |
 | a period of one second installs and refuses every operation | `everySecond` | `Totals.t.sol`, `test_aWindowOfOneSecondIsRefused` |
-| a payment recorded at a charge, its refund in the period, one past the record, one after a turn, a second payment, and a second token | `funded`, `returned`, `overReturned`, `fundedAgain`, `returnedLater`, `turnedThenReturned`, `twoTokens` | `VenueReclaim.t.sol`, `test_reclaim_whatTheAccountReceived`, `test_reclaim_inParts`, `test_reclaim_inALaterPeriod`, `test_reclaim_paidInTwoPeriods`, `test_reclaim_thePartAlone`, `test_reclaim_inTheNativeFace` |
+| a payment recorded at a charge, its refund in the period, one past the record, one after a turn, a second payment, a second token, and two payments under one key in one operation | `funded`, `returned`, `overReturned`, `fundedAgain`, `returnedLater`, `turnedThenReturned`, `twoTokens`, `fundedTwice` | `VenueReclaim.t.sol`, `test_reclaim_whatTheAccountReceived`, `test_reclaim_inParts`, `test_reclaim_inALaterPeriod`, `test_reclaim_paidInTwoPeriods`, `test_reclaim_thePartAlone`, `test_reclaim_inTheNativeFace` |
 | a refund refused: of nothing, of a record that holds nothing, under a later installation | the refusals after `twoTokens` | `VenueReclaim.t.sol`, `test_reclaim_nothingCameBack`, `test_reclaim_whatWasNotPaid`, `test_reclaim_notUnderALaterInstallation` |
 | a window whose last second is not before the last of 48-bit time refuses every operation, and a carry refuses its marker | `toTheEnd` | `AccountingReplay.t.sol`, the history "the end of 48-bit time" (section 7); `CarryOver.t.sol`, `test_refusesAWindowNoOperationCanReach` |
 
@@ -295,6 +296,7 @@ pass.
 | `funding-not-recorded` | a payment at a venue is charged and not recorded | P9 | `backed_charge`, `charge_recs` |
 | `record-of-another-token-funded` | a payment is recorded under a key of another token | P9 | `fundsFit_of_ok`, `tokens_fundRecs` |
 | `funded-sum-over-its-width` | a record's sum may reach 2^128 | widths | `fundsFit_of_ok` |
+| `funded-sum-checked-before-the-operation` | each payment of an operation is checked against the records before the operation, so two under one key may pass the width together | the records | `fundsFit_of_ok` |
 | `return-without-an-installation` | a venue-reclaim is accepted with no mandate | P3 | `frozen_without_installation` |
 | `face-charged-without-scale` | the face's amount is charged to the native side without its scale | P8 | `metered_scale_le` |
 | `face-of-any-decimals` | a face of more than 18 decimals is in form | widths | `scale_exact` |

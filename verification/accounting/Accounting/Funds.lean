@@ -175,28 +175,13 @@ theorem sumsAll_cons (t : Nat) (g : Key) (r : Rec) (l : List (Key × Rec)) :
 
 /-! ## What the fundings of an operation leave -/
 
-/-- The fundings of an operation name each key once; a record under a key, if any, is of
-the funding's token and its sum stays within 128 bits; a new record's does: the shape
-`ChargeOk` holds them to, carried through the fold. -/
-def FundsFit (l : List (Key × Rec)) : List Funding → Prop
-  | [] => True
-  | f :: t => (∀ r, lookup f.key l = some r → r.token = f.token ∧ r.sum + f.amount < 2 ^ 128) ∧
-    (lookup f.key l = none → f.amount < 2 ^ 128) ∧ f.key ∉ t.map (·.key) ∧ FundsFit l t
-
-theorem fundsFit_of_ok {s : State} {fs : List Funding} (hok : ∀ f ∈ fs, FundOk s f)
-    (hnd : (fs.map (·.key)).Nodup) (ht : ∀ q ∈ s.recs, q.2.token = q.1.2) : FundsFit s.recs fs := by
-  induction fs with
-  | nil => trivial
-  | cons f t ih =>
-    simp only [List.map_cons, List.nodup_cons] at hnd
-    refine ⟨fun r hr => ?_, fun hn => ?_, hnd.1, ih (fun g hg => hok g (List.mem_cons_of_mem _ hg)) hnd.2⟩
-    · have := (hok f (List.mem_cons_self ..)).2
-      have htk : r.token = f.token := ht (f.key, r) (lookup_mem' hr)
-      simp only [hr] at this
-      exact ⟨htk, this⟩
-    · have := (hok f (List.mem_cons_self ..)).2
-      simp only [hn] at this
-      exact this
+/-- A record under a funding's key, if any, is of the funding's token and its sum stays
+within 128 bits; a new record's does: what `FundsOk` gives, funding after funding, each
+against the records the ones before it leave. -/
+def FundsFit (m : Nat) : List (Key × Rec) → List Funding → Prop
+  | _, [] => True
+  | l, f :: t => (∀ r, lookup f.key l = some r → r.token = f.token ∧ r.sum + f.amount < 2 ^ 128) ∧
+    (lookup f.key l = none → f.amount < 2 ^ 128) ∧ FundsFit m (fundRec m l f) t
 
 theorem lookup_fundRec_other {m : Nat} {l : List (Key × Rec)} {f : Funding} {k : Key} (hne : k ≠ f.key) :
     lookup k (fundRec m l f) = lookup k l := by
@@ -207,16 +192,8 @@ theorem lookup_fundRec_other {m : Nat} {l : List (Key × Rec)} {f : Funding} {k 
     exact lookup_erase_other hne l
   · simp [lookup, hk]
 
-theorem fundsFit_step {m : Nat} {l : List (Key × Rec)} {f : Funding} :
-    ∀ {t : List Funding}, FundsFit l (f :: t) → FundsFit (fundRec m l f) t
-  | [], _ => trivial
-  | g :: rest, h => by
-    obtain ⟨hf, hfn, hnot, hg, hgn, hgrest, hrest⟩ := h
-    simp only [List.map_cons, List.mem_cons, not_or] at hnot
-    have hne : g.key ≠ f.key := fun e => hnot.1 e.symm
-    refine ⟨fun r hr => hg r ?_, fun hn => hgn ?_, hgrest, fundsFit_step (m := m) ⟨hf, hfn, hnot.2, hrest⟩⟩
-    · rwa [lookup_fundRec_other hne] at hr
-    · rwa [lookup_fundRec_other hne] at hn
+theorem fundsFit_step {m : Nat} {l : List (Key × Rec)} {f : Funding} {t : List Funding}
+    (h : FundsFit m l (f :: t)) : FundsFit m (fundRec m l f) t := h.2.2
 
 /-- The sums of the records stay within 128 bits through the fundings. -/
 theorem sum_lt_fundRec {m : Nat} {l : List (Key × Rec)} {f : Funding}
@@ -235,7 +212,7 @@ theorem sum_lt_fundRec {m : Nat} {l : List (Key × Rec)} {f : Funding}
     · exact h q hq
 
 theorem sum_lt_fundRecs {m : Nat} : ∀ {fs : List Funding} {l : List (Key × Rec)},
-    FundsFit l fs → (∀ q ∈ l, q.2.sum < 2 ^ 128) → ∀ q ∈ fundRecs m l fs, q.2.sum < 2 ^ 128
+    FundsFit m l fs → (∀ q ∈ l, q.2.sum < 2 ^ 128) → ∀ q ∈ fundRecs m l fs, q.2.sum < 2 ^ 128
   | [], _, _, h => h
   | _ :: t, _, hfit, h =>
     sum_lt_fundRecs (fs := t) (fundsFit_step (m := m) hfit) (sum_lt_fundRec (fun r hr => (hfit.1 r hr).2) hfit.2.1 h)
@@ -271,6 +248,25 @@ theorem tokens_fundRecs {m : Nat} : ∀ {fs : List Funding} {l : List (Key × Re
       rcases mem_fundRec_key hq with hq | hq
       · exact h q hq
       · rw [hq.2, hq.1]; rfl)
+
+theorem tokens_fundRec {m : Nat} {l : List (Key × Rec)} {f : Funding}
+    (h : ∀ q ∈ l, q.2.token = q.1.2) : ∀ q ∈ fundRec m l f, q.2.token = q.1.2 := by
+  intro q hq
+  rcases mem_fundRec_key hq with hq | ⟨hk, ht⟩
+  · exact h q hq
+  · rw [ht, hk]; rfl
+
+/-- The fit of an operation's fundings from its guard: the guard checks each against the
+records the ones before it leave, and a record's token is its key's throughout. -/
+theorem fundsFit_of_ok {c : Config} {m : Nat} : ∀ {fs : List Funding} {l : List (Key × Rec)},
+    FundsOk c m l fs → (∀ q ∈ l, q.2.token = q.1.2) → FundsFit m l fs
+  | [], _, _, _ => trivial
+  | f :: t, l, hok, ht => by
+    obtain ⟨-, hfit, hrest⟩ := hok
+    refine ⟨fun r hr => ⟨ht (f.key, r) (lookup_mem' hr), ?_⟩, fun hn => ?_,
+      fundsFit_of_ok hrest (tokens_fundRec ht)⟩
+    · unfold FundFits at hfit; simp only [hr] at hfit; exact hfit
+    · unfold FundFits at hfit; simp only [hn] at hfit; exact hfit
 
 theorem mem_fundRecs {m : Nat} : ∀ {fs : List Funding} {l : List (Key × Rec)} {q : Key × Rec},
     q ∈ fundRecs m l fs → q ∈ l ∨ (q.2.period = m ∧ q.2.token ∈ fs.map (·.token))
@@ -361,7 +357,7 @@ theorem sumsAll_fundRec_le {m : Nat} (t : Nat) {l : List (Key × Rec)} {f : Fund
     · simp only [hft, ↓reduceIte]; omega
 
 theorem partsAt_fundRecs_le {m : Nat} (t : Nat) : ∀ {fs : List Funding} {l : List (Key × Rec)},
-    FundsFit l fs → partsAt t m (fundRecs m l fs) ≤ partsAt t m l + fundsOf t fs
+    FundsFit m l fs → partsAt t m (fundRecs m l fs) ≤ partsAt t m l + fundsOf t fs
   | [], _, _ => by simp [fundRecs, fundsOf]
   | f :: rest, l, hfit => by
     have h1 := partsAt_fundRecs_le (m := m) t (fs := rest) (l := fundRec m l f) (fundsFit_step (m := m) hfit)
@@ -380,13 +376,13 @@ theorem partsAt_fundRecs_other {m k : Nat} (hk : k ≠ m) (t : Nat) : ∀ (fs : 
 
 /-- The parts of any window: what was there, and at most the fundings of the token. -/
 theorem partsAt_fundRecs_le_any {m : Nat} (t k : Nat) {fs : List Funding} {l : List (Key × Rec)}
-    (hfit : FundsFit l fs) : partsAt t k (fundRecs m l fs) ≤ partsAt t k l + fundsOf t fs := by
+    (hfit : FundsFit m l fs) : partsAt t k (fundRecs m l fs) ≤ partsAt t k l + fundsOf t fs := by
   by_cases hk : k = m
   · subst hk; exact partsAt_fundRecs_le t hfit
   · exact Nat.le_trans (partsAt_fundRecs_other hk t fs l) (Nat.le_add_right _ _)
 
 theorem sumsAll_fundRecs_le {m : Nat} (t : Nat) : ∀ {fs : List Funding} {l : List (Key × Rec)},
-    FundsFit l fs → sumsAll t (fundRecs m l fs) ≤ sumsAll t l + fundsOf t fs
+    FundsFit m l fs → sumsAll t (fundRecs m l fs) ≤ sumsAll t l + fundsOf t fs
   | [], _, _ => by simp [fundRecs, fundsOf]
   | f :: rest, l, hfit => by
     have h1 := sumsAll_fundRecs_le (m := m) t (fs := rest) (l := fundRec m l f) (fundsFit_step (m := m) hfit)

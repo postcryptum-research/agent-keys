@@ -140,6 +140,17 @@ example : (run init funded).native = ⟨400 * 10 ^ 12, 3⟩ := by decide
 example : (run init funded).totalSpentN = 400 * 10 ^ 12 := by decide
 example : (run init funded).recs = [((job, usdc), ⟨usdc, 400, 400, 3⟩)] := by decide
 
+/-! Two payments under one key in one operation add up in one record, as the contract books
+them: the second is checked against the record the first leaves. -/
+def fundTwice (w a b : Nat) : Op :=
+  { window := w, value := 0, gas := 0, legs := [], regs := [], funds := [⟨job, usdc, a⟩, ⟨job, usdc, b⟩], allowed := true }
+def fundedTwice : List Action := [.install cfgTwo, .charge 7300 (fundTwice 2 10 15)]
+
+example : allAccepted init fundedTwice = true := by decide
+example : (run init fundedTwice).count usdc = ⟨25, 3⟩ := by decide
+example : (run init fundedTwice).totalSpent usdc = 25 := by decide
+example : (run init fundedTwice).recs = [((job, usdc), ⟨usdc, 25, 25, 3⟩)] := by decide
+
 /-! A return in the period: every counter gives back, and the record keeps the rest. -/
 def returned : List Action := funded ++ [.ret 150 (job, usdc)]
 

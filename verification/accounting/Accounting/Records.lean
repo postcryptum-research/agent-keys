@@ -186,8 +186,8 @@ theorem charge_recs (s : State) (op : Op) :
 
 theorem backed_charge {s : State} {now : Nat} {op : Op} (hb : Backed s) (h : ChargeOk s now op) :
     Backed (applyCharge s op) := by
-  obtain ⟨-, -, -, hseen, -, -, -, -, -, -, hregs, hnd, hfunds, hfnd⟩ := h
-  have hfit : FundsFit s.recs op.funds := fundsFit_of_ok hfunds hfnd hb.recTokens
+  obtain ⟨-, -, -, hseen, -, -, -, -, -, -, hregs, hnd, hfunds⟩ := h
+  have hfit : FundsFit (s.cfg.mark op.window) s.recs op.funds := fundsFit_of_ok hfunds hb.recTokens
   have hregsE : (applyCharge s op).regs = mkRegs (s.cfg.mark op.window) op.regs ++ s.regs := rfl
   have hrecsE : (applyCharge s op).recs = fundRecs (s.cfg.mark op.window) s.recs op.funds := rfl
   have hnatE : (applyCharge s op).native = ⟨s.native.cur (s.cfg.mark op.window) + op.chargeN s.cfg, s.cfg.mark op.window⟩ := rfl

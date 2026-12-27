@@ -80,7 +80,7 @@ theorem marksFit_step (s : State) (a : Action) (s' : State) (hf : MarksFit s) (h
     rename_i now op
     have hwf := installed_wf hf hc.1
     have hm : s.cfg.mark op.window < 2 ^ 48 := mark_lt hwf.2.1 hc.2.2.1 hc.2.2.2.2.1
-    obtain ⟨-, -, -, -, -, -, -, -, -, -, hregs, -, hfunds, hfnd⟩ := hc
+    obtain ⟨-, -, -, -, -, -, -, -, -, -, hregs, -, hfunds⟩ := hc
     refine ⟨Or.inl hwf, hm, fun a => ?_, ?_, ?_, ?_⟩
     · rw [charge_count]
       split
@@ -98,7 +98,7 @@ theorem marksFit_step (s : State) (a : Action) (s' : State) (hf : MarksFit s) (h
     · intro q hq
       have e : (applyCharge s op).recs = fundRecs (s.cfg.mark op.window) s.recs op.funds := rfl
       rw [e] at hq
-      have hfit : FundsFit s.recs op.funds := fundsFit_of_ok hfunds hfnd hf.recTokens
+      have hfit : FundsFit (s.cfg.mark op.window) s.recs op.funds := fundsFit_of_ok hfunds hf.recTokens
       refine ⟨sum_lt_fundRecs hfit (fun p hp => (hf.recs p hp).1) q hq, ?_⟩
       rcases mem_fundRecs hq with hq | hq
       · exact (hf.recs q hq).2
