@@ -1591,6 +1591,682 @@ an install, outside `mandate_terms`. Each rule was broken once, alone, on
 | the phone's review shows the install of a mandate with a period of one second | `a_period_of_one_second_is_refused_at_install` (`owner-core/tests/totals.rs`), with "budget period is one second: Sign"; and `the_phone_reads_a_mandate_as_the_policy_installs_it`, with "no mandate with a period of one second was installed and not shown" |
 | the command line builds a rotation to a period of one second | `trading_orders_under_a_mandate` (`anvil_cli.rs`): the rotation it expects to fail goes through |
 
+### A config value written by position (#682)
+
+The reader the config's structs are read by takes a JSON list for an
+object, its values by position: a token's entry written as its three values
+loaded as that token, the first number its cap and the second its budget,
+whichever way round they stood. The config is now looked at before that
+reader sees it, and a list anywhere but at one of the fourteen places where
+the config has a list is refused with its place, `policy.tokens[0]`
+(`objects_by_name` and its table `LISTS` in `agent-signer/src/agent.rs`).
+Three unit tests hold it: every object of every tracked config written as
+the list of its values, the token's entry in both orders, and the table
+against a config that has every kind of entry, which fails when a list
+field is added to the config and not to the table. A local-chain test
+(`a_config_entry_written_by_position_is_refused_where_the_file_is_read`)
+shows the refusal from two commands and from the MCP server's start,
+before anything is read from a chain. Each rule was broken once, alone, on
+2026-12-27 (UTC), and a test failed each time [V]:
+
+| The rule, broken | The test that failed |
+|---|---|
+| the check not made where the config is read | the tracked configs' and the token entry's unit tests, and the local-chain test |
+| the check made after the config's own reader | the same three |
+| the entries of a list not looked at | all three unit tests, and the local-chain test |
+| a list in a list taken for the list it is in | the same four, and `several_payees_are_added_as_one_is_and_one_refusal_refuses_all`: a config in order is refused |
+| the fields of an object not looked at | the same four |
+| the whole file as a list passed on to the reader | the tracked configs' and the table's unit tests, and the local-chain test |
+| the refusal names the table's place (`policy.tokens[]`), not the reader's | all three unit tests, and the local-chain test |
+| a list of the config missing from the table | the table's unit test |
+| a place in the table where the config has an object | the table's unit test |
+| a token's entry among the places that may be a list | all three unit tests, and the local-chain test |
+
+### The document behind a CoW Swap venue's `appData` (#670)
+
+A mandate's CoW Swap venue pins the one `appData` its orders may carry, and
+`appData` is the hash of a JSON document that CoW's order book acts on: a
+partner fee with its recipient, calls made around the order. The phone
+shows what that document says, and these rules hold what it shows
+(`mobile/owner-core/src/app_data.rs`, and `order_data` in `review.rs`):
+
+- A document is shown only where it hashes to what the venue's config pins.
+  One that does not is not shown at all, and the hash is then said to stand
+  for a document that was not shown, in bold and among the warnings.
+- A document is read whole or not at all: plain text without an escape, in
+  the one compact form, each name once, only fields this build knows. One
+  that is not read is shown as written, its first 600 characters, with the
+  reason, itself cut at 200; nothing of it is said to be a fee or to be
+  none.
+- Every partner fee and every call around an order is shown in bold and
+  warned of.
+- The command line holds a config's document to its hash where the file is
+  read, sends it to the phone, prints it in the order, and says of it in
+  `permission show` what the phone says.
+- The document `order app-data` builds is the bytes CoW's own library writes
+  for the same fields. What an order book answers for it is held to ours:
+  the hash it names, and the document it returns.
+- A request to the phone is no longer than the owner apps read (64 KiB, one
+  number for the laptop and both apps): a longer one is refused where it is
+  built, before a review or a QR code.
+
+The tests are `mobile/owner-core/tests/app_data.rs` (15, with the hashes
+CoW's library gives five documents and the one CoW's order book on Sepolia
+returned a sixth for), three unit tests in `agent-signer/src/agent.rs`, and
+three local-chain tests: two of `order app-data`, one of them against a
+stand-in order book, and
+`a_cow_venues_document_reaches_the_owner_and_the_printed_order`, where a
+simulated phone that knows the test's venue signs the rotation. "core",
+"unit" and "local chain" name them below. Each rule was broken once, alone,
+on 2026-12-27 (UTC), and a test failed each time [V]:
+
+| The rule, broken | The tests that failed |
+|---|---|
+| the phone shows a document without hashing it | core, local chain |
+| a hash without its document is not warned of | core, local chain |
+| a hash without its document is not in bold | core, local chain |
+| a partner fee is not in bold | core, local chain |
+| a partner fee is not warned of | core, local chain |
+| a document the build does not read is taken as one with no fee and no calls | core |
+| of several partner fees only the first is shown | core |
+| calls around an order are not warned of | core |
+| a call after an order is not shown | core |
+| a call before an order is not in bold | core |
+| an unread document is put on the screen whatever its characters | core |
+| an unread document is shown whole, however long | core |
+| the reader takes spacing, a name twice, a number in another form | core |
+| the reader takes an escape | core |
+| the reader takes a character that is not plain text | core |
+| the reader passes over a field it does not know | core |
+| the reader passes over metadata it does not know | core |
+| the reader passes over a fee's field it does not know | core |
+| the reader takes a fee of 0 or of 10000 basis points | core |
+| the reader takes a fee in two forms at once as a volume fee | core |
+| the reader takes a surplus fee without its cap on the volume | core |
+| the reader passes over a hook's field it does not know | core |
+| the reader takes a hook's calldata that is not hexadecimal | core |
+| the reader takes a hook's gas limit that is not a number | core |
+| the hash is of the document without its ends' spacing | core, unit, local chain |
+| the builder takes a fee of 0 | core, local chain |
+| the builder takes a fee of 10000 and more | core, local chain |
+| the builder takes the zero address as the recipient | core, local chain |
+| the builder writes the recipient in small letters | core, local chain |
+| the builder writes the names in another order | core, local chain |
+| the builder writes another schema version | core, local chain |
+| the builder takes a code with a quote in it | core, local chain |
+| the builder takes an empty code | core, local chain |
+| the documents do not travel with the request | core, local chain |
+| the config's document is not held to its hash | unit, local chain |
+| a document at a venue of another kind, or with no appData, is passed over | unit |
+| the config is read without a look at its documents | unit |
+| a venue's terms are encoded without a look at its document | unit |
+| the request to the phone carries no document | local chain |
+| the printed order carries the hash alone | local chain |
+| the printed order carries the document without its hash | local chain |
+| the printed order's document is not the config's | local chain |
+| register: the order book's hash for the document is not compared | local chain |
+| register: the returned document is not compared | local chain |
+| register: the document is not read back | local chain |
+| register: any answer to the upload is a yes | local chain |
+| register: already there is said as new | local chain |
+| register: an order book over plain http elsewhere is asked | local chain |
+| register: the order book's words are printed as they came | local chain |
+| register: the client follows an order book elsewhere | local chain |
+| order app-data: a fee's flag without the other is no fee | local chain |
+| order app-data: the hash printed is of another text than the document | local chain |
+| permission show says nothing of a venue's document | local chain |
+| permission show: of several partner fees only the first is said | unit |
+| permission show: a document the build does not read is said to have no fee | unit |
+| permission show: a hash without its document has no line | unit, local chain |
+| permission show: a call after an order is not said | unit |
+| a reason is given whole, however long | core |
+| a request longer than the owner app reads is served | local chain |
+| the laptop's cap on a request is another number than the apps' | core, local chain |
+
+The reader also has a fuzz target, `app_data`, in the table below.
+
+### A mandate read from the chain without its config (#671)
+
+`permission read` shows the mandate of any account's permission to someone
+who has the address and not the file. What it prints is taken as what an
+agent may do, so these rules hold it (`agent-signer/src/read.rs`, and
+`recorded_as` in `mobile/owner-core/src/facts.rs`):
+
+- Nothing is asked of an address that is no Kernel account of the build's
+  deployments: one without code, other code, the account's proxy with other
+  code behind it, a key's address under EIP-7702. Each is an error with its
+  own reason.
+- The policy, the signer, each venue's decoder and each shape judge are
+  relied on only as the build's deployments record them, with the code
+  recorded or pinned and the code on chain now; anything else is named
+  unknown and counted as not established. A signer the build does not know
+  is not asked for its key.
+- A permission with no policy, or with a policy the account passes over,
+  has none of its install's terms shown.
+- Every entry is the install's, read back: one the chain does not confirm,
+  a number the chain holds otherwise, a key the signer holds otherwise are
+  each marked.
+- A venue's terms are said to be off chain, with their hash; none is made
+  up in the config's form.
+- The exit code is 2 where anything is not established, and an error is 1
+  with nothing printed.
+- The mandate in the config's form is the config's own: put back into a
+  config, the chain shows no difference from it.
+- In the JSON each thing not established carries its kind beside its
+  sentence (#693): a venue's terms are `offChain`, a module the build does
+  not record `unknownCode`, what the chain does not confirm `notConfirmed`,
+  a flag `flag`, a permission without a policy `noPolicy`. A script that
+  allows one kind is not let through by another.
+
+Three unit tests hold the comparison with the deployments and three the
+config's form; `mobile/owner-core/tests/recorded.rs` holds the lookup, on
+every chain of the build; three local-chain tests run the command with the
+RPC on its command line, in an empty folder, with no config, key or env
+file. Their stand-ins are hostile where the command trusts something: a
+node that denies an allowed call and gives a limit one wei more, a signer
+whose code answers with another key, a judge whose code is replaced, the
+policy's and the signer's own code at addresses no file names, a node that
+answers for ten blocks of logs. Each rule was broken once, alone, on
+2026-12-27 (UTC), and a test failed each time, 53 breaks [V]:
+
+| The rule, broken | The tests that failed |
+|---|---|
+| every address is taken as known: a policy in no deployments file is relied on | unit, local chain |
+| a policy with other code than the build recorded for it is relied on | unit |
+| a policy marked withdrawn is relied on | unit |
+| every address is taken as known: a signer in no deployments file is relied on | unit, local chain |
+| a signer marked withdrawn is relied on | unit |
+| a signer the build does not know is asked for its key, and the answer shown | local chain |
+| every address is taken as known: a venue decoder or judge in no deployments file is relied on | unit, local chain |
+| a pinned module is relied on with a code hash the build did not record | unit |
+| a pinned module is relied on with other code at its address now | unit, local chain |
+| a pinned module marked withdrawn is relied on | unit |
+| an address the file does not record is given the first key of the file | core, unit |
+| off its own chain a file's earlier versions and paymaster are said to be there | core |
+| a chain without a file is read from Base Sepolia's | core |
+| an earlier instance is given the current one's key | core, unit |
+| an address without code is not an error of its own | local chain |
+| any code is read as an account | local chain |
+| the code behind the account's proxy is not looked at | local chain |
+| a key's address under EIP-7702 is not told apart | local chain |
+| a permission with no policy is not marked | local chain |
+| a policy the account passes over has its terms listed as in force | local chain |
+| a policy's flag is not said | local chain |
+| the permission's own flag is not said | local chain |
+| the key the signer holds is not compared with the install's | local chain |
+| an entry the chain does not confirm is marked ok | local chain |
+| a number of the mandate is not held to the chain | local chain |
+| a venue's terms are not said to be off chain | local chain |
+| the exit code is 0 with something not established | local chain |
+| --from-block is not passed on | local chain |
+| --rpc is not used | local chain |
+| the JSON leaves out what was not established | local chain |
+| config form: an open token is written "none" | unit, local chain |
+| config form: a token paid to nobody is written "anyone" | unit, local chain |
+| config form: a list of payees is written "none" | unit, local chain |
+| config form: a token's total is left out | unit, local chain |
+| config form: the native total is left out | unit |
+| config form: x402 is left out | unit |
+| config form: the period is left out | unit, local chain |
+| config form: validAfter is left out | unit, local chain |
+| config form: the gas price's ceiling is left out | unit, local chain |
+| config form: the paymasters are left out | unit |
+| config form: the native token's face is left out | unit |
+| config form: the limits per token id are left out | unit |
+| config form: an id's payees are read as a token's | unit |
+| config form: an address is written in small letters | unit |
+| a paused module is not said | local chain |
+| a paused module is not in the JSON | local chain |
+| the guardian is not named | local chain |
+| who paused a module is not said (the line both displays share) | local chain, local chain, the tests of `permission show` |
+| the permission a mandate continues is not said | local chain |
+| unknown code is not called unknown | local chain |
+| the entries leave out the payees (the list both displays share) | local chain, local chain, the tests of `permission show` |
+| the entries leave out a token without a list (the list both displays share) | local chain |
+| what the install's place rests on is not said | local chain |
+
+The kinds (#693), each given another's once, alone, on 2026-12-27 (UTC): a
+local-chain test failed each time, 13 breaks [V]:
+
+| Break | Caught by |
+|---|---|
+| a flag on the permission is given the kind of unknown code | `a_mandate_is_read_from_the_chain_with_no_config_and_goes_back_into_one` |
+| an unknown signer is given the kind of what the chain does not confirm | the same test |
+| a permission without a policy is given the kind of a flag | the same test |
+| an unknown policy is given the kind of what the chain does not confirm | the same test |
+| a flag on the policy's entry is given the kind of no policy | the same test |
+| another key at the signer is given the kind of unknown code | the same test |
+| a number the chain holds otherwise is given the kind of unknown code | the same test |
+| an entry the chain does not confirm is given the kind of unknown code | the same test |
+| a decoder or a judge with other code is given the kind of what the chain does not confirm | `a_trading_mandate_is_read_with_its_venue_named_and_its_terms_said_to_be_off_chain`, `a_mandate_with_a_judge_a_guardian_and_a_pause_is_read_from_the_chain` |
+| a venue's terms are given the kind of unknown code | `a_trading_mandate_is_read_with_its_venue_named_and_its_terms_said_to_be_off_chain` |
+| the JSON's items leave out the sentence | the first and the venue's test |
+| the JSON's items are the sentences alone, with no kind | all three |
+| a policy the account passes over has its terms listed (the two checks of the flag, made one block) | `a_mandate_is_read_from_the_chain_with_no_config_and_goes_back_into_one` |
+
+```sh
+cd mobile/owner-core && cargo test --test recorded && cargo test --features ffi,test-chains --test recorded
+cd signer
+cargo test -p agent-signer --features insecure-software-keys --bin agent-signer read::
+cargo test -p agent-signer --features insecure-software-keys --test anvil_cli a_mandate_is_read a_trading_mandate_is_read a_mandate_with_a_judge
+```
+
+**What it does not cover.** A venue's decoder that the build's deployments
+record is compared in the unit tests and not on a chain: the local chain
+has no venue of a deployments file, so its venue is always the unknown one.
+Mandates with recorded venues were read on four test networks, by hand and
+by no test
+([`AGENT_CONFIG.md`](AGENT_CONFIG.md#reading-a-mandate-without-the-file)).
+The command was not fuzzed: its
+input is an address and an id, and what it decodes goes through the readers
+of `permission show --installed` and of the phone's review, which have
+their own targets below.
+
+### The account in an ERC-8004 identity registry (#672)
+
+The `identity` commands put the account into another project's registry
+and have the owner's key sign a message, the one message the CLI has that
+key sign ([`ERC8004.md`](ERC8004.md)). These rules hold them
+(`agent-signer/src/identity.rs`):
+
+- A registry is the one given, or the one this build compared on the chain;
+  an address without code is none. The code behind its proxy is named as
+  the code this build read, or as code it has not read, with its hash.
+- A registration and a new URI are tried as the account's call before an
+  operation is made, a dry run sends nothing, and what the registry holds
+  afterwards (the owner, the wallet, the URI) is read back and compared with
+  what was asked for.
+- The registration file has the standard's fields, with the mandate as one
+  entry of its services, which no given service can stand for; whether the
+  agent pays by x402 is read from the mandate's tokens. As a URI the file is
+  carried whole.
+- A binding's hash is the registry's: its domain, its type, the chain, the
+  registry, the agent, the account, the token's owner and the deadline. It
+  is built from what is shown and signed by the owner's key over the
+  account's own wrapping, and the wrapped hash, which is what the key
+  signs, is shown beside it.
+- Nothing is signed for a deadline the registry would not take, for a
+  registry that names another domain in any of its four parts, for an
+  account that is not deployed, or with an owner key on a phone; and no
+  signature is handed out that the account does not vouch for.
+- The call printed is the binding signed: the same agent, wallet and
+  deadline.
+
+Six unit tests hold the hash against a value computed with `cast`, the
+deadline's bounds, the file and the URI, and tie the registry and the code
+hash this build knows to the fixture. Two local-chain tests run the commands
+against the registries' own code (`tests/fixtures/erc8004-code.json`, read
+from Base Sepolia and compared with four more test networks by
+`scripts/erc8004-fixture.py`). Their stand-ins are hostile where a command
+trusts an answer: a node that names another owner, another wallet and
+another URI for the agent just registered, a node that names another domain
+for the registry, one part at a time, the registry's code with another hash
+behind its proxy, the agent's own signature of the binding under its
+permission, the owner's signature of the bare hash, and the same signature
+for another agent, wallet and deadline, from another sender, on another
+chain id and after its deadline. Each rule was broken once, alone, on
+2026-12-27 (UTC), and a test failed each time, 69 breaks [V]:
+
+| Break | Caught by |
+|---|---|
+| the registry of the test networks is taken as known on a chain it was not compared on | unit, local chain |
+| another address is taken as the known registry | unit |
+| an address without code is taken as a registry | local chain |
+| any code behind the proxy is said to be the code this build read | local chain |
+| the code this build read has another hash | unit, local chain |
+| the proxy's own code is hashed, not the code behind it | local chain |
+| the implementation is read from another slot | unit, local chain |
+| a call is tried from another address than the account | local chain |
+| a registration is sent without being tried first | local chain |
+| a registration's dry run sends it | local chain |
+| a registration with a URI registers with none | local chain |
+| the owner the registry holds is not compared with the account | local chain |
+| the wallet the registry holds is not compared with the account | local chain |
+| the URI the registry holds after a registration is not compared | local chain |
+| any address is said to be this account | local chain |
+| a URI is sent without being tried first | local chain |
+| a URI's dry run sends it | local chain |
+| the URI the registry holds after it is set is not compared | local chain |
+| a file that is no registration file is taken as one | unit, local chain |
+| what is not JSON is carried as a file | unit |
+| the file is carried in base64's URL alphabet | unit |
+| the file is carried without base64's padding | unit |
+| the file's type is another | unit, local chain |
+| the mandate's entry names another chain | unit, local chain |
+| the mandate's entry names the account as the policy | unit, local chain |
+| the mandate's entry names another permission | unit, local chain |
+| the mandate's entry has another name | unit, local chain |
+| x402 support is always claimed | unit, local chain |
+| x402 support is never claimed | unit, local chain |
+| x402 support is read from every token, whether for x402 or not | local chain |
+| the agent is written as not active | unit, local chain |
+| the registration names no registry | unit, local chain |
+| an agent's id is written as a string | unit, local chain |
+| a file made before the registration names one | unit, local chain |
+| a given service is left out | unit, local chain |
+| a service that stands for the mandate is taken | unit |
+| a service without an endpoint is taken | unit |
+| an empty name is taken | unit |
+| the image is written under another key | unit, local chain |
+| the binding's domain has another name | unit, local chain |
+| the binding's domain has another version | unit, local chain |
+| the chain's id is not in the binding's hash | unit, local chain |
+| the registry's address is not in the binding's hash | unit, local chain |
+| the wallet and the token's owner change places in the binding | unit, local chain |
+| the binding's type is another | unit, local chain |
+| the binding's hash has another prefix than EIP-712's | unit, local chain |
+| a deadline further ahead than the registry takes is signed for | unit, local chain |
+| a deadline that has passed is signed for | unit, local chain |
+| the chain's own second is taken as a deadline | unit, local chain |
+| the deadline set where none is given is beyond what the registry takes | unit, local chain |
+| the most a deadline may be ahead is a second more | unit, local chain |
+| the registry's domain name is not compared | local chain |
+| the registry's domain version is not compared | local chain |
+| the registry's domain chain is not compared | local chain |
+| the registry's domain contract is not compared | local chain |
+| a binding is signed for an account that is not deployed | local chain |
+| an owner key on a phone is asked to sign a binding | local chain |
+| the signature is handed out without asking the account | local chain |
+| the owner's key signs the registry's hash without the account's wrapping | local chain |
+| the account's wrapping is made for another chain | local chain |
+| the signature names a validator and not the account's root | local chain |
+| the call binds the token's owner as the wallet | local chain |
+| the binding is signed with the account as the token's owner | local chain |
+| the call carries another deadline than the one signed | local chain |
+| the call is for another agent than the one signed for | local chain |
+| a token the account holds is said to be another's to send for | local chain |
+| a URI given twice is taken | local chain |
+| an agent's id without its registry is taken in a file | local chain |
+| the hash shown as the one the owner's key signs is the binding's digest | local chain |
+
+```sh
+cd signer
+cargo test -p agent-signer --features insecure-software-keys --bin agent-signer identity::
+cargo test -p agent-signer --features insecure-software-keys --test anvil_cli the_account_registers_itself the_owners_signature_binds
+scripts/erc8004-fixture.py <RPC URL>     # the fixture against a chain; --write reads it anew
+```
+
+**What it does not cover.** No registration and no binding was made on a
+real network: both are the owner's steps. The agent's id is taken from the
+registry's event for this account, and a transaction with several
+registrations, as a bundler's bundle can be, is not among the tests. The
+owner app's review of the registry's calls was not run. The commands were
+not fuzzed: their inputs are the owner's own command line, and the one
+thing read from outside, the registry's answers, is compared field by field
+in the tests above.
+
+### Feedback in the ERC-8004 reputation registry (#672)
+
+`identity feedback` has the agent's key say something of another agent in
+another project's registry, and what makes the statement worth reading is
+the payment behind it ([`ERC8004.md`](ERC8004.md#feedback-about-an-agent-that-was-paid)).
+These rules hold it (`agent-signer/src/identity.rs`):
+
+- The payment is one of the account's own x402 payments, found by its nonce
+  in the blocks asked for, and exactly one. The token has to say the nonce
+  is used and name the transaction: a payment that is booked, expired,
+  reclaimed or cancelled is refused, and so is a used nonce no transaction
+  is named for.
+- The payment went to the address the identity registry holds as the
+  agent's wallet: not to its owner, and not to a wallet it had before its
+  token moved.
+- The reputation registry is the one given, or the one this build compared
+  beside the identity registry on the chain; it has to keep what is said of
+  that identity registry's agents. The code behind each proxy is named as
+  the code this build read or as code it has not read.
+- The feedback file has the standard's six required fields, the tags and
+  the endpoint where given, and the payment: the account as the payer, the
+  wallet as the payee, the chain as text, the transaction that paid. It is
+  dated by the chain's time, as ISO 8601 writes it.
+- The call carries the hash of the file's bytes and the file itself as a
+  `data:` URI, or the URI given; a file written to disk is the bytes that
+  were hashed, and it is written before anything is sent.
+- The call is tried as the account's before an operation is made, a dry
+  run sends nothing, and the operation is the agent's, under its mandate.
+- Afterwards the registry's own event of this account about this agent
+  gives the feedback's index, and what the registry stored and announced
+  (the value, its decimals, the tags, the endpoint, the URI, the hash) is
+  compared with what was sent.
+- The starter mandate allows `giveFeedback` at the reputation registry and
+  no other function there.
+
+Three unit tests hold the file's fields, the time's form on six dates (a
+leap day of a century year among them) and the registry and code hash this
+build knows against the fixture; the starter's tests hold its selector to
+the function's. One local-chain test runs the command against both
+registries' own code under the starter mandate, with a token that announces
+its authorizations as USDC does. It finds the paying transaction apart from
+the CLI, reads each feedback back from the registry's storage and its
+event, and decodes the file the call carried. Its stand-ins are hostile
+where the command trusts an answer: a node that hides the token's events, a
+node that misreports what the registry stored (another value, then the
+value as sent and revoked), a node whose receipts carry three more events of
+the registry's form (another contract's, another address's, about another
+agent) ahead of the registry's own, one that alters the registry's event in
+its endpoint, its URI and its hash, one that drops it, the registry's code
+at another address for another identity registry, and other code behind the
+proxy. The mandate is probed with calls the registries would take from the
+account (`revokeFeedback`, `appendResponse`, `register`, and `giveFeedback`
+at a second copy of the registry), so that each refusal is the policy's.
+Each rule was broken once, alone, on 2026-12-27 (UTC), and a test failed each
+time, 82 breaks [V]:
+
+| Break | Caught by |
+|---|---|
+| an address without code is taken as a registry | local chain |
+| any code behind a proxy is said to be the code this build read | local chain |
+| the proxy's own code is hashed, not the code behind it | local chain |
+| the reputation registry's code is held against the identity registry's hash | local chain |
+| the reputation registry's code this build read has another hash | unit, local chain |
+| another address is taken as the known reputation registry | unit |
+| the known reputation registry is used on a chain where none was compared | local chain |
+| a reputation registry of another identity registry is taken | local chain |
+| an agent the registry does not have is spoken of | local chain |
+| the agent's owner is taken for its wallet | local chain |
+| a payment is found whatever its nonce | local chain |
+| the payment is looked for in all blocks, whatever --from-block says | local chain |
+| a nonce the token says is used, with no transaction named, is taken as paid | local chain |
+| a booked payment is taken as paid | local chain |
+| an expired registration is taken as paid | local chain |
+| a reclaimed registration is taken as paid | local chain |
+| a cancelled authorization is taken as paid | local chain |
+| a payment to another address than the agent's wallet is taken | local chain |
+| the proof names the registration's transaction, not the one that paid | local chain |
+| the file is dated by another time than the chain's | local chain |
+| the file names the reputation registry as the agent's registry | local chain |
+| the hash sent is of other bytes than the file's | local chain |
+| the file is carried in base64's URL alphabet | unit |
+| the file is carried without base64's padding | unit, local chain |
+| the file is carried as plain text | unit, local chain |
+| the URI sent is another than the one given | local chain |
+| with a URI given the call carries the file all the same | local chain |
+| another value is sent than was given | local chain |
+| the decimals are not sent | local chain |
+| the two tags change places in the call | local chain |
+| the endpoint is not sent | local chain |
+| no hash is sent | local chain |
+| the feedback is about another agent than was named | local chain |
+| the feedback is sent without being tried first | local chain |
+| a dry run sends the feedback | local chain |
+| the file written is not the file that was hashed | local chain |
+| the file asked for is not written | local chain |
+| the operation is the owner's, not the agent's | local chain |
+| the dry run prints another call than the one tried | local chain |
+| an event of the same form from another contract is read | local chain |
+| the registry's event of what another address said is read | local chain |
+| the registry's event about another agent is read | local chain |
+| the event's signature is another | local chain |
+| what the registry stored is not compared with what was sent | local chain |
+| the endpoint the registry announced is not compared | local chain |
+| the URI the registry announced is not compared | local chain |
+| the hash the registry announced is not compared | local chain |
+| a feedback stored as revoked is taken as given | local chain |
+| the file's registry is on another chain | unit, local chain |
+| the file names another agent | unit |
+| the client is written without its chain | unit, local chain |
+| the file has no time | unit, local chain |
+| the value is written as text | unit, local chain |
+| a value beyond a JSON number is cut to one | unit |
+| the file's decimals are not the ones given | unit, local chain |
+| the payer in the proof is the payee | unit, local chain |
+| the payee in the proof is the account | unit, local chain |
+| the proof's chain is a number | unit, local chain |
+| the proof names no transaction | unit, local chain |
+| the proof is under another key | unit, local chain |
+| an empty tag and an empty endpoint are written | unit, local chain |
+| the tags are left out of the file | unit, local chain |
+| the second tag is written as the first | unit, local chain |
+| the endpoint is left out of the file | unit, local chain |
+| a time is written without its seconds | unit, local chain |
+| a time is written without the Z of UTC | unit, local chain |
+| a time is written with a space, not a T | unit, local chain |
+| every century year is a leap year | unit |
+| the year changes on the first of March | unit |
+| the months are counted from March | unit, local chain |
+| the day is counted from zero | unit, local chain |
+| an hour has a hundred minutes | unit |
+| what was established, the file's hash and place among it, is not said where the sending fails | local chain |
+| a URI is taken without a file to put there | local chain |
+| a value below zero is not taken | local chain |
+| the decimals given are dropped | local chain |
+| the two tags change places on the command line | local chain |
+| the reputation registry that was named is dropped | local chain |
+| the block to look from is dropped | local chain |
+| a dry run asked for is dropped | local chain |
+| the starter allows the registry's `revokeFeedback`, not `giveFeedback` | unit, local chain |
+| the starter has the permission id of the starter for paying alone | local chain |
+
+```sh
+cd signer
+cargo test -p agent-signer --features insecure-software-keys --bin agent-signer identity:: starter_tests::
+cargo test -p agent-signer --features insecure-software-keys --test anvil_cli the_agent_says_what a_starter_
+```
+
+**What it does not cover.** No feedback was given on a real network. The
+mandate's entry allows the function and not its arguments: the test shows a
+`giveFeedback` about an agent the account never paid, sent past the command
+with `op send`, going through. Nothing stops a second statement about one
+payment. `--sponsored` was not run for this command. A reader's side, which
+checks a file's proof against the chain, is not built.
+
+### A mandate read by an agent's id (#695)
+
+`permission read --agent-id` starts the read at an ERC-8004 identity
+registry: the registry's wallet for the agent is the account, and the
+agent's registration file names the permission
+([`ERC8004.md`](ERC8004.md#how-a-counterparty-reads-it)). A file is anyone's
+to write, so these rules hold what is taken from it
+(`agent-signer/src/read.rs`, `agent-signer/src/identity.rs`):
+
+- The account read is the wallet the registry holds for the agent: not the
+  token's holder, and not an account the file names. An agent the registry
+  does not have, and one it holds no wallet for, are errors.
+- The file is the one the agent's URI carries, where it carries one in the
+  form `identity uri --file` writes. A URI that carries its file in another
+  form, or in base64 that does not decode, is an error, and no file is
+  taken from the caller in its place; a file given beside a carried one has
+  to be the same bytes. For a URI that carries none the file is the
+  caller's: nothing is fetched, and the read lists that as not established.
+- The file has exactly one `agent-keys-mandate` entry, found by that name
+  and by no name like it, in the form `identity file` writes: a chain's id
+  in decimal digits, an account, a permission id of four bytes, a policy.
+- The entry names the registry's wallet on the chain read. Any other entry
+  is an error, and nothing of any mandate is printed.
+- The registry's code is named as the code this build read or as code it
+  has not read, and the second is listed as not established.
+- The policy the file names is compared with the one the account holds the
+  permission under, and a difference is listed. The mandate shown is the
+  chain's.
+- What follows the agent's lines is the read by the account and the id, to
+  the letter, and the JSON is that read's with the agent beside it. The
+  two points this read adds have kinds of their own (`registryCode`,
+  `registrationFile`), so that a script that allows a venue's terms off
+  chain is not let through by either.
+- An agent's id does not go with an account or a permission on the command
+  line, and neither does a registry or a file.
+
+Two unit tests hold the choice of the file and the entry's form. One
+local-chain test runs the command against the registry's own code: the
+account's own agent, read and compared with the read by the account and the
+id; an agent another address holds, whose file names the account, refused
+until the account's owner has signed the binding and read after it; files
+of each wrong form, set as that agent's URI by its holder; a file that names
+another policy; a file the caller gives; a node that names another wallet,
+names none, or serves another file; a registry of other code; the token
+moved; and the command line's refusals. Each rule was broken once, alone,
+on 2026-12-27 (UTC), and a test failed each time, 51 breaks [V]:
+
+| Break | Caught by |
+|---|---|
+| an agent with no URI is read from a file the caller gives | unit, local chain |
+| a file given is taken in place of the one the agent's URI carries | unit, local chain |
+| a file given beside a URI that carries one is not compared with it | unit, local chain |
+| base64 that does not decode is read as an empty file | unit, local chain |
+| the URI's file is decoded without base64's padding required | unit |
+| a `data:` URI in a form not read takes the file given in its place | unit, local chain |
+| the URI's scheme is compared with its case | unit, local chain |
+| a URI with a space before its scheme is not seen as a `data:` URI | unit |
+| a file the caller gave is said to be carried by the URI | unit, local chain |
+| the first of two mandate entries is taken | unit, local chain |
+| the last of two mandate entries is taken | unit, local chain |
+| an entry is found by a name that starts as the mandate's | unit |
+| an entry is found by its name in any case | unit |
+| the endpoint's namespace is not looked at | unit |
+| a chain's id with a sign is taken | unit |
+| a permission id without `0x` is taken | unit |
+| a permission id longer than four bytes is cut to four | unit, local chain |
+| the registry this build knows is used on any chain | local chain |
+| an address without code is taken as a registry | local chain |
+| any code behind a proxy is said to be the code this build read | local chain |
+| the proxy's own code is hashed, not the code behind it | local chain |
+| code that was not read is reported as read | local chain |
+| a file that names another chain is taken | local chain |
+| a file that names another account than the registry's wallet is taken, and the wallet read | local chain |
+| the account the file names is read, whatever wallet the registry holds | local chain |
+| the token's owner is taken for the agent's wallet | local chain |
+| an agent with no wallet is not refused as one | local chain |
+| an agent the registry does not have is asked for its wallet | local chain |
+| another agent is looked up than the one asked for | local chain |
+| a registry of code not read is not listed | local chain |
+| a file the caller gave is not listed | local chain |
+| a file the caller gave is listed as a venue's terms are | local chain |
+| a registry of code not read is listed as an unknown module is | local chain |
+| the registration file's kind has the word of a venue's terms | local chain |
+| the file's policy is not compared with the account's | local chain |
+| a file's other policy is listed as unknown code | local chain |
+| the points open on the registry's side are dropped before the mandate's | local chain |
+| the agent's lines are dropped from the text | local chain |
+| the JSON has no agent | local chain |
+| the JSON says the registry's code was read, whatever it is | local chain |
+| the JSON's owner is the wallet | local chain |
+| the file's hash shown is of other bytes | local chain |
+| a holder that is not the wallet is said to be the wallet | local chain |
+| the permission read is another than the file names | local chain |
+| the registry named on the command line is dropped | local chain |
+| the registration file given is dropped | local chain |
+| the block to read from is dropped | local chain |
+| an agent's id goes with an account on the command line | local chain |
+| a registry is taken beside an account, and dropped | local chain |
+| a registration file is taken beside an account, and dropped | local chain |
+| an account is taken without a permission | local chain |
+
+```sh
+cd signer
+cargo test -p agent-signer --features insecure-software-keys --bin agent-signer identity::
+cargo test -p agent-signer --features insecure-software-keys --test anvil_cli a_mandate_is_read_by_an_agents_id
+```
+
+**What it does not cover.** No agent of this project is registered on a
+real network, so the command read none there to its mandate; against the
+registry on Base Sepolia it was run for agents of others, each refused for
+its own reason ([`ERC8004.md`](ERC8004.md#how-a-counterparty-reads-it)). A
+node that names another wallet and serves a file to match is not seen
+through: the read is the RPC's word, as every read is. Which of an account's
+permissions an agent's key acts under is the file's word: the mandate shown
+is that permission's, and another permission of the account is not looked
+for. The file's `registrations` are not looked at. An agent's id is taken up
+to 2^64. Nothing is fetched from a URI.
+
 ### Fuzzing
 
 Coverage-guided fuzzing with `cargo-fuzz` (libFuzzer, a nightly toolchain)
@@ -1607,6 +2283,7 @@ are in `fuzz/seeds/`.
 | `qr_uri` | the text of a scanned QR code | an accepted payload names a host in the local ranges, written out a second time by hand, carries no userinfo, and reads back as itself |
 | `der` | bytes for the DER reader in front of key attestation | whatever is accepted is the one canonical encoding of what was read, by an encoder written a second time in the target; a number read is its own shortest form; children add up to their parent |
 | `enclave_blob` | bytes as a Secure Enclave key file ([#78](https://github.com/postcryptum-research/agent-keys/issues/78)) | an accepted file is one element from the first byte to the last with a key on the curve; the same bytes with one more are refused |
+| `app_data` | the document behind a CoW Swap venue's `appData`, as a laptop sends it beside a request, any text ([#670](https://github.com/postcryptum-research/agent-keys/issues/670)) | what is shown of a document that is not read is plain text and bounded, and so is the reason; a document that is read has no spacing outside its texts and each name once; every fee and every call it holds is read, counted a second time by hand; each share is from 1 to 9999 basis points; the recipients, calls and texts shown are the ones written |
 
 **The rules of a review** (`fuzz_targets/common.rs`), for any bytes:
 
@@ -1634,7 +2311,10 @@ the agent's lifecycle, the schedule, recovery, the hand-over of root, the
 phone as owner, x402 and the Safe path), taken from the traces the CI job of
 `scripts/erc7562/README.md` leaves; `der` from the two public root
 certificates in the tree; `enclave_blob` from a file built by hand around the
-curve's base point. The corpus a run grows is not kept in the repository.
+curve's base point; `app_data` from five documents: two that CoW's own
+library writes, one with every form of a fee and calls before and after an
+order, the one of CoW's documentation and one CoW's order book on Sepolia
+returned. The corpus a run grows is not kept in the repository.
 
 **Results (2026-11-21).** Twenty minutes of each target on one core, from
 the seeds: no panic and no broken rule.
@@ -1653,7 +2333,10 @@ The first minutes did stop twice, in `sign_request` and `call_data`, and both
 times the rule was wrong and not the code: it took the four marks the review
 writes itself (`—`, `·`, `→`, `‖`) for a laptop's text.
 
-**That they bite.** Seven rules were broken in the source, one at a time; each
+`app_data` came later (2026-12-27): twenty minutes on one core, from its
+seeds, 41.4 million runs, no panic and no broken rule.
+
+**That they bite.** Eleven rules were broken in the source, one at a time; each
 is found by its target from the seeds within two minutes:
 
 | Broken rule | Found by | With |
@@ -1665,6 +2348,10 @@ is found by its target from the seeds within two minutes:
 | a DER length that is not minimal is read | `der` | "accepted, but not the canonical encoding" |
 | a key file may have bytes after its end | `enclave_blob` | "accepted with a byte after the end" |
 | any IPv4 host counts as local | `qr_uri` | "…host is outside the local ranges" |
+| of several partner fees only the first is read | `app_data` | "read, with a fee passed over" |
+| a document with spacing, or a name twice, is read | `app_data` | "read, with "metadata": more than 1 times" |
+| a fee of any number of basis points is read | `app_data` | "read, with a share outside 1 to 9999" |
+| a reason is given whole, however long | `app_data` | "a reason of 221 characters" |
 
 **In CI:** the `fuzz` job runs every target for a minute from the seeds. That
 shows the targets build and that nothing near a seed breaks a rule; it is not

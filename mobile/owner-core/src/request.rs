@@ -156,6 +156,13 @@ pub struct LaptopHints {
     /// that hash to nothing in the operation are ignored.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub venue_configs: Vec<Bytes>,
+    /// The documents behind the `appData` of the CoW Swap venues in this
+    /// operation (#670). A venue's config holds only the document's hash;
+    /// the phone finds the document here by that hash and shows what it
+    /// says. Not trusted: one that hashes to no venue's `appData` is
+    /// ignored.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub app_data: Vec<String>,
     /// The epoch this install will get, as the laptop reads the policy: a
     /// key for the phone's record of the mandate it signs (#514, item 2),
     /// never a fact. A wrong one makes a later rotation compare against the
@@ -178,10 +185,22 @@ pub struct SignRequest {
     pub laptop: LaptopHints,
 }
 
+/// The most of a request the owner apps read: each holds this number itself
+/// (`MAX_REQUEST_BYTES` in the Android app, `maxRequestBytes` in the iOS
+/// app) and refuses a longer request before any review. Here for the
+/// laptop's side, which knows what fills a request it builds (#670).
+pub const MAX_REQUEST_BYTES: usize = 64 * 1024;
+
 impl SignRequest {
     /// With the configs of the venues the operation's mandates name.
     pub fn with_venue_configs(mut self, configs: Vec<Bytes>) -> Self {
         self.laptop.venue_configs = configs;
+        self
+    }
+
+    /// With the documents behind the venues' `appData` (#670).
+    pub fn with_app_data(mut self, documents: Vec<String>) -> Self {
+        self.laptop.app_data = documents;
         self
     }
 
@@ -214,6 +233,7 @@ impl SignRequest {
                 labels,
                 agent_version,
                 venue_configs: Vec::new(),
+                app_data: Vec::new(),
                 epoch: None,
             },
         }

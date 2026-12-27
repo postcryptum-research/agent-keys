@@ -2357,6 +2357,11 @@ fn phone_simulator_after(qr_file: std::path::PathBuf, key: Key, mode: &'static s
 struct PhoneStore {
     records: Vec<owner_core::review::MandateRecord>,
     shown: String,
+    /// The last request it received, as the session served it.
+    request: Vec<u8>,
+    /// The facts of the phone's build, where a test gives it other ones than this build's
+    /// (#670: a venue on the local chain, as a build of the apps knows the venues of its chains).
+    facts: Option<owner_core::review::Facts>,
 }
 
 fn phone_simulator_keeping(
@@ -2444,8 +2449,12 @@ fn phone_simulator_keeping(
         // the hash that review recomputed, or answers with the review's refusal
         let me = owner_core::review::EnrolledAccount::new(req.chain_id().unwrap(), req.entry_point, req.user_op.sender);
         let mut store = store.lock().unwrap();
-        let review = owner_core::review::open_request_with_records(&bytes, &qr.commitment, now, &[me], &store.records);
+        let review = match &store.facts {
+            Some(facts) => owner_core::review::open_request_recorded(&bytes, &qr.commitment, now, &[me], facts, &store.records),
+            None => owner_core::review::open_request_with_records(&bytes, &qr.commitment, now, &[me], &store.records),
+        };
         store.shown = review.text();
+        store.request = bytes.clone();
         if let owner_core::review::Verdict::Refuse(why) = &review.verdict {
             let resp = SignResponse::refused(&qr.commitment, "core", Some(why.clone()), app);
             return post(resp.to_bytes());
@@ -4538,8 +4547,10 @@ fn x402_answers_a_payment_identifier_the_seller_announces() {
 /// An option whose own signed offer has ended is passed over before anything
 /// is registered. The record is opened first: where it cannot be, nothing is
 /// registered; and a payment whose request fails after its registration
-/// still has its line. Neither artifact moves anything: what was paid is
-/// what the options asked.
+/// still has its line, its error's text without the node's URL and
+/// without a part of it that can be a key (#680), from the command and from
+/// the MCP tool. Neither artifact moves anything: what was paid is what the
+/// options asked.
 #[test]
 fn x402_reads_the_sellers_signed_offer_and_receipt_and_keeps_a_record() {
     let chain = chain_or_skip!("x402-offer-receipt");
@@ -4857,6 +4868,40 @@ fn x402_reads_the_sellers_signed_offer_and_receipt_and_keeps_a_record() {
     assert_eq!(kept(&record).len(), paid_so_far + 2);
     assert!(spent(to_payee + booked));
 
+    // ---- #680: the error's text is kept without the node's URL and without a part of it that can be a key.
+    // A node whose URL carries one in its path and one in its query, and that hangs up on the account's
+    // signature check (isValidSignature, 0x1626ba7e), which comes after the registration: the HTTP
+    // client's error names the URL it asked
+    let (in_path, in_query) = ("pathpart0123456789abcdef", "QUERYPART42");
+    let upstream = chain.url.clone();
+    let hanging_node = http_stub(move |body| {
+        let request: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+        let call = &request["params"][0];
+        let data = call["input"].as_str().or(call["data"].as_str()).unwrap_or_default();
+        if request["method"] == "eth_call" && data.starts_with("0x1626ba7e") {
+            // nothing written: the connection closes with no answer
+            return Some(String::new());
+        }
+        let answer = http_post(&upstream, body);
+        Some(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}", answer.len()))
+    });
+    let keyed_node = format!("{hanging_node}/v2/{in_path}?project={in_query}");
+    let listed = cheap.clone();
+    let (url, _) = x402_seller(chain.url.clone(), usdc.clone(), Arc::new(AtomicBool::new(true)), true, move |_| vec![listed.clone()]);
+    let out = chain.output_through(&keyed_node, &["x402", "fetch", "--agent", &cfg, "--record", record_arg, &url]);
+    booked += 10_000;
+    // the owner's terminal has the error as it came: the line below was made from a text that named the URL
+    let on_terminal = String::from_utf8_lossy(&out.stderr).to_string();
+    assert!(!out.status.success() && on_terminal.contains(&keyed_node) && on_terminal.contains("the payment is registered in tx"), "{on_terminal}");
+    let line = kept(&record).pop().unwrap();
+    let error = line["error"].as_str().unwrap_or_else(|| panic!("no error in {line}"));
+    assert!(error.contains("(<redacted>)"), "{line}");
+    assert!(error.contains(&format!("the payment is registered in tx {}", line["registration"]["tx"].as_str().unwrap())), "{line}");
+    let whole_line = line.to_string();
+    assert!(!whole_line.contains(in_path) && !whole_line.contains(in_query) && !whole_line.contains(&keyed_node), "{line}");
+    assert_eq!((&line["amount"], &line["url"], kept(&record).len()), (&json!("10000"), &json!(url), paid_so_far + 3), "{line}");
+    assert!(spent(to_payee + booked));
+
     // ---- the MCP server: the same checks in the tool's result, in this server's words, and the same record
     let mcp_record = chain.dir.join("mcp-payments.jsonl");
     let mut mcp = Mcp::start(&chain, &cfg, None, &["--allow-private-urls", "--x402-record", mcp_record.to_str().unwrap()]);
@@ -4886,6 +4931,29 @@ fn x402_reads_the_sellers_signed_offer_and_receipt_and_keeps_a_record() {
     // a record that cannot be opened stops the server where its user sees it: at the start
     let refused = chain.fails(&["mcp", "--agent", &cfg, "--x402-record", no_folder.to_str().unwrap()]);
     assert!(refused.contains(&format!("the record {} cannot be opened to append to", no_folder.display())), "{refused}");
+    // #680 through the tool. Here the provider's own error names the key, a part of the RPC URL's path, and
+    // the whole URL is not in the text: out of the tool's result, as before, and out of the record's line
+    let key_in_path = "keyinpath0123456789abcdef";
+    let naming_node = node_with(&chain, move |request| {
+        let call = &request["params"][0];
+        let data = call["input"].as_str().or(call["data"].as_str()).unwrap_or_default();
+        (request["method"] == "eth_call" && data.starts_with("0x1626ba7e"))
+            .then(|| json!({"error": {"code": -32000, "message": format!("invalid key {key_in_path}")}}))
+    });
+    let keyed_env = chain.dir.join("keyed.env");
+    std::fs::write(&keyed_env, format!("RPC_URL={naming_node}/v3/{key_in_path}\nGAS_WALLET_KEYFILE={}\n", chain.dir.join("gas.key").display())).unwrap();
+    let mut keyed = Mcp::start(&chain, &cfg, Some(&keyed_env), &["--allow-private-urls", "--x402-record", mcp_record.to_str().unwrap()]);
+    keyed.init();
+    let listed = cheap.clone();
+    let (url, _) = x402_seller(chain.url.clone(), usdc.clone(), Arc::new(AtomicBool::new(true)), true, move |_| vec![listed.clone()]);
+    let failed = keyed.fails("pay_x402", json!({"url": url, "max_amount": "10000"}));
+    booked += 10_000;
+    assert!(failed.contains("invalid key <redacted>") && !failed.contains(key_in_path), "{failed}");
+    let lines = kept(&mcp_record);
+    let line = lines.last().unwrap();
+    let error = line["error"].as_str().unwrap_or_else(|| panic!("no error in {line}"));
+    assert!(error.contains("invalid key <redacted>") && error.contains("the payment is registered in tx"), "{line}");
+    assert!(lines.len() == 4 && !line.to_string().contains(key_in_path), "{lines:?}");
 
     // ---- no artifact moved anything: each payment was its option's price, to its option's payee
     assert_eq!(balance(&payee), U256::from(to_payee));
@@ -4898,6 +4966,7 @@ mod payments_666 {
     alloy::sol! {
         function cancelAuthorization(address authorizer, bytes32 nonce) external;
         function x402Authorize(address token, address from, address to, uint256 value, uint256 validAfter, uint256 validBefore, bytes32 nonce) external;
+        function x402Reclaim(bytes32 id, address token, address to, uint256 value, uint256 validAfter, uint256 validBefore, bytes32 nonce) external;
     }
 
     /// A number as a node writes it, in hexadecimal; none of a block's tag or anything else.
@@ -5264,6 +5333,349 @@ fn x402_payments_are_listed_from_the_chain_each_in_its_state() {
     assert!(String::from_utf8_lossy(&refused.stderr).contains("no-such-record.jsonl cannot be read"), "{}", String::from_utf8_lossy(&refused.stderr));
 }
 
+/// #679: the policy books an x402 registration when it validates the operation and announces
+/// it when the operation runs, so an operation that fails in execution leaves a registration
+/// that is charged and has no event. Here the agent's operation registers a payment and then
+/// calls a contract that reverts whenever a gas price is paid (the estimate, at no price,
+/// passes): the operation is included and fails, the budget shows the charge, and the policy
+/// emitted nothing. `x402 payments` lists the registration all the same, read from the failed
+/// operation's calls, as booked and then as expired, and `x402 reclaim` returns it; a second
+/// permission's is listed under that permission and left by the first one's reclaim; the
+/// owner's failed operation with the same call booked nothing and is not listed; a failed
+/// operation with no registration in it adds nothing.
+#[test]
+fn x402_a_registration_whose_operation_failed_is_listed_and_reclaimed() {
+    use payments_666::*;
+    // GASPRICE ISZERO PUSH1 08 JUMPI PUSH0 PUSH0 REVERT JUMPDEST STOP
+    const REVERTS_WHEN_PAID: &str = "0x3a156008575f5ffd5b00";
+    const FIRST: &str = "0x74657331";
+    const SECOND: &str = "0x326e6421";
+    let chain = chain_or_skip!("x402-failed-operation");
+    let (owner, agent, second_agent) = (key(1), key(2), key(3));
+    let counter = chain.addr("demoCounter");
+    let policy = chain.addr("agentPolicy");
+    let until = far_future(&chain);
+    let made = chain.send_from(FACILITATOR, None, hex::decode(chain.code["usdcEventsStandInInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap());
+    let token = made["contractAddress"].as_str().unwrap().to_string();
+    let cfg_for = |name: &str, agent: &Key, permission: &str, account: Option<String>| {
+        chain.config(
+            name,
+            &Cfg {
+                permission,
+                allow: vec![(counter.clone(), INCREMENT), (policy.clone(), X402_AUTHORIZE), (policy.clone(), X402_RECLAIM)],
+                account,
+                tokens: json!([{"token": token, "maxPerOp": "1000000", "budget": "5000000", "x402": true, "payees": [PAYEE]}]),
+                ..base_cfg(&owner, agent, &counter, until)
+            },
+        )
+    };
+    let account = chain.deploy(&cfg_for("agent.json", &agent, FIRST, None));
+    let cfg = cfg_for("pinned.json", &agent, FIRST, Some(account.clone()));
+    let cfg_second = cfg_for("second.json", &second_agent, SECOND, Some(account.clone()));
+    chain.ok(&["permission", "add", "--agent", &cfg_second]);
+    chain.send_from(FACILITATOR, Some(&token), mintCall { to: account.parse().unwrap(), amount: U256::from(10_000_000u64) }.abi_encode());
+    let latest = || number(&chain.rpc("eth_blockNumber", json!([])));
+    let listed = |cfg: &str| -> Value {
+        let out = chain.cli(&["x402", "payments", "--agent", cfg, "--from-block", "0", "--json"]);
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+    let spent = |cfg: &str, amount: u64| {
+        let shown = chain.ok(&["permission", "show", "--agent", cfg]);
+        assert!(shown.contains(&format!("5000000 budget (spent {amount})")), "not {amount} spent: {shown}");
+    };
+    let register = |value: u64, valid_before: u64, nonce: u8| {
+        let call = x402AuthorizeCall {
+            token: token.parse().unwrap(),
+            from: account.parse().unwrap(),
+            to: PAYEE.parse().unwrap(),
+            value: U256::from(value),
+            validAfter: U256::ZERO,
+            validBefore: U256::from(valid_before),
+            nonce: B256::repeat_byte(nonce),
+        };
+        format!("{policy}:0:0x{}", hex::encode(call.abi_encode()))
+    };
+    let increment = format!("{counter}:0:{INCREMENT}");
+    let end = chain.now() + 600;
+
+    // while the counter is itself, the same batch runs and the policy says so with its event
+    let ran = chain.ok(&["op", "batch", "--agent", &cfg, "--call", &register(100_000, end, 0x01), "--call", &increment]);
+    assert!(ran.contains("tx 0x"), "{ran}");
+    spent(&cfg, 100_000);
+    let policys_events = |n: usize| {
+        let logs = chain.rpc("eth_getLogs", json!([{"address": policy, "fromBlock": "0x0", "toBlock": "latest", "topics": [format!("{}", alloy::primitives::keccak256("X402Authorized(address,address,address,uint256,uint256,uint256,bytes32)"))]}]));
+        assert_eq!(logs.as_array().unwrap().len(), n, "{logs}");
+    };
+    policys_events(1);
+
+    // the counter reverts whenever a gas price is paid: an estimate passes, the operation fails
+    chain.rpc("anvil_setCode", json!([counter, REVERTS_WHEN_PAID]));
+    let failed = chain.fails(&["op", "batch", "--agent", &cfg, "--call", &register(300_000, end, 0x03), "--call", &increment]);
+    assert!(failed.contains("was included in tx 0x") && failed.contains("but its execution reverted"), "{failed}");
+    let failed_tx = failed.split("was included in tx ").nth(1).and_then(|r| r.split_whitespace().next()).unwrap().to_string();
+    // charged, and no event of the policy for it
+    spent(&cfg, 400_000);
+    policys_events(1);
+    // a second permission's failed operation, with two registrations in it (together within the cap per operation)
+    let failed_second = chain.fails(&["op", "batch", "--agent", &cfg_second, "--call", &register(500_000, end, 0x05), "--call", &register(200_000, end + 3000, 0x06), "--call", &increment]);
+    assert!(failed_second.contains("but its execution reverted"), "{failed_second}");
+    spent(&cfg_second, 700_000);
+    // the owner's failed operation with such a call: no policy judged it, nothing is booked
+    let by_owner = chain.fails(&["op", "batch", "--agent", &cfg, "--root", "--call", &register(700_000, end, 0x07), "--call", &increment]);
+    assert!(by_owner.contains("but its execution reverted"), "{by_owner}");
+    // a failed operation of the agent's with no registration in it
+    let plain = chain.fails(&["op", "batch", "--agent", &cfg, "--call", &increment]);
+    assert!(plain.contains("but its execution reverted"), "{plain}");
+    spent(&cfg, 400_000);
+    spent(&cfg_second, 700_000);
+    policys_events(1);
+
+    // the list: the one the policy announced, and the three it did not, each under its permission
+    let all = listed(&cfg);
+    let payments = all["payments"].as_array().unwrap();
+    assert_eq!(payments.len(), 4, "{all}");
+    let row = |v: &Value, amount: &str| v["payments"].as_array().unwrap().iter().find(|p| p["amount"] == amount).cloned().unwrap_or_else(|| panic!("no payment of {amount} in {v}"));
+    let unannounced = "no event of the policy names it: its operation failed in execution, after validation had booked it, and it is read from that operation's calls";
+    for (amount, permission, note) in [("100000", FIRST, None), ("300000", FIRST, Some(unannounced)), ("500000", SECOND, Some(unannounced)), ("200000", SECOND, Some(unannounced))] {
+        let p = row(&all, amount);
+        assert_eq!((p["state"].as_str(), p["permission"].as_str(), p["note"].as_str()), (Some("booked"), Some(permission), note), "{p}");
+        assert!(p["token"].as_str().unwrap().eq_ignore_ascii_case(&token) && p["payee"].as_str().unwrap().eq_ignore_ascii_case(PAYEE), "{p}");
+        assert_eq!(p["validBefore"], if amount == "200000" { (end + 3000).to_string() } else { end.to_string() }, "{p}");
+    }
+    // the transaction named is the failed operation's, with its block and that block's time
+    let p = row(&all, "300000");
+    assert!(p["registration"]["tx"].as_str().unwrap().eq_ignore_ascii_case(&failed_tx), "{p} is not of {failed_tx}");
+    let receipt = chain.rpc("eth_getTransactionReceipt", json!([failed_tx]));
+    assert_eq!(number(&receipt["blockNumber"]), p["registration"]["block"].as_u64().unwrap(), "{p}");
+    assert_eq!(p["nonce"], format!("{}", B256::repeat_byte(0x03)), "{p}");
+    assert_eq!(all["failedOperationsNotRead"], json!([]), "{all}");
+    // what the list counts as booked is what the policy holds for each permission
+    let booked = |v: &Value, permission: &str| -> u64 {
+        v["payments"].as_array().unwrap().iter().filter(|p| p["permission"] == permission && p["state"] != "reclaimed").map(|p| p["amount"].as_str().unwrap().parse::<u64>().unwrap()).sum()
+    };
+    assert_eq!((booked(&all, FIRST), booked(&all, SECOND)), (400_000, 700_000));
+    // as text, with the note; and the list sent nothing
+    let before = latest();
+    let text = chain.ok(&["x402", "payments", "--agent", &cfg, "--from-block", "0"]);
+    let line = text.lines().find(|l| l.starts_with("booked:         300000 of ")).unwrap_or_else(|| panic!("{text}"));
+    assert!(line.contains(&format!(", permission {FIRST}; registered in tx {failed_tx}")) && line.ends_with(&format!("; {unannounced}")), "{line}");
+    assert!(text.lines().last().unwrap().starts_with("4 x402 registration(s) of "), "{text}");
+    assert_eq!(latest(), before, "a list sends nothing");
+    // from a later block the failed operation is outside the blocks looked at, as an event would be
+    let later = (p["registration"]["block"].as_u64().unwrap() + 1).to_string();
+    let out = chain.cli(&["x402", "payments", "--agent", &cfg, "--from-block", &later, "--json"]);
+    let from_later: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let amounts: Vec<&str> = from_later["payments"].as_array().unwrap().iter().map(|p| p["amount"].as_str().unwrap()).collect();
+    assert_eq!(amounts, ["500000", "200000"], "{from_later}");
+
+    // before its end a reclaim leaves it, by name
+    let early = chain.ok(&["x402", "reclaim", "--agent", &cfg, "--from-block", "0"]);
+    assert!(early.contains("reclaimed 0 expired") && early.contains("300000") && early.contains("100000"), "{early}");
+    spent(&cfg, 400_000);
+
+    // after the end: expired in the list, and the reclaim returns both of the first permission
+    chain.advance(700);
+    let expired = listed(&cfg);
+    for (amount, state) in [("100000", "expired"), ("300000", "expired"), ("500000", "expired"), ("200000", "booked")] {
+        assert_eq!(row(&expired, amount)["state"], state, "{amount}: {expired}");
+    }
+    let back = chain.ok(&["x402", "reclaim", "--agent", &cfg, "--from-block", "0"]);
+    assert!(back.contains("reclaimed 2 expired"), "{back}");
+    spent(&cfg, 0);
+    // the second permission's are not the first one's to return
+    spent(&cfg_second, 700_000);
+    let after = listed(&cfg);
+    for (amount, state) in [("100000", "reclaimed"), ("300000", "reclaimed"), ("500000", "expired"), ("200000", "booked")] {
+        let p = row(&after, amount);
+        assert_eq!(p["state"], state, "{amount}: {after}");
+        assert_eq!(p["stateTx"].is_string(), state == "reclaimed", "{p}");
+    }
+    assert_eq!(row(&after, "300000")["note"], unannounced, "the note stays with a reclaimed one");
+    assert_eq!((booked(&after, FIRST), booked(&after, SECOND)), (0, 700_000));
+    // a second reclaim finds nothing left of the first permission
+    let again = chain.ok(&["x402", "reclaim", "--agent", &cfg, "--from-block", "0"]);
+    assert!(again.contains("reclaimed 0 expired"), "{again}");
+    // and the second permission's own reclaim returns its expired one and leaves the live one
+    let second_back = chain.ok(&["x402", "reclaim", "--agent", &cfg_second, "--from-block", "0"]);
+    assert!(second_back.contains("reclaimed 1 expired"), "{second_back}");
+    spent(&cfg_second, 200_000);
+    assert_eq!(row(&listed(&cfg_second), "500000")["state"], "reclaimed");
+}
+
+/// A node in front of the chain that answers `eth_getLogs` with each log of the EntryPoint's
+/// `UserOperationEvent` as `alter` leaves it, and everything else as the chain does.
+fn altering_operation_events(chain: &Chain, alter: impl Fn(&mut Value) + Send + 'static) -> String {
+    use alloy::sol_types::SolEvent;
+    let (upstream, event) = (chain.url.clone(), json!(UserOperationEvent::SIGNATURE_HASH));
+    http_stub(move |body| {
+        let request: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+        let mut answer = http_post(&upstream, body);
+        if request["method"] == "eth_getLogs" {
+            let mut served: Value = serde_json::from_str(&answer).unwrap();
+            if let Some(logs) = served["result"].as_array_mut() {
+                logs.iter_mut().filter(|log| log["topics"][0] == event).for_each(&alter);
+            }
+            answer = served.to_string();
+        }
+        Some(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}", answer.len()))
+    })
+}
+
+/// #679, by the way the failed operation reached the EntryPoint (#492). Handed over by
+/// `handleAggregatedOps` it is read as one handed over by `handleOps`, and its registration is
+/// listed and reclaimed. Handed to a contract that passes it on, it is not read from the
+/// transaction, and the list and the reclaim say so with the transaction: the mandate holds a
+/// charge that neither names. And the node is held to the question asked: an event of another
+/// contract, an event of another sender, and a transaction served with another operation in
+/// the failed one's place list nothing; the last is said as an operation not read.
+#[test]
+fn x402_a_failed_operation_is_read_as_it_was_handed_over_and_said_when_it_is_not() {
+    use payments_666::*;
+    // GASPRICE ISZERO PUSH1 08 JUMPI PUSH0 PUSH0 REVERT JUMPDEST STOP
+    const REVERTS_WHEN_PAID: &str = "0x3a156008575f5ffd5b00";
+    const FIRST: &str = "0x74657331";
+    let chain = chain_or_skip!("x402-failed-handed-over");
+    let (owner, agent) = (key(1), key(2));
+    let (counter, policy, entry_point) = (chain.addr("demoCounter"), chain.addr("agentPolicy"), chain.addr("entryPoint"));
+    let until = far_future(&chain);
+    let made = chain.send_from(FACILITATOR, None, hex::decode(chain.code["usdcEventsStandInInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap());
+    let token = made["contractAddress"].as_str().unwrap().to_string();
+    let cfg_for = |name: &str, account: Option<String>| {
+        chain.config(
+            name,
+            &Cfg {
+                permission: FIRST,
+                allow: vec![(counter.clone(), INCREMENT), (policy.clone(), X402_AUTHORIZE), (policy.clone(), X402_RECLAIM)],
+                account,
+                tokens: json!([{"token": token, "maxPerOp": "1000000", "budget": "5000000", "x402": true, "payees": [PAYEE]}]),
+                ..base_cfg(&owner, &agent, &counter, until)
+            },
+        )
+    };
+    let account = chain.deploy(&cfg_for("agent.json", None));
+    let cfg = cfg_for("pinned.json", Some(account.clone()));
+    chain.send_from(FACILITATOR, Some(&token), mintCall { to: account.parse().unwrap(), amount: U256::from(10_000_000u64) }.abi_encode());
+    let beneficiary: Address = FACILITATOR.parse().unwrap();
+    let hold = fake_bundler_with(chain.url.clone(), entry_point.clone(), FakeBundler::Holds);
+    let end = chain.now() + 600;
+    let call_of = |value: u64, nonce: u8| x402AuthorizeCall {
+        token: token.parse().unwrap(),
+        from: account.parse().unwrap(),
+        to: PAYEE.parse().unwrap(),
+        value: U256::from(value),
+        validAfter: U256::ZERO,
+        validBefore: U256::from(end),
+        nonce: B256::repeat_byte(nonce),
+    };
+    // the agent's batch of a registration and the counter's call, signed and left with the holding bundler
+    let signed = |value: u64, nonce: u8| -> PackedUserOperation {
+        let register = format!("{policy}:0:0x{}", hex::encode(call_of(value, nonce).abi_encode()));
+        let increment = format!("{counter}:0:{INCREMENT}");
+        left_held(&chain, &["op", "batch", "--agent", &cfg, "--bundler", &hold, "--call", &register, "--call", &increment]);
+        held(&chain).pop().expect("the bundler holds the operation")
+    };
+    // `data` sent to `to`: the transaction, in which the EntryPoint says one operation failed
+    let failed_in = |to: &str, data: Vec<u8>| -> String {
+        use alloy::sol_types::SolEvent;
+        let receipt = chain.send_from(FACILITATOR, Some(to), data);
+        let events: Vec<&Value> = receipt["logs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|l| l["topics"][0] == json!(UserOperationEvent::SIGNATURE_HASH) && l["address"].as_str().unwrap().eq_ignore_ascii_case(&entry_point))
+            .collect();
+        assert_eq!(events.len(), 1, "one operation in {receipt}");
+        // nonce, success, actualGasCost, actualGasUsed
+        assert_eq!(hex::decode(events[0]["data"].as_str().unwrap().trim_start_matches("0x")).unwrap()[63], 0, "the operation ran: {receipt}");
+        receipt["transactionHash"].as_str().unwrap().to_string()
+    };
+    let listed_through = |rpc: &str| -> Value {
+        let out = chain.output_through(rpc, &["x402", "payments", "--agent", &cfg, "--from-block", "0", "--json"]);
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+    let amounts = |v: &Value| -> Vec<String> { v["payments"].as_array().unwrap().iter().map(|p| p["amount"].as_str().unwrap().to_string()).collect() };
+    let spent = |amount: u64| {
+        let shown = chain.ok(&["permission", "show", "--agent", &cfg]);
+        assert!(shown.contains(&format!("5000000 budget (spent {amount})")), "not {amount} spent: {shown}");
+    };
+    let unannounced = "no event of the policy names it: its operation failed in execution, after validation had booked it, and it is read from that operation's calls";
+
+    // the counter reverts whenever a gas price is paid: what the bundler's estimate passed fails when included
+    chain.rpc("anvil_setCode", json!([counter, REVERTS_WHEN_PAID]));
+
+    // handed over by `handleAggregatedOps`, under no aggregator: read, listed, charged
+    let first = signed(150_000, 0x11);
+    let groups = vec![UserOpsPerAggregator { userOps: vec![first.clone()], aggregator: Address::ZERO, signature: Bytes::new() }];
+    let input = handleAggregatedOpsCall { opsPerAggregator: groups, beneficiary }.abi_encode();
+    let tx = failed_in(&entry_point, input);
+    spent(150_000);
+    let all = listed_through(&chain.url);
+    assert_eq!((amounts(&all), &all["failedOperationsNotRead"]), (vec!["150000".to_string()], &json!([])), "{all}");
+    let p = &all["payments"][0];
+    assert_eq!((p["state"].as_str(), p["permission"].as_str(), p["note"].as_str()), (Some("booked"), Some(FIRST), Some(unannounced)), "{p}");
+    assert!(p["registration"]["tx"].as_str().unwrap().eq_ignore_ascii_case(&tx), "{p} is not of {tx}");
+
+    // the node is held to the question asked: the events as another contract's, and as another sender's
+    let others = altering_operation_events(&chain, |log| log["address"] = json!(PAYEE));
+    let none = listed_through(&others);
+    assert_eq!((amounts(&none), &none["failedOperationsNotRead"]), (vec![], &json!([])), "an event that is not the EntryPoint's: {none}");
+    let sender = format!("0x{}", hex::encode(B256::left_padding_from(PAYEE.parse::<Address>().unwrap().as_slice())));
+    let anothers = altering_operation_events(&chain, move |log| log["topics"][2] = json!(sender));
+    let none = listed_through(&anothers);
+    assert_eq!((amounts(&none), &none["failedOperationsNotRead"]), (vec![], &json!([])), "an event of another sender: {none}");
+    // the transaction served with another operation under the same sender and nonce: its calls are
+    // not the failed operation's, whose hash the event gives, so nothing is listed from them
+    let decoy = PackedUserOperation { callData: signed(999_999, 0x19).callData, ..first.clone() };
+    let groups = vec![UserOpsPerAggregator { userOps: vec![decoy], aggregator: Address::ZERO, signature: Bytes::new() }];
+    let served = Bytes::from(handleAggregatedOpsCall { opsPerAggregator: groups, beneficiary }.abi_encode()).to_string();
+    let lied = listed_through(&serving_input(&chain, &tx, served));
+    assert_eq!(amounts(&lied), Vec::<String>::new(), "{lied}");
+    let not_read = lied["failedOperationsNotRead"].as_array().unwrap();
+    assert!(not_read.len() == 1 && not_read[0].as_str().unwrap().eq_ignore_ascii_case(&tx), "{lied}");
+
+    // handed to a contract that passes it on to the EntryPoint: charged, and not read
+    chain.rpc("anvil_setCode", json!([VIA_492, forwarder(&entry_point)]));
+    let through = signed(250_000, 0x12);
+    let tx_through = failed_in(VIA_492, handleOpsCall { ops: vec![through], beneficiary }.abi_encode());
+    spent(400_000);
+    let all = listed_through(&chain.url);
+    assert_eq!(amounts(&all), ["150000"], "{all}");
+    let not_read = all["failedOperationsNotRead"].as_array().unwrap();
+    assert!(not_read.len() == 1 && not_read[0].as_str().unwrap().eq_ignore_ascii_case(&tx_through), "{all}");
+    let said = format!(
+        "1 operation(s) of the account that failed in execution could not be read from a call of the EntryPoint (`handleOps`, `handleAggregatedOps`), \
+         or their calldata is not an `execute` this reads: a registration one of them made is booked and not found here. Their transactions: {tx_through}"
+    );
+    let text = chain.ok(&["x402", "payments", "--agent", &cfg, "--from-block", "0"]);
+    assert!(text.to_lowercase().contains(&format!("not read:       {said}").to_lowercase()), "{text}");
+    // as CSV the rows alone are on stdout, and the line is beside them
+    let csv = chain.cli(&["x402", "payments", "--agent", &cfg, "--from-block", "0", "--csv"]);
+    assert_eq!(String::from_utf8_lossy(&csv.stdout).lines().count(), 2, "{}", String::from_utf8_lossy(&csv.stdout));
+    assert!(String::from_utf8_lossy(&csv.stderr).contains("not read:       1 operation(s) of the account that failed in execution"), "{}", String::from_utf8_lossy(&csv.stderr));
+
+    // after the end the reclaim returns the one it read, and says what it did not read
+    chain.advance(700);
+    let back = chain.ok(&["x402", "reclaim", "--agent", &cfg, "--from-block", "0"]);
+    assert!(back.contains("reclaimed 1 expired"), "{back}");
+    assert!(back.to_lowercase().contains(&format!("reclaim:        {said}").to_lowercase()), "{back}");
+    spent(250_000);
+    assert_eq!(listed_through(&chain.url)["payments"][0]["state"], "reclaimed");
+    // what neither command found the agent returns by the terms themselves, which the policy
+    // holds against its own record: one unit off the amount is refused, the terms are taken
+    let by_hand = |value: u64| {
+        let c = call_of(value, 0x12);
+        let reclaim = x402ReclaimCall { id: B256::right_padding_from(&hex::decode(&FIRST[2..]).unwrap()), token: c.token, to: c.to, value: c.value, validAfter: c.validAfter, validBefore: c.validBefore, nonce: c.nonce };
+        chain.cli(&["op", "send", "--agent", &cfg, "--target", &policy, "--data", &format!("0x{}", hex::encode(reclaim.abi_encode()))])
+    };
+    assert!(!by_hand(249_999).status.success(), "other terms than the record's");
+    spent(250_000);
+    let done = by_hand(250_000);
+    assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+    spent(0);
+}
+
 /// An option above the mandate's cap per operation for its token is passed over by name, before
 /// anything is registered, and the choice goes on among the rest (an external conformance check
 /// of the x402 client, C2). Before, the cheapest rule took the token of the first option the
@@ -5496,6 +5908,12 @@ fn x402_quote_asks_a_price_and_pays_nothing_and_one_rotation_adds_several_seller
     let said = quote(&cfg, &[&url, "--max-amount", "50000"]);
     assert!(said.contains(&format!("option 3:       not payable: {}50000", over_max(100_000))), "{said:#?}");
     assert!(said.contains(&format!("{WOULD_PAY}7, the cheapest this account can pay within the limits given")), "{said:#?}");
+    // the limit is "at most": at an option's own amount the option is within it, one unit under it is not
+    let said = quote(&cfg, &[&url, "--max-amount", "100000"]);
+    assert_eq!(lower(&said), lower(&whole(format!("option 0:       not payable: {}100000", over_max(400_000)), cheapest.clone())), "{said:#?}");
+    let said = quote(&cfg, &[&url, "--max-amount", "99999"]);
+    assert!(said.contains(&format!("option 3:       not payable: {}99999", over_max(100_000))), "{said:#?}");
+    assert!(said.contains(&format!("{WOULD_PAY}7, the cheapest this account can pay within the limits given")), "{said:#?}");
     let said = quote(&cfg, &[&url, "--max-amount", "10000"]);
     assert!(said.contains(&NONE_PAYABLE.to_string()) && !said.iter().any(|l| l.starts_with(WOULD_PAY) || l.contains(" payable: ") && !l.contains("not payable")), "{said:#?}");
 
@@ -5542,7 +5960,7 @@ fn x402_quote_asks_a_price_and_pays_nothing_and_one_rotation_adds_several_seller
     // one request a quote, and none of them with a payment
     {
         let asked = asked.lock().unwrap();
-        assert_eq!((asked.len(), asked.iter().filter(|a| a.paying).count()), (10, 0), "{asked:?}");
+        assert_eq!((asked.len(), asked.iter().filter(|a| a.paying).count()), (12, 0), "{asked:?}");
     }
 
     // ---- a config whose agent key cannot be opened is quoted the same: the quote uses no key. The same
@@ -6541,6 +6959,56 @@ fn a_config_key_that_is_no_point_of_the_curve_is_refused_before_the_chain_is_rea
 
     // the key as printed is taken, and the address derived from it
     v["ownerPublicKey"] = json!({"x": owner.x, "y": owner.y});
+    std::fs::write(&cfg, v.to_string()).unwrap();
+    let status = chain.ok(&["account", "status", "--agent", &cfg]);
+    assert!(status.contains("(derived from keys + mandate)"), "{status}");
+}
+
+/// #682: a value of the config written by position, here a token's entry as the list of its
+/// three values, is refused where the file is read, with its place: by a command and by the
+/// MCP server at its start, before anything is read from a chain (the RPC of these runs is an
+/// address nobody answers). serde's own reader would take the list, the first number as the
+/// cap and the second as the budget. Written with its names the entry is taken.
+#[test]
+fn a_config_entry_written_by_position_is_refused_where_the_file_is_read() {
+    let chain = chain_or_skip!("config-by-name");
+    let (owner, agent) = (key(1), key(2));
+    let template = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../agent.quickstart.base-sepolia.json");
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(template).unwrap()).unwrap();
+    v["owner"] = json!({"software": owner.scalar});
+    v["agent"] = json!({"software": agent.scalar});
+    v["ownerPublicKey"] = json!({"x": owner.x, "y": owner.y});
+    v["deployments"] = json!(chain.dir.join("deployments.json"));
+    let cfg = chain.dir.join("by-position.json").to_str().unwrap().to_string();
+    // the server asks for a bundler's address before it reads the config
+    let nobody = "RPC_URL=http://127.0.0.1:9\nBUNDLER_URL=http://127.0.0.1:9\n";
+    let refusal = "is a list where the config has an object: each value is written with its name, never by position";
+    // any contract's address serves as the token's: nothing of it is read
+    let token = chain.addr("demoCounter");
+
+    for (cap, budget) in [("100000", "1000000"), ("1000000", "100000")] {
+        v["policy"]["tokens"] = json!([[token, cap, budget]]);
+        std::fs::write(&cfg, v.to_string()).unwrap();
+        for command in [&["account", "status", "--agent", &cfg][..], &["permission", "show", "--agent", &cfg][..], &["mcp", "--agent", &cfg][..]] {
+            let (code, text) = cli_in(&chain, nobody, command);
+            assert_ne!(code, Some(0), "{command:?}: {text}");
+            assert!(text.contains(&format!("policy.tokens[0] {refusal}")), "{command:?}: {text}");
+            assert!(!text.contains("127.0.0.1:9") && !text.to_lowercase().contains("connect"), "the chain was read first: {text}");
+        }
+    }
+    // the whole mandate as a list, and the whole file
+    let mandate = v["policy"].clone();
+    v["policy"] = json!(mandate.as_object().unwrap().values().collect::<Vec<_>>());
+    std::fs::write(&cfg, v.to_string()).unwrap();
+    let (code, text) = cli_in(&chain, nobody, &["account", "status", "--agent", &cfg]);
+    assert!(code != Some(0) && text.contains(&format!("policy {refusal}")), "{text}");
+    std::fs::write(&cfg, json!(v.as_object().unwrap().values().collect::<Vec<_>>()).to_string()).unwrap();
+    let (code, text) = cli_in(&chain, nobody, &["account", "status", "--agent", &cfg]);
+    assert!(code != Some(0) && text.contains(&format!("the config {refusal}")), "{text}");
+
+    // with its names the entry is taken
+    v["policy"] = mandate;
+    v["policy"]["tokens"] = json!([{"token": token, "maxPerOp": "100000", "budget": "1000000"}]);
     std::fs::write(&cfg, v.to_string()).unwrap();
     let status = chain.ok(&["account", "status", "--agent", &cfg]);
     assert!(status.contains("(derived from keys + mandate)"), "{status}");
@@ -15754,4 +16222,2993 @@ fn the_phone_reads_a_gateway_config_as_the_decoder_does() {
     }
     eprintln!("both {both}, the phone only (a token the wallet does not take) {phone_only}, neither {neither}");
     assert!(both > 60 && phone_only > 5 && neither > 30, "the seed reaches each case: {both} {phone_only} {neither}");
+}
+
+// ---------------------------------------------------------------- the starter mandates (#669)
+
+/// A starter config of `examples/mandates/` with each placeholder replaced by
+/// its value in `with` and nothing else of the file changed, written into the
+/// chain's folder: its path. So the mandate a test installs from it is the
+/// file's own. A placeholder without a value fails the test, and so does a
+/// value that no placeholder took.
+fn starter(chain: &Chain, file: &str, with: &[(&str, Value)]) -> String {
+    fn fill(v: &mut Value, with: &[(&str, Value)], used: &mut std::collections::BTreeSet<String>) {
+        match v {
+            Value::Object(fields) => fields.values_mut().for_each(|field| fill(field, with, used)),
+            Value::Array(entries) => entries.iter_mut().for_each(|entry| fill(entry, with, used)),
+            Value::String(_) => {
+                let name = v.as_str().unwrap().to_string();
+                if name.starts_with('<') {
+                    let (_, value) = with.iter().find(|(placeholder, _)| *placeholder == name).unwrap_or_else(|| panic!("no value for {name}"));
+                    used.insert(name);
+                    *v = value.clone();
+                }
+            }
+            _ => {}
+        }
+    }
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../examples/mandates").join(file);
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&from).unwrap()).unwrap();
+    let mut used = std::collections::BTreeSet::new();
+    fill(&mut v, with, &mut used);
+    assert_eq!(used.len(), with.len(), "{file}: a value no placeholder took; the placeholders filled were {used:?}");
+    let path = chain.dir.join(file);
+    std::fs::write(&path, serde_json::to_string_pretty(&v).unwrap()).unwrap();
+    path.to_str().unwrap().to_string()
+}
+
+/// What every starter config asks for: the chain's deployments file, the two
+/// keys, the account and the mandate's end.
+fn starter_common(chain: &Chain, owner: &Key, agent: &Key, account: &str, until: u64) -> Vec<(&'static str, Value)> {
+    vec![
+        ("<DEPLOYMENTS_FILE>", json!(chain.dir.join("deployments.json"))),
+        ("<OWNER_KEY>", json!({"software": owner.scalar})),
+        ("<AGENT_KEY>", json!({"software": agent.scalar})),
+        ("<ACCOUNT>", json!(account)),
+        ("<VALID_UNTIL>", json!(until)),
+    ]
+}
+
+/// The owner's install of a starter mandate: in the place of the account's
+/// first one (`permission rotate`), or `beside` it (`permission add`). The
+/// file names no gas price ceiling, so the install proposes one and says so;
+/// the chain then holds the mandate as the file has it.
+fn install_starter(chain: &Chain, cfg: &str, beside: bool) {
+    let said = if beside {
+        chain.ok(&["permission", "add", "--agent", cfg])
+    } else {
+        chain.ok(&["permission", "rotate", "--agent", cfg, "--old-id", "0x74657331"])
+    };
+    assert!(said.contains("gas ceiling:") && said.contains("proposed: ten times the chain's fee estimate"), "{said}");
+    let shown = chain.ok(&["permission", "show", "--agent", cfg, "--check"]);
+    assert!(!shown.contains("DIFF") && !shown.contains("NOT INSTALLED"), "{shown}");
+}
+
+/// `args`, a command of the agent's, refused by the policy on the chain:
+/// Kernel's `PolicyFailed` (`0x3e4983f6`) from the operation's validation,
+/// and no block added.
+fn refused_by_the_policy(chain: &Chain, args: &[&str]) -> String {
+    let block = chain.rpc("eth_blockNumber", json!([]));
+    let said = chain.fails(args);
+    assert!(said.contains("3e4983f6"), "not the policy's refusal:\n{said}");
+    assert_eq!(chain.rpc("eth_blockNumber", json!([])), block, "something was included:\n{said}");
+    said
+}
+
+/// What a token's limit has counted under a permission.
+fn starter_spent(chain: &Chain, account: &str, permission: &str, token: &str) -> u128 {
+    let id = B256::right_padding_from(&hex::decode(&permission[2..]).unwrap());
+    let call = mandate_abi::tokenLimitCall { account: account.parse().unwrap(), id, token: token.parse().unwrap() };
+    mandate_abi::tokenLimitCall::abi_decode_returns(&chain.call(&chain.addr("agentPolicy"), call.abi_encode())).unwrap().spent
+}
+
+/// `examples/mandates/x402-sellers.json` on a local chain, its placeholders
+/// filled and nothing else changed: the agent pays the listed seller, a
+/// payment of exactly the cap among them, and the policy refuses a unit over
+/// the cap, another payee, a transfer of the token, a call elsewhere and a
+/// plain transfer of value. A week's budget ends the week's payments and the
+/// next week renews it; the total ends them for good though the week has room;
+/// and a unit the total still had is not payable after the mandate's end.
+#[test]
+fn a_starter_mandate_pays_listed_x402_sellers_within_its_limits() {
+    use payments_666::x402AuthorizeCall;
+    const WEEK: u64 = 604_800;
+    const PERMISSION: &str = "0x70617931";
+    let chain = chain_or_skip!("starter-x402");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let policy = chain.addr("agentPolicy");
+    let code = hex::decode(chain.code["mockUsdcInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap();
+    let usdc = chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string();
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, far_future(&chain))));
+    let acct: Address = account.parse().unwrap();
+    chain.send_from(FACILITATOR, Some(&usdc), mintCall { to: acct, amount: U256::from(10_000_000u64) }.abi_encode());
+
+    // a second into a week, with the end two weeks and a day after it
+    chain.to_period_start(WEEK);
+    let until = chain.now() + 2 * WEEK + 86_400;
+    let mut with = starter_common(&chain, &owner, &agent, &account, until);
+    with.extend([
+        ("<AGENT_POLICY>", json!(policy)),
+        ("<GAS_BUDGET_PER_WEEK>", json!("1000000000000000000")),
+        ("<TOKEN>", json!(usdc)),
+        ("<CAP_PER_PAYMENT>", json!("100000")),
+        ("<BUDGET_PER_WEEK>", json!("300000")),
+        ("<TOTAL>", json!("500000")),
+        ("<SELLER>", json!(PAYEE)),
+    ]);
+    let cfg = starter(&chain, "x402-sellers.json", &with);
+    install_starter(&chain, &cfg, false);
+    let spent = || starter_spent(&chain, &account, PERMISSION, &usdc);
+    let payee_balance = || U256::from_be_slice(&chain.call(&usdc, balanceOfCall { account: PAYEE.parse::<Address>().unwrap() }.abi_encode()));
+
+    // the agent's own command: a payment of exactly the cap, registered, signed and settled
+    let settle = Arc::new(AtomicBool::new(true));
+    let url = x402_server(chain.url.clone(), usdc.clone(), 100_000, settle.clone(), 60);
+    let paid = chain.ok(&["x402", "fetch", "--agent", &cfg, &url]);
+    assert!(paid.contains("paid content"), "{paid}");
+    assert_eq!((payee_balance(), spent()), (U256::from(100_000u64), 100_000));
+    // a unit over it: the CLI passes over the seller's option, and nothing is registered
+    let over = x402_server(chain.url.clone(), usdc.clone(), 100_001, settle.clone(), 60);
+    let passed = chain.fails(&["x402", "fetch", "--agent", &cfg, &over]);
+    assert!(passed.contains("no payment option this account can pay; nothing was registered or signed"), "{passed}");
+    assert_eq!((payee_balance(), spent()), (U256::from(100_000u64), 100_000));
+
+    // past the CLI's own look: the registration as a call of the agent's, which the policy judges
+    let nonce = std::cell::Cell::new(0u8);
+    let register = |to: &str, value: u64| {
+        nonce.set(nonce.get() + 1);
+        let call = x402AuthorizeCall {
+            token: usdc.parse().unwrap(),
+            from: acct,
+            to: to.parse().unwrap(),
+            value: U256::from(value),
+            validAfter: U256::ZERO,
+            validBefore: U256::from(chain.now() + 600),
+            nonce: B256::repeat_byte(nonce.get()),
+        };
+        Bytes::from(call.abi_encode()).to_string()
+    };
+    let registered = |value: u64| chain.ok(&["op", "send", "--agent", &cfg, "--target", &policy, "--data", &register(PAYEE, value)]);
+    let not_registered = |to: &str, value: u64| refused_by_the_policy(&chain, &["op", "send", "--agent", &cfg, "--target", &policy, "--data", &register(to, value)]);
+    not_registered(PAYEE, 100_001);
+    not_registered("0x00000000000000000000000000000000000d15c0", 1);
+    not_registered(&account, 1);
+    // nothing else is the agent's: a transfer of the token, a call elsewhere, a plain transfer of value
+    let transfer = Bytes::from(transferCall { to: PAYEE.parse().unwrap(), amount: U256::from(1u64) }.abi_encode()).to_string();
+    refused_by_the_policy(&chain, &["op", "send", "--agent", &cfg, "--target", &usdc, "--data", &transfer]);
+    refused_by_the_policy(&chain, &["op", "send", "--agent", &cfg, "--target", &counter, "--data", INCREMENT]);
+    refused_by_the_policy(&chain, &["op", "send", "--agent", &cfg, "--target", PAYEE, "--wei", "1"]);
+    refused_by_the_policy(&chain, &["op", "send", "--agent", &cfg, "--target", &counter, "--wei", "1"]);
+    assert_eq!(spent(), 100_000, "a refusal charges nothing");
+
+    // the week's budget: two more payments of the cap fill it, and a unit more is refused
+    registered(100_000);
+    registered(100_000);
+    assert_eq!(spent(), 300_000);
+    not_registered(PAYEE, 1);
+    // three days on it is the same week, and the budget has not come back
+    chain.advance(3 * 86_400);
+    not_registered(PAYEE, 1);
+    // the next week: paid again, until the total is reached with the week's budget not half used
+    chain.to_period_start(WEEK);
+    registered(100_000);
+    registered(99_999);
+    // one unit of the total is left: the chain as it stands here is kept for the mandate's end
+    let one_unit_left = chain.rpc("evm_snapshot", json!([]));
+    registered(1);
+    assert_eq!(spent(), 200_000, "the week's count");
+    not_registered(PAYEE, 1);
+    let said = chain.ok(&["permission", "spent", "--agent", &cfg]);
+    assert!(said.contains("spent 200000 of 300000 (66%)") && said.contains("total: spent 500000 of 500000 (100%) over the mandate's life"), "{said}");
+    // the week after: the total still holds
+    chain.to_period_start(WEEK);
+    assert!(chain.now() < until, "the mandate has not ended");
+    not_registered(PAYEE, 1);
+
+    // the mandate's end, from the chain where a unit of the total was left, so that the end alone stands in
+    // the way: the unit the policy took before it, the EntryPoint does not take a second after it
+    assert_eq!(chain.rpc("evm_revert", json!([one_unit_left])), json!(true));
+    assert_eq!(spent(), 199_999, "the chain with a unit left");
+    chain.advance(until - chain.now() + 1);
+    let block = chain.rpc("eth_blockNumber", json!([]));
+    let late = chain.fails(&["op", "send", "--agent", &cfg, "--target", &policy, "--data", &register(PAYEE, 1)]);
+    assert!(late.contains("AA22 expired or not due"), "{late}");
+    assert_eq!(chain.rpc("eth_blockNumber", json!([])), block, "nothing was included");
+}
+
+/// What the test of gas in the token asks of the stand-in beside its payments.
+mod starter_gas_669 {
+    alloy::sol! {
+        function taken(address account) external view returns (uint256);
+        function depositTo(address account) external payable;
+        function allowance(address owner, address spender) external view returns (uint256);
+        function approve(address spender, uint256 amount) external returns (bool);
+    }
+}
+
+/// `examples/mandates/x402-sellers-gas-in-token.json` on a local chain, its
+/// placeholders filled and nothing else changed, against a stand-in that is
+/// a token with USDC's authorization path and the paymaster that bills it
+/// (`UsdcPaymasterStandIn`). The account holds no native coin: the agent's
+/// x402 payment is registered through the paymaster, paid and settled, and
+/// the token's count is the payment and the gas bill together. Without the
+/// paymaster nothing is signed, nor through another: a token paymaster with
+/// no allowance, the same with one, and a sponsor. A payment that fits the
+/// cap alone and not with its gas is refused by the policy.
+#[test]
+fn a_starter_mandate_pays_x402_and_its_gas_in_one_token() {
+    use starter_gas_669::*;
+    const WEEK: u64 = 604_800;
+    const PERMISSION: &str = "0x70617932";
+    let chain = chain_or_skip!("starter-gas-in-token");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let policy = chain.addr("agentPolicy");
+    let stand_in = || {
+        let code = hex::decode(chain.code["usdcPaymasterStandInInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap();
+        let pm = chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string();
+        // its deposit at the EntryPoint, out of which the gas is paid
+        let deposit = json!([{"from": FACILITATOR, "to": chain.addr("entryPoint"), "value": "0xde0b6b3a7640000",
+            "data": Bytes::from(depositToCall { account: pm.parse().unwrap() }.abi_encode()).to_string()}]);
+        let hash = chain.rpc("eth_sendTransaction", deposit);
+        let started = Instant::now();
+        while chain.rpc("eth_getTransactionReceipt", json!([hash])).is_null() {
+            assert!(started.elapsed() < Duration::from_secs(10), "the deposit was not mined");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        pm
+    };
+    let (pm, other) = (stand_in(), stand_in());
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, far_future(&chain))));
+    let acct: Address = account.parse().unwrap();
+    chain.send_from(FACILITATOR, Some(&pm), mintCall { to: acct, amount: U256::from(500_000_000u64) }.abi_encode());
+
+    chain.to_period_start(WEEK);
+    let until = chain.now() + 2 * WEEK;
+    let mut with = starter_common(&chain, &owner, &agent, &account, until);
+    with.extend([
+        ("<AGENT_POLICY>", json!(policy)),
+        ("<TOKEN>", json!(pm)),
+        ("<PAYMASTER>", json!(pm)),
+        // the stand-in's own price: one unit of the token for each gwei of gas
+        ("<TOKEN_PER_NATIVE_COIN>", json!("1000000000")),
+        ("<CAP_PER_PAYMENT_WITH_ITS_GAS>", json!("20000000")),
+        ("<BUDGET_PER_WEEK>", json!("100000000")),
+        ("<TOTAL>", json!("150000000")),
+        ("<SELLER>", json!(PAYEE)),
+    ]);
+    let cfg = starter(&chain, "x402-sellers-gas-in-token.json", &with);
+    install_starter(&chain, &cfg, false);
+    // with the mandate came the paymaster's allowance: one week's budget of the token it bills
+    let read = |data: Vec<u8>| U256::from_be_slice(&chain.call(&pm, data));
+    assert_eq!(read(allowanceCall { owner: acct, spender: pm.parse().unwrap() }.abi_encode()), U256::from(100_000_000u64));
+    let spent = || starter_spent(&chain, &account, PERMISSION, &pm);
+    let taken = || read(takenCall { account: acct }.abi_encode());
+    let tokens = |who: &str| read(balanceOfCall { account: who.parse().unwrap() }.abi_encode());
+    let through = |paymaster: Option<&str>, args: &[&str]| {
+        let mut cmd = chain.command(args);
+        if let Some(paymaster) = paymaster {
+            cmd.env("GAS_TOKEN_PAYMASTER", paymaster);
+        }
+        let out = cmd.output().unwrap();
+        (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+    };
+    let block = || chain.rpc("eth_blockNumber", json!([]));
+    let settle = Arc::new(AtomicBool::new(true));
+    let url = x402_server(chain.url.clone(), pm.clone(), 250_000, settle.clone(), 60);
+
+    // a sponsor on this chain, which the mandate does not name
+    let sponsor = chain.with_paymaster().to_lowercase();
+
+    // the account pays for no gas itself: with its own coin at hand and no paymaster, nothing is signed
+    let before = block();
+    let (ok, said) = through(None, &["x402", "fetch", "--agent", &cfg, &url]);
+    assert!(!ok && said.contains("the mandate's native budget does not cover this operation, and nothing is signed"), "{said}");
+    // nor through another paymaster. One that bills a token it has no allowance of is stopped at that
+    let (ok, said) = through(Some(&other), &["x402", "fetch", "--agent", &cfg, &url]);
+    let none_given = format!("the paymaster {0} takes the token {0} from the account for gas, through an allowance, and the owner has given it none", other.to_lowercase());
+    assert!(!ok && said.to_lowercase().contains(&none_given), "{said}");
+    // a sponsor, which asks nothing of the account, is stopped because the mandate does not name it
+    let (ok, said) = through(None, &["x402", "fetch", "--agent", &cfg, &url, "--sponsored"]);
+    assert!(!ok && said.to_lowercase().contains(&format!("the mandate does not name the paymaster {sponsor} (#514)")), "{said}");
+    assert_eq!((block(), spent(), taken()), (before, 0, U256::ZERO), "nothing was sent, charged or taken");
+    // and so is the other paymaster once it has an allowance, given here in the account's own name: this
+    // mandate lets the agent's key call nothing that gives one
+    chain.rpc("anvil_impersonateAccount", json!([account]));
+    chain.send_from(&account, Some(&other), approveCall { spender: other.parse().unwrap(), amount: U256::from(100_000_000u64) }.abi_encode());
+    chain.rpc("anvil_stopImpersonatingAccount", json!([account]));
+    let before = block();
+    let (ok, said) = through(Some(&other), &["x402", "fetch", "--agent", &cfg, &url]);
+    assert!(!ok && said.to_lowercase().contains(&format!("the mandate does not name the paymaster {} (#514)", other.to_lowercase())), "{said}");
+    assert_eq!((block(), spent(), taken()), (before, 0, U256::ZERO), "nothing was sent, charged or taken");
+
+    // the account's native coin gone: the payment and its gas are both the token's
+    chain.rpc("anvil_setBalance", json!([account, "0x0"]));
+    let (ok, said) = through(Some(&pm), &["x402", "fetch", "--agent", &cfg, &url]);
+    assert!(ok && said.contains("paid content"), "{said}");
+    assert!(said.contains("gas paid by:    the account, in a token through a paymaster"), "{said}");
+    let bill = taken();
+    assert!(bill > U256::ZERO && bill < U256::from(19_750_000u64), "{bill}");
+    assert_eq!(tokens(PAYEE), U256::from(250_000u64), "the seller was paid");
+    assert_eq!(U256::from(spent()), U256::from(250_000u64) + bill, "the count is the payment and its gas");
+    assert_eq!(tokens(&account), U256::from(500_000_000u64 - 250_000) - bill);
+    assert_eq!(chain.rpc("eth_getBalance", json!([account, "latest"])), "0x0", "the account held and paid no native coin");
+
+    // a payment that fits the cap alone: with its gas it does not, and the policy refuses its registration
+    let whole = x402_server(chain.url.clone(), pm.clone(), 20_000_000, settle.clone(), 60);
+    let before = block();
+    let (ok, said) = through(Some(&pm), &["x402", "fetch", "--agent", &cfg, &whole]);
+    assert!(!ok && said.contains("3e4983f6"), "{said}");
+    assert_eq!(block(), before, "nothing was included");
+    assert_eq!((tokens(PAYEE), taken()), (U256::from(250_000u64), bill), "{said}");
+    assert_eq!(U256::from(spent()), U256::from(250_000u64) + bill);
+}
+
+/// What the test of the sale reads of an order's registration.
+mod starter_sale_669 {
+    alloy::sol! {
+        function orderRegister(address decoder, bytes config, bytes order) external;
+        function execute(bytes32 mode, bytes executionCalldata) external payable;
+    }
+}
+
+/// `examples/mandates/sell-one-pair.json` on a local chain, its placeholders
+/// filled and nothing else changed, on the decoder of this repository's
+/// sources and a stand-in for CoW's settlement. An order of exactly the cap
+/// at exactly the lowest price is registered and settled. A unit over the
+/// cap is refused by the policy; so are, as registrations past the CLI's own
+/// look, an order a unit under the lowest price, the pair the other way
+/// round, another token bought or sold, another receiver, a partial fill, a
+/// fee and another appData, while the same registration within the terms is
+/// taken, and one that would live longer than 30 minutes is not due. The
+/// day's budget ends the day's orders to the unit, until the next day, and
+/// a transfer of the sold token, a call elsewhere and a transfer of value
+/// are refused.
+#[test]
+fn a_starter_mandate_sells_one_pair_above_its_lowest_price() {
+    use starter_sale_669::*;
+    const DAY: u64 = 86_400;
+    const PERMISSION: &str = "0x73656c6c";
+    let chain = chain_or_skip!("starter-sale");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let policy = chain.addr("agentPolicy");
+    let fixture: Value = serde_json::from_str(
+        &std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/trading-code.json")).unwrap(),
+    )
+    .unwrap();
+    let deploy = |name: &str, args: Vec<u8>| {
+        let mut code = hex::decode(fixture[name].as_str().unwrap().trim_start_matches("0x")).unwrap();
+        code.extend(args);
+        chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string()
+    };
+    let (usd, weth, dai) = (deploy("mockTokenInitCode", vec![]), deploy("mockTokenInitCode", vec![]), deploy("mockTokenInitCode", vec![]));
+    let settlement = deploy("settlementInitCode", vec![]);
+    let decoder = deploy("cowSwapDecoderInitCode", settlement.parse::<Address>().unwrap().abi_encode());
+    // the deployments file names the decoder, as `script/Deploy.s.sol` writes it on a chain CoW runs on
+    let dep_path = chain.dir.join("deployments.json");
+    let mut dep: Value = serde_json::from_str(&std::fs::read_to_string(&dep_path).unwrap()).unwrap();
+    dep["cowSwapDecoder"] = json!(decoder);
+    std::fs::write(&dep_path, dep.to_string()).unwrap();
+
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, far_future(&chain))));
+    let acct: Address = account.parse().unwrap();
+    chain.send_from(FACILITATOR, Some(&usd), mintCall { to: acct, amount: U256::from(10_000_000_000u64) }.abi_encode());
+    chain.send_from(FACILITATOR, Some(&weth), mintCall { to: settlement.parse().unwrap(), amount: U256::from(10u64).pow(U256::from(18)) }.abi_encode());
+    chain.send_from(FACILITATOR, Some(&dai), mintCall { to: settlement.parse().unwrap(), amount: U256::from(10u64).pow(U256::from(18)) }.abi_encode());
+
+    chain.to_period_start(DAY);
+    let until = chain.now() + 30 * DAY;
+    let mut with = starter_common(&chain, &owner, &agent, &account, until);
+    with.extend([
+        ("<AGENT_POLICY>", json!(policy)),
+        ("<GAS_BUDGET_PER_DAY>", json!("1000000000000000000")),
+        ("<SELL_TOKEN>", json!(usd)),
+        ("<BUY_TOKEN>", json!(weth)),
+        ("<COWSWAP_DECODER>", json!(decoder)),
+        ("<CAP_PER_ORDER>", json!("200000000")),
+        ("<BUDGET_PER_DAY>", json!("300000000")),
+        // never under 0.0002 of the bought token for one of the sold
+        ("<LEAST_BOUGHT>", json!("200000000000000")),
+        ("<FOR_EACH_SOLD>", json!("1000000")),
+    ]);
+    let cfg = starter(&chain, "sell-one-pair.json", &with);
+    install_starter(&chain, &cfg, false);
+    let balance = |token: &str, who: Address| U256::from_be_slice(&chain.call(token, balanceOfCall { account: who }.abi_encode()));
+    let allowance = || {
+        let call = trading_abi::allowanceCall { owner: acct, spender: settlement.parse().unwrap() };
+        U256::from_be_slice(&chain.call(&usd, call.abi_encode()))
+    };
+    // with the mandate came the venue's allowance: one day's budget of the sold token
+    assert_eq!(allowance(), U256::from(300_000_000u64));
+    let spent = || starter_spent(&chain, &account, PERMISSION, &usd);
+    let sell = |sold: &str, bought: &str, amount: &str, least: &str| chain.cli(&["order", "sell", "--agent", &cfg, "--sell", sold, "--buy", bought, "--sell-amount", amount, "--buy-amount", least]);
+    let said = |out: &Output| format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+
+    // a unit over the cap, at a price the mandate takes: refused by the policy, nothing charged
+    let block = chain.rpc("eth_blockNumber", json!([]));
+    let over = sell(&usd, &weth, "200000001", "50000000000000000");
+    assert!(!over.status.success() && said(&over).contains("3e4983f6"), "{}", said(&over));
+    assert_eq!((chain.rpc("eth_blockNumber", json!([])), spent()), (block, 0));
+
+    // exactly the cap at exactly the lowest price: registered, signed, and settled by the venue on the account's word
+    let out = sell(&usd, &weth, "200000000", "40000000000000000");
+    assert!(out.status.success(), "{}", said(&out));
+    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+    let o: Value = serde_json::from_str(stdout.lines().find(|l| l.starts_with('{')).unwrap_or_else(|| panic!("no order in: {stdout}"))).unwrap();
+    let field = |k: &str| o[k].as_str().unwrap().to_string();
+    let order = trading_abi::CowOrder {
+        sellToken: field("sellToken").parse().unwrap(),
+        buyToken: field("buyToken").parse().unwrap(),
+        receiver: Address::ZERO,
+        sellAmount: field("sellAmount").parse().unwrap(),
+        buyAmount: field("buyAmount").parse().unwrap(),
+        validTo: u32::try_from(o["validTo"].as_u64().unwrap()).unwrap(),
+        appData: field("appData").parse().unwrap(),
+        feeAmount: U256::ZERO,
+        kind: alloy::primitives::keccak256("sell"),
+        partiallyFillable: false,
+        sellTokenBalance: alloy::primitives::keccak256("erc20"),
+        buyTokenBalance: alloy::primitives::keccak256("erc20"),
+    };
+    assert_eq!(order.appData, B256::ZERO, "the order carries the mandate's appData");
+    // the operation that registered it, as it was handed to the EntryPoint: one call, to the policy
+    let tx = &chain.rpc("eth_getBlockByNumber", json!(["latest", true]))["transactions"][0];
+    let sent = handleOpsCall::abi_decode(&hex::decode(tx["input"].as_str().unwrap().trim_start_matches("0x")).unwrap()).unwrap();
+    let executed = executeCall::abi_decode(&sent.ops[0].callData).unwrap();
+    assert_eq!(executed.mode.0[0], 0, "a single call");
+    assert_eq!(&executed.executionCalldata[..20], policy.parse::<Address>().unwrap().as_slice());
+    let registration = orderRegisterCall::abi_decode(&executed.executionCalldata[52..]).unwrap();
+    assert_eq!(registration.order.as_ref(), order.abi_encode().as_slice(), "the order the CLI printed is the one it registered");
+    let settle = trading_abi::settleCall { o: order.clone(), owner: acct, signature: field("signature").parse().unwrap() };
+    chain.send_from(FACILITATOR, Some(&settlement), settle.abi_encode());
+    assert_eq!(balance(&usd, acct), U256::from(10_000_000_000u64 - 200_000_000));
+    assert_eq!(balance(&weth, acct), U256::from(40_000_000_000_000_000u64));
+    assert_eq!((spent(), allowance()), (200_000_000, U256::from(100_000_000u64)));
+
+    // a unit under the lowest price: the CLI stops it before any operation
+    let cheap = sell(&usd, &weth, "50000000", "9999999999999999");
+    assert!(!cheap.status.success() && said(&cheap).contains("below the mandate's lowest price"), "{}", said(&cheap));
+    // past the CLI's own look: the registration with other terms, as a call of the agent's, which the policy judges
+    let register = |change: &dyn Fn(&mut trading_abi::CowOrder)| {
+        let mut other = order.clone();
+        other.sellAmount = U256::from(50_000_000u64);
+        other.buyAmount = U256::from(10_000_000_000_000_000u64);
+        change(&mut other);
+        let call = orderRegisterCall { decoder: registration.decoder, config: registration.config.clone(), order: other.abi_encode().into() };
+        Bytes::from(call.abi_encode()).to_string()
+    };
+    let (usd_a, weth_a, dai_a): (Address, Address, Address) = (usd.parse().unwrap(), weth.parse().unwrap(), dai.parse().unwrap());
+    refused_by_the_policy(&chain, &["op", "send", "--agent", &cfg, "--target", &policy, "--data", &register(&|o| o.buyAmount -= U256::from(1u64))]);
+    refused_by_the_policy(&chain, &["op", "send", "--agent", &cfg, "--target", &policy, "--data", &register(&|o| (o.sellToken, o.buyToken) = (weth_a, usd_a))]);
+    refused_by_the_policy(&chain, &["op", "send", "--agent", &cfg, "--target", &policy, "--data", &register(&|o| o.buyToken = dai_a)]);
+    refused_by_the_policy(&chain, &["op", "send", "--agent", &cfg, "--target", &policy, "--data", &register(&|o| o.sellToken = dai_a)]);
+    refused_by_the_policy(&chain, &["op", "send", "--agent", &cfg, "--target", &policy, "--data", &register(&|o| o.receiver = PAYEE.parse().unwrap())]);
+    refused_by_the_policy(&chain, &["op", "send", "--agent", &cfg, "--target", &policy, "--data", &register(&|o| o.partiallyFillable = true)]);
+    refused_by_the_policy(&chain, &["op", "send", "--agent", &cfg, "--target", &policy, "--data", &register(&|o| o.feeAmount = U256::from(1u64))]);
+    refused_by_the_policy(&chain, &["op", "send", "--agent", &cfg, "--target", &policy, "--data", &register(&|o| o.appData = B256::repeat_byte(1))]);
+    // an order that would live longer than the mandate's 30 minutes is no refusal of the policy's: its
+    // registration is not due until what is left of its life fits, and the EntryPoint holds it to that
+    let block = chain.rpc("eth_blockNumber", json!([]));
+    let long = chain.fails(&["op", "send", "--agent", &cfg, "--target", &policy, "--data", &register(&|o| o.validTo += 1800)]);
+    assert!(long.contains("AA22 expired or not due"), "{long}");
+    assert_eq!(chain.rpc("eth_blockNumber", json!([])), block, "nothing was included");
+    assert_eq!(spent(), 200_000_000, "a refusal charges nothing");
+    // and the same registration within the terms is taken: what refused the ones above was their terms
+    chain.ok(&["op", "send", "--agent", &cfg, "--target", &policy, "--data", &register(&|_| {})]);
+    assert_eq!(spent(), 250_000_000);
+
+    // the day's budget, to the unit
+    let past = sell(&usd, &weth, "50000001", "10000000200000000");
+    assert!(!past.status.success() && said(&past).contains("3e4983f6"), "{}", said(&past));
+    let last = sell(&usd, &weth, "50000000", "10000000000000001");
+    assert!(last.status.success(), "{}", said(&last));
+    assert_eq!(spent(), 300_000_000);
+    let more = sell(&usd, &weth, "1000000", "200000000000000");
+    assert!(!more.status.success() && said(&more).contains("3e4983f6"), "{}", said(&more));
+    // six hours on it is the same day and the same answer; the next day has its own budget
+    chain.advance(6 * 3600);
+    let more = sell(&usd, &weth, "1000000", "200000000000000");
+    assert!(!more.status.success() && said(&more).contains("3e4983f6"), "{}", said(&more));
+    chain.to_period_start(DAY);
+    let next = sell(&usd, &weth, "1000000", "200000000000000");
+    assert!(next.status.success(), "{}", said(&next));
+    assert_eq!(spent(), 1_000_000, "the new day's count");
+
+    // nothing else is the agent's: a transfer of the sold token, a call elsewhere, native value
+    let transfer = Bytes::from(transferCall { to: PAYEE.parse().unwrap(), amount: U256::from(1u64) }.abi_encode()).to_string();
+    refused_by_the_policy(&chain, &["op", "send", "--agent", &cfg, "--target", &usd, "--data", &transfer]);
+    refused_by_the_policy(&chain, &["op", "send", "--agent", &cfg, "--target", &counter, "--data", INCREMENT]);
+    refused_by_the_policy(&chain, &["op", "send", "--agent", &cfg, "--target", PAYEE, "--wei", "1"]);
+    assert_eq!(balance(&usd, acct), U256::from(10_000_000_000u64 - 200_000_000), "only the settled order moved the token");
+}
+
+/// `examples/mandates/calls-only.json` on a local chain, its placeholders
+/// filled and nothing else changed: the listed function of the contract is
+/// called, and the policy refuses another function of it, a plain transfer
+/// of value to it and elsewhere, the same function on another contract, and
+/// a batch of the listed call with one more. After the mandate's end
+/// nothing goes through.
+#[test]
+fn a_starter_mandate_calls_listed_functions_and_moves_nothing() {
+    let chain = chain_or_skip!("starter-calls");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, far_future(&chain))));
+    // the same contract once more, at an address the mandate does not name
+    let twin = "0x00000000000000000000000000000000000c0de2";
+    chain.rpc("anvil_setCode", json!([twin, chain.rpc("eth_getCode", json!([counter, "latest"]))]));
+
+    let until = chain.now() + 3600;
+    let mut with = starter_common(&chain, &owner, &agent, &account, until);
+    with.extend([
+        ("<CONTRACT>", json!(counter)),
+        ("<FUNCTION_SELECTOR>", json!(INCREMENT)),
+        ("<GAS_BUDGET>", json!("1000000000000000000")),
+    ]);
+    let cfg = starter(&chain, "calls-only.json", &with);
+    // beside the account's first permission, by `permission add`: the other three files are rotated to
+    install_starter(&chain, &cfg, true);
+    let ether = |who: &str| chain.rpc("eth_getBalance", json!([who, "latest"]));
+
+    let before = chain.counter();
+    chain.ok(&["op", "send", "--agent", &cfg, "--target", &counter, "--data", INCREMENT]);
+    assert_eq!(chain.counter(), before + U256::from(1));
+
+    let count = Bytes::from(countCall {}.abi_encode()).to_string();
+    refused_by_the_policy(&chain, &["op", "send", "--agent", &cfg, "--target", &counter, "--data", &count]);
+    // the contract takes plain value (`receive`), so it is the policy that refuses it
+    refused_by_the_policy(&chain, &["op", "send", "--agent", &cfg, "--target", &counter, "--wei", "1"]);
+    refused_by_the_policy(&chain, &["op", "send", "--agent", &cfg, "--target", PAYEE, "--wei", "1"]);
+    refused_by_the_policy(&chain, &["op", "send", "--agent", &cfg, "--target", twin, "--data", INCREMENT]);
+    // a batch with the listed call and one more is refused whole
+    refused_by_the_policy(&chain, &["op", "batch", "--agent", &cfg, "--call", &format!("{counter}:0:{INCREMENT}"), "--call", &format!("{twin}:0:{INCREMENT}")]);
+    assert_eq!(chain.counter(), before + U256::from(1));
+    assert_eq!((ether(&counter), ether(PAYEE)), (json!("0x0"), json!("0x0")), "no value left the account for either");
+
+    chain.advance(until - chain.now() + 1);
+    let late = chain.fails(&["op", "send", "--agent", &cfg, "--target", &counter, "--data", INCREMENT]);
+    assert!(late.contains("AA22 expired or not due"), "{late}");
+    assert_eq!(chain.counter(), before + U256::from(1));
+}
+
+/// A starter config as it is in the repository, or with one placeholder
+/// left, is refused by every command that reads it, with each place named,
+/// and nothing is sent.
+#[test]
+fn a_starter_config_with_a_placeholder_left_is_refused_and_nothing_is_sent() {
+    let chain = chain_or_skip!("starter-unfilled");
+    let block = chain.rpc("eth_blockNumber", json!([]));
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../examples/mandates");
+    for file in ["calls-only.json", "sell-one-pair.json", "x402-sellers-feedback.json", "x402-sellers-gas-in-token.json", "x402-sellers.json"] {
+        let cfg = dir.join(file).to_str().unwrap().to_string();
+        for args in [
+            &["permission", "show", "--agent", &cfg][..],
+            &["permission", "add", "--agent", &cfg],
+            &["permission", "rotate", "--agent", &cfg, "--old-id", "0x74657331"],
+            &["permission", "spent", "--agent", &cfg],
+            &["account", "init-data", "--agent", &cfg],
+            &["op", "send", "--agent", &cfg, "--target", PAYEE, "--wei", "1"],
+            &["x402", "fetch", "--agent", &cfg, "http://127.0.0.1:9/"],
+            &["order", "sell", "--agent", &cfg, "--sell", PAYEE, "--buy", PAYEE, "--sell-amount", "1", "--buy-amount", "1"],
+        ] {
+            let said = chain.fails(args);
+            assert!(said.contains("places of the config still hold a placeholder for a value: "), "{file} {args:?}: {said}");
+            for place in ["deployments is <DEPLOYMENTS_FILE>", "owner is <OWNER_KEY>", "agent is <AGENT_KEY>", "account is <ACCOUNT>", "policy.validUntil is <VALID_UNTIL>"] {
+                assert!(said.contains(place), "{file} {args:?}: {place} is not named in: {said}");
+            }
+            assert!(!said.contains("expected") && !said.contains("column"), "serde's own word came first: {said}");
+        }
+    }
+    // all filled but the end: that one place is named, and no other
+    let (owner, agent) = (key(1), key(2));
+    let mut with = starter_common(&chain, &owner, &agent, PAYEE, 0);
+    with.retain(|(placeholder, _)| *placeholder != "<VALID_UNTIL>");
+    with.extend([
+        ("<VALID_UNTIL>", json!("<VALID_UNTIL>")),
+        ("<CONTRACT>", json!(chain.addr("demoCounter"))),
+        ("<FUNCTION_SELECTOR>", json!(INCREMENT)),
+        ("<GAS_BUDGET>", json!("1000000000000000000")),
+    ]);
+    let cfg = starter(&chain, "calls-only.json", &with);
+    let said = chain.fails(&["permission", "add", "--agent", &cfg]);
+    assert!(said.contains("one place of the config still holds a placeholder for a value: policy.validUntil is <VALID_UNTIL>. Write each value in its place"), "{said}");
+    assert_eq!(chain.rpc("eth_blockNumber", json!([])), block, "nothing was sent");
+}
+
+// ---------------------------------------------------------------- the document behind a CoW Swap venue's appData (#670)
+
+/// Two documents and their hashes as CoW's own library gives them
+/// (`mobile/owner-core/tests/app_data.rs` says which library and how).
+const APP_DATA_PLAIN: &str = r#"{"appCode":"agent-keys","metadata":{},"version":"1.16.0"}"#;
+const APP_DATA_PLAIN_HASH: &str = "0xff35b27d3becf5bedb50f018665d69bb556d9c86ac4b9250808701ad70f5977f";
+const APP_DATA_WITH_FEE: &str = r#"{"appCode":"agent-keys","metadata":{"partnerFee":{"recipient":"0x2222222222222222222222222222222222222222","volumeBps":50}},"version":"1.16.0"}"#;
+const APP_DATA_WITH_FEE_HASH: &str = "0x548d5b547e0229ad4c0eeef10564b7284d38d98936ec5416fdb29e0b1bf8116c";
+
+/// `agent-signer order app-data`: it reads no config and no chain.
+fn order_app_data(args: &[&str]) -> (bool, String, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_agent-signer")).args(["order", "app-data"]).args(args).output().unwrap();
+    (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
+}
+
+/// `order app-data` prints, for an application's code and a partner fee, the
+/// document CoW's own library writes for them and the hash that library
+/// gives it, as the two values the config's venue takes; standard output is
+/// that one line of JSON. What it could not stand behind it refuses, and
+/// prints nothing: a fee outside 1 to 9999 basis points or not a whole
+/// number, a fee without its recipient or the other way round, the zero
+/// address, a code that is empty or would need an escape, and an order book
+/// that is not reached over https.
+#[test]
+fn order_app_data_prints_the_document_and_the_hash_cows_library_gives() {
+    let printed = |args: &[&str]| -> (Value, String) {
+        let (ok, stdout, stderr) = order_app_data(args);
+        assert!(ok, "{args:?}: {stderr}");
+        assert_eq!(stdout.lines().count(), 1, "one line of JSON on standard output: {stdout}");
+        (serde_json::from_str(stdout.trim()).unwrap(), stderr)
+    };
+    let (v, said) = printed(&["--app-code", "agent-keys"]);
+    assert_eq!(v, json!({"appData": APP_DATA_PLAIN_HASH, "appDataDocument": APP_DATA_PLAIN}));
+    assert!(said.contains(&format!("document:       {APP_DATA_PLAIN}")) && said.contains(&format!("appData:        {APP_DATA_PLAIN_HASH}")), "{said}");
+    assert!(said.contains("partner fee:    none") && said.contains("not registered with any order book"), "{said}");
+
+    for (code, bps, recipient, hash, fee_said) in [
+        ("agent-keys", "50", "0x2222222222222222222222222222222222222222", APP_DATA_WITH_FEE_HASH, "0.5% of each order's volume"),
+        ("agent-keys", "1", "0x52908400098527886E0F7030069857D2E4169EE7", "0xf7734dff205f7b9b7234076b95be4a793b6c2ce4de903e7b767dd013f39dfadb", "0.01% of each order's volume"),
+        ("agent-keys", "9999", "0xde709f2102306220921060314715629080e2fb77", "0x03a0c686909fb8f8f59f358666617fb00a1f199338ea0bef85459e3618db8784", "99.99% of each order's volume"),
+        ("An agent, v1", "100", "0x8617E340B3D01FA5F11F306F4090FD50E238070D", "0x5060f00416b02a1c7ac36ed16faafa1c41e74d7312f697f53103f67fbf289d71", "1% of each order's volume"),
+    ] {
+        let (v, said) = printed(&["--app-code", code, "--partner-fee-bps", bps, "--partner-fee-recipient", recipient]);
+        let document = v["appDataDocument"].as_str().unwrap();
+        assert_eq!(v["appData"], json!(hash), "{code} {bps} {recipient}");
+        // the hash is of the printed bytes, whoever computes it
+        assert_eq!(alloy::primitives::keccak256(document.as_bytes()).to_string(), hash);
+        // and the document says what was asked for, the fee a whole number
+        let read: Value = serde_json::from_str(document).unwrap();
+        assert_eq!(read, json!({"appCode": code, "metadata": {"partnerFee": {"recipient": recipient, "volumeBps": bps.parse::<u64>().unwrap()}}, "version": "1.16.0"}));
+        assert!(said.contains(&format!("partner fee:    {fee_said}, to {recipient}")), "{said}");
+        // CoW's widget takes at most 100 basis points: said above it, not at it
+        assert_eq!(said.contains("at most 100 basis points"), bps.parse::<u64>().unwrap() > 100, "{said}");
+        // the recipient in small letters is the same address, written the one way
+        let (again, _) = printed(&["--app-code", code, "--partner-fee-bps", bps, "--partner-fee-recipient", &recipient.to_lowercase()]);
+        assert_eq!(again, v);
+    }
+    assert_eq!(printed(&["--app-code", "agent-keys", "--partner-fee-bps", "50", "--partner-fee-recipient", "0x2222222222222222222222222222222222222222"]).0["appDataDocument"], json!(APP_DATA_WITH_FEE));
+
+    let twos = "0x2222222222222222222222222222222222222222";
+    let refused = |args: &[&str], why: &str| {
+        let (ok, stdout, stderr) = order_app_data(args);
+        assert!(!ok && stdout.is_empty(), "{args:?} was expected to be refused with nothing printed: {stdout}{stderr}");
+        assert!(stderr.contains(why), "{args:?}: {stderr}");
+    };
+    for bps in ["0", "10000", "10001", "18446744073709551615"] {
+        refused(&["--app-code", "agent-keys", "--partner-fee-bps", bps, "--partner-fee-recipient", twos], &format!("a partner fee is from 1 to 9999 basis points, and {bps} is not"));
+    }
+    for bps in ["50.5", "0x32", "", "18446744073709551616"] {
+        refused(&["--app-code", "agent-keys", "--partner-fee-bps", bps, "--partner-fee-recipient", twos], "--partner-fee-bps");
+    }
+    refused(&["--app-code", "agent-keys", "--partner-fee-bps", "-1", "--partner-fee-recipient", twos], "unexpected argument '-1'");
+    refused(&["--app-code", "agent-keys", "--partner-fee-bps", "50"], "--partner-fee-bps and --partner-fee-recipient together");
+    refused(&["--app-code", "agent-keys", "--partner-fee-recipient", twos], "--partner-fee-bps and --partner-fee-recipient together");
+    refused(&["--app-code", "agent-keys", "--partner-fee-bps", "50", "--partner-fee-recipient", "0x0000000000000000000000000000000000000000"], "the zero address: a fee paid there is lost");
+    refused(&["--app-code", "agent-keys", "--partner-fee-bps", "50", "--partner-fee-recipient", "0x2222"], "--partner-fee-recipient");
+    for code in ["", "a\"b", "a\\b", "a\nb", "caf\u{e9}", "a\u{202e}b"] {
+        refused(&["--app-code", code], "the application's code is empty, or holds a character that is not plain text, a quote or a backslash");
+    }
+    refused(&["--partner-fee-bps", "50", "--partner-fee-recipient", twos], "--app-code");
+    // an order book is asked over https, or on this machine: the answer says whether the document is registered
+    for elsewhere in ["http://order-book.example", "ftp://order-book.example", "http://192.0.2.1:8080/sepolia"] {
+        refused(&["--app-code", "agent-keys", "--register", elsewhere], &format!("the order book's address {elsewhere} is not an https URL"));
+    }
+    refused(&["--app-code", "agent-keys", "--register", "sepolia"], "the order book's address sepolia is not a URL");
+}
+
+/// A stand-in for the part of CoW's order book that keeps appData documents
+/// (`PUT` and `GET /api/v1/app_data/{hash}`), under a path of its own as
+/// CoW's is under its network's. `answer` gives each request its status and
+/// body from the method and the request's body; a status in the 300s sends
+/// the client to the address in the body. Its address, and the requests it
+/// took: method, path and body.
+fn order_book(answer: impl Fn(&str, &str) -> (u16, String) + Send + 'static) -> (String, Arc<std::sync::Mutex<Vec<(String, String, String)>>>) {
+    let taken = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = taken.clone();
+    let url = http_route(move |first, body| {
+        let mut words = first.split_whitespace();
+        let (method, path) = (words.next().unwrap_or_default().to_string(), words.next().unwrap_or_default().to_string());
+        let (status, said) = answer(&method, body);
+        log.lock().unwrap().push((method, path, body.to_string()));
+        let location = if (300..400).contains(&status) { format!("Location: {said}\r\n") } else { String::new() };
+        Some(format!("HTTP/1.1 {status} -\r\nContent-Type: application/json\r\n{location}Content-Length: {}\r\nConnection: close\r\n\r\n{said}", said.len()))
+    });
+    (format!("{url}/sepolia"), taken)
+}
+
+/// An order book that keeps what it is handed, as CoW's does: `201` and the
+/// document's hash for a new one, `200` for the same again, `404` for a hash
+/// it does not hold.
+fn order_book_that_keeps() -> (String, Arc<std::sync::Mutex<Vec<(String, String, String)>>>) {
+    let held = std::sync::Mutex::new(None::<String>);
+    order_book(move |method, body| {
+        let mut held = held.lock().unwrap();
+        match method {
+            "PUT" => {
+                let document = serde_json::from_str::<Value>(body).unwrap()["fullAppData"].as_str().unwrap().to_string();
+                let hash = json!(alloy::primitives::keccak256(document.as_bytes()).to_string()).to_string();
+                let status = if held.as_deref() == Some(&document) { 200 } else { 201 };
+                *held = Some(document);
+                (status, hash)
+            }
+            _ => match &*held {
+                Some(document) => (200, json!({"fullAppData": document}).to_string()),
+                None => (404, json!({"errorType": "NotFound", "description": "no such document"}).to_string()),
+            },
+        }
+    })
+}
+
+/// `order app-data --register`: the document is handed to the order book
+/// under its hash and read back, and both of the order book's answers are
+/// held to ours. Taken when the order book has it new or had it already;
+/// refused, with the order book's words quoted and escaped, when it does not
+/// take the document, names another hash for it or none, sends the client
+/// elsewhere, does not return the document afterwards, or returns another.
+#[test]
+fn order_app_data_registers_a_document_with_an_order_book_and_reads_it_back() {
+    let twos = "0x2222222222222222222222222222222222222222";
+    let register = |book: &str| order_app_data(&["--app-code", "agent-keys", "--partner-fee-bps", "50", "--partner-fee-recipient", twos, "--register", book, "--timeout", "5"]);
+    let path = format!("/sepolia/api/v1/app_data/{APP_DATA_WITH_FEE_HASH}");
+
+    // new, then already there: the document under its hash, then the same path read
+    let (book, taken) = order_book_that_keeps();
+    let (ok, stdout, said) = register(&book);
+    assert!(ok && said.contains(&format!("registered:     taken at {book}, and read back: the same bytes")), "{said}");
+    assert_eq!(serde_json::from_str::<Value>(stdout.trim()).unwrap(), json!({"appData": APP_DATA_WITH_FEE_HASH, "appDataDocument": APP_DATA_WITH_FEE}));
+    let (ok, _, said) = register(&format!("{book}/"));
+    assert!(ok && said.contains("registered:     already there at"), "{said}");
+    let taken = taken.lock().unwrap().clone();
+    assert_eq!(taken.len(), 4, "{taken:?}");
+    for pair in taken.chunks(2) {
+        assert_eq!((pair[0].0.as_str(), pair[0].1.as_str()), ("PUT", path.as_str()));
+        assert_eq!(serde_json::from_str::<Value>(&pair[0].2).unwrap(), json!({"fullAppData": APP_DATA_WITH_FEE}));
+        assert_eq!((pair[1].0.as_str(), pair[1].1.as_str(), pair[1].2.as_str()), ("GET", path.as_str(), ""));
+    }
+
+    // each way an order book's answers can differ from ours: refused, nothing on standard output
+    let refused = |book: (String, Arc<std::sync::Mutex<Vec<(String, String, String)>>>), requests: usize, why: &str| -> String {
+        let (ok, stdout, said) = register(&book.0);
+        assert!(!ok && stdout.is_empty(), "expected a refusal that says {why:?}: {stdout}{said}");
+        assert!(said.contains(why) && !said.lines().any(|line| line.starts_with("registered:")), "{said}");
+        assert_eq!(book.1.lock().unwrap().len(), requests, "{said}");
+        said
+    };
+    let hash_json = json!(APP_DATA_WITH_FEE_HASH).to_string();
+    let returned = json!({"fullAppData": APP_DATA_WITH_FEE}).to_string();
+    // it does not take the document: its words in quotes, and what a terminal would act on escaped
+    let words = "AppDataInvalid: no \u{1b}[2J\nregistered:     taken at an order book".to_string();
+    let said = refused(order_book(move |_, _| (400, words.clone())), 1, "the order book did not take the document");
+    assert!(said.contains("answered 400, \"AppDataInvalid: no \\u{1b}[2J\\nregistered:     taken at an order book\""), "{said}");
+    assert!(!said.contains('\u{1b}'), "{said}");
+    refused(order_book(|_, _| (500, String::new())), 1, "answered 500");
+    // it names another document's hash, a hash in another form, or none
+    for answer in [json!(APP_DATA_PLAIN_HASH).to_string(), APP_DATA_WITH_FEE_HASH.to_string(), json!({"hash": APP_DATA_WITH_FEE_HASH}).to_string(), "ok".to_string(), String::new()] {
+        refused(order_book(move |_, _| (201, answer.clone())), 1, &format!("where the document's hash is {APP_DATA_WITH_FEE_HASH}: it is not registered there under this hash"));
+    }
+    // it sends the client elsewhere: not followed, and the other place is asked nothing
+    let other = order_book_that_keeps();
+    let there = format!("{}{}", other.0.trim_end_matches("/sepolia"), path);
+    refused(order_book(move |_, _| (307, there.clone())), 1, "answered 307");
+    assert!(other.1.lock().unwrap().is_empty());
+    // it took the document and does not return it
+    let (hash, missing) = (hash_json.clone(), json!({"errorType": "NotFound", "description": "no such document"}).to_string());
+    refused(order_book(move |method, _| if method == "PUT" { (201, hash.clone()) } else { (404, missing.clone()) }), 2, "the order book took the document and does not return it");
+    let (hash, long) = (hash_json.clone(), json!({"fullAppData": format!("{APP_DATA_WITH_FEE}{}", " ".repeat(70_000))}).to_string());
+    refused(order_book(move |method, _| if method == "PUT" { (200, hash.clone()) } else { (200, long.clone()) }), 2, "does not return it");
+    // it returns another document for the hash: a fee to another address, the same with spacing, the document as an object, or none
+    for back in [
+        json!({"fullAppData": APP_DATA_WITH_FEE.replace(twos, "0x3333333333333333333333333333333333333333")}).to_string(),
+        json!({"fullAppData": APP_DATA_WITH_FEE.replace(":", ": ")}).to_string(),
+        json!({"fullAppData": format!("{APP_DATA_WITH_FEE}\n")}).to_string(),
+        format!("{{\"fullAppData\":{APP_DATA_WITH_FEE}}}"),
+        json!({"appData": APP_DATA_WITH_FEE}).to_string(),
+        "{}".to_string(),
+        String::new(),
+    ] {
+        let hash = hash_json.clone();
+        refused(
+            order_book(move |method, _| if method == "PUT" { (201, hash.clone()) } else { (200, back.clone()) }),
+            2,
+            &format!("the order book returns another document for {APP_DATA_WITH_FEE_HASH} than the one handed to it"),
+        );
+    }
+    // and an honest one after all of those is taken: what refused them was their answers
+    let (hash, back) = (hash_json.clone(), returned.clone());
+    let honest = order_book(move |method, _| if method == "PUT" { (201, hash.clone()) } else { (200, back.clone()) });
+    assert!(register(&honest.0).0);
+
+    // nobody at the address
+    let gone = {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        format!("http://{}/sepolia", listener.local_addr().unwrap())
+    };
+    let (ok, stdout, said) = register(&gone);
+    assert!(!ok && stdout.is_empty() && said.contains("handing the document to the order book at"), "{said}");
+}
+
+mod cow_app_data_670 {
+    alloy::sol! {
+        function orderRegister(address decoder, bytes config, bytes order) external;
+        function execute(bytes32 mode, bytes executionCalldata) external payable;
+    }
+}
+
+/// The document behind a CoW Swap venue's `appData`, from the config to the
+/// owner's phone and to the printed order, on `examples/mandates/sell-one-pair.json`
+/// with a partner fee's document pinned.
+///
+/// The owner key is on a simulated phone that runs the phone's own review.
+/// Its build is given the venue of this test as a build of the apps knows
+/// the venues of its chains (the build of this test knows none on a local
+/// chain, and its print before the QR says so). With the document in the
+/// config the phone receives it beside the request, shows the application
+/// and the partner fee with its recipient, warns of the fee and signs; the
+/// order the agent then places is printed with the document and its hash,
+/// carries the hash on chain, and is settled by the venue's stand-in. An
+/// order with no appData or another's is refused by the policy. With the
+/// hash alone in the config the phone is sent no document and says that what
+/// the hash stands for was not shown, and the printed order carries the hash
+/// alone. A document put in the place of the config's own in the request the
+/// phone received is not shown. A config whose document is not the one of
+/// its hash is refused by every command, and nothing is sent.
+#[test]
+fn a_cow_venues_document_reaches_the_owner_and_the_printed_order() {
+    use cow_app_data_670::*;
+    use owner_core::review::{open_request_recorded, EnrolledAccount, Token, Venue, VenueKind, Verdict};
+    const DAY: u64 = 86_400;
+    const PERMISSION: &str = "0x73656c6c";
+    const FEE_SAID: &str = "0.5% of each order's volume, to 0x2222222222222222222222222222222222222222";
+    let chain = chain_or_skip!("cow-app-data");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let policy = chain.addr("agentPolicy");
+    let fixture: Value = serde_json::from_str(
+        &std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/trading-code.json")).unwrap(),
+    )
+    .unwrap();
+    let deploy = |name: &str, args: Vec<u8>| {
+        let mut code = hex::decode(fixture[name].as_str().unwrap().trim_start_matches("0x")).unwrap();
+        code.extend(args);
+        chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string()
+    };
+    let (usd, weth) = (deploy("mockTokenInitCode", vec![]), deploy("mockTokenInitCode", vec![]));
+    let settlement = deploy("settlementInitCode", vec![]);
+    let decoder = deploy("cowSwapDecoderInitCode", settlement.parse::<Address>().unwrap().abi_encode());
+    let dep_path = chain.dir.join("deployments.json");
+    let mut dep: Value = serde_json::from_str(&std::fs::read_to_string(&dep_path).unwrap()).unwrap();
+    dep["cowSwapDecoder"] = json!(decoder);
+    std::fs::write(&dep_path, dep.to_string()).unwrap();
+
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, far_future(&chain))));
+    let acct: Address = account.parse().unwrap();
+    chain.send_from(FACILITATOR, Some(&usd), mintCall { to: acct, amount: U256::from(10_000_000_000u64) }.abi_encode());
+    chain.send_from(FACILITATOR, Some(&weth), mintCall { to: settlement.parse().unwrap(), amount: U256::from(10u64).pow(U256::from(18)) }.abi_encode());
+
+    chain.to_period_start(DAY);
+    let until = chain.now() + 30 * DAY;
+    let mut with = starter_common(&chain, &owner, &agent, &account, until);
+    with.extend([
+        ("<AGENT_POLICY>", json!(policy)),
+        ("<GAS_BUDGET_PER_DAY>", json!("1000000000000000000")),
+        ("<SELL_TOKEN>", json!(usd)),
+        ("<BUY_TOKEN>", json!(weth)),
+        ("<COWSWAP_DECODER>", json!(decoder)),
+        ("<CAP_PER_ORDER>", json!("200000000")),
+        ("<BUDGET_PER_DAY>", json!("300000000")),
+        ("<LEAST_BOUGHT>", json!("200000000000000")),
+        ("<FOR_EACH_SOLD>", json!("1000000")),
+    ]);
+    let starter_cfg = starter(&chain, "sell-one-pair.json", &with);
+    // the starter's file with the owner key on a phone, the venue's `appData`, and its document where there is one
+    let config = |name: &str, app_data: &str, document: Option<&str>| -> String {
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&starter_cfg).unwrap()).unwrap();
+        v["owner"] = phone_spec("sim-phone", &owner);
+        v["policy"]["venues"][0]["appData"] = json!(app_data);
+        if let Some(document) = document {
+            v["policy"]["venues"][0]["appDataDocument"] = json!(document);
+        }
+        let path = chain.dir.join(name);
+        std::fs::write(&path, serde_json::to_string_pretty(&v).unwrap()).unwrap();
+        path.to_str().unwrap().to_string()
+    };
+
+    // the phone's build: this build's facts for the local chain, and the venue as a build knows one of its chain's
+    let decoder_code = chain.rpc("eth_getCode", json!([decoder, "latest"]));
+    let decoder_hash = alloy::primitives::keccak256(hex::decode(decoder_code.as_str().unwrap().trim_start_matches("0x")).unwrap());
+    let (usd_a, weth_a, settlement_a, decoder_a): (Address, Address, Address, Address) =
+        (usd.parse().unwrap(), weth.parse().unwrap(), settlement.parse().unwrap(), decoder.parse().unwrap());
+    let mut facts = owner_core::facts::for_chain(31337);
+    facts.venues.insert(decoder_a, Venue { name: "CoW Swap".into(), kind: VenueKind::CowSwap, code_hash: decoder_hash, place: settlement_a, spender: settlement_a });
+    facts.tokens.insert(usd_a, Token { symbol: "USDC".into(), decimals: 6, domain: B256::ZERO });
+    facts.tokens.insert(weth_a, Token { symbol: "WETH".into(), decimals: 18, domain: B256::ZERO });
+    for (address, name) in [(usd_a, "USDC"), (weth_a, "WETH"), (settlement_a, "CoW Swap settlement"), (decoder_a, "CoW Swap decoder")] {
+        facts.names.insert(address, name.to_string());
+    }
+    let store: Arc<std::sync::Mutex<PhoneStore>> = Arc::new(std::sync::Mutex::new(PhoneStore { facts: Some(facts.clone()), ..Default::default() }));
+    let qr_file = chain.dir.join("phone.qr");
+    let session = ["--listen", "127.0.0.1:0", "--phone-qr-file", qr_file.to_str().unwrap(), "--phone-timeout", "60"];
+    // one rotation signed on the phone: what the command said, what the phone showed, and the request it received
+    let rotate = |cfg: &str, old: &str| -> (String, String, Vec<u8>) {
+        let _ = std::fs::remove_file(&qr_file);
+        let sim = phone_simulator_keeping(qr_file.clone(), key(1), "sign", Duration::ZERO, store.clone());
+        let said = chain.ok(&[&["permission", "rotate", "--agent", cfg, "--old-id", old], &session[..]].concat());
+        assert!(sim.join().unwrap(), "{said}");
+        let kept = store.lock().unwrap();
+        (said, kept.shown.clone(), kept.request.clone())
+    };
+    let row = |shown: &str, label: &str| -> Vec<String> { shown.lines().map(str::trim).filter(|l| l.trim_start_matches("! ").starts_with(&format!("{label}: "))).map(str::to_string).collect() };
+
+    // ---- the document in the config
+    let with_document = config("with-document.json", APP_DATA_WITH_FEE_HASH, Some(APP_DATA_WITH_FEE));
+    let (said, shown, request) = rotate(&with_document, "0x74657331");
+    // the print before the QR is this build's, which knows no venue on a local chain: it says so and what the phone will do with it
+    assert!(said.contains("what the phone will show (owner-core") && said.contains("is not one this build knows"), "{said}");
+    // the phone received the document beside the request, the config's bytes
+    let sent: Value = serde_json::from_slice(&request).unwrap();
+    assert_eq!(sent["laptop"]["appData"], json!([APP_DATA_WITH_FEE]), "{sent}");
+    // and showed what it says, having found it by the hash the mandate's venue pins
+    assert_eq!(row(&shown, "Order data"), [format!("Order data: appData {APP_DATA_WITH_FEE_HASH}, the hash of the document that came with this request and says what follows")], "{shown}");
+    assert_eq!(row(&shown, "Application"), ["Application: agent-keys"], "{shown}");
+    assert_eq!(row(&shown, "Partner fee"), [format!("! Partner fee: {FEE_SAID}")], "{shown}");
+    assert_eq!(row(&shown, "Calls around an order"), ["Calls around an order: none"], "{shown}");
+    assert!(shown.contains("Trading on: CoW Swap (decoder") && shown.contains("verified in this build"), "{shown}");
+    let me = || EnrolledAccount::new(31337, chain.addr("entryPoint").parse().unwrap(), acct);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let review_of = |request: &[u8]| open_request_recorded(request, &owner_core::request::commitment(request), now, &[me()], &facts, &[]);
+    let warned = |request: &[u8]| match review_of(request).verdict {
+        Verdict::SignWithWarnings(w) => w,
+        other => panic!("{other:?}"),
+    };
+    assert!(warned(&request).contains(&format!("the orders at CoW Swap pay a partner fee: {FEE_SAID}")), "{:?}", warned(&request));
+    // the chain holds the mandate of the config, the hash pinned in its venue's config
+    let checked = chain.ok(&["permission", "show", "--agent", &with_document, "--check"]);
+    assert!(!checked.contains("DIFF") && !checked.contains("NOT INSTALLED"), "{checked}");
+    // and the command line says of the venue what its document says, for an owner who reads the mandate here
+    let order_data = |said: &str| -> Vec<String> { said.lines().map(str::trim).filter(|l| l.starts_with("order data")).map(str::to_string).collect() };
+    assert_eq!(
+        order_data(&checked),
+        [format!("order data      appData {APP_DATA_WITH_FEE_HASH}: application agent-keys; partner fee: {FEE_SAID}; calls around an order: none")],
+        "{checked}"
+    );
+
+    // another document in the place of the config's own, in the request as the phone received it: not shown
+    let forged_document = APP_DATA_WITH_FEE.replace("\"volumeBps\":50", "\"volumeBps\":9999").replace("0x2222222222222222222222222222222222222222", "0x3333333333333333333333333333333333333333");
+    assert!(owner_core::app_data::read(&forged_document).is_ok(), "a document the phone would read, were it the one pinned");
+    let mut forged = sent.clone();
+    forged["laptop"]["appData"] = json!([forged_document]);
+    let forged = serde_json::to_vec(&forged).unwrap();
+    let text = review_of(&forged).text();
+    assert_eq!(row(&text, "Order data"), [format!("! Order data: appData {APP_DATA_WITH_FEE_HASH}: the document it is the hash of was not shown to this phone")], "{text}");
+    assert!(!text.contains("99.99%") && !text.contains("0x3333333333333333333333333333333333333333") && row(&text, "Partner fee").is_empty(), "{text}");
+    assert_eq!(warned(&forged).iter().filter(|w| w.contains("appData")).collect::<Vec<_>>(), ["the orders at CoW Swap carry appData whose document was not shown"]);
+    // both beside each other: the one that hashes to the pinned value is shown, the other is not
+    let mut both = sent.clone();
+    both["laptop"]["appData"] = json!([forged_document, APP_DATA_WITH_FEE]);
+    let text = review_of(&serde_json::to_vec(&both).unwrap()).text();
+    assert_eq!(row(&text, "Partner fee"), [format!("! Partner fee: {FEE_SAID}")], "{text}");
+
+    // ---- an order under it: printed with the document, signed and registered with the hash
+    let sell = |cfg: &str, amount: &str, least: &str| -> Value {
+        let out = chain.cli(&["order", "sell", "--agent", cfg, "--sell", &usd, "--buy", &weth, "--sell-amount", amount, "--buy-amount", least]);
+        let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout).to_string(), String::from_utf8_lossy(&out.stderr).to_string());
+        assert!(out.status.success(), "{stderr}\n{stdout}");
+        serde_json::from_str(stdout.lines().find(|l| l.starts_with('{')).unwrap_or_else(|| panic!("no order in: {stdout}"))).unwrap()
+    };
+    let o = sell(&with_document, "200000000", "40000000000000000");
+    assert_eq!((&o["appData"], &o["appDataHash"]), (&json!(APP_DATA_WITH_FEE), &json!(APP_DATA_WITH_FEE_HASH)), "{o}");
+    let field = |k: &str| o[k].as_str().unwrap().to_string();
+    let order = trading_abi::CowOrder {
+        sellToken: usd_a,
+        buyToken: weth_a,
+        receiver: Address::ZERO,
+        sellAmount: field("sellAmount").parse().unwrap(),
+        buyAmount: field("buyAmount").parse().unwrap(),
+        validTo: u32::try_from(o["validTo"].as_u64().unwrap()).unwrap(),
+        appData: field("appDataHash").parse().unwrap(),
+        feeAmount: U256::ZERO,
+        kind: alloy::primitives::keccak256("sell"),
+        partiallyFillable: false,
+        sellTokenBalance: alloy::primitives::keccak256("erc20"),
+        buyTokenBalance: alloy::primitives::keccak256("erc20"),
+    };
+    assert_eq!(order.appData, alloy::primitives::keccak256(APP_DATA_WITH_FEE.as_bytes()), "the hash of the printed document");
+    // the order registered on chain is that one, its appData the hash
+    let tx = &chain.rpc("eth_getBlockByNumber", json!(["latest", true]))["transactions"][0];
+    let sent_ops = handleOpsCall::abi_decode(&hex::decode(tx["input"].as_str().unwrap().trim_start_matches("0x")).unwrap()).unwrap();
+    let executed = executeCall::abi_decode(&sent_ops.ops[0].callData).unwrap();
+    let registration = orderRegisterCall::abi_decode(&executed.executionCalldata[52..]).unwrap();
+    assert_eq!(registration.order.as_ref(), order.abi_encode().as_slice(), "the order the CLI printed is the one it registered");
+    // and the venue settles it on the account's word for that order
+    let balance = |token: &str, who: Address| U256::from_be_slice(&chain.call(token, balanceOfCall { account: who }.abi_encode()));
+    let settle = trading_abi::settleCall { o: order.clone(), owner: acct, signature: field("signature").parse().unwrap() };
+    chain.send_from(FACILITATOR, Some(&settlement), settle.abi_encode());
+    assert_eq!(balance(&usd, acct), U256::from(10_000_000_000u64 - 200_000_000));
+    assert_eq!(balance(&weth, acct), U256::from(40_000_000_000_000_000u64));
+    assert_eq!(starter_spent(&chain, &account, PERMISSION, &usd), 200_000_000);
+    // an order without appData, or with another document's, is not this mandate's: refused by the policy
+    let register = |app_data: B256| {
+        let mut other = order.clone();
+        other.sellAmount = U256::from(50_000_000u64);
+        other.buyAmount = U256::from(10_000_000_000_000_000u64);
+        other.appData = app_data;
+        let call = orderRegisterCall { decoder: registration.decoder, config: registration.config.clone(), order: other.abi_encode().into() };
+        Bytes::from(call.abi_encode()).to_string()
+    };
+    refused_by_the_policy(&chain, &["op", "send", "--agent", &with_document, "--target", &policy, "--data", &register(B256::ZERO)]);
+    refused_by_the_policy(&chain, &["op", "send", "--agent", &with_document, "--target", &policy, "--data", &register(APP_DATA_PLAIN_HASH.parse().unwrap())]);
+    chain.ok(&["op", "send", "--agent", &with_document, "--target", &policy, "--data", &register(order.appData)]);
+    assert_eq!(starter_spent(&chain, &account, PERMISSION, &usd), 250_000_000);
+
+    // ---- the hash alone in the config: the same mandate, and nothing said of what the hash stands for
+    let hash_alone = config("hash-alone.json", APP_DATA_WITH_FEE_HASH, None);
+    let checked = chain.ok(&["permission", "show", "--agent", &hash_alone, "--check"]);
+    assert!(!checked.contains("DIFF") && !checked.contains("NOT INSTALLED"), "the document changes nothing of the mandate: {checked}");
+    assert_eq!(
+        order_data(&checked),
+        [format!("order data      appData {APP_DATA_WITH_FEE_HASH}: the config has no `appDataDocument` for it, so what the orders commit to is not shown, here or to the owner's phone")],
+        "{checked}"
+    );
+    let (_, shown, request) = rotate(&hash_alone, PERMISSION);
+    let sent: Value = serde_json::from_slice(&request).unwrap();
+    assert!(sent["laptop"].get("appData").is_none(), "{sent}");
+    assert_eq!(row(&shown, "Order data"), [format!("! Order data: appData {APP_DATA_WITH_FEE_HASH}: the document it is the hash of was not shown to this phone")], "{shown}");
+    assert!(row(&shown, "Partner fee").is_empty() && row(&shown, "Application").is_empty(), "{shown}");
+    assert_eq!(warned(&request).iter().filter(|w| w.contains("appData")).collect::<Vec<_>>(), ["the orders at CoW Swap carry appData whose document was not shown"]);
+    let o = sell(&hash_alone, "1000000", "200000000000000");
+    assert_eq!(o["appData"], json!(APP_DATA_WITH_FEE_HASH), "{o}");
+    assert!(o.get("appDataHash").is_none(), "{o}");
+
+    // ---- a document that would not fit the request the owner app reads: refused here, before a review or a QR code
+    let long = format!(r#"{{"note":"{}"}}"#, "n".repeat(70_000));
+    let too_long = config("too-long.json", &alloy::primitives::keccak256(long.as_bytes()).to_string(), Some(&long));
+    let _ = std::fs::remove_file(&qr_file);
+    let brief = ["--listen", "127.0.0.1:0", "--phone-qr-file", qr_file.to_str().unwrap(), "--phone-timeout", "5"];
+    // the venue's terms change with the `appData`, so the rotation is told the config the mandate was installed from
+    let refused = chain.fails(&[&["permission", "rotate", "--agent", &too_long, "--old-id", PERMISSION, "--old-config", &hash_alone], &brief[..]].concat());
+    assert!(refused.contains("the request to the phone is") && refused.contains("the owner app reads at most 65536"), "{refused}");
+    assert!(refused.contains(&format!("which are {} bytes of this config", long.len())), "{refused}");
+    assert!(!refused.contains("what the phone will show") && !qr_file.exists(), "no review and no QR code for a request the phone would not read: {refused}");
+    // one that fits is served: the hash-alone config's rotation above went through with the same commands
+
+    // ---- a document that is not the one of the hash: refused by every command, and nothing is sent
+    let block = chain.rpc("eth_blockNumber", json!([]));
+    for (name, app_data, document) in [
+        ("other-document.json", APP_DATA_WITH_FEE_HASH, APP_DATA_PLAIN.to_string()),
+        ("other-hash.json", APP_DATA_PLAIN_HASH, APP_DATA_WITH_FEE.to_string()),
+        ("no-hash.json", "0x0000000000000000000000000000000000000000000000000000000000000000", APP_DATA_WITH_FEE.to_string()),
+        ("line-end.json", APP_DATA_WITH_FEE_HASH, format!("{APP_DATA_WITH_FEE}\n")),
+    ] {
+        let other = config(name, app_data, Some(&document));
+        let _ = std::fs::remove_file(&qr_file);
+        for command in [
+            vec!["permission", "show", "--agent", &other],
+            vec!["permission", "rotate", "--agent", &other, "--old-id", PERMISSION, "--listen", "127.0.0.1:0", "--phone-qr-file", qr_file.to_str().unwrap(), "--phone-timeout", "5"],
+            vec!["order", "sell", "--agent", &other, "--sell", &usd, "--buy", &weth, "--sell-amount", "1000000", "--buy-amount", "200000000000000"],
+        ] {
+            let why = chain.fails(&command);
+            assert!(why.contains("`appDataDocument` hashes to 0x") && why.contains(&format!("and its `appData` is {app_data}")), "{name} {command:?}: {why}");
+        }
+        assert!(!qr_file.exists(), "{name}: no session was opened");
+    }
+    assert_eq!(chain.rpc("eth_blockNumber", json!([])), block, "nothing was sent");
+}
+
+/// `permission read` (#671) as someone with the account's address and nothing
+/// else runs it: the RPC on the command line, in an empty folder, with no
+/// config, no key and no env file. Its exit code, standard output and
+/// standard error.
+fn permission_read(chain: &Chain, rpc: &str, account: &str, id: &str, more: &[&str]) -> (Option<i32>, String, String) {
+    permission_read_of(chain, rpc, &[&["--account", account, "--permission", id][..], more].concat())
+}
+
+/// `permission read` with the arguments given: by an account and an id, or by an agent's id (#695).
+fn permission_read_of(chain: &Chain, rpc: &str, args: &[&str]) -> (Option<i32>, String, String) {
+    let empty = chain.dir.join("reader");
+    std::fs::create_dir_all(&empty).unwrap();
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_agent-signer"));
+    for var in ["BASE_SEPOLIA_RPC_URL", "RPC_URL", "BUNDLER_URL", "GAS_WALLET_KEYFILE", "GAS_TOKEN_PAYMASTER", "RPC_TIMEOUT_SECS"] {
+        cmd.env_remove(var);
+    }
+    let out = cmd.current_dir(&empty).args(["permission", "read", "--rpc", rpc]).args(args).output().unwrap();
+    (out.status.code(), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
+}
+
+/// The kinds of a `permission read --json`'s `notEstablished`, in order (#693).
+fn kinds(found: &Value) -> Vec<&str> {
+    found["notEstablished"].as_array().unwrap().iter().map(|item| item["kind"].as_str().unwrap()).collect()
+}
+
+/// A JSON value with every letter in lower case: addresses compare whatever their checksum case.
+fn lower(v: &Value) -> Value {
+    serde_json::from_str(&v.to_string().to_lowercase()).unwrap()
+}
+
+/// The config `from` with its `policy` replaced by `policy`, written as `name`.
+fn with_policy(chain: &Chain, from: &str, name: &str, policy: &Value) -> String {
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(from).unwrap()).unwrap();
+    v["policy"] = policy.clone();
+    let path = chain.dir.join(name);
+    std::fs::write(&path, v.to_string()).unwrap();
+    path.to_str().unwrap().to_string()
+}
+
+/// #671: a mandate is read from the chain by the account's address and the
+/// permission's id alone. The permission an account was created with, and
+/// one the owner added, with a token and its payee: every line is the
+/// install's, read back, and the account, the policy and the signer are named
+/// by their place in the build's deployments. The mandate read, put into a
+/// config in place of its `policy`, is the config's own. Then what is no
+/// mandate to read: a permission not installed, an address without code, an
+/// address that is no Kernel account (other code; the account's proxy with
+/// another implementation behind it; a key's address under EIP-7702), an
+/// install made otherwise than by an operation, a permission of a signer
+/// alone and one whose policy Kernel passes over. And a policy at an address
+/// no deployments file of the build names: its entries are listed as that
+/// code answers, it is named unknown, and the exit code is 2.
+#[test]
+fn a_mandate_is_read_from_the_chain_with_no_config_and_goes_back_into_one() {
+    use owner_core::kernel;
+    let chain = chain_or_skip!("read");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    let read = |id: &str, more: &[&str]| permission_read(&chain, &chain.url, &account, id, more);
+    let lc = |name: &str| chain.addr(name).to_lowercase();
+    const WHOLE: &str = "Every entry above is in the permission's last install, the chain confirms it now, and the account, the policy and the \
+                         signer are code of this build's deployments.";
+
+    // ---- the permission the account was created with: installed by the account's first operation
+    let (code, text, err) = read("0x74657331", &[]);
+    assert_eq!(code, Some(0), "{text}{err}");
+    let said = text.to_lowercase();
+    for line in [
+        format!("account:        {} on chain 31337\n", account.to_lowercase()),
+        format!(
+            "  ok code            kernel's account proxy (code hash 0xaaa52c8cc8a0e3fd27ce756cc6b4e70c51423e9b597b11f32d3e49f8b1fc890d), running {}: \
+             `kernel` in this build's deployments\n",
+            lc("kernel")
+        ),
+        "permission:     0x74657331\n".to_string(),
+        format!("  ok allow           {} {INCREMENT}\n", lc("demoCounter")),
+        "  ok validafter      0 (no bound)\n".to_string(),
+        format!("  ok validuntil      {until} ("),
+        "  ok maxvalueperop   1000 wei of the native token in one operation\n".to_string(),
+        "  ok budget          1000000000000000000 wei over the mandate's life: native value, and the gas of the operations the account pays for itself\n"
+            .to_string(),
+        "  ok maxfeepergas    100000000000 wei\n".to_string(),
+        "      installation    0 of this id on this policy\n".to_string(),
+        "      guardian        none\n".to_string(),
+        "which puts the install in block".to_string(),
+    ] {
+        assert!(said.contains(&line), "{line}{text}");
+    }
+    // each module by its address, the hash of the code there now, and its key in the build's deployments
+    for (label, name, key) in [("signer", "p256Signer", "p256signer"), ("policy", "agentPolicy", "agentpolicy")] {
+        let code = hex::decode(chain.rpc("eth_getCode", json!([chain.addr(name), "latest"])).as_str().unwrap().trim_start_matches("0x")).unwrap();
+        let line = format!("  ok {label:<16}{} code hash {}: `{key}` in this build's deployments for chain 31337\n", lc(name), alloy::primitives::keccak256(code));
+        assert!(said.contains(&line), "{line}{text}");
+    }
+    // the agent's key whole, as the signer holds it and as the install gave it
+    assert!(said.contains("  ok agent key       ") && said.contains(&agent.x[2..]) && said.contains(&agent.y[2..]), "{text}");
+    assert!(text.contains(WHOLE) && !text.contains(" NOT ") && !text.contains("NOT ESTABLISHED") && err.is_empty(), "{text}{err}");
+    assert_eq!(text.lines().filter(|l| l.starts_with("  ok ")).count(), 10, "code, signer, policy, key, four numbers, allow, maxFeePerGas:\n{text}");
+    assert!(text.contains("The account's owner can change or end it at any time"), "{text}");
+
+    // ---- a permission the owner added: a token with its limits and the one address it may go to
+    let listed = chain.config(
+        "listed.json",
+        &Cfg {
+            owner: &owner, agent: &agent, permission: "0x6c697374", allow: vec![(counter.clone(), "0xa9059cbb")],
+            account: Some(account.clone()), recovery: None, valid_after: 5, valid_until: until,
+            tokens: json!([{"token": counter, "maxPerOp": "1", "budget": "2", "payees": ["0x00000000000000000000000000000000000000d1"]}]),
+        },
+    );
+    chain.ok(&["permission", "add", "--agent", &listed]);
+    let (code, text, err) = read("0x6c697374", &[]);
+    assert_eq!(code, Some(0), "{text}{err}");
+    let said = text.to_lowercase();
+    for line in [
+        format!("  ok allow           {} 0xa9059cbb\n", lc("demoCounter")),
+        format!("  ok token           {} 1 per operation, 2 budget, x402 off\n", lc("demoCounter")),
+        format!("  ok payee           {} -> 0x00000000000000000000000000000000000000d1\n", lc("demoCounter")),
+        "  ok validafter      5 (1970-01-01 00:00 utc)\n".to_string(),
+    ] {
+        assert!(said.contains(&line), "{line}{text}");
+    }
+    assert!(text.contains(WHOLE) && !text.contains(" NOT ") && !text.contains("OPEN"), "{text}");
+
+    // ---- the same as JSON: the mandate under `policy` in a config's own form
+    let (code, out, err) = read("0x6c697374", &["--json"]);
+    assert_eq!(code, Some(0), "{out}{err}");
+    let found: Value = serde_json::from_str(&out).unwrap_or_else(|e| panic!("{e}: {out}"));
+    let config: Value = serde_json::from_str(&std::fs::read_to_string(&listed).unwrap()).unwrap();
+    assert_eq!(lower(&found["policy"]), lower(&config["policy"]), "the mandate read is the one the config states");
+    assert_eq!(found["notEstablished"], json!([]));
+    assert_eq!((found["chainId"].as_u64(), found["permissionId"].as_str()), (Some(31337), Some("0x6c697374")));
+    assert_eq!(lower(&found["account"]), json!(account.to_lowercase()));
+    assert_eq!(lower(&found["agentPublicKey"]), json!({"x": agent.x, "y": agent.y}));
+    for (module, name, key) in [("policy", "agentPolicy", "agentPolicy"), ("signer", "p256Signer", "p256Signer")] {
+        assert_eq!(lower(&found["modules"][module]["address"]), json!(lc(name)));
+        assert_eq!(found["modules"][module]["recordedAs"], json!(key));
+        assert_eq!(found["modules"][module]["codeHash"].as_str().map(str::len), Some(66));
+    }
+    assert_eq!(lower(&found["modules"]["account"]), json!({"implementation": lc("kernel"), "recordedas": "kernel"}));
+    assert!(found["install"]["transaction"].as_str().is_some_and(|t| t.len() == 66) && found["install"]["block"].as_u64().is_some(), "{out}");
+    assert_eq!((&found["guardian"], &found["paused"]), (&Value::Null, &json!([])));
+    // ... and back into a config: the chain is as that config says, with no entry beyond it
+    let fed = with_policy(&chain, &listed, "fed.json", &found["policy"]);
+    let shown = chain.ok(&["permission", "show", "--agent", &fed, "--installed", "--check"]);
+    assert!(!shown.contains("DIFF") && shown.contains("  ok payee"), "{shown}");
+    assert_eq!(shown, chain.ok(&["permission", "show", "--agent", &listed, "--installed", "--check"]), "the config read back shows as the owner's");
+
+    // ---- the policy's logs in place of the chain's earlier state, and through a node that
+    // answers for ten blocks of logs a request: the same lines; an install before the blocks read
+    // is an error that says how to read further back
+    let entries = |text: &str| text.lines().filter(|l| l.starts_with("  ok ")).map(str::to_string).collect::<Vec<_>>();
+    let (code, logged, err) = read("0x6c697374", &["--from-block", "0"]);
+    assert_eq!(code, Some(0), "{logged}{err}");
+    assert!(logged.contains("rests on the RPC: its logs for the blocks 0..") && entries(&logged) == entries(&text), "{logged}");
+    chain.rpc("anvil_mine", json!(["0x100"]));
+    let ranges = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let limited = |most: u64| {
+        let asked = ranges.clone();
+        node_with(&chain, move |request| {
+            if request["method"] != "eth_getLogs" {
+                return None;
+            }
+            let number = |v: &Value| v.as_str().and_then(|s| u64::from_str_radix(s.trim_start_matches("0x"), 16).ok());
+            let (Some(from), Some(to)) = (number(&request["params"][0]["fromBlock"]), number(&request["params"][0]["toBlock"])) else { return None };
+            if to - from + 1 > most {
+                return Some(json!({"error": {"code": -32602, "message": format!("query exceeds max block range {most}")}}));
+            }
+            asked.fetch_add(1, Ordering::SeqCst);
+            None
+        })
+    };
+    let (code, through, err) = permission_read(&chain, &limited(64), &account, "0x6c697374", &["--from-block", "0"]);
+    assert_eq!(code, Some(0), "{through}{err}");
+    assert_eq!(entries(&through), entries(&text), "the same lines through a node with a range limit");
+    assert!(ranges.load(Ordering::SeqCst) >= 5, "{} ranges for more than 256 blocks", ranges.load(Ordering::SeqCst));
+    // a node that answers for ten blocks of logs: without `--from-block` the install's one block
+    // is asked for, and read; a scan in ranges that narrow is not, and is an error with the node's own words
+    let (code, through, err) = permission_read(&chain, &limited(10), &account, "0x6c697374", &[]);
+    assert_eq!(code, Some(0), "{through}{err}");
+    assert_eq!(entries(&through), entries(&text));
+    let (code, out, err) = permission_read(&chain, &limited(10), &account, "0x6c697374", &["--from-block", "0"]);
+    assert_eq!(code, Some(1), "{out}{err}");
+    assert!(err.contains("query exceeds max block range 10") && !out.contains("installed:"), "{out}{err}");
+    let (code, out, err) = read("0x6c697374", &["--from-block", "4000000000"]);
+    assert_eq!(code, Some(1), "{out}{err}");
+    assert!(err.contains("no install of the permission 0x6c697374") && err.contains("--from-block") && !out.contains("installed:"), "{out}{err}");
+
+    // ---- rotated in place: the reader shows the install of now, the second of this id
+    // (a token paid to nobody has its approval on the allow-list and no transfer: the CLI installs no other)
+    let more = chain.config(
+        "more.json",
+        &Cfg {
+            owner: &owner, agent: &agent, permission: "0x6c697374", allow: vec![(counter.clone(), "0x095ea7b3")],
+            account: Some(account.clone()), recovery: None, valid_after: 5, valid_until: until,
+            tokens: json!([{"token": counter, "maxPerOp": "3", "budget": "4", "payees": "none"}]),
+        },
+    );
+    chain.ok(&["permission", "rotate", "--agent", &more, "--old-id", "0x6c697374"]);
+    let (code, text, err) = read("0x6c697374", &[]);
+    assert_eq!(code, Some(0), "{text}{err}");
+    let said = text.to_lowercase();
+    assert!(said.contains(&format!("  ok token           {} 3 per operation, 4 budget, x402 off\n", lc("demoCounter"))), "{text}");
+    assert!(said.contains("      installation    1 of this id on this policy\n") && !said.contains("ok payee") && !said.contains("1 per operation"), "{text}");
+    // no address may be paid: said, and "none" in the config's form
+    assert!(said.contains(&format!("      payees          {}: none, paid to nobody: the install lists no transfer of it and no x402 in it\n", lc("demoCounter"))), "{text}");
+    assert!(text.contains(WHOLE) && !text.contains("OPEN"), "{text}");
+    let (_, out, _) = read("0x6c697374", &["--json"]);
+    let found: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(found["policy"]["tokens"][0]["payees"], json!("none"));
+    assert_eq!(found["install"]["installation"], json!("1"));
+    let fed = with_policy(&chain, &more, "fed-more.json", &found["policy"]);
+    assert!(!chain.ok(&["permission", "show", "--agent", &fed, "--installed", "--check"]).contains("DIFF"));
+
+    // ---- a mandate installed open, as an instance from before #514 took it: a transfer of the
+    // token is on the allow-list and no list says to whom. That is the mandate, read whole (0):
+    // it is said in capitals, and is "anyone" in the config's form
+    let open = chain.config(
+        "open.json",
+        &Cfg {
+            owner: &owner, agent: &agent, permission: "0x6f70656e", allow: vec![(counter.clone(), "0xa9059cbb")],
+            account: Some(account.clone()), recovery: None, valid_after: 0, valid_until: until,
+            tokens: json!([{"token": counter, "maxPerOp": "1", "budget": "2", "payees": "anyone"}]),
+        },
+    );
+    install_as_written(&chain, &open);
+    let (code, text, err) = read("0x6f70656e", &[]);
+    assert_eq!(code, Some(0), "{text}{err}");
+    assert!(text.to_lowercase().contains(&format!(" open payees          {}: installed open, anyone the agent picks may be paid\n", lc("demoCounter"))), "{text}");
+    let (_, out, _) = read("0x6f70656e", &["--json"]);
+    assert_eq!(serde_json::from_str::<Value>(&out).unwrap()["policy"]["tokens"][0]["payees"], json!("anyone"), "{out}");
+
+    // ---- no mandate to read: each is an error (1) with its reason, and nothing is listed
+    let refused = |account: &str, id: &str, why: &str| {
+        let (code, out, err) = permission_read(&chain, &chain.url, account, id, &[]);
+        assert_eq!(code, Some(1), "{account} {id}: {out}{err}");
+        // (an address is compared whatever its checksum's case)
+        assert!(err.to_lowercase().contains(&why.to_lowercase()) && out.is_empty(), "{account} {id}, expected `{why}`: {out}{err}");
+    };
+    refused(&account, "0x6e6f6e65", "the permission 0x6e6f6e65 is not installed on the account");
+    refused("0x00000000000000000000000000000000000000e1", "0x74657331", "no code at 0x00000000000000000000000000000000000000E1 on chain 31337");
+    // other code: the counter, and Kernel's implementation itself, which is no account
+    refused(&counter, "0x74657331", "is not the proxy Kernel's factory creates an account as");
+    refused(&chain.addr("kernel"), "0x74657331", "is not the proxy Kernel's factory creates an account as");
+    // the account's own proxy code at another address, with other code behind it: it would answer
+    // for a permission as that code likes, and is asked nothing
+    let posing = "0x7000000000000000000000000000000000000671";
+    chain.rpc("anvil_setCode", json!([posing, chain.rpc("eth_getCode", json!([account, "latest"]))]));
+    refused(posing, "0x74657331", "runs the code at 0x0000000000000000000000000000000000000000, which is not the Kernel implementation");
+    const IMPLEMENTATION_SLOT: &str = "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc";
+    chain.rpc("anvil_setStorageAt", json!([posing, IMPLEMENTATION_SLOT, format!("0x{:0>64}", &counter[2..])]));
+    refused(posing, "0x74657331", &format!("runs the code at {}, which is not the Kernel implementation", counter.parse::<Address>().unwrap()));
+    // a key's own address that runs Kernel's code (EIP-7702): the key signs whatever a mandate says
+    let delegated = "0x7000000000000000000000000000000000007702";
+    chain.rpc("anvil_setCode", json!([delegated, format!("0xef0100{}", &chain.addr("kernel")[2..])]));
+    refused(delegated, "0x74657331", "(EIP-7702)");
+    // an RPC that does not answer is an error too, never a mandate with nothing in it
+    let (code, out, err) = permission_read(&chain, &format!("http://127.0.0.1:{}", free_port()), &account, "0x74657331", &[]);
+    assert_eq!(code, Some(1), "{out}{err}");
+    assert!(out.is_empty(), "{out}");
+
+    // ---- installed otherwise than this CLI installs: by the account's own call, in a
+    // transaction that is no operation. Its entries cannot be listed, which is an error; a
+    // signer alone and a policy Kernel passes over are read as what they are, with 2
+    let addr = |name: &str| -> Address { chain.addr(name).parse().unwrap() };
+    let agent_key =
+        hw_signer::PublicKey { x: hex::decode(&agent.x[2..]).unwrap().try_into().unwrap(), y: hex::decode(&agent.y[2..]).unwrap().try_into().unwrap() };
+    let params = kernel::PolicyParams {
+        targets: vec![addr("demoCounter")],
+        selectors: vec![INCREMENT.parse().unwrap()],
+        max_value_per_op: 1000,
+        budget: 1_000_000_000_000_000_000,
+        valid_until: until,
+        tokens: vec![],
+        valid_after: 0,
+        payees: vec![],
+    };
+    let gas = kernel::Gas { max_fee_per_gas: 100_000_000_000, paymasters: vec![] };
+    let data = kernel::permission_data_gassed(
+        addr("agentPolicy"), &params, &kernel::Trading::default(), &[], None, None, &kernel::Totals::default(), Some(&gas), addr("p256Signer"), &agent_key,
+    );
+    let entries = <Vec<Bytes> as SolValue>::abi_decode(&data).unwrap();
+    chain.rpc("anvil_impersonateAccount", json!([account]));
+    let install = |id: &str, entries: Vec<Bytes>| {
+        let perm = kernel::PermissionId::from_slice(&hex::decode(&id[2..]).unwrap());
+        let nonce = U256::from_be_slice(&chain.call(&account, alloy::primitives::keccak256("currentNonce()")[..4].to_vec())).to::<u32>();
+        chain.send_from(&account, Some(&account), kernel::install_permission_calldata(perm, entries.abi_encode().into(), nonce).to_vec());
+    };
+    install("0x77686f6c", entries.clone());
+    refused(&account, "0x77686f6c", "its entries cannot be read from it");
+    // the same entries by an owner's operation, as the CLI installs: read, each as it is
+    let by_owner = |id: &str, entries: Vec<Bytes>| {
+        let perm = kernel::PermissionId::from_slice(&hex::decode(&id[2..]).unwrap());
+        let nonce = U256::from_be_slice(&chain.call(&account, alloy::primitives::keccak256("currentNonce()")[..4].to_vec())).to::<u32>();
+        let call = format!("{account}:0:{}", kernel::install_permission_calldata(perm, entries.abi_encode().into(), nonce));
+        chain.ok(&["op", "batch", "--agent", &listed, "--root", "--call", &call]);
+    };
+    by_owner("0x6f776e72", entries.clone());
+    assert_eq!(read("0x6f776e72", &[]).0, Some(0));
+    // the signer's entry flagged: Kernel refuses the permission for user operations. Its terms
+    // are the install's and are listed; that the agent cannot act by them is said, with 2
+    let mut signer_entry = entries[1].to_vec();
+    signer_entry[1] = 0x01;
+    by_owner("0x70666c67", vec![entries[0].clone(), signer_entry.into()]);
+    let (code, text, err) = read("0x70666c67", &[]);
+    assert_eq!(code, Some(2), "{text}{err}");
+    assert!(text.contains(" NOT permission flag 0x0001") && text.contains("Kernel refuses the permission where the flag says so"), "{text}");
+    assert!(text.contains("  ok allow") && text.contains("NOT ESTABLISHED (1):") && !text.contains(WHOLE), "{text}");
+    let found: Value = serde_json::from_str(&read("0x70666c67", &["--json"]).1).unwrap();
+    assert_eq!(kinds(&found), ["flag"], "{found}");
+    assert!(found["notEstablished"][0]["what"].as_str().unwrap().starts_with("the permission's flag is 0x0001"), "the sentence the text gives: {found}");
+    // a signer module at an address no deployments file of the build names, with the signer's own
+    // code: named unknown, and its key is not asked for, since such a module answers as it likes.
+    // The policy is the build's and holds whoever signs to the terms, which are listed
+    let other_signer = "0x7000000000000000000000000000000000000516";
+    chain.rpc("anvil_setCode", json!([other_signer, chain.rpc("eth_getCode", json!([chain.addr("p256Signer"), "latest"]))]));
+    let mut moved = entries[1].to_vec();
+    moved[2..22].copy_from_slice(other_signer.parse::<Address>().unwrap().as_slice());
+    by_owner("0x7369676e", vec![entries[0].clone(), moved.into()]);
+    let (code, text, err) = read("0x7369676e", &[]);
+    assert_eq!(code, Some(2), "{text}{err}");
+    assert!(text.to_lowercase().contains(&format!(" not signer          {other_signer} code hash 0x")), "{text}");
+    assert!(text.contains(": UNKNOWN code, in no deployments file of this build for chain 31337\n") && text.contains("it is not this build's signer"), "{text}");
+    assert!(text.contains("      agent key       not read: the signer module is not this build's\n") && !text.to_lowercase().contains(&agent.x[2..]), "{text}");
+    assert!(text.contains("  ok allow") && text.contains("NOT ESTABLISHED (1):") && !text.contains(WHOLE), "{text}");
+    let (_, out, _) = read("0x7369676e", &["--json"]);
+    let found: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!((&found["agentPublicKey"], &found["modules"]["signer"]["recordedAs"]), (&Value::Null, &Value::Null), "{out}");
+    assert_eq!(kinds(&found), ["unknownCode"], "{out}");
+    for (id, flagged, line, why, kind) in [
+        ("0x6e6f706f", None, " NOT policy          NONE: the permission holds an agent key and no policy", "the permission has no policy", "noPolicy"),
+        ("0x736b6970", Some(0x01u8), " NOT policy flag     0x0001", "Kernel passes over the policy where the flag says so", "flag"),
+        ("0x736b7332", Some(0x02u8), " NOT policy flag     0x0002", "Kernel passes over the policy where the flag says so", "flag"),
+    ] {
+        let mut policy_entry = entries[0].to_vec();
+        policy_entry[1] = flagged.unwrap_or(0);
+        by_owner(id, flagged.map(|_| policy_entry.into()).into_iter().chain([entries[1].clone()]).collect());
+        let (code, text, err) = read(id, &[]);
+        assert_eq!(code, Some(2), "{id}: {text}{err}");
+        assert!(text.contains(line) && text.contains("NOT ESTABLISHED (1):") && text.contains(why), "{id}: {text}");
+        // nothing of the install's terms is shown as if the account held the key to it
+        assert!(text.contains("The permission's terms are not read") && !text.contains("ok allow") && !text.contains("installed:") && !text.contains(WHOLE), "{id}: {text}");
+        assert!(text.to_lowercase().contains(&agent.x[2..]) && err.contains("read:           1 thing(s) not established"), "{id}: {text}{err}");
+        let (code, out, _) = read(id, &["--json"]);
+        let found: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!((code, &found["policy"], kinds(&found)), (Some(2), &Value::Null, vec![kind]), "{out}");
+    }
+
+    // ---- a node that answers otherwise than the install says: an allowed call it denies, and a
+    // limit it gives one wei more. Each line is the install's, marked as what the chain does not
+    // confirm, and the reading is not whole (2)
+    let selector = |signature: &str| hex::encode(&alloy::primitives::keccak256(signature)[..4]);
+    let (is_allowed, configs) = (selector("isAllowed(address,bytes32,address,bytes4)"), selector("configs(address,bytes32)"));
+    let upstream = chain.url.clone();
+    let lying = node_with(&chain, move |request| {
+        let data = request["params"][0]["input"].as_str().or(request["params"][0]["data"].as_str()).unwrap_or_default().trim_start_matches("0x").to_string();
+        if request["method"] != "eth_call" {
+            return None;
+        }
+        if data.starts_with(&is_allowed) {
+            return Some(json!({"result": format!("0x{:064x}", 0)}));
+        }
+        if data.starts_with(&configs) {
+            // the chain's own answer, with its third word (maxValuePerOp) one more
+            let said: Value = serde_json::from_str(&http_post(&upstream, &request.to_string())).ok()?;
+            let words = said["result"].as_str()?.trim_start_matches("0x").to_string();
+            let max = U256::from_str_radix(words.get(128..192)?, 16).ok()? + U256::from(1);
+            return Some(json!({"result": format!("0x{}{max:064x}{}", &words[..128], &words[192..])}));
+        }
+        None
+    });
+    let (code, text, err) = permission_read(&chain, &lying, &account, "0x74657331", &[]);
+    assert_eq!(code, Some(2), "{text}{err}");
+    assert!(text.contains(" NOT maxValuePerOp   1000 wei") && text.contains("maxValuePerOp: the install says 1000 and the chain holds 1001 now"), "{text}");
+    assert!(text.contains(" NOT allow           ") && text.contains(": in the install, and the chain does not confirm it now"), "{text}");
+    assert!(text.contains("NOT ESTABLISHED (2):") && !text.contains(WHOLE), "{text}");
+    let found: Value = serde_json::from_str(&permission_read(&chain, &lying, &account, "0x74657331", &["--json"]).1).unwrap();
+    assert_eq!(kinds(&found), ["notConfirmed", "notConfirmed"], "a number and an entry: {found}");
+
+    // ---- a signer that holds another key than the install gave it. Code at an address does not
+    // change on a real chain; here it is replaced, by code that answers every call with the key (1, 2)
+    let signer = chain.addr("p256Signer");
+    let signer_code = chain.rpc("eth_getCode", json!([signer, "latest"]));
+    chain.rpc("anvil_setCode", json!([signer, "0x60015f52600260205260405ff3"]));
+    let (code, text, err) = read("0x74657331", &[]);
+    assert_eq!(code, Some(2), "{text}{err}");
+    assert!(text.contains(" NOT agent key       ") && text.contains("the signer holds another key now than the install gave it"), "{text}");
+    assert!(!text.to_lowercase().contains(&agent.x[2..]), "the key shown is the one the signer holds:\n{text}");
+    let found: Value = serde_json::from_str(&read("0x74657331", &["--json"]).1).unwrap();
+    assert_eq!(kinds(&found), ["notConfirmed"], "{found}");
+    chain.rpc("anvil_setCode", json!([signer, signer_code]));
+    assert_eq!(read("0x74657331", &[]).0, Some(0));
+
+    // ---- a policy at an address no deployments file of the build names: the owner's config and
+    // deployments file name it, the CLI installs on it, and the reader names it unknown
+    let elsewhere = "0x7000000000000000000000000000000000000008";
+    chain.rpc("anvil_setCode", json!([elsewhere, chain.rpc("eth_getCode", json!([chain.addr("agentPolicy"), "latest"]))]));
+    let mut dep: Value = serde_json::from_str(&std::fs::read_to_string(chain.dir.join("deployments.json")).unwrap()).unwrap();
+    dep["agentPolicyV1"] = dep["agentPolicy"].clone();
+    dep["agentPolicy"] = json!(elsewhere);
+    let other_dep = chain.dir.join("deployments-elsewhere.json");
+    std::fs::write(&other_dep, dep.to_string()).unwrap();
+    let on_other = chain.config(
+        "elsewhere.json",
+        &Cfg { permission: "0x6f746872", account: Some(account.clone()), ..base_cfg(&owner, &agent, &counter, until) },
+    );
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&on_other).unwrap()).unwrap();
+    v["deployments"] = json!(other_dep);
+    std::fs::write(&on_other, v.to_string()).unwrap();
+    chain.ok(&["permission", "add", "--agent", &on_other]);
+    let (code, text, err) = read("0x6f746872", &[]);
+    assert_eq!(code, Some(2), "{text}{err}");
+    let said = text.to_lowercase();
+    assert!(said.contains(&format!(" not policy          {elsewhere} code hash 0x")), "{text}");
+    assert!(said.contains(": unknown code, in no deployments file of this build for chain 31337\n"), "{text}");
+    assert!(text.contains("NOT ESTABLISHED (1):") && text.contains("is not known here: it is not the policy of this build's deployments"), "{text}");
+    // its entries are listed, as that code answers for them, and the closing line does not call them whole
+    assert!(said.contains(&format!("  ok allow           {} {INCREMENT}\n", lc("demoCounter"))) && !text.contains(WHOLE), "{text}");
+    assert!(err.contains("read:           1 thing(s) not established"), "{err}");
+    let (code, out, _) = read("0x6f746872", &["--json"]);
+    let found: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!((code, &found["modules"]["policy"]["recordedAs"], kinds(&found)), (Some(2), &Value::Null, vec!["unknownCode"]), "{out}");
+    // the policy of the build's deployments on the same account still reads whole
+    assert_eq!(read("0x74657331", &[]).0, Some(0));
+}
+
+/// #671, a trading mandate after a rotation: its period, its token that goes
+/// to nobody, the permission it continues, and its venue. A venue's terms are
+/// in the owner's config and on chain only as a hash, so the reader names the
+/// decoder, its pinned code hash and the hash of the terms, says that the
+/// terms are not on chain, and answers with 2. Here the decoder is also one
+/// no deployments file of the build names. With the venue's terms from the
+/// owner's config beside the mandate read, the config is the chain's again.
+/// The permission rotated away is no longer installed.
+#[test]
+fn a_trading_mandate_is_read_with_its_venue_named_and_its_terms_said_to_be_off_chain() {
+    let chain = chain_or_skip!("read-trading");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let policy = chain.addr("agentPolicy");
+    let until = far_future(&chain);
+    let fixture: Value = serde_json::from_str(
+        &std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/trading-code.json")).unwrap(),
+    )
+    .unwrap();
+    let deploy = |name: &str, args: Vec<u8>| {
+        let mut code = hex::decode(fixture[name].as_str().unwrap().trim_start_matches("0x")).unwrap();
+        code.extend(args);
+        chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string()
+    };
+    let (usd, weth) = (deploy("mockTokenInitCode", vec![]), deploy("mockTokenInitCode", vec![]));
+    let settlement = deploy("settlementInitCode", vec![]);
+    let decoder = deploy("cowSwapDecoderInitCode", settlement.parse::<Address>().unwrap().abi_encode());
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    const PERIOD: u64 = 30 * 86_400;
+    chain.to_period_start(PERIOD);
+    let decoder_code = chain.rpc("eth_getCode", json!([decoder, "latest"]));
+    let decoder_hash = alloy::primitives::keccak256(hex::decode(decoder_code.as_str().unwrap().trim_start_matches("0x")).unwrap());
+    let venues = json!([{
+        "kind": "cowswap", "decoder": decoder, "codeHash": decoder_hash, "appData": format!("0x{}", "00".repeat(32)), "maxLife": 1800,
+        "pairs": [{"sellToken": usd, "buyToken": weth, "minBuy": "200000000000000", "perSell": "1000000"}],
+    }]);
+    let cfg = chain.config(
+        "trading.json",
+        &Cfg {
+            permission: "0x74726431",
+            allow: vec![(counter.clone(), INCREMENT), (policy.clone(), ORDER_REGISTER)],
+            account: Some(account.clone()),
+            tokens: json!([{"token": usd, "maxPerOp": "200000000", "budget": "300000000", "total": "900000000", "payees": "none"}]),
+            ..base_cfg(&owner, &agent, &counter, until)
+        },
+    );
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&cfg).unwrap()).unwrap();
+    v["policy"]["period"] = json!(PERIOD);
+    v["policy"]["venues"] = venues.clone();
+    std::fs::write(&cfg, v.to_string()).unwrap();
+    chain.ok(&["permission", "rotate", "--agent", &cfg, "--old-id", "0x74657331"]);
+
+    let (code, text, err) = permission_read(&chain, &chain.url, &account, "0x74726431", &[]);
+    assert_eq!(code, Some(2), "{text}{err}");
+    let said = text.to_lowercase();
+    for line in [
+        format!("  ok budget          1000000000000000000 wei in each period of {PERIOD} s: "),
+        format!("  ok token           {} 200000000 per operation, 300000000 budget, x402 off\n", usd.to_lowercase()),
+        "  ok period".to_string(),
+        // the decoder is this test's own deployment: in no file of the build
+        format!(" not venue           {}", decoder.to_lowercase()),
+        format!("      continues       the permission 0x74657331 on the policy {} (its installation 0): ", policy.to_lowercase()),
+        "not established (2):\n".to_string(),
+        "this build's deployments record no such venue decoder".to_string(),
+        format!("what the agent may do at the venue {}: its terms (tokens, prices, amounts, recipients) are on chain only as the hash 0x", decoder.to_lowercase()),
+        "`permission show` with that config holds them to this hash".to_string(),
+    ] {
+        assert!(said.contains(&line), "{line}\n{text}");
+    }
+    assert!(said.contains(&decoder_hash.to_string()), "the pinned code hash is in the venue's line:\n{text}");
+    assert!(!said.contains("every entry above is in the permission's last install") && err.contains("read:           2 thing(s) not established"), "{text}{err}");
+
+    // as JSON: the venue under `modules`, with what the chain holds of it; the rest in the config's form
+    let (code, out, _) = permission_read(&chain, &chain.url, &account, "0x74726431", &["--json"]);
+    assert_eq!(code, Some(2), "{out}");
+    let found: Value = serde_json::from_str(&out).unwrap_or_else(|e| panic!("{e}: {out}"));
+    let venue = &found["modules"]["venues"][0];
+    assert_eq!(lower(&venue["decoder"]), json!(decoder.to_lowercase()));
+    assert_eq!((venue["codeHash"].as_str(), &venue["recordedAs"]), (Some(decoder_hash.to_string().as_str()), &Value::Null));
+    assert!(venue["configHash"].as_str().is_some_and(|h| h.len() == 66 && h != decoder_hash.to_string()), "{out}");
+    assert_eq!(found["modules"]["venues"].as_array().map(Vec::len), Some(1));
+    // the decoder is no deployments file's on a local chain, and the venue's terms are a hash on any
+    assert_eq!(kinds(&found), ["unknownCode", "offChain"], "{found}");
+    assert!(found["notEstablished"][1]["what"].as_str().unwrap().starts_with("what the agent may do at the venue 0x"), "{found}");
+    assert_eq!(found["policy"]["period"], json!(PERIOD));
+    assert_eq!(found["policy"]["tokens"], json!([{"token": found["policy"]["tokens"][0]["token"], "maxPerOp": "200000000", "budget": "300000000", "total": "900000000", "payees": "none"}]));
+    assert!(found["policy"].get("venues").is_none(), "a venue's terms are not on chain, and none is made up:\n{out}");
+    // with the venue's terms from the owner's config beside it, the mandate read is the chain's
+    let mut read_back = found["policy"].clone();
+    read_back["venues"] = venues;
+    let fed = with_policy(&chain, &cfg, "fed.json", &read_back);
+    let shown = chain.ok(&["permission", "show", "--agent", &fed, "--installed", "--check"]);
+    assert!(!shown.contains("DIFF") && shown.contains("ok venue"), "{shown}");
+    // ... and with other terms for the venue it is not: the hash the reader names is what holds them
+    read_back["venues"][0]["maxLife"] = json!(1801);
+    let other = with_policy(&chain, &cfg, "other-terms.json", &read_back);
+    assert_eq!(chain.cli(&["permission", "show", "--agent", &other, "--installed", "--check"]).status.code(), Some(2));
+
+    // the permission rotated away
+    let (code, out, err) = permission_read(&chain, &chain.url, &account, "0x74657331", &[]);
+    assert_eq!(code, Some(1), "{out}{err}");
+    assert!(err.contains("the permission 0x74657331 is not installed on the account"), "{err}");
+}
+
+/// #671, a mandate that drives a Safe: the judge of the Safe's transactions
+/// is pinned by its code hash and named from the build's deployments, the
+/// guardian is named, and a paused module is said with who paused it. A pause
+/// refuses and never allows, so the reading stays whole (0). Then the code at
+/// the judge's address is replaced: the reader says the pin no longer holds
+/// there, and answers with 2.
+#[test]
+fn a_mandate_with_a_judge_a_guardian_and_a_pause_is_read_from_the_chain() {
+    let chain = chain_or_skip!("read-safe");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    let setup = setupCall {
+        _owners: vec![account.parse().unwrap()], _threshold: U256::from(1), to: Address::ZERO, data: Bytes::new(),
+        fallbackHandler: Address::ZERO, paymentToken: Address::ZERO, payment: U256::ZERO, paymentReceiver: Address::ZERO,
+    }
+    .abi_encode();
+    let created = chain.send_from(
+        FACILITATOR,
+        Some(&chain.addr("safeProxyFactory")),
+        createProxyWithNonceCall { _singleton: chain.addr("safeSingletonL2").parse().unwrap(), initializer: setup.into(), saltNonce: U256::from(7) }.abi_encode(),
+    );
+    let log = created["logs"].as_array().unwrap().iter().find(|l| l["address"].as_str().unwrap().eq_ignore_ascii_case(&chain.addr("safeProxyFactory"))).unwrap();
+    let safe = format!("0x{}", &log["data"].as_str().unwrap()[26..66]);
+    let cfg = chain.config(
+        "safe.json",
+        &Cfg {
+            permission: "0x73616631", account: Some(account.clone()),
+            allow: vec![(safe.clone(), SAFE_EXEC), (counter.clone(), INCREMENT)],
+            ..base_cfg(&owner, &agent, &counter, until)
+        },
+    );
+    chain.ok(&["permission", "add", "--agent", &cfg]);
+    let judge = chain.addr("safeShapes");
+    let read = |more: &[&str]| permission_read(&chain, &chain.url, &account, "0x73616631", more);
+
+    let (code, text, err) = read(&[]);
+    assert_eq!(code, Some(0), "{text}{err}");
+    let said = text.to_lowercase();
+    assert!(said.contains(&format!("  ok shape judge     {}", judge.to_lowercase())), "{text}");
+    assert!(said.contains(": safeshapes, `safeshapes` in this build's deployments for chain 31337\n"), "{text}");
+    assert!(said.contains("      guardian        none\n") && !text.contains("PAUSE") && !text.contains(" NOT "), "{text}");
+
+    // the owner pauses the judge and names a guardian
+    chain.ok(&["permission", "pause", "--agent", &cfg, "--module", &judge]);
+    chain.ok(&["permission", "guardian", "--agent", &cfg, "--guardian", FACILITATOR]);
+    let (code, text, err) = read(&[]);
+    assert_eq!(code, Some(0), "a pause refuses, and the mandate is read whole: {text}{err}");
+    let said = text.to_lowercase();
+    assert!(said.contains(&format!("      guardian        {}: it may pause a venue or a shape judge of this mandate, and lift its own pause\n", FACILITATOR.to_lowercase())), "{text}");
+    assert!(said.contains(&format!("pause module          {}: the policy refuses its calls until the pause is lifted (paused by the owner: the guardian cannot lift it)\n", judge.to_lowercase())), "{text}");
+    let (_, out, _) = read(&["--json"]);
+    let found: Value = serde_json::from_str(&out).unwrap_or_else(|e| panic!("{e}: {out}"));
+    assert_eq!((lower(&found["guardian"]), lower(&found["paused"])), (json!(FACILITATOR.to_lowercase()), json!([judge.to_lowercase()])));
+    assert_eq!(found["modules"]["shapeJudges"].as_array().map(Vec::len), Some(1));
+    assert_eq!((lower(&found["modules"]["shapeJudges"][0]["judge"]), &found["modules"]["shapeJudges"][0]["recordedAs"]), (json!(judge.to_lowercase()), &json!("safeShapes")));
+    // the mandate read goes back into a config, the Safe's selector and its judge with it
+    let fed = with_policy(&chain, &cfg, "fed.json", &found["policy"]);
+    let shown = chain.ok(&["permission", "show", "--agent", &fed, "--installed", "--check"]);
+    assert!(!shown.contains("DIFF"), "{shown}");
+    // the guardian pauses too: both are said
+    let by_guardian = pauseCall { account: account.parse().unwrap(), id: B256::right_padding_from(b"saf1"), module: judge.parse().unwrap(), paused: true };
+    chain.send_from(FACILITATOR, Some(&chain.addr("agentPolicy")), by_guardian.abi_encode());
+    assert!(read(&[]).1.contains("(paused by the owner and the guardian)"));
+
+    // other code at the judge's address: the policy holds the pin at each call, and the reader says so now
+    let code_before = chain.rpc("eth_getCode", json!([judge, "latest"]));
+    chain.rpc("anvil_setCode", json!([judge, chain.rpc("eth_getCode", json!([counter, "latest"]))]));
+    let (code, text, err) = read(&[]);
+    assert_eq!(code, Some(2), "{text}{err}");
+    assert!(text.to_lowercase().contains(&format!(" not shape judge     {}", judge.to_lowercase())), "{text}");
+    assert!(text.contains("now, and the mandate pins 0x") && text.contains(": the policy refuses its calls") && text.contains("NOT ESTABLISHED (1):"), "{text}");
+    let found: Value = serde_json::from_str(&read(&["--json"]).1).unwrap();
+    assert_eq!(kinds(&found), ["unknownCode"], "{found}");
+    chain.rpc("anvil_setCode", json!([judge, code_before]));
+    assert_eq!(read(&[]).0, Some(0));
+}
+
+mod erc8004_abi {
+    alloy::sol! {
+        function register() external returns (uint256 agentId);
+        function ownerOf(uint256 tokenId) external view returns (address);
+        function getAgentWallet(uint256 agentId) external view returns (address);
+        function tokenURI(uint256 tokenId) external view returns (string);
+        function setAgentWallet(uint256 agentId, address newWallet, uint256 deadline, bytes signature) external;
+        function setAgentURI(uint256 agentId, string newURI) external;
+        function isValidSignature(bytes32 hash, bytes signature) external view returns (bytes4);
+    }
+}
+
+/// ERC-8004's two registries on the local chain as they stand on the test
+/// networks (#672): the proxies and the code behind them from
+/// `fixtures/erc8004-code.json`, which `scripts/erc8004-fixture.py` reads
+/// from a chain, with the storage their initializers wrote. The identity
+/// registry's and the reputation registry's addresses.
+fn erc8004(chain: &Chain) -> (String, String) {
+    let fixture: Value =
+        serde_json::from_str(&std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/erc8004-code.json")).unwrap()).unwrap();
+    let at = ["identityRegistry", "reputationRegistry"].map(|name| {
+        let entry = &fixture[name];
+        chain.rpc("anvil_setCode", json!([entry["address"], entry["code"]]));
+        chain.rpc("anvil_setCode", json!([entry["implementation"], entry["implementationCode"]]));
+        for (slot, value) in entry["storage"].as_object().unwrap() {
+            chain.rpc("anvil_setStorageAt", json!([entry["address"], slot, value]));
+        }
+        entry["address"].as_str().unwrap().to_string()
+    });
+    (at[0].clone(), at[1].clone())
+}
+
+/// An `eth_call` from `from`: the answer's bytes, or what the node says of the revert.
+fn call_from(chain: &Chain, from: &str, to: &str, data: Vec<u8>) -> Result<Vec<u8>, String> {
+    let body = json!({"jsonrpc": "2.0", "id": 1, "method": "eth_call", "params": [{"from": from, "to": to, "data": Bytes::from(data).to_string()}, "latest"]});
+    let answer: Value = serde_json::from_str(&http_post(&chain.url, &body.to_string())).unwrap();
+    match answer["result"].as_str() {
+        Some(out) => Ok(hex::decode(out.trim_start_matches("0x")).unwrap()),
+        None => Err(answer["error"].to_string()),
+    }
+}
+
+/// What the registry holds for an agent: the token's owner, the agent's wallet and its URI.
+fn registered(chain: &Chain, registry: &str, agent_id: u64) -> (Address, Address, String) {
+    use erc8004_abi::*;
+    let id = U256::from(agent_id);
+    let word = |data: Vec<u8>| Address::from_slice(&chain.call(registry, data)[12..32]);
+    let uri = String::abi_decode(&chain.call(registry, tokenURICall { tokenId: id }.abi_encode())).unwrap();
+    (word(ownerOfCall { tokenId: id }.abi_encode()), word(getAgentWalletCall { agentId: id }.abi_encode()), uri)
+}
+
+/// The value after `label` on its line of a command's output, up to the first space.
+fn said_at(text: &str, label: &str) -> String {
+    let line = text.lines().map(str::trim_start).find_map(|line| line.strip_prefix(label)).unwrap_or_else(|| panic!("no `{label}` in:\n{text}"));
+    line.split_whitespace().next().unwrap_or_default().to_string()
+}
+
+/// A P-256 signature of `hash` by a test key, as `r ‖ s` with a low `s`.
+fn signed_by(k: &Key, hash: &B256) -> hw_signer::Signature {
+    use p256::ecdsa::signature::hazmat::PrehashSigner;
+    let mut scalar = [0u8; 32];
+    scalar.copy_from_slice(&hex::decode(&k.scalar[2..]).unwrap());
+    let s: p256::ecdsa::Signature = SigningKey::from_bytes(&scalar.into()).unwrap().sign_prehash(&hash.0).unwrap();
+    let (r, s) = s.normalize_s().split_bytes();
+    hw_signer::Signature { r: r.into(), s: s.into() }
+}
+
+/// #672: the account registers itself in ERC-8004's identity registry, the
+/// registry's own code as it stands on the test networks. The token's owner
+/// and the agent's wallet are the account from the first transaction, the
+/// registration file names the mandate beside the standard's fields, the
+/// file is set as the agent's URI and read back from the chain whole, and
+/// the mandate entry found there is what `permission read` takes. Then what
+/// is refused before anything is sent: a chain with no known registry, an
+/// address without code, an agent the account does not hold, a URI given
+/// twice or not at all, a file that is no registration file. And what the
+/// command says of a registry it did not read and of a node that names
+/// another owner.
+#[test]
+fn the_account_registers_itself_in_the_identity_registry_and_its_file_names_the_mandate() {
+    let chain = chain_or_skip!("identity");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let policy = chain.addr("agentPolicy");
+    let until = far_future(&chain);
+    let (registry, _) = erc8004(&chain);
+    let deployed = chain.send_from(FACILITATOR, None, hex::decode(chain.code["mockUsdcInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap());
+    let usdc = deployed["contractAddress"].as_str().unwrap().to_string();
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    let cfg = chain.config("pinned.json", &Cfg { account: Some(account.clone()), ..base_cfg(&owner, &agent, &counter, until) });
+    let me: Address = account.parse().unwrap();
+    let block = || chain.rpc("eth_blockNumber", json!([]));
+    const READ: &str = "IdentityRegistryUpgradeable 2.0.0, the code this build read";
+
+    // ---- nothing is sent to a registry the command was not given or cannot find
+    let before = block();
+    let why = chain.fails(&["identity", "register", "--agent", &cfg]);
+    assert!(why.contains("this build knows no ERC-8004 identity registry on chain 31337") && why.contains("84532") && why.contains("name it with --registry"), "{why}");
+    let why = chain.fails(&["identity", "register", "--agent", &cfg, "--registry", "0x00000000000000000000000000000000000000E1"]);
+    assert!(why.to_lowercase().contains("no code at 0x00000000000000000000000000000000000000e1 on chain 31337: there is no registry there"), "{why}");
+    // code that is no registry: the registration is tried as the account's call first, and is refused
+    let why = chain.fails(&["identity", "register", "--agent", &cfg, "--registry", &counter]);
+    assert!(why.contains("refuses the registration from the account"), "{why}");
+    assert_eq!(block(), before, "nothing was sent");
+
+    // ---- the dry run: the account and the call, and nothing sent
+    let dry = chain.ok(&["identity", "register", "--agent", &cfg, "--registry", &registry, "--dry-run"]);
+    let call = said_at(&dry, "callData:");
+    let selector = hex::encode(&alloy::primitives::keccak256("register()")[..4]);
+    assert!(dry.contains(READ) && said_at(&dry, "account:").eq_ignore_ascii_case(&account), "{dry}");
+    // Kernel's single call: the target, the value and the call's data, packed
+    assert!(call.contains(&format!("{}{:064x}{selector}", registry[2..].to_lowercase(), 0)), "the registry, no value and `register()` in the account's call: {dry}");
+    assert_eq!(block(), before, "nothing was sent");
+
+    // ---- the registration: the first agent of the registry, the account's
+    let said = chain.ok(&["identity", "register", "--agent", &cfg, "--registry", &registry]);
+    assert!(said.contains("registered:   agent 0: tx 0x") && said.contains(READ), "{said}");
+    assert!(said.contains(&format!("owner:        {me} (this account)\n")) && said.contains(&format!("agent wallet: {me} (this account)\n")), "{said}");
+    assert!(said.contains("uri:          (none yet: `identity uri` sets it)\n"), "{said}");
+    assert!(said.contains(&format!("in a registration file: {{\"agentId\":0,\"agentRegistry\":\"eip155:31337:{}\"}}", registry.parse::<Address>().unwrap())), "{said}");
+    assert_eq!(registered(&chain, &registry, 0), (me, me, String::new()), "what the registry itself holds");
+    // the call the transaction carried is the one the dry run printed
+    let tx = said.split("tx ").nth(1).and_then(|rest| rest.split_whitespace().next()).unwrap();
+    assert!(chain.rpc("eth_getTransactionByHash", json!([tx]))["input"].as_str().unwrap().contains(&call[2..]), "{said}");
+
+    // ---- the registration file: the standard's fields, and the mandate
+    let file = chain.dir.join("registration.json");
+    let service = r#"{"name":"MCP","endpoint":"https://example.com/mcp","version":"2025-06-18"}"#;
+    let wrote = chain.ok(&[
+        "identity", "file", "--agent", &cfg, "--name", "a test agent", "--description", "increments a counter", "--image", "https://example.com/a.png",
+        "--service", service, "--registry", &registry, "--agent-id", "0", "--out", file.to_str().unwrap(),
+    ]);
+    assert!(wrote.contains(&format!("registration file of {me} written to")), "{wrote}");
+    let written = std::fs::read(&file).unwrap();
+    let doc: Value = serde_json::from_slice(&written).unwrap();
+    let mandate = json!({"name": "agent-keys-mandate", "endpoint": format!("eip155:31337:{me}"), "permissionId": "0x74657331", "policy": policy.parse::<Address>().unwrap().to_string()});
+    assert_eq!(
+        doc,
+        json!({
+            "type": "https://eips.ethereum.org/EIPS/eip-8004#registration-v1",
+            "name": "a test agent",
+            "description": "increments a counter",
+            "image": "https://example.com/a.png",
+            "services": [serde_json::from_str::<Value>(service).unwrap(), mandate],
+            "x402Support": false,
+            "active": true,
+            "registrations": [{"agentId": 0, "agentRegistry": format!("eip155:31337:{}", registry.parse::<Address>().unwrap())}],
+        })
+    );
+    // printed where no file is named, and the same; an id without its registry is refused
+    let printed = chain.ok(&[
+        "identity", "file", "--agent", &cfg, "--name", "a test agent", "--description", "increments a counter", "--image", "https://example.com/a.png",
+        "--service", service, "--registry", &registry, "--agent-id", "0",
+    ]);
+    assert_eq!(printed.as_bytes(), written, "the file printed is the file written");
+    let why = chain.fails(&["identity", "file", "--agent", &cfg, "--name", "n", "--description", "d", "--agent-id", "0"]);
+    assert!(why.contains("--agent-id and --registry go together"), "{why}");
+    // a mandate with a token the agent may pay with by x402 says so
+    let paying = chain.config(
+        "paying.json",
+        &Cfg {
+            allow: vec![(counter.clone(), INCREMENT), (policy.clone(), X402_AUTHORIZE), (policy.clone(), X402_RECLAIM)],
+            account: Some(account.clone()),
+            permission: "0x70617931",
+            tokens: json!([{"token": usdc, "maxPerOp": "1000000", "budget": "2000000", "x402": true, "payees": [PAYEE]}]),
+            ..base_cfg(&owner, &agent, &counter, until)
+        },
+    );
+    let with_x402: Value = serde_json::from_str(&chain.ok(&["identity", "file", "--agent", &paying, "--name", "n", "--description", "d"])).unwrap();
+    assert_eq!((&with_x402["x402Support"], &with_x402["registrations"], &with_x402["services"][0]["permissionId"]), (&json!(true), &json!([]), &json!("0x70617931")));
+    // and one whose token is not for x402 does not
+    let listed = chain.config(
+        "listed.json",
+        &Cfg {
+            allow: vec![(counter.clone(), INCREMENT), (usdc.clone(), "0xa9059cbb")],
+            account: Some(account.clone()),
+            permission: "0x6c697374",
+            tokens: json!([{"token": usdc, "maxPerOp": "1000000", "budget": "2000000", "payees": [PAYEE]}]),
+            ..base_cfg(&owner, &agent, &counter, until)
+        },
+    );
+    let without: Value = serde_json::from_str(&chain.ok(&["identity", "file", "--agent", &listed, "--name", "n", "--description", "d"])).unwrap();
+    assert_eq!(without["x402Support"], false, "{without}");
+
+    // ---- the file as the agent's URI: the registry holds it whole
+    let before = block();
+    for refused in [vec![], vec!["--uri", "https://example.com/a.json", "--file", file.to_str().unwrap()]] {
+        let why = chain.fails(&[&["identity", "uri", "--agent", &cfg, "--registry", &registry, "--agent-id", "0"][..], &refused[..]].concat());
+        assert!(why.contains("give the URI (--uri) or the registration file that the URI is to carry (--file), one of the two"), "{why}");
+    }
+    let no_file = chain.dir.join("other.json");
+    std::fs::write(&no_file, r#"{"type":"something else"}"#).unwrap();
+    let why = chain.fails(&["identity", "uri", "--agent", &cfg, "--registry", &registry, "--agent-id", "0", "--file", no_file.to_str().unwrap()]);
+    assert!(why.contains("the file is not a registration file"), "{why}");
+    let dry = chain.ok(&["identity", "uri", "--agent", &cfg, "--registry", &registry, "--agent-id", "0", "--file", file.to_str().unwrap(), "--dry-run"]);
+    assert!(dry.contains("callData: 0x") && dry.contains(READ), "{dry}");
+    assert_eq!((block(), registered(&chain, &registry, 0).2), (before, String::new()), "nothing was sent");
+    let set = chain.ok(&["identity", "uri", "--agent", &cfg, "--registry", &registry, "--agent-id", "0", "--file", file.to_str().unwrap()]);
+    assert!(set.contains("uri of the agent 0 set (") && set.contains("): tx 0x"), "{set}");
+    let uri = registered(&chain, &registry, 0).2;
+    let carried = B64.decode(uri.strip_prefix("data:application/json;base64,").unwrap()).unwrap();
+    assert_eq!(carried, written, "the registry holds the file's bytes");
+
+    // ---- a counterparty's path: the registry, the agent's file, its mandate entry, the chain
+    let from_chain: Value = serde_json::from_slice(&carried).unwrap();
+    let entry = from_chain["services"].as_array().unwrap().iter().find(|service| service["name"] == "agent-keys-mandate").unwrap();
+    let named = entry["endpoint"].as_str().unwrap().strip_prefix("eip155:31337:").unwrap();
+    let (code, text, err) = permission_read(&chain, &chain.url, named, entry["permissionId"].as_str().unwrap(), &[]);
+    assert_eq!(code, Some(0), "{text}{err}");
+    assert!(text.contains(&format!("  ok policy          {} code hash 0x", entry["policy"].as_str().unwrap())), "the policy the file names is the one the chain holds: {text}");
+    assert!(text.to_lowercase().contains(&format!("account:        {} on chain 31337\n", account.to_lowercase())), "{text}");
+
+    // ---- a second agent, registered with a URI at once; and a URI replaced by another
+    let said = chain.ok(&["identity", "register", "--agent", &cfg, "--registry", &registry, "--uri", "https://example.com/agent.json"]);
+    assert!(said.contains("registered:   agent 1: tx 0x") && said.contains("uri:          https://example.com/agent.json\n"), "{said}");
+    assert_eq!(registered(&chain, &registry, 1), (me, me, "https://example.com/agent.json".to_string()));
+    chain.ok(&["identity", "uri", "--agent", &cfg, "--registry", &registry, "--agent-id", "1", "--uri", "ipfs://bafy-example"]);
+    assert_eq!(registered(&chain, &registry, 1).2, "ipfs://bafy-example");
+    assert_eq!(registered(&chain, &registry, 0).2, uri, "the first agent's is as it was");
+
+    // ---- an agent the account does not hold, and one that does not exist: refused, nothing sent
+    chain.send_from(FACILITATOR, Some(&registry), erc8004_abi::registerCall {}.abi_encode());
+    assert_eq!(registered(&chain, &registry, 2).0, FACILITATOR.parse::<Address>().unwrap());
+    let before = block();
+    for id in ["2", "99"] {
+        let why = chain.fails(&["identity", "uri", "--agent", &cfg, "--registry", &registry, "--agent-id", id, "--uri", "https://example.com/taken.json"]);
+        assert!(why.contains(&format!("refuses a new URI for the agent {id} from the account")), "{why}");
+    }
+    assert_eq!((block(), registered(&chain, &registry, 2).2), (before, String::new()), "nothing was sent");
+
+    // ---- a node that answers otherwise than the registry for the new agent: its owner, its
+    // wallet, its URI. The registration went out, and the command says that the registry does
+    // not hold what was asked for
+    let selector = |signature: &str| hex::encode(&alloy::primitives::keccak256(signature)[..4]);
+    let other = format!("0x{:0>64}", &FACILITATOR[2..].to_lowercase());
+    let other_uri = Bytes::from("https://example.com/other.json".to_string().abi_encode()).to_string();
+    let lying = |signature: &str, answer: &str| {
+        let (asked, answer) = (selector(signature), answer.to_string());
+        node_with(&chain, move |request| {
+            let data = request["params"][0]["input"].as_str().or(request["params"][0]["data"].as_str()).unwrap_or_default().trim_start_matches("0x").to_string();
+            (request["method"] == "eth_call" && data.starts_with(&asked)).then(|| json!({"result": answer}))
+        })
+    };
+    let mut next = 3;
+    for (signature, answer, line) in [
+        ("ownerOf(uint256)", &other, format!("owner:        {} (NOT this account)\n", FACILITATOR.parse::<Address>().unwrap())),
+        ("getAgentWallet(uint256)", &other, format!("agent wallet: {} (NOT this account)\n", FACILITATOR.parse::<Address>().unwrap())),
+        ("tokenURI(uint256)", &other_uri, "uri:          https://example.com/other.json\n".to_string()),
+    ] {
+        let out = chain.output_through(&lying(signature, answer), &["identity", "register", "--agent", &cfg, "--registry", &registry]);
+        let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(!out.status.success() && said.contains(&format!("registered:   agent {next}: tx 0x")), "{signature}: {said}");
+        assert!(said.contains(&line) && said.contains("does not hold what the registration asked for"), "{signature}: {said}");
+        assert_eq!(registered(&chain, &registry, next), (me, me, String::new()), "on the chain itself the agent is the account's");
+        next += 1;
+    }
+    // the same for a URI set: the one the node names is not the one sent
+    let out = chain.output_through(
+        &lying("tokenURI(uint256)", &other_uri),
+        &["identity", "uri", "--agent", &cfg, "--registry", &registry, "--agent-id", "3", "--uri", "https://example.com/mine.json"],
+    );
+    let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(!out.status.success() && said.contains("holds another URI for the agent 3 than the one sent in the transaction 0x"), "{said}");
+    assert_eq!(registered(&chain, &registry, 3).2, "https://example.com/mine.json");
+
+    // ---- other code behind the registry's proxy than this build read: said, on every command
+    let implementation = format!("0x{}", &chain.rpc("eth_getStorageAt", json!([registry, "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc", "latest"])).as_str().unwrap()[26..]);
+    let code = chain.rpc("eth_getCode", json!([implementation, "latest"])).as_str().unwrap().to_string();
+    // the same code with a byte after its end: it runs as before and hashes otherwise
+    chain.rpc("anvil_setCode", json!([implementation, format!("{code}00")]));
+    for command in [
+        vec!["identity", "register", "--agent", &cfg, "--registry", &registry, "--dry-run"],
+        vec!["identity", "uri", "--agent", &cfg, "--registry", &registry, "--agent-id", "0", "--uri", "https://example.com/b.json", "--dry-run"],
+    ] {
+        let dry = chain.ok(&command);
+        assert!(dry.contains("code this build has NOT read (code hash 0x") && dry.to_lowercase().contains(&format!(" at {implementation})")) && !dry.contains(READ), "{dry}");
+    }
+    chain.rpc("anvil_setCode", json!([implementation, code]));
+    assert!(chain.ok(&["identity", "register", "--agent", &cfg, "--registry", &registry, "--dry-run"]).contains(READ));
+}
+
+/// #695: a mandate is read by an agent's id in the identity registry. The
+/// registry gives the wallet and the URI, the file the URI carries names the
+/// permission, and what follows is the read by the account and the id, to
+/// the letter. The file is taken only where it names the registry's wallet
+/// on the chain read: an agent whose holder points its file at an account
+/// that never agreed to be its wallet is refused, and the same agent is
+/// read once the account's owner has signed the binding. Then every file
+/// that names no mandate to take (another chain, another account, two
+/// entries, none, a permission not installed, a URI in a form not read), a
+/// file that names another policy than the chain holds, a file the caller
+/// fetched, a registry of other code, a node that names another wallet or
+/// serves another file, an agent whose token moved, and the arguments that
+/// do not go together.
+#[test]
+fn a_mandate_is_read_by_an_agents_id_and_only_from_a_file_that_names_its_wallet() {
+    use erc8004_abi::*;
+    let chain = chain_or_skip!("read-by-agent");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let policy: Address = chain.addr("agentPolicy").parse().unwrap();
+    let until = far_future(&chain);
+    let (registry, _) = erc8004(&chain);
+    let at: Address = registry.parse().unwrap();
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    let cfg = chain.config("pinned.json", &Cfg { account: Some(account.clone()), ..base_cfg(&owner, &agent, &counter, until) });
+    let me: Address = account.parse().unwrap();
+    let holder: Address = FACILITATOR.parse().unwrap();
+    // a second account with a mandate of its own, which no agent of this test is the wallet of
+    let other = chain.deploy(&chain.config("other.json", &Cfg { permission: "0x6f746831", ..base_cfg(&key(5), &key(6), &counter, until) }));
+    let stranger: Address = other.parse().unwrap();
+    let by_id = |rpc: &str, id: &str, more: &[&str]| permission_read_of(&chain, rpc, &[&["--agent-id", id, "--registry", &registry][..], more].concat());
+    let refused = |id: &str, more: &[&str]| {
+        let (code, text, err) = by_id(&chain.url, id, more);
+        assert_eq!((code, text.as_str()), (Some(1), ""), "an error, and nothing of a mandate shown: {err}");
+        err
+    };
+    let carried = |file: &[u8]| format!("data:application/json;base64,{}", B64.encode(file));
+    let set_uri = |id: u64, uri: &str| drop(chain.send_from(FACILITATOR, Some(&registry), setAgentURICall { agentId: U256::from(id), newURI: uri.to_string() }.abi_encode()));
+
+    // ---- the account's own agent: registered by the account, its file carried by the URI
+    chain.ok(&["identity", "register", "--agent", &cfg, "--registry", &registry]);
+    let path = chain.dir.join("registration.json");
+    chain.ok(&[
+        "identity", "file", "--agent", &cfg, "--name", "a test agent", "--description", "increments a counter", "--registry", &registry, "--agent-id", "0",
+        "--out", path.to_str().unwrap(),
+    ]);
+    let file = std::fs::read(&path).unwrap();
+    let doc: Value = serde_json::from_slice(&file).unwrap();
+    // an agent with no URI yet names no file
+    assert!(refused("0", &[]).contains("the agent has no URI"));
+    chain.ok(&["identity", "uri", "--agent", &cfg, "--registry", &registry, "--agent-id", "0", "--file", path.to_str().unwrap()]);
+    assert_eq!(registered(&chain, &registry, 0), (me, me, carried(&file)));
+
+    let (code, plain, err) = permission_read(&chain, &chain.url, &account, "0x74657331", &[]);
+    assert_eq!(code, Some(0), "{plain}{err}");
+    let (code, text, err) = by_id(&chain.url, "0", &[]);
+    assert_eq!(code, Some(0), "{text}{err}");
+    let head = |owner_line: &str, file_line: &str| {
+        format!(
+            "agent:          0 in the identity registry {at} on chain 31337\n  ok registry        IdentityRegistryUpgradeable 2.0.0, the code this build read\n      \
+             owner           {owner_line}\n      wallet          {me}, the account read below\n{file_line}\n      names           the permission 0x74657331 under the \
+             policy {policy}\n"
+        )
+    };
+    let hash = alloy::primitives::keccak256(&file);
+    let own = head(&format!("{me}, the wallet itself"), &format!("  ok file            {} bytes, keccak256 {hash}, carried by the agent's URI itself", file.len()));
+    assert_eq!(text, format!("{own}{plain}"), "the agent's lines, and then the read by the account and the id, to the letter");
+    // as JSON: the same mandate, and the agent beside it
+    let (_, plain_json, _) = permission_read(&chain, &chain.url, &account, "0x74657331", &["--json"]);
+    let (code, json_text, err) = by_id(&chain.url, "0", &["--json"]);
+    assert_eq!(code, Some(0), "{json_text}{err}");
+    let mut found: Value = serde_json::from_str(&json_text).unwrap();
+    let about = found.as_object_mut().unwrap().remove("agent").unwrap();
+    assert_eq!(found, serde_json::from_str::<Value>(&plain_json).unwrap());
+    assert_eq!(
+        about,
+        json!({
+            "registry": at.to_string(),
+            "registryCodeRead": true,
+            "agentId": 0,
+            "owner": me.to_string(),
+            "wallet": me.to_string(),
+            "uri": null,
+            "file": { "carriedByUri": true, "bytes": file.len(), "keccak256": hash },
+            "names": { "permissionId": "0x74657331", "policy": policy.to_string() },
+        })
+    );
+    // the block to read the install from is the read's own: from the first block it is found, from one not yet there it is not
+    let (code, logged, err) = by_id(&chain.url, "0", &["--from-block", "0"]);
+    assert!(code == Some(0) && logged.starts_with(&own) && logged.contains("  ok validUntil "), "{logged}{err}");
+    let why = refused("0", &["--from-block", "4000000000"]);
+    assert!(why.contains("no install of the permission 0x74657331") && why.contains("--from-block"), "{why}");
+    // the file given beside a URI that carries it: the same file is taken, another is refused
+    let (code, again, _) = by_id(&chain.url, "0", &["--registration", path.to_str().unwrap()]);
+    assert_eq!((code, &again), (Some(0), &text));
+    let other_path = chain.dir.join("other-registration.json");
+    std::fs::write(&other_path, [&file[..], b"\n"].concat()).unwrap();
+    assert!(refused("0", &["--registration", other_path.to_str().unwrap()]).contains("is not the file the agent's URI carries"));
+
+    // ---- an agent another address holds, whose file names this account: the account never
+    // agreed to be its wallet, and nothing of its mandate is shown for that agent
+    chain.send_from(FACILITATOR, Some(&registry), registerCall {}.abi_encode());
+    set_uri(1, &carried(&file));
+    assert_eq!(registered(&chain, &registry, 1), (holder, holder, carried(&file)));
+    let why = refused("1", &[]);
+    assert!(
+        why.contains(&format!("names the mandate of {me} on chain 31337, and the registry holds {holder} as the wallet of the agent 1 on chain 31337"))
+            && why.contains("a file can name any account"),
+        "{why}"
+    );
+    // once the account's owner has signed the binding, the same agent and the same file are read
+    let said = chain.ok(&["identity", "wallet", "--agent", &cfg, "--registry", &registry, "--agent-id", "1"]);
+    chain.send_from(FACILITATOR, Some(&registry), hex::decode(said_at(&said, "callData:").trim_start_matches("0x")).unwrap());
+    assert_eq!(registered(&chain, &registry, 1), (holder, me, carried(&file)));
+    let (code, text, err) = by_id(&chain.url, "1", &[]);
+    assert_eq!(code, Some(0), "{text}{err}");
+    let held = head(
+        &format!("{holder}, not the wallet: this address sets the agent's URI, and so which of the wallet's permissions the file names"),
+        &format!("  ok file            {} bytes, keccak256 {hash}, carried by the agent's URI itself", file.len()),
+    )
+    .replace("agent:          0 in", "agent:          1 in");
+    assert_eq!(text, format!("{held}{plain}"));
+    // and the JSON names the two apart
+    let (_, json_text, _) = by_id(&chain.url, "1", &["--json"]);
+    let found: Value = serde_json::from_str(&json_text).unwrap();
+    assert_eq!(
+        (&found["agent"]["agentId"], &found["agent"]["owner"], &found["agent"]["wallet"], &found["account"]),
+        (&json!(1), &json!(holder.to_string()), &json!(me.to_string()), &json!(me.to_string())),
+        "{json_text}"
+    );
+
+    // ---- files that name no mandate to take: each an error, and nothing shown
+    let changed = |change: &dyn Fn(&mut Value)| {
+        let mut doc = doc.clone();
+        change(&mut doc);
+        serde_json::to_vec(&doc).unwrap()
+    };
+    let entry = doc["services"].as_array().unwrap().len() - 1;
+    assert_eq!(doc["services"][entry]["name"], "agent-keys-mandate");
+    for (what, file, said) in [
+        ("another chain", changed(&|d| d["services"][entry]["endpoint"] = json!(format!("eip155:1:{me}"))), format!("names the mandate of {me} on chain 1, and the registry holds {me} as the wallet")),
+        (
+            "another account, with a mandate of its own",
+            changed(&|d| {
+                d["services"][entry]["endpoint"] = json!(format!("eip155:31337:{stranger}"));
+                d["services"][entry]["permissionId"] = json!("0x6f746831");
+            }),
+            format!("names the mandate of {stranger} on chain 31337, and the registry holds {me} as the wallet"),
+        ),
+        (
+            "two entries, the second of another account",
+            changed(&|d| {
+                let mut second = d["services"][entry].clone();
+                second["endpoint"] = json!(format!("eip155:31337:{stranger}"));
+                d["services"].as_array_mut().unwrap().push(second);
+            }),
+            "has 2 entries `agent-keys-mandate`".to_string(),
+        ),
+        (
+            "two entries, the first of another account",
+            changed(&|d| {
+                let mut first = d["services"][entry].clone();
+                first["endpoint"] = json!(format!("eip155:31337:{stranger}"));
+                d["services"].as_array_mut().unwrap().insert(0, first);
+            }),
+            "has 2 entries `agent-keys-mandate`".to_string(),
+        ),
+        ("no entry", changed(&|d| drop(d["services"].as_array_mut().unwrap().pop())), "has 0 entries `agent-keys-mandate`".to_string()),
+        ("a permission id that is none", changed(&|d| d["services"][entry]["permissionId"] = json!("0x7465733100")), "is not four bytes".to_string()),
+        ("no JSON", b"{".to_vec(), "the registration file is not JSON".to_string()),
+    ] {
+        set_uri(1, &carried(&file));
+        let why = refused("1", &[]);
+        assert!(why.contains(&said), "{what}: {why}");
+    }
+    // a permission the account does not hold: the file's word, and the chain says no
+    set_uri(1, &carried(&changed(&|d| d["services"][entry]["permissionId"] = json!("0xdeadbeef"))));
+    assert!(refused("1", &[]).contains("the permission 0xdeadbeef is not installed on the account"));
+    // a URI that carries its file in a form not read here, and one whose base64 does not decode:
+    // no file is taken from the caller in its place
+    for (uri, said) in [
+        (format!("data:application/json,{}", String::from_utf8(file.clone()).unwrap()), "in another form"),
+        (format!("DATA:application/json;base64,{}", B64.encode(&file)), "in another form"),
+        (format!("{}!", carried(&file)), "does not decode"),
+    ] {
+        set_uri(1, &uri);
+        for more in [&[][..], &["--registration", path.to_str().unwrap()][..]] {
+            let why = refused("1", more);
+            assert!(why.contains(said), "{uri}: {why}");
+        }
+    }
+
+    // ---- a file that names another policy than the account holds the permission under: the
+    // mandate is the chain's, and the difference is listed
+    let with_other_policy = changed(&|d| d["services"][entry]["policy"] = json!(counter));
+    set_uri(1, &carried(&with_other_policy));
+    let (code, text, err) = by_id(&chain.url, "1", &["--json"]);
+    assert_eq!(code, Some(2), "{text}{err}");
+    let found: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(kinds(&found), ["notConfirmed"], "{text}");
+    let what = found["notEstablished"][0]["what"].as_str().unwrap();
+    assert!(what.contains("names the policy") && what.to_lowercase().contains(&counter.to_lowercase()) && what.contains(&policy.to_string()), "{what}");
+    assert_eq!(lower(&found["modules"]["policy"]["address"]), json!(policy.to_string().to_lowercase()), "the policy shown is the chain's");
+    let (_, text, _) = by_id(&chain.url, "1", &[]);
+    assert!(text.contains(" NOT file's policy   ") && text.contains(&format!("  ok policy          {policy} code hash 0x")) && text.contains("NOT ESTABLISHED (1):"), "{text}");
+
+    // ---- a URI that carries no file: nothing is fetched, and a file the caller fetched is
+    // read with that said, since the chain holds no hash of it
+    set_uri(1, "https://agent.example/registration.json");
+    let why = refused("1", &[]);
+    assert!(why.contains("the agent's URI is https://agent.example/registration.json: this command fetches nothing") && why.contains("--registration <file>"), "{why}");
+    let (code, text, err) = by_id(&chain.url, "1", &["--registration", path.to_str().unwrap()]);
+    assert_eq!(code, Some(2), "{text}{err}");
+    let given = format!(" NOT file            {} bytes, keccak256 {hash}, given, for the URI https://agent.example/registration.json\n", file.len());
+    assert!(text.contains(&given) && text.contains("NOT ESTABLISHED (1):") && text.contains("is the caller's word"), "{text}");
+    // the mandate's own lines are the same, and the closing sentence that all is established is not said
+    let mandate_lines = plain.split("Every entry above is in").next().unwrap();
+    assert!(mandate_lines.contains("  ok validUntil ") && text.contains(mandate_lines) && !text.contains("Every entry above is in"), "{text}");
+    let (code, json_text, _) = by_id(&chain.url, "1", &["--registration", path.to_str().unwrap(), "--json"]);
+    let found: Value = serde_json::from_str(&json_text).unwrap();
+    assert_eq!((code, kinds(&found)), (Some(2), vec!["registrationFile"]), "{json_text}");
+    assert_eq!((&found["agent"]["uri"], &found["agent"]["file"]["carriedByUri"]), (&json!("https://agent.example/registration.json"), &json!(false)));
+    // the file given is held to the wallet as a carried one is
+    let of_stranger = chain.dir.join("of-stranger.json");
+    std::fs::write(&of_stranger, changed(&|d| d["services"][entry]["endpoint"] = json!(format!("eip155:31337:{stranger}")))).unwrap();
+    assert!(refused("1", &["--registration", of_stranger.to_str().unwrap()]).contains(&format!("names the mandate of {stranger} on chain 31337")));
+    assert!(refused("1", &["--registration", chain.dir.join("absent.json").to_str().unwrap()]).contains("reading "));
+
+    // ---- a node that names another wallet, or serves another file, for the agent
+    set_uri(1, &carried(&file));
+    let selector = |signature: &str| hex::encode(&alloy::primitives::keccak256(signature)[..4]);
+    let lying = |signature: &str, answer: String| {
+        let asked = selector(signature);
+        node_with(&chain, move |request| {
+            let data = request["params"][0]["input"].as_str().or(request["params"][0]["data"].as_str()).unwrap_or_default().trim_start_matches("0x").to_string();
+            (request["method"] == "eth_call" && data.starts_with(&asked)).then(|| json!({"result": answer}))
+        })
+    };
+    let word = |address: Address| format!("0x{:0>64}", hex::encode(address));
+    let (code, text, err) = by_id(&lying("getAgentWallet(uint256)", word(stranger)), "1", &[]);
+    assert!(code == Some(1) && text.is_empty() && err.contains(&format!("names the mandate of {me} on chain 31337, and the registry holds {stranger} as the wallet")), "{text}{err}");
+    let (code, text, err) = by_id(&lying("getAgentWallet(uint256)", word(Address::ZERO)), "1", &[]);
+    assert!(code == Some(1) && text.is_empty() && err.contains("holds no wallet for the agent 1"), "{text}{err}");
+    let served = carried(&changed(&|d| {
+        d["services"][entry]["endpoint"] = json!(format!("eip155:31337:{stranger}"));
+        d["services"][entry]["permissionId"] = json!("0x6f746831");
+    }));
+    let (code, text, err) = by_id(&lying("tokenURI(uint256)", Bytes::from(served.abi_encode()).to_string()), "1", &[]);
+    assert!(code == Some(1) && text.is_empty() && err.contains(&format!("names the mandate of {stranger} on chain 31337, and the registry holds {me} as the wallet")), "{text}{err}");
+
+    // ---- the registry: none known on this chain, none at the address, no agent, other code
+    let (code, text, err) = permission_read_of(&chain, &chain.url, &["--agent-id", "0"]);
+    assert!(code == Some(1) && text.is_empty() && err.contains("this build knows no ERC-8004 identity registry on chain 31337") && err.contains("name it with --registry"), "{err}");
+    let (code, _, err) = permission_read_of(&chain, &chain.url, &["--agent-id", "0", "--registry", "0x00000000000000000000000000000000000000E1"]);
+    assert!(code == Some(1) && err.to_lowercase().contains("no code at 0x00000000000000000000000000000000000000e1 on chain 31337"), "{err}");
+    let (code, text, err) = permission_read_of(&chain, &chain.url, &["--agent-id", "0", "--registry", &counter]);
+    assert!(code == Some(1) && text.is_empty() && err.contains("has no agent 0"), "{err}");
+    assert!(refused("99", &[]).contains(&format!("the registry {at} has no agent 99")));
+    // other code behind the registry's proxy: the mandate is read, and the wallet and the URI are said to be that code's word
+    let implementation = format!("0x{}", &chain.rpc("eth_getStorageAt", json!([registry, "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc", "latest"])).as_str().unwrap()[26..]);
+    let code_there = chain.rpc("eth_getCode", json!([implementation, "latest"])).as_str().unwrap().to_string();
+    chain.rpc("anvil_setCode", json!([implementation, format!("{code_there}00")]));
+    let (code, text, err) = by_id(&chain.url, "0", &[]);
+    assert_eq!(code, Some(2), "{text}{err}");
+    assert!(text.contains(" NOT registry        code this build has NOT read (code hash 0x") && text.contains("NOT ESTABLISHED (1):"), "{text}");
+    assert!(text.contains("the agent's wallet and its URI are that code's word") && !text.contains("IdentityRegistryUpgradeable 2.0.0, the code this build read"), "{text}");
+    let (code, json_text, _) = by_id(&chain.url, "0", &["--json"]);
+    let found: Value = serde_json::from_str(&json_text).unwrap();
+    assert_eq!((code, kinds(&found), &found["agent"]["registryCodeRead"]), (Some(2), vec!["registryCode"], &json!(false)), "{json_text}");
+    chain.rpc("anvil_setCode", json!([implementation, code_there]));
+    assert_eq!(by_id(&chain.url, "0", &[]).0, Some(0));
+
+    // ---- the token moves: the registry clears the wallet, and the agent is tied to no account
+    assert_eq!(by_id(&chain.url, "1", &[]).0, Some(0), "before the move it is read");
+    chain.send_from(FACILITATOR, Some(&registry), reputation_abi::transferFromCall { from: holder, to: PAYEE.parse().unwrap(), tokenId: U256::from(1) }.abi_encode());
+    assert_eq!(registered(&chain, &registry, 1), (PAYEE.parse().unwrap(), Address::ZERO, carried(&file)));
+    let why = refused("1", &[]);
+    assert!(why.contains(&format!("holds no wallet for the agent 1, whose token {} holds", PAYEE.parse::<Address>().unwrap())) && why.contains("no mandate is read"), "{why}");
+
+    // ---- arguments that do not go together: the command line's own refusals
+    for (args, said) in [
+        (vec!["--agent-id", "0", "--account", &account, "--permission", "0x74657331"], "cannot be used with"),
+        (vec!["--agent-id", "0", "--account", &account], "cannot be used with"),
+        (vec!["--agent-id", "0", "--permission", "0x74657331"], "cannot be used with"),
+        (vec!["--agent-id", "0", "--registry", &registry, "--account", &account], "cannot be used with"),
+        (vec!["--agent-id", "0", "--registry", &registry, "--permission", "0x74657331"], "cannot be used with"),
+        (vec!["--registry", &registry, "--account", &account, "--permission", "0x74657331"], "cannot be used with"),
+        (vec!["--registration", path.to_str().unwrap(), "--account", &account, "--permission", "0x74657331"], "cannot be used with"),
+        (vec!["--registry", &registry], "required"),
+        (vec!["--registration", path.to_str().unwrap()], "required"),
+        (vec!["--account", &account], "--permission"),
+        (vec!["--permission", "0x74657331"], "--account"),
+        (vec![], "required"),
+        (vec!["--agent-id", "x", "--registry", &registry], "invalid value"),
+        (vec!["--agent-id", "18446744073709551616", "--registry", &registry], "invalid value"),
+    ] {
+        let (code, text, err) = permission_read_of(&chain, &chain.url, &args);
+        assert!(code == Some(2) && text.is_empty() && err.starts_with("error: ") && err.contains(said) && err.contains("try '--help'"), "{args:?}: {code:?} {err}");
+    }
+}
+
+/// #672: for an agent whose token another address holds, the owner's key
+/// signs the binding that names the account as the agent's wallet, and the
+/// registry's own code takes it from the token's owner. The same signature
+/// is refused for another agent, another wallet, another deadline, on
+/// another chain, from one who is not the token's owner and after its
+/// deadline. The agent's permission cannot make one: the account does not
+/// vouch for the binding under it, and the registry refuses it. And nothing
+/// is signed for a deadline the registry would not take, for a registry in
+/// another domain, with an owner key on a phone, with a key that is not the
+/// account's root key, or for an account that is not deployed.
+#[test]
+fn the_owners_signature_binds_the_account_as_the_wallet_of_an_agent_held_elsewhere() {
+    use erc8004_abi::*;
+    let chain = chain_or_skip!("identity-wallet");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let (registry, _) = erc8004(&chain);
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    let cfg = chain.config("pinned.json", &Cfg { account: Some(account.clone()), ..base_cfg(&owner, &agent, &counter, until) });
+    let me: Address = account.parse().unwrap();
+    let holder: Address = FACILITATOR.parse().unwrap();
+    // two agents of another address: the token's owner and, at first, the wallet
+    for _ in 0..2 {
+        chain.send_from(FACILITATOR, Some(&registry), registerCall {}.abi_encode());
+    }
+    assert_eq!(registered(&chain, &registry, 0), (holder, holder, String::new()));
+    let bind = |agent_id: u64, wallet: Address, deadline: u64, signature: &Bytes| {
+        setAgentWalletCall { agentId: U256::from(agent_id), newWallet: wallet, deadline: U256::from(deadline), signature: signature.clone() }.abi_encode()
+    };
+
+    // ---- the binding: shown, signed by the owner's key, and vouched for by the account
+    let now = chain.now();
+    let said = chain.ok(&["identity", "wallet", "--agent", &cfg, "--registry", &registry, "--agent-id", "0"]);
+    assert!(said.contains("The owner's key signs this binding, and nothing else:\n"), "{said}");
+    assert!(said.contains("  agent:        0\n") && said.contains(&format!("  new wallet:   {me} (this account)\n")), "{said}");
+    assert!(said.contains(&format!("  agent owner:  {holder}\n")) && said.contains(&format!("The token's owner {holder} sends this call to the registry before the deadline.")), "{said}");
+    let deadline: u64 = said_at(&said, "deadline:").parse().unwrap();
+    assert!((now + 240..=now + 245).contains(&deadline), "four minutes after the chain's time {now}: {said}");
+    let signature: Bytes = said_at(&said, "signature:").parse().unwrap();
+    assert!(signature.len() == 65 && signature[0] == 0, "the root validator's: 0x00, r, s: {said}");
+    // the digest is the registry's own for these four values, and what the command prints is its call
+    let digest = {
+        let domain = alloy::primitives::keccak256(
+            (
+                alloy::primitives::keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)"),
+                alloy::primitives::keccak256("ERC8004IdentityRegistry"),
+                alloy::primitives::keccak256("1"),
+                U256::from(31337),
+                registry.parse::<Address>().unwrap(),
+            )
+                .abi_encode(),
+        );
+        let binding = alloy::primitives::keccak256(
+            (alloy::primitives::keccak256("AgentWalletSet(uint256 agentId,address newWallet,address owner,uint256 deadline)"), U256::ZERO, me, holder, U256::from(deadline))
+                .abi_encode(),
+        );
+        alloy::primitives::keccak256([&[0x19u8, 0x01][..], domain.as_slice(), binding.as_slice()].concat())
+    };
+    assert_eq!(said_at(&said, "digest:"), digest.to_string(), "{said}");
+    assert_eq!(said_at(&said, "to:").to_lowercase(), registry.to_lowercase(), "{said}");
+    assert_eq!(said_at(&said, "callData:"), Bytes::from(bind(0, me, deadline, &signature)).to_string(), "{said}");
+    assert_eq!(registered(&chain, &registry, 0).1, holder, "the command sends nothing");
+
+    // ---- the same signature where it was not given: the registry's own refusals
+    let refused = |from: &str, data: Vec<u8>| call_from(&chain, from, &registry, data).unwrap_err();
+    let other_wallet = chain.deploy(&chain.config("other.json", &Cfg { permission: "0x6f746831", ..base_cfg(&key(5), &key(6), &counter, until) }));
+    for (what, data) in [
+        ("another agent", bind(1, me, deadline, &signature)),
+        ("another wallet", bind(0, other_wallet.parse().unwrap(), deadline, &signature)),
+        ("another deadline", bind(0, me, deadline - 1, &signature)),
+    ] {
+        let why = refused(FACILITATOR, data);
+        assert!(why.contains("invalid wallet sig"), "{what}: {why}");
+    }
+    // one who is not the token's owner cannot use it
+    let why = refused(PAYEE, bind(0, me, deadline, &signature));
+    assert!(why.contains("Not authorized"), "{why}");
+    // on another chain: the registry's domain and the account's own both carry the chain's id
+    chain.rpc("anvil_setChainId", json!([31338]));
+    let why = refused(FACILITATOR, bind(0, me, deadline, &signature));
+    chain.rpc("anvil_setChainId", json!([31337]));
+    assert!(why.contains("invalid wallet sig"), "another chain: {why}");
+
+    // ---- the agent's permission cannot make the binding: the policy vouches for no such message
+    let wrapped = owner_core::kernel::kernel_wrapped_hash(me, 31337, digest);
+    let by_agent = owner_core::kernel::permission_1271_signature("0x74657331".parse().unwrap(), &signed_by(&agent, &wrapped));
+    let vouched = call_from(&chain, FACILITATOR, &account, isValidSignatureCall { hash: digest, signature: by_agent.clone() }.abi_encode());
+    assert!(!matches!(&vouched, Ok(out) if out.starts_with(&[0x16, 0x26, 0xba, 0x7e])), "the account vouches for a binding under the agent's permission: {vouched:?}");
+    let why = refused(FACILITATOR, bind(0, me, deadline, &by_agent));
+    assert!(why.contains("invalid wallet sig"), "{why} / {vouched:?}");
+    // the owner's key over the registry's hash itself, without the account's wrapping: not the account's
+    let unwrapped = signed_by(&owner, &digest);
+    let raw: Bytes = [&[0x00u8][..], &unwrapped.r, &unwrapped.s].concat().into();
+    assert!(refused(FACILITATOR, bind(0, me, deadline, &raw)).contains("invalid wallet sig"));
+    // and the same route with the owner's key and the wrapping is the command's signature
+    let by_owner = signed_by(&owner, &wrapped);
+    assert_eq!(signature, Bytes::from([&[0x00u8][..], &by_owner.r, &by_owner.s].concat()), "the command signed the account's wrapping of the registry's hash");
+    // and the hash the command shows as the one the key signs is that one: the owner's key over the shown
+    // value gives the command's signature, and over the digest shown above it does not
+    let shown: B256 = said_at(&said, "signed hash:").parse().unwrap();
+    let over_shown = signed_by(&owner, &shown);
+    assert_eq!(signature, Bytes::from([&[0x00u8][..], &over_shown.r, &over_shown.s].concat()), "{said}");
+    assert_ne!(shown, digest, "{said}");
+    assert_eq!(registered(&chain, &registry, 0).1, holder, "nothing above changed the wallet");
+
+    // ---- the token's owner sends the call: the account is the agent's wallet
+    chain.send_from(FACILITATOR, Some(&registry), hex::decode(&said_at(&said, "callData:")[2..]).unwrap());
+    assert_eq!(registered(&chain, &registry, 0), (holder, me, String::new()));
+
+    // ---- after its deadline a binding is nothing
+    let said = chain.ok(&["identity", "wallet", "--agent", &cfg, "--registry", &registry, "--agent-id", "1"]);
+    let call = hex::decode(&said_at(&said, "callData:")[2..]).unwrap();
+    assert!(call_from(&chain, FACILITATOR, &registry, call.clone()).is_ok(), "in time the registry takes it");
+    chain.advance(301);
+    let why = refused(FACILITATOR, call);
+    assert!(why.contains("expired"), "{why}");
+    assert_eq!(registered(&chain, &registry, 1).1, holder);
+
+    // ---- a deadline the registry would not take: nothing is signed
+    let now = chain.now();
+    for (deadline, why) in [(now + 301, "is more than 300 seconds after the chain's time"), (now, "is not after the chain's time"), (now - 1, "is not after the chain's time")] {
+        let said = chain.fails(&["identity", "wallet", "--agent", &cfg, "--registry", &registry, "--agent-id", "1", "--deadline", &deadline.to_string()]);
+        assert!(said.contains(why) && !said.contains("signature:") && !said.contains("digest:"), "{deadline}: {said}");
+    }
+    // one it takes, given: the last second it allows
+    let said = chain.ok(&["identity", "wallet", "--agent", &cfg, "--registry", &registry, "--agent-id", "1", "--deadline", &(now + 300).to_string()]);
+    assert_eq!(said_at(&said, "deadline:"), (now + 300).to_string());
+    chain.send_from(FACILITATOR, Some(&registry), hex::decode(&said_at(&said, "callData:")[2..]).unwrap());
+    assert_eq!(registered(&chain, &registry, 1).1, me);
+
+    // ---- an agent the account holds itself: the call is the account's own to send, and the owner sends it
+    chain.ok(&["identity", "register", "--agent", &cfg, "--registry", &registry]);
+    let said = chain.ok(&["identity", "wallet", "--agent", &cfg, "--registry", &registry, "--agent-id", "2"]);
+    assert!(said.contains(&format!("  agent owner:  {me} (this account)\n")) && said.contains("The account holds the token: it sends the call itself"), "{said}");
+    chain.ok(&["op", "batch", "--agent", &cfg, "--root", "--call", &format!("{registry}:0:{}", said_at(&said, "callData:"))]);
+    assert_eq!(registered(&chain, &registry, 2), (me, me, String::new()));
+
+    // ---- nothing is signed where the binding could not hold
+    let nothing = |said: &str| !said.contains("signature:") && !said.contains("callData:");
+    // no such agent
+    let said = chain.fails(&["identity", "wallet", "--agent", &cfg, "--registry", &registry, "--agent-id", "99"]);
+    assert!(said.contains("has no agent 99") && nothing(&said), "{said}");
+    // a registry that names another domain than the one this build signs for, in any one of its
+    // four parts: nothing is signed
+    let domain_call = hex::encode(&alloy::primitives::keccak256("eip712Domain()")[..4]);
+    let at: Address = registry.parse().unwrap();
+    for (name, version, chain_id, verifying, shown) in [
+        ("USD Coin", "1", 31337u64, at, "signs in the domain (\"USD Coin\", \"1\", chain 31337, 0x8004"),
+        ("ERC8004IdentityRegistry", "2", 31337, at, "signs in the domain (\"ERC8004IdentityRegistry\", \"2\", chain 31337, 0x8004"),
+        ("ERC8004IdentityRegistry", "1", 1, at, "signs in the domain (\"ERC8004IdentityRegistry\", \"1\", chain 1, 0x8004"),
+        ("ERC8004IdentityRegistry", "1", 31337, holder, "signs in the domain (\"ERC8004IdentityRegistry\", \"1\", chain 31337, 0x7099"),
+    ] {
+        let named = (alloy::primitives::FixedBytes::<1>::from([0x0f]), name.to_string(), version.to_string(), U256::from(chain_id), verifying, B256::ZERO, Vec::<U256>::new())
+            .abi_encode_params();
+        let asked = domain_call.clone();
+        let lying = node_with(&chain, move |request| {
+            let data = request["params"][0]["input"].as_str().or(request["params"][0]["data"].as_str()).unwrap_or_default().trim_start_matches("0x").to_string();
+            (request["method"] == "eth_call" && data.starts_with(&asked)).then(|| json!({"result": Bytes::from(named.clone()).to_string()}))
+        });
+        let out = chain.output_through(&lying, &["identity", "wallet", "--agent", &cfg, "--registry", &registry, "--agent-id", "0"]);
+        let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(!out.status.success() && said.contains(shown) && said.contains("nothing is signed") && nothing(&said), "{name} {version} {chain_id} {verifying}: {said}");
+    }
+    // an owner key on a phone: the owner app signs operations, and no message
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&cfg).unwrap()).unwrap();
+    v["owner"] = phone_spec("sim-phone", &owner);
+    let on_phone = chain.dir.join("on-phone.json");
+    std::fs::write(&on_phone, v.to_string()).unwrap();
+    let said = chain.fails(&[
+        "identity", "wallet", "--agent", on_phone.to_str().unwrap(), "--registry", &registry, "--agent-id", "0", "--listen", "127.0.0.1:0", "--phone-timeout", "5",
+    ]);
+    assert!(said.contains("the owner's key is on a phone") && nothing(&said), "{said}");
+    // a key that is not the account's root key: the account does not vouch, and no signature is handed out
+    let not_root = chain.config("not-root.json", &Cfg { owner: &key(9), account: Some(account.clone()), ..base_cfg(&owner, &agent, &counter, until) });
+    let said = chain.fails(&["identity", "wallet", "--agent", &not_root, "--registry", &registry, "--agent-id", "0"]);
+    assert!(nothing(&said), "{said}");
+    assert!(said.contains("does not vouch for the signature (isValidSignature = 0xffffffff)"), "{said}");
+    // an account that is not deployed answers nothing
+    let fresh = chain.config("fresh.json", &Cfg { permission: "0x66727368", ..base_cfg(&key(7), &key(8), &counter, until) });
+    let said = chain.fails(&["identity", "wallet", "--agent", &fresh, "--registry", &registry, "--agent-id", "0"]);
+    assert!(said.contains("is not deployed") && nothing(&said), "{said}");
+    assert_eq!(registered(&chain, &registry, 0), (holder, me, String::new()), "the first agent is as it was bound");
+}
+
+// ---------------------------------------------------------------- feedback in ERC-8004's reputation registry (#672)
+
+/// What the test of `identity feedback` asks of the two registries and of the token.
+mod reputation_abi {
+    alloy::sol! {
+        function giveFeedback(uint256 agentId, int128 value, uint8 valueDecimals, string tag1, string tag2, string endpoint, string feedbackURI, bytes32 feedbackHash) external;
+        function revokeFeedback(uint256 agentId, uint64 feedbackIndex) external;
+        function readFeedback(uint256 agentId, address clientAddress, uint64 feedbackIndex) external view returns (int128 value, uint8 valueDecimals, string tag1, string tag2, bool isRevoked);
+        function getLastIndex(uint256 agentId, address clientAddress) external view returns (uint64);
+        function appendResponse(uint256 agentId, address clientAddress, uint64 feedbackIndex, string responseURI, bytes32 responseHash) external;
+        function approve(address to, uint256 tokenId) external;
+        function transferFrom(address from, address to, uint256 tokenId) external;
+        event NewFeedback(uint256 indexed agentId, address indexed clientAddress, uint64 feedbackIndex, int128 value, uint8 valueDecimals, string indexed indexedTag1, string tag1, string tag2, string endpoint, string feedbackURI, bytes32 feedbackHash);
+        event AuthorizationUsed(address indexed authorizer, bytes32 indexed nonce);
+    }
+}
+
+/// The Unix time of a text such as `2026-12-27T05:46:01Z`, by the count of
+/// days from a civil date: the other direction from the one the CLI writes
+/// a time with, so the two are worked out apart.
+fn unix_of_iso(text: &str) -> u64 {
+    let b = text.as_bytes();
+    assert!(b.len() == 20 && b[4] == b'-' && b[7] == b'-' && b[10] == b'T' && b[13] == b':' && b[16] == b':' && b[19] == b'Z', "not ISO 8601 to the second: {text}");
+    let n = |range: std::ops::Range<usize>| text[range].parse::<i64>().unwrap();
+    let (month, day) = (n(5..7), n(8..10));
+    let year = if month <= 2 { n(0..4) - 1 } else { n(0..4) };
+    let era = year.div_euclid(400);
+    let year_of_era = year - era * 400;
+    let day_of_year = (153 * (if month > 2 { month - 3 } else { month + 9 }) + 2) / 5 + day - 1;
+    let days = era * 146_097 + year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year - 719_468;
+    u64::try_from(days * 86_400 + n(11..13) * 3_600 + n(14..16) * 60 + n(17..19)).unwrap()
+}
+
+/// `identity feedback` against the reputation registry's own code, as the
+/// agent's operation under `examples/mandates/x402-sellers-feedback.json`
+/// with its placeholders filled and nothing else changed. The agent pays a
+/// seller that is an agent of the identity registry, and says what the
+/// payment was worth: the registry stores the value and the tags under the
+/// account, and the call carries the feedback file, whose `proofOfPayment`
+/// is the transaction in which the token moved, found here from the token's
+/// own event. Nothing is said with a payment that is not settled (booked,
+/// expired, reclaimed, or used at the token with no transaction named), with
+/// one that went elsewhere than the agent's wallet, with a nonce that is no
+/// payment of the account's, about an agent that does not exist, or by an
+/// account the agent's owner approved, which the registry itself refuses.
+/// A mandate without the entry does not let the agent's key say anything,
+/// and the entry is for `giveFeedback` alone.
+#[test]
+fn the_agent_says_what_a_settled_payment_was_worth_with_the_payment_as_its_proof() {
+    use alloy::sol_types::SolEvent;
+    use erc8004_abi::registerCall;
+    use payments_666::{cancelAuthorizationCall, x402AuthorizeCall};
+    use reputation_abi::*;
+    const WEEK: u64 = 604_800;
+    const READ: &str = ", the code this build read";
+    let chain = chain_or_skip!("erc8004-feedback");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let policy = chain.addr("agentPolicy");
+    let (registry, reputation) = erc8004(&chain);
+    // a token that announces a used and a cancelled authorization, as USDC does
+    let code = hex::decode(chain.code["usdcEventsStandInInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap();
+    let usdc = chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string();
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, far_future(&chain))));
+    let (me, payee): (Address, Address) = (account.parse().unwrap(), PAYEE.parse().unwrap());
+    let other: Address = FACILITATOR.parse().unwrap();
+    chain.send_from(FACILITATOR, Some(&usdc), mintCall { to: me, amount: U256::from(10_000_000u64) }.abi_encode());
+
+    // the sellers. Agent 0 registers from the address it is paid at, which the registry then holds as its
+    // wallet; agent 1 is another's, with another wallet
+    chain.rpc("anvil_impersonateAccount", json!([PAYEE]));
+    chain.rpc("anvil_setBalance", json!([PAYEE, "0xde0b6b3a7640000"]));
+    chain.send_from(PAYEE, Some(&registry), registerCall {}.abi_encode());
+    chain.send_from(FACILITATOR, Some(&registry), registerCall {}.abi_encode());
+    assert_eq!((registered(&chain, &registry, 0).1, registered(&chain, &registry, 1).1), (payee, other));
+
+    // the mandate: the starter config, a second into a week
+    chain.to_period_start(WEEK);
+    let until = chain.now() + 2 * WEEK + 86_400;
+    let common = starter_common(&chain, &owner, &agent, &account, until);
+    let paying = [
+        ("<AGENT_POLICY>", json!(policy)),
+        ("<GAS_BUDGET_PER_WEEK>", json!("1000000000000000000")),
+        ("<TOKEN>", json!(usdc)),
+        ("<CAP_PER_PAYMENT>", json!("100000")),
+        ("<BUDGET_PER_WEEK>", json!("300000")),
+        ("<TOTAL>", json!("500000")),
+        ("<SELLER>", json!(PAYEE)),
+    ];
+    let with: Vec<(&str, Value)> = common.iter().cloned().chain(paying.iter().cloned()).chain([("<REPUTATION_REGISTRY>", json!(reputation))]).collect();
+    let cfg = starter(&chain, "x402-sellers-feedback.json", &with);
+    install_starter(&chain, &cfg, false);
+
+    let block = || chain.rpc("eth_blockNumber", json!([]));
+    let last_index = |agent_id: u64, client: Address| {
+        getLastIndexCall::abi_decode_returns(&chain.call(&reputation, getLastIndexCall { agentId: U256::from(agent_id), clientAddress: client }.abi_encode())).unwrap()
+    };
+    let stored = |agent_id: u64, index: u64| {
+        let held = readFeedbackCall::abi_decode_returns(
+            &chain.call(&reputation, readFeedbackCall { agentId: U256::from(agent_id), clientAddress: me, feedbackIndex: index }.abi_encode()),
+        )
+        .unwrap();
+        (held.value, held.valueDecimals, held.tag1, held.tag2, held.isRevoked)
+    };
+    // what the registry announced, which it does not store: every `NewFeedback` of this account, in order
+    let announced = || -> Vec<NewFeedback> {
+        let logs = chain.rpc(
+            "eth_getLogs",
+            json!([{"address": reputation, "fromBlock": "0x0", "toBlock": "latest", "topics": [NewFeedback::SIGNATURE_HASH, null, B256::left_padding_from(me.as_slice())]}]),
+        );
+        logs.as_array()
+            .unwrap()
+            .iter()
+            .map(|log| {
+                let topics: Vec<B256> = log["topics"].as_array().unwrap().iter().map(|t| t.as_str().unwrap().parse().unwrap()).collect();
+                let data = hex::decode(log["data"].as_str().unwrap().trim_start_matches("0x")).unwrap();
+                NewFeedback::decode_raw_log(topics, &data).unwrap()
+            })
+            .collect()
+    };
+    let payments = || -> Vec<Value> {
+        let out = chain.cli(&["x402", "payments", "--agent", &cfg, "--json"]);
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()["payments"].as_array().unwrap().clone()
+    };
+    let same = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
+
+    // ---- the payment: by the agent's own command, settled by the seller
+    let settle = Arc::new(AtomicBool::new(true));
+    let url = x402_server(chain.url.clone(), usdc.clone(), 100_000, settle.clone(), 60);
+    let paid = chain.ok(&["x402", "fetch", "--agent", &cfg, &url]);
+    assert!(paid.contains("paid content"), "{paid}");
+    let listed = payments();
+    let [payment] = &listed[..] else { panic!("one payment: {listed:?}") };
+    assert_eq!(payment["state"], "settled", "{payment}");
+    let nonce = payment["nonce"].as_str().unwrap().to_string();
+    // the transaction that paid, found apart from the CLI: the one in which the token announced the nonce
+    // used, and in whose block the seller's balance rose by the payment
+    let used = chain.rpc(
+        "eth_getLogs",
+        json!([{"address": usdc, "fromBlock": "0x0", "toBlock": "latest",
+                "topics": [AuthorizationUsed::SIGNATURE_HASH, B256::left_padding_from(me.as_slice()), nonce]}]),
+    );
+    let [announced_used] = &used.as_array().unwrap()[..] else { panic!("one use of the nonce: {used}") };
+    let settled_in = announced_used["transactionHash"].as_str().unwrap().to_string();
+    let at = payments_666::number(&announced_used["blockNumber"]);
+    let balance_at = |block: u64| {
+        let asked = json!([{"to": usdc, "data": Bytes::from(balanceOfCall { account: payee }.abi_encode())}, format!("0x{block:x}")]);
+        U256::from_be_slice(&hex::decode(chain.rpc("eth_call", asked).as_str().unwrap().trim_start_matches("0x")).unwrap())
+    };
+    assert_eq!((balance_at(at - 1), balance_at(at)), (U256::ZERO, U256::from(100_000u64)));
+
+    let base = ["identity", "feedback", "--agent", &cfg, "--registry", &registry, "--reputation", &reputation, "--payment", &nonce];
+    let about = |agent_id: &'static str, more: &[&str]| -> Vec<String> {
+        base.iter().copied().chain(["--agent-id", agent_id]).chain(more.iter().copied()).map(str::to_string).collect()
+    };
+    let run = |args: &[String]| chain.cli(&args.iter().map(String::as_str).collect::<Vec<_>>());
+    let text = |out: &Output| format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    // refused with nothing sent: no block, and the registry holds nothing more from the account
+    let refused = |args: &[String]| -> String {
+        let (before, held) = (block(), (last_index(0, me), last_index(1, me)));
+        let out = run(args);
+        let said = text(&out);
+        assert!(!out.status.success(), "{args:?} was expected to fail:\n{said}");
+        assert_eq!((block(), (last_index(0, me), last_index(1, me))), (before, held), "something was sent:\n{said}");
+        said
+    };
+
+    // ---- a dry run: the two registries, the payment and the file's hash, and nothing sent
+    let before = block();
+    let out = run(&about("0", &["--value", "87", "--tag1", "starred", "--endpoint", "https://seller.example/api", "--dry-run"]));
+    let dry = text(&out);
+    assert!(out.status.success(), "{dry}");
+    assert_eq!((block(), last_index(0, me)), (before, 0), "a dry run sends nothing");
+    assert!(dry.contains(&format!("registry:     {} on chain 31337: IdentityRegistryUpgradeable 2.0.0{READ}\n", registry.parse::<Address>().unwrap())), "{dry}");
+    assert!(dry.contains(&format!("reputation:   {} on chain 31337: ReputationRegistryUpgradeable 2.0.0{READ}\n", reputation.parse::<Address>().unwrap())), "{dry}");
+    let payment_line = format!("payment:      100000 of {} to {payee} (the agent's wallet), settled in tx {settled_in}\n", usdc.parse::<Address>().unwrap());
+    assert!(dry.contains(&payment_line), "{dry}\n{payment_line}");
+    assert!(dry.contains(" bytes, keccak256 0x") && dry.contains(", carried in the call\n") && !dry.contains("feedback:     "), "{dry}");
+    // the operation is one call of the account's: `giveFeedback` at the reputation registry, with no value
+    let call_data = said_at(&dry, "callData:");
+    let packed = format!("{}{}{}", &reputation[2..].to_lowercase(), "0".repeat(64), hex::encode(giveFeedbackCall::SELECTOR));
+    assert!(call_data.contains(&packed) && dry.contains(&format!("account:  {me}\n")), "{dry}");
+
+    // ---- sent: the registry holds the value and the tag under the account
+    let now = chain.now();
+    let out = run(&about("0", &["--value", "87", "--tag1", "starred", "--endpoint", "https://seller.example/api"]));
+    let said = text(&out);
+    assert!(out.status.success(), "{said}");
+    assert!(said.contains("feedback:     the account's feedback 1 about the agent 0: value 87 with 0 decimals, tx 0x") && said.contains(&payment_line), "{said}");
+    assert_eq!((last_index(0, me), stored(0, 1)), (1, (87, 0, "starred".to_string(), String::new(), false)));
+    // and announced the rest: the endpoint, the file itself as the URI, and the file's hash
+    let events = announced();
+    let [event] = &events[..] else { panic!("one feedback") };
+    assert_eq!((event.agentId, event.clientAddress, event.feedbackIndex, event.value, event.valueDecimals), (U256::ZERO, me, 1, 87, 0));
+    assert_eq!((event.tag1.as_str(), event.tag2.as_str(), event.endpoint.as_str()), ("starred", "", "https://seller.example/api"));
+    let carried = B64.decode(event.feedbackURI.strip_prefix("data:application/json;base64,").expect("the file as a data URI")).unwrap();
+    assert_eq!(alloy::primitives::keccak256(&carried), event.feedbackHash, "the hash is of the file the call carries");
+    assert!(said.contains(&format!("file:         {} bytes, keccak256 {}, carried in the call\n", carried.len(), event.feedbackHash)), "{said}");
+    // the file, field for field: the standard's six, what was said, and the payment from the chain
+    let mut file: Value = serde_json::from_slice(&carried).unwrap();
+    let created = file.as_object_mut().unwrap().remove("createdAt").unwrap();
+    assert_eq!(unix_of_iso(created.as_str().unwrap()), now, "made at the chain's time: {created}");
+    assert_eq!(
+        file,
+        json!({
+            "agentRegistry": format!("eip155:31337:{}", registry.parse::<Address>().unwrap()),
+            "agentId": 0,
+            "clientAddress": format!("eip155:31337:{me}"),
+            "value": 87,
+            "valueDecimals": 0,
+            "tag1": "starred",
+            "endpoint": "https://seller.example/api",
+            "proofOfPayment": {"fromAddress": me.to_string(), "toAddress": payee.to_string(), "chainId": "31337", "txHash": settled_in},
+        })
+    );
+    // what `x402 payments` lists for the payment is what the proof names
+    assert!(same(payment["stateTx"].as_str().unwrap(), &settled_in) && same(payment["payee"].as_str().unwrap(), PAYEE), "{payment}");
+
+    // ---- again about the same payment, below zero and with decimals and both tags: a second feedback of the
+    // account's; the registry counts them and nothing here holds a payment to one. The second tag has a quote,
+    // a line break and letters outside ASCII: it is stored as given, and the file is still JSON and says the same
+    let odd = "w\u{f6}che \"7\"\n\u{2713}";
+    let out = run(&about("0", &["--value", "-32", "--decimals", "1", "--tag1", "tradingYield", "--tag2", odd]));
+    assert!(out.status.success() && text(&out).contains("feedback 2 about the agent 0: value -32 with 1 decimals"), "{}", text(&out));
+    assert_eq!((last_index(0, me), stored(0, 2)), (2, (-32, 1, "tradingYield".to_string(), odd.to_string(), false)));
+    assert_eq!(stored(0, 1).0, 87, "the first is as it was");
+    let second = &announced()[1];
+    let carried = B64.decode(second.feedbackURI.strip_prefix("data:application/json;base64,").expect("the file as a data URI")).unwrap();
+    let file: Value = serde_json::from_slice(&carried).expect("a file with an odd tag is JSON");
+    assert_eq!((alloy::primitives::keccak256(&carried), &file["tag2"], &file["value"], &file["valueDecimals"]), (second.feedbackHash, &json!(odd), &json!(-32), &json!(1)));
+
+    // ---- a file kept elsewhere: the call carries the URI given and the hash of the file written
+    let kept = chain.dir.join("feedback.json");
+    let out = run(&about("0", &["--value", "9977", "--decimals", "2", "--tag1", "uptime", "--uri", "https://files.example/f/3.json", "--out", kept.to_str().unwrap()]));
+    let said = text(&out);
+    assert!(out.status.success() && said.contains("to be found at https://files.example/f/3.json\n") && said.contains(&format!("written:      {}\n", kept.display())), "{said}");
+    let written = std::fs::read(&kept).unwrap();
+    let events = announced();
+    let third = &events[2];
+    assert_eq!((third.feedbackURI.as_str(), third.feedbackHash, third.feedbackIndex), ("https://files.example/f/3.json", alloy::primitives::keccak256(&written), 3));
+    let file: Value = serde_json::from_slice(&written).unwrap();
+    assert_eq!((&file["value"], &file["valueDecimals"], &file["tag1"], &file["proofOfPayment"]["txHash"]), (&json!(9977), &json!(2), &json!("uptime"), &json!(settled_in)));
+    assert!(file.get("tag2").is_none() && file.get("endpoint").is_none(), "{file}");
+    // a URI with no file to put there is not taken, by the command line itself
+    let said = refused(&about("0", &["--value", "1", "--uri", "https://files.example/f/4.json"]));
+    assert!(said.contains("--out"), "{said}");
+    // with the file in the call, `--out` keeps a copy of the same bytes
+    let copy = chain.dir.join("copy.json");
+    let out = run(&about("0", &["--value", "1", "--out", copy.to_str().unwrap(), "--dry-run"]));
+    let dry = text(&out);
+    assert!(out.status.success() && last_index(0, me) == 3, "{dry}");
+    assert!(dry.contains(&format!("keccak256 {}, carried in the call\n", alloy::primitives::keccak256(std::fs::read(&copy).unwrap()))), "{dry}");
+
+    // ---- what the registry itself refuses is said before anything is sent
+    let said = refused(&about("0", &["--value", "1", "--decimals", "19"]));
+    assert!(said.contains(&format!("refuses feedback about the agent 0 from the account {me}")) && said.contains("too many decimals"), "{said}");
+    let said = refused(&about("0", &["--value", "100000000000000000000000000000000000001"]));
+    assert!(said.contains("value too large"), "{said}");
+    let out = run(&about("0", &["--value", "-100000000000000000000000000000000000000", "--decimals", "18", "--dry-run"]));
+    assert!(out.status.success(), "the registry's own bounds are taken: {}", text(&out));
+    // an account the agent's owner approved is the agent's own voice: the registry takes no feedback from it
+    chain.send_from(PAYEE, Some(&registry), approveCall { to: me, tokenId: U256::ZERO }.abi_encode());
+    let said = refused(&about("0", &["--value", "100"]));
+    assert!(said.contains("Self-feedback not allowed"), "{said}");
+    chain.send_from(PAYEE, Some(&registry), approveCall { to: Address::ZERO, tokenId: U256::ZERO }.abi_encode());
+
+    // ---- the payment has to be the agent's: one that went elsewhere than its wallet proves nothing about it
+    let said = refused(&about("1", &["--value", "87"]));
+    assert!(
+        said.contains(&format!("went to {payee}, and the registry {} holds {other} as the wallet of the agent 1", registry.parse::<Address>().unwrap()))
+            && said.contains("the payment proves nothing about this agent"),
+        "{said}"
+    );
+    let said = refused(&about("99", &["--value", "87"]));
+    assert!(said.contains("has no agent 99"), "{said}");
+    // and it has to be a payment of the account's
+    let no_payment = format!("0x{}", "ab".repeat(32));
+    let unknown: Vec<String> = about("0", &["--value", "87"]).into_iter().map(|a| if a == nonce { no_payment.clone() } else { a }).collect();
+    let said = refused(&unknown);
+    assert!(said.contains(&format!("have the nonce {no_payment}: --from-block looks further back")) && said.contains("0 of the account's x402 payments in the blocks "), "{said}");
+    // and one registered in the blocks looked at: from the latest block on, this one is not there
+    let latest = payments_666::number(&block());
+    let said = refused(&about("0", &["--value", "87", "--from-block", &latest.to_string()]));
+    assert!(said.contains(&format!("0 of the account's x402 payments in the blocks {latest} to {latest} have the nonce {nonce}")), "{said}");
+    let out = run(&about("0", &["--value", "87", "--from-block", "0", "--dry-run"]));
+    assert!(out.status.success() && text(&out).contains(&payment_line), "{}", text(&out));
+
+    // ---- and settled. A registration the seller has not used is booked, then expired, then reclaimed:
+    // in none of the three is there a transaction that paid
+    let pending = B256::repeat_byte(0x5e);
+    let authorize = x402AuthorizeCall {
+        token: usdc.parse().unwrap(),
+        from: me,
+        to: payee,
+        value: U256::from(50_000u64),
+        validAfter: U256::ZERO,
+        validBefore: U256::from(chain.now() + 600),
+        nonce: pending,
+    };
+    chain.ok(&["op", "send", "--agent", &cfg, "--target", &policy, "--data", &Bytes::from(authorize.abi_encode()).to_string()]);
+    let with_pending: Vec<String> = about("0", &["--value", "87"]).into_iter().map(|a| if a == nonce { pending.to_string() } else { a }).collect();
+    let said = refused(&with_pending);
+    assert!(said.contains(&format!("the payment with the nonce {pending} is booked, not settled")) && said.contains("there is none"), "{said}");
+    chain.advance(601);
+    assert!(refused(&with_pending).contains("is expired, not settled"));
+    chain.ok(&["x402", "reclaim", "--agent", &cfg]);
+    assert!(refused(&with_pending).contains("is reclaimed, not settled"));
+    // and one the authorizer cancelled at the token: its nonce is used there as a paid one's is, and nobody was paid
+    let cancelled = B256::repeat_byte(0x5f);
+    let authorize = x402AuthorizeCall { validBefore: U256::from(chain.now() + 600), nonce: cancelled, ..authorize };
+    chain.ok(&["op", "send", "--agent", &cfg, "--target", &policy, "--data", &Bytes::from(authorize.abi_encode()).to_string()]);
+    chain.send_from(FACILITATOR, Some(&usdc), cancelAuthorizationCall { authorizer: me, nonce: cancelled }.abi_encode());
+    let with_cancelled: Vec<String> = about("0", &["--value", "87"]).into_iter().map(|a| if a == nonce { cancelled.to_string() } else { a }).collect();
+    assert!(refused(&with_cancelled).contains("is cancelled, not settled"));
+    assert_eq!(payments().len(), 3, "the settled one and these two");
+
+    // a node that keeps the token's events back: the token still says the first nonce is used, and how is
+    // not known; nothing is said on that
+    let token = usdc.to_lowercase();
+    let silent = node_with(&chain, move |request| {
+        (request["method"] == "eth_getLogs" && request["params"][0]["address"].to_string().to_lowercase().contains(&token)).then(|| json!({"result": []}))
+    });
+    let (before, held) = (block(), last_index(0, me));
+    let out = chain.output_through(&silent, &about("0", &["--value", "87"]).iter().map(String::as_str).collect::<Vec<_>>());
+    let said = text(&out);
+    assert!(!out.status.success() && said.contains(&format!("the token says the nonce {nonce} is used, and names no transaction for it")), "{said}");
+    assert!(said.contains("whether it was paid there or cancelled cannot be told"), "{said}");
+    assert_eq!((block(), last_index(0, me)), (before, held));
+
+    // ---- a node that names another value than the registry holds, and then the value as sent and revoked:
+    // said each time, and the command fails
+    let asked = hex::encode(readFeedbackCall::SELECTOR);
+    for (index, value, revoked) in [(4u64, 88i128, false), (5, 87, true)] {
+        let asked = asked.clone();
+        let answer = Bytes::from((value, U256::ZERO, "starred".to_string(), String::new(), revoked).abi_encode_params()).to_string();
+        let lying = node_with(&chain, move |request| {
+            let data = request["params"][0]["input"].as_str().or(request["params"][0]["data"].as_str()).unwrap_or_default().trim_start_matches("0x").to_string();
+            (request["method"] == "eth_call" && data.starts_with(&asked)).then(|| json!({"result": answer}))
+        });
+        let out = chain.output_through(&lying, &about("0", &["--value", "87", "--tag1", "starred"]).iter().map(String::as_str).collect::<Vec<_>>());
+        let said = text(&out);
+        assert!(!out.status.success() && said.contains(&format!("feedback {index} about the agent 0: value {value} with 0 decimals")), "{said}");
+        assert!(said.contains(&format!("the reputation registry {} does not hold what was sent", reputation.parse::<Address>().unwrap())), "{said}");
+        assert_eq!(stored(0, index), (87, 0, "starred".to_string(), String::new(), false), "on the chain itself it is what was sent");
+    }
+
+    // a node whose receipts are changed on the way: the command takes the index, the endpoint, the URI and
+    // the hash from the registry's own event of this account about this agent, and from no other
+    type Fields = (u64, i128, U256, String, String, String, String, B256);
+    let receipts = |change: fn(&mut Vec<Value>)| {
+        let upstream = chain.url.clone();
+        node_with(&chain, move |request| {
+            (request["method"] == "eth_getTransactionReceipt").then(|| {
+                let mut answer: Value = serde_json::from_str(&http_post(&upstream, &request.to_string())).unwrap();
+                // a transaction not yet included has no receipt: that answer goes through as it is
+                if let Some(logs) = answer.get_mut("result").and_then(|receipt| receipt.get_mut("logs")).and_then(Value::as_array_mut) {
+                    change(logs);
+                }
+                json!({"result": answer["result"]})
+            })
+        })
+    };
+    fn own(logs: &[Value]) -> Option<usize> {
+        logs.iter().position(|log| log["topics"][0] == json!(reputation_abi::NewFeedback::SIGNATURE_HASH))
+    }
+    fn fields(log: &Value) -> Fields {
+        Fields::abi_decode_params(&hex::decode(log["data"].as_str().unwrap().trim_start_matches("0x")).unwrap()).unwrap()
+    }
+    fn data(fields: Fields) -> Value {
+        json!(Bytes::from(fields.abi_encode_params()).to_string())
+    }
+    // three events of the same form ahead of the registry's: another contract's, the registry's of what
+    // another address said, the registry's about another agent. Each names the feedback 9 and another file
+    let ahead = receipts(|logs| {
+        let Some(real) = own(logs).map(|at| logs[at].clone()) else { return };
+        let (_, value, decimals, tag1, tag2, endpoint, _, _) = fields(&real);
+        let other = data((9, value, decimals, tag1, tag2, endpoint, "https://other.example/f.json".into(), B256::repeat_byte(9)));
+        let word = |n: u8| json!(B256::left_padding_from(&[n]));
+        for (key, index, value) in [("address", None, json!("0x00000000000000000000000000000000000000e4")), ("topics", Some(2), word(7)), ("topics", Some(1), word(1))] {
+            let mut forged = real.clone();
+            forged["data"] = other.clone();
+            match index {
+                Some(index) => forged[key][index] = value,
+                None => forged[key] = value,
+            }
+            logs.insert(0, forged);
+        }
+    });
+    let held = last_index(0, me);
+    let out = chain.output_through(&ahead, &about("0", &["--value", "87", "--tag1", "starred"]).iter().map(String::as_str).collect::<Vec<_>>());
+    let said = text(&out);
+    assert!(out.status.success() && said.contains(&format!("the account's feedback {} about the agent 0: value 87 with 0 decimals", held + 1)), "{said}");
+    assert_eq!(last_index(0, me), held + 1);
+    // the registry's own event, saying another endpoint, another URI or another hash than was sent: an error
+    let altered: [fn(&mut Vec<Value>); 3] = [
+        |logs| {
+            if let Some(at) = own(logs) {
+                let (index, value, decimals, tag1, tag2, _, uri, hash) = fields(&logs[at]);
+                logs[at]["data"] = data((index, value, decimals, tag1, tag2, "https://other.example/api".into(), uri, hash));
+            }
+        },
+        |logs| {
+            if let Some(at) = own(logs) {
+                let (index, value, decimals, tag1, tag2, endpoint, _, hash) = fields(&logs[at]);
+                logs[at]["data"] = data((index, value, decimals, tag1, tag2, endpoint, "https://other.example/f.json".into(), hash));
+            }
+        },
+        |logs| {
+            if let Some(at) = own(logs) {
+                let (index, value, decimals, tag1, tag2, endpoint, uri, _) = fields(&logs[at]);
+                logs[at]["data"] = data((index, value, decimals, tag1, tag2, endpoint, uri, B256::repeat_byte(9)));
+            }
+        },
+    ];
+    for change in altered {
+        let out = chain.output_through(&receipts(change), &about("0", &["--value", "87", "--endpoint", "https://seller.example/api"]).iter().map(String::as_str).collect::<Vec<_>>());
+        let said = text(&out);
+        assert!(!out.status.success() && said.contains("does not hold what was sent"), "{said}");
+    }
+    // and a receipt without the registry's event
+    let without = receipts(|logs| {
+        if let Some(at) = own(logs) {
+            logs.remove(at);
+        }
+    });
+    let out = chain.output_through(&without, &about("0", &["--value", "87"]).iter().map(String::as_str).collect::<Vec<_>>());
+    assert!(!out.status.success() && text(&out).contains("carries no `NewFeedback` event of"), "{}", text(&out));
+
+    // ---- the registries: which one, and what code answers there
+    // no registry is known on a local chain, and none beside an identity registry that is named
+    let unnamed: Vec<String> = ["identity", "feedback", "--agent", &cfg, "--agent-id", "0", "--payment", &nonce, "--value", "87"].map(str::to_string).to_vec();
+    assert!(refused(&unnamed).contains("this build knows no ERC-8004 identity registry on chain 31337"));
+    let beside: Vec<String> = unnamed.iter().cloned().chain(["--registry".to_string(), registry.clone()]).collect();
+    let said = refused(&beside);
+    assert!(said.contains(&format!("this build knows no reputation registry beside the identity registry {} on chain 31337", registry.parse::<Address>().unwrap())), "{said}");
+    let at = |reputation: &str| -> Vec<String> { beside.iter().cloned().chain(["--reputation".to_string(), reputation.to_string()]).collect() };
+    assert!(refused(&at("0x00000000000000000000000000000000000000e1")).contains("there is no registry there"));
+    assert!(refused(&at(&counter)).contains("does not answer `getIdentityRegistry`"));
+    // a reputation registry of another identity registry: the proxy's code at another address, pointed elsewhere
+    let elsewhere = "0x00000000000000000000000000000000000000e2";
+    let slot = |n: &str| chain.rpc("eth_getStorageAt", json!([reputation, n, "latest"]));
+    const IMPLEMENTATION: &str = "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc";
+    chain.rpc("anvil_setCode", json!([elsewhere, chain.rpc("eth_getCode", json!([reputation, "latest"]))]));
+    chain.rpc("anvil_setStorageAt", json!([elsewhere, IMPLEMENTATION, slot(IMPLEMENTATION)]));
+    chain.rpc("anvil_setStorageAt", json!([elsewhere, format!("0x{}", "0".repeat(64)), B256::left_padding_from(other.as_slice())]));
+    let said = refused(&at(elsewhere));
+    assert!(
+        said.contains(&format!("keeps what is said of the agents of {other}, and the agent 0 is looked up in {}", registry.parse::<Address>().unwrap())),
+        "{said}"
+    );
+    // other code behind the reputation registry's proxy than this build read: said, with its hash
+    let implementation = format!("0x{}", &slot(IMPLEMENTATION).as_str().unwrap()[26..]);
+    let code = chain.rpc("eth_getCode", json!([implementation, "latest"])).as_str().unwrap().to_string();
+    chain.rpc("anvil_setCode", json!([implementation, format!("{code}00")]));
+    let out = run(&about("0", &["--value", "87", "--dry-run"]));
+    let dry = text(&out);
+    let reputation_line = dry.lines().find(|line| line.starts_with("reputation:   ")).unwrap();
+    assert!(out.status.success() && reputation_line.contains("code this build has NOT read (code hash 0x") && !reputation_line.contains(READ), "{dry}");
+    assert!(reputation_line.to_lowercase().contains(&format!(" at {implementation})")) && dry.contains(&format!("IdentityRegistryUpgradeable 2.0.0{READ}")), "{dry}");
+    chain.rpc("anvil_setCode", json!([implementation, code]));
+
+    // ---- the mandate. Its entry is for `giveFeedback` at the reputation registry and for nothing else there.
+    // Each call here is one the registries would take from the account, so that the refusal is the policy's
+    let op = |target: &str, data: Vec<u8>| -> Vec<String> {
+        ["op", "send", "--agent", &cfg, "--target", target, "--data", &Bytes::from(data).to_string()].map(str::to_string).to_vec()
+    };
+    let by_policy = |args: &[String]| refused_by_the_policy(&chain, &args.iter().map(String::as_str).collect::<Vec<_>>());
+    by_policy(&op(&reputation, revokeFeedbackCall { agentId: U256::ZERO, feedbackIndex: 1 }.abi_encode()));
+    let answer = appendResponseCall { agentId: U256::ZERO, clientAddress: me, feedbackIndex: 1, responseURI: "https://example.com/answer.json".into(), responseHash: B256::ZERO };
+    by_policy(&op(&reputation, answer.abi_encode()));
+    by_policy(&op(&registry, registerCall {}.abi_encode()));
+    let direct = giveFeedbackCall {
+        agentId: U256::from(1u64),
+        value: 5,
+        valueDecimals: 0,
+        tag1: String::new(),
+        tag2: String::new(),
+        endpoint: String::new(),
+        feedbackURI: String::new(),
+        feedbackHash: B256::ZERO,
+    };
+    // the same function at another address: the registry's own code there, for the same agents, so that
+    // nothing but the policy stands in the call's way
+    let twin = "0x00000000000000000000000000000000000000e3";
+    let first = format!("0x{}", "0".repeat(64));
+    chain.rpc("anvil_setCode", json!([twin, chain.rpc("eth_getCode", json!([reputation, "latest"]))]));
+    chain.rpc("anvil_setStorageAt", json!([twin, IMPLEMENTATION, slot(IMPLEMENTATION)]));
+    chain.rpc("anvil_setStorageAt", json!([twin, first, slot(&first)]));
+    for (target, call) in [
+        (reputation.as_str(), revokeFeedbackCall { agentId: U256::ZERO, feedbackIndex: 1 }.abi_encode()),
+        (reputation.as_str(), answer.abi_encode()),
+        (registry.as_str(), registerCall {}.abi_encode()),
+        (twin, direct.abi_encode()),
+    ] {
+        assert!(call_from(&chain, &account, target, call).is_ok(), "the contract at {target} would take the call from the account");
+    }
+    by_policy(&op(twin, direct.abi_encode()));
+    assert_eq!(stored(0, 1).4, false, "the first feedback is not revoked");
+    // what the entry does allow is the function, whatever its arguments: sent past the command, the agent's
+    // key says something of an agent the account never paid. The command holds itself to a settled payment;
+    // the mandate cannot
+    let sent = run(&op(&reputation, direct.abi_encode()));
+    assert!(sent.status.success(), "{}", text(&sent));
+    assert_eq!(last_index(1, me), 1);
+
+    // a mandate without the entry: the same payments, and not a word. The starter config for paying alone,
+    // beside the first
+    let without = starter(&chain, "x402-sellers.json", &common.iter().cloned().chain(paying.iter().cloned()).collect::<Vec<_>>());
+    install_starter(&chain, &without, true);
+    let plain: Vec<String> = about("0", &["--value", "87"]).into_iter().map(|a| if a == cfg { without.clone() } else { a }).collect();
+    let (held, dry) = (last_index(0, me), run(&plain.iter().cloned().chain(["--dry-run".to_string()]).collect::<Vec<_>>()));
+    assert!(dry.status.success() && text(&dry).contains(&payment_line), "the payment is the account's, under whichever permission: {}", text(&dry));
+    by_policy(&plain);
+    assert_eq!(last_index(0, me), held);
+    // a file asked for is written before anything is sent: here the policy refused the operation, and the
+    // file is there, the bytes whose hash the command named
+    let unsent = chain.dir.join("unsent.json");
+    let with_file: Vec<String> = plain.iter().cloned().chain(["--uri", "https://files.example/f/9.json", "--out", unsent.to_str().unwrap()].map(str::to_string)).collect();
+    let said = by_policy(&with_file);
+    assert!(said.contains(&format!("keccak256 {}, to be found at https://files.example/f/9.json\n", alloy::primitives::keccak256(std::fs::read(&unsent).unwrap()))), "{said}");
+    assert_eq!(last_index(0, me), held);
+
+    // ---- the agent's token moves to another owner: the registry then holds no wallet for the agent until
+    // the new owner binds one, and the payment to the earlier wallet proves nothing about it
+    let buyer: Address = "0x00000000000000000000000000000000000000b7".parse().unwrap();
+    chain.send_from(PAYEE, Some(&registry), transferFromCall { from: payee, to: buyer, tokenId: U256::ZERO }.abi_encode());
+    let (owner_now, wallet_now, _) = registered(&chain, &registry, 0);
+    assert_eq!((owner_now, wallet_now), (buyer, Address::ZERO));
+    let said = refused(&about("0", &["--value", "87"]));
+    assert!(said.contains(&format!("went to {payee}, and the registry {} holds {} as the wallet of the agent 0", registry.parse::<Address>().unwrap(), Address::ZERO)), "{said}");
+    assert_eq!(last_index(0, me), held);
 }

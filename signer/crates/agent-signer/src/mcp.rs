@@ -296,7 +296,7 @@ pub async fn serve(agent: PathBuf, env_file: Option<PathBuf>, limits: Limits, re
     // where the user sees it, not at a tool call
     let config = std::fs::read(&agent).with_context(|| format!("reading {}", agent.display()))?;
     AgentConfig::parse(&config)?;
-    let secrets = secrets_of([Some(env.rpc_url.as_str()), env.bundler_url.as_deref()]);
+    let secrets = crate::chain::secrets_of([Some(env.rpc_url.as_str()), env.bundler_url.as_deref()]);
     // `--x402-record`: a file that cannot be appended to stops the server here, not at the first payment
     if let Some(path) = &record {
         crate::x402::open_record(path)?;
@@ -618,26 +618,8 @@ impl Server {
     /// bundler URL can carry a key, while a tool's result goes to the
     /// model's provider.
     fn redact(&self, text: &str) -> String {
-        self.secrets.iter().fold(text.to_string(), |out, secret| out.replace(secret.as_str(), "<redacted>"))
+        crate::chain::redact(&self.secrets, text)
     }
-}
-
-/// The parts of the env's URLs that can carry a key: each whole URL, and
-/// each part of its user, password, path and query long enough to be one.
-/// The longest first, so that a URL goes before its parts.
-fn secrets_of<'a>(urls: impl IntoIterator<Item = Option<&'a str>>) -> Vec<String> {
-    let mut secrets = Vec::new();
-    for url in urls.into_iter().flatten() {
-        secrets.push(url.to_string());
-        let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
-        let (authority, tail) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
-        let user = authority.rsplit_once('@').map_or("", |(user, _)| user);
-        let parts = user.split(':').chain(tail.split(['/', '?', '&', '=', '#', ';']));
-        secrets.extend(parts.filter(|p| p.len() >= 6).map(str::to_string));
-    }
-    secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
-    secrets.dedup();
-    secrets
 }
 
 /// Why `ip` is not a public address, or `None` when it is. An allowlist:

@@ -48,6 +48,16 @@ next release is prepared, from
   URL costs and whether the mandate could pay each option, with nothing
   registered or signed, and `permission rotate` takes `--add-payee` several
   times and `--add-payees <file>`, several sellers in one rotation.
+- `agent-signer`: `x402 reclaim` also returns a registration whose
+  operation was included and then failed in execution (#679). The policy
+  books a registration when it validates the operation and announces it
+  when the operation runs, so such a one is charged and has no event. In
+  `0.1.0-pre.5` the command finds registrations by the event alone: the
+  charge stays until the period turns, and under a total for the mandate's
+  life. Now the account's failed operations are read too, each from the
+  transaction that handed it to the EntryPoint; one that cannot be read
+  there is said with its transaction. `x402 payments`, new since the tag,
+  lists such a registration with the rest.
 - `agent-signer`, `agent-keys` (the crates on crates.io): the test build
   installs from the registry (#645). In `0.1.0-pre.5`,
   `cargo install agent-signer --features insecure-software-keys` stops with
@@ -125,6 +135,77 @@ next release is prepared, from
   with a config that leaves `ownerPublicKey` out and pins `account`:
   `owner set-root` to a key of the owner's, signed by the agent's key as
   the root, is included.
+- `agent-signer`: a config value written as a list where the config has an
+  object is refused where the file is read, with its place (#682):
+  `policy.tokens[0] is a list where the config has an object: each value is
+  written with its name, never by position`. In `0.1.0-pre.5` such a value
+  is read by position, with nothing said: a token's entry written as
+  `["0x036CbD53842c5426634e7929541eC2318f3dCF7e", "100000", "1000000"]`
+  loads with a cap per operation of 100000 and a budget of 1000000, and
+  with the two numbers the other way round as the opposite, so a reader of
+  the file cannot tell which is which. A config written with names is read
+  as before.
+- `agent-signer`: a string value of a config that is a placeholder between
+  angle brackets, such as `"<VALID_UNTIL>"`, is refused where the file is
+  read, with every such place named (#669). The starter configs of
+  [`examples/mandates/`](examples/mandates/README.md) leave the owner's
+  values so, and one of them half filled is stopped by every command
+  before anything is sent. In `0.1.0-pre.5` such a string is read as any
+  other value: a field that takes any string (a path, a field a key spec
+  ignores) takes it, and a field of another type stops the reading at the
+  first one, in the word of its type.
+- `agent-signer`, `owner app`: a CoW Swap venue's `appData` comes with the
+  document it is the hash of (#670). New: `order app-data` builds the
+  document for an application's code and a partner fee, in the bytes CoW's
+  own library writes, prints it with its hash, and with `--register` hands
+  it to an order book and reads it back. The venue's entry takes it as
+  `appDataDocument`, and a config whose document does not hash to its
+  `appData` is refused. With the document the owner's review shows the
+  application, each partner fee with its recipient and each call around an
+  order, the fees and the calls in bold and among the warnings;
+  `permission show` says the same in a line `order data`; and
+  `order sell` prints the document as `appData` with the hash as
+  `appDataHash`. In `0.1.0-pre.5` a venue has the hash alone, the review
+  says of one that is not zero that the build does not know what it stands
+  for, and a printed order carries the hash. A config with the hash alone
+  is read as before; the review then says that the document the hash
+  stands for was not shown. A request to the owner's phone that is longer
+  than the owner apps read (64 KiB) is refused where it is built, with the
+  sizes; in `0.1.0-pre.5` it was served, and the phone refused it. The
+  owner app shows a document from version 0.4.27 (core 0.4.3).
+- `agent-signer`: new, `permission read --account <address> --permission
+  <id> --rpc <url>` reads a mandate from the chain with no config, no key
+  and no env file (#671). It names the account's code, the policy, the
+  signer, each venue's decoder and each shape judge by address and code
+  hash, and says which of them this build's deployments record; lists the
+  permission's last install, each entry read back from the chain; and says
+  what it could not establish: a module no deployments file records, an
+  entry the chain does not confirm, a venue's terms, which are on chain as
+  a hash alone. The exit code is 2 where anything is not established and 1
+  for an error. `--json` gives the same, with the mandate in the form of a
+  config's `policy`, and each thing not established with its kind
+  (`offChain`, `unknownCode`, `notConfirmed`, `flag`, `noPolicy`; #693).
+  With `--agent-id <n>` in place of the account and the permission, the
+  account is the wallet an ERC-8004 identity registry holds for the agent
+  and the permission is the one the agent's registration file names; the
+  file is taken only where it names that wallet on the chain read (#695).
+  In `0.1.0-pre.5` a mandate is read from the chain by
+  `permission show --installed` alone, which needs the agent's config.
+- `agent-signer`: new, the `identity` commands for an ERC-8004 identity
+  registry (#672, [`docs/ERC8004.md`](docs/ERC8004.md)). `identity
+  register` and `identity uri` are the owner's operations: the account
+  registers itself, which makes it the owner of its agent's token and the
+  agent's wallet, and sets the agent's URI. `identity file` writes the
+  registration file, with the mandate as the `agent-keys-mandate` entry of
+  `services`. `identity wallet` has the owner's key sign the binding that
+  names the account as the wallet of an agent held elsewhere: the first
+  message, as opposed to an operation, that the CLI has an owner's key
+  sign, built from the four values it shows. `identity feedback` is the
+  agent's operation in the reputation registry: what a settled x402
+  payment to another agent was worth, with the payment's transaction as
+  the feedback file's proof of payment; a fifth starter mandate,
+  `examples/mandates/x402-sellers-feedback.json`, allows it. In
+  `0.1.0-pre.5` there are no such commands.
 
 ## 0.1.0-pre.5, 2026-12-25
 

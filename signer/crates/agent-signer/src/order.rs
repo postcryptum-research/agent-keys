@@ -20,6 +20,7 @@
 use alloy::primitives::{Address, Bytes, B256, U256};
 use alloy::providers::Provider;
 use alloy::rpc::types::TransactionRequest;
+use alloy::transports::http::reqwest;
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 
@@ -111,6 +112,9 @@ impl Called {
 /// A registered order, ready for the venue.
 pub struct Placed {
     pub order: VenueOrder,
+    /// CoW Swap: the document the order's `appData` is the hash of, where
+    /// the config has it (#670).
+    pub app_data_document: Option<String>,
     pub digest: B256,
     pub signature: Bytes,
     pub tx: B256,
@@ -155,7 +159,7 @@ impl Placed {
     /// is digest ‖ owner ‖ validTo.
     fn cow_json(&self, o: &CowSellOrder) -> Value {
         let uid: Bytes = [self.digest.as_slice(), self.account.as_slice(), &o.valid_to.to_be_bytes()].concat().into();
-        json!({
+        let mut order = json!({
             "sellToken": o.sell_token.to_string(),
             "buyToken": o.buy_token.to_string(),
             "receiver": Address::ZERO.to_string(),
@@ -173,8 +177,66 @@ impl Placed {
             "from": self.account.to_string(),
             "uid": uid.to_string(),
             "registeredIn": self.tx.to_string(),
-        })
+        });
+        // The signed order carries the hash. Where the config has the document, the order book gets
+        // the document itself, which it must know to act on the order, and the hash to check it
+        // against (#670): CoW's order book takes `appData` in either form.
+        if let Some(document) = &self.app_data_document {
+            order["appData"] = json!(document);
+            order["appDataHash"] = json!(o.app_data.to_string());
+        }
+        order
     }
+}
+
+/// What CoW's order book did with a document handed to it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stored {
+    New,
+    AlreadyThere,
+}
+
+/// Hands `document` to the CoW order book at `order_book` (`PUT
+/// /api/v1/app_data/{hash}`) and reads it back (`GET`), so that an order
+/// carrying the hash alone is one that order book can act on (#670). The
+/// order book's answers are held to ours: the hash it names for the
+/// document, and the document it returns for the hash, byte for byte.
+pub async fn register_app_data(http: &reqwest::Client, order_book: &str, document: &str) -> Result<Stored> {
+    /// The most of an answer that is read.
+    const CAP: usize = 64 * 1024;
+    let base: reqwest::Url = order_book.parse().with_context(|| format!("the order book's address {order_book} is not a URL"))?;
+    if base.scheme() != "https" && !crate::chain::on_this_machine(&base).is_some_and(|_| base.scheme() == "http") {
+        bail!("the order book's address {order_book} is not an https URL: its answer says whether the document is registered");
+    }
+    let hash = owner_core::app_data::hash(document);
+    let url = format!("{}/api/v1/app_data/{hash}", order_book.trim_end_matches('/'));
+    // the order book's words, escaped and cut: they go into an error as what it said
+    let said = |text: &str| format!("\"{}\"", text.chars().take(400).collect::<String>().escape_debug());
+
+    let resp = http.put(&url).json(&json!({"fullAppData": document})).send().await.with_context(|| format!("handing the document to the order book at {url}"))?;
+    let status = resp.status().as_u16();
+    let (text, _) = crate::x402::body(resp, Some(CAP)).await?;
+    let stored = match status {
+        201 => Stored::New,
+        200 => Stored::AlreadyThere,
+        _ => bail!("the order book did not take the document: {url} answered {status}, {}", said(&text)),
+    };
+    let named: Option<B256> = serde_json::from_str::<String>(&text).ok().and_then(|h| h.parse().ok());
+    if named != Some(hash) {
+        bail!("the order book answered {} where the document's hash is {hash}: it is not registered there under this hash", said(&text));
+    }
+
+    let resp = http.get(&url).send().await.with_context(|| format!("reading the document back from {url}"))?;
+    let status = resp.status().as_u16();
+    let (text, cut) = crate::x402::body(resp, Some(CAP)).await?;
+    if status != 200 || cut {
+        bail!("the order book took the document and does not return it: {url} answered {status}, {}", said(&text));
+    }
+    let back = serde_json::from_str::<Value>(&text).ok().and_then(|v| v.get("fullAppData").and_then(Value::as_str).map(str::to_string));
+    if back.as_deref() != Some(document) {
+        bail!("the order book returns another document for {hash} than the one handed to it: {}", said(&text));
+    }
+    Ok(stored)
 }
 
 impl Session {
@@ -483,7 +545,7 @@ impl Session {
         if let Some(magic) = self.refused_by_account(digest, &signature).await? {
             bail!("the account does not vouch for this order (isValidSignature = {magic}), although it is registered (tx {}) and charged to the budget: it comes back with `order reclaim` after its end ({valid_to})", inc.tx);
         }
-        Ok(Placed { order, digest, signature, tx: inc.tx, account: self.account })
+        Ok(Placed { order, app_data_document: v.document()?.map(str::to_string), digest, signature, tx: inc.tx, account: self.account })
     }
 
     /// The last second the account vouches for `digest` under this

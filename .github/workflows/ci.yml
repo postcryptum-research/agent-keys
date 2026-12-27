@@ -255,7 +255,7 @@ jobs:
         run: |
           # a list that failed or came short must not pass as "nothing crashed"
           targets=$(cargo +"$NIGHTLY" fuzz list)
-          test "$(echo "$targets" | wc -w)" -eq 7
+          test "$(echo "$targets" | wc -w)" -eq 8
           for target in $targets; do
             echo "::group::$target"
             mkdir -p "fuzz/corpus/$target"

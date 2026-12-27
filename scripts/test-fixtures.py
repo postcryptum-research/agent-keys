@@ -66,6 +66,7 @@ CREATION = {
         "mockUsdcInitCode": "AgentPermission.t.sol/MockUSDC",
         "usdcEventsStandInInitCode": "UsdcEventsStandIn.t.sol/UsdcEventsStandIn",
         "tokenPaymasterStandInInitCode": "TokenPaymasterStandIn.t.sol/TokenPaymasterStandIn",
+        "usdcPaymasterStandInInitCode": "TokenPaymasterStandIn.t.sol/UsdcPaymasterStandIn",
     },
     "trading-code.json": {
         "agentPolicyInitCode": "AgentPolicy.sol/AgentPolicy",
