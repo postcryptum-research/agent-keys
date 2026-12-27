@@ -755,15 +755,15 @@ contract AccountingReplayTest is Test {
 
     /// The marker of a token's count under the id's installation of `epoch`.
     /// No view gives it for an installation that stands: it is
-    /// `TokenWindow.seen`, the low 48 bits of the first slot of
-    /// `tokenPeriod[key][account]`, the seventh mapping of
+    /// `TokenState.seen`, bits 144 to 191 of the second slot of
+    /// `tokens[key][account]`, the fourth mapping of
     /// `PolicyStorage.Layout` at slot 0 (`PolicySlots` in `PolicyParts.sol`
     /// finds the counters the same way). `_views` holds it to
     /// `tokenSpentBefore` once the installation has ended.
     function _tokenSeen(address token, uint256 epoch) internal view returns (uint256) {
         bytes32 key = keccak256(abi.encode(keccak256(abi.encode(id, uint32(epoch))), token));
-        bytes32 slot = keccak256(abi.encode(address(account), keccak256(abi.encode(key, uint256(6)))));
-        return uint48(uint256(vm.load(address(policy), slot)));
+        bytes32 slot = keccak256(abi.encode(address(account), keccak256(abi.encode(key, uint256(3)))));
+        return uint48(uint256(vm.load(address(policy), bytes32(uint256(slot) + 1))) >> 144);
     }
 
     /// The record of one of the history's authorizations under the id's

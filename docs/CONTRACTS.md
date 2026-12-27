@@ -345,16 +345,20 @@ source].
 
 **State per account.** [V source: `PolicyStorage.Layout`]
 
-- `configs[id][account]`: a permission's `Config`, in three slots:
+- `configs[id][account]`: a permission's `Config`, in four slots:
   (`validUntil`, 0 meaning not installed; `epoch`; `maxValuePerOp`),
-  (`budget`; `spent`), (`validAfter`; `period`; `periodSeen`).
+  (`budget`; `spent`), (`validAfter`; `period`; `periodSeen`; `nativeFace`;
+  `hasTotal`; `maxFeePerGas`), (`total`; `totalSpent`), the last read and
+  written only with `hasTotal`.
 - `usedIds[account]`: how many of the account's permissions have a mandate
   here.
 - Keyed by the mandate, `m = keccak256(id, epoch)`, one installation of a
-  permission: the allow-list `allowed[keccak256(m, target, selector)]`,
-  whose value is the call's kind (0 not allowed, 1 a plain call, 2 a
+  permission: the allow-list `allowed[keccak256(m, target, selector)]`
+  (`Allowed`, one slot: the call's kind, 0 not allowed, 1 a plain call, 2 a
   wallet transaction and 3 a batch, read by the mandate's shape judge for
-  the selector, #251); the shape judges `shapes[keccak256(m, selector)]`
+  the selector, #251; and `unlimited`, whether the mandate limits nothing on
+  the target, which install writes once the limits are known, so that a call
+  to a contract without one reads no limit); the shape judges `shapes[keccak256(m, selector)]`
   (`ShapePin`: the judge, its role and who paused it, one slot); the
   selectors each judge was pinned for, packed in one word
   (`judgeSelectors[keccak256(m, judge)]`); the native token's ERC-20
@@ -365,17 +369,19 @@ source].
   `modulePaused[keccak256(m, module)]`, read in validation for a venue
   decoder, and the same per venue tag `venueTagPaused[venueTag(m,
   decoder)]`, read by `checkSignaturePolicy` for an order (#251, decision 2);
-  the token limits `tokens[keccak256(m, token)]` (`TokenLimit`, three
-  slots); the payee lists `payees[keccak256(m, token, payee)]`; the
+  the token limits `tokens[keccak256(m, token)]` (`TokenState`, three
+  slots: what `tokenLimit()` answers as `TokenLimit`, and in the second
+  slot, beside the count, the window the count is in and whether the token
+  has a total); the tokens' totals `tokenTotals[keccak256(m, token)]`
+  (`TotalState`, one slot: the total and what was charged to it), read only
+  where there is one; the payee lists `payees[keccak256(m, token, payee)]`; the
   registered x402 authorizations and orders `x402[keccak256(m, digest)]`
   (`Pending`, two slots) and the window each was charged in,
   `chargedIn[keccak256(m, digest)]`; what was paid at a venue from an
   operation's own approval and has not come back,
   `paid[keccak256(m, payment, token)]` (`Paid`, two slots: the sum, the part
   of it charged in the period of the last charge, and that period plus one),
-  where `payment` is the judged call's hash bound to the venue (#674); the
-  window each token's count is in,
-  `tokenPeriod[keccak256(m, token)]`; the venues
+  where `payment` is the judged call's hash bound to the venue (#674); the venues
   `venues[keccak256(m, decoder)]` (`VenuePin`, two slots).
 - `venuePlaces[place][account]`: every venue's own contract, decoder and
   spender the account has pinned in any mandate; never cleared.
@@ -386,7 +392,7 @@ policy reaches by DELEGATECALL (#251) reads and writes the same storage
 without inheritance. The layout sits at slot 0, and each mapping keeps the
 slot it had as a state variable. In every mapping the account is the
 innermost key, so each slot is
-`keccak256(account ‖ x) + n` with `n` at most 2: storage ERC-7562 lets the
+`keccak256(account ‖ x) + n` with `n` at most 3: storage ERC-7562 lets the
 account's validation read and write. With the account outermost the same
 data would sit in slots a rule-enforcing bundler refuses (#83) [V source;
 `contracts/test/SenderStorage.t.sol`
@@ -475,9 +481,10 @@ canonical encodings only [V source].
     ([`DEPLOYMENTS.md`](DEPLOYMENTS.md)).
   - Gas: a mandate without totals reads and writes nothing more. With them,
     the native total takes one more slot and a token's total another
-    (`contracts/benchmarks/gas.json`, `totals`: an agent operation 94,250
-    gas without totals and 94,906 with them, 108,250 and 110,906 with the
-    policy's storage cold; a token transfer 96,259 and 97,431).
+    (`contracts/benchmarks/gas.json`, `totals`: an agent operation 94,751
+    gas without totals and 95,407 with them, 106,751 and 109,407 with the
+    policy's storage cold; a token transfer 97,965 and 99,682, and 115,965
+    and 121,682).
 - **Carrying the counts over** (#287). Without it a rotation, to a new
   policy or to the same one, gives the agent a full budget again within the
   period, since a new installation counts from zero; an owner who rotates

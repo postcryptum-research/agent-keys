@@ -480,7 +480,7 @@ cannot read
 ```mermaid
 flowchart TB
     L["PolicyStorage.Layout at slot 0"] --> C["configs[id][account]"]
-    L --> A["allowed[keccak(m, target, selector)][account] = kind"]
+    L --> A["allowed[keccak(m, target, selector)][account] = kind, unlimited"]
     L --> S["shapes[keccak(m, selector)][account] = judge, role, who paused"]
     L --> GD["guardians[keccak(m)][account], modulePaused[keccak(m, module)][account], judgeSelectors[keccak(m, judge)][account]"]
     L --> T["tokens, payees, venues, x402 records ... [key][account]"]

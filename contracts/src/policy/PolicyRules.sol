@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.38;
 
-import {Paid, Pending, PolicyStorage, TokenLimit, TokenWindow, VenuePin} from "./PolicyStorage.sol";
+import {Paid, Pending, PolicyStorage, TokenState, TotalState, VenuePin} from "./PolicyStorage.sol";
 
 // What the policy's validation and its install both apply (issue #251):
 // selectors, Permit2's address, and the rules below, compiled into both.
@@ -98,19 +98,18 @@ library PolicyRules {
     /// @param account The account.
     /// @param m The mandate key.
     /// @param token_ The token.
-    /// @return The `TokenLimit`; `set` is false if the token has none.
-    function token(address account, bytes32 m, address token_) internal view returns (TokenLimit storage) {
+    /// @return The `TokenState`; `set` is false if the token has none.
+    function token(address account, bytes32 m, address token_) internal view returns (TokenState storage) {
         return PolicyStorage.store().tokens[keccak256(abi.encode(m, token_))][account];
     }
 
-    /// @dev What a mandate keeps beside a token's limit, or an id's: its
-    /// window marker and its total (`TokenWindow`).
+    /// @dev A token's total, or an id's, under a mandate.
     /// @param account The account.
     /// @param m The mandate key.
     /// @param token_ The token, or an id's `idAsset`.
-    /// @return The `TokenWindow`.
-    function window(address account, bytes32 m, address token_) internal view returns (TokenWindow storage) {
-        return PolicyStorage.store().tokenPeriod[keccak256(abi.encode(m, token_))][account];
+    /// @return The `TotalState`; a zero `total` if the token has none.
+    function total(address account, bytes32 m, address token_) internal view returns (TotalState storage) {
+        return PolicyStorage.store().tokenTotals[keccak256(abi.encode(m, token_))][account];
     }
 
     /// @dev The account's registration of a digest under a mandate.

@@ -14383,7 +14383,7 @@ fn installed_on_a_node_that_keeps_only_recent_state() {
 /// 2026-12-18, before that rule (`policyInstallBefore514Code` of the fixtures), and the current
 /// code is put back after it: the state a mandate installed open before #514 is in.
 fn install_as_written(chain: &Chain, cfg: &str) {
-    use alloy::primitives::FixedBytes;
+    use alloy::primitives::{keccak256, FixedBytes};
     use carry_287::{currentNonceCall, validationConfigCall};
     let v: Value = serde_json::from_str(&std::fs::read_to_string(cfg).unwrap()).unwrap();
     let p = &v["policy"];
@@ -14427,6 +14427,21 @@ fn install_as_written(chain: &Chain, cfg: &str) {
     chain.rpc("anvil_setCode", json!([install_code, chain.code["policyInstallBefore514Code"]]));
     chain.ok(&["op", "batch", "--agent", cfg, "--root", "--call", &install, "--call", &grant]);
     chain.rpc("anvil_setCode", json!([install_code, chain.code["contracts"]["policyInstall"]["code"]]));
+    // that code is also older than the mark install writes in an allow-list entry whose target
+    // the mandate limits nothing on (`Allowed.unlimited`, PolicyStorage.sol), and the policy
+    // refuses an unmetered call without it: written here, at the entry's slot in `allowed`, the
+    // policy's third mapping, over the entry the install wrote
+    let (policy, account, id) = (chain.addr("agentPolicy"), address(&v["account"]), B256::right_padding_from(perm.as_slice()));
+    let config = chain.call(&policy, [&keccak256("configs(address,bytes32)")[..4], &(account, id).abi_encode()].concat());
+    let mandate = keccak256((id, U256::from_be_slice(&config[32..64])).abi_encode());
+    let limited: Vec<Address> = [&p["tokens"], &p["tokenIds"]].iter().filter_map(|l| l.as_array()).flatten().map(|t| address(&t["token"])).collect();
+    for (target, selector) in params.targets.iter().zip(&params.selectors).filter(|(t, _)| !limited.contains(t)) {
+        let key = keccak256((mandate, *target, *selector).abi_encode());
+        let slot = keccak256((account, keccak256((key, U256::from(2)).abi_encode())).abi_encode()).to_string();
+        let entry = chain.rpc("eth_getStorageAt", json!([policy, slot, "latest"]));
+        assert_eq!(entry.as_str().unwrap().parse::<U256>().unwrap(), U256::from(1), "the entry of {target} is not at its slot");
+        chain.rpc("anvil_setStorageAt", json!([policy, slot, B256::from(U256::from(0x0101)).to_string()]));
+    }
 }
 
 /// `permission review` and `permission spent`: the gap between a mandate and what its agent

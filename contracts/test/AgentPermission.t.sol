@@ -8,7 +8,7 @@ import {P256RecoveryValidator} from "../src/P256RecoveryValidator.sol";
 import {P256Signer} from "../src/P256Signer.sol";
 import {P256Point} from "../src/P256Point.sol";
 import {AgentPolicy} from "../src/AgentPolicy.sol";
-import {deployPolicy} from "./PolicyParts.sol";
+import {PLAIN_ENTRY, deployPolicy} from "./PolicyParts.sol";
 import {IAgentPolicy} from "../src/policy/IAgentPolicy.sol";
 import {IShapeJudge, SHAPE_BATCH, SHAPE_WALLET} from "../src/judges/IShapeJudge.sol";
 import {ShapedMandate} from "./ShapedMandate.sol";
@@ -1238,7 +1238,7 @@ contract AgentPermissionTest is Test {
         vm.record();
         policy.isAllowed(acct, bytes32(PermissionId.unwrap(SAFE_ID)), address(safe), Safe.execTransaction.selector);
         (bytes32[] memory reads,) = vm.accesses(address(policy));
-        vm.store(address(policy), reads[reads.length - 1], bytes32(uint256(1)));
+        vm.store(address(policy), reads[reads.length - 1], PLAIN_ENTRY);
         // after its guard the guard refuses it, and sent alone the policy does
         assertEq(_verdictOf(SAFE_ID, callData), 1, "a plain execTransaction after its guard");
         bytes memory exec = _safeExec(safe, address(counter), 0, inc, Enum.Operation.Call, 0);
@@ -2562,7 +2562,7 @@ contract AgentPermissionTest is Test {
         vm.record();
         policy.isAllowed(acct, id, address(0), bytes4(0));
         (bytes32[] memory reads,) = vm.accesses(address(policy));
-        vm.store(address(policy), reads[reads.length - 1], bytes32(uint256(1)));
+        vm.store(address(policy), reads[reads.length - 1], PLAIN_ENTRY);
         assertTrue(policy.isAllowed(acct, id, address(0), bytes4(0)), "not planted where the policy reads");
 
         bytes memory head = abi.encodePacked(
@@ -2614,7 +2614,7 @@ contract AgentPermissionTest is Test {
         vm.record();
         policy.isAllowed(acct, id, address(0), bytes4(0));
         (bytes32[] memory reads,) = vm.accesses(address(policy));
-        vm.store(address(policy), reads[reads.length - 1], bytes32(uint256(1)));
+        vm.store(address(policy), reads[reads.length - 1], PLAIN_ENTRY);
         (bool past,) = _oneLayout(kernel, 1 << 255, false);
         assertFalse(past, "a pointer array past the end of callData was accepted");
         // not a property of the policy: the generator still reaches both kinds

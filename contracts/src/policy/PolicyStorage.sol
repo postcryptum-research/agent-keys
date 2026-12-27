@@ -91,9 +91,9 @@ struct VenuePin {
     bytes32 configHash;
 }
 
-/// What a mandate keeps for one token, per (mandate, token, account):
-/// three slots, (`maxPerOp`, `budget`), (`spent`, `set`, `payeesOnly`),
-/// (`domainSeparator`). `tokenLimit()` returns it whole.
+/// What `tokenLimit()` answers for one token: the limit and what it has
+/// spent. The policy keeps it as `TokenState`; this shape stays, whatever
+/// the storage holds beside it.
 struct TokenLimit {
     // As `TokenCap.maxPerOp`
     uint128 maxPerOp;
@@ -112,23 +112,55 @@ struct TokenLimit {
     bytes32 domainSeparator;
 }
 
-/// What a mandate keeps beside a token's `TokenLimit`, or an id's, under a
-/// budget per period, per (mandate, token, account): two slots, (`seen`,
-/// `total`), (`totalSpent`). Beside the limit and not in it, so that what
-/// `tokenLimit()` returns keeps its shape. The total shares the slot of the
-/// window marker, which every charge under a period reads already, so that
-/// a token without a total reads nothing more (#470).
-struct TokenWindow {
-    // The window the token's `spent` counts for, plus one; 0 before the
-    // first. The operation names the window (`_enterPeriod`)
+/// What a mandate keeps for one token, or an id, per (mandate, token,
+/// account): three slots, (`maxPerOp`, `budget`), (`spent`, `set`,
+/// `payeesOnly`, `seen`, `hasTotal`), (`domainSeparator`). A charge reads the
+/// first two; what a charge under a period needs beside them is in the second,
+/// so that a token without a total reads no other slot.
+struct TokenState {
+    // As `TokenLimit.maxPerOp`
+    uint128 maxPerOp;
+    // As `TokenLimit.budget`
+    uint128 budget;
+    // As `TokenLimit.spent`
+    uint128 spent;
+    // As `TokenLimit.set`
+    bool set;
+    // As `TokenLimit.payeesOnly`
+    bool payeesOnly;
+    // The window `spent` counts for, plus one; 0 without a period or before
+    // the first. The operation names the window (`_enterPeriod`)
     uint48 seen;
-    // The most of the token the mandate may move over its whole life,
-    // across its periods: at least the token's budget. Same range as
-    // `TokenCap.budget`. 0 = none; a total needs a period
+    // Whether the token has a total (`TotalState`); a total needs a period
+    bool hasTotal;
+    // As `TokenLimit.domainSeparator`
+    bytes32 domainSeparator;
+}
+
+/// A token's total, or an id's, over the mandate's whole life (#470), per
+/// (mandate, token, account): one slot, read and written only where
+/// `TokenState.hasTotal` is set.
+struct TotalState {
+    // The most of the token the mandate may move across its periods: at
+    // least the token's budget. Same range as `TokenCap.budget`. 0 = none
     uint128 total;
-    // What has been charged to `total`; never above it, and written only
-    // with one
+    // What has been charged to `total`; never above it
     uint128 totalSpent;
+}
+
+/// An entry of a mandate's allow-list, per (mandate, target, selector,
+/// account): one slot.
+struct Allowed {
+    // The kind of call the mandate allows: 0 none, 1 a plain call,
+    // `SHAPE_WALLET` or `SHAPE_BATCH` a call that the mandate's shape judge
+    // for its selector reads (issue #251)
+    uint8 kind;
+    // True where the mandate limits nothing on the target: it is no token with
+    // a limit and no contract with id limits. Written at install, once those
+    // are, and the same for as long as the installation stands. A function the
+    // policy does not meter passes only with it, so an entry without it is
+    // refused, and validation asks neither mapping
+    bool unlimited;
 }
 
 /// A registered x402 authorization, keyed by its EIP-712 digest. A
@@ -213,28 +245,24 @@ library PolicyStorage {
     mapping(bytes32 id => mapping(address account => Config)) configs;
     // Map of account => the number of its permissions with a mandate here; `isInitialized` reads it
     mapping(address account => uint256) usedIds;
-    // Map of key => account => the kind of call the mandate allows: 0 none,
-    // 1 a plain call, `SHAPE_WALLET` or `SHAPE_BATCH` a call that the
-    // mandate's shape judge for its selector reads (issue #251).
+    // Map of key => account => the allow-list entry; a zero `kind` for none.
     // key: `keccak256(mandate, target, selector)`
-    mapping(bytes32 key => mapping(address account => uint8)) allowed;
+    mapping(bytes32 key => mapping(address account => Allowed)) allowed;
     // Map of key => account => the token's limit and counter.
     // key: `keccak256(mandate, token)`
-    mapping(bytes32 key => mapping(address account => TokenLimit)) tokens;
+    mapping(bytes32 key => mapping(address account => TokenState)) tokens;
     // Map of key => account => a registered x402 authorization or order.
     // key: `keccak256(mandate, digest)`
     mapping(bytes32 key => mapping(address account => Pending)) x402;
     // Map of key => account => whether the token may reach the payee.
     // key: `keccak256(mandate, token, payee)`
     mapping(bytes32 key => mapping(address account => bool)) payees;
-    // key: `keccak256(mandate, token)`. The window the token's `spent`
-    // counts for, and the token's total over the mandate's life (#470), as
-    // `TokenWindow` holds them. Beside `TokenLimit` and not in it, so that
-    // what `tokenLimit()` returns keeps its shape.
-    mapping(bytes32 key => mapping(address account => TokenWindow)) tokenPeriod;
+    // Map of key => account => the token's total over the mandate's life
+    // (#470), where it has one. key: `keccak256(mandate, token)`
+    mapping(bytes32 key => mapping(address account => TotalState)) tokenTotals;
     // Map of key => account => whether the mandate limits ids of the
     // ERC-6909 contract. key: `keccak256(mandate, token)`. The limits
-    // themselves are `TokenLimit`s in `_tokens`, under `idAsset(token, id)`.
+    // themselves are `TokenState`s in `tokens`, under `idAsset(token, id)`.
     mapping(bytes32 key => mapping(address account => bool)) idContracts;
     // key: `keccak256(mandate, digest)`. The window a registered
     // authorization or order was charged in, plus one; 0 without periods.

@@ -246,6 +246,12 @@ with the next redeploy):
   a refund and returns its charge to the budget, and the view `venuePaid`
   (#674). An instance refuses a mandate that lists `venueReclaim`
   (`ForbiddenTarget`).
+- `AgentPolicy` and its three parts read fewer storage slots in validation:
+  an allow-list entry says whether its target has a limit, and a token's
+  count holds the window it is in
+  ([`CONTRACTS.md`](CONTRACTS.md#agentpolicy), "State per account"). An
+  operation on an instance costs about 5,000 gas more. No mandate's form, no view
+  and no rule differs.
 
 **The instances lacked nothing the source had at this record** [V
 `scripts/source-record.sh e43ff74dccabb8be9e9c46a72bed673f30c915d6` on 2026-12-24, on the master this

@@ -3,7 +3,7 @@
     "addressOnly": 3443,
     "intrinsicCalldataEstimate": 22760,
     "k1Signature": 7402,
-    "p256AgentAccountPaymaster": 93971,
+    "p256AgentAccountPaymaster": 92991,
     "p256Signature": 10883,
     "payloadBytes": 10
   },
@@ -11,7 +11,7 @@
     "addressOnly": 4258,
     "intrinsicCalldataEstimate": 24200,
     "k1Signature": 8264,
-    "p256AgentAccountPaymaster": 94966,
+    "p256AgentAccountPaymaster": 93986,
     "p256Signature": 11719,
     "payloadBytes": 100
   },
@@ -19,7 +19,7 @@
     "addressOnly": 11826,
     "intrinsicCalldataEstimate": 38600,
     "k1Signature": 16090,
-    "p256AgentAccountPaymaster": 104153,
+    "p256AgentAccountPaymaster": 103173,
     "p256Signature": 19545,
     "payloadBytes": 1000
   },
@@ -27,7 +27,7 @@
     "addressOnly": 88868,
     "intrinsicCalldataEstimate": 182600,
     "k1Signature": 96074,
-    "p256AgentAccountPaymaster": 197918,
+    "p256AgentAccountPaymaster": 196938,
     "p256Signature": 99885,
     "payloadBytes": 10000
   },
@@ -35,18 +35,18 @@
     "addressOnly": 956236,
     "intrinsicCalldataEstimate": 1622600,
     "k1Signature": 1026826,
-    "p256AgentAccountPaymaster": 1305974,
+    "p256AgentAccountPaymaster": 1304994,
     "p256Signature": 1068223,
     "payloadBytes": 100000
   },
   "totals": {
-    "agentOpPerDay": 95731,
-    "agentOpPerDayPolicyCold": 111731,
-    "agentOpWithTotals": 96387,
-    "agentOpWithTotalsPolicyCold": 114387,
-    "tokenTransferPerDay": 98713,
-    "tokenTransferPerDayPolicyCold": 120713,
-    "tokenTransferWithTotal": 99885,
-    "tokenTransferWithTotalPolicyCold": 125885
+    "agentOpPerDay": 94751,
+    "agentOpPerDayPolicyCold": 106751,
+    "agentOpWithTotals": 95407,
+    "agentOpWithTotalsPolicyCold": 109407,
+    "tokenTransferPerDay": 97965,
+    "tokenTransferPerDayPolicyCold": 115965,
+    "tokenTransferWithTotal": 99682,
+    "tokenTransferWithTotalPolicyCold": 121682
   }
 }

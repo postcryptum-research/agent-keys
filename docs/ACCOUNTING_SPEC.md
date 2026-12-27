@@ -53,7 +53,7 @@ ERC-6909 contract]`.
 | `x402[a]` | the token's signing domain is installed: x402 payments on | boolean | tokens only |
 | `spentN`, `seenN` | native amount charged, and the window it counts for (`periodSeen`) | wei; window index | `seenN`: 48 bits, never falls; `spentN`: not stated |
 | `totalSpentN` | native amount charged over the installation's life, less refunds | wei | not stated |
-| `spent[a]`, `seen[a]` | the same pair for an asset (`tokenPeriod` is `seen[a]`) | units of `a`; window index | as the native pair |
+| `spent[a]`, `seen[a]` | the same pair for an asset (`TokenState.seen` is `seen[a]`) | units of `a`; window index | as the native pair |
 | `totalSpent[a]` | amount of `a` charged over the installation's life, less refunds | units of `a` | not stated |
 | `reg[g]` | record of the registered x402 authorization with EIP-712 digest `g`: `(tok, value, validBefore, chargedIn)`, or absent | units; seconds; window index | |
 | `paid[p]` | record of what was paid at a venue from an operation's own approval and has not come back, `p` being the venue, the call and the token (4.12): `(sum, part, k)`, or absent | units; units; window index | `part <= sum`, 128 bits; `k`: 48 bits |

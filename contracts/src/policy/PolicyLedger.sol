@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.38;
 
-import {PolicyStorage, TokenLimit, TokenWindow} from "./PolicyStorage.sol";
+import {PolicyStorage, TokenState, TotalState} from "./PolicyStorage.sol";
 import {PolicyRules} from "./PolicyRules.sol";
 
 /// @title PolicyLedger - what the policy's validation and its records count, in one place
@@ -151,34 +151,32 @@ abstract contract PolicyLedger {
     /// period this operation is in, starting the token's count afresh when
     /// the period is new to it; and, where the token has a total over the
     /// mandate's life (#470), `amount` charged to that total. Each token
-    /// keeps its own period marker (`tokenPeriod`), since a token is touched
+    /// keeps its own period marker (`TokenState.seen`), since a token is touched
     /// only by the operations that move it. Every charge to a token's or an
     /// id's budget comes through here: transfers, allowances, x402
     /// registrations, orders and the calls a decoder prices. The caller holds
     /// the count against the budget and writes it.
     /// @param m The mandate key.
     /// @param token The token, or an id's `idAsset`.
-    /// @param t The token's `TokenLimit`.
+    /// @param t The token's `TokenState`.
     /// @param amount The amount to charge.
     /// @return What the budget counts in this period with `amount` charged;
     /// past the total, the most a `uint256` holds, which no budget admits:
     /// the caller refuses where it refuses past the budget.
-    function _tokenSpent(bytes32 m, address token, TokenLimit storage t, uint256 amount) internal returns (uint256) {
+    function _tokenSpent(bytes32 m, address token, TokenState storage t, uint256 amount) internal returns (uint256) {
         uint256 seen = _perOperation(PERIOD_NOW);
         // Under a period: a period new to the token resets its count. A
         // total needs a period, so without one there is none
         if (seen != 0) {
-            TokenWindow storage w = PolicyRules.window(msg.sender, m, token);
-            // the marker and the total share a slot: read together
-            (uint256 marker, uint256 most) = (w.seen, w.total);
-            if (marker != seen) {
-                w.seen = uint48(seen);
+            if (t.seen != seen) {
+                t.seen = uint48(seen);
                 t.spent = 0;
             }
             // The total, whichever period this is
-            if (most != 0) {
+            if (t.hasTotal) {
+                TotalState storage w = PolicyRules.total(msg.sender, m, token);
                 uint256 all = w.totalSpent + amount;
-                if (all > most) return type(uint256).max;
+                if (all > w.total) return type(uint256).max;
                 w.totalSpent = uint128(all);
             }
         }

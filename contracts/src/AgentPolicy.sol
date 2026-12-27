@@ -20,13 +20,14 @@ import {LibERC7579} from "kernel/lib/solady/src/accounts/LibERC7579.sol";
 import {SafeNonceAssert} from "./SafeNonceAssert.sol";
 import {IShapeJudge, SHAPE_BATCH, SHAPE_WALLET} from "./judges/IShapeJudge.sol";
 import {
+    Allowed,
     Config,
     NativeFacePin,
     PaymasterPin,
     Pending,
     PolicyStorage,
     ShapePin,
-    TokenLimit
+    TokenState
 } from "./policy/PolicyStorage.sol";
 import {PolicyInstall} from "./policy/PolicyInstall.sol";
 import {PolicyLedger} from "./policy/PolicyLedger.sol";
@@ -232,7 +233,7 @@ contract AgentPolicy is IPolicy, PolicyLedger {
     /// Install-time total for one ERC-20 token, in the twenty-one-word form
     /// (#470): the most of it the mandate may move over its whole life,
     /// across its periods, beside its budget per period. What is kept is a
-    /// `TokenWindow`.
+    /// `TotalState`.
     struct TokenTotal {
         // The token; one with a `TokenCap`, and one total per token
         address token;
@@ -972,7 +973,7 @@ contract AgentPolicy is IPolicy, PolicyLedger {
         uint256 cost = _maxGasCost(userOp) + (uint256(uint128(bytes16(field[20:36]))) + uint128(bytes16(field[36:52])))
             * uint128(uint256(userOp.gasFees));
         uint256 bill = (cost * pin.price + 1e18 - 1) / 1e18;
-        TokenLimit storage t = PolicyRules.token(msg.sender, m, pin.token);
+        TokenState storage t = PolicyRules.token(msg.sender, m, pin.token);
         if (_movedThisOperation(pin.token, bill) > t.maxPerOp) return false;
         uint256 spent = _tokenSpent(m, pin.token, t, bill);
         if (spent > t.budget) return false;
@@ -1163,8 +1164,8 @@ contract AgentPolicy is IPolicy, PolicyLedger {
         // a longer body that happens to start with four zero bytes.
         if (selector == bytes4(0) && data.length != 0) return (false, 0);
         // On the allow-list, with its kind
-        uint8 kind = _store().allowed[PolicyRules.allowedKey(m, target, selector)][msg.sender];
-        if (kind == 0) return (false, 0);
+        Allowed memory entry = _store().allowed[PolicyRules.allowedKey(m, target, selector)][msg.sender];
+        if (entry.kind == 0) return (false, 0);
         // Install refuses these; refused again here so that no mandate, in
         // any version's storage, can reach the account or the policy itself.
         // The EntryPoint is refused at install only, on purpose: checking it
@@ -1175,9 +1176,9 @@ contract AgentPolicy is IPolicy, PolicyLedger {
         if (!PolicyRules.targetAllowed(target, selector)) return (false, 0);
         // A batch is only meaningful delegatecalled by a wallet (below); called
         // any other way its legs would run as the batch contract.
-        if (kind == SHAPE_BATCH) return (false, 0);
+        if (entry.kind == SHAPE_BATCH) return (false, 0);
         // A wallet transaction (a Safe's): the calls inside it are what is judged
-        if (kind == SHAPE_WALLET) return _judgeSafeAs(m, target, value, data, from);
+        if (entry.kind == SHAPE_WALLET) return _judgeSafeAs(m, target, value, data, from);
         // A Safe transaction or a batch is never a plain call: a plain
         // `execTransaction` would run whatever the agent put in it. Install
         // refuses such an entry; refused again here
@@ -1219,12 +1220,13 @@ contract AgentPolicy is IPolicy, PolicyLedger {
         // Install refuses it; refused again here, as the account and the
         // policy are as targets
         if (selector == AUTHORIZE_OPERATOR) return (false, 0);
-        // An ERC-6909 contract with id limits: its three metered functions,
-        // each against the limit of the id it names, and nothing else
-        if (PolicyRules.hasIds(m, target) || PolicyRules.isIdMetered(selector)) {
+        // ERC-6909's three metered functions, each against the limit of the id
+        // it names; any other function on a contract with id limits is refused
+        // with the tokens' rules, its entry not `unlimited`
+        if (PolicyRules.isIdMetered(selector)) {
             return _chargeId(m, target, selector, data) ? (true, value) : (false, 0);
         }
-        if (!_chargeToken(m, target, selector, data)) return (false, 0);
+        if (!_chargeToken(m, target, selector, data, entry.unlimited)) return (false, 0);
         return (true, value);
     }
 
@@ -1257,19 +1259,17 @@ contract AgentPolicy is IPolicy, PolicyLedger {
     /// three functions.
     /// @param m The mandate key.
     /// @param token The ERC-6909 contract.
-    /// @param selector The call's selector.
+    /// @param selector The call's selector, one of the three.
     /// @param data The call's calldata.
-    /// @return True if the call is one of the three and within the id's limits.
+    /// @return True if the call is within the id's limits.
     function _chargeId(bytes32 m, address token, bytes4 selector, bytes calldata data) internal returns (bool) {
-        // Not one of the three, or on a contract without id limits (a
-        // mandate from before the install rule could list it): refused
-        if (!PolicyRules.isIdMetered(selector) || !PolicyRules.hasIds(m, token)) return false;
         uint256 end = selector == ERC6909_TRANSFER_FROM ? 132 : 100;
         if (data.length < end) return false;
         uint256 amount = uint256(bytes32(data[end - 32:end]));
         address asset = idAsset(token, uint256(bytes32(data[end - 64:end - 32])));
-        // The id's limit; an id without one is refused
-        TokenLimit storage t = PolicyRules.token(msg.sender, m, asset);
+        // The id's limit; an id without one is refused, and so is every id of
+        // a contract without id limits
+        TokenState storage t = PolicyRules.token(msg.sender, m, asset);
         if (!t.set) return false;
         // Its payee list, where it has one (#514): the receiver, or the
         // spender, is the word before the id in all three. A contract reads
@@ -1308,8 +1308,9 @@ contract AgentPolicy is IPolicy, PolicyLedger {
     /// @param token The call's target.
     /// @param selector The call's selector.
     /// @param data The call's calldata.
+    /// @param unlimited `Allowed.unlimited` of the call's entry.
     /// @return True if the call passes.
-    function _chargeToken(bytes32 m, address token, bytes4 selector, bytes calldata data)
+    function _chargeToken(bytes32 m, address token, bytes4 selector, bytes calldata data, bool unlimited)
         internal
         returns (bool)
     {
@@ -1320,8 +1321,8 @@ contract AgentPolicy is IPolicy, PolicyLedger {
 
         // A function not metered passes on a token without a limit only; a
         // metered one on a token with a limit only
-        TokenLimit storage t = PolicyRules.token(msg.sender, m, token);
-        if (arg == 0) return !t.set;
+        if (arg == 0) return unlimited;
+        TokenState storage t = PolicyRules.token(msg.sender, m, token);
         if (!t.set) return false;
         // The amount, from calldata long enough to hold it
         uint256 end = 4 + 32 * (arg + 1);
@@ -1416,7 +1417,7 @@ contract AgentPolicy is IPolicy, PolicyLedger {
     /// @param data The call's calldata.
     /// @return The kind of its allow-list entry.
     function _kindOf(bytes32 m, address target, bytes calldata data) internal view returns (uint8) {
-        return _store().allowed[PolicyRules.allowedKey(m, target, _selector(data))][msg.sender];
+        return _store().allowed[PolicyRules.allowedKey(m, target, _selector(data))][msg.sender].kind;
     }
 
     /// @dev A batch a wallet DELEGATECALLs (`multiSend`): every leg must be a
