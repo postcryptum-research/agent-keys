@@ -61,7 +61,8 @@ cd ../../scripts/erc7562 && npm install && npm run check
    ([`docs/RELEASES.md`](docs/RELEASES.md#the-changelog)).
 
 Never in a commit, a pull request or an issue: keys, seed phrases, PINs, `.env` files and RPC URLs that carry a
-key; a person's name; serial numbers, device names, local network addresses and home-directory paths;
+key; a person's name beside a finding, a review, a mistake or a decision (credit for something good is welcome,
+with that person's consent); serial numbers, device names, local network addresses and home-directory paths;
 statements about what anyone owns or lacks. An account handle only to address a collaborator directly in a
 comment (a task handed over, a review asked for, thanks), never in code, docs or commits, and never to say who
 made a mistake or decided something: that is "the review", "the owner" and the issue's number.

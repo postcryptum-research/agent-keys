@@ -136,10 +136,10 @@ scripts/replay-breaks.py                          # the model's histories replay
 ## Never in the repository, a pull request or an issue
 
 - Keys, seed phrases, PINs, RPC URLs that carry a key, `.env` files.
-- A person's name, anywhere. Write "the owner", "the reviewer", "the
-  auditor", and cite a finding by its number. The one exception: a report
-  made outside the project is kept in `audits/` whole, and its author is
-  credited there by name with their consent.
+- A person's name beside a finding, a review, a mistake or a decision. Write
+  "the owner", "the reviewer", "the auditor", and cite a finding by its
+  number. Credit by name for something good is welcome anywhere, with that
+  person's consent: the author of an outside report in `audits/`, say.
 - An account handle, except to address a collaborator of this project
   directly in an issue or pull request comment: handing over or splitting a
   task, asking for a review or an answer, thanking. Never in code, docs or
