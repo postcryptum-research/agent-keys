@@ -193,7 +193,7 @@ yanked from crates.io (`ecdsa` 0.17.0, `serde` 1.0.229, `pin-project-lite`
 | `slh-dsa` (RustCrypto) | SLH-DSA signing in the hybrid experiment only (feature `hybrid-experimental`, in no release) | 0.2.0 | the same [V] | none: its README says it has never been independently audited [V] | none [V `cargo audit`, 2026-12-15] |
 | `windows`, `uniffi`, `tokio`, `reqwest`, `serialport`, `clap` | Windows CNG, the phone bindings, the runtime, HTTP, serial, the CLI | 0.62.2, 0.32.2, 1.54.1, 0.13.5, 4.10.1, 4.6.7 | current, except `clap` 4.6.10 [V] | not researched | none [V] |
 | Rust | the toolchain | 1.94.1 minimum, 1.95.0 for clippy in CI | 1.100.0 [V] | n/a | Cargo's CVE-2026-5222 and CVE-2026-5223 matter only with third-party registries; we use crates.io and one git dependency [V/I] |
-| `@pimlico/alto` (npm) | the bundler of the ERC-7562 check | 0.0.21 | the same [V] | not researched | none (GHSA-c9v7-pgv6-hrcc is fixed in it) [V] |
+| `@pimlico/alto` (npm) | the bundler of the ERC-7562 check | 0.0.21 | the same [V] | not researched | none on the package itself (GHSA-c9v7-pgv6-hrcc is fixed in it); under it, see point 7 below [V] |
 | Node.js | CI | 22 | 26 is the active LTS; 22 is in maintenance until 2027-04-30 [V] | n/a | n/a |
 | Android: AGP, Kotlin, `appcompat`, `biometric`, ZXing core, `zxing-android-embedded`, JNA | the Android app | 8.13.2, 2.4.21, 1.7.1, 1.1.0, 3.5.4, 4.3.0, 5.17.0 | AGP 9.5.3, `appcompat` 1.8.0, JNA 5.19.1; the rest current [V] | n/a | none [V]. AGP and `appcompat` are held back on purpose (the build file says why); `zxing-android-embedded` has had no release since 2021 [V] |
 | iOS | the iPhone app | deployment target iOS 16.0; Apple's CryptoKit, Secure Enclave and LocalAuthentication only | iOS 27.2.1 [V] | n/a | iOS 16's last update was 16.7.16 on 2026-05-11, while 18, 26 and 27 were updated on 2026-11-09: treat iOS 16 as out of security support [V/I] |
@@ -226,6 +226,21 @@ yanked from crates.io (`ecdsa` 0.17.0, `serde` 1.0.229, `pin-project-lite`
 6. **Unaudited and in use:** `yubikey`, `alloy`, `tss-esapi`,
    libtropic-rs, and RustCrypto's hashing, MAC, KDF and RNG crates. No
    public audit was found for any of them [V].
+7. **The packages of the examples and tools carry known advisories, and the
+   signer, the contracts and the phone apps hold none of these packages**
+   [V `osv-scanner` 2.7.0 over every lock file, 2026-12-27; it counts more
+   than one advisory for a package]. None is left in `examples/jinn` and
+   `examples/x402`. Left are:
+   - `examples/app-kit` 1, `examples/agentkit` 9, `packaging/mcpb` 1 and
+     `scripts/erc7562` 18: no release the packages above them accept has the
+     fix (`zod` 3, `elliptic`, `bigint-buffer`, `langsmith` 0.3, Fastify 4,
+     OpenTelemetry 1 and others). Of the bundler's package the ERC-7562
+     check loads the tracer and the rule checker, and starts no server;
+   - `examples/elizaos` 28 and `examples/olas` 102: they come with the
+     versions the two frameworks bring, among them `undici` 5 and `aiohttp`
+     3.9.5, and were not gone through one by one.
+   Whoever builds on an example checks its packages against the day's
+   database first.
 
 ## Not checked
 
@@ -255,6 +270,7 @@ yanked from crates.io (`ecdsa` 0.17.0, `serde` 1.0.229, `pin-project-lite`
   the advisory, move the pinned version (`cargo update -p <crate>`), or
   accept it in that directory's `.cargo/audit.toml` with the reason and the
   date.
+- The examples' and tools' packages: `osv-scanner scan source -r .`.
 - Audits: each project's own `audits/` folder or security page, as linked
   above.
 - The copies in the experiment:
