@@ -6475,6 +6475,56 @@ fn a_config_key_that_is_no_point_of_the_curve_is_refused_before_the_chain_is_rea
     assert!(status.contains("(derived from keys + mandate)"), "{status}");
 }
 
+/// #682: a value of the config written by position, here a token's entry as the list of its
+/// three values, is refused where the file is read, with its place: by a command and by the
+/// MCP server at its start, before anything is read from a chain (the RPC of these runs is an
+/// address nobody answers). serde's own reader would take the list, the first number as the
+/// cap and the second as the budget. Written with its names the entry is taken.
+#[test]
+fn a_config_entry_written_by_position_is_refused_where_the_file_is_read() {
+    let chain = chain_or_skip!("config-by-name");
+    let (owner, agent) = (key(1), key(2));
+    let template = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../agent.quickstart.base-sepolia.json");
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(template).unwrap()).unwrap();
+    v["owner"] = json!({"software": owner.scalar});
+    v["agent"] = json!({"software": agent.scalar});
+    v["ownerPublicKey"] = json!({"x": owner.x, "y": owner.y});
+    v["deployments"] = json!(chain.dir.join("deployments.json"));
+    let cfg = chain.dir.join("by-position.json").to_str().unwrap().to_string();
+    // the server asks for a bundler's address before it reads the config
+    let nobody = "RPC_URL=http://127.0.0.1:9\nBUNDLER_URL=http://127.0.0.1:9\n";
+    let refusal = "is a list where the config has an object: each value is written with its name, never by position";
+    // any contract's address serves as the token's: nothing of it is read
+    let token = chain.addr("demoCounter");
+
+    for (cap, budget) in [("100000", "1000000"), ("1000000", "100000")] {
+        v["policy"]["tokens"] = json!([[token, cap, budget]]);
+        std::fs::write(&cfg, v.to_string()).unwrap();
+        for command in [&["account", "status", "--agent", &cfg][..], &["permission", "show", "--agent", &cfg][..], &["mcp", "--agent", &cfg][..]] {
+            let (code, text) = cli_in(&chain, nobody, command);
+            assert_ne!(code, Some(0), "{command:?}: {text}");
+            assert!(text.contains(&format!("policy.tokens[0] {refusal}")), "{command:?}: {text}");
+            assert!(!text.contains("127.0.0.1:9") && !text.to_lowercase().contains("connect"), "the chain was read first: {text}");
+        }
+    }
+    // the whole mandate as a list, and the whole file
+    let mandate = v["policy"].clone();
+    v["policy"] = json!(mandate.as_object().unwrap().values().collect::<Vec<_>>());
+    std::fs::write(&cfg, v.to_string()).unwrap();
+    let (code, text) = cli_in(&chain, nobody, &["account", "status", "--agent", &cfg]);
+    assert!(code != Some(0) && text.contains(&format!("policy {refusal}")), "{text}");
+    std::fs::write(&cfg, json!(v.as_object().unwrap().values().collect::<Vec<_>>()).to_string()).unwrap();
+    let (code, text) = cli_in(&chain, nobody, &["account", "status", "--agent", &cfg]);
+    assert!(code != Some(0) && text.contains(&format!("the config {refusal}")), "{text}");
+
+    // with its names the entry is taken
+    v["policy"] = mandate;
+    v["policy"]["tokens"] = json!([{"token": token, "maxPerOp": "100000", "budget": "1000000"}]);
+    std::fs::write(&cfg, v.to_string()).unwrap();
+    let status = chain.ok(&["account", "status", "--agent", &cfg]);
+    assert!(status.contains("(derived from keys + mandate)"), "{status}");
+}
+
 /// #647: the quick start runs `key create` twice, and the agent key's `x` and `y` pasted as
 /// the owner's are a point of the curve the curve check takes. Taken, they would make the
 /// agent's key the account's root key. The tool refuses the config where it derives the
