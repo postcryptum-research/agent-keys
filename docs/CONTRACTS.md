@@ -1010,6 +1010,23 @@ which refuses the operation all the same [I].
     list, and the cap per operation and the budget hold
     (`test_call_chargedAsTheDecoderSays`,
     `test_call_aTokenWithAPayeeListIsNotCharged`);
+  - a call that names no amount, a job escrow's `fund`, is paid from what
+    the account approved in the same operation, and only from that (#674).
+    The decoder answers so with two words together, `AS_APPROVED` and its
+    mark ([`VenueCalls`](#venuecalls)). The policy keeps, for the length of
+    the operation, what the account's last `approve` set for each token and
+    spender; the registration asks for one of the decoder's token to its
+    `spender()` and uses it up. The approval was charged when it was judged,
+    so nothing is charged a second time. Without one the operation is
+    refused: an allowance somebody else left is counted by no budget. The
+    token must have a limit and no payee list here too. An approval inside a
+    Safe's transaction is the Safe's, and `increaseAllowance` adds to what
+    validation may not read: neither pays for a call, and an increase takes
+    the note of an earlier `approve` away
+    (`test_asApproved_theApprovalIsTheCharge`,
+    `test_asApproved_onlyWithTheDecodersMark`,
+    `test_asApproved_aSafesApprovalIsNotTheAccounts`,
+    `test_job_whichApprovalPaysAJob`);
   - nothing is recorded and nothing is vouched for: a call registers as
     often as it is made (`test_call_theJudgedCallIsMadeAndNoOther`);
   - the decoder's `notBefore` holds as for an order: the operation is not
@@ -1613,7 +1630,10 @@ is then `VenueCalls.digest(value, calldata)`, `notBefore` is zero or the
 earliest time the call may be made, and `mostSold` may be zero when the
 call takes nothing the decoder prices; a token the decoder names must then
 still have a limit and no payee list (#282;
-`test_poolRules_aZeroChargeNamesALimitedTokenOnly`) [V
+`test_poolRules_aZeroChargeNamesALimitedTokenOnly`). A call that names no
+amount and takes what the account approved before it is answered with
+`mostSold = VenueCalls.AS_APPROVED` and `notBefore =
+VenueCalls.AS_APPROVED_MARK` (#674) [V
 `contracts/src/policy/PolicyRecords.sol` `registerOrder`,
 `contracts/src/AgentPolicy.sol` `_judgeVenueCall`]. The
 interface's own text describes orders: the file is not changed, so that the
@@ -1793,6 +1813,16 @@ how a call the account is to make is named between a decoder and the policy
 - `bound(place, callDigest)` is `keccak256(abi.encode(place, callDigest))`:
   what the policy keeps, with `place` the decoder's `venue()`, and compares
   with the same hash of the leg after the registration.
+
+And of two constants, a decoder's answer for a call that names no amount and
+takes what the same operation approved to the decoder's `spender()` (#674):
+`AS_APPROVED`, the largest `uint256`, as `mostSold`, and `AS_APPROVED_MARK`,
+the largest `uint48`, as `notBefore`. It takes both. `CallRulesDecoder` passes
+on an amount the agent wrote, and the agent can write the largest one: at a
+contract that takes the token without an allowance, one unit approved would then
+have paid for everything (`test_poolRules_theLargestAmountIsAnAmount`). The mark
+is a word no decoder here takes from the agent for such a call. Each half alone
+admits nothing: the amount is over every cap, and the time never comes.
 
 Both are hashes of two words, so neither is an EIP-712 digest (66 bytes) nor
 any venue's order; the policy keeps the bound hash in transient storage for
@@ -2279,19 +2309,20 @@ those bytes at the escrow as the next leg [V source; one test for each rule in
 | | the evaluator is on its list and not zero, and is neither the account nor this job's provider | `EvaluatorNotListed`, `EvaluatorIsAParty` |
 | | no hook: a hook is code the mandate did not pin | `HookNamed` |
 | | the job ends at most `maxLife` after the operation: the answer's `notBefore` is `expiredAt` less `maxLife`, since validation may not read the clock | the EntryPoint, or `NeverEnds` for an end that is no time |
-| `fund(jobId, optParams)` | `optParams` is empty; the call names the escrow's token, which the mandate must limit and may not pay to a list | `NotTheCall`; the policy |
+| `fund(jobId, optParams)` | `optParams` is empty; the call names the escrow's token, which the mandate must limit and may not pay to a list; the operation approved some of it to the escrow before, for this call alone | `NotTheCall`; the policy |
 | `claimRefund(jobId)` | none: it can only return a budget to the job's client | |
 | every other function | refused, `reject` and `setProvider` among them, which the escrow would take from a client | `FunctionRefused` |
 
 **What a job costs, and where it is charged.** The deployed `fund` names no
 amount: it takes the budget the provider set last, and the provider may
 change it until the job is funded. The decoder cannot read the job in
-validation (ERC-7562), so it answers a cost of zero, and the allowance is
-what is charged. The agent funds a job in one operation of four legs:
+validation (ERC-7562), so it answers that the call takes what the operation
+approved (`VenueCalls.AS_APPROVED`), and the approval is what is charged. The
+agent funds a job in one operation of four legs:
 
 ```text
 token.approve(escrow, amount)     charged like a transfer: the cap per operation, the budget, the total
-policy.orderRegister(...)         the decoder judges the next leg
+policy.orderRegister(...)         the decoder judges the next leg; the policy asks for that approval and uses it up
 escrow.fund(jobId, "")            takes the job's budget, at most the allowance
 token.approve(escrow, 0)          without it the policy refuses the operation
 ```
@@ -2300,7 +2331,10 @@ If the provider raised the budget after the agent read it, `fund` reverts,
 nothing is paid, and the charge stays, as for every operation that reverts.
 If it lowered it, less is taken, the rest of the allowance is withdrawn, and
 the charge is the amount approved
-(`test_job_aBudgetChangedAfterItWasRead`).
+(`test_job_aBudgetChangedAfterItWasRead`). Two jobs in one operation take an
+approval each (`test_job_oneApprovalPaysOneJob`), and one operation's approval
+pays nothing in another of the same bundle
+(`test_job_anotherOperationsApprovalPaysNothing`).
 
 **What the rules rest on in the escrow** [V the verified source of the
 implementation `0xA316fd02827242D537F84730F8a37D0BA5fd351a`, 21,560 bytes, code
@@ -2314,9 +2348,10 @@ return the whole budget to the client.
 **What the owner accepts with this venue.**
 
 - **No standing allowance to the escrow.** The other venues take their tokens
-  through an allowance the owner leaves; this one must have none. A job funded
-  from an allowance the owner left is charged to nothing, and the allowance is
-  then its only bound (`test_job_aStandingAllowanceIsOutsideTheBudget`).
+  through an allowance the owner leaves; this one needs none and should have
+  none. No job is funded from it (`test_job_aStandingAllowanceFundsNothing`),
+  and it would be the escrow's to take, whose administrator can replace its
+  code.
 - **The evaluators are the ones who pay.** A provider is paid on the
   evaluator's word, whatever was delivered. The list of evaluators is the list
   of whom the owner trusts to judge.

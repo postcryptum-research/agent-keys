@@ -1319,9 +1319,18 @@ contract AgentPolicy is IPolicy, PolicyLedger {
         t.spent = uint128(spent);
         // An allowance granted is open until `approve(spender, 0)` in the same
         // operation withdraws it; the spender is the low 160 bits the token reads
-        if (selector == ERC20_APPROVE || (selector == ERC20_INCREASE_ALLOWANCE && amount != 0)) {
+        if (selector == ERC20_APPROVE || selector == ERC20_INCREASE_ALLOWANCE) {
+            address spender = address(uint160(uint256(bytes32(data[4:36]))));
             // `approve(spender, 0)` withdraws what either function granted: one kind
-            _noteAllowance(bytes32(ERC20_APPROVE), token, address(uint160(uint256(bytes32(data[4:36])))), amount != 0);
+            if (selector == ERC20_APPROVE || amount != 0) {
+                _noteAllowance(bytes32(ERC20_APPROVE), token, spender, amount != 0);
+            }
+            // And what a venue's call may take, where the call names no amount (#674): what the
+            // account's own `approve` set the allowance to. A Safe's allowance is the Safe's, and
+            // an increase comes on top of what stood before, which validation may not read
+            if (_tload(_thisOperation(ALLOWANCE_HOLDER)) == 0) {
+                _tstore(_approved(token, spender), selector == ERC20_APPROVE ? amount : 0);
+            }
         }
         return true;
     }

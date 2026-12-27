@@ -57,6 +57,9 @@ abstract contract PolicyLedger {
     /// decoder's venue, until the leg after the registration is found to be
     /// that call.
     bytes32 internal constant EXPECTED_CALL = keccak256("agent-keys.AgentPolicy.expectedCall");
+    /// What the account last approved of a token to a spender in this
+    /// operation, until a call takes it (`VenueCalls.AS_APPROVED`).
+    bytes32 internal constant APPROVED = keccak256("agent-keys.AgentPolicy.approved");
 
     /// @dev Reads one of the operation's notes.
     /// @param what The note's name (`PERIOD_NOW`, ...).
@@ -86,6 +89,15 @@ abstract contract PolicyLedger {
     function _thisOperation(bytes32 what) internal view returns (uint256 slot) {
         uint256 seq = _tload(uint256(keccak256(abi.encode(msg.sender, OPERATION_SEQ))));
         slot = uint256(keccak256(abi.encode(msg.sender, keccak256(abi.encode(seq, what)))));
+    }
+
+    /// @dev The slot of the operation's last approval of `token` to `spender`
+    /// by the account itself.
+    /// @param token The token.
+    /// @param spender The spender.
+    /// @return The slot; it holds the amount, 0 for none.
+    function _approved(address token, address spender) internal view returns (uint256) {
+        return _thisOperation(keccak256(abi.encode(APPROVED, token, spender)));
     }
 
     /// @dev Reads a transient slot.

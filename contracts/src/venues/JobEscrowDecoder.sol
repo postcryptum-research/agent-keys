@@ -49,13 +49,13 @@ interface IJobEscrow {
 ///
 /// What a job can cost. The deployed `fund(uint256,bytes)` names no amount:
 /// it takes the budget the provider set last, and in validation the job may
-/// not be read (ERC-7562). So `judge` prices it at nothing and names the
-/// token, and what bounds it is the account's allowance to the escrow. The
-/// agent gives that in the same operation: `approve(escrow, amount)`, which
-/// `AgentPolicy` charges like a transfer, then the registration, `fund`, and
+/// not be read (ERC-7562). So `judge` answers `VenueCalls.AS_APPROVED`: what
+/// bounds it is the account's allowance to the escrow, and the agent gives
+/// that in the same operation. `approve(escrow, amount)`, which `AgentPolicy`
+/// charges like a transfer, then the registration, `fund`, and
 /// `approve(escrow, 0)`, without which `AgentPolicy` refuses the operation.
-/// An allowance the owner leaves standing to the escrow is NOT charged when a
-/// job is funded from it: the owner gives none.
+/// It refuses a `fund` without such an approval too, so no job is funded from
+/// an allowance the owner left, which nothing would have charged.
 ///
 /// What each rule rests on in the escrow (`AgenticCommerce`, the verified
 /// source of 0xA316fd02827242D537F84730F8a37D0BA5fd351a on Arc testnet):
@@ -146,11 +146,12 @@ contract JobEscrowDecoder is IVenueDecoder {
     /// @dev `order` is the call's calldata. Applies the rules listed for the
     /// contract. `validTo` is zero: that is how a decoder says it judged a
     /// call the account makes now (`VenueCalls`); `digest` is that call's
-    /// hash, with no value. `mostSold` is always zero: `createJob` and
-    /// `claimRefund` take nothing, and what `fund` takes is charged with the
-    /// allowance it is taken from. `fund` names the token, so `AgentPolicy`
-    /// asks for one with a limit and without a payee list. `notBefore` holds
-    /// a new job to the owner's longest life without reading the clock.
+    /// hash, with no value. `mostSold` is zero for `createJob` and
+    /// `claimRefund`, which take nothing. `fund` takes what the operation
+    /// approved before it (`VenueCalls.AS_APPROVED`, with its mark in
+    /// `notBefore`), and names the token, so `AgentPolicy` asks for one with a
+    /// limit and without a payee list. `createJob`'s `notBefore` holds the job
+    /// to the owner's longest life without reading the clock.
     function judge(address account, bytes calldata config, bytes calldata order)
         external
         view
@@ -165,12 +166,13 @@ contract JobEscrowDecoder is IVenueDecoder {
         } else if (selector == IJobEscrow.fund.selector) {
             _exactly(order, abi.encodeCall(IJobEscrow.fund, (abi.decode(order[4:], (uint256)), "")));
             sellToken = token;
+            (mostSold, notBefore) = (VenueCalls.AS_APPROVED, VenueCalls.AS_APPROVED_MARK);
         } else if (selector == IJobEscrow.claimRefund.selector) {
             _exactly(order, abi.encodeCall(IJobEscrow.claimRefund, (abi.decode(order[4:], (uint256)))));
         } else {
             revert FunctionRefused(selector);
         }
-        (mostSold, validTo) = (0, 0);
+        validTo = 0;
         digest = VenueCalls.digest(0, order);
     }
 

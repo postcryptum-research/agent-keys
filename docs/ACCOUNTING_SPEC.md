@@ -224,7 +224,9 @@ of the agent's with that call on its allow-list or by the owner.
 - *Guard:* that of 4.1 with `mostSold` in `M[tok]`, and: the token has a
   limit and no payee list; an order ends in the window it is charged in,
   `validTo <= (w + 1) * period - 1`, and is not registered already.
-- *Effect:* that of 4.1. No transition gives the charge back.
+- *Effect:* that of 4.1. No transition gives the charge back. A call whose
+  decoder answers that it takes what the operation approved (#674) charges
+  nothing of its own: the approval, an earlier leg, is a leg of 4.1.
 - *Refused when:* as 4.1; state unchanged.
 - *Source:* `[V CONTRACTS.md, "AgentPolicy", Orders through a venue's
   decoder; Calls through a venue's decoder]`; `[V AGENT_CONFIG.md, "policy",

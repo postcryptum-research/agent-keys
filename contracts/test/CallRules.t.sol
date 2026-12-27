@@ -652,6 +652,32 @@ contract CallRulesTradingTest is TradingTest {
         assertEq(_usdSpent(), 0);
     }
 
+    /// The charged word is the agent's. The word a decoder answers for "what
+    /// was just approved" (`VenueCalls.AS_APPROVED`) is an amount when the
+    /// agent writes it: at a contract that needs no allowance to take, one
+    /// unit approved would otherwise pay for all the account holds (#674).
+    function test_poolRules_theLargestAmountIsAnAmount() public {
+        _world();
+        pool = new PoolStandIn();
+        rules = new CallRulesDecoder(address(pool), address(pool));
+        (address[] memory targets, bytes4[] memory selectors) = _targets();
+        (targets[2], selectors[2]) = (address(usd), MockToken.approve.selector);
+        AgentPolicy.Venue[] memory v = new AgentPolicy.Venue[](1);
+        v[0] = AgentPolicy.Venue(address(rules), address(rules).codehash, keccak256(_rulesConfig()));
+        _install(TRD_ID, _paramsFor(targets, selectors, DAY, v));
+        Execution[] memory legs = new Execution[](4);
+        legs[0] = Execution(address(usd), 0, abi.encodeCall(MockToken.approve, (address(pool), 1)));
+        legs[3] = Execution(address(usd), 0, abi.encodeCall(MockToken.approve, (address(pool), 0)));
+        Execution[] memory all = _legs(_supply(type(uint256).max, acct));
+        (legs[1], legs[2]) = (all[0], all[1]);
+        _expectRefused(_batch(legs));
+        // the control: the unit approved and supplied
+        Execution[] memory one = _legs(_supply(1, acct));
+        (legs[1], legs[2]) = (one[0], one[1]);
+        _send(_batch(legs));
+        assertEq(_usdSpent(), 2, "the approval, and the supply");
+    }
+
     // --- the target rule by the venue path (#486, the third finding) ---
 
     /// A venue that is a validator the account has installed is refused at

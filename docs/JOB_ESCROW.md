@@ -56,13 +56,14 @@ and 50 in a period of 30 days:
   also the longest the money of an unanswered job stays in escrow.
 - **`approve` on the token** (`0x095ea7b3`), because a job is paid through an
   allowance the agent gives for that one operation. The policy refuses an
-  operation that leaves one open.
+  operation that leaves one open, and one that pays a job from any other
+  allowance.
 - **`"payees": "none"`**: a venue takes no token that has a payee list. An
   agent that also pays by x402 in the same token, which needs a list, gets a
   second permission for jobs.
 
 Installing the mandate gives the escrow no allowance, unlike the other venues.
-A job paid from an allowance the owner left would be charged to nothing.
+No job would be paid from it, and whoever administers the escrow could take it.
 
 ## What the owner approves on the phone
 
@@ -119,7 +120,7 @@ The escrow's `fund` names no amount: it takes whatever stands there. So
 `job fund` takes the price that was agreed as `--amount` and refuses a job that
 asks for any other. The allowance it gives is exactly that amount, so a price
 raised in the last moment reverts, and nothing is paid. The allowance is also
-what the budget is charged.
+what the budget is charged, and the policy pays a job from nothing else.
 
 **A refund brings back the tokens, not the budget.** What was charged stays
 charged until the budget's period turns.
@@ -136,6 +137,7 @@ Someone with the agent's key and other software meets the first column alone.
 | no hook (a contract the escrow would call around each step) | when a job is opened | when it is opened and paid |
 | a job ends within `maxLife` | when a job is opened | when it is opened |
 | what one job and one period may cost | when it is paid | the mandate's word is taken |
+| a job is paid from the approval of the same operation, one approval for one job | when it is paid | the tool gives it, exactly the price |
 | the price is the one agreed | no: the allowance is its ceiling | when it is paid |
 | only the account's own jobs are paid | by the escrow | when it is paid or taken back |
 | only an open job is paid, and before its end | by the escrow | when it is paid |

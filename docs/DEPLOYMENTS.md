@@ -238,6 +238,10 @@ with the next redeploy):
   code (#717). Each instance names the recorded `SafeNonceAssert`, which has
   code [V `NONCE_ASSERT()` and its code on the five test networks,
   2026-12-27].
+- `AgentPolicy` and `PolicyRecords` pay a call that names no amount from the
+  same operation's approval (#674). The instances refuse such a call: the
+  answer is an amount over every cap to them. Only `JobEscrowDecoder` gives
+  it, which is deployed nowhere yet.
 
 **The instances lacked nothing the source had at this record** [V
 `scripts/source-record.sh e43ff74dccabb8be9e9c46a72bed673f30c915d6` on 2026-12-24, on the master this

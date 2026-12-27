@@ -150,7 +150,7 @@ fn a_mandate_for_jobs_is_shown_with_everyone_it_pays_or_trusts() {
     line("What is asked: the agent writes what a job asks for, and nothing here reads it: a provider above can be paid for a job that asks for nothing".into());
     line("Earlier jobs: a job opened before, by you or under another mandate, can be paid under this one until it ends, whoever it names".into());
     line(format!(
-        "Your allowance: none is needed: leave none to {} — job escrow contract (verified in this build), a job paid from it would count to no budget",
+        "Your allowance: none is needed: leave none to {} — job escrow contract (verified in this build), the agent approves each job's price itself",
         ESCROW.to_checksum(None)
     ));
     line(format!(
@@ -182,16 +182,16 @@ fn the_token_jobs_are_paid_in_is_held_to_the_mandate() {
     refused(&open_with(&p, CODE, &config(), vec![]), "job escrow is paid in a token whose payees this mandate lists");
 }
 
-/// A job paid from an allowance the owner left counts to no budget: the
-/// phone signs none beside the mandate, of any token and whatever its size,
-/// and lets one be taken back. Without a mandate in the operation it is the
+/// No job is paid from an allowance the owner left, and the escrow's
+/// administrator could take it: the phone signs none beside the mandate, of
+/// any token and whatever its size, and lets one be taken back. Without a mandate in the operation it is the
 /// owner's own act, shown in bold with a warning.
 #[test]
 fn an_allowance_to_the_escrow_is_refused_beside_the_mandate() {
     for (token, amount) in [(USD, 1), (USD, 50_000_000), (USD, 50_000_001), (OTHER_USD, 1)] {
         let r = open_with(&params(), CODE, &config(), vec![approve(token, ESCROW, amount)]);
         refused(&r, "this operation installs a mandate for jobs, and gives an allowance of");
-        refused(&r, "no budget would count them");
+        refused(&r, "no job is paid from it");
     }
     // given and taken back in one operation is still given
     refused(&open_with(&params(), CODE, &config(), vec![approve(USD, ESCROW, 5), approve(USD, ESCROW, 0)]), "gives an allowance of");
@@ -200,7 +200,7 @@ fn an_allowance_to_the_escrow_is_refused_beside_the_mandate() {
 
     // no mandate in the operation
     let r = open_calls(vec![approve(USD, ESCROW, 5_000_000)], vec![], &facts());
-    let warned = |r: &Review| matches!(&r.verdict, Verdict::SignWithWarnings(w) if w.iter().any(|w| w.contains("no budget would count them")));
+    let warned = |r: &Review| matches!(&r.verdict, Verdict::SignWithWarnings(w) if w.iter().any(|w| w.contains("no job is paid from it")));
     assert!(warned(&r) && r.text().contains("! ERC-20 approve: "), "{:?}\n{}", r.verdict, r.text());
     // to anyone else, or of nothing, there is no such warning
     for call in [approve(USD, WRITER, 5_000_000), approve(USD, ESCROW, 0)] {

@@ -15,6 +15,20 @@ pragma solidity ^0.8.38;
 /// are of 66 bytes) nor an order of any venue. The policy keeps the bound
 /// hash for the length of one operation and vouches for it to nobody.
 library VenueCalls {
+    /// @dev A decoder's `mostSold` for a call that names no amount and takes
+    /// what the account approved to the decoder's `spender()` earlier in the
+    /// same operation (#674), given together with `AS_APPROVED_MARK`.
+    /// `AgentPolicy` then asks for such an approval, which it charged when it
+    /// was given, and one approval admits one call. As an amount it is over
+    /// every cap: a policy that does not know the answer refuses the call.
+    uint256 internal constant AS_APPROVED = type(uint256).max;
+
+    /// @dev That answer's `notBefore`. A decoder may pass on an amount the
+    /// agent wrote (`CallRulesDecoder`'s charged word), so the amount alone
+    /// could be the agent's: without this mark it is an amount like any
+    /// other, over every cap. As a time it never comes.
+    uint48 internal constant AS_APPROVED_MARK = type(uint48).max;
+
     /// @dev The hash a decoder answers with for one call of the account.
     /// @param value The native value sent with the call.
     /// @param data The call's calldata.
