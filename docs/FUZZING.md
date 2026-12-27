@@ -1224,14 +1224,16 @@ and each check of `checkConfig` and of the constructor. Each fails a test.
 held here, by `test_asApproved_*` in `contracts/test/VenueCallPairing.t.sol`,
 where a decoder says whatever the test wants, and by
 `test_poolRules_theLargestAmountIsAnAmount`, where the agent writes the largest
-amount itself. 18 breaks on 2026-12-27, one at a time [V]: the amount or the
+amount itself, and the largest time in a word the owner left free. 19 breaks on
+2026-12-27, one at a time [V]: a rules decoder that takes its time from the
+agent's word; the amount or the
 mark taken for the whole answer; an order let to give it; no approval asked
 for; an approval that pays twice; the venue taken for the spender; the token's
 limit and payee list not asked for; the mark kept as a time; a Safe's approval
 or an increase noted, an increase or a withdrawal that leaves the note; the
 note of any token, of any spender, or kept past its operation; a withdrawal not
 taken for one; `fund` priced at nothing, or answered without the mark.
-17 fail a test. The one that fails none is the note kept past its operation: an
+18 fail a test. The one that fails none is the note kept past its operation: an
 operation is refused unless it withdraws what it approved, and the withdrawal
 clears the note, so an accepted one ends with none. The key by operation is the
 second line there.
