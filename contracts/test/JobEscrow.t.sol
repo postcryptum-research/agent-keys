@@ -392,24 +392,37 @@ contract JobEscrowDecoderTest is Test {
         );
     }
 
-    /// One byte of an allowed `createJob` changed, any byte to any value: it
-    /// passes only where that byte is part of the job's end or of the
-    /// description's text, and is then judged as what it says.
-    function testFuzz_decoder_oneByteChanged(uint256 index, bytes1 to) public view {
+    /// One byte of an allowed `createJob` changed, every byte to every value:
+    /// it passes only where that byte is part of the job's end or of the
+    /// description, and is then judged as what it says.
+    function test_decoder_everyByteChanged() public view {
+        uint256 length = _create(provider, evaluator, ENDS, address(0)).length;
+        // a call for each byte: its memory is freed at its end
+        for (uint256 i; i < length; i++) {
+            this.everyValueAt(i);
+        }
+    }
+
+    function everyValueAt(uint256 i) external view {
+        bytes memory config = abi.encode(_config());
         bytes memory create = _create(provider, evaluator, ENDS, address(0));
-        index = bound(index, 0, create.length - 1);
-        vm.assume(create[index] != to);
-        create[index] = to;
-        // the end's six low bytes, and the eight characters of "a report"
-        bool free = (index >= 4 + 96 - 6 && index < 4 + 96) || (index >= 4 + 192 && index < 4 + 200);
-        try jobs.judge(acct, abi.encode(_config()), create) returns (address, uint256, uint48 from, uint48, bytes32 d) {
-            assertTrue(free, "a byte that is not the agent's to choose");
-            (,, uint256 ends,,) =
-                abi.decode(this.tail(create), (address, address, uint256, string, address));
-            assertEq(from, ends > LIFE ? ends - LIFE : 0);
-            assertEq(d, VenueCalls.digest(0, create));
-        } catch {
-            assertFalse(free, "a job's end and its text are the agent's to choose");
+        bytes1 was = create[i];
+        for (uint256 to; to < 256; to++) {
+            if (bytes1(uint8(to)) == was) continue;
+            create[i] = bytes1(uint8(to));
+            // the end's six low bytes, and the eight characters of "a report"
+            bool free = (i >= 4 + 96 - 6 && i < 4 + 96) || (i >= 4 + 192 && i < 4 + 200)
+            // the text's length, up to its whole word: the zeros after "a report" are then text
+            || (i == 4 + 192 - 1 && to >= 8 && to <= 32);
+            string memory at = string.concat("byte ", vm.toString(i), " to ", vm.toString(to));
+            try jobs.judge(acct, config, create) returns (address, uint256, uint48 from, uint48, bytes32 d) {
+                assertTrue(free, string.concat(at, ": not the agent's to choose"));
+                (,, uint256 ends,,) = abi.decode(this.tail(create), (address, address, uint256, string, address));
+                assertEq(from, ends > LIFE ? ends - LIFE : 0, at);
+                assertEq(d, VenueCalls.digest(0, create), at);
+            } catch {
+                assertFalse(free, string.concat(at, ": the agent's to choose"));
+            }
         }
     }
 
