@@ -125,6 +125,16 @@ next release is prepared, from
   with a config that leaves `ownerPublicKey` out and pins `account`:
   `owner set-root` to a key of the owner's, signed by the agent's key as
   the root, is included.
+- `agent-signer`: a config value written as a list where the config has an
+  object is refused where the file is read, with its place (#682):
+  `policy.tokens[0] is a list where the config has an object: each value is
+  written with its name, never by position`. In `0.1.0-pre.5` such a value
+  is read by position, with nothing said: a token's entry written as
+  `["0x036CbD53842c5426634e7929541eC2318f3dCF7e", "100000", "1000000"]`
+  loads with a cap per operation of 100000 and a budget of 1000000, and
+  with the two numbers the other way round as the opposite, so a reader of
+  the file cannot tell which is which. A config written with names is read
+  as before.
 
 ## 0.1.0-pre.5, 2026-12-25
 
