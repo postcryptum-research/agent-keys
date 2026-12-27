@@ -1622,6 +1622,109 @@ before anything is read from a chain. Each rule was broken once, alone, on
 | a place in the table where the config has an object | the table's unit test |
 | a token's entry among the places that may be a list | all three unit tests, and the local-chain test |
 
+### The document behind a CoW Swap venue's `appData` (#670)
+
+A mandate's CoW Swap venue pins the one `appData` its orders may carry, and
+`appData` is the hash of a JSON document that CoW's order book acts on: a
+partner fee with its recipient, calls made around the order. The phone
+shows what that document says, and these rules hold what it shows
+(`mobile/owner-core/src/app_data.rs`, and `order_data` in `review.rs`):
+
+- A document is shown only where it hashes to what the venue's config pins.
+  One that does not is not shown at all, and the hash is then said to stand
+  for a document that was not shown, in bold and among the warnings.
+- A document is read whole or not at all: plain text without an escape, in
+  the one compact form, each name once, only fields this build knows. One
+  that is not read is shown as written, its first 600 characters, with the
+  reason, itself cut at 200; nothing of it is said to be a fee or to be
+  none.
+- Every partner fee and every call around an order is shown in bold and
+  warned of.
+- The command line holds a config's document to its hash where the file is
+  read, sends it to the phone, prints it in the order, and says of it in
+  `permission show` what the phone says.
+- The document `order app-data` builds is the bytes CoW's own library writes
+  for the same fields. What an order book answers for it is held to ours:
+  the hash it names, and the document it returns.
+- A request to the phone is no longer than the owner apps read (64 KiB, one
+  number for the laptop and both apps): a longer one is refused where it is
+  built, before a review or a QR code.
+
+The tests are `mobile/owner-core/tests/app_data.rs` (15, with the hashes
+CoW's library gives five documents and the one CoW's order book on Sepolia
+returned a sixth for), three unit tests in `agent-signer/src/agent.rs`, and
+three local-chain tests: two of `order app-data`, one of them against a
+stand-in order book, and
+`a_cow_venues_document_reaches_the_owner_and_the_printed_order`, where a
+simulated phone that knows the test's venue signs the rotation. "core",
+"unit" and "local chain" name them below. Each rule was broken once, alone,
+on 2026-12-27 (UTC), and a test failed each time [V]:
+
+| The rule, broken | The tests that failed |
+|---|---|
+| the phone shows a document without hashing it | core, local chain |
+| a hash without its document is not warned of | core, local chain |
+| a hash without its document is not in bold | core, local chain |
+| a partner fee is not in bold | core, local chain |
+| a partner fee is not warned of | core, local chain |
+| a document the build does not read is taken as one with no fee and no calls | core |
+| of several partner fees only the first is shown | core |
+| calls around an order are not warned of | core |
+| a call after an order is not shown | core |
+| a call before an order is not in bold | core |
+| an unread document is put on the screen whatever its characters | core |
+| an unread document is shown whole, however long | core |
+| the reader takes spacing, a name twice, a number in another form | core |
+| the reader takes an escape | core |
+| the reader takes a character that is not plain text | core |
+| the reader passes over a field it does not know | core |
+| the reader passes over metadata it does not know | core |
+| the reader passes over a fee's field it does not know | core |
+| the reader takes a fee of 0 or of 10000 basis points | core |
+| the reader takes a fee in two forms at once as a volume fee | core |
+| the reader takes a surplus fee without its cap on the volume | core |
+| the reader passes over a hook's field it does not know | core |
+| the reader takes a hook's calldata that is not hexadecimal | core |
+| the reader takes a hook's gas limit that is not a number | core |
+| the hash is of the document without its ends' spacing | core, unit, local chain |
+| the builder takes a fee of 0 | core, local chain |
+| the builder takes a fee of 10000 and more | core, local chain |
+| the builder takes the zero address as the recipient | core, local chain |
+| the builder writes the recipient in small letters | core, local chain |
+| the builder writes the names in another order | core, local chain |
+| the builder writes another schema version | core, local chain |
+| the builder takes a code with a quote in it | core, local chain |
+| the builder takes an empty code | core, local chain |
+| the documents do not travel with the request | core, local chain |
+| the config's document is not held to its hash | unit, local chain |
+| a document at a venue of another kind, or with no appData, is passed over | unit |
+| the config is read without a look at its documents | unit |
+| a venue's terms are encoded without a look at its document | unit |
+| the request to the phone carries no document | local chain |
+| the printed order carries the hash alone | local chain |
+| the printed order carries the document without its hash | local chain |
+| the printed order's document is not the config's | local chain |
+| register: the order book's hash for the document is not compared | local chain |
+| register: the returned document is not compared | local chain |
+| register: the document is not read back | local chain |
+| register: any answer to the upload is a yes | local chain |
+| register: already there is said as new | local chain |
+| register: an order book over plain http elsewhere is asked | local chain |
+| register: the order book's words are printed as they came | local chain |
+| register: the client follows an order book elsewhere | local chain |
+| order app-data: a fee's flag without the other is no fee | local chain |
+| order app-data: the hash printed is of another text than the document | local chain |
+| permission show says nothing of a venue's document | local chain |
+| permission show: of several partner fees only the first is said | unit |
+| permission show: a document the build does not read is said to have no fee | unit |
+| permission show: a hash without its document has no line | unit, local chain |
+| permission show: a call after an order is not said | unit |
+| a reason is given whole, however long | core |
+| a request longer than the owner app reads is served | local chain |
+| the laptop's cap on a request is another number than the apps' | core, local chain |
+
+The reader also has a fuzz target, `app_data`, in the table below.
+
 ### Fuzzing
 
 Coverage-guided fuzzing with `cargo-fuzz` (libFuzzer, a nightly toolchain)
@@ -1638,6 +1741,7 @@ are in `fuzz/seeds/`.
 | `qr_uri` | the text of a scanned QR code | an accepted payload names a host in the local ranges, written out a second time by hand, carries no userinfo, and reads back as itself |
 | `der` | bytes for the DER reader in front of key attestation | whatever is accepted is the one canonical encoding of what was read, by an encoder written a second time in the target; a number read is its own shortest form; children add up to their parent |
 | `enclave_blob` | bytes as a Secure Enclave key file ([#78](https://github.com/postcryptum-research/agent-keys/issues/78)) | an accepted file is one element from the first byte to the last with a key on the curve; the same bytes with one more are refused |
+| `app_data` | the document behind a CoW Swap venue's `appData`, as a laptop sends it beside a request, any text ([#670](https://github.com/postcryptum-research/agent-keys/issues/670)) | what is shown of a document that is not read is plain text and bounded, and so is the reason; a document that is read has no spacing outside its texts and each name once; every fee and every call it holds is read, counted a second time by hand; each share is from 1 to 9999 basis points; the recipients, calls and texts shown are the ones written |
 
 **The rules of a review** (`fuzz_targets/common.rs`), for any bytes:
 
@@ -1665,7 +1769,10 @@ the agent's lifecycle, the schedule, recovery, the hand-over of root, the
 phone as owner, x402 and the Safe path), taken from the traces the CI job of
 `scripts/erc7562/README.md` leaves; `der` from the two public root
 certificates in the tree; `enclave_blob` from a file built by hand around the
-curve's base point. The corpus a run grows is not kept in the repository.
+curve's base point; `app_data` from five documents: two that CoW's own
+library writes, one with every form of a fee and calls before and after an
+order, the one of CoW's documentation and one CoW's order book on Sepolia
+returned. The corpus a run grows is not kept in the repository.
 
 **Results (2026-11-21).** Twenty minutes of each target on one core, from
 the seeds: no panic and no broken rule.
@@ -1684,7 +1791,10 @@ The first minutes did stop twice, in `sign_request` and `call_data`, and both
 times the rule was wrong and not the code: it took the four marks the review
 writes itself (`—`, `·`, `→`, `‖`) for a laptop's text.
 
-**That they bite.** Seven rules were broken in the source, one at a time; each
+`app_data` came later (2026-12-27): twenty minutes on one core, from its
+seeds, 41.4 million runs, no panic and no broken rule.
+
+**That they bite.** Eleven rules were broken in the source, one at a time; each
 is found by its target from the seeds within two minutes:
 
 | Broken rule | Found by | With |
@@ -1696,6 +1806,10 @@ is found by its target from the seeds within two minutes:
 | a DER length that is not minimal is read | `der` | "accepted, but not the canonical encoding" |
 | a key file may have bytes after its end | `enclave_blob` | "accepted with a byte after the end" |
 | any IPv4 host counts as local | `qr_uri` | "…host is outside the local ranges" |
+| of several partner fees only the first is read | `app_data` | "read, with a fee passed over" |
+| a document with spacing, or a name twice, is read | `app_data` | "read, with "metadata": more than 1 times" |
+| a fee of any number of basis points is read | `app_data` | "read, with a share outside 1 to 9999" |
+| a reason is given whole, however long | `app_data` | "a reason of 221 characters" |
 
 **In CI:** the `fuzz` job runs every target for a minute from the seeds. That
 shows the targets build and that nothing near a seed breaks a rule; it is not

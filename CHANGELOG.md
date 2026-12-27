@@ -154,6 +154,25 @@ next release is prepared, from
   other value: a field that takes any string (a path, a field a key spec
   ignores) takes it, and a field of another type stops the reading at the
   first one, in the word of its type.
+- `agent-signer`, `owner app`: a CoW Swap venue's `appData` comes with the
+  document it is the hash of (#670). New: `order app-data` builds the
+  document for an application's code and a partner fee, in the bytes CoW's
+  own library writes, prints it with its hash, and with `--register` hands
+  it to an order book and reads it back. The venue's entry takes it as
+  `appDataDocument`, and a config whose document does not hash to its
+  `appData` is refused. With the document the owner's review shows the
+  application, each partner fee with its recipient and each call around an
+  order, the fees and the calls in bold and among the warnings;
+  `permission show` says the same in a line `order data`; and
+  `order sell` prints the document as `appData` with the hash as
+  `appDataHash`. In `0.1.0-pre.5` a venue has the hash alone, the review
+  says of one that is not zero that the build does not know what it stands
+  for, and a printed order carries the hash. A config with the hash alone
+  is read as before; the review then says that the document the hash
+  stands for was not shown. A request to the owner's phone that is longer
+  than the owner apps read (64 KiB) is refused where it is built, with the
+  sizes; in `0.1.0-pre.5` it was served, and the phone refused it. The
+  owner app shows a document from version 0.4.27 (core 0.4.3).
 
 ## 0.1.0-pre.5, 2026-12-25
 

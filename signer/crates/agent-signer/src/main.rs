@@ -360,6 +360,33 @@ enum OrderCmd {
         #[arg(long)]
         order: Bytes,
     },
+    /// The `appData` of a CoW Swap venue's orders (#670): builds the document
+    /// for an application's code and, where given, a partner fee, in the one
+    /// form CoW's own library writes, and prints it with its hash, the two
+    /// values the config's venue takes (`appData`, `appDataDocument`). With
+    /// --register it hands the document to an order book and reads it back.
+    /// It reads no config and no chain, and signs nothing.
+    AppData {
+        /// The application's code: the name CoW's order book files the
+        /// orders under.
+        #[arg(long)]
+        app_code: String,
+        /// A partner fee, in basis points of each order's volume (1 to
+        /// 9999; 50 is 0.5%). With --partner-fee-recipient.
+        #[arg(long)]
+        partner_fee_bps: Option<u64>,
+        /// The address the partner fee is paid to.
+        #[arg(long)]
+        partner_fee_recipient: Option<Address>,
+        /// Hand the document to the CoW order book at this address and read
+        /// it back, for instance https://api.cow.fi/sepolia. The document is
+        /// public from then on.
+        #[arg(long, value_name = "ORDER_BOOK_URL")]
+        register: Option<String>,
+        /// Seconds each request to the order book may take.
+        #[arg(long, default_value_t = 30, value_parser = clap::value_parser!(u64).range(1..))]
+        timeout: u64,
+    },
 }
 
 /// Circle's Gateway API, and the timeout of each request to it.
@@ -2647,6 +2674,36 @@ async fn run() -> Result<()> {
                 let s = session(&agent).await?;
                 let (digest, signature) = s.order_vouch(venue, order).await?;
                 println!("{}", serde_json::json!({"digest": digest.to_string(), "signature": signature.to_string()}));
+            }
+            OrderCmd::AppData { app_code, partner_fee_bps, partner_fee_recipient, register, timeout } => {
+                let fee = match (partner_fee_bps, partner_fee_recipient) {
+                    (Some(bps), Some(recipient)) => Some((bps, recipient)),
+                    (None, None) => None,
+                    _ => bail!("a partner fee is --partner-fee-bps and --partner-fee-recipient together: how much, and who receives it"),
+                };
+                let document = owner_core::app_data::build(&app_code, fee).map_err(|e| anyhow::anyhow!("{e}"))?;
+                let hash = owner_core::app_data::hash(&document);
+                let read = owner_core::app_data::read(&document).map_err(|e| anyhow::anyhow!("{e}"))?;
+                eprintln!("document:       {document}");
+                eprintln!("appData:        {hash} (Keccak-256 of the document's bytes, as CoW computes it)");
+                eprintln!("application:    {app_code}");
+                match read.partner_fees.first() {
+                    Some(fee) => eprintln!("partner fee:    {}", fee.text()),
+                    None => eprintln!("partner fee:    none"),
+                }
+                if fee.is_some_and(|(bps, _)| bps > 100) {
+                    eprintln!("                CoW's own widget takes a partner fee of at most 100 basis points, and its order book applies a cap of its own");
+                }
+                if let Some(order_book) = register {
+                    let http = gateway::client(std::time::Duration::from_secs(timeout))?;
+                    let stored = order::register_app_data(&http, &order_book, &document).await?;
+                    let how = if stored == order::Stored::New { "taken" } else { "already there" };
+                    eprintln!("registered:     {how} at {order_book}, and read back: the same bytes");
+                } else {
+                    eprintln!("not registered with any order book: with the document in the config, `order sell` prints it in the order");
+                }
+                eprintln!("in the config, both go into the CoW Swap venue; a mandate pins the hash, so an installed one is rotated to it");
+                println!("{}", serde_json::json!({"appData": hash.to_string(), "appDataDocument": document}));
             }
         },
         Cmd::Gateway { cmd } => match cmd {

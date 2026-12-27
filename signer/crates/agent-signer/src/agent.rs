@@ -433,6 +433,13 @@ pub struct VenueEntry {
     /// CoW Swap: the only `appData` an order may carry. No other kind has one.
     #[serde(default)]
     pub app_data: Option<alloy::primitives::B256>,
+    /// CoW Swap: the document `appData` is the hash of (#670), as
+    /// `order app-data` prints it. With it the owner's review shows what the
+    /// orders commit to (a partner fee and who receives it, calls around an
+    /// order), and a printed order carries the document for an order book
+    /// that has not seen it. It must hash to `appData`.
+    #[serde(default)]
+    pub app_data_document: Option<String>,
     /// The longest an order may live, seconds. A venue of swaps or of rules
     /// has none: a call is made at once.
     #[serde(default)]
@@ -600,8 +607,61 @@ pub struct PairEntry {
 }
 
 impl VenueEntry {
+    /// The venue's `appDataDocument`, held to the hash its orders carry: a
+    /// document that hashes to anything else is not what the orders commit
+    /// to, and showing it would say other terms than the order book takes.
+    pub fn document(&self) -> Result<Option<&str>> {
+        let Some(document) = &self.app_data_document else { return Ok(None) };
+        match (self.kind, self.app_data) {
+            (VenueKind::Cowswap, Some(pinned)) => {
+                let hash = owner_core::app_data::hash(document);
+                if hash != pinned {
+                    anyhow::bail!(
+                        "the venue {}'s `appDataDocument` hashes to {hash} and its `appData` is {pinned}: an order carries `appData`, so this is not \
+                         the document its orders commit to. `agent-signer order app-data` prints the two that belong together",
+                        self.decoder
+                    );
+                }
+                Ok(Some(document))
+            }
+            _ => anyhow::bail!("the venue {} names an `appDataDocument`: only a CoW Swap venue has one, beside its `appData`", self.decoder),
+        }
+    }
+
+    /// What `permission show` says of a CoW Swap venue's `appData` that is
+    /// not zero (#670): what its document says, read as the owner's phone
+    /// reads it; that this build does not read the document, with the
+    /// document as written; or that the config has no document for the
+    /// hash. `None` for a venue whose orders carry no document.
+    pub fn order_data(&self) -> Result<Option<String>> {
+        use owner_core::app_data::{as_written, read};
+        let Some(pinned) = self.app_data.filter(|hash| self.kind == VenueKind::Cowswap && !hash.is_zero()) else { return Ok(None) };
+        let or_none = |list: Vec<String>| if list.is_empty() { "none".to_string() } else { list.join("; ") };
+        Ok(Some(match self.document()? {
+            None => format!("appData {pinned}: the config has no `appDataDocument` for it, so what the orders commit to is not shown, here or to the owner's phone"),
+            Some(document) => match read(document) {
+                Err(why) => format!("appData {pinned}: this build does not read its document: {why}. As written: {}", as_written(document)),
+                Ok(read) => {
+                    let application = match (&read.app_code, &read.environment) {
+                        (Some(code), Some(environment)) => format!("{code} ({environment})"),
+                        (Some(code), None) => code.clone(),
+                        (None, _) => "not named".to_string(),
+                    };
+                    let before = read.pre_hooks.iter().map(|hook| format!("before an order, {}", hook.text()));
+                    let after = read.post_hooks.iter().map(|hook| format!("after an order, {}", hook.text()));
+                    format!(
+                        "appData {pinned}: application {application}; partner fee: {}; calls around an order: {}",
+                        or_none(read.partner_fees.iter().map(|fee| fee.text()).collect()),
+                        or_none(before.chain(after).collect())
+                    )
+                }
+            },
+        }))
+    }
+
     /// The config as the decoder reads it; the mandate pins its hash.
     pub fn config(&self) -> Result<alloy::primitives::Bytes> {
+        self.document()?;
         let pairs = self
             .pairs
             .iter()
@@ -978,6 +1038,10 @@ impl AgentConfig {
         }
         cfg.check_public_keys()?;
         cfg.check_listed_once()?;
+        // a document beside a venue's `appData` is the one that hashes to it (#670)
+        for venue in &cfg.policy.venues {
+            venue.document()?;
+        }
         cfg.totals()?;
         cfg.pre_verification_factor()?;
         cfg.bundler_fee_floor()?;
@@ -1221,6 +1285,12 @@ impl AgentConfig {
                 Ok(B256::from(n.to_be_bytes::<32>()))
             }
         }
+    }
+
+    /// The documents behind the venues' `appData` (#670), for the phone: it
+    /// finds each by the hash a venue's config pins.
+    pub fn app_data_documents(&self) -> Vec<String> {
+        self.policy.venues.iter().filter_map(|v| v.document().ok().flatten().map(str::to_string)).collect()
     }
 
     /// The period and the venues as the policy takes them. `codes` holds
@@ -2049,6 +2119,121 @@ mod payee_tests {
         }
     }
 
+    /// A CoW Swap venue's `appDataDocument` is the document its `appData` is
+    /// the hash of (#670), or the config is refused: shown beside another
+    /// hash it would say other terms than the orders commit to. No other
+    /// kind of venue has one. The hashes are those CoW's own library gives
+    /// for these documents (`mobile/owner-core/tests/app_data.rs`).
+    #[test]
+    fn a_venues_document_is_the_one_its_app_data_is_the_hash_of() {
+        const PLAIN: &str = r#"{"appCode":"agent-keys","metadata":{},"version":"1.16.0"}"#;
+        const PLAIN_HASH: &str = "0xff35b27d3becf5bedb50f018665d69bb556d9c86ac4b9250808701ad70f5977f";
+        const WITH_FEE: &str = r#"{"appCode":"agent-keys","metadata":{"partnerFee":{"recipient":"0x2222222222222222222222222222222222222222","volumeBps":50}},"version":"1.16.0"}"#;
+        const WITH_FEE_HASH: &str = "0x548d5b547e0229ad4c0eeef10564b7284d38d98936ec5416fdb29e0b1bf8116c";
+        let pair = serde_json::json!({"sellToken": "0x00000000000000000000000000000000000000a1", "buyToken": "0x00000000000000000000000000000000000000b2", "minBuy": "3", "perSell": "1"});
+        let venue = |kind: &str, app_data: Option<&str>, document: Option<&str>| {
+            let mut v = serde_json::json!({"kind": kind, "decoder": "0x00000000000000000000000000000000000000c0", "maxLife": 600, "pairs": [pair.clone()]});
+            if let Some(app_data) = app_data {
+                v["appData"] = serde_json::json!(app_data);
+            }
+            if let Some(document) = document {
+                v["appDataDocument"] = serde_json::json!(document);
+            }
+            serde_json::from_value::<VenueEntry>(v).unwrap()
+        };
+        // the document of its hash: taken, and the config's bytes are the hash's alone
+        for (document, hash) in [(PLAIN, PLAIN_HASH), (WITH_FEE, WITH_FEE_HASH)] {
+            let with = venue("cowswap", Some(hash), Some(document));
+            assert_eq!(with.document().unwrap(), Some(document));
+            assert_eq!(with.config().unwrap(), venue("cowswap", Some(hash), None).config().unwrap());
+        }
+        // no document: none, whatever the hash
+        assert_eq!(venue("cowswap", Some(WITH_FEE_HASH), None).document().unwrap(), None);
+        // a document of another hash, in the reading and in the encoding alike
+        let zero = "0x0000000000000000000000000000000000000000000000000000000000000000";
+        let with_line_end = format!("{WITH_FEE}\n");
+        for (app_data, document) in [(WITH_FEE_HASH, PLAIN), (PLAIN_HASH, WITH_FEE), (zero, PLAIN), (WITH_FEE_HASH, with_line_end.as_str()), (WITH_FEE_HASH, ""), (WITH_FEE_HASH, &WITH_FEE[1..])] {
+            let other = venue("cowswap", Some(app_data), Some(document));
+            for refused in [other.document().unwrap_err().to_string(), other.config().unwrap_err().to_string()] {
+                assert!(refused.contains("`appDataDocument` hashes to 0x") && refused.contains(&format!("and its `appData` is {app_data}")), "{refused}");
+                assert!(refused.contains(&owner_core::app_data::hash(document).to_string()), "{refused}");
+            }
+        }
+        // a document and no hash, and a document at a venue of another kind
+        for other in [venue("cowswap", None, Some(PLAIN)), venue("1inch", None, Some(PLAIN)), venue("seaport", None, Some(PLAIN)), venue("uniswap", None, Some(PLAIN))] {
+            let refused = other.document().unwrap_err().to_string();
+            assert!(refused.contains("names an `appDataDocument`: only a CoW Swap venue has one, beside its `appData`"), "{refused}");
+            assert!(other.config().is_err());
+        }
+    }
+
+    /// #670: `permission show` says of a CoW Swap venue's `appData` what its
+    /// document says, each fee and each call around an order; of a document
+    /// this build does not read, that and the document as written; of a
+    /// hash without a document, that what the orders commit to is not
+    /// shown. A venue whose orders carry no document has no such line.
+    #[test]
+    fn a_venues_order_data_is_said_from_its_document_or_said_to_be_unshown() {
+        const WITH_FEE: &str = r#"{"appCode":"agent-keys","metadata":{"partnerFee":{"recipient":"0x2222222222222222222222222222222222222222","volumeBps":50}},"version":"1.16.0"}"#;
+        const PLAIN: &str = r#"{"appCode":"agent-keys","metadata":{},"version":"1.16.0"}"#;
+        // the document CoW Swap's own app gives a limit order, as CoW's order book on Sepolia returned it (2026-12-27 UTC)
+        const ORDER_BOOK: &str = r#"{"appCode":"CoW Swap","environment":"production","metadata":{"orderClass":{"orderClass":"limit"},"quote":{"slippageBips":0}},"version":"1.14.0"}"#;
+        const CALLS: &str = r#"{"appCode":"x","environment":"staging","metadata":{"hooks":{"post":[{"callData":"0x0202","gasLimit":"2","target":"0x2222222222222222222222222222222222222222"}],"pre":[{"callData":"0x","gasLimit":"21000","target":"0x52908400098527886E0F7030069857D2E4169EE7"}]},"partnerFee":[{"recipient":"0x2222222222222222222222222222222222222222","volumeBps":50},{"maxVolumeBps":30,"recipient":"0x52908400098527886E0F7030069857D2E4169EE7","surplusBps":2000}]},"version":"1.16.0"}"#;
+        let pair = serde_json::json!({"sellToken": "0x00000000000000000000000000000000000000a1", "buyToken": "0x00000000000000000000000000000000000000b2", "minBuy": "3", "perSell": "1"});
+        let venue = |kind: &str, app_data: Option<String>, document: Option<&str>| {
+            let mut v = serde_json::json!({"kind": kind, "decoder": "0x00000000000000000000000000000000000000c0", "maxLife": 600, "pairs": [pair.clone()]});
+            if let Some(app_data) = app_data {
+                v["appData"] = serde_json::json!(app_data);
+            }
+            if let Some(document) = document {
+                v["appDataDocument"] = serde_json::json!(document);
+            }
+            serde_json::from_value::<VenueEntry>(v).unwrap()
+        };
+        let hash = |document: &str| owner_core::app_data::hash(document).to_string();
+        let said = |document: &str| venue("cowswap", Some(hash(document)), Some(document)).order_data().unwrap().unwrap();
+        assert_eq!(
+            said(WITH_FEE),
+            "appData 0x548d5b547e0229ad4c0eeef10564b7284d38d98936ec5416fdb29e0b1bf8116c: application agent-keys; \
+             partner fee: 0.5% of each order's volume, to 0x2222222222222222222222222222222222222222; calls around an order: none"
+        );
+        assert_eq!(
+            said(PLAIN),
+            "appData 0xff35b27d3becf5bedb50f018665d69bb556d9c86ac4b9250808701ad70f5977f: application agent-keys; partner fee: none; calls around an order: none"
+        );
+        // every fee and every call, each as the phone says it, the calls before an order ahead of those after it
+        assert_eq!(
+            said(CALLS),
+            format!(
+                "appData {}: application x (staging); partner fee: 0.5% of each order's volume, to 0x2222222222222222222222222222222222222222; \
+                 20% of what an order gets above its own limit price, at most 0.3% of its volume, to 0x52908400098527886E0F7030069857D2E4169EE7; \
+                 calls around an order: before an order, call 0x52908400098527886E0F7030069857D2E4169EE7 with 0x, gas 21000; \
+                 after an order, call 0x2222222222222222222222222222222222222222 with 0x0202, gas 2",
+                hash(CALLS)
+            )
+        );
+        // a document this build does not read whole: nothing of it is said to be a fee or to be none
+        assert_eq!(
+            said(ORDER_BOOK),
+            format!(
+                "appData 0x8d78cddb1ea9a618a8c94fea73e950b04e2643050155325b80a78bd8fcd9f8cf: this build does not read its document: \
+                 its metadata holds `orderClass`, which this build does not read. As written: {ORDER_BOOK}"
+            )
+        );
+        // the hash alone
+        assert_eq!(
+            venue("cowswap", Some(hash(WITH_FEE)), None).order_data().unwrap().unwrap(),
+            "appData 0x548d5b547e0229ad4c0eeef10564b7284d38d98936ec5416fdb29e0b1bf8116c: the config has no `appDataDocument` for it, \
+             so what the orders commit to is not shown, here or to the owner's phone"
+        );
+        // no document behind the orders, and a venue of a kind that has none: no line
+        let zero = "0x0000000000000000000000000000000000000000000000000000000000000000".to_string();
+        assert_eq!(venue("cowswap", Some(zero), None).order_data().unwrap(), None);
+        assert_eq!(venue("1inch", None, None).order_data().unwrap(), None);
+        // a document of another hash is refused here as everywhere
+        assert!(venue("cowswap", Some(hash(PLAIN)), Some(WITH_FEE)).order_data().unwrap_err().to_string().contains("`appDataDocument` hashes to"));
+    }
+
     /// A venue's terms are encoded for its kind's decoder: CoW Swap's with the
     /// one `appData`, 1inch's without any, a swap venue's without a lifetime
     /// either. The other way round is refused, and so is a kind the CLI does
@@ -2735,6 +2920,46 @@ mod starter_tests {
         }
     }
 
+    /// #670: the sale's starter config with a document beside its `appData`.
+    /// A config whose document is the one of its hash loads and hands the
+    /// document on for the phone; one whose document is another is refused
+    /// where the file is read, so by every command, and the starter as it
+    /// stands (the zero hash, no document) hands on none.
+    #[test]
+    fn a_config_is_read_with_the_document_of_its_venues_app_data_or_not_at_all() {
+        const WITH_FEE: &str = r#"{"appCode":"agent-keys","metadata":{"partnerFee":{"recipient":"0x2222222222222222222222222222222222222222","volumeBps":50}},"version":"1.16.0"}"#;
+        const WITH_FEE_HASH: &str = "0x548d5b547e0229ad4c0eeef10564b7284d38d98936ec5416fdb29e0b1bf8116c";
+        let (_, sale) = starters().into_iter().find(|(name, _)| name == "sell-one-pair.json").unwrap();
+        let sale = filled(&sale, String::new(), None);
+        let parse = |v: &Value| AgentConfig::parse(serde_json::to_string(v).unwrap().as_bytes());
+        assert_eq!(parse(&sale).unwrap().app_data_documents(), Vec::<String>::new());
+
+        let mut with = sale.clone();
+        with["policy"]["venues"][0]["appData"] = json!(WITH_FEE_HASH);
+        with["policy"]["venues"][0]["appDataDocument"] = json!(WITH_FEE);
+        let cfg = parse(&with).unwrap();
+        assert_eq!(cfg.app_data_documents(), vec![WITH_FEE.to_string()]);
+        // the mandate is the hash's: the document changes nothing of what is installed
+        let mut hash_alone = with.clone();
+        hash_alone["policy"]["venues"][0].as_object_mut().unwrap().remove("appDataDocument");
+        assert_eq!(cfg.venue_configs().unwrap(), parse(&hash_alone).unwrap().venue_configs().unwrap());
+        assert_eq!(parse(&hash_alone).unwrap().app_data_documents(), Vec::<String>::new());
+
+        // the document beside the starter's own zero hash, and beside a hash of another document
+        let mut other = sale.clone();
+        other["policy"]["venues"][0]["appDataDocument"] = json!(WITH_FEE);
+        let refused = parse(&other).unwrap_err().to_string();
+        assert!(refused.contains(&format!("`appDataDocument` hashes to {WITH_FEE_HASH} and its `appData` is 0x0000000000000000000000000000000000000000000000000000000000000000")), "{refused}");
+        let mut other = with.clone();
+        other["policy"]["venues"][0]["appDataDocument"] = json!(WITH_FEE.replace("50", "9999"));
+        let refused = parse(&other).unwrap_err().to_string();
+        assert!(refused.contains("`appDataDocument` hashes to 0x") && refused.contains(&format!("and its `appData` is {WITH_FEE_HASH}")), "{refused}");
+        // a document is text: an object in its place is serde's to refuse
+        let mut other = with.clone();
+        other["policy"]["venues"][0]["appDataDocument"] = serde_json::from_str(WITH_FEE).unwrap();
+        assert!(parse(&other).is_err());
+    }
+
     /// #669: a placeholder left in is refused by its place, before serde's
     /// own word for it (a column and a type). Each starter config as it is
     /// names every one of its placeholders; with all but one filled, each
@@ -2783,11 +3008,12 @@ mod starter_tests {
     fn a_placeholder_is_a_whole_string_value_between_angle_brackets() {
         let v = json!({
             "a": "<", "b": "<>", "c": "x<Y>", "d": "<Y>z", "e": ["0x00", "<IN_A_LIST>"], "f": {"g": "<deep, and not a name>"},
-            "<A_NAME>": 1, "h": 2, "i": null, "j": true, "k": ">Y<", "l": " <Y>", "m": "<Y> ",
+            "<A_NAME>": 1, "h": 2, "i": null, "j": true, "k": ">Y<", "l": " <Y>", "m": "<Y> ", "n": "<Y>",
         });
         let mut left = Vec::new();
         placeholders_left(&v, "", &mut left);
-        assert_eq!(left, ["e[1] is <IN_A_LIST>", "f.g is <deep, and not a name>"]);
+        // the shortest one is a single character between the signs (`n`); the two signs alone are none (`b`)
+        assert_eq!(left, ["e[1] is <IN_A_LIST>", "f.g is <deep, and not a name>", "n is <Y>"]);
     }
 
     /// The page beside the starter configs names every placeholder the files

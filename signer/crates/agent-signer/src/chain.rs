@@ -583,7 +583,7 @@ pub(crate) fn answer<T>(result: std::result::Result<T, alloy::contract::Error>) 
 /// The RPC's host and port when the URL points at this machine: `localhost`,
 /// a loopback address, or the unspecified address (`0.0.0.0`, `::`), which a
 /// client reaches this machine by. Nothing else of the URL is kept.
-fn on_this_machine(url: &reqwest::Url) -> Option<String> {
+pub(crate) fn on_this_machine(url: &reqwest::Url) -> Option<String> {
     let host = url.host_str()?;
     // an IPv6 host is written in brackets
     let ip = host.trim_start_matches('[').trim_end_matches(']').parse::<std::net::IpAddr>();
@@ -1484,12 +1484,26 @@ impl Session {
             labels,
             Some(env!("CARGO_PKG_VERSION").to_string()),
         )
-        // a mandate holds only the hash of each venue's config: the phone needs the config
-        .with_venue_configs(self.cfg.venue_configs().unwrap_or_default());
+        // a mandate holds only the hash of each venue's config: the phone needs the config,
+        // and for a CoW Swap venue's `appData` the document it is the hash of (#670)
+        .with_venue_configs(self.cfg.venue_configs().unwrap_or_default())
+        .with_app_data(self.cfg.app_data_documents());
         if let Some(epoch) = beside.epoch {
             request = request.with_epoch(epoch);
         }
         let request = request.to_bytes();
+        // The owner app refuses a longer request before it reviews anything. Said here, where
+        // what fills the request is known: the venues' configs and their documents (#670)
+        if request.len() > owner_core::request::MAX_REQUEST_BYTES {
+            bail!(
+                "the request to the phone is {} bytes, and the owner app reads at most {}. It carries the config of each venue \
+                 and the document of each CoW Swap venue's `appData`, which are {} bytes of this config: with a shorter document, \
+                 or with the hash alone in the config (the phone then says that the document was not shown), it fits",
+                request.len(),
+                owner_core::request::MAX_REQUEST_BYTES,
+                self.cfg.app_data_documents().iter().map(String::len).fold(0usize, usize::saturating_add),
+            );
+        }
         self.preview_review(&request, beside);
         debug_assert_eq!(owner_core::user_op::user_op_hash(&packed, self.dep.entry_point, self.dep.chain_id), user_op_hash);
         let ctx = hw_signer::UserOpContext { user_op_hash: user_op_hash.0, request: Some(&request) };
@@ -2246,6 +2260,10 @@ impl Session {
                             if pin.codeHash == ours { "as on chain now" } else { "NOT the pinned code" },
                             if pin.configHash == config { "as in the config" } else { "NOT the config's" },
                         )?;
+                        // what a CoW Swap venue's orders commit to beyond their signed fields (#670)
+                        if let Some(said) = v.order_data()? {
+                            writeln!(out, "     {:<16}{said}", "order data")?;
+                        }
                     }
                 }
                 None if p.period != 0 || !p.venues.is_empty() => {

@@ -357,6 +357,97 @@ path adds nothing to it.
 They are recorded on
 [#80](https://github.com/postcryptum-research/agent-keys/issues/80).
 
+## What an order's `appData` commits to
+
+The run's mandate pinned `appData` at zero: its orders carried no document.
+An order at CoW Swap is more than its signed fields. Its `appData` is the
+Keccak-256 hash of a JSON document that names the application the order
+comes from, and CoW's order book acts on what else the document says: it
+takes a partner fee for the address the document names, and has the
+settlement make the calls the document lists before and after the order [V CoW's
+documentation of the app-data document and of partner fees, read
+2026-12-27; `crates/app-data` of `cowprotocol/services` at commit
+`5d1c273871c06999e5f0118d0326299c8d91cdd8`]. A mandate pins the 32 bytes,
+and 32 bytes tell an owner none of this. So the config carries the document
+beside its hash, and the owner is shown what it says
+([#670](https://github.com/postcryptum-research/agent-keys/issues/670)).
+
+**Making one.** `order app-data` builds the document for an application's
+code and, where given, a partner fee, and prints it with its hash:
+
+```text
+$ agent-signer order app-data --app-code agent-keys \
+    --partner-fee-bps 50 --partner-fee-recipient 0x2222222222222222222222222222222222222222
+document:       {"appCode":"agent-keys","metadata":{"partnerFee":{"recipient":"0x2222222222222222222222222222222222222222","volumeBps":50}},"version":"1.16.0"}
+appData:        0x548d5b547e0229ad4c0eeef10564b7284d38d98936ec5416fdb29e0b1bf8116c (Keccak-256 of the document's bytes, as CoW computes it)
+application:    agent-keys
+partner fee:    0.5% of each order's volume, to 0x2222222222222222222222222222222222222222
+```
+
+- **The bytes are CoW's.** For the same input CoW's own library writes the
+  same bytes and gives the same hash [V `@cowprotocol/sdk-app-data` 6.1.1,
+  run 2026-12-27 on five documents, which are the vectors of
+  `mobile/owner-core/tests/app_data.rs`]. A document CoW's order book on
+  Sepolia returned for its hash hashes to that hash here [V `GET
+  /api/v1/app_data/0x8d78cddb1ea9a618a8c94fea73e950b04e2643050155325b80a78bd8fcd9f8cf`
+  at `https://api.cow.fi/sepolia`, read 2026-12-27; the same file].
+- **Both values go into the venue's entry,** as `"appData"` and
+  `"appDataDocument"` ([`AGENT_CONFIG.md`](AGENT_CONFIG.md)). A config
+  whose document does not hash to its `appData` is refused by every
+  command. A mandate pins the hash, so an installed one is rotated to it.
+
+**What the owner sees.** The phone hashes each document the laptop sent and
+shows the one whose hash the venue's config pins, so a document is shown
+only if the orders commit to it. In the place of `Order data: none (appData
+is zero)` above, the review then reads:
+
+```text
+Order data: appData 0x548d5b547e0229ad4c0eeef10564b7284d38d98936ec5416fdb29e0b1bf8116c, the hash of the document that came with this request and says what follows
+Application: agent-keys
+! Partner fee: 0.5% of each order's volume, to 0x2222222222222222222222222222222222222222
+A fee is taken: from what an order gets above its own lowest price, never from that price: the order's signed limit holds on chain
+Calls around an order: none
+```
+
+- **A line that starts with `!` is in bold,** and the fee is among the
+  warnings the owner confirms. Calls around an order are each shown and
+  warned of the same way.
+- **With the hash alone in the config** the place reads `Order data: appData
+  0x548d5b547e0229ad4c0eeef10564b7284d38d98936ec5416fdb29e0b1bf8116c: the
+  document it is the hash of was not shown to this phone`, in bold and among
+  the warnings.
+- **A document is read whole or not at all.** One with a field this build
+  does not know, such as the document CoW Swap's own app writes, is shown
+  as written with the reason, and nothing of it is said to be a fee or to
+  be none.
+- **At the laptop,** `permission show` says the same from the config, in a
+  line `order data` under the venue's: for an owner whose key is not on a
+  phone that line is where the document is read.
+
+**What the agent's order carries.** The signed order and its registration
+carry the hash, and the policy refuses an order with any other, so the
+agent cannot place an order under another document. `order sell` prints
+the document as `appData` and the hash as `appDataHash`, the form the order
+book takes from someone who holds the document, so nothing has to be
+uploaded first. `order app-data --register <order book URL>` uploads it
+ahead of time and reads it back.
+
+**What a partner fee is** [V CoW's partner-fee page, read 2026-12-27]: a
+share of each order's volume, in whole basis points from 1 to 9999 in the
+document's schema; CoW's order book applies a cap of its own, and CoW's
+widget takes at most 100. At a sell order it is charged in the token the
+order buys, out of what the fill yields, and CoW pays the recipient its
+share later, by its own accounting. The account receives at least what its
+order names, with or without a fee: the settlement contract enforces each
+order's signed limit [V CoW's page of its core contracts, "Guarantees and
+invariants", read 2026-12-27; `GPv2Settlement` reverts with `GPv2: limit
+price not respected`]. So a fee comes out of what an order would get above
+its limit, and an order whose fill cannot cover both is not filled.
+
+**Not shown yet** [what was not run]: an order with a document sent to
+CoW's order book on a test network, and `--register` against it. The
+command's tests run against a stand-in order book.
+
 ## To repeat it
 
 The commands, in order; `$F` is a config with a plain first mandate and
