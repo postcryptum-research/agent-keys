@@ -1,0 +1,40 @@
+{
+  "deployments": "<DEPLOYMENTS_FILE>",
+  "owner": "<OWNER_KEY>",
+  "agent": "<AGENT_KEY>",
+  "account": "<ACCOUNT>",
+  "permissionId": "0x73656c6c",
+  "policy": {
+    "allow": [
+      { "target": "<AGENT_POLICY>", "selector": "0x27ddae76" }
+    ],
+    "maxValuePerOp": "0",
+    "budget": "<GAS_BUDGET_PER_DAY>",
+    "period": 86400,
+    "validUntil": "<VALID_UNTIL>",
+    "tokens": [
+      {
+        "token": "<SELL_TOKEN>",
+        "maxPerOp": "<CAP_PER_ORDER>",
+        "budget": "<BUDGET_PER_DAY>",
+        "payees": "none"
+      }
+    ],
+    "venues": [
+      {
+        "kind": "cowswap",
+        "decoder": "<COWSWAP_DECODER>",
+        "appData": "0x0000000000000000000000000000000000000000000000000000000000000000",
+        "maxLife": 1800,
+        "pairs": [
+          {
+            "sellToken": "<SELL_TOKEN>",
+            "buyToken": "<BUY_TOKEN>",
+            "minBuy": "<LEAST_BOUGHT>",
+            "perSell": "<FOR_EACH_SOLD>"
+          }
+        ]
+      }
+    ]
+  }
+}

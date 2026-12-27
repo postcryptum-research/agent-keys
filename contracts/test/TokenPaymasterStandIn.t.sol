@@ -104,6 +104,72 @@ contract TakingPaymaster is IPaymaster {
     }
 }
 
+interface ISays1271 {
+    function isValidSignature(bytes32 hash, bytes calldata signature) external view returns (bytes4);
+}
+
+/// The stand-in with USDC's EIP-3009 path over its own balances, so that one
+/// token both pays an x402 seller and is billed for the gas of the operation
+/// that registers the payment: the case of the starter mandate
+/// `examples/mandates/x402-sellers-gas-in-token.json`, in the CLI's
+/// local-chain test `a_starter_mandate_pays_x402_and_its_gas_in_one_token`.
+/// The path is `MockUSDC`'s of `AgentPermission.t.sol`: an EIP-712 digest in
+/// the token's domain, ERC-1271 for the account, one use of a nonce, the
+/// window. Nothing of it is read in the paymaster's validation.
+contract UsdcPaymasterStandIn is TokenPaymasterStandIn {
+    mapping(address => mapping(bytes32 => bool)) public authorizationState;
+    bytes32 public immutable DOMAIN_SEPARATOR;
+    bytes32 public constant TRANSFER_WITH_AUTHORIZATION_TYPEHASH =
+        0x7c7c6cdb67a18743f49ec6fa9b35f50d52ed05cbed4cc592e13b44501c1a2267;
+
+    constructor() {
+        DOMAIN_SEPARATOR = keccak256(
+            abi.encode(
+                keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)"),
+                keccak256("USDC"),
+                keccak256("2"),
+                block.chainid,
+                address(this)
+            )
+        );
+    }
+
+    function transferWithAuthorization(
+        address from,
+        address to,
+        uint256 value,
+        uint256 validAfter,
+        uint256 validBefore,
+        bytes32 nonce,
+        bytes calldata signature
+    ) external {
+        require(block.timestamp > validAfter && block.timestamp < validBefore, "FiatTokenV2: authorization window");
+        require(!authorizationState[from][nonce], "FiatTokenV2: authorization is used or canceled");
+        bytes32 structHash = keccak256(
+            abi.encode(TRANSFER_WITH_AUTHORIZATION_TYPEHASH, from, to, value, validAfter, validBefore, nonce)
+        );
+        bytes32 digest = keccak256(abi.encodePacked(hex"1901", DOMAIN_SEPARATOR, structHash));
+        (bool ok, bytes memory ret) = from.staticcall(abi.encodeCall(ISays1271.isValidSignature, (digest, signature)));
+        require(ok && ret.length == 32 && abi.decode(ret, (bytes4)) == 0x1626ba7e, "FiatTokenV2: invalid signature");
+        authorizationState[from][nonce] = true;
+        balanceOf[from] -= value;
+        balanceOf[to] += value;
+    }
+}
+
+/// An account that vouches for one digest, and for no other.
+contract VouchesForOne is ISays1271 {
+    bytes32 public vouched;
+
+    function vouch(bytes32 digest) external {
+        vouched = digest;
+    }
+
+    function isValidSignature(bytes32 hash, bytes calldata) external view returns (bytes4) {
+        return hash == vouched ? bytes4(0x1626ba7e) : bytes4(0xffffffff);
+    }
+}
+
 /// The stand-in itself: it takes what it should and nothing past the allowance.
 contract TokenPaymasterStandInTest is Test {
     TokenPaymasterStandIn internal pm;
@@ -142,5 +208,62 @@ contract TokenPaymasterStandInTest is Test {
         pm.approve(address(0xBEEF), 1);
         assertEq(pm.allowance(ACCOUNT, address(0xBEEF)), 0);
         assertEq(pm.token(), address(pm));
+    }
+
+    /// The stand-in with USDC's path: an authorization the account vouches
+    /// for moves the stand-in's own balances, once and inside its window, and
+    /// the gas it takes comes out of the same balance.
+    function test_theUsdcPathMovesTheBalancesTheGasIsTakenFrom() public {
+        UsdcPaymasterStandIn usdc = new UsdcPaymasterStandIn();
+        VouchesForOne account = new VouchesForOne();
+        address seller = address(0x5E11E2);
+        usdc.mint(address(account), 10e6);
+        vm.prank(address(account));
+        usdc.approve(address(usdc), 3e6);
+        bytes32 nonce = keccak256("one");
+        uint256 end = block.timestamp + 60;
+        bytes32 digest = keccak256(
+            abi.encodePacked(
+                hex"1901",
+                usdc.DOMAIN_SEPARATOR(),
+                keccak256(
+                    abi.encode(
+                        usdc.TRANSFER_WITH_AUTHORIZATION_TYPEHASH(),
+                        address(account),
+                        seller,
+                        uint256(4e6),
+                        uint256(0),
+                        end,
+                        nonce
+                    )
+                )
+            )
+        );
+        // not vouched for: refused, nothing moved
+        vm.expectRevert(bytes("FiatTokenV2: invalid signature"));
+        usdc.transferWithAuthorization(address(account), seller, 4e6, 0, end, nonce, "");
+        account.vouch(digest);
+        // another amount under the same word: another digest, refused
+        vm.expectRevert(bytes("FiatTokenV2: invalid signature"));
+        usdc.transferWithAuthorization(address(account), seller, 4e6 + 1, 0, end, nonce, "");
+        usdc.transferWithAuthorization(address(account), seller, 4e6, 0, end, nonce, "");
+        assertEq(usdc.balanceOf(seller), 4e6);
+        assertEq(usdc.balanceOf(address(account)), 6e6);
+        assertTrue(usdc.authorizationState(address(account), nonce));
+        // once
+        vm.expectRevert(bytes("FiatTokenV2: authorization is used or canceled"));
+        usdc.transferWithAuthorization(address(account), seller, 4e6, 0, end, nonce, "");
+        // the gas comes out of what is left, as the parent takes it
+        PackedUserOperation memory op;
+        op.sender = address(account);
+        vm.prank(usdc.ENTRY_POINT());
+        (, uint256 validation) = usdc.validatePaymasterUserOp(op, bytes32(0), 2e15);
+        assertEq(validation, 0);
+        assertEq(usdc.balanceOf(address(account)), 4e6);
+        assertEq(usdc.taken(address(account)), 2e6);
+        // past its end: refused
+        vm.warp(end + 1);
+        vm.expectRevert(bytes("FiatTokenV2: authorization window"));
+        usdc.transferWithAuthorization(address(account), seller, 1, 0, end, keccak256("two"), "");
     }
 }

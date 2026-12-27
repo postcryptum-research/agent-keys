@@ -145,6 +145,15 @@ next release is prepared, from
   with the two numbers the other way round as the opposite, so a reader of
   the file cannot tell which is which. A config written with names is read
   as before.
+- `agent-signer`: a string value of a config that is a placeholder between
+  angle brackets, such as `"<VALID_UNTIL>"`, is refused where the file is
+  read, with every such place named (#669). The starter configs of
+  [`examples/mandates/`](examples/mandates/README.md) leave the owner's
+  values so, and one of them half filled is stopped by every command
+  before anything is sent. In `0.1.0-pre.5` such a string is read as any
+  other value: a field that takes any string (a path, a field a key spec
+  ignores) takes it, and a field of another type stops the reading at the
+  first one, in the word of its type.
 
 ## 0.1.0-pre.5, 2026-12-25
 

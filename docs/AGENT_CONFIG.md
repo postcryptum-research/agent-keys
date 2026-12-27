@@ -219,6 +219,18 @@ such a file could tell the cap from the budget in it. A token listed twice in
 is read: the phone's review and the policy both refuse such a mandate, and
 the CLI says so before anything is sent.
 
+A mandate for a common case does not have to be put together from the
+fields below. [`examples/mandates/`](../examples/mandates/README.md) holds
+four complete configs, one mandate each: pay listed x402 sellers, the same
+with the gas billed in the token, sell one pair at CoW Swap, call listed
+functions. Each leaves the values that are the owner's choice as
+placeholders between angle brackets, such as `"<VALID_UNTIL>"`. A string
+value of that form is an error when a config is read, in any field, and the
+error names each place where one is left, so a starter config cannot be
+used half filled `[V agent.rs:
+a_placeholder_left_in_a_starter_config_is_refused_with_its_place; anvil_cli:
+a_starter_config_with_a_placeholder_left_is_refused_and_nothing_is_sent]`.
+
 ## Fields
 
 ### Top level
