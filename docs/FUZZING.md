@@ -1752,6 +1752,11 @@ agent may do, so these rules hold it (`agent-signer/src/read.rs`, and
   with nothing printed.
 - The mandate in the config's form is the config's own: put back into a
   config, the chain shows no difference from it.
+- In the JSON each thing not established carries its kind beside its
+  sentence (#693): a venue's terms are `offChain`, a module the build does
+  not record `unknownCode`, what the chain does not confirm `notConfirmed`,
+  a flag `flag`, a permission without a policy `noPolicy`. A script that
+  allows one kind is not let through by another.
 
 Three unit tests hold the comparison with the deployments and three the
 config's form; `mobile/owner-core/tests/recorded.rs` holds the lookup, on
@@ -1819,6 +1824,25 @@ answers for ten blocks of logs. Each rule was broken once, alone, on
 | the entries leave out the payees (the list both displays share) | local chain, local chain, the tests of `permission show` |
 | the entries leave out a token without a list (the list both displays share) | local chain |
 | what the install's place rests on is not said | local chain |
+
+The kinds (#693), each given another's once, alone, on 2026-12-27 (UTC): a
+local-chain test failed each time, 13 breaks [V]:
+
+| Break | Caught by |
+|---|---|
+| a flag on the permission is given the kind of unknown code | `a_mandate_is_read_from_the_chain_with_no_config_and_goes_back_into_one` |
+| an unknown signer is given the kind of what the chain does not confirm | the same test |
+| a permission without a policy is given the kind of a flag | the same test |
+| an unknown policy is given the kind of what the chain does not confirm | the same test |
+| a flag on the policy's entry is given the kind of no policy | the same test |
+| another key at the signer is given the kind of unknown code | the same test |
+| a number the chain holds otherwise is given the kind of unknown code | the same test |
+| an entry the chain does not confirm is given the kind of unknown code | the same test |
+| a decoder or a judge with other code is given the kind of what the chain does not confirm | `a_trading_mandate_is_read_with_its_venue_named_and_its_terms_said_to_be_off_chain`, `a_mandate_with_a_judge_a_guardian_and_a_pause_is_read_from_the_chain` |
+| a venue's terms are given the kind of unknown code | `a_trading_mandate_is_read_with_its_venue_named_and_its_terms_said_to_be_off_chain` |
+| the JSON's items leave out the sentence | the first and the venue's test |
+| the JSON's items are the sentences alone, with no kind | all three |
+| a policy the account passes over has its terms listed (the two checks of the flag, made one block) | `a_mandate_is_read_from_the_chain_with_no_config_and_goes_back_into_one` |
 
 ```sh
 cd mobile/owner-core && cargo test --test recorded && cargo test --features ffi,test-chains --test recorded
