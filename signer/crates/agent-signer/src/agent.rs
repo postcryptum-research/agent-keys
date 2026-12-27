@@ -2805,7 +2805,8 @@ mod starter_tests {
             "<AGENT_KEY>" => json!({"tpm": "0x81010011"}),
             "<VALID_UNTIL>" => json!(1_830_297_600u64),
             "<FUNCTION_SELECTOR>" => json!("0xd09de08a"),
-            "<ACCOUNT>" | "<AGENT_POLICY>" | "<TOKEN>" | "<SELLER>" | "<PAYMASTER>" | "<SELL_TOKEN>" | "<BUY_TOKEN>" | "<COWSWAP_DECODER>" | "<CONTRACT>" => {
+            "<ACCOUNT>" | "<AGENT_POLICY>" | "<TOKEN>" | "<SELLER>" | "<PAYMASTER>" | "<SELL_TOKEN>" | "<BUY_TOKEN>" | "<COWSWAP_DECODER>" | "<CONTRACT>"
+            | "<REPUTATION_REGISTRY>" => {
                 json!(Address::from_word(alloy::primitives::keccak256(placeholder)).to_string())
             }
             "<GAS_BUDGET>" => sum(3_000_000_000_000_000),
@@ -2862,7 +2863,7 @@ mod starter_tests {
     fn each_starter_config_loads_once_filled_and_is_the_mandate_its_page_says() {
         let all = starters();
         let names: Vec<&str> = all.iter().map(|(name, _)| name.as_str()).collect();
-        assert_eq!(names, ["calls-only.json", "sell-one-pair.json", "x402-sellers-gas-in-token.json", "x402-sellers.json"]);
+        assert_eq!(names, ["calls-only.json", "sell-one-pair.json", "x402-sellers-feedback.json", "x402-sellers-gas-in-token.json", "x402-sellers.json"]);
         let address = |placeholder: &str| value_for(placeholder).as_str().unwrap().parse::<Address>().unwrap();
         let sum = |placeholder: &str| value_for(placeholder).as_str().unwrap().to_string();
         for (name, starter) in &all {
@@ -2895,15 +2896,23 @@ mod starter_tests {
                     assert_eq!((pair.min_buy.clone(), pair.per_sell.clone()), (sum("<LEAST_BOUGHT>"), sum("<FOR_EACH_SOLD>")));
                     assert!(policy.paymasters.is_empty());
                 }
-                "x402-sellers.json" | "x402-sellers-gas-in-token.json" => {
-                    assert_eq!(allow, x402);
+                "x402-sellers.json" | "x402-sellers-gas-in-token.json" | "x402-sellers-feedback.json" => {
+                    if name == "x402-sellers-feedback.json" {
+                        // one entry more: `giveFeedback` at the reputation registry, and no other function of it
+                        let (feedback, paying) = allow.split_last().unwrap();
+                        assert_eq!((paying, *feedback), (&x402[..], (address("<REPUTATION_REGISTRY>"), "0x3c036a7e")));
+                        let selector = <crate::abi::IReputationFeedback::giveFeedbackCall as alloy::sol_types::SolCall>::SELECTOR;
+                        assert_eq!(feedback.1, format!("0x{}", hex::encode(selector)));
+                    } else {
+                        assert_eq!(allow, x402);
+                    }
                     assert_eq!(policy.period, 604_800);
                     let [token] = &policy.tokens[..] else { panic!("one token") };
                     assert!(token.token == address("<TOKEN>") && token.x402);
                     assert_eq!((token.budget.clone(), token.total.clone()), (sum("<BUDGET_PER_WEEK>"), Some(sum("<TOTAL>"))));
                     let Some(Payees::Only(payees)) = &token.payees else { panic!("a list of payees") };
                     assert!(policy.venues.is_empty());
-                    if name == "x402-sellers.json" {
+                    if name != "x402-sellers-gas-in-token.json" {
                         assert_eq!((policy.budget.clone(), token.max_per_op.clone()), (sum("<GAS_BUDGET_PER_WEEK>"), sum("<CAP_PER_PAYMENT>")));
                         assert_eq!(payees, &[address("<SELLER>")]);
                         assert!(policy.paymasters.is_empty());

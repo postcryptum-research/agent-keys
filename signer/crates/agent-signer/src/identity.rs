@@ -5,7 +5,8 @@
 //! owner's key signs the binding that names this account as the agent's
 //! wallet. The registration file names the mandate beside the standard's
 //! fields, so that a counterparty reads it from the chain (`permission
-//! read`, #671).
+//! read`, #671). And the agent's own step in the reputation registry: what
+//! it says of another agent it paid by x402, with the payment as the proof.
 //!
 //! The registries are another project's contracts, behind proxies that
 //! project can point elsewhere (`docs/THIRD_PARTIES.md`): each command says
@@ -15,14 +16,15 @@ use alloy::network::TransactionBuilder;
 use alloy::primitives::{b256, keccak256, Address, Bytes, B256, U256};
 use alloy::providers::Provider;
 use alloy::rpc::types::TransactionRequest;
-use alloy::sol_types::{SolCall, SolEvent, SolValue};
+use alloy::sol_types::{sol_data, SolCall, SolEvent, SolType, SolValue};
 use anyhow::{bail, Context, Result};
 use base64::Engine;
 use serde_json::{json, Value};
 
-use crate::abi::{IErc1271, IIdentityRegistry};
+use crate::abi::{IErc1271, IIdentityRegistry, IReputationFeedback, IReputationRegistry};
 use crate::agent::{open_signer, KeySpec, Role};
 use crate::chain::Session;
+use crate::payments::State;
 
 /// The identity registry on the test networks where it was compared with the
 /// code this build read: Base Sepolia, Sepolia, Arbitrum Sepolia, BNB Smart
@@ -33,6 +35,26 @@ const KNOWN_REGISTRY: (Address, [u64; 5]) =
 /// behind the registry's proxy that this build read (its verified source on
 /// Base Sepolia; `tests/fixtures/erc8004-code.json` holds the code).
 const REGISTRY_CODE: B256 = b256!("a5f9624ea85e45b3f4b8558581f03bfb3e6cefab278d7bf0500ec9bd065dc16f");
+/// The reputation registry beside it: at one address on the same networks,
+/// and its code, `ReputationRegistryUpgradeable` 2.0.0, read the same way.
+const KNOWN_REPUTATION: Address = alloy::primitives::address!("8004B663056A597Dffe9eCcC1965A193B7388713");
+const REPUTATION_CODE: B256 = b256!("38602de97f1bd86f0a4729f7f3c0a78b1d27892e6eb581272cce5504a68fd00b");
+/// The reputation registry's event of a feedback: its first topic is this
+/// signature's hash, then the agent's id and the address that spoke, and
+/// its data is the eight fields that are not indexed.
+const NEW_FEEDBACK: &str = "NewFeedback(uint256,address,uint64,int128,uint8,string,string,string,string,string,bytes32)";
+/// Those eight: the feedback's index, the value, its decimals, the two tags,
+/// the endpoint, the file's URI and the file's hash.
+type Announced = (
+    sol_data::Uint<64>,
+    sol_data::Int<128>,
+    sol_data::Uint<8>,
+    sol_data::String,
+    sol_data::String,
+    sol_data::String,
+    sol_data::String,
+    sol_data::FixedBytes<32>,
+);
 /// ERC-1967's implementation slot.
 const IMPLEMENTATION_SLOT: B256 = b256!("360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc");
 /// The registry's EIP-712 domain, as that source initializes it.
@@ -69,6 +91,15 @@ async fn registry(s: &Session, given: Option<Address>) -> Result<Registry> {
             KNOWN_REGISTRY.1.iter().map(u64::to_string).collect::<Vec<_>>().join(", ")
         ),
     };
+    let line = format!("registry:     {}", code_of(s, address, REGISTRY_CODE, "IdentityRegistryUpgradeable 2.0.0").await?);
+    Ok(Registry { address, line })
+}
+
+/// What the chain says of the code that answers at `address`: `name` where
+/// it is the code this build read, and its hash where it is not. An error
+/// where the address has no code.
+async fn code_of(s: &Session, address: Address, read: B256, name: &str) -> Result<String> {
+    let chain_id = s.dep.chain_id;
     let code = s.provider.get_code_at(address).await?;
     if code.is_empty() {
         bail!("no code at {address} on chain {chain_id}: there is no registry there");
@@ -76,12 +107,12 @@ async fn registry(s: &Session, given: Option<Address>) -> Result<Registry> {
     // behind an ERC-1967 proxy the code that answers is the implementation's
     let behind = Address::from_word(B256::from(s.provider.get_storage_at(address, IMPLEMENTATION_SLOT.into()).await?));
     let (at, hash) = if behind.is_zero() { (address, keccak256(&code)) } else { (behind, keccak256(s.provider.get_code_at(behind).await?)) };
-    let what = if hash == REGISTRY_CODE {
-        "IdentityRegistryUpgradeable 2.0.0, the code this build read".to_string()
+    let what = if hash == read {
+        format!("{name}, the code this build read")
     } else {
         format!("code this build has NOT read (code hash {hash} at {at}): what it does with a call is not known here")
     };
-    Ok(Registry { address, line: format!("registry:     {address} on chain {chain_id}: {what}") })
+    Ok(format!("{address} on chain {chain_id}: {what}"))
 }
 
 /// `call` as the account would make it now: its answer, or the registry's refusal.
@@ -198,7 +229,13 @@ pub fn data_uri(file: &[u8]) -> Result<String> {
     if parsed.get("type").and_then(Value::as_str) != Some(REGISTRATION_TYPE) {
         bail!("the file is not a registration file: its `type` is not {REGISTRATION_TYPE}");
     }
-    Ok(format!("data:application/json;base64,{}", base64::engine::general_purpose::STANDARD.encode(file)))
+    Ok(carried(file))
+}
+
+/// A JSON file's bytes as a `data:` URI, in base64's standard alphabet with
+/// its padding: the one form in which a call here carries a file.
+fn carried(file: &[u8]) -> String {
+    format!("data:application/json;base64,{}", base64::engine::general_purpose::STANDARD.encode(file))
 }
 
 /// `{agentId, agentRegistry}` as a registration file's `registrations` holds it.
@@ -386,6 +423,214 @@ pub async fn wallet(s: &Session, given: Option<Address>, agent_id: u64, deadline
     Ok(())
 }
 
+/// What an account says of an agent: a value with its decimals, as the
+/// reputation registry stores them, two tags and the endpoint that was used.
+pub struct Said {
+    pub value: i128,
+    pub decimals: u8,
+    pub tag1: String,
+    pub tag2: String,
+    pub endpoint: String,
+}
+
+/// The feedback file of ERC-8004 ("Off-chain feedback file structure"): its
+/// six required fields, the tags and the endpoint where there are any, and
+/// under `proofOfPayment` the payment the feedback is about: who paid, who
+/// was paid (`paid.0`), on which chain and in which transaction (`paid.1`).
+pub fn feedback_file(chain_id: u64, registry: Address, agent_id: u64, client: Address, created_at: &str, said: &Said, paid: (Address, B256)) -> Value {
+    // a JSON number while it fits one, as an agent's id is
+    let value = i64::try_from(said.value).map(Value::from).unwrap_or_else(|_| Value::from(said.value.to_string()));
+    let mut file = json!({
+        "agentRegistry": format!("eip155:{chain_id}:{registry}"),
+        "agentId": agent_id,
+        "clientAddress": format!("eip155:{chain_id}:{client}"),
+        "createdAt": created_at,
+        "value": value,
+        "valueDecimals": said.decimals,
+        "proofOfPayment": {
+            "fromAddress": client.to_string(),
+            "toAddress": paid.0.to_string(),
+            "chainId": chain_id.to_string(),
+            "txHash": paid.1.to_string(),
+        },
+    });
+    for (key, text) in [("tag1", &said.tag1), ("tag2", &said.tag2), ("endpoint", &said.endpoint)] {
+        if !text.is_empty() {
+            file[key] = json!(text);
+        }
+    }
+    file
+}
+
+/// What `identity feedback` takes beside the session.
+pub struct FeedbackArgs {
+    pub registry: Option<Address>,
+    pub reputation: Option<Address>,
+    pub agent_id: u64,
+    pub said: Said,
+    /// The nonce of the x402 payment the feedback is about.
+    pub payment: B256,
+    pub from_block: Option<u64>,
+    /// Where the file will be found. Without it the call carries the file.
+    pub uri: Option<String>,
+    /// Where to write the file, byte for byte as it is hashed.
+    pub out: Option<std::path::PathBuf>,
+    pub dry_run: bool,
+    pub sponsored: bool,
+}
+
+/// `identity feedback`: the account says of the agent `agent_id` what a
+/// payment to it was worth, as an operation of the agent's key under its
+/// mandate. The payment is one of the account's own x402 payments that the
+/// token says is settled, to the address the identity registry holds as the
+/// agent's wallet; the feedback file names its transaction, and the call
+/// carries the file's hash. What the registry holds afterwards is read back
+/// and compared. Returns what to print.
+pub async fn feedback(s: &Session, args: &FeedbackArgs) -> Result<String> {
+    let reg = registry(s, args.registry).await?;
+    let chain_id = s.dep.chain_id;
+    let agent_id = args.agent_id;
+    let reputation = match args.reputation {
+        Some(address) => address,
+        None if reg.address == KNOWN_REGISTRY.0 && KNOWN_REGISTRY.1.contains(&chain_id) => KNOWN_REPUTATION,
+        None => bail!("this build knows no reputation registry beside the identity registry {} on chain {chain_id}: name it with --reputation", reg.address),
+    };
+    let reputation_line = format!("reputation:   {}", code_of(s, reputation, REPUTATION_CODE, "ReputationRegistryUpgradeable 2.0.0").await?);
+    let rep = IReputationRegistry::new(reputation, s.provider.clone());
+    let about = rep.getIdentityRegistry().call().await.with_context(|| format!("{reputation} does not answer `getIdentityRegistry`"))?;
+    if about != reg.address {
+        bail!("the reputation registry {reputation} keeps what is said of the agents of {about}, and the agent {agent_id} is looked up in {}", reg.address);
+    }
+    let id = U256::from(agent_id);
+    let identity = IIdentityRegistry::new(reg.address, s.provider.clone());
+    identity.ownerOf(id).call().await.with_context(|| format!("the registry {} has no agent {agent_id}", reg.address))?;
+    let wallet = identity.getAgentWallet(id).call().await.context("getAgentWallet")?;
+
+    // the payment: one of this account's registrations, which the token says is settled
+    let found = s.x402_payments(args.from_block, None).await?;
+    let with_nonce: Vec<_> = found.rows.iter().filter(|p| p.auth.nonce == args.payment).collect();
+    let [payment] = with_nonce[..] else {
+        bail!(
+            "{} of the account's x402 payments in the blocks {} to {} have the nonce {}: {}",
+            with_nonce.len(),
+            found.blocks.0,
+            found.blocks.1,
+            args.payment,
+            if with_nonce.is_empty() { "--from-block looks further back" } else { "which of them is meant cannot be told" }
+        );
+    };
+    let tx = match (payment.state, payment.state_tx) {
+        (State::Settled, Some(tx)) => tx,
+        // the token says the nonce is used and no event of the blocks looked at says how: paid, or cancelled
+        (State::Settled, None) => bail!(
+            "the token says the nonce {} is used, and names no transaction for it in the blocks {} to {}: whether it was paid there or \
+             cancelled cannot be told, and a proof of payment is the transaction that paid",
+            args.payment,
+            found.blocks.0,
+            found.blocks.1
+        ),
+        (state, _) => bail!(
+            "the payment with the nonce {} is {}, not settled: a proof of payment is the transaction that paid, and there is none",
+            args.payment,
+            state.word()
+        ),
+    };
+    if payment.auth.to != wallet {
+        bail!(
+            "the payment with the nonce {} went to {}, and the registry {} holds {wallet} as the wallet of the agent {agent_id}: \
+             the payment proves nothing about this agent",
+            args.payment,
+            payment.auth.to,
+            reg.address
+        );
+    }
+
+    let created_at = crate::review::utc_iso(s.chain_time().await?).context("the chain's time is out of range")?;
+    let said = &args.said;
+    let file = serde_json::to_vec(&feedback_file(chain_id, reg.address, agent_id, s.account, &created_at, said, (payment.auth.to, tx)))?;
+    let hash = keccak256(&file);
+    let uri = match &args.uri {
+        Some(uri) => uri.clone(),
+        None => carried(&file),
+    };
+    let call: Bytes = IReputationFeedback::giveFeedbackCall {
+        agentId: id,
+        value: said.value,
+        valueDecimals: said.decimals,
+        tag1: said.tag1.clone(),
+        tag2: said.tag2.clone(),
+        endpoint: said.endpoint.clone(),
+        feedbackURI: uri.clone(),
+        feedbackHash: hash,
+    }
+    .abi_encode()
+    .into();
+    tried(s, reputation, &call, &format!("feedback about the agent {agent_id}")).await?;
+
+    let mut out = format!("{}\n{reputation_line}\n", reg.line);
+    out.push_str(&format!(
+        "payment:      {} of {} to {} (the agent's wallet), settled in tx {tx}\n",
+        payment.auth.value, payment.auth.token, payment.auth.to
+    ));
+    out.push_str(&format!(
+        "file:         {} bytes, keccak256 {hash}, {}\n",
+        file.len(),
+        match &args.uri {
+            Some(uri) => format!("to be found at {uri}"),
+            None => "carried in the call".to_string(),
+        }
+    ));
+    // the file is written before anything is sent: its hash is then on the chain, and it holds the time it was made at
+    if let Some(path) = &args.out {
+        std::fs::write(path, &file).with_context(|| format!("writing {}", path.display()))?;
+        out.push_str(&format!("written:      {}\n", path.display()));
+    }
+    if args.dry_run {
+        out.push_str(&format!("account:  {}\ncallData: {}\n", s.account, owner_core::kernel::execute_calldata(reputation, U256::ZERO, &call)));
+        return Ok(out);
+    }
+    // from here on a file may be written and an operation may be out: where anything fails, what was
+    // established above is said all the same, the file's hash and place among it
+    let sent = async {
+        let inc = s.send_op(reputation, U256::ZERO, call, false, args.sponsored, None).await?;
+        let receipt = s
+            .provider
+            .get_transaction_receipt(inc.tx)
+            .await?
+            .with_context(|| format!("the operation is in the transaction {} and the RPC has no receipt of it", inc.tx))?;
+        // the registry's own event for this account and agent: the feedback's index, and what the registry does not store
+        let topics = [keccak256(NEW_FEEDBACK), B256::from(id), B256::left_padding_from(s.account.as_slice())];
+        let (index, _, _, _, _, endpoint, announced_uri, announced_hash) = receipt
+            .inner
+            .logs()
+            .iter()
+            .filter(|log| log.address() == reputation && log.topics().get(..3) == Some(&topics[..]))
+            .find_map(|log| <Announced as SolType>::abi_decode_params(&log.data().data).ok())
+            .with_context(|| {
+                format!("the transaction {} carries no `NewFeedback` event of {reputation} from the account {} about the agent {agent_id}", inc.tx, s.account)
+            })?;
+        let stored = rep.readFeedback(id, s.account, index).call().await.with_context(|| format!("readFeedback, after the transaction {}", inc.tx))?;
+        let line = format!(
+            "feedback:     the account's feedback {index} about the agent {agent_id}: value {} with {} decimals, tx {} (block {}, {} gas)\n",
+            stored.value, stored.valueDecimals, inc.tx, inc.block, inc.gas_used
+        );
+        let held = (stored.value, stored.valueDecimals, stored.tag1.as_str(), stored.tag2.as_str(), stored.isRevoked);
+        let emitted = (endpoint.as_str(), announced_uri.as_str(), announced_hash);
+        if held != (said.value, said.decimals, said.tag1.as_str(), said.tag2.as_str(), false) || emitted != (said.endpoint.as_str(), uri.as_str(), hash) {
+            print!("{line}");
+            bail!("the reputation registry {reputation} does not hold what was sent: the value, its decimals, the tags, the endpoint, the file's URI and its hash");
+        }
+        Ok(line)
+    };
+    match sent.await {
+        Ok(line) => Ok(format!("{line}{out}")),
+        Err(why) => {
+            print!("{out}");
+            Err(why)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -414,6 +659,93 @@ mod tests {
         assert_eq!(KNOWN_REGISTRY.1, [84532, 11155111, 421614, 97, 5042002]);
         // the proxy's slot for the code behind it is ERC-1967's
         assert_eq!(B256::from(U256::from_be_bytes(keccak256("eip1967.proxy.implementation").0).wrapping_sub(U256::from(1))), IMPLEMENTATION_SLOT);
+    }
+
+    /// The reputation registry this build knows and the code it calls read
+    /// are the fixture's as well, and that registry keeps what is said of
+    /// the agents of the identity registry this build knows.
+    #[test]
+    fn the_reputation_registry_this_build_knows_is_the_one_the_tests_run() {
+        let fixture: Value = serde_json::from_str(include_str!("../tests/fixtures/erc8004-code.json")).unwrap();
+        let registry = &fixture["reputationRegistry"];
+        assert_eq!(registry["address"].as_str().unwrap().parse::<Address>().unwrap(), KNOWN_REPUTATION);
+        assert_eq!(KNOWN_REPUTATION, address!("8004B663056A597Dffe9eCcC1965A193B7388713"));
+        let code = hex::decode(registry["implementationCode"].as_str().unwrap().trim_start_matches("0x")).unwrap();
+        assert_eq!(keccak256(code), REPUTATION_CODE);
+        assert_ne!(REPUTATION_CODE, REGISTRY_CODE);
+        // its first slot is the identity registry it asks who an agent's owner is
+        let slot0 = registry["storage"][format!("0x{}", "0".repeat(64))].as_str().unwrap();
+        assert_eq!(Address::from_word(slot0.parse::<B256>().unwrap()), KNOWN_REGISTRY.0);
+    }
+
+    fn said() -> Said {
+        Said { value: 87, decimals: 0, tag1: String::new(), tag2: String::new(), endpoint: String::new() }
+    }
+
+    /// The feedback file, field for field: the standard's six, the payment
+    /// under `proofOfPayment` with the chain's id as text, as the standard's
+    /// example has it, and a tag or an endpoint only where there is one.
+    #[test]
+    fn the_feedback_file_has_the_standards_fields_and_the_payment() {
+        const PAYEE: Address = address!("00000000000000000000000000000000000000c3");
+        let tx = B256::repeat_byte(0x7a);
+        let least = feedback_file(84532, REGISTRY, 22, ACCOUNT, "2025-09-23T12:00:00Z", &said(), (PAYEE, tx));
+        assert_eq!(
+            least,
+            json!({
+                "agentRegistry": "eip155:84532:0x8004A818BFB912233c491871b3d84c89A494BD9e",
+                "agentId": 22,
+                "clientAddress": "eip155:84532:0x00000000000000000000000000000000000000A1",
+                "createdAt": "2025-09-23T12:00:00Z",
+                "value": 87,
+                "valueDecimals": 0,
+                "proofOfPayment": {
+                    "fromAddress": "0x00000000000000000000000000000000000000A1",
+                    "toAddress": PAYEE.to_string(),
+                    "chainId": "84532",
+                    "txHash": "0x7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a",
+                },
+            })
+        );
+        // who paid is the one who speaks, and who was paid is not
+        assert_eq!(least["proofOfPayment"]["fromAddress"].as_str().unwrap().parse::<Address>().unwrap(), ACCOUNT);
+        assert_eq!(least["proofOfPayment"]["toAddress"].as_str().unwrap().parse::<Address>().unwrap(), PAYEE);
+        assert_ne!(PAYEE, ACCOUNT);
+
+        let full = Said { value: -32, decimals: 1, tag1: "tradingYield".into(), tag2: "week".into(), endpoint: "https://agent.example/GetPrice".into() };
+        let file = feedback_file(1, REGISTRY, 0, ACCOUNT, "2028-02-29T23:59:59Z", &full, (PAYEE, tx));
+        assert_eq!((&file["value"], &file["valueDecimals"], &file["agentId"]), (&json!(-32), &json!(1), &json!(0)));
+        assert_eq!((&file["tag1"], &file["tag2"], &file["endpoint"]), (&json!("tradingYield"), &json!("week"), &json!("https://agent.example/GetPrice")));
+        assert_eq!((&file["proofOfPayment"]["chainId"], &file["clientAddress"]), (&json!("1"), &json!("eip155:1:0x00000000000000000000000000000000000000A1")));
+        assert_eq!(file.as_object().unwrap().len(), 10);
+        // one tag alone is written alone
+        let one = feedback_file(1, REGISTRY, 0, ACCOUNT, "", &Said { tag2: "day".into(), ..said() }, (PAYEE, tx));
+        assert!(one.get("tag1").is_none() && one.get("endpoint").is_none() && one["tag2"] == "day", "{one}");
+
+        // a value is a JSON number while it fits one, at both ends, and text past them: the registry takes up to 1e38
+        let with = |value: i128| feedback_file(1, REGISTRY, 0, ACCOUNT, "", &Said { value, ..said() }, (PAYEE, tx))["value"].clone();
+        assert_eq!((with(i128::from(i64::MAX)), with(i128::from(i64::MIN))), (json!(i64::MAX), json!(i64::MIN)));
+        assert_eq!(with(i128::from(i64::MAX) + 1), json!("9223372036854775808"));
+        assert_eq!(with(-100_000_000_000_000_000_000_000_000_000_000_000_000), json!("-100000000000000000000000000000000000000"));
+    }
+
+    /// A block's time as the file's `createdAt` has it, against dates worked
+    /// out apart from this code: a leap day's last second, the first of March
+    /// of a century year that is no leap year, the epoch. The line of a
+    /// review, to the minute, is of the same instant.
+    #[test]
+    fn a_time_is_written_as_iso_8601_to_the_second() {
+        use crate::review::{utc, utc_iso};
+        for (time, iso, line) in [
+            (0, "1970-01-01T00:00:00Z", "1970-01-01 00:00 UTC"),
+            (946_684_799, "1999-12-31T23:59:59Z", "1999-12-31 23:59 UTC"),
+            (951_827_696, "2000-02-29T12:34:56Z", "2000-02-29 12:34 UTC"),
+            (1_758_628_800, "2025-09-23T12:00:00Z", "2025-09-23 12:00 UTC"),
+            (1_835_481_599, "2028-02-29T23:59:59Z", "2028-02-29 23:59 UTC"),
+            (4_107_542_401, "2100-03-01T00:00:01Z", "2100-03-01 00:00 UTC"),
+        ] {
+            assert_eq!((utc_iso(time).as_deref(), utc(time).as_str()), (Some(iso), line), "{time}");
+        }
     }
 
     /// The digest against one computed outside this code (`cast`): the

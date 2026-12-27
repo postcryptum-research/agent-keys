@@ -150,28 +150,38 @@ fn window(time: u64, period: u64) -> u64 {
     time.checked_div(period).unwrap_or(0)
 }
 
-/// A block's time as a UTC date and minute: the civil-from-days algorithm
-/// (days since 1970-01-01, 400-year eras of 146,097 days).
+/// A time's date and time of day in UTC, as year, month, day, hour, minute
+/// and second: the civil-from-days algorithm (days since 1970-01-01,
+/// 400-year eras of 146,097 days). `None` for a time out of its range.
+fn civil(time: u64) -> Option<[u64; 6]> {
+    let (days, secs) = (time.checked_div(86_400)?, time.checked_rem(86_400)?);
+    let z = days.checked_add(719_468)?;
+    let era = z.checked_div(146_097)?;
+    let doe = z.checked_sub(era.checked_mul(146_097)?)?;
+    let yoe = doe
+        .checked_sub(doe.checked_div(1_460)?)?
+        .checked_add(doe.checked_div(36_524)?)?
+        .checked_sub(doe.checked_div(146_096)?)?
+        .checked_div(365)?;
+    let doy = doe.checked_sub(yoe.checked_mul(365)?.checked_add(yoe.checked_div(4)?)?.checked_sub(yoe.checked_div(100)?)?)?;
+    let mp = doy.checked_mul(5)?.checked_add(2)?.checked_div(153)?;
+    let day = doy.checked_sub(mp.checked_mul(153)?.checked_add(2)?.checked_div(5)?)?.checked_add(1)?;
+    let month = if mp < 10 { mp.checked_add(3)? } else { mp.checked_sub(9)? };
+    let year = yoe.checked_add(era.checked_mul(400)?)?.checked_add(u64::from(month <= 2))?;
+    Some([year, month, day, secs.checked_div(3_600)?, secs.checked_rem(3_600)?.checked_div(60)?, secs.checked_rem(60)?])
+}
+
+/// A block's time as a UTC date and minute.
 pub(crate) fn utc(time: u64) -> String {
-    let civil = || -> Option<String> {
-        let (days, secs) = (time.checked_div(86_400)?, time.checked_rem(86_400)?);
-        let z = days.checked_add(719_468)?;
-        let era = z.checked_div(146_097)?;
-        let doe = z.checked_sub(era.checked_mul(146_097)?)?;
-        let yoe = doe
-            .checked_sub(doe.checked_div(1_460)?)?
-            .checked_add(doe.checked_div(36_524)?)?
-            .checked_sub(doe.checked_div(146_096)?)?
-            .checked_div(365)?;
-        let doy = doe.checked_sub(yoe.checked_mul(365)?.checked_add(yoe.checked_div(4)?)?.checked_sub(yoe.checked_div(100)?)?)?;
-        let mp = doy.checked_mul(5)?.checked_add(2)?.checked_div(153)?;
-        let day = doy.checked_sub(mp.checked_mul(153)?.checked_add(2)?.checked_div(5)?)?.checked_add(1)?;
-        let month = if mp < 10 { mp.checked_add(3)? } else { mp.checked_sub(9)? };
-        let year = yoe.checked_add(era.checked_mul(400)?)?.checked_add(u64::from(month <= 2))?;
-        let (hour, minute) = (secs.checked_div(3_600)?, secs.checked_rem(3_600)?.checked_div(60)?);
-        Some(format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02} UTC"))
-    };
-    civil().unwrap_or_else(|| format!("{time} (unix)"))
+    match civil(time) {
+        Some([year, month, day, hour, minute, _]) => format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02} UTC"),
+        None => format!("{time} (unix)"),
+    }
+}
+
+/// A block's time as ISO 8601 writes it, to the second: `2025-09-23T12:00:00Z`.
+pub(crate) fn utc_iso(time: u64) -> Option<String> {
+    civil(time).map(|[year, month, day, hour, minute, second]| format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z"))
 }
 
 /// How many windows a budget still starts afresh in until `valid_until`, the

@@ -196,8 +196,12 @@ next release is prepared, from
   `services`. `identity wallet` has the owner's key sign the binding that
   names the account as the wallet of an agent held elsewhere: the first
   message, as opposed to an operation, that the CLI has an owner's key
-  sign, built from the four values it shows. In `0.1.0-pre.5` there are no
-  such commands.
+  sign, built from the four values it shows. `identity feedback` is the
+  agent's operation in the reputation registry: what a settled x402
+  payment to another agent was worth, with the payment's transaction as
+  the feedback file's proof of payment; a fifth starter mandate,
+  `examples/mandates/x402-sellers-feedback.json`, allows it. In
+  `0.1.0-pre.5` there are no such commands.
 
 ## 0.1.0-pre.5, 2026-12-25
 

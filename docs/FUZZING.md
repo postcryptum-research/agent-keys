@@ -1995,6 +1995,160 @@ not fuzzed: their inputs are the owner's own command line, and the one
 thing read from outside, the registry's answers, is compared field by field
 in the tests above.
 
+### Feedback in the ERC-8004 reputation registry (#672)
+
+`identity feedback` has the agent's key say something of another agent in
+another project's registry, and what makes the statement worth reading is
+the payment behind it ([`ERC8004.md`](ERC8004.md#feedback-about-an-agent-that-was-paid)).
+These rules hold it (`agent-signer/src/identity.rs`):
+
+- The payment is one of the account's own x402 payments, found by its nonce
+  in the blocks asked for, and exactly one. The token has to say the nonce
+  is used and name the transaction: a payment that is booked, expired,
+  reclaimed or cancelled is refused, and so is a used nonce no transaction
+  is named for.
+- The payment went to the address the identity registry holds as the
+  agent's wallet: not to its owner, and not to a wallet it had before its
+  token moved.
+- The reputation registry is the one given, or the one this build compared
+  beside the identity registry on the chain; it has to keep what is said of
+  that identity registry's agents. The code behind each proxy is named as
+  the code this build read or as code it has not read.
+- The feedback file has the standard's six required fields, the tags and
+  the endpoint where given, and the payment: the account as the payer, the
+  wallet as the payee, the chain as text, the transaction that paid. It is
+  dated by the chain's time, as ISO 8601 writes it.
+- The call carries the hash of the file's bytes and the file itself as a
+  `data:` URI, or the URI given; a file written to disk is the bytes that
+  were hashed, and it is written before anything is sent.
+- The call is tried as the account's before an operation is made, a dry
+  run sends nothing, and the operation is the agent's, under its mandate.
+- Afterwards the registry's own event of this account about this agent
+  gives the feedback's index, and what the registry stored and announced
+  (the value, its decimals, the tags, the endpoint, the URI, the hash) is
+  compared with what was sent.
+- The starter mandate allows `giveFeedback` at the reputation registry and
+  no other function there.
+
+Three unit tests hold the file's fields, the time's form on six dates (a
+leap day of a century year among them) and the registry and code hash this
+build knows against the fixture; the starter's tests hold its selector to
+the function's. One local-chain test runs the command against both
+registries' own code under the starter mandate, with a token that announces
+its authorizations as USDC does. It finds the paying transaction apart from
+the CLI, reads each feedback back from the registry's storage and its
+event, and decodes the file the call carried. Its stand-ins are hostile
+where the command trusts an answer: a node that hides the token's events, a
+node that misreports what the registry stored (another value, then the
+value as sent and revoked), a node whose receipts carry three more events of
+the registry's form (another contract's, another address's, about another
+agent) ahead of the registry's own, one that alters the registry's event in
+its endpoint, its URI and its hash, one that drops it, the registry's code
+at another address for another identity registry, and other code behind the
+proxy. The mandate is probed with calls the registries would take from the
+account (`revokeFeedback`, `appendResponse`, `register`, and `giveFeedback`
+at a second copy of the registry), so that each refusal is the policy's.
+Each rule was broken once, alone, on 2026-12-27 (UTC), and a test failed each
+time, 82 breaks [V]:
+
+| Break | Caught by |
+|---|---|
+| an address without code is taken as a registry | local chain |
+| any code behind a proxy is said to be the code this build read | local chain |
+| the proxy's own code is hashed, not the code behind it | local chain |
+| the reputation registry's code is held against the identity registry's hash | local chain |
+| the reputation registry's code this build read has another hash | unit, local chain |
+| another address is taken as the known reputation registry | unit |
+| the known reputation registry is used on a chain where none was compared | local chain |
+| a reputation registry of another identity registry is taken | local chain |
+| an agent the registry does not have is spoken of | local chain |
+| the agent's owner is taken for its wallet | local chain |
+| a payment is found whatever its nonce | local chain |
+| the payment is looked for in all blocks, whatever --from-block says | local chain |
+| a nonce the token says is used, with no transaction named, is taken as paid | local chain |
+| a booked payment is taken as paid | local chain |
+| an expired registration is taken as paid | local chain |
+| a reclaimed registration is taken as paid | local chain |
+| a cancelled authorization is taken as paid | local chain |
+| a payment to another address than the agent's wallet is taken | local chain |
+| the proof names the registration's transaction, not the one that paid | local chain |
+| the file is dated by another time than the chain's | local chain |
+| the file names the reputation registry as the agent's registry | local chain |
+| the hash sent is of other bytes than the file's | local chain |
+| the file is carried in base64's URL alphabet | unit |
+| the file is carried without base64's padding | unit, local chain |
+| the file is carried as plain text | unit, local chain |
+| the URI sent is another than the one given | local chain |
+| with a URI given the call carries the file all the same | local chain |
+| another value is sent than was given | local chain |
+| the decimals are not sent | local chain |
+| the two tags change places in the call | local chain |
+| the endpoint is not sent | local chain |
+| no hash is sent | local chain |
+| the feedback is about another agent than was named | local chain |
+| the feedback is sent without being tried first | local chain |
+| a dry run sends the feedback | local chain |
+| the file written is not the file that was hashed | local chain |
+| the file asked for is not written | local chain |
+| the operation is the owner's, not the agent's | local chain |
+| the dry run prints another call than the one tried | local chain |
+| an event of the same form from another contract is read | local chain |
+| the registry's event of what another address said is read | local chain |
+| the registry's event about another agent is read | local chain |
+| the event's signature is another | local chain |
+| what the registry stored is not compared with what was sent | local chain |
+| the endpoint the registry announced is not compared | local chain |
+| the URI the registry announced is not compared | local chain |
+| the hash the registry announced is not compared | local chain |
+| a feedback stored as revoked is taken as given | local chain |
+| the file's registry is on another chain | unit, local chain |
+| the file names another agent | unit |
+| the client is written without its chain | unit, local chain |
+| the file has no time | unit, local chain |
+| the value is written as text | unit, local chain |
+| a value beyond a JSON number is cut to one | unit |
+| the file's decimals are not the ones given | unit, local chain |
+| the payer in the proof is the payee | unit, local chain |
+| the payee in the proof is the account | unit, local chain |
+| the proof's chain is a number | unit, local chain |
+| the proof names no transaction | unit, local chain |
+| the proof is under another key | unit, local chain |
+| an empty tag and an empty endpoint are written | unit, local chain |
+| the tags are left out of the file | unit, local chain |
+| the second tag is written as the first | unit, local chain |
+| the endpoint is left out of the file | unit, local chain |
+| a time is written without its seconds | unit, local chain |
+| a time is written without the Z of UTC | unit, local chain |
+| a time is written with a space, not a T | unit, local chain |
+| every century year is a leap year | unit |
+| the year changes on the first of March | unit |
+| the months are counted from March | unit, local chain |
+| the day is counted from zero | unit, local chain |
+| an hour has a hundred minutes | unit |
+| what was established, the file's hash and place among it, is not said where the sending fails | local chain |
+| a URI is taken without a file to put there | local chain |
+| a value below zero is not taken | local chain |
+| the decimals given are dropped | local chain |
+| the two tags change places on the command line | local chain |
+| the reputation registry that was named is dropped | local chain |
+| the block to look from is dropped | local chain |
+| a dry run asked for is dropped | local chain |
+| the starter allows the registry's `revokeFeedback`, not `giveFeedback` | unit, local chain |
+| the starter has the permission id of the starter for paying alone | local chain |
+
+```sh
+cd signer
+cargo test -p agent-signer --features insecure-software-keys --bin agent-signer identity:: starter_tests::
+cargo test -p agent-signer --features insecure-software-keys --test anvil_cli the_agent_says_what a_starter_
+```
+
+**What it does not cover.** No feedback was given on a real network. The
+mandate's entry allows the function and not its arguments: the test shows a
+`giveFeedback` about an agent the account never paid, sent past the command
+with `op send`, going through. Nothing stops a second statement about one
+payment. `--sponsored` was not run for this command. A reader's side, which
+checks a file's proof against the chain, is not built.
+
 ### Fuzzing
 
 Coverage-guided fuzzing with `cargo-fuzz` (libFuzzer, a nightly toolchain)

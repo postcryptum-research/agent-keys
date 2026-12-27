@@ -23,9 +23,10 @@ their first attempt, so a retry can never execute it twice.
 | [`app-kit/`](app-kit/) | Circle's App Kit (TS), bridging USDC by CCTP | an adapter over the kit's signing strategy: the burn by `order call` under a bridge mandate, the mint by `op send` | tested against the pinned kit with a stand-in CLI and RPC; the live bridge from Base Sepolia into Arc testnet is pending |
 
 Each of these stacks acts under a mandate the owner wrote. For the common
-cases that mandate is written out in [`mandates/`](mandates/): four starter
+cases that mandate is written out in [`mandates/`](mandates/): five starter
 agent configs (pay listed x402 sellers, the same with the gas billed in the
-token, sell one pair at CoW Swap, call listed functions) to copy and fill
+token, the same with feedback about a seller in ERC-8004's reputation
+registry, sell one pair at CoW Swap, call listed functions) to copy and fill
 in, each run on a local chain by the CLI's tests.
 
 Background: `docs/ERC1271.md` — why the agent signs no general off-chain
