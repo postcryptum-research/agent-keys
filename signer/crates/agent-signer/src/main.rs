@@ -2310,7 +2310,15 @@ fn within_max(max: Option<U256>) -> impl Fn(Address, U256) -> Result<()> {
 }
 
 async fn run() -> Result<()> {
-    match Cli::parse().cmd {
+    // A command line the parser refuses is an error, 1. The parser's own code for it is 2, which
+    // is what `health`, `permission read`, `permission show --check` and `permission spent
+    // --alert-at` say when their check was made and found something (#698). Help and the
+    // version are no error.
+    let cli = Cli::try_parse().unwrap_or_else(|refused| {
+        let _ = refused.print();
+        std::process::exit(if refused.use_stderr() { 1 } else { 0 })
+    });
+    match cli.cmd {
         Cmd::Vector { message, backend, parent, label, slot } => {
             let signer = open_backend(backend, parent, label, slot)?;
             let digest: [u8; 32] = Sha256::digest(message.as_bytes()).into();

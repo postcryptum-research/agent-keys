@@ -1275,6 +1275,16 @@ Every command that takes `--agent` parses the whole file and reads
 commands for chip keys and key files (`create`, `show`, `evict`, `check`,
 `attest`), `vector` and `verify` take no config.
 
+**Exit codes.** 0 says the command did what it was asked, and 1 is an
+error, with its reason on the standard error. Four commands also exit with 2, to say that their check was
+made and found something: `health` (a line needs the owner), `permission
+read` (something is not established), `permission show --installed --check`
+(the chain is not as the file says) and `permission spent --alert-at` (a
+budget is at or over the share). A command line the CLI does not take (a
+mistyped flag, a missing value, arguments that do not go together) is an
+error and exits with 1, with nothing on the standard output, so that a
+timer or a script never reads a line that was not run as a finding (#698).
+
 The agent's own key can only ever do the first row. Every row that changes
 the account's rights needs the owner (or recovery) key — which, by the key
 policy, is not on the agent's machine.

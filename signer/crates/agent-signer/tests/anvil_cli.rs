@@ -18419,7 +18419,8 @@ fn a_mandate_is_read_by_an_agents_id_and_only_from_a_file_that_names_its_wallet(
         (vec!["--agent-id", "18446744073709551616", "--registry", &registry], "invalid value"),
     ] {
         let (code, text, err) = permission_read_of(&chain, &chain.url, &args);
-        assert!(code == Some(2) && text.is_empty() && err.starts_with("error: ") && err.contains(said) && err.contains("try '--help'"), "{args:?}: {code:?} {err}");
+        // an error, 1: 2 would say the chain was read and something is not established (#698)
+        assert!(code == Some(1) && text.is_empty() && err.starts_with("error: ") && err.contains(said) && err.contains("try '--help'"), "{args:?}: {code:?} {err}");
     }
 }
 
