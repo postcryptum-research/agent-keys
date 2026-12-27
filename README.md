@@ -173,6 +173,11 @@ a history of any length is proved in a model in Lean 4, whose histories are repl
 our own work and does not stand in for the external audit:
 [the proofs](docs/FUZZING.md#beyond-fuzzing-a-proof-of-the-budget) · [the model](docs/ACCOUNTING_MODEL.md).
 
+**Checked from outside.** The x402 client passes all six checks of
+[x402-conformance](https://github.com/atsp-protocol/x402-conformance) 1.8.0 that apply to it, run by
+Ryan Gillespie, Optitransfer, on 2026-12-22. The first run found one fault, which is fixed. It is a check of the
+protocol, not a security audit: [the report and the second run](audits/x402-conformance/README.md).
+
 ## Docs
 
 New here? [How it works](docs/HOW_IT_WORKS.md), the idea on one page, and
