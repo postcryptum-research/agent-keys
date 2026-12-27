@@ -138,6 +138,7 @@ Someone with the agent's key and other software meets the first column alone.
 | what one job and one period may cost | when it is paid | the mandate's word is taken |
 | the price is the one agreed | no: the allowance is its ceiling | when it is paid |
 | only the account's own jobs are paid | by the escrow | when it is paid or taken back |
+| only an open job is paid, and before its end | by the escrow | when it is paid |
 
 The second column is wider at one point for a reason. In validation the decoder
 may not read the job, so on chain a job the owner opened, or one from an earlier
