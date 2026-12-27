@@ -47,7 +47,7 @@ interface IAgentPolicy is IPolicy {
     event AgentPolicySet(
         address indexed account, bytes32 indexed id, uint48 validUntil, uint128 maxValuePerOp, uint128 budget
     );
-    /// @dev An x402 authorization's record, from `x402Authorize`.
+    /// @dev An x402 authorization was registered and charged, in validation.
     /// @param account The account that pays.
     /// @param token The EIP-3009 token.
     /// @param to The payee.
@@ -70,7 +70,7 @@ interface IAgentPolicy is IPolicy {
     /// @param digest The authorization's digest.
     /// @param value The amount the registration charged.
     event X402Reclaimed(address indexed account, bytes32 indexed id, bytes32 digest, uint256 value);
-    /// @dev An order's record, from `orderRegister`.
+    /// @dev An order, or a call a decoder judged, was registered and charged, in validation.
     /// @param account The account that sells.
     /// @param decoder The venue's decoder.
     /// @param order The order, in the decoder's encoding.
@@ -111,7 +111,7 @@ interface IAgentPolicy is IPolicy {
     /// @param id The token id.
     /// @return The key an id's limit is kept under, in the place of a token's address.
     function idAsset(address token, uint256 id) external pure returns (address);
-    /// @dev Executed after validation registered the authorization: a record.
+    /// @dev Registers an authorization, in validation; executed, it does nothing.
     function x402Authorize(
         address token,
         address from,
@@ -121,7 +121,7 @@ interface IAgentPolicy is IPolicy {
         uint256 validBefore,
         bytes32 nonce
     ) external;
-    /// @dev Executed after validation registered the order: a record.
+    /// @dev Registers an order, in validation; executed, it does nothing.
     function orderRegister(address decoder, bytes calldata config, bytes calldata order) external;
 
     // --- PolicyRecords', through the fallback ---

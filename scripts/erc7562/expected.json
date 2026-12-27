@@ -77,5 +77,13 @@
   "19-delayed-recovery-first-as-root": {
     "asItIs": "REFUSED: account accesses un-deployed contract address 0x0000000000000000000000000000000000000100 with opcode STATICCALL",
     "precompileAllowed": "PASSES"
+  },
+  "20-x402-announced-in-validation": {
+    "asItIs": "REFUSED: account accesses un-deployed contract address 0x0000000000000000000000000000000000000100 with opcode STATICCALL",
+    "precompileAllowed": "PASSES"
+  },
+  "21-order-announced-in-validation": {
+    "asItIs": "REFUSED: account accesses un-deployed contract address 0x0000000000000000000000000000000000000100 with opcode STATICCALL",
+    "precompileAllowed": "PASSES"
   }
 }

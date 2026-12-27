@@ -3571,6 +3571,113 @@ contract AgentPermissionTest is Test {
         usdc.transferWithAuthorization(acct, PAYEE, 500_000, 0, before, bytes32(uint256(1)), sig);
     }
 
+    /// The policy's events of `topic` among the logs recorded over one
+    /// `handleOps`, each emitted in validation: the EntryPoint says when it is
+    /// done with the validations and begins to execute.
+    function _announcedInValidation(bytes32 topic) internal returns (Vm.Log[] memory found) {
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        uint256 n;
+        bool executing;
+        for (uint256 i; i < logs.length; i++) {
+            if (logs[i].emitter == address(entryPoint) && logs[i].topics[0] == IEntryPoint.BeforeExecution.selector) {
+                executing = true;
+            }
+            if (logs[i].emitter != address(policy) || logs[i].topics[0] != topic) continue;
+            assertFalse(executing, "announced in execution");
+            (logs[n], n) = (logs[i], n + 1);
+        }
+        assertTrue(executing, "no operation was executed");
+        found = new Vm.Log[](n);
+        for (uint256 i; i < n; i++) {
+            found[i] = logs[i];
+        }
+    }
+
+    /// #702: a payment is announced where it is booked. An operation whose
+    /// execution fails keeps the charge, the registration and the event.
+    function test_x402_aPaymentIsAnnouncedWhereItIsBooked() public {
+        _withX402();
+        uint256 before = block.timestamp + 1 hours;
+        bytes32 id = bytes32(PermissionId.unwrap(PAY_ID));
+        Execution[] memory calls = new Execution[](2);
+        calls[0] = Execution(address(policy), 0, _authorizeCall(500_000, before, bytes32(uint256(702))));
+        // allowed by the mandate, and reverts: nothing with these terms is registered
+        calls[1] = Execution(
+            address(policy),
+            0,
+            abi.encodeCall(IAgentPolicy.x402Reclaim, (id, address(usdc), PAYEE, 1, 0, before, bytes32(uint256(703))))
+        );
+        PackedUserOperation memory op = _agentBatchWith(AGENT, PAY_ID, calls);
+        // the operation is included and its execution fails
+        vm.expectEmit(true, true, false, false, address(entryPoint));
+        emit IEntryPoint.UserOperationRevertReason(entryPoint.getUserOpHash(op), acct, 0, "");
+        vm.recordLogs();
+        _send(op);
+        Vm.Log[] memory logs = _announcedInValidation(AgentPolicy.X402Authorized.selector);
+        assertEq(logs.length, 1);
+        assertEq(logs[0].topics[1], bytes32(uint256(uint160(acct))));
+        assertEq(logs[0].topics[2], bytes32(uint256(uint160(address(usdc)))));
+        assertEq(logs[0].topics[3], bytes32(uint256(uint160(PAYEE))));
+        assertEq(logs[0].data, abi.encode(uint256(500_000), uint256(0), before, bytes32(uint256(702))));
+        // what the event says is what stands
+        bytes32 digest = usdc.digestOf(acct, PAYEE, 500_000, 0, before, bytes32(uint256(702)));
+        assertEq(policy.tokenLimit(acct, id, address(usdc)).spent, 500_000);
+        assertEq(policy.x402Pending(acct, id, digest).value, 500_000);
+        assertTrue(_isValid(digest));
+    }
+
+    /// #702: one event for each registration of an operation, in the calls'
+    /// order, and none more from its execution.
+    function test_x402_eachRegistrationOfAnOperationIsAnnouncedOnce() public {
+        _withX402();
+        uint256 before = block.timestamp + 1 hours;
+        Execution[] memory calls = new Execution[](2);
+        calls[0] = Execution(address(policy), 0, _authorizeCall(300_000, before, bytes32(uint256(1))));
+        calls[1] = Execution(address(policy), 0, _authorizeCall(400_000, before, bytes32(uint256(2))));
+        vm.recordLogs();
+        _send(_agentBatchWith(AGENT, PAY_ID, calls));
+        Vm.Log[] memory logs = _announcedInValidation(AgentPolicy.X402Authorized.selector);
+        assertEq(logs.length, 2);
+        assertEq(logs[0].data, abi.encode(uint256(300_000), uint256(0), before, bytes32(uint256(1))));
+        assertEq(logs[1].data, abi.encode(uint256(400_000), uint256(0), before, bytes32(uint256(2))));
+        assertEq(policy.tokenLimit(acct, bytes32(PermissionId.unwrap(PAY_ID)), address(usdc)).spent, 700_000);
+    }
+
+    /// #702: nothing booked, nothing announced. A refused registration, and a
+    /// call of the function from anywhere but an operation's validation.
+    function test_x402_whatIsNotBookedIsNotAnnounced() public {
+        _withX402();
+        uint256 before = block.timestamp + 1 hours;
+        bytes32 id = bytes32(PermissionId.unwrap(PAY_ID));
+        bytes[] memory refused = new bytes[](5);
+        refused[0] = _authorizeCall(1e6 + 1, before, bytes32(uint256(1))); // over the cap per operation
+        refused[1] = _authorizeCall(0, before, bytes32(uint256(1))); // nothing to pay
+        refused[2] = _authorizeCall(1, uint256(type(uint48).max) + 1, bytes32(uint256(1))); // no end that fits
+        refused[3] = abi.encodeCall( // another payer
+            AgentPolicy.x402Authorize, (address(usdc), PAYEE, PAYEE, 1, 0, before, bytes32(uint256(1)))
+        );
+        refused[4] = abi.encodeCall( // a token with limits and no signing domain
+            AgentPolicy.x402Authorize, (address(token), acct, PAYEE, 1, 0, before, bytes32(uint256(1)))
+        );
+        for (uint256 i; i < refused.length; i++) {
+            PackedUserOperation memory op = _op(_permissionNonce(PAY_ID), _singleCall(address(policy), 0, refused[i]));
+            op.signature = "";
+            vm.recordLogs();
+            vm.prank(acct);
+            assertEq(policy.checkUserOpPolicy(id, op), 1);
+            assertEq(vm.getRecordedLogs().length, 0, "a refusal is silent");
+        }
+        // the account's own call, and a stranger's
+        address[2] memory callers = [acct, makeAddr("stranger")];
+        for (uint256 i; i < callers.length; i++) {
+            vm.recordLogs();
+            vm.prank(callers[i]);
+            policy.x402Authorize(address(usdc), callers[i], PAYEE, 1, 0, before, bytes32(uint256(9)));
+            assertEq(vm.getRecordedLogs().length, 0, "nothing was booked");
+        }
+        assertEq(policy.tokenLimit(acct, id, address(usdc)).spent, 0);
+    }
+
     // --- a permission with an execution hook ---
 
     PermissionId internal constant HOOK_ID = PermissionId.wrap(0x686f6f6b); // "hook"

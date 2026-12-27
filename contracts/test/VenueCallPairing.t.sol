@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.38;
 
+import {Vm} from "forge-std/Vm.sol";
 import {TradingTest} from "./Trading.t.sol";
 import {Counter, MockOperators} from "./AgentPermission.t.sol";
 import {AgentPolicy} from "../src/AgentPolicy.sol";
@@ -167,6 +168,20 @@ contract VenueCallPairingTest is TradingTest {
     }
 
     // --- the pairing ---
+
+    /// #702: a call a decoder judged is announced where it is booked, as an
+    /// order is, also where the call itself then fails.
+    function test_call_announcedWhereItIsBooked() public {
+        _withCalls();
+        Execution[] memory calls = _two(_reg(0, _poke(), address(usd), 5e6), Execution(address(place), 0, _poke()));
+        vm.mockCallRevert(address(place), _poke(), "no");
+        vm.recordLogs();
+        _send(_batch(calls));
+        Vm.Log[] memory logs = _announcedInValidation(AgentPolicy.OrderRegistered.selector);
+        assertEq(logs.length, 1);
+        assertEq(logs[0].topics[2], bytes32(uint256(uint160(address(through)))));
+        assertEq(_usdSpent(), 5e6);
+    }
 
     /// The place is a venue's own contract, on no allow-list and out of the
     /// agent's reach; the call the decoder judged reaches it, and only that.

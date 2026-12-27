@@ -12,7 +12,8 @@ operations included on Arc testnet, each run again on 2026-12-17 on a local
 fork of the block before it; traces 16 and 17 are from a local run of the
 CLI's tests on 2026-12-20, with the policy in parts (#251); traces 18 and 19
 are from a local run of the same tests on 2026-12-23, of a recovery with a
-delay (#557).
+delay (#557); traces 20 and 21 are from a run of them on 2026-12-27, with the
+policy's events in validation (#702).
 
 ## The result in two tables
 
@@ -65,6 +66,8 @@ traces in `traces/`:
 | 17 a CoW order's registration under a trading mandate, the same DELEGATECALL, the venue's decoder asked by STATICCALL from it | stops at the P-256 precompile; passes with it allowed |
 | 18 the takeover of a recovery with a delay (`owner recover`), validated by `TimelockedP256RecoveryValidator` before it is root | stops at the P-256 precompile; passes with it allowed |
 | 19 the operation after it, the first the recovery key signs as root (`owner set-root --as-recovery`) | stops at the P-256 precompile; passes with it allowed |
+| 20 an x402 registration, whose validation emits the policy's `X402Authorized` (#702) | stops at the P-256 precompile; passes with it allowed |
+| 21 a CoW order's registration, whose validation emits `OrderRegistered` | stops at the P-256 precompile; passes with it allowed |
 
 The exact messages are in `expected.json`, each trace twice: the checker as it
 is, and with the P-256 precompile allowed (below); traces 9, 14 and 15 a
@@ -127,6 +130,13 @@ one for written slots.
   `TIMESTAMP`: the takeover's time range is in the value it returns, and the
   EntryPoint judges it. Trace 19 has the one write, of the third slot, which
   clears the start.
+- **Traces 20 and 21** are the operations `x402-0007-0` and
+  `trading-0015-0` of such a run on 2026-12-27, copied unchanged: the same
+  two operations as traces 16 and 17, on the policy since #702, which emits
+  its event where it books. Each has one log, inside `validateUserOp`: a
+  `LOG4` with the topic of `X402Authorized` and a `LOG3` with that of
+  `OrderRegistered`. A log is no banned opcode and no storage access, and
+  the verdicts are those of traces 16 and 17.
 - **Trace 11** is the operation of the test
   `an_enable_mode_install_carries_the_spent_amounts`
   (`signer/crates/agent-signer/tests/anvil_cli.rs`), written by its run with

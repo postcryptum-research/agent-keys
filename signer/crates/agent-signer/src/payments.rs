@@ -23,6 +23,10 @@
 //!   is read from what the chain keeps of such an operation: the
 //!   EntryPoint's event for it, which says it failed, and its calls in the
 //!   transaction that carried it.
+//! - Both hold for a policy that announces in execution, as every instance
+//!   before #702 does. One that announces where it books needs neither: its
+//!   event is there for every registration and for nothing else. Which of the
+//!   two a policy is, its code says (`announces_in_execution`).
 //!
 //! With a record (`x402 fetch --record`), a payment's line there is joined
 //! to it by token and nonce: the URL asked, the seller's signed receipt. The
@@ -93,6 +97,9 @@ struct Registered {
     tx: B256,
     permission: Option<PermissionId>,
     unannounced: bool,
+    /// The policy booked it. False for an event of a policy that announces
+    /// in execution where no permission's operation carried it.
+    booked: bool,
 }
 
 /// A registration that no event announces (#679): the call of an operation
@@ -105,9 +112,30 @@ pub(crate) struct Unannounced {
     pub permission: PermissionId,
 }
 
+/// The operations each transaction handed the EntryPoint, as far as asked.
+type Carried = HashMap<B256, Vec<IEntryPoint::PackedUserOperation>>;
+
+/// The registrations the operations of a bundle call for and no event has taken yet, by the bundle's
+/// transaction and its first operation of the account.
+type Unmatched = HashMap<(B256, Option<B256>), Vec<(Authorization, PermissionId)>>;
+
+/// What is said of a registration the policy announced where it booked it,
+/// and whose operation could not be told from the others of its bundle.
+const PERMISSION_UNKNOWN: &str = "the policy booked it, and the operations of its bundle do not say under which permission";
+
 /// What is said of a registration read from a failed operation.
 const UNANNOUNCED: &str =
     "no event of the policy names it: its operation failed in execution, after validation had booked it, and it is read from that operation's calls";
+
+/// Whether a policy with this code announces an x402 registration in the
+/// execution of its operation, as every instance before #702 does, or where
+/// validation books it. The event's topic is a constant of the code that emits
+/// it: `x402Authorize` in the policy's own code emitted it, and since #702
+/// `PolicyRecords` does, which is a contract of its own.
+pub(crate) fn announces_in_execution(policy_code: &[u8]) -> bool {
+    let topic = X402Events::X402Authorized::SIGNATURE_HASH;
+    policy_code.windows(topic.len()).any(|at| at == topic.as_slice())
+}
 
 /// The length of a call of `x402Authorize`: the selector and seven words.
 const X402_AUTHORIZE_LEN: usize = 228;
@@ -148,6 +176,7 @@ fn permission_of(nonce: U256) -> Option<PermissionId> {
 /// A reclaim, as the policy's event gives it.
 struct Reclaimed {
     digest: B256,
+    permission: PermissionId,
     at: At,
     tx: B256,
 }
@@ -172,31 +201,35 @@ struct Fate {
 /// `reclaims` are in the chain's order; `used` is the token's answer for a
 /// token and nonce, `marks` the token's event for it.
 ///
-/// A reclaim is of the registration of its digest that stands before it and
-/// is not yet reclaimed: the same terms registered again after a reclaim are
+/// A reclaim is of the registration of its digest, under the permission it
+/// names or under one that is not known, that stands before it and is not yet
+/// reclaimed: the same terms registered again after a reclaim are
 /// another registration, with its own fate. The token's state decides
-/// whether a nonce is used; its event only names the transaction. The policy
-/// books in validation: an event that no permission's operation carried
-/// booked nothing, so it has nothing to expire and no reclaim is its own.
+/// whether a nonce is used; its event only names the transaction. An event
+/// that booked nothing (`Registered::booked`) has nothing to expire, and no
+/// reclaim is its own.
 fn fates(regs: &[Registered], reclaims: &[Reclaimed], used: &HashMap<(Address, B256), bool>, marks: &HashMap<(Address, B256), Mark>, chain_time: u64) -> Vec<Fate> {
     let mut reclaimed: Vec<Option<B256>> = vec![None; regs.len()];
-    let mut open: HashMap<B256, usize> = HashMap::new();
+    let mut open: HashMap<(B256, Option<PermissionId>), usize> = HashMap::new();
+    let mut give_back = |open: &mut HashMap<_, _>, back: &Reclaimed| {
+        // two permissions may have registered the same terms: the reclaim names its own
+        let of = open.remove(&(back.digest, Some(back.permission))).or_else(|| open.remove(&(back.digest, None)));
+        if let Some(slot) = of.and_then(|j: usize| reclaimed.get_mut(j)) {
+            *slot = Some(back.tx);
+        }
+    };
     let mut later = reclaims.iter().peekable();
     for (i, reg) in regs.iter().enumerate() {
         while let Some(back) = later.next_if(|back| back.at < reg.at) {
-            if let Some(slot) = open.remove(&back.digest).and_then(|j| reclaimed.get_mut(j)) {
-                *slot = Some(back.tx);
-            }
+            give_back(&mut open, back);
         }
         // a reclaim returns what was booked
-        if reg.permission.is_some() {
-            open.insert(reg.digest, i);
+        if reg.booked {
+            open.insert((reg.digest, reg.permission), i);
         }
     }
     for back in later {
-        if let Some(slot) = open.remove(&back.digest).and_then(|j| reclaimed.get_mut(j)) {
-            *slot = Some(back.tx);
-        }
+        give_back(&mut open, back);
     }
     // a token uses a nonce once: where several registrations that were not reclaimed share one,
     // its one mark is not any one registration's
@@ -215,7 +248,7 @@ fn fates(regs: &[Registered], reclaims: &[Reclaimed], used: &HashMap<(Address, B
                 return Fate { state: State::Reclaimed, tx: Some(tx), note: None };
             }
             if used.get(&key) != Some(&true) {
-                let state = if reg.permission.is_none() {
+                let state = if !reg.booked {
                     State::NotBooked
                 // as the policy's reclaim judges it: still live while the chain's time is before `validBefore`
                 } else if reg.auth.valid_before > U256::from(chain_time) {
@@ -254,6 +287,37 @@ fn carried_under(receipt: &TransactionReceipt, entry_point: Address, account: Ad
         .min_by_key(|(i, _)| *i)?
         .1;
     permission_of(ev.nonce).filter(|_| ev.sender == account)
+}
+
+/// The account's operations under a permission in the bundle in whose
+/// validation the log at `index` was emitted, each as its hash and its
+/// permission, in the order the EntryPoint took them. One of the owner's is
+/// left out: no policy judged it, so no policy's event is of it. The EntryPoint validates every operation of a
+/// `handleOps`, emits `BeforeExecution`, and only then executes them, each
+/// with its event at its end: so they are the events between the first
+/// `BeforeExecution` after the log and the next one. Empty where an
+/// operation's end comes before any `BeforeExecution`: the log is of an
+/// execution then, and of no bundle's validation.
+fn validated_with(receipt: &TransactionReceipt, entry_point: Address, account: Address, index: u64) -> Vec<(B256, PermissionId)> {
+    let mut logs: Vec<_> = receipt.logs().iter().filter(|l| l.address() == entry_point && l.log_index.is_some_and(|i| i > index)).collect();
+    logs.sort_by_key(|l| l.log_index);
+    let (mut executing, mut operations) = (false, Vec::new());
+    for log in logs {
+        if log.topics().first() == Some(&IEntryPoint::BeforeExecution::SIGNATURE_HASH) {
+            if executing {
+                break;
+            }
+            executing = true;
+        } else if let Ok(ev) = IEntryPoint::UserOperationEvent::decode_log(&log.inner) {
+            if !executing {
+                return Vec::new();
+            }
+            if let Some(permission) = permission_of(ev.nonce).filter(|_| ev.sender == account) {
+                operations.push((ev.userOpHash, permission));
+            }
+        }
+    }
+    operations
 }
 
 /// The lines of an `x402 fetch --record` file that are of this account on
@@ -509,17 +573,41 @@ impl Payments {
 }
 
 impl Session {
+    /// The calls of the operation that hashes to `hash`, from the transaction
+    /// `tx` that handed it to the EntryPoint, as `permission review` reads one
+    /// (#492). None where they cannot be read there. `carried` keeps what each
+    /// transaction handed over.
+    async fn calls_of(&self, carried: &mut Carried, tx: B256, hash: B256) -> Result<Option<Vec<(Address, U256, Bytes)>>> {
+        if let std::collections::hash_map::Entry::Vacant(slot) = carried.entry(tx) {
+            let sent = self
+                .provider
+                .get_transaction_by_hash(tx)
+                .await?
+                .with_context(|| format!("the RPC has an operation's event and not its transaction {tx}"))?;
+            slot.insert(handed_operations(sent.to(), sent.input(), self.dep.entry_point));
+        }
+        Ok(carried
+            .get(&tx)
+            .and_then(|ops| ops.iter().find(|op| owner_core::user_op::user_op_hash(&Self::packed(op), self.dep.entry_point, self.dep.chain_id) == hash))
+            .and_then(|op| kernel::decode_execute(&op.callData)))
+    }
+
+    /// Whether `policy` announces a registration in execution
+    /// (`announces_in_execution`), by its code on this chain.
+    pub(crate) async fn policy_announces_in_execution(&self, policy: Address) -> Result<bool> {
+        Ok(announces_in_execution(&self.provider.get_code_at(policy).await?))
+    }
+
     /// The registrations of this account at `policy` that no event announces
     /// (#679), in the blocks `start..=latest`: those among the calls of each
     /// operation of the account that failed in execution and that a
     /// permission validated. With them, the transactions of such operations
     /// whose calls could not be read, and the node's range limit where it
-    /// has one.
+    /// has one. Asked of a policy that announces in execution only: another's
+    /// event is there whatever the execution did (#702).
     ///
-    /// The operation is the one among those its transaction handed the
-    /// EntryPoint that hashes to the event's `userOpHash`, as `permission
-    /// review` reads one (#492). An operation of the owner's is passed over:
-    /// no policy judged it, and nothing was booked.
+    /// An operation of the owner's is passed over: no policy judged it, and
+    /// nothing was booked.
     pub(crate) async fn x402_unannounced(&self, policy: Address, start: u64, latest: u64) -> Result<(Vec<Unannounced>, Vec<B256>, Option<u64>)> {
         use IEntryPoint::UserOperationEvent;
         let base = Filter::new()
@@ -532,7 +620,7 @@ impl Session {
         })
         .await?;
         logs.sort_by_key(|l| (l.block_number, l.log_index));
-        let mut carried: HashMap<B256, Vec<IEntryPoint::PackedUserOperation>> = HashMap::new();
+        let mut carried = Carried::new();
         let (mut found, mut unread) = (Vec::new(), Vec::new());
         for log in &logs {
             // the node's answer is held to the question asked: the EntryPoint, this account
@@ -546,19 +634,7 @@ impl Session {
             }
             let Some(permission) = permission_of(ev.nonce) else { continue };
             let (Some(tx), Some(block), Some(index)) = (log.transaction_hash, log.block_number, log.log_index) else { continue };
-            if let std::collections::hash_map::Entry::Vacant(slot) = carried.entry(tx) {
-                let sent = self
-                    .provider
-                    .get_transaction_by_hash(tx)
-                    .await?
-                    .with_context(|| format!("the RPC has an operation's event and not its transaction {tx}"))?;
-                slot.insert(handed_operations(sent.to(), sent.input(), self.dep.entry_point));
-            }
-            let calls = carried
-                .get(&tx)
-                .and_then(|ops| ops.iter().find(|op| owner_core::user_op::user_op_hash(&Self::packed(op), self.dep.entry_point, self.dep.chain_id) == ev.userOpHash))
-                .and_then(|op| kernel::decode_execute(&op.callData));
-            match calls {
+            match self.calls_of(&mut carried, tx, ev.userOpHash).await? {
                 Some(calls) => found.extend(
                     registrations_among(&calls, policy, self.account).into_iter().map(|auth| Unannounced { auth, at: (block, index), tx, permission }),
                 ),
@@ -581,6 +657,7 @@ impl Session {
             None => None,
         };
         let policy = self.installed_policy().await?;
+        let in_execution = self.policy_announces_in_execution(policy).await?;
         // one block gives both the last block looked at and the time expiry is judged by
         let head = self.provider.get_block_by_number(alloy::eips::BlockNumberOrTag::Latest).await?.context("no latest block")?.header;
         let (latest, chain_time) = (head.number, head.timestamp);
@@ -635,13 +712,15 @@ impl Session {
                 };
                 let digest =
                     kernel::transfer_with_authorization_digest(domain, self.account, auth.to, auth.value, auth.valid_after, auth.valid_before, auth.nonce);
-                regs.push(Registered { auth, digest, at: (block, index), tx, permission: None, unannounced: false });
+                regs.push(Registered { auth, digest, at: (block, index), tx, permission: None, unannounced: false, booked: !in_execution });
             } else if let Ok(ev) = X402Events::X402Reclaimed::decode_log(&log.inner) {
-                reclaims.push(Reclaimed { digest: ev.digest, at: (block, index), tx });
+                let [a, b, c, d, ..] = ev.id.0;
+                reclaims.push(Reclaimed { digest: ev.digest, permission: PermissionId::from([a, b, c, d]), at: (block, index), tx });
             }
         }
-        // 1b. the registrations no event announces: those of the account's failed operations (#679)
-        let (unannounced, unread, chunk) = self.x402_unannounced(policy, start, latest).await?;
+        // 1b. of a policy that announces in execution, the registrations no event announces: those of
+        //     the account's failed operations (#679)
+        let (unannounced, unread, chunk) = if in_execution { self.x402_unannounced(policy, start, latest).await? } else { (vec![], vec![], None) };
         narrowed(chunk);
         for Unannounced { auth, at, tx, permission } in unannounced {
             let domain = match domains.get(&auth.token) {
@@ -657,12 +736,14 @@ impl Session {
                 }
             };
             let digest = kernel::transfer_with_authorization_digest(domain, self.account, auth.to, auth.value, auth.valid_after, auth.valid_before, auth.nonce);
-            regs.push(Registered { auth, digest, at, tx, permission: Some(permission), unannounced: true });
+            regs.push(Registered { auth, digest, at, tx, permission: Some(permission), unannounced: true, booked: true });
         }
         regs.sort_by_key(|r| r.at);
         reclaims.sort_by_key(|r| r.at);
         // the permission whose operation carried each registration, from its transaction's receipt
         let mut receipts: HashMap<B256, TransactionReceipt> = HashMap::new();
+        let mut carried = Carried::new();
+        let mut bundles = Unmatched::new();
         for reg in regs.iter_mut().filter(|reg| !reg.unannounced) {
             if let std::collections::hash_map::Entry::Vacant(slot) = receipts.entry(reg.tx) {
                 let receipt = self
@@ -672,7 +753,32 @@ impl Session {
                     .with_context(|| format!("the RPC has a registration's event and not the receipt of its transaction {}", reg.tx))?;
                 slot.insert(receipt);
             }
-            reg.permission = receipts.get(&reg.tx).and_then(|receipt| carried_under(receipt, self.dep.entry_point, self.account, reg.at.1));
+            let Some(receipt) = receipts.get(&reg.tx) else { continue };
+            if in_execution {
+                reg.permission = carried_under(receipt, self.dep.entry_point, self.account, reg.at.1);
+                reg.booked = reg.permission.is_some();
+                continue;
+            }
+            // announced in the validation of its bundle, which may hold several operations of the account
+            let operations = validated_with(receipt, self.dep.entry_point, self.account, reg.at.1);
+            reg.permission = operations.first().map(|(_, permission)| *permission);
+            if operations.iter().all(|(_, permission)| Some(*permission) == reg.permission) {
+                continue;
+            }
+            // of several permissions: the one whose calls hold it, each call for one event
+            let of_bundle = match bundles.entry((reg.tx, operations.first().map(|(hash, _)| *hash))) {
+                std::collections::hash_map::Entry::Occupied(known) => known.into_mut(),
+                std::collections::hash_map::Entry::Vacant(slot) => {
+                    let mut calls = Vec::new();
+                    for (hash, permission) in &operations {
+                        for auth in self.calls_of(&mut carried, reg.tx, *hash).await?.map(|calls| registrations_among(&calls, policy, self.account)).unwrap_or_default() {
+                            calls.push((auth, *permission));
+                        }
+                    }
+                    slot.insert(calls)
+                }
+            };
+            reg.permission = of_bundle.iter().position(|(auth, _)| *auth == reg.auth).map(|at| of_bundle.remove(at).1);
         }
 
         // 2. the tokens' own events for this account's nonces, from the first registration on,
@@ -738,11 +844,16 @@ impl Session {
                 }
             };
             let record = lines.as_mut().and_then(|(lines, _)| lines.remove(&(reg.auth.token, reg.auth.nonce)));
-            // said of a registration read from a failed operation, before what its fate adds
-            let note = match (reg.unannounced, fate.note) {
-                (true, Some(more)) => Some(format!("{UNANNOUNCED}; {more}")),
-                (true, None) => Some(UNANNOUNCED.to_string()),
-                (false, note) => note,
+            // said of a registration read from a failed operation, or of one whose permission is not known,
+            // before what its fate adds
+            let own = match (reg.unannounced, reg.booked && reg.permission.is_none()) {
+                (true, _) => Some(UNANNOUNCED),
+                (false, true) => Some(PERMISSION_UNKNOWN),
+                (false, false) => None,
+            };
+            let note = match (own, fate.note) {
+                (Some(own), Some(more)) => Some(format!("{own}; {more}")),
+                (own, more) => own.map(str::to_string).or(more),
             };
             rows.push(Payment { auth: reg.auth, tx: reg.tx, block, time, permission: reg.permission, state: fate.state, state_tx: fate.tx, note, record });
         }
@@ -777,6 +888,8 @@ mod tests {
         Authorization { token, to: PAYEE, value: U256::from(250_000u64), valid_after: U256::ZERO, valid_before: U256::from(valid_before), nonce: h(nonce) }
     }
 
+    const FIRST: PermissionId = PermissionId::new([0x74, 0x65, 0x73, 0x31]);
+
     /// A registration of `nonce` at `block` that a permission's operation carried, its digest
     /// `digest` and its transaction the block's number.
     fn reg(nonce: u8, digest: u8, block: u64, valid_before: u64) -> Registered {
@@ -785,18 +898,19 @@ mod tests {
             digest: h(digest),
             at: (block, 0),
             tx: B256::with_last_byte(u8::try_from(block).unwrap()),
-            permission: Some(PermissionId::from([0x74, 0x65, 0x73, 0x31])),
+            permission: Some(FIRST),
             unannounced: false,
+            booked: true,
         }
     }
 
-    /// The same event, carried by no permission's operation.
+    /// The same event of a policy that announces in execution, carried by no permission's operation.
     fn unowned(nonce: u8, digest: u8, block: u64, valid_before: u64) -> Registered {
-        Registered { permission: None, ..reg(nonce, digest, block, valid_before) }
+        Registered { permission: None, booked: false, ..reg(nonce, digest, block, valid_before) }
     }
 
     fn back(digest: u8, block: u64) -> Reclaimed {
-        Reclaimed { digest: h(digest), at: (block, 0), tx: B256::with_last_byte(u8::try_from(block).unwrap()) }
+        Reclaimed { digest: h(digest), permission: FIRST, at: (block, 0), tx: B256::with_last_byte(u8::try_from(block).unwrap()) }
     }
 
     fn says(pairs: &[(u8, bool)]) -> HashMap<(Address, B256), bool> {
@@ -847,6 +961,27 @@ mod tests {
         assert_eq!(got, [fate(State::Reclaimed, Some(B256::with_last_byte(20))), fate(State::NotBooked, None)]);
         // and alone it has none: the reclaim is of a registration before the blocks looked at
         assert_eq!(fates(&[unowned(1, 11, 15, NOW - 500)], &[back(11, 20)], &says(&[(1, false)]), &HashMap::new(), NOW), [fate(State::NotBooked, None)]);
+        // what a policy that announces where it books announced is booked, also where its permission is
+        // not known: it may settle, it expires, and a reclaim after it is its own (#702)
+        let announced = |nonce, digest, block, valid_before| Registered { permission: None, ..reg(nonce, digest, block, valid_before) };
+        let regs = [announced(1, 11, 10, NOW + 60), announced(2, 12, 11, NOW - 1), announced(3, 13, 12, NOW - 1)];
+        let got = fates(&regs, &[back(13, 20)], &says(&[(1, false), (2, false), (3, false)]), &HashMap::new(), NOW);
+        assert_eq!(got, [fate(State::Booked, None), fate(State::Expired, None), fate(State::Reclaimed, Some(B256::with_last_byte(20)))]);
+    }
+
+    /// #702: which of the two a policy is, its code says: the topic of the event stands in the code
+    /// that emits it, wherever in it.
+    #[test]
+    fn a_policy_that_announces_in_execution_has_the_events_topic_in_its_code() {
+        let topic = X402Events::X402Authorized::SIGNATURE_HASH;
+        for (before, after) in [(0usize, 0usize), (7, 0), (0, 9), (700, 900)] {
+            let code = [&vec![0x5b; before][..], topic.as_slice(), &vec![0x5b; after][..]].concat();
+            assert!(announces_in_execution(&code), "{before} bytes before it, {after} after");
+        }
+        assert!(!announces_in_execution(&[]));
+        assert!(!announces_in_execution(&[0x5b; 900]));
+        assert!(!announces_in_execution(&topic[..31]), "a part of the topic");
+        assert!(!announces_in_execution(X402Events::X402Reclaimed::SIGNATURE_HASH.as_slice()), "another event's");
     }
 
     #[test]
@@ -867,9 +1002,20 @@ mod tests {
         // in one block the log's index orders them: a reclaim after the registration in the block is its own
         let mut same_block = [reg(1, 11, 10, NOW - 500), reg(2, 12, 10, NOW - 500)];
         same_block[1].at = (10, 5);
-        let reclaims = [Reclaimed { digest: h(12), at: (10, 3), tx: h(0xe1) }, Reclaimed { digest: h(11), at: (10, 4), tx: h(0xe2) }];
+        let reclaims = [Reclaimed { at: (10, 3), tx: h(0xe1), ..back(12, 10) }, Reclaimed { at: (10, 4), tx: h(0xe2), ..back(11, 10) }];
         let got = fates(&same_block, &reclaims, &says(&[(1, false), (2, false)]), &HashMap::new(), NOW);
         assert_eq!(got, [fate(State::Reclaimed, Some(h(0xe2))), fate(State::Expired, None)], "a reclaim before its registration in the block is not of it");
+        // two permissions registered the same terms: each reclaim is of the one it names, in either order,
+        // and one of a permission that registered nothing here is nobody's
+        const SECOND: PermissionId = PermissionId::new([0x32, 0x6e, 0x64, 0x21]);
+        let both = [reg(1, 11, 10, NOW - 500), Registered { permission: Some(SECOND), ..reg(1, 11, 12, NOW - 500) }];
+        let of_second = |block| Reclaimed { permission: SECOND, ..back(11, block) };
+        let (first, second) = (Some(B256::with_last_byte(20)), Some(B256::with_last_byte(21)));
+        let free = says(&[(1, false)]);
+        assert_eq!(fates(&both, &[back(11, 20)], &free, &HashMap::new(), NOW), [fate(State::Reclaimed, first), fate(State::Expired, None)]);
+        assert_eq!(fates(&both, &[back(11, 20), of_second(21)], &free, &HashMap::new(), NOW), [fate(State::Reclaimed, first), fate(State::Reclaimed, second)]);
+        assert_eq!(fates(&both, &[of_second(20), back(11, 21)], &free, &HashMap::new(), NOW), [fate(State::Reclaimed, second), fate(State::Reclaimed, first)]);
+        assert_eq!(fates(&both[..1], &[of_second(20)], &free, &HashMap::new(), NOW), [fate(State::Expired, None)]);
         // a reclaimed registration is reclaimed whatever the token says of its nonce since
         assert_eq!(fates(&regs[..1], &[back(11, 20)], &used, &marks, NOW), [fate(State::Reclaimed, Some(B256::with_last_byte(20)))]);
     }
@@ -891,7 +1037,7 @@ mod tests {
         let note = got[0].note.as_deref().unwrap();
         assert!(note.starts_with("the token named no transaction") && note.contains("; 2 registrations in the blocks looked at share this nonce"), "{note}");
         // one of the two reclaimed before the other was registered: the nonce is the other's alone
-        let got = fates(&regs[..2], &[Reclaimed { digest: h(11), at: (10, 9), tx: h(0xe1) }], &used, &marks, NOW);
+        let got = fates(&regs[..2], &[Reclaimed { at: (10, 9), tx: h(0xe1), ..back(11, 10) }], &used, &marks, NOW);
         assert_eq!(got, [fate(State::Reclaimed, Some(h(0xe1))), fate(State::Settled, Some(h(0xf1)))]);
         // while nothing is used there is nothing to attribute
         assert_eq!(fates(&regs[..2], &[], &says(&[(1, false)]), &HashMap::new(), NOW), [fate(State::Booked, None), fate(State::Booked, None)]);
@@ -1160,6 +1306,61 @@ mod tests {
         let copied = [(policy, registered.clone()), (TOKEN, operation(ACCOUNT, &of(second))), (ENTRY_POINT, operation(ACCOUNT, &of(agent)))];
         assert_eq!(under(&copied, 0), Some(agent));
         assert_eq!(under(&[(policy, registered), (TOKEN, operation(ACCOUNT, &of(agent)))], 0), None);
+    }
+
+    /// #702: an event emitted where the policy books comes in the validations of its bundle, before
+    /// the EntryPoint's `BeforeExecution` and every operation's own event. The operations it can be
+    /// of are the account's in that bundle, and no other's: not those of a bundle before or after
+    /// it in the transaction.
+    #[test]
+    fn an_event_of_a_validation_is_of_the_accounts_operations_in_its_bundle() {
+        let registered = X402Events::X402Authorized {
+            account: ACCOUNT,
+            token: TOKEN,
+            to: PAYEE,
+            value: U256::from(1u64),
+            validAfter: U256::ZERO,
+            validBefore: U256::from(9u64),
+            nonce: h(1),
+        }
+        .encode_log_data();
+        let policy = PAYEE;
+        let begins = IEntryPoint::BeforeExecution {}.encode_log_data();
+        let (agent, second) = (PermissionId::from([0x61, 0x67, 0x6e, 0x74]), PermissionId::from([0x32, 0x6e, 0x64, 0x21]));
+        let of = |sender: Address, id: PermissionId| operation(sender, &[&[0u8, 2][..], id.as_slice()].concat());
+        let owners = operation(ACCOUNT, &[0, 0]);
+        let with = |logs: &[(Address, alloy::primitives::LogData)], index: u64| -> Vec<PermissionId> {
+            validated_with(&receipt(logs), ENTRY_POINT, ACCOUNT, index).into_iter().map(|(hash, permission)| {
+                assert_eq!(hash, h(0x0f));
+                permission
+            }).collect()
+        };
+        // one operation, and one with another sender's before it
+        let one = [(policy, registered.clone()), (ENTRY_POINT, begins.clone()), (ENTRY_POINT, of(ACCOUNT, agent))];
+        assert_eq!(with(&one, 0), [agent]);
+        let after_anothers = [(policy, registered.clone()), (ENTRY_POINT, begins.clone()), (ENTRY_POINT, of(PAYEE, second)), (ENTRY_POINT, of(ACCOUNT, agent))];
+        assert_eq!(with(&after_anothers, 0), [agent]);
+        // three of the account's in one bundle: the agents', in the bundle's order, and not the owner's
+        let three = [(policy, registered.clone()), (ENTRY_POINT, begins.clone()), (ENTRY_POINT, of(ACCOUNT, agent)), (ENTRY_POINT, owners), (ENTRY_POINT, of(ACCOUNT, second))];
+        assert_eq!(with(&three, 0), [agent, second]);
+        // two bundles in one transaction: each event with its own
+        let two = [
+            (policy, registered.clone()),
+            (ENTRY_POINT, begins.clone()),
+            (ENTRY_POINT, of(ACCOUNT, agent)),
+            (policy, registered.clone()),
+            (ENTRY_POINT, begins.clone()),
+            (ENTRY_POINT, of(ACCOUNT, second)),
+        ];
+        assert_eq!((with(&two, 0), with(&two, 3)), (vec![agent], vec![second]));
+        // emitted while an operation executes (the account asked the policy itself), or by none: no bundle's
+        let executing = [(ENTRY_POINT, begins.clone()), (policy, registered.clone()), (ENTRY_POINT, of(ACCOUNT, agent))];
+        assert!(with(&executing, 1).is_empty());
+        assert!(with(&[(policy, registered.clone())], 0).is_empty());
+        assert!(with(&[(policy, registered.clone()), (ENTRY_POINT, begins.clone())], 0).is_empty());
+        // the EntryPoint's word is the EntryPoint's: another contract's events of the same form are passed over
+        let copied = [(policy, registered.clone()), (TOKEN, of(ACCOUNT, second)), (TOKEN, begins.clone()), (ENTRY_POINT, begins), (TOKEN, of(ACCOUNT, second)), (ENTRY_POINT, of(ACCOUNT, agent))];
+        assert_eq!(with(&copied, 0), [agent]);
     }
 
     /// #679: what a failed operation registered is read from its calls. A registration is a call

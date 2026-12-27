@@ -311,10 +311,11 @@ contract AgentPolicy is IPolicy, PolicyLedger {
     /// cancelled; the charge stays.
     error X402Settled();
 
-    /// @dev Emitted by `x402Authorize`, in the execution of the operation whose
-    /// validation registered the authorization: a record for wallets and
-    /// `x402 reclaim`. The event names `msg.sender`, so only an account can
-    /// emit one for itself; what the policy acts on is the registration
+    /// @dev Emitted in the validation of an operation, where it registers the
+    /// authorization and charges it (`PolicyRecords.registerX402`): a record
+    /// for wallets and `x402 reclaim`, which stands also where the operation's
+    /// execution fails (#702). The event names `msg.sender`, so only an account
+    /// can emit one for itself; what the policy acts on is the registration
     /// (`x402Pending`).
     /// @param account The account that pays.
     /// @param token The EIP-3009 token.
@@ -342,8 +343,10 @@ contract AgentPolicy is IPolicy, PolicyLedger {
     /// charged in, and to the token's total, where it has one, always
     /// (`PolicyRecords`, `_refund`).
     event X402Reclaimed(address indexed account, bytes32 indexed id, bytes32 digest, uint256 value);
-    /// @dev Emitted by `orderRegister`, in the execution of the operation whose
-    /// validation registered the order: a record for wallets.
+    /// @dev Emitted in the validation of an operation, where it registers the
+    /// order, or the call a decoder judged, and charges it
+    /// (`PolicyRecords.registerOrder`): a record for wallets, which stands also
+    /// where the operation's execution fails (#702).
     /// @param account The account that sells.
     /// @param decoder The venue's decoder.
     /// @param order The order, in the decoder's encoding.
@@ -439,7 +442,7 @@ contract AgentPolicy is IPolicy, PolicyLedger {
     address public immutable RECORDS;
 
     /// @dev A part given to the constructor has no code, or code other than
-    /// the code the deployment pins for it.
+    /// the code the deployment pins for it; or the SafeNonceAssert has none.
     /// @param part The part.
     error WrongPart(address part);
 
@@ -450,7 +453,7 @@ contract AgentPolicy is IPolicy, PolicyLedger {
     /// elsewhere, has another hash than any part's. The pinned hashes are in
     /// the policy's creation code, so its CREATE2 address commits to them,
     /// and the parts' addresses are in its runtime code.
-    /// @param nonceAssert The SafeNonceAssert on this chain, kept as `NONCE_ASSERT`.
+    /// @param nonceAssert The SafeNonceAssert on this chain, kept as `NONCE_ASSERT`. It must have code.
     /// @param install The fixed install code (`PolicyInstall`), kept as `INSTALL`.
     /// @param installCode The code hash (`EXTCODEHASH`) `install` must have.
     /// @param views The fixed view code (`PolicyViews`), kept as `VIEWS`.
@@ -466,6 +469,8 @@ contract AgentPolicy is IPolicy, PolicyLedger {
         address records,
         bytes32 recordsCode
     ) {
+        // a call to an address without code succeeds: such a guard would check nothing (#717)
+        if (nonceAssert.code.length == 0) revert WrongPart(nonceAssert);
         if (install.code.length == 0 || install.codehash != installCode) revert WrongPart(install);
         if (views.code.length == 0 || views.codehash != viewsCode) revert WrongPart(views);
         if (records.code.length == 0 || records.codehash != recordsCode) revert WrongPart(records);
@@ -794,47 +799,42 @@ contract AgentPolicy is IPolicy, PolicyLedger {
         return packValidationData(ValidAfter.wrap(c.validAfter), ValidUntil.wrap(until));
     }
 
-    /// @notice Executed after validation registered the authorization: only
-    /// leaves a record for wallets and `x402 reclaim`.
-    /// @dev The registration was made by `PolicyRecords.registerX402` in the
-    /// operation's validation, from these same arguments. The second
-    /// parameter, `from`, is the account itself, checked in validation, and
-    /// is not read here.
-    /// @param token The EIP-3009 token.
-    /// @param to The payee.
-    /// @param value The amount, in the token's smallest units.
-    /// @param validAfter The authorization's `validAfter`.
-    /// @param validBefore The authorization's `validBefore`.
-    /// @param nonce The authorization's nonce.
+    /// @notice The call by which an operation registers an x402
+    /// authorization. Validation reads it; its execution does nothing.
+    /// @dev `PolicyRecords.registerX402` registered the authorization in the
+    /// operation's validation, from these same arguments, and announced it
+    /// there with `X402Authorized` (#702): what is booked is announced, also
+    /// where the operation's execution then fails, and nothing else is. A call
+    /// from anywhere but an agent's operation books and announces nothing. The
+    /// arguments, in order: the EIP-3009 token; `from`, the account itself;
+    /// the payee; the amount, in the token's smallest units; the
+    /// authorization's `validAfter`, `validBefore` and nonce.
     function x402Authorize(
-        address token,
-        address, /* from: the account itself, checked in validation */
-        address to,
-        uint256 value,
-        uint256 validAfter,
-        uint256 validBefore,
-        bytes32 nonce
-    ) external {
-        emit X402Authorized(msg.sender, token, to, value, validAfter, validBefore, nonce);
-    }
+        address, /* token */
+        address, /* from */
+        address, /* to */
+        uint256, /* value */
+        uint256, /* validAfter */
+        uint256, /* validBefore */
+        bytes32 /* nonce */
+    ) external pure {}
 
-    /// @notice Executed after validation registered the order: only leaves
-    /// a record for wallets. An order's charge is not given back: whether a
-    /// venue filled an order cannot be read from the venue for good (CoW's
-    /// settlement lets a solver clear the record of an expired order), so
-    /// the budget rests on this policy's own counters alone. An unfilled
-    /// order's part of the budget returns when the period turns.
+    /// @notice The call by which an operation registers a venue's order.
+    /// Validation reads it; its execution does nothing. An order's charge is
+    /// not given back: whether a venue filled an order cannot be read from the
+    /// venue for good (CoW's settlement lets a solver clear the record of an
+    /// expired order), so the budget rests on this policy's own counters
+    /// alone. An unfilled order's part of the budget returns when the period
+    /// turns.
     /// A decoder may judge a call instead of an order (`VenueCalls`): the
     /// registration then admits that one call, at the decoder's own venue,
-    /// as the operation's next leg, and keeps nothing of it but this record.
-    /// @dev The registration was made by `PolicyRecords.registerOrder` in the
-    /// operation's validation, from these same arguments. The second
-    /// parameter, the owner's config for the venue, is not read here.
-    /// @param decoder The venue's decoder.
-    /// @param order The order, in the decoder's encoding.
-    function orderRegister(address decoder, bytes calldata, /* config */ bytes calldata order) external {
-        emit OrderRegistered(msg.sender, decoder, order);
-    }
+    /// as the operation's next leg, and keeps nothing of it but the event.
+    /// @dev `PolicyRecords.registerOrder` registered the order, or the call,
+    /// in the operation's validation, from these same arguments, and announced
+    /// it there with `OrderRegistered` (#702), as `x402Authorize` above. The
+    /// arguments, in order: the venue's decoder; the owner's config for the
+    /// venue; the order, in the decoder's encoding.
+    function orderRegister(address, /* decoder */ bytes calldata, /* config */ bytes calldata /* order */ ) external pure {}
 
     // No standing allowances: an allowance the agent grants (`approve` or
     // `increaseAllowance` of more than 0) must be withdrawn with

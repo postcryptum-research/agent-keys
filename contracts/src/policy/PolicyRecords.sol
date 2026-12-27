@@ -83,9 +83,35 @@ contract PolicyRecords is PolicyLedger {
     /// where the token is the mandate's native face, to the native budget
     /// and its total in the same way, scaled to native units (`_refund`).
     event X402Reclaimed(address indexed account, bytes32 indexed id, bytes32 digest, uint256 value);
+    /// @dev As `AgentPolicy.X402Authorized`: an authorization was registered
+    /// and charged. Emitted at the policy's address, in validation.
+    /// @param account The account that pays.
+    /// @param token The EIP-3009 token.
+    /// @param to The payee.
+    /// @param value The amount, in the token's smallest units.
+    /// @param validAfter The authorization's `validAfter`.
+    /// @param validBefore The authorization's `validBefore`.
+    /// @param nonce The authorization's nonce.
+    event X402Authorized(
+        address indexed account,
+        address indexed token,
+        address indexed to,
+        uint256 value,
+        uint256 validAfter,
+        uint256 validBefore,
+        bytes32 nonce
+    );
+    /// @dev As `AgentPolicy.OrderRegistered`: an order, or a call a decoder
+    /// judged, was registered and charged. Emitted at the policy's address, in
+    /// validation.
+    /// @param account The account that sells.
+    /// @param decoder The venue's decoder.
+    /// @param order The order, in the decoder's encoding.
+    event OrderRegistered(address indexed account, address indexed decoder, bytes order);
 
     /// @notice Validation of `x402Authorize(...)`: judged like a transfer of
-    /// the token (per-op cap, shared budget), then the digest is recorded.
+    /// the token (per-op cap, shared budget), then the digest is recorded and
+    /// the registration announced (`X402Authorized`).
     /// @dev Run by `AgentPolicy`'s validation by DELEGATECALL, for the
     /// account's own call of `x402Authorize` with no value.
     /// @param m The mandate key.
@@ -121,8 +147,9 @@ contract PolicyRecords is PolicyLedger {
         // Record the digest the token will ask about; the same authorization registers once
         bytes32 digest = _x402Digest(t.domainSeparator, from, to, value, validAfter, validBefore, nonce);
         if (!_recordX402(m, digest, value, validBefore, token, 0)) return false;
-        // Charge it
+        // Charge it, and say so where it is charged (#702)
         t.spent = uint128(spent);
+        emit X402Authorized(msg.sender, token, to, value, validAfter, validBefore, nonce);
         return true;
     }
 
@@ -134,7 +161,8 @@ contract PolicyRecords is PolicyLedger {
     /// be paid. A decoder that answers without a `validTo` judged a call the
     /// account makes in the next leg: it is charged the same way when the
     /// decoder prices it, nothing is recorded, and its hash is kept, bound to
-    /// the decoder's venue, for `AgentPolicy._judgeVenueCall`.
+    /// the decoder's venue, for `AgentPolicy._judgeVenueCall`. An order and a
+    /// call are announced alike (`OrderRegistered`).
     /// @dev Run by `AgentPolicy`'s validation by DELEGATECALL, for the
     /// account's own call of `orderRegister` with no value.
     /// @param m The mandate key.
@@ -178,6 +206,8 @@ contract PolicyRecords is PolicyLedger {
             // Charge it
             t.spent = uint128(spent);
         }
+        // Announced where it is booked, a call as an order (#702)
+        emit OrderRegistered(msg.sender, decoder, order);
         // The operation is valid from the latest "not before", a call's as an order's
         if (j.notBefore > _perOperation(NOT_BEFORE)) _setPerOperation(NOT_BEFORE, j.notBefore);
         if (call) {

@@ -1558,6 +1558,60 @@ contracts' tests hold; a real network, since the decoder is deployed on none;
 and a request read by a phone: the review runs as the core's tests run it, and
 no build knows a decoder of this kind yet.
 
+### What the policy booked, it announces (#702)
+
+`X402Authorized` and `OrderRegistered` are emitted in validation, where the
+policy charges, and nowhere else. What holds it:
+
+- **`contracts/test`**, through the real EntryPoint and Kernel: an operation
+  that registers and then fails in execution leaves its event, before the
+  EntryPoint's `BeforeExecution`; each registration of an operation has one
+  event with its own terms; a refused one, and the account's own call of
+  `x402Authorize` or `orderRegister`, have none
+  (`test_x402_aPaymentIsAnnouncedWhereItIsBooked`,
+  `test_x402_eachRegistrationOfAnOperationIsAnnouncedOnce`,
+  `test_x402_whatIsNotBookedIsNotAnnounced`,
+  `test_order_announcedWhereItIsBooked`,
+  `test_order_whatIsNotBookedIsNotAnnounced`,
+  `test_call_announcedWhereItIsBooked`).
+- **The replay of the accounting model's histories**: the events of every
+  accepted operation are its registrations, one each, in order
+  ([`ACCOUNTING_MODEL.md`](ACCOUNTING_MODEL.md), section 7). An order is not
+  in those histories: the tests above hold it.
+- **The CLI's local-chain suite**, for `x402 payments` and `x402 reclaim`:
+  the list and the failed operation, each under today's policy and under the
+  code of the one before it
+  (`tests/fixtures/policy-announcing-in-execution.json`), and operations of
+  two permissions in one bundle, both registering the same authorization.
+
+**That it bites.** Each rule was broken alone on 2026-12-27, and a test
+failed each time [V]:
+
+- 8 in the contracts: a payment announced in execution again, in both
+  places, before its budget is checked, with its window the wrong way round;
+  an order announced in execution again, or before it is judged; a judged
+  call not announced; and, of #717, a `SafeNonceAssert` without code taken;
+- 18 in the CLI: every policy, or none, taken to announce in execution; a
+  failed operation read under today's policy, or not read under an earlier
+  one, by the list and by the reclaim; what today's policy announced not
+  taken as booked, and what an earlier one announced taken as booked whoever
+  called; a whole bundle given its first operation's permission, one call
+  answering for two events, a permission named where the calls cannot be
+  read, or nothing said there; the events of another bundle, another sender,
+  another contract, or from before the registration taken in, and an
+  operation that ended before any execution began; a reclaim matched by its
+  terms alone, or not matched where the permission is not known.
+
+**What it costs.** Validation of a registration, measured cold
+(`test_measure_validationGas_*`): a payment 92,196 gas, 3,044 more than
+before; an order 154,037, 5,398 more; a call, a transfer and a Safe's
+transaction cost what they did [V 2026-12-27]. The two validations pass the rule checker of a bundler that enforces ERC-7562
+([`scripts/erc7562`](../scripts/erc7562/README.md), traces 20 and 21).
+
+**What it does not cover.** The instances on the test networks, which emit
+the two events in execution until the next redeploy; and a node that leaves
+events out of its answers.
+
 ### Who a token may be paid to (#514)
 
 A token's `payees` are a list or `"none"`, and no new mandate says "pay

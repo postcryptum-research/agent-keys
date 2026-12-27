@@ -546,6 +546,11 @@ contract PolicyPartsTest is PolicyFuzzBase {
         vm.etch(otherRecords, abi.encodePacked(records.code, hex"00"));
         vm.expectRevert(abi.encodeWithSelector(AgentPolicy.WrongPart.selector, otherRecords));
         new AgentPolicy(nonceAssert, install, installCode, views, viewsCode, otherRecords, recordsCode);
+        // the SafeNonceAssert's address holds no code: a call to it would succeed and check nothing (#717)
+        vm.expectRevert(abi.encodeWithSelector(AgentPolicy.WrongPart.selector, empty));
+        new AgentPolicy(empty, install, installCode, views, viewsCode, records, recordsCode);
+        vm.expectRevert(abi.encodeWithSelector(AgentPolicy.WrongPart.selector, address(0)));
+        new AgentPolicy(address(0), install, installCode, views, viewsCode, records, recordsCode);
         // the right three
         AgentPolicy taken = new AgentPolicy(nonceAssert, install, installCode, views, viewsCode, records, recordsCode);
         assertEq(taken.INSTALL(), install);
