@@ -61,7 +61,18 @@ import {Vm} from "forge-std/Vm.sol";
 ///   and never below what the day's budget counts (a total installed with
 ///   the mandate, not carried: every charge adds to both); and a total
 ///   carried from a predecessor's symbolic answer starts from it cut to the
-///   total, and a transfer is then accepted only within what it left.
+///   total, and a transfer is then accepted only within what it left;
+/// - gas (#663): with no paymaster named the account pays its gas out of its
+///   own deposit, and the most the operation can cost, its three gas limits
+///   at its own price per gas, is charged to the native budget beside the
+///   value, booked exactly and within the budget; the cap per operation
+///   holds the value alone; the price per gas is symbolic, the limits fixed;
+/// - a budget per period (#663): under a period two transfers on the same
+///   day are summed and held to the budget as without one; a transfer on the
+///   next day starts the budget afresh, so it is refused only past the cap,
+///   whatever the day before spent, and the count is then its amount alone;
+///   once a day is seen an earlier one is refused; for the native budget
+///   and for a token's.
 ///
 /// `.github/workflows/kontrol.yml` also breaks each rule alone, in a copy of
 /// the policy, and requires its proof to fail. Timings are in
@@ -72,7 +83,12 @@ import {Vm} from "forge-std/Vm.sol";
 /// SCOPE. The number of legs is fixed (two); a loop over a length the caller
 /// chooses stays with the fuzzing (`PolicyFuzz.t.sol`). The shapes are fixed
 /// too: well-formed encodings with symbolic amounts, not symbolic offsets or
-/// trailing bytes, which the parsers' own tests and the fuzzing hold.
+/// trailing bytes, which the parsers' own tests and the fuzzing hold. Gas is
+/// in one proof, its price symbolic and its three limits fixed, and a
+/// paymaster's bill (#514) in none: every operation here has an empty
+/// paymaster field.
+/// A budget per day is in five proofs, two days each; a period of another
+/// length is the same arithmetic.
 /// Faithfulness is proven for the account's single and batch paths; a Safe
 /// executing its transaction is not modelled here, and the differential
 /// fuzzing stays the evidence for it. A refusal is modelled as the
@@ -211,6 +227,10 @@ contract BudgetProof {
     uint48 internal constant P = 20_000;
     uint128 internal constant A_TOTAL = 160;
     uint128 internal constant TOTAL = 1.6 ether;
+    // Gas (#663): the limits of the proof with a symbolic price per gas, each not 0
+    uint128 internal constant VERIFICATION_GAS = 100_000;
+    uint128 internal constant CALL_GAS = 70_000;
+    uint256 internal constant PRE_VERIFICATION_GAS = 21_000;
 
     function setUp() public {
         policy = deployPolicy(NONCE_ASSERT);
@@ -265,6 +285,13 @@ contract BudgetProof {
         acct.install(policy, abi.encodePacked(ID, ShapedMandate.totaled(mandate, judge, DAY, carry, TOTAL, token, A_TOTAL)));
     }
 
+    /// The same mandate installed again under the same id with a budget per
+    /// day and no totals (#663): every count is of the day the operation names.
+    function _installPeriodic() internal {
+        acct.uninstall(policy, ID);
+        acct.install(policy, abi.encodePacked(ID, ShapedMandate.periodic(mandate, judge, DAY)));
+    }
+
     /// The operation, naming the day it is for
     function _inDay(PackedUserOperation memory op, uint48 day) internal pure returns (PackedUserOperation memory) {
         op.signature = abi.encodePacked(day);
@@ -280,6 +307,24 @@ contract BudgetProof {
         // with zero gasFees the charge is zero, leaving only `value`).
         op.accountGasLimits = bytes32(0);
         op.gasFees = bytes32(0);
+    }
+
+    /// The operation with its gas fields set (#663): the two limits of
+    /// `accountGasLimits` (verification high, call low), `preVerificationGas`
+    /// and the price per gas, `gasFees`' low half; its high half, the priority
+    /// fee, stays 0: the policy does not read it. With no paymaster named the
+    /// account pays, and the policy charges the most this can cost.
+    function _priced(
+        PackedUserOperation memory op,
+        uint128 verificationGas,
+        uint128 callGas,
+        uint256 preVerificationGas,
+        uint128 maxFeePerGas
+    ) internal pure returns (PackedUserOperation memory) {
+        op.accountGasLimits = bytes32((uint256(verificationGas) << 128) | callGas);
+        op.preVerificationGas = preVerificationGas;
+        op.gasFees = bytes32(uint256(maxFeePerGas));
+        return op;
     }
 
     function _single(address target, uint256 value, bytes memory data) internal pure returns (PackedUserOperation memory) {
@@ -599,6 +644,107 @@ contract BudgetProof {
             assert(value <= MAX_VALUE);
             assert(_nativeTotalSpent() == start + value);
             assert(_nativeTotalSpent() <= TOTAL);
+        }
+    }
+
+    // --- gas, charged to the native budget (#663) ---
+
+    /// A plain native transfer of a symbolic value at a symbolic price per
+    /// gas, with the three gas limits fixed and no paymaster named: the
+    /// account pays its gas out of its own deposit, so the most the operation
+    /// can cost, the limits at the price, is charged to the native budget
+    /// beside the value. Accepted, the count is exactly value and gas, within
+    /// the budget, and the cap per operation holds the value alone; refused,
+    /// nothing is booked; a sum that wraps is a refusal (the policy reverts).
+    /// The limits are fixed, not symbolic: the product's overflow check
+    /// divides by its first factor, the sum of the limits, and with that sum
+    /// symbolic the solver does not finish (docs/FUZZING.md). Each limit is
+    /// not 0 and no two are equal, so a term left out of the sum shows, and
+    /// so does one half of `accountGasLimits` read for the other. A refusal
+    /// has one of two reasons, the cap on the value or the budget on value
+    /// and gas: so the cap holds the value alone, and nothing else refuses.
+    function check_nativeTransfer_gasCharged(uint256 value, uint128 maxFeePerGas) public {
+        uint256 r = _validate(
+            _priced(_single(PAYEE, value, ""), VERIFICATION_GAS, CALL_GAS, PRE_VERIFICATION_GAS, maxFeePerGas)
+        );
+        // the product is under 2^146 and the sum is reached only with value <= MAX_VALUE: nothing wraps here
+        uint256 gas = (uint256(VERIFICATION_GAS) + CALL_GAS + PRE_VERIFICATION_GAS) * maxFeePerGas;
+        if (r == 1) {
+            assert(_nativeSpent() == 0);
+            assert(value > MAX_VALUE || value + gas > BUDGET);
+        } else {
+            assert(value <= MAX_VALUE);
+            assert(_nativeSpent() == value + gas);
+            assert(_nativeSpent() <= BUDGET);
+        }
+    }
+
+    // --- a budget per day (#663): every count is of the day the operation names ---
+
+    /// Two plain native transfers on the same day: the count is exactly the
+    /// sum of the accepted ones and never passes the budget, as without a
+    /// period.
+    function check_period_native_sameDay(uint256 v1, uint256 v2) public {
+        _installPeriodic();
+        uint256 r1 = _validate(_inDay(_single(PAYEE, v1, ""), P));
+        uint256 r2 = _validate(_inDay(_single(PAYEE, v2, ""), P));
+        assert(_nativeSpent() == (r1 == 1 ? 0 : v1) + (r2 == 1 ? 0 : v2));
+        assert(_nativeSpent() <= BUDGET);
+    }
+
+    /// A plain native transfer on one day and one on the next: the next day
+    /// starts the budget afresh, so the second transfer is refused only past
+    /// the cap, whatever the first day spent, and the count is then its value
+    /// alone; refused, it leaves the first day's count as it was.
+    function check_period_native_nextDay(uint256 v1, uint256 v2) public {
+        _installPeriodic();
+        uint256 r1 = _validate(_inDay(_single(PAYEE, v1, ""), P));
+        uint256 r2 = _validate(_inDay(_single(PAYEE, v2, ""), P + 1));
+        if (r2 == 1) {
+            assert(v2 > MAX_VALUE);
+            assert(_nativeSpent() == (r1 == 1 ? 0 : v1));
+        } else {
+            assert(_nativeSpent() == v2);
+            assert(_nativeSpent() <= BUDGET);
+        }
+    }
+
+    /// A plain native transfer on one day and one on the day before: once a
+    /// day is seen, an earlier one is refused, whatever its value, and the
+    /// count stays the later day's.
+    function check_period_native_noEarlierDay(uint256 v1, uint256 v2) public {
+        _installPeriodic();
+        uint256 r1 = _validate(_inDay(_single(PAYEE, v1, ""), P + 1));
+        uint256 r2 = _validate(_inDay(_single(PAYEE, v2, ""), P));
+        if (r1 != 1) assert(r2 == 1);
+        assert(_nativeSpent() == (r1 != 1 ? v1 : (r2 == 1 ? 0 : v2)));
+    }
+
+    /// Two token transfers on the same day: the token's count is exactly the
+    /// sum of the accepted ones and never passes its budget, as without a
+    /// period.
+    function check_period_token_sameDay(uint256 a1, uint256 a2) public {
+        _installPeriodic();
+        uint256 r1 = _validate(_inDay(_single(token, 0, abi.encodeWithSelector(TRANSFER, PAYEE, a1)), P));
+        uint256 r2 = _validate(_inDay(_single(token, 0, abi.encodeWithSelector(TRANSFER, PAYEE, a2)), P));
+        assert(_tokenSpent() == (r1 == 1 ? 0 : a1) + (r2 == 1 ? 0 : a2));
+        assert(_tokenSpent() <= A_BUDGET);
+    }
+
+    /// A token transfer on one day and one on the next: the token's count
+    /// starts afresh with the day, so the second transfer is refused only
+    /// past the cap, whatever the first day spent, and the count is then its
+    /// amount alone; refused, it leaves the first day's count as it was.
+    function check_period_token_nextDay(uint256 a1, uint256 a2) public {
+        _installPeriodic();
+        uint256 r1 = _validate(_inDay(_single(token, 0, abi.encodeWithSelector(TRANSFER, PAYEE, a1)), P));
+        uint256 r2 = _validate(_inDay(_single(token, 0, abi.encodeWithSelector(TRANSFER, PAYEE, a2)), P + 1));
+        if (r2 == 1) {
+            assert(a2 > A_MAX);
+            assert(_tokenSpent() == (r1 == 1 ? 0 : a1));
+        } else {
+            assert(_tokenSpent() == a2);
+            assert(_tokenSpent() <= A_BUDGET);
         }
     }
 }

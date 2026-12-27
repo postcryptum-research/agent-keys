@@ -21,8 +21,14 @@ library ShapedMandate {
 
     /// @dev `params` (after the permission id) in the seven- or eight-word
     /// form, re-encoded in the twelve-word form with `judge` pinned at its
-    /// present code.
+    /// present code, and no budget period.
     function shaped(bytes memory params, address judge) internal view returns (bytes memory) {
+        return periodic(params, judge, 0);
+    }
+
+    /// @dev The same with a budget per `period` (0 for none): every count is
+    /// then of the period an operation names.
+    function periodic(bytes memory params, address judge, uint32 period) internal view returns (bytes memory) {
         Head memory h = _head(params);
         AgentPolicy.ShapeJudge[] memory shapes = new AgentPolicy.ShapeJudge[](1);
         shapes[0] = AgentPolicy.ShapeJudge(judge, judge.codehash);
@@ -35,7 +41,7 @@ library ShapedMandate {
             h.tokens,
             h.validAfter,
             h.payees,
-            uint32(0),
+            period,
             new AgentPolicy.Venue[](0),
             new AgentPolicy.IdCap[](0),
             shapes

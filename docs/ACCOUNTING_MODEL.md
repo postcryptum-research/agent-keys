@@ -460,6 +460,10 @@ cd .. && scripts/replay-breaks.py
 | `check_carried_token`, `check_carried_native` | `applyCarry`: a count starts from the predecessor's answer, cut to the budget |
 | `check_total_token_twoPeriods`, `check_total_native_twoPeriods` | a total across a turn: `applyCharge` on the totals, and the count that starts afresh (`turn_drops_the_count`) |
 | `check_total_carried_token`, `check_total_carried_native` | `applyCarry` on the totals |
+| `check_nativeTransfer_gasCharged` | `Op.gas`: the gas the account pays is in the native charge of `ChargeOk` and `applyCharge`, beside the value (`charge_native_exact`, P8) |
+| `check_period_native_sameDay`, `check_period_token_sameDay` | two charges under a period in one window: the marker (`Config.mark`, `Count.cur`) keeps the count, which is the sum of the accepted ones and within the budget (`native_conserved`, `count_conserved`, P1) |
+| `check_period_native_nextDay`, `check_period_token_nextDay` | the turn: an operation naming another window than the marker's starts the count from its own amount (`turn_drops_the_native_count`, `turn_drops_the_count`, P7), and the cap alone refuses it |
+| `check_period_native_noEarlierDay` | `WindowOk`: no operation names a window before the native marker (the mutation `earlier-window-accepted` of section 6) |
 
 The file's five other proofs hold rules the model leaves out, under its one
 flag `allowed` or after validation: `check_safe_innerValue` and
