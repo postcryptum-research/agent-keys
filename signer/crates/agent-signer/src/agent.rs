@@ -45,6 +45,9 @@ pub struct Deployments {
     /// The chain's decoder of transfers at Circle's Gateway, where Gateway's wallet is.
     #[serde(default)]
     pub gateway_intent_decoder: Option<Address>,
+    /// The chain's decoder of a client's calls at an ERC-8183 job escrow, where one is.
+    #[serde(default)]
+    pub job_escrow_decoder: Option<Address>,
     /// Present once `Deploy.s.sol` has deployed the paymaster for this chain.
     #[serde(default)]
     pub whitelist_paymaster: Option<Address>,
@@ -440,8 +443,8 @@ pub struct VenueEntry {
     /// that has not seen it. It must hash to `appData`.
     #[serde(default)]
     pub app_data_document: Option<String>,
-    /// The longest an order may live, seconds. A venue of swaps or of rules
-    /// has none: a call is made at once.
+    /// The longest an order may live, seconds; at a job escrow, a job. A
+    /// venue of swaps or of rules has none: a call is made at once.
     #[serde(default)]
     pub max_life: u32,
     /// The pairs the agent may trade, with their lowest prices. A venue of
@@ -461,6 +464,12 @@ pub struct VenueEntry {
     /// `gateway` only: the transfers the agent may make.
     #[serde(default)]
     pub routes: Vec<RouteEntry>,
+    /// `jobs` only: who may be given a job and be paid for it.
+    #[serde(default)]
+    pub providers: Vec<Address>,
+    /// `jobs` only: who may decide that a job is done, which pays its provider.
+    #[serde(default)]
+    pub evaluators: Vec<Address>,
 }
 
 /// A transfer at Circle's Gateway the agent may make: from this chain's
@@ -555,12 +564,24 @@ pub enum VenueKind {
     /// for once, to a route the owner listed (`GatewayIntentDecoder`), and
     /// the agent's deposits into Gateway's wallet where the owner allows them.
     Gateway,
+    /// Jobs the account pays for as their client through an ERC-8183 escrow,
+    /// with the providers and the evaluators the owner listed
+    /// (`JobEscrowDecoder`): calls, not orders.
+    Jobs,
 }
 
 impl VenueKind {
     /// Every kind, in one place: a walk over the deployments file's decoders
     /// takes each (`Deployments::venue_decoders`).
-    pub const ALL: [VenueKind; 6] = [VenueKind::Cowswap, VenueKind::OneInch, VenueKind::Uniswap, VenueKind::Rules, VenueKind::Seaport, VenueKind::Gateway];
+    pub const ALL: [VenueKind; 7] = [
+        VenueKind::Cowswap,
+        VenueKind::OneInch,
+        VenueKind::Uniswap,
+        VenueKind::Rules,
+        VenueKind::Seaport,
+        VenueKind::Gateway,
+        VenueKind::Jobs,
+    ];
 
     /// The decoder the deployments file names for this kind of venue, if any.
     pub fn listed(self, dep: &Deployments) -> Option<Address> {
@@ -570,6 +591,7 @@ impl VenueKind {
             VenueKind::Uniswap => dep.swap_router02_decoder,
             VenueKind::Seaport => dep.seaport_bid_decoder,
             VenueKind::Gateway => dep.gateway_intent_decoder,
+            VenueKind::Jobs => dep.job_escrow_decoder,
             // one decoder a recipe, under `callRules…` keys: none is the kind's own, and
             // `Deployments::venue_decoders` takes them all
             VenueKind::Rules => None,
@@ -586,6 +608,7 @@ impl VenueKind {
             VenueKind::Uniswap => "swapRouter02Decoder",
             VenueKind::Seaport => "seaportBidDecoder",
             VenueKind::Gateway => "gatewayIntentDecoder",
+            VenueKind::Jobs => "jobEscrowDecoder",
             // one decoder a recipe, under `callRules…` keys (`callRulesAaveV3Pool`, …): the
             // config names one by its `codeHash`, and no single key is the kind's
             VenueKind::Rules => "no key of its own: a decoder of rules is named by its `codeHash`, the file's under `callRules…`",
@@ -680,7 +703,17 @@ impl VenueEntry {
         if self.kind != VenueKind::Gateway && (!self.routes.is_empty() || self.deposits) {
             anyhow::bail!("the venue {} names `routes` or `deposits`: only a venue of kind `gateway` has them", self.decoder);
         }
+        if self.kind != VenueKind::Jobs && (!self.providers.is_empty() || !self.evaluators.is_empty()) {
+            anyhow::bail!("the venue {} names `providers` or `evaluators`: only a venue of kind `jobs` has them", self.decoder);
+        }
         match (self.kind, self.app_data) {
+            (VenueKind::Jobs, None) if self.max_life != 0 && self.pairs.is_empty() => {
+                Ok(owner_core::kernel::job_escrow_config(self.max_life, &self.providers, &self.evaluators))
+            }
+            (VenueKind::Jobs, _) => anyhow::bail!(
+                "the job escrow venue {} names `pairs`, an `appData` or no `maxLife`: it has `providers`, `evaluators` and the longest a job may run (`maxLife`, seconds)",
+                self.decoder
+            ),
             (VenueKind::Gateway, None) if self.max_life != 0 && self.pairs.is_empty() => {
                 Ok(owner_core::kernel::gateway_config(self.max_life, self.deposits, &self.gateway_routes()?))
             }
@@ -759,7 +792,9 @@ impl VenueEntry {
 
     /// The tokens the venue takes from the account, each once: what its
     /// pairs sell, or what its functions charge. The owner's allowance to
-    /// the venue's spender is of these.
+    /// the venue's spender is of these. A job escrow has none here: a job
+    /// funded from an allowance the owner left would be charged to nothing,
+    /// so the agent gives that allowance itself, for one operation (#674).
     pub fn sold_tokens(&self) -> Vec<Address> {
         let mut tokens: Vec<Address> = self.pairs.iter().map(|p| p.sell_token).collect();
         // a Gateway venue takes a route's token by the agent's deposit into the wallet
@@ -918,7 +953,7 @@ pub struct AgentConfig {
 /// and its budget in whichever order they came, with no name beside either,
 /// and `deny_unknown_fields` sees no field in it (#682). A list field added to
 /// the config is added here, or every config that uses it is refused.
-const LISTS: [&str; 14] = [
+const LISTS: [&str; 16] = [
     "policy.allow",
     "policy.tokens",
     "policy.tokens[].payees",
@@ -929,6 +964,8 @@ const LISTS: [&str; 14] = [
     "policy.venues[].functions",
     "policy.venues[].functions[].words",
     "policy.venues[].routes",
+    "policy.venues[].providers",
+    "policy.venues[].evaluators",
     "policy.paymasters",
     "owner.tpm.pcrs",
     "agent.tpm.pcrs",
@@ -2742,6 +2779,8 @@ mod by_name_tests {
                     "pairs": [{"sellToken": a(6), "buyToken": a(7), "minBuy": "1", "perSell": "1"}],
                     "functions": [{"selector": "0x12345678", "words": ["account", {"is": "0x01"}, {"charged": a(2)}]}],
                     "routes": [{"sourceToken": a(2), "destinationDomain": 6, "destinationContract": a(8), "destinationToken": a(9), "recipient": "account", "maxFee": "1"}],
+                    "providers": [a(13)],
+                    "evaluators": [a(14)],
                 }],
                 "nativeFace": {"token": a(10), "decimals": 18},
                 "paymasters": [{"paymaster": a(11)}],

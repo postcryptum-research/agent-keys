@@ -2236,8 +2236,9 @@ through a job escrow of [ERC-8183](https://eips.ethereum.org/EIPS/eip-8183)
 (a draft standard) [V source]. A client opens a job for a provider and names an
 evaluator; the client's money waits in the escrow; the evaluator's word
 releases it to the provider or sends it back. The account is the client, and
-the decoder judges the calls it makes as one. **Deployed nowhere yet**, for
-test networks only, and not in the CLI or the phone.
+the decoder judges the calls it makes as one. **Deployed nowhere yet**, and for
+test networks only. The CLI's `job` commands make these calls
+([`JOB_ESCROW.md`](JOB_ESCROW.md)); the phone does not know the venue yet.
 `script/Deploy.s.sol` deploys it on Arc testnet, for the escrow
 `0x0747EEf0706327138c69792bF28Cd525089e4583`, and records it as
 `jobEscrowDecoder`.

@@ -1,0 +1,127 @@
+# Paying for work through an escrow (ERC-8183)
+
+[ERC-8183](https://eips.ethereum.org/EIPS/eip-8183) (a draft) lets one agent
+hire another without either going first. A client opens a job for a provider
+and names an evaluator. The client's money waits in the escrow, and the
+evaluator's word pays the provider or sends it back.
+
+An agent with a mandate can be such a client. The owner says who may be given
+work, who may judge it, how long a job may run and what it may all cost; the
+agent opens and pays for jobs inside that. The rules are held on chain by a
+decoder the mandate pins
+([`CONTRACTS.md`](CONTRACTS.md#jobescrowdecoder)), and this page is about the
+command-line tool's side: the mandate, the four commands, and what each of
+them checks before it sends anything.
+
+**Where it stands.** In the tool and tested on a local chain, against a
+stand-in of the escrow and against the code of the one deployed on Arc
+testnet. The decoder is deployed nowhere yet, so no job has been paid for on a
+network, and the owner's phone does not know this venue: it refuses a mandate
+that names one.
+
+## The mandate
+
+The parts of the config that matter here, for an owner who allows 5 USDC a job
+and 50 in a period of 30 days:
+
+```json
+"policy": {
+  "allow": [
+    {"target": "<the AgentPolicy>", "selector": "0x27ddae76"},
+    {"target": "<the escrow's token>", "selector": "0x095ea7b3"}
+  ],
+  "tokens": [
+    {"token": "<the escrow's token>", "maxPerOp": "5000000", "budget": "50000000", "payees": "none"}
+  ],
+  "period": 2592000,
+  "venues": [
+    {
+      "kind": "jobs",
+      "decoder": "<the JobEscrowDecoder>",
+      "maxLife": 604800,
+      "providers": ["<who may be hired>"],
+      "evaluators": ["<who may judge>"]
+    }
+  ]
+}
+```
+
+- **`providers`** and **`evaluators`**: one to sixteen addresses each. A
+  provider on the list can be paid up to the token's budget, as a payee can.
+  An evaluator decides that payment, so this is the list of whom the owner
+  trusts to judge.
+- **`maxLife`**: the longest a job may run, in seconds, more than 300. It is
+  also the longest the money of an unanswered job stays in escrow.
+- **`approve` on the token** (`0x095ea7b3`), because a job is paid through an
+  allowance the agent gives for that one operation. The policy refuses an
+  operation that leaves one open.
+- **`"payees": "none"`**: a venue takes no token that has a payee list. An
+  agent that also pays by x402 in the same token, which needs a list, gets a
+  second permission for jobs.
+
+Installing the mandate gives the escrow no allowance, unlike the other venues.
+A job paid from an allowance the owner left would be charged to nothing.
+
+## A job, step by step
+
+| Step | Who | How |
+|---|---|---|
+| 1. open the job | the agent | `job open` |
+| 2. set the price | the provider | at the escrow (`setBudget`) |
+| 3. pay the price in | the agent | `job fund` |
+| 4. hand in the work | the provider | at the escrow (`submit`) |
+| 5. accept or reject it | the evaluator | at the escrow (`complete`, `reject`) |
+| 6. if nobody answered, take the money back after the end | anyone | `job refund` |
+
+```sh
+agent-signer job open --agent agent.json --provider <address> --evaluator <address> \
+    --valid-for 86400 --description "a report on …"
+agent-signer job show --agent agent.json 1
+agent-signer job fund --agent agent.json 1 --amount 3000000
+agent-signer job refund --agent agent.json 1
+```
+
+`job open` prints the job's number. The description is stored at the escrow for
+anyone to read, so nothing private belongs in it.
+
+**The price is the provider's to set, and to change until the job is paid.**
+The escrow's `fund` names no amount: it takes whatever stands there. So
+`job fund` takes the price that was agreed as `--amount` and refuses a job that
+asks for any other. The allowance it gives is exactly that amount, so a price
+raised in the last moment reverts, and nothing is paid. The allowance is also
+what the budget is charged.
+
+**A refund brings back the tokens, not the budget.** What was charged stays
+charged until the budget's period turns.
+
+## What is checked, and where
+
+The mandate holds the agent's key; the tool's own checks hold only the tool.
+Someone with the agent's key and other software meets the first column alone.
+
+| Rule | On chain, whatever software is used | In `job`, before anything is sent |
+|---|---|---|
+| provider and evaluator on the owner's lists | when a job is opened | when it is opened, and again when it is paid |
+| the evaluator is neither the account nor the provider | when a job is opened | the same, both times |
+| no hook (a contract the escrow would call around each step) | when a job is opened | when it is opened and paid |
+| a job ends within `maxLife` | when a job is opened | when it is opened |
+| what one job and one period may cost | when it is paid | the mandate's word is taken |
+| the price is the one agreed | no: the allowance is its ceiling | when it is paid |
+| only the account's own jobs are paid | by the escrow | when it is paid or taken back |
+
+The second column is wider at one point for a reason. In validation the decoder
+may not read the job, so on chain a job the owner opened, or one from an earlier
+mandate with other lists, can be paid until it ends. `job fund` reads the job
+and refuses it. An owner who narrows the lists still has the open jobs of the
+wider ones to think of.
+
+What an owner accepts with this venue, among it that the escrow's admin can
+change the escrow's code, is in
+[`CONTRACTS.md`](CONTRACTS.md#jobescrowdecoder).
+
+## The tests
+
+`jobs_paid_through_an_escrow_under_a_mandate`
+(`signer/crates/agent-signer/tests/anvil_cli.rs`) runs all of the above on a
+local chain; [`FUZZING.md`](FUZZING.md#jobs-paid-through-an-escrow-job) says what
+it holds and which rules were broken to see it fail.

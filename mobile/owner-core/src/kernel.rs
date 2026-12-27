@@ -251,6 +251,12 @@ pub fn gateway_config(max_life: u32, deposits: bool, routes: &[GatewayRoute]) ->
     (max_life, deposits, raw).abi_encode().into()
 }
 
+/// A job escrow venue's config, as `JobEscrowDecoder` reads it:
+/// `abi.encode((uint32 maxLife, address[] providers, address[] evaluators))`.
+pub fn job_escrow_config(max_life: u32, providers: &[Address], evaluators: &[Address]) -> Bytes {
+    (max_life, providers.to_vec(), evaluators.to_vec()).abi_encode().into()
+}
+
 /// A swap venue's config, as `SwapRouter02Decoder` reads it:
 /// `abi.encode(((address sellToken, address buyToken, uint256 minBuy,
 /// uint256 perSell)[] pairs))`: a struct of one list.

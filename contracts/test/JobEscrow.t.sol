@@ -50,11 +50,26 @@ interface IJobs is IJobEscrow {
     function jobCounter() external view returns (uint256);
 }
 
+/// What the deployed escrow says of a client's three steps. The CLI reads a
+/// job's number and the amounts moved from these.
+interface IJobEvents {
+    event JobCreated(
+        uint256 indexed jobId,
+        address indexed client,
+        address indexed provider,
+        address evaluator,
+        uint256 expiredAt,
+        address hook
+    );
+    event JobFunded(uint256 indexed jobId, address indexed client, uint256 amount);
+    event Refunded(uint256 indexed jobId, address indexed client, uint256 amount);
+}
+
 /// A job escrow with the rules of the deployed one that a client meets, and
 /// without its hooks, fees and upgrades. `JobEscrowDeployedTest` runs the
 /// same tests on the deployed code: a rule this has and that has not, or the
 /// other way round, fails there.
-contract JobEscrowStandIn {
+contract JobEscrowStandIn is IJobEvents {
     MockToken public immutable paymentToken;
     uint256 public jobCounter;
     mapping(uint256 => Job) internal jobs;
@@ -77,6 +92,7 @@ contract JobEscrowStandIn {
         jobId = ++jobCounter;
         jobs[jobId] =
             Job(jobId, msg.sender, provider, evaluator, description, 0, expiredAt, JobStatus.Open, hook);
+        emit JobCreated(jobId, msg.sender, provider, evaluator, expiredAt, hook);
     }
 
     function setProvider(uint256 jobId, address provider) external {
@@ -99,6 +115,7 @@ contract JobEscrowStandIn {
         require(block.timestamp < job.expiredAt, "WrongStatus");
         job.status = JobStatus.Funded;
         if (job.budget > 0) paymentToken.transferFrom(job.client, address(this), job.budget);
+        emit JobFunded(jobId, job.client, job.budget);
     }
 
     function submit(uint256 jobId, bytes32, bytes calldata) external {
@@ -128,7 +145,10 @@ contract JobEscrowStandIn {
         require(job.status == JobStatus.Funded || job.status == JobStatus.Submitted, "WrongStatus");
         require(block.timestamp >= job.expiredAt, "WrongStatus");
         job.status = JobStatus.Expired;
-        paymentToken.transfer(job.client, job.budget);
+        if (job.budget > 0) {
+            paymentToken.transfer(job.client, job.budget);
+            emit Refunded(jobId, job.client, job.budget);
+        }
     }
 
     function _in(uint256 jobId, JobStatus status) internal view returns (Job storage job) {
@@ -682,6 +702,28 @@ contract JobEscrowTradingTest is TradingTest {
         escrow.complete(jobId, bytes32(0), "");
         assertEq(usd.balanceOf(provider), 100e6, "the provider is paid");
         assertEq(uint8(escrow.getJob(jobId).status), uint8(JobStatus.Completed));
+    }
+
+    /// The three events the CLI reads, field by field, on the stand-in here and
+    /// on the deployed code in `JobEscrowDeployedTest`.
+    function test_job_whatTheEscrowSaysOfEachStep() public {
+        _withJobs();
+        uint256 ends = block.timestamp + 3 days;
+        bytes memory create = _createCall(provider, ends);
+        uint256 jobId = escrow.jobCounter() + 1;
+        vm.expectEmit(address(escrow));
+        emit IJobEvents.JobCreated(jobId, acct, provider, evaluator, ends, address(0));
+        _send(_batch(_step(create, create)));
+        vm.prank(provider);
+        escrow.setBudget(jobId, 100e6, "");
+        vm.expectEmit(address(escrow));
+        emit IJobEvents.JobFunded(jobId, acct, 100e6);
+        _send(_batch(_funding(jobId, 100e6)));
+        vm.warp(ends);
+        bytes memory refund = abi.encodeCall(IJobEscrow.claimRefund, (jobId));
+        vm.expectEmit(address(escrow));
+        emit IJobEvents.Refunded(jobId, acct, 100e6);
+        _send(_batch(_step(refund, refund)));
     }
 
     /// The evaluator's rejection and the job's end give the whole budget back
