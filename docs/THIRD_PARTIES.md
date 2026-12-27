@@ -250,6 +250,9 @@ yanked from crates.io (`ecdsa` 0.17.0, `serde` 1.0.229, `pin-project-lite`
 
 - Our versions: `git submodule status --recursive`, the `Cargo.lock`
   files, `mobile/android/app/build.gradle.kts`, `mobile/ios/project.yml`.
+  Dependabot proposes the newer ones once a week, a pull request per kind of
+  package; [`.github/dependabot.yml`](../.github/dependabot.yml) names what it
+  leaves out and why.
 - Advisories: `cargo audit --deny yanked` in `signer/`, `mobile/owner-core/`,
   `mobile/owner-core/fuzz/` and `experimental/hybrid/signer/`, which also
   runs in CI on every pull request and once a week (`advisories.yml`). When it turns red there: read
