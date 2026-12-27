@@ -48,6 +48,16 @@ next release is prepared, from
   URL costs and whether the mandate could pay each option, with nothing
   registered or signed, and `permission rotate` takes `--add-payee` several
   times and `--add-payees <file>`, several sellers in one rotation.
+- `agent-signer`: `x402 reclaim` also returns a registration whose
+  operation was included and then failed in execution (#679). The policy
+  books a registration when it validates the operation and announces it
+  when the operation runs, so such a one is charged and has no event. In
+  `0.1.0-pre.5` the command finds registrations by the event alone: the
+  charge stays until the period turns, and under a total for the mandate's
+  life. Now the account's failed operations are read too, each from the
+  transaction that handed it to the EntryPoint; one that cannot be read
+  there is said with its transaction. `x402 payments`, new since the tag,
+  lists such a registration with the rest.
 - `agent-signer`, `agent-keys` (the crates on crates.io): the test build
   installs from the registry (#645). In `0.1.0-pre.5`,
   `cargo install agent-signer --features insecure-software-keys` stops with
