@@ -2,10 +2,9 @@ name: kontrol
 # The budget proofs of contracts/test/BudgetProof.t.sol and the proofs of a
 # decoder's call of contracts/test/VenueCallProof.t.sol, the payee list's of
 # contracts/test/PayeeProof.t.sol and those of an x402 authorization in the
-# native token's face of contracts/test/NativeFaceProof.t.sol, and of a Safe
-# transaction's execution of contracts/test/SafeFaithfulProof.t.sol, under
-# Kontrol (KEVM), issues #130, #225, #568 and #663, and each rule of the
-# policy broken alone to see its proof fail.
+# native token's face of contracts/test/NativeFaceProof.t.sol under Kontrol
+# (KEVM), issues #130, #225, #568 and #663, and each rule of the policy broken
+# alone to see its proof fail.
 # It takes hours (each job's limit is below), so it does not run on every
 # pull request: by hand, once a week (on master), and on a pull request that
 # changes the policy, the harness, the breaks, the compiler settings or this
@@ -26,7 +25,6 @@ on:
       - contracts/test/PayeeWitness.t.sol
       - contracts/test/NativeFaceProof.t.sol
       - contracts/test/NativeFaceLemmas.k
-      - contracts/test/SafeFaithfulProof.t.sol
       - contracts/test/ShapedMandate.sol
       - contracts/test/PolicyParts.sol
       - scripts/kontrol-break.py
@@ -50,9 +48,13 @@ env:
   FACE_HALMOS_ONLY_PROOFS: check_reclaim_carriedTotals|check_reclaim_earlierInstallation|check_scale_eighteenDecimals|check_scale_noDecimals
   FACE_HALMOS_ONLY_BREAKS: face-refund-short|native-total-not-refunded|earlier-period-refunded
   # The proofs of a Safe transaction's execution
-  # (contracts/test/SafeFaithfulProof.t.sol, issue #663) have the job `safe`
-  # below. Their breaks are held by Halmos alone until a run by hand says
-  # what Kontrol takes to fail a proof under them (docs/FUZZING.md).
+  # (contracts/test/SafeFaithfulProof.t.sol, issue #663) are Halmos's alone,
+  # and so are their breaks. Kontrol was tried on them by hand: it passes the
+  # three in 18 min 34 s, and passes the first break as well, because under
+  # its gas model gasleft() is below the 3000 the Safe's own check (GS010)
+  # needs, so every Safe transaction reverts and only the failed branch of
+  # each proof is reached. A pass there states nothing of the branch that
+  # matters (docs/FUZZING.md, "Under Halmos alone").
   SAFE_HALMOS_ONLY_BREAKS: safe-tx-gas-not-held|safe-gas-price-not-held
   # contracts/test/NativeFaceLemmas.k has two modules. FACE-BUFFER is a
   # theorem KEVM lacks, and every proof of the native face is built with it.
@@ -231,44 +233,6 @@ jobs:
           grep -q "PROOF FAILED.*check_witness_listedRecipient" "$RUNNER_TEMP/witness.log" \
             && grep -Eq '(^|[^0-9])[1-9][0-9]* failing' "$RUNNER_TEMP/witness.log" \
             || { echo "a transfer to the listed payee was not shown accepted"; exit 1; }
-
-  # The proofs of a Safe transaction's execution
-  # (contracts/test/SafeFaithfulProof.t.sol, #663): the Safe's own code
-  # behind its proxy, after the policy's validation and Kernel's batch. By
-  # hand with this image, the project being the policy, its libraries and
-  # this harness, the three took 2 min 1 s to build and 18 min 34 s to prove
-  # with two workers, under 4 GB (#683): a job of their own. A timeout fails
-  # the job, never passes it.
-  safe:
-    runs-on: ubuntu-latest
-    timeout-minutes: 120
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          submodules: recursive
-          persist-credentials: false
-      - name: The policy and the Safe harness alone
-        run: |
-          set -euo pipefail
-          dir="$RUNNER_TEMP/proof"
-          mkdir -p "$dir/test"
-          cp -R contracts/src contracts/lib contracts/foundry.toml "$dir/"
-          cp contracts/test/SafeFaithfulProof.t.sol contracts/test/ShapedMandate.sol contracts/test/PolicyParts.sol "$dir/test/"
-          chmod -R a+rwX "$dir"
-      - name: kontrol build and kontrol prove
-        run: |
-          set -euo pipefail
-          docker run --rm \
-            -e KPROFILE_TELEMETRY_DISABLED=true \
-            -v "$RUNNER_TEMP/proof:/home/user/workspace" -w /home/user/workspace \
-            "$KONTROL_IMAGE" \
-            bash -c 'kontrol version && time kontrol build && time kontrol prove --match-test "SafeFaithfulProof.check_" --workers 2' \
-            2>&1 | tee "$RUNNER_TEMP/safe.log"
-          # as the job `prove`: Kontrol's summary line against the number of
-          # `check_` functions of the harness
-          n="$(grep -cE '^[[:space:]]*function check_' contracts/test/SafeFaithfulProof.t.sol)"
-          grep -q "Finished $n/$n completed\. $n passed\. 0 failed\." "$RUNNER_TEMP/safe.log" \
-            || { echo "not all $n proofs of the Safe harness ran and passed"; exit 1; }
 
   # The names of the breaks, from the script that makes them
   breaks:
