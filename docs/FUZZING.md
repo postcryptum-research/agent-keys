@@ -1537,9 +1537,26 @@ Its ten operations, the four openings, the three payments and the refund among
 them, pass the gate of `check-run.mjs` with the P-256 precompile allowed
 [V `--gate` on the test's traces, 2026-12-27].
 
+**The phone's review of the same venue.** `mobile/owner-core/tests/jobs.rs`
+holds the rows and the refusals, and
+`the_phone_reads_a_job_escrow_config_as_the_decoder_does` (`anvil_cli`) puts
+1,500 configs from a seed to the phone's reader (`job_terms`) and to the
+decoder's `checkConfig` on a local chain, a fifth of them with one byte
+changed: 586 are taken by both, 913 by neither, none by the phone alone, and
+one, with a changed byte, by the decoder alone, since the phone reads the
+usual encoding only. Under each config both take, a job for every provider and
+every evaluator the phone shows is judged and may open no earlier than its end
+less the life the phone shows; one for an address the phone does not show is
+refused [V 2026-12-27]. Each of 32 rules of the review was broken once, alone,
+and a test of `jobs.rs` failed each time [V 2026-12-27]: 11 of the reader's, 9
+of the refusals and the allowance's warning, 11 of the rows and the warning
+beside them, and the two lists swapped in the config the CLI builds.
+
 **What it does not cover.** The escrow's proxy, its admin and Arc's own USDC;
 a price raised between the command's reading and the operation, which the
-contracts' tests hold; and a real network: the decoder is deployed on none.
+contracts' tests hold; a real network, since the decoder is deployed on none;
+and a request read by a phone: the review runs as the core's tests run it, and
+no build knows a decoder of this kind yet.
 
 ### Who a token may be paid to (#514)
 
