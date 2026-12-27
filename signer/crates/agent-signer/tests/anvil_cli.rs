@@ -198,8 +198,9 @@ impl Drop for Chain {
 /// in one, a refused connection in the other once the first had ended). The
 /// set keeps every port handed out here, so no two tests of one run share
 /// one. A listener the set does not know of can still hold a port (a test's
-/// stand-in server, the CLI under test, another process): `start_from` looks
-/// before it starts anvil and draws again where the port answers.
+/// stand-in server, the CLI under test, another process), before the port is
+/// drawn or just after: anvil then finds it taken, and `start_from` draws
+/// another.
 fn free_port() -> u16 {
     static GIVEN: std::sync::Mutex<std::collections::BTreeSet<u16>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
     let me = std::thread::current().id();
@@ -235,11 +236,11 @@ fn next_port_for_this_thread(port: u16) {
     NEXT_PORT.lock().unwrap().push((std::thread::current().id(), port));
 }
 
-/// A port a listener holds is not this test's chain: the harness looks before
-/// it starts anvil and draws again. The listener here accepts and closes, as a
-/// test's stand-in server does, and is kept for the whole test. (House rule 2:
-/// without the look, anvil cannot bind the port, the listener answers in its
-/// place, and `install` fails on it.)
+/// A port a listener holds is not this test's chain: anvil cannot bind it and
+/// ends, and the harness draws another. The listener here accepts and closes,
+/// as a test's stand-in server does, and is kept for the whole test. (House
+/// rule 2: taken for the chain's because it answers, the listener answers in
+/// anvil's place, and `install` fails on it.)
 #[test]
 fn a_port_a_listener_holds_is_drawn_again() {
     let held = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -258,6 +259,12 @@ fn a_port_a_listener_holds_is_drawn_again() {
     assert_ne!(chain.url, format!("http://127.0.0.1:{port}"), "the held port was taken for the chain's");
     assert_eq!(chain.rpc("eth_chainId", json!([])), json!("0x7a69"));
 }
+
+/// How many ports the harness draws for one chain before it gives up. On a
+/// port another listener holds no anvil starts, and the next port is drawn
+/// (#685); an anvil that starts on no port fails the test after this many,
+/// with what each try ended with.
+const PORT_DRAWS: usize = 3;
 
 /// A plain blocking JSON-RPC call over HTTP/1.1 (no async runtime needed).
 fn http_post(url: &str, body: &str) -> String {
@@ -364,14 +371,6 @@ impl Chain {
 
     /// The same, with the anvil binary named: a stand-in in the test of #525.
     fn start_from(bin: &str, test: &str, more: &[&str]) -> Option<Chain> {
-        // a port that answers before this test's anvil exists is another listener's (a test's
-        // stand-in server, the CLI under test, another process): draw again
-        let port = loop {
-            let port = free_port();
-            if TcpStream::connect(format!("127.0.0.1:{port}")).is_err() {
-                break port;
-            }
-        };
         let code: Value = serde_json::from_str(
             &std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/chain-code.json")).unwrap(),
         )
@@ -380,45 +379,65 @@ impl Chain {
         // costs what it costs there (~3.5k gas, not the Solidity verifier's
         // ~300k). Older anvils call it --odyssey, newer ones ship it with Osaka;
         // a plain anvil still works through the VERIFIER in the fixture.
-        // A set is kept when the port answers and left when the process exits,
-        // however long either takes: anvil 1.11.0 rejects --odyssey, on a cold
-        // start later than any fixed wait (#525).
-        let started = Instant::now();
+        // A set is kept when its anvil says it listens and left when the process
+        // ends, however long either takes: anvil 1.11.0 rejects --odyssey, on a
+        // cold start later than any fixed wait (#525).
+        // That anvil listens is its own word, printed once it has bound the port.
+        // A port that merely answers may be another listener's, one that held it
+        // before it was drawn or was given it since (a stand-in server of a test
+        // beside this one binds what the kernel gives, and the kernel may give
+        // this port): anvil then ends without the word, and the chain is started
+        // on another port (#685).
         let mut ended = Vec::new();
-        let mut anvil = None;
-        'sets: for extra in [&["--odyssey"][..], &["--hardfork", "osaka"][..], &[][..]] {
-            let mut child = Command::new(bin)
-                .args(["--port", &port.to_string(), "--silent"])
-                .args(extra)
-                .args(more)
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .ok()?;
-            loop {
-                if TcpStream::connect(format!("127.0.0.1:{port}")).is_ok() {
-                    // the port answers; an anvil that has ended by now could not have bound it,
-                    // and another listener answers in its place (one that appeared after the look)
-                    if let Ok(Some(status)) = child.try_wait() {
-                        panic!("anvil did not start: port {port} answers, but anvil ended with {status}; another listener holds the port");
+        let mut started = None;
+        'ports: for _ in 0..PORT_DRAWS {
+            let port = free_port();
+            for extra in [&["--odyssey"][..], &["--hardfork", "osaka"][..], &[][..]] {
+                let mut child = Command::new(bin)
+                    .args(["--port", &port.to_string()])
+                    .args(extra)
+                    .args(more)
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::null())
+                    .spawn()
+                    .ok()?;
+                // what it prints is read to the end, whatever it is, so that the pipe never
+                // fills; the line that names the port is passed on
+                let mut out = BufReader::new(child.stdout.take().unwrap());
+                let (says, said) = std::sync::mpsc::channel();
+                let listening = format!("Listening on 127.0.0.1:{port}");
+                std::thread::spawn(move || {
+                    let (mut line, mut says) = (Vec::new(), Some(says));
+                    while out.read_until(b'\n', &mut line).is_ok_and(|n| n > 0) {
+                        if String::from_utf8_lossy(&line).contains(&listening) {
+                            if let Some(says) = says.take() {
+                                let _ = says.send(());
+                            }
+                        }
+                        line.clear();
                     }
-                    anvil = Some(child);
-                    break 'sets;
+                });
+                match said.recv_timeout(Duration::from_secs(20)) {
+                    Ok(()) => {
+                        started = Some((child, port));
+                        break 'ports;
+                    }
+                    // its output ended without the line: the process has ended
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                        let status = child.wait().map_or("an unknown status".to_string(), |s| s.to_string());
+                        ended.push(format!("{extra:?} on port {port}: {status}"));
+                    }
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        ended.push(format!("{extra:?} on port {port}: not listening in 20 s, killed"));
+                        break 'ports;
+                    }
                 }
-                if let Ok(Some(status)) = child.try_wait() {
-                    ended.push(format!("{extra:?}: {status}"));
-                    break;
-                }
-                if started.elapsed() > Duration::from_secs(20) {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    ended.push(format!("{extra:?}: no port in 20 s, killed"));
-                    break 'sets;
-                }
-                std::thread::sleep(Duration::from_millis(50));
             }
+            // no set listens on this port: another is drawn, as many times as PORT_DRAWS says
         }
-        let Some(anvil) = anvil else { panic!("anvil did not start: {}", ended.join("; ")) };
+        let Some((anvil, port)) = started else { panic!("anvil did not start: {}", ended.join("; ")) };
         let dir = std::env::temp_dir().join(format!("agent-signer-it-{test}-{}-{port}", std::process::id()));
         let pruned = more.contains(&"--prune-history");
         let chain = Chain { anvil, url: format!("http://127.0.0.1:{port}"), dir, code, test: test.to_string(), pruned };
@@ -763,6 +782,58 @@ fn a_late_refusal_of_odyssey_moves_on_to_the_next_set() {
     let chain = Chain::start_from(stand_in, "late-odyssey", &[]).expect("the stand-in runs");
     assert_eq!(chain.rpc("eth_chainId", json!([])), "0x7a69");
     assert_eq!(chain.counter(), U256::ZERO, "the fixture is installed");
+}
+
+/// #685: the harness drew a port, looked that nothing answered on it and started anvil on it;
+/// a listener given the port in between (a stand-in server of a test beside this one binds
+/// what the kernel gives) left anvil no port, and the test failed with that (`cli-and-erc7562`,
+/// 2026-12-27). Here the stand-in waits, before it becomes an anvil, until this test holds the
+/// port it was started on: the anvil finds the address in use, under each set of arguments,
+/// and the harness starts the chain on another port. Two things are not taken for a started
+/// anvil: output (the stand-in prints a line of its own first), and a port that answers (this
+/// test's listener answers on it while the stand-in is still running).
+#[cfg(unix)]
+#[test]
+fn a_port_another_listener_took_is_left_to_it_and_the_chain_starts_on_another() {
+    if Command::new("anvil").arg("--version").output().is_err() {
+        eprintln!("skipping: anvil (Foundry) is not on PATH");
+        return;
+    }
+    // where the stand-in, a child of this process, names its port and learns that it is taken
+    let dir = std::env::temp_dir().join(format!("agent-signer-it-port-taken-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let taker = std::thread::spawn({
+        let dir = dir.clone();
+        move || {
+            let started = Instant::now();
+            while started.elapsed() < Duration::from_secs(30) {
+                if let Some(port) = std::fs::read_to_string(dir.join("port")).ok().and_then(|p| p.trim().parse::<u16>().ok()) {
+                    // it accepts and closes, as a test's stand-in server does, for the rest of the
+                    // run. (Where the bind fails, a listener of another test has the port: the
+                    // case itself, and the stand-in goes on the same.)
+                    if let Ok(held) = TcpListener::bind(("127.0.0.1", port)) {
+                        std::thread::spawn(move || {
+                            for s in held.incoming() {
+                                drop(s);
+                            }
+                        });
+                    }
+                    std::fs::write(dir.join("taken"), "").unwrap();
+                    return Some(port);
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            None
+        }
+    });
+    let stand_in = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/anvil-port-taken.sh");
+    let chain = Chain::start_from(stand_in, "port-taken", &[]).expect("the stand-in runs");
+    let taken = taker.join().unwrap().expect("the stand-in named its port");
+    assert_ne!(chain.url, format!("http://127.0.0.1:{taken}"), "the chain is on the port another listener holds");
+    assert_eq!(chain.rpc("eth_chainId", json!([])), "0x7a69");
+    assert_eq!(chain.counter(), U256::ZERO, "the fixture is installed");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// After a revoke there is nothing to rotate: the CLI says so before the owner signs and names
