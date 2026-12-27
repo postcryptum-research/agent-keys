@@ -18214,6 +18214,12 @@ fn the_owners_signature_binds_the_account_as_the_wallet_of_an_agent_held_elsewhe
     // and the same route with the owner's key and the wrapping is the command's signature
     let by_owner = signed_by(&owner, &wrapped);
     assert_eq!(signature, Bytes::from([&[0x00u8][..], &by_owner.r, &by_owner.s].concat()), "the command signed the account's wrapping of the registry's hash");
+    // and the hash the command shows as the one the key signs is that one: the owner's key over the shown
+    // value gives the command's signature, and over the digest shown above it does not
+    let shown: B256 = said_at(&said, "signed hash:").parse().unwrap();
+    let over_shown = signed_by(&owner, &shown);
+    assert_eq!(signature, Bytes::from([&[0x00u8][..], &over_shown.r, &over_shown.s].concat()), "{said}");
+    assert_ne!(shown, digest, "{said}");
     assert_eq!(registered(&chain, &registry, 0).1, holder, "nothing above changed the wallet");
 
     // ---- the token's owner sends the call: the account is the agent's wallet

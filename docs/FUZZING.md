@@ -1883,7 +1883,8 @@ key sign ([`ERC8004.md`](ERC8004.md)). These rules hold them
 - A binding's hash is the registry's: its domain, its type, the chain, the
   registry, the agent, the account, the token's owner and the deadline. It
   is built from what is shown and signed by the owner's key over the
-  account's own wrapping.
+  account's own wrapping, and the wrapped hash, which is what the key
+  signs, is shown beside it.
 - Nothing is signed for a deadline the registry would not take, for a
   registry that names another domain in any of its four parts, for an
   account that is not deployed, or with an owner key on a phone; and no
@@ -1904,7 +1905,7 @@ behind its proxy, the agent's own signature of the binding under its
 permission, the owner's signature of the bare hash, and the same signature
 for another agent, wallet and deadline, from another sender, on another
 chain id and after its deadline. Each rule was broken once, alone, on
-2026-12-27 (UTC), and a test failed each time, 68 breaks [V]:
+2026-12-27 (UTC), and a test failed each time, 69 breaks [V]:
 
 | Break | Caught by |
 |---|---|
@@ -1976,6 +1977,7 @@ chain id and after its deadline. Each rule was broken once, alone, on
 | a token the account holds is said to be another's to send for | local chain |
 | a URI given twice is taken | local chain |
 | an agent's id without its registry is taken in a file | local chain |
+| the hash shown as the one the owner's key signs is the binding's digest | local chain |
 
 ```sh
 cd signer

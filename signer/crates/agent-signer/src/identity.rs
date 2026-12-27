@@ -350,9 +350,11 @@ pub async fn wallet(s: &Session, given: Option<Address>, agent_id: u64, deadline
     println!("  agent owner:  {owner}{}", if owner == s.account { " (this account)" } else { "" });
     println!("  deadline:     {until} ({}), {} s after the chain's time", crate::review::utc(until), until.saturating_sub(now));
     println!("  digest:       {digest}");
-
-    // Kernel verifies an ERC-1271 signature over its own wrapping of the hash
+    // Kernel verifies an ERC-1271 signature over its own wrapping of the hash: the key signs that, and a
+    // device that shows what it signs shows that
     let wrapped = owner_core::kernel::kernel_wrapped_hash(s.account, chain_id, digest);
+    println!("  signed hash:  {wrapped} (the digest in this account's own domain)");
+
     let signed = open_signer(&s.cfg.owner, Role::Owner)?.sign_digest(&wrapped.0)?;
     // `0x00`: the account's root validator, then its own bytes
     let signature: Bytes = [&[0x00u8][..], &signed.r, &signed.s].concat().into();
