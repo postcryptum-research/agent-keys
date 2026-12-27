@@ -24,6 +24,7 @@ use serde_json::{json, Value};
 use crate::abi::{IErc1271, IIdentityRegistry, IReputationFeedback, IReputationRegistry};
 use crate::agent::{open_signer, KeySpec, Role};
 use crate::chain::Session;
+use crate::kernel::PermissionId;
 use crate::payments::State;
 
 /// The identity registry on the test networks where it was compared with the
@@ -242,6 +243,78 @@ pub fn data_uri(file: &[u8]) -> Result<String> {
 /// its padding: the one form in which a call here carries a file.
 fn carried(file: &[u8]) -> String {
     format!("data:application/json;base64,{}", base64::engine::general_purpose::STANDARD.encode(file))
+}
+
+/// The file an agent's URI stands for, and whether the URI carries it. A
+/// `data:` URI in the form [`data_uri`] writes carries the file, and a file
+/// given beside it has to be the same bytes. For any other URI the file is
+/// the one given: nothing is fetched here, and the chain holds no hash of
+/// it.
+pub(crate) fn file_of(uri: &str, given: Option<&[u8]>) -> Result<(Vec<u8>, bool)> {
+    if uri.is_empty() {
+        bail!("the agent has no URI: nothing in the registry names a registration file, so none names a mandate");
+    }
+    if let Some(carried) = uri.strip_prefix("data:application/json;base64,") {
+        let file = base64::engine::general_purpose::STANDARD.decode(carried).context("the agent's URI is a `data:` URI whose base64 does not decode")?;
+        if given.is_some_and(|given| given != file) {
+            bail!("the file given with --registration is not the file the agent's URI carries: the URI's own file is read without it");
+        }
+        return Ok((file, true));
+    }
+    // a scheme is the same in any case: a URI that carries its file in a form not read here is no
+    // reason to take another file in its place
+    if uri.trim_start().get(..5).is_some_and(|scheme| scheme.eq_ignore_ascii_case("data:")) {
+        bail!(
+            "the agent's URI is a `data:` URI in another form than `data:application/json;base64,`: this build does not read it, \
+             and takes no file in place of one the chain itself carries"
+        );
+    }
+    match given {
+        Some(file) => Ok((file.to_vec(), false)),
+        None => bail!("the agent's URI is {uri}: this command fetches nothing. Fetch the file and give it with --registration <file>"),
+    }
+}
+
+/// The mandate a registration file names: the chain and the account of the
+/// entry's `endpoint`, the permission's id and the policy.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct MandateEntry {
+    pub chain_id: u64,
+    pub account: Address,
+    pub permission: PermissionId,
+    pub policy: Address,
+}
+
+/// The one `agent-keys-mandate` entry of a registration file's `services`,
+/// as [`registration_file`] writes it. An error where the file has none, has
+/// more than one, or the entry is not in that form: a file that names two
+/// mandates names none a reader could take.
+pub(crate) fn mandate_entry(file: &[u8]) -> Result<MandateEntry> {
+    let parsed: Value = serde_json::from_slice(file).context("the registration file is not JSON")?;
+    let services = parsed.get("services").and_then(Value::as_array).context("the registration file has no `services`")?;
+    let named: Vec<&Value> = services.iter().filter(|service| service.get("name").and_then(Value::as_str) == Some(MANDATE_SERVICE)).collect();
+    let [entry] = named[..] else {
+        bail!(
+            "the registration file has {} entries `{MANDATE_SERVICE}` among its services, and a mandate is read from exactly one",
+            named.len()
+        );
+    };
+    let field = |key: &str| entry.get(key).and_then(Value::as_str).with_context(|| format!("the entry `{MANDATE_SERVICE}` has no `{key}`"));
+    let endpoint = field("endpoint")?;
+    let wrong = || format!("the entry's endpoint {endpoint:?} is not `eip155:<chain id>:<account>`");
+    let (chain, account) = endpoint.strip_prefix("eip155:").and_then(|rest| rest.split_once(':')).with_context(wrong)?;
+    // a chain's id as a decimal number and nothing else: no sign, no space
+    if chain.is_empty() || !chain.bytes().all(|b| b.is_ascii_digit()) {
+        bail!(wrong());
+    }
+    let id = field("permissionId")?;
+    let raw = id.strip_prefix("0x").and_then(|digits| hex::decode(digits).ok()).and_then(|bytes| <[u8; 4]>::try_from(bytes).ok());
+    Ok(MandateEntry {
+        chain_id: chain.parse().with_context(wrong)?,
+        account: account.parse().with_context(wrong)?,
+        permission: PermissionId::from(raw.with_context(|| format!("the entry's permissionId {id:?} is not four bytes as 0x and eight hex digits"))?),
+        policy: field("policy")?.parse().context("the entry's policy is not an address")?,
+    })
 }
 
 /// `{agentId, agentRegistry}` as a registration file's `registrations` holds it.
@@ -849,6 +922,123 @@ mod tests {
         for (name, description) in [("", "d"), ("  ", "d"), ("n", ""), ("n", " \n")] {
             let empty = FileArgs { name: name.into(), description: description.into(), ..args() };
             assert!(registration_file(1, ACCOUNT, "0x74657331", policy, false, &empty).unwrap_err().to_string().contains("is empty"));
+        }
+    }
+
+    /// The reader's side (#695): the file an agent's URI stands for is the
+    /// one it carries, and a file is taken from the caller only for a URI
+    /// that carries none.
+    #[test]
+    fn the_file_of_an_agents_uri_is_the_one_it_carries_or_the_one_given() {
+        let file = serde_json::to_vec(&registration_file(84532, ACCOUNT, "0x70617931", REGISTRY, true, &args()).unwrap()).unwrap();
+        let uri = data_uri(&file).unwrap();
+        assert_eq!(file_of(&uri, None).unwrap(), (file.clone(), true));
+        assert_eq!(file_of(&uri, Some(&file)).unwrap(), (file.clone(), true));
+        // a file given beside a URI that carries one has to be that one, to the byte
+        let mut other = file.clone();
+        other.push(b'\n');
+        for given in [&other[..], b"{}", b""] {
+            assert!(file_of(&uri, Some(given)).unwrap_err().to_string().contains("is not the file the agent's URI carries"));
+        }
+        // a URI that carries none: the file given, said to be given, and nothing without one
+        for elsewhere in ["https://agent.example/a.json", "ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi", "ar://x"] {
+            assert_eq!(file_of(elsewhere, Some(&file)).unwrap(), (file.clone(), false));
+            let why = file_of(elsewhere, None).unwrap_err().to_string();
+            assert!(why.contains(elsewhere) && why.contains("this command fetches nothing"), "{why}");
+        }
+        // no URI at all: no file is taken for it
+        assert!(file_of("", Some(&file)).unwrap_err().to_string().contains("has no URI"));
+        // a `data:` URI in a form not read here carries its file all the same: no other is taken in its place
+        for form in ["data:application/json,{}", "data:text/plain;base64,e30=", "data:application/json;base64", "DATA:application/json;base64,e30=", " data:,x", "data:"] {
+            let why = file_of(form, Some(&file)).unwrap_err().to_string();
+            assert!(why.contains("in another form"), "{form}: {why}");
+        }
+        // and base64 that does not decode is an error, not an empty file
+        for broken in ["data:application/json;base64,e30", "data:application/json;base64,e30=\n", "data:application/json;base64,e-0="] {
+            let why = file_of(broken, Some(&file)).unwrap_err().to_string();
+            assert!(why.contains("does not decode"), "{broken}: {why}");
+        }
+        assert_eq!(file_of("data:application/json;base64,e30=", None).unwrap(), (b"{}".to_vec(), true));
+        assert_eq!(file_of("data:application/json;base64,", None).unwrap(), (Vec::new(), true));
+    }
+
+    /// The entry [`registration_file`] writes is the entry read, and a file
+    /// with none, with two, or with an entry in another form names no
+    /// mandate a reader could take.
+    #[test]
+    fn the_mandate_entry_of_a_registration_file_is_read_back_or_refused() {
+        let policy = address!("00000000000000000000000000000000000000c4");
+        let mcp = r#"{"name":"MCP","endpoint":"https://mcp.example/"}"#.to_string();
+        let file = registration_file(84532, ACCOUNT, "0x70617931", policy, true, &FileArgs { services: vec![mcp], ..args() }).unwrap();
+        let read = |file: &Value| mandate_entry(&serde_json::to_vec(file).unwrap());
+        assert_eq!(read(&file).unwrap(), MandateEntry { chain_id: 84532, account: ACCOUNT, permission: PermissionId::from([0x70, 0x61, 0x79, 0x31]), policy });
+        assert_eq!(file["services"][1]["name"], MANDATE_SERVICE);
+        // an account in lower case is the same account
+        let mut lower = file.clone();
+        lower["services"][1]["endpoint"] = json!(format!("eip155:84532:{}", ACCOUNT.to_string().to_lowercase()));
+        assert_eq!(read(&lower).unwrap().account, ACCOUNT);
+
+        let why = |change: &dyn Fn(&mut Value)| {
+            let mut changed = file.clone();
+            change(&mut changed);
+            read(&changed).unwrap_err().to_string()
+        };
+        // none, two, no services, services that are no list
+        assert!(why(&|f| drop(f["services"].as_array_mut().unwrap().pop())).contains("has 0 entries"));
+        assert!(why(&|f| {
+            let again = f["services"][1].clone();
+            f["services"].as_array_mut().unwrap().push(again);
+        })
+        .contains("has 2 entries"));
+        assert!(why(&|f| drop(f.as_object_mut().unwrap().remove("services"))).contains("has no `services`"));
+        assert!(why(&|f| f["services"] = json!({"name": MANDATE_SERVICE})).contains("has no `services`"));
+        // a second entry that differs only in what it names is a second entry
+        assert!(why(&|f| {
+            let mut again = f["services"][1].clone();
+            again["permissionId"] = json!("0x00000000");
+            f["services"].as_array_mut().unwrap().insert(0, again);
+        })
+        .contains("has 2 entries"));
+        // the entry is the service of that name and of no name like it
+        for like in ["agent-keys-mandate-v2", "agent-keys-mandate ", "Agent-Keys-Mandate", "agent-keys"] {
+            let mut beside = file.clone();
+            let mut again = beside["services"][1].clone();
+            again["name"] = json!(like);
+            again["endpoint"] = json!("eip155:1:0x00000000000000000000000000000000000000B2");
+            beside["services"].as_array_mut().unwrap().insert(0, again);
+            assert_eq!(read(&beside).unwrap().account, ACCOUNT, "{like}");
+            beside["services"].as_array_mut().unwrap().truncate(2);
+            assert!(read(&beside).unwrap_err().to_string().contains("has 0 entries"), "{like}");
+        }
+        // the entry's own fields, each in a form that is not the one written
+        let a1 = "0x00000000000000000000000000000000000000A1";
+        for (key, value, said) in [
+            ("endpoint", json!("eip155:84532"), "is not `eip155:<chain id>:<account>`"),
+            ("endpoint", json!(format!("eip155:+84532:{a1}")), "is not `eip155:<chain id>:<account>`"),
+            ("endpoint", json!(format!("eip155: 84532:{a1}")), "is not `eip155:<chain id>:<account>`"),
+            ("endpoint", json!(format!("eip155::{a1}")), "is not `eip155:<chain id>:<account>`"),
+            ("endpoint", json!(format!("eip155:0x14a34:{a1}")), "is not `eip155:<chain id>:<account>`"),
+            ("endpoint", json!(format!("eip155:18446744073709551616:{a1}")), "is not `eip155:<chain id>:<account>`"),
+            ("endpoint", json!(format!("solana:84532:{a1}")), "is not `eip155:<chain id>:<account>`"),
+            ("endpoint", json!(format!("eip155:84532:{a1}:1")), "is not `eip155:<chain id>:<account>`"),
+            ("endpoint", json!("eip155:84532:0x1234"), "is not `eip155:<chain id>:<account>`"),
+            ("endpoint", json!(a1), "is not `eip155:<chain id>:<account>`"),
+            ("endpoint", json!(7), "has no `endpoint`"),
+            ("permissionId", json!("70617931"), "is not four bytes"),
+            ("permissionId", json!("0x706179"), "is not four bytes"),
+            ("permissionId", json!("0x7061793100"), "is not four bytes"),
+            ("permissionId", json!("0xzz617931"), "is not four bytes"),
+            ("permissionId", json!(""), "is not four bytes"),
+            ("permissionId", json!(1885436209u32), "has no `permissionId`"),
+            ("policy", json!("0x12"), "policy is not an address"),
+            ("policy", Value::Null, "has no `policy`"),
+        ] {
+            let got = why(&|f| f["services"][1][key] = value.clone());
+            assert!(got.contains(said), "{key} = {value}: {got}");
+        }
+        for not_a_file in [&b"not json"[..], b"", b"[]", b"7"] {
+            let got = mandate_entry(not_a_file).unwrap_err().to_string();
+            assert!(got.contains("is not JSON") || got.contains("has no `services`"), "{got}");
         }
     }
 
