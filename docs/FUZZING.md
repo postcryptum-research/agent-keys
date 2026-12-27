@@ -1485,6 +1485,46 @@ time [V]:
 | the phone refuses an approval without a list as a transfer | `owner-core/src/review.rs` | `a_token_nothing_reaches_reads_as_paid_to_nobody` |
 | the phone does not say "paid to nobody" | `owner-core/src/review.rs` | `a_token_nothing_reaches_reads_as_paid_to_nobody` |
 
+Several sellers in one rotation, and a price asked without paying (#668):
+`--add-payee` given more than once and `--add-payees <file>` are held by
+two unit tests of `agent.rs` and by the local-chain test
+`x402_quote_asks_a_price_and_pays_nothing_and_one_rotation_adds_several_sellers`,
+which also holds `x402 quote`: every line of its answer for a seller of
+nine options, that the seller got one request without a payment, that no
+transaction was sent and no key opened, and then the three sellers quoted
+payable and paid after the one rotation, a fourth refused by the policy.
+Each rule was broken once, alone, on 2026-12-27 (UTC), and a test failed
+each time [V]:
+
+| The rule, broken | Where | Caught by |
+|---|---|---|
+| a token and address named twice told as listed already | `agent.rs` | `several_payees_are_added_as_one_is_and_one_refusal_refuses_all`, the local-chain test |
+| one entry at fault skipped and the rest added | `agent.rs` | `several_payees_are_added_as_one_is_and_one_refusal_refuses_all`, the local-chain test |
+| the zero address added | `agent.rs` | `several_payees_are_added_as_one_is_and_one_refusal_refuses_all`, the local-chain test |
+| the entries added in another order than given | `agent.rs` | `several_payees_are_added_as_one_is_and_one_refusal_refuses_all`, the local-chain test |
+| an empty file rotates | `agent.rs` | `a_payees_file_is_a_list_of_a_token_a_payee_and_a_name_that_may_be_left_out`, the local-chain test |
+| an entry written as a bare list read by position | `agent.rs` | `a_payees_file_is_a_list_of_a_token_a_payee_and_a_name_that_may_be_left_out`, the local-chain test |
+| a field the command does not know passed over | `agent.rs` | `a_payees_file_is_a_list_of_a_token_a_payee_and_a_name_that_may_be_left_out`, the local-chain test |
+| the file's entries dropped | `main.rs` | the local-chain test |
+| only the first `--add-payee` taken | `main.rs` | the local-chain test |
+| the config written at a dry run | `main.rs` | the local-chain test |
+| no config written after the rotation | `main.rs` | the local-chain test |
+| a name of the file printed as it came | `main.rs` | the local-chain test |
+| what is added not said before signing | `main.rs` | the local-chain test |
+| the quote names the first option it can pay, not the cheapest | `x402.rs` | the local-chain test |
+| an option whose signed offer ended quoted payable | `x402.rs` | the local-chain test |
+| `--max-amount` not applied | `x402.rs` | the local-chain test |
+| the payee list not looked at | `x402.rs` | the local-chain test |
+| the cap per operation not looked at | `x402.rs` | the local-chain test |
+| a signed offer not shown under its option | `x402.rs` | the local-chain test |
+| an offer beside an answer that is no `402` not said | `x402.rs` | `a_quote_says_each_option_and_what_would_be_paid`, the local-chain test |
+| a redirect not said | `x402.rs` | `a_quote_says_each_option_and_what_would_be_paid`, the local-chain test |
+| a reason left out of the `--json` object | `x402.rs` | `a_quote_says_each_option_and_what_would_be_paid`, the local-chain test |
+| an option not payable said payable in the object | `x402.rs` | `a_quote_says_each_option_and_what_would_be_paid`, the local-chain test |
+| the seller's time to settle left out | `x402.rs` | `a_quote_says_each_option_and_what_would_be_paid`, the local-chain test |
+| a seller's transfer method printed as it came | `x402.rs` | `a_sellers_words_in_a_reason_are_quoted_and_escaped`, the local-chain test |
+| a seller's amount printed as its JSON alone | `x402.rs` | `a_sellers_words_in_a_reason_are_quoted_and_escaped` |
+
 An id's open list in `permission review` (#605) is held by
 `a_review_closes_an_ids_open_payee_list`: two ids installed open by the
 same root operation of the test, one transferred to an address and one

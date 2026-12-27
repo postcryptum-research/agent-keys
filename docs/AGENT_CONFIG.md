@@ -375,10 +375,64 @@ x402:           passed over option 0: the seller 0x00000000000000000000000000000
 ```
 
 With no option left, the command and the tool refuse with the same words,
-and nothing is registered or signed. The owner's step:
+and nothing is registered or signed.
+
+**What a URL asks, before paying it.** An agent that buys from several
+sellers would otherwise learn a price, and whom it pays, only by trying to
+pay. `x402 quote` sends the first request alone and says of each option
+the seller lists whether this mandate could pay it
+([#668](https://github.com/postcryptum-research/agent-keys/issues/668)):
 
 ```sh
-agent-signer permission rotate --agent my-agent.json --old-id 0x78347031 --add-payee <token> <seller> [--dry-run]
+agent-signer x402 quote --agent my-agent.json <url> [--method <M>] [--data <json> | --data-file <file>] [--max-amount <units>] [--json]
+```
+
+```
+quote:          GET https://seller.example/report answered 402: 2 payment option(s)
+option 0:       payable: 10000 of 0x036CbD53842c5426634e7929541eC2318f3dCF7e to 0xDf52800CfeBc64951816F958c4E12fD68E4dCC22, to settle within 60 s
+option 1:       not payable: the seller 0x000000000000000000000000000000000000b0B0 is not on the mandate's payee list for 0x036CbD53842c5426634e7929541eC2318f3dCF7e; the owner adds it with `agent-signer permission rotate --agent my-agent.json --old-id 0x78347031 --add-payee 0x036CbD53842c5426634e7929541eC2318f3dCF7e 0x000000000000000000000000000000000000b0B0`
+quote:          `x402 fetch` would pay option 0, the cheapest this account can pay within the limits given
+quote:          nothing was registered, signed or paid. The budget is judged when a payment is registered: `permission spent` shows what is left
+```
+
+- **It judges as `x402 fetch` does**, by the same code: the scheme and
+  the network, the token and its signing domain, the payee list and
+  `maxPerOp` of this config, `--max-amount`, and the end of the option's
+  own signed offer, which is named under the option with its signer. The
+  last line but one names the option `x402 fetch` would pay with the same
+  arguments, or says that there is none.
+- **It does not look at the budget**, the total or the account's balance:
+  those are judged on chain when a payment is registered, and `permission
+  spent` shows what is left of them.
+- **It goes by the config, as `x402 fetch` does, and not by the chain.** A
+  payee written into the config by hand and not rotated to is quoted
+  payable, and its registration is refused by the policy; `permission show
+  --check` says where a config and the chain differ.
+- **The seller gets the one request**, without a payment. From the chain
+  the command reads what `x402 fetch` reads before it pays (each x402
+  token's signing domain); it sends no operation and signs nothing, and
+  the agent key is not opened (a config whose key cannot be opened is
+  quoted the same).
+- **An answer that is not a `402`** is one line, `no price is asked`, and
+  says so where an offer came beside it. A redirect of the request is
+  followed, as `x402 fetch` follows it for its first request, and the URL
+  that answered is named.
+- **The command exits with 0 whenever the answer was read**, payable or
+  not. For a program, `--json` prints one object: `status`, `answered`,
+  `options` (each with `listed`, the seller's entry as it came, `payable`,
+  and its `terms` or `why`) and `wouldPay`, the index or `null`.
+- **A seller's words are its own.** A reason that repeats them (a
+  transfer method, an amount) has them in quotes with line breaks and
+  escape sequences escaped, in the quote and in `x402 fetch` alike, so a
+  seller writes no line of its own into either `[V
+  a_sellers_words_in_a_reason_are_quoted_and_escaped]`.
+
+`[V x402_quote_asks_a_price_and_pays_nothing_and_one_rotation_adds_several_sellers]`
+
+**The owner's step**, for one seller or for several in one rotation:
+
+```sh
+agent-signer permission rotate --agent my-agent.json --old-id 0x78347031 --add-payee <token> <seller> [--add-payee <token> <seller> ...] [--add-payees <file>] [--dry-run]
 ```
 
 It adds the address to the token's list in the config, rotates the
@@ -387,9 +441,30 @@ does, and writes the widened config over the file once the rotation is
 included; `--dry-run` prints the batch and writes nothing. The phone
 reviews the rotation like any mandate, the new payee among the listed
 ones. Refused for a token the mandate does not limit, for an address on
-the list already, and for a token paid to nobody, where a payee would need
-a transfer or x402 beside it: new terms, written in the config `[V
-x402_pays_the_option_chosen_with_the_request_asked]`.
+the list already, for the zero address, and for a token paid to nobody,
+where a payee would need a transfer or x402 beside it: new terms, written
+in the config `[V x402_pays_the_option_chosen_with_the_request_asked]`.
+
+`--add-payee` may be given several times, and `--add-payees` takes a file
+of them, so that ten sellers are one rotation and one approval of the
+owner's rather than ten (#668). The file is a JSON list:
+
+```json
+[
+  { "token": "0x036CbD53842c5426634e7929541eC2318f3dCF7e", "payee": "0x000000000000000000000000000000000000b0B0", "name": "weather reports" },
+  { "token": "0x036CbD53842c5426634e7929541eC2318f3dCF7e", "payee": "0x000000000000000000000000000000000000c0c0" }
+]
+```
+
+Before anything is signed the command prints a line `adds:` for each
+address, the flags' first and then the file's, which is the order they
+take in the lists. A `name` is the file's word for the seller: it is
+printed beside the address, in quotes, and checked against nothing, so
+what the owner approves is the address. One entry at fault refuses the
+whole list, before anything is sent or written: each refusal above, a
+token and an address named twice among the entries, a file that is not
+such a list or is an empty one, and an entry with a field the command
+does not know or written as a bare list `[V x402_quote_asks_a_price_and_pays_nothing_and_one_rotation_adds_several_sellers]`.
 
 **A mandate installed open**, before #514 or by any other means, is named
 by `permission show`, from the chain and, with `--installed`, from the
@@ -683,8 +758,10 @@ notice:
   itself, without shortening the mandate ([below](#a-total-over-the-mandates-life)).
 - **Every token names who may be paid.** With a list, a run of small
   transfers can only go to addresses you named; a token only a venue
-  charges is `"none"`. An agent that meets a new x402 seller asks for it,
-  and the owner adds it with `permission rotate --add-payee`
+  charges is `"none"`. An agent that meets a new x402 seller asks for it
+  (`x402 quote` prints the price and the owner's command without paying),
+  and the owner adds it, or several at once, with `permission rotate
+  --add-payee`
   ([who a token may be paid to](#who-a-token-may-be-paid-to)).
 - **Be told.** `permission spent --alert-at <percent>` exits with 2 when a
   budget's share of the current window, or a total's share of the
@@ -943,6 +1020,7 @@ asks nothing.
 | `op batch` | same | several calls as one operation, each judged by the mandate, executed together or not at all. `--allow <token>:<spender>:<amount>` wraps them in an allowance that is taken back in the same operation, which is how the agent uses a protocol that pulls tokens ([`DAPPS.md`](DAPPS.md)) | agent key |
 | `op send --root` | `owner`, `account` | executes the call on the root path — no mandate applies | owner key |
 | `x402 fetch`, `x402 reclaim` | same, + `policy.tokens` (which are `x402`, their `maxPerOp` and their payee lists) | registers / reclaims an x402 payment — within the mandate. `x402 fetch` sends a GET, or `--method` (GET, POST, PUT, PATCH or DELETE; POST when a body is given) with a JSON body from `--data` or `--data-file`, and on 402 sends the same request again with the payment, to the URL that answered 402 and following no redirect. It pays the cheapest of the server's options the account can pay within the token's `maxPerOp` and `--max-amount`, or the one `--option <index>` names (counted from 0 in the server's list) or nothing; each option passed over is said with its index and its reason (another scheme, network or signing domain, a token the mandate does not pay x402 in, a payee off the token's payee list, no amount, a price above the token's `maxPerOp` as this config gives it or above `--max-amount`); a seller off the list is named with the owner's command that adds it, `permission rotate --add-payee` ([who a token may be paid to](#who-a-token-may-be-paid-to)). The authorization lives as long as the option's `maxTimeoutSeconds`, within a minute and an hour ([`ERC1271.md`](ERC1271.md#x402--registered-authorizations-implemented-since-agentpolicy-v6)). Each request of `x402 fetch` ends after `--timeout` seconds (120 by default) | agent key |
+| `x402 quote` (`--method`, `--data` or `--data-file`, `--max-amount <units>`, `--json`) | `permissionId`, `account` (or derivation fields), `policy.tokens` (which are `x402`, their `maxPerOp` and their payee lists) | nothing: sends the first request of `x402 fetch` and no other, and says of each option the seller lists whether this mandate could pay it and why not, judged as `x402 fetch` judges before it registers anything; the budget is not looked at ([who a token may be paid to](#who-a-token-may-be-paid-to)) | none |
 | `x402 payments` (`--from-block <N>`, `--json` or `--csv`, `--record <file>`) | `permissionId`, `account` (or derivation fields) | nothing: lists the account's x402 registrations at the installed policy from the chain, whichever of its permissions made each, with what became of it (`settled`, `cancelled`, `reclaimed`, `booked`, `expired`, `not booked`), the transaction of that state, the sums by token and state and the blocks looked at; with `--record`, each joined with its line of the file `x402 fetch --record` wrote ([`ERC1271.md`](ERC1271.md#x402--registered-authorizations-implemented-since-agentpolicy-v6)) | — |
 | `order sell` | same, + `policy.venues` | registers an order under the mandate and prints it signed, in the form the venue takes (it is sent nowhere: an order is live once an order book or a taker has it). CoW Swap: the body of `POST /api/v1/orders`. 1inch: the order's hash, the signature and its eight fields as 1inch's order book takes them, and the same eight words encoded (`order`) for a taker that fills at the router itself; each 1inch order gets a nonce of its own from the system's random source. The order is charged to the budget at once, filled or not, until the period turns. A venue of kind `seaport` takes no order from this verb: the CLI builds no bid | agent key |
 | `order swap` | same, + a venue of kind `uniswap` | swaps at the venue's router in one operation of two calls: the swap's registration with the policy, and the router call the venue's decoder builds (`--sell`, `--buy`, `--sell-amount`, `--buy-amount` the least to receive, `--fee` the pool's fee tier, 3000 by default). What is bought comes to the account; the router reverts if the pool pays less than `--buy-amount`. Prints the transaction, the amount sold and the amount bought. The calls are run before anything is sent, so a swap the pool would not honour now costs nothing; a swap that is included and then reverts was charged to the budget all the same, until the period turns | agent key |
@@ -956,7 +1034,7 @@ asks nothing.
 | `account status`, `owner status`, `permission show`, `account init-data` | everything | nothing (`init-data` prints the account's `initialize` calldata and initCode, for debugging, and the allowances its mandate comes with that the creation does not give) | — |
 | `permission review` (`--out <file>`, `--close-payees`, `--from-block <n>`) | everything | nothing: reads the agent's operations under the permission since its last install, each from its transaction's call of the EntryPoint, `handleOps` or `handleAggregatedOps` (the calls inside a Safe transaction as the mandate's pinned judge reads them), and marks each allow entry, token, payee and venue `used`, with how often and when last, or `UNUSED`, a token or an ERC-6909 id without a payee list `OPEN` with who it went to, and one without a list that nothing of the agent's pays `none`. `--out` writes the config without what was unused, to a new file only (mode 0600), and only from a config that is the mandate on chain; `--close-payees` also closes an open payee list to the addresses paid, or to `"none"` where nobody was, and a config with an open list is refused without it (#514); an id's open list too, to the addresses it went to or to `"none"` where no transfer of its contract stays on the allow-list (#605, [a mandate installed open](#who-a-token-may-be-paid-to)). Caps, budgets, totals and the window are kept, and limits per ERC-6909 id are not counted and kept ([choosing the window](#choosing-the-window-and-the-budget)); the bound of a budget with a total is the smaller of the two ([a total](#a-total-over-the-mandates-life)). An operation it cannot read is named by its transaction (`not read:`), and `--out` then writes no proposal | — |
 | `permission spent` (`--alert-at <percent>`) | everything | nothing: each budget's share spent in the current window (the native budget and each token's), and each total's share over the mandate's life, by the latest block's time, in whole per cent and `<1%` for a share above none and below one; with `--alert-at`, exits with 2 when a share, a total's among them, is at or over that percentage, for a scheduler that tells the owner. Every count is the policy's own; under a period the agent's operations of the current window, read from their transactions' calls of the EntryPoint (`handleOps` or `handleAggregatedOps`), say which tokens were charged in it, and where one cannot be read a token's count is written `spent up to` and the operation named, never taken for no charge; a count the permission started from at a rotation is shown in the window it is of ([choosing the window](#choosing-the-window-and-the-budget)). Under a period it finds the block where the current window began by the blocks' times: a node that has dropped its old blocks (EIP-4444, error 4444) is fine as long as it reaches back to that block, and one that does not is refused with the reason `[V spent_is_read_from_a_node_that_dropped_old_blocks]` | — |
-| `permission rotate` / `add` | `agent`, `permissionId`, `policy`, `account`, `deployments` | installs this file's permission, refused where a token's `payees` say `"anyone"` or nothing ([who a token may be paid to](#who-a-token-may-be-paid-to)) (rotate: and removes `--old-id`, starts the new permission from what the old one spent where both policies take that (#287; `--no-carry` starts from zero), says of each total which count it starts from (#470), names the old permission's guardian, if any, for the new one, and pauses there, as the owner's pause, each module the old mandate had paused and the new one pins; refused where the new permission's policy has no guardian, until the old guardian is removed and the pauses lifted; `--add-payee <token> <address>` rotates to the config with that address added to the token's payee list and writes it over the file once included, #514; the old permission's venues and paymasters, whose allowances it takes back, are read from the transaction that installed it, and where the RPC does not show that the rotation is refused: `--from-block <block>` finds the install in the policy's logs, `--leave-unread-allowances` goes on with the venues and the paymasters the configs at hand and the deployments file name, AK8-07 and #579, [the gas](#the-gas-a-ceiling-on-its-price)). A config that allows a Safe transaction or a batch pins the `safeShapes` judge only where the policy takes judges; where it does and the deployments file names none, only the commands that would install the mandate are refused | owner key |
+| `permission rotate` / `add` | `agent`, `permissionId`, `policy`, `account`, `deployments` | installs this file's permission, refused where a token's `payees` say `"anyone"` or nothing ([who a token may be paid to](#who-a-token-may-be-paid-to)) (rotate: and removes `--old-id`, starts the new permission from what the old one spent where both policies take that (#287; `--no-carry` starts from zero), says of each total which count it starts from (#470), names the old permission's guardian, if any, for the new one, and pauses there, as the owner's pause, each module the old mandate had paused and the new one pins; refused where the new permission's policy has no guardian, until the old guardian is removed and the pauses lifted; `--add-payee <token> <address>`, given once or several times, and `--add-payees <file>` rotate to the config with those addresses added to their tokens' payee lists and write it over the file once included, #514 and #668; the old permission's venues and paymasters, whose allowances it takes back, are read from the transaction that installed it, and where the RPC does not show that the rotation is refused: `--from-block <block>` finds the install in the policy's logs, `--leave-unread-allowances` goes on with the venues and the paymasters the configs at hand and the deployments file name, AK8-07 and #579, [the gas](#the-gas-a-ceiling-on-its-price)). A config that allows a Safe transaction or a batch pins the `safeShapes` judge only where the policy takes judges; where it does and the deployments file names none, only the commands that would install the mandate are refused | owner key |
 | `permission revoke --id` | `account` | removes a permission and takes back the allowances it came with, its venues' and its paymasters' (`--dry-run` prints the account and the call, and sends nothing). Both are read from the transaction that installed it; where the RPC does not show that, the revoke is refused, and `--from-block <block>` or `--leave-unread-allowances` takes it on (AK8-07 and #579, [the gas](#the-gas-a-ceiling-on-its-price)) | owner key |
 | `permission guardian --guardian <address or none>` | `permissionId` (or `--id`), `account` | names the guardian of the permission's mandate, or removes it ([#251](https://github.com/postcryptum-research/agent-keys/issues/251)): the guardian may pause a shape judge or a venue of that mandate and lift the pause; it cannot widen the mandate, move funds or lift a pause the owner set. `permission rotate` carries the old permission's guardian over to the new one, in the same operation; `permission add` starts with none. The call is tried from the account first, so a policy from before the guardian (the instances before 2026-11-28) is refused before the owner signs. `permission show` names the guardian | owner key |
 | `permission pause --module <address>` (`--lift` to lift it) | `permissionId` (or `--id`), `account` | pauses one module of the mandate, a shape judge or a venue decoder: the policy refuses its calls and the rest of the mandate runs. The owner's lift clears the guardian's pause too; the guardian's lift clears only its own. A venue's pause also reaches its orders registered before it: the account vouches for none of them until the pause is lifted. An address that is none of the mandate's modules is refused before the owner signs. `permission show` lists what is paused, and who paused it: the owner, the guardian, or both ([#264](https://github.com/postcryptum-research/agent-keys/issues/264); a policy deployed before it says only that the module is paused). The guardian sends the same call from its own address: `cast send <agentPolicy> "pause(address,bytes32,address,bool)" <account> <permission id, right-padded to 32 bytes> <module> true` | owner key (the guardian from its own address) |
