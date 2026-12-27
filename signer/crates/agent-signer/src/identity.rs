@@ -14,7 +14,7 @@
 
 use alloy::network::TransactionBuilder;
 use alloy::primitives::{b256, keccak256, Address, Bytes, B256, U256};
-use alloy::providers::Provider;
+use alloy::providers::{DynProvider, Provider};
 use alloy::rpc::types::TransactionRequest;
 use alloy::sol_types::{sol_data, SolCall, SolEvent, SolType, SolValue};
 use anyhow::{bail, Context, Result};
@@ -34,7 +34,8 @@ const KNOWN_REGISTRY: (Address, [u64; 5]) =
 /// The code hash of `IdentityRegistryUpgradeable` 2.0.0, the implementation
 /// behind the registry's proxy that this build read (its verified source on
 /// Base Sepolia; `tests/fixtures/erc8004-code.json` holds the code).
-const REGISTRY_CODE: B256 = b256!("a5f9624ea85e45b3f4b8558581f03bfb3e6cefab278d7bf0500ec9bd065dc16f");
+pub(crate) const REGISTRY_CODE: B256 = b256!("a5f9624ea85e45b3f4b8558581f03bfb3e6cefab278d7bf0500ec9bd065dc16f");
+pub(crate) const REGISTRY_NAME: &str = "IdentityRegistryUpgradeable 2.0.0";
 /// The reputation registry beside it: at one address on the same networks,
 /// and its code, `ReputationRegistryUpgradeable` 2.0.0, read the same way.
 const KNOWN_REPUTATION: Address = alloy::primitives::address!("8004B663056A597Dffe9eCcC1965A193B7388713");
@@ -79,40 +80,45 @@ struct Registry {
     line: String,
 }
 
-/// The registry given, or the one this build knows on the session's chain.
-/// An error where neither is there, or the address has no code.
-async fn registry(s: &Session, given: Option<Address>) -> Result<Registry> {
-    let chain_id = s.dep.chain_id;
-    let address = match given {
-        Some(address) => address,
-        None if KNOWN_REGISTRY.1.contains(&chain_id) => KNOWN_REGISTRY.0,
+/// The registry given, or the one this build knows on the chain. An error
+/// where neither is there.
+pub(crate) fn registry_on(chain_id: u64, given: Option<Address>) -> Result<Address> {
+    match given {
+        Some(address) => Ok(address),
+        None if KNOWN_REGISTRY.1.contains(&chain_id) => Ok(KNOWN_REGISTRY.0),
         None => bail!(
             "this build knows no ERC-8004 identity registry on chain {chain_id} (it knows one on {}): name it with --registry",
             KNOWN_REGISTRY.1.iter().map(u64::to_string).collect::<Vec<_>>().join(", ")
         ),
-    };
-    let line = format!("registry:     {}", code_of(s, address, REGISTRY_CODE, "IdentityRegistryUpgradeable 2.0.0").await?);
-    Ok(Registry { address, line })
+    }
 }
 
-/// What the chain says of the code that answers at `address`: `name` where
-/// it is the code this build read, and its hash where it is not. An error
-/// where the address has no code.
-async fn code_of(s: &Session, address: Address, read: B256, name: &str) -> Result<String> {
+/// The registry a command of the session works with, and what the chain
+/// says of its code. An error where there is none, or the address has no
+/// code.
+async fn registry(s: &Session, given: Option<Address>) -> Result<Registry> {
     let chain_id = s.dep.chain_id;
-    let code = s.provider.get_code_at(address).await?;
+    let address = registry_on(chain_id, given)?;
+    let (what, _) = code_of(&s.provider, chain_id, address, REGISTRY_CODE, REGISTRY_NAME).await?;
+    Ok(Registry { address, line: format!("registry:     {address} on chain {chain_id}: {what}") })
+}
+
+/// What the chain says of the code that answers at `address`, and whether
+/// it is the code this build read: `name` where it is, and its hash where
+/// it is not. An error where the address has no code.
+pub(crate) async fn code_of(provider: &DynProvider, chain_id: u64, address: Address, read: B256, name: &str) -> Result<(String, bool)> {
+    let code = provider.get_code_at(address).await?;
     if code.is_empty() {
         bail!("no code at {address} on chain {chain_id}: there is no registry there");
     }
     // behind an ERC-1967 proxy the code that answers is the implementation's
-    let behind = Address::from_word(B256::from(s.provider.get_storage_at(address, IMPLEMENTATION_SLOT.into()).await?));
-    let (at, hash) = if behind.is_zero() { (address, keccak256(&code)) } else { (behind, keccak256(s.provider.get_code_at(behind).await?)) };
-    let what = if hash == read {
-        format!("{name}, the code this build read")
+    let behind = Address::from_word(B256::from(provider.get_storage_at(address, IMPLEMENTATION_SLOT.into()).await?));
+    let (at, hash) = if behind.is_zero() { (address, keccak256(&code)) } else { (behind, keccak256(provider.get_code_at(behind).await?)) };
+    Ok(if hash == read {
+        (format!("{name}, the code this build read"), true)
     } else {
-        format!("code this build has NOT read (code hash {hash} at {at}): what it does with a call is not known here")
-    };
-    Ok(format!("{address} on chain {chain_id}: {what}"))
+        (format!("code this build has NOT read (code hash {hash} at {at}): what it does with a call is not known here"), false)
+    })
 }
 
 /// `call` as the account would make it now: its answer, or the registry's refusal.
@@ -495,7 +501,8 @@ pub async fn feedback(s: &Session, args: &FeedbackArgs) -> Result<String> {
         None if reg.address == KNOWN_REGISTRY.0 && KNOWN_REGISTRY.1.contains(&chain_id) => KNOWN_REPUTATION,
         None => bail!("this build knows no reputation registry beside the identity registry {} on chain {chain_id}: name it with --reputation", reg.address),
     };
-    let reputation_line = format!("reputation:   {}", code_of(s, reputation, REPUTATION_CODE, "ReputationRegistryUpgradeable 2.0.0").await?);
+    let (what, _) = code_of(&s.provider, chain_id, reputation, REPUTATION_CODE, "ReputationRegistryUpgradeable 2.0.0").await?;
+    let reputation_line = format!("reputation:   {reputation} on chain {chain_id}: {what}");
     let rep = IReputationRegistry::new(reputation, s.provider.clone());
     let about = rep.getIdentityRegistry().call().await.with_context(|| format!("{reputation} does not answer `getIdentityRegistry`"))?;
     if about != reg.address {
