@@ -339,6 +339,9 @@ pub struct Session {
     /// read there has the public network's id and may be a fork of it or a
     /// local chain. Never the URL: an RPC's URL can carry a key.
     rpc_on_this_machine: Option<String>,
+    /// What a text handed on from this session must not carry: the env's
+    /// URLs and their parts that can hold a key ([`secrets_of`], #680).
+    pub(crate) secrets: Vec<String>,
     /// EIP-712 domain separators of the mandate's x402 tokens.
     pub token_domains: std::collections::HashMap<Address, B256>,
     /// What the chain says of the config's venue decoders.
@@ -726,6 +729,7 @@ impl Session {
         let http = reqwest::Client::builder().timeout(env.rpc_timeout).build().context("building the RPC's HTTP client")?;
         let rpc_url: reqwest::Url = env.rpc_url.parse().context("the RPC URL is not a URL")?;
         let rpc_on_this_machine = on_this_machine(&rpc_url);
+        let secrets = secrets_of([Some(env.rpc_url.as_str()), env.bundler_url.as_deref()]);
         // alloy's recommended fillers, with its gas filler replaced by `NodePricedGas`
         let builder = || {
             ProviderBuilder::new()
@@ -1022,6 +1026,7 @@ impl Session {
             account,
             pinned,
             rpc_on_this_machine,
+            secrets,
             token_domains,
             venues,
             install_refusal,
@@ -5054,8 +5059,53 @@ where
     }
 }
 
+/// The parts of the env's URLs that can carry a key: each whole URL, and
+/// each part of its user, password, path and query long enough to be one.
+/// The longest first, so that a URL goes before its parts.
+pub(crate) fn secrets_of<'a>(urls: impl IntoIterator<Item = Option<&'a str>>) -> Vec<String> {
+    let mut secrets = Vec::new();
+    for url in urls.into_iter().flatten() {
+        secrets.push(url.to_string());
+        let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+        let (authority, tail) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
+        let user = authority.rsplit_once('@').map_or("", |(user, _)| user);
+        let parts = user.split(':').chain(tail.split(['/', '?', '&', '=', '#', ';']));
+        secrets.extend(parts.filter(|p| p.len() >= 6).map(str::to_string));
+    }
+    secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
+    secrets.dedup();
+    secrets
+}
+
+/// `text` with each of `secrets` replaced. An HTTP client's error can carry
+/// the request's URL, and an RPC or bundler URL can carry a key: this goes
+/// between such a text and whoever it is handed on to, a model's provider
+/// through a tool's result or a bookkeeper through the payments' record.
+pub(crate) fn redact(secrets: &[String], text: &str) -> String {
+    secrets.iter().fold(text.to_string(), |out, secret| out.replace(secret.as_str(), "<redacted>"))
+}
+
 #[cfg(test)]
 mod tests {
+    /// #680: one rule for a tool's result and for the record of payments.
+    #[test]
+    fn a_nodes_url_and_its_parts_that_can_be_a_key_are_taken_out_of_a_text() {
+        let node = "https://user:passw0rd@node.example/v2/0123456789abcdef?project=QUERY42&x=1&k=sixsix&f=fives";
+        let secrets = super::secrets_of([Some(node), None, Some("http://127.0.0.1:4337/rpc/bundlerkey1")]);
+        let redact = |text: &str| super::redact(&secrets, text);
+        // the whole URL goes first, so that no part of it is left standing beside a mark
+        assert_eq!(redact(&format!("error sending request for url ({node}): timed out")), "error sending request for url (<redacted>): timed out");
+        // a part alone, as a provider's own error names it: the path's, the password, the query's, the second URL's
+        assert_eq!(redact("invalid key 0123456789abcdef"), "invalid key <redacted>");
+        assert_eq!(redact("passw0rd, QUERY42 and bundlerkey1"), "<redacted>, <redacted> and <redacted>");
+        // a part under six characters is no key, and neither is a host: an error may name where it went
+        let plain = "v2 of node.example as user, x=1, f=fives, rpc at 127.0.0.1:4337";
+        assert_eq!(redact(plain), plain);
+        assert_eq!(redact("sixsix is six characters long, fives five"), "<redacted> is six characters long, fives five");
+        // no URL, nothing to take out
+        assert_eq!(super::redact(&super::secrets_of([None, None]), node), node);
+    }
+
     #[test]
     fn an_rpc_on_this_machine_is_named_by_host_and_port_only() {
         let at = |u: &str| on_this_machine(&u.parse().unwrap());

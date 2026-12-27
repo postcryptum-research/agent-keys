@@ -4467,8 +4467,10 @@ fn x402_answers_a_payment_identifier_the_seller_announces() {
 /// An option whose own signed offer has ended is passed over before anything
 /// is registered. The record is opened first: where it cannot be, nothing is
 /// registered; and a payment whose request fails after its registration
-/// still has its line. Neither artifact moves anything: what was paid is
-/// what the options asked.
+/// still has its line, its error's text without the node's URL and
+/// without a part of it that can be a key (#680), from the command and from
+/// the MCP tool. Neither artifact moves anything: what was paid is what the
+/// options asked.
 #[test]
 fn x402_reads_the_sellers_signed_offer_and_receipt_and_keeps_a_record() {
     let chain = chain_or_skip!("x402-offer-receipt");
@@ -4786,6 +4788,40 @@ fn x402_reads_the_sellers_signed_offer_and_receipt_and_keeps_a_record() {
     assert_eq!(kept(&record).len(), paid_so_far + 2);
     assert!(spent(to_payee + booked));
 
+    // ---- #680: the error's text is kept without the node's URL and without a part of it that can be a key.
+    // A node whose URL carries one in its path and one in its query, and that hangs up on the account's
+    // signature check (isValidSignature, 0x1626ba7e), which comes after the registration: the HTTP
+    // client's error names the URL it asked
+    let (in_path, in_query) = ("pathpart0123456789abcdef", "QUERYPART42");
+    let upstream = chain.url.clone();
+    let hanging_node = http_stub(move |body| {
+        let request: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+        let call = &request["params"][0];
+        let data = call["input"].as_str().or(call["data"].as_str()).unwrap_or_default();
+        if request["method"] == "eth_call" && data.starts_with("0x1626ba7e") {
+            // nothing written: the connection closes with no answer
+            return Some(String::new());
+        }
+        let answer = http_post(&upstream, body);
+        Some(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}", answer.len()))
+    });
+    let keyed_node = format!("{hanging_node}/v2/{in_path}?project={in_query}");
+    let listed = cheap.clone();
+    let (url, _) = x402_seller(chain.url.clone(), usdc.clone(), Arc::new(AtomicBool::new(true)), true, move |_| vec![listed.clone()]);
+    let out = chain.output_through(&keyed_node, &["x402", "fetch", "--agent", &cfg, "--record", record_arg, &url]);
+    booked += 10_000;
+    // the owner's terminal has the error as it came: the line below was made from a text that named the URL
+    let on_terminal = String::from_utf8_lossy(&out.stderr).to_string();
+    assert!(!out.status.success() && on_terminal.contains(&keyed_node) && on_terminal.contains("the payment is registered in tx"), "{on_terminal}");
+    let line = kept(&record).pop().unwrap();
+    let error = line["error"].as_str().unwrap_or_else(|| panic!("no error in {line}"));
+    assert!(error.contains("(<redacted>)"), "{line}");
+    assert!(error.contains(&format!("the payment is registered in tx {}", line["registration"]["tx"].as_str().unwrap())), "{line}");
+    let whole_line = line.to_string();
+    assert!(!whole_line.contains(in_path) && !whole_line.contains(in_query) && !whole_line.contains(&keyed_node), "{line}");
+    assert_eq!((&line["amount"], &line["url"], kept(&record).len()), (&json!("10000"), &json!(url), paid_so_far + 3), "{line}");
+    assert!(spent(to_payee + booked));
+
     // ---- the MCP server: the same checks in the tool's result, in this server's words, and the same record
     let mcp_record = chain.dir.join("mcp-payments.jsonl");
     let mut mcp = Mcp::start(&chain, &cfg, None, &["--allow-private-urls", "--x402-record", mcp_record.to_str().unwrap()]);
@@ -4815,6 +4851,29 @@ fn x402_reads_the_sellers_signed_offer_and_receipt_and_keeps_a_record() {
     // a record that cannot be opened stops the server where its user sees it: at the start
     let refused = chain.fails(&["mcp", "--agent", &cfg, "--x402-record", no_folder.to_str().unwrap()]);
     assert!(refused.contains(&format!("the record {} cannot be opened to append to", no_folder.display())), "{refused}");
+    // #680 through the tool. Here the provider's own error names the key, a part of the RPC URL's path, and
+    // the whole URL is not in the text: out of the tool's result, as before, and out of the record's line
+    let key_in_path = "keyinpath0123456789abcdef";
+    let naming_node = node_with(&chain, move |request| {
+        let call = &request["params"][0];
+        let data = call["input"].as_str().or(call["data"].as_str()).unwrap_or_default();
+        (request["method"] == "eth_call" && data.starts_with("0x1626ba7e"))
+            .then(|| json!({"error": {"code": -32000, "message": format!("invalid key {key_in_path}")}}))
+    });
+    let keyed_env = chain.dir.join("keyed.env");
+    std::fs::write(&keyed_env, format!("RPC_URL={naming_node}/v3/{key_in_path}\nGAS_WALLET_KEYFILE={}\n", chain.dir.join("gas.key").display())).unwrap();
+    let mut keyed = Mcp::start(&chain, &cfg, Some(&keyed_env), &["--allow-private-urls", "--x402-record", mcp_record.to_str().unwrap()]);
+    keyed.init();
+    let listed = cheap.clone();
+    let (url, _) = x402_seller(chain.url.clone(), usdc.clone(), Arc::new(AtomicBool::new(true)), true, move |_| vec![listed.clone()]);
+    let failed = keyed.fails("pay_x402", json!({"url": url, "max_amount": "10000"}));
+    booked += 10_000;
+    assert!(failed.contains("invalid key <redacted>") && !failed.contains(key_in_path), "{failed}");
+    let lines = kept(&mcp_record);
+    let line = lines.last().unwrap();
+    let error = line["error"].as_str().unwrap_or_else(|| panic!("no error in {line}"));
+    assert!(error.contains("invalid key <redacted>") && error.contains("the payment is registered in tx"), "{line}");
+    assert!(lines.len() == 4 && !line.to_string().contains(key_in_path), "{lines:?}");
 
     // ---- no artifact moved anything: each payment was its option's price, to its option's payee
     assert_eq!(balance(&payee), U256::from(to_payee));
@@ -5425,6 +5484,12 @@ fn x402_quote_asks_a_price_and_pays_nothing_and_one_rotation_adds_several_seller
     let said = quote(&cfg, &[&url, "--max-amount", "50000"]);
     assert!(said.contains(&format!("option 3:       not payable: {}50000", over_max(100_000))), "{said:#?}");
     assert!(said.contains(&format!("{WOULD_PAY}7, the cheapest this account can pay within the limits given")), "{said:#?}");
+    // the limit is "at most": at an option's own amount the option is within it, one unit under it is not
+    let said = quote(&cfg, &[&url, "--max-amount", "100000"]);
+    assert_eq!(lower(&said), lower(&whole(format!("option 0:       not payable: {}100000", over_max(400_000)), cheapest.clone())), "{said:#?}");
+    let said = quote(&cfg, &[&url, "--max-amount", "99999"]);
+    assert!(said.contains(&format!("option 3:       not payable: {}99999", over_max(100_000))), "{said:#?}");
+    assert!(said.contains(&format!("{WOULD_PAY}7, the cheapest this account can pay within the limits given")), "{said:#?}");
     let said = quote(&cfg, &[&url, "--max-amount", "10000"]);
     assert!(said.contains(&NONE_PAYABLE.to_string()) && !said.iter().any(|l| l.starts_with(WOULD_PAY) || l.contains(" payable: ") && !l.contains("not payable")), "{said:#?}");
 
@@ -5471,7 +5536,7 @@ fn x402_quote_asks_a_price_and_pays_nothing_and_one_rotation_adds_several_seller
     // one request a quote, and none of them with a payment
     {
         let asked = asked.lock().unwrap();
-        assert_eq!((asked.len(), asked.iter().filter(|a| a.paying).count()), (10, 0), "{asked:?}");
+        assert_eq!((asked.len(), asked.iter().filter(|a| a.paying).count()), (12, 0), "{asked:?}");
     }
 
     // ---- a config whose agent key cannot be opened is quoted the same: the quote uses no key. The same
