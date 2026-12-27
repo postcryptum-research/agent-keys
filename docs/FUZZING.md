@@ -1178,6 +1178,53 @@ traces of `scripts/erc7562` come from a bundler or from the CLI's
 local-chain tests; the CLI's Gateway test below now gives them (see
 there). Nothing was deployed or sent to a chain.
 
+## Contracts: the job escrow decoder
+
+`contracts/test/JobEscrow.t.sol` holds `JobEscrowDecoder` on its own
+(`JobEscrowDecoderTest`), and under the policy with a Kernel account and a
+mandate whose venue is a job escrow (`JobEscrowTradingTest`). The escrow there
+is a stand-in written from the verified source of the one deployed on Arc
+testnet. `JobEscrowDeployedTest` then runs the same tests a second time on the
+deployed code itself, read from the chain by its address and refused unless its
+hash is `0x7054f89cadf92af85003313db92e9b29ef670ee2c7a20b5295cdddf66ecaa4b3`: a
+rule the stand-in has and the escrow has not, or the other way round, fails
+there.
+
+| Test | What must hold |
+|---|---|
+| `test_decoder_theCallsItAllows` | the three calls written out word by word from the escrow's ABI, and the answer to each: no charge of its own, a call and not an order, the hash of those bytes |
+| `test_decoder_whoAJobMayName`, `..._neverZeroNorTheAccountWhateverTheListsSay`, `..._howFarAJobMayEnd` | each rule of `createJob` at its boundary; the account and the zero address refused where the owner's own list holds them |
+| `test_decoder_everyOtherFunctionIsRefused` | sixteen other functions, the client's `reject` and `setProvider` among them, and what is no call |
+| `test_decoder_onlyTheOneEncoding`, `testFuzz_decoder_oneByteChanged` | another offset, bytes after the end or in the padding, anything for a hook at `fund`; and any one byte of an allowed `createJob` changed to any value: it passes only in the job's end or the description's text, and is judged as what it then says |
+| `test_decoder_noOpcodeValidationMayNotRun`, `test_job_theRegistrationTouchesNoStorageButTheAccounts` | ERC-7562: no clock, block or storage opcode in the decoder's code; judging touches no storage of the decoder, the escrow or the token |
+| `test_decoder_theLongestListsFitTheGasBound`, `..._aListPastTheBoundAllowsNothing`, `..._checkConfig`, `..._whatItIs` | 20,560 gas at the limits, of 150,000; a config past them allows nothing whether or not `checkConfig` was asked; each check of `checkConfig` and of the constructor |
+| `test_job_*` (19) | under the policy: a job opened, funded, done and paid; a rejection and an expiry return tokens and no budget; the provider raising and lowering the budget after the agent read it; the cap and the budget; an allowance left open, and one never given; an allowance the owner left, which is charged to nothing; a token with a payee list; another client's job, the owner's own, and one of an earlier mandate; everything the mandate refuses to open; `reject`, which the escrow would take and the decoder refuses; every other call at the escrow; the escrow as a target; a revoke |
+
+```sh
+cd contracts
+forge test --evm-version osaka --match-path test/JobEscrow.t.sol --match-test 'test_job|decoder'
+FORK_ARC_TESTNET_RPC_URL=<an RPC of Arc testnet> \
+    forge test --evm-version osaka --match-contract JobEscrowDeployedTest --match-test test_job
+```
+
+Run on 2026-12-27: 12, 19 and 19 pass. Without the variable the last nineteen
+are skipped, so CI runs the first two.
+
+**That it bites.** 31 breaks, one at a time, on 2026-12-27, each a rule of the
+decoder dropped or moved by one: both lists, both halves of the evaluator's
+rule, the hook, the job's end and its longest life, the one encoding of each of
+the three calls, the token named at `fund`, every other function admitted and
+`reject` alone admitted, `claimRefund` refused, a call shorter than a selector,
+the hash with a value, an answer as an order, the lists' bound, zero on a list,
+and each check of `checkConfig` and of the constructor. Each fails a test.
+
+**What it does not cover.** The deployed code runs behind a proxy of the test's
+own, with the test's token: the deployment's state, its admin and Arc's USDC are
+not exercised, and nothing was sent to a chain. The ERC-7562 gate
+(`scripts/erc7562`) reads traces of whole operations, and has none of this venue
+until the CLI drives it. What an evaluator or a provider does with a job is
+theirs.
+
 ## Contracts: recipes against the protocols' own code
 
 `contracts/test/ProtocolRecipes.t.sol` runs four recipes of

@@ -297,7 +297,7 @@ flowchart LR
     AP -->|"fallback, DELEGATECALL<br/>the views"| PV["PolicyViews<br/>deployed on its own"]
     AP -->|"DELEGATECALL, in validation<br/>registerX402, registerOrder;<br/>x402Reclaim through the fallback"| PR["PolicyRecords<br/>deployed on its own"]
     AP -. "STATICCALL read()<br/>the pin of the mandate" .-> SJ["shape judges<br/>SafeShapes"]
-    PR -. "STATICCALL judge()<br/>the pin of the mandate" .-> VD["venue decoders<br/>CoW, 1inch, SwapRouter02,<br/>Seaport, call rules, Gateway"]
+    PR -. "STATICCALL judge()<br/>the pin of the mandate" .-> VD["venue decoders<br/>CoW, 1inch, SwapRouter02,<br/>Seaport, call rules, Gateway,<br/>job escrow"]
     PI -. "shapes(), at install" .-> SJ
     AP --- ST[("PolicyStorage<br/>one layout")]
     PI --- ST
@@ -745,10 +745,11 @@ Lessons that cost real debugging time:
   terms, charges what it sells to the token's limits, and the account then
   vouches for exactly that order when the venue asks, until the order ends.
   The venue takes the tokens through an allowance the owner gives with the
-  mandate. A new venue is a new decoder; the policy does not change. The
-  policy may not read the clock during validation, so an operation names
-  its period and the policy answers with that period's window, which the
-  EntryPoint enforces; across a renewal up to two budgets can be spent in a
+  mandate; a job escrow takes them through one the agent gives, uses and
+  withdraws in a single operation. A new venue is a new decoder; the policy
+  does not change. The policy may not read the clock during validation, so an
+  operation names its period and the policy answers with that period's window,
+  which the EntryPoint enforces; across a renewal up to two budgets can be spent in a
   short time, and the phone says so (`docs/AGENT_CONFIG.md`,
   `docs/FUZZING.md`). The first live order, on Sepolia through CoW Swap:
   `docs/TRADING_WALKTHROUGH.md`.

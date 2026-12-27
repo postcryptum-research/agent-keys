@@ -242,7 +242,8 @@ tx [`0x785332105fd8085d50e542ff9f677eba964399bbc0d71333ddd71fed03e669bb`](https:
   2026-12-25:
   [`docs/MCP_SERVER.md`](MCP_SERVER.md).
 - Since the release `v0.1.0-pre.5`, on `master` and in no published version
-  yet. No contract changed, so the instances above are the current ones.
+  yet. No contract above changed, so its instances are the current ones; one
+  contract is new and deployed nowhere yet, the job escrow's decoder.
   Each is tested on a local chain; what was also run against a test network
   is on its page.
   - x402: a seller's payment identifier answered, its signed offer and
@@ -261,6 +262,11 @@ tx [`0x785332105fd8085d50e542ff9f677eba964399bbc0d71333ddd71fed03e669bb`](https:
     account there with its mandate named, and that leave feedback on an
     agent that was paid, have run on a local chain only
     ([`docs/ERC8004.md`](ERC8004.md)).
+  - Work paid through an escrow (ERC-8183, a draft standard), as a contract
+    and its tests: a venue decoder that lets an agent open and fund jobs with
+    the providers and evaluators the owner lists. Not in the CLI or the phone
+    yet, and for test networks only
+    ([`docs/CONTRACTS.md`](CONTRACTS.md#jobescrowdecoder)).
   - The mandate's accounting proved in a model in Lean 4 for a history of
     any length, its histories replayed on the contract
     ([`docs/ACCOUNTING_MODEL.md`](ACCOUNTING_MODEL.md)); and two lists of

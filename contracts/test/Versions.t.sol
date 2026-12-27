@@ -18,6 +18,9 @@ import {RouterStandIn} from "./OneInchLimitOrderDecoder.t.sol";
 import {SwapRouter02Decoder} from "../src/venues/SwapRouter02Decoder.sol";
 import {CallRulesDecoder} from "../src/venues/CallRulesDecoder.sol";
 import {SeaportBidDecoder} from "../src/venues/SeaportBidDecoder.sol";
+import {JobEscrowDecoder} from "../src/venues/JobEscrowDecoder.sol";
+import {JobEscrowStandIn} from "./JobEscrow.t.sol";
+import {MockToken} from "./AgentPermission.t.sol";
 import {SeaportStandIn, ConduitStandIn} from "./SeaportTrading.t.sol";
 import {DemoCounter} from "../src/demo/DemoCounter.sol";
 import {Logger} from "../src/demo/Logger.sol";
@@ -65,6 +68,8 @@ contract VersionsTest is Test {
         // a Seaport that hashes an order as the decoder does, through Seaport itself (the key of zero)
         address seaport = address(new SeaportStandIn(bytes32(uint256(1)), new ConduitStandIn()));
         assertEq(new SeaportBidDecoder(seaport, bytes32(0)).VERSION(), FIRST, "SeaportBidDecoder");
+        address escrow = address(new JobEscrowStandIn(new MockToken()));
+        assertEq(new JobEscrowDecoder(escrow).VERSION(), FIRST, "JobEscrowDecoder");
         IAAEntryPoint entryPoint = IAAEntryPoint(EntryPointLib.deploy());
         assertEq(new WhitelistPaymaster(entryPoint, address(this)).VERSION(), FIRST, "WhitelistPaymaster");
     }
