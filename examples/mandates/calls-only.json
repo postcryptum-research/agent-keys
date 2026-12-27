@@ -1,0 +1,15 @@
+{
+  "deployments": "<DEPLOYMENTS_FILE>",
+  "owner": "<OWNER_KEY>",
+  "agent": "<AGENT_KEY>",
+  "account": "<ACCOUNT>",
+  "permissionId": "0x63616c6c",
+  "policy": {
+    "allow": [
+      { "target": "<CONTRACT>", "selector": "<FUNCTION_SELECTOR>" }
+    ],
+    "maxValuePerOp": "0",
+    "budget": "<GAS_BUDGET>",
+    "validUntil": "<VALID_UNTIL>"
+  }
+}

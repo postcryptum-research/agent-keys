@@ -22,6 +22,12 @@ their first attempt, so a retry can never execute it twice.
 | [`x402/`](x402/) | x402 (HTTP 402 payments, USDC) | `agent-signer x402 fetch`: register under the mandate, then sign ERC-1271 | paid and settled on Base Sepolia (x402.org facilitator); reclaim verified |
 | [`app-kit/`](app-kit/) | Circle's App Kit (TS), bridging USDC by CCTP | an adapter over the kit's signing strategy: the burn by `order call` under a bridge mandate, the mint by `op send` | tested against the pinned kit with a stand-in CLI and RPC; the live bridge from Base Sepolia into Arc testnet is pending |
 
+Each of these stacks acts under a mandate the owner wrote. For the common
+cases that mandate is written out in [`mandates/`](mandates/): four starter
+agent configs (pay listed x402 sellers, the same with the gas billed in the
+token, sell one pair at CoW Swap, call listed functions) to copy and fill
+in, each run on a local chain by the CLI's tests.
+
 Background: `docs/ERC1271.md` — why the agent signs no general off-chain
 messages, how Safes (Olas, Jinn) work anyway through `AgentPolicy`'s Safe
 pass-through, and how x402 payments get a narrow ERC-1271 by registration.

@@ -1,0 +1,30 @@
+{
+  "deployments": "<DEPLOYMENTS_FILE>",
+  "owner": "<OWNER_KEY>",
+  "agent": "<AGENT_KEY>",
+  "account": "<ACCOUNT>",
+  "permissionId": "0x70617932",
+  "policy": {
+    "allow": [
+      { "target": "<AGENT_POLICY>", "selector": "0x4993d616" },
+      { "target": "<AGENT_POLICY>", "selector": "0xf3ea183e" }
+    ],
+    "maxValuePerOp": "0",
+    "budget": "0",
+    "period": 604800,
+    "validUntil": "<VALID_UNTIL>",
+    "tokens": [
+      {
+        "token": "<TOKEN>",
+        "maxPerOp": "<CAP_PER_PAYMENT_WITH_ITS_GAS>",
+        "budget": "<BUDGET_PER_WEEK>",
+        "total": "<TOTAL>",
+        "x402": true,
+        "payees": ["<SELLER>", "<PAYMASTER>"]
+      }
+    ],
+    "paymasters": [
+      { "paymaster": "<PAYMASTER>", "token": "<TOKEN>", "price": "<TOKEN_PER_NATIVE_COIN>" }
+    ]
+  }
+}

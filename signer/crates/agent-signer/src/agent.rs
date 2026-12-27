@@ -899,6 +899,31 @@ fn objects_by_name(value: &serde_json::Value, shown: &str, place: &str) -> Resul
     Ok(())
 }
 
+/// The places of a config where a placeholder still stands, each with the
+/// placeholder, counted as a reader counts them (`policy.tokens[0].token is
+/// <TOKEN>`). A placeholder is what a starter config writes where its
+/// reader's own value goes (`examples/mandates/`, #669): a string that
+/// begins with `<` and ends with `>`, which no value of a config does.
+fn placeholders_left(value: &serde_json::Value, shown: &str, left: &mut Vec<String>) {
+    match value {
+        serde_json::Value::Array(entries) => {
+            for (i, entry) in entries.iter().enumerate() {
+                placeholders_left(entry, &format!("{shown}[{i}]"), left);
+            }
+        }
+        serde_json::Value::Object(fields) => {
+            let dot = if shown.is_empty() { "" } else { "." };
+            for (name, field) in fields {
+                placeholders_left(field, &format!("{shown}{dot}{name}"), left);
+            }
+        }
+        serde_json::Value::String(text) if text.len() > 2 && text.starts_with('<') && text.ends_with('>') => {
+            left.push(format!("{shown} is {text}"));
+        }
+        _ => {}
+    }
+}
+
 pub const MAX_BUNDLER_FEE_FLOOR_WEI: u64 = 1_000_000_000_000;
 
 /// The largest `bundlerPreVerificationFactor` the CLI takes. With it a
@@ -935,6 +960,16 @@ impl AgentConfig {
         // a list where the config has an object is refused first, with its place (#682)
         let raw: serde_json::Value = serde_json::from_slice(bytes).context("parsing agent config")?;
         objects_by_name(&raw, "", "")?;
+        // a starter config's placeholder still in its place is refused next, every one named (#669)
+        let mut left = Vec::new();
+        placeholders_left(&raw, "", &mut left);
+        if !left.is_empty() {
+            let (places, hold) = if left.len() == 1 { ("one place".to_string(), "holds") } else { (format!("{} places", left.len()), "hold") };
+            anyhow::bail!(
+                "{places} of the config still {hold} a placeholder for a value: {}. Write each value in its place: the README beside the starter configs (examples/mandates/) says what each one stands for",
+                left.join("; ")
+            );
+        }
         let cfg: Self = serde_json::from_slice(bytes).context("parsing agent config")?;
         // The hybrid experiment is in no regular build, and a seed in the clear is for the
         // test builds alone: a build that takes neither says so at once, on every command
@@ -2551,6 +2586,235 @@ mod by_name_tests {
         }
         for place in ["owner.tpm", "policy.tokenIds[0]", "policy.venues[0]", "policy.venues[0].pairs[0]", "policy.venues[0].functions[0]", "policy.venues[0].functions[0].words[1]", "policy.venues[0].routes[0]", "policy.nativeFace", "policy.paymasters[0]"] {
             assert!(refused.iter().any(|(at, _)| at == place), "{place}: {refused:?}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod starter_tests {
+    use super::*;
+    use serde_json::{json, Value};
+
+    /// The starter configs of `examples/mandates/` (#669), by file name.
+    fn starters() -> Vec<(String, Value)> {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../examples/mandates");
+        let mut all: Vec<(String, Value)> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.extension().is_some_and(|x| x == "json"))
+            .map(|p| (p.file_name().unwrap().to_str().unwrap().to_string(), serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap()))
+            .collect();
+        all.sort_by(|a, b| a.0.cmp(&b.0));
+        all
+    }
+
+    /// A value for a placeholder, of the form its place takes, and no two
+    /// alike: an address of its own for each address, a sum of its own for
+    /// each sum. A placeholder without a value here fails the test that
+    /// meets it, so a new one comes with its value and its line in the page.
+    fn value_for(placeholder: &str) -> Value {
+        let sum = |n: u64| json!(n.to_string());
+        match placeholder {
+            "<DEPLOYMENTS_FILE>" => json!("../../contracts/deployments/84532.json"),
+            "<OWNER_KEY>" => json!({"tpm": "0x81010010"}),
+            "<AGENT_KEY>" => json!({"tpm": "0x81010011"}),
+            "<VALID_UNTIL>" => json!(1_830_297_600u64),
+            "<FUNCTION_SELECTOR>" => json!("0xd09de08a"),
+            "<ACCOUNT>" | "<AGENT_POLICY>" | "<TOKEN>" | "<SELLER>" | "<PAYMASTER>" | "<SELL_TOKEN>" | "<BUY_TOKEN>" | "<COWSWAP_DECODER>" | "<CONTRACT>" => {
+                json!(Address::from_word(alloy::primitives::keccak256(placeholder)).to_string())
+            }
+            "<GAS_BUDGET>" => sum(3_000_000_000_000_000),
+            "<GAS_BUDGET_PER_WEEK>" => sum(2_000_000_000_000_000),
+            "<GAS_BUDGET_PER_DAY>" => sum(1_000_000_000_000_000),
+            "<CAP_PER_PAYMENT>" => sum(100_000),
+            "<CAP_PER_PAYMENT_WITH_ITS_GAS>" => sum(150_000),
+            "<BUDGET_PER_WEEK>" => sum(300_000),
+            "<TOTAL>" => sum(500_000),
+            "<TOKEN_PER_NATIVE_COIN>" => sum(5_000_000_000),
+            "<CAP_PER_ORDER>" => sum(1_000_000_000_000_000),
+            "<BUDGET_PER_DAY>" => sum(2_000_000_000_000_000),
+            "<LEAST_BOUGHT>" => sum(20_000_000),
+            "<FOR_EACH_SOLD>" => sum(1_000_000_000_000_001),
+            other => panic!("no value for {other}: a new placeholder needs one here, and its line in examples/mandates/README.md"),
+        }
+    }
+
+    /// Each place of `v` that holds a placeholder, as a reader counts it, with the placeholder.
+    fn places(v: &Value, at: String, found: &mut Vec<(String, String)>) {
+        match v {
+            Value::Object(fields) => {
+                for (name, field) in fields {
+                    places(field, if at.is_empty() { name.clone() } else { format!("{at}.{name}") }, found);
+                }
+            }
+            Value::Array(entries) => {
+                for (i, entry) in entries.iter().enumerate() {
+                    places(entry, format!("{at}[{i}]"), found);
+                }
+            }
+            Value::String(s) if s.starts_with('<') => found.push((at, s.clone())),
+            _ => {}
+        }
+    }
+
+    /// `v` with every placeholder filled, but the one at `keep`.
+    fn filled(v: &Value, at: String, keep: Option<&str>) -> Value {
+        match v {
+            Value::Object(fields) => Value::Object(
+                fields.iter().map(|(name, field)| (name.clone(), filled(field, if at.is_empty() { name.clone() } else { format!("{at}.{name}") }, keep))).collect(),
+            ),
+            Value::Array(entries) => Value::Array(entries.iter().enumerate().map(|(i, entry)| filled(entry, format!("{at}[{i}]"), keep)).collect()),
+            Value::String(s) if s.starts_with('<') && keep != Some(at.as_str()) => value_for(s),
+            other => other.clone(),
+        }
+    }
+
+    /// #669: each starter config, its placeholders filled, is a config the
+    /// CLI loads, and the mandate in it is the one its page describes: what
+    /// the agent may call, that no native value moves, and the limits by
+    /// name. A file added to the folder without its case here fails.
+    #[test]
+    fn each_starter_config_loads_once_filled_and_is_the_mandate_its_page_says() {
+        let all = starters();
+        let names: Vec<&str> = all.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, ["calls-only.json", "sell-one-pair.json", "x402-sellers-gas-in-token.json", "x402-sellers.json"]);
+        let address = |placeholder: &str| value_for(placeholder).as_str().unwrap().parse::<Address>().unwrap();
+        let sum = |placeholder: &str| value_for(placeholder).as_str().unwrap().to_string();
+        for (name, starter) in &all {
+            let cfg = AgentConfig::parse(filled(starter, String::new(), None).to_string().as_bytes()).unwrap_or_else(|e| panic!("{name}: {e:#}"));
+            let policy = &cfg.policy;
+            // what every one of them says: a pinned account, an end, no native value, a ceiling the install proposes
+            assert_eq!(cfg.account, Some(address("<ACCOUNT>")), "{name}");
+            assert_eq!((policy.max_value_per_op.as_str(), policy.valid_until, policy.valid_after), ("0", 1_830_297_600, 0), "{name}");
+            assert!(policy.max_fee_per_gas.is_none() && policy.total.is_none() && policy.token_ids.is_empty() && policy.native_face.is_none(), "{name}");
+            cfg.check_payees_stated().unwrap_or_else(|e| panic!("{name}: {e:#}"));
+            let allow: Vec<(Address, &str)> = policy.allow.iter().map(|a| (a.target, a.selector.as_str())).collect();
+            let x402 = vec![(address("<AGENT_POLICY>"), "0x4993d616"), (address("<AGENT_POLICY>"), "0xf3ea183e")];
+            match name.as_str() {
+                "calls-only.json" => {
+                    assert_eq!(allow, [(address("<CONTRACT>"), "0xd09de08a")]);
+                    assert!(policy.tokens.is_empty() && policy.venues.is_empty() && policy.paymasters.is_empty());
+                    assert_eq!((policy.budget.clone(), policy.period), (sum("<GAS_BUDGET>"), 0));
+                }
+                "sell-one-pair.json" => {
+                    assert_eq!(allow, [(address("<AGENT_POLICY>"), "0x27ddae76")]);
+                    assert_eq!((policy.budget.clone(), policy.period), (sum("<GAS_BUDGET_PER_DAY>"), 86_400));
+                    let [token] = &policy.tokens[..] else { panic!("one token") };
+                    assert_eq!((token.token, token.max_per_op.clone(), token.budget.clone()), (address("<SELL_TOKEN>"), sum("<CAP_PER_ORDER>"), sum("<BUDGET_PER_DAY>")));
+                    assert!(matches!(token.payees, Some(Payees::Word(PayeeWord::None))) && !token.x402 && token.total.is_none());
+                    let [venue] = &policy.venues[..] else { panic!("one venue") };
+                    assert!(matches!(venue.kind, VenueKind::Cowswap) && venue.decoder == address("<COWSWAP_DECODER>") && venue.code_hash.is_none());
+                    assert_eq!((venue.app_data, venue.max_life), (Some(alloy::primitives::B256::ZERO), 1800));
+                    let [pair] = &venue.pairs[..] else { panic!("one pair") };
+                    assert_eq!((pair.sell_token, pair.buy_token), (address("<SELL_TOKEN>"), address("<BUY_TOKEN>")));
+                    assert_eq!((pair.min_buy.clone(), pair.per_sell.clone()), (sum("<LEAST_BOUGHT>"), sum("<FOR_EACH_SOLD>")));
+                    assert!(policy.paymasters.is_empty());
+                }
+                "x402-sellers.json" | "x402-sellers-gas-in-token.json" => {
+                    assert_eq!(allow, x402);
+                    assert_eq!(policy.period, 604_800);
+                    let [token] = &policy.tokens[..] else { panic!("one token") };
+                    assert!(token.token == address("<TOKEN>") && token.x402);
+                    assert_eq!((token.budget.clone(), token.total.clone()), (sum("<BUDGET_PER_WEEK>"), Some(sum("<TOTAL>"))));
+                    let Some(Payees::Only(payees)) = &token.payees else { panic!("a list of payees") };
+                    assert!(policy.venues.is_empty());
+                    if name == "x402-sellers.json" {
+                        assert_eq!((policy.budget.clone(), token.max_per_op.clone()), (sum("<GAS_BUDGET_PER_WEEK>"), sum("<CAP_PER_PAYMENT>")));
+                        assert_eq!(payees, &[address("<SELLER>")]);
+                        assert!(policy.paymasters.is_empty());
+                    } else {
+                        // the account pays for no gas itself: the paymaster bills the token, and is among its payees
+                        assert_eq!((policy.budget.as_str(), token.max_per_op.clone()), ("0", sum("<CAP_PER_PAYMENT_WITH_ITS_GAS>")));
+                        assert_eq!(payees, &[address("<SELLER>"), address("<PAYMASTER>")]);
+                        let [paymaster] = &policy.paymasters[..] else { panic!("one paymaster") };
+                        assert_eq!((paymaster.paymaster, paymaster.token, paymaster.price.clone()), (address("<PAYMASTER>"), Some(address("<TOKEN>")), Some(sum("<TOKEN_PER_NATIVE_COIN>"))));
+                    }
+                }
+                other => panic!("{other} has no case here"),
+            }
+        }
+    }
+
+    /// #669: a placeholder left in is refused by its place, before serde's
+    /// own word for it (a column and a type). Each starter config as it is
+    /// names every one of its placeholders; with all but one filled, each
+    /// in turn, the refusal names that place and that placeholder alone.
+    #[test]
+    fn a_placeholder_left_in_a_starter_config_is_refused_with_its_place() {
+        const AFTER: &str = ". Write each value in its place: the README beside the starter configs (examples/mandates/) says what each one stands for";
+        let refused = |v: &Value| format!("{:#}", AgentConfig::parse(v.to_string().as_bytes()).unwrap_err());
+        let mut met = std::collections::BTreeSet::new();
+        for (name, starter) in starters() {
+            let mut found = Vec::new();
+            places(&starter, String::new(), &mut found);
+            assert!(found.len() >= 6, "{name}: {found:?}");
+            let all: Vec<String> = found.iter().map(|(place, placeholder)| format!("{place} is {placeholder}")).collect();
+            assert_eq!(refused(&starter), format!("{} places of the config still hold a placeholder for a value: {}{AFTER}", found.len(), all.join("; ")), "{name}");
+            for (place, placeholder) in &found {
+                let one = filled(&starter, String::new(), Some(place));
+                assert_eq!(refused(&one), format!("one place of the config still holds a placeholder for a value: {place} is {placeholder}{AFTER}"), "{name}");
+                met.insert(placeholder.clone());
+            }
+        }
+        // a key spec, a path, a number, an address, a sum and a selector were each among them
+        for placeholder in ["<OWNER_KEY>", "<DEPLOYMENTS_FILE>", "<VALID_UNTIL>", "<ACCOUNT>", "<TOTAL>", "<FUNCTION_SELECTOR>"] {
+            assert!(met.contains(placeholder), "{placeholder} is in no starter config: {met:?}");
+        }
+    }
+
+    /// The page's word on `calls-only.json` and a token: the file gives its
+    /// contract no limit, so a token's `transfer`, `transferFrom`, `approve`
+    /// and `increaseAllowance` are not taken as its listed function.
+    #[test]
+    fn the_calls_only_starter_does_not_take_a_tokens_metered_functions() {
+        let (_, starter) = starters().into_iter().find(|(name, _)| name == "calls-only.json").unwrap();
+        for selector in ["0xa9059cbb", "0x23b872dd", "0x095ea7b3", "0x39509351"] {
+            let mut cfg = filled(&starter, String::new(), None);
+            cfg["policy"]["allow"][0]["selector"] = json!(selector);
+            let refused = AgentConfig::parse(cfg.to_string().as_bytes()).unwrap().check_payees_stated().unwrap_err().to_string();
+            assert!(refused.contains("is refused: transfer, transferFrom, approve and increaseAllowance are checked against a token's limits"), "{selector}: {refused}");
+        }
+    }
+
+    /// What counts as a placeholder: a whole string value from `<` to `>`
+    /// with something between, wherever it stands. A string that only holds
+    /// the two signs is a value, and a field's name is not looked at.
+    #[test]
+    fn a_placeholder_is_a_whole_string_value_between_angle_brackets() {
+        let v = json!({
+            "a": "<", "b": "<>", "c": "x<Y>", "d": "<Y>z", "e": ["0x00", "<IN_A_LIST>"], "f": {"g": "<deep, and not a name>"},
+            "<A_NAME>": 1, "h": 2, "i": null, "j": true, "k": ">Y<", "l": " <Y>", "m": "<Y> ",
+        });
+        let mut left = Vec::new();
+        placeholders_left(&v, "", &mut left);
+        assert_eq!(left, ["e[1] is <IN_A_LIST>", "f.g is <deep, and not a name>"]);
+    }
+
+    /// The page beside the starter configs names every placeholder the files
+    /// hold, and no other: a reader told to look there finds each one.
+    #[test]
+    fn the_starter_page_names_every_placeholder_of_the_files_and_no_other() {
+        let page = include_str!("../../../../examples/mandates/README.md");
+        let mut in_files = std::collections::BTreeSet::new();
+        for (_, starter) in starters() {
+            let mut found = Vec::new();
+            places(&starter, String::new(), &mut found);
+            in_files.extend(found.into_iter().map(|(_, placeholder)| placeholder));
+        }
+        let mut in_page = std::collections::BTreeSet::new();
+        let mut rest = page;
+        while let Some(start) = rest.find("`<") {
+            let from = &rest[start..];
+            let end = from[1..].find('`').unwrap();
+            let word = &from[1..=end];
+            if word.ends_with('>') && word[1..word.len() - 1].chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_') {
+                in_page.insert(word.to_string());
+            }
+            rest = &from[end + 2..];
+        }
+        assert_eq!(in_page, in_files);
+        for (name, _) in starters() {
+            assert!(page.contains(&format!("`{name}`")), "the page does not name {name}");
         }
     }
 }

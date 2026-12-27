@@ -16143,3 +16143,596 @@ fn the_phone_reads_a_gateway_config_as_the_decoder_does() {
     eprintln!("both {both}, the phone only (a token the wallet does not take) {phone_only}, neither {neither}");
     assert!(both > 60 && phone_only > 5 && neither > 30, "the seed reaches each case: {both} {phone_only} {neither}");
 }
+
+// ---------------------------------------------------------------- the starter mandates (#669)
+
+/// A starter config of `examples/mandates/` with each placeholder replaced by
+/// its value in `with` and nothing else of the file changed, written into the
+/// chain's folder: its path. So the mandate a test installs from it is the
+/// file's own. A placeholder without a value fails the test, and so does a
+/// value that no placeholder took.
+fn starter(chain: &Chain, file: &str, with: &[(&str, Value)]) -> String {
+    fn fill(v: &mut Value, with: &[(&str, Value)], used: &mut std::collections::BTreeSet<String>) {
+        match v {
+            Value::Object(fields) => fields.values_mut().for_each(|field| fill(field, with, used)),
+            Value::Array(entries) => entries.iter_mut().for_each(|entry| fill(entry, with, used)),
+            Value::String(_) => {
+                let name = v.as_str().unwrap().to_string();
+                if name.starts_with('<') {
+                    let (_, value) = with.iter().find(|(placeholder, _)| *placeholder == name).unwrap_or_else(|| panic!("no value for {name}"));
+                    used.insert(name);
+                    *v = value.clone();
+                }
+            }
+            _ => {}
+        }
+    }
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../examples/mandates").join(file);
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&from).unwrap()).unwrap();
+    let mut used = std::collections::BTreeSet::new();
+    fill(&mut v, with, &mut used);
+    assert_eq!(used.len(), with.len(), "{file}: a value no placeholder took; the placeholders filled were {used:?}");
+    let path = chain.dir.join(file);
+    std::fs::write(&path, serde_json::to_string_pretty(&v).unwrap()).unwrap();
+    path.to_str().unwrap().to_string()
+}
+
+/// What every starter config asks for: the chain's deployments file, the two
+/// keys, the account and the mandate's end.
+fn starter_common(chain: &Chain, owner: &Key, agent: &Key, account: &str, until: u64) -> Vec<(&'static str, Value)> {
+    vec![
+        ("<DEPLOYMENTS_FILE>", json!(chain.dir.join("deployments.json"))),
+        ("<OWNER_KEY>", json!({"software": owner.scalar})),
+        ("<AGENT_KEY>", json!({"software": agent.scalar})),
+        ("<ACCOUNT>", json!(account)),
+        ("<VALID_UNTIL>", json!(until)),
+    ]
+}
+
+/// The owner's install of a starter mandate: in the place of the account's
+/// first one (`permission rotate`), or `beside` it (`permission add`). The
+/// file names no gas price ceiling, so the install proposes one and says so;
+/// the chain then holds the mandate as the file has it.
+fn install_starter(chain: &Chain, cfg: &str, beside: bool) {
+    let said = if beside {
+        chain.ok(&["permission", "add", "--agent", cfg])
+    } else {
+        chain.ok(&["permission", "rotate", "--agent", cfg, "--old-id", "0x74657331"])
+    };
+    assert!(said.contains("gas ceiling:") && said.contains("proposed: ten times the chain's fee estimate"), "{said}");
+    let shown = chain.ok(&["permission", "show", "--agent", cfg, "--check"]);
+    assert!(!shown.contains("DIFF") && !shown.contains("NOT INSTALLED"), "{shown}");
+}
+
+/// `args`, a command of the agent's, refused by the policy on the chain:
+/// Kernel's `PolicyFailed` (`0x3e4983f6`) from the operation's validation,
+/// and no block added.
+fn refused_by_the_policy(chain: &Chain, args: &[&str]) -> String {
+    let block = chain.rpc("eth_blockNumber", json!([]));
+    let said = chain.fails(args);
+    assert!(said.contains("3e4983f6"), "not the policy's refusal:\n{said}");
+    assert_eq!(chain.rpc("eth_blockNumber", json!([])), block, "something was included:\n{said}");
+    said
+}
+
+/// What a token's limit has counted under a permission.
+fn starter_spent(chain: &Chain, account: &str, permission: &str, token: &str) -> u128 {
+    let id = B256::right_padding_from(&hex::decode(&permission[2..]).unwrap());
+    let call = mandate_abi::tokenLimitCall { account: account.parse().unwrap(), id, token: token.parse().unwrap() };
+    mandate_abi::tokenLimitCall::abi_decode_returns(&chain.call(&chain.addr("agentPolicy"), call.abi_encode())).unwrap().spent
+}
+
+/// `examples/mandates/x402-sellers.json` on a local chain, its placeholders
+/// filled and nothing else changed: the agent pays the listed seller, a
+/// payment of exactly the cap among them, and the policy refuses a unit over
+/// the cap, another payee, a transfer of the token, a call elsewhere and a
+/// plain transfer of value. A week's budget ends the week's payments and the
+/// next week renews it; the total ends them for good though the week has room;
+/// and a unit the total still had is not payable after the mandate's end.
+#[test]
+fn a_starter_mandate_pays_listed_x402_sellers_within_its_limits() {
+    use payments_666::x402AuthorizeCall;
+    const WEEK: u64 = 604_800;
+    const PERMISSION: &str = "0x70617931";
+    let chain = chain_or_skip!("starter-x402");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let policy = chain.addr("agentPolicy");
+    let code = hex::decode(chain.code["mockUsdcInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap();
+    let usdc = chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string();
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, far_future(&chain))));
+    let acct: Address = account.parse().unwrap();
+    chain.send_from(FACILITATOR, Some(&usdc), mintCall { to: acct, amount: U256::from(10_000_000u64) }.abi_encode());
+
+    // a second into a week, with the end two weeks and a day after it
+    chain.to_period_start(WEEK);
+    let until = chain.now() + 2 * WEEK + 86_400;
+    let mut with = starter_common(&chain, &owner, &agent, &account, until);
+    with.extend([
+        ("<AGENT_POLICY>", json!(policy)),
+        ("<GAS_BUDGET_PER_WEEK>", json!("1000000000000000000")),
+        ("<TOKEN>", json!(usdc)),
+        ("<CAP_PER_PAYMENT>", json!("100000")),
+        ("<BUDGET_PER_WEEK>", json!("300000")),
+        ("<TOTAL>", json!("500000")),
+        ("<SELLER>", json!(PAYEE)),
+    ]);
+    let cfg = starter(&chain, "x402-sellers.json", &with);
+    install_starter(&chain, &cfg, false);
+    let spent = || starter_spent(&chain, &account, PERMISSION, &usdc);
+    let payee_balance = || U256::from_be_slice(&chain.call(&usdc, balanceOfCall { account: PAYEE.parse::<Address>().unwrap() }.abi_encode()));
+
+    // the agent's own command: a payment of exactly the cap, registered, signed and settled
+    let settle = Arc::new(AtomicBool::new(true));
+    let url = x402_server(chain.url.clone(), usdc.clone(), 100_000, settle.clone(), 60);
+    let paid = chain.ok(&["x402", "fetch", "--agent", &cfg, &url]);
+    assert!(paid.contains("paid content"), "{paid}");
+    assert_eq!((payee_balance(), spent()), (U256::from(100_000u64), 100_000));
+    // a unit over it: the CLI passes over the seller's option, and nothing is registered
+    let over = x402_server(chain.url.clone(), usdc.clone(), 100_001, settle.clone(), 60);
+    let passed = chain.fails(&["x402", "fetch", "--agent", &cfg, &over]);
+    assert!(passed.contains("no payment option this account can pay; nothing was registered or signed"), "{passed}");
+    assert_eq!((payee_balance(), spent()), (U256::from(100_000u64), 100_000));
+
+    // past the CLI's own look: the registration as a call of the agent's, which the policy judges
+    let nonce = std::cell::Cell::new(0u8);
+    let register = |to: &str, value: u64| {
+        nonce.set(nonce.get() + 1);
+        let call = x402AuthorizeCall {
+            token: usdc.parse().unwrap(),
+            from: acct,
+            to: to.parse().unwrap(),
+            value: U256::from(value),
+            validAfter: U256::ZERO,
+            validBefore: U256::from(chain.now() + 600),
+            nonce: B256::repeat_byte(nonce.get()),
+        };
+        Bytes::from(call.abi_encode()).to_string()
+    };
+    let registered = |value: u64| chain.ok(&["op", "send", "--agent", &cfg, "--target", &policy, "--data", &register(PAYEE, value)]);
+    let not_registered = |to: &str, value: u64| refused_by_the_policy(&chain, &["op", "send", "--agent", &cfg, "--target", &policy, "--data", &register(to, value)]);
+    not_registered(PAYEE, 100_001);
+    not_registered("0x00000000000000000000000000000000000d15c0", 1);
+    not_registered(&account, 1);
+    // nothing else is the agent's: a transfer of the token, a call elsewhere, a plain transfer of value
+    let transfer = Bytes::from(transferCall { to: PAYEE.parse().unwrap(), amount: U256::from(1u64) }.abi_encode()).to_string();
+    refused_by_the_policy(&chain, &["op", "send", "--agent", &cfg, "--target", &usdc, "--data", &transfer]);
+    refused_by_the_policy(&chain, &["op", "send", "--agent", &cfg, "--target", &counter, "--data", INCREMENT]);
+    refused_by_the_policy(&chain, &["op", "send", "--agent", &cfg, "--target", PAYEE, "--wei", "1"]);
+    refused_by_the_policy(&chain, &["op", "send", "--agent", &cfg, "--target", &counter, "--wei", "1"]);
+    assert_eq!(spent(), 100_000, "a refusal charges nothing");
+
+    // the week's budget: two more payments of the cap fill it, and a unit more is refused
+    registered(100_000);
+    registered(100_000);
+    assert_eq!(spent(), 300_000);
+    not_registered(PAYEE, 1);
+    // three days on it is the same week, and the budget has not come back
+    chain.advance(3 * 86_400);
+    not_registered(PAYEE, 1);
+    // the next week: paid again, until the total is reached with the week's budget not half used
+    chain.to_period_start(WEEK);
+    registered(100_000);
+    registered(99_999);
+    // one unit of the total is left: the chain as it stands here is kept for the mandate's end
+    let one_unit_left = chain.rpc("evm_snapshot", json!([]));
+    registered(1);
+    assert_eq!(spent(), 200_000, "the week's count");
+    not_registered(PAYEE, 1);
+    let said = chain.ok(&["permission", "spent", "--agent", &cfg]);
+    assert!(said.contains("spent 200000 of 300000 (66%)") && said.contains("total: spent 500000 of 500000 (100%) over the mandate's life"), "{said}");
+    // the week after: the total still holds
+    chain.to_period_start(WEEK);
+    assert!(chain.now() < until, "the mandate has not ended");
+    not_registered(PAYEE, 1);
+
+    // the mandate's end, from the chain where a unit of the total was left, so that the end alone stands in
+    // the way: the unit the policy took before it, the EntryPoint does not take a second after it
+    assert_eq!(chain.rpc("evm_revert", json!([one_unit_left])), json!(true));
+    assert_eq!(spent(), 199_999, "the chain with a unit left");
+    chain.advance(until - chain.now() + 1);
+    let block = chain.rpc("eth_blockNumber", json!([]));
+    let late = chain.fails(&["op", "send", "--agent", &cfg, "--target", &policy, "--data", &register(PAYEE, 1)]);
+    assert!(late.contains("AA22 expired or not due"), "{late}");
+    assert_eq!(chain.rpc("eth_blockNumber", json!([])), block, "nothing was included");
+}
+
+/// What the test of gas in the token asks of the stand-in beside its payments.
+mod starter_gas_669 {
+    alloy::sol! {
+        function taken(address account) external view returns (uint256);
+        function depositTo(address account) external payable;
+        function allowance(address owner, address spender) external view returns (uint256);
+        function approve(address spender, uint256 amount) external returns (bool);
+    }
+}
+
+/// `examples/mandates/x402-sellers-gas-in-token.json` on a local chain, its
+/// placeholders filled and nothing else changed, against a stand-in that is
+/// a token with USDC's authorization path and the paymaster that bills it
+/// (`UsdcPaymasterStandIn`). The account holds no native coin: the agent's
+/// x402 payment is registered through the paymaster, paid and settled, and
+/// the token's count is the payment and the gas bill together. Without the
+/// paymaster nothing is signed, nor through another: a token paymaster with
+/// no allowance, the same with one, and a sponsor. A payment that fits the
+/// cap alone and not with its gas is refused by the policy.
+#[test]
+fn a_starter_mandate_pays_x402_and_its_gas_in_one_token() {
+    use starter_gas_669::*;
+    const WEEK: u64 = 604_800;
+    const PERMISSION: &str = "0x70617932";
+    let chain = chain_or_skip!("starter-gas-in-token");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let policy = chain.addr("agentPolicy");
+    let stand_in = || {
+        let code = hex::decode(chain.code["usdcPaymasterStandInInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap();
+        let pm = chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string();
+        // its deposit at the EntryPoint, out of which the gas is paid
+        let deposit = json!([{"from": FACILITATOR, "to": chain.addr("entryPoint"), "value": "0xde0b6b3a7640000",
+            "data": Bytes::from(depositToCall { account: pm.parse().unwrap() }.abi_encode()).to_string()}]);
+        let hash = chain.rpc("eth_sendTransaction", deposit);
+        let started = Instant::now();
+        while chain.rpc("eth_getTransactionReceipt", json!([hash])).is_null() {
+            assert!(started.elapsed() < Duration::from_secs(10), "the deposit was not mined");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        pm
+    };
+    let (pm, other) = (stand_in(), stand_in());
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, far_future(&chain))));
+    let acct: Address = account.parse().unwrap();
+    chain.send_from(FACILITATOR, Some(&pm), mintCall { to: acct, amount: U256::from(500_000_000u64) }.abi_encode());
+
+    chain.to_period_start(WEEK);
+    let until = chain.now() + 2 * WEEK;
+    let mut with = starter_common(&chain, &owner, &agent, &account, until);
+    with.extend([
+        ("<AGENT_POLICY>", json!(policy)),
+        ("<TOKEN>", json!(pm)),
+        ("<PAYMASTER>", json!(pm)),
+        // the stand-in's own price: one unit of the token for each gwei of gas
+        ("<TOKEN_PER_NATIVE_COIN>", json!("1000000000")),
+        ("<CAP_PER_PAYMENT_WITH_ITS_GAS>", json!("20000000")),
+        ("<BUDGET_PER_WEEK>", json!("100000000")),
+        ("<TOTAL>", json!("150000000")),
+        ("<SELLER>", json!(PAYEE)),
+    ]);
+    let cfg = starter(&chain, "x402-sellers-gas-in-token.json", &with);
+    install_starter(&chain, &cfg, false);
+    // with the mandate came the paymaster's allowance: one week's budget of the token it bills
+    let read = |data: Vec<u8>| U256::from_be_slice(&chain.call(&pm, data));
+    assert_eq!(read(allowanceCall { owner: acct, spender: pm.parse().unwrap() }.abi_encode()), U256::from(100_000_000u64));
+    let spent = || starter_spent(&chain, &account, PERMISSION, &pm);
+    let taken = || read(takenCall { account: acct }.abi_encode());
+    let tokens = |who: &str| read(balanceOfCall { account: who.parse().unwrap() }.abi_encode());
+    let through = |paymaster: Option<&str>, args: &[&str]| {
+        let mut cmd = chain.command(args);
+        if let Some(paymaster) = paymaster {
+            cmd.env("GAS_TOKEN_PAYMASTER", paymaster);
+        }
+        let out = cmd.output().unwrap();
+        (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+    };
+    let block = || chain.rpc("eth_blockNumber", json!([]));
+    let settle = Arc::new(AtomicBool::new(true));
+    let url = x402_server(chain.url.clone(), pm.clone(), 250_000, settle.clone(), 60);
+
+    // a sponsor on this chain, which the mandate does not name
+    let sponsor = chain.with_paymaster().to_lowercase();
+
+    // the account pays for no gas itself: with its own coin at hand and no paymaster, nothing is signed
+    let before = block();
+    let (ok, said) = through(None, &["x402", "fetch", "--agent", &cfg, &url]);
+    assert!(!ok && said.contains("the mandate's native budget does not cover this operation, and nothing is signed"), "{said}");
+    // nor through another paymaster. One that bills a token it has no allowance of is stopped at that
+    let (ok, said) = through(Some(&other), &["x402", "fetch", "--agent", &cfg, &url]);
+    let none_given = format!("the paymaster {0} takes the token {0} from the account for gas, through an allowance, and the owner has given it none", other.to_lowercase());
+    assert!(!ok && said.to_lowercase().contains(&none_given), "{said}");
+    // a sponsor, which asks nothing of the account, is stopped because the mandate does not name it
+    let (ok, said) = through(None, &["x402", "fetch", "--agent", &cfg, &url, "--sponsored"]);
+    assert!(!ok && said.to_lowercase().contains(&format!("the mandate does not name the paymaster {sponsor} (#514)")), "{said}");
+    assert_eq!((block(), spent(), taken()), (before, 0, U256::ZERO), "nothing was sent, charged or taken");
+    // and so is the other paymaster once it has an allowance, given here in the account's own name: this
+    // mandate lets the agent's key call nothing that gives one
+    chain.rpc("anvil_impersonateAccount", json!([account]));
+    chain.send_from(&account, Some(&other), approveCall { spender: other.parse().unwrap(), amount: U256::from(100_000_000u64) }.abi_encode());
+    chain.rpc("anvil_stopImpersonatingAccount", json!([account]));
+    let before = block();
+    let (ok, said) = through(Some(&other), &["x402", "fetch", "--agent", &cfg, &url]);
+    assert!(!ok && said.to_lowercase().contains(&format!("the mandate does not name the paymaster {} (#514)", other.to_lowercase())), "{said}");
+    assert_eq!((block(), spent(), taken()), (before, 0, U256::ZERO), "nothing was sent, charged or taken");
+
+    // the account's native coin gone: the payment and its gas are both the token's
+    chain.rpc("anvil_setBalance", json!([account, "0x0"]));
+    let (ok, said) = through(Some(&pm), &["x402", "fetch", "--agent", &cfg, &url]);
+    assert!(ok && said.contains("paid content"), "{said}");
+    assert!(said.contains("gas paid by:    the account, in a token through a paymaster"), "{said}");
+    let bill = taken();
+    assert!(bill > U256::ZERO && bill < U256::from(19_750_000u64), "{bill}");
+    assert_eq!(tokens(PAYEE), U256::from(250_000u64), "the seller was paid");
+    assert_eq!(U256::from(spent()), U256::from(250_000u64) + bill, "the count is the payment and its gas");
+    assert_eq!(tokens(&account), U256::from(500_000_000u64 - 250_000) - bill);
+    assert_eq!(chain.rpc("eth_getBalance", json!([account, "latest"])), "0x0", "the account held and paid no native coin");
+
+    // a payment that fits the cap alone: with its gas it does not, and the policy refuses its registration
+    let whole = x402_server(chain.url.clone(), pm.clone(), 20_000_000, settle.clone(), 60);
+    let before = block();
+    let (ok, said) = through(Some(&pm), &["x402", "fetch", "--agent", &cfg, &whole]);
+    assert!(!ok && said.contains("3e4983f6"), "{said}");
+    assert_eq!(block(), before, "nothing was included");
+    assert_eq!((tokens(PAYEE), taken()), (U256::from(250_000u64), bill), "{said}");
+    assert_eq!(U256::from(spent()), U256::from(250_000u64) + bill);
+}
+
+/// What the test of the sale reads of an order's registration.
+mod starter_sale_669 {
+    alloy::sol! {
+        function orderRegister(address decoder, bytes config, bytes order) external;
+        function execute(bytes32 mode, bytes executionCalldata) external payable;
+    }
+}
+
+/// `examples/mandates/sell-one-pair.json` on a local chain, its placeholders
+/// filled and nothing else changed, on the decoder of this repository's
+/// sources and a stand-in for CoW's settlement. An order of exactly the cap
+/// at exactly the lowest price is registered and settled. A unit over the
+/// cap is refused by the policy; so are, as registrations past the CLI's own
+/// look, an order a unit under the lowest price, the pair the other way
+/// round, another token bought or sold, another receiver, a partial fill, a
+/// fee and another appData, while the same registration within the terms is
+/// taken, and one that would live longer than 30 minutes is not due. The
+/// day's budget ends the day's orders to the unit, until the next day, and
+/// a transfer of the sold token, a call elsewhere and a transfer of value
+/// are refused.
+#[test]
+fn a_starter_mandate_sells_one_pair_above_its_lowest_price() {
+    use starter_sale_669::*;
+    const DAY: u64 = 86_400;
+    const PERMISSION: &str = "0x73656c6c";
+    let chain = chain_or_skip!("starter-sale");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let policy = chain.addr("agentPolicy");
+    let fixture: Value = serde_json::from_str(
+        &std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/trading-code.json")).unwrap(),
+    )
+    .unwrap();
+    let deploy = |name: &str, args: Vec<u8>| {
+        let mut code = hex::decode(fixture[name].as_str().unwrap().trim_start_matches("0x")).unwrap();
+        code.extend(args);
+        chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string()
+    };
+    let (usd, weth, dai) = (deploy("mockTokenInitCode", vec![]), deploy("mockTokenInitCode", vec![]), deploy("mockTokenInitCode", vec![]));
+    let settlement = deploy("settlementInitCode", vec![]);
+    let decoder = deploy("cowSwapDecoderInitCode", settlement.parse::<Address>().unwrap().abi_encode());
+    // the deployments file names the decoder, as `script/Deploy.s.sol` writes it on a chain CoW runs on
+    let dep_path = chain.dir.join("deployments.json");
+    let mut dep: Value = serde_json::from_str(&std::fs::read_to_string(&dep_path).unwrap()).unwrap();
+    dep["cowSwapDecoder"] = json!(decoder);
+    std::fs::write(&dep_path, dep.to_string()).unwrap();
+
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, far_future(&chain))));
+    let acct: Address = account.parse().unwrap();
+    chain.send_from(FACILITATOR, Some(&usd), mintCall { to: acct, amount: U256::from(10_000_000_000u64) }.abi_encode());
+    chain.send_from(FACILITATOR, Some(&weth), mintCall { to: settlement.parse().unwrap(), amount: U256::from(10u64).pow(U256::from(18)) }.abi_encode());
+    chain.send_from(FACILITATOR, Some(&dai), mintCall { to: settlement.parse().unwrap(), amount: U256::from(10u64).pow(U256::from(18)) }.abi_encode());
+
+    chain.to_period_start(DAY);
+    let until = chain.now() + 30 * DAY;
+    let mut with = starter_common(&chain, &owner, &agent, &account, until);
+    with.extend([
+        ("<AGENT_POLICY>", json!(policy)),
+        ("<GAS_BUDGET_PER_DAY>", json!("1000000000000000000")),
+        ("<SELL_TOKEN>", json!(usd)),
+        ("<BUY_TOKEN>", json!(weth)),
+        ("<COWSWAP_DECODER>", json!(decoder)),
+        ("<CAP_PER_ORDER>", json!("200000000")),
+        ("<BUDGET_PER_DAY>", json!("300000000")),
+        // never under 0.0002 of the bought token for one of the sold
+        ("<LEAST_BOUGHT>", json!("200000000000000")),
+        ("<FOR_EACH_SOLD>", json!("1000000")),
+    ]);
+    let cfg = starter(&chain, "sell-one-pair.json", &with);
+    install_starter(&chain, &cfg, false);
+    let balance = |token: &str, who: Address| U256::from_be_slice(&chain.call(token, balanceOfCall { account: who }.abi_encode()));
+    let allowance = || {
+        let call = trading_abi::allowanceCall { owner: acct, spender: settlement.parse().unwrap() };
+        U256::from_be_slice(&chain.call(&usd, call.abi_encode()))
+    };
+    // with the mandate came the venue's allowance: one day's budget of the sold token
+    assert_eq!(allowance(), U256::from(300_000_000u64));
+    let spent = || starter_spent(&chain, &account, PERMISSION, &usd);
+    let sell = |sold: &str, bought: &str, amount: &str, least: &str| chain.cli(&["order", "sell", "--agent", &cfg, "--sell", sold, "--buy", bought, "--sell-amount", amount, "--buy-amount", least]);
+    let said = |out: &Output| format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+
+    // a unit over the cap, at a price the mandate takes: refused by the policy, nothing charged
+    let block = chain.rpc("eth_blockNumber", json!([]));
+    let over = sell(&usd, &weth, "200000001", "50000000000000000");
+    assert!(!over.status.success() && said(&over).contains("3e4983f6"), "{}", said(&over));
+    assert_eq!((chain.rpc("eth_blockNumber", json!([])), spent()), (block, 0));
+
+    // exactly the cap at exactly the lowest price: registered, signed, and settled by the venue on the account's word
+    let out = sell(&usd, &weth, "200000000", "40000000000000000");
+    assert!(out.status.success(), "{}", said(&out));
+    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+    let o: Value = serde_json::from_str(stdout.lines().find(|l| l.starts_with('{')).unwrap_or_else(|| panic!("no order in: {stdout}"))).unwrap();
+    let field = |k: &str| o[k].as_str().unwrap().to_string();
+    let order = trading_abi::CowOrder {
+        sellToken: field("sellToken").parse().unwrap(),
+        buyToken: field("buyToken").parse().unwrap(),
+        receiver: Address::ZERO,
+        sellAmount: field("sellAmount").parse().unwrap(),
+        buyAmount: field("buyAmount").parse().unwrap(),
+        validTo: u32::try_from(o["validTo"].as_u64().unwrap()).unwrap(),
+        appData: field("appData").parse().unwrap(),
+        feeAmount: U256::ZERO,
+        kind: alloy::primitives::keccak256("sell"),
+        partiallyFillable: false,
+        sellTokenBalance: alloy::primitives::keccak256("erc20"),
+        buyTokenBalance: alloy::primitives::keccak256("erc20"),
+    };
+    assert_eq!(order.appData, B256::ZERO, "the order carries the mandate's appData");
+    // the operation that registered it, as it was handed to the EntryPoint: one call, to the policy
+    let tx = &chain.rpc("eth_getBlockByNumber", json!(["latest", true]))["transactions"][0];
+    let sent = handleOpsCall::abi_decode(&hex::decode(tx["input"].as_str().unwrap().trim_start_matches("0x")).unwrap()).unwrap();
+    let executed = executeCall::abi_decode(&sent.ops[0].callData).unwrap();
+    assert_eq!(executed.mode.0[0], 0, "a single call");
+    assert_eq!(&executed.executionCalldata[..20], policy.parse::<Address>().unwrap().as_slice());
+    let registration = orderRegisterCall::abi_decode(&executed.executionCalldata[52..]).unwrap();
+    assert_eq!(registration.order.as_ref(), order.abi_encode().as_slice(), "the order the CLI printed is the one it registered");
+    let settle = trading_abi::settleCall { o: order.clone(), owner: acct, signature: field("signature").parse().unwrap() };
+    chain.send_from(FACILITATOR, Some(&settlement), settle.abi_encode());
+    assert_eq!(balance(&usd, acct), U256::from(10_000_000_000u64 - 200_000_000));
+    assert_eq!(balance(&weth, acct), U256::from(40_000_000_000_000_000u64));
+    assert_eq!((spent(), allowance()), (200_000_000, U256::from(100_000_000u64)));
+
+    // a unit under the lowest price: the CLI stops it before any operation
+    let cheap = sell(&usd, &weth, "50000000", "9999999999999999");
+    assert!(!cheap.status.success() && said(&cheap).contains("below the mandate's lowest price"), "{}", said(&cheap));
+    // past the CLI's own look: the registration with other terms, as a call of the agent's, which the policy judges
+    let register = |change: &dyn Fn(&mut trading_abi::CowOrder)| {
+        let mut other = order.clone();
+        other.sellAmount = U256::from(50_000_000u64);
+        other.buyAmount = U256::from(10_000_000_000_000_000u64);
+        change(&mut other);
+        let call = orderRegisterCall { decoder: registration.decoder, config: registration.config.clone(), order: other.abi_encode().into() };
+        Bytes::from(call.abi_encode()).to_string()
+    };
+    let (usd_a, weth_a, dai_a): (Address, Address, Address) = (usd.parse().unwrap(), weth.parse().unwrap(), dai.parse().unwrap());
+    refused_by_the_policy(&chain, &["op", "send", "--agent", &cfg, "--target", &policy, "--data", &register(&|o| o.buyAmount -= U256::from(1u64))]);
+    refused_by_the_policy(&chain, &["op", "send", "--agent", &cfg, "--target", &policy, "--data", &register(&|o| (o.sellToken, o.buyToken) = (weth_a, usd_a))]);
+    refused_by_the_policy(&chain, &["op", "send", "--agent", &cfg, "--target", &policy, "--data", &register(&|o| o.buyToken = dai_a)]);
+    refused_by_the_policy(&chain, &["op", "send", "--agent", &cfg, "--target", &policy, "--data", &register(&|o| o.sellToken = dai_a)]);
+    refused_by_the_policy(&chain, &["op", "send", "--agent", &cfg, "--target", &policy, "--data", &register(&|o| o.receiver = PAYEE.parse().unwrap())]);
+    refused_by_the_policy(&chain, &["op", "send", "--agent", &cfg, "--target", &policy, "--data", &register(&|o| o.partiallyFillable = true)]);
+    refused_by_the_policy(&chain, &["op", "send", "--agent", &cfg, "--target", &policy, "--data", &register(&|o| o.feeAmount = U256::from(1u64))]);
+    refused_by_the_policy(&chain, &["op", "send", "--agent", &cfg, "--target", &policy, "--data", &register(&|o| o.appData = B256::repeat_byte(1))]);
+    // an order that would live longer than the mandate's 30 minutes is no refusal of the policy's: its
+    // registration is not due until what is left of its life fits, and the EntryPoint holds it to that
+    let block = chain.rpc("eth_blockNumber", json!([]));
+    let long = chain.fails(&["op", "send", "--agent", &cfg, "--target", &policy, "--data", &register(&|o| o.validTo += 1800)]);
+    assert!(long.contains("AA22 expired or not due"), "{long}");
+    assert_eq!(chain.rpc("eth_blockNumber", json!([])), block, "nothing was included");
+    assert_eq!(spent(), 200_000_000, "a refusal charges nothing");
+    // and the same registration within the terms is taken: what refused the ones above was their terms
+    chain.ok(&["op", "send", "--agent", &cfg, "--target", &policy, "--data", &register(&|_| {})]);
+    assert_eq!(spent(), 250_000_000);
+
+    // the day's budget, to the unit
+    let past = sell(&usd, &weth, "50000001", "10000000200000000");
+    assert!(!past.status.success() && said(&past).contains("3e4983f6"), "{}", said(&past));
+    let last = sell(&usd, &weth, "50000000", "10000000000000001");
+    assert!(last.status.success(), "{}", said(&last));
+    assert_eq!(spent(), 300_000_000);
+    let more = sell(&usd, &weth, "1000000", "200000000000000");
+    assert!(!more.status.success() && said(&more).contains("3e4983f6"), "{}", said(&more));
+    // six hours on it is the same day and the same answer; the next day has its own budget
+    chain.advance(6 * 3600);
+    let more = sell(&usd, &weth, "1000000", "200000000000000");
+    assert!(!more.status.success() && said(&more).contains("3e4983f6"), "{}", said(&more));
+    chain.to_period_start(DAY);
+    let next = sell(&usd, &weth, "1000000", "200000000000000");
+    assert!(next.status.success(), "{}", said(&next));
+    assert_eq!(spent(), 1_000_000, "the new day's count");
+
+    // nothing else is the agent's: a transfer of the sold token, a call elsewhere, native value
+    let transfer = Bytes::from(transferCall { to: PAYEE.parse().unwrap(), amount: U256::from(1u64) }.abi_encode()).to_string();
+    refused_by_the_policy(&chain, &["op", "send", "--agent", &cfg, "--target", &usd, "--data", &transfer]);
+    refused_by_the_policy(&chain, &["op", "send", "--agent", &cfg, "--target", &counter, "--data", INCREMENT]);
+    refused_by_the_policy(&chain, &["op", "send", "--agent", &cfg, "--target", PAYEE, "--wei", "1"]);
+    assert_eq!(balance(&usd, acct), U256::from(10_000_000_000u64 - 200_000_000), "only the settled order moved the token");
+}
+
+/// `examples/mandates/calls-only.json` on a local chain, its placeholders
+/// filled and nothing else changed: the listed function of the contract is
+/// called, and the policy refuses another function of it, a plain transfer
+/// of value to it and elsewhere, the same function on another contract, and
+/// a batch of the listed call with one more. After the mandate's end
+/// nothing goes through.
+#[test]
+fn a_starter_mandate_calls_listed_functions_and_moves_nothing() {
+    let chain = chain_or_skip!("starter-calls");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, far_future(&chain))));
+    // the same contract once more, at an address the mandate does not name
+    let twin = "0x00000000000000000000000000000000000c0de2";
+    chain.rpc("anvil_setCode", json!([twin, chain.rpc("eth_getCode", json!([counter, "latest"]))]));
+
+    let until = chain.now() + 3600;
+    let mut with = starter_common(&chain, &owner, &agent, &account, until);
+    with.extend([
+        ("<CONTRACT>", json!(counter)),
+        ("<FUNCTION_SELECTOR>", json!(INCREMENT)),
+        ("<GAS_BUDGET>", json!("1000000000000000000")),
+    ]);
+    let cfg = starter(&chain, "calls-only.json", &with);
+    // beside the account's first permission, by `permission add`: the other three files are rotated to
+    install_starter(&chain, &cfg, true);
+    let ether = |who: &str| chain.rpc("eth_getBalance", json!([who, "latest"]));
+
+    let before = chain.counter();
+    chain.ok(&["op", "send", "--agent", &cfg, "--target", &counter, "--data", INCREMENT]);
+    assert_eq!(chain.counter(), before + U256::from(1));
+
+    let count = Bytes::from(countCall {}.abi_encode()).to_string();
+    refused_by_the_policy(&chain, &["op", "send", "--agent", &cfg, "--target", &counter, "--data", &count]);
+    // the contract takes plain value (`receive`), so it is the policy that refuses it
+    refused_by_the_policy(&chain, &["op", "send", "--agent", &cfg, "--target", &counter, "--wei", "1"]);
+    refused_by_the_policy(&chain, &["op", "send", "--agent", &cfg, "--target", PAYEE, "--wei", "1"]);
+    refused_by_the_policy(&chain, &["op", "send", "--agent", &cfg, "--target", twin, "--data", INCREMENT]);
+    // a batch with the listed call and one more is refused whole
+    refused_by_the_policy(&chain, &["op", "batch", "--agent", &cfg, "--call", &format!("{counter}:0:{INCREMENT}"), "--call", &format!("{twin}:0:{INCREMENT}")]);
+    assert_eq!(chain.counter(), before + U256::from(1));
+    assert_eq!((ether(&counter), ether(PAYEE)), (json!("0x0"), json!("0x0")), "no value left the account for either");
+
+    chain.advance(until - chain.now() + 1);
+    let late = chain.fails(&["op", "send", "--agent", &cfg, "--target", &counter, "--data", INCREMENT]);
+    assert!(late.contains("AA22 expired or not due"), "{late}");
+    assert_eq!(chain.counter(), before + U256::from(1));
+}
+
+/// A starter config as it is in the repository, or with one placeholder
+/// left, is refused by every command that reads it, with each place named,
+/// and nothing is sent.
+#[test]
+fn a_starter_config_with_a_placeholder_left_is_refused_and_nothing_is_sent() {
+    let chain = chain_or_skip!("starter-unfilled");
+    let block = chain.rpc("eth_blockNumber", json!([]));
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../examples/mandates");
+    for file in ["calls-only.json", "sell-one-pair.json", "x402-sellers-gas-in-token.json", "x402-sellers.json"] {
+        let cfg = dir.join(file).to_str().unwrap().to_string();
+        for args in [
+            &["permission", "show", "--agent", &cfg][..],
+            &["permission", "add", "--agent", &cfg],
+            &["permission", "rotate", "--agent", &cfg, "--old-id", "0x74657331"],
+            &["permission", "spent", "--agent", &cfg],
+            &["account", "init-data", "--agent", &cfg],
+            &["op", "send", "--agent", &cfg, "--target", PAYEE, "--wei", "1"],
+            &["x402", "fetch", "--agent", &cfg, "http://127.0.0.1:9/"],
+            &["order", "sell", "--agent", &cfg, "--sell", PAYEE, "--buy", PAYEE, "--sell-amount", "1", "--buy-amount", "1"],
+        ] {
+            let said = chain.fails(args);
+            assert!(said.contains("places of the config still hold a placeholder for a value: "), "{file} {args:?}: {said}");
+            for place in ["deployments is <DEPLOYMENTS_FILE>", "owner is <OWNER_KEY>", "agent is <AGENT_KEY>", "account is <ACCOUNT>", "policy.validUntil is <VALID_UNTIL>"] {
+                assert!(said.contains(place), "{file} {args:?}: {place} is not named in: {said}");
+            }
+            assert!(!said.contains("expected") && !said.contains("column"), "serde's own word came first: {said}");
+        }
+    }
+    // all filled but the end: that one place is named, and no other
+    let (owner, agent) = (key(1), key(2));
+    let mut with = starter_common(&chain, &owner, &agent, PAYEE, 0);
+    with.retain(|(placeholder, _)| *placeholder != "<VALID_UNTIL>");
+    with.extend([
+        ("<VALID_UNTIL>", json!("<VALID_UNTIL>")),
+        ("<CONTRACT>", json!(chain.addr("demoCounter"))),
+        ("<FUNCTION_SELECTOR>", json!(INCREMENT)),
+        ("<GAS_BUDGET>", json!("1000000000000000000")),
+    ]);
+    let cfg = starter(&chain, "calls-only.json", &with);
+    let said = chain.fails(&["permission", "add", "--agent", &cfg]);
+    assert!(said.contains("one place of the config still holds a placeholder for a value: policy.validUntil is <VALID_UNTIL>. Write each value in its place"), "{said}");
+    assert_eq!(chain.rpc("eth_blockNumber", json!([])), block, "nothing was sent");
+}
