@@ -164,13 +164,13 @@ def refusedConfigs : List Config :=
 /-- An operation that names the window of its time. -/
 def op (c : Config) (now value gas : Nat) (legs : List (Asset × Nat)) (regs : List Registration) : Step :=
   .charge now { window := if c.period = 0 then 0 else now / c.period, value := value, gas := gas,
-                legs := legs, regs := regs, allowed := true }
+                legs := legs, regs := regs, funds := [], allowed := true }
 
 def pay (c : Config) (now : Nat) (a : Asset) (n : Nat) : Step := op c now 0 0 [(a, n)] []
 
 /-- An operation that names the window `w`, whatever its time. -/
 def opIn (w now value : Nat) : Step :=
-  .charge now { window := w, value := value, gas := 0, legs := [], regs := [], allowed := true }
+  .charge now { window := w, value := value, gas := 0, legs := [], regs := [], funds := [], allowed := true }
 
 def byHand : List (String × List Step) :=
   let d1 : Registration := ⟨101, 1, 40, t0 + 60⟩
@@ -368,7 +368,7 @@ def genCharge (wild : Bool) (s : State) (now : Nat) (table : Array Registration)
       table := table.push r
       regs := r :: regs
   let op : Op := { window := window, value := value, gas := gas, legs := legs.reverse, regs := regs.reverse,
-                   allowed := true }
+                   funds := [], allowed := true }
   return (op, table, fresh)
 
 /-- A reclaim. A plain one is of a record that stands, at or after its end. A wild one is

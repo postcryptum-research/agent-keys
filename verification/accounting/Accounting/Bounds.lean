@@ -28,10 +28,18 @@ theorem regsOf_eq_zero {a : Asset} : ∀ {l : List Registration}, a ∉ l.map (�
     have hne : ¬ r.token = a := fun e => h.1 e.symm
     simp [regsOf, this, hne]
 
+theorem fundsOf_eq_zero {a : Asset} : ∀ {l : List Funding}, a ∉ l.map (·.token) → fundsOf a l = 0
+  | [], _ => rfl
+  | f :: t, h => by
+    simp only [List.map_cons, List.mem_cons, not_or] at h
+    have := fundsOf_eq_zero (l := t) h.2
+    have hne : ¬ f.token = a := fun e => h.1 e.symm
+    simp [fundsOf, this, hne]
+
 /-- An operation moves nothing of an asset it does not charge. -/
 theorem metered_eq_zero {op : Op} {a : Asset} (h : a ∉ op.touched) : op.metered a = 0 := by
   simp only [Op.touched, List.mem_append, not_or] at h
-  simp [Op.metered, legsOf_eq_zero h.1, regsOf_eq_zero h.2]
+  simp [Op.metered, legsOf_eq_zero h.1.1, regsOf_eq_zero h.1.2, fundsOf_eq_zero h.2]
 
 /-- P1 and P2 as one invariant. -/
 def Bounded (s : State) : Prop :=
@@ -93,6 +101,21 @@ theorem bounded_reclaim {s : State} {g : Digest} {r : Reg} (hb : Bounded s) : Bo
   exact ⟨Nat.le_trans ln hn, Nat.le_trans lt ht,
     fun a => ⟨Nat.le_trans (la a).1 (ha a).1, Nat.le_trans (la a).2 (ha a).2⟩⟩
 
+/-- A return raises no counter either, whatever it gives back. -/
+theorem ret_lowers (s : State) (k : Key) (r : Rec) (x : Nat) :
+    (applyRet s k r x).native.spent ≤ s.native.spent ∧ (applyRet s k r x).totalSpentN ≤ s.totalSpentN ∧
+    ∀ a, ((applyRet s k r x).count a).spent ≤ (s.count a).spent ∧
+      (applyRet s k r x).totalSpent a ≤ s.totalSpent a := by
+  unfold applyRet
+  dsimp only
+  refine ⟨?_, ?_, fun a => ⟨?_, ?_⟩⟩ <;> split <;> first | exact Nat.sub_le _ _ | exact Nat.le_refl _
+
+theorem bounded_ret {s : State} {k : Key} {r : Rec} {x : Nat} (hb : Bounded s) : Bounded (applyRet s k r x) := by
+  obtain ⟨hn, ht, ha⟩ := hb
+  obtain ⟨ln, lt, la⟩ := ret_lowers s k r x
+  exact ⟨Nat.le_trans ln hn, Nat.le_trans lt ht,
+    fun a => ⟨Nat.le_trans (la a).1 (ha a).1, Nat.le_trans (la a).2 (ha a).2⟩⟩
+
 theorem bounded_fresh (s : State) (c : Config) : Bounded (fresh s c) :=
   ⟨Nat.zero_le _, Nat.zero_le _, fun _ => ⟨Nat.zero_le _, Nat.zero_le _⟩⟩
 
@@ -127,6 +150,7 @@ theorem bounded_step (s : State) (a : Action) (s' : State) (hb : Bounded s) (h :
   cases h with
   | charge hc => exact bounded_charge hb hc
   | reclaim _ _ => exact bounded_reclaim hb
+  | ret _ _ => exact bounded_ret hb
   | install _ _ => exact bounded_fresh s _
   | carry _ _ _ => exact bounded_carry s _ _
   | uninstall _ => exact hb

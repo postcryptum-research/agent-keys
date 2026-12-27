@@ -94,6 +94,10 @@ theorem registers_step (g : Digest) (s : State) (hb : Backed s) (a : Action) :
       · have h1 : g ∈ (erase g' s.regs).map (·.1) → g ∈ s.regs.map (·.1) := key_mem_of_mem_erase
         simp only [reclaims, registers, isOpen, hk, hg, false_and, ↓reduceIte, Nat.zero_add]
         split <;> split <;> simp_all
+    | ret _ _ =>
+      show 0 + isOpen g (applyRet _ _ _ _) ≤ 0 + isOpen g s
+      simp only [isOpen, ret_regs]
+      exact Nat.le_refl _
     | install _ _ => simp [reclaims, registers, isOpen, fresh]
     | carry _ _ _ => simp [reclaims, registers, isOpen, applyCarry, fresh]
     | uninstall _ => simp [reclaims, registers, isOpen]
@@ -124,11 +128,25 @@ def Action.inPlace : Action → Prop
   | .carry _ _ => False
   | _ => True
 
+/-- **P3**, after a revoke (4.10): with no installation, no charge, reclaim, venue-reclaim
+or uninstall is accepted, so the ended installation's counts, totals and records are moved
+by no transition until the next install. -/
+theorem frozen_without_installation {s : State} (h : s.installed = false) {a : Action} (hin : a.inPlace) :
+    step s a = none := by
+  cases a with
+  | charge now op => simp [step, ChargeOk, h]
+  | reclaim now used g => cases hl : lookup g s.regs <;> simp [step, hl, ReclaimOk, h]
+  | ret x k => cases hl : lookup k s.recs <;> simp [step, hl, RetOk, h]
+  | uninstall => simp [step, h]
+  | install _ => exact hin.elim
+  | carry _ _ => exact hin.elim
+
 theorem accepted_cfg {s : State} {a : Action} {s' : State} (h : Accepted s a s') (hin : a.inPlace) :
     s'.cfg = s.cfg := by
   cases h with
   | charge _ => rfl
   | reclaim _ _ => rfl
+  | ret _ _ => rfl
   | install _ _ => exact hin.elim
   | carry _ _ _ => exact hin.elim
   | uninstall _ => rfl
@@ -158,11 +176,16 @@ def chargedOf (x : Asset) (s : State) : Action → Nat
   | .charge now op => if ChargeOk s now op then op.metered x else 0
   | _ => 0
 
-/-- The value an accepted reclaim gives back, where its record is of the token `x`. -/
+/-- What an accepted reclaim or return gives back of the token `x`: the value of the
+registration, or what the return takes off the record. -/
 def refundedOf (x : Asset) (s : State) : Action → Nat
   | .reclaim now used g =>
     match lookup g s.regs with
     | some r => if ReclaimOk s now used r ∧ r.token = x then r.value else 0
+    | none => 0
+  | .ret y k =>
+    match lookup k s.recs with
+    | some r => if RetOk s r y ∧ r.token = x then r.back y else 0
     | none => 0
   | _ => 0
 
@@ -171,11 +194,15 @@ def chargedN (s : State) : Action → Nat
   | .charge now op => if ChargeOk s now op then op.chargeN s.cfg else 0
   | _ => 0
 
-/-- What an accepted reclaim gives back on the native side, in wei. -/
+/-- What an accepted reclaim or return gives back on the native side, in wei. -/
 def refundedN (s : State) : Action → Nat
   | .reclaim now used g =>
     match lookup g s.regs with
     | some r => if ReclaimOk s now used r then r.value * s.cfg.scaleOf r.token else 0
+    | none => 0
+  | .ret y k =>
+    match lookup k s.recs with
+    | some r => if RetOk s r y then r.back y * s.cfg.scaleOf r.token else 0
     | none => 0
   | _ => 0
 
@@ -196,6 +223,15 @@ theorem next_reclaim_neg {s : State} {now : Nat} {used : Bool} {g : Digest} {r :
     (h : lookup g s.regs = some r) (hok : ¬ ReclaimOk s now used r) :
     next s (.reclaim now used g) = s := by simp [next, step, h, hok]
 
+theorem next_ret_none {s : State} {y : Nat} {k : Key} (h : lookup k s.recs = none) :
+    next s (.ret y k) = s := by simp [next, step, h]
+
+theorem next_ret_pos {s : State} {y : Nat} {k : Key} {r : Rec} (h : lookup k s.recs = some r)
+    (hi : RetOk s r y) : next s (.ret y k) = applyRet s k r y := by simp [next, step, h, hi]
+
+theorem next_ret_neg {s : State} {y : Nat} {k : Key} {r : Rec} (h : lookup k s.recs = some r)
+    (hi : ¬ RetOk s r y) : next s (.ret y k) = s := by simp [next, step, h, hi]
+
 theorem next_uninstall_fields (s : State) :
     (next s .uninstall).totalSpent = s.totalSpent ∧ (next s .uninstall).totalSpentN = s.totalSpentN ∧
     (next s .uninstall).count = s.count ∧ (next s .uninstall).native = s.native := by
@@ -214,6 +250,23 @@ theorem reclaim_exact_of {s : State} {now : Nat} {used : Bool} {g : Digest} {r :
     (applyReclaim s g r).totalSpentN + (if s.cfg.totalN ≠ 0 then r.value * s.cfg.scaleOf r.token else 0) =
       s.totalSpentN := by
   obtain ⟨r', hr', h1, h2, h3, h4, -⟩ := reclaim_exact hb (Accepted.reclaim hr hok)
+  rw [hr] at hr'
+  cases hr'
+  exact ⟨h1, h2, h3, h4⟩
+
+/-- What a return's exactness says of the record the return itself found. -/
+theorem ret_exact_of {s : State} {k : Key} {r : Rec} (hb : Backed s)
+    (hr : lookup k s.recs = some r) (y : Nat) (hi : RetOk s r y) :
+    (∀ a, ((applyRet s k r y).count a).seen = (s.count a).seen ∧
+      ((applyRet s k r y).count a).spent + (if a = r.token ∧ (s.count a).seen = r.period then r.backPart y else 0) =
+        (s.count a).spent ∧
+      (applyRet s k r y).totalSpent a + (if a = r.token ∧ s.cfg.total a ≠ 0 then r.back y else 0) = s.totalSpent a) ∧
+    (applyRet s k r y).native.seen = s.native.seen ∧
+    (applyRet s k r y).native.spent + (if s.native.seen = r.period then r.backPart y * s.cfg.scaleOf r.token else 0) =
+      s.native.spent ∧
+    (applyRet s k r y).totalSpentN + (if s.cfg.totalN ≠ 0 then r.back y * s.cfg.scaleOf r.token else 0) =
+      s.totalSpentN := by
+  obtain ⟨r', hr', -, -, -, -, h1, h2, h3, h4, -⟩ := ret_exact hb (Accepted.ret hr hi)
   rw [hr] at hr'
   cases hr'
   exact ⟨h1, h2, h3, h4⟩
@@ -255,6 +308,30 @@ theorem total_step (x : Asset) (s : State) (a : Action) (hb : Backed s) (ht : s.
             · omega
       · have e : refundedOf x s (.reclaim now used g) = 0 := by simp [refundedOf, hr, hok]
         rw [next_reclaim_neg hr hok, e]; rfl
+  | ret y k =>
+    cases hr : lookup k s.recs with
+    | none =>
+      have e : refundedOf x s (.ret y k) = 0 := by simp [refundedOf, hr]
+      rw [next_ret_none hr, e]; rfl
+    | some r =>
+      by_cases hi : RetOk s r y
+      · have e : refundedOf x s (.ret y k) = if r.token = x then r.back y else 0 := by
+          simp [refundedOf, hr, hi]
+        have := ((ret_exact_of hb hr y hi).1 x).2.2
+        rw [next_ret_pos hr hi, e]
+        show _ = s.totalSpent x + 0
+        by_cases hx : r.token = x
+        · subst hx
+          split at this
+          · simp only [↓reduceIte]; omega
+          · next hneg => exact (hneg ⟨rfl, ht⟩).elim
+        · split at this
+          · next hpos => exact (hx hpos.1.symm).elim
+          · split
+            · next h => exact (hx h).elim
+            · omega
+      · have e : refundedOf x s (.ret y k) = 0 := by simp [refundedOf, hr, hi]
+        rw [next_ret_neg hr hi, e]; rfl
   | install c => exact hin.elim
   | carry c p => exact hin.elim
   | uninstall =>
@@ -298,6 +375,22 @@ theorem totalN_step (s : State) (a : Action) (hb : Backed s) (ht : s.cfg.totalN 
         omega
       · have e : refundedN s (.reclaim now used g) = 0 := by simp [refundedN, hr, hok]
         rw [next_reclaim_neg hr hok, e]; rfl
+  | ret y k =>
+    cases hr : lookup k s.recs with
+    | none =>
+      have e : refundedN s (.ret y k) = 0 := by simp [refundedN, hr]
+      rw [next_ret_none hr, e]; rfl
+    | some r =>
+      by_cases hi : RetOk s r y
+      · have e : refundedN s (.ret y k) = r.back y * s.cfg.scaleOf r.token := by
+          simp [refundedN, hr, hi]
+        have := (ret_exact_of hb hr y hi).2.2.2
+        simp only [ne_eq, ht, not_false_eq_true, ↓reduceIte] at this
+        rw [next_ret_pos hr hi, e]
+        show _ = s.totalSpentN + 0
+        omega
+      · have e : refundedN s (.ret y k) = 0 := by simp [refundedN, hr, hi]
+        rw [next_ret_neg hr hi, e]; rfl
   | install c => exact hin.elim
   | carry c p => exact hin.elim
   | uninstall =>
@@ -333,6 +426,12 @@ def refundedAt (m : Nat) (x : Asset) (s : State) : Action → Nat
     match lookup g s.regs with
     | some r =>
       if ReclaimOk s now used r ∧ r.token = x ∧ (s.count x).seen = r.chargedIn ∧ r.chargedIn = m then r.value
+      else 0
+    | none => 0
+  | .ret y k =>
+    match lookup k s.recs with
+    | some r =>
+      if RetOk s r y ∧ r.token = x ∧ (s.count x).seen = r.period ∧ r.period = m then r.backPart y
       else 0
     | none => 0
   | _ => 0
@@ -384,6 +483,37 @@ theorem count_step (m : Nat) (x : Asset) (s : State) (a : Action) (hb : Backed s
           simp only [h1, hcond, ↓reduceIte]
       · have e : refundedAt m x s (.reclaim now used g) = 0 := by simp [refundedAt, hr, hok]
         rw [next_reclaim_neg hr hok, e]; rfl
+  | ret y k =>
+    cases hr : lookup k s.recs with
+    | none =>
+      have e : refundedAt m x s (.ret y k) = 0 := by simp [refundedAt, hr]
+      rw [next_ret_none hr, e]; rfl
+    | some r =>
+      by_cases hi : RetOk s r y
+      · have e : refundedAt m x s (.ret y k) =
+            if r.token = x ∧ (s.count x).seen = r.period ∧ r.period = m then r.backPart y else 0 := by
+          simp [refundedAt, hr, hi]
+        obtain ⟨hseen, hspent, -⟩ := (ret_exact_of hb hr y hi).1 x
+        rw [next_ret_pos hr hi, e]
+        show _ = (s.count x).cur m + 0
+        unfold Count.cur
+        rw [hseen]
+        by_cases h1 : (s.count x).seen = m
+        · simp only [h1, ↓reduceIte] at hspent ⊢
+          split at hspent
+          · next h2 =>
+            split
+            · omega
+            · next h3 => exact (h3 ⟨h2.1.symm, h2.2, h2.2.symm⟩).elim
+          · next h2 =>
+            split
+            · next h3 => exact (h2 ⟨h3.1.symm, h3.2.1⟩).elim
+            · omega
+        · have hcond : ¬ (r.token = x ∧ (s.count x).seen = r.period ∧ r.period = m) :=
+            fun h => h1 (h.2.1.trans h.2.2)
+          simp only [h1, hcond, ↓reduceIte]
+      · have e : refundedAt m x s (.ret y k) = 0 := by simp [refundedAt, hr, hi]
+        rw [next_ret_neg hr hi, e]; rfl
   | install c => exact hin.elim
   | carry c p => exact hin.elim
   | uninstall =>
@@ -409,6 +539,13 @@ def refundedNAt (m : Nat) (s : State) : Action → Nat
     | some r =>
       if ReclaimOk s now used r ∧ s.native.seen = r.chargedIn ∧ r.chargedIn = m then
         r.value * s.cfg.scaleOf r.token
+      else 0
+    | none => 0
+  | .ret y k =>
+    match lookup k s.recs with
+    | some r =>
+      if RetOk s r y ∧ s.native.seen = r.period ∧ r.period = m then
+        r.backPart y * s.cfg.scaleOf r.token
       else 0
     | none => 0
   | _ => 0
@@ -456,6 +593,36 @@ theorem native_step (m : Nat) (s : State) (a : Action) (hb : Backed s) (hin : a.
           simp only [h1, hcond, ↓reduceIte]
       · have e : refundedNAt m s (.reclaim now used g) = 0 := by simp [refundedNAt, hr, hok]
         rw [next_reclaim_neg hr hok, e]; rfl
+  | ret y k =>
+    cases hr : lookup k s.recs with
+    | none =>
+      have e : refundedNAt m s (.ret y k) = 0 := by simp [refundedNAt, hr]
+      rw [next_ret_none hr, e]; rfl
+    | some r =>
+      by_cases hi : RetOk s r y
+      · have e : refundedNAt m s (.ret y k) =
+            if s.native.seen = r.period ∧ r.period = m then r.backPart y * s.cfg.scaleOf r.token else 0 := by
+          simp [refundedNAt, hr, hi]
+        obtain ⟨-, hseen, hspent, -⟩ := ret_exact_of hb hr y hi
+        rw [next_ret_pos hr hi, e]
+        show _ = s.native.cur m + 0
+        unfold Count.cur
+        rw [hseen]
+        by_cases h1 : s.native.seen = m
+        · simp only [h1, ↓reduceIte] at hspent ⊢
+          split at hspent
+          · next h2 =>
+            split
+            · omega
+            · next h3 => exact (h3 ⟨h2, h2.symm⟩).elim
+          · next h2 =>
+            split
+            · next h3 => exact (h2 h3.1).elim
+            · omega
+        · have hcond : ¬ (s.native.seen = r.period ∧ r.period = m) := fun h => h1 (h.1.trans h.2)
+          simp only [h1, hcond, ↓reduceIte]
+      · have e : refundedNAt m s (.ret y k) = 0 := by simp [refundedNAt, hr, hi]
+        rw [next_ret_neg hr hi, e]; rfl
   | install c => exact hin.elim
   | carry c p => exact hin.elim
   | uninstall =>
@@ -611,9 +778,93 @@ theorem no_reclaim_after_install {s s' : State} {a : Action} (h : Accepted s a s
   cases h with
   | charge _ => exact (hin trivial).elim
   | reclaim _ _ => exact (hin trivial).elim
+  | ret _ _ => exact (hin trivial).elim
   | install _ _ => rfl
   | carry _ _ _ => rfl
   | uninstall _ => exact (hin trivial).elim
+
+/-- The venue records end with their installation too: after an accepted install, plain
+or carrying, no return is accepted until a new funding. -/
+theorem no_return_after_install {s s' : State} {a : Action} (h : Accepted s a s') (hin : ¬ a.inPlace)
+    (y : Nat) (k : Key) : step s' (.ret y k) = none := by
+  cases h with
+  | charge _ => exact (hin trivial).elim
+  | reclaim _ _ => exact (hin trivial).elim
+  | ret _ _ => exact (hin trivial).elim
+  | install _ _ => rfl
+  | carry _ _ _ => rfl
+  | uninstall _ => exact (hin trivial).elim
+
+/-! ## P5, the venue records: a name gives back at most what it was funded -/
+
+/-- The sum of the record under `k`, 0 where there is none. -/
+def recSum (k : Key) (s : State) : Nat := recSumL k s.recs
+
+/-- What an accepted operation charges under the name `k`. -/
+def fundedOf (k : Key) (s : State) : Action → Nat
+  | .charge now op => if ChargeOk s now op then fundsAt k op.funds else 0
+  | _ => 0
+
+/-- What an accepted return under the name `k` gives back. -/
+def returnedOf (k : Key) (s : State) : Action → Nat
+  | .ret y k' =>
+    match lookup k' s.recs with
+    | some r => if RetOk s r y ∧ k' = k then r.back y else 0
+    | none => 0
+  | _ => 0
+
+theorem recSum_step (k : Key) (s : State) (a : Action) (hin : a.inPlace) :
+    recSum k (next s a) + returnedOf k s a = recSum k s + fundedOf k s a := by
+  cases a with
+  | charge now op =>
+    by_cases hc : ChargeOk s now op
+    · rw [next_charge_pos hc]
+      show recSumL k (fundRecs (s.cfg.mark op.window) s.recs op.funds) + 0 =
+        recSumL k s.recs + (if ChargeOk s now op then fundsAt k op.funds else 0)
+      rw [ite_eq_left hc, recSumL_fundRecs, Nat.add_zero]
+    · rw [next_charge_neg hc]
+      show recSumL k s.recs + 0 = recSumL k s.recs + (if ChargeOk s now op then fundsAt k op.funds else 0)
+      rw [ite_eq_right hc]
+  | reclaim now used g =>
+    cases hr : lookup g s.regs with
+    | none => rw [next_reclaim_none hr]; rfl
+    | some r =>
+      by_cases hok : ReclaimOk s now used r
+      · rw [next_reclaim_pos hr hok]; rfl
+      · rw [next_reclaim_neg hr hok]; rfl
+  | ret y k' =>
+    cases hr : lookup k' s.recs with
+    | none =>
+      have e : returnedOf k s (.ret y k') = 0 := by simp [returnedOf, hr]
+      rw [next_ret_none hr, e]; rfl
+    | some r =>
+      by_cases hi : RetOk s r y
+      · have e : returnedOf k s (.ret y k') = if k' = k then r.back y else 0 := by
+          simp [returnedOf, hr, hi]
+        rw [next_ret_pos hr hi, e]
+        show recSumL k ((k', r.after y) :: erase k' s.recs) + _ = recSumL k s.recs + 0
+        by_cases hk : k' = k
+        · subst hk
+          rw [recSumL_cons_self, ite_eq_left rfl]
+          have hs : recSumL k' s.recs = r.sum := by simp [recSumL, hr]
+          have hb := back_le_sum r y
+          show r.sum - r.back y + r.back y = _
+          omega
+        · rw [recSumL_cons_other hk, recSumL_erase_other hk, ite_eq_right hk]
+      · have e : returnedOf k s (.ret y k') = 0 := by simp [returnedOf, hr, hi]
+        rw [next_ret_neg hr hi, e]; rfl
+  | install c => exact hin.elim
+  | carry c p => exact hin.elim
+  | uninstall => by_cases h : s.installed = true <;> simp [next, step, h, recSum, returnedOf, fundedOf]
+
+/-- **P5, the records.** Over a history that installs nothing, what the accepted returns
+under a name gave back, plus what its record still holds, is what the record held at the
+start plus what the accepted operations funded under the name: a name returns at most what
+it was funded. -/
+theorem returns_le_fundings (k : Key) (h : List Action) (s : State) (hin : ∀ a ∈ h, a.inPlace) :
+    recSum k (run s h) + sumOver (returnedOf k) s h = recSum k s + sumOver (fundedOf k) s h :=
+  conserved (I := fun _ => True) (ok := Action.inPlace) (X := recSum k)
+    (fun _ _ _ _ => trivial) (fun s a _ hok => recSum_step k s a hok) h s trivial hin
 
 /-! ## P8: the scaling -/
 
