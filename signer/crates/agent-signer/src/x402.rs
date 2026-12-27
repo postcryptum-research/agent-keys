@@ -844,7 +844,8 @@ impl Session {
                 line["paymentId"] = json!(paid.payment_id);
                 line["receipt"] = json!(paid.receipt.as_ref().map(Receipt::json));
             }
-            Err(e) => line["error"] = json!(format!("{e:#}")),
+            // the error's text can name the node's URL, and a record's lines are handed on (#680)
+            Err(e) => line["error"] = json!(crate::chain::redact(&self.secrets, &format!("{e:#}"))),
         }
         if let Some((file, path)) = &mut record {
             // one write of the whole line, so that two commands appending to one file do not mix theirs
