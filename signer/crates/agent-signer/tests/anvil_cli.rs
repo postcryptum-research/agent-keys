@@ -17835,3 +17835,462 @@ fn a_mandate_with_a_judge_a_guardian_and_a_pause_is_read_from_the_chain() {
     chain.rpc("anvil_setCode", json!([judge, code_before]));
     assert_eq!(read(&[]).0, Some(0));
 }
+
+mod erc8004_abi {
+    alloy::sol! {
+        function register() external returns (uint256 agentId);
+        function ownerOf(uint256 tokenId) external view returns (address);
+        function getAgentWallet(uint256 agentId) external view returns (address);
+        function tokenURI(uint256 tokenId) external view returns (string);
+        function setAgentWallet(uint256 agentId, address newWallet, uint256 deadline, bytes signature) external;
+        function isValidSignature(bytes32 hash, bytes signature) external view returns (bytes4);
+    }
+}
+
+/// ERC-8004's two registries on the local chain as they stand on the test
+/// networks (#672): the proxies and the code behind them from
+/// `fixtures/erc8004-code.json`, which `scripts/erc8004-fixture.py` reads
+/// from a chain, with the storage their initializers wrote. The identity
+/// registry's and the reputation registry's addresses.
+fn erc8004(chain: &Chain) -> (String, String) {
+    let fixture: Value =
+        serde_json::from_str(&std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/erc8004-code.json")).unwrap()).unwrap();
+    let at = ["identityRegistry", "reputationRegistry"].map(|name| {
+        let entry = &fixture[name];
+        chain.rpc("anvil_setCode", json!([entry["address"], entry["code"]]));
+        chain.rpc("anvil_setCode", json!([entry["implementation"], entry["implementationCode"]]));
+        for (slot, value) in entry["storage"].as_object().unwrap() {
+            chain.rpc("anvil_setStorageAt", json!([entry["address"], slot, value]));
+        }
+        entry["address"].as_str().unwrap().to_string()
+    });
+    (at[0].clone(), at[1].clone())
+}
+
+/// An `eth_call` from `from`: the answer's bytes, or what the node says of the revert.
+fn call_from(chain: &Chain, from: &str, to: &str, data: Vec<u8>) -> Result<Vec<u8>, String> {
+    let body = json!({"jsonrpc": "2.0", "id": 1, "method": "eth_call", "params": [{"from": from, "to": to, "data": Bytes::from(data).to_string()}, "latest"]});
+    let answer: Value = serde_json::from_str(&http_post(&chain.url, &body.to_string())).unwrap();
+    match answer["result"].as_str() {
+        Some(out) => Ok(hex::decode(out.trim_start_matches("0x")).unwrap()),
+        None => Err(answer["error"].to_string()),
+    }
+}
+
+/// What the registry holds for an agent: the token's owner, the agent's wallet and its URI.
+fn registered(chain: &Chain, registry: &str, agent_id: u64) -> (Address, Address, String) {
+    use erc8004_abi::*;
+    let id = U256::from(agent_id);
+    let word = |data: Vec<u8>| Address::from_slice(&chain.call(registry, data)[12..32]);
+    let uri = String::abi_decode(&chain.call(registry, tokenURICall { tokenId: id }.abi_encode())).unwrap();
+    (word(ownerOfCall { tokenId: id }.abi_encode()), word(getAgentWalletCall { agentId: id }.abi_encode()), uri)
+}
+
+/// The value after `label` on its line of a command's output, up to the first space.
+fn said_at(text: &str, label: &str) -> String {
+    let line = text.lines().map(str::trim_start).find_map(|line| line.strip_prefix(label)).unwrap_or_else(|| panic!("no `{label}` in:\n{text}"));
+    line.split_whitespace().next().unwrap_or_default().to_string()
+}
+
+/// A P-256 signature of `hash` by a test key, as `r ‖ s` with a low `s`.
+fn signed_by(k: &Key, hash: &B256) -> hw_signer::Signature {
+    use p256::ecdsa::signature::hazmat::PrehashSigner;
+    let mut scalar = [0u8; 32];
+    scalar.copy_from_slice(&hex::decode(&k.scalar[2..]).unwrap());
+    let s: p256::ecdsa::Signature = SigningKey::from_bytes(&scalar.into()).unwrap().sign_prehash(&hash.0).unwrap();
+    let (r, s) = s.normalize_s().split_bytes();
+    hw_signer::Signature { r: r.into(), s: s.into() }
+}
+
+/// #672: the account registers itself in ERC-8004's identity registry, the
+/// registry's own code as it stands on the test networks. The token's owner
+/// and the agent's wallet are the account from the first transaction, the
+/// registration file names the mandate beside the standard's fields, the
+/// file is set as the agent's URI and read back from the chain whole, and
+/// the mandate entry found there is what `permission read` takes. Then what
+/// is refused before anything is sent: a chain with no known registry, an
+/// address without code, an agent the account does not hold, a URI given
+/// twice or not at all, a file that is no registration file. And what the
+/// command says of a registry it did not read and of a node that names
+/// another owner.
+#[test]
+fn the_account_registers_itself_in_the_identity_registry_and_its_file_names_the_mandate() {
+    let chain = chain_or_skip!("identity");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let policy = chain.addr("agentPolicy");
+    let until = far_future(&chain);
+    let (registry, _) = erc8004(&chain);
+    let deployed = chain.send_from(FACILITATOR, None, hex::decode(chain.code["mockUsdcInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap());
+    let usdc = deployed["contractAddress"].as_str().unwrap().to_string();
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    let cfg = chain.config("pinned.json", &Cfg { account: Some(account.clone()), ..base_cfg(&owner, &agent, &counter, until) });
+    let me: Address = account.parse().unwrap();
+    let block = || chain.rpc("eth_blockNumber", json!([]));
+    const READ: &str = "IdentityRegistryUpgradeable 2.0.0, the code this build read";
+
+    // ---- nothing is sent to a registry the command was not given or cannot find
+    let before = block();
+    let why = chain.fails(&["identity", "register", "--agent", &cfg]);
+    assert!(why.contains("this build knows no ERC-8004 identity registry on chain 31337") && why.contains("84532") && why.contains("name it with --registry"), "{why}");
+    let why = chain.fails(&["identity", "register", "--agent", &cfg, "--registry", "0x00000000000000000000000000000000000000E1"]);
+    assert!(why.to_lowercase().contains("no code at 0x00000000000000000000000000000000000000e1 on chain 31337: there is no registry there"), "{why}");
+    // code that is no registry: the registration is tried as the account's call first, and is refused
+    let why = chain.fails(&["identity", "register", "--agent", &cfg, "--registry", &counter]);
+    assert!(why.contains("refuses the registration from the account"), "{why}");
+    assert_eq!(block(), before, "nothing was sent");
+
+    // ---- the dry run: the account and the call, and nothing sent
+    let dry = chain.ok(&["identity", "register", "--agent", &cfg, "--registry", &registry, "--dry-run"]);
+    let call = said_at(&dry, "callData:");
+    let selector = hex::encode(&alloy::primitives::keccak256("register()")[..4]);
+    assert!(dry.contains(READ) && said_at(&dry, "account:").eq_ignore_ascii_case(&account), "{dry}");
+    // Kernel's single call: the target, the value and the call's data, packed
+    assert!(call.contains(&format!("{}{:064x}{selector}", registry[2..].to_lowercase(), 0)), "the registry, no value and `register()` in the account's call: {dry}");
+    assert_eq!(block(), before, "nothing was sent");
+
+    // ---- the registration: the first agent of the registry, the account's
+    let said = chain.ok(&["identity", "register", "--agent", &cfg, "--registry", &registry]);
+    assert!(said.contains("registered:   agent 0: tx 0x") && said.contains(READ), "{said}");
+    assert!(said.contains(&format!("owner:        {me} (this account)\n")) && said.contains(&format!("agent wallet: {me} (this account)\n")), "{said}");
+    assert!(said.contains("uri:          (none yet: `identity uri` sets it)\n"), "{said}");
+    assert!(said.contains(&format!("in a registration file: {{\"agentId\":0,\"agentRegistry\":\"eip155:31337:{}\"}}", registry.parse::<Address>().unwrap())), "{said}");
+    assert_eq!(registered(&chain, &registry, 0), (me, me, String::new()), "what the registry itself holds");
+    // the call the transaction carried is the one the dry run printed
+    let tx = said.split("tx ").nth(1).and_then(|rest| rest.split_whitespace().next()).unwrap();
+    assert!(chain.rpc("eth_getTransactionByHash", json!([tx]))["input"].as_str().unwrap().contains(&call[2..]), "{said}");
+
+    // ---- the registration file: the standard's fields, and the mandate
+    let file = chain.dir.join("registration.json");
+    let service = r#"{"name":"MCP","endpoint":"https://example.com/mcp","version":"2025-06-18"}"#;
+    let wrote = chain.ok(&[
+        "identity", "file", "--agent", &cfg, "--name", "a test agent", "--description", "increments a counter", "--image", "https://example.com/a.png",
+        "--service", service, "--registry", &registry, "--agent-id", "0", "--out", file.to_str().unwrap(),
+    ]);
+    assert!(wrote.contains(&format!("registration file of {me} written to")), "{wrote}");
+    let written = std::fs::read(&file).unwrap();
+    let doc: Value = serde_json::from_slice(&written).unwrap();
+    let mandate = json!({"name": "agent-keys-mandate", "endpoint": format!("eip155:31337:{me}"), "permissionId": "0x74657331", "policy": policy.parse::<Address>().unwrap().to_string()});
+    assert_eq!(
+        doc,
+        json!({
+            "type": "https://eips.ethereum.org/EIPS/eip-8004#registration-v1",
+            "name": "a test agent",
+            "description": "increments a counter",
+            "image": "https://example.com/a.png",
+            "services": [serde_json::from_str::<Value>(service).unwrap(), mandate],
+            "x402Support": false,
+            "active": true,
+            "registrations": [{"agentId": 0, "agentRegistry": format!("eip155:31337:{}", registry.parse::<Address>().unwrap())}],
+        })
+    );
+    // printed where no file is named, and the same; an id without its registry is refused
+    let printed = chain.ok(&[
+        "identity", "file", "--agent", &cfg, "--name", "a test agent", "--description", "increments a counter", "--image", "https://example.com/a.png",
+        "--service", service, "--registry", &registry, "--agent-id", "0",
+    ]);
+    assert_eq!(printed.as_bytes(), written, "the file printed is the file written");
+    let why = chain.fails(&["identity", "file", "--agent", &cfg, "--name", "n", "--description", "d", "--agent-id", "0"]);
+    assert!(why.contains("--agent-id and --registry go together"), "{why}");
+    // a mandate with a token the agent may pay with by x402 says so
+    let paying = chain.config(
+        "paying.json",
+        &Cfg {
+            allow: vec![(counter.clone(), INCREMENT), (policy.clone(), X402_AUTHORIZE), (policy.clone(), X402_RECLAIM)],
+            account: Some(account.clone()),
+            permission: "0x70617931",
+            tokens: json!([{"token": usdc, "maxPerOp": "1000000", "budget": "2000000", "x402": true, "payees": [PAYEE]}]),
+            ..base_cfg(&owner, &agent, &counter, until)
+        },
+    );
+    let with_x402: Value = serde_json::from_str(&chain.ok(&["identity", "file", "--agent", &paying, "--name", "n", "--description", "d"])).unwrap();
+    assert_eq!((&with_x402["x402Support"], &with_x402["registrations"], &with_x402["services"][0]["permissionId"]), (&json!(true), &json!([]), &json!("0x70617931")));
+    // and one whose token is not for x402 does not
+    let listed = chain.config(
+        "listed.json",
+        &Cfg {
+            allow: vec![(counter.clone(), INCREMENT), (usdc.clone(), "0xa9059cbb")],
+            account: Some(account.clone()),
+            permission: "0x6c697374",
+            tokens: json!([{"token": usdc, "maxPerOp": "1000000", "budget": "2000000", "payees": [PAYEE]}]),
+            ..base_cfg(&owner, &agent, &counter, until)
+        },
+    );
+    let without: Value = serde_json::from_str(&chain.ok(&["identity", "file", "--agent", &listed, "--name", "n", "--description", "d"])).unwrap();
+    assert_eq!(without["x402Support"], false, "{without}");
+
+    // ---- the file as the agent's URI: the registry holds it whole
+    let before = block();
+    for refused in [vec![], vec!["--uri", "https://example.com/a.json", "--file", file.to_str().unwrap()]] {
+        let why = chain.fails(&[&["identity", "uri", "--agent", &cfg, "--registry", &registry, "--agent-id", "0"][..], &refused[..]].concat());
+        assert!(why.contains("give the URI (--uri) or the registration file that the URI is to carry (--file), one of the two"), "{why}");
+    }
+    let no_file = chain.dir.join("other.json");
+    std::fs::write(&no_file, r#"{"type":"something else"}"#).unwrap();
+    let why = chain.fails(&["identity", "uri", "--agent", &cfg, "--registry", &registry, "--agent-id", "0", "--file", no_file.to_str().unwrap()]);
+    assert!(why.contains("the file is not a registration file"), "{why}");
+    let dry = chain.ok(&["identity", "uri", "--agent", &cfg, "--registry", &registry, "--agent-id", "0", "--file", file.to_str().unwrap(), "--dry-run"]);
+    assert!(dry.contains("callData: 0x") && dry.contains(READ), "{dry}");
+    assert_eq!((block(), registered(&chain, &registry, 0).2), (before, String::new()), "nothing was sent");
+    let set = chain.ok(&["identity", "uri", "--agent", &cfg, "--registry", &registry, "--agent-id", "0", "--file", file.to_str().unwrap()]);
+    assert!(set.contains("uri of the agent 0 set (") && set.contains("): tx 0x"), "{set}");
+    let uri = registered(&chain, &registry, 0).2;
+    let carried = B64.decode(uri.strip_prefix("data:application/json;base64,").unwrap()).unwrap();
+    assert_eq!(carried, written, "the registry holds the file's bytes");
+
+    // ---- a counterparty's path: the registry, the agent's file, its mandate entry, the chain
+    let from_chain: Value = serde_json::from_slice(&carried).unwrap();
+    let entry = from_chain["services"].as_array().unwrap().iter().find(|service| service["name"] == "agent-keys-mandate").unwrap();
+    let named = entry["endpoint"].as_str().unwrap().strip_prefix("eip155:31337:").unwrap();
+    let (code, text, err) = permission_read(&chain, &chain.url, named, entry["permissionId"].as_str().unwrap(), &[]);
+    assert_eq!(code, Some(0), "{text}{err}");
+    assert!(text.contains(&format!("  ok policy          {} code hash 0x", entry["policy"].as_str().unwrap())), "the policy the file names is the one the chain holds: {text}");
+    assert!(text.to_lowercase().contains(&format!("account:        {} on chain 31337\n", account.to_lowercase())), "{text}");
+
+    // ---- a second agent, registered with a URI at once; and a URI replaced by another
+    let said = chain.ok(&["identity", "register", "--agent", &cfg, "--registry", &registry, "--uri", "https://example.com/agent.json"]);
+    assert!(said.contains("registered:   agent 1: tx 0x") && said.contains("uri:          https://example.com/agent.json\n"), "{said}");
+    assert_eq!(registered(&chain, &registry, 1), (me, me, "https://example.com/agent.json".to_string()));
+    chain.ok(&["identity", "uri", "--agent", &cfg, "--registry", &registry, "--agent-id", "1", "--uri", "ipfs://bafy-example"]);
+    assert_eq!(registered(&chain, &registry, 1).2, "ipfs://bafy-example");
+    assert_eq!(registered(&chain, &registry, 0).2, uri, "the first agent's is as it was");
+
+    // ---- an agent the account does not hold, and one that does not exist: refused, nothing sent
+    chain.send_from(FACILITATOR, Some(&registry), erc8004_abi::registerCall {}.abi_encode());
+    assert_eq!(registered(&chain, &registry, 2).0, FACILITATOR.parse::<Address>().unwrap());
+    let before = block();
+    for id in ["2", "99"] {
+        let why = chain.fails(&["identity", "uri", "--agent", &cfg, "--registry", &registry, "--agent-id", id, "--uri", "https://example.com/taken.json"]);
+        assert!(why.contains(&format!("refuses a new URI for the agent {id} from the account")), "{why}");
+    }
+    assert_eq!((block(), registered(&chain, &registry, 2).2), (before, String::new()), "nothing was sent");
+
+    // ---- a node that answers otherwise than the registry for the new agent: its owner, its
+    // wallet, its URI. The registration went out, and the command says that the registry does
+    // not hold what was asked for
+    let selector = |signature: &str| hex::encode(&alloy::primitives::keccak256(signature)[..4]);
+    let other = format!("0x{:0>64}", &FACILITATOR[2..].to_lowercase());
+    let other_uri = Bytes::from("https://example.com/other.json".to_string().abi_encode()).to_string();
+    let lying = |signature: &str, answer: &str| {
+        let (asked, answer) = (selector(signature), answer.to_string());
+        node_with(&chain, move |request| {
+            let data = request["params"][0]["input"].as_str().or(request["params"][0]["data"].as_str()).unwrap_or_default().trim_start_matches("0x").to_string();
+            (request["method"] == "eth_call" && data.starts_with(&asked)).then(|| json!({"result": answer}))
+        })
+    };
+    let mut next = 3;
+    for (signature, answer, line) in [
+        ("ownerOf(uint256)", &other, format!("owner:        {} (NOT this account)\n", FACILITATOR.parse::<Address>().unwrap())),
+        ("getAgentWallet(uint256)", &other, format!("agent wallet: {} (NOT this account)\n", FACILITATOR.parse::<Address>().unwrap())),
+        ("tokenURI(uint256)", &other_uri, "uri:          https://example.com/other.json\n".to_string()),
+    ] {
+        let out = chain.output_through(&lying(signature, answer), &["identity", "register", "--agent", &cfg, "--registry", &registry]);
+        let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(!out.status.success() && said.contains(&format!("registered:   agent {next}: tx 0x")), "{signature}: {said}");
+        assert!(said.contains(&line) && said.contains("does not hold what the registration asked for"), "{signature}: {said}");
+        assert_eq!(registered(&chain, &registry, next), (me, me, String::new()), "on the chain itself the agent is the account's");
+        next += 1;
+    }
+    // the same for a URI set: the one the node names is not the one sent
+    let out = chain.output_through(
+        &lying("tokenURI(uint256)", &other_uri),
+        &["identity", "uri", "--agent", &cfg, "--registry", &registry, "--agent-id", "3", "--uri", "https://example.com/mine.json"],
+    );
+    let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(!out.status.success() && said.contains("holds another URI for the agent 3 than the one sent in the transaction 0x"), "{said}");
+    assert_eq!(registered(&chain, &registry, 3).2, "https://example.com/mine.json");
+
+    // ---- other code behind the registry's proxy than this build read: said, on every command
+    let implementation = format!("0x{}", &chain.rpc("eth_getStorageAt", json!([registry, "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc", "latest"])).as_str().unwrap()[26..]);
+    let code = chain.rpc("eth_getCode", json!([implementation, "latest"])).as_str().unwrap().to_string();
+    // the same code with a byte after its end: it runs as before and hashes otherwise
+    chain.rpc("anvil_setCode", json!([implementation, format!("{code}00")]));
+    for command in [
+        vec!["identity", "register", "--agent", &cfg, "--registry", &registry, "--dry-run"],
+        vec!["identity", "uri", "--agent", &cfg, "--registry", &registry, "--agent-id", "0", "--uri", "https://example.com/b.json", "--dry-run"],
+    ] {
+        let dry = chain.ok(&command);
+        assert!(dry.contains("code this build has NOT read (code hash 0x") && dry.to_lowercase().contains(&format!(" at {implementation})")) && !dry.contains(READ), "{dry}");
+    }
+    chain.rpc("anvil_setCode", json!([implementation, code]));
+    assert!(chain.ok(&["identity", "register", "--agent", &cfg, "--registry", &registry, "--dry-run"]).contains(READ));
+}
+
+/// #672: for an agent whose token another address holds, the owner's key
+/// signs the binding that names the account as the agent's wallet, and the
+/// registry's own code takes it from the token's owner. The same signature
+/// is refused for another agent, another wallet, another deadline, on
+/// another chain, from one who is not the token's owner and after its
+/// deadline. The agent's permission cannot make one: the account does not
+/// vouch for the binding under it, and the registry refuses it. And nothing
+/// is signed for a deadline the registry would not take, for a registry in
+/// another domain, with an owner key on a phone, with a key that is not the
+/// account's root key, or for an account that is not deployed.
+#[test]
+fn the_owners_signature_binds_the_account_as_the_wallet_of_an_agent_held_elsewhere() {
+    use erc8004_abi::*;
+    let chain = chain_or_skip!("identity-wallet");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let (registry, _) = erc8004(&chain);
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    let cfg = chain.config("pinned.json", &Cfg { account: Some(account.clone()), ..base_cfg(&owner, &agent, &counter, until) });
+    let me: Address = account.parse().unwrap();
+    let holder: Address = FACILITATOR.parse().unwrap();
+    // two agents of another address: the token's owner and, at first, the wallet
+    for _ in 0..2 {
+        chain.send_from(FACILITATOR, Some(&registry), registerCall {}.abi_encode());
+    }
+    assert_eq!(registered(&chain, &registry, 0), (holder, holder, String::new()));
+    let bind = |agent_id: u64, wallet: Address, deadline: u64, signature: &Bytes| {
+        setAgentWalletCall { agentId: U256::from(agent_id), newWallet: wallet, deadline: U256::from(deadline), signature: signature.clone() }.abi_encode()
+    };
+
+    // ---- the binding: shown, signed by the owner's key, and vouched for by the account
+    let now = chain.now();
+    let said = chain.ok(&["identity", "wallet", "--agent", &cfg, "--registry", &registry, "--agent-id", "0"]);
+    assert!(said.contains("The owner's key signs this binding, and nothing else:\n"), "{said}");
+    assert!(said.contains("  agent:        0\n") && said.contains(&format!("  new wallet:   {me} (this account)\n")), "{said}");
+    assert!(said.contains(&format!("  agent owner:  {holder}\n")) && said.contains(&format!("The token's owner {holder} sends this call to the registry before the deadline.")), "{said}");
+    let deadline: u64 = said_at(&said, "deadline:").parse().unwrap();
+    assert!((now + 240..=now + 245).contains(&deadline), "four minutes after the chain's time {now}: {said}");
+    let signature: Bytes = said_at(&said, "signature:").parse().unwrap();
+    assert!(signature.len() == 65 && signature[0] == 0, "the root validator's: 0x00, r, s: {said}");
+    // the digest is the registry's own for these four values, and what the command prints is its call
+    let digest = {
+        let domain = alloy::primitives::keccak256(
+            (
+                alloy::primitives::keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)"),
+                alloy::primitives::keccak256("ERC8004IdentityRegistry"),
+                alloy::primitives::keccak256("1"),
+                U256::from(31337),
+                registry.parse::<Address>().unwrap(),
+            )
+                .abi_encode(),
+        );
+        let binding = alloy::primitives::keccak256(
+            (alloy::primitives::keccak256("AgentWalletSet(uint256 agentId,address newWallet,address owner,uint256 deadline)"), U256::ZERO, me, holder, U256::from(deadline))
+                .abi_encode(),
+        );
+        alloy::primitives::keccak256([&[0x19u8, 0x01][..], domain.as_slice(), binding.as_slice()].concat())
+    };
+    assert_eq!(said_at(&said, "digest:"), digest.to_string(), "{said}");
+    assert_eq!(said_at(&said, "to:").to_lowercase(), registry.to_lowercase(), "{said}");
+    assert_eq!(said_at(&said, "callData:"), Bytes::from(bind(0, me, deadline, &signature)).to_string(), "{said}");
+    assert_eq!(registered(&chain, &registry, 0).1, holder, "the command sends nothing");
+
+    // ---- the same signature where it was not given: the registry's own refusals
+    let refused = |from: &str, data: Vec<u8>| call_from(&chain, from, &registry, data).unwrap_err();
+    let other_wallet = chain.deploy(&chain.config("other.json", &Cfg { permission: "0x6f746831", ..base_cfg(&key(5), &key(6), &counter, until) }));
+    for (what, data) in [
+        ("another agent", bind(1, me, deadline, &signature)),
+        ("another wallet", bind(0, other_wallet.parse().unwrap(), deadline, &signature)),
+        ("another deadline", bind(0, me, deadline - 1, &signature)),
+    ] {
+        let why = refused(FACILITATOR, data);
+        assert!(why.contains("invalid wallet sig"), "{what}: {why}");
+    }
+    // one who is not the token's owner cannot use it
+    let why = refused(PAYEE, bind(0, me, deadline, &signature));
+    assert!(why.contains("Not authorized"), "{why}");
+    // on another chain: the registry's domain and the account's own both carry the chain's id
+    chain.rpc("anvil_setChainId", json!([31338]));
+    let why = refused(FACILITATOR, bind(0, me, deadline, &signature));
+    chain.rpc("anvil_setChainId", json!([31337]));
+    assert!(why.contains("invalid wallet sig"), "another chain: {why}");
+
+    // ---- the agent's permission cannot make the binding: the policy vouches for no such message
+    let wrapped = owner_core::kernel::kernel_wrapped_hash(me, 31337, digest);
+    let by_agent = owner_core::kernel::permission_1271_signature("0x74657331".parse().unwrap(), &signed_by(&agent, &wrapped));
+    let vouched = call_from(&chain, FACILITATOR, &account, isValidSignatureCall { hash: digest, signature: by_agent.clone() }.abi_encode());
+    assert!(!matches!(&vouched, Ok(out) if out.starts_with(&[0x16, 0x26, 0xba, 0x7e])), "the account vouches for a binding under the agent's permission: {vouched:?}");
+    let why = refused(FACILITATOR, bind(0, me, deadline, &by_agent));
+    assert!(why.contains("invalid wallet sig"), "{why} / {vouched:?}");
+    // the owner's key over the registry's hash itself, without the account's wrapping: not the account's
+    let unwrapped = signed_by(&owner, &digest);
+    let raw: Bytes = [&[0x00u8][..], &unwrapped.r, &unwrapped.s].concat().into();
+    assert!(refused(FACILITATOR, bind(0, me, deadline, &raw)).contains("invalid wallet sig"));
+    // and the same route with the owner's key and the wrapping is the command's signature
+    let by_owner = signed_by(&owner, &wrapped);
+    assert_eq!(signature, Bytes::from([&[0x00u8][..], &by_owner.r, &by_owner.s].concat()), "the command signed the account's wrapping of the registry's hash");
+    assert_eq!(registered(&chain, &registry, 0).1, holder, "nothing above changed the wallet");
+
+    // ---- the token's owner sends the call: the account is the agent's wallet
+    chain.send_from(FACILITATOR, Some(&registry), hex::decode(&said_at(&said, "callData:")[2..]).unwrap());
+    assert_eq!(registered(&chain, &registry, 0), (holder, me, String::new()));
+
+    // ---- after its deadline a binding is nothing
+    let said = chain.ok(&["identity", "wallet", "--agent", &cfg, "--registry", &registry, "--agent-id", "1"]);
+    let call = hex::decode(&said_at(&said, "callData:")[2..]).unwrap();
+    assert!(call_from(&chain, FACILITATOR, &registry, call.clone()).is_ok(), "in time the registry takes it");
+    chain.advance(301);
+    let why = refused(FACILITATOR, call);
+    assert!(why.contains("expired"), "{why}");
+    assert_eq!(registered(&chain, &registry, 1).1, holder);
+
+    // ---- a deadline the registry would not take: nothing is signed
+    let now = chain.now();
+    for (deadline, why) in [(now + 301, "is more than 300 seconds after the chain's time"), (now, "is not after the chain's time"), (now - 1, "is not after the chain's time")] {
+        let said = chain.fails(&["identity", "wallet", "--agent", &cfg, "--registry", &registry, "--agent-id", "1", "--deadline", &deadline.to_string()]);
+        assert!(said.contains(why) && !said.contains("signature:") && !said.contains("digest:"), "{deadline}: {said}");
+    }
+    // one it takes, given: the last second it allows
+    let said = chain.ok(&["identity", "wallet", "--agent", &cfg, "--registry", &registry, "--agent-id", "1", "--deadline", &(now + 300).to_string()]);
+    assert_eq!(said_at(&said, "deadline:"), (now + 300).to_string());
+    chain.send_from(FACILITATOR, Some(&registry), hex::decode(&said_at(&said, "callData:")[2..]).unwrap());
+    assert_eq!(registered(&chain, &registry, 1).1, me);
+
+    // ---- an agent the account holds itself: the call is the account's own to send, and the owner sends it
+    chain.ok(&["identity", "register", "--agent", &cfg, "--registry", &registry]);
+    let said = chain.ok(&["identity", "wallet", "--agent", &cfg, "--registry", &registry, "--agent-id", "2"]);
+    assert!(said.contains(&format!("  agent owner:  {me} (this account)\n")) && said.contains("The account holds the token: it sends the call itself"), "{said}");
+    chain.ok(&["op", "batch", "--agent", &cfg, "--root", "--call", &format!("{registry}:0:{}", said_at(&said, "callData:"))]);
+    assert_eq!(registered(&chain, &registry, 2), (me, me, String::new()));
+
+    // ---- nothing is signed where the binding could not hold
+    let nothing = |said: &str| !said.contains("signature:") && !said.contains("callData:");
+    // no such agent
+    let said = chain.fails(&["identity", "wallet", "--agent", &cfg, "--registry", &registry, "--agent-id", "99"]);
+    assert!(said.contains("has no agent 99") && nothing(&said), "{said}");
+    // a registry that names another domain than the one this build signs for, in any one of its
+    // four parts: nothing is signed
+    let domain_call = hex::encode(&alloy::primitives::keccak256("eip712Domain()")[..4]);
+    let at: Address = registry.parse().unwrap();
+    for (name, version, chain_id, verifying, shown) in [
+        ("USD Coin", "1", 31337u64, at, "signs in the domain (\"USD Coin\", \"1\", chain 31337, 0x8004"),
+        ("ERC8004IdentityRegistry", "2", 31337, at, "signs in the domain (\"ERC8004IdentityRegistry\", \"2\", chain 31337, 0x8004"),
+        ("ERC8004IdentityRegistry", "1", 1, at, "signs in the domain (\"ERC8004IdentityRegistry\", \"1\", chain 1, 0x8004"),
+        ("ERC8004IdentityRegistry", "1", 31337, holder, "signs in the domain (\"ERC8004IdentityRegistry\", \"1\", chain 31337, 0x7099"),
+    ] {
+        let named = (alloy::primitives::FixedBytes::<1>::from([0x0f]), name.to_string(), version.to_string(), U256::from(chain_id), verifying, B256::ZERO, Vec::<U256>::new())
+            .abi_encode_params();
+        let asked = domain_call.clone();
+        let lying = node_with(&chain, move |request| {
+            let data = request["params"][0]["input"].as_str().or(request["params"][0]["data"].as_str()).unwrap_or_default().trim_start_matches("0x").to_string();
+            (request["method"] == "eth_call" && data.starts_with(&asked)).then(|| json!({"result": Bytes::from(named.clone()).to_string()}))
+        });
+        let out = chain.output_through(&lying, &["identity", "wallet", "--agent", &cfg, "--registry", &registry, "--agent-id", "0"]);
+        let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(!out.status.success() && said.contains(shown) && said.contains("nothing is signed") && nothing(&said), "{name} {version} {chain_id} {verifying}: {said}");
+    }
+    // an owner key on a phone: the owner app signs operations, and no message
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&cfg).unwrap()).unwrap();
+    v["owner"] = phone_spec("sim-phone", &owner);
+    let on_phone = chain.dir.join("on-phone.json");
+    std::fs::write(&on_phone, v.to_string()).unwrap();
+    let said = chain.fails(&[
+        "identity", "wallet", "--agent", on_phone.to_str().unwrap(), "--registry", &registry, "--agent-id", "0", "--listen", "127.0.0.1:0", "--phone-timeout", "5",
+    ]);
+    assert!(said.contains("the owner's key is on a phone") && nothing(&said), "{said}");
+    // a key that is not the account's root key: the account does not vouch, and no signature is handed out
+    let not_root = chain.config("not-root.json", &Cfg { owner: &key(9), account: Some(account.clone()), ..base_cfg(&owner, &agent, &counter, until) });
+    let said = chain.fails(&["identity", "wallet", "--agent", &not_root, "--registry", &registry, "--agent-id", "0"]);
+    assert!(nothing(&said), "{said}");
+    assert!(said.contains("does not vouch for the signature (isValidSignature = 0xffffffff)"), "{said}");
+    // an account that is not deployed answers nothing
+    let fresh = chain.config("fresh.json", &Cfg { permission: "0x66727368", ..base_cfg(&key(7), &key(8), &counter, until) });
+    let said = chain.fails(&["identity", "wallet", "--agent", &fresh, "--registry", &registry, "--agent-id", "0"]);
+    assert!(said.contains("is not deployed") && nothing(&said), "{said}");
+    assert_eq!(registered(&chain, &registry, 0), (holder, me, String::new()), "the first agent is as it was bound");
+}

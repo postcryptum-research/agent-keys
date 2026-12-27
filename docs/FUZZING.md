@@ -1862,6 +1862,137 @@ input is an address and an id, and what it decodes goes through the readers
 of `permission show --installed` and of the phone's review, which have
 their own targets below.
 
+### The account in an ERC-8004 identity registry (#672)
+
+The `identity` commands put the account into another project's registry
+and have the owner's key sign a message, the one message the CLI has that
+key sign ([`ERC8004.md`](ERC8004.md)). These rules hold them
+(`agent-signer/src/identity.rs`):
+
+- A registry is the one given, or the one this build compared on the chain;
+  an address without code is none. The code behind its proxy is named as
+  the code this build read, or as code it has not read, with its hash.
+- A registration and a new URI are tried as the account's call before an
+  operation is made, a dry run sends nothing, and what the registry holds
+  afterwards (the owner, the wallet, the URI) is read back and compared with
+  what was asked for.
+- The registration file has the standard's fields, with the mandate as one
+  entry of its services, which no given service can stand for; whether the
+  agent pays by x402 is read from the mandate's tokens. As a URI the file is
+  carried whole.
+- A binding's hash is the registry's: its domain, its type, the chain, the
+  registry, the agent, the account, the token's owner and the deadline. It
+  is built from what is shown and signed by the owner's key over the
+  account's own wrapping.
+- Nothing is signed for a deadline the registry would not take, for a
+  registry that names another domain in any of its four parts, for an
+  account that is not deployed, or with an owner key on a phone; and no
+  signature is handed out that the account does not vouch for.
+- The call printed is the binding signed: the same agent, wallet and
+  deadline.
+
+Six unit tests hold the hash against a value computed with `cast`, the
+deadline's bounds, the file and the URI, and tie the registry and the code
+hash this build knows to the fixture. Two local-chain tests run the commands
+against the registries' own code (`tests/fixtures/erc8004-code.json`, read
+from Base Sepolia and compared with four more test networks by
+`scripts/erc8004-fixture.py`). Their stand-ins are hostile where a command
+trusts an answer: a node that names another owner, another wallet and
+another URI for the agent just registered, a node that names another domain
+for the registry, one part at a time, the registry's code with another hash
+behind its proxy, the agent's own signature of the binding under its
+permission, the owner's signature of the bare hash, and the same signature
+for another agent, wallet and deadline, from another sender, on another
+chain id and after its deadline. Each rule was broken once, alone, on
+2026-12-27 (UTC), and a test failed each time, 68 breaks [V]:
+
+| Break | Caught by |
+|---|---|
+| the registry of the test networks is taken as known on a chain it was not compared on | unit, local chain |
+| another address is taken as the known registry | unit |
+| an address without code is taken as a registry | local chain |
+| any code behind the proxy is said to be the code this build read | local chain |
+| the code this build read has another hash | unit, local chain |
+| the proxy's own code is hashed, not the code behind it | local chain |
+| the implementation is read from another slot | unit, local chain |
+| a call is tried from another address than the account | local chain |
+| a registration is sent without being tried first | local chain |
+| a registration's dry run sends it | local chain |
+| a registration with a URI registers with none | local chain |
+| the owner the registry holds is not compared with the account | local chain |
+| the wallet the registry holds is not compared with the account | local chain |
+| the URI the registry holds after a registration is not compared | local chain |
+| any address is said to be this account | local chain |
+| a URI is sent without being tried first | local chain |
+| a URI's dry run sends it | local chain |
+| the URI the registry holds after it is set is not compared | local chain |
+| a file that is no registration file is taken as one | unit, local chain |
+| what is not JSON is carried as a file | unit |
+| the file is carried in base64's URL alphabet | unit |
+| the file is carried without base64's padding | unit |
+| the file's type is another | unit, local chain |
+| the mandate's entry names another chain | unit, local chain |
+| the mandate's entry names the account as the policy | unit, local chain |
+| the mandate's entry names another permission | unit, local chain |
+| the mandate's entry has another name | unit, local chain |
+| x402 support is always claimed | unit, local chain |
+| x402 support is never claimed | unit, local chain |
+| x402 support is read from every token, whether for x402 or not | local chain |
+| the agent is written as not active | unit, local chain |
+| the registration names no registry | unit, local chain |
+| an agent's id is written as a string | unit, local chain |
+| a file made before the registration names one | unit, local chain |
+| a given service is left out | unit, local chain |
+| a service that stands for the mandate is taken | unit |
+| a service without an endpoint is taken | unit |
+| an empty name is taken | unit |
+| the image is written under another key | unit, local chain |
+| the binding's domain has another name | unit, local chain |
+| the binding's domain has another version | unit, local chain |
+| the chain's id is not in the binding's hash | unit, local chain |
+| the registry's address is not in the binding's hash | unit, local chain |
+| the wallet and the token's owner change places in the binding | unit, local chain |
+| the binding's type is another | unit, local chain |
+| the binding's hash has another prefix than EIP-712's | unit, local chain |
+| a deadline further ahead than the registry takes is signed for | unit, local chain |
+| a deadline that has passed is signed for | unit, local chain |
+| the chain's own second is taken as a deadline | unit, local chain |
+| the deadline set where none is given is beyond what the registry takes | unit, local chain |
+| the most a deadline may be ahead is a second more | unit, local chain |
+| the registry's domain name is not compared | local chain |
+| the registry's domain version is not compared | local chain |
+| the registry's domain chain is not compared | local chain |
+| the registry's domain contract is not compared | local chain |
+| a binding is signed for an account that is not deployed | local chain |
+| an owner key on a phone is asked to sign a binding | local chain |
+| the signature is handed out without asking the account | local chain |
+| the owner's key signs the registry's hash without the account's wrapping | local chain |
+| the account's wrapping is made for another chain | local chain |
+| the signature names a validator and not the account's root | local chain |
+| the call binds the token's owner as the wallet | local chain |
+| the binding is signed with the account as the token's owner | local chain |
+| the call carries another deadline than the one signed | local chain |
+| the call is for another agent than the one signed for | local chain |
+| a token the account holds is said to be another's to send for | local chain |
+| a URI given twice is taken | local chain |
+| an agent's id without its registry is taken in a file | local chain |
+
+```sh
+cd signer
+cargo test -p agent-signer --features insecure-software-keys --bin agent-signer identity::
+cargo test -p agent-signer --features insecure-software-keys --test anvil_cli the_account_registers_itself the_owners_signature_binds
+scripts/erc8004-fixture.py <RPC URL>     # the fixture against a chain; --write reads it anew
+```
+
+**What it does not cover.** No registration and no binding was made on a
+real network: both are the owner's steps. The agent's id is taken from the
+registry's event for this account, and a transaction with several
+registrations, as a bundler's bundle can be, is not among the tests. The
+owner app's review of the registry's calls was not run. The commands were
+not fuzzed: their inputs are the owner's own command line, and the one
+thing read from outside, the registry's answers, is compared field by field
+in the tests above.
+
 ### Fuzzing
 
 Coverage-guided fuzzing with `cargo-fuzz` (libFuzzer, a nightly toolchain)

@@ -42,6 +42,10 @@ Circle's products under a mandate — USDC, EURC, CCTP, gas in USDC through
 Circle's paymaster, its x402 facilitator — what is in use, with its
 transactions, and what could be added:
 [`docs/CIRCLE.md`](CIRCLE.md).
+The account in an ERC-8004 identity registry: registered as its own agent's
+wallet, with a registration file that names the mandate, so that a
+counterparty reads from the chain what the agent's key may do:
+[`docs/ERC8004.md`](ERC8004.md).
 A trading agent end to end — an account created by the agent, its owner key
 moved to a phone, a trading mandate approved there, and an order filled on
 CoW Swap — step by step, with every transaction:

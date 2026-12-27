@@ -329,6 +329,27 @@ sol! {
         function isValidSignature(bytes32 hash, bytes calldata signature) external view returns (bytes4);
     }
 
+    /// ERC-8004's identity registry as deployed (`IdentityRegistryUpgradeable`
+    /// 2.0.0, read from its verified source on Base Sepolia, #672): an ERC-721
+    /// token for each agent, the URI of its registration file, and the
+    /// `agentWallet` its payments go to. `register` makes its caller the
+    /// token's owner and the wallet. `setAgentWallet` takes the new wallet's
+    /// signature of `AgentWalletSet(uint256 agentId,address newWallet,address
+    /// owner,uint256 deadline)` in the registry's EIP-712 domain, at most five
+    /// minutes ahead, from the token's owner or one it approved.
+    #[sol(rpc)]
+    interface IIdentityRegistry {
+        function register() external returns (uint256 agentId);
+        function register(string calldata agentURI) external returns (uint256 agentId);
+        function setAgentURI(uint256 agentId, string calldata newURI) external;
+        function setAgentWallet(uint256 agentId, address newWallet, uint256 deadline, bytes calldata signature) external;
+        function getAgentWallet(uint256 agentId) external view returns (address);
+        function ownerOf(uint256 tokenId) external view returns (address);
+        function tokenURI(uint256 tokenId) external view returns (string memory);
+        function eip712Domain() external view returns (bytes1 fields, string memory name, string memory version, uint256 chainId, address verifyingContract, bytes32 salt, uint256[] memory extensions);
+        event Registered(uint256 indexed agentId, string agentURI, address indexed owner);
+    }
+
     // P256Validator, and P256RecoveryValidator which inherits it: the key the
     // account's root (or recovery) path verifies against.
     #[sol(rpc)]
