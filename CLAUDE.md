@@ -20,7 +20,7 @@ The idea on one page: `docs/HOW_IT_WORKS.md`. The design:
 | `examples/` | agent frameworks on top of the CLI |
 | `scripts/erc7562/` | the ERC-7562 check of validation traces |
 | `docs/` | platform guides, FAQ, resilience, the agent config (`AGENT_CONFIG.md`) |
-| `audits/` | the reports of the audits, each with its commit and the issue and pull request of each finding |
+| `audits/` | the reports of the audits, each with its commit and the issue and pull request of each finding; checks made by others (`audits/x402-conformance/`) |
 | `experimental/` | experiments, each a project of its own: on no mainnet, on a test network only as an experiment's deployment under its own name, installed by no regular build, outside the deployable contracts (`hybrid/`: the test of [`docs/POST_QUANTUM.md`](docs/POST_QUANTUM.md)) |
 | `verification/` | `accounting/`: the mandate's accounting as a model in Lean 4, with its proofs, their checks and the histories replayed on the contract ([`docs/ACCOUNTING_MODEL.md`](docs/ACCOUNTING_MODEL.md)) |
 
@@ -137,7 +137,9 @@ scripts/replay-breaks.py                          # the model's histories replay
 
 - Keys, seed phrases, PINs, RPC URLs that carry a key, `.env` files.
 - A person's name, anywhere. Write "the owner", "the reviewer", "the
-  auditor", and cite a finding by its number.
+  auditor", and cite a finding by its number. The one exception: a report
+  made outside the project is kept in `audits/` whole, and its author is
+  credited there by name with their consent.
 - An account handle, except to address a collaborator of this project
   directly in an issue or pull request comment: handing over or splitting a
   task, asking for a review or an answer, thanking. Never in code, docs or

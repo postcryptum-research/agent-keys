@@ -41,6 +41,14 @@ notes name it as they name the internal audit
 ([`docs/RELEASES.md`](../docs/RELEASES.md#versions), house rule 9); a
 tag's name says nothing of it.
 
+## Checks by others
+
+Made outside the project, of one part of it, and no audit:
+
+| Check | Covers | Findings | State |
+|---|---|---|---|
+| [`x402-conformance`](x402-conformance/README.md), 2026-12-22, by Ryan Gillespie, Optitransfer | how `x402 fetch` keeps to the x402 protocol, at `28bf0e0ba650905403417cf2541605fc75d0fe2d` and again at `35a6aab1160c9bb21a34edbd56b6f6cbd69db52c` | 1 Low (C7), two notes | all three fixed (#546, #547, #548); the second run passes all six graded checks |
+
 ## Full internal audits
 
 Agreed in [#340](https://github.com/postcryptum-research/agent-keys/issues/340).
@@ -119,6 +127,8 @@ event ([`docs/RELEASES.md`](../docs/RELEASES.md#when-a-release-is-made)).
 
 - A report names the commit it read. A finding names the file and what an
   attacker or a mistake can do with it; a person is never named.
+- A report made outside the project is kept as its author wrote it. Its
+  author is credited by name where they asked for it or agreed to it.
 - Each finding gets an issue. The pull request that fixes it comes with a
   test that fails without the fix, and the report is updated with both.
 - A finding that is accepted and not fixed says so, with the reason and
