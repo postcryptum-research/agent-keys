@@ -16,11 +16,11 @@
     "@elizaos/plugin-anthropic": "1.5.12",
     "@elizaos/plugin-bootstrap": "1.7.2",
     "@elizaos/plugin-sql": "1.7.2",
-    "dotenv": "16.4.7",
-    "viem": "2.38.3"
+    "dotenv": "16.6.1",
+    "viem": "2.58.14"
   },
   "devDependencies": {
-    "@types/bun": "^1.4.3",
+    "@types/bun": "^1.5.0",
     "@types/node": "22",
     "typescript": "5.9.3"
   }
