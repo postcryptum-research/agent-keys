@@ -17236,13 +17236,18 @@ fn a_cow_venues_document_reaches_the_owner_and_the_printed_order() {
 /// config, no key and no env file. Its exit code, standard output and
 /// standard error.
 fn permission_read(chain: &Chain, rpc: &str, account: &str, id: &str, more: &[&str]) -> (Option<i32>, String, String) {
+    permission_read_of(chain, rpc, &[&["--account", account, "--permission", id][..], more].concat())
+}
+
+/// `permission read` with the arguments given: by an account and an id, or by an agent's id (#695).
+fn permission_read_of(chain: &Chain, rpc: &str, args: &[&str]) -> (Option<i32>, String, String) {
     let empty = chain.dir.join("reader");
     std::fs::create_dir_all(&empty).unwrap();
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_agent-signer"));
     for var in ["BASE_SEPOLIA_RPC_URL", "RPC_URL", "BUNDLER_URL", "GAS_WALLET_KEYFILE", "GAS_TOKEN_PAYMASTER", "RPC_TIMEOUT_SECS"] {
         cmd.env_remove(var);
     }
-    let out = cmd.current_dir(&empty).args(["permission", "read", "--account", account, "--permission", id, "--rpc", rpc]).args(more).output().unwrap();
+    let out = cmd.current_dir(&empty).args(["permission", "read", "--rpc", rpc]).args(args).output().unwrap();
     (out.status.code(), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
 }
 
@@ -17843,6 +17848,7 @@ mod erc8004_abi {
         function getAgentWallet(uint256 agentId) external view returns (address);
         function tokenURI(uint256 tokenId) external view returns (string);
         function setAgentWallet(uint256 agentId, address newWallet, uint256 deadline, bytes signature) external;
+        function setAgentURI(uint256 agentId, string newURI) external;
         function isValidSignature(bytes32 hash, bytes signature) external view returns (bytes4);
     }
 }
@@ -18114,6 +18120,307 @@ fn the_account_registers_itself_in_the_identity_registry_and_its_file_names_the_
     }
     chain.rpc("anvil_setCode", json!([implementation, code]));
     assert!(chain.ok(&["identity", "register", "--agent", &cfg, "--registry", &registry, "--dry-run"]).contains(READ));
+}
+
+/// #695: a mandate is read by an agent's id in the identity registry. The
+/// registry gives the wallet and the URI, the file the URI carries names the
+/// permission, and what follows is the read by the account and the id, to
+/// the letter. The file is taken only where it names the registry's wallet
+/// on the chain read: an agent whose holder points its file at an account
+/// that never agreed to be its wallet is refused, and the same agent is
+/// read once the account's owner has signed the binding. Then every file
+/// that names no mandate to take (another chain, another account, two
+/// entries, none, a permission not installed, a URI in a form not read), a
+/// file that names another policy than the chain holds, a file the caller
+/// fetched, a registry of other code, a node that names another wallet or
+/// serves another file, an agent whose token moved, and the arguments that
+/// do not go together.
+#[test]
+fn a_mandate_is_read_by_an_agents_id_and_only_from_a_file_that_names_its_wallet() {
+    use erc8004_abi::*;
+    let chain = chain_or_skip!("read-by-agent");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let policy: Address = chain.addr("agentPolicy").parse().unwrap();
+    let until = far_future(&chain);
+    let (registry, _) = erc8004(&chain);
+    let at: Address = registry.parse().unwrap();
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    let cfg = chain.config("pinned.json", &Cfg { account: Some(account.clone()), ..base_cfg(&owner, &agent, &counter, until) });
+    let me: Address = account.parse().unwrap();
+    let holder: Address = FACILITATOR.parse().unwrap();
+    // a second account with a mandate of its own, which no agent of this test is the wallet of
+    let other = chain.deploy(&chain.config("other.json", &Cfg { permission: "0x6f746831", ..base_cfg(&key(5), &key(6), &counter, until) }));
+    let stranger: Address = other.parse().unwrap();
+    let by_id = |rpc: &str, id: &str, more: &[&str]| permission_read_of(&chain, rpc, &[&["--agent-id", id, "--registry", &registry][..], more].concat());
+    let refused = |id: &str, more: &[&str]| {
+        let (code, text, err) = by_id(&chain.url, id, more);
+        assert_eq!((code, text.as_str()), (Some(1), ""), "an error, and nothing of a mandate shown: {err}");
+        err
+    };
+    let carried = |file: &[u8]| format!("data:application/json;base64,{}", B64.encode(file));
+    let set_uri = |id: u64, uri: &str| drop(chain.send_from(FACILITATOR, Some(&registry), setAgentURICall { agentId: U256::from(id), newURI: uri.to_string() }.abi_encode()));
+
+    // ---- the account's own agent: registered by the account, its file carried by the URI
+    chain.ok(&["identity", "register", "--agent", &cfg, "--registry", &registry]);
+    let path = chain.dir.join("registration.json");
+    chain.ok(&[
+        "identity", "file", "--agent", &cfg, "--name", "a test agent", "--description", "increments a counter", "--registry", &registry, "--agent-id", "0",
+        "--out", path.to_str().unwrap(),
+    ]);
+    let file = std::fs::read(&path).unwrap();
+    let doc: Value = serde_json::from_slice(&file).unwrap();
+    // an agent with no URI yet names no file
+    assert!(refused("0", &[]).contains("the agent has no URI"));
+    chain.ok(&["identity", "uri", "--agent", &cfg, "--registry", &registry, "--agent-id", "0", "--file", path.to_str().unwrap()]);
+    assert_eq!(registered(&chain, &registry, 0), (me, me, carried(&file)));
+
+    let (code, plain, err) = permission_read(&chain, &chain.url, &account, "0x74657331", &[]);
+    assert_eq!(code, Some(0), "{plain}{err}");
+    let (code, text, err) = by_id(&chain.url, "0", &[]);
+    assert_eq!(code, Some(0), "{text}{err}");
+    let head = |owner_line: &str, file_line: &str| {
+        format!(
+            "agent:          0 in the identity registry {at} on chain 31337\n  ok registry        IdentityRegistryUpgradeable 2.0.0, the code this build read\n      \
+             owner           {owner_line}\n      wallet          {me}, the account read below\n{file_line}\n      names           the permission 0x74657331 under the \
+             policy {policy}\n"
+        )
+    };
+    let hash = alloy::primitives::keccak256(&file);
+    let own = head(&format!("{me}, the wallet itself"), &format!("  ok file            {} bytes, keccak256 {hash}, carried by the agent's URI itself", file.len()));
+    assert_eq!(text, format!("{own}{plain}"), "the agent's lines, and then the read by the account and the id, to the letter");
+    // as JSON: the same mandate, and the agent beside it
+    let (_, plain_json, _) = permission_read(&chain, &chain.url, &account, "0x74657331", &["--json"]);
+    let (code, json_text, err) = by_id(&chain.url, "0", &["--json"]);
+    assert_eq!(code, Some(0), "{json_text}{err}");
+    let mut found: Value = serde_json::from_str(&json_text).unwrap();
+    let about = found.as_object_mut().unwrap().remove("agent").unwrap();
+    assert_eq!(found, serde_json::from_str::<Value>(&plain_json).unwrap());
+    assert_eq!(
+        about,
+        json!({
+            "registry": at.to_string(),
+            "registryCodeRead": true,
+            "agentId": 0,
+            "owner": me.to_string(),
+            "wallet": me.to_string(),
+            "uri": null,
+            "file": { "carriedByUri": true, "bytes": file.len(), "keccak256": hash },
+            "names": { "permissionId": "0x74657331", "policy": policy.to_string() },
+        })
+    );
+    // the block to read the install from is the read's own: from the first block it is found, from one not yet there it is not
+    let (code, logged, err) = by_id(&chain.url, "0", &["--from-block", "0"]);
+    assert!(code == Some(0) && logged.starts_with(&own) && logged.contains("  ok validUntil "), "{logged}{err}");
+    let why = refused("0", &["--from-block", "4000000000"]);
+    assert!(why.contains("no install of the permission 0x74657331") && why.contains("--from-block"), "{why}");
+    // the file given beside a URI that carries it: the same file is taken, another is refused
+    let (code, again, _) = by_id(&chain.url, "0", &["--registration", path.to_str().unwrap()]);
+    assert_eq!((code, &again), (Some(0), &text));
+    let other_path = chain.dir.join("other-registration.json");
+    std::fs::write(&other_path, [&file[..], b"\n"].concat()).unwrap();
+    assert!(refused("0", &["--registration", other_path.to_str().unwrap()]).contains("is not the file the agent's URI carries"));
+
+    // ---- an agent another address holds, whose file names this account: the account never
+    // agreed to be its wallet, and nothing of its mandate is shown for that agent
+    chain.send_from(FACILITATOR, Some(&registry), registerCall {}.abi_encode());
+    set_uri(1, &carried(&file));
+    assert_eq!(registered(&chain, &registry, 1), (holder, holder, carried(&file)));
+    let why = refused("1", &[]);
+    assert!(
+        why.contains(&format!("names the mandate of {me} on chain 31337, and the registry holds {holder} as the wallet of the agent 1 on chain 31337"))
+            && why.contains("a file can name any account"),
+        "{why}"
+    );
+    // once the account's owner has signed the binding, the same agent and the same file are read
+    let said = chain.ok(&["identity", "wallet", "--agent", &cfg, "--registry", &registry, "--agent-id", "1"]);
+    chain.send_from(FACILITATOR, Some(&registry), hex::decode(said_at(&said, "callData:").trim_start_matches("0x")).unwrap());
+    assert_eq!(registered(&chain, &registry, 1), (holder, me, carried(&file)));
+    let (code, text, err) = by_id(&chain.url, "1", &[]);
+    assert_eq!(code, Some(0), "{text}{err}");
+    let held = head(
+        &format!("{holder}, not the wallet: this address sets the agent's URI, and so which of the wallet's permissions the file names"),
+        &format!("  ok file            {} bytes, keccak256 {hash}, carried by the agent's URI itself", file.len()),
+    )
+    .replace("agent:          0 in", "agent:          1 in");
+    assert_eq!(text, format!("{held}{plain}"));
+    // and the JSON names the two apart
+    let (_, json_text, _) = by_id(&chain.url, "1", &["--json"]);
+    let found: Value = serde_json::from_str(&json_text).unwrap();
+    assert_eq!(
+        (&found["agent"]["agentId"], &found["agent"]["owner"], &found["agent"]["wallet"], &found["account"]),
+        (&json!(1), &json!(holder.to_string()), &json!(me.to_string()), &json!(me.to_string())),
+        "{json_text}"
+    );
+
+    // ---- files that name no mandate to take: each an error, and nothing shown
+    let changed = |change: &dyn Fn(&mut Value)| {
+        let mut doc = doc.clone();
+        change(&mut doc);
+        serde_json::to_vec(&doc).unwrap()
+    };
+    let entry = doc["services"].as_array().unwrap().len() - 1;
+    assert_eq!(doc["services"][entry]["name"], "agent-keys-mandate");
+    for (what, file, said) in [
+        ("another chain", changed(&|d| d["services"][entry]["endpoint"] = json!(format!("eip155:1:{me}"))), format!("names the mandate of {me} on chain 1, and the registry holds {me} as the wallet")),
+        (
+            "another account, with a mandate of its own",
+            changed(&|d| {
+                d["services"][entry]["endpoint"] = json!(format!("eip155:31337:{stranger}"));
+                d["services"][entry]["permissionId"] = json!("0x6f746831");
+            }),
+            format!("names the mandate of {stranger} on chain 31337, and the registry holds {me} as the wallet"),
+        ),
+        (
+            "two entries, the second of another account",
+            changed(&|d| {
+                let mut second = d["services"][entry].clone();
+                second["endpoint"] = json!(format!("eip155:31337:{stranger}"));
+                d["services"].as_array_mut().unwrap().push(second);
+            }),
+            "has 2 entries `agent-keys-mandate`".to_string(),
+        ),
+        (
+            "two entries, the first of another account",
+            changed(&|d| {
+                let mut first = d["services"][entry].clone();
+                first["endpoint"] = json!(format!("eip155:31337:{stranger}"));
+                d["services"].as_array_mut().unwrap().insert(0, first);
+            }),
+            "has 2 entries `agent-keys-mandate`".to_string(),
+        ),
+        ("no entry", changed(&|d| drop(d["services"].as_array_mut().unwrap().pop())), "has 0 entries `agent-keys-mandate`".to_string()),
+        ("a permission id that is none", changed(&|d| d["services"][entry]["permissionId"] = json!("0x7465733100")), "is not four bytes".to_string()),
+        ("no JSON", b"{".to_vec(), "the registration file is not JSON".to_string()),
+    ] {
+        set_uri(1, &carried(&file));
+        let why = refused("1", &[]);
+        assert!(why.contains(&said), "{what}: {why}");
+    }
+    // a permission the account does not hold: the file's word, and the chain says no
+    set_uri(1, &carried(&changed(&|d| d["services"][entry]["permissionId"] = json!("0xdeadbeef"))));
+    assert!(refused("1", &[]).contains("the permission 0xdeadbeef is not installed on the account"));
+    // a URI that carries its file in a form not read here, and one whose base64 does not decode:
+    // no file is taken from the caller in its place
+    for (uri, said) in [
+        (format!("data:application/json,{}", String::from_utf8(file.clone()).unwrap()), "in another form"),
+        (format!("DATA:application/json;base64,{}", B64.encode(&file)), "in another form"),
+        (format!("{}!", carried(&file)), "does not decode"),
+    ] {
+        set_uri(1, &uri);
+        for more in [&[][..], &["--registration", path.to_str().unwrap()][..]] {
+            let why = refused("1", more);
+            assert!(why.contains(said), "{uri}: {why}");
+        }
+    }
+
+    // ---- a file that names another policy than the account holds the permission under: the
+    // mandate is the chain's, and the difference is listed
+    let with_other_policy = changed(&|d| d["services"][entry]["policy"] = json!(counter));
+    set_uri(1, &carried(&with_other_policy));
+    let (code, text, err) = by_id(&chain.url, "1", &["--json"]);
+    assert_eq!(code, Some(2), "{text}{err}");
+    let found: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(kinds(&found), ["notConfirmed"], "{text}");
+    let what = found["notEstablished"][0]["what"].as_str().unwrap();
+    assert!(what.contains("names the policy") && what.to_lowercase().contains(&counter.to_lowercase()) && what.contains(&policy.to_string()), "{what}");
+    assert_eq!(lower(&found["modules"]["policy"]["address"]), json!(policy.to_string().to_lowercase()), "the policy shown is the chain's");
+    let (_, text, _) = by_id(&chain.url, "1", &[]);
+    assert!(text.contains(" NOT file's policy   ") && text.contains(&format!("  ok policy          {policy} code hash 0x")) && text.contains("NOT ESTABLISHED (1):"), "{text}");
+
+    // ---- a URI that carries no file: nothing is fetched, and a file the caller fetched is
+    // read with that said, since the chain holds no hash of it
+    set_uri(1, "https://agent.example/registration.json");
+    let why = refused("1", &[]);
+    assert!(why.contains("the agent's URI is https://agent.example/registration.json: this command fetches nothing") && why.contains("--registration <file>"), "{why}");
+    let (code, text, err) = by_id(&chain.url, "1", &["--registration", path.to_str().unwrap()]);
+    assert_eq!(code, Some(2), "{text}{err}");
+    let given = format!(" NOT file            {} bytes, keccak256 {hash}, given, for the URI https://agent.example/registration.json\n", file.len());
+    assert!(text.contains(&given) && text.contains("NOT ESTABLISHED (1):") && text.contains("is the caller's word"), "{text}");
+    // the mandate's own lines are the same, and the closing sentence that all is established is not said
+    let mandate_lines = plain.split("Every entry above is in").next().unwrap();
+    assert!(mandate_lines.contains("  ok validUntil ") && text.contains(mandate_lines) && !text.contains("Every entry above is in"), "{text}");
+    let (code, json_text, _) = by_id(&chain.url, "1", &["--registration", path.to_str().unwrap(), "--json"]);
+    let found: Value = serde_json::from_str(&json_text).unwrap();
+    assert_eq!((code, kinds(&found)), (Some(2), vec!["registrationFile"]), "{json_text}");
+    assert_eq!((&found["agent"]["uri"], &found["agent"]["file"]["carriedByUri"]), (&json!("https://agent.example/registration.json"), &json!(false)));
+    // the file given is held to the wallet as a carried one is
+    let of_stranger = chain.dir.join("of-stranger.json");
+    std::fs::write(&of_stranger, changed(&|d| d["services"][entry]["endpoint"] = json!(format!("eip155:31337:{stranger}")))).unwrap();
+    assert!(refused("1", &["--registration", of_stranger.to_str().unwrap()]).contains(&format!("names the mandate of {stranger} on chain 31337")));
+    assert!(refused("1", &["--registration", chain.dir.join("absent.json").to_str().unwrap()]).contains("reading "));
+
+    // ---- a node that names another wallet, or serves another file, for the agent
+    set_uri(1, &carried(&file));
+    let selector = |signature: &str| hex::encode(&alloy::primitives::keccak256(signature)[..4]);
+    let lying = |signature: &str, answer: String| {
+        let asked = selector(signature);
+        node_with(&chain, move |request| {
+            let data = request["params"][0]["input"].as_str().or(request["params"][0]["data"].as_str()).unwrap_or_default().trim_start_matches("0x").to_string();
+            (request["method"] == "eth_call" && data.starts_with(&asked)).then(|| json!({"result": answer}))
+        })
+    };
+    let word = |address: Address| format!("0x{:0>64}", hex::encode(address));
+    let (code, text, err) = by_id(&lying("getAgentWallet(uint256)", word(stranger)), "1", &[]);
+    assert!(code == Some(1) && text.is_empty() && err.contains(&format!("names the mandate of {me} on chain 31337, and the registry holds {stranger} as the wallet")), "{text}{err}");
+    let (code, text, err) = by_id(&lying("getAgentWallet(uint256)", word(Address::ZERO)), "1", &[]);
+    assert!(code == Some(1) && text.is_empty() && err.contains("holds no wallet for the agent 1"), "{text}{err}");
+    let served = carried(&changed(&|d| {
+        d["services"][entry]["endpoint"] = json!(format!("eip155:31337:{stranger}"));
+        d["services"][entry]["permissionId"] = json!("0x6f746831");
+    }));
+    let (code, text, err) = by_id(&lying("tokenURI(uint256)", Bytes::from(served.abi_encode()).to_string()), "1", &[]);
+    assert!(code == Some(1) && text.is_empty() && err.contains(&format!("names the mandate of {stranger} on chain 31337, and the registry holds {me} as the wallet")), "{text}{err}");
+
+    // ---- the registry: none known on this chain, none at the address, no agent, other code
+    let (code, text, err) = permission_read_of(&chain, &chain.url, &["--agent-id", "0"]);
+    assert!(code == Some(1) && text.is_empty() && err.contains("this build knows no ERC-8004 identity registry on chain 31337") && err.contains("name it with --registry"), "{err}");
+    let (code, _, err) = permission_read_of(&chain, &chain.url, &["--agent-id", "0", "--registry", "0x00000000000000000000000000000000000000E1"]);
+    assert!(code == Some(1) && err.to_lowercase().contains("no code at 0x00000000000000000000000000000000000000e1 on chain 31337"), "{err}");
+    let (code, text, err) = permission_read_of(&chain, &chain.url, &["--agent-id", "0", "--registry", &counter]);
+    assert!(code == Some(1) && text.is_empty() && err.contains("has no agent 0"), "{err}");
+    assert!(refused("99", &[]).contains(&format!("the registry {at} has no agent 99")));
+    // other code behind the registry's proxy: the mandate is read, and the wallet and the URI are said to be that code's word
+    let implementation = format!("0x{}", &chain.rpc("eth_getStorageAt", json!([registry, "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc", "latest"])).as_str().unwrap()[26..]);
+    let code_there = chain.rpc("eth_getCode", json!([implementation, "latest"])).as_str().unwrap().to_string();
+    chain.rpc("anvil_setCode", json!([implementation, format!("{code_there}00")]));
+    let (code, text, err) = by_id(&chain.url, "0", &[]);
+    assert_eq!(code, Some(2), "{text}{err}");
+    assert!(text.contains(" NOT registry        code this build has NOT read (code hash 0x") && text.contains("NOT ESTABLISHED (1):"), "{text}");
+    assert!(text.contains("the agent's wallet and its URI are that code's word") && !text.contains("IdentityRegistryUpgradeable 2.0.0, the code this build read"), "{text}");
+    let (code, json_text, _) = by_id(&chain.url, "0", &["--json"]);
+    let found: Value = serde_json::from_str(&json_text).unwrap();
+    assert_eq!((code, kinds(&found), &found["agent"]["registryCodeRead"]), (Some(2), vec!["registryCode"], &json!(false)), "{json_text}");
+    chain.rpc("anvil_setCode", json!([implementation, code_there]));
+    assert_eq!(by_id(&chain.url, "0", &[]).0, Some(0));
+
+    // ---- the token moves: the registry clears the wallet, and the agent is tied to no account
+    assert_eq!(by_id(&chain.url, "1", &[]).0, Some(0), "before the move it is read");
+    chain.send_from(FACILITATOR, Some(&registry), reputation_abi::transferFromCall { from: holder, to: PAYEE.parse().unwrap(), tokenId: U256::from(1) }.abi_encode());
+    assert_eq!(registered(&chain, &registry, 1), (PAYEE.parse().unwrap(), Address::ZERO, carried(&file)));
+    let why = refused("1", &[]);
+    assert!(why.contains(&format!("holds no wallet for the agent 1, whose token {} holds", PAYEE.parse::<Address>().unwrap())) && why.contains("no mandate is read"), "{why}");
+
+    // ---- arguments that do not go together: the command line's own refusals
+    for (args, said) in [
+        (vec!["--agent-id", "0", "--account", &account, "--permission", "0x74657331"], "cannot be used with"),
+        (vec!["--agent-id", "0", "--account", &account], "cannot be used with"),
+        (vec!["--agent-id", "0", "--permission", "0x74657331"], "cannot be used with"),
+        (vec!["--agent-id", "0", "--registry", &registry, "--account", &account], "cannot be used with"),
+        (vec!["--agent-id", "0", "--registry", &registry, "--permission", "0x74657331"], "cannot be used with"),
+        (vec!["--registry", &registry, "--account", &account, "--permission", "0x74657331"], "cannot be used with"),
+        (vec!["--registration", path.to_str().unwrap(), "--account", &account, "--permission", "0x74657331"], "cannot be used with"),
+        (vec!["--registry", &registry], "required"),
+        (vec!["--registration", path.to_str().unwrap()], "required"),
+        (vec!["--account", &account], "--permission"),
+        (vec!["--permission", "0x74657331"], "--account"),
+        (vec![], "required"),
+        (vec!["--agent-id", "x", "--registry", &registry], "invalid value"),
+        (vec!["--agent-id", "18446744073709551616", "--registry", &registry], "invalid value"),
+    ] {
+        let (code, text, err) = permission_read_of(&chain, &chain.url, &args);
+        assert!(code == Some(2) && text.is_empty() && err.starts_with("error: ") && err.contains(said) && err.contains("try '--help'"), "{args:?}: {code:?} {err}");
+    }
 }
 
 /// #672: for an agent whose token another address holds, the owner's key

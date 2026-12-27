@@ -339,7 +339,8 @@ Yes: whoever probes the agent can read what it may do. The limits are on
 chain because a check inside the signer runs on the machine an attacker
 reaches, and the account's check does not; the same openness lets anyone
 check what an agent may do: `permission read` reads a mandate from the chain
-by the account's address, with no config
+by the account's address, or by the agent's id in an ERC-8004 identity
+registry, with no config
 ([`AGENT_CONFIG.md`](AGENT_CONFIG.md#reading-a-mandate-without-the-file)).
 The cost is kept down by keeping the mandate no
 wider than what the agent does: `permission review` shows what the agent

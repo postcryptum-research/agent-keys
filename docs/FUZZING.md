@@ -2149,6 +2149,124 @@ with `op send`, going through. Nothing stops a second statement about one
 payment. `--sponsored` was not run for this command. A reader's side, which
 checks a file's proof against the chain, is not built.
 
+### A mandate read by an agent's id (#695)
+
+`permission read --agent-id` starts the read at an ERC-8004 identity
+registry: the registry's wallet for the agent is the account, and the
+agent's registration file names the permission
+([`ERC8004.md`](ERC8004.md#how-a-counterparty-reads-it)). A file is anyone's
+to write, so these rules hold what is taken from it
+(`agent-signer/src/read.rs`, `agent-signer/src/identity.rs`):
+
+- The account read is the wallet the registry holds for the agent: not the
+  token's holder, and not an account the file names. An agent the registry
+  does not have, and one it holds no wallet for, are errors.
+- The file is the one the agent's URI carries, where it carries one in the
+  form `identity uri --file` writes. A URI that carries its file in another
+  form, or in base64 that does not decode, is an error, and no file is
+  taken from the caller in its place; a file given beside a carried one has
+  to be the same bytes. For a URI that carries none the file is the
+  caller's: nothing is fetched, and the read lists that as not established.
+- The file has exactly one `agent-keys-mandate` entry, found by that name
+  and by no name like it, in the form `identity file` writes: a chain's id
+  in decimal digits, an account, a permission id of four bytes, a policy.
+- The entry names the registry's wallet on the chain read. Any other entry
+  is an error, and nothing of any mandate is printed.
+- The registry's code is named as the code this build read or as code it
+  has not read, and the second is listed as not established.
+- The policy the file names is compared with the one the account holds the
+  permission under, and a difference is listed. The mandate shown is the
+  chain's.
+- What follows the agent's lines is the read by the account and the id, to
+  the letter, and the JSON is that read's with the agent beside it. The
+  two points this read adds have kinds of their own (`registryCode`,
+  `registrationFile`), so that a script that allows a venue's terms off
+  chain is not let through by either.
+- An agent's id does not go with an account or a permission on the command
+  line, and neither does a registry or a file.
+
+Two unit tests hold the choice of the file and the entry's form. One
+local-chain test runs the command against the registry's own code: the
+account's own agent, read and compared with the read by the account and the
+id; an agent another address holds, whose file names the account, refused
+until the account's owner has signed the binding and read after it; files
+of each wrong form, set as that agent's URI by its holder; a file that names
+another policy; a file the caller gives; a node that names another wallet,
+names none, or serves another file; a registry of other code; the token
+moved; and the command line's refusals. Each rule was broken once, alone,
+on 2026-12-27 (UTC), and a test failed each time, 51 breaks [V]:
+
+| Break | Caught by |
+|---|---|
+| an agent with no URI is read from a file the caller gives | unit, local chain |
+| a file given is taken in place of the one the agent's URI carries | unit, local chain |
+| a file given beside a URI that carries one is not compared with it | unit, local chain |
+| base64 that does not decode is read as an empty file | unit, local chain |
+| the URI's file is decoded without base64's padding required | unit |
+| a `data:` URI in a form not read takes the file given in its place | unit, local chain |
+| the URI's scheme is compared with its case | unit, local chain |
+| a URI with a space before its scheme is not seen as a `data:` URI | unit |
+| a file the caller gave is said to be carried by the URI | unit, local chain |
+| the first of two mandate entries is taken | unit, local chain |
+| the last of two mandate entries is taken | unit, local chain |
+| an entry is found by a name that starts as the mandate's | unit |
+| an entry is found by its name in any case | unit |
+| the endpoint's namespace is not looked at | unit |
+| a chain's id with a sign is taken | unit |
+| a permission id without `0x` is taken | unit |
+| a permission id longer than four bytes is cut to four | unit, local chain |
+| the registry this build knows is used on any chain | local chain |
+| an address without code is taken as a registry | local chain |
+| any code behind a proxy is said to be the code this build read | local chain |
+| the proxy's own code is hashed, not the code behind it | local chain |
+| code that was not read is reported as read | local chain |
+| a file that names another chain is taken | local chain |
+| a file that names another account than the registry's wallet is taken, and the wallet read | local chain |
+| the account the file names is read, whatever wallet the registry holds | local chain |
+| the token's owner is taken for the agent's wallet | local chain |
+| an agent with no wallet is not refused as one | local chain |
+| an agent the registry does not have is asked for its wallet | local chain |
+| another agent is looked up than the one asked for | local chain |
+| a registry of code not read is not listed | local chain |
+| a file the caller gave is not listed | local chain |
+| a file the caller gave is listed as a venue's terms are | local chain |
+| a registry of code not read is listed as an unknown module is | local chain |
+| the registration file's kind has the word of a venue's terms | local chain |
+| the file's policy is not compared with the account's | local chain |
+| a file's other policy is listed as unknown code | local chain |
+| the points open on the registry's side are dropped before the mandate's | local chain |
+| the agent's lines are dropped from the text | local chain |
+| the JSON has no agent | local chain |
+| the JSON says the registry's code was read, whatever it is | local chain |
+| the JSON's owner is the wallet | local chain |
+| the file's hash shown is of other bytes | local chain |
+| a holder that is not the wallet is said to be the wallet | local chain |
+| the permission read is another than the file names | local chain |
+| the registry named on the command line is dropped | local chain |
+| the registration file given is dropped | local chain |
+| the block to read from is dropped | local chain |
+| an agent's id goes with an account on the command line | local chain |
+| a registry is taken beside an account, and dropped | local chain |
+| a registration file is taken beside an account, and dropped | local chain |
+| an account is taken without a permission | local chain |
+
+```sh
+cd signer
+cargo test -p agent-signer --features insecure-software-keys --bin agent-signer identity::
+cargo test -p agent-signer --features insecure-software-keys --test anvil_cli a_mandate_is_read_by_an_agents_id
+```
+
+**What it does not cover.** No agent of this project is registered on a
+real network, so the command read none there to its mandate; against the
+registry on Base Sepolia it was run for agents of others, each refused for
+its own reason ([`ERC8004.md`](ERC8004.md#how-a-counterparty-reads-it)). A
+node that names another wallet and serves a file to match is not seen
+through: the read is the RPC's word, as every read is. Which of an account's
+permissions an agent's key acts under is the file's word: the mandate shown
+is that permission's, and another permission of the account is not looked
+for. The file's `registrations` are not looked at. An agent's id is taken up
+to 2^64. Nothing is fetched from a URI.
+
 ### Fuzzing
 
 Coverage-guided fuzzing with `cargo-fuzz` (libFuzzer, a nightly toolchain)

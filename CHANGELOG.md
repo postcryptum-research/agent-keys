@@ -184,8 +184,12 @@ next release is prepared, from
   a hash alone. The exit code is 2 where anything is not established and 1
   for an error. `--json` gives the same, with the mandate in the form of a
   config's `policy`, and each thing not established with its kind
-  (`offChain`, `unknownCode`, `notConfirmed`, `flag`, `noPolicy`; #693). In
-  `0.1.0-pre.5` a mandate is read from the chain by
+  (`offChain`, `unknownCode`, `notConfirmed`, `flag`, `noPolicy`; #693).
+  With `--agent-id <n>` in place of the account and the permission, the
+  account is the wallet an ERC-8004 identity registry holds for the agent
+  and the permission is the one the agent's registration file names; the
+  file is taken only where it names that wallet on the chain read (#695).
+  In `0.1.0-pre.5` a mandate is read from the chain by
   `permission show --installed` alone, which needs the agent's config.
 - `agent-signer`: new, the `identity` commands for an ERC-8004 identity
   registry (#672, [`docs/ERC8004.md`](docs/ERC8004.md)). `identity

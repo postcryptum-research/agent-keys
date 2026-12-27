@@ -879,17 +879,33 @@ enum PermissionCmd {
     /// entry of it read back from the chain, and each module by address and
     /// code hash, held to this build's deployments for the chain. For someone
     /// on the other side of an agent, who has the account's address and
-    /// nothing else. Exits with 2 where something is not established (code
+    /// nothing else, or the agent's id in an ERC-8004 identity registry
+    /// (`--agent-id`). Exits with 2 where something is not established (code
     /// this build does not record, an entry the chain does not confirm, a
     /// venue's terms, which are on chain as a hash); 1 is an error, the chain
     /// not read among them.
     Read {
         /// The account whose permission is read.
-        #[arg(long)]
-        account: Address,
+        #[arg(long, required_unless_present = "agent_id", requires = "permission")]
+        account: Option<Address>,
         /// The 4-byte hex permission id.
-        #[arg(long)]
-        permission: String,
+        #[arg(long, required_unless_present = "agent_id", requires = "account")]
+        permission: Option<String>,
+        /// In place of the two: the id of an agent in an ERC-8004 identity
+        /// registry. The registry's wallet for the agent is the account,
+        /// and the agent's registration file names the permission. The file
+        /// is taken only where it names that wallet on this chain.
+        #[arg(long, conflicts_with_all = ["account", "permission"])]
+        agent_id: Option<u64>,
+        /// The identity registry (default: the one this build knows on the
+        /// chain).
+        // a requirement of an argument that conflicts with one present is waived, so the conflict is said here too
+        #[arg(long, requires = "agent_id", conflicts_with_all = ["account", "permission"])]
+        registry: Option<Address>,
+        /// The agent's registration file, fetched by the caller, where the
+        /// agent's URI does not carry it: this command fetches nothing.
+        #[arg(long, requires = "agent_id", conflicts_with_all = ["account", "permission"])]
+        registration: Option<PathBuf>,
         /// The chain's RPC. Without it, `BASE_SEPOLIA_RPC_URL` or `RPC_URL`
         /// of the environment or of `--env-file`: a URL that carries a key
         /// is better kept there than on a command line.
@@ -2585,12 +2601,23 @@ async fn run() -> Result<()> {
                     std::process::exit(2);
                 }
             }
-            PermissionCmd::Read { account, permission, rpc, env_file, from_block, json } => {
+            PermissionCmd::Read { account, permission, agent_id, registry, registration, rpc, env_file, from_block, json } => {
                 let env = match rpc {
                     Some(url) => Env::of_rpc(url, env_file.as_deref())?,
                     None => Env::chain_only(env_file.as_deref())?,
                 };
-                let found = read::read(&env.reader()?, account, parse_permission_id(&permission)?, from_block).await?;
+                let found = match (agent_id, account, permission) {
+                    (Some(agent_id), _, _) => {
+                        let given = match &registration {
+                            Some(path) => Some((path.display().to_string(), std::fs::read(path).with_context(|| format!("reading {}", path.display()))?)),
+                            None => None,
+                        };
+                        let given = given.as_ref().map(|(place, bytes)| (place.as_str(), bytes.as_slice()));
+                        read::read_agent(&env.reader()?, registry, agent_id, given, from_block).await?
+                    }
+                    (None, Some(account), Some(permission)) => read::read(&env.reader()?, account, parse_permission_id(&permission)?, from_block).await?,
+                    _ => bail!("permission read takes --account with --permission, or --agent-id"),
+                };
                 if json {
                     println!("{}", serde_json::to_string_pretty(&found.json)?);
                 } else {

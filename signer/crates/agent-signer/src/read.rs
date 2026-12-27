@@ -24,6 +24,14 @@
 //! The terms of a trading venue are among that: a mandate pins them as a
 //! hash, and the terms themselves are in the owner's config and not on
 //! chain.
+//!
+//! With an agent's id in an ERC-8004 identity registry in place of the
+//! address and the permission id (#695), the same read starts one step
+//! earlier ([`read_agent`]): the registry gives the agent's wallet and its
+//! URI, the registration file names the mandate, and the entry is taken only
+//! where it names that wallet on the chain read. A file can name any
+//! account; the wallet is the one thing the registry sets only for the
+//! address that registered the agent or with that address's own signature.
 
 use std::fmt::Write as _;
 
@@ -34,8 +42,9 @@ use anyhow::{bail, Context, Result};
 use owner_core::review::{Facts, MandateTerms};
 use serde_json::{json, Value};
 
-use crate::abi::{IAgentPolicyGuardian, IKernel, IP256SignerView};
+use crate::abi::{IAgentPolicyGuardian, IIdentityRegistry, IKernel, IP256SignerView};
 use crate::chain::{answer, install_note, key_text, pause_line, EntryKey, Installed, Reader, ID_TRANSFERS, TRANSFERS};
+use crate::identity;
 use crate::kernel::{self, PermissionId};
 
 /// The code hash of the proxy Kernel's factory creates an account as:
@@ -75,6 +84,12 @@ pub enum Kind {
     Flag,
     /// A permission that holds no policy.
     NoPolicy,
+    /// The identity registry an agent was looked up in runs code this build
+    /// has not read: the wallet and the URI are that code's word.
+    RegistryCode,
+    /// The agent's registration file came from the caller: the chain holds
+    /// its URI and no hash of it.
+    RegistrationFile,
 }
 
 impl Kind {
@@ -85,6 +100,8 @@ impl Kind {
             Kind::NotConfirmed => "notConfirmed",
             Kind::Flag => "flag",
             Kind::NoPolicy => "noPolicy",
+            Kind::RegistryCode => "registryCode",
+            Kind::RegistrationFile => "registrationFile",
         }
     }
 }
@@ -252,6 +269,97 @@ async fn code_hash(provider: &DynProvider, address: Address) -> Result<B256> {
 /// found); otherwise the mandate with what could not be established.
 /// `from_block` as `permission show --installed --from-block`.
 pub async fn read(provider: &DynProvider, account: Address, id: PermissionId, from_block: Option<u64>) -> Result<Read> {
+    read_led(provider, account, id, from_block, Lead::default()).await
+}
+
+/// What a read starts from where it came by an agent's id: the lines and
+/// the open points of the registry's side, and the policy the agent's
+/// registration file names for the permission.
+#[derive(Default)]
+struct Lead {
+    text: String,
+    missing: Vec<(Kind, String)>,
+    policy: Option<Address>,
+}
+
+/// `permission read --agent-id`: the mandate of the agent `agent_id` of an
+/// ERC-8004 identity registry. The registry gives the agent's wallet and
+/// its URI; the registration file is the one the URI carries, or the one the
+/// caller fetched (`given`: its place and its bytes), and its one mandate
+/// entry has to name that wallet on this chain. Then the permission is read
+/// as [`read`] reads it, with the policy the file names held against the
+/// chain's.
+pub async fn read_agent(provider: &DynProvider, registry: Option<Address>, agent_id: u64, given: Option<(&str, &[u8])>, from_block: Option<u64>) -> Result<Read> {
+    let chain_id = provider.get_chain_id().await?;
+    let registry = identity::registry_on(chain_id, registry)?;
+    let (code, code_read) = identity::code_of(provider, chain_id, registry, identity::REGISTRY_CODE, identity::REGISTRY_NAME).await?;
+    let id = U256::from(agent_id);
+    let reg = IIdentityRegistry::new(registry, provider.clone());
+    let owner = reg.ownerOf(id).call().await.with_context(|| format!("the registry {registry} has no agent {agent_id}"))?;
+    let wallet = reg.getAgentWallet(id).call().await.context("getAgentWallet")?;
+    if wallet.is_zero() {
+        bail!(
+            "the registry {registry} holds no wallet for the agent {agent_id}, whose token {owner} holds: none was set when it was \
+             registered, or the token has moved since and its holder has bound none. Nothing ties the agent to an account, and no \
+             mandate is read"
+        );
+    }
+    let uri = reg.tokenURI(id).call().await.context("tokenURI")?;
+    let (file, carried) = identity::file_of(&uri, given.map(|(_, bytes)| bytes))?;
+    let entry = identity::mandate_entry(&file)?;
+    // the one thing that ties a file to the agent: it names the account the registry holds as the wallet
+    if entry.chain_id != chain_id || entry.account != wallet {
+        bail!(
+            "the agent's registration file names the mandate of {} on chain {}, and the registry holds {wallet} as the wallet of \
+             the agent {agent_id} on chain {chain_id}: a file can name any account, and this one says nothing about the agent",
+            entry.account,
+            entry.chain_id
+        );
+    }
+
+    let mut lead = Lead { policy: Some(entry.policy), ..Lead::default() };
+    let out = &mut lead.text;
+    writeln!(out, "agent:          {agent_id} in the identity registry {registry} on chain {chain_id}")?;
+    let why = (!code_read).then(|| format!("the identity registry {registry} runs {code}: the agent's wallet and its URI are that code's word"));
+    writeln!(out, "{}registry        {code}", mark(&mut lead.missing, Kind::RegistryCode, why))?;
+    // the token's holder sets the URI: where that is not the wallet, the file is not the account's own word
+    let whose = if owner == wallet {
+        "the wallet itself"
+    } else {
+        "not the wallet: this address sets the agent's URI, and so which of the wallet's permissions the file names"
+    };
+    writeln!(out, "      owner           {owner}, {whose}")?;
+    writeln!(out, "      wallet          {wallet}, the account read below")?;
+    let hash = keccak256(&file);
+    let why = match (carried, given) {
+        (false, Some((place, _))) => Some(format!(
+            "the agent's registration file was given ({place}): the registry holds its URI {uri} and no hash of the file, so that \
+             this is the file at that URI is the caller's word"
+        )),
+        _ => None,
+    };
+    let from = if carried { "carried by the agent's URI itself".to_string() } else { format!("given, for the URI {uri}") };
+    writeln!(out, "{}file            {} bytes, keccak256 {hash}, {from}", mark(&mut lead.missing, Kind::RegistrationFile, why), file.len())?;
+    writeln!(out, "      names           the permission {} under the policy {}", entry.permission, entry.policy)?;
+
+    let agent = json!({
+        "registry": registry.to_string(),
+        "registryCodeRead": code_read,
+        "agentId": agent_id,
+        "owner": owner.to_string(),
+        "wallet": wallet.to_string(),
+        "uri": if carried { Value::Null } else { json!(uri) },
+        "file": { "carriedByUri": carried, "bytes": file.len(), "keccak256": hash },
+        "names": { "permissionId": entry.permission, "policy": entry.policy.to_string() },
+    });
+    let mut found = read_led(provider, wallet, entry.permission, from_block, lead).await?;
+    if let Value::Object(map) = &mut found.json {
+        map.insert("agent".into(), agent);
+    }
+    Ok(found)
+}
+
+async fn read_led(provider: &DynProvider, account: Address, id: PermissionId, from_block: Option<u64>, lead: Lead) -> Result<Read> {
     let chain_id = provider.get_chain_id().await?;
     let facts = owner_core::facts::for_chain(chain_id);
     let Some(entry_point) = facts.entry_point else {
@@ -262,8 +370,7 @@ pub async fn read(provider: &DynProvider, account: Address, id: PermissionId, fr
         );
     };
     let id32 = B256::right_padding_from(id.as_slice());
-    let mut out = String::new();
-    let mut missing: Vec<(Kind, String)> = Vec::new();
+    let Lead { text: mut out, mut missing, policy: named } = lead;
 
     // ---- the account's own code: nothing is asked of an account that is not Kernel's
     let code = provider.get_code_at(account).await?;
@@ -356,6 +463,14 @@ pub async fn read(provider: &DynProvider, account: Address, id: PermissionId, fr
     let policy_code = code_hash(provider, policy).await?;
     let why = policy_gap(&facts, policy, policy_code);
     writeln!(out, "{}policy          {policy} code hash {policy_code}: {}", mark(&mut missing, Kind::UnknownCode, why), recorded_text(chain_id, policy))?;
+    // by an agent's id: the registration file named a policy for this permission
+    if let Some(named) = named.filter(|named| *named != policy) {
+        let why = format!(
+            "the agent's registration file names the policy {named} for the permission {id}, and the account holds it under \
+             {policy}: the file is of another install than the one read"
+        );
+        writeln!(out, "{}file's policy   {named}: not the policy above", mark(&mut missing, Kind::NotConfirmed, Some(why)))?;
+    }
     if policy_flag != [0, 0] {
         let why = format!(
             "the policy's entry carries the flag 0x{}: Kernel passes over the policy where the flag says so (0x0001 user operations, 0x0002 signatures)",
