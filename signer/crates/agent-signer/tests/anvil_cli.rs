@@ -2286,6 +2286,11 @@ fn phone_simulator_after(qr_file: std::path::PathBuf, key: Key, mode: &'static s
 struct PhoneStore {
     records: Vec<owner_core::review::MandateRecord>,
     shown: String,
+    /// The last request it received, as the session served it.
+    request: Vec<u8>,
+    /// The facts of the phone's build, where a test gives it other ones than this build's
+    /// (#670: a venue on the local chain, as a build of the apps knows the venues of its chains).
+    facts: Option<owner_core::review::Facts>,
 }
 
 fn phone_simulator_keeping(
@@ -2373,8 +2378,12 @@ fn phone_simulator_keeping(
         // the hash that review recomputed, or answers with the review's refusal
         let me = owner_core::review::EnrolledAccount::new(req.chain_id().unwrap(), req.entry_point, req.user_op.sender);
         let mut store = store.lock().unwrap();
-        let review = owner_core::review::open_request_with_records(&bytes, &qr.commitment, now, &[me], &store.records);
+        let review = match &store.facts {
+            Some(facts) => owner_core::review::open_request_recorded(&bytes, &qr.commitment, now, &[me], facts, &store.records),
+            None => owner_core::review::open_request_with_records(&bytes, &qr.commitment, now, &[me], &store.records),
+        };
         store.shown = review.text();
+        store.request = bytes.clone();
         if let owner_core::review::Verdict::Refuse(why) = &review.verdict {
             let resp = SignResponse::refused(&qr.commitment, "core", Some(why.clone()), app);
             return post(resp.to_bytes());
@@ -16734,5 +16743,490 @@ fn a_starter_config_with_a_placeholder_left_is_refused_and_nothing_is_sent() {
     let cfg = starter(&chain, "calls-only.json", &with);
     let said = chain.fails(&["permission", "add", "--agent", &cfg]);
     assert!(said.contains("one place of the config still holds a placeholder for a value: policy.validUntil is <VALID_UNTIL>. Write each value in its place"), "{said}");
+    assert_eq!(chain.rpc("eth_blockNumber", json!([])), block, "nothing was sent");
+}
+
+// ---------------------------------------------------------------- the document behind a CoW Swap venue's appData (#670)
+
+/// Two documents and their hashes as CoW's own library gives them
+/// (`mobile/owner-core/tests/app_data.rs` says which library and how).
+const APP_DATA_PLAIN: &str = r#"{"appCode":"agent-keys","metadata":{},"version":"1.16.0"}"#;
+const APP_DATA_PLAIN_HASH: &str = "0xff35b27d3becf5bedb50f018665d69bb556d9c86ac4b9250808701ad70f5977f";
+const APP_DATA_WITH_FEE: &str = r#"{"appCode":"agent-keys","metadata":{"partnerFee":{"recipient":"0x2222222222222222222222222222222222222222","volumeBps":50}},"version":"1.16.0"}"#;
+const APP_DATA_WITH_FEE_HASH: &str = "0x548d5b547e0229ad4c0eeef10564b7284d38d98936ec5416fdb29e0b1bf8116c";
+
+/// `agent-signer order app-data`: it reads no config and no chain.
+fn order_app_data(args: &[&str]) -> (bool, String, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_agent-signer")).args(["order", "app-data"]).args(args).output().unwrap();
+    (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
+}
+
+/// `order app-data` prints, for an application's code and a partner fee, the
+/// document CoW's own library writes for them and the hash that library
+/// gives it, as the two values the config's venue takes; standard output is
+/// that one line of JSON. What it could not stand behind it refuses, and
+/// prints nothing: a fee outside 1 to 9999 basis points or not a whole
+/// number, a fee without its recipient or the other way round, the zero
+/// address, a code that is empty or would need an escape, and an order book
+/// that is not reached over https.
+#[test]
+fn order_app_data_prints_the_document_and_the_hash_cows_library_gives() {
+    let printed = |args: &[&str]| -> (Value, String) {
+        let (ok, stdout, stderr) = order_app_data(args);
+        assert!(ok, "{args:?}: {stderr}");
+        assert_eq!(stdout.lines().count(), 1, "one line of JSON on standard output: {stdout}");
+        (serde_json::from_str(stdout.trim()).unwrap(), stderr)
+    };
+    let (v, said) = printed(&["--app-code", "agent-keys"]);
+    assert_eq!(v, json!({"appData": APP_DATA_PLAIN_HASH, "appDataDocument": APP_DATA_PLAIN}));
+    assert!(said.contains(&format!("document:       {APP_DATA_PLAIN}")) && said.contains(&format!("appData:        {APP_DATA_PLAIN_HASH}")), "{said}");
+    assert!(said.contains("partner fee:    none") && said.contains("not registered with any order book"), "{said}");
+
+    for (code, bps, recipient, hash, fee_said) in [
+        ("agent-keys", "50", "0x2222222222222222222222222222222222222222", APP_DATA_WITH_FEE_HASH, "0.5% of each order's volume"),
+        ("agent-keys", "1", "0x52908400098527886E0F7030069857D2E4169EE7", "0xf7734dff205f7b9b7234076b95be4a793b6c2ce4de903e7b767dd013f39dfadb", "0.01% of each order's volume"),
+        ("agent-keys", "9999", "0xde709f2102306220921060314715629080e2fb77", "0x03a0c686909fb8f8f59f358666617fb00a1f199338ea0bef85459e3618db8784", "99.99% of each order's volume"),
+        ("An agent, v1", "100", "0x8617E340B3D01FA5F11F306F4090FD50E238070D", "0x5060f00416b02a1c7ac36ed16faafa1c41e74d7312f697f53103f67fbf289d71", "1% of each order's volume"),
+    ] {
+        let (v, said) = printed(&["--app-code", code, "--partner-fee-bps", bps, "--partner-fee-recipient", recipient]);
+        let document = v["appDataDocument"].as_str().unwrap();
+        assert_eq!(v["appData"], json!(hash), "{code} {bps} {recipient}");
+        // the hash is of the printed bytes, whoever computes it
+        assert_eq!(alloy::primitives::keccak256(document.as_bytes()).to_string(), hash);
+        // and the document says what was asked for, the fee a whole number
+        let read: Value = serde_json::from_str(document).unwrap();
+        assert_eq!(read, json!({"appCode": code, "metadata": {"partnerFee": {"recipient": recipient, "volumeBps": bps.parse::<u64>().unwrap()}}, "version": "1.16.0"}));
+        assert!(said.contains(&format!("partner fee:    {fee_said}, to {recipient}")), "{said}");
+        // CoW's widget takes at most 100 basis points: said above it, not at it
+        assert_eq!(said.contains("at most 100 basis points"), bps.parse::<u64>().unwrap() > 100, "{said}");
+        // the recipient in small letters is the same address, written the one way
+        let (again, _) = printed(&["--app-code", code, "--partner-fee-bps", bps, "--partner-fee-recipient", &recipient.to_lowercase()]);
+        assert_eq!(again, v);
+    }
+    assert_eq!(printed(&["--app-code", "agent-keys", "--partner-fee-bps", "50", "--partner-fee-recipient", "0x2222222222222222222222222222222222222222"]).0["appDataDocument"], json!(APP_DATA_WITH_FEE));
+
+    let twos = "0x2222222222222222222222222222222222222222";
+    let refused = |args: &[&str], why: &str| {
+        let (ok, stdout, stderr) = order_app_data(args);
+        assert!(!ok && stdout.is_empty(), "{args:?} was expected to be refused with nothing printed: {stdout}{stderr}");
+        assert!(stderr.contains(why), "{args:?}: {stderr}");
+    };
+    for bps in ["0", "10000", "10001", "18446744073709551615"] {
+        refused(&["--app-code", "agent-keys", "--partner-fee-bps", bps, "--partner-fee-recipient", twos], &format!("a partner fee is from 1 to 9999 basis points, and {bps} is not"));
+    }
+    for bps in ["50.5", "0x32", "", "18446744073709551616"] {
+        refused(&["--app-code", "agent-keys", "--partner-fee-bps", bps, "--partner-fee-recipient", twos], "--partner-fee-bps");
+    }
+    refused(&["--app-code", "agent-keys", "--partner-fee-bps", "-1", "--partner-fee-recipient", twos], "unexpected argument '-1'");
+    refused(&["--app-code", "agent-keys", "--partner-fee-bps", "50"], "--partner-fee-bps and --partner-fee-recipient together");
+    refused(&["--app-code", "agent-keys", "--partner-fee-recipient", twos], "--partner-fee-bps and --partner-fee-recipient together");
+    refused(&["--app-code", "agent-keys", "--partner-fee-bps", "50", "--partner-fee-recipient", "0x0000000000000000000000000000000000000000"], "the zero address: a fee paid there is lost");
+    refused(&["--app-code", "agent-keys", "--partner-fee-bps", "50", "--partner-fee-recipient", "0x2222"], "--partner-fee-recipient");
+    for code in ["", "a\"b", "a\\b", "a\nb", "caf\u{e9}", "a\u{202e}b"] {
+        refused(&["--app-code", code], "the application's code is empty, or holds a character that is not plain text, a quote or a backslash");
+    }
+    refused(&["--partner-fee-bps", "50", "--partner-fee-recipient", twos], "--app-code");
+    // an order book is asked over https, or on this machine: the answer says whether the document is registered
+    for elsewhere in ["http://order-book.example", "ftp://order-book.example", "http://192.0.2.1:8080/sepolia"] {
+        refused(&["--app-code", "agent-keys", "--register", elsewhere], &format!("the order book's address {elsewhere} is not an https URL"));
+    }
+    refused(&["--app-code", "agent-keys", "--register", "sepolia"], "the order book's address sepolia is not a URL");
+}
+
+/// A stand-in for the part of CoW's order book that keeps appData documents
+/// (`PUT` and `GET /api/v1/app_data/{hash}`), under a path of its own as
+/// CoW's is under its network's. `answer` gives each request its status and
+/// body from the method and the request's body; a status in the 300s sends
+/// the client to the address in the body. Its address, and the requests it
+/// took: method, path and body.
+fn order_book(answer: impl Fn(&str, &str) -> (u16, String) + Send + 'static) -> (String, Arc<std::sync::Mutex<Vec<(String, String, String)>>>) {
+    let taken = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = taken.clone();
+    let url = http_route(move |first, body| {
+        let mut words = first.split_whitespace();
+        let (method, path) = (words.next().unwrap_or_default().to_string(), words.next().unwrap_or_default().to_string());
+        let (status, said) = answer(&method, body);
+        log.lock().unwrap().push((method, path, body.to_string()));
+        let location = if (300..400).contains(&status) { format!("Location: {said}\r\n") } else { String::new() };
+        Some(format!("HTTP/1.1 {status} -\r\nContent-Type: application/json\r\n{location}Content-Length: {}\r\nConnection: close\r\n\r\n{said}", said.len()))
+    });
+    (format!("{url}/sepolia"), taken)
+}
+
+/// An order book that keeps what it is handed, as CoW's does: `201` and the
+/// document's hash for a new one, `200` for the same again, `404` for a hash
+/// it does not hold.
+fn order_book_that_keeps() -> (String, Arc<std::sync::Mutex<Vec<(String, String, String)>>>) {
+    let held = std::sync::Mutex::new(None::<String>);
+    order_book(move |method, body| {
+        let mut held = held.lock().unwrap();
+        match method {
+            "PUT" => {
+                let document = serde_json::from_str::<Value>(body).unwrap()["fullAppData"].as_str().unwrap().to_string();
+                let hash = json!(alloy::primitives::keccak256(document.as_bytes()).to_string()).to_string();
+                let status = if held.as_deref() == Some(&document) { 200 } else { 201 };
+                *held = Some(document);
+                (status, hash)
+            }
+            _ => match &*held {
+                Some(document) => (200, json!({"fullAppData": document}).to_string()),
+                None => (404, json!({"errorType": "NotFound", "description": "no such document"}).to_string()),
+            },
+        }
+    })
+}
+
+/// `order app-data --register`: the document is handed to the order book
+/// under its hash and read back, and both of the order book's answers are
+/// held to ours. Taken when the order book has it new or had it already;
+/// refused, with the order book's words quoted and escaped, when it does not
+/// take the document, names another hash for it or none, sends the client
+/// elsewhere, does not return the document afterwards, or returns another.
+#[test]
+fn order_app_data_registers_a_document_with_an_order_book_and_reads_it_back() {
+    let twos = "0x2222222222222222222222222222222222222222";
+    let register = |book: &str| order_app_data(&["--app-code", "agent-keys", "--partner-fee-bps", "50", "--partner-fee-recipient", twos, "--register", book, "--timeout", "5"]);
+    let path = format!("/sepolia/api/v1/app_data/{APP_DATA_WITH_FEE_HASH}");
+
+    // new, then already there: the document under its hash, then the same path read
+    let (book, taken) = order_book_that_keeps();
+    let (ok, stdout, said) = register(&book);
+    assert!(ok && said.contains(&format!("registered:     taken at {book}, and read back: the same bytes")), "{said}");
+    assert_eq!(serde_json::from_str::<Value>(stdout.trim()).unwrap(), json!({"appData": APP_DATA_WITH_FEE_HASH, "appDataDocument": APP_DATA_WITH_FEE}));
+    let (ok, _, said) = register(&format!("{book}/"));
+    assert!(ok && said.contains("registered:     already there at"), "{said}");
+    let taken = taken.lock().unwrap().clone();
+    assert_eq!(taken.len(), 4, "{taken:?}");
+    for pair in taken.chunks(2) {
+        assert_eq!((pair[0].0.as_str(), pair[0].1.as_str()), ("PUT", path.as_str()));
+        assert_eq!(serde_json::from_str::<Value>(&pair[0].2).unwrap(), json!({"fullAppData": APP_DATA_WITH_FEE}));
+        assert_eq!((pair[1].0.as_str(), pair[1].1.as_str(), pair[1].2.as_str()), ("GET", path.as_str(), ""));
+    }
+
+    // each way an order book's answers can differ from ours: refused, nothing on standard output
+    let refused = |book: (String, Arc<std::sync::Mutex<Vec<(String, String, String)>>>), requests: usize, why: &str| -> String {
+        let (ok, stdout, said) = register(&book.0);
+        assert!(!ok && stdout.is_empty(), "expected a refusal that says {why:?}: {stdout}{said}");
+        assert!(said.contains(why) && !said.lines().any(|line| line.starts_with("registered:")), "{said}");
+        assert_eq!(book.1.lock().unwrap().len(), requests, "{said}");
+        said
+    };
+    let hash_json = json!(APP_DATA_WITH_FEE_HASH).to_string();
+    let returned = json!({"fullAppData": APP_DATA_WITH_FEE}).to_string();
+    // it does not take the document: its words in quotes, and what a terminal would act on escaped
+    let words = "AppDataInvalid: no \u{1b}[2J\nregistered:     taken at an order book".to_string();
+    let said = refused(order_book(move |_, _| (400, words.clone())), 1, "the order book did not take the document");
+    assert!(said.contains("answered 400, \"AppDataInvalid: no \\u{1b}[2J\\nregistered:     taken at an order book\""), "{said}");
+    assert!(!said.contains('\u{1b}'), "{said}");
+    refused(order_book(|_, _| (500, String::new())), 1, "answered 500");
+    // it names another document's hash, a hash in another form, or none
+    for answer in [json!(APP_DATA_PLAIN_HASH).to_string(), APP_DATA_WITH_FEE_HASH.to_string(), json!({"hash": APP_DATA_WITH_FEE_HASH}).to_string(), "ok".to_string(), String::new()] {
+        refused(order_book(move |_, _| (201, answer.clone())), 1, &format!("where the document's hash is {APP_DATA_WITH_FEE_HASH}: it is not registered there under this hash"));
+    }
+    // it sends the client elsewhere: not followed, and the other place is asked nothing
+    let other = order_book_that_keeps();
+    let there = format!("{}{}", other.0.trim_end_matches("/sepolia"), path);
+    refused(order_book(move |_, _| (307, there.clone())), 1, "answered 307");
+    assert!(other.1.lock().unwrap().is_empty());
+    // it took the document and does not return it
+    let (hash, missing) = (hash_json.clone(), json!({"errorType": "NotFound", "description": "no such document"}).to_string());
+    refused(order_book(move |method, _| if method == "PUT" { (201, hash.clone()) } else { (404, missing.clone()) }), 2, "the order book took the document and does not return it");
+    let (hash, long) = (hash_json.clone(), json!({"fullAppData": format!("{APP_DATA_WITH_FEE}{}", " ".repeat(70_000))}).to_string());
+    refused(order_book(move |method, _| if method == "PUT" { (200, hash.clone()) } else { (200, long.clone()) }), 2, "does not return it");
+    // it returns another document for the hash: a fee to another address, the same with spacing, the document as an object, or none
+    for back in [
+        json!({"fullAppData": APP_DATA_WITH_FEE.replace(twos, "0x3333333333333333333333333333333333333333")}).to_string(),
+        json!({"fullAppData": APP_DATA_WITH_FEE.replace(":", ": ")}).to_string(),
+        json!({"fullAppData": format!("{APP_DATA_WITH_FEE}\n")}).to_string(),
+        format!("{{\"fullAppData\":{APP_DATA_WITH_FEE}}}"),
+        json!({"appData": APP_DATA_WITH_FEE}).to_string(),
+        "{}".to_string(),
+        String::new(),
+    ] {
+        let hash = hash_json.clone();
+        refused(
+            order_book(move |method, _| if method == "PUT" { (201, hash.clone()) } else { (200, back.clone()) }),
+            2,
+            &format!("the order book returns another document for {APP_DATA_WITH_FEE_HASH} than the one handed to it"),
+        );
+    }
+    // and an honest one after all of those is taken: what refused them was their answers
+    let (hash, back) = (hash_json.clone(), returned.clone());
+    let honest = order_book(move |method, _| if method == "PUT" { (201, hash.clone()) } else { (200, back.clone()) });
+    assert!(register(&honest.0).0);
+
+    // nobody at the address
+    let gone = {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        format!("http://{}/sepolia", listener.local_addr().unwrap())
+    };
+    let (ok, stdout, said) = register(&gone);
+    assert!(!ok && stdout.is_empty() && said.contains("handing the document to the order book at"), "{said}");
+}
+
+mod cow_app_data_670 {
+    alloy::sol! {
+        function orderRegister(address decoder, bytes config, bytes order) external;
+        function execute(bytes32 mode, bytes executionCalldata) external payable;
+    }
+}
+
+/// The document behind a CoW Swap venue's `appData`, from the config to the
+/// owner's phone and to the printed order, on `examples/mandates/sell-one-pair.json`
+/// with a partner fee's document pinned.
+///
+/// The owner key is on a simulated phone that runs the phone's own review.
+/// Its build is given the venue of this test as a build of the apps knows
+/// the venues of its chains (the build of this test knows none on a local
+/// chain, and its print before the QR says so). With the document in the
+/// config the phone receives it beside the request, shows the application
+/// and the partner fee with its recipient, warns of the fee and signs; the
+/// order the agent then places is printed with the document and its hash,
+/// carries the hash on chain, and is settled by the venue's stand-in. An
+/// order with no appData or another's is refused by the policy. With the
+/// hash alone in the config the phone is sent no document and says that what
+/// the hash stands for was not shown, and the printed order carries the hash
+/// alone. A document put in the place of the config's own in the request the
+/// phone received is not shown. A config whose document is not the one of
+/// its hash is refused by every command, and nothing is sent.
+#[test]
+fn a_cow_venues_document_reaches_the_owner_and_the_printed_order() {
+    use cow_app_data_670::*;
+    use owner_core::review::{open_request_recorded, EnrolledAccount, Token, Venue, VenueKind, Verdict};
+    const DAY: u64 = 86_400;
+    const PERMISSION: &str = "0x73656c6c";
+    const FEE_SAID: &str = "0.5% of each order's volume, to 0x2222222222222222222222222222222222222222";
+    let chain = chain_or_skip!("cow-app-data");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let policy = chain.addr("agentPolicy");
+    let fixture: Value = serde_json::from_str(
+        &std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/trading-code.json")).unwrap(),
+    )
+    .unwrap();
+    let deploy = |name: &str, args: Vec<u8>| {
+        let mut code = hex::decode(fixture[name].as_str().unwrap().trim_start_matches("0x")).unwrap();
+        code.extend(args);
+        chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string()
+    };
+    let (usd, weth) = (deploy("mockTokenInitCode", vec![]), deploy("mockTokenInitCode", vec![]));
+    let settlement = deploy("settlementInitCode", vec![]);
+    let decoder = deploy("cowSwapDecoderInitCode", settlement.parse::<Address>().unwrap().abi_encode());
+    let dep_path = chain.dir.join("deployments.json");
+    let mut dep: Value = serde_json::from_str(&std::fs::read_to_string(&dep_path).unwrap()).unwrap();
+    dep["cowSwapDecoder"] = json!(decoder);
+    std::fs::write(&dep_path, dep.to_string()).unwrap();
+
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, far_future(&chain))));
+    let acct: Address = account.parse().unwrap();
+    chain.send_from(FACILITATOR, Some(&usd), mintCall { to: acct, amount: U256::from(10_000_000_000u64) }.abi_encode());
+    chain.send_from(FACILITATOR, Some(&weth), mintCall { to: settlement.parse().unwrap(), amount: U256::from(10u64).pow(U256::from(18)) }.abi_encode());
+
+    chain.to_period_start(DAY);
+    let until = chain.now() + 30 * DAY;
+    let mut with = starter_common(&chain, &owner, &agent, &account, until);
+    with.extend([
+        ("<AGENT_POLICY>", json!(policy)),
+        ("<GAS_BUDGET_PER_DAY>", json!("1000000000000000000")),
+        ("<SELL_TOKEN>", json!(usd)),
+        ("<BUY_TOKEN>", json!(weth)),
+        ("<COWSWAP_DECODER>", json!(decoder)),
+        ("<CAP_PER_ORDER>", json!("200000000")),
+        ("<BUDGET_PER_DAY>", json!("300000000")),
+        ("<LEAST_BOUGHT>", json!("200000000000000")),
+        ("<FOR_EACH_SOLD>", json!("1000000")),
+    ]);
+    let starter_cfg = starter(&chain, "sell-one-pair.json", &with);
+    // the starter's file with the owner key on a phone, the venue's `appData`, and its document where there is one
+    let config = |name: &str, app_data: &str, document: Option<&str>| -> String {
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&starter_cfg).unwrap()).unwrap();
+        v["owner"] = phone_spec("sim-phone", &owner);
+        v["policy"]["venues"][0]["appData"] = json!(app_data);
+        if let Some(document) = document {
+            v["policy"]["venues"][0]["appDataDocument"] = json!(document);
+        }
+        let path = chain.dir.join(name);
+        std::fs::write(&path, serde_json::to_string_pretty(&v).unwrap()).unwrap();
+        path.to_str().unwrap().to_string()
+    };
+
+    // the phone's build: this build's facts for the local chain, and the venue as a build knows one of its chain's
+    let decoder_code = chain.rpc("eth_getCode", json!([decoder, "latest"]));
+    let decoder_hash = alloy::primitives::keccak256(hex::decode(decoder_code.as_str().unwrap().trim_start_matches("0x")).unwrap());
+    let (usd_a, weth_a, settlement_a, decoder_a): (Address, Address, Address, Address) =
+        (usd.parse().unwrap(), weth.parse().unwrap(), settlement.parse().unwrap(), decoder.parse().unwrap());
+    let mut facts = owner_core::facts::for_chain(31337);
+    facts.venues.insert(decoder_a, Venue { name: "CoW Swap".into(), kind: VenueKind::CowSwap, code_hash: decoder_hash, place: settlement_a, spender: settlement_a });
+    facts.tokens.insert(usd_a, Token { symbol: "USDC".into(), decimals: 6, domain: B256::ZERO });
+    facts.tokens.insert(weth_a, Token { symbol: "WETH".into(), decimals: 18, domain: B256::ZERO });
+    for (address, name) in [(usd_a, "USDC"), (weth_a, "WETH"), (settlement_a, "CoW Swap settlement"), (decoder_a, "CoW Swap decoder")] {
+        facts.names.insert(address, name.to_string());
+    }
+    let store: Arc<std::sync::Mutex<PhoneStore>> = Arc::new(std::sync::Mutex::new(PhoneStore { facts: Some(facts.clone()), ..Default::default() }));
+    let qr_file = chain.dir.join("phone.qr");
+    let session = ["--listen", "127.0.0.1:0", "--phone-qr-file", qr_file.to_str().unwrap(), "--phone-timeout", "60"];
+    // one rotation signed on the phone: what the command said, what the phone showed, and the request it received
+    let rotate = |cfg: &str, old: &str| -> (String, String, Vec<u8>) {
+        let _ = std::fs::remove_file(&qr_file);
+        let sim = phone_simulator_keeping(qr_file.clone(), key(1), "sign", Duration::ZERO, store.clone());
+        let said = chain.ok(&[&["permission", "rotate", "--agent", cfg, "--old-id", old], &session[..]].concat());
+        assert!(sim.join().unwrap(), "{said}");
+        let kept = store.lock().unwrap();
+        (said, kept.shown.clone(), kept.request.clone())
+    };
+    let row = |shown: &str, label: &str| -> Vec<String> { shown.lines().map(str::trim).filter(|l| l.trim_start_matches("! ").starts_with(&format!("{label}: "))).map(str::to_string).collect() };
+
+    // ---- the document in the config
+    let with_document = config("with-document.json", APP_DATA_WITH_FEE_HASH, Some(APP_DATA_WITH_FEE));
+    let (said, shown, request) = rotate(&with_document, "0x74657331");
+    // the print before the QR is this build's, which knows no venue on a local chain: it says so and what the phone will do with it
+    assert!(said.contains("what the phone will show (owner-core") && said.contains("is not one this build knows"), "{said}");
+    // the phone received the document beside the request, the config's bytes
+    let sent: Value = serde_json::from_slice(&request).unwrap();
+    assert_eq!(sent["laptop"]["appData"], json!([APP_DATA_WITH_FEE]), "{sent}");
+    // and showed what it says, having found it by the hash the mandate's venue pins
+    assert_eq!(row(&shown, "Order data"), [format!("Order data: appData {APP_DATA_WITH_FEE_HASH}, the hash of the document that came with this request and says what follows")], "{shown}");
+    assert_eq!(row(&shown, "Application"), ["Application: agent-keys"], "{shown}");
+    assert_eq!(row(&shown, "Partner fee"), [format!("! Partner fee: {FEE_SAID}")], "{shown}");
+    assert_eq!(row(&shown, "Calls around an order"), ["Calls around an order: none"], "{shown}");
+    assert!(shown.contains("Trading on: CoW Swap (decoder") && shown.contains("verified in this build"), "{shown}");
+    let me = || EnrolledAccount::new(31337, chain.addr("entryPoint").parse().unwrap(), acct);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let review_of = |request: &[u8]| open_request_recorded(request, &owner_core::request::commitment(request), now, &[me()], &facts, &[]);
+    let warned = |request: &[u8]| match review_of(request).verdict {
+        Verdict::SignWithWarnings(w) => w,
+        other => panic!("{other:?}"),
+    };
+    assert!(warned(&request).contains(&format!("the orders at CoW Swap pay a partner fee: {FEE_SAID}")), "{:?}", warned(&request));
+    // the chain holds the mandate of the config, the hash pinned in its venue's config
+    let checked = chain.ok(&["permission", "show", "--agent", &with_document, "--check"]);
+    assert!(!checked.contains("DIFF") && !checked.contains("NOT INSTALLED"), "{checked}");
+    // and the command line says of the venue what its document says, for an owner who reads the mandate here
+    let order_data = |said: &str| -> Vec<String> { said.lines().map(str::trim).filter(|l| l.starts_with("order data")).map(str::to_string).collect() };
+    assert_eq!(
+        order_data(&checked),
+        [format!("order data      appData {APP_DATA_WITH_FEE_HASH}: application agent-keys; partner fee: {FEE_SAID}; calls around an order: none")],
+        "{checked}"
+    );
+
+    // another document in the place of the config's own, in the request as the phone received it: not shown
+    let forged_document = APP_DATA_WITH_FEE.replace("\"volumeBps\":50", "\"volumeBps\":9999").replace("0x2222222222222222222222222222222222222222", "0x3333333333333333333333333333333333333333");
+    assert!(owner_core::app_data::read(&forged_document).is_ok(), "a document the phone would read, were it the one pinned");
+    let mut forged = sent.clone();
+    forged["laptop"]["appData"] = json!([forged_document]);
+    let forged = serde_json::to_vec(&forged).unwrap();
+    let text = review_of(&forged).text();
+    assert_eq!(row(&text, "Order data"), [format!("! Order data: appData {APP_DATA_WITH_FEE_HASH}: the document it is the hash of was not shown to this phone")], "{text}");
+    assert!(!text.contains("99.99%") && !text.contains("0x3333333333333333333333333333333333333333") && row(&text, "Partner fee").is_empty(), "{text}");
+    assert_eq!(warned(&forged).iter().filter(|w| w.contains("appData")).collect::<Vec<_>>(), ["the orders at CoW Swap carry appData whose document was not shown"]);
+    // both beside each other: the one that hashes to the pinned value is shown, the other is not
+    let mut both = sent.clone();
+    both["laptop"]["appData"] = json!([forged_document, APP_DATA_WITH_FEE]);
+    let text = review_of(&serde_json::to_vec(&both).unwrap()).text();
+    assert_eq!(row(&text, "Partner fee"), [format!("! Partner fee: {FEE_SAID}")], "{text}");
+
+    // ---- an order under it: printed with the document, signed and registered with the hash
+    let sell = |cfg: &str, amount: &str, least: &str| -> Value {
+        let out = chain.cli(&["order", "sell", "--agent", cfg, "--sell", &usd, "--buy", &weth, "--sell-amount", amount, "--buy-amount", least]);
+        let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout).to_string(), String::from_utf8_lossy(&out.stderr).to_string());
+        assert!(out.status.success(), "{stderr}\n{stdout}");
+        serde_json::from_str(stdout.lines().find(|l| l.starts_with('{')).unwrap_or_else(|| panic!("no order in: {stdout}"))).unwrap()
+    };
+    let o = sell(&with_document, "200000000", "40000000000000000");
+    assert_eq!((&o["appData"], &o["appDataHash"]), (&json!(APP_DATA_WITH_FEE), &json!(APP_DATA_WITH_FEE_HASH)), "{o}");
+    let field = |k: &str| o[k].as_str().unwrap().to_string();
+    let order = trading_abi::CowOrder {
+        sellToken: usd_a,
+        buyToken: weth_a,
+        receiver: Address::ZERO,
+        sellAmount: field("sellAmount").parse().unwrap(),
+        buyAmount: field("buyAmount").parse().unwrap(),
+        validTo: u32::try_from(o["validTo"].as_u64().unwrap()).unwrap(),
+        appData: field("appDataHash").parse().unwrap(),
+        feeAmount: U256::ZERO,
+        kind: alloy::primitives::keccak256("sell"),
+        partiallyFillable: false,
+        sellTokenBalance: alloy::primitives::keccak256("erc20"),
+        buyTokenBalance: alloy::primitives::keccak256("erc20"),
+    };
+    assert_eq!(order.appData, alloy::primitives::keccak256(APP_DATA_WITH_FEE.as_bytes()), "the hash of the printed document");
+    // the order registered on chain is that one, its appData the hash
+    let tx = &chain.rpc("eth_getBlockByNumber", json!(["latest", true]))["transactions"][0];
+    let sent_ops = handleOpsCall::abi_decode(&hex::decode(tx["input"].as_str().unwrap().trim_start_matches("0x")).unwrap()).unwrap();
+    let executed = executeCall::abi_decode(&sent_ops.ops[0].callData).unwrap();
+    let registration = orderRegisterCall::abi_decode(&executed.executionCalldata[52..]).unwrap();
+    assert_eq!(registration.order.as_ref(), order.abi_encode().as_slice(), "the order the CLI printed is the one it registered");
+    // and the venue settles it on the account's word for that order
+    let balance = |token: &str, who: Address| U256::from_be_slice(&chain.call(token, balanceOfCall { account: who }.abi_encode()));
+    let settle = trading_abi::settleCall { o: order.clone(), owner: acct, signature: field("signature").parse().unwrap() };
+    chain.send_from(FACILITATOR, Some(&settlement), settle.abi_encode());
+    assert_eq!(balance(&usd, acct), U256::from(10_000_000_000u64 - 200_000_000));
+    assert_eq!(balance(&weth, acct), U256::from(40_000_000_000_000_000u64));
+    assert_eq!(starter_spent(&chain, &account, PERMISSION, &usd), 200_000_000);
+    // an order without appData, or with another document's, is not this mandate's: refused by the policy
+    let register = |app_data: B256| {
+        let mut other = order.clone();
+        other.sellAmount = U256::from(50_000_000u64);
+        other.buyAmount = U256::from(10_000_000_000_000_000u64);
+        other.appData = app_data;
+        let call = orderRegisterCall { decoder: registration.decoder, config: registration.config.clone(), order: other.abi_encode().into() };
+        Bytes::from(call.abi_encode()).to_string()
+    };
+    refused_by_the_policy(&chain, &["op", "send", "--agent", &with_document, "--target", &policy, "--data", &register(B256::ZERO)]);
+    refused_by_the_policy(&chain, &["op", "send", "--agent", &with_document, "--target", &policy, "--data", &register(APP_DATA_PLAIN_HASH.parse().unwrap())]);
+    chain.ok(&["op", "send", "--agent", &with_document, "--target", &policy, "--data", &register(order.appData)]);
+    assert_eq!(starter_spent(&chain, &account, PERMISSION, &usd), 250_000_000);
+
+    // ---- the hash alone in the config: the same mandate, and nothing said of what the hash stands for
+    let hash_alone = config("hash-alone.json", APP_DATA_WITH_FEE_HASH, None);
+    let checked = chain.ok(&["permission", "show", "--agent", &hash_alone, "--check"]);
+    assert!(!checked.contains("DIFF") && !checked.contains("NOT INSTALLED"), "the document changes nothing of the mandate: {checked}");
+    assert_eq!(
+        order_data(&checked),
+        [format!("order data      appData {APP_DATA_WITH_FEE_HASH}: the config has no `appDataDocument` for it, so what the orders commit to is not shown, here or to the owner's phone")],
+        "{checked}"
+    );
+    let (_, shown, request) = rotate(&hash_alone, PERMISSION);
+    let sent: Value = serde_json::from_slice(&request).unwrap();
+    assert!(sent["laptop"].get("appData").is_none(), "{sent}");
+    assert_eq!(row(&shown, "Order data"), [format!("! Order data: appData {APP_DATA_WITH_FEE_HASH}: the document it is the hash of was not shown to this phone")], "{shown}");
+    assert!(row(&shown, "Partner fee").is_empty() && row(&shown, "Application").is_empty(), "{shown}");
+    assert_eq!(warned(&request).iter().filter(|w| w.contains("appData")).collect::<Vec<_>>(), ["the orders at CoW Swap carry appData whose document was not shown"]);
+    let o = sell(&hash_alone, "1000000", "200000000000000");
+    assert_eq!(o["appData"], json!(APP_DATA_WITH_FEE_HASH), "{o}");
+    assert!(o.get("appDataHash").is_none(), "{o}");
+
+    // ---- a document that would not fit the request the owner app reads: refused here, before a review or a QR code
+    let long = format!(r#"{{"note":"{}"}}"#, "n".repeat(70_000));
+    let too_long = config("too-long.json", &alloy::primitives::keccak256(long.as_bytes()).to_string(), Some(&long));
+    let _ = std::fs::remove_file(&qr_file);
+    let brief = ["--listen", "127.0.0.1:0", "--phone-qr-file", qr_file.to_str().unwrap(), "--phone-timeout", "5"];
+    // the venue's terms change with the `appData`, so the rotation is told the config the mandate was installed from
+    let refused = chain.fails(&[&["permission", "rotate", "--agent", &too_long, "--old-id", PERMISSION, "--old-config", &hash_alone], &brief[..]].concat());
+    assert!(refused.contains("the request to the phone is") && refused.contains("the owner app reads at most 65536"), "{refused}");
+    assert!(refused.contains(&format!("which are {} bytes of this config", long.len())), "{refused}");
+    assert!(!refused.contains("what the phone will show") && !qr_file.exists(), "no review and no QR code for a request the phone would not read: {refused}");
+    // one that fits is served: the hash-alone config's rotation above went through with the same commands
+
+    // ---- a document that is not the one of the hash: refused by every command, and nothing is sent
+    let block = chain.rpc("eth_blockNumber", json!([]));
+    for (name, app_data, document) in [
+        ("other-document.json", APP_DATA_WITH_FEE_HASH, APP_DATA_PLAIN.to_string()),
+        ("other-hash.json", APP_DATA_PLAIN_HASH, APP_DATA_WITH_FEE.to_string()),
+        ("no-hash.json", "0x0000000000000000000000000000000000000000000000000000000000000000", APP_DATA_WITH_FEE.to_string()),
+        ("line-end.json", APP_DATA_WITH_FEE_HASH, format!("{APP_DATA_WITH_FEE}\n")),
+    ] {
+        let other = config(name, app_data, Some(&document));
+        let _ = std::fs::remove_file(&qr_file);
+        for command in [
+            vec!["permission", "show", "--agent", &other],
+            vec!["permission", "rotate", "--agent", &other, "--old-id", PERMISSION, "--listen", "127.0.0.1:0", "--phone-qr-file", qr_file.to_str().unwrap(), "--phone-timeout", "5"],
+            vec!["order", "sell", "--agent", &other, "--sell", &usd, "--buy", &weth, "--sell-amount", "1000000", "--buy-amount", "200000000000000"],
+        ] {
+            let why = chain.fails(&command);
+            assert!(why.contains("`appDataDocument` hashes to 0x") && why.contains(&format!("and its `appData` is {app_data}")), "{name} {command:?}: {why}");
+        }
+        assert!(!qr_file.exists(), "{name}: no session was opened");
+    }
     assert_eq!(chain.rpc("eth_blockNumber", json!([])), block, "nothing was sent");
 }

@@ -69,3 +69,10 @@ path = "fuzz_targets/enclave_blob.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "app_data"
+path = "fuzz_targets/app_data.rs"
+test = false
+doc = false
+bench = false

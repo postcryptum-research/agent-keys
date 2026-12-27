@@ -367,6 +367,16 @@ integers that can exceed 2^53 are decimal strings.
   a later rotation compare against the last record of that permission and
   say that the installation differs, or, where it picks a record that is
   not the last signed, say that too.
+- **`laptop.venueConfigs` and `laptop.appData`** carry what a mandate pins
+  only the hash of: the config of each venue it names, and for a CoW Swap
+  venue the document its orders' `appData` is the hash of (#670). The
+  phone looks each up by the hash the operation pins, hashing what it was
+  sent itself, and shows what it reads there; bytes that hash to nothing in
+  the operation are ignored. A venue whose config was not sent is refused.
+  A document that was not sent leaves the review saying so, in bold and
+  among the warnings: the hash alone does not say what the orders commit
+  to. One that this build does not read whole (a field it does not know,
+  another form than the compact one) is shown as written and warned of.
 - **Unknown fields** at the top level and under `laptop` are ignored and
   not shown; an unknown field inside `userOp` is refused. They cannot
   change what is signed: the hash comes only from `chainId`, `entryPoint`

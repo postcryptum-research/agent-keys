@@ -397,6 +397,9 @@ struct Builder<'a> {
     pins: &'a BTreeMap<Address, String>,
     /// From the laptop, unverified until matched to a hash in a mandate.
     venue_configs: &'a [Bytes],
+    /// From the laptop: the documents behind the venues' `appData`, each
+    /// unverified until matched to the hash a venue's config pins.
+    app_data: &'a [String],
     /// The request's chain, for the record of a mandate installed here.
     chain_id: u64,
     /// What this phone kept of the mandates it signed (#514, item 2).
@@ -593,6 +596,7 @@ fn open_with(
         now,
         pins: &acct.pins,
         venue_configs: &req.laptop.venue_configs,
+        app_data: &req.laptop.app_data,
         chain_id,
         records,
         epoch_hint: req.laptop.epoch,
@@ -2880,6 +2884,63 @@ fn total_bounds(
     format!(". Where a total is set, the smaller of what is left of it and those budgets: {}{carried}", parts.join("; "))
 }
 
+/// The rows for a CoW Swap venue's `appData` that is not zero (#670). The
+/// config pins the hash, and every order must carry it. The document is
+/// found among what the laptop sent by that hash, so it is the one the
+/// orders commit to or it is not shown; without it the owner is told that
+/// what the hash stands for was not shown.
+fn order_data(b: &mut Builder, s: usize, venue: &str, app_data: B256) {
+    let Some(document) = b.app_data.iter().find(|d| crate::app_data::hash(d) == app_data) else {
+        b.bold(s, "Order data", format!("appData {app_data}: the document it is the hash of was not shown to this phone"));
+        b.warnings.push(format!("the orders at {venue} carry appData whose document was not shown"));
+        return;
+    };
+    let read = match crate::app_data::read(document) {
+        Ok(read) => read,
+        Err(why) => {
+            b.bold(
+                s,
+                "Order data",
+                format!("appData {app_data}: its document came with this request and this build does not read it: {why}. As written: {}", crate::app_data::as_written(document)),
+            );
+            b.warnings.push(format!("the orders at {venue} carry appData this build cannot read"));
+            return;
+        }
+    };
+    b.row(s, "Order data", format!("appData {app_data}, the hash of the document that came with this request and says what follows"));
+    b.row(
+        s,
+        "Application",
+        match (&read.app_code, &read.environment) {
+            (Some(code), Some(environment)) => format!("{code} ({environment})"),
+            (Some(code), None) => code.clone(),
+            (None, _) => "not named".into(),
+        },
+    );
+    if read.partner_fees.is_empty() {
+        b.row(s, "Partner fee", "none");
+    }
+    for fee in &read.partner_fees {
+        b.bold(s, "Partner fee", fee.text());
+        b.warnings.push(format!("the orders at {venue} pay a partner fee: {}", fee.text()));
+    }
+    if !read.partner_fees.is_empty() {
+        b.row(s, "A fee is taken", "from what an order gets above its own lowest price, never from that price: the order's signed limit holds on chain");
+    }
+    let hooks = read.pre_hooks.iter().map(|h| ("Before an order", h)).chain(read.post_hooks.iter().map(|h| ("After an order", h)));
+    let mut any = false;
+    for (when, hook) in hooks {
+        b.bold(s, when, hook.text());
+        any = true;
+    }
+    if any {
+        b.row(s, "Those calls are", "made by CoW's settlement through its hooks contract, not by the account");
+        b.warnings.push(format!("the orders at {venue} carry hooks: calls made around each order"));
+    } else {
+        b.row(s, "Calls around an order", "none");
+    }
+}
+
 /// A CoW Swap venue's terms as the phone reads them from the config bytes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CowTerms {
@@ -3471,10 +3532,7 @@ fn venue_rows(
         }
         match app_data {
             Some(app_data) if app_data.is_zero() => b.row(s, "Order data", "none (appData is zero)"),
-            Some(app_data) => {
-                b.bold(s, "Order data", format!("appData {app_data} — this build does not know what it stands for"));
-                b.warnings.push(format!("the orders at {} carry appData this build cannot read", venue.name));
-            }
+            Some(app_data) => order_data(b, s, &venue.name, app_data),
             None => {}
         }
         if venue.kind == VenueKind::OneInchLimitOrder {
@@ -4984,10 +5042,11 @@ mod tests {
         let r = open_trading(&later, &kernel::Trading { period: 86_400, venues: vec![], ids: vec![] }, vec![], &trading_facts());
         assert!(r.text().contains(&format!("at most 21 times over: 21 periods from {} UTC", utc(NOW + 10 * 86_400))), "{}", r.text());
 
-        // appData the build cannot read is shown as that, with a warning
+        // appData whose document did not come with the request is shown as that, with a warning
+        // (tests/app_data.rs holds what is shown where it did come)
         let odd = kernel::cow_config(B256::repeat_byte(7), 1800, &[(USD, WETH, U256::from(1), U256::from(1))]);
         let r = open_trading(&trading_params(), &one_venue(&odd), vec![odd.clone()], &trading_facts());
-        assert!(r.text().contains("this build does not know what it stands for"), "{}", r.text());
+        assert!(r.text().contains("the document it is the hash of was not shown to this phone"), "{}", r.text());
         assert!(matches!(&r.verdict, Verdict::SignWithWarnings(w) if w.iter().any(|w| w.contains("appData"))), "{:?}", r.verdict);
         assert!(r.needs_second_confirmation());
     }

@@ -85,7 +85,10 @@ What is not a placeholder is the mandate's shape, and changing it changes
 what the table above says: the entries of `allow`, `maxValuePerOp`, `period`
 (a week is `604800`, a day `86400`), `"x402": true`, `"payees"`, and for the
 sale the venue's terms (`maxLife`, the longest an order may live, 30
-minutes; `appData`, which an order carries exactly as given). `permissionId`
+minutes; `appData`, which an order carries exactly as given: all zeros for
+no document, or the hash that `agent-signer order app-data` prints, with its
+document beside it as `appDataDocument`,
+[`docs/AGENT_CONFIG.md`](../../docs/AGENT_CONFIG.md)). `permissionId`
 is four bytes of your choice, different from the account's other
 permissions.
 
