@@ -1198,7 +1198,7 @@ there.
 | `test_decoder_onlyTheOneEncoding`, `testFuzz_decoder_oneByteChanged` | another offset, bytes after the end or in the padding, anything for a hook at `fund`; and any one byte of an allowed `createJob` changed to any value: it passes only in the job's end or the description's text, and is judged as what it then says |
 | `test_decoder_noOpcodeValidationMayNotRun`, `test_job_theRegistrationTouchesNoStorageButTheAccounts` | ERC-7562: no clock, block or storage opcode in the decoder's code; judging touches no storage of the decoder, the escrow or the token |
 | `test_decoder_theLongestListsFitTheGasBound`, `..._aListPastTheBoundAllowsNothing`, `..._checkConfig`, `..._whatItIs` | 20,560 gas at the limits, of 150,000; a config past them allows nothing whether or not `checkConfig` was asked; each check of `checkConfig` and of the constructor |
-| `test_job_*` (19) | under the policy: a job opened, funded, done and paid; a rejection and an expiry return tokens and no budget; the provider raising and lowering the budget after the agent read it; the cap and the budget; an allowance left open, and one never given; an allowance the owner left, which is charged to nothing; a token with a payee list; another client's job, the owner's own, and one of an earlier mandate; everything the mandate refuses to open; `reject`, which the escrow would take and the decoder refuses; every other call at the escrow; the escrow as a target; a revoke |
+| `test_job_*` (18) | under the policy: a job opened, funded, done and paid; the three events the CLI reads of it; a rejection and an expiry return tokens and no budget; the provider raising and lowering the budget after the agent read it; the cap and the budget; an allowance left open, and one never given; an allowance the owner left, which is charged to nothing; a token with a payee list; another client's job, the owner's own, and one of an earlier mandate; everything the mandate refuses to open; `reject`, which the escrow would take and the decoder refuses; every other call at the escrow; the escrow as a target; a revoke |
 
 ```sh
 cd contracts
@@ -1207,8 +1207,10 @@ FORK_ARC_TESTNET_RPC_URL=<an RPC of Arc testnet> \
     forge test --evm-version osaka --match-contract JobEscrowDeployedTest --match-test test_job
 ```
 
-Run on 2026-12-27: 12, 19 and 19 pass. Without the variable the last nineteen
-are skipped, so CI runs the first two.
+Run on 2026-12-27: the first command passes 12 tests of the decoder and 20
+under the policy, these 18 and two of the policy's own on a decoder's answers;
+the second passes the 18 on the deployed code. Without the variable the
+deployed ones are skipped, so CI runs the first command's.
 
 **That it bites.** 31 breaks, one at a time, on 2026-12-27, each a rule of the
 decoder dropped or moved by one: both lists, both halves of the evaluator's
@@ -1220,10 +1222,10 @@ and each check of `checkConfig` and of the constructor. Each fails a test.
 
 **What it does not cover.** The deployed code runs behind a proxy of the test's
 own, with the test's token: the deployment's state, its admin and Arc's USDC are
-not exercised, and nothing was sent to a chain. The ERC-7562 gate
-(`scripts/erc7562`) reads traces of whole operations, and has none of this venue
-until the CLI drives it. What an evaluator or a provider does with a job is
-theirs.
+not exercised, and nothing was sent to a chain. Whole operations of this venue
+are read by the ERC-7562 gate from the CLI's test
+([below](#jobs-paid-through-an-escrow-job)). What an evaluator or a provider
+does with a job is theirs.
 
 ## Contracts: recipes against the protocols' own code
 
@@ -1487,6 +1489,57 @@ destination is the same local chain, under the same mandate; the check
 that a route's account exists on the destination with the owner's root
 (#283) is not made by the CLI. The period's margin (an intent ends 15
 minutes before the period) runs in the test only far from a period's end.
+
+### Jobs paid through an escrow (`job`)
+
+`jobs_paid_through_an_escrow_under_a_mandate`, in the CLI's local-chain suite,
+runs `job open`, `job fund`, `job refund` and `job show` under a mandate whose
+venue is a job escrow, with the policy and the decoder built from this
+repository ([`JOB_ESCROW.md`](JOB_ESCROW.md)). It holds:
+
+- **the owner's step**: the install gives the escrow no allowance, and
+  `permission allowance` says there is none to give; each term the decoder or
+  the config refuses is refused with its reason;
+- **a job's life**: opened for the longest life allowed and charged nothing,
+  paid exactly its price through an allowance that is gone after the
+  operation, done, and its provider paid on the evaluator's word; a second one
+  that ends unanswered, whose price comes back while its charge stays;
+- **what the commands refuse before anything is sent**: a party the mandate
+  does not list, an evaluator that would judge its own job, a life outside the
+  bounds, a price other than the agreed one in either direction, another
+  client's job, one with a hook or with parties of other lists (the escrow's
+  own record is changed, a field at a time, into what a job of the owner's or of
+  an earlier mandate could be), and a mandate or a balance that
+  could not pay it;
+- **what the mandate refuses**: a price over the cap of one operation, and one
+  over what the period has left;
+- **a description written to disturb a terminal**, which is shown as codes.
+
+The escrow is the stand-in of the contracts' tests. With `JOB_ESCROW_CODE`
+naming a file that holds the code of the one deployed on Arc testnet (the
+test's comment has the command that reads it), the same test runs on that code,
+refused unless its hash is
+`0x7054f89cadf92af85003313db92e9b29ef670ee2c7a20b5295cdddf66ecaa4b3`. Its source
+names no licence, so the code is not kept in this repository, and CI runs the
+stand-in. Both pass [V 2026-12-27].
+
+**That it bites.** Each of 36 rules was broken once, alone, on 2026-12-27, and
+the test failed each time [V]: 30 in `job.rs` (every refusal above, `--nonce`
+ignored, the job's number taken from another client's event, the allowance not
+taken back, a job shown as refundable before its end, the description shown as
+written), 5 in `agent.rs` (the terms a venue of this kind must and must not
+have, and the two lists as lists), and the two lists swapped in
+`mobile/owner-core/src/kernel.rs`. Two of them passed at first, a job shown as
+refundable before its end and `job` at a venue of another kind; the test holds
+both since.
+
+Its ten operations, the four openings, the three payments and the refund among
+them, pass the gate of `check-run.mjs` with the P-256 precompile allowed
+[V `--gate` on the test's traces, 2026-12-27].
+
+**What it does not cover.** The escrow's proxy, its admin and Arc's own USDC;
+a price raised between the command's reading and the operation, which the
+contracts' tests hold; and a real network: the decoder is deployed on none.
 
 ### Who a token may be paid to (#514)
 

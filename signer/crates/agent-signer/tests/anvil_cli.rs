@@ -16104,6 +16104,340 @@ fn gateway_transfers_under_a_mandate() {
     assert!(allowance().is_zero(), "{}", allowance());
 }
 
+mod job_abi {
+    alloy::sol! {
+        struct Job {
+            uint256 id;
+            address client;
+            address provider;
+            address evaluator;
+            string description;
+            uint256 budget;
+            uint256 expiredAt;
+            uint8 status;
+            address hook;
+        }
+        function initialize(address paymentToken, address treasury, address admin) external;
+        function createJob(address provider, address evaluator, uint256 expiredAt, string description, address hook) external returns (uint256 jobId);
+        function setBudget(uint256 jobId, uint256 amount, bytes optParams) external;
+        function submit(uint256 jobId, bytes32 deliverable, bytes optParams) external;
+        function complete(uint256 jobId, bytes32 reason, bytes optParams) external;
+        function getJob(uint256 jobId) external view returns (Job memory);
+    }
+}
+
+/// Work paid through a job escrow, end to end (#674): the policy, the decoder
+/// and the escrow's stand-in built from this repository's sources. The owner
+/// installs a mandate that lists one provider and one evaluator, and leaves the
+/// escrow no allowance. The agent opens a job, pays the price the provider set
+/// once it is the one agreed, and the provider is paid on the evaluator's word;
+/// a second job ends without it, and its price comes back while its charge
+/// stays. What `job` refuses it refuses with nothing sent: another client's
+/// job, one with a party the mandate does not list or with a hook, a price
+/// that is not the agreed one, and a mandate that could not pay it.
+///
+/// With `JOB_ESCROW_CODE` naming a file that holds the code of the escrow
+/// deployed on Arc testnet, the same test runs on that code:
+///
+///   cast code 0xA316fd02827242D537F84730F8a37D0BA5fd351a --rpc-url <an RPC of Arc testnet> > <file>
+#[test]
+fn jobs_paid_through_an_escrow_under_a_mandate() {
+    use job_abi::*;
+    let chain = chain_or_skip!("jobs");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let policy = chain.addr("agentPolicy");
+    let until = far_future(&chain);
+    let fixture: Value = serde_json::from_str(
+        &std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/trading-code.json")).unwrap(),
+    )
+    .unwrap();
+    let deploy = |name: &str, args: Vec<u8>| {
+        let mut code = hex::decode(fixture[name].as_str().unwrap().trim_start_matches("0x")).unwrap();
+        code.extend(args);
+        chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string()
+    };
+    let word = |a: &str| a.parse::<Address>().unwrap().abi_encode();
+    let address = |a: &str| a.parse::<Address>().unwrap();
+
+    // the policy of this source in the place of the deployed one
+    let built = deploy("agentPolicyInitCode", policy_args(&chain));
+    let code = chain.rpc("eth_getCode", json!([built, "latest"]));
+    chain.rpc("anvil_setCode", json!([policy, code]));
+
+    // the escrow, paid in a token of this chain's: the stand-in, or the deployed code where it
+    // runs, at the implementation's own address, whose state here is empty
+    let usd = deploy("mockTokenInitCode", vec![]);
+    let escrow = match std::env::var("JOB_ESCROW_CODE") {
+        Ok(file) => {
+            let at = "0xA316fd02827242D537F84730F8a37D0BA5fd351a";
+            let code = std::fs::read_to_string(file).expect("JOB_ESCROW_CODE");
+            let hash = alloy::primitives::keccak256(hex::decode(code.trim().trim_start_matches("0x")).unwrap());
+            assert_eq!(hash.to_string(), "0x7054f89cadf92af85003313db92e9b29ef670ee2c7a20b5295cdddf66ecaa4b3", "not the code read on 2026-12-27");
+            chain.rpc("anvil_setCode", json!([at, code.trim()]));
+            let admin = address(FACILITATOR);
+            chain.send_from(FACILITATOR, Some(at), initializeCall { paymentToken: address(&usd), treasury: admin, admin }.abi_encode());
+            at.to_string()
+        }
+        Err(_) => deploy("jobEscrowStandInInitCode", word(&usd)),
+    };
+    let decoder = deploy("jobEscrowDecoderInitCode", word(&escrow));
+    let decoder_code = chain.rpc("eth_getCode", json!([decoder, "latest"]));
+    let decoder_hash = alloy::primitives::keccak256(hex::decode(decoder_code.as_str().unwrap().trim_start_matches("0x")).unwrap());
+
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    const PERIOD: u64 = 30 * 86_400;
+    const LIFE: u64 = 86_400;
+    chain.to_period_start(PERIOD);
+    // anvil's own accounts, so that they can answer at the escrow
+    let (provider, evaluator, stranger) = (FACILITATOR, BUNDLER_WALLET, "0x90F79bf6EB2c4f870365E785982E1f101E93b906");
+    // the mandate: 4 a time, 10 a period, paid to nobody; the agent may approve the token
+    let mandate = |name: &str, change: &dyn Fn(&mut Value)| {
+        let path = chain.config(
+            name,
+            &Cfg {
+                permission: "0x6a6f6273",
+                allow: vec![(counter.clone(), INCREMENT), (policy.clone(), ORDER_REGISTER), (usd.clone(), "0x095ea7b3")],
+                account: Some(account.clone()),
+                tokens: json!([{"token": usd, "maxPerOp": "4000000", "budget": "10000000", "payees": "none"}]),
+                ..base_cfg(&owner, &agent, &counter, until)
+            },
+        );
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        v["policy"]["period"] = json!(PERIOD);
+        v["policy"]["venues"] = json!([{
+            "kind": "jobs", "decoder": decoder, "codeHash": decoder_hash.to_string(), "maxLife": LIFE,
+            "providers": [provider], "evaluators": [evaluator],
+        }]);
+        change(&mut v);
+        std::fs::write(&path, v.to_string()).unwrap();
+        path
+    };
+    let cfg = mandate("jobs.json", &|_| {});
+    let venue = |name: &str, change: &dyn Fn(&mut Value)| mandate(name, &|v| change(&mut v["policy"]["venues"][0]));
+
+    // the owner's terms: what the venue has and what it has not, and the decoder's own `checkConfig`
+    for (name, change, said) in [
+        ("short.json", &(|v: &mut Value| v["maxLife"] = json!(300)) as &dyn Fn(&mut Value), "a life of five minutes or less"),
+        ("nobody.json", &|v: &mut Value| v["evaluators"] = json!([]), "no evaluator"),
+        ("twice.json", &|v: &mut Value| v["providers"] = json!([provider, provider]), "one twice in its list"),
+        ("endless.json", &|v: &mut Value| { v.as_object_mut().unwrap().remove("maxLife"); }, "or no `maxLife`"),
+        ("data.json", &|v: &mut Value| v["appData"] = json!(B256::ZERO.to_string()), "an `appData`"),
+        ("gateway.json", &|v: &mut Value| v["kind"] = json!("gateway"), "only a venue of kind `jobs` has them"),
+        ("unpinned.json", &|v: &mut Value| { v.as_object_mut().unwrap().remove("codeHash"); }, "jobEscrowDecoder"),
+    ] {
+        let why = chain.fails(&["permission", "show", "--agent", &venue(name, change)]);
+        assert!(why.contains(said), "{name}: {why}");
+    }
+    // the deployments file's decoder is taken without its code hash
+    let dep_path = chain.dir.join("deployments.json");
+    let mut dep: Value = serde_json::from_str(&std::fs::read_to_string(&dep_path).unwrap()).unwrap();
+    dep["jobEscrowDecoder"] = json!(decoder);
+    std::fs::write(&dep_path, dep.to_string()).unwrap();
+    chain.ok(&["permission", "show", "--agent", chain.dir.join("unpinned.json").to_str().unwrap()]);
+
+    let (acct, escrow_a) = (address(&account), address(&escrow));
+    let balance = |who: Address| U256::from_be_slice(&chain.call(&usd, balanceOfCall { account: who }.abi_encode()));
+    let allowance = || U256::from_be_slice(&chain.call(&usd, trading_abi::allowanceCall { owner: acct, spender: escrow_a }.abi_encode()));
+    let job_at = |id: u64| getJobCall::abi_decode_returns(&chain.call(&escrow, getJobCall { jobId: U256::from(id) }.abi_encode())).unwrap();
+    let spent = |n: u64| chain.ok(&["permission", "show", "--agent", &cfg]).contains(&format!("(spent {n})"));
+    let price = |id: u64, amount: u64| {
+        chain.send_from(provider, Some(&escrow), setBudgetCall { jobId: U256::from(id), amount: U256::from(amount), optParams: Bytes::new() }.abi_encode());
+    };
+    const HELD: u64 = 100_000_000;
+    chain.send_from(FACILITATOR, Some(&usd), mintCall { to: acct, amount: U256::from(HELD) }.abi_encode());
+
+    // the owner's one operation leaves the escrow no allowance: it would be charged to nothing
+    chain.ok(&["permission", "rotate", "--agent", &cfg, "--old-id", "0x74657331"]);
+    assert!(allowance().is_zero());
+    let shown = chain.ok(&["permission", "show", "--agent", &cfg, "--check"]);
+    assert!(shown.contains("ok venue") && !shown.contains("DIFF"), "{shown}");
+    let why = chain.fails(&["permission", "allowance", "--agent", &cfg]);
+    assert!(why.contains("there is no allowance to give"), "{why}");
+
+    let run = |config: &str, args: &[&str]| {
+        let all: Vec<&str> = [&args[..2], &["--agent", config], &args[2..]].concat();
+        let out = chain.cli(&all);
+        (out.status.success(), String::from_utf8_lossy(&out.stdout).to_string(), String::from_utf8_lossy(&out.stderr).to_string())
+    };
+    let done = |args: &[&str]| -> Value {
+        let (ok, stdout, stderr) = run(&cfg, args);
+        assert!(ok, "{args:?} failed:\n{stderr}\n{stdout}");
+        serde_json::from_str(stdout.lines().find(|l| l.starts_with('{')).unwrap_or_else(|| panic!("no JSON in: {stdout}"))).unwrap()
+    };
+    let refused_under = |config: &str, args: &[&str], said: &str| {
+        let (ok, stdout, stderr) = run(config, args);
+        assert!(!ok && format!("{stdout}{stderr}").contains(said), "{args:?} was to be refused with `{said}`:\n{stderr}\n{stdout}");
+    };
+    let refused = |args: &[&str], said: &str| refused_under(&cfg, args, said);
+    let open = |provider: &str, evaluator: &str, valid_for: &str, description: &str| -> Vec<String> {
+        ["job", "open", "--provider", provider, "--evaluator", evaluator, "--valid-for", valid_for, "--description", description].map(String::from).to_vec()
+    };
+    let refused_open = |args: Vec<String>, said: &str| refused(&args.iter().map(String::as_str).collect::<Vec<_>>(), said);
+    let opened = |valid_for: &str, description: &str| {
+        let args = open(provider, evaluator, valid_for, description);
+        done(&args.iter().map(String::as_str).collect::<Vec<_>>())
+    };
+
+    // whom a job may name, and how long it may run
+    refused_open(open(stranger, evaluator, "3600", "a report"), "is no provider of this mandate");
+    refused_open(open(provider, stranger, "3600", "a report"), "is no evaluator of this mandate");
+    refused_open(open(provider, evaluator, "300", "a report"), "--valid-for 300 s");
+    refused_open(open(provider, evaluator, "86401", "a report"), "at most 86400 s (`maxLife`)");
+    let one_for_both = venue("both.json", &|v| v["evaluators"] = json!([provider, account]));
+    for judge in [provider, account.as_str()] {
+        let args = open(provider, judge, "3600", "a report");
+        refused_under(&one_for_both, &args.iter().map(String::as_str).collect::<Vec<_>>(), "would judge its own job");
+    }
+
+    // a job of the whole length the owner allows: opened, not paid and not charged
+    let first = opened("86400", "a report\u{202e} on \"x\"\u{9b}2J");
+    assert_eq!(first["job"], "1");
+    let job = job_at(1);
+    assert_eq!((job.client, job.provider, job.evaluator, job.hook), (acct, address(provider), address(evaluator), Address::ZERO));
+    assert_eq!((job.description.as_str(), job.status, json!(u64::try_from(job.expiredAt).unwrap())), ("a report\u{202e} on \"x\"\u{9b}2J", 0, first["expiredAt"].clone()));
+    assert!(spent(0));
+    let shown = done(&["job", "show", "1"]);
+    assert_eq!((shown["state"].clone(), shown["price"].clone(), shown["ofThisAccount"].clone()), (json!("open"), json!("0"), json!(true)));
+    assert_eq!((shown["providerListed"].clone(), shown["evaluatorListed"].clone(), shown["refundable"].clone()), (json!(true), json!(true), json!(false)));
+    // the description is anyone's text: what turns a line or drives a terminal is shown as its code
+    assert_eq!(shown["description"], "a report\\u{202e} on \"x\"\\u{9b}2J");
+    // the attempt again under its own nonce: refused, and no second job
+    let again = [open(provider, evaluator, "86400", "a report"), vec!["--nonce".into(), first["nonce"].as_str().unwrap().into()]].concat();
+    refused_open(again, "nonce");
+    refused(&["job", "show", "2"], "has no job 2");
+    refused(&["job", "show", "0"], "has no job 0");
+
+    // the price: none yet, not the one agreed, then the one agreed
+    refused(&["job", "fund", "1", "--amount", "3000000"], "has set no price for the job 1 yet");
+    price(1, 3_000_001);
+    refused(&["job", "fund", "1", "--amount", "3000000"], "asks 3000001 for the job 1, not the 3000000 of --amount");
+    price(1, 2_999_999);
+    refused(&["job", "fund", "1", "--amount", "3000000"], "asks 2999999 for the job 1");
+    price(1, 3_000_000);
+
+    // what the decoder cannot read of a job in validation, the command reads: the escrow's own
+    // record of the job is changed, a field at a time, as a job of the owner's or of an earlier
+    // mandate would have it
+    let at = |id: u64, field: u64| -> B256 {
+        let slot = |base: u64| U256::from_be_bytes(alloy::primitives::keccak256((U256::from(id), U256::from(base)).abi_encode()).0);
+        let base = (0..64).map(slot).find(|s| U256::from_be_slice(&hex::decode(chain.rpc("eth_getStorageAt", json!([escrow, B256::from(*s), "latest"])).as_str().unwrap().trim_start_matches("0x")).unwrap()) == U256::from(id));
+        B256::from(base.expect("the job's record") + U256::from(field))
+    };
+    let with_field = |field: u64, value: B256, said: &str| {
+        let slot = at(1, field);
+        let kept = chain.rpc("eth_getStorageAt", json!([escrow, slot, "latest"]));
+        chain.rpc("anvil_setStorageAt", json!([escrow, slot, value]));
+        refused(&["job", "fund", "1", "--amount", "3000000"], said);
+        chain.rpc("anvil_setStorageAt", json!([escrow, slot, kept]));
+    };
+    let as_word = |a: &str| B256::left_padding_from(address(a).as_slice());
+    with_field(1, as_word(stranger), "not of this account");
+    with_field(2, as_word(stranger), "this mandate does not list both");
+    with_field(3, as_word(stranger), "this mandate does not list both");
+    let mut hooked = [0u8; 32];
+    hooked[11..31].copy_from_slice(address(stranger).as_slice());
+    with_field(7, B256::from(hooked), "calls the contract 0x90F79bf6EB2c4f870365E785982E1f101E93b906 around each step");
+    refused_under(&one_for_both, &["job", "fund", "1", "--amount", "3000000"], "this mandate does not list both");
+    with_field(6, B256::from(U256::from(chain.now())), "ended at");
+    // an evaluator that is the job's provider, under lists that hold it on both
+    let (slot, kept) = (at(1, 3), as_word(evaluator));
+    chain.rpc("anvil_setStorageAt", json!([escrow, slot, as_word(provider)]));
+    refused_under(&one_for_both, &["job", "fund", "1", "--amount", "3000000"], "would judge its own job");
+    chain.rpc("anvil_setStorageAt", json!([escrow, slot, kept]));
+
+    // mandates that could not pay it, said for what they lack
+    let no_limit = mandate("no-limit.json", &|v| {
+        v["policy"]["tokens"] = json!([]);
+        v["policy"]["allow"].as_array_mut().unwrap().retain(|a| a["target"] != json!(usd));
+    });
+    refused_under(&no_limit, &["job", "fund", "1", "--amount", "3000000"], "the mandate sets no limit for it");
+    let to_a_list = mandate("to-a-list.json", &|v| v["policy"]["tokens"][0]["payees"] = json!([escrow]));
+    refused_under(&to_a_list, &["job", "fund", "1", "--amount", "3000000"], "a venue takes no such token");
+    let no_approval = mandate("no-approval.json", &|v| v["policy"]["allow"].as_array_mut().unwrap().retain(|a| a["target"] != json!(usd)));
+    refused_under(&no_approval, &["job", "fund", "1", "--amount", "3000000"], "`policy.allow` has no entry");
+    assert!(spent(0) && balance(acct) == U256::from(HELD) && allowance().is_zero(), "nothing refused was sent");
+
+    // funded: exactly the price, charged as the allowance it was taken from, and none is left
+    let funded = done(&["job", "fund", "1", "--amount", "3000000"]);
+    assert_eq!((funded["paid"].clone(), funded["charged"].clone()), (json!("3000000"), json!("3000000")));
+    assert_eq!((balance(escrow_a), balance(acct)), (U256::from(3_000_000u64), U256::from(HELD - 3_000_000)));
+    assert!(allowance().is_zero() && spent(3_000_000));
+    refused(&["job", "fund", "1", "--amount", "3000000"], "the job 1 is funded, and only an open one is funded");
+    refused(&["job", "refund", "1"], "until then only its evaluator can send the money back");
+
+    // the work and the evaluator's word: the provider is paid, and nothing is left to take back
+    chain.send_from(provider, Some(&escrow), submitCall { jobId: U256::from(1), deliverable: B256::repeat_byte(1), optParams: Bytes::new() }.abi_encode());
+    let shown = done(&["job", "show", "1"]);
+    assert_eq!((shown["state"].clone(), shown["refundable"].clone()), (json!("submitted"), json!(false)), "its end has not come");
+    chain.send_from(evaluator, Some(&escrow), completeCall { jobId: U256::from(1), reason: B256::ZERO, optParams: Bytes::new() }.abi_encode());
+    assert_eq!(balance(address(provider)), U256::from(3_000_000u64));
+    refused(&["job", "refund", "1"], "the job 1 is completed");
+
+    // a price the account does not hold; one over the cap of one operation, which the mandate
+    // refuses; and nothing is charged
+    assert_eq!(opened("3600", "a larger one")["job"], "2");
+    price(2, HELD);
+    refused(&["job", "fund", "2", "--amount", &HELD.to_string()], "the account holds 97000000 of");
+    price(2, 4_000_001);
+    refused(&["job", "fund", "2", "--amount", "4000001"], "the job was not funded");
+    assert!(spent(3_000_000) && allowance().is_zero());
+    // the cap itself passes; the job ends unanswered, and its price comes back without its charge
+    price(2, 4_000_000);
+    done(&["job", "fund", "2", "--amount", "4000000"]);
+    assert!(spent(7_000_000));
+    chain.advance(3_601);
+    let shown = done(&["job", "show", "2"]);
+    assert_eq!((shown["state"].clone(), shown["ended"].clone(), shown["refundable"].clone()), (json!("funded"), json!(true), json!(true)));
+    let back = done(&["job", "refund", "2"]);
+    assert_eq!(back["returned"], "4000000");
+    assert_eq!((balance(acct), balance(escrow_a)), (U256::from(HELD - 3_000_000), U256::ZERO));
+    assert!(spent(7_000_000), "a refund returns no budget");
+    refused(&["job", "refund", "2"], "the job 2 is expired");
+
+    // another client's job, for the same provider and evaluator: neither paid nor taken back
+    let ends = U256::from(chain.now() + 3_600);
+    chain.send_from(stranger, Some(&escrow), createJobCall { provider: address(provider), evaluator: address(evaluator), expiredAt: ends, description: "theirs".into(), hook: Address::ZERO }.abi_encode());
+    price(3, 1_000_000);
+    refused(&["job", "fund", "3", "--amount", "1000000"], "not of this account");
+    refused(&["job", "refund", "3"], "not of this account");
+    assert_eq!(done(&["job", "show", "3"])["ofThisAccount"], json!(false));
+
+    // the budget's last 3, then a price it does not cover
+    for (id, amount, passes) in [(4u64, 3_000_000u64, true), (5, 1, false)] {
+        assert_eq!(opened("3600", "one more")["job"], json!(id.to_string()));
+        price(id, amount);
+        let (id, amount) = (id.to_string(), amount.to_string());
+        let args = ["job", "fund", id.as_str(), "--amount", amount.as_str()];
+        if passes {
+            done(&args);
+        } else {
+            refused(&args, "the job was not funded");
+        }
+    }
+    assert!(spent(10_000_000) && allowance().is_zero());
+
+    // the other commands of a venue name this one's, and `job` names its own kind
+    refused(&["order", "call", "--data", "0x5b7baf64"], "`job` opens and funds a job");
+    let pair = ["--sell", usd.as_str(), "--buy", usd.as_str(), "--sell-amount", "1", "--buy-amount", "1"];
+    refused(&[&["order", "sell"][..], &pair[..]].concat(), "takes jobs at an escrow");
+    refused(&[&["order", "swap"][..], &pair[..]].concat(), "takes jobs at an escrow");
+    let rules = deploy("callRulesDecoderInitCode", [word(&escrow), word(&escrow)].concat());
+    let rules_code = chain.rpc("eth_getCode", json!([rules, "latest"]));
+    let rules_hash = alloy::primitives::keccak256(hex::decode(rules_code.as_str().unwrap().trim_start_matches("0x")).unwrap());
+    let of_rules = mandate("of-rules.json", &|v| {
+        v["policy"]["venues"] = json!([{
+            "kind": "rules", "decoder": rules, "codeHash": rules_hash.to_string(),
+            "functions": [{"selector": "0x5b7baf64", "words": ["any"]}],
+        }]);
+    });
+    refused_under(&of_rules, &["job", "show", "1"], "is not a job escrow (kind `jobs`)");
+
+    // the owner's review of what the agent did names the venue and the approvals as used
+    let review = chain.ok(&["permission", "review", "--agent", &cfg]);
+    assert!(review.lines().any(|l| l.contains("used") && !l.contains("UNUSED") && l.to_lowercase().contains(&decoder.to_lowercase())), "{review}");
+}
+
 /// What the phone reads of a Gateway config (`owner_core::review::gateway_terms`)
 /// and what `GatewayIntentDecoder` takes are held together. 300 configs from
 /// a seed, mostly within the rules and near them (no lifetime or more than an

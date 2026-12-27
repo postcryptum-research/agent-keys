@@ -181,6 +181,37 @@ sol! {
         function balanceOf(address owner) external view returns (uint256);
     }
 
+    /// A job escrow of ERC-8183 (a draft), as the implementation deployed on
+    /// Arc testnet has it: `fund` names no amount, and takes the budget the
+    /// job's provider set last (#674).
+    #[sol(rpc)]
+    interface IJobEscrow {
+        struct Job {
+            uint256 id;
+            address client;
+            address provider;
+            address evaluator;
+            string description;
+            uint256 budget;
+            uint256 expiredAt;
+            uint8 status;
+            address hook;
+        }
+        function createJob(address provider, address evaluator, uint256 expiredAt, string calldata description, address hook) external returns (uint256 jobId);
+        function fund(uint256 jobId, bytes calldata optParams) external;
+        function claimRefund(uint256 jobId) external;
+        function getJob(uint256 jobId) external view returns (Job memory);
+        event JobCreated(uint256 indexed jobId, address indexed client, address indexed provider, address evaluator, uint256 expiredAt, address hook);
+        event JobFunded(uint256 indexed jobId, address indexed client, uint256 amount);
+        event Refunded(uint256 indexed jobId, address indexed client, uint256 amount);
+    }
+
+    /// The token its escrow is paid in, as `JobEscrowDecoder` holds it.
+    #[sol(rpc)]
+    interface IJobEscrowDecoder {
+        function token() external view returns (address);
+    }
+
     /// Circle's Gateway wallet on the source chain: what `gateway` reads and the deposit it makes.
     #[sol(rpc)]
     interface IGatewayWallet {

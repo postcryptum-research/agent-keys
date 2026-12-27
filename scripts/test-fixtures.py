@@ -87,6 +87,8 @@ CREATION = {
         "gatewayIntentDecoderInitCode": "GatewayIntentDecoder.sol/GatewayIntentDecoder",
         "gatewayWalletStandInInitCode": "GatewayIntentDecoder.t.sol/GatewayWalletStandIn",
         "gatewayMinterStandInInitCode": "GatewayMinterStandIn.t.sol/GatewayMinterStandIn",
+        "jobEscrowDecoderInitCode": "JobEscrowDecoder.sol/JobEscrowDecoder",
+        "jobEscrowStandInInitCode": "JobEscrow.t.sol/JobEscrowStandIn",
     },
 }
 
