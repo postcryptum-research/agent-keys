@@ -16717,6 +16717,109 @@ fn the_phone_reads_a_gateway_config_as_the_decoder_does() {
     assert!(both > 60 && phone_only > 5 && neither > 30, "the seed reaches each case: {both} {phone_only} {neither}");
 }
 
+/// What the owner is shown of a job escrow's config and what the decoder
+/// takes are held together. Configs come from a seed, on both sides of each
+/// rule of `checkConfig` (more than five minutes, one to sixteen on each
+/// list, no zero, none twice), a share of them with one byte changed. The
+/// phone's reader (`job_terms`) and the decoder on a local chain take the
+/// same ones; of the changed bytes the phone may refuse more, since it reads
+/// the one canonical encoding only. Where both take one, a job is judged at
+/// what the phone shows: any provider and evaluator read may be named, one
+/// that is not read is refused, and the earliest time the job may be opened
+/// is its end less the life shown.
+#[test]
+fn the_phone_reads_a_job_escrow_config_as_the_decoder_does() {
+    use owner_core::kernel::job_escrow_config;
+    use owner_core::review::job_terms;
+    let chain = chain_or_skip!("job-config");
+    let fixture: Value = serde_json::from_str(
+        &std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/trading-code.json")).unwrap(),
+    )
+    .unwrap();
+    let deploy = |name: &str, args: Vec<u8>| {
+        let mut code = hex::decode(fixture[name].as_str().unwrap().trim_start_matches("0x")).unwrap();
+        code.extend(args);
+        chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().parse::<Address>().unwrap()
+    };
+    let usd = deploy("mockTokenInitCode", vec![]);
+    let escrow = deploy("jobEscrowStandInInitCode", usd.abi_encode());
+    let decoder = deploy("jobEscrowDecoderInitCode", escrow.abi_encode());
+    let ask = |signature: &str, args: Vec<u8>| -> Option<Vec<u8>> {
+        let mut data = alloy::primitives::keccak256(signature)[..4].to_vec();
+        data.extend(args);
+        let body = json!({"jsonrpc": "2.0", "id": 1, "method": "eth_call", "params": [{"to": decoder, "data": Bytes::from(data).to_string()}, "latest"]});
+        let v: Value = serde_json::from_str(&http_post(&chain.url, &body.to_string())).unwrap();
+        v.get("result").and_then(|r| r.as_str()).map(|r| hex::decode(r.trim_start_matches("0x")).unwrap())
+    };
+    // the token is not in the config: the phone takes it from the build, and the decoder's own code has it
+    assert_eq!(ask("token()", vec![]).unwrap(), usd.abi_encode());
+    let account: Address = "0x00000000000000000000000000000000000acc01".parse().unwrap();
+    let nobody = Address::repeat_byte(0xee);
+    const END: u64 = 5_000_000_000;
+    let judged = |config: &Bytes, provider: Address, evaluator: Address| {
+        let call = job_abi::createJobCall { provider, evaluator, expiredAt: U256::from(END), description: "a report".into(), hook: Address::ZERO };
+        ask("judge(address,bytes,bytes)", (account, config.clone(), Bytes::from(call.abi_encode())).abi_encode_params())
+            .map(|answer| U256::from_be_slice(&answer[64..96]).to::<u64>())
+    };
+
+    let mut rng = Seeded(0x6a6f_6273_0000_0001);
+    let (mut both, mut neither, mut changed, mut stricter) = (0, 0, 0, 0);
+    for _ in 0..1500 {
+        let max_life = rng.pick(&[0u32, 299, 300, 301, 3600, 86_400, 604_800, 604_800, 2_592_000, u32::MAX]);
+        let mut list = |base: u8| -> Vec<Address> {
+            let count = match rng.below(24) {
+                0 => 0,
+                1 => 16,
+                2 => 17,
+                _ => 1 + rng.below(3) as u8,
+            };
+            let mut list: Vec<Address> = (0..count).map(|i| Address::repeat_byte(base + i)).collect();
+            if count > 1 && rng.one_in(12) {
+                list[count as usize - 1] = list[rng.below(u64::from(count) - 1) as usize];
+            }
+            if count > 0 && rng.one_in(20) {
+                list[rng.below(u64::from(count)) as usize] = Address::ZERO;
+            }
+            list
+        };
+        let (providers, evaluators) = (list(0x10), list(0x50));
+        let mut bytes = job_escrow_config(max_life, &providers, &evaluators).to_vec();
+        let damaged = rng.one_in(5);
+        if damaged {
+            let at = rng.below(bytes.len() as u64) as usize;
+            bytes[at] ^= 1 << rng.below(8);
+        }
+        let config = Bytes::from(bytes);
+        let takes = ask("checkConfig(bytes)", (config.clone(),).abi_encode_params()).is_some();
+        match job_terms(&config) {
+            Ok(read) => {
+                assert!(takes, "the phone reads a config the decoder refuses: {read:?}");
+                if damaged {
+                    changed += 1;
+                } else {
+                    both += 1;
+                    assert_eq!((read.max_life, &read.providers, &read.evaluators), (max_life, &providers, &evaluators), "the phone reads the terms the owner wrote");
+                }
+                let opens = Some(END - u64::from(read.max_life));
+                for (provider, evaluator) in read.providers.iter().zip(read.evaluators.iter().cycle()).chain(read.providers.iter().cycle().zip(&read.evaluators)) {
+                    // the one job a listed pair cannot make: one judged by its own provider
+                    let expected = if provider == evaluator { None } else { opens };
+                    assert_eq!(judged(&config, *provider, *evaluator), expected, "{provider} hired, {evaluator} to judge: {read:?}");
+                }
+                assert_eq!(judged(&config, nobody, read.evaluators[0]), None, "a provider the phone does not show is refused: {read:?}");
+                assert_eq!(judged(&config, read.providers[0], nobody), None, "an evaluator the phone does not show is refused: {read:?}");
+            }
+            Err(why) if takes => {
+                stricter += 1;
+                assert!(damaged && (why.contains("canonical") || why.contains("does not decode")), "the decoder takes a config the phone does not read ({why}): {max_life} {providers:?} {evaluators:?}");
+            }
+            Err(_) => neither += 1,
+        }
+    }
+    eprintln!("both {both}, both with a byte changed {changed}, the phone stricter {stricter}, neither {neither}");
+    assert!(both > 400 && changed > 20 && stricter > 0 && neither > 400, "the seed reaches each case: {both} {changed} {stricter} {neither}");
+}
+
 // ---------------------------------------------------------------- the starter mandates (#669)
 
 /// A starter config of `examples/mandates/` with each placeholder replaced by

@@ -1195,7 +1195,7 @@ there.
 | `test_decoder_theCallsItAllows` | the three calls written out word by word from the escrow's ABI, and the answer to each: no charge of its own, a call and not an order, the hash of those bytes |
 | `test_decoder_whoAJobMayName`, `..._neverZeroNorTheAccountWhateverTheListsSay`, `..._howFarAJobMayEnd` | each rule of `createJob` at its boundary; the account and the zero address refused where the owner's own list holds them |
 | `test_decoder_everyOtherFunctionIsRefused` | sixteen other functions, the client's `reject` and `setProvider` among them, and what is no call |
-| `test_decoder_onlyTheOneEncoding`, `testFuzz_decoder_oneByteChanged` | another offset, bytes after the end or in the padding, anything for a hook at `fund`; and any one byte of an allowed `createJob` changed to any value: it passes only in the job's end or the description's text, and is judged as what it then says |
+| `test_decoder_onlyTheOneEncoding`, `test_decoder_everyByteChanged` | another offset, bytes after the end or in the padding, anything for a hook at `fund`; and every byte of an allowed `createJob` changed to every other value, one at a time: it passes only in the job's end or in the description (its text, or its length up to the whole word), and is judged as what it then says |
 | `test_decoder_noOpcodeValidationMayNotRun`, `test_job_theRegistrationTouchesNoStorageButTheAccounts` | ERC-7562: no clock, block or storage opcode in the decoder's code; judging touches no storage of the decoder, the escrow or the token |
 | `test_decoder_theLongestListsFitTheGasBound`, `..._aListPastTheBoundAllowsNothing`, `..._checkConfig`, `..._whatItIs` | 20,560 gas at the limits, of 150,000; a config past them allows nothing whether or not `checkConfig` was asked; each check of `checkConfig` and of the constructor |
 | `test_job_*` (18) | under the policy: a job opened, funded, done and paid; the three events the CLI reads of it; a rejection and an expiry return tokens and no budget; the provider raising and lowering the budget after the agent read it; the cap and the budget; an allowance left open, and one never given; an allowance the owner left, which is charged to nothing; a token with a payee list; another client's job, the owner's own, and one of an earlier mandate; everything the mandate refuses to open; `reject`, which the escrow would take and the decoder refuses; every other call at the escrow; the escrow as a target; a revoke |
@@ -1537,9 +1537,26 @@ Its ten operations, the four openings, the three payments and the refund among
 them, pass the gate of `check-run.mjs` with the P-256 precompile allowed
 [V `--gate` on the test's traces, 2026-12-27].
 
+**The phone's review of the same venue.** `mobile/owner-core/tests/jobs.rs`
+holds the rows and the refusals, and
+`the_phone_reads_a_job_escrow_config_as_the_decoder_does` (`anvil_cli`) puts
+1,500 configs from a seed to the phone's reader (`job_terms`) and to the
+decoder's `checkConfig` on a local chain, a fifth of them with one byte
+changed: 586 are taken by both, 913 by neither, none by the phone alone, and
+one, with a changed byte, by the decoder alone, since the phone reads the
+usual encoding only. Under each config both take, a job for every provider and
+every evaluator the phone shows is judged and may open no earlier than its end
+less the life the phone shows; one for an address the phone does not show is
+refused [V 2026-12-27]. Each of 32 rules of the review was broken once, alone,
+and a test of `jobs.rs` failed each time [V 2026-12-27]: 11 of the reader's, 9
+of the refusals and the allowance's warning, 11 of the rows and the warning
+beside them, and the two lists swapped in the config the CLI builds.
+
 **What it does not cover.** The escrow's proxy, its admin and Arc's own USDC;
 a price raised between the command's reading and the operation, which the
-contracts' tests hold; and a real network: the decoder is deployed on none.
+contracts' tests hold; a real network, since the decoder is deployed on none;
+and a request read by a phone: the review runs as the core's tests run it, and
+no build knows a decoder of this kind yet.
 
 ### Who a token may be paid to (#514)
 
