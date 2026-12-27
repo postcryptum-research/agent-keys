@@ -45,10 +45,18 @@ updates:
     groups:
       npm: { patterns: ["*"] }
 
-  # Halmos, with the hashes of what it brings.
+  # Halmos, with the hashes of what it brings. Halmos itself pins its two
+  # solvers and its console library (z3-solver==4.12.6.0, yices-solver<2.6.5,
+  # rich<14.1.0 at 0.3.3), and a newer one of them cannot be installed beside
+  # it (#714): those three move with Halmos, by hand, with the hashes made
+  # anew.
   - package-ecosystem: pip
     directory: /scripts
     schedule: { interval: weekly, day: tuesday }
     cooldown: { default-days: 7 }
+    ignore:
+      - dependency-name: z3-solver
+      - dependency-name: yices-solver
+      - dependency-name: rich
     groups:
       halmos: { patterns: ["*"] }
