@@ -90,8 +90,8 @@ import {Vm} from "forge-std/Vm.sol";
 /// A budget per day is in five proofs, two days each; a period of another
 /// length is the same arithmetic.
 /// Faithfulness is proven for the account's single and batch paths; a Safe
-/// executing its transaction is not modelled here, and the differential
-/// fuzzing stays the evidence for it. A refusal is modelled as the
+/// executing its transaction is `SafeFaithfulProof.t.sol`'s, under Halmos
+/// (docs/FUZZING.md, "Faithfulness inside a Safe"). A refusal is modelled as the
 /// EntryPoint handles it: `handleOps` reverts, so nothing stays booked, not
 /// even the earlier legs of a refused batch, which the policy books before
 /// it reaches the leg it refuses. A validation that reverts (an amount so

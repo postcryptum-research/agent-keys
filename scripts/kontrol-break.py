@@ -7,8 +7,9 @@
 Each rule that contracts/test/BudgetProof.t.sol proves of the budget, that
 contracts/test/VenueCallProof.t.sol proves of a call a venue's decoder
 judged (issue #225), and that contracts/test/NativeFaceProof.t.sol proves of
-an x402 authorization in the native token's ERC-20 face (issue #568), is
-broken here alone, and
+an x402 authorization in the native token's ERC-20 face (issue #568), and
+that contracts/test/SafeFaithfulProof.t.sol proves of a Safe transaction's
+execution (issue #663), is broken here alone, and
 .github/workflows/kontrol.yml requires its proof to fail (issue #130, item
 3): a proof that still passed with its rule broken would prove nothing
 about that rule.
@@ -18,8 +19,8 @@ so that comments added around the code do not move it. The replacement must
 match exactly once in that function; anything else is an error, not a pass.
 A break of a fixed part or of the code the policy shares with one names its
 file, beside AgentPolicy.sol (`policy/PolicyInstall.sol`,
-`policy/PolicyLedger.sol`, `policy/PolicyRecords.sol`); the others are in
-AgentPolicy.sol.
+`policy/PolicyLedger.sol`, `policy/PolicyRecords.sol`), and so does a break
+of a judge (`judges/SafeShapes.sol`); the others are in AgentPolicy.sol.
 """
 import os
 import re
@@ -42,6 +43,9 @@ BREAKS = [
      "moved += legMoved;", "moved = legMoved;"),
     ("safe-inner-value", "BudgetProof.check_safe_innerValue", "_judgeSafe",
      "(true, value + moved)", "(true, value)"),
+    ("safe-tx-gas-not-held", "SafeFaithfulProof.check_safe_faithful_value", "readSafeTransaction",
+     "if ((_word(d, 132) | _word(d, 164) | _word(d, 196)) != 0) {", "if ((_word(d, 164) | _word(d, 196)) != 0) {",
+     "judges/SafeShapes.sol"),
     ("multisend-legs-summed", "BudgetProof.check_safe_multiSend_twoLegs", "_judgeBatch",
      "moved += legMoved;", "moved = legMoved;"),
     ("call-value-counted", "BudgetProof.check_faithful_batch", "_judge",

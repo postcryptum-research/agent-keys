@@ -47,6 +47,12 @@ env:
   # hours would not hold. Each is a regular expression of names.
   FACE_HALMOS_ONLY_PROOFS: check_reclaim_carriedTotals|check_reclaim_earlierInstallation|check_scale_eighteenDecimals|check_scale_noDecimals
   FACE_HALMOS_ONLY_BREAKS: face-refund-short|native-total-not-refunded|earlier-period-refunded
+  # The proofs of a Safe transaction's execution
+  # (contracts/test/SafeFaithfulProof.t.sol, issue #663) run the Safe's own
+  # code behind its proxy, a path several times the native face's, and
+  # Kontrol has not been tried on them: Halmos alone holds them and their
+  # break, until a run by hand says what Kontrol takes (docs/FUZZING.md).
+  SAFE_HALMOS_ONLY_BREAKS: safe-tx-gas-not-held
   # contracts/test/NativeFaceLemmas.k has two modules. FACE-BUFFER is a
   # theorem KEVM lacks, and every proof of the native face is built with it.
   # FACE-OFFSETS adds an assumption about storage locations: only the proofs
@@ -236,7 +242,7 @@ jobs:
           persist-credentials: false
       - id: list
         # a break whose proof Kontrol does not finish is Halmos's alone
-        run: echo "list=$(python3 scripts/kontrol-break.py --list | grep -vxE "$FACE_HALMOS_ONLY_BREAKS" | jq -R . | jq -sc .)" >> "$GITHUB_OUTPUT"
+        run: echo "list=$(python3 scripts/kontrol-break.py --list | grep -vxE "$FACE_HALMOS_ONLY_BREAKS|$SAFE_HALMOS_ONLY_BREAKS" | jq -R . | jq -sc .)" >> "$GITHUB_OUTPUT"
 
   # Each rule broken alone, in a copy of the policy: its proof must fail with
   # a counterexample. A proof that passed with its rule broken would not be
@@ -275,6 +281,8 @@ jobs:
           cp -R contracts/src contracts/lib contracts/foundry.toml "$dir/"
           proof="$(python3 scripts/kontrol-break.py "$BREAK" "$dir/src/AgentPolicy.sol")"
           [[ "$proof" =~ ^[A-Za-z]+Proof\.check_[A-Za-z0-9_]+$ ]] || { echo "not a proof name: $proof"; exit 1; }
+          [[ "$proof" != SafeFaithfulProof.* ]] \
+            || { echo "$BREAK breaks $proof, which Halmos alone proves: name it in SAFE_HALMOS_ONLY_BREAKS"; exit 1; }
           if [[ "$proof" == NativeFaceProof.* ]]; then
             # the native face's harness alone, built as its proofs' jobs build it
             [[ ! "${proof#NativeFaceProof.}" =~ ^($FACE_HALMOS_ONLY_PROOFS)$ ]] \
