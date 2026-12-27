@@ -2267,6 +2267,37 @@ is that permission's, and another permission of the account is not looked
 for. The file's `registrations` are not looked at. An agent's id is taken up
 to 2^64. Nothing is fetched from a URI.
 
+### The exit code of a command line the CLI does not take (#698)
+
+Four commands exit with 2 to say that their check was made and found
+something (`health`, `permission read`, `permission show --installed
+--check`, `permission spent --alert-at`), and a timer or a script reads
+that code as a finding
+([`AGENT_CONFIG.md`](AGENT_CONFIG.md#which-commands-read-what-and-what-they-change)).
+The parser's own code for a line it refuses is 2 as well, so the rule is in
+`main.rs`: a refused line exits with 1 and prints its reason on the standard
+error, and help and the version exit with 0.
+
+`tests/usage.rs` runs the binary: twelve command lines the parser refuses
+(a mistyped flag in each of the four commands, a missing value, a value of
+no kind, a flag twice, arguments that do not go together, a required one
+left out, a command that is none, none at all), each with code 1, an empty
+standard output and the parser's message; and seven forms of help and the
+version, each with code 0. Each rule was broken once, alone, on 2026-12-27
+(4 breaks, 4 caught):
+
+| Break | Caught by |
+|---|---|
+| a refused line exits with the parser's own code, 2 | `tests/usage.rs` |
+| help and the version exit with 1, as an error does | `tests/usage.rs` |
+| a refused line exits with 0 | `tests/usage.rs` |
+| the refusal is not printed | `tests/usage.rs` |
+
+**What it does not cover.** An error after the command line was taken (a
+node that does not answer, a file that is missing) exits with 1 as before,
+and each command's own tests hold that. A wrapper that maps exit codes of
+its own is outside it.
+
 ### Fuzzing
 
 Coverage-guided fuzzing with `cargo-fuzz` (libFuzzer, a nightly toolchain)

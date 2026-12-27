@@ -21,6 +21,13 @@ next release is prepared, from
 
 ### Changed
 
+- `agent-signer`: a command line the CLI does not take (a mistyped flag, a
+  missing value, arguments that do not go together) exits with 1 (#698).
+  In `0.1.0-pre.5` it exits with 2, which is also what `health`,
+  `permission show --installed --check` and `permission spent --alert-at`
+  give when their check was made and found something: a timer with a
+  mistyped flag reported a finding where no check was made. Help and
+  `--version` exit with 0 as before.
 - `agent-signer`: `x402 fetch` and `pay_x402` answer x402's
   `payment-identifier` (#667). Where a seller announces it, the payment
   carries an id of the client's (`pay_` and 32 hexadecimal characters, a
