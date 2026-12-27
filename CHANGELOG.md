@@ -39,6 +39,15 @@ next release is prepared, from
   where it cannot be. `pay_x402`'s result gains `signedOffer` and
   `receipt`. In `0.1.0-pre.5` neither artifact is read and nothing of a
   payment is kept.
+- `agent-signer`: a seller's words in the reason an x402 option is passed
+  over are printed in quotes, with line breaks and escape sequences
+  escaped (#668): `transfer method "permit2"`. In `0.1.0-pre.5` an
+  option's `assetTransferMethod` is printed as the seller wrote it, so a
+  seller could write a line of its own into the output of `x402 fetch` or
+  into `pay_x402`'s refusal. New beside it: `x402 quote <url>` asks what a
+  URL costs and whether the mandate could pay each option, with nothing
+  registered or signed, and `permission rotate` takes `--add-payee` several
+  times and `--add-payees <file>`, several sellers in one rotation.
 - `agent-signer`, `agent-keys` (the crates on crates.io): the test build
   installs from the registry (#645). In `0.1.0-pre.5`,
   `cargo install agent-signer --features insecure-software-keys` stops with

@@ -401,7 +401,8 @@ refuses a GET. The same test holds the seller the owner has not approved (#514):
 naming the seller and the owner's command; `permission rotate --add-payee` refuses a token the mandate
 does not limit and an address listed already, prints the batch with `--dry-run` and writes nothing, and
 then rotates in place with the counts carried and writes the widened list; after it the same server is
-paid.
+paid. Asking a price without paying is the CLI's `x402 quote` (#668), which the server has no tool for:
+the list of its tools is part of its packaged manifests.
 
 `x402_passes_over_an_option_above_the_mandates_cap` holds the cap per operation (C2): of two options, the
 first in a token whose `maxPerOp` it exceeds, the second in another token, `x402 fetch` passes over the

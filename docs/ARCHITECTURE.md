@@ -110,6 +110,10 @@ much, not that the agent's machine is trusted.
    approves each by a reviewed rotation, `permission rotate --add-payee`,
    which `x402 fetch` and `pay_x402` name, with the seller's address, for
    an option they pass over `[V x402_pays_the_option_chosen_with_the_request_asked]`.
+   `x402 quote` reads a seller's price and that command without paying,
+   and one rotation takes several sellers, so the owner's step is one
+   approval for a list of them `[V
+   x402_quote_asks_a_price_and_pays_nothing_and_one_rotation_adds_several_sellers]`.
    The destination is chosen by the owner's key, never by the agent's
    machine; the cost is an owner's step before a new seller's first
    payment. The policy holds the grammar too: its install refuses a token

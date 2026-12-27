@@ -313,6 +313,15 @@ sol! {
             uint256 validBefore,
             bytes32 nonce
         );
+        event X402Reclaimed(address indexed account, bytes32 indexed id, bytes32 digest, uint256 value);
+    }
+
+    /// What an EIP-3009 token emits when it marks a nonce (USDC FiatToken
+    /// v2.2): used by a transfer, or cancelled by its authorizer. Both leave
+    /// `authorizationState` true.
+    interface Eip3009Events {
+        event AuthorizationUsed(address indexed authorizer, bytes32 indexed nonce);
+        event AuthorizationCanceled(address indexed authorizer, bytes32 indexed nonce);
     }
 
     #[sol(rpc)]

@@ -41,7 +41,7 @@ With a second permission of the same account whose mandate may pay x402
 `agent-signer permission add`), the agent gets `PAY_FOR_URL`: it fetches a
 URL and, on `402 Payment Required`, pays the price in USDC from the
 mandate's token budget — registered on-chain first, then signed in
-hardware ([`docs/ERC1271.md`](../../docs/ERC1271.md#x402--registered-authorizations-implemented-agentpolicy-v6)).
+hardware ([`docs/ERC1271.md`](../../docs/ERC1271.md#x402--registered-authorizations-implemented-since-agentpolicy-v6)).
 The two permissions keep separate mandates: the paying one can do nothing
 but register and reclaim x402 payments.
 
