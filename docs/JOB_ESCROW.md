@@ -10,14 +10,16 @@ work, who may judge it, how long a job may run and what it may all cost; the
 agent opens and pays for jobs inside that. The rules are held on chain by a
 decoder the mandate pins
 ([`CONTRACTS.md`](CONTRACTS.md#jobescrowdecoder)), and this page is about the
-command-line tool's side: the mandate, the four commands, and what each of
-them checks before it sends anything.
+two sides around it: what the owner approves on the phone, and the
+command-line tool's mandate, its four commands, and what each of them checks
+before it sends anything.
 
 **Where it stands.** In the tool and tested on a local chain, against a
 stand-in of the escrow and against the code of the one deployed on Arc
 testnet. The decoder is deployed nowhere yet, so no job has been paid for on a
-network, and the owner's phone does not know this venue: it refuses a mandate
-that names one.
+network. The phone's review reads such a mandate, but a phone signs only for a
+decoder whose address and code its build knows: until one is deployed and in a
+build, it refuses.
 
 ## The mandate
 
@@ -61,6 +63,34 @@ and 50 in a period of 30 days:
 
 Installing the mandate gives the escrow no allowance, unlike the other venues.
 A job paid from an allowance the owner left would be charged to nothing.
+
+## What the owner approves on the phone
+
+The phone reads the config the mandate pins, by the decoder's own rules, and
+shows it. For the mandate above, the rows of this venue are:
+
+| Row | What it says |
+|---|---|
+| **May hire** (bold, one for each provider) | the address, and that jobs can pay it up to the token's whole budget |
+| **Judges the work** (bold, one for each evaluator) | the address, and that on its word a job is paid or the money comes back |
+| What is asked | the agent writes what a job asks for, and nothing reads it |
+| A job ends | at most 7 days after it is opened |
+| A job is charged | its price, when it is paid into the escrow; not given back |
+| Earlier jobs | one opened before can be paid under this mandate until it ends |
+| Your allowance | none is needed, and none should be left to the escrow |
+| **Money in escrow** (bold) | the escrow holds it, and its administrator can replace its rules; a revoke or a pause stops the next job, not one already paid in |
+
+A bold row asks for the second confirmation. It refuses to sign:
+
+- a mandate without a limit for the token the escrow is paid in, or with a
+  payee list for it. The config does not name that token; the build knows it
+  with the decoder's code;
+- any allowance to the escrow in the operation that installs the mandate. In
+  any other operation the owner sends, such an allowance is signed with a
+  warning;
+- a mandate that lets the agent call the escrow or the decoder directly;
+- a config the decoder's `checkConfig` would refuse, or one in another
+  encoding than the usual one.
 
 ## A job, step by step
 
@@ -124,4 +154,6 @@ change the escrow's code, is in
 `jobs_paid_through_an_escrow_under_a_mandate`
 (`signer/crates/agent-signer/tests/anvil_cli.rs`) runs all of the above on a
 local chain; [`FUZZING.md`](FUZZING.md#jobs-paid-through-an-escrow-job) says what
-it holds and which rules were broken to see it fail.
+it holds and which rules were broken to see it fail. The phone's review has its
+own tests (`mobile/owner-core/tests/jobs.rs`), and its reader is held to the
+decoder on a local chain, on the same page.

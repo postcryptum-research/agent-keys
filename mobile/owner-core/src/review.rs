@@ -233,6 +233,11 @@ pub enum VenueKind {
     /// the account vouches for once, along a route the owner listed; and the
     /// agent's deposit into Gateway's wallet, where the owner allows it.
     GatewayIntent,
+    /// `JobEscrowDecoder`: work paid through a job escrow of ERC-8183, for
+    /// the providers and the evaluators the owner listed. The config names
+    /// no token: `paid_in` is the one in the decoder's own code (`token()`),
+    /// and the code hash of the venue holds it.
+    JobEscrow { paid_in: Address },
 }
 
 impl VenueKind {
@@ -245,6 +250,7 @@ impl VenueKind {
             VenueKind::CallRules => "calls",
             VenueKind::SeaportBid => "bids",
             VenueKind::GatewayIntent => "deposits",
+            VenueKind::JobEscrow { .. } => "jobs",
         }
     }
 
@@ -257,6 +263,7 @@ impl VenueKind {
             VenueKind::CallRules => "where it could make any call, past the rule for each argument",
             VenueKind::SeaportBid => "where it could fill, validate or cancel any order",
             VenueKind::GatewayIntent => "where it could name a delegate who spends this account's balance there outside the mandate, or move that balance",
+            VenueKind::JobEscrow { .. } => "where it could hire anyone, with anyone to judge the work",
         }
     }
 }
@@ -424,6 +431,8 @@ struct Builder<'a> {
     /// `(paymaster, the token it bills, that token's budget)`, the last two
     /// zero for a sponsor.
     paymasters: Vec<(Address, Address, U256)>,
+    /// The job escrows the mandates installed in this operation pay into.
+    job_escrows: Vec<Address>,
     /// Every ERC-20 `approve` of this operation: `(token, spender, amount)`.
     approvals: Vec<(Address, Address, U256)>,
 }
@@ -607,6 +616,7 @@ fn open_with(
         warnings: Vec::new(),
         sold: Vec::new(),
         paymasters: Vec::new(),
+        job_escrows: Vec::new(),
         approvals: Vec::new(),
     };
     let s = b.section("Operation");
@@ -687,7 +697,19 @@ fn open_with(
     // A paymaster takes tokens through its allowance too, past what the
     // mandate charges for the gas (#561): of the token it bills, one budget
     // at most, and none of any other. A sponsor bills no token and gets none.
+    //
+    // A job escrow is given none: a job is charged by the allowance the agent
+    // gives for it, and one paid from an allowance left there is charged to
+    // nothing.
     for (token, who, amount) in &b.approvals {
+        let escrow = b.facts.venues.values().find(|v| matches!(v.kind, VenueKind::JobEscrow { .. }) && v.spender == *who);
+        if let Some(v) = escrow.filter(|_| !amount.is_zero()) {
+            let what = format!("an allowance of {} to {}: while any of it is left, an agent could pay for jobs from it, and no budget would count them", b.name(*token), v.name);
+            if b.job_escrows.contains(who) {
+                return Review::refused(c, b.sections, format!("this operation installs a mandate for jobs, and gives {what}; refused"));
+            }
+            b.warnings.push(what);
+        }
         let bills = b.paymasters.iter().any(|p| p.0 == *who && p.1 == *token);
         let sells = b.sold.iter().any(|v| v.0 == *token && v.1 == *who);
         if let Some((_, billed, budget)) = b.paymasters.iter().find(|p| p.0 == *who && (p.1 == *token || !(bills || sells))) {
@@ -3074,6 +3096,50 @@ pub fn gateway_terms(config: &[u8]) -> Result<GatewayTerms, String> {
     Ok(GatewayTerms { max_life, deposits, routes })
 }
 
+/// The terms of a `JobEscrowDecoder` config: whom the agent may hire, who
+/// may judge the work, and how long a job may run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JobTerms {
+    pub max_life: u32,
+    pub providers: Vec<Address>,
+    pub evaluators: Vec<Address>,
+}
+
+/// The escrow opens a job only if it ends later than this many seconds from
+/// now: the decoder's `SHORTEST_LIFE`.
+const JOB_SHORTEST_LIFE: u32 = 300;
+/// The most addresses either list may hold: the decoder's `MAX_LISTED`.
+const JOB_MAX_LISTED: usize = 16;
+
+/// Reads a `JobEscrowDecoder` config, or says what is wrong with it, under
+/// the same rule as `cow_terms`: only bytes that are the one canonical
+/// encoding of what it returns, and only a config the decoder's own
+/// `checkConfig` allows as far as bytes can show (it also asks the escrow
+/// which token it is paid in, which the phone cannot see: the laptop asks
+/// the chain).
+pub fn job_terms(config: &[u8]) -> Result<JobTerms, String> {
+    type Config = (u32, Vec<Address>, Vec<Address>);
+    let (max_life, providers, evaluators) = Config::abi_decode_validate(config).map_err(|e| format!("does not decode: {e}"))?;
+    if (max_life, providers.clone(), evaluators.clone()).abi_encode() != config {
+        return Err("is not canonical".into());
+    }
+    if max_life <= JOB_SHORTEST_LIFE {
+        return Err("gives a job no more than five minutes, and the escrow opens none that short".into());
+    }
+    for (list, what) in [(&providers, "provider"), (&evaluators, "evaluator")] {
+        if list.is_empty() || list.len() > JOB_MAX_LISTED {
+            return Err(format!("lists no {what} or more than sixteen"));
+        }
+        if list.iter().any(|a| a.is_zero()) {
+            return Err(format!("lists the zero address as {what}"));
+        }
+        if list.iter().enumerate().any(|(i, a)| list[..i].contains(a)) {
+            return Err(format!("lists one {what} twice"));
+        }
+    }
+    Ok(JobTerms { max_life, providers, evaluators })
+}
+
 /// The terms of a `SwapRouter02Decoder` config: the pairs alone. A swap is
 /// made at once, so there is no lifetime to bound.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -3422,6 +3488,50 @@ fn gateway_rows(
     Ok(())
 }
 
+/// A venue of work paid through a job escrow: each address that may be hired
+/// and each that may judge the work, in bold, since together they decide
+/// where the money goes; how long a job may run; what is charged and what a
+/// revocation does not reach. The token is the decoder's own, and the
+/// mandate must limit it, without a payee list.
+fn job_rows(
+    b: &mut Builder<'_>,
+    s: usize,
+    venue: &Venue,
+    decoder: &Address,
+    (paid_in, terms): (Address, &JobTerms),
+    capped: &[(Address, U256)],
+    listed: &[Address],
+) -> Result<(), String> {
+    b.not_withdrawn("venue decoder", *decoder)?;
+    let Some((_, budget)) = capped.iter().find(|c| c.0 == paid_in) else {
+        return Err(format!("{} is paid in a token this mandate does not limit; refused", venue.name));
+    };
+    if listed.contains(&paid_in) {
+        return Err(format!("{} is paid in a token whose payees this mandate lists; a job pays the provider it names; refused", venue.name));
+    }
+    b.job_escrows.push(venue.spender);
+    b.row(s, "Jobs at", format!("{} (decoder {} verified in this build)", venue.name, decoder.to_checksum(None)));
+    let most = b.token_amount(paid_in, *budget);
+    for provider in &terms.providers {
+        b.bold(s, "May hire", format!("{}: jobs can pay it up to the whole budget, {most}", b.name(*provider)));
+    }
+    for evaluator in &terms.evaluators {
+        b.bold(s, "Judges the work", format!("{}: on its word a job is paid, or the money comes back", b.name(*evaluator)));
+    }
+    b.row(s, "What is asked", "the agent writes what a job asks for, and nothing here reads it: a provider above can be paid for a job that asks for nothing");
+    b.row(s, "A job ends", format!("at most {} after it is opened; the money of a job nobody judged comes back after its end, when anyone asks the escrow for it", span_text(u64::from(terms.max_life))));
+    b.row(s, "A job is charged", format!("its price in {}, when the agent pays it into the escrow; the charge is not given back, also when the money comes back, it returns when budgets renew", b.name(paid_in)));
+    b.row(s, "Earlier jobs", "a job opened before, by you or under another mandate, can be paid under this one until it ends, whoever it names");
+    b.row(s, "Your allowance", format!("none is needed: leave none to {}, a job paid from it would count to no budget", b.name(venue.spender)));
+    b.bold(
+        s,
+        "Money in escrow",
+        format!("is held by {}, whose administrator can replace its rules. Revoking or pausing this mandate stops the next job, not one already paid in", b.name(venue.place)),
+    );
+    b.warnings.push(format!("a job paid into {} goes on even if this mandate is revoked or paused", venue.name));
+    Ok(())
+}
+
 /// The venues of a trading mandate (issue #80), in the order of what can
 /// hurt most. A venue is shown only when the build knows its decoder by
 /// address and code, the laptop sent the config the mandate's hash names,
@@ -3485,6 +3595,12 @@ fn venue_rows(
                     .map(|(token, budget)| (*token, per_op.iter().find(|p| p.0 == *token).map_or(U256::ZERO, |p| p.1), *budget))
                     .collect();
                 gateway_rows(b, s, &venue, decoder, &terms, &limits, listed)?;
+                continue;
+            }
+            // work paid for, in rows of its own
+            VenueKind::JobEscrow { paid_in } => {
+                let terms = job_terms(config).map_err(refused)?;
+                job_rows(b, s, &venue, decoder, (paid_in, &terms), capped, listed)?;
                 continue;
             }
         };

@@ -604,6 +604,7 @@ fn place_name(kind: VenueKind, venue: &str) -> String {
         // a venue of rules is named after the one contract it is, and so is Seaport
         VenueKind::CallRules | VenueKind::SeaportBid => venue.to_string(),
         VenueKind::GatewayIntent => format!("{venue} wallet"),
+        VenueKind::JobEscrow { .. } => format!("{venue} contract"),
     }
 }
 
@@ -618,6 +619,7 @@ fn decoder_name(kind: VenueKind, venue: &str) -> String {
         VenueKind::CallRules => format!("{venue} rules decoder"),
         VenueKind::SeaportBid => format!("{venue} bid decoder"),
         VenueKind::GatewayIntent => format!("{venue} intent decoder"),
+        VenueKind::JobEscrow { .. } => format!("{venue} decoder"),
     }
 }
 
