@@ -180,7 +180,9 @@ Sepolia since 2026-11-20): a list, and the token may go to the listed
 addresses only, or `"none"`, and the agent names no recipient of it at all.
 A new mandate cannot leave the recipient to the agent (`"anyone"`, refused
 since #514); a new x402 seller is the owner's to add, with `permission
-rotate --add-payee`, which the agent's refusal names. What a list does not
+rotate --add-payee`, which the agent's refusal names, as does `x402
+quote`, which asks a price without paying; several sellers are added in
+one rotation. What a list does not
 bind (allowances that already exist, and other allowed contracts that hold
 an allowance from the account) is in
 [`AGENT_CONFIG.md`](AGENT_CONFIG.md#who-a-token-may-be-paid-to).

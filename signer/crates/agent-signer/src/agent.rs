@@ -1511,6 +1511,59 @@ pub fn with_payee(text: &[u8], token: Address, payee: Address) -> Result<Vec<u8>
     Ok(out)
 }
 
+/// One entry of `permission rotate --add-payees <file>` (#668). A `name` is
+/// the file's word for the payee: it is shown to the owner as such and
+/// checked against nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewPayee {
+    pub token: Address,
+    pub payee: Address,
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+/// The entries of an `--add-payees` file: a JSON list of
+/// `{"token": …, "payee": …, "name": …}`, the name optional. Anything else
+/// is refused whole: a file half read would add half of what its owner
+/// reviewed. An entry names its fields: a bare list of values, which the
+/// derived reader would take by position, is refused, since nothing in it
+/// says which address is the token.
+pub fn new_payees(text: &[u8]) -> Result<Vec<NewPayee>> {
+    const FORM: &str = "not a JSON list of {\"token\": \"0x…\", \"payee\": \"0x…\", \"name\": \"…\"} (the name may be left out)";
+    let entries: Vec<serde_json::Value> = serde_json::from_slice(text).context(FORM)?;
+    if entries.is_empty() {
+        anyhow::bail!("the list is empty: it names no payee to add");
+    }
+    entries
+        .into_iter()
+        .enumerate()
+        .map(|(i, entry)| {
+            if !entry.is_object() {
+                anyhow::bail!("entry {i} is {entry}: {FORM}");
+            }
+            serde_json::from_value(entry).with_context(|| format!("entry {i}: {FORM}"))
+        })
+        .collect()
+}
+
+/// `permission rotate` with several payees (#668): `--add-payee` given more
+/// than once, the entries of `--add-payees`, or both. Each is added as one
+/// is (`with_payee`), with the same refusals, in the order given, so that
+/// the whole list is one rotation and one approval of the owner's. A token
+/// and address named twice among them is refused: one of the two lines is
+/// a mistake, and which one is the owner's to say.
+pub fn with_payees(text: &[u8], add: &[(Address, Address)]) -> Result<Vec<u8>> {
+    let mut out = text.to_vec();
+    for (i, (token, payee)) in add.iter().enumerate() {
+        if add.iter().take(i).any(|earlier| earlier == &(*token, *payee)) {
+            anyhow::bail!("--add-payee: {payee} is named twice for {token}; nothing was rotated");
+        }
+        out = with_payee(&out, *token, *payee)?;
+    }
+    Ok(out)
+}
+
 pub fn parse_hex_u32(s: &str) -> Result<u32> {
     u32::from_str_radix(s.trim_start_matches("0x"), 16).with_context(|| format!("bad u32 hex: {s}"))
 }
@@ -1797,6 +1850,90 @@ mod payee_tests {
             allow.push(serde_json::json!({"target": token, "selector": selector}));
         }
         serde_json::from_value(v).unwrap()
+    }
+
+    /// #668: several payees in one rotation. Each is added as one is, in the order given, and
+    /// one refusal refuses the whole list.
+    #[test]
+    fn several_payees_are_added_as_one_is_and_one_refusal_refuses_all() {
+        use alloy::primitives::address;
+        let text = include_str!("../../../agent.x402.base-sepolia.json").as_bytes();
+        let cfg = AgentConfig::parse(text).unwrap();
+        let token = cfg.policy.tokens[0].token;
+        let listed = address!("0xDf52800CfeBc64951816F958c4E12fD68E4dCC22");
+        let other_token = address!("0x00000000000000000000000000000000000000a2");
+        let (a, b, c) = (address!("0x00000000000000000000000000000000000000a1"), address!("0x00000000000000000000000000000000000000b2"), address!("0x00000000000000000000000000000000000000c3"));
+        let list_of = |text: &[u8]| AgentConfig::parse(text).unwrap().payees().unwrap();
+        assert_eq!(list_of(text), [(token, vec![listed])]);
+
+        let out = with_payees(text, &[(token, a), (token, b), (token, c)]).unwrap();
+        assert_eq!(list_of(&out), [(token, vec![listed, a, b, c])], "what the file had, then the three in the order given");
+        // the same text as three rotations of one payee would write
+        let one_by_one = with_payee(&with_payee(&with_payee(text, token, a).unwrap(), token, b).unwrap(), token, c).unwrap();
+        assert_eq!(out, one_by_one);
+        // nothing else of the config moved
+        let (mut before, mut after): (serde_json::Value, serde_json::Value) = (serde_json::from_slice(text).unwrap(), serde_json::from_slice(&out).unwrap());
+        for v in [&mut before, &mut after] {
+            v["policy"]["tokens"][0]["payees"] = serde_json::Value::Null;
+        }
+        assert_eq!(before, after);
+        // none to add: the text as it was
+        assert_eq!(with_payees(text, &[]).unwrap(), text);
+
+        // each refusal of one payee refuses the list, wherever in it the entry stands
+        for (add, why) in [
+            (vec![(token, a), (token, b), (token, a)], "is named twice for"),
+            (vec![(token, a), (token, a)], "is named twice for"),
+            (vec![(token, a), (token, listed)], "is on the payee list of"),
+            (vec![(token, Address::ZERO), (token, a)], "the zero address is no payee"),
+            (vec![(token, a), (other_token, b)], "the mandate does not limit"),
+        ] {
+            let refused = with_payees(text, &add).unwrap_err().to_string();
+            assert!(refused.contains(why), "{add:?}: {refused}");
+        }
+        // the same address for two tokens is two entries, not one named twice: refused here only
+        // because the mandate does not limit the second token
+        let two_tokens = with_payees(text, &[(token, a), (other_token, a)]).unwrap_err().to_string();
+        assert!(two_tokens.contains("the mandate does not limit") && !two_tokens.contains("twice"), "{two_tokens}");
+
+        // a token paid to nobody takes none, and an open one is closed to the first and takes the rest
+        let mut v: serde_json::Value = serde_json::from_slice(text).unwrap();
+        v["policy"]["tokens"][0]["payees"] = serde_json::json!("none");
+        let nobody = with_payees(v.to_string().as_bytes(), &[(token, a), (token, b)]).unwrap_err().to_string();
+        assert!(nobody.contains("is paid to nobody"), "{nobody}");
+        v["policy"]["tokens"][0]["payees"] = serde_json::json!("anyone");
+        let closed = with_payees(v.to_string().as_bytes(), &[(token, a), (token, b)]).unwrap();
+        assert_eq!(list_of(&closed), [(token, vec![a, b])]);
+    }
+
+    /// #668: the file of `--add-payees` is a list of a token, a payee and a name that may be
+    /// left out, and anything else is refused whole.
+    #[test]
+    fn a_payees_file_is_a_list_of_a_token_a_payee_and_a_name_that_may_be_left_out() {
+        use alloy::primitives::address;
+        let (token, payee) = (address!("0x036CbD53842c5426634e7929541eC2318f3dCF7e"), address!("0x00000000000000000000000000000000000000a1"));
+        let read = new_payees(format!(r#"[{{"token": "{token}", "payee": "{payee}", "name": "a seller"}}, {{"payee": "{payee}", "token": "{token}"}}]"#).as_bytes()).unwrap();
+        assert_eq!(read, [NewPayee { token, payee, name: Some("a seller".into()) }, NewPayee { token, payee, name: None }]);
+        for (text, why) in [
+            (format!(r#"{{"token": "{token}", "payee": "{payee}"}}"#), "not a JSON list"),
+            (r#"[]"#.to_string(), "the list is empty"),
+            (format!(r#"[{{"token": "{token}"}}]"#), "not a JSON list"),
+            (format!(r#"[{{"token": "{token}", "payee": "{payee}", "maxPerOp": "1"}}]"#), "not a JSON list"),
+            (format!(r#"[{{"token": "{token}", "payee": "0x1234"}}]"#), "not a JSON list"),
+            (format!(r#"[{{"token": "{token}", "payee": "{payee}", "name": 7}}]"#), "not a JSON list"),
+            (format!(r#"[["{token}", "{payee}"]]"#), "not a JSON list"),
+            ("not json".to_string(), "not a JSON list"),
+            (String::new(), "not a JSON list"),
+        ] {
+            let refused = format!("{:#}", new_payees(text.as_bytes()).unwrap_err());
+            assert!(refused.contains(why), "{text}: {refused}");
+        }
+        // the entry at fault is counted, from 0
+        let second = format!("{:#}", new_payees(format!(r#"[{{"token": "{token}", "payee": "{payee}"}}, ["{token}", "{payee}"]]"#).as_bytes()).unwrap_err());
+        assert!(second.starts_with("entry 1 is ["), "{second}");
+        // an unknown field is named, so that a misspelt one is found
+        let unknown = format!("{:#}", new_payees(format!(r#"[{{"token": "{token}", "payee": "{payee}", "nmae": "x"}}]"#).as_bytes()).unwrap_err());
+        assert!(unknown.contains("nmae"), "{unknown}");
     }
 
     #[test]

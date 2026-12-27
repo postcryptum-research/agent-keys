@@ -521,6 +521,38 @@ enum X402Cmd {
         #[arg(long)]
         record: Option<PathBuf>,
     },
+    /// Ask what a URL costs, without paying (#668): the first request only.
+    /// Prints each payment option the server lists and whether this mandate
+    /// could pay it: the token, the payee and the amount, or the reason it
+    /// could not, with the owner's command for a seller off the payee list.
+    /// Judged as `x402 fetch` judges before it registers anything; the
+    /// budget is not looked at. Nothing is registered, signed or paid.
+    Quote {
+        #[command(flatten)]
+        agent: AgentArgs,
+        url: String,
+        /// The request's method, as `x402 fetch` takes it.
+        #[arg(long)]
+        method: Option<String>,
+        /// The request's body, JSON, as `x402 fetch` takes it.
+        #[arg(long, conflicts_with = "data_file")]
+        data: Option<String>,
+        /// The body from a file, as --data.
+        #[arg(long)]
+        data_file: Option<PathBuf>,
+        /// Judge the options as `x402 fetch --max-amount` would: a dearer
+        /// one is not payable.
+        #[arg(long)]
+        max_amount: Option<String>,
+        /// Seconds the request may take, its body included.
+        #[arg(long, default_value_t = 120, value_parser = clap::value_parser!(u64).range(1..))]
+        timeout: u64,
+        /// One JSON object: the answer's status, each option as the server
+        /// listed it, whether it is payable and why not, and the option
+        /// `x402 fetch` would pay.
+        #[arg(long)]
+        json: bool,
+    },
     /// Return to the budget the authorizations that expired unused.
     Reclaim {
         #[command(flatten)]
@@ -749,10 +781,19 @@ enum PermissionCmd {
         /// token's list and this address is rotated to, and written over the
         /// config once the rotation is included (not with `--dry-run`). The
         /// owner's step for an x402 seller the agent may not pay yet, which
-        /// `x402 fetch` and `pay_x402` name. Refused for a token the mandate
-        /// does not limit and for one paid to nobody (`"none"`).
+        /// `x402 fetch`, `x402 quote` and `pay_x402` name. Refused for a
+        /// token the mandate does not limit and for one paid to nobody
+        /// (`"none"`). Given several times, all are added in the one
+        /// rotation (#668).
         #[arg(long, num_args = 2, value_names = ["TOKEN", "ADDRESS"])]
-        add_payee: Option<Vec<Address>>,
+        add_payee: Vec<Address>,
+        /// Add the payees of a file in the one rotation (#668): a JSON list
+        /// of `{"token": "0x…", "payee": "0x…", "name": "…"}`. A name is
+        /// the file's word: it is printed beside the address and checked
+        /// against nothing. Each entry is refused as `--add-payee` refuses
+        /// one, and a token and address named twice is refused.
+        #[arg(long, value_name = "FILE")]
+        add_payees: Option<PathBuf>,
         /// Look for the old permission's install in the policy's logs from
         /// this block on, as `permission show --installed --from-block`
         /// does: the venues and the paymasters whose allowances are taken
@@ -2007,6 +2048,15 @@ fn main() -> Result<()> {
     }
 }
 
+/// `--max-amount` of `x402 fetch` and of `x402 quote`: an option that asks
+/// more is not paid, and is not quoted payable, with the same words.
+fn within_max(max: Option<U256>) -> impl Fn(Address, U256) -> Result<()> {
+    move |token, value| match max {
+        Some(max) if value > max => bail!("the server asks {value} base units of {token}, more than --max-amount {max}"),
+        _ => Ok(()),
+    }
+}
+
 async fn run() -> Result<()> {
     match Cli::parse().cmd {
         Cmd::Vector { message, backend, parent, label, slot } => {
@@ -2359,20 +2409,36 @@ async fn run() -> Result<()> {
                 let done = if lift { "pause lifted" } else { "paused" };
                 println!("{module} in {perm}: {done}: tx {} (block {}, {} gas)", inc.tx, inc.block, inc.gas_used);
             }
-            PermissionCmd::Rotate { agent, old_id, old_config, no_carry, add_payee, from_block, leave_unread_allowances, sponsored, dry_run } => {
+            PermissionCmd::Rotate { agent, old_id, old_config, no_carry, add_payee, add_payees, from_block, leave_unread_allowances, sponsored, dry_run } => {
                 let unread = chain::Unread { from_block, leave: leave_unread_allowances };
                 let old = old_config.as_deref().map(AgentConfig::load).transpose()?.map(|c| c.0);
-                // `--add-payee`: the widened config is what is rotated to, and written once that is on chain
-                let widened = match add_payee.as_deref() {
-                    Some([token, payee]) => {
-                        let text = std::fs::read(&agent.agent).with_context(|| format!("reading {}", agent.agent.display()))?;
-                        Some((agent::with_payee(&text, *token, *payee)?, *token, *payee))
+                // `--add-payee` and `--add-payees`: the widened config is what is rotated to, and written once that is on chain
+                let mut adding = add_payee
+                    .chunks(2)
+                    .map(|pair| match pair {
+                        [token, payee] => Ok(agent::NewPayee { token: *token, payee: *payee, name: None }),
+                        _ => bail!("--add-payee takes a token and an address"),
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                if let Some(file) = &add_payees {
+                    let text = std::fs::read(file).with_context(|| format!("reading {}", file.display()))?;
+                    adding.extend(agent::new_payees(&text).with_context(|| format!("--add-payees {}", file.display()))?);
+                }
+                let widened = if adding.is_empty() {
+                    None
+                } else {
+                    let text = std::fs::read(&agent.agent).with_context(|| format!("reading {}", agent.agent.display()))?;
+                    let pairs: Vec<(Address, Address)> = adding.iter().map(|e| (e.token, e.payee)).collect();
+                    let text = agent::with_payees(&text, &pairs)?;
+                    // what the rotation adds, before anything is signed; a name is the file's word, in quotes
+                    for e in &adding {
+                        let named = e.name.as_ref().map_or(String::new(), |name| format!(" (named {name:?} in the file: its word, not checked)"));
+                        eprintln!("adds:           payee {} -> {}{named}", e.token, e.payee);
                     }
-                    Some(_) => bail!("--add-payee takes a token and an address"),
-                    None => None,
+                    Some(text)
                 };
                 let s = match &widened {
-                    Some((text, ..)) => session_with(&agent, AgentConfig::parse(text)?).await?,
+                    Some(text) => session_with(&agent, AgentConfig::parse(text)?).await?,
                     None => session(&agent).await?,
                 };
                 // An unpinned config derives the account from its mandate, which
@@ -2391,14 +2457,14 @@ async fn run() -> Result<()> {
                     "rotated {old_id} -> {}: tx {} (block {}, {} gas)",
                     s.cfg.permission_id, inc.tx, inc.block, inc.gas_used
                 );
-                if let Some((text, token, payee)) = widened {
+                if let Some(text) = widened {
                     std::fs::write(&agent.agent, text).with_context(|| {
-                        format!(
-                            "the rotation is on chain, and writing {} failed: add {payee} to the payee list of {token} there by hand",
-                            agent.agent.display()
-                        )
+                        let added: Vec<String> = adding.iter().map(|e| format!("{} to the payee list of {}", e.payee, e.token)).collect();
+                        format!("the rotation is on chain, and writing {} failed: add {} there by hand", agent.agent.display(), added.join(", "))
                     })?;
-                    println!("config:         {} written: {payee} added to the payee list of {token}", agent.agent.display());
+                    for e in &adding {
+                        println!("config:         {} written: {} added to the payee list of {}", agent.agent.display(), e.payee, e.token);
+                    }
                 }
             }
         },
@@ -2438,10 +2504,6 @@ async fn run() -> Result<()> {
                 let request = x402::Request::new(&url, method.as_deref(), data)?;
                 let s = session(&agent).await?;
                 let max = max_amount.map(|m| m.parse::<U256>()).transpose().context("--max-amount")?;
-                let within = |token: Address, value: U256| match max {
-                    Some(max) if value > max => bail!("the server asks {value} base units of {token}, more than --max-amount {max}"),
-                    _ => Ok(()),
-                };
                 // the person names the URL here: any address, the whole body, and the first request
                 // follows redirects. The paid one follows none: the payment goes where the price was asked
                 let timeout = std::time::Duration::from_secs(timeout);
@@ -2449,7 +2511,7 @@ async fn run() -> Result<()> {
                     .timeout(timeout)
                     .build()
                     .context("building the HTTP client")?;
-                let paid = s.x402_fetch(&http, &gateway::client(timeout)?, None, &request, option, within, sponsored, record.as_deref()).await?;
+                let paid = s.x402_fetch(&http, &gateway::client(timeout)?, None, &request, option, within_max(max), sponsored, record.as_deref()).await?;
                 eprintln!("status:         {}", paid.status);
                 if let Some(a) = &paid.authorization {
                     eprintln!("authorization:  nonce {} (valid before {})", a.nonce, a.valid_before);
@@ -2489,6 +2551,26 @@ async fn run() -> Result<()> {
                 println!("{}", paid.body);
                 if paid.failed() {
                     std::process::exit(1);
+                }
+            }
+            X402Cmd::Quote { agent, url, method, data, data_file, max_amount, timeout, json } => {
+                let data = match data_file {
+                    Some(file) => Some(std::fs::read_to_string(&file).with_context(|| format!("--data-file {}", file.display()))?),
+                    None => data,
+                };
+                let request = x402::Request::new(&url, method.as_deref(), data)?;
+                let s = session(&agent).await?;
+                let max = max_amount.map(|m| m.parse::<U256>()).transpose().context("--max-amount")?;
+                // the client of `x402 fetch`'s first request: it follows redirects, so the quote is of the URL a payment would go to
+                let http = alloy::transports::http::reqwest::Client::builder()
+                    .timeout(std::time::Duration::from_secs(timeout))
+                    .build()
+                    .context("building the HTTP client")?;
+                let quote = s.x402_quote(&http, &request, within_max(max)).await?;
+                if json {
+                    println!("{}", quote.json());
+                } else {
+                    quote.lines().iter().for_each(|line| println!("{line}"));
                 }
             }
             X402Cmd::Reclaim { agent, from_block, sponsored } => {
