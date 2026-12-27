@@ -852,6 +852,53 @@ pub struct AgentConfig {
 
 /// The largest `bundlerFeeFloorWei` the CLI takes: 1000 gwei, far above any
 /// floor seen, so that a figure written in the wrong unit is refused.
+/// Where the config holds a list, `[]` standing for an entry of one. A list
+/// anywhere else stands where the config has an object, and serde's derived
+/// reader takes a list for an object, its values by position: a token's cap
+/// and its budget in whichever order they came, with no name beside either,
+/// and `deny_unknown_fields` sees no field in it (#682). A list field added to
+/// the config is added here, or every config that uses it is refused.
+const LISTS: [&str; 14] = [
+    "policy.allow",
+    "policy.tokens",
+    "policy.tokens[].payees",
+    "policy.tokenIds",
+    "policy.tokenIds[].payees",
+    "policy.venues",
+    "policy.venues[].pairs",
+    "policy.venues[].functions",
+    "policy.venues[].functions[].words",
+    "policy.venues[].routes",
+    "policy.paymasters",
+    "owner.tpm.pcrs",
+    "agent.tpm.pcrs",
+    "recovery.tpm.pcrs",
+];
+
+/// Refuses a list where the config has an object, by its place: `shown` as a
+/// reader counts it (`policy.tokens[0]`), `place` as [`LISTS`] writes it.
+fn objects_by_name(value: &serde_json::Value, shown: &str, place: &str) -> Result<()> {
+    match value {
+        serde_json::Value::Array(entries) => {
+            if !LISTS.contains(&place) {
+                let what = if shown.is_empty() { "the config" } else { shown };
+                anyhow::bail!("{what} is a list where the config has an object: each value is written with its name, never by position");
+            }
+            for (i, entry) in entries.iter().enumerate() {
+                objects_by_name(entry, &format!("{shown}[{i}]"), &format!("{place}[]"))?;
+            }
+        }
+        serde_json::Value::Object(fields) => {
+            let dot = if shown.is_empty() { "" } else { "." };
+            for (name, field) in fields {
+                objects_by_name(field, &format!("{shown}{dot}{name}"), &format!("{place}{dot}{name}"))?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 pub const MAX_BUNDLER_FEE_FLOOR_WEI: u64 = 1_000_000_000_000;
 
 /// The largest `bundlerPreVerificationFactor` the CLI takes. With it a
@@ -885,6 +932,9 @@ impl AgentConfig {
     /// checks it. The MCP server keeps the bytes it read at its start and
     /// parses them at each tool call, so the file is read once.
     pub fn parse(bytes: &[u8]) -> Result<Self> {
+        // a list where the config has an object is refused first, with its place (#682)
+        let raw: serde_json::Value = serde_json::from_slice(bytes).context("parsing agent config")?;
+        objects_by_name(&raw, "", "")?;
         let cfg: Self = serde_json::from_slice(bytes).context("parsing agent config")?;
         // The hybrid experiment is in no regular build, and a seed in the clear is for the
         // test builds alone: a build that takes neither says so at once, on every command
@@ -2328,5 +2378,179 @@ mod public_key_tests {
         let point = p256::ecdsa::SigningKey::from_bytes(&[8u8; 32].into()).unwrap().verifying_key().to_sec1_point(false);
         v["agentPublicKey"] = serde_json::json!({"x": format!("0x{}", hex::encode(point.x().unwrap())), "y": format!("0x{}", hex::encode(point.y().unwrap()))});
         AgentConfig::parse(v.to_string().as_bytes()).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod by_name_tests {
+    use super::*;
+    use serde_json::{json, Value};
+
+    const REFUSAL: &str = "is a list where the config has an object: each value is written with its name, never by position";
+
+    /// `v` with its `n`th object, counted from the whole config down, written
+    /// as the list of its values; and where that object was.
+    fn nth_object_as_a_list(v: &mut Value, at: String, n: &mut usize) -> Option<String> {
+        match v {
+            Value::Object(fields) => {
+                if *n == 0 {
+                    let list = Value::Array(fields.values().cloned().collect());
+                    *v = list;
+                    return Some(at);
+                }
+                *n -= 1;
+                fields.iter_mut().find_map(|(name, field)| nth_object_as_a_list(field, if at.is_empty() { name.clone() } else { format!("{at}.{name}") }, n))
+            }
+            Value::Array(entries) => entries.iter_mut().enumerate().find_map(|(i, entry)| nth_object_as_a_list(entry, format!("{at}[{i}]"), n)),
+            _ => None,
+        }
+    }
+
+    /// Each object of `whole` in turn written as a list: what `refuses` says of each, with its place.
+    fn each_object_as_a_list(whole: &Value, refuses: impl Fn(&Value) -> String) -> Vec<(String, String)> {
+        let mut said = Vec::new();
+        for n in 0.. {
+            let mut v = whole.clone();
+            let Some(place) = nth_object_as_a_list(&mut v, String::new(), &mut { n }) else { break };
+            said.push((if place.is_empty() { "the config".to_string() } else { place }, refuses(&v)));
+        }
+        said
+    }
+
+    /// #682: serde's derived reader takes a list for an object, its values
+    /// by position. Each object of each tracked config, written as the list
+    /// of its values, is refused with its place named, the whole config
+    /// among them, and before anything else of the file is looked at; the
+    /// files as they are pass the check.
+    #[test]
+    fn an_object_of_a_tracked_config_written_as_a_list_is_refused_with_its_place() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut files: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.file_name().unwrap().to_str().is_some_and(|n| n.starts_with("agent.") && n.ends_with(".json")))
+            .collect();
+        files.sort();
+        assert!(files.len() >= 6, "{files:?}");
+        let mut places = std::collections::BTreeSet::new();
+        for file in &files {
+            let text = std::fs::read_to_string(file).unwrap();
+            // as it is, a file loads; the quickstart's has a placeholder where its reader pastes
+            // the owner's key, and is refused for that and nothing before it
+            match AgentConfig::parse(text.as_bytes()) {
+                Ok(_) => assert!(!file.ends_with("agent.quickstart.base-sepolia.json")),
+                Err(e) => {
+                    assert!(file.ends_with("agent.quickstart.base-sepolia.json"), "{}: {e:#}", file.display());
+                    assert!(format!("{e:#}").starts_with("ownerPublicKey.x is not 32 bytes of hex"), "{e:#}");
+                }
+            }
+            let refuses = |v: &Value| format!("{:#}", AgentConfig::parse(v.to_string().as_bytes()).unwrap_err());
+            for (place, said) in each_object_as_a_list(&serde_json::from_str(&text).unwrap(), refuses) {
+                assert_eq!(said, format!("{place} {REFUSAL}"), "{}", file.display());
+                places.insert(place);
+            }
+        }
+        // the check was asked about the places a reader would look at first
+        for place in ["the config", "policy", "policy.allow[0]", "policy.tokens[0]", "owner", "agent", "ownerPublicKey"] {
+            assert!(places.contains(place), "{place} is in no tracked config: {places:?}");
+        }
+    }
+
+    /// The case that was found: a token's entry written as its three values.
+    /// serde's reader takes it either way round, the first number the cap
+    /// and the second the budget, which is what the check is there for.
+    #[test]
+    fn a_tokens_entry_by_position_is_refused_whichever_number_comes_first() {
+        let mut v: Value = serde_json::from_str(include_str!("../../../agent.x402.base-sepolia.json")).unwrap();
+        let token = v["policy"]["tokens"][0]["token"].clone();
+        for (first, second) in [("100000", "1000000"), ("1000000", "100000")] {
+            v["policy"]["tokens"][0] = json!([token, first, second]);
+            let by_position = serde_json::from_value::<AgentConfig>(v.clone()).unwrap();
+            assert_eq!((by_position.policy.tokens[0].max_per_op.as_str(), by_position.policy.tokens[0].budget.as_str()), (first, second));
+            let refused = format!("{:#}", AgentConfig::parse(v.to_string().as_bytes()).unwrap_err());
+            assert_eq!(refused, format!("policy.tokens[0] {REFUSAL}"));
+        }
+        // a list in a list is an entry by position too, wherever the outer list is
+        v["policy"]["tokens"][0] = json!({"token": token, "maxPerOp": "1", "budget": "2", "payees": [["0x00000000000000000000000000000000000000d1"]]});
+        let refused = format!("{:#}", AgentConfig::parse(v.to_string().as_bytes()).unwrap_err());
+        assert_eq!(refused, format!("policy.tokens[0].payees[0] {REFUSAL}"));
+        // and a text that is no JSON is refused as before, by the reader
+        assert!(format!("{:#}", AgentConfig::parse(b"[").unwrap_err()).starts_with("parsing agent config: "));
+    }
+
+    /// The deployments file needs no such check: one of its fields gathers
+    /// the names the struct does not know, and serde's reader of a struct
+    /// with such a field takes a map alone. Should that field go, this
+    /// fails, and the file needs the check the config has.
+    #[test]
+    fn a_deployments_file_written_as_a_list_is_refused_by_its_own_reader() {
+        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../contracts/deployments/84532.json");
+        let whole: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+        serde_json::from_value::<Deployments>(whole.clone()).unwrap();
+        let as_a_list = Value::Array(whole.as_object().unwrap().values().cloned().collect());
+        let refused = serde_json::from_value::<Deployments>(as_a_list).unwrap_err().to_string();
+        assert!(refused.contains("invalid type: sequence"), "{refused}");
+    }
+
+    /// The table against the config's own reader: a config with every kind
+    /// of entry the config has is taken by the reader and by the check, every
+    /// place of the table is a list in it, and each of its objects written
+    /// as a list is refused with its place. A list field added to the config
+    /// and not to the table is refused in the first config that uses it.
+    #[test]
+    fn the_table_of_lists_names_each_list_of_the_config_and_no_other_place() {
+        let a = |n: u8| format!("0x{}", hex::encode([n; 20]));
+        let sealed = |handle: &str| json!({"tpm": {"handle": handle, "pcrs": [0, 7]}});
+        let full = json!({
+            "deployments": "deployments.json",
+            "owner": sealed("0x81010011"),
+            "agent": sealed("0x81010012"),
+            "recovery": sealed("0x81010013"),
+            "permissionId": "0x00000001",
+            "ownerPublicKey": {"x": "0x01", "y": "0x02"},
+            "agentPublicKey": {"x": "0x03", "y": "0x04"},
+            "policy": {
+                "allow": [{"target": a(1), "selector": "0xa9059cbb"}],
+                "maxValuePerOp": "0",
+                "budget": "0",
+                "validUntil": 1,
+                "tokens": [{"token": a(2), "maxPerOp": "1", "budget": "2", "payees": [a(3)]}, {"token": a(12), "maxPerOp": "1", "budget": "2", "payees": "none"}],
+                "tokenIds": [{"token": a(4), "id": "1", "maxPerOp": "1", "budget": "2", "payees": [a(3)]}],
+                "venues": [{
+                    "kind": "rules",
+                    "decoder": a(5),
+                    "pairs": [{"sellToken": a(6), "buyToken": a(7), "minBuy": "1", "perSell": "1"}],
+                    "functions": [{"selector": "0x12345678", "words": ["account", {"is": "0x01"}, {"charged": a(2)}]}],
+                    "routes": [{"sourceToken": a(2), "destinationDomain": 6, "destinationContract": a(8), "destinationToken": a(9), "recipient": "account", "maxFee": "1"}],
+                }],
+                "nativeFace": {"token": a(10), "decimals": 18},
+                "paymasters": [{"paymaster": a(11)}],
+            },
+        });
+        serde_json::from_value::<AgentConfig>(full.clone()).unwrap();
+        objects_by_name(&full, "", "").unwrap();
+        // every list of it, by its place as the table writes one
+        fn lists(v: &Value, place: String, out: &mut std::collections::BTreeSet<String>) {
+            match v {
+                Value::Array(entries) => {
+                    out.insert(place.clone());
+                    entries.iter().for_each(|entry| lists(entry, format!("{place}[]"), out));
+                }
+                Value::Object(fields) => fields.iter().for_each(|(name, field)| lists(field, if place.is_empty() { name.clone() } else { format!("{place}.{name}") }, out)),
+                _ => {}
+            }
+        }
+        let mut found = std::collections::BTreeSet::new();
+        lists(&full, String::new(), &mut found);
+        assert_eq!(found, LISTS.iter().map(|place| place.to_string()).collect());
+        // each object of it as a list
+        let refused = each_object_as_a_list(&full, |v| format!("{:#}", objects_by_name(v, "", "").unwrap_err()));
+        assert!(refused.len() >= 20, "{refused:?}");
+        for (place, said) in &refused {
+            assert_eq!(said, &format!("{place} {REFUSAL}"));
+        }
+        for place in ["owner.tpm", "policy.tokenIds[0]", "policy.venues[0]", "policy.venues[0].pairs[0]", "policy.venues[0].functions[0]", "policy.venues[0].functions[0].words[1]", "policy.venues[0].routes[0]", "policy.nativeFace", "policy.paymasters[0]"] {
+            assert!(refused.iter().any(|(at, _)| at == place), "{place}: {refused:?}");
+        }
     }
 }

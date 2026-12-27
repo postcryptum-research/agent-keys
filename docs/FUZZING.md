@@ -1591,6 +1591,37 @@ an install, outside `mandate_terms`. Each rule was broken once, alone, on
 | the phone's review shows the install of a mandate with a period of one second | `a_period_of_one_second_is_refused_at_install` (`owner-core/tests/totals.rs`), with "budget period is one second: Sign"; and `the_phone_reads_a_mandate_as_the_policy_installs_it`, with "no mandate with a period of one second was installed and not shown" |
 | the command line builds a rotation to a period of one second | `trading_orders_under_a_mandate` (`anvil_cli.rs`): the rotation it expects to fail goes through |
 
+### A config value written by position (#682)
+
+The reader the config's structs are read by takes a JSON list for an
+object, its values by position: a token's entry written as its three values
+loaded as that token, the first number its cap and the second its budget,
+whichever way round they stood. The config is now looked at before that
+reader sees it, and a list anywhere but at one of the fourteen places where
+the config has a list is refused with its place, `policy.tokens[0]`
+(`objects_by_name` and its table `LISTS` in `agent-signer/src/agent.rs`).
+Three unit tests hold it: every object of every tracked config written as
+the list of its values, the token's entry in both orders, and the table
+against a config that has every kind of entry, which fails when a list
+field is added to the config and not to the table. A local-chain test
+(`a_config_entry_written_by_position_is_refused_where_the_file_is_read`)
+shows the refusal from two commands and from the MCP server's start,
+before anything is read from a chain. Each rule was broken once, alone, on
+2026-12-27 (UTC), and a test failed each time [V]:
+
+| The rule, broken | The test that failed |
+|---|---|
+| the check not made where the config is read | the tracked configs' and the token entry's unit tests, and the local-chain test |
+| the check made after the config's own reader | the same three |
+| the entries of a list not looked at | all three unit tests, and the local-chain test |
+| a list in a list taken for the list it is in | the same four, and `several_payees_are_added_as_one_is_and_one_refusal_refuses_all`: a config in order is refused |
+| the fields of an object not looked at | the same four |
+| the whole file as a list passed on to the reader | the tracked configs' and the table's unit tests, and the local-chain test |
+| the refusal names the table's place (`policy.tokens[]`), not the reader's | all three unit tests, and the local-chain test |
+| a list of the config missing from the table | the table's unit test |
+| a place in the table where the config has an object | the table's unit test |
+| a token's entry among the places that may be a list | all three unit tests, and the local-chain test |
+
 ### Fuzzing
 
 Coverage-guided fuzzing with `cargo-fuzz` (libFuzzer, a nightly toolchain)
