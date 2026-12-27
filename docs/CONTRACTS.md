@@ -41,11 +41,12 @@ but the decoders that read a chain's venues
 | `CowSwapDecoder` | CoW Protocol's orders under that interface | the policy; the owner's tools | `0x42F62bF7134F5eF6d46d4BC07d806E77D1Df641a` |
 | `VenuePairs` | the listed pairs and their lowest prices (library) | the 1inch and swap decoders | none: compiled into them |
 | `OneInchLimitOrderDecoder` | plain 1inch limit orders under that interface | the policy; the owner's tools | `0xAD754dA240f27dCe0cF79F6d323e56d5C29D08E6` |
-| `VenueCalls` | how a call is named between a decoder and the policy (library) | the policy; the swap decoder | none: compiled into them |
+| `VenueCalls` | how a call is named between a decoder and the policy (library) | the policy; the decoders that judge a call | none: compiled into them |
 | `SwapRouter02Decoder` | a swap at Uniswap's SwapRouter02, as a call the account makes | the policy; the owner's tools | `0xB29a80662d989c1C0E73dB824cD82d5890e795bC` |
 | `CallRulesDecoder` | calls at one contract, each argument word held to a rule | the policy; the owner's tools | one per contract it speaks for: `0x14b82e2cBF35926B6221d008e5A89DB1BD5D4887` for Aave V3's pool, `0xC5135aC6A911B692173F2626dD57ff1D80d16F62` for CCTP's messenger, `0x98E846cf22F0Cbe3485C633e44f0A04d67CC1438` for USYC's Teller (Arc testnet) |
 | `SeaportBidDecoder` | a bid for one NFT at Seaport 1.6 under that interface | the policy; the owner's tools | `0x713165a6157a4B2952A775A9D1C9948D9a703128` |
 | `GatewayIntentDecoder` | a transfer at Circle's Gateway (a burn intent), and a deposit into its wallet, under that interface | the policy; the owner's tools | `0x2404898Ca32b6c05EB3F0f33cA6a034F69661099` (Sepolia, Base Sepolia, Arc testnet and Arbitrum Sepolia) |
+| `JobEscrowDecoder` | a job paid through an ERC-8183 escrow, as calls the account makes as its client | the policy; the owner's tools | none: deployed nowhere yet |
 | `DemoCounter` | a demo target | anyone; the agent in demos | `0x29da894F3E456CAC92b3EC76710524E74411E99f` |
 
 The addresses are the file's current entries [V `contracts/deployments/84532.json`].
@@ -112,7 +113,8 @@ with x = 0 would be stored and read as none, so that it verifies nothing and
 a second install writes over it [V source,
 `test_install_refusesThePointWithXZero`]. The instance below has the rule;
 the one it replaced on 2026-12-24 was built before it and takes such a key
-([`DEPLOYMENTS.md`](DEPLOYMENTS.md#the-modules-that-hold-keys-as-they-were-before)).
+([`DEPLOYMENTS.md`](DEPLOYMENTS.md), "The modules that hold keys, as they
+were before").
 
 **Base Sepolia.** `0xcF7EC314c43E801c358e6e9F23Af183740aDF26e`
 (`p256Validator`); earlier, `p256ValidatorV1`, `p256ValidatorV2` and
@@ -2226,6 +2228,113 @@ a source token the wallet supports (`isTokenSupported`, which `judge` may
 not ask in validation).
 `judge` reads all sixteen routes in 27,916 gas, of the 150,000 the policy
 gives a decoder [V `test_theJudgmentAtTheLimits_isInsideTheGasBound`].
+
+## JobEscrowDecoder
+
+`contracts/src/venues/JobEscrowDecoder.sol`. `IVenueDecoder` for work paid
+through a job escrow of [ERC-8183](https://eips.ethereum.org/EIPS/eip-8183)
+(a draft standard) [V source]. A client opens a job for a provider and names an
+evaluator; the client's money waits in the escrow; the evaluator's word
+releases it to the provider or sends it back. The account is the client, and
+the decoder judges the calls it makes as one. **Deployed nowhere yet**, for
+test networks only, and not in the CLI or the phone.
+`script/Deploy.s.sol` deploys it on Arc testnet, for the escrow
+`0x0747EEf0706327138c69792bF28Cd525089e4583`, and records it as
+`jobEscrowDecoder`.
+
+**State.** None: no storage, no upgrade path, no `delegatecall`, no
+`selfdestruct`. Immutables: `venue` (the escrow, which is also `spender()`:
+it takes a job's budget itself) and `token`, what the escrow's
+`paymentToken()` answered when the decoder was created. The constructor
+refuses an escrow or a token without code (`NotAnEscrow`).
+
+**The config** is `abi.encode(Config{maxLife, providers, evaluators})`: the
+longest a job may run, in seconds, and up to sixteen addresses on each list.
+
+**The order** is the call itself. `judge` allows three, each with no native
+value, and answers each as a call (`VenueCalls`): the policy admits exactly
+those bytes at the escrow as the next leg [V source; one test for each rule in
+`contracts/test/JobEscrow.t.sol`]:
+
+| Call | Rule | Refused with |
+|---|---|---|
+| any | it is the ABI's one encoding of its arguments: no other offset, nothing after the end or in the padding | `NotTheCall`, or the decoding's revert |
+| `createJob(provider, evaluator, expiredAt, description, hook)` | the provider is on its list and not zero | `ProviderNotListed` |
+| | the evaluator is on its list and not zero, and is neither the account nor this job's provider | `EvaluatorNotListed`, `EvaluatorIsAParty` |
+| | no hook: a hook is code the mandate did not pin | `HookNamed` |
+| | the job ends at most `maxLife` after the operation: the answer's `notBefore` is `expiredAt` less `maxLife`, since validation may not read the clock | the EntryPoint, or `NeverEnds` for an end that is no time |
+| `fund(jobId, optParams)` | `optParams` is empty; the call names the escrow's token, which the mandate must limit and may not pay to a list | `NotTheCall`; the policy |
+| `claimRefund(jobId)` | none: it can only return a budget to the job's client | |
+| every other function | refused, `reject` and `setProvider` among them, which the escrow would take from a client | `FunctionRefused` |
+
+**What a job costs, and where it is charged.** The deployed `fund` names no
+amount: it takes the budget the provider set last, and the provider may
+change it until the job is funded. The decoder cannot read the job in
+validation (ERC-7562), so it answers a cost of zero, and the allowance is
+what is charged. The agent funds a job in one operation of four legs:
+
+```text
+token.approve(escrow, amount)     charged like a transfer: the cap per operation, the budget, the total
+policy.orderRegister(...)         the decoder judges the next leg
+escrow.fund(jobId, "")            takes the job's budget, at most the allowance
+token.approve(escrow, 0)          without it the policy refuses the operation
+```
+
+If the provider raised the budget after the agent read it, `fund` reverts,
+nothing is paid, and the charge stays, as for every operation that reverts.
+If it lowered it, less is taken, the rest of the allowance is withdrawn, and
+the charge is the amount approved
+(`test_job_aBudgetChangedAfterItWasRead`).
+
+**What the rules rest on in the escrow** [V the verified source of the
+implementation `0xA316fd02827242D537F84730F8a37D0BA5fd351a`, 21,560 bytes, code
+hash `0x7054f89cadf92af85003313db92e9b29ef670ee2c7a20b5295cdddf66ecaa4b3`, read
+on 2026-12-27; V the tests of `JobEscrowTradingTest`, run a second time on that
+code by `JobEscrowDeployedTest`]: only a job's client funds it; a provider named
+at creation and the evaluator cannot be changed; only the evaluator completes a
+job, once its work is submitted; its rejection, and anyone's `claimRefund` after the job's end,
+return the whole budget to the client.
+
+**What the owner accepts with this venue.**
+
+- **No standing allowance to the escrow.** The other venues take their tokens
+  through an allowance the owner leaves; this one must have none. A job funded
+  from an allowance the owner left is charged to nothing, and the allowance is
+  then its only bound (`test_job_aStandingAllowanceIsOutsideTheBudget`).
+- **The evaluators are the ones who pay.** A provider is paid on the
+  evaluator's word, whatever was delivered. The list of evaluators is the list
+  of whom the owner trusts to judge.
+- **A listed provider is as good as a listed payee.** What a job asks for is
+  the agent's own text, which no rule here reads, and a job that asks for
+  nothing is done at once. An agent that turned against its owner could pay any
+  provider on the list that way, up to the token's budget, and nobody else.
+- **A pause or a revoke stops the next job and not a funded one.** What is in
+  escrow stays there until the evaluator decides or the job ends; then anyone
+  can return it to the account
+  (`test_job_aRevokeDoesNotReachWhatIsInEscrow`).
+- **The lists hold when a job is opened.** At `fund` the job's provider and
+  evaluator are those it was opened with. A job the owner's key opened, or the
+  agent under an earlier mandate, is funded like any other until it ends, and is
+  charged like any other. An owner who rotates to narrower lists has the open
+  jobs of the wider ones to think of
+  (`test_job_theOwnersOwnJobIsFundedWhoeverItNames`,
+  `test_job_aJobOfAnEarlierMandateIsFundedUntilItEnds`).
+- **A refund returns the tokens and not the budget.** The charge is an
+  allowance's, and that is never given back
+  (`test_job_aRefundIsTokensAndNotBudget`).
+- **The escrow can change.** It is an upgradeable proxy, and its admin can
+  replace every rule above. What is in escrow at that moment is at stake, and
+  the budget has counted it.
+
+**Other functions.** `untouched` is always false: a call is made in its
+operation or not at all. `checkConfig(config)` returns true or reverts: one to
+sixteen addresses on each list, none zero and none twice in its list, a
+`maxLife` above the five minutes in which the escrow opens no job
+(`InvalidConfig`), and an escrow still paid in the decoder's token
+(`AnotherToken`).
+`judge` reads the longest lists, the names last on them, with four kilobytes of
+description in 20,560 gas, of the 150,000 the policy gives a decoder [V
+`test_decoder_theLongestListsFitTheGasBound`].
 
 ## DemoCounter
 

@@ -19,6 +19,7 @@ import {OneInchLimitOrderDecoder} from "../src/venues/OneInchLimitOrderDecoder.s
 import {SwapRouter02Decoder} from "../src/venues/SwapRouter02Decoder.sol";
 import {SeaportBidDecoder, ISeaport, IConduitController} from "../src/venues/SeaportBidDecoder.sol";
 import {GatewayIntentDecoder} from "../src/venues/GatewayIntentDecoder.sol";
+import {JobEscrowDecoder} from "../src/venues/JobEscrowDecoder.sol";
 import {WhitelistPaymaster} from "../src/WhitelistPaymaster.sol";
 import {DemoCounter} from "../src/demo/DemoCounter.sol";
 import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
@@ -129,6 +130,17 @@ contract Deploy is Script {
         return address(0);
     }
 
+    /// @dev The ERC-8183 job escrow of Arc testnet: the proxy Arc's tutorial
+    /// of the standard names (its verified implementation
+    /// 0xA316fd02827242D537F84730F8a37D0BA5fd351a, `paymentToken()` the
+    /// chain's USDC, read on 2026-12-27). The standard is a draft and has no
+    /// address of its own: another chain's escrow is read before it is named.
+    /// @return The escrow on this chain, or zero where this script names none.
+    function jobEscrow() public view returns (address) {
+        if (block.chainid == 5042002) return 0x0747EEf0706327138c69792bF28Cd525089e4583;
+        return address(0);
+    }
+
     /// @dev Whether nothing of value is on this chain: the test networks this
     /// project deploys to and the local one. There a recovery is rehearsed,
     /// and the validator with a delay is deployed taking a delay from ten
@@ -205,8 +217,8 @@ contract Deploy is Script {
         );
         // The decoder reads the settlement's domain separator and spender when
         // it is created, so on each chain it is that chain's venue and no other.
-        // The venues' decoders, CoW Swap's, 1inch's, the swap router's, Seaport's and Gateway's: zero where the venue is not on this chain
-        address[5] memory decoders;
+        // The venues' decoders, CoW Swap's, 1inch's, the swap router's, Seaport's, Gateway's and the job escrow's: zero where the venue is not on this chain
+        address[6] memory decoders;
         if (COW_SETTLEMENT.code.length > 0) {
             decoders[0] = _reuseOrDeploy(
                 recorded,
@@ -257,6 +269,16 @@ contract Deploy is Script {
                 abi.encodePacked(type(GatewayIntentDecoder).creationCode, abi.encode(gatewayWallet()))
             );
         }
+        // A job paid through an ERC-8183 escrow: the decoder reads the escrow's
+        // token when it is created, so on each chain it is that chain's.
+        if (jobEscrow().code.length > 0) {
+            decoders[5] = _reuseOrDeploy(
+                recorded,
+                "jobEscrowDecoder",
+                "JobEscrowDecoder",
+                abi.encodePacked(type(JobEscrowDecoder).creationCode, abi.encode(jobEscrow()))
+            );
+        }
         vm.stopBroadcast();
 
         string memory json = "deployment";
@@ -284,6 +306,7 @@ contract Deploy is Script {
         if (decoders[2] != address(0)) _supersede(json, recorded, "swapRouter02Decoder", decoders[2]);
         if (decoders[3] != address(0)) _supersede(json, recorded, "seaportBidDecoder", decoders[3]);
         if (decoders[4] != address(0)) _supersede(json, recorded, "gatewayIntentDecoder", decoders[4]);
+        if (decoders[5] != address(0)) _supersede(json, recorded, "jobEscrowDecoder", decoders[5]);
         vm.serializeUint(json, "chainId", block.chainid);
         vm.serializeString(json, "solc", SOLC);
         vm.serializeString(json, "evmVersion", EVM_VERSION);
@@ -318,6 +341,7 @@ contract Deploy is Script {
         if (decoders[2] != address(0)) vm.serializeAddress(json, "swapRouter02Decoder", decoders[2]);
         if (decoders[3] != address(0)) vm.serializeAddress(json, "seaportBidDecoder", decoders[3]);
         if (decoders[4] != address(0)) vm.serializeAddress(json, "gatewayIntentDecoder", decoders[4]);
+        if (decoders[5] != address(0)) vm.serializeAddress(json, "jobEscrowDecoder", decoders[5]);
         string memory out = vm.serializeAddress(json, "demoCounter", counter);
         vm.writeJson(out, path);
         console.log("wrote", path);

@@ -13,6 +13,7 @@ import {PolicyViews} from "../src/policy/PolicyViews.sol";
 import {SafeNonceAssert} from "../src/SafeNonceAssert.sol";
 import {TimelockedP256RecoveryValidator} from "../src/TimelockedP256RecoveryValidator.sol";
 import {GatewayIntentDecoder} from "../src/venues/GatewayIntentDecoder.sol";
+import {JobEscrowDecoder} from "../src/venues/JobEscrowDecoder.sol";
 
 /// @dev How the deploy script names a superseded instance when a redeploy
 /// replaces it (`REDEPLOY=true`, house rule 9): `<name>V<n>`, one above the
@@ -20,6 +21,8 @@ import {GatewayIntentDecoder} from "../src/venues/GatewayIntentDecoder.sol";
 /// found and moved.
 import {ConduitStandIn} from "./SeaportTrading.t.sol";
 import {GatewayWalletStandIn} from "./GatewayIntentDecoder.t.sol";
+import {JobEscrowStandIn} from "./JobEscrow.t.sol";
+import {MockToken} from "./AgentPermission.t.sol";
 
 /// @dev The script, one deployment at a time.
 contract DeployInSteps is Deploy {
@@ -198,6 +201,26 @@ contract DeployScriptTest is Test {
         GatewayIntentDecoder decoder = new GatewayIntentDecoder(script.gatewayWallet());
         assertEq(decoder.venue(), wallet);
         assertEq(decoder.domain(), 26);
+    }
+
+    /// The job escrow's decoder is deployed on Arc testnet only, for the
+    /// escrow read there: a run on any other chain records no `jobEscrowDecoder`.
+    function test_theJobEscrowIsNamedOnArcTestnetOnly() public {
+        uint256[9] memory others = [uint256(1), 8453, 42161, 56, 97, 84532, 11155111, 421614, 31337];
+        for (uint256 i; i < others.length; i++) {
+            vm.chainId(others[i]);
+            assertEq(script.jobEscrow(), address(0), vm.toString(others[i]));
+        }
+        vm.chainId(5042002);
+        address escrow = 0x0747EEf0706327138c69792bF28Cd525089e4583;
+        assertEq(script.jobEscrow(), escrow);
+        assertEq(escrow.code.length, 0, "where it has no code, the script deploys none");
+        // the stand-in's token is an immutable: its code carries it
+        MockToken paidIn = new MockToken();
+        vm.etch(escrow, address(new JobEscrowStandIn(paidIn)).code);
+        JobEscrowDecoder decoder = new JobEscrowDecoder(script.jobEscrow());
+        assertEq(decoder.venue(), escrow);
+        assertEq(decoder.token(), address(paidIn));
     }
 
     /// #588: the validator with a delay is deployed taking a delay from ten
