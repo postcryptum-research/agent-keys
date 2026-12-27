@@ -1259,7 +1259,7 @@ the deployed escrow's code).
 |---|---|
 | `test_reclaim_whatTheAccountReceived`, `..._nothingCameBack`, `..._theVenueRefuses` | what the account's balance grew by returns, at most what is recorded: more, less, nothing, a balance that fell, tokens sent elsewhere; the venue's own revert passed on |
 | `..._whatWasNotPaid`, `..._ofTheVenueThatWasPaid`, `..._notUnderALaterInstallation` | a payment never made, of another token, at another venue, or of an earlier installation returns nothing |
-| `..._inParts`, `..._paidInTwoPeriods`, `..._inALaterPeriod`, `..._inTheNativeFace` | which of the four counts gets what: the last period's part first, a count only while it is in the period of the charge, the totals all of it |
+| `..._inParts`, `..._paidTwiceInOneOperation`, `..._paidInTwoPeriods`, `..._inALaterPeriod`, `..._inTheNativeFace` | which of the four counts gets what: the last period's part first, a count only while it is in the period of the charge, the totals all of it |
 | `..._onlyAVenueOfTheMandateAsPinned`, `..._thePartAlone` | a decoder the mandate does not name, one paused, one whose code changed, a caller that is not the account, and `PolicyRecords` called on its own address |
 | `..._oneAtATime`, `..._theCallCarriesNoRight` | a refund asked for inside another's call; what a stranger can have the policy call, at the policy itself and at a token |
 | `..._theRefundIsThePolicysOnlyCall`, and `test_parts_theViewsWriteNothingAndNeitherPartCanGo` with `testFuzz_parts_validationReachesTheRecordsOnly` in `contracts/test/PolicyParts.t.sol` | the policy calls the venue once, with no value, and asks the rest by `STATICCALL`; `PolicyRecords` has one `CALL` in its code, and no validation makes one |

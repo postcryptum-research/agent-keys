@@ -319,6 +319,32 @@ contract VenueReclaimTest is Test {
         _record(usd, JOB, 0, 0);
     }
 
+    /// Two payments of one job in one operation are both charged, and are one record.
+    function test_reclaim_paidTwiceInOneOperation() public {
+        address spender = decoder.spender();
+        Execution[] memory legs = new Execution[](8);
+        for (uint256 i; i < 8; i += 4) {
+            legs[i] = Execution(address(usd), 0, abi.encodeWithSelector(ERC20_APPROVE, spender, i == 0 ? 10e6 : 15e6));
+            legs[i + 1] = Execution(
+                address(policy), 0, abi.encodeCall(AgentPolicy.orderRegister, (address(decoder), CONFIG, _order(usd, JOB)))
+            );
+            legs[i + 2] = Execution(decoder.venue(), 0, abi.encodePacked(JOB));
+            legs[i + 3] = Execution(address(usd), 0, abi.encodeWithSelector(ERC20_APPROVE, spender, uint256(0)));
+        }
+        PackedUserOperation memory op;
+        op.sender = address(account);
+        op.callData =
+            abi.encodeWithSelector(Kernel.execute.selector, ExecMode.wrap(bytes32(uint256(1) << 248)), ExecLib.encodeBatch(legs));
+        op.signature = abi.encodePacked(W);
+        account.validate(policy, ID, op);
+        _booked(usd, 25e6, 25e6);
+        _record(usd, JOB, 25e6, 25e6);
+        venue.pays(usd, address(account), 100e6);
+        _reclaim(usd, JOB);
+        _booked(usd, 0, 0);
+        _record(usd, JOB, 0, 0);
+    }
+
     /// The venue's yes is nothing: only the balance is read.
     function test_reclaim_nothingCameBack() public {
         _pay(usd, JOB, 100e6, W);
