@@ -621,15 +621,17 @@ canonical encodings only [V source].
   registration's end and `validUntil`; `1` otherwise. `sender` and `sig`
   are not read.
 - `x402Authorize(token, from, to, value, validAfter, validBefore, nonce)`:
-  emits `X402Authorized`.
+  the call by which an operation registers a payment. Validation reads it
+  from the operation, books it and emits `X402Authorized`; executed, it does
+  nothing.
 - `x402Reclaim(id, token, to, value, validAfter, validBefore, nonce)`:
   gives back the charge of an authorization that expired unused. Reverts
   `X402NotRegistered` (not registered, or for another token),
   `X402StillLive` (before `validBefore`) or `X402Settled` (the token
   reports the nonce used or cancelled). Emits `X402Reclaimed`. Its code is
   `PolicyRecords`', run through the fallback.
-- `orderRegister(decoder, config, order)`: emits `OrderRegistered`, for
-  an order and for a call a decoder judged alike.
+- `orderRegister(decoder, config, order)`: the same for an order, and for a
+  call a decoder judged: validation books it and emits `OrderRegistered`.
 - Views: `configs(account, id)` (the first six fields of `Config`),
   `period(account, id)`, `isAllowed(account, id, target, selector)`,
   `tokenLimit(account, id, token)`, `idAsset(token, tokenId)` (the key an
@@ -691,6 +693,9 @@ the install `onInstall` runs; the twenty-two views in `PolicyViews`
   code hash than the one given: the parts swapped, another hash, an empty
   address, a delegation designator (EIP-7702) pointing at the right code,
   records code of another build (`test_parts_aPartWithOtherCodeIsRefused`).
+  It refuses a `nonceAssert` without code the same way (#717): a call to an
+  address without code succeeds, so every pairing with such a guard would
+  pass and check nothing.
   The deploy script gives the code hashes of its own build of each part
   (`policyCreationCode`), so the policy's creation code, and with it its
   CREATE2 address, commits to its parts' code; its runtime code holds their
@@ -711,9 +716,18 @@ the policy, writes only its own storage, which the policy never reads, but
 can emit `AgentPolicySet`, `GuardianSet` and `ModulePaused` from its own
 address, and `PolicyRecords` `X402Reclaimed` from its own: an indexer
 filters these events by the policy's address (#285).
-`AgentPolicySet` at install; `X402Authorized` and
-`OrderRegistered`, records for wallets emitted in execution under
-`msg.sender`, so an account can only emit them for itself; `X402Reclaimed`.
+`AgentPolicySet` at install; `X402Authorized` and `OrderRegistered`,
+records for wallets, emitted in validation where the policy books the
+payment, the order or the judged call (#702), so that each says "the policy
+booked it": it stands also where the operation's execution then fails, a
+refused registration has none, and neither has a call of `x402Authorize` or
+`orderRegister` that no operation carried. In a transaction of `handleOps`
+they stand before the EntryPoint's `BeforeExecution`, not beside their
+operation's own `UserOperationEvent`. Both name `msg.sender`, so an account
+can only emit them for itself. `X402Reclaimed` is emitted in execution. The
+instances on the test networks emit the first two in execution
+([`DEPLOYMENTS.md`](DEPLOYMENTS.md)): there an operation that fails in
+execution is charged and leaves no event.
 Errors: `InvalidConfig`, `ForbiddenTarget(target, selector)` (selector 0
 for a target refused as a place of the mandate's own venues),
 `UnknownEntryPoint`, `UnreadValidators`, `X402NotRegistered`, `X402StillLive`, `X402Settled`,

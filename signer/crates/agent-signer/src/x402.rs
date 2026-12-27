@@ -62,7 +62,7 @@ fn lifetime(max_timeout_secs: u64) -> u64 {
 }
 
 /// One EIP-3009 authorization, as registered and as signed.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Authorization {
     pub token: Address,
     pub to: Address,
@@ -1026,9 +1026,10 @@ impl Session {
     /// Return to the token budget every authorization of this permission
     /// that expired unused. Registrations are found from the policy's
     /// `X402Authorized` events since `from_block` (default: the last
-    /// `RECLAIM_WINDOW` blocks), and from the calls of the account's
-    /// operations that failed in execution, whose registrations the policy
-    /// booked and announced with no event (#679). Also returns the
+    /// `RECLAIM_WINDOW` blocks), and, of a policy that announces in execution
+    /// (every instance before #702), from the calls of the account's
+    /// operations that failed there, whose registrations it booked and
+    /// announced with no event (#679). Also returns the
     /// registrations of this permission it found and left, each with its
     /// reason, and the blocks looked at.
     pub async fn x402_reclaim(&self, from_block: Option<u64>, sponsored: bool) -> Result<Reclaim> {
@@ -1075,7 +1076,8 @@ impl Session {
         }
         // and those no event announces: of the account's operations that failed in execution. Another
         // permission's has no record under this one, and is passed over below as its events are
-        let (unannounced, unread, _) = self.x402_unannounced(policy, start, latest).await?;
+        let (unannounced, unread, _) =
+            if self.policy_announces_in_execution(policy).await? { self.x402_unannounced(policy, start, latest).await? } else { (vec![], vec![], None) };
         if !unread.is_empty() {
             eprintln!("reclaim:        {}", crate::payments::unread_line(&unread));
         }

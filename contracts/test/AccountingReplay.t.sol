@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.38;
 
-import {Test} from "forge-std/Test.sol";
+import {Test, Vm} from "forge-std/Test.sol";
 
 import {AgentPolicy} from "../src/AgentPolicy.sol";
 import {IAgentPolicy} from "../src/policy/IAgentPolicy.sol";
@@ -283,7 +283,9 @@ contract AccountingReplayTest is Test {
         sweep = kind != "C" && kind != "R";
         _nameThose(kind, n);
         Views memory before = _views();
+        if (kind == "C") vm.recordLogs();
         ok = _do(kind, n, before.epoch);
+        if (ok && kind == "C") _announced(n, vm.getRecordedLogs());
         if (ok) _note(kind, n);
         Views memory got = _views();
 
@@ -650,6 +652,25 @@ contract AccountingReplayTest is Test {
             assertEq(p.value, z.value, _at("a record's value"));
             assertEq(p.validBefore, z.validBefore, _at("a record's end"));
             assertEq(p.token, _token(z.asset), _at("a record's token"));
+        }
+    }
+
+    /// The policy's events of an accepted operation: one for each
+    /// registration, in its order and with its terms, and nothing more (#702).
+    /// The replay runs the validation and no execution, so this is also what
+    /// stands of an operation whose execution reverts: booked, charged and
+    /// announced.
+    function _announced(uint256[] memory n, Vm.Log[] memory logs) internal view {
+        uint256 regsAt = 5 + 2 * n[4];
+        assertEq(logs.length, n[regsAt], _at("the events of an operation"));
+        for (uint256 i; i < logs.length; i++) {
+            uint256 base = regsAt + 1 + 4 * i;
+            assertEq(logs[i].emitter, address(policy), _at("an event's emitter"));
+            assertEq(logs[i].topics[0], AgentPolicy.X402Authorized.selector, _at("an event that is no registration's"));
+            assertEq(logs[i].topics[1], bytes32(uint256(uint160(address(account)))), _at("an event's account"));
+            assertEq(logs[i].topics[2], bytes32(uint256(uint160(_token(n[base + 1])))), _at("an event's token"));
+            assertEq(logs[i].topics[3], bytes32(uint256(uint160(PAYEE))), _at("an event's payee"));
+            assertEq(logs[i].data, abi.encode(n[base + 2], uint256(0), n[base + 3], _nonce(n[base])), _at("an event's terms"));
         }
     }
 

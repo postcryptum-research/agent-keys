@@ -55,6 +55,18 @@ next release is prepared, from
   URL costs and whether the mandate could pay each option, with nothing
   registered or signed, and `permission rotate` takes `--add-payee` several
   times and `--add-payees <file>`, several sellers in one rotation.
+- contracts: the policy announces an x402 payment, an order and a call a
+  decoder judged where it books them, in validation (#702). In
+  `v0.1.0-pre.5` `X402Authorized` and `OrderRegistered` are emitted when the
+  operation runs, so an operation that is included and then fails in
+  execution is charged and leaves no event, and the account's own call of
+  `x402Authorize` or `orderRegister` leaves an event of something never
+  booked. Topics and fields are the same; in a transaction the events now
+  stand before the EntryPoint's `BeforeExecution`. `x402 payments` and
+  `x402 reclaim` read both kinds of policy and tell them apart by the code.
+- contracts: `AgentPolicy`'s constructor refuses a `SafeNonceAssert` address
+  without code (#717). A call to such an address succeeds and checks
+  nothing. The instances on the test networks each name one that has code.
 - `agent-signer`: `x402 reclaim` also returns a registration whose
   operation was included and then failed in execution (#679). The policy
   books a registration when it validates the operation and announces it

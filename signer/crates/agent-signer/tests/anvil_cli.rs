@@ -519,6 +519,17 @@ impl Chain {
         .unwrap();
     }
 
+    /// The policy as the instances from before #702 have it: it books a registration in
+    /// validation, as today's does, and announces it in execution.
+    fn install_the_policy_that_announces_in_execution(&self) {
+        let before = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/policy-announcing-in-execution.json");
+        let before: Value = serde_json::from_str(&std::fs::read_to_string(before).unwrap()).unwrap();
+        for (name, c) in before["contracts"].as_object().unwrap() {
+            assert_eq!(c["address"], self.addr(name), "{name}: another place than the fixture's");
+            self.rpc("anvil_setCode", json!([c["address"], c["code"]]));
+        }
+    }
+
     fn call(&self, to: &str, data: Vec<u8>) -> Vec<u8> {
         let out = self.rpc("eth_call", json!([{"to": to, "data": Bytes::from(data).to_string()}, "latest"]));
         hex::decode(out.as_str().unwrap().trim_start_matches("0x")).unwrap()
@@ -5285,9 +5296,9 @@ fn x402_payments_are_listed_from_the_chain_each_in_its_state() {
     assert_eq!(json_of(&lied_to)["payments"], all["payments"], "logs nobody emitted are in the list");
     assert_eq!(added.load(Ordering::SeqCst), 5, "the node added its logs to both of the list's reads");
 
-    // the list follows the chain. First the expired registration's own terms once more, in an
-    // event that no operation carried: nothing is booked for it. Then the reclaim: it returns what
-    // was booked, so it is the registration's, with its transaction, and the later event keeps none
+    // the list follows the chain. First the expired registration's own terms once more, in a call
+    // that no operation carried: nothing is booked for it, and nothing announced (#702). Then the
+    // reclaim: it returns what was booked, with its transaction
     let ended = of("300000");
     let again = x402AuthorizeCall {
         token: saying.parse().unwrap(),
@@ -5299,17 +5310,17 @@ fn x402_payments_are_listed_from_the_chain_each_in_its_state() {
         nonce: ended["nonce"].as_str().unwrap().parse().unwrap(),
     };
     chain.rpc("anvil_impersonateAccount", json!([account]));
-    chain.send_from(&account, Some(&policy), again.abi_encode());
+    let silent_call = chain.send_from(&account, Some(&policy), again.abi_encode());
+    assert_eq!((&silent_call["status"], &silent_call["logs"]), (&json!("0x1"), &json!([])), "{silent_call}");
     chain.rpc("anvil_stopImpersonatingAccount", json!([account]));
     let reclaimed = chain.ok(&["x402", "reclaim", "--agent", &cfg, "--from-block", "0"]);
     assert!(reclaimed.contains("reclaimed 1 expired"), "{reclaimed}");
     let second_reclaim = reclaimed.split(" — tx ").nth(1).and_then(|r| r.split_whitespace().next()).unwrap().to_string();
     let after = listed(&cfg, &["--from-block", "0"]);
     let of_these_terms: Vec<&Value> = after["payments"].as_array().unwrap().iter().filter(|p| p["amount"] == "300000").collect();
-    assert_eq!(of_these_terms.len(), 2, "{after}");
-    let (was_expired, never_booked) = (of_these_terms[0], of_these_terms[1]);
+    assert_eq!(of_these_terms.len(), 1, "{after}");
+    let was_expired = of_these_terms[0];
     assert!(was_expired["state"] == "reclaimed" && same(was_expired["stateTx"].as_str().unwrap(), &second_reclaim) && was_expired["permission"] == FIRST, "{was_expired}");
-    assert_eq!((&never_booked["state"], &never_booked["stateTx"], &never_booked["permission"]), (&json!("not booked"), &Value::Null, &Value::Null), "{never_booked}");
     let still = after["payments"].as_array().unwrap().iter().find(|p| p["amount"] == "400000").unwrap();
     assert!(same(still["stateTx"].as_str().unwrap(), &reclaim_tx), "each reclaim with its own registration: {still}");
     assert!(spent(&cfg).contains("5000000 budget (spent 700000)"), "{}", spent(&cfg));
@@ -5333,24 +5344,40 @@ fn x402_payments_are_listed_from_the_chain_each_in_its_state() {
     assert!(String::from_utf8_lossy(&refused.stderr).contains("no-such-record.jsonl cannot be read"), "{}", String::from_utf8_lossy(&refused.stderr));
 }
 
-/// #679: the policy books an x402 registration when it validates the operation and announces
-/// it when the operation runs, so an operation that fails in execution leaves a registration
-/// that is charged and has no event. Here the agent's operation registers a payment and then
-/// calls a contract that reverts whenever a gas price is paid (the estimate, at no price,
-/// passes): the operation is included and fails, the budget shows the charge, and the policy
-/// emitted nothing. `x402 payments` lists the registration all the same, read from the failed
-/// operation's calls, as booked and then as expired, and `x402 reclaim` returns it; a second
-/// permission's is listed under that permission and left by the first one's reclaim; the
-/// owner's failed operation with the same call booked nothing and is not listed; a failed
-/// operation with no registration in it adds nothing.
+/// #702: a registration whose operation then fails in execution is charged, and the policy
+/// announced it where it booked it: `x402 payments` lists it as any other, under the
+/// permission that booked it, and `x402 reclaim` returns it.
 #[test]
 fn x402_a_registration_whose_operation_failed_is_listed_and_reclaimed() {
+    let chain = chain_or_skip!("x402-failed-operation");
+    a_registration_whose_operation_failed(&chain, false);
+}
+
+/// #679: the same under a policy that announces a registration when the operation runs, as the
+/// instances from before #702 do: an operation that fails in execution leaves a registration
+/// that is charged and has no event. It is listed and returned all the same, read from the
+/// failed operation's calls.
+#[test]
+fn x402_a_registration_an_earlier_policy_did_not_announce_is_listed_and_reclaimed() {
+    let chain = chain_or_skip!("x402-failed-operation-before");
+    chain.install_the_policy_that_announces_in_execution();
+    a_registration_whose_operation_failed(&chain, true);
+}
+
+/// The agent's operation registers a payment and then calls a contract that reverts whenever a
+/// gas price is paid (the estimate, at no price, passes): the operation is included and fails,
+/// and the budget shows the charge. The payment is listed as booked and then as expired, and
+/// `x402 reclaim` returns it; a second permission's is listed under that permission and left by
+/// the first one's reclaim; the owner's failed operation with the same call booked nothing and
+/// is not listed; a failed operation with no registration in it adds nothing; and the account's
+/// own call of the function, in no operation, is no payment. `in_execution`: the policy
+/// announces when the operation runs, and what it did not announce is said so.
+fn a_registration_whose_operation_failed(chain: &Chain, in_execution: bool) {
     use payments_666::*;
     // GASPRICE ISZERO PUSH1 08 JUMPI PUSH0 PUSH0 REVERT JUMPDEST STOP
     const REVERTS_WHEN_PAID: &str = "0x3a156008575f5ffd5b00";
     const FIRST: &str = "0x74657331";
     const SECOND: &str = "0x326e6421";
-    let chain = chain_or_skip!("x402-failed-operation");
     let (owner, agent, second_agent) = (key(1), key(2), key(3));
     let counter = chain.addr("demoCounter");
     let policy = chain.addr("agentPolicy");
@@ -5414,9 +5441,9 @@ fn x402_a_registration_whose_operation_failed_is_listed_and_reclaimed() {
     let failed = chain.fails(&["op", "batch", "--agent", &cfg, "--call", &register(300_000, end, 0x03), "--call", &increment]);
     assert!(failed.contains("was included in tx 0x") && failed.contains("but its execution reverted"), "{failed}");
     let failed_tx = failed.split("was included in tx ").nth(1).and_then(|r| r.split_whitespace().next()).unwrap().to_string();
-    // charged, and no event of the policy for it
+    // charged; and announced, unless the policy's word went with the execution
     spent(&cfg, 400_000);
-    policys_events(1);
+    policys_events(if in_execution { 1 } else { 2 });
     // a second permission's failed operation, with two registrations in it (together within the cap per operation)
     let failed_second = chain.fails(&["op", "batch", "--agent", &cfg_second, "--call", &register(500_000, end, 0x05), "--call", &register(200_000, end + 3000, 0x06), "--call", &increment]);
     assert!(failed_second.contains("but its execution reverted"), "{failed_second}");
@@ -5429,15 +5456,17 @@ fn x402_a_registration_whose_operation_failed_is_listed_and_reclaimed() {
     assert!(plain.contains("but its execution reverted"), "{plain}");
     spent(&cfg, 400_000);
     spent(&cfg_second, 700_000);
-    policys_events(1);
+    policys_events(if in_execution { 1 } else { 4 });
 
-    // the list: the one the policy announced, and the three it did not, each under its permission
+    // the list: the four that are booked, each under its permission, and where the policy did not
+    // announce one, that is said
     let all = listed(&cfg);
     let payments = all["payments"].as_array().unwrap();
     assert_eq!(payments.len(), 4, "{all}");
     let row = |v: &Value, amount: &str| v["payments"].as_array().unwrap().iter().find(|p| p["amount"] == amount).cloned().unwrap_or_else(|| panic!("no payment of {amount} in {v}"));
-    let unannounced = "no event of the policy names it: its operation failed in execution, after validation had booked it, and it is read from that operation's calls";
-    for (amount, permission, note) in [("100000", FIRST, None), ("300000", FIRST, Some(unannounced)), ("500000", SECOND, Some(unannounced)), ("200000", SECOND, Some(unannounced))] {
+    let unannounced = in_execution
+        .then_some("no event of the policy names it: its operation failed in execution, after validation had booked it, and it is read from that operation's calls");
+    for (amount, permission, note) in [("100000", FIRST, None), ("300000", FIRST, unannounced), ("500000", SECOND, unannounced), ("200000", SECOND, unannounced)] {
         let p = row(&all, amount);
         assert_eq!((p["state"].as_str(), p["permission"].as_str(), p["note"].as_str()), (Some("booked"), Some(permission), note), "{p}");
         assert!(p["token"].as_str().unwrap().eq_ignore_ascii_case(&token) && p["payee"].as_str().unwrap().eq_ignore_ascii_case(PAYEE), "{p}");
@@ -5459,7 +5488,8 @@ fn x402_a_registration_whose_operation_failed_is_listed_and_reclaimed() {
     let before = latest();
     let text = chain.ok(&["x402", "payments", "--agent", &cfg, "--from-block", "0"]);
     let line = text.lines().find(|l| l.starts_with("booked:         300000 of ")).unwrap_or_else(|| panic!("{text}"));
-    assert!(line.contains(&format!(", permission {FIRST}; registered in tx {failed_tx}")) && line.ends_with(&format!("; {unannounced}")), "{line}");
+    let ending = unannounced.unwrap_or("not used: it may settle until the chain's time passes its end");
+    assert!(line.contains(&format!(", permission {FIRST}; registered in tx {failed_tx}")) && line.ends_with(&format!("; {ending}")), "{line}");
     assert!(text.lines().last().unwrap().starts_with("4 x402 registration(s) of "), "{text}");
     assert_eq!(latest(), before, "a list sends nothing");
     // from a later block the failed operation is outside the blocks looked at, as an event would be
@@ -5491,7 +5521,7 @@ fn x402_a_registration_whose_operation_failed_is_listed_and_reclaimed() {
         assert_eq!(p["state"], state, "{amount}: {after}");
         assert_eq!(p["stateTx"].is_string(), state == "reclaimed", "{p}");
     }
-    assert_eq!(row(&after, "300000")["note"], unannounced, "the note stays with a reclaimed one");
+    assert_eq!(row(&after, "300000")["note"].as_str(), unannounced, "the note stays with a reclaimed one");
     assert_eq!((booked(&after, FIRST), booked(&after, SECOND)), (0, 700_000));
     // a second reclaim finds nothing left of the first permission
     let again = chain.ok(&["x402", "reclaim", "--agent", &cfg, "--from-block", "0"]);
@@ -5500,7 +5530,30 @@ fn x402_a_registration_whose_operation_failed_is_listed_and_reclaimed() {
     let second_back = chain.ok(&["x402", "reclaim", "--agent", &cfg_second, "--from-block", "0"]);
     assert!(second_back.contains("reclaimed 1 expired"), "{second_back}");
     spent(&cfg_second, 200_000);
-    assert_eq!(row(&listed(&cfg_second), "500000")["state"], "reclaimed");
+    let all = listed(&cfg_second);
+    assert_eq!(row(&all, "500000")["state"], "reclaimed");
+
+    // the account's own call of the function, in no operation: an earlier policy announces it, and it
+    // is listed as booked by nobody; today's announces what it books, and there is nothing to list
+    let nothing = x402AuthorizeCall {
+        token: token.parse().unwrap(),
+        from: account.parse().unwrap(),
+        to: PAYEE.parse().unwrap(),
+        value: U256::from(600_000u64),
+        validAfter: U256::ZERO,
+        validBefore: U256::from(far_future(chain)),
+        nonce: B256::repeat_byte(0x08),
+    };
+    chain.rpc("anvil_impersonateAccount", json!([account]));
+    chain.send_from(&account, Some(&policy), nothing.abi_encode());
+    chain.rpc("anvil_stopImpersonatingAccount", json!([account]));
+    let more = listed(&cfg);
+    if in_execution {
+        let p = row(&more, "600000");
+        assert_eq!((&p["state"], &p["stateTx"], &p["permission"]), (&json!("not booked"), &Value::Null, &Value::Null), "{p}");
+    } else {
+        assert_eq!(more["payments"], all["payments"], "nothing was booked, nothing is listed");
+    }
 }
 
 /// A node in front of the chain that answers `eth_getLogs` with each log of the EntryPoint's
@@ -5522,7 +5575,8 @@ fn altering_operation_events(chain: &Chain, alter: impl Fn(&mut Value) + Send + 
     })
 }
 
-/// #679, by the way the failed operation reached the EntryPoint (#492). Handed over by
+/// #679, for a policy from before #702, by the way the failed operation reached the EntryPoint
+/// (#492). Handed over by
 /// `handleAggregatedOps` it is read as one handed over by `handleOps`, and its registration is
 /// listed and reclaimed. Handed to a contract that passes it on, it is not read from the
 /// transaction, and the list and the reclaim say so with the transaction: the mandate holds a
@@ -5536,6 +5590,7 @@ fn x402_a_failed_operation_is_read_as_it_was_handed_over_and_said_when_it_is_not
     const REVERTS_WHEN_PAID: &str = "0x3a156008575f5ffd5b00";
     const FIRST: &str = "0x74657331";
     let chain = chain_or_skip!("x402-failed-handed-over");
+    chain.install_the_policy_that_announces_in_execution();
     let (owner, agent) = (key(1), key(2));
     let (counter, policy, entry_point) = (chain.addr("demoCounter"), chain.addr("agentPolicy"), chain.addr("entryPoint"));
     let until = far_future(&chain);
@@ -5674,6 +5729,110 @@ fn x402_a_failed_operation_is_read_as_it_was_handed_over_and_said_when_it_is_not
     let done = by_hand(250_000);
     assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
     spent(0);
+}
+
+/// #702: a bundler may put operations of two of an account's permissions in one bundle. The
+/// policy announces both registrations in the validations, before either operation's own event, so
+/// each is told from the calls of the operations: the same amount to the same payee, under its own
+/// permission each, also where both registered the very same authorization, and so does the state
+/// after one of them has reclaimed it. Where the operations came through another contract and cannot be read, the
+/// payments are listed as booked all the same, and it is said that the permission is not known;
+/// one permission's operation alone needs no reading and is named.
+#[test]
+fn x402_payments_of_two_permissions_in_one_bundle_are_each_listed_under_its_own() {
+    use payments_666::*;
+    const FIRST: &str = "0x74657331";
+    const SECOND: &str = "0x326e6421";
+    let chain = chain_or_skip!("x402-one-bundle");
+    let (owner, agent, second_agent) = (key(1), key(2), key(3));
+    let (counter, policy, entry_point) = (chain.addr("demoCounter"), chain.addr("agentPolicy"), chain.addr("entryPoint"));
+    let until = far_future(&chain);
+    let made = chain.send_from(FACILITATOR, None, hex::decode(chain.code["usdcEventsStandInInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap());
+    let token = made["contractAddress"].as_str().unwrap().to_string();
+    let cfg_for = |name: &str, agent: &Key, permission: &str, account: Option<String>| {
+        chain.config(
+            name,
+            &Cfg {
+                permission,
+                allow: vec![(counter.clone(), INCREMENT), (policy.clone(), X402_AUTHORIZE), (policy.clone(), X402_RECLAIM)],
+                account,
+                tokens: json!([{"token": token, "maxPerOp": "1000000", "budget": "5000000", "x402": true, "payees": [PAYEE]}]),
+                ..base_cfg(&owner, agent, &counter, until)
+            },
+        )
+    };
+    let account = chain.deploy(&cfg_for("agent.json", &agent, FIRST, None));
+    let cfg = cfg_for("pinned.json", &agent, FIRST, Some(account.clone()));
+    let cfg_second = cfg_for("second.json", &second_agent, SECOND, Some(account.clone()));
+    chain.ok(&["permission", "add", "--agent", &cfg_second]);
+    chain.send_from(FACILITATOR, Some(&token), mintCall { to: account.parse().unwrap(), amount: U256::from(10_000_000u64) }.abi_encode());
+    let beneficiary: Address = FACILITATOR.parse().unwrap();
+    let hold = fake_bundler_with(chain.url.clone(), entry_point.clone(), FakeBundler::Holds);
+    let end = chain.now() + 600;
+    // an operation of `cfg`'s agent with a registration for each nonce, 250000 to the payee each
+    let signed = |cfg: &str, nonces: &[u8]| -> PackedUserOperation {
+        let mut args: Vec<String> = ["op", "batch", "--agent", cfg, "--bundler", &hold].map(String::from).to_vec();
+        for nonce in nonces {
+            let call = x402AuthorizeCall {
+                token: token.parse().unwrap(),
+                from: account.parse().unwrap(),
+                to: PAYEE.parse().unwrap(),
+                value: U256::from(250_000u64),
+                validAfter: U256::ZERO,
+                validBefore: U256::from(end),
+                nonce: B256::repeat_byte(*nonce),
+            };
+            args.extend(["--call".to_string(), format!("{policy}:0:0x{}", hex::encode(call.abi_encode()))]);
+        }
+        args.extend(["--call".to_string(), format!("{counter}:0:{INCREMENT}")]);
+        left_held(&chain, &args.iter().map(String::as_str).collect::<Vec<_>>());
+        held(&chain).pop().expect("the bundler holds the operation")
+    };
+    // the list, each payment as the last byte of its nonce, its permission and its note
+    let listed = |state: &dyn Fn(&str, Option<&str>) -> &'static str| -> (Vec<(String, Option<String>, Option<String>)>, Value) {
+        let out = chain.cli(&["x402", "payments", "--agent", &cfg, "--from-block", "0", "--json"]);
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let all: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let said = |v: &Value| v.as_str().map(str::to_string);
+        let rows = all["payments"].as_array().unwrap().iter().map(|p| {
+            let nonce = &p["nonce"].as_str().unwrap()[64..];
+            assert_eq!(p["state"], state(nonce, p["permission"].as_str()), "{p}");
+            (nonce.to_string(), said(&p["permission"]), said(&p["note"]))
+        });
+        (rows.collect(), all)
+    };
+    let row = |nonce: &str, permission: Option<&str>, note: Option<&str>| (nonce.to_string(), permission.map(String::from), note.map(String::from));
+
+    // two operations of two permissions, with two registrations and three, in one bundle; the
+    // authorization of nonce 07 is in both. By
+    // `handleAggregatedOps`, which validates and announces as `handleOps` does: the ERC-7562 check
+    // of this run's traces reads one operation a `handleOps`
+    let ops = vec![signed(&cfg, &[0x01, 0x07]), signed(&cfg_second, &[0x02, 0x03, 0x07])];
+    let groups = vec![UserOpsPerAggregator { userOps: ops, aggregator: Address::ZERO, signature: Bytes::new() }];
+    chain.send_from(FACILITATOR, Some(&entry_point), handleAggregatedOpsCall { opsPerAggregator: groups, beneficiary }.abi_encode());
+    let own = [("01", FIRST), ("07", FIRST), ("02", SECOND), ("03", SECOND), ("07", SECOND)].map(|(nonce, permission)| row(nonce, Some(permission), None));
+    assert_eq!(listed(&|_, _| "booked").0, own);
+
+    // the same shape handed over through another contract: booked, and not said whose
+    chain.rpc("anvil_setCode", json!([VIA_492, forwarder(&entry_point)]));
+    let unknown = "the policy booked it, and the operations of its bundle do not say under which permission";
+    let ops = vec![signed(&cfg_second, &[0x04]), signed(&cfg, &[0x05])];
+    chain.send_from(FACILITATOR, Some(VIA_492), handleOpsCall { ops, beneficiary }.abi_encode());
+    // and one operation alone through that contract: its permission is the only one there
+    chain.send_from(FACILITATOR, Some(VIA_492), handleOpsCall { ops: vec![signed(&cfg_second, &[0x06])], beneficiary }.abi_encode());
+    let (rows, all) = listed(&|_, _| "booked");
+    assert_eq!(rows[..5], own);
+    assert_eq!(rows[5..], [row("04", None, Some(unknown)), row("05", None, Some(unknown)), row("06", Some(SECOND), None)]);
+    assert_eq!(all["failedOperationsNotRead"], json!([]), "{all}");
+
+    // the reclaim needs no permission's name: the policy's own record says whose each is
+    chain.advance(700);
+    let back = chain.ok(&["x402", "reclaim", "--agent", &cfg, "--from-block", "0"]);
+    assert!(back.contains("reclaimed 3 expired"), "{back}");
+    listed(&|nonce, permission| if nonce == "05" || permission == Some(FIRST) { "reclaimed" } else { "expired" });
+    let back = chain.ok(&["x402", "reclaim", "--agent", &cfg_second, "--from-block", "0"]);
+    assert!(back.contains("reclaimed 5 expired"), "{back}");
+    listed(&|_, _| "reclaimed");
 }
 
 /// An option above the mandate's cap per operation for its token is passed over by name, before

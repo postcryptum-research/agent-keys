@@ -55,6 +55,15 @@ BY_THE_MODEL_ONLY = {
 }
 
 
+# A rule no proof states, so that scripts/kontrol-break.py has no break for it:
+# what is booked is announced (#702). The line taken out of the file, and the
+# replay held to the operations' events fails.
+NOT_PROVED = {
+    "x402-not-announced": ("policy/PolicyRecords.sol",
+                           "        emit X402Authorized(msg.sender, token, to, value, validAfter, validBefore, nonce);\n"),
+}
+
+
 def project(at):
     """The policy, the replay and its corpus alone: with the whole suite the build takes far longer."""
     (at / "test" / "vectors").mkdir(parents=True)
@@ -90,7 +99,7 @@ def main():
     unknown = sorted(set(OUTSIDE) - set(listed))
     if unknown:
         sys.exit(f"named as outside the corpus, and not a break: {', '.join(unknown)}")
-    breaks = [b for b in listed if b not in OUTSIDE]
+    breaks = [b for b in listed if b not in OUTSIDE] + list(NOT_PROVED)
 
     with tempfile.TemporaryDirectory() as tmp:
         # the policy as it is; its build is the start of every copy's
@@ -101,9 +110,16 @@ def main():
         def bite(name):
             at = Path(tmp, name)
             shutil.copytree(base, at, symlinks=True)
-            applied = subprocess.run([sys.executable, str(BREAK), name, str(at / "src" / "AgentPolicy.sol")], capture_output=True, text=True)
-            if applied.returncode:
-                return say(False, f"{name}: not applied", applied.stderr)
+            if name in NOT_PROVED:
+                file, line = NOT_PROVED[name]
+                source = (at / "src" / file).read_text()
+                if source.count(line) != 1:
+                    return say(False, f"{name}: not applied", f"the line is in {file} {source.count(line)} times")
+                (at / "src" / file).write_text(source.replace(line, ""))
+            else:
+                applied = subprocess.run([sys.executable, str(BREAK), name, str(at / "src" / "AgentPolicy.sol")], capture_output=True, text=True)
+                if applied.returncode:
+                    return say(False, f"{name}: not applied", applied.stderr)
             built, _, fails, output = replay(at, "model")
             first = next((line for line in output.splitlines() if line.startswith("[FAIL")), "")
             rules_built, _, rules_fail, rules_output = replay(at, "rules")

@@ -485,6 +485,51 @@ contract TradingTest is AgentPermissionTest {
         assertTrue(_vouched(settlement.digestOf(o)));
     }
 
+    /// #702: an order is announced where it is booked. An operation whose
+    /// execution fails keeps the charge, the registration and the event.
+    function test_order_announcedWhereItIsBooked() public {
+        _with(DAY);
+        CowSwapDecoder.Order memory o = _order(100e6, _soon());
+        Execution[] memory calls = new Execution[](2);
+        calls[0] = Execution(address(policy), 0, _registerCall(o));
+        calls[1] = Execution(address(counter), 0, abi.encodeCall(Counter.increment, ()));
+        PackedUserOperation memory op = _op(
+            _permissionNonce(TRD_ID),
+            abi.encodeWithSelector(
+                Kernel.execute.selector, ExecMode.wrap(bytes32(CallType.unwrap(CALLTYPE_BATCH))), ExecLib.encodeBatch(calls)
+            )
+        );
+        op.signature = abi.encodePacked(
+            bytes1(0), bytes8(uint64(6)), bytes6(_today()), bytes1(0xff), _sign(AGENT, entryPoint.getUserOpHash(op))
+        );
+        vm.mockCallRevert(address(counter), abi.encodeCall(Counter.increment, ()), "no");
+        vm.recordLogs();
+        _send(op);
+        Vm.Log[] memory logs = _announcedInValidation(AgentPolicy.OrderRegistered.selector);
+        assertEq(logs.length, 1);
+        assertEq(logs[0].topics[1], bytes32(uint256(uint160(acct))));
+        assertEq(logs[0].topics[2], bytes32(uint256(uint160(address(decoder)))));
+        assertEq(logs[0].data, abi.encode(abi.encode(o)));
+        assertEq(_usdSpent(), 100e6);
+        assertTrue(_vouched(settlement.digestOf(o)));
+    }
+
+    /// #702: a refused order is not announced, and neither is a call of the
+    /// function from anywhere but an operation's validation.
+    function test_order_whatIsNotBookedIsNotAnnounced() public {
+        _with(DAY);
+        PackedUserOperation memory op =
+            _op(_permissionNonce(TRD_ID), _singleCall(address(policy), 0, _registerCall(_order(USD_MAX + 1, _soon()))));
+        op.signature = abi.encodePacked(bytes6(_today()));
+        vm.recordLogs();
+        vm.prank(acct);
+        assertEq(policy.checkUserOpPolicy(TRD, op), 1);
+        vm.prank(acct);
+        policy.orderRegister(address(decoder), _cowConfig(), abi.encode(_order(1, _soon())));
+        assertEq(vm.getRecordedLogs().length, 0);
+        assertEq(_usdSpent(), 0);
+    }
+
     function test_order_registeredVouchedAndSettled() public {
         _with(DAY);
         CowSwapDecoder.Order memory o = _order(150e6, _soon());

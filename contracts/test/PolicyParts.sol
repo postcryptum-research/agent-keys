@@ -7,14 +7,20 @@ import {PolicyInstall} from "../src/policy/PolicyInstall.sol";
 import {PolicyRecords} from "../src/policy/PolicyRecords.sol";
 import {PolicyViews} from "../src/policy/PolicyViews.sol";
 import {PolicyRules} from "../src/policy/PolicyRules.sol";
+import {SafeNonceAssert} from "../src/SafeNonceAssert.sol";
 import {Vm} from "forge-std/Vm.sol";
 
 /// @dev A policy as the deploy script makes one: its three fixed parts
 /// first, then the policy with each part's address and code hash. Read
-/// through `IAgentPolicy`, the whole interface at the policy's address.
+/// through `IAgentPolicy`, the whole interface at the policy's address. A test
+/// that names an address for the SafeNonceAssert and puts nothing there gets
+/// its code there: the policy refuses an address without code (#717).
 /// @param nonceAssert The SafeNonceAssert the policy pairs Safe transactions with.
 /// @return The policy.
 function deployPolicy(address nonceAssert) returns (IAgentPolicy) {
+    if (nonceAssert.code.length == 0) {
+        Vm(address(uint160(uint256(keccak256("hevm cheat code"))))).etch(nonceAssert, type(SafeNonceAssert).runtimeCode);
+    }
     address install = address(new PolicyInstall());
     address views = address(new PolicyViews());
     address records = address(new PolicyRecords());

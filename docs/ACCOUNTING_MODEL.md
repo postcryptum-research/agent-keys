@@ -385,6 +385,14 @@ two of a Safe's transaction, the one of an allowance, the four of a venue's
 call and the two of a payee list. A break added to that file is caught by
 the replay or named there, or the script fails.
 
+One more is the script's own, since no proof states its rule:
+`x402-not-announced` takes the policy's `X402Authorized` out of the
+registration (#702). The replay holds the events of every accepted
+operation to its registrations, one each, in order and with their terms.
+It runs the validation and no execution, so what it finds after an
+operation is what stands of one whose execution reverts: booked, charged
+and announced.
+
 `[V]` Run on 2026-12-26 (UTC), Foundry 1.10.0 on Linux x86-64, three copies
 at a time: the replay passes on the policy as it is and fails on each of
 the 24 copies, 25 of 25 as they must be, in 38 seconds.

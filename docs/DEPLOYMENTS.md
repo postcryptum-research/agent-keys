@@ -227,7 +227,19 @@ any network (`test_installDataIsTheKeyAndADelayInBounds`); on each chain it
 answers `MIN_DELAY()` with 600, the ten minutes of a test network's instance
 (#588), which is what each file records [V read that day].
 
-**The instances lack nothing the source has at this record** [V
+**What the source has since, and the instances have not** (it goes on chain
+with the next redeploy):
+- `AgentPolicy` and `PolicyRecords` announce an x402 payment, an order and a
+  judged call where validation books them; the instances announce when the
+  operation runs, so an operation that fails in execution is charged and
+  leaves no event (#702). `x402 payments` and `x402 reclaim` read both
+  ([`ERC1271.md`](ERC1271.md#a-registration-whose-operation-failed)).
+- `AgentPolicy`'s constructor refuses a `SafeNonceAssert` address without
+  code (#717). Each instance names the recorded `SafeNonceAssert`, which has
+  code [V `NONCE_ASSERT()` and its code on the five test networks,
+  2026-12-27].
+
+**The instances lacked nothing the source had at this record** [V
 `scripts/source-record.sh e43ff74dccabb8be9e9c46a72bed673f30c915d6` on 2026-12-24, on the master this
 record was written on: no contract's bytecode differs]. Against the commit
 of the instances before, `fd7833891db5a21163feeb7060dca434ccfb4d82`, four

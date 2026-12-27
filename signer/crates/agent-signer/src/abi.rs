@@ -31,6 +31,8 @@ sol! {
             uint256 actualGasCost,
             uint256 actualGasUsed
         );
+        /// Emitted once in a `handleOps`, after the last validation and before the first execution.
+        event BeforeExecution();
         event UserOperationRevertReason(
             bytes32 indexed userOpHash, address indexed sender, uint256 nonce, bytes revertReason
         );
