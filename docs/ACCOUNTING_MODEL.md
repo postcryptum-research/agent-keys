@@ -15,8 +15,11 @@ induction over the history, and a proof assistant checks one.
 
 `verification/accounting/` is that induction, in Lean 4. It holds the
 specification's sections 2 to 6, with the corrections of its section 10.2,
-as a state machine, and proves the eight properties of its section 5 for
+as a state machine, and proves the nine properties of its section 5 for
 every finite history, with the widths of the contract's storage beside them.
+The ninth is of the transition the contract gained last, a venue's refund
+(the specification's 4.12; #674 and #673): its rules were stated on the
+issue, proven here, and then written into the code.
 It was written from the specification and not from the Solidity sources, so
 that an omission in the code is not copied into the model.
 
@@ -41,13 +44,13 @@ archive and holds it to the SHA-256 the release gives.
 
 | # | Check | What it refuses |
 |---|---|---|
-| 1 | the sources are searched for `sorry`, `admit`, `native_decide`, `axiom`, `unsafe`, `implemented_by`, `extern`, `partial`, and `Model.lean` for a subtraction beyond the seven that section 5 accounts for | a proof left open, or one that rests on compiled code or on a new axiom; a subtraction that stops at zero where the contract's reverts and nobody looked |
+| 1 | the sources are searched for `sorry`, `admit`, `native_decide`, `axiom`, `unsafe`, `implemented_by`, `extern`, `partial`, and `Model.lean` for a subtraction beyond the thirteen that section 5 accounts for | a proof left open, or one that rests on compiled code or on a new axiom; a subtraction that stops at zero where the contract's reverts and nobody looked |
 | 2 | `lake build`, after the build folder is removed | a proof that does not check |
 | 3 | `#print axioms` for every theorem (`Axioms.lean`), and every theorem the sources state is in that list | a theorem that rests on anything but `propext`, `Classical.choice` and `Quot.sound` |
 | 4 | `leanchecker` replays each compiled module through the kernel | a compiled file that holds what the kernel did not accept |
 | 5 | `leanexport` writes the model's declarations with all of Lean's own that they rest on, and `nanoda_bin` checks them: a type checker written apart from Lean's kernel, in another language, which the release ships | a proof that only Lean's own kernel accepts; an axiom beyond the three is not admitted, so a proof that used one does not check |
 | 6 | `lake exe corpus` is compared with `contracts/test/vectors/accounting-histories.txt` (section 7) | histories on the contract's side that are not the model's own, or carry answers the model no longer gives |
-| 7 | `mutations.py`: each of 24 rules of the model broken alone (section 6) | a proof that passes whatever the rule says |
+| 7 | `mutations.py`: each of 35 rules of the model broken alone (section 6) | a proof that passes whatever the rule says |
 
 `[V]` Run on 2026-12-26 (UTC) on a Linux x86-64 machine with Lean 4.37.1
 (commit `6be762c4573d467cf3159beda61a8e74cc269a36`): the build completes; 103
@@ -63,17 +66,25 @@ one digit changed in the file of histories stops check 6 at that line. A
 subtraction added to a definition of `Model.lean` stops check 1: "Model.lean
 subtracts in 8 lines".
 
+`[V]` Run again on 2026-12-27 (UTC), on the same machine and release, with
+the venue's refund of section 4.12 in the model: the build completes; 176
+theorems, each on the three axioms or on none; 8 modules replayed;
+`nanoda_bin` "Checked 63508 declarations with no typechecker errors"; the
+68 histories unchanged; 35 of 35 mutations caught; 2 minutes 13 seconds in all, under a
+memory limit of 6 GB.
+
 ## 3. The model
 
 | File | Lines | What it holds |
 |---|---|---|
-| `Accounting/Model.lean` | 340 | the state, the inputs, the guards, the effects and the transition function `step`; everything a theorem speaks of is defined here |
-| `Accounting/Accepted.lean` | 99 | the transitions again as a relation, `Accepted s a s'`, proven to agree with `step` (`step_eq_some`); P3 |
-| `Accounting/Bounds.lean` | 146 | P1 and P2 |
-| `Accounting/Records.lean` | 488 | what every open registration is backed by; P4 and P6 |
-| `Accounting/History.lean` | 641 | P5, P7 and P8, over whole histories; a budget over a window and a turn |
-| `Accounting/Widths.lean` | 219 | the widths, and subtraction (section 5) |
-| `Accounting/Witness.lean` | 122 | concrete histories, run by the kernel (section 6) |
+| `Accounting/Model.lean` | 449 | the state, the inputs, the guards, the effects and the transition function `step`; everything a theorem speaks of is defined here |
+| `Accounting/Accepted.lean` | 110 | the transitions again as a relation, `Accepted s a s'`, proven to agree with `step` (`step_eq_some`); P3 |
+| `Accounting/Bounds.lean` | 170 | P1 and P2 |
+| `Accounting/Funds.lean` | 489 | the records of what a venue was paid, under the payments of an operation: what the records of a token and a window sum to, that a payment keeps each record's form and its keys distinct; lemmas, no property of its own |
+| `Accounting/Records.lean` | 851 | what every open registration and every venue record is backed by; P4 and P6, and P9's exactness |
+| `Accounting/History.lean` | 892 | P5, P7 and P8, over whole histories, with the refunds of P9 beside the reclaims; a budget over a window and a turn |
+| `Accounting/Widths.lean` | 272 | the widths, and subtraction (section 5) |
+| `Accounting/Witness.lean` | 213 | concrete histories, run by the kernel (section 6) |
 | `Corpus.lean` | 464 | the histories of the replay, printed with the answer `step` gives after each step (section 7); a program, and no theorem rests on it |
 
 To review the model is to read `Model.lean` and the statements of the
@@ -88,9 +99,9 @@ the function.
 
 | Specification | In the model |
 |---|---|
-| 2, the state | `State`: `installed`, `epoch`, the configuration `cfg`, the native count and marker `native`, `totalSpentN`, `count a` and `totalSpent a` for each asset, the records `regs` |
+| 2, the state | `State`: `installed`, `epoch`, the configuration `cfg`, the native count and marker `native`, `totalSpentN`, `count a` and `totalSpent a` for each asset, the records `regs`, and the records `recs` of what a venue was paid (`paid[p]`, 4.12), keyed by the venue's call and the token |
 | 2, the configuration and its ranges | `Config`, `Limit`, `Face`; `Config.WF` |
-| 3, an operation | `Op`: the window it names, its value, the gas the account pays, the amounts it moves (`legs`), its registrations (`regs`), and one flag, `allowed`, for every rule outside the accounting |
+| 3, an operation | `Op`: the window it names, its value, the gas the account pays, the amounts it moves (`legs`), its registrations (`regs`), what its venue calls take from its own approval (`funds`, 4.12), and one flag, `allowed`, for every rule outside the accounting |
 | 4.1, charge | `ChargeOk`, `AssetOk`, and `WindowOk` for the window named (with D4 and D8); `applyCharge` |
 | 4.2, the turn of a period | `Config.mark` and `Count.cur`: a count is read as 0 by a window other than its marker's; the marker is the window's index plus one, 0 for none (D6) |
 | 4.3, registration | `RegOk` (with D2), and in `ChargeOk` that no digest is twice among an operation's registrations (`Nodup`, D7): the model takes them together, where the contract reads them one after another; `mkRegs` |
@@ -101,12 +112,16 @@ the function.
 | 4.8, carry | `CarryOk` (with D5 and D8); `applyCarry`; the predecessor's answer is an input, the state `p`, and may be any state |
 | 4.9, rotation | `uninstall`, then `install` or `carry` |
 | 4.10, revoke | `uninstall` |
+| 4.12, the record | `FundOk` in `ChargeOk`, with one payment per key in an operation (`Nodup`); `fundRecs` writes `paid[p]` with the charge |
+| 4.12, venue-reclaim | `RetOk`: a mandate stands and `min(x, sum) > 0` (`NothingPaid`, `NothingCameBack`); `applyRet`; the growth `x` of the account's balance is an input; the venue's own guards (named, pinned, not paused, one refund at a time) are outside the accounting |
 
-Three things come from outside and are inputs of an action, so that no
+Four things come from outside and are inputs of an action, so that no
 theorem assumes more of them than it says. The time `now` is in each charge
 and each reclaim, and no order between two times is assumed: the theorems
 hold for any sequence of them. The token's word `used` is in each reclaim.
-The predecessor's answer `p` is in each carry.
+The predecessor's answer `p` is in each carry. The growth `x` of the
+account's balance is in each venue-reclaim, and may be any number: the
+record caps what comes back.
 
 Left out, as the specification leaves them out: the venue decoders, the
 allow-list and the payee lists, signatures, the ceiling on the gas price. A
@@ -135,13 +150,21 @@ goes on.
 | a budget over a window and over a turn | `window_spends_one_budget`, `two_windows_two_budgets`, and `window_spends_one_native_budget`, `two_windows_two_native_budgets` for the native side | over a history that stays in one window, from any reachable state, what the accepted operations charge of an asset is at most its budget and what that window's reclaims gave back; over one window and then another, at most two budgets and those refunds. It is the sentence of 4.2: across a boundary up to two budgets can be spent in a short time, and no more |
 | P8 | `charge_native_exact`, `faceAmount_some` | an accepted operation adds to the native count exactly its value, its gas and what it moves of the face times `10^(18 - decimals)`, and the value with that scaled amount is within `capN` |
 | P8 | `reclaim_exact`, `totalN_conserved` | a refund at the face takes exactly the recorded value times the scale off again; the native total is the scaled charges less the scaled refunds, with the values and the gas |
+| P3, after a revoke | `frozen_without_installation` | with no installation no charge, reclaim, venue-reclaim or uninstall is accepted: the ended installation's counts, totals and records are moved by no transition until the next install (4.10) |
+| P9 | `ret_exact`, with `reachable_backed` | an accepted venue-reclaim in a reachable state lowers the token's count by exactly `q = min(v, part)` where the count's marker is the record's period, the token's total by exactly `v = min(x, sum)` where it has one, the native count and total by those times the scale under the same conditions, and changes no other counter; the record keeps `sum - v` and `part - q` |
+| P9 | `returns_le_fundings` | over any history the accepted refunds under a key are at most its accepted payments plus what its record held at the start |
+| P9 | `ret_leaves_other_windows`, `no_return_after_install` | an accepted venue-reclaim leaves every count as any window other than the record's period sees it; after an install no refund is accepted until a new payment |
+| P7 with P9 | `total_conserved`, `totalN_conserved`, `count_conserved`, `native_conserved` | the conservation theorems carry the venue's refunds beside the reclaims: less what both gave back |
 
-P4 is the one that needed an invariant found for it. `Backed` says what
-every open record is backed by: each count holds at least the open
-registrations charged in the window it counts for, each total at least all
-the open ones, on the token's side and, scaled, on the native side; one
-record for a digest; and a record's window is never later than its token's
-marker, which is never later than the native one. `backed_step` proves that
+P4 is the one that needed an invariant found for it, and P9 rides on the
+same one. `Backed` says what every open record is backed by: each count
+holds at least the open registrations charged in the window it counts for,
+plus the parts of the venue records whose period is that window; each total
+at least all the open ones plus the venue records' sums, on the token's side
+and, scaled, on the native side; one record for a digest and one for a key;
+a venue record's part is at most its sum and its token is the one its key
+names; and a record's window is never later than its token's marker, which
+is never later than the native one. `backed_step` proves that
 every accepted transition keeps it. The guard of 4.1 that refuses a window
 before the native marker is what keeps it: without that guard a count could
 leave a window and come back to it without the registrations it still owes
@@ -159,9 +182,10 @@ transition forms reaches 2^256. `Widths.lean` proves both:
 
 | Theorem | In words |
 |---|---|
-| `stored_values_fit` | after any history, each count and total is below 2^128, each marker below 2^48, and each record's value below 2^128 with its end and its window below 2^48 |
+| `stored_values_fit` | after any history, each count and total is below 2^128, each marker below 2^48, each registration's value below 2^128 with its end and its window below 2^48, and each venue record's sum and part below 2^128 with its period below 2^48 |
 | `charge_fits` | in an accepted operation the value, the gas, the face's scaled amount, their sum, and what it moves of each asset are below 2^128 |
 | `refund_fits` | the product a reclaim forms, a record's value times the scale, is below 2^256 |
+| `ret_fits` | the two products a venue-reclaim forms, what comes back and the part of it times the scale, are below 2^256 |
 | `window_fits`, `carry_fits` | the products that place a window, of an operation or of a carried count, are below 2^256 |
 | `mark_lt` | a marker fits 48 bits because a window of one second is refused (D4): under a period, an accepted window is longer than a second, so the period is at least two seconds and the index of the window at most half of 2^48. The proof does not use the guard on a window's last second (D8), which gives the same bound on the contract |
 
@@ -177,8 +201,8 @@ Lean does not refuse: a subtraction of more than there is gives 0, where the
 contract's checked arithmetic reverts. A subtraction in the model's
 definitions is therefore a place where the two can part with every proof
 still passing, each of them true of a model that is no longer the contract.
-`Model.lean` subtracts in seven lines, and check 1 refuses an eighth until
-it is accounted for here:
+`Model.lean` subtracts in thirteen lines, and check 1 refuses a fourteenth
+until it is accounted for here:
 
 | The model | The contract | Why the model's does not stop at zero where the contract's would revert |
 |---|---|---|
@@ -187,6 +211,9 @@ it is accounted for here:
 | `CarryOk`: `(seen - 1) * period` | `_carryOver`: `before.seen != 0 && uint256(before.seen - 1) * c.period >= c.validUntil` | both stand under a marker that is not 0 |
 | `applyReclaim`, the token's count: `spent - value` | `_refund`: `t.spent -= value`, checked | in a reachable state the count holds the value of every record charged in its window (`refund_held`), which is what `reclaim_exact` (P4) states: the count falls by exactly the value |
 | `applyReclaim`, the token's total, the native count and the native total: each `x - min v x` | `_refund`: `held > v ? held - v : 0`, three times | the clamp is written out on both sides |
+| `Rec.after`: `sum - back x` and `part - backPart x` (4.12) | `venueReclaim`: the record's sum less `v` and its part less `q` | `back x = min x sum` is at most `sum` and `backPart x = min (back x) part` at most `part` (`back_le_sum`, `backPart_le_part`): neither stops at zero, and the contract's `v` and `q` are the same minimums |
+| `applyRet`, the token's count: `spent - backPart x` | `_giveBack`: the token's count by a checked subtraction | in a reachable state the count holds the part of every venue record of its window (`ret_held`), which is what `ret_exact` (P9) states |
+| `applyRet`, the token's total, the native count and the native total: each `x - min v x` | `_giveBack`: the clamp, as at a reclaim | the clamp is written out on both sides |
 
 `[V contracts/src/policy/PolicyInstall.sol, contracts/src/policy/PolicyRecords.sol, contracts/src/AgentPolicy.sol, the functions named]`
 
@@ -211,8 +238,17 @@ exactly what the tables of 4.11 say; its reclaim is accepted and returns
 every counter; a reclaim in a later window returns to the totals alone; a
 rotation that carries keeps the counts and loses the record; the last hour
 that 48-bit time holds whole takes an operation and the hour it cuts short
-takes none (D8). Each assumption of a theorem is reached there, and on the
-contract by a test:
+takes none (D8). For the venue's refund of 4.12: a payment at a venue is
+charged and recorded; a refund in the period gives every counter back and
+the record keeps the rest; more than the record holds returns the record's
+sum and no more; a second payment in the next period adds to the sum and
+starts the part, and a refund then gives the count back the part at most
+and the total the whole; a refund after the period turned moves the totals
+alone; a second token under the same call has a record of its own; a refund
+under an unknown key, one that brings nothing back, one of a record that
+holds nothing, a payment in a token without a limit and a refund after a
+rotation are refused. Each assumption of a theorem is reached there, and on
+the contract by a test:
 
 | What a theorem assumes | Reached in the model | Reached on the contract |
 |---|---|---|
@@ -223,6 +259,8 @@ contract by a test:
 | a second registration of an open digest refused | the example after `overCap` | `AgentPermission.t.sol`, `test_x402_sameAuthorizationRegistersOnce` |
 | an accepted carry, and a registration open at it | `rotated` | `CarryOver.t.sol`, `test_carriesTheCountsOnTheSamePolicyAndId`; `Totals.t.sol`, `test_aReclaimAfterARotationIntoATotal` |
 | a period of one second installs and refuses every operation | `everySecond` | `Totals.t.sol`, `test_aWindowOfOneSecondIsRefused` |
+| a payment recorded at a charge, its refund in the period, one past the record, one after a turn, a second payment, and a second token | `funded`, `returned`, `overReturned`, `fundedAgain`, `returnedLater`, `turnedThenReturned`, `twoTokens` | `VenueReclaim.t.sol`, `test_reclaim_whatTheAccountReceived`, `test_reclaim_inParts`, `test_reclaim_inALaterPeriod`, `test_reclaim_paidInTwoPeriods`, `test_reclaim_thePartAlone`, `test_reclaim_inTheNativeFace` |
+| a refund refused: of nothing, of a record that holds nothing, under a later installation | the refusals after `twoTokens` | `VenueReclaim.t.sol`, `test_reclaim_nothingCameBack`, `test_reclaim_whatWasNotPaid`, `test_reclaim_notUnderALaterInstallation` |
 | a window whose last second is not before the last of 48-bit time refuses every operation, and a carry refuses its marker | `toTheEnd` | `AccountingReplay.t.sol`, the history "the end of 48-bit time" (section 7); `CarryOver.t.sol`, `test_refusesAWindowNoOperationCanReach` |
 
 **Mutations.** `mutations.py` changes one rule of `Model.lean` in a scratch
@@ -247,7 +285,17 @@ pass.
 | `earlier-window-refunded` | a reclaim lowers the token's count whatever window it counts for | P6 | `reclaim_count` |
 | `earlier-window-refunded-native` | the same for the native count | P6 | `reclaim_native` |
 | `registration-not-in-total` | a registration is not charged to its token's total | P7 | `backed_charge` |
-| `records-survive-install` | an install keeps the records | P7 | `backed_step` |
+| `records-survive-install` | an install keeps the registrations | P7 | `backed_step` |
+| `venue-records-survive-install` | an install keeps the venue records | P7 | `backed_step` |
+| `return-counted-in-any-period` | a venue-reclaim lowers the token's count whatever window it counts for | P9 | `ret_count` |
+| `return-counted-in-any-period-native` | the same for the native count | P9 | `ret_native` |
+| `return-not-scaled` | a venue-reclaim gives the native side what came back without the face's scale | P9 | `backed_ret`, `ret_exact` |
+| `part-kept-at-a-return` | a venue-reclaim leaves the record's part | P9 | `backed_ret`, `partsAt_ret` |
+| `sum-kept-at-a-return` | a venue-reclaim leaves the record's sum | P9 | `backed_ret`, `sumsAll_ret` |
+| `funding-not-recorded` | a payment at a venue is charged and not recorded | P9 | `backed_charge`, `charge_recs` |
+| `record-of-another-token-funded` | a payment is recorded under a key of another token | P9 | `fundsFit_of_ok`, `tokens_fundRecs` |
+| `funded-sum-over-its-width` | a record's sum may reach 2^128 | widths | `fundsFit_of_ok` |
+| `return-without-an-installation` | a venue-reclaim is accepted with no mandate | P3 | `frozen_without_installation` |
 | `face-charged-without-scale` | the face's amount is charged to the native side without its scale | P8 | `metered_scale_le` |
 | `face-of-any-decimals` | a face of more than 18 decimals is in form | widths | `scale_exact` |
 | `one-second-window` | a window of one second is accepted | widths | `mark_lt` |
@@ -257,12 +305,16 @@ pass.
 | `reclaim-of-a-used-nonce` | a reclaim of a used nonce is accepted | a witness | an example of `Witness.lean` |
 | `last-window-accepted` | an operation is accepted in the window that 48-bit time cuts short | a witness | an example of `Witness.lean` |
 | `carried-last-window-accepted` | a carry takes the marker of that window | a witness | an example of `Witness.lean` |
+| `return-of-nothing-accepted` | a venue-reclaim that brings nothing back is accepted | a witness | an example of `Witness.lean` |
 
-The last four fail no theorem. For the two of a reclaim that is a limit of
+The last five fail no theorem. For the two of a reclaim that is a limit of
 the model worth knowing: it holds the policy's counters and not the
 token's balances, so it cannot say that the refund of a payment that
 settled is a loss. The two of the last window bound nothing a theorem
-states: the marker's width follows without them (`mark_lt`). All four
+states: the marker's width follows without them (`mark_lt`). The one of a
+refund of nothing is a transition that would change no counter, which no
+theorem forbids; the contract refuses it (`NothingPaid`, `NothingCameBack`)
+so that a refund is never announced where nothing came back. All five
 guards are held by a witness here, and on the contract by its tests and by
 the replay of section 7; the two of a reclaim also by a proof each
 (`check_reclaim_live`, `check_reclaim_settled`, section 8).
