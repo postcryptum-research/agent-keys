@@ -72,7 +72,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}   # reads the release
         run: packaging/mcp-registry/check.sh "$VERSION"
       - name: cosign
-        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       # The registry's own publishing tool, at a pinned release, checked
       # against the signature of the workflow that built it.
       - name: mcp-publisher, pinned and verified
