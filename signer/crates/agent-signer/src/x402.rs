@@ -1251,6 +1251,25 @@ mod tests {
         assert_eq!((said(&json!(2)), said(&json!(true)), said(&json!(1.5))), ("2".to_string(), "true".to_string(), "1.5".to_string()));
     }
 
+    /// The account pays the `exact` scheme and no other: an option that differs from a payable one
+    /// in its scheme alone, x402's other schemes and what is no scheme of its among them, is
+    /// passed over with that as the reason.
+    #[test]
+    fn only_the_exact_scheme_is_payable() {
+        use alloy::primitives::address;
+        let token = address!("0x036CbD53842c5426634e7929541eC2318f3dCF7e");
+        let payee = address!("0x00000000000000000000000000000000000000a1");
+        let domains = std::collections::HashMap::from([(token, eip712_domain("USDC", "2", 84532, token))]);
+        let judge = |scheme: Value| {
+            let option = json!({"scheme": scheme, "network": "eip155:84532", "asset": token.to_string(), "payTo": payee.to_string(), "amount": "5", "extra": {"name": "USDC", "version": "2"}});
+            offer_terms(&option, "eip155:84532", 84532, &domains, &[(token, vec![payee])], &[(token, 1_000_000)], "rotate")
+        };
+        assert!(judge(json!("exact")).is_ok());
+        for scheme in [json!("upto"), json!("batch-settlement"), json!("auth-capture"), json!("Exact"), json!("exact "), json!(""), json!(["exact"]), Value::Null] {
+            assert_eq!(judge(scheme.clone()).err().as_deref(), Some("not the `exact` scheme"), "{scheme}");
+        }
+    }
+
     /// #668: a quote's lines and its object, from what `x402_ask` gave: an answer that asks no
     /// price, with and without an offer beside it; a price, each option payable or not; the URL
     /// that answered, where it is another; the option that would be paid, or none.
