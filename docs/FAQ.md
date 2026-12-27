@@ -505,6 +505,16 @@ secp256k1 + `ecrecover`. The first prototype ([`legacy/`](../legacy/)) hit exact
 that wall. Account abstraction removes it: the chip stays a P-256 signer, and
 the smart account checks that signature itself.
 
+The curve's origin is no longer a riddle. In October 2026 the seeds the NIST
+curves were derived from were shown to be the output of the POSIX `drand48`
+generator seeded with the Unix time of the moment, P-256's on 1997-08-16;
+the author of the bounty that asked for them re-ran the derivation and
+writes that this rules out a seed picked by searching for a weak curve
+[V [words.filippo.io/seeds-solved](https://words.filippo.io/seeds-solved/),
+2026-10-16]. A data point on the curve's choice, not a proof about the
+curve: what the chips can sign decides it
+([`POST_QUANTUM.md`](POST_QUANTUM.md)).
+
 ### Do I need a Ledger, YubiKey or Trezor?
 
 Only for setups that hold real value, as the **owner** key — a separate
