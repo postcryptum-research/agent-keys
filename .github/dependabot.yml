@@ -5,8 +5,8 @@
 # Left out on purpose:
 # - contracts/lib (git submodules) and experimental/hybrid/third_party: their
 #   code is part of a contract's bytecode, and moves with a review of its own;
-# - mobile/android and examples/olas: no check builds them, and the Android
-#   build file holds two versions back for a reason it gives.
+# - mobile/android, examples/elizaos and examples/olas: no check builds them,
+#   and the Android build file holds two versions back for a reason it gives.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -29,8 +29,8 @@ updates:
     groups:
       crates: { patterns: ["*"] }
 
-  # A new major version of a package is a change of the example or the tool
-  # that uses it, made by hand.
+  # The lock files alone here too: the examples hold viem to the version AgentKit
+  # bundles, and a wider range is a change of the example, made by hand.
   - package-ecosystem: npm
     directories:
       - /examples/agentkit
@@ -39,23 +39,11 @@ updates:
       - /examples/x402
       - /packaging/mcpb
       - /scripts/erc7562
+    versioning-strategy: lockfile-only
     schedule: { interval: weekly, day: tuesday }
     cooldown: { default-days: 7 }
-    ignore:
-      - dependency-name: "*"
-        update-types: ["version-update:semver-major"]
     groups:
       npm: { patterns: ["*"] }
-
-  - package-ecosystem: bun
-    directory: /examples/elizaos
-    schedule: { interval: weekly, day: tuesday }
-    cooldown: { default-days: 7 }
-    ignore:
-      - dependency-name: "*"
-        update-types: ["version-update:semver-major"]
-    groups:
-      bun: { patterns: ["*"] }
 
   # Halmos, with the hashes of what it brings.
   - package-ecosystem: pip
