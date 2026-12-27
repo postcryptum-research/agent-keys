@@ -158,6 +158,15 @@ impl Env {
         let rpc_url = std::env::var("BASE_SEPOLIA_RPC_URL")
             .or_else(|_| std::env::var("RPC_URL"))
             .context("set BASE_SEPOLIA_RPC_URL or RPC_URL")?;
+        Self::of_rpc(rpc_url, None)
+    }
+
+    /// The same with the RPC's URL given by the caller (`permission read
+    /// --rpc`): the env file, if any, still gives `RPC_TIMEOUT_SECS`.
+    pub fn of_rpc(rpc_url: String, env_file: Option<&Path>) -> Result<Self> {
+        if let Some(path) = env_file {
+            dotenvy::from_path(path).with_context(|| format!("loading {}", path.display()))?;
+        }
         let rpc_timeout = match std::env::var("RPC_TIMEOUT_SECS") {
             Ok(s) => match s.trim().parse::<u64>() {
                 Ok(secs) if secs >= 1 => Duration::from_secs(secs),
@@ -166,6 +175,14 @@ impl Env {
             Err(_) => DEFAULT_RPC_TIMEOUT,
         };
         Ok(Self { rpc_url, gas_key: None, bundler_url: None, token_paymaster: None, rpc_timeout })
+    }
+
+    /// A provider for reads alone, with no wallet and no session: each
+    /// request ends after `RPC_TIMEOUT_SECS`, as a session's do (#370).
+    pub fn reader(&self) -> Result<DynProvider> {
+        let http = reqwest::Client::builder().timeout(self.rpc_timeout).build().context("building the RPC's HTTP client")?;
+        let rpc_url: reqwest::Url = self.rpc_url.parse().context("the RPC URL is not a URL")?;
+        Ok(ProviderBuilder::new().connect_reqwest(http, rpc_url).erased())
     }
 
     pub fn load(env_file: Option<&Path>, bundler_override: Option<&str>) -> Result<Self> {

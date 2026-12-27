@@ -10,6 +10,7 @@ mod der;
 mod gateway;
 mod mcp;
 mod phone;
+mod read;
 mod recovery;
 mod possession;
 mod order;
@@ -700,6 +701,42 @@ enum PermissionCmd {
         /// no more (#514), so a proposal from one needs this.
         #[arg(long, requires = "out")]
         close_payees: bool,
+    },
+    /// Read the mandate of any account's permission from the chain, with no
+    /// config and no key (read-only): the permission's last install, every
+    /// entry of it read back from the chain, and each module by address and
+    /// code hash, held to this build's deployments for the chain. For someone
+    /// on the other side of an agent, who has the account's address and
+    /// nothing else. Exits with 2 where something is not established (code
+    /// this build does not record, an entry the chain does not confirm, a
+    /// venue's terms, which are on chain as a hash); 1 is an error, the chain
+    /// not read among them.
+    Read {
+        /// The account whose permission is read.
+        #[arg(long)]
+        account: Address,
+        /// The 4-byte hex permission id.
+        #[arg(long)]
+        permission: String,
+        /// The chain's RPC. Without it, `BASE_SEPOLIA_RPC_URL` or `RPC_URL`
+        /// of the environment or of `--env-file`: a URL that carries a key
+        /// is better kept there than on a command line.
+        #[arg(long)]
+        rpc: Option<String>,
+        /// Optional .env with BASE_SEPOLIA_RPC_URL or RPC_URL, and
+        /// RPC_TIMEOUT_SECS.
+        #[arg(long)]
+        env_file: Option<PathBuf>,
+        /// Look for the install in the policy's logs from this block on, as
+        /// `permission show --installed --from-block` does: for an RPC that
+        /// does not serve the chain's earlier state.
+        #[arg(long)]
+        from_block: Option<u64>,
+        /// Print JSON in place of the text: the mandate under `policy` in the
+        /// form of a config's `policy`, the modules with their code hashes,
+        /// and `notEstablished`.
+        #[arg(long)]
+        json: bool,
     },
     /// How much of each budget the current window has used (read-only): the
     /// native budget and each token's, with the share spent. For a script
@@ -2373,6 +2410,24 @@ async fn run() -> Result<()> {
                 // guardian set, not a difference from the config.
                 if check && differ > 0 {
                     eprintln!("check:          {differ} line(s) where the chain is not as the config says");
+                    std::process::exit(2);
+                }
+            }
+            PermissionCmd::Read { account, permission, rpc, env_file, from_block, json } => {
+                let env = match rpc {
+                    Some(url) => Env::of_rpc(url, env_file.as_deref())?,
+                    None => Env::chain_only(env_file.as_deref())?,
+                };
+                let found = read::read(&env.reader()?, account, parse_permission_id(&permission)?, from_block).await?;
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&found.json)?);
+                } else {
+                    print!("{}", found.text);
+                }
+                // for a script: 2 says the chain was read and something is not established, where
+                // an error, the chain not read among them, is 1
+                if !found.not_established.is_empty() {
+                    eprintln!("read:           {} thing(s) not established", found.not_established.len());
                     std::process::exit(2);
                 }
             }
