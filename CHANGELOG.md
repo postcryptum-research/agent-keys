@@ -187,6 +187,17 @@ next release is prepared, from
   (`offChain`, `unknownCode`, `notConfirmed`, `flag`, `noPolicy`; #693). In
   `0.1.0-pre.5` a mandate is read from the chain by
   `permission show --installed` alone, which needs the agent's config.
+- `agent-signer`: new, the `identity` commands for an ERC-8004 identity
+  registry (#672, [`docs/ERC8004.md`](docs/ERC8004.md)). `identity
+  register` and `identity uri` are the owner's operations: the account
+  registers itself, which makes it the owner of its agent's token and the
+  agent's wallet, and sets the agent's URI. `identity file` writes the
+  registration file, with the mandate as the `agent-keys-mandate` entry of
+  `services`. `identity wallet` has the owner's key sign the binding that
+  names the account as the wallet of an agent held elsewhere: the first
+  message, as opposed to an operation, that the CLI has an owner's key
+  sign, built from the four values it shows. In `0.1.0-pre.5` there are no
+  such commands.
 
 ## 0.1.0-pre.5, 2026-12-25
 

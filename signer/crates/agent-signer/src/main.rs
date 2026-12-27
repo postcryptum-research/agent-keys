@@ -8,6 +8,7 @@ mod keyfile;
 mod attestation;
 mod der;
 mod gateway;
+mod identity;
 mod mcp;
 mod phone;
 mod read;
@@ -187,6 +188,13 @@ enum Cmd {
     Gateway {
         #[command(subcommand)]
         cmd: GatewayCmd,
+    },
+    /// The account in an ERC-8004 identity registry (Trustless Agents, a
+    /// draft): registered as its own agent's wallet, with a registration
+    /// file that names the mandate.
+    Identity {
+        #[command(subcommand)]
+        cmd: IdentityCmd,
     },
     /// Read the chain for what needs the owner: a recovery that was started,
     /// a key that is not the expected one, a mandate that has ended, is
@@ -399,6 +407,113 @@ struct GatewayApi {
     /// Seconds each request to it may take.
     #[arg(long, default_value_t = 60, value_parser = clap::value_parser!(u64).range(1..))]
     timeout: u64,
+}
+
+#[derive(Subcommand)]
+enum IdentityCmd {
+    /// The owner's step: the account registers itself in the identity
+    /// registry, as a root operation signed by the owner's key. The registry
+    /// gives the agent's token to its caller and sets the caller as the
+    /// agent's wallet, so both are the account from the first transaction.
+    /// Prints the agent's id and what the registry holds for it.
+    Register {
+        #[command(flatten)]
+        agent: AgentArgs,
+        /// The identity registry. Without it, the one this build knows on
+        /// the chain (the test networks of this repository's deployments).
+        #[arg(long)]
+        registry: Option<Address>,
+        /// The agent's URI, where its registration file is. Without it the
+        /// agent is registered with none, and `identity uri` sets it once
+        /// the file names the agent's id.
+        #[arg(long)]
+        uri: Option<String>,
+        /// Let the paymaster pay the gas.
+        #[arg(long)]
+        sponsored: bool,
+        /// Print the account and the calldata instead of sending them.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// The owner's step: set the URI of the account's agent, as a root
+    /// operation signed by the owner's key.
+    Uri {
+        #[command(flatten)]
+        agent: AgentArgs,
+        /// The identity registry, as for `identity register`.
+        #[arg(long)]
+        registry: Option<Address>,
+        /// The agent's id in the registry.
+        #[arg(long)]
+        agent_id: u64,
+        /// The URI: where the registration file is served (https, ipfs).
+        #[arg(long)]
+        uri: Option<String>,
+        /// The registration file itself, set as a `data:` URI: the registry
+        /// then holds the file, at the cost of its bytes in storage.
+        #[arg(long)]
+        file: Option<PathBuf>,
+        /// Let the paymaster pay the gas.
+        #[arg(long)]
+        sponsored: bool,
+        /// Print the account and the calldata instead of sending them.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Write the agent's registration file (ERC-8004): the standard's fields,
+    /// whether the mandate lets the agent pay by x402, and under `services`
+    /// the entry `agent-keys-mandate` with the chain, the account, the
+    /// permission's id and the policy, which `permission read` takes
+    /// (read-only).
+    File {
+        #[command(flatten)]
+        agent: AgentArgs,
+        /// The identity registry the agent is registered in: with
+        /// `--agent-id`, the file's `registrations` entry.
+        #[arg(long)]
+        registry: Option<Address>,
+        /// The agent's id in that registry.
+        #[arg(long)]
+        agent_id: Option<u64>,
+        /// The agent's name.
+        #[arg(long)]
+        name: String,
+        /// What the agent does, in a sentence or a few.
+        #[arg(long)]
+        description: String,
+        /// The URL of the agent's image.
+        #[arg(long)]
+        image: Option<String>,
+        /// A service of the agent as a JSON object with a `name` and an
+        /// `endpoint`, as the standard's `services` holds it, for example
+        /// '{"name":"MCP","endpoint":"https://example.com/mcp","version":"2025-06-18"}'.
+        /// May be given several times.
+        #[arg(long)]
+        service: Vec<String>,
+        /// Write the file here in place of printing it.
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// For an agent whose token another address holds: the owner's signature
+    /// that binds this account as the agent's wallet (`setAgentWallet`).
+    /// What is signed is shown first: the agent, this account, the token's
+    /// owner and the deadline. Prints the signature and the call the token's
+    /// owner sends. Needs an owner key this machine holds.
+    Wallet {
+        #[command(flatten)]
+        agent: AgentArgs,
+        /// The identity registry, as for `identity register`.
+        #[arg(long)]
+        registry: Option<Address>,
+        /// The agent's id in the registry.
+        #[arg(long)]
+        agent_id: u64,
+        /// The binding's last second, as a Unix time. The registry takes one
+        /// at most 300 seconds ahead; without it, 240 seconds after the
+        /// chain's time.
+        #[arg(long)]
+        deadline: Option<u64>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -2759,6 +2874,42 @@ async fn run() -> Result<()> {
                 }
                 eprintln!("in the config, both go into the CoW Swap venue; a mandate pins the hash, so an installed one is rotated to it");
                 println!("{}", serde_json::json!({"appData": hash.to_string(), "appDataDocument": document}));
+            }
+        },
+        Cmd::Identity { cmd } => match cmd {
+            IdentityCmd::Register { agent, registry, uri, sponsored, dry_run } => {
+                let s = session(&agent).await?;
+                print!("{}", identity::register(&s, registry, uri.as_deref(), dry_run, sponsored).await?);
+            }
+            IdentityCmd::Uri { agent, registry, agent_id, uri, file, sponsored, dry_run } => {
+                let uri = match (uri, file) {
+                    (Some(uri), None) => uri,
+                    (None, Some(path)) => identity::data_uri(&std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?)?,
+                    _ => bail!("give the URI (--uri) or the registration file that the URI is to carry (--file), one of the two"),
+                };
+                let s = session(&agent).await?;
+                print!("{}", identity::set_uri(&s, registry, agent_id, &uri, dry_run, sponsored).await?);
+            }
+            IdentityCmd::File { agent, registry, agent_id, name, description, image, service, out } => {
+                let s = session(&agent).await?;
+                let registration = match (agent_id, registry) {
+                    (Some(id), Some(registry)) => Some((id, registry)),
+                    (None, None) => None,
+                    _ => bail!("--agent-id and --registry go together: a registration is an agent's id in a registry"),
+                };
+                let file = identity::file(&s, &identity::FileArgs { name, description, image, services: service, registration })?;
+                let text = format!("{}\n", serde_json::to_string_pretty(&file)?);
+                match out {
+                    Some(path) => {
+                        std::fs::write(&path, &text).with_context(|| format!("writing {}", path.display()))?;
+                        println!("registration file of {} written to {} ({} bytes)", s.account, path.display(), text.len());
+                    }
+                    None => print!("{text}"),
+                }
+            }
+            IdentityCmd::Wallet { agent, registry, agent_id, deadline } => {
+                let s = session(&agent).await?;
+                identity::wallet(&s, registry, agent_id, deadline).await?;
             }
         },
         Cmd::Gateway { cmd } => match cmd {
