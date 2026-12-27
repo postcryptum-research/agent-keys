@@ -22,7 +22,7 @@ mod x402;
 
 use std::path::{Path, PathBuf};
 
-use alloy::primitives::{Address, Bytes, U256};
+use alloy::primitives::{Address, Bytes, B256, U256};
 use alloy::sol_types::SolCall;
 use anyhow::{bail, Context, Result};
 use clap::{Args, Parser, Subcommand, ValueEnum};
@@ -513,6 +513,63 @@ enum IdentityCmd {
         /// chain's time.
         #[arg(long)]
         deadline: Option<u64>,
+    },
+    /// Say of another agent what an x402 payment to it was worth, in
+    /// ERC-8004's reputation registry (`giveFeedback`): an operation of the
+    /// agent's key, which the mandate has to allow. The payment is one of
+    /// this account's that the token says is settled, to the address the
+    /// identity registry holds as that agent's wallet; the feedback file
+    /// names its transaction as the proof of payment, and the call carries
+    /// the file, or its URI, and the file's hash.
+    Feedback {
+        #[command(flatten)]
+        agent: AgentArgs,
+        /// The identity registry, as for `identity register`.
+        #[arg(long)]
+        registry: Option<Address>,
+        /// The reputation registry (default: the one this build knows beside
+        /// the identity registry of the config's chain).
+        #[arg(long)]
+        reputation: Option<Address>,
+        /// The id of the agent the feedback is about.
+        #[arg(long)]
+        agent_id: u64,
+        /// The nonce of the payment, as `x402 payments` lists it.
+        #[arg(long)]
+        payment: B256,
+        /// The value, a whole number that `--decimals` places the point in:
+        /// 87 for a rating of 87, 9977 with `--decimals 2` for 99.77.
+        #[arg(long, allow_negative_numbers = true)]
+        value: i128,
+        /// How many of the value's digits are after the point, 0 to 18.
+        #[arg(long, default_value_t = 0)]
+        decimals: u8,
+        /// What the value measures, as the standard's examples name it
+        /// (`starred`, `successRate`, `responseTime`).
+        #[arg(long, default_value = "")]
+        tag1: String,
+        #[arg(long, default_value = "")]
+        tag2: String,
+        /// The endpoint of the agent that was used.
+        #[arg(long, default_value = "")]
+        endpoint: String,
+        /// Look for the payment from this block (default: the last 50,000
+        /// blocks).
+        #[arg(long)]
+        from_block: Option<u64>,
+        /// Where the feedback file will be found: the call then carries this
+        /// URI and the file's hash, and `--out` writes the file to put
+        /// there. Without it the call carries the file itself.
+        #[arg(long, requires = "out")]
+        uri: Option<String>,
+        /// Write the feedback file here, byte for byte as it was hashed.
+        #[arg(long)]
+        out: Option<PathBuf>,
+        #[arg(long)]
+        sponsored: bool,
+        /// Print the file's hash and the operation's calldata; send nothing.
+        #[arg(long)]
+        dry_run: bool,
     },
 }
 
@@ -2910,6 +2967,28 @@ async fn run() -> Result<()> {
             IdentityCmd::Wallet { agent, registry, agent_id, deadline } => {
                 let s = session(&agent).await?;
                 identity::wallet(&s, registry, agent_id, deadline).await?;
+            }
+            IdentityCmd::Feedback {
+                agent,
+                registry,
+                reputation,
+                agent_id,
+                payment,
+                value,
+                decimals,
+                tag1,
+                tag2,
+                endpoint,
+                from_block,
+                uri,
+                out,
+                sponsored,
+                dry_run,
+            } => {
+                let s = session(&agent).await?;
+                let said = identity::Said { value, decimals, tag1, tag2, endpoint };
+                let args = identity::FeedbackArgs { registry, reputation, agent_id, said, payment, from_block, uri, out, dry_run, sponsored };
+                print!("{}", identity::feedback(&s, &args).await?);
             }
         },
         Cmd::Gateway { cmd } => match cmd {

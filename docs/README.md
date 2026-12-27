@@ -44,7 +44,9 @@ transactions, and what could be added:
 [`docs/CIRCLE.md`](CIRCLE.md).
 The account in an ERC-8004 identity registry: registered as its own agent's
 wallet, with a registration file that names the mandate, so that a
-counterparty reads from the chain what the agent's key may do:
+counterparty reads from the chain what the agent's key may do; and what a
+payment to another agent was worth, said in the reputation registry with
+the payment as its proof:
 [`docs/ERC8004.md`](ERC8004.md).
 A trading agent end to end — an account created by the agent, its owner key
 moved to a phone, a trading mandate approved there, and an order filled on

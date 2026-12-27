@@ -16710,7 +16710,7 @@ fn a_starter_config_with_a_placeholder_left_is_refused_and_nothing_is_sent() {
     let chain = chain_or_skip!("starter-unfilled");
     let block = chain.rpc("eth_blockNumber", json!([]));
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../examples/mandates");
-    for file in ["calls-only.json", "sell-one-pair.json", "x402-sellers-gas-in-token.json", "x402-sellers.json"] {
+    for file in ["calls-only.json", "sell-one-pair.json", "x402-sellers-feedback.json", "x402-sellers-gas-in-token.json", "x402-sellers.json"] {
         let cfg = dir.join(file).to_str().unwrap().to_string();
         for args in [
             &["permission", "show", "--agent", &cfg][..],
@@ -18214,6 +18214,12 @@ fn the_owners_signature_binds_the_account_as_the_wallet_of_an_agent_held_elsewhe
     // and the same route with the owner's key and the wrapping is the command's signature
     let by_owner = signed_by(&owner, &wrapped);
     assert_eq!(signature, Bytes::from([&[0x00u8][..], &by_owner.r, &by_owner.s].concat()), "the command signed the account's wrapping of the registry's hash");
+    // and the hash the command shows as the one the key signs is that one: the owner's key over the shown
+    // value gives the command's signature, and over the digest shown above it does not
+    let shown: B256 = said_at(&said, "signed hash:").parse().unwrap();
+    let over_shown = signed_by(&owner, &shown);
+    assert_eq!(signature, Bytes::from([&[0x00u8][..], &over_shown.r, &over_shown.s].concat()), "{said}");
+    assert_ne!(shown, digest, "{said}");
     assert_eq!(registered(&chain, &registry, 0).1, holder, "nothing above changed the wallet");
 
     // ---- the token's owner sends the call: the account is the agent's wallet
@@ -18293,4 +18299,538 @@ fn the_owners_signature_binds_the_account_as_the_wallet_of_an_agent_held_elsewhe
     let said = chain.fails(&["identity", "wallet", "--agent", &fresh, "--registry", &registry, "--agent-id", "0"]);
     assert!(said.contains("is not deployed") && nothing(&said), "{said}");
     assert_eq!(registered(&chain, &registry, 0), (holder, me, String::new()), "the first agent is as it was bound");
+}
+
+// ---------------------------------------------------------------- feedback in ERC-8004's reputation registry (#672)
+
+/// What the test of `identity feedback` asks of the two registries and of the token.
+mod reputation_abi {
+    alloy::sol! {
+        function giveFeedback(uint256 agentId, int128 value, uint8 valueDecimals, string tag1, string tag2, string endpoint, string feedbackURI, bytes32 feedbackHash) external;
+        function revokeFeedback(uint256 agentId, uint64 feedbackIndex) external;
+        function readFeedback(uint256 agentId, address clientAddress, uint64 feedbackIndex) external view returns (int128 value, uint8 valueDecimals, string tag1, string tag2, bool isRevoked);
+        function getLastIndex(uint256 agentId, address clientAddress) external view returns (uint64);
+        function appendResponse(uint256 agentId, address clientAddress, uint64 feedbackIndex, string responseURI, bytes32 responseHash) external;
+        function approve(address to, uint256 tokenId) external;
+        function transferFrom(address from, address to, uint256 tokenId) external;
+        event NewFeedback(uint256 indexed agentId, address indexed clientAddress, uint64 feedbackIndex, int128 value, uint8 valueDecimals, string indexed indexedTag1, string tag1, string tag2, string endpoint, string feedbackURI, bytes32 feedbackHash);
+        event AuthorizationUsed(address indexed authorizer, bytes32 indexed nonce);
+    }
+}
+
+/// The Unix time of a text such as `2026-12-27T05:46:01Z`, by the count of
+/// days from a civil date: the other direction from the one the CLI writes
+/// a time with, so the two are worked out apart.
+fn unix_of_iso(text: &str) -> u64 {
+    let b = text.as_bytes();
+    assert!(b.len() == 20 && b[4] == b'-' && b[7] == b'-' && b[10] == b'T' && b[13] == b':' && b[16] == b':' && b[19] == b'Z', "not ISO 8601 to the second: {text}");
+    let n = |range: std::ops::Range<usize>| text[range].parse::<i64>().unwrap();
+    let (month, day) = (n(5..7), n(8..10));
+    let year = if month <= 2 { n(0..4) - 1 } else { n(0..4) };
+    let era = year.div_euclid(400);
+    let year_of_era = year - era * 400;
+    let day_of_year = (153 * (if month > 2 { month - 3 } else { month + 9 }) + 2) / 5 + day - 1;
+    let days = era * 146_097 + year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year - 719_468;
+    u64::try_from(days * 86_400 + n(11..13) * 3_600 + n(14..16) * 60 + n(17..19)).unwrap()
+}
+
+/// `identity feedback` against the reputation registry's own code, as the
+/// agent's operation under `examples/mandates/x402-sellers-feedback.json`
+/// with its placeholders filled and nothing else changed. The agent pays a
+/// seller that is an agent of the identity registry, and says what the
+/// payment was worth: the registry stores the value and the tags under the
+/// account, and the call carries the feedback file, whose `proofOfPayment`
+/// is the transaction in which the token moved, found here from the token's
+/// own event. Nothing is said with a payment that is not settled (booked,
+/// expired, reclaimed, or used at the token with no transaction named), with
+/// one that went elsewhere than the agent's wallet, with a nonce that is no
+/// payment of the account's, about an agent that does not exist, or by an
+/// account the agent's owner approved, which the registry itself refuses.
+/// A mandate without the entry does not let the agent's key say anything,
+/// and the entry is for `giveFeedback` alone.
+#[test]
+fn the_agent_says_what_a_settled_payment_was_worth_with_the_payment_as_its_proof() {
+    use alloy::sol_types::SolEvent;
+    use erc8004_abi::registerCall;
+    use payments_666::{cancelAuthorizationCall, x402AuthorizeCall};
+    use reputation_abi::*;
+    const WEEK: u64 = 604_800;
+    const READ: &str = ", the code this build read";
+    let chain = chain_or_skip!("erc8004-feedback");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let policy = chain.addr("agentPolicy");
+    let (registry, reputation) = erc8004(&chain);
+    // a token that announces a used and a cancelled authorization, as USDC does
+    let code = hex::decode(chain.code["usdcEventsStandInInitCode"].as_str().unwrap().trim_start_matches("0x")).unwrap();
+    let usdc = chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string();
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, far_future(&chain))));
+    let (me, payee): (Address, Address) = (account.parse().unwrap(), PAYEE.parse().unwrap());
+    let other: Address = FACILITATOR.parse().unwrap();
+    chain.send_from(FACILITATOR, Some(&usdc), mintCall { to: me, amount: U256::from(10_000_000u64) }.abi_encode());
+
+    // the sellers. Agent 0 registers from the address it is paid at, which the registry then holds as its
+    // wallet; agent 1 is another's, with another wallet
+    chain.rpc("anvil_impersonateAccount", json!([PAYEE]));
+    chain.rpc("anvil_setBalance", json!([PAYEE, "0xde0b6b3a7640000"]));
+    chain.send_from(PAYEE, Some(&registry), registerCall {}.abi_encode());
+    chain.send_from(FACILITATOR, Some(&registry), registerCall {}.abi_encode());
+    assert_eq!((registered(&chain, &registry, 0).1, registered(&chain, &registry, 1).1), (payee, other));
+
+    // the mandate: the starter config, a second into a week
+    chain.to_period_start(WEEK);
+    let until = chain.now() + 2 * WEEK + 86_400;
+    let common = starter_common(&chain, &owner, &agent, &account, until);
+    let paying = [
+        ("<AGENT_POLICY>", json!(policy)),
+        ("<GAS_BUDGET_PER_WEEK>", json!("1000000000000000000")),
+        ("<TOKEN>", json!(usdc)),
+        ("<CAP_PER_PAYMENT>", json!("100000")),
+        ("<BUDGET_PER_WEEK>", json!("300000")),
+        ("<TOTAL>", json!("500000")),
+        ("<SELLER>", json!(PAYEE)),
+    ];
+    let with: Vec<(&str, Value)> = common.iter().cloned().chain(paying.iter().cloned()).chain([("<REPUTATION_REGISTRY>", json!(reputation))]).collect();
+    let cfg = starter(&chain, "x402-sellers-feedback.json", &with);
+    install_starter(&chain, &cfg, false);
+
+    let block = || chain.rpc("eth_blockNumber", json!([]));
+    let last_index = |agent_id: u64, client: Address| {
+        getLastIndexCall::abi_decode_returns(&chain.call(&reputation, getLastIndexCall { agentId: U256::from(agent_id), clientAddress: client }.abi_encode())).unwrap()
+    };
+    let stored = |agent_id: u64, index: u64| {
+        let held = readFeedbackCall::abi_decode_returns(
+            &chain.call(&reputation, readFeedbackCall { agentId: U256::from(agent_id), clientAddress: me, feedbackIndex: index }.abi_encode()),
+        )
+        .unwrap();
+        (held.value, held.valueDecimals, held.tag1, held.tag2, held.isRevoked)
+    };
+    // what the registry announced, which it does not store: every `NewFeedback` of this account, in order
+    let announced = || -> Vec<NewFeedback> {
+        let logs = chain.rpc(
+            "eth_getLogs",
+            json!([{"address": reputation, "fromBlock": "0x0", "toBlock": "latest", "topics": [NewFeedback::SIGNATURE_HASH, null, B256::left_padding_from(me.as_slice())]}]),
+        );
+        logs.as_array()
+            .unwrap()
+            .iter()
+            .map(|log| {
+                let topics: Vec<B256> = log["topics"].as_array().unwrap().iter().map(|t| t.as_str().unwrap().parse().unwrap()).collect();
+                let data = hex::decode(log["data"].as_str().unwrap().trim_start_matches("0x")).unwrap();
+                NewFeedback::decode_raw_log(topics, &data).unwrap()
+            })
+            .collect()
+    };
+    let payments = || -> Vec<Value> {
+        let out = chain.cli(&["x402", "payments", "--agent", &cfg, "--json"]);
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()["payments"].as_array().unwrap().clone()
+    };
+    let same = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
+
+    // ---- the payment: by the agent's own command, settled by the seller
+    let settle = Arc::new(AtomicBool::new(true));
+    let url = x402_server(chain.url.clone(), usdc.clone(), 100_000, settle.clone(), 60);
+    let paid = chain.ok(&["x402", "fetch", "--agent", &cfg, &url]);
+    assert!(paid.contains("paid content"), "{paid}");
+    let listed = payments();
+    let [payment] = &listed[..] else { panic!("one payment: {listed:?}") };
+    assert_eq!(payment["state"], "settled", "{payment}");
+    let nonce = payment["nonce"].as_str().unwrap().to_string();
+    // the transaction that paid, found apart from the CLI: the one in which the token announced the nonce
+    // used, and in whose block the seller's balance rose by the payment
+    let used = chain.rpc(
+        "eth_getLogs",
+        json!([{"address": usdc, "fromBlock": "0x0", "toBlock": "latest",
+                "topics": [AuthorizationUsed::SIGNATURE_HASH, B256::left_padding_from(me.as_slice()), nonce]}]),
+    );
+    let [announced_used] = &used.as_array().unwrap()[..] else { panic!("one use of the nonce: {used}") };
+    let settled_in = announced_used["transactionHash"].as_str().unwrap().to_string();
+    let at = payments_666::number(&announced_used["blockNumber"]);
+    let balance_at = |block: u64| {
+        let asked = json!([{"to": usdc, "data": Bytes::from(balanceOfCall { account: payee }.abi_encode())}, format!("0x{block:x}")]);
+        U256::from_be_slice(&hex::decode(chain.rpc("eth_call", asked).as_str().unwrap().trim_start_matches("0x")).unwrap())
+    };
+    assert_eq!((balance_at(at - 1), balance_at(at)), (U256::ZERO, U256::from(100_000u64)));
+
+    let base = ["identity", "feedback", "--agent", &cfg, "--registry", &registry, "--reputation", &reputation, "--payment", &nonce];
+    let about = |agent_id: &'static str, more: &[&str]| -> Vec<String> {
+        base.iter().copied().chain(["--agent-id", agent_id]).chain(more.iter().copied()).map(str::to_string).collect()
+    };
+    let run = |args: &[String]| chain.cli(&args.iter().map(String::as_str).collect::<Vec<_>>());
+    let text = |out: &Output| format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    // refused with nothing sent: no block, and the registry holds nothing more from the account
+    let refused = |args: &[String]| -> String {
+        let (before, held) = (block(), (last_index(0, me), last_index(1, me)));
+        let out = run(args);
+        let said = text(&out);
+        assert!(!out.status.success(), "{args:?} was expected to fail:\n{said}");
+        assert_eq!((block(), (last_index(0, me), last_index(1, me))), (before, held), "something was sent:\n{said}");
+        said
+    };
+
+    // ---- a dry run: the two registries, the payment and the file's hash, and nothing sent
+    let before = block();
+    let out = run(&about("0", &["--value", "87", "--tag1", "starred", "--endpoint", "https://seller.example/api", "--dry-run"]));
+    let dry = text(&out);
+    assert!(out.status.success(), "{dry}");
+    assert_eq!((block(), last_index(0, me)), (before, 0), "a dry run sends nothing");
+    assert!(dry.contains(&format!("registry:     {} on chain 31337: IdentityRegistryUpgradeable 2.0.0{READ}\n", registry.parse::<Address>().unwrap())), "{dry}");
+    assert!(dry.contains(&format!("reputation:   {} on chain 31337: ReputationRegistryUpgradeable 2.0.0{READ}\n", reputation.parse::<Address>().unwrap())), "{dry}");
+    let payment_line = format!("payment:      100000 of {} to {payee} (the agent's wallet), settled in tx {settled_in}\n", usdc.parse::<Address>().unwrap());
+    assert!(dry.contains(&payment_line), "{dry}\n{payment_line}");
+    assert!(dry.contains(" bytes, keccak256 0x") && dry.contains(", carried in the call\n") && !dry.contains("feedback:     "), "{dry}");
+    // the operation is one call of the account's: `giveFeedback` at the reputation registry, with no value
+    let call_data = said_at(&dry, "callData:");
+    let packed = format!("{}{}{}", &reputation[2..].to_lowercase(), "0".repeat(64), hex::encode(giveFeedbackCall::SELECTOR));
+    assert!(call_data.contains(&packed) && dry.contains(&format!("account:  {me}\n")), "{dry}");
+
+    // ---- sent: the registry holds the value and the tag under the account
+    let now = chain.now();
+    let out = run(&about("0", &["--value", "87", "--tag1", "starred", "--endpoint", "https://seller.example/api"]));
+    let said = text(&out);
+    assert!(out.status.success(), "{said}");
+    assert!(said.contains("feedback:     the account's feedback 1 about the agent 0: value 87 with 0 decimals, tx 0x") && said.contains(&payment_line), "{said}");
+    assert_eq!((last_index(0, me), stored(0, 1)), (1, (87, 0, "starred".to_string(), String::new(), false)));
+    // and announced the rest: the endpoint, the file itself as the URI, and the file's hash
+    let events = announced();
+    let [event] = &events[..] else { panic!("one feedback") };
+    assert_eq!((event.agentId, event.clientAddress, event.feedbackIndex, event.value, event.valueDecimals), (U256::ZERO, me, 1, 87, 0));
+    assert_eq!((event.tag1.as_str(), event.tag2.as_str(), event.endpoint.as_str()), ("starred", "", "https://seller.example/api"));
+    let carried = B64.decode(event.feedbackURI.strip_prefix("data:application/json;base64,").expect("the file as a data URI")).unwrap();
+    assert_eq!(alloy::primitives::keccak256(&carried), event.feedbackHash, "the hash is of the file the call carries");
+    assert!(said.contains(&format!("file:         {} bytes, keccak256 {}, carried in the call\n", carried.len(), event.feedbackHash)), "{said}");
+    // the file, field for field: the standard's six, what was said, and the payment from the chain
+    let mut file: Value = serde_json::from_slice(&carried).unwrap();
+    let created = file.as_object_mut().unwrap().remove("createdAt").unwrap();
+    assert_eq!(unix_of_iso(created.as_str().unwrap()), now, "made at the chain's time: {created}");
+    assert_eq!(
+        file,
+        json!({
+            "agentRegistry": format!("eip155:31337:{}", registry.parse::<Address>().unwrap()),
+            "agentId": 0,
+            "clientAddress": format!("eip155:31337:{me}"),
+            "value": 87,
+            "valueDecimals": 0,
+            "tag1": "starred",
+            "endpoint": "https://seller.example/api",
+            "proofOfPayment": {"fromAddress": me.to_string(), "toAddress": payee.to_string(), "chainId": "31337", "txHash": settled_in},
+        })
+    );
+    // what `x402 payments` lists for the payment is what the proof names
+    assert!(same(payment["stateTx"].as_str().unwrap(), &settled_in) && same(payment["payee"].as_str().unwrap(), PAYEE), "{payment}");
+
+    // ---- again about the same payment, below zero and with decimals and both tags: a second feedback of the
+    // account's; the registry counts them and nothing here holds a payment to one. The second tag has a quote,
+    // a line break and letters outside ASCII: it is stored as given, and the file is still JSON and says the same
+    let odd = "w\u{f6}che \"7\"\n\u{2713}";
+    let out = run(&about("0", &["--value", "-32", "--decimals", "1", "--tag1", "tradingYield", "--tag2", odd]));
+    assert!(out.status.success() && text(&out).contains("feedback 2 about the agent 0: value -32 with 1 decimals"), "{}", text(&out));
+    assert_eq!((last_index(0, me), stored(0, 2)), (2, (-32, 1, "tradingYield".to_string(), odd.to_string(), false)));
+    assert_eq!(stored(0, 1).0, 87, "the first is as it was");
+    let second = &announced()[1];
+    let carried = B64.decode(second.feedbackURI.strip_prefix("data:application/json;base64,").expect("the file as a data URI")).unwrap();
+    let file: Value = serde_json::from_slice(&carried).expect("a file with an odd tag is JSON");
+    assert_eq!((alloy::primitives::keccak256(&carried), &file["tag2"], &file["value"], &file["valueDecimals"]), (second.feedbackHash, &json!(odd), &json!(-32), &json!(1)));
+
+    // ---- a file kept elsewhere: the call carries the URI given and the hash of the file written
+    let kept = chain.dir.join("feedback.json");
+    let out = run(&about("0", &["--value", "9977", "--decimals", "2", "--tag1", "uptime", "--uri", "https://files.example/f/3.json", "--out", kept.to_str().unwrap()]));
+    let said = text(&out);
+    assert!(out.status.success() && said.contains("to be found at https://files.example/f/3.json\n") && said.contains(&format!("written:      {}\n", kept.display())), "{said}");
+    let written = std::fs::read(&kept).unwrap();
+    let events = announced();
+    let third = &events[2];
+    assert_eq!((third.feedbackURI.as_str(), third.feedbackHash, third.feedbackIndex), ("https://files.example/f/3.json", alloy::primitives::keccak256(&written), 3));
+    let file: Value = serde_json::from_slice(&written).unwrap();
+    assert_eq!((&file["value"], &file["valueDecimals"], &file["tag1"], &file["proofOfPayment"]["txHash"]), (&json!(9977), &json!(2), &json!("uptime"), &json!(settled_in)));
+    assert!(file.get("tag2").is_none() && file.get("endpoint").is_none(), "{file}");
+    // a URI with no file to put there is not taken, by the command line itself
+    let said = refused(&about("0", &["--value", "1", "--uri", "https://files.example/f/4.json"]));
+    assert!(said.contains("--out"), "{said}");
+    // with the file in the call, `--out` keeps a copy of the same bytes
+    let copy = chain.dir.join("copy.json");
+    let out = run(&about("0", &["--value", "1", "--out", copy.to_str().unwrap(), "--dry-run"]));
+    let dry = text(&out);
+    assert!(out.status.success() && last_index(0, me) == 3, "{dry}");
+    assert!(dry.contains(&format!("keccak256 {}, carried in the call\n", alloy::primitives::keccak256(std::fs::read(&copy).unwrap()))), "{dry}");
+
+    // ---- what the registry itself refuses is said before anything is sent
+    let said = refused(&about("0", &["--value", "1", "--decimals", "19"]));
+    assert!(said.contains(&format!("refuses feedback about the agent 0 from the account {me}")) && said.contains("too many decimals"), "{said}");
+    let said = refused(&about("0", &["--value", "100000000000000000000000000000000000001"]));
+    assert!(said.contains("value too large"), "{said}");
+    let out = run(&about("0", &["--value", "-100000000000000000000000000000000000000", "--decimals", "18", "--dry-run"]));
+    assert!(out.status.success(), "the registry's own bounds are taken: {}", text(&out));
+    // an account the agent's owner approved is the agent's own voice: the registry takes no feedback from it
+    chain.send_from(PAYEE, Some(&registry), approveCall { to: me, tokenId: U256::ZERO }.abi_encode());
+    let said = refused(&about("0", &["--value", "100"]));
+    assert!(said.contains("Self-feedback not allowed"), "{said}");
+    chain.send_from(PAYEE, Some(&registry), approveCall { to: Address::ZERO, tokenId: U256::ZERO }.abi_encode());
+
+    // ---- the payment has to be the agent's: one that went elsewhere than its wallet proves nothing about it
+    let said = refused(&about("1", &["--value", "87"]));
+    assert!(
+        said.contains(&format!("went to {payee}, and the registry {} holds {other} as the wallet of the agent 1", registry.parse::<Address>().unwrap()))
+            && said.contains("the payment proves nothing about this agent"),
+        "{said}"
+    );
+    let said = refused(&about("99", &["--value", "87"]));
+    assert!(said.contains("has no agent 99"), "{said}");
+    // and it has to be a payment of the account's
+    let no_payment = format!("0x{}", "ab".repeat(32));
+    let unknown: Vec<String> = about("0", &["--value", "87"]).into_iter().map(|a| if a == nonce { no_payment.clone() } else { a }).collect();
+    let said = refused(&unknown);
+    assert!(said.contains(&format!("have the nonce {no_payment}: --from-block looks further back")) && said.contains("0 of the account's x402 payments in the blocks "), "{said}");
+    // and one registered in the blocks looked at: from the latest block on, this one is not there
+    let latest = payments_666::number(&block());
+    let said = refused(&about("0", &["--value", "87", "--from-block", &latest.to_string()]));
+    assert!(said.contains(&format!("0 of the account's x402 payments in the blocks {latest} to {latest} have the nonce {nonce}")), "{said}");
+    let out = run(&about("0", &["--value", "87", "--from-block", "0", "--dry-run"]));
+    assert!(out.status.success() && text(&out).contains(&payment_line), "{}", text(&out));
+
+    // ---- and settled. A registration the seller has not used is booked, then expired, then reclaimed:
+    // in none of the three is there a transaction that paid
+    let pending = B256::repeat_byte(0x5e);
+    let authorize = x402AuthorizeCall {
+        token: usdc.parse().unwrap(),
+        from: me,
+        to: payee,
+        value: U256::from(50_000u64),
+        validAfter: U256::ZERO,
+        validBefore: U256::from(chain.now() + 600),
+        nonce: pending,
+    };
+    chain.ok(&["op", "send", "--agent", &cfg, "--target", &policy, "--data", &Bytes::from(authorize.abi_encode()).to_string()]);
+    let with_pending: Vec<String> = about("0", &["--value", "87"]).into_iter().map(|a| if a == nonce { pending.to_string() } else { a }).collect();
+    let said = refused(&with_pending);
+    assert!(said.contains(&format!("the payment with the nonce {pending} is booked, not settled")) && said.contains("there is none"), "{said}");
+    chain.advance(601);
+    assert!(refused(&with_pending).contains("is expired, not settled"));
+    chain.ok(&["x402", "reclaim", "--agent", &cfg]);
+    assert!(refused(&with_pending).contains("is reclaimed, not settled"));
+    // and one the authorizer cancelled at the token: its nonce is used there as a paid one's is, and nobody was paid
+    let cancelled = B256::repeat_byte(0x5f);
+    let authorize = x402AuthorizeCall { validBefore: U256::from(chain.now() + 600), nonce: cancelled, ..authorize };
+    chain.ok(&["op", "send", "--agent", &cfg, "--target", &policy, "--data", &Bytes::from(authorize.abi_encode()).to_string()]);
+    chain.send_from(FACILITATOR, Some(&usdc), cancelAuthorizationCall { authorizer: me, nonce: cancelled }.abi_encode());
+    let with_cancelled: Vec<String> = about("0", &["--value", "87"]).into_iter().map(|a| if a == nonce { cancelled.to_string() } else { a }).collect();
+    assert!(refused(&with_cancelled).contains("is cancelled, not settled"));
+    assert_eq!(payments().len(), 3, "the settled one and these two");
+
+    // a node that keeps the token's events back: the token still says the first nonce is used, and how is
+    // not known; nothing is said on that
+    let token = usdc.to_lowercase();
+    let silent = node_with(&chain, move |request| {
+        (request["method"] == "eth_getLogs" && request["params"][0]["address"].to_string().to_lowercase().contains(&token)).then(|| json!({"result": []}))
+    });
+    let (before, held) = (block(), last_index(0, me));
+    let out = chain.output_through(&silent, &about("0", &["--value", "87"]).iter().map(String::as_str).collect::<Vec<_>>());
+    let said = text(&out);
+    assert!(!out.status.success() && said.contains(&format!("the token says the nonce {nonce} is used, and names no transaction for it")), "{said}");
+    assert!(said.contains("whether it was paid there or cancelled cannot be told"), "{said}");
+    assert_eq!((block(), last_index(0, me)), (before, held));
+
+    // ---- a node that names another value than the registry holds, and then the value as sent and revoked:
+    // said each time, and the command fails
+    let asked = hex::encode(readFeedbackCall::SELECTOR);
+    for (index, value, revoked) in [(4u64, 88i128, false), (5, 87, true)] {
+        let asked = asked.clone();
+        let answer = Bytes::from((value, U256::ZERO, "starred".to_string(), String::new(), revoked).abi_encode_params()).to_string();
+        let lying = node_with(&chain, move |request| {
+            let data = request["params"][0]["input"].as_str().or(request["params"][0]["data"].as_str()).unwrap_or_default().trim_start_matches("0x").to_string();
+            (request["method"] == "eth_call" && data.starts_with(&asked)).then(|| json!({"result": answer}))
+        });
+        let out = chain.output_through(&lying, &about("0", &["--value", "87", "--tag1", "starred"]).iter().map(String::as_str).collect::<Vec<_>>());
+        let said = text(&out);
+        assert!(!out.status.success() && said.contains(&format!("feedback {index} about the agent 0: value {value} with 0 decimals")), "{said}");
+        assert!(said.contains(&format!("the reputation registry {} does not hold what was sent", reputation.parse::<Address>().unwrap())), "{said}");
+        assert_eq!(stored(0, index), (87, 0, "starred".to_string(), String::new(), false), "on the chain itself it is what was sent");
+    }
+
+    // a node whose receipts are changed on the way: the command takes the index, the endpoint, the URI and
+    // the hash from the registry's own event of this account about this agent, and from no other
+    type Fields = (u64, i128, U256, String, String, String, String, B256);
+    let receipts = |change: fn(&mut Vec<Value>)| {
+        let upstream = chain.url.clone();
+        node_with(&chain, move |request| {
+            (request["method"] == "eth_getTransactionReceipt").then(|| {
+                let mut answer: Value = serde_json::from_str(&http_post(&upstream, &request.to_string())).unwrap();
+                // a transaction not yet included has no receipt: that answer goes through as it is
+                if let Some(logs) = answer.get_mut("result").and_then(|receipt| receipt.get_mut("logs")).and_then(Value::as_array_mut) {
+                    change(logs);
+                }
+                json!({"result": answer["result"]})
+            })
+        })
+    };
+    fn own(logs: &[Value]) -> Option<usize> {
+        logs.iter().position(|log| log["topics"][0] == json!(reputation_abi::NewFeedback::SIGNATURE_HASH))
+    }
+    fn fields(log: &Value) -> Fields {
+        Fields::abi_decode_params(&hex::decode(log["data"].as_str().unwrap().trim_start_matches("0x")).unwrap()).unwrap()
+    }
+    fn data(fields: Fields) -> Value {
+        json!(Bytes::from(fields.abi_encode_params()).to_string())
+    }
+    // three events of the same form ahead of the registry's: another contract's, the registry's of what
+    // another address said, the registry's about another agent. Each names the feedback 9 and another file
+    let ahead = receipts(|logs| {
+        let Some(real) = own(logs).map(|at| logs[at].clone()) else { return };
+        let (_, value, decimals, tag1, tag2, endpoint, _, _) = fields(&real);
+        let other = data((9, value, decimals, tag1, tag2, endpoint, "https://other.example/f.json".into(), B256::repeat_byte(9)));
+        let word = |n: u8| json!(B256::left_padding_from(&[n]));
+        for (key, index, value) in [("address", None, json!("0x00000000000000000000000000000000000000e4")), ("topics", Some(2), word(7)), ("topics", Some(1), word(1))] {
+            let mut forged = real.clone();
+            forged["data"] = other.clone();
+            match index {
+                Some(index) => forged[key][index] = value,
+                None => forged[key] = value,
+            }
+            logs.insert(0, forged);
+        }
+    });
+    let held = last_index(0, me);
+    let out = chain.output_through(&ahead, &about("0", &["--value", "87", "--tag1", "starred"]).iter().map(String::as_str).collect::<Vec<_>>());
+    let said = text(&out);
+    assert!(out.status.success() && said.contains(&format!("the account's feedback {} about the agent 0: value 87 with 0 decimals", held + 1)), "{said}");
+    assert_eq!(last_index(0, me), held + 1);
+    // the registry's own event, saying another endpoint, another URI or another hash than was sent: an error
+    let altered: [fn(&mut Vec<Value>); 3] = [
+        |logs| {
+            if let Some(at) = own(logs) {
+                let (index, value, decimals, tag1, tag2, _, uri, hash) = fields(&logs[at]);
+                logs[at]["data"] = data((index, value, decimals, tag1, tag2, "https://other.example/api".into(), uri, hash));
+            }
+        },
+        |logs| {
+            if let Some(at) = own(logs) {
+                let (index, value, decimals, tag1, tag2, endpoint, _, hash) = fields(&logs[at]);
+                logs[at]["data"] = data((index, value, decimals, tag1, tag2, endpoint, "https://other.example/f.json".into(), hash));
+            }
+        },
+        |logs| {
+            if let Some(at) = own(logs) {
+                let (index, value, decimals, tag1, tag2, endpoint, uri, _) = fields(&logs[at]);
+                logs[at]["data"] = data((index, value, decimals, tag1, tag2, endpoint, uri, B256::repeat_byte(9)));
+            }
+        },
+    ];
+    for change in altered {
+        let out = chain.output_through(&receipts(change), &about("0", &["--value", "87", "--endpoint", "https://seller.example/api"]).iter().map(String::as_str).collect::<Vec<_>>());
+        let said = text(&out);
+        assert!(!out.status.success() && said.contains("does not hold what was sent"), "{said}");
+    }
+    // and a receipt without the registry's event
+    let without = receipts(|logs| {
+        if let Some(at) = own(logs) {
+            logs.remove(at);
+        }
+    });
+    let out = chain.output_through(&without, &about("0", &["--value", "87"]).iter().map(String::as_str).collect::<Vec<_>>());
+    assert!(!out.status.success() && text(&out).contains("carries no `NewFeedback` event of"), "{}", text(&out));
+
+    // ---- the registries: which one, and what code answers there
+    // no registry is known on a local chain, and none beside an identity registry that is named
+    let unnamed: Vec<String> = ["identity", "feedback", "--agent", &cfg, "--agent-id", "0", "--payment", &nonce, "--value", "87"].map(str::to_string).to_vec();
+    assert!(refused(&unnamed).contains("this build knows no ERC-8004 identity registry on chain 31337"));
+    let beside: Vec<String> = unnamed.iter().cloned().chain(["--registry".to_string(), registry.clone()]).collect();
+    let said = refused(&beside);
+    assert!(said.contains(&format!("this build knows no reputation registry beside the identity registry {} on chain 31337", registry.parse::<Address>().unwrap())), "{said}");
+    let at = |reputation: &str| -> Vec<String> { beside.iter().cloned().chain(["--reputation".to_string(), reputation.to_string()]).collect() };
+    assert!(refused(&at("0x00000000000000000000000000000000000000e1")).contains("there is no registry there"));
+    assert!(refused(&at(&counter)).contains("does not answer `getIdentityRegistry`"));
+    // a reputation registry of another identity registry: the proxy's code at another address, pointed elsewhere
+    let elsewhere = "0x00000000000000000000000000000000000000e2";
+    let slot = |n: &str| chain.rpc("eth_getStorageAt", json!([reputation, n, "latest"]));
+    const IMPLEMENTATION: &str = "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc";
+    chain.rpc("anvil_setCode", json!([elsewhere, chain.rpc("eth_getCode", json!([reputation, "latest"]))]));
+    chain.rpc("anvil_setStorageAt", json!([elsewhere, IMPLEMENTATION, slot(IMPLEMENTATION)]));
+    chain.rpc("anvil_setStorageAt", json!([elsewhere, format!("0x{}", "0".repeat(64)), B256::left_padding_from(other.as_slice())]));
+    let said = refused(&at(elsewhere));
+    assert!(
+        said.contains(&format!("keeps what is said of the agents of {other}, and the agent 0 is looked up in {}", registry.parse::<Address>().unwrap())),
+        "{said}"
+    );
+    // other code behind the reputation registry's proxy than this build read: said, with its hash
+    let implementation = format!("0x{}", &slot(IMPLEMENTATION).as_str().unwrap()[26..]);
+    let code = chain.rpc("eth_getCode", json!([implementation, "latest"])).as_str().unwrap().to_string();
+    chain.rpc("anvil_setCode", json!([implementation, format!("{code}00")]));
+    let out = run(&about("0", &["--value", "87", "--dry-run"]));
+    let dry = text(&out);
+    let reputation_line = dry.lines().find(|line| line.starts_with("reputation:   ")).unwrap();
+    assert!(out.status.success() && reputation_line.contains("code this build has NOT read (code hash 0x") && !reputation_line.contains(READ), "{dry}");
+    assert!(reputation_line.to_lowercase().contains(&format!(" at {implementation})")) && dry.contains(&format!("IdentityRegistryUpgradeable 2.0.0{READ}")), "{dry}");
+    chain.rpc("anvil_setCode", json!([implementation, code]));
+
+    // ---- the mandate. Its entry is for `giveFeedback` at the reputation registry and for nothing else there.
+    // Each call here is one the registries would take from the account, so that the refusal is the policy's
+    let op = |target: &str, data: Vec<u8>| -> Vec<String> {
+        ["op", "send", "--agent", &cfg, "--target", target, "--data", &Bytes::from(data).to_string()].map(str::to_string).to_vec()
+    };
+    let by_policy = |args: &[String]| refused_by_the_policy(&chain, &args.iter().map(String::as_str).collect::<Vec<_>>());
+    by_policy(&op(&reputation, revokeFeedbackCall { agentId: U256::ZERO, feedbackIndex: 1 }.abi_encode()));
+    let answer = appendResponseCall { agentId: U256::ZERO, clientAddress: me, feedbackIndex: 1, responseURI: "https://example.com/answer.json".into(), responseHash: B256::ZERO };
+    by_policy(&op(&reputation, answer.abi_encode()));
+    by_policy(&op(&registry, registerCall {}.abi_encode()));
+    let direct = giveFeedbackCall {
+        agentId: U256::from(1u64),
+        value: 5,
+        valueDecimals: 0,
+        tag1: String::new(),
+        tag2: String::new(),
+        endpoint: String::new(),
+        feedbackURI: String::new(),
+        feedbackHash: B256::ZERO,
+    };
+    // the same function at another address: the registry's own code there, for the same agents, so that
+    // nothing but the policy stands in the call's way
+    let twin = "0x00000000000000000000000000000000000000e3";
+    let first = format!("0x{}", "0".repeat(64));
+    chain.rpc("anvil_setCode", json!([twin, chain.rpc("eth_getCode", json!([reputation, "latest"]))]));
+    chain.rpc("anvil_setStorageAt", json!([twin, IMPLEMENTATION, slot(IMPLEMENTATION)]));
+    chain.rpc("anvil_setStorageAt", json!([twin, first, slot(&first)]));
+    for (target, call) in [
+        (reputation.as_str(), revokeFeedbackCall { agentId: U256::ZERO, feedbackIndex: 1 }.abi_encode()),
+        (reputation.as_str(), answer.abi_encode()),
+        (registry.as_str(), registerCall {}.abi_encode()),
+        (twin, direct.abi_encode()),
+    ] {
+        assert!(call_from(&chain, &account, target, call).is_ok(), "the contract at {target} would take the call from the account");
+    }
+    by_policy(&op(twin, direct.abi_encode()));
+    assert_eq!(stored(0, 1).4, false, "the first feedback is not revoked");
+    // what the entry does allow is the function, whatever its arguments: sent past the command, the agent's
+    // key says something of an agent the account never paid. The command holds itself to a settled payment;
+    // the mandate cannot
+    let sent = run(&op(&reputation, direct.abi_encode()));
+    assert!(sent.status.success(), "{}", text(&sent));
+    assert_eq!(last_index(1, me), 1);
+
+    // a mandate without the entry: the same payments, and not a word. The starter config for paying alone,
+    // beside the first
+    let without = starter(&chain, "x402-sellers.json", &common.iter().cloned().chain(paying.iter().cloned()).collect::<Vec<_>>());
+    install_starter(&chain, &without, true);
+    let plain: Vec<String> = about("0", &["--value", "87"]).into_iter().map(|a| if a == cfg { without.clone() } else { a }).collect();
+    let (held, dry) = (last_index(0, me), run(&plain.iter().cloned().chain(["--dry-run".to_string()]).collect::<Vec<_>>()));
+    assert!(dry.status.success() && text(&dry).contains(&payment_line), "the payment is the account's, under whichever permission: {}", text(&dry));
+    by_policy(&plain);
+    assert_eq!(last_index(0, me), held);
+    // a file asked for is written before anything is sent: here the policy refused the operation, and the
+    // file is there, the bytes whose hash the command named
+    let unsent = chain.dir.join("unsent.json");
+    let with_file: Vec<String> = plain.iter().cloned().chain(["--uri", "https://files.example/f/9.json", "--out", unsent.to_str().unwrap()].map(str::to_string)).collect();
+    let said = by_policy(&with_file);
+    assert!(said.contains(&format!("keccak256 {}, to be found at https://files.example/f/9.json\n", alloy::primitives::keccak256(std::fs::read(&unsent).unwrap()))), "{said}");
+    assert_eq!(last_index(0, me), held);
+
+    // ---- the agent's token moves to another owner: the registry then holds no wallet for the agent until
+    // the new owner binds one, and the payment to the earlier wallet proves nothing about it
+    let buyer: Address = "0x00000000000000000000000000000000000000b7".parse().unwrap();
+    chain.send_from(PAYEE, Some(&registry), transferFromCall { from: payee, to: buyer, tokenId: U256::ZERO }.abi_encode());
+    let (owner_now, wallet_now, _) = registered(&chain, &registry, 0);
+    assert_eq!((owner_now, wallet_now), (buyer, Address::ZERO));
+    let said = refused(&about("0", &["--value", "87"]));
+    assert!(said.contains(&format!("went to {payee}, and the registry {} holds {} as the wallet of the agent 0", registry.parse::<Address>().unwrap(), Address::ZERO)), "{said}");
+    assert_eq!(last_index(0, me), held);
 }

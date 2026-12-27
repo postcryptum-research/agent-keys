@@ -350,6 +350,22 @@ sol! {
         event Registered(uint256 indexed agentId, string agentURI, address indexed owner);
     }
 
+    /// ERC-8004's reputation registry (`ReputationRegistryUpgradeable`): what
+    /// an address says of an agent of the identity registry it names.
+    #[sol(rpc)]
+    interface IReputationRegistry {
+        function getIdentityRegistry() external view returns (address);
+        function readFeedback(uint256 agentId, address clientAddress, uint64 feedbackIndex) external view returns (int128 value, uint8 valueDecimals, string memory tag1, string memory tag2, bool isRevoked);
+    }
+
+    /// The same registry's `giveFeedback`, as a type alone. It refuses the
+    /// agent's owner and those the owner approved. It stores the value, its
+    /// decimals and the two tags; the endpoint, the feedback file's URI and
+    /// the file's hash are in its event alone (`identity::NEW_FEEDBACK`).
+    interface IReputationFeedback {
+        function giveFeedback(uint256 agentId, int128 value, uint8 valueDecimals, string calldata tag1, string calldata tag2, string calldata endpoint, string calldata feedbackURI, bytes32 feedbackHash) external;
+    }
+
     // P256Validator, and P256RecoveryValidator which inherits it: the key the
     // account's root (or recovery) path verifies against.
     #[sol(rpc)]
