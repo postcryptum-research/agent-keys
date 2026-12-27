@@ -338,7 +338,10 @@ had already signed: none of them can settle any more.
 Yes: whoever probes the agent can read what it may do. The limits are on
 chain because a check inside the signer runs on the machine an attacker
 reaches, and the account's check does not; the same openness lets anyone
-check what an agent may do. The cost is kept down by keeping the mandate no
+check what an agent may do: `permission read` reads a mandate from the chain
+by the account's address, with no config
+([`AGENT_CONFIG.md`](AGENT_CONFIG.md#reading-a-mandate-without-the-file)).
+The cost is kept down by keeping the mandate no
 wider than what the agent does: `permission review` shows what the agent
 never used under it and writes a narrower config, installed in place with
 what was spent kept. How to choose the window, the budget and the payee

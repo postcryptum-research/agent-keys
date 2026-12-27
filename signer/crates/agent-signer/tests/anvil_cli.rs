@@ -17230,3 +17230,590 @@ fn a_cow_venues_document_reaches_the_owner_and_the_printed_order() {
     }
     assert_eq!(chain.rpc("eth_blockNumber", json!([])), block, "nothing was sent");
 }
+
+/// `permission read` (#671) as someone with the account's address and nothing
+/// else runs it: the RPC on the command line, in an empty folder, with no
+/// config, no key and no env file. Its exit code, standard output and
+/// standard error.
+fn permission_read(chain: &Chain, rpc: &str, account: &str, id: &str, more: &[&str]) -> (Option<i32>, String, String) {
+    let empty = chain.dir.join("reader");
+    std::fs::create_dir_all(&empty).unwrap();
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_agent-signer"));
+    for var in ["BASE_SEPOLIA_RPC_URL", "RPC_URL", "BUNDLER_URL", "GAS_WALLET_KEYFILE", "GAS_TOKEN_PAYMASTER", "RPC_TIMEOUT_SECS"] {
+        cmd.env_remove(var);
+    }
+    let out = cmd.current_dir(&empty).args(["permission", "read", "--account", account, "--permission", id, "--rpc", rpc]).args(more).output().unwrap();
+    (out.status.code(), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
+}
+
+/// A JSON value with every letter in lower case: addresses compare whatever their checksum case.
+fn lower(v: &Value) -> Value {
+    serde_json::from_str(&v.to_string().to_lowercase()).unwrap()
+}
+
+/// The config `from` with its `policy` replaced by `policy`, written as `name`.
+fn with_policy(chain: &Chain, from: &str, name: &str, policy: &Value) -> String {
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(from).unwrap()).unwrap();
+    v["policy"] = policy.clone();
+    let path = chain.dir.join(name);
+    std::fs::write(&path, v.to_string()).unwrap();
+    path.to_str().unwrap().to_string()
+}
+
+/// #671: a mandate is read from the chain by the account's address and the
+/// permission's id alone. The permission an account was created with, and
+/// one the owner added, with a token and its payee: every line is the
+/// install's, read back, and the account, the policy and the signer are named
+/// by their place in the build's deployments. The mandate read, put into a
+/// config in place of its `policy`, is the config's own. Then what is no
+/// mandate to read: a permission not installed, an address without code, an
+/// address that is no Kernel account (other code; the account's proxy with
+/// another implementation behind it; a key's address under EIP-7702), an
+/// install made otherwise than by an operation, a permission of a signer
+/// alone and one whose policy Kernel passes over. And a policy at an address
+/// no deployments file of the build names: its entries are listed as that
+/// code answers, it is named unknown, and the exit code is 2.
+#[test]
+fn a_mandate_is_read_from_the_chain_with_no_config_and_goes_back_into_one() {
+    use owner_core::kernel;
+    let chain = chain_or_skip!("read");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    let read = |id: &str, more: &[&str]| permission_read(&chain, &chain.url, &account, id, more);
+    let lc = |name: &str| chain.addr(name).to_lowercase();
+    const WHOLE: &str = "Every entry above is in the permission's last install, the chain confirms it now, and the account, the policy and the \
+                         signer are code of this build's deployments.";
+
+    // ---- the permission the account was created with: installed by the account's first operation
+    let (code, text, err) = read("0x74657331", &[]);
+    assert_eq!(code, Some(0), "{text}{err}");
+    let said = text.to_lowercase();
+    for line in [
+        format!("account:        {} on chain 31337\n", account.to_lowercase()),
+        format!(
+            "  ok code            kernel's account proxy (code hash 0xaaa52c8cc8a0e3fd27ce756cc6b4e70c51423e9b597b11f32d3e49f8b1fc890d), running {}: \
+             `kernel` in this build's deployments\n",
+            lc("kernel")
+        ),
+        "permission:     0x74657331\n".to_string(),
+        format!("  ok allow           {} {INCREMENT}\n", lc("demoCounter")),
+        "  ok validafter      0 (no bound)\n".to_string(),
+        format!("  ok validuntil      {until} ("),
+        "  ok maxvalueperop   1000 wei of the native token in one operation\n".to_string(),
+        "  ok budget          1000000000000000000 wei over the mandate's life: native value, and the gas of the operations the account pays for itself\n"
+            .to_string(),
+        "  ok maxfeepergas    100000000000 wei\n".to_string(),
+        "      installation    0 of this id on this policy\n".to_string(),
+        "      guardian        none\n".to_string(),
+        "which puts the install in block".to_string(),
+    ] {
+        assert!(said.contains(&line), "{line}{text}");
+    }
+    // each module by its address, the hash of the code there now, and its key in the build's deployments
+    for (label, name, key) in [("signer", "p256Signer", "p256signer"), ("policy", "agentPolicy", "agentpolicy")] {
+        let code = hex::decode(chain.rpc("eth_getCode", json!([chain.addr(name), "latest"])).as_str().unwrap().trim_start_matches("0x")).unwrap();
+        let line = format!("  ok {label:<16}{} code hash {}: `{key}` in this build's deployments for chain 31337\n", lc(name), alloy::primitives::keccak256(code));
+        assert!(said.contains(&line), "{line}{text}");
+    }
+    // the agent's key whole, as the signer holds it and as the install gave it
+    assert!(said.contains("  ok agent key       ") && said.contains(&agent.x[2..]) && said.contains(&agent.y[2..]), "{text}");
+    assert!(text.contains(WHOLE) && !text.contains(" NOT ") && !text.contains("NOT ESTABLISHED") && err.is_empty(), "{text}{err}");
+    assert_eq!(text.lines().filter(|l| l.starts_with("  ok ")).count(), 10, "code, signer, policy, key, four numbers, allow, maxFeePerGas:\n{text}");
+    assert!(text.contains("The account's owner can change or end it at any time"), "{text}");
+
+    // ---- a permission the owner added: a token with its limits and the one address it may go to
+    let listed = chain.config(
+        "listed.json",
+        &Cfg {
+            owner: &owner, agent: &agent, permission: "0x6c697374", allow: vec![(counter.clone(), "0xa9059cbb")],
+            account: Some(account.clone()), recovery: None, valid_after: 5, valid_until: until,
+            tokens: json!([{"token": counter, "maxPerOp": "1", "budget": "2", "payees": ["0x00000000000000000000000000000000000000d1"]}]),
+        },
+    );
+    chain.ok(&["permission", "add", "--agent", &listed]);
+    let (code, text, err) = read("0x6c697374", &[]);
+    assert_eq!(code, Some(0), "{text}{err}");
+    let said = text.to_lowercase();
+    for line in [
+        format!("  ok allow           {} 0xa9059cbb\n", lc("demoCounter")),
+        format!("  ok token           {} 1 per operation, 2 budget, x402 off\n", lc("demoCounter")),
+        format!("  ok payee           {} -> 0x00000000000000000000000000000000000000d1\n", lc("demoCounter")),
+        "  ok validafter      5 (1970-01-01 00:00 utc)\n".to_string(),
+    ] {
+        assert!(said.contains(&line), "{line}{text}");
+    }
+    assert!(text.contains(WHOLE) && !text.contains(" NOT ") && !text.contains("OPEN"), "{text}");
+
+    // ---- the same as JSON: the mandate under `policy` in a config's own form
+    let (code, out, err) = read("0x6c697374", &["--json"]);
+    assert_eq!(code, Some(0), "{out}{err}");
+    let found: Value = serde_json::from_str(&out).unwrap_or_else(|e| panic!("{e}: {out}"));
+    let config: Value = serde_json::from_str(&std::fs::read_to_string(&listed).unwrap()).unwrap();
+    assert_eq!(lower(&found["policy"]), lower(&config["policy"]), "the mandate read is the one the config states");
+    assert_eq!(found["notEstablished"], json!([]));
+    assert_eq!((found["chainId"].as_u64(), found["permissionId"].as_str()), (Some(31337), Some("0x6c697374")));
+    assert_eq!(lower(&found["account"]), json!(account.to_lowercase()));
+    assert_eq!(lower(&found["agentPublicKey"]), json!({"x": agent.x, "y": agent.y}));
+    for (module, name, key) in [("policy", "agentPolicy", "agentPolicy"), ("signer", "p256Signer", "p256Signer")] {
+        assert_eq!(lower(&found["modules"][module]["address"]), json!(lc(name)));
+        assert_eq!(found["modules"][module]["recordedAs"], json!(key));
+        assert_eq!(found["modules"][module]["codeHash"].as_str().map(str::len), Some(66));
+    }
+    assert_eq!(lower(&found["modules"]["account"]), json!({"implementation": lc("kernel"), "recordedas": "kernel"}));
+    assert!(found["install"]["transaction"].as_str().is_some_and(|t| t.len() == 66) && found["install"]["block"].as_u64().is_some(), "{out}");
+    assert_eq!((&found["guardian"], &found["paused"]), (&Value::Null, &json!([])));
+    // ... and back into a config: the chain is as that config says, with no entry beyond it
+    let fed = with_policy(&chain, &listed, "fed.json", &found["policy"]);
+    let shown = chain.ok(&["permission", "show", "--agent", &fed, "--installed", "--check"]);
+    assert!(!shown.contains("DIFF") && shown.contains("  ok payee"), "{shown}");
+    assert_eq!(shown, chain.ok(&["permission", "show", "--agent", &listed, "--installed", "--check"]), "the config read back shows as the owner's");
+
+    // ---- the policy's logs in place of the chain's earlier state, and through a node that
+    // answers for ten blocks of logs a request: the same lines; an install before the blocks read
+    // is an error that says how to read further back
+    let entries = |text: &str| text.lines().filter(|l| l.starts_with("  ok ")).map(str::to_string).collect::<Vec<_>>();
+    let (code, logged, err) = read("0x6c697374", &["--from-block", "0"]);
+    assert_eq!(code, Some(0), "{logged}{err}");
+    assert!(logged.contains("rests on the RPC: its logs for the blocks 0..") && entries(&logged) == entries(&text), "{logged}");
+    chain.rpc("anvil_mine", json!(["0x100"]));
+    let ranges = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let limited = |most: u64| {
+        let asked = ranges.clone();
+        node_with(&chain, move |request| {
+            if request["method"] != "eth_getLogs" {
+                return None;
+            }
+            let number = |v: &Value| v.as_str().and_then(|s| u64::from_str_radix(s.trim_start_matches("0x"), 16).ok());
+            let (Some(from), Some(to)) = (number(&request["params"][0]["fromBlock"]), number(&request["params"][0]["toBlock"])) else { return None };
+            if to - from + 1 > most {
+                return Some(json!({"error": {"code": -32602, "message": format!("query exceeds max block range {most}")}}));
+            }
+            asked.fetch_add(1, Ordering::SeqCst);
+            None
+        })
+    };
+    let (code, through, err) = permission_read(&chain, &limited(64), &account, "0x6c697374", &["--from-block", "0"]);
+    assert_eq!(code, Some(0), "{through}{err}");
+    assert_eq!(entries(&through), entries(&text), "the same lines through a node with a range limit");
+    assert!(ranges.load(Ordering::SeqCst) >= 5, "{} ranges for more than 256 blocks", ranges.load(Ordering::SeqCst));
+    // a node that answers for ten blocks of logs: without `--from-block` the install's one block
+    // is asked for, and read; a scan in ranges that narrow is not, and is an error with the node's own words
+    let (code, through, err) = permission_read(&chain, &limited(10), &account, "0x6c697374", &[]);
+    assert_eq!(code, Some(0), "{through}{err}");
+    assert_eq!(entries(&through), entries(&text));
+    let (code, out, err) = permission_read(&chain, &limited(10), &account, "0x6c697374", &["--from-block", "0"]);
+    assert_eq!(code, Some(1), "{out}{err}");
+    assert!(err.contains("query exceeds max block range 10") && !out.contains("installed:"), "{out}{err}");
+    let (code, out, err) = read("0x6c697374", &["--from-block", "4000000000"]);
+    assert_eq!(code, Some(1), "{out}{err}");
+    assert!(err.contains("no install of the permission 0x6c697374") && err.contains("--from-block") && !out.contains("installed:"), "{out}{err}");
+
+    // ---- rotated in place: the reader shows the install of now, the second of this id
+    // (a token paid to nobody has its approval on the allow-list and no transfer: the CLI installs no other)
+    let more = chain.config(
+        "more.json",
+        &Cfg {
+            owner: &owner, agent: &agent, permission: "0x6c697374", allow: vec![(counter.clone(), "0x095ea7b3")],
+            account: Some(account.clone()), recovery: None, valid_after: 5, valid_until: until,
+            tokens: json!([{"token": counter, "maxPerOp": "3", "budget": "4", "payees": "none"}]),
+        },
+    );
+    chain.ok(&["permission", "rotate", "--agent", &more, "--old-id", "0x6c697374"]);
+    let (code, text, err) = read("0x6c697374", &[]);
+    assert_eq!(code, Some(0), "{text}{err}");
+    let said = text.to_lowercase();
+    assert!(said.contains(&format!("  ok token           {} 3 per operation, 4 budget, x402 off\n", lc("demoCounter"))), "{text}");
+    assert!(said.contains("      installation    1 of this id on this policy\n") && !said.contains("ok payee") && !said.contains("1 per operation"), "{text}");
+    // no address may be paid: said, and "none" in the config's form
+    assert!(said.contains(&format!("      payees          {}: none, paid to nobody: the install lists no transfer of it and no x402 in it\n", lc("demoCounter"))), "{text}");
+    assert!(text.contains(WHOLE) && !text.contains("OPEN"), "{text}");
+    let (_, out, _) = read("0x6c697374", &["--json"]);
+    let found: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(found["policy"]["tokens"][0]["payees"], json!("none"));
+    assert_eq!(found["install"]["installation"], json!("1"));
+    let fed = with_policy(&chain, &more, "fed-more.json", &found["policy"]);
+    assert!(!chain.ok(&["permission", "show", "--agent", &fed, "--installed", "--check"]).contains("DIFF"));
+
+    // ---- a mandate installed open, as an instance from before #514 took it: a transfer of the
+    // token is on the allow-list and no list says to whom. That is the mandate, read whole (0):
+    // it is said in capitals, and is "anyone" in the config's form
+    let open = chain.config(
+        "open.json",
+        &Cfg {
+            owner: &owner, agent: &agent, permission: "0x6f70656e", allow: vec![(counter.clone(), "0xa9059cbb")],
+            account: Some(account.clone()), recovery: None, valid_after: 0, valid_until: until,
+            tokens: json!([{"token": counter, "maxPerOp": "1", "budget": "2", "payees": "anyone"}]),
+        },
+    );
+    install_as_written(&chain, &open);
+    let (code, text, err) = read("0x6f70656e", &[]);
+    assert_eq!(code, Some(0), "{text}{err}");
+    assert!(text.to_lowercase().contains(&format!(" open payees          {}: installed open, anyone the agent picks may be paid\n", lc("demoCounter"))), "{text}");
+    let (_, out, _) = read("0x6f70656e", &["--json"]);
+    assert_eq!(serde_json::from_str::<Value>(&out).unwrap()["policy"]["tokens"][0]["payees"], json!("anyone"), "{out}");
+
+    // ---- no mandate to read: each is an error (1) with its reason, and nothing is listed
+    let refused = |account: &str, id: &str, why: &str| {
+        let (code, out, err) = permission_read(&chain, &chain.url, account, id, &[]);
+        assert_eq!(code, Some(1), "{account} {id}: {out}{err}");
+        // (an address is compared whatever its checksum's case)
+        assert!(err.to_lowercase().contains(&why.to_lowercase()) && out.is_empty(), "{account} {id}, expected `{why}`: {out}{err}");
+    };
+    refused(&account, "0x6e6f6e65", "the permission 0x6e6f6e65 is not installed on the account");
+    refused("0x00000000000000000000000000000000000000e1", "0x74657331", "no code at 0x00000000000000000000000000000000000000E1 on chain 31337");
+    // other code: the counter, and Kernel's implementation itself, which is no account
+    refused(&counter, "0x74657331", "is not the proxy Kernel's factory creates an account as");
+    refused(&chain.addr("kernel"), "0x74657331", "is not the proxy Kernel's factory creates an account as");
+    // the account's own proxy code at another address, with other code behind it: it would answer
+    // for a permission as that code likes, and is asked nothing
+    let posing = "0x7000000000000000000000000000000000000671";
+    chain.rpc("anvil_setCode", json!([posing, chain.rpc("eth_getCode", json!([account, "latest"]))]));
+    refused(posing, "0x74657331", "runs the code at 0x0000000000000000000000000000000000000000, which is not the Kernel implementation");
+    const IMPLEMENTATION_SLOT: &str = "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc";
+    chain.rpc("anvil_setStorageAt", json!([posing, IMPLEMENTATION_SLOT, format!("0x{:0>64}", &counter[2..])]));
+    refused(posing, "0x74657331", &format!("runs the code at {}, which is not the Kernel implementation", counter.parse::<Address>().unwrap()));
+    // a key's own address that runs Kernel's code (EIP-7702): the key signs whatever a mandate says
+    let delegated = "0x7000000000000000000000000000000000007702";
+    chain.rpc("anvil_setCode", json!([delegated, format!("0xef0100{}", &chain.addr("kernel")[2..])]));
+    refused(delegated, "0x74657331", "(EIP-7702)");
+    // an RPC that does not answer is an error too, never a mandate with nothing in it
+    let (code, out, err) = permission_read(&chain, &format!("http://127.0.0.1:{}", free_port()), &account, "0x74657331", &[]);
+    assert_eq!(code, Some(1), "{out}{err}");
+    assert!(out.is_empty(), "{out}");
+
+    // ---- installed otherwise than this CLI installs: by the account's own call, in a
+    // transaction that is no operation. Its entries cannot be listed, which is an error; a
+    // signer alone and a policy Kernel passes over are read as what they are, with 2
+    let addr = |name: &str| -> Address { chain.addr(name).parse().unwrap() };
+    let agent_key =
+        hw_signer::PublicKey { x: hex::decode(&agent.x[2..]).unwrap().try_into().unwrap(), y: hex::decode(&agent.y[2..]).unwrap().try_into().unwrap() };
+    let params = kernel::PolicyParams {
+        targets: vec![addr("demoCounter")],
+        selectors: vec![INCREMENT.parse().unwrap()],
+        max_value_per_op: 1000,
+        budget: 1_000_000_000_000_000_000,
+        valid_until: until,
+        tokens: vec![],
+        valid_after: 0,
+        payees: vec![],
+    };
+    let gas = kernel::Gas { max_fee_per_gas: 100_000_000_000, paymasters: vec![] };
+    let data = kernel::permission_data_gassed(
+        addr("agentPolicy"), &params, &kernel::Trading::default(), &[], None, None, &kernel::Totals::default(), Some(&gas), addr("p256Signer"), &agent_key,
+    );
+    let entries = <Vec<Bytes> as SolValue>::abi_decode(&data).unwrap();
+    chain.rpc("anvil_impersonateAccount", json!([account]));
+    let install = |id: &str, entries: Vec<Bytes>| {
+        let perm = kernel::PermissionId::from_slice(&hex::decode(&id[2..]).unwrap());
+        let nonce = U256::from_be_slice(&chain.call(&account, alloy::primitives::keccak256("currentNonce()")[..4].to_vec())).to::<u32>();
+        chain.send_from(&account, Some(&account), kernel::install_permission_calldata(perm, entries.abi_encode().into(), nonce).to_vec());
+    };
+    install("0x77686f6c", entries.clone());
+    refused(&account, "0x77686f6c", "its entries cannot be read from it");
+    // the same entries by an owner's operation, as the CLI installs: read, each as it is
+    let by_owner = |id: &str, entries: Vec<Bytes>| {
+        let perm = kernel::PermissionId::from_slice(&hex::decode(&id[2..]).unwrap());
+        let nonce = U256::from_be_slice(&chain.call(&account, alloy::primitives::keccak256("currentNonce()")[..4].to_vec())).to::<u32>();
+        let call = format!("{account}:0:{}", kernel::install_permission_calldata(perm, entries.abi_encode().into(), nonce));
+        chain.ok(&["op", "batch", "--agent", &listed, "--root", "--call", &call]);
+    };
+    by_owner("0x6f776e72", entries.clone());
+    assert_eq!(read("0x6f776e72", &[]).0, Some(0));
+    // the signer's entry flagged: Kernel refuses the permission for user operations. Its terms
+    // are the install's and are listed; that the agent cannot act by them is said, with 2
+    let mut signer_entry = entries[1].to_vec();
+    signer_entry[1] = 0x01;
+    by_owner("0x70666c67", vec![entries[0].clone(), signer_entry.into()]);
+    let (code, text, err) = read("0x70666c67", &[]);
+    assert_eq!(code, Some(2), "{text}{err}");
+    assert!(text.contains(" NOT permission flag 0x0001") && text.contains("Kernel refuses the permission where the flag says so"), "{text}");
+    assert!(text.contains("  ok allow") && text.contains("NOT ESTABLISHED (1):") && !text.contains(WHOLE), "{text}");
+    // a signer module at an address no deployments file of the build names, with the signer's own
+    // code: named unknown, and its key is not asked for, since such a module answers as it likes.
+    // The policy is the build's and holds whoever signs to the terms, which are listed
+    let other_signer = "0x7000000000000000000000000000000000000516";
+    chain.rpc("anvil_setCode", json!([other_signer, chain.rpc("eth_getCode", json!([chain.addr("p256Signer"), "latest"]))]));
+    let mut moved = entries[1].to_vec();
+    moved[2..22].copy_from_slice(other_signer.parse::<Address>().unwrap().as_slice());
+    by_owner("0x7369676e", vec![entries[0].clone(), moved.into()]);
+    let (code, text, err) = read("0x7369676e", &[]);
+    assert_eq!(code, Some(2), "{text}{err}");
+    assert!(text.to_lowercase().contains(&format!(" not signer          {other_signer} code hash 0x")), "{text}");
+    assert!(text.contains(": UNKNOWN code, in no deployments file of this build for chain 31337\n") && text.contains("it is not this build's signer"), "{text}");
+    assert!(text.contains("      agent key       not read: the signer module is not this build's\n") && !text.to_lowercase().contains(&agent.x[2..]), "{text}");
+    assert!(text.contains("  ok allow") && text.contains("NOT ESTABLISHED (1):") && !text.contains(WHOLE), "{text}");
+    let (_, out, _) = read("0x7369676e", &["--json"]);
+    let found: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!((&found["agentPublicKey"], &found["modules"]["signer"]["recordedAs"]), (&Value::Null, &Value::Null), "{out}");
+    for (id, flagged, line, why) in [
+        ("0x6e6f706f", None, " NOT policy          NONE: the permission holds an agent key and no policy", "the permission has no policy"),
+        ("0x736b6970", Some(0x01u8), " NOT policy flag     0x0001", "Kernel passes over the policy where the flag says so"),
+        ("0x736b7332", Some(0x02u8), " NOT policy flag     0x0002", "Kernel passes over the policy where the flag says so"),
+    ] {
+        let mut policy_entry = entries[0].to_vec();
+        policy_entry[1] = flagged.unwrap_or(0);
+        by_owner(id, flagged.map(|_| policy_entry.into()).into_iter().chain([entries[1].clone()]).collect());
+        let (code, text, err) = read(id, &[]);
+        assert_eq!(code, Some(2), "{id}: {text}{err}");
+        assert!(text.contains(line) && text.contains("NOT ESTABLISHED (1):") && text.contains(why), "{id}: {text}");
+        // nothing of the install's terms is shown as if the account held the key to it
+        assert!(text.contains("The permission's terms are not read") && !text.contains("ok allow") && !text.contains("installed:") && !text.contains(WHOLE), "{id}: {text}");
+        assert!(text.to_lowercase().contains(&agent.x[2..]) && err.contains("read:           1 thing(s) not established"), "{id}: {text}{err}");
+        let (code, out, _) = read(id, &["--json"]);
+        let found: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!((code, &found["policy"], found["notEstablished"].as_array().map(Vec::len)), (Some(2), &Value::Null, Some(1)), "{out}");
+    }
+
+    // ---- a node that answers otherwise than the install says: an allowed call it denies, and a
+    // limit it gives one wei more. Each line is the install's, marked as what the chain does not
+    // confirm, and the reading is not whole (2)
+    let selector = |signature: &str| hex::encode(&alloy::primitives::keccak256(signature)[..4]);
+    let (is_allowed, configs) = (selector("isAllowed(address,bytes32,address,bytes4)"), selector("configs(address,bytes32)"));
+    let upstream = chain.url.clone();
+    let lying = node_with(&chain, move |request| {
+        let data = request["params"][0]["input"].as_str().or(request["params"][0]["data"].as_str()).unwrap_or_default().trim_start_matches("0x").to_string();
+        if request["method"] != "eth_call" {
+            return None;
+        }
+        if data.starts_with(&is_allowed) {
+            return Some(json!({"result": format!("0x{:064x}", 0)}));
+        }
+        if data.starts_with(&configs) {
+            // the chain's own answer, with its third word (maxValuePerOp) one more
+            let said: Value = serde_json::from_str(&http_post(&upstream, &request.to_string())).ok()?;
+            let words = said["result"].as_str()?.trim_start_matches("0x").to_string();
+            let max = U256::from_str_radix(words.get(128..192)?, 16).ok()? + U256::from(1);
+            return Some(json!({"result": format!("0x{}{max:064x}{}", &words[..128], &words[192..])}));
+        }
+        None
+    });
+    let (code, text, err) = permission_read(&chain, &lying, &account, "0x74657331", &[]);
+    assert_eq!(code, Some(2), "{text}{err}");
+    assert!(text.contains(" NOT maxValuePerOp   1000 wei") && text.contains("maxValuePerOp: the install says 1000 and the chain holds 1001 now"), "{text}");
+    assert!(text.contains(" NOT allow           ") && text.contains(": in the install, and the chain does not confirm it now"), "{text}");
+    assert!(text.contains("NOT ESTABLISHED (2):") && !text.contains(WHOLE), "{text}");
+
+    // ---- a signer that holds another key than the install gave it. Code at an address does not
+    // change on a real chain; here it is replaced, by code that answers every call with the key (1, 2)
+    let signer = chain.addr("p256Signer");
+    let signer_code = chain.rpc("eth_getCode", json!([signer, "latest"]));
+    chain.rpc("anvil_setCode", json!([signer, "0x60015f52600260205260405ff3"]));
+    let (code, text, err) = read("0x74657331", &[]);
+    assert_eq!(code, Some(2), "{text}{err}");
+    assert!(text.contains(" NOT agent key       ") && text.contains("the signer holds another key now than the install gave it"), "{text}");
+    assert!(!text.to_lowercase().contains(&agent.x[2..]), "the key shown is the one the signer holds:\n{text}");
+    chain.rpc("anvil_setCode", json!([signer, signer_code]));
+    assert_eq!(read("0x74657331", &[]).0, Some(0));
+
+    // ---- a policy at an address no deployments file of the build names: the owner's config and
+    // deployments file name it, the CLI installs on it, and the reader names it unknown
+    let elsewhere = "0x7000000000000000000000000000000000000008";
+    chain.rpc("anvil_setCode", json!([elsewhere, chain.rpc("eth_getCode", json!([chain.addr("agentPolicy"), "latest"]))]));
+    let mut dep: Value = serde_json::from_str(&std::fs::read_to_string(chain.dir.join("deployments.json")).unwrap()).unwrap();
+    dep["agentPolicyV1"] = dep["agentPolicy"].clone();
+    dep["agentPolicy"] = json!(elsewhere);
+    let other_dep = chain.dir.join("deployments-elsewhere.json");
+    std::fs::write(&other_dep, dep.to_string()).unwrap();
+    let on_other = chain.config(
+        "elsewhere.json",
+        &Cfg { permission: "0x6f746872", account: Some(account.clone()), ..base_cfg(&owner, &agent, &counter, until) },
+    );
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&on_other).unwrap()).unwrap();
+    v["deployments"] = json!(other_dep);
+    std::fs::write(&on_other, v.to_string()).unwrap();
+    chain.ok(&["permission", "add", "--agent", &on_other]);
+    let (code, text, err) = read("0x6f746872", &[]);
+    assert_eq!(code, Some(2), "{text}{err}");
+    let said = text.to_lowercase();
+    assert!(said.contains(&format!(" not policy          {elsewhere} code hash 0x")), "{text}");
+    assert!(said.contains(": unknown code, in no deployments file of this build for chain 31337\n"), "{text}");
+    assert!(text.contains("NOT ESTABLISHED (1):") && text.contains("is not known here: it is not the policy of this build's deployments"), "{text}");
+    // its entries are listed, as that code answers for them, and the closing line does not call them whole
+    assert!(said.contains(&format!("  ok allow           {} {INCREMENT}\n", lc("demoCounter"))) && !text.contains(WHOLE), "{text}");
+    assert!(err.contains("read:           1 thing(s) not established"), "{err}");
+    let (code, out, _) = read("0x6f746872", &["--json"]);
+    let found: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!((code, &found["modules"]["policy"]["recordedAs"], found["notEstablished"].as_array().map(Vec::len)), (Some(2), &Value::Null, Some(1)), "{out}");
+    // the policy of the build's deployments on the same account still reads whole
+    assert_eq!(read("0x74657331", &[]).0, Some(0));
+}
+
+/// #671, a trading mandate after a rotation: its period, its token that goes
+/// to nobody, the permission it continues, and its venue. A venue's terms are
+/// in the owner's config and on chain only as a hash, so the reader names the
+/// decoder, its pinned code hash and the hash of the terms, says that the
+/// terms are not on chain, and answers with 2. Here the decoder is also one
+/// no deployments file of the build names. With the venue's terms from the
+/// owner's config beside the mandate read, the config is the chain's again.
+/// The permission rotated away is no longer installed.
+#[test]
+fn a_trading_mandate_is_read_with_its_venue_named_and_its_terms_said_to_be_off_chain() {
+    let chain = chain_or_skip!("read-trading");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let policy = chain.addr("agentPolicy");
+    let until = far_future(&chain);
+    let fixture: Value = serde_json::from_str(
+        &std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/trading-code.json")).unwrap(),
+    )
+    .unwrap();
+    let deploy = |name: &str, args: Vec<u8>| {
+        let mut code = hex::decode(fixture[name].as_str().unwrap().trim_start_matches("0x")).unwrap();
+        code.extend(args);
+        chain.send_from(FACILITATOR, None, code)["contractAddress"].as_str().unwrap().to_string()
+    };
+    let (usd, weth) = (deploy("mockTokenInitCode", vec![]), deploy("mockTokenInitCode", vec![]));
+    let settlement = deploy("settlementInitCode", vec![]);
+    let decoder = deploy("cowSwapDecoderInitCode", settlement.parse::<Address>().unwrap().abi_encode());
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    const PERIOD: u64 = 30 * 86_400;
+    chain.to_period_start(PERIOD);
+    let decoder_code = chain.rpc("eth_getCode", json!([decoder, "latest"]));
+    let decoder_hash = alloy::primitives::keccak256(hex::decode(decoder_code.as_str().unwrap().trim_start_matches("0x")).unwrap());
+    let venues = json!([{
+        "kind": "cowswap", "decoder": decoder, "codeHash": decoder_hash, "appData": format!("0x{}", "00".repeat(32)), "maxLife": 1800,
+        "pairs": [{"sellToken": usd, "buyToken": weth, "minBuy": "200000000000000", "perSell": "1000000"}],
+    }]);
+    let cfg = chain.config(
+        "trading.json",
+        &Cfg {
+            permission: "0x74726431",
+            allow: vec![(counter.clone(), INCREMENT), (policy.clone(), ORDER_REGISTER)],
+            account: Some(account.clone()),
+            tokens: json!([{"token": usd, "maxPerOp": "200000000", "budget": "300000000", "total": "900000000", "payees": "none"}]),
+            ..base_cfg(&owner, &agent, &counter, until)
+        },
+    );
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&cfg).unwrap()).unwrap();
+    v["policy"]["period"] = json!(PERIOD);
+    v["policy"]["venues"] = venues.clone();
+    std::fs::write(&cfg, v.to_string()).unwrap();
+    chain.ok(&["permission", "rotate", "--agent", &cfg, "--old-id", "0x74657331"]);
+
+    let (code, text, err) = permission_read(&chain, &chain.url, &account, "0x74726431", &[]);
+    assert_eq!(code, Some(2), "{text}{err}");
+    let said = text.to_lowercase();
+    for line in [
+        format!("  ok budget          1000000000000000000 wei in each period of {PERIOD} s: "),
+        format!("  ok token           {} 200000000 per operation, 300000000 budget, x402 off\n", usd.to_lowercase()),
+        "  ok period".to_string(),
+        // the decoder is this test's own deployment: in no file of the build
+        format!(" not venue           {}", decoder.to_lowercase()),
+        format!("      continues       the permission 0x74657331 on the policy {} (its installation 0): ", policy.to_lowercase()),
+        "not established (2):\n".to_string(),
+        "this build's deployments record no such venue decoder".to_string(),
+        format!("what the agent may do at the venue {}: its terms (tokens, prices, amounts, recipients) are on chain only as the hash 0x", decoder.to_lowercase()),
+        "`permission show` with that config holds them to this hash".to_string(),
+    ] {
+        assert!(said.contains(&line), "{line}\n{text}");
+    }
+    assert!(said.contains(&decoder_hash.to_string()), "the pinned code hash is in the venue's line:\n{text}");
+    assert!(!said.contains("every entry above is in the permission's last install") && err.contains("read:           2 thing(s) not established"), "{text}{err}");
+
+    // as JSON: the venue under `modules`, with what the chain holds of it; the rest in the config's form
+    let (code, out, _) = permission_read(&chain, &chain.url, &account, "0x74726431", &["--json"]);
+    assert_eq!(code, Some(2), "{out}");
+    let found: Value = serde_json::from_str(&out).unwrap_or_else(|e| panic!("{e}: {out}"));
+    let venue = &found["modules"]["venues"][0];
+    assert_eq!(lower(&venue["decoder"]), json!(decoder.to_lowercase()));
+    assert_eq!((venue["codeHash"].as_str(), &venue["recordedAs"]), (Some(decoder_hash.to_string().as_str()), &Value::Null));
+    assert!(venue["configHash"].as_str().is_some_and(|h| h.len() == 66 && h != decoder_hash.to_string()), "{out}");
+    assert_eq!((found["modules"]["venues"].as_array().map(Vec::len), found["notEstablished"].as_array().map(Vec::len)), (Some(1), Some(2)));
+    assert_eq!(found["policy"]["period"], json!(PERIOD));
+    assert_eq!(found["policy"]["tokens"], json!([{"token": found["policy"]["tokens"][0]["token"], "maxPerOp": "200000000", "budget": "300000000", "total": "900000000", "payees": "none"}]));
+    assert!(found["policy"].get("venues").is_none(), "a venue's terms are not on chain, and none is made up:\n{out}");
+    // with the venue's terms from the owner's config beside it, the mandate read is the chain's
+    let mut read_back = found["policy"].clone();
+    read_back["venues"] = venues;
+    let fed = with_policy(&chain, &cfg, "fed.json", &read_back);
+    let shown = chain.ok(&["permission", "show", "--agent", &fed, "--installed", "--check"]);
+    assert!(!shown.contains("DIFF") && shown.contains("ok venue"), "{shown}");
+    // ... and with other terms for the venue it is not: the hash the reader names is what holds them
+    read_back["venues"][0]["maxLife"] = json!(1801);
+    let other = with_policy(&chain, &cfg, "other-terms.json", &read_back);
+    assert_eq!(chain.cli(&["permission", "show", "--agent", &other, "--installed", "--check"]).status.code(), Some(2));
+
+    // the permission rotated away
+    let (code, out, err) = permission_read(&chain, &chain.url, &account, "0x74657331", &[]);
+    assert_eq!(code, Some(1), "{out}{err}");
+    assert!(err.contains("the permission 0x74657331 is not installed on the account"), "{err}");
+}
+
+/// #671, a mandate that drives a Safe: the judge of the Safe's transactions
+/// is pinned by its code hash and named from the build's deployments, the
+/// guardian is named, and a paused module is said with who paused it. A pause
+/// refuses and never allows, so the reading stays whole (0). Then the code at
+/// the judge's address is replaced: the reader says the pin no longer holds
+/// there, and answers with 2.
+#[test]
+fn a_mandate_with_a_judge_a_guardian_and_a_pause_is_read_from_the_chain() {
+    let chain = chain_or_skip!("read-safe");
+    let (owner, agent) = (key(1), key(2));
+    let counter = chain.addr("demoCounter");
+    let until = far_future(&chain);
+    let account = chain.deploy(&chain.config("agent.json", &base_cfg(&owner, &agent, &counter, until)));
+    let setup = setupCall {
+        _owners: vec![account.parse().unwrap()], _threshold: U256::from(1), to: Address::ZERO, data: Bytes::new(),
+        fallbackHandler: Address::ZERO, paymentToken: Address::ZERO, payment: U256::ZERO, paymentReceiver: Address::ZERO,
+    }
+    .abi_encode();
+    let created = chain.send_from(
+        FACILITATOR,
+        Some(&chain.addr("safeProxyFactory")),
+        createProxyWithNonceCall { _singleton: chain.addr("safeSingletonL2").parse().unwrap(), initializer: setup.into(), saltNonce: U256::from(7) }.abi_encode(),
+    );
+    let log = created["logs"].as_array().unwrap().iter().find(|l| l["address"].as_str().unwrap().eq_ignore_ascii_case(&chain.addr("safeProxyFactory"))).unwrap();
+    let safe = format!("0x{}", &log["data"].as_str().unwrap()[26..66]);
+    let cfg = chain.config(
+        "safe.json",
+        &Cfg {
+            permission: "0x73616631", account: Some(account.clone()),
+            allow: vec![(safe.clone(), SAFE_EXEC), (counter.clone(), INCREMENT)],
+            ..base_cfg(&owner, &agent, &counter, until)
+        },
+    );
+    chain.ok(&["permission", "add", "--agent", &cfg]);
+    let judge = chain.addr("safeShapes");
+    let read = |more: &[&str]| permission_read(&chain, &chain.url, &account, "0x73616631", more);
+
+    let (code, text, err) = read(&[]);
+    assert_eq!(code, Some(0), "{text}{err}");
+    let said = text.to_lowercase();
+    assert!(said.contains(&format!("  ok shape judge     {}", judge.to_lowercase())), "{text}");
+    assert!(said.contains(": safeshapes, `safeshapes` in this build's deployments for chain 31337\n"), "{text}");
+    assert!(said.contains("      guardian        none\n") && !text.contains("PAUSE") && !text.contains(" NOT "), "{text}");
+
+    // the owner pauses the judge and names a guardian
+    chain.ok(&["permission", "pause", "--agent", &cfg, "--module", &judge]);
+    chain.ok(&["permission", "guardian", "--agent", &cfg, "--guardian", FACILITATOR]);
+    let (code, text, err) = read(&[]);
+    assert_eq!(code, Some(0), "a pause refuses, and the mandate is read whole: {text}{err}");
+    let said = text.to_lowercase();
+    assert!(said.contains(&format!("      guardian        {}: it may pause a venue or a shape judge of this mandate, and lift its own pause\n", FACILITATOR.to_lowercase())), "{text}");
+    assert!(said.contains(&format!("pause module          {}: the policy refuses its calls until the pause is lifted (paused by the owner: the guardian cannot lift it)\n", judge.to_lowercase())), "{text}");
+    let (_, out, _) = read(&["--json"]);
+    let found: Value = serde_json::from_str(&out).unwrap_or_else(|e| panic!("{e}: {out}"));
+    assert_eq!((lower(&found["guardian"]), lower(&found["paused"])), (json!(FACILITATOR.to_lowercase()), json!([judge.to_lowercase()])));
+    assert_eq!(found["modules"]["shapeJudges"].as_array().map(Vec::len), Some(1));
+    assert_eq!((lower(&found["modules"]["shapeJudges"][0]["judge"]), &found["modules"]["shapeJudges"][0]["recordedAs"]), (json!(judge.to_lowercase()), &json!("safeShapes")));
+    // the mandate read goes back into a config, the Safe's selector and its judge with it
+    let fed = with_policy(&chain, &cfg, "fed.json", &found["policy"]);
+    let shown = chain.ok(&["permission", "show", "--agent", &fed, "--installed", "--check"]);
+    assert!(!shown.contains("DIFF"), "{shown}");
+    // the guardian pauses too: both are said
+    let by_guardian = pauseCall { account: account.parse().unwrap(), id: B256::right_padding_from(b"saf1"), module: judge.parse().unwrap(), paused: true };
+    chain.send_from(FACILITATOR, Some(&chain.addr("agentPolicy")), by_guardian.abi_encode());
+    assert!(read(&[]).1.contains("(paused by the owner and the guardian)"));
+
+    // other code at the judge's address: the policy holds the pin at each call, and the reader says so now
+    let code_before = chain.rpc("eth_getCode", json!([judge, "latest"]));
+    chain.rpc("anvil_setCode", json!([judge, chain.rpc("eth_getCode", json!([counter, "latest"]))]));
+    let (code, text, err) = read(&[]);
+    assert_eq!(code, Some(2), "{text}{err}");
+    assert!(text.to_lowercase().contains(&format!(" not shape judge     {}", judge.to_lowercase())), "{text}");
+    assert!(text.contains("now, and the mandate pins 0x") && text.contains(": the policy refuses its calls") && text.contains("NOT ESTABLISHED (1):"), "{text}");
+    chain.rpc("anvil_setCode", json!([judge, code_before]));
+    assert_eq!(read(&[]).0, Some(0));
+}

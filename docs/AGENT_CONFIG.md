@@ -177,6 +177,170 @@ show --keyfile` of the recovery file, and either with the fingerprint a
 phone shows before a key is deleted there
 ([`MOBILE_OWNER_DESIGN.md`](MOBILE_OWNER_DESIGN.md) §5.4).
 
+## Reading a mandate without the file
+
+Everything above starts from the file, and the file is with the owner and
+the agent. Whoever stands on the other side of an agent has neither: a
+seller it pays, a service that takes its orders, a person deciding whether
+to give its account a task. They have the account's address and the
+permission's id, and the mandate is on chain for anyone to read. `permission
+read` reads it there, with no config and no key:
+
+```sh
+agent-signer permission read --account 0xb651199322b367Db18cBcFB13C3543bAF9348a0b --permission 0x74726431 --rpc <the chain's RPC>
+```
+
+```
+account:        0xb651199322b367Db18cBcFB13C3543bAF9348a0b on chain 31337
+  ok code            Kernel's account proxy (code hash 0xaaa52c8cc8a0e3fd27ce756cc6b4e70c51423e9b597b11f32d3e49f8b1fc890d), running 0xd6CEDDe84be40893d153Be9d467CD6aD37875b28: `kernel` in this build's deployments
+permission:     0x74726431
+  ok signer          0x45bEDc30Fa5096c71A989006aB96d3268974538F code hash 0x7f682a53a4b298fbd456ec96af213e6e35631f945ade526a1ffe3a96177a8fce: `p256Signer` in this build's deployments for chain 31337
+  ok policy          0x6C7D35414A2A3Fa1e7C3aa2AeB8f060bed52FF37 code hash 0xc272c8f29659e782f17b8491e1f755b7000351073831ccd0ca7c68c7d6d05c54: `agentPolicy` in this build's deployments for chain 31337
+installed:      by the transaction 0x67d5c2f42074bb8d3faa3a9ecb15524771a962296758f5dae7c47156e7bd099d (block 10); each entry of it is read back from the chain
+  ok agent key       fingerprint BPQBJ-WZ7L7-7AHTA-QCCMZ
+                      x = 0x2f23ebb1c38db28363df39984086922a0585f3fa7fd315d8925ebd1663548c9f
+                      y = 0x689bdaa9d3c18660d3666e2e507f0bb1a485d2c002b1129f5a0c1a20d6ef51c9
+      installation    0 of this id on this policy
+  ok validAfter      0 (no bound)
+  ok validUntil      1829881866 (2027-12-27 04:31 UTC)
+  ok maxValuePerOp   1000 wei of the native token in one operation
+  ok budget          1000000000000000000 wei in each period of 2592000 s: native value, and the gas of the operations the account pays for itself
+  ok allow           0x29da894F3E456CAC92b3EC76710524E74411E99f 0xd09de08a
+  ok allow           0x6C7D35414A2A3Fa1e7C3aa2AeB8f060bed52FF37 0x27ddae76
+  ok token           0x948B3c65b89DF0B4894ABE91E6D02FE579834F8F 200000000 per operation, 300000000 budget, x402 off
+      payees          0x948B3c65b89DF0B4894ABE91E6D02FE579834F8F: none, paid to nobody: the install lists no transfer of it and no x402 in it
+  ok period          2592000 s
+ NOT venue           0x59F2f1fCfE2474fD5F0b9BA1E73ca90b143Eb8d0 code 0xd6d0eedf39b969d34dc551dbaf8c3f212a358100bfe1df23eaaa9af73fa99655 config 0xcb33fdafb6978fc4355cc53c7e77840ebbe73f4deb8850f2a382712933aaec6d: UNKNOWN code, in no deployments file of this build for chain 31337
+  ok maxFeePerGas    100000000000 wei
+  ok token total     0x948B3c65b89DF0B4894ABE91E6D02FE579834F8F 900000000
+      continues       the permission 0x74657331 on the policy 0x6C7D35414A2A3Fa1e7C3aa2AeB8f060bed52FF37 (its installation 0): its spent amounts where the budget period is the same, its totals whatever the period. That policy is `agentPolicy` in this build's deployments for chain 31337
+      guardian        none
+(every entry of that install is listed, and the policy adds none after an install. That it is the permission's last install rests on the RPC: the policy's state at earlier blocks, which puts the install in block 10, and that block's logs)
+NOT ESTABLISHED (2):
+  - what the venue decoder 0x59F2f1fCfE2474fD5F0b9BA1E73ca90b143Eb8d0 (code hash 0xd6d0eedf39b969d34dc551dbaf8c3f212a358100bfe1df23eaaa9af73fa99655 pinned) reads is not known here: this build's deployments record no such venue decoder
+  - what the agent may do at the venue 0x59F2f1fCfE2474fD5F0b9BA1E73ca90b143Eb8d0: its terms (tokens, prices, amounts, recipients) are on chain only as the hash 0xcb33fdafb6978fc4355cc53c7e77840ebbe73f4deb8850f2a382712933aaec6d. The account's owner has them in the config, and `permission show` with that config holds them to this hash
+This is what the agent's key may do under this permission. The account's owner can change or end it at any time, and the owner's own key and any other permission of the account are not bound by it.
+```
+
+(From a local-chain test: a trading mandate with one token and one venue,
+installed by a rotation; the venue's decoder is the test's own deployment,
+and the key is the software key of the local-chain tests
+`[V a_trading_mandate_is_read_with_its_venue_named_and_its_terms_said_to_be_off_chain]`.)
+
+A limit is worth the code that enforces it, so the command looks at the code
+first, and reads the mandate only where that code is known:
+
+- **The account's own code.** A Kernel account is a small proxy, the same
+  bytes for every account (code hash
+  `0xaaa52c8cc8a0e3fd27ce756cc6b4e70c51423e9b597b11f32d3e49f8b1fc890d`),
+  with the Kernel implementation's address in its storage. The command reads
+  the code and that address, and goes on only when the implementation is the
+  `kernel` of the build's deployments for the chain. Any other address is an
+  error and is asked nothing: an address without code, other code, the same
+  proxy with other code behind it, or a key's own address running Kernel's
+  code under EIP-7702, where the key signs whatever a mandate says. What
+  such an address would answer about a permission is its own word.
+- **Each module by its address and the hash of the code there now**, with its
+  key in the build's deployments (`agentPolicy`, `p256Signer`, a venue's
+  decoder, `safeShapes`), or `UNKNOWN code`. "The build's deployments" are
+  the files of [`contracts/deployments/`](../contracts/deployments/) as they
+  were when the binary was built: Base Sepolia, Sepolia, Arc testnet, BNB
+  testnet and Arbitrum Sepolia. A chain without a file there is an error. An
+  instance deployed after the build is unknown to it, and an earlier one
+  (`agentPolicyV<n>`) is named by its key and not read as the current one: a
+  newer build reads the first, and
+  [`DEPLOYMENTS.md`](DEPLOYMENTS.md) says what the second lacks. A module
+  marked withdrawn in the file is said to be.
+- **The permission as the account holds it.** A permission with no policy
+  checks the agent's signature and nothing else, and a policy whose entry
+  tells the account to pass over it is not asked: either is said, and the
+  install's terms are then not shown at all, since the account does not hold
+  the agent's key to them. A flag on the permission itself, under which the
+  account refuses it for operations or for signatures, is said too.
+- **The mandate** is read as `permission show --installed` reads it (above):
+  from the transaction that installed the permission, each entry read back
+  from the chain as it stands now. A line is `ok` when the chain confirms
+  the install's entry, and `NOT` when it does not. The agent's key is the
+  one the signer holds, compared with the one the install gave it. A signer
+  module the build's deployments do not record is not asked for a key,
+  since its answer would be whatever its code says: the key is then not
+  shown, and the policy's terms still are. `--from-block` works as it does
+  there, and costs what it costs there: the policy's logs are then read
+  from that block to the chain's head, so that no later install is missed.
+  Through a node that answers for 200 blocks of logs at a time that is a
+  request for every 200 blocks since the install; where the node serves the
+  chain's earlier state, the command without `--from-block` reads one
+  block's logs. A node that has pruned the install's block serves neither.
+- **What is not on chain.** A venue's terms (which tokens, at what price,
+  to whom, how much) are in the owner's config, and the mandate pins them as
+  a hash. The command names the decoder, the code hash the mandate pins for
+  it and the hash of the terms, and says that the terms themselves are not
+  established. The owner can hand the venue's entry of the config over;
+  `permission show` with a config that has it holds it to that hash.
+  Likewise the document behind a CoW Swap venue's `appData` is in the config
+  and not on chain.
+- **An open payee list** (`OPEN`) is the mandate, read whole: the agent
+  picks who is paid in that token. It is `"anyone"` in the JSON.
+- **A pause** is said with who set it. A paused module's calls are refused,
+  so a pause narrows what the lines above it allow.
+
+**The exit code.** 0 when every line is `ok`: the mandate shown is the whole
+of what the permission allows, the chain confirms each entry now, and the
+account, the policy and the signer are code of the build's deployments. 2
+when something is not established; the list of what closes the output, and
+the mandate is still printed. 1 for an error, the chain not read among them:
+then nothing is printed, since a mandate read in part would read as whole.
+
+**`--json`** prints one object in place of the text: `chainId`, `account`,
+`permissionId`, `install` (the transaction, its block, the installation's
+number), `modules` (the account's implementation, the policy, the signer,
+each venue with its decoder, its pinned `codeHash` and the `configHash` of
+its terms, each shape judge; `recordedAs` is the key in the build's
+deployments, or `null`), `agentPublicKey`, `guardian`, `paused`,
+`notEstablished`, and under `policy` the mandate in the form of this file's
+[`policy`](#policy--the-mandate), amounts as decimal strings and addresses
+checksummed. Put into a config in place of its `policy`, it describes the
+mandate on chain: `permission show --installed --check` with that config
+finds no difference
+`[V a_mandate_is_read_from_the_chain_with_no_config_and_goes_back_into_one]`.
+It has no `venues`, for the reason above; with the venues' entries from the
+owner added, the same check holds them to their hashes.
+
+What the command does not say: how much of a budget is spent (`permission
+spent`, with the config), whether the account holds what the mandate lets
+the agent spend, and anything about the owner, whose key the mandate does
+not bind and who can change or end the mandate at any time. It takes the
+permission's id as given and does not look for an account's permissions.
+And all of it is the RPC's word: a node can answer what it likes, so it is
+worth a node you run or trust. A node that answers otherwise than the
+install says shows as `NOT` lines, where the two disagree.
+
+**On the test networks.** Seven mandates of the accounts recorded in
+[`REDEPLOY.md`](REDEPLOY.md#moving-accounts-to-the-instances-of-2026-12-24)
+(the first below in
+[its section of 2026-12-26](REDEPLOY.md#moving-two-accounts-on-base-sepolia-2026-12-26))
+were read with nothing but the address, the id and a public node. Each
+came out with the transaction and the block its record names, and with
+every entry confirmed:
+
+| Chain | Account, permission | What the command said |
+|---|---|---|
+| Base Sepolia | `0x6bB73920bA44155C76ff9c11bA53c54968b1BF6B`, `0x64656d34` | exit 0: the counter's one call, USDC limited per operation, per day and in all, one paymaster, a ceiling on the price of gas; it continues `0x64656d33` on `agentPolicyV17` |
+| Base Sepolia | `0xae7b1a3f214d27C55129896CD92B742C311C8BC8`, `0x6172634d` | exit 0: the judge named `safeShapes`, a guardian |
+| Base Sepolia | the same, `0x67777033` | exit 2: the venue named `gatewayIntentDecoder`, its terms a hash |
+| Base Sepolia | `0xD62Dd4afD4e77cDFA6f8eaD1D2655745cF5af628`, `0x73653130` | exit 0: x402 payments to one seller |
+| Sepolia | `0xeAb60Ce78Af6e62E268dfF4af9186b7C61c2bcEd`, `0x72637038` | exit 2: six venues, each decoder named by its key (`cowSwapDecoder`, `swapRouter02Decoder`, four sets of call rules), six sets of terms as hashes, a guardian |
+| Arc testnet | `0xae7b1a3f214d27C55129896CD92B742C311C8BC8`, `0x6172634f` | exit 0: three tokens, four payees, x402 on for one |
+| Arbitrum Sepolia | `0x7aB9A3CCB9DA40483454f1E38e1454A618715dA0`, `0x61726234` | exit 2: the venue named `swapRouter02Decoder`, one paymaster, a total |
+
+Two ids those records show replaced, `0x64656d33` (by `0x64656d34`) and
+`0x6172634e` (by `0x61726350`), came out as not installed, exit 1. The public
+nodes differed more than the mandates: one answers for 200 blocks of logs,
+two had pruned the install's block, others limit the rate of requests; the
+reads above are the ones a node answered whole, and BNB Smart Chain
+testnet's mandate was read through none `[V the command's output for each,
+2026-12-27 05:00 to 05:10 UTC, a build of this change]`.
+
 ## Example
 
 ```json
@@ -1051,6 +1215,7 @@ asks nothing.
 | `mcp` | everything, read once when the server starts | serves the agent's own commands to an AI agent's framework as five MCP tools, on standard input and output with no listening port: `account status`, `permission show`, `op send` on the agent's path, `x402 fetch` and `x402 reclaim` ([`MCP_SERVER.md`](MCP_SERVER.md)). No owner tool is served. The config and the env file are read once when the server starts and kept (a change to either needs a restart), and no tool takes a path. `--max-wei` caps a call's value, in wei; `--max-payment <token>:<amount>` caps a payment in that token, in its smallest units, one per token, and refuses a payment in a token none names. Without the flag, each is read from `AGENT_SIGNER_MCP_MAX_WEI` or `AGENT_SIGNER_MCP_MAX_PAYMENT` (entries comma-separated), an empty variable being unset ([`MCP_SERVER.md`](MCP_SERVER.md#what-it-is)). A payment's URL reaches globally routable unicast addresses only, whatever its method and body, follows no redirect, and has its body cut at 64 KiB; each request ends after `--fetch-timeout` seconds (30 by default); `--allow-private-urls` lifts the refusal of addresses | agent key |
 | `account status`, `owner status`, `permission show`, `account init-data` | everything | nothing (`init-data` prints the account's `initialize` calldata and initCode, for debugging, and the allowances its mandate comes with that the creation does not give) | — |
 | `permission review` (`--out <file>`, `--close-payees`, `--from-block <n>`) | everything | nothing: reads the agent's operations under the permission since its last install, each from its transaction's call of the EntryPoint, `handleOps` or `handleAggregatedOps` (the calls inside a Safe transaction as the mandate's pinned judge reads them), and marks each allow entry, token, payee and venue `used`, with how often and when last, or `UNUSED`, a token or an ERC-6909 id without a payee list `OPEN` with who it went to, and one without a list that nothing of the agent's pays `none`. `--out` writes the config without what was unused, to a new file only (mode 0600), and only from a config that is the mandate on chain; `--close-payees` also closes an open payee list to the addresses paid, or to `"none"` where nobody was, and a config with an open list is refused without it (#514); an id's open list too, to the addresses it went to or to `"none"` where no transfer of its contract stays on the allow-list (#605, [a mandate installed open](#who-a-token-may-be-paid-to)). Caps, budgets, totals and the window are kept, and limits per ERC-6909 id are not counted and kept ([choosing the window](#choosing-the-window-and-the-budget)); the bound of a budget with a total is the smaller of the two ([a total](#a-total-over-the-mandates-life)). An operation it cannot read is named by its transaction (`not read:`), and `--out` then writes no proposal | — |
+| `permission read` (`--account <address>`, `--permission <id>`, `--rpc <url>` or `--env-file`, `--from-block <n>`, `--json`) | nothing: it takes no `--agent` and opens no key | nothing: reads the mandate of any account's permission from the chain, for someone who has the address and not the file ([reading a mandate without the file](#reading-a-mandate-without-the-file)). The account's code and each module are held to the build's deployments for the chain; the mandate comes from the transaction that installed the permission, each entry read back. Exits with 2 where something is not established (unknown code, an entry the chain does not confirm, a venue's terms, which are on chain as a hash), 1 for an error. `--rpc` names the chain's RPC; without it `BASE_SEPOLIA_RPC_URL` or `RPC_URL` of the environment or of `--env-file`, where a URL that carries a key is better kept | none |
 | `permission spent` (`--alert-at <percent>`) | everything | nothing: each budget's share spent in the current window (the native budget and each token's), and each total's share over the mandate's life, by the latest block's time, in whole per cent and `<1%` for a share above none and below one; with `--alert-at`, exits with 2 when a share, a total's among them, is at or over that percentage, for a scheduler that tells the owner. Every count is the policy's own; under a period the agent's operations of the current window, read from their transactions' calls of the EntryPoint (`handleOps` or `handleAggregatedOps`), say which tokens were charged in it, and where one cannot be read a token's count is written `spent up to` and the operation named, never taken for no charge; a count the permission started from at a rotation is shown in the window it is of ([choosing the window](#choosing-the-window-and-the-budget)). Under a period it finds the block where the current window began by the blocks' times: a node that has dropped its old blocks (EIP-4444, error 4444) is fine as long as it reaches back to that block, and one that does not is refused with the reason `[V spent_is_read_from_a_node_that_dropped_old_blocks]` | — |
 | `permission rotate` / `add` | `agent`, `permissionId`, `policy`, `account`, `deployments` | installs this file's permission, refused where a token's `payees` say `"anyone"` or nothing ([who a token may be paid to](#who-a-token-may-be-paid-to)) (rotate: and removes `--old-id`, starts the new permission from what the old one spent where both policies take that (#287; `--no-carry` starts from zero), says of each total which count it starts from (#470), names the old permission's guardian, if any, for the new one, and pauses there, as the owner's pause, each module the old mandate had paused and the new one pins; refused where the new permission's policy has no guardian, until the old guardian is removed and the pauses lifted; `--add-payee <token> <address>`, given once or several times, and `--add-payees <file>` rotate to the config with those addresses added to their tokens' payee lists and write it over the file once included, #514 and #668; the old permission's venues and paymasters, whose allowances it takes back, are read from the transaction that installed it, and where the RPC does not show that the rotation is refused: `--from-block <block>` finds the install in the policy's logs, `--leave-unread-allowances` goes on with the venues and the paymasters the configs at hand and the deployments file name, AK8-07 and #579, [the gas](#the-gas-a-ceiling-on-its-price)). A config that allows a Safe transaction or a batch pins the `safeShapes` judge only where the policy takes judges; where it does and the deployments file names none, only the commands that would install the mandate are refused | owner key |
 | `permission revoke --id` | `account` | removes a permission and takes back the allowances it came with, its venues' and its paymasters' (`--dry-run` prints the account and the call, and sends nothing). Both are read from the transaction that installed it; where the RPC does not show that, the revoke is refused, and `--from-block <block>` or `--leave-unread-allowances` takes it on (AK8-07 and #579, [the gas](#the-gas-a-ceiling-on-its-price)) | owner key |

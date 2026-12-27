@@ -173,6 +173,18 @@ next release is prepared, from
   than the owner apps read (64 KiB) is refused where it is built, with the
   sizes; in `0.1.0-pre.5` it was served, and the phone refused it. The
   owner app shows a document from version 0.4.27 (core 0.4.3).
+- `agent-signer`: new, `permission read --account <address> --permission
+  <id> --rpc <url>` reads a mandate from the chain with no config, no key
+  and no env file (#671). It names the account's code, the policy, the
+  signer, each venue's decoder and each shape judge by address and code
+  hash, and says which of them this build's deployments record; lists the
+  permission's last install, each entry read back from the chain; and says
+  what it could not establish: a module no deployments file records, an
+  entry the chain does not confirm, a venue's terms, which are on chain as
+  a hash alone. The exit code is 2 where anything is not established and 1
+  for an error. `--json` gives the same, with the mandate in the form of a
+  config's `policy`. In `0.1.0-pre.5` a mandate is read from the chain by
+  `permission show --installed` alone, which needs the agent's config.
 
 ## 0.1.0-pre.5, 2026-12-25
 

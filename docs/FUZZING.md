@@ -1725,6 +1725,119 @@ on 2026-12-27 (UTC), and a test failed each time [V]:
 
 The reader also has a fuzz target, `app_data`, in the table below.
 
+### A mandate read from the chain without its config (#671)
+
+`permission read` shows the mandate of any account's permission to someone
+who has the address and not the file. What it prints is taken as what an
+agent may do, so these rules hold it (`agent-signer/src/read.rs`, and
+`recorded_as` in `mobile/owner-core/src/facts.rs`):
+
+- Nothing is asked of an address that is no Kernel account of the build's
+  deployments: one without code, other code, the account's proxy with other
+  code behind it, a key's address under EIP-7702. Each is an error with its
+  own reason.
+- The policy, the signer, each venue's decoder and each shape judge are
+  relied on only as the build's deployments record them, with the code
+  recorded or pinned and the code on chain now; anything else is named
+  unknown and counted as not established. A signer the build does not know
+  is not asked for its key.
+- A permission with no policy, or with a policy the account passes over,
+  has none of its install's terms shown.
+- Every entry is the install's, read back: one the chain does not confirm,
+  a number the chain holds otherwise, a key the signer holds otherwise are
+  each marked.
+- A venue's terms are said to be off chain, with their hash; none is made
+  up in the config's form.
+- The exit code is 2 where anything is not established, and an error is 1
+  with nothing printed.
+- The mandate in the config's form is the config's own: put back into a
+  config, the chain shows no difference from it.
+
+Three unit tests hold the comparison with the deployments and three the
+config's form; `mobile/owner-core/tests/recorded.rs` holds the lookup, on
+every chain of the build; three local-chain tests run the command with the
+RPC on its command line, in an empty folder, with no config, key or env
+file. Their stand-ins are hostile where the command trusts something: a
+node that denies an allowed call and gives a limit one wei more, a signer
+whose code answers with another key, a judge whose code is replaced, the
+policy's and the signer's own code at addresses no file names, a node that
+answers for ten blocks of logs. Each rule was broken once, alone, on
+2026-12-27 (UTC), and a test failed each time, 53 breaks [V]:
+
+| The rule, broken | The tests that failed |
+|---|---|
+| every address is taken as known: a policy in no deployments file is relied on | unit, local chain |
+| a policy with other code than the build recorded for it is relied on | unit |
+| a policy marked withdrawn is relied on | unit |
+| every address is taken as known: a signer in no deployments file is relied on | unit, local chain |
+| a signer marked withdrawn is relied on | unit |
+| a signer the build does not know is asked for its key, and the answer shown | local chain |
+| every address is taken as known: a venue decoder or judge in no deployments file is relied on | unit, local chain |
+| a pinned module is relied on with a code hash the build did not record | unit |
+| a pinned module is relied on with other code at its address now | unit, local chain |
+| a pinned module marked withdrawn is relied on | unit |
+| an address the file does not record is given the first key of the file | core, unit |
+| off its own chain a file's earlier versions and paymaster are said to be there | core |
+| a chain without a file is read from Base Sepolia's | core |
+| an earlier instance is given the current one's key | core, unit |
+| an address without code is not an error of its own | local chain |
+| any code is read as an account | local chain |
+| the code behind the account's proxy is not looked at | local chain |
+| a key's address under EIP-7702 is not told apart | local chain |
+| a permission with no policy is not marked | local chain |
+| a policy the account passes over has its terms listed as in force | local chain |
+| a policy's flag is not said | local chain |
+| the permission's own flag is not said | local chain |
+| the key the signer holds is not compared with the install's | local chain |
+| an entry the chain does not confirm is marked ok | local chain |
+| a number of the mandate is not held to the chain | local chain |
+| a venue's terms are not said to be off chain | local chain |
+| the exit code is 0 with something not established | local chain |
+| --from-block is not passed on | local chain |
+| --rpc is not used | local chain |
+| the JSON leaves out what was not established | local chain |
+| config form: an open token is written "none" | unit, local chain |
+| config form: a token paid to nobody is written "anyone" | unit, local chain |
+| config form: a list of payees is written "none" | unit, local chain |
+| config form: a token's total is left out | unit, local chain |
+| config form: the native total is left out | unit |
+| config form: x402 is left out | unit |
+| config form: the period is left out | unit, local chain |
+| config form: validAfter is left out | unit, local chain |
+| config form: the gas price's ceiling is left out | unit, local chain |
+| config form: the paymasters are left out | unit |
+| config form: the native token's face is left out | unit |
+| config form: the limits per token id are left out | unit |
+| config form: an id's payees are read as a token's | unit |
+| config form: an address is written in small letters | unit |
+| a paused module is not said | local chain |
+| a paused module is not in the JSON | local chain |
+| the guardian is not named | local chain |
+| who paused a module is not said (the line both displays share) | local chain, local chain, the tests of `permission show` |
+| the permission a mandate continues is not said | local chain |
+| unknown code is not called unknown | local chain |
+| the entries leave out the payees (the list both displays share) | local chain, local chain, the tests of `permission show` |
+| the entries leave out a token without a list (the list both displays share) | local chain |
+| what the install's place rests on is not said | local chain |
+
+```sh
+cd mobile/owner-core && cargo test --test recorded && cargo test --features ffi,test-chains --test recorded
+cd signer
+cargo test -p agent-signer --features insecure-software-keys --bin agent-signer read::
+cargo test -p agent-signer --features insecure-software-keys --test anvil_cli a_mandate_is_read a_trading_mandate_is_read a_mandate_with_a_judge
+```
+
+**What it does not cover.** A venue's decoder that the build's deployments
+record is compared in the unit tests and not on a chain: the local chain
+has no venue of a deployments file, so its venue is always the unknown one.
+Mandates with recorded venues were read on four test networks, by hand and
+by no test
+([`AGENT_CONFIG.md`](AGENT_CONFIG.md#reading-a-mandate-without-the-file)).
+The command was not fuzzed: its
+input is an address and an id, and what it decodes goes through the readers
+of `permission show --installed` and of the phone's review, which have
+their own targets below.
+
 ### Fuzzing
 
 Coverage-guided fuzzing with `cargo-fuzz` (libFuzzer, a nightly toolchain)
