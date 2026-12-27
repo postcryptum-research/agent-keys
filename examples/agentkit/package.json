@@ -22,5 +22,18 @@
     "@types/node": "^20.0.0",
     "tsx": "^4.19.0",
     "typescript": "^5.6.0"
+  },
+  "overrides": {
+    "ws@7": "^7.5.14",
+    "ws@8": "^8.23.0",
+    "uuid": "^11.1.1",
+    "axios": "^1.21.2",
+    "follow-redirects": "^1.16.2",
+    "bn.js@4": "^4.12.3",
+    "es-toolkit": "^1.53.1",
+    "fast-xml-parser": "^5.12.1",
+    "hono": "^4.13.25",
+    "semver@7": "^7.8.6",
+    "stream-json": "^3.5.1"
   }
 }
