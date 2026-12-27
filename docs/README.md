@@ -48,6 +48,10 @@ counterparty reads from the chain what the agent's key may do; and what a
 payment to another agent was worth, said in the reputation registry with
 the payment as its proof:
 [`docs/ERC8004.md`](ERC8004.md).
+Paying for another agent's work through an escrow (ERC-8183, a draft): the
+mandate that says whom the agent may hire and who judges the work, and the
+commands that open, pay and take back a job:
+[`docs/JOB_ESCROW.md`](JOB_ESCROW.md).
 A trading agent end to end — an account created by the agent, its owner key
 moved to a phone, a trading mandate approved there, and an order filled on
 CoW Swap — step by step, with every transaction:

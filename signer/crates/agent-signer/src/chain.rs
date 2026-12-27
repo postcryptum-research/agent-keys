@@ -1290,6 +1290,7 @@ impl Session {
                     VenueKind::Cowswap | VenueKind::OneInch | VenueKind::Uniswap => "a pair without two tokens or a price, a pair twice, no order lifetime, or a token address without code",
                     VenueKind::Seaport => "a pair without a token, a collection or a price, a pair twice, no order lifetime, a token address without code, or a collection that does not say it is an ERC-721",
                     VenueKind::Gateway => "no lifetime or one above an hour, no route or more than sixteen, a route twice, a route without a minter or a token there, or a token the Gateway wallet does not take",
+                    VenueKind::Jobs => "a life of five minutes or less, no provider or no evaluator, more than sixteen of either, a zero address or one twice in its list, or an escrow now paid in another token",
                 };
                 bail!("the venue decoder {} refuses this config's terms for it (`checkConfig`): {what} ({e})", v.decoder);
             }
@@ -1300,9 +1301,9 @@ impl Session {
                     code_hash,
                     place: d.venue().call().await.with_context(|| ctx("venue"))?,
                     spender: d.spender().call().await.with_context(|| ctx("spender"))?,
-                    // a venue of swaps signs nothing: it has no domain; Gateway's decoder answers each digest itself
+                    // a venue of swaps, of rules or of jobs signs nothing: it has no domain; Gateway's decoder answers each digest itself
                     domain: match v.kind {
-                        VenueKind::Uniswap | VenueKind::Rules | VenueKind::Gateway => B256::ZERO,
+                        VenueKind::Uniswap | VenueKind::Rules | VenueKind::Gateway | VenueKind::Jobs => B256::ZERO,
                         VenueKind::Cowswap | VenueKind::OneInch | VenueKind::Seaport => d.domainSeparator().call().await.with_context(|| ctx("domainSeparator"))?,
                     },
                 },
@@ -4059,7 +4060,7 @@ impl Session {
     pub async fn renew_allowances(&self, sponsored: bool) -> Result<Included> {
         let calls = self.mandate_allowances().await?;
         if calls.is_empty() {
-            bail!("the config's mandate has no `venues` and no paymaster that bills a token: there is no allowance to give");
+            bail!("the config's mandate has no venue that takes a token from an allowance of the owner's and no paymaster that bills a token: there is no allowance to give");
         }
         self.send_raw(kernel::execute_batch_calldata(calls), true, sponsored).await
     }

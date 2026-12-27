@@ -9,6 +9,7 @@ mod attestation;
 mod der;
 mod gateway;
 mod identity;
+mod job;
 mod mcp;
 mod phone;
 mod read;
@@ -188,6 +189,12 @@ enum Cmd {
     Gateway {
         #[command(subcommand)]
         cmd: GatewayCmd,
+    },
+    /// Work paid through a job escrow (ERC-8183, a draft), with the providers
+    /// and the evaluators the owner listed (docs/JOB_ESCROW.md).
+    Job {
+        #[command(subcommand)]
+        cmd: JobCmd,
     },
     /// The account in an ERC-8004 identity registry (Trustless Agents, a
     /// draft): registered as its own agent's wallet, with a registration
@@ -570,6 +577,87 @@ enum IdentityCmd {
         /// Print the file's hash and the operation's calldata; send nothing.
         #[arg(long)]
         dry_run: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum JobCmd {
+    /// Open a job, with this account as its client: one operation that
+    /// registers the call and makes it. Pays nothing. The provider then sets
+    /// its price at the escrow, and `job fund` pays it in.
+    Open {
+        #[command(flatten)]
+        agent: AgentArgs,
+        /// The venue's decoder, when the config has several venues.
+        #[arg(long)]
+        venue: Option<Address>,
+        /// Who is to do the work and be paid for it: one of the mandate's providers.
+        #[arg(long)]
+        provider: Address,
+        /// Who decides whether the work is done, which pays the provider:
+        /// one of the mandate's evaluators, and not the provider.
+        #[arg(long)]
+        evaluator: Address,
+        /// Seconds until the job ends, more than 300 and within the venue's
+        /// `maxLife`. What is in escrow then can be taken back.
+        #[arg(long)]
+        valid_for: u32,
+        /// What is to be done. It is stored at the escrow, for anyone to read.
+        #[arg(long)]
+        description: String,
+        /// Let the paymaster pay the gas.
+        #[arg(long)]
+        sponsored: bool,
+        /// Use this EntryPoint nonce (as printed in `nonce` of an earlier
+        /// attempt) instead of the next free one: retrying can then never
+        /// open the job twice (see `op send --nonce`).
+        #[arg(long)]
+        nonce: Option<String>,
+    },
+    /// Pay the price of an open job of this account into the escrow, out of
+    /// the token's budget. Refused where the provider asks for anything but
+    /// the --amount agreed, or the mandate does not list the job's provider
+    /// and evaluator.
+    Fund {
+        #[command(flatten)]
+        agent: AgentArgs,
+        #[arg(long)]
+        venue: Option<Address>,
+        /// The job's number, as `job open` printed it.
+        job: String,
+        /// The price agreed with the provider, in the token's base units.
+        #[arg(long)]
+        amount: String,
+        /// Let the paymaster pay the gas.
+        #[arg(long)]
+        sponsored: bool,
+        /// Use this EntryPoint nonce, as for `job open`.
+        #[arg(long)]
+        nonce: Option<String>,
+    },
+    /// Take back what this account paid in for a job that has ended without
+    /// its evaluator's word. The tokens return; the budget they were charged
+    /// to does not.
+    Refund {
+        #[command(flatten)]
+        agent: AgentArgs,
+        #[arg(long)]
+        venue: Option<Address>,
+        /// The job's number.
+        job: String,
+        /// Let the paymaster pay the gas.
+        #[arg(long)]
+        sponsored: bool,
+    },
+    /// A job as the escrow holds it: its state, its price, whose it is, and
+    /// whether the mandate lists its provider and its evaluator (read-only).
+    Show {
+        #[command(flatten)]
+        agent: AgentArgs,
+        #[arg(long)]
+        venue: Option<Address>,
+        /// The job's number.
+        job: String,
     },
 }
 
@@ -3075,6 +3163,32 @@ async fn run() -> Result<()> {
                 println!("{}", s.gateway_status(&http, &circle.api, venue, &id).await?);
             }
         },
+        Cmd::Job { cmd } => {
+            let number = |job: String| job.parse::<U256>().with_context(|| format!("the job's number: `{job}`"));
+            let pinned = |nonce: Option<String>| nonce.map(|n| n.parse::<U256>()).transpose().context("--nonce");
+            let done = match cmd {
+                JobCmd::Open { agent, venue, provider, evaluator, valid_for, description, sponsored, nonce } => {
+                    let asked = job::Opening { venue, provider, evaluator, valid_for, description, sponsored, nonce: pinned(nonce)? };
+                    let done = session(&agent).await?.job_open(asked).await?;
+                    eprintln!("opened:         job {}; the provider sets its price at the escrow, then `job fund`", done["job"].as_str().unwrap_or_default());
+                    done
+                }
+                JobCmd::Fund { agent, venue, job, amount, sponsored, nonce } => {
+                    let (job, amount) = (number(job)?, amount.parse::<U256>().context("--amount")?);
+                    let done = session(&agent).await?.job_fund(venue, job, amount, sponsored, pinned(nonce)?).await?;
+                    eprintln!("funded:         job {job}: {} in escrow until its evaluator decides or it ends", done["paid"].as_str().unwrap_or_default());
+                    eprintln!("charged to the token's budget: {amount}; a refund brings back the tokens, not the budget");
+                    done
+                }
+                JobCmd::Refund { agent, venue, job, sponsored } => {
+                    let done = session(&agent).await?.job_refund(venue, number(job)?, sponsored).await?;
+                    eprintln!("taken back:     {}; the budget it was charged to does not return", done["returned"].as_str().unwrap_or_default());
+                    done
+                }
+                JobCmd::Show { agent, venue, job } => session(&agent).await?.job_show(venue, number(job)?).await?,
+            };
+            println!("{done}");
+        }
         Cmd::Health { agent, owner_key, recovery_key, from_block } => {
             let cfg = AgentConfig::load(&agent.agent)?.0;
             // said before the session is opened: without it the session opens the agent key for its public half
