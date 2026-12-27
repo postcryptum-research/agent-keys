@@ -4,7 +4,8 @@
   "type": "module",
   "description": "A paid HTTP endpoint (x402, Base Sepolia USDC) for agent-signer's x402 fetch",
   "scripts": {
-    "server": "tsx server.ts"
+    "server": "tsx server.ts",
+    "typecheck": "tsc --noEmit --strict --skipLibCheck --target es2022 --module nodenext server.ts"
   },
   "dependencies": {
     "@x402/core": "2.35.0",

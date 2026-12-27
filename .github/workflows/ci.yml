@@ -269,6 +269,36 @@ jobs:
           path: mobile/owner-core/fuzz/artifacts
           retention-days: 14
 
+  # The examples no other job builds, each from its lock file, so that a new
+  # version of a package cannot break one unnoticed. The AgentKit example is
+  # in `cli-and-erc7562`, which runs it on a local chain.
+  examples:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: App Kit, its types and its tests
+        working-directory: examples/app-kit
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run typecheck
+          npm test
+      - name: Jinn, its types
+        working-directory: examples/jinn
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run typecheck
+      - name: The x402 server, its types
+        working-directory: examples/x402
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run typecheck
+
   # The CLI's tests, the local-chain ones among them, and what a
   # rule-enforcing bundler makes of every operation they send (issue #83,
   # scripts/erc7562/README.md). The bundler's package is installed from the
