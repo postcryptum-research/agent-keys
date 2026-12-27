@@ -295,9 +295,9 @@ flowchart LR
     K -->|"onInstall / onUninstall<br/>(the owner's operation)"| AP
     AP -->|"DELEGATECALL<br/>onInstall; setGuardian, pause<br/>through the fallback"| PI["PolicyInstall<br/>deployed on its own"]
     AP -->|"fallback, DELEGATECALL<br/>the views"| PV["PolicyViews<br/>deployed on its own"]
-    AP -->|"DELEGATECALL, in validation<br/>registerX402, registerOrder;<br/>x402Reclaim through the fallback"| PR["PolicyRecords<br/>deployed on its own"]
+    AP -->|"DELEGATECALL, in validation<br/>registerX402, registerOrder;<br/>x402Reclaim, venueReclaim<br/>through the fallback"| PR["PolicyRecords<br/>deployed on its own"]
     AP -. "STATICCALL read()<br/>the pin of the mandate" .-> SJ["shape judges<br/>SafeShapes"]
-    PR -. "STATICCALL judge()<br/>the pin of the mandate" .-> VD["venue decoders<br/>CoW, 1inch, SwapRouter02,<br/>Seaport, call rules, Gateway,<br/>job escrow"]
+    PR -. "STATICCALL judge(), and refund()<br/>outside validation<br/>the pin of the mandate" .-> VD["venue decoders<br/>CoW, 1inch, SwapRouter02,<br/>Seaport, call rules, Gateway,<br/>job escrow"]
     PI -. "shapes(), at install" .-> SJ
     AP --- ST[("PolicyStorage<br/>one layout")]
     PI --- ST
@@ -311,8 +311,8 @@ flowchart LR
 |---|---|---|---|
 | `AgentPolicy` | the policy Kernel knows: validation, the ERC-1271 answer, the ERC-20 and ERC-6909 rules, the native budget, periods, the per-operation sums, the leg a venue's decoder admits; the records of x402 and orders as events; a fallback whose table, in its code, sends each of its other functions to the part that holds it | by the account; anyone, for a view | a new policy at a new address, which every owner rotates to; the part kept small and stable for that reason |
 | `PolicyInstall` | the install of a mandate: its forms, the judges' pins, the allow-list and its kinds, the limits; naming a guardian and pausing a module | by `AgentPolicy`, by DELEGATECALL, in the owner's or the guardian's call | deployed on its own, before the policy, whose constructor holds it to the code hash the deployment pins: a new one means a new policy |
-| `PolicyViews` | the twenty-two views of a mandate: its limits and counters, allow-list, payee lists, venues, registrations, guardian and pauses, and what an ended installation spent | by `AgentPolicy`'s fallback, by DELEGATECALL, for anyone who asks the policy; never in validation | as `PolicyInstall` |
-| `PolicyRecords` | the registration of an x402 authorization and of a venue's order or call, each judged like a transfer of its token and charged to its cap per operation, budget and total, its digest recorded for the ERC-1271 answer; the reclaim of an authorization that expired unused | by `AgentPolicy`, by DELEGATECALL: in validation, for a leg that calls `x402Authorize` or `orderRegister`; through the fallback, for `x402Reclaim` | as `PolicyInstall` |
+| `PolicyViews` | the twenty-three views of a mandate: its limits and counters, allow-list, payee lists, venues, registrations, guardian and pauses, and what an ended installation spent | by `AgentPolicy`'s fallback, by DELEGATECALL, for anyone who asks the policy; never in validation | as `PolicyInstall` |
+| `PolicyRecords` | the registration of an x402 authorization and of a venue's order or call, each judged like a transfer of its token and charged to its cap per operation, budget and total, its digest recorded for the ERC-1271 answer; the reclaim of an authorization that expired unused; a refund asked of a venue, measured and given back to the budget | by `AgentPolicy`, by DELEGATECALL: in validation, for a leg that calls `x402Authorize` or `orderRegister`; through the fallback, for `x402Reclaim` and `venueReclaim` | as `PolicyInstall` |
 | `PolicyStorage`, `PolicyRules`, `PolicyLedger` | one storage layout, the keys and rules the above apply, and the per-operation sums, notes and charges validation and the records share; libraries and an abstract contract, compiled into each | — | with them |
 | `IAgentPolicy` | the whole interface at the policy's address, its own functions and the parts' (interface) | by whoever binds to the policy: the tests, a successor's carry | with them |
 | shape judges (`IShapeJudge`; `SafeShapes`) | where the calls inside a wallet transaction or a batch lie | by `AgentPolicy`, static call, in validation | a new judge is a new contract; a mandate pins it; the policy does not change |
@@ -322,8 +322,8 @@ No part is reached through an address in storage that someone could
 change: the policy's own parts are fixed in its code, each held at its
 construction to the code hash the deployment pins, and every judge is
 pinned by the owner in the mandate, by address and code hash. The fallback's
-table is code too: two selectors to `PolicyInstall`, `x402Reclaim` to
-`PolicyRecords`, the twenty-two views to `PolicyViews`, any other a revert,
+table is code too: two selectors to `PolicyInstall`, the two reclaims to
+`PolicyRecords`, the twenty-three views to `PolicyViews`, any other a revert,
 and no entry point of validation or of install among them: `PolicyRecords`'
 two registrations run only from the policy's own validation. Validation
 never reaches the fallback, and of the parts it runs `PolicyRecords` alone,

@@ -373,7 +373,7 @@ script on every pull request that touches the contracts
 | `carried-token-count-ignored`, `carried-native-count-ignored` | that count, after the carry | no |
 | `carried-token-total-ignored`, `carried-native-total-ignored` | that total, after the carry | no |
 | `face-charge-not-native`, `face-refund-not-native`, `face-refund-short`, `earlier-period-refunded` | the native count | yes |
-| `native-total-not-refunded` | the native total | yes |
+| `native-total-not-refunded`, `face-total-refund-short` | the native total | yes |
 | `reclaimed-while-live`, `reclaimed-though-settled` | a reclaim the model refuses is accepted | yes |
 | `reclaimed-twice` | the number of records that stand | yes |
 
@@ -401,7 +401,7 @@ the 24 copies, 25 of 25 as they must be, in 38 seconds. Run again on
 
 **What it does not reach.** A history has one account and one id, the
 native asset and two tokens, one payee, and gas the account pays. It has
-no venue and no order, no Safe, no approval, no limit of an id, no
+no venue, no order and no venue's refund (4.12 of the specification), no Safe, no approval, no limit of an id, no
 paymaster and no pause: everything the flag `allowed` stands for is outside
 the model and so outside the replay. A carry names the id's own ended
 installation on the same policy, so no history carries from another id,

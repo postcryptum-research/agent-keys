@@ -33,6 +33,7 @@ const CODE: B256 = B256::repeat_byte(0xc6);
 const NOW: u64 = 1_800_000_000;
 const WEEK: u32 = 604_800;
 const ORDER_REGISTER: [u8; 4] = [0x27, 0xdd, 0xae, 0x76];
+const VENUE_RECLAIM: [u8; 4] = [0x92, 0x78, 0xfc, 0xc9];
 const APPROVE: [u8; 4] = [0x09, 0x5e, 0xa7, 0xb3];
 const JOBS: VenueKind = VenueKind::JobEscrow { paid_in: USD };
 
@@ -166,6 +167,28 @@ fn a_mandate_for_jobs_is_shown_with_everyone_it_pays_or_trusts() {
         assert!(t.contains(&format!("! {label}: {}: ", who.to_checksum(None))), "{label} {who}\n{t}");
     }
     assert!(t.contains("A job ends: at most 301 seconds after it is opened"), "{t}");
+}
+
+/// A mandate that lets the agent ask for a refund through the policy gives
+/// the charge back, so the same budget can be paid again: the row says so.
+/// The same function of any other contract gives nothing back.
+#[test]
+fn a_refund_the_policy_measures_is_said_to_return() {
+    let with = |target: Address| {
+        let mut p = params();
+        p.targets.push(target);
+        p.selectors.push(FixedBytes::from(VENUE_RECLAIM));
+        open_with(&p, CODE, &config(), vec![])
+    };
+    let r = with(POLICY);
+    let t = r.text();
+    assert!(matches!(r.verdict, Verdict::SignWithWarnings(_)), "{:?}", r.verdict);
+    assert!(t.contains("venueReclaim (0x9278fcc9)"), "{t}");
+    assert!(
+        t.contains("when the agent pays it into the escrow; when a job nobody judged has ended and the agent asks for its money, what comes back can be spent again; any other charge is not given back, it returns when budgets renew"),
+        "{t}"
+    );
+    assert!(with(WRITER).text().contains("the charge is not given back, also when the money comes back"));
 }
 
 /// The token is the decoder's own, not one the config names: the mandate

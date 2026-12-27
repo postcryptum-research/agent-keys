@@ -30,6 +30,7 @@ import {
     ORDER_REGISTER,
     PolicyRules,
     SAFE_EXEC_TRANSACTION,
+    VENUE_RECLAIM,
     X402_AUTHORIZE,
     X402_RECLAIM
 } from "./PolicyRules.sol";
@@ -404,7 +405,7 @@ contract PolicyInstall {
         return s == bytes4(0) || s == ERC20_TRANSFER || s == ERC20_TRANSFER_FROM || s == ERC20_APPROVE
             || s == ERC20_INCREASE_ALLOWANCE || s == ERC6909_TRANSFER || s == ERC6909_TRANSFER_FROM
             || s == ERC6909_APPROVE || s == AUTHORIZE_OPERATOR || s == X402_AUTHORIZE || s == X402_RECLAIM
-            || s == ORDER_REGISTER;
+            || s == ORDER_REGISTER || s == VENUE_RECLAIM;
     }
 
     /// @dev The native token's ERC-20 face of the fourteen-word form: a

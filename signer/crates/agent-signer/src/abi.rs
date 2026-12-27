@@ -208,10 +208,24 @@ sol! {
         event Refunded(uint256 indexed jobId, address indexed client, uint256 amount);
     }
 
-    /// The token its escrow is paid in, as `JobEscrowDecoder` holds it.
+    /// What `JobEscrowDecoder` adds to a decoder: the token its escrow is
+    /// paid in, and what the policy asks a refund with.
     #[sol(rpc)]
     interface IJobEscrowDecoder {
         function token() external view returns (address);
+        function refund(bytes calldata order) external view returns (address token, bytes32 name, bytes memory call);
+    }
+
+    /// AgentPolicy's side of a refund (#674): what a mandate paid at a venue
+    /// and has not got back, and the call that asks the venue for it.
+    #[sol(rpc)]
+    interface IAgentPolicyRefunds {
+        struct Paid { uint128 sum; uint128 part; uint48 chargedIn; }
+        function venuePaid(address account, bytes32 id, address place, address token, bytes32 name) external view returns (Paid memory);
+        function venueReclaim(bytes32 id, address decoder, bytes calldata order) external;
+        event VenueReclaimed(
+            address indexed account, bytes32 indexed id, address indexed decoder, bytes32 name, address token, uint256 value
+        );
     }
 
     /// Circle's Gateway wallet on the source chain: what `gateway` reads and the deposit it makes.

@@ -13,9 +13,10 @@ properties of section 5 proven, is in
 [`ACCOUNTING_MODEL.md`](ACCOUNTING_MODEL.md), with the replay of its
 histories on the contract. The rules are those the
 docs give for the policy deployed to the test networks on 2026-12-24 `[V
-CONTRACTS.md, "AgentPolicy", Instances]`. Sections 2 to 9 are that
-reading and were written without the code; section 10 holds them against
-the contract and was written with it open.
+CONTRACTS.md, "AgentPolicy", Instances]`, and one the source has since: a
+venue's refund (4.12, #674), which the model does not have yet. Sections 2
+to 9 but for 4.12 are that reading and were written without the code; section
+10 holds them against the contract and was written with it open.
 
 **Scope.** One installation of one permission of one account, and its
 successor at a rotation. Out of scope, named and not specified: the venue
@@ -55,6 +56,7 @@ ERC-6909 contract]`.
 | `spent[a]`, `seen[a]` | the same pair for an asset (`tokenPeriod` is `seen[a]`) | units of `a`; window index | as the native pair |
 | `totalSpent[a]` | amount of `a` charged over the installation's life, less refunds | units of `a` | not stated |
 | `reg[g]` | record of the registered x402 authorization with EIP-712 digest `g`: `(tok, value, validBefore, chargedIn)`, or absent | units; seconds; window index | |
+| `paid[p]` | record of what was paid at a venue from an operation's own approval and has not come back, `p` being the venue, the call and the token (4.12): `(sum, part, k)`, or absent | units; units; window index | `part <= sum`, 128 bits; `k`: 48 bits |
 | `now` (environment) | the block's timestamp | Unix seconds | |
 | `used[g]` (environment) | the token's word (`authorizationState`) that the nonce was used or cancelled | boolean | |
 
@@ -224,9 +226,10 @@ of the agent's with that call on its allow-list or by the owner.
 - *Guard:* that of 4.1 with `mostSold` in `M[tok]`, and: the token has a
   limit and no payee list; an order ends in the window it is charged in,
   `validTo <= (w + 1) * period - 1`, and is not registered already.
-- *Effect:* that of 4.1. No transition gives the charge back. A call whose
-  decoder answers that it takes what the operation approved (#674) charges
-  nothing of its own: the approval, an earlier leg, is a leg of 4.1.
+- *Effect:* that of 4.1. No transition gives the charge back, with one
+  exception: a call whose decoder answers that it takes what the operation
+  approved (#674). It charges nothing of its own: the approval, an earlier
+  leg, is a leg of 4.1. What it paid is recorded, and 4.12 can give it back.
 - *Refused when:* as 4.1; state unchanged.
 - *Source:* `[V CONTRACTS.md, "AgentPolicy", Orders through a venue's
   decoder; Calls through a venue's decoder]`; `[V AGENT_CONFIG.md, "policy",
@@ -320,10 +323,48 @@ budget where the native token is an ERC-20 too"]`.
 | `reclaim` of `v`, not the face | `- v` if `seen[a] = k` | `- v` | | | deleted |
 | `reclaim` of `v`, the face | `- v` if `seen[a] = k` | `- v` | `- v * scale` if `seenN = k` | `- v * scale` | deleted |
 | `turn` | read as 0 | | read as 0 | | |
+| `venue-reclaim` of `v`, `q` of it charged in `k`, not the face | `- q` if `seen[a] = k` | `- v` | | | |
+| `venue-reclaim` of `v`, `q` of it charged in `k`, the face | `- q` if `seen[a] = k` | `- v` | `- q * scale` if `seenN = k` | `- v * scale` | |
 | `settle`, a refused transition | | | | | |
 | `install` | 0 | 0 | 0 | 0 | empty |
 | `install-carry` | cut carry, same period | cut carry | cut carry, same period and face | cut carry | empty |
 | `uninstall` | frozen | frozen | frozen | frozen | dead |
+
+### 4.12 A venue's refund
+
+- *Name:* `venue-reclaim`: `venueReclaim`, called by the account.
+- *The record.* A `charge` whose leg pays a call at a venue from what the
+  operation approved, `x` of `tok`, also writes, with `(sum, part, k) =
+  paid[p]` (all 0 where absent):
+
+  ```
+  paid[p]' = (sum + x, (part if k = w, else 0) + x, w)
+  ```
+
+  It is written in validation with the charge, and refused where `sum + x`
+  does not fit 128 bits. A mandate with venues has `period > 0`.
+- *Guard:* the venue is one of the current installation, its decoder's code
+  as pinned and not paused; no other refund is being measured for the
+  account; `paid[p] = (sum, part, k)` with `sum > 0`; and `r > 0`, where `r`
+  is what the account's balance of `tok` grew by in the venue's refund call,
+  which the policy makes itself.
+- *Effect:* with `v = min(r, sum)` and `q = min(v, part)`:
+
+  ```
+  spent[tok]'      = spent[tok] - q                              if seen[tok] = k
+  totalSpent[tok]' = totalSpent[tok] - min(v, totalSpent[tok])   where total[tok] != 0
+  if face = (tok, d):
+    spentN'      = spentN - min(q * scale, spentN)               if seenN = k
+    totalSpentN' = totalSpentN - min(v * scale, totalSpentN)     where totalN != 0
+  paid[p]' = (sum - v, part - q, k)
+  ```
+
+  What came back is taken from the last period's part first. The token's own
+  count is subtracted with a checked operation, as in D1 of 10.2.
+- *Refused when:* a guard fails: `VenueUnavailable`, `NothingPaid`,
+  `NothingCameBack`, or the venue's own revert; state unchanged.
+- *Source:* `[V CONTRACTS.md, "AgentPolicy", A venue's refund; "IVenueRefund"]`;
+  `[V FUZZING.md, "Contracts: a venue's refund"]`.
 
 ## 5. Properties
 
@@ -363,6 +404,12 @@ budget where the native token is an ERC-20 too"]`.
   <= capN < 2^128`, so a scaled charge, and the refund of a part of it, fits
   the native width once the product is formed without loss `[I, Q8]`. The
   one rounding is the paymaster's bill: upwards, and never refunded.
+- **P9.** A `venue-reclaim` lowers `totalSpent[tok]` by exactly `v`, which is
+  at most what the account received and at most what is recorded, and each
+  period count by at most `q <= v`, only while it is in the period of that
+  charge. So the refunds of one `p` never exceed its charges, and P1 and P2
+  stand. Not in the model yet; the contract is held to these rules over
+  histories by `testFuzz_reclaim_anyHistory`.
 
 ## 6. A machine-readable summary
 
@@ -391,8 +438,12 @@ transitions:
     refused: "the token refuses; state unchanged"
   - name: order
     guard: "charge guard with mostSold in M[tok]; tok limited, no payee list; validTo <= (w + 1) * period - 1 for an order; not registered already"
-    effect: "charge effect; no refund"
+    effect: "charge effect; no refund, but for a call that takes what the operation approved, x of tok: paid[p]' = (sum + x, (part if k = w, else 0) + x, w)"
     refused: "as charge; state unchanged"
+  - name: venue-reclaim
+    guard: "the venue is of the current installation, its code as pinned, not paused; no other refund being measured; paid[p] = (sum, part, k), sum > 0; r > 0, the growth of the account's balance of tok in the refund call the policy makes"
+    effect: "v = min(r, sum), q = min(v, part); spent[tok]' = spent[tok] - q if seen[tok] = k; totalSpent[tok]' = totalSpent[tok] - min(v, totalSpent[tok]) if total[tok] != 0; if face = (tok, d): spentN' = spentN - min(q * scale, spentN) if seenN = k, totalSpentN' = totalSpentN - min(v * scale, totalSpentN) if totalN != 0; paid[p]' = (sum - v, part - q, k)"
+    refused: "VenueUnavailable, NothingPaid, NothingCameBack, or as the venue reverts; state unchanged"
   - name: install
     guard: "not installed; configuration within the ranges of section 2; a total has its limit; venues need period > 0"
     effect: "installed' = true; configuration set; spentN' = seenN' = totalSpentN' = 0; spent[a]' = seen[a]' = totalSpent[a]' = 0; reg' empty; epoch unchanged"
@@ -463,6 +514,7 @@ of the mandate's fields.
 | totals: rules, charges, carry, refund | `CONTRACTS.md`, "AgentPolicy", A total over the mandate's life; `AGENT_CONFIG.md`, "A total over the mandate's life" |
 | x402 registration and its bound by the window | `ERC1271.md`, "x402"; `CONTRACTS.md`, "AgentPolicy", x402; `AGENT_CONFIG.md`, "policy", row period |
 | reclaim: guard, refunds, earlier periods, the face | `CONTRACTS.md`, "AgentPolicy", `x402Reclaim` and `nativeFace`; `FUZZING.md`, "Contracts: AgentPolicy"; `audits/audit8/README.md`, AK8-11; `CHANGELOG.md`, 0.1.0-pre.5 |
+| a venue's refund: the record, the guard, what returns to which count | `CONTRACTS.md`, "AgentPolicy", A venue's refund |
 | orders and priced calls: charged, not refunded | `CONTRACTS.md`, "AgentPolicy", Orders and Calls through a venue's decoder; `FUZZING.md`, "Contracts: trading" |
 | the native face and its scaling | `ARCHITECTURE.md`, "One budget where the native token is an ERC-20 too"; `CONTRACTS.md`, "AgentPolicy", `nativeFace`; `CIRCLE.md` |
 | install, uninstall, epochs | `CONTRACTS.md`, "AgentPolicy", Functions; `ERC1271.md`, "x402" |

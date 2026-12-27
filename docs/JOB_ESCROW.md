@@ -30,7 +30,8 @@ and 50 in a period of 30 days:
 "policy": {
   "allow": [
     {"target": "<the AgentPolicy>", "selector": "0x27ddae76"},
-    {"target": "<the escrow's token>", "selector": "0x095ea7b3"}
+    {"target": "<the escrow's token>", "selector": "0x095ea7b3"},
+    {"target": "<the AgentPolicy>", "selector": "0x9278fcc9"}
   ],
   "tokens": [
     {"token": "<the escrow's token>", "maxPerOp": "5000000", "budget": "50000000", "payees": "none"}
@@ -58,6 +59,9 @@ and 50 in a period of 30 days:
   allowance the agent gives for that one operation. The policy refuses an
   operation that leaves one open, and one that pays a job from any other
   allowance.
+- **`venueReclaim` on the policy** (`0x9278fcc9`), so that a refund returns to
+  the budget ([below](#when-the-money-comes-back)). It can be left out: a
+  refund then brings back the tokens alone, and a budget is spent once.
 - **`"payees": "none"`**: a venue takes no token that has a payee list. An
   agent that also pays by x402 in the same token, which needs a list, gets a
   second permission for jobs.
@@ -76,7 +80,7 @@ shows it. For the mandate above, the rows of this venue are:
 | **Judges the work** (bold, one for each evaluator) | the address, and that on its word a job is paid or the money comes back |
 | What is asked | the agent writes what a job asks for, and nothing reads it |
 | A job ends | at most 7 days after it is opened |
-| A job is charged | its price, when it is paid into the escrow; not given back |
+| A job is charged | its price, when it is paid into the escrow; what comes back when the agent asks for it can be spent again, and any other charge returns when budgets renew. Without `venueReclaim` in the mandate: not given back, also when the money comes back |
 | Earlier jobs | one opened before can be paid under this mandate until it ends |
 | Your allowance | none is needed, and none should be left to the escrow |
 | **Money in escrow** (bold) | the escrow holds it, and its administrator can replace its rules; a revoke or a pause stops the next job, not one already paid in |
@@ -102,7 +106,7 @@ A bold row asks for the second confirmation. It refuses to sign:
 | 3. pay the price in | the agent | `job fund` |
 | 4. hand in the work | the provider | at the escrow (`submit`) |
 | 5. accept or reject it | the evaluator | at the escrow (`complete`, `reject`) |
-| 6. if nobody answered, take the money back after the end | anyone | `job refund` |
+| 6. if nobody answered, take the money back after the end | the agent, through the policy; or anyone, at the escrow | `job refund` |
 
 ```sh
 agent-signer job open --agent agent.json --provider <address> --evaluator <address> \
@@ -122,8 +126,30 @@ asks for any other. The allowance it gives is exactly that amount, so a price
 raised in the last moment reverts, and nothing is paid. The allowance is also
 what the budget is charged, and the policy pays a job from nothing else.
 
-**A refund brings back the tokens, not the budget.** What was charged stays
-charged until the budget's period turns.
+### When the money comes back
+
+A job that ends without its evaluator's word leaves its price in the escrow,
+and the escrow returns it to the account whoever asks. Who asks decides what
+happens to the budget:
+
+- **The agent, by `job refund`.** The policy itself makes the escrow's call and
+  measures what the account received. That much of the job's charge is given
+  back: to the token's total always, and to its budget where the job was paid
+  in the current period. The agent can then hire again with it. The command
+  prints both, `returned` and `uncharged`.
+- **Anyone else, or the account at the escrow directly.** The tokens come back
+  and the charge stays, since nobody measured it. The same holds for the money
+  an evaluator's rejection returns. The budget renews with its period, and the
+  total counts the job for good.
+
+So an agent that wants its budget back asks soon after the job's end. Anyone can
+ask first, and all it costs the account is that part of the budget: the tokens
+are its own either way. `job refund` falls back to the plain call, and says why,
+where the mandate does not allow `venueReclaim` or did not pay the job.
+
+The policy believes no word of the escrow's here. It returns at most what it
+recorded for that job, and at most what arrived
+([`CONTRACTS.md`](CONTRACTS.md#agentpolicy), "A venue's refund").
 
 ## What is checked, and where
 
@@ -140,6 +166,7 @@ Someone with the agent's key and other software meets the first column alone.
 | a job is paid from the approval of the same operation, one approval for one job | when it is paid | the tool gives it, exactly the price |
 | the price is the one agreed | no: the allowance is its ceiling | when it is paid |
 | only the account's own jobs are paid | by the escrow | when it is paid or taken back |
+| a refund returns to the budget no more than was paid for the job, and no more than came back | when it is asked for through the policy | the tool asks that way where it can |
 | only an open job is paid, and before its end | by the escrow | when it is paid |
 
 The second column is wider at one point for a reason. In validation the decoder

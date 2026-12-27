@@ -7,6 +7,8 @@ import {MockToken, Counter} from "./AgentPermission.t.sol";
 import {AgentPolicy} from "../src/AgentPolicy.sol";
 import {JobEscrowDecoder, IJobEscrow} from "../src/venues/JobEscrowDecoder.sol";
 import {VenueCalls} from "../src/venues/VenueCalls.sol";
+import {IAgentPolicy} from "../src/policy/IAgentPolicy.sol";
+import {Paid} from "../src/policy/PolicyStorage.sol";
 import {ERC1967Proxy} from "openzeppelin-contracts/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 import {IEntryPoint} from "kernel/src/interfaces/IEntryPoint.sol";
 import {PackedUserOperation} from "kernel/src/interfaces/PackedUserOperation.sol";
@@ -482,6 +484,26 @@ contract JobEscrowDecoderTest is Test {
         for (uint256 i; i < length; i++) {
             (c.providers[i], c.evaluators[i]) = (address(uint160(0x1000 + i)), address(uint160(0x2000 + i)));
         }
+    }
+
+    /// What a refund is asked with: the token, the name `judge` gave the
+    /// payment, and the escrow's `claimRefund` of that job. Only for a `fund`
+    /// as `judge` passes it.
+    function testFuzz_decoder_theRefundOfAJob(uint256 jobId) public {
+        bytes memory fund = abi.encodeCall(IJobEscrow.fund, (jobId, ""));
+        (address paidIn, bytes32 name, bytes memory call) = jobs.refund(fund);
+        (,,,, bytes32 digest) = jobs.judge(acct, abi.encode(_config()), fund);
+        assertEq(paidIn, address(usd));
+        assertEq(name, digest);
+        assertEq(call, abi.encodeCall(IJobEscrow.claimRefund, (jobId)));
+        vm.expectRevert(JobEscrowDecoder.NotTheCall.selector);
+        jobs.refund(abi.encodeCall(IJobEscrow.fund, (jobId, "x")));
+        vm.expectRevert(JobEscrowDecoder.NotTheCall.selector);
+        jobs.refund(bytes.concat(fund, hex"00"));
+        vm.expectRevert(abi.encodeWithSelector(JobEscrowDecoder.FunctionRefused.selector, IJobEscrow.claimRefund.selector));
+        jobs.refund(call);
+        vm.expectRevert(JobEscrowDecoder.NotACall.selector);
+        jobs.refund(hex"c0ff");
     }
 
     /// A list past the bound allows nothing, whether or not `checkConfig` was asked.
@@ -985,8 +1007,17 @@ contract JobEscrowTradingTest is TradingTest {
     }
 
     /// The agent's batch with a nonce of its own.
-    function _signedAt(uint256 nonce, Execution[] memory legs) internal view returns (PackedUserOperation memory op) {
-        op = _batch(legs);
+    function _signedAt(uint256 nonce, Execution[] memory legs) internal view returns (PackedUserOperation memory) {
+        return _signedAs(TRD_ID, nonce, legs);
+    }
+
+    /// The same under another permission.
+    function _signedAs(PermissionId id, uint256 nonce, Execution[] memory legs)
+        internal
+        view
+        returns (PackedUserOperation memory op)
+    {
+        op = _batchAs(id, legs);
         op.nonce = nonce;
         op.signature = abi.encodePacked(
             bytes1(0), bytes8(uint64(6)), bytes6(_today()), bytes1(0xff), _sign(AGENT, entryPoint.getUserOpHash(op))
@@ -1016,6 +1047,232 @@ contract JobEscrowTradingTest is TradingTest {
         bytes memory create = _createCall(provider, block.timestamp + 3 days);
         _send(_batchAs(LATER_ID, _step(create, create)));
         assertEq(escrow.jobCounter(), jobId + 1);
+    }
+
+    // --- a refund returns to the budget (#674) ---
+
+    /// `_withJobs`, with `venueReclaim` on the agent's allow-list.
+    function _withRefunds() internal {
+        _withJobs();
+        (address[] memory targets, bytes4[] memory selectors) = _jobTargets();
+        address[] memory more = new address[](4);
+        bytes4[] memory calls = new bytes4[](4);
+        for (uint256 i; i < 3; i++) (more[i], calls[i]) = (targets[i], selectors[i]);
+        (more[3], calls[3]) = (address(policy), IAgentPolicy.venueReclaim.selector);
+        _install(
+            LATER_ID,
+            _paramsFor(more, calls, DAY, _venues(address(jobs), address(jobs).codehash, keccak256(_jobConfig(provider))))
+        );
+    }
+
+    function _reclaim(uint256 jobId) internal view returns (Execution memory) {
+        return Execution(
+            address(policy),
+            0,
+            abi.encodeCall(IAgentPolicy.venueReclaim, (_later(), address(jobs), _fundCall(jobId)))
+        );
+    }
+
+    function _later() internal pure returns (bytes32) {
+        return bytes32(PermissionId.unwrap(LATER_ID));
+    }
+
+    function _laterSpent() internal view returns (uint256) {
+        return policy.tokenLimit(acct, _later(), address(usd)).spent;
+    }
+
+    function _left(uint256 jobId) internal view returns (Paid memory) {
+        return policy.venuePaid(acct, _later(), address(escrow), address(usd), VenueCalls.digest(0, _fundCall(jobId)));
+    }
+
+    function _one(Execution memory leg) internal pure returns (Execution[] memory legs) {
+        legs = new Execution[](1);
+        legs[0] = leg;
+    }
+
+    /// A job that ends within the period, funded with `amount` approved.
+    function _paidShort(uint256 budget, uint256 amount) internal returns (uint256 jobId) {
+        bytes memory create = _createCall(provider, block.timestamp + 10 minutes);
+        _send(_batchAs(LATER_ID, _step(create, create)));
+        jobId = escrow.jobCounter();
+        vm.prank(provider);
+        escrow.setBudget(jobId, budget, "");
+        _send(_batchAs(LATER_ID, _funding(jobId, amount)));
+        assertEq(uint8(escrow.getJob(jobId).status), uint8(JobStatus.Funded));
+    }
+
+    /// The operation is included and its execution reverts: the count, the
+    /// record and the balance stay.
+    function _reclaimsInVain(uint256 jobId) internal {
+        (uint256 spent, uint256 sum, uint256 held) = (_laterSpent(), _left(jobId).sum, usd.balanceOf(acct));
+        uint256 nonce = _permissionNonce(LATER_ID);
+        _send(_batchAs(LATER_ID, _one(_reclaim(jobId))));
+        assertEq(_permissionNonce(LATER_ID), nonce + 1, "the operation was included");
+        assertEq(_laterSpent(), spent, "the charge stays");
+        assertEq(_left(jobId).sum, sum, "and the record");
+        assertEq(usd.balanceOf(acct), held, "nothing came back");
+    }
+
+    function test_job_anExpiredJobsRefundReturnsToTheBudget() public {
+        _withRefunds();
+        uint256 before = usd.balanceOf(acct);
+        uint256 jobId = _paidShort(100e6, 100e6);
+        assertEq(_laterSpent(), 100e6);
+        assertEq(_left(jobId).sum, 100e6);
+        // not while the provider may still deliver
+        _reclaimsInVain(jobId);
+        vm.warp(escrow.getJob(jobId).expiredAt);
+        vm.expectEmit(address(policy));
+        emit AgentPolicy.VenueReclaimed(
+            acct, _later(), address(jobs), VenueCalls.digest(0, _fundCall(jobId)), address(usd), 100e6
+        );
+        _send(_batchAs(LATER_ID, _one(_reclaim(jobId))));
+        assertEq(uint8(escrow.getJob(jobId).status), uint8(JobStatus.Expired));
+        assertEq(usd.balanceOf(acct), before);
+        assertEq(_laterSpent(), 0, "the budget is whole again");
+        assertEq(_left(jobId).sum, 0);
+        // and once
+        _reclaimsInVain(jobId);
+    }
+
+    /// The charge is the approval's, the refund what the escrow took.
+    function test_job_aRefundOfLessThanWasApproved() public {
+        _withRefunds();
+        uint256 jobId = _paidShort(30e6, 100e6);
+        assertEq(_laterSpent(), 100e6);
+        vm.warp(escrow.getJob(jobId).expiredAt);
+        _send(_batchAs(LATER_ID, _one(_reclaim(jobId))));
+        assertEq(_laterSpent(), 70e6);
+        assertEq(_left(jobId).sum, 70e6, "never paid, and never to come back");
+    }
+
+    /// In a later period the refund is tokens and no budget: that period paid
+    /// none of it.
+    function test_job_aRefundInALaterPeriodIsNoBudget() public {
+        _withRefunds();
+        uint256 jobId = _paidShort(100e6, 100e6);
+        vm.warp(block.timestamp + DAY);
+        _paidShort(40e6, 40e6);
+        assertEq(_laterSpent(), 40e6);
+        uint256 held = usd.balanceOf(acct);
+        _send(_batchAs(LATER_ID, _one(_reclaim(jobId))));
+        assertEq(usd.balanceOf(acct), held + 100e6);
+        assertEq(_laterSpent(), 40e6);
+        assertEq(_left(jobId).sum, 0);
+    }
+
+    /// What the escrow pays back in anybody else's transaction the policy does
+    /// not see: the evaluator's rejection, and a refund a stranger asked for.
+    function test_job_aRefundThePolicyDidNotAskForStaysCharged() public {
+        _withRefunds();
+        uint256 rejected = _paidShort(60e6, 60e6);
+        uint256 claimed = _paidShort(40e6, 40e6);
+        uint256 held = usd.balanceOf(acct);
+        vm.prank(evaluator);
+        escrow.reject(rejected, bytes32(0), "");
+        vm.warp(escrow.getJob(claimed).expiredAt);
+        vm.prank(stranger);
+        escrow.claimRefund(claimed);
+        assertEq(usd.balanceOf(acct), held + 100e6);
+        _reclaimsInVain(rejected);
+        _reclaimsInVain(claimed);
+        assertEq(_laterSpent(), 100e6);
+    }
+
+    /// A job funded under one mandate returns nothing to another's budget.
+    function test_job_aRefundIsOfTheMandateThatPaid() public {
+        _withRefunds();
+        bytes memory create = _createCall(provider, block.timestamp + 10 minutes);
+        _send(_batch(_step(create, create)));
+        uint256 jobId = escrow.jobCounter();
+        vm.prank(provider);
+        escrow.setBudget(jobId, 80e6, "");
+        _send(_batch(_funding(jobId, 80e6)));
+        assertEq(_usdSpent(), 80e6);
+        vm.warp(escrow.getJob(jobId).expiredAt);
+        _reclaimsInVain(jobId);
+        // the first mandate's agent may not ask: `venueReclaim` is not on its list
+        _expectRefused(_batch(_one(_reclaim(jobId))));
+        // the owner may, for the mandate that paid
+        vm.prank(acct);
+        policy.venueReclaim(TRD, address(jobs), _fundCall(jobId));
+        assertEq(_usdSpent(), 0);
+    }
+
+    /// A payment whose execution reverted was charged and left the account
+    /// nothing short. When the job is paid at last and refunded, what came
+    /// back returns, and the other charge stays.
+    function test_job_paidAtTheSecondAttempt() public {
+        _withRefunds();
+        bytes memory create = _createCall(provider, block.timestamp + 10 minutes);
+        _send(_batchAs(LATER_ID, _step(create, create)));
+        uint256 jobId = escrow.jobCounter();
+        vm.prank(provider);
+        escrow.setBudget(jobId, 90e6, "");
+        // too little approved: the escrow refuses
+        _send(_batchAs(LATER_ID, _funding(jobId, 50e6)));
+        assertEq(uint8(escrow.getJob(jobId).status), uint8(JobStatus.Open));
+        _send(_batchAs(LATER_ID, _funding(jobId, 90e6)));
+        assertEq(_left(jobId).sum, 140e6);
+        vm.warp(escrow.getJob(jobId).expiredAt);
+        _send(_batchAs(LATER_ID, _one(_reclaim(jobId))));
+        assertEq(_laterSpent(), 50e6);
+        assertEq(_left(jobId).sum, 50e6);
+        _reclaimsInVain(jobId);
+    }
+
+    /// A bundle validates every operation before it runs the first, so a
+    /// refund's budget is not there for a payment of the same bundle, and a
+    /// payment validated first is not undone by the refund after it.
+    function test_job_aRefundAndAPaymentInOneBundle() public {
+        _withRefunds();
+        uint256 jobId = _paidShort(USD_MAX, USD_MAX);
+        uint256 left = USD_BUDGET - USD_MAX;
+        while (left > 0) {
+            uint256 amount = left < USD_MAX ? left : USD_MAX;
+            _paidShort(amount, amount);
+            left -= amount;
+        }
+        assertEq(_laterSpent(), USD_BUDGET, "used up");
+        bytes memory create = _createCall(provider, block.timestamp + 1 hours);
+        _send(_batchAs(LATER_ID, _step(create, create)));
+        uint256 next = escrow.jobCounter();
+        vm.prank(provider);
+        escrow.setBudget(next, 10e6, "");
+        vm.warp(escrow.getJob(jobId).expiredAt);
+        uint256 nonce = _permissionNonce(LATER_ID);
+        PackedUserOperation[] memory ops = new PackedUserOperation[](2);
+        ops[0] = _signedAs(LATER_ID, nonce, _one(_reclaim(jobId)));
+        ops[1] = _signedAs(LATER_ID, nonce + 1, _funding(next, 10e6));
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                IEntryPoint.FailedOpWithRevert.selector,
+                1,
+                "AA23 reverted",
+                abi.encodeWithSelector(ValidationManager.PolicyFailed.selector, uint256(0))
+            )
+        );
+        entryPoint.handleOps(ops, payable(makeAddr("bundler")));
+        // the refund alone, and then the payment
+        _send(ops[0]);
+        assertEq(_laterSpent(), USD_BUDGET - USD_MAX);
+        _send(ops[1]);
+        assertEq(_laterSpent(), USD_BUDGET - USD_MAX + 10e6);
+        // a payment and the refund of another job, in this order in one bundle
+        uint256 last = _paidShort(20e6, 20e6);
+        vm.warp(escrow.getJob(last).expiredAt);
+        uint256 spent = _laterSpent();
+        create = _createCall(provider, block.timestamp + 1 hours);
+        _send(_batchAs(LATER_ID, _step(create, create)));
+        next = escrow.jobCounter();
+        vm.prank(provider);
+        escrow.setBudget(next, 5e6, "");
+        nonce = _permissionNonce(LATER_ID);
+        ops[0] = _signedAs(LATER_ID, nonce, _funding(next, 5e6));
+        ops[1] = _signedAs(LATER_ID, nonce + 1, _one(_reclaim(last)));
+        entryPoint.handleOps(ops, payable(makeAddr("bundler")));
+        assertEq(uint8(escrow.getJob(next).status), uint8(JobStatus.Funded));
+        assertEq(_laterSpent(), spent + 5e6 - 20e6);
     }
 
     // --- whose job it is ---

@@ -85,8 +85,8 @@ contract PolicyPartsTest is PolicyFuzzBase {
     }
 
     /// What the fallback's table routes: two to `PolicyInstall`, then the
-    /// twenty-two views to `PolicyViews`, then one to `PolicyRecords`.
-    function _routed() internal pure returns (bytes4[25] memory) {
+    /// twenty-three views to `PolicyViews`, then two to `PolicyRecords`.
+    function _routed() internal pure returns (bytes4[27] memory) {
         return [
             IAgentPolicy.setGuardian.selector,
             IAgentPolicy.pause.selector,
@@ -108,17 +108,19 @@ contract PolicyPartsTest is PolicyFuzzBase {
             IAgentPolicy.tokenLimit.selector,
             IAgentPolicy.payeeAllowed.selector,
             IAgentPolicy.x402Pending.selector,
+            IAgentPolicy.venuePaid.selector,
             IAgentPolicy.guardian.selector,
             IAgentPolicy.nativeFace.selector,
             IAgentPolicy.paused.selector,
             IAgentPolicy.pauseFlags.selector,
-            IAgentPolicy.x402Reclaim.selector
+            IAgentPolicy.x402Reclaim.selector,
+            IAgentPolicy.venueReclaim.selector
         ];
     }
 
     function _known(bytes4 s) internal pure returns (bool) {
         bytes4[18] memory own = _own();
-        bytes4[25] memory routed = _routed();
+        bytes4[27] memory routed = _routed();
         for (uint256 i; i < own.length; i++) {
             if (own[i] == s) return true;
         }
@@ -132,16 +134,17 @@ contract PolicyPartsTest is PolicyFuzzBase {
     /// policy's own, those it routes, and nothing else. The routed ones are
     /// the parts' own selectors, so the table and the parts cannot part.
     function test_parts_theInterfaceIsThePolicyAndItsTable() public pure {
-        bytes4[25] memory routed = _routed();
+        bytes4[27] memory routed = _routed();
         assertEq(routed[0], PolicyInstall.setGuardian.selector);
         assertEq(routed[1], PolicyInstall.pause.selector);
         assertEq(routed[2], PolicyViews.usedIds.selector);
         assertEq(routed[6], PolicyViews.paymaster.selector);
-        assertEq(routed[23], PolicyViews.pauseFlags.selector);
-        assertEq(routed[24], PolicyRecords.x402Reclaim.selector);
+        assertEq(routed[24], PolicyViews.pauseFlags.selector);
+        assertEq(routed[25], PolicyRecords.x402Reclaim.selector);
+        assertEq(routed[26], PolicyRecords.venueReclaim.selector);
         // nothing twice
-        for (uint256 i; i < 25; i++) {
-            for (uint256 j = i + 1; j < 25; j++) {
+        for (uint256 i; i < 27; i++) {
+            for (uint256 j = i + 1; j < 27; j++) {
                 assertTrue(routed[i] != routed[j]);
             }
             bytes4[18] memory own = _own();
@@ -152,7 +155,7 @@ contract PolicyPartsTest is PolicyFuzzBase {
         // the install's own entry point is the policy's, never routed, and so are
         // the records' two registrations, which validation alone runs
         assertEq(PolicyInstall.onInstall.selector, AgentPolicy.onInstall.selector);
-        for (uint256 i; i < 25; i++) {
+        for (uint256 i; i < 27; i++) {
             assertTrue(
                 routed[i] != PolicyRecords.registerX402.selector && routed[i] != PolicyRecords.registerOrder.selector
             );
@@ -248,8 +251,8 @@ contract PolicyPartsTest is PolicyFuzzBase {
     function testFuzz_parts_theFallbackReachesItsPartsOnly(uint8 pick, bytes4 any, bytes calldata rest, address caller)
         public
     {
-        bytes4[25] memory routed = _routed();
-        bytes4 s = pick % 2 == 0 ? routed[pick % 25] : any;
+        bytes4[27] memory routed = _routed();
+        bytes4 s = pick % 2 == 0 ? routed[pick % 27] : any;
         bytes4[18] memory own = _own();
         for (uint256 i; i < own.length; i++) {
             vm.assume(s != own[i]);
@@ -311,6 +314,9 @@ contract PolicyPartsTest is PolicyFuzzBase {
             for (uint256 i; i < accesses.length; i++) {
                 assertTrue(accesses[i].account != views, "validation reached the views");
                 assertTrue(accesses[i].account != install, "validation reached the install code");
+                if (accesses[i].accessor == address(policy)) {
+                    assertTrue(accesses[i].kind != VmSafe.AccountAccessKind.Call, "validation called by CALL");
+                }
                 if (accesses[i].account == records && accesses[i].kind != VmSafe.AccountAccessKind.Resume) {
                     assertTrue(registers, "validation reached the records part without a registration");
                     // a DELEGATECALL keeps the caller: the account, as Kernel calls the policy
@@ -495,8 +501,8 @@ contract PolicyPartsTest is PolicyFuzzBase {
                 );
             } else {
                 // a view or a routed function as a leg: never on the allow-list
-                bytes4[25] memory routed = _routed();
-                legs[i] = Leg(address(policy), 0, abi.encodePacked(routed[_below(25)], _next()));
+                bytes4[27] memory routed = _routed();
+                legs[i] = Leg(address(policy), 0, abi.encodePacked(routed[_below(27)], _next()));
             }
         }
     }
@@ -604,7 +610,10 @@ contract PolicyPartsTest is PolicyFuzzBase {
     /// SELFDESTRUCT anywhere in `PolicyViews`' code. And no part can lose its
     /// code (no SELFDESTRUCT), so a part's code hash cannot change between a
     /// bundler's simulation and inclusion (ERC-7562, COD-010);
-    /// `PolicyInstall` and `PolicyRecords` call code by STATICCALL alone.
+    /// `PolicyInstall` calls code by STATICCALL alone, and so does
+    /// `PolicyRecords` but for one CALL: a venue's refund (#674), which no
+    /// validation reaches (`testFuzz_parts_validationReachesTheRecordsOnly`,
+    /// `test_reclaim_theRefundIsThePolicysOnlyCall`).
     function test_parts_theViewsWriteNothingAndNeitherPartCanGo() public view {
         bytes memory viewsCode = views.code;
         bytes memory installCode = install.code;
@@ -621,11 +630,13 @@ contract PolicyPartsTest is PolicyFuzzBase {
         assertTrue(_has(installCode, 0x55), "the walk over the code sees the install's writes");
         assertTrue(_has(installCode, 0xfa), "the walk over the code sees the install's static calls");
         // the records part, which validation runs: it calls a decoder and a token by
-        // STATICCALL alone, creates nothing and cannot go
+        // STATICCALL, a venue for its refund by the one CALL, creates nothing and cannot go
         bytes memory recordsCode = records.code;
         for (uint256 i; i < notInstall.length; i++) {
-            assertFalse(
-                _has(recordsCode, notInstall[i]), "PolicyRecords calls other than by STATICCALL, creates or can go"
+            assertEq(
+                _count(recordsCode, notInstall[i]),
+                notInstall[i] == 0xf1 ? 1 : 0,
+                "PolicyRecords calls other than by STATICCALL and for a refund, creates or can go"
             );
         }
         assertTrue(_has(recordsCode, 0xfa), "the walk over the code sees the records' static calls");
@@ -634,11 +645,15 @@ contract PolicyPartsTest is PolicyFuzzBase {
 
     /// Whether `code` holds `op` as an instruction, PUSH data skipped.
     function _has(bytes memory code, uint8 op) internal pure returns (bool) {
+        return _count(code, op) != 0;
+    }
+
+    /// How many times `code` holds `op` as an instruction.
+    function _count(bytes memory code, uint8 op) internal pure returns (uint256 n) {
         for (uint256 i; i < code.length; i++) {
             uint8 c = uint8(code[i]);
-            if (c == op) return true;
+            if (c == op) n++;
             if (c >= 0x60 && c <= 0x7f) i += c - 0x5f;
         }
-        return false;
     }
 }

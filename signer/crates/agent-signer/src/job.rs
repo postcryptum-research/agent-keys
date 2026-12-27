@@ -14,14 +14,18 @@
 //! asks for another, and opens an allowance of exactly that price for the
 //! length of the operation: a price raised in between reverts, and the
 //! allowance is what the mandate charges.
+//!
+//! A refund is the policy's to ask for (`venueReclaim`, #674): it calls the
+//! escrow itself and returns to the budget what the account received. One the
+//! account or anybody else asks for brings back the tokens alone.
 
-use alloy::primitives::{Address, Bytes, U256};
+use alloy::primitives::{Address, Bytes, B256, U256};
 use alloy::providers::Provider;
 use alloy::sol_types::{SolCall, SolEvent};
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 
-use crate::abi::{IErc20Allowance, IJobEscrow, IJobEscrowDecoder, IVenueDecoder};
+use crate::abi::{IAgentPolicyRefunds, IErc20Allowance, IJobEscrow, IJobEscrowDecoder, IVenueDecoder};
 use crate::agent::{Payees, VenueEntry, VenueKind};
 use crate::chain::{allowance_legs, Included, Session, VenueOnChain};
 use crate::kernel;
@@ -37,6 +41,11 @@ const FUNDED: u8 = 1;
 const SUBMITTED: u8 = 2;
 /// `approve(address,uint256)`: what the mandate must let the agent call on the escrow's token.
 const APPROVE: [u8; 4] = [0x09, 0x5e, 0xa7, 0xb3];
+/// What it must let the agent call on the policy for a refund to return to the budget.
+const VENUE_RECLAIM: [u8; 4] = IAgentPolicyRefunds::venueReclaimCall::SELECTOR;
+
+/// Why a refund returns no budget though the mandate paid the job.
+const NO_RECLAIM: &str = "the mandate does not let the agent ask for a refund through the policy (`venueReclaim`, 0x9278fcc9, in `policy.allow`)";
 
 /// What `job open` is asked for.
 pub struct Opening {
@@ -112,8 +121,19 @@ impl Session {
         Ok(vec![(policy, U256::ZERO, kernel::order_register_calldata(v.decoder, &config, &data)), (on.place, U256::ZERO, data)])
     }
 
+    /// Whether `policy.allow` has this function of this contract.
+    fn allows(&self, target: Address, function: [u8; 4]) -> bool {
+        let named = |selector: &str| hex::decode(selector.trim_start_matches("0x")).is_ok_and(|s| s == function);
+        self.cfg.policy.allow.iter().any(|a| a.target == target && named(&a.selector))
+    }
+
     /// What the escrow said of a step, from the step's own transaction.
     async fn escrow_said<E: SolEvent>(&self, on: &VenueOnChain, inc: &Included, ours: impl Fn(&E) -> bool) -> Result<Option<E>> {
+        self.said_at(on.place, inc, ours).await
+    }
+
+    /// The first event of its kind that `place` emitted in an operation's transaction and that is `ours`.
+    async fn said_at<E: SolEvent>(&self, place: Address, inc: &Included, ours: impl Fn(&E) -> bool) -> Result<Option<E>> {
         let receipt = self
             .provider
             .get_transaction_receipt(inc.tx)
@@ -123,7 +143,7 @@ impl Session {
             .inner
             .logs()
             .iter()
-            .filter(|log| log.address() == on.place)
+            .filter(|log| log.address() == place)
             .filter_map(|log| E::decode_log(&log.inner).ok())
             .map(|log| log.data)
             .find(|said| ours(said)))
@@ -196,8 +216,7 @@ impl Session {
         if matches!(entry.payees, Some(Payees::Only(_))) {
             bail!("jobs at this escrow are paid in {token}, which this mandate pays to a list alone (`payees`), and a venue takes no such token: the owner gives jobs a permission of their own, with \"payees\": \"none\"");
         }
-        let approve = |selector: &str| hex::decode(selector.trim_start_matches("0x")).is_ok_and(|s| s == APPROVE);
-        if !self.cfg.policy.allow.iter().any(|a| a.target == token && approve(&a.selector)) {
+        if !self.allows(token, APPROVE) {
             bail!("a job is funded through an allowance the agent gives for one operation, and `policy.allow` has no entry {{\"target\": \"{token}\", \"selector\": \"0x{}\"}}: the owner adds it and rotates", hex::encode(APPROVE));
         }
         Ok(token)
@@ -243,6 +262,9 @@ impl Session {
             bail!("the job {id} ended at {}, and the chain's time is {now}: nothing was sent", job.expiredAt);
         }
         let token = self.job_token(v).await?;
+        if !self.allows(self.installed_policy().await?, VENUE_RECLAIM) {
+            eprintln!("note: {NO_RECLAIM}, so a refund of this job will bring back the tokens and not the budget");
+        }
         let balance =
             IErc20Allowance::new(token, self.provider.clone()).balanceOf(self.account).call().await.context("reading the account's balance")?;
         if balance < amount {
@@ -275,8 +297,10 @@ impl Session {
     }
 
     /// Take back the price of a funded job of this account that has ended
-    /// without the evaluator's word. The tokens return, the budget does not:
-    /// what was charged is the allowance.
+    /// without the evaluator's word. Where this mandate paid it and may ask
+    /// through the policy, the policy makes the call and what came back
+    /// returns to the budget. Otherwise the account asks the escrow itself,
+    /// and the tokens return alone.
     pub async fn job_refund(&self, venue: Option<Address>, id: U256, sponsored: bool) -> Result<Value> {
         let (v, on) = self.job_venue(venue)?;
         let job = self.own_job(on, id).await?;
@@ -287,16 +311,49 @@ impl Session {
         if U256::from(now) < job.expiredAt {
             bail!("the job {id} ends at {}, and the chain's time is {now}: until then only its evaluator can send the money back. Nothing was sent", job.expiredAt);
         }
-        let legs = self.job_legs(v, on, IJobEscrow::claimRefundCall { jobId: id }.abi_encode().into()).await?;
+        // what this mandate was charged for the job: nothing where another one, or the owner, paid it
+        let policy = self.installed_policy().await?;
+        let permission = B256::right_padding_from(self.cfg.permission_id()?.as_slice());
+        let order: Bytes = IJobEscrow::fundCall { jobId: id, optParams: Bytes::new() }.abi_encode().into();
+        let asked = IJobEscrowDecoder::new(v.decoder, self.provider.clone())
+            .refund(order.clone())
+            .call()
+            .await
+            .with_context(|| format!("asking the venue decoder {} how a job is refunded", v.decoder))?;
+        let charged = IAgentPolicyRefunds::new(policy, self.provider.clone())
+            .venuePaid(self.account, permission, on.place, asked.token, asked.name)
+            .call()
+            .await
+            .context("reading what the mandate paid for the job")?
+            .sum;
+        let kept = if charged == 0 {
+            Some("this mandate paid nothing for the job")
+        } else if !self.allows(policy, VENUE_RECLAIM) {
+            Some(NO_RECLAIM)
+        } else {
+            None
+        };
+        let legs = if kept.is_none() {
+            vec![(policy, U256::ZERO, IAgentPolicyRefunds::venueReclaimCall { id: permission, decoder: v.decoder, order }.abi_encode().into())]
+        } else {
+            self.job_legs(v, on, asked.call).await?
+        };
         let inc = self.send_batch(legs, false, sponsored, None).await.map_err(|e| not_made(e, "nothing was taken back, and no token was charged"))?;
         // no event where the job was funded with nothing
         let returned = self.escrow_said::<IJobEscrow::Refunded>(on, &inc, |said| said.jobId == id).await?.map(|said| said.amount).unwrap_or_default();
+        let uncharged = self
+            .said_at::<IAgentPolicyRefunds::VenueReclaimed>(policy, &inc, |said| said.account == self.account && said.name == asked.name)
+            .await?
+            .map(|said| said.value)
+            .unwrap_or_default();
         Ok(json!({
             "job": id.to_string(),
             "tx": inc.tx.to_string(),
             "block": inc.block,
             "escrow": on.place.to_string(),
             "returned": returned.to_string(),
+            "uncharged": uncharged.to_string(),
+            "why": kept,
         }))
     }
 

@@ -40,13 +40,13 @@ env:
   KONTROL_IMAGE: runtimeverificationinc/kontrol:ubuntu-jammy-1.0.255@sha256:858f004144d61b005997f56bb8b7cd15673850286c96e0e5ec0502d9c9a9e204
   # Four proofs of the native face install the mandate again in their body,
   # and Kontrol does not finish such a proof (docs/FUZZING.md). They, and the
-  # two breaks whose proof is one of them, are held by Halmos alone
-  # (.github/workflows/halmos.yml). So is a third break here,
+  # three breaks whose proof is one of them, are held by Halmos alone
+  # (.github/workflows/halmos.yml). So is a fourth break here,
   # earlier-period-refunded: Kontrol fails its proof with it, in 2 h 29 min
   # 38 s on a workstation (docs/FUZZING.md), which a hosted runner's six
   # hours would not hold. Each is a regular expression of names.
   FACE_HALMOS_ONLY_PROOFS: check_reclaim_carriedTotals|check_reclaim_earlierInstallation|check_scale_eighteenDecimals|check_scale_noDecimals
-  FACE_HALMOS_ONLY_BREAKS: face-refund-short|native-total-not-refunded|earlier-period-refunded
+  FACE_HALMOS_ONLY_BREAKS: face-refund-short|face-total-refund-short|native-total-not-refunded|earlier-period-refunded
   # The proofs of a Safe transaction's execution
   # (contracts/test/SafeFaithfulProof.t.sol, issue #663) are Halmos's alone,
   # and so are their breaks. Kontrol was tried on them by hand: it passes the

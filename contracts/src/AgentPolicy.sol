@@ -128,7 +128,8 @@ import {VenueCalls} from "./venues/VenueCalls.sol";
 /// other hash (permits, Permit2, unregistered orders, other authorizations)
 /// is still refused. The token itself enforces one use per nonce;
 /// `x402Reclaim` returns the budget of an authorization that expired
-/// unused, while an order's charge is never returned (`orderRegister`). See
+/// unused, and `venueReclaim` that of a payment its venue gives back, while
+/// an order's charge is never returned (`orderRegister`). See
 /// docs/ERC1271.md. Kernel calls this module from the account, so
 /// `msg.sender` is the account in every call it makes. The contract has no
 /// owner and no admin function: one deployment serves every account, and
@@ -310,6 +311,15 @@ contract AgentPolicy is IPolicy, PolicyLedger {
     /// @dev `x402Reclaim`: the token reports the authorization's nonce used, or
     /// cancelled; the charge stays.
     error X402Settled();
+    /// @dev `venueReclaim`: the decoder is none of the mandate's venues, its
+    /// code is not the code the owner pinned, it is paused, or another refund
+    /// of the account's is being measured.
+    error VenueUnavailable();
+    /// @dev `venueReclaim`: nothing charged for this under the permission's
+    /// current installation is left to come back.
+    error NothingPaid();
+    /// @dev `venueReclaim`: the account's balance did not grow in the venue's refund call.
+    error NothingCameBack();
 
     /// @dev Emitted in the validation of an operation, where it registers the
     /// authorization and charges it (`PolicyRecords.registerX402`): a record
@@ -341,8 +351,20 @@ contract AgentPolicy is IPolicy, PolicyLedger {
     /// @param value The amount the registration charged. It returns to the
     /// token's budget only if that budget still counts the period it was
     /// charged in, and to the token's total, where it has one, always
-    /// (`PolicyRecords`, `_refund`).
+    /// (`PolicyRecords`, `_giveBack`).
     event X402Reclaimed(address indexed account, bytes32 indexed id, bytes32 digest, uint256 value);
+    /// @dev Emitted when a venue gave the account a payment back (`venueReclaim`).
+    /// @param account The account.
+    /// @param id The permission id it was paid under.
+    /// @param decoder The venue's decoder.
+    /// @param name What the payment was recorded under: for a call, its hash.
+    /// @param token The token.
+    /// @param value What of the charge returned: to the token's total, where
+    /// it has one, all of it; to its budget the part charged in the period
+    /// the budget still counts (`PolicyRecords`, `_giveBack`).
+    event VenueReclaimed(
+        address indexed account, bytes32 indexed id, address indexed decoder, bytes32 name, address token, uint256 value
+    );
     /// @dev Emitted in the validation of an operation, where it registers the
     /// order, or the call a decoder judged, and charges it
     /// (`PolicyRecords.registerOrder`): a record for wallets, which stands also
@@ -483,7 +505,7 @@ contract AgentPolicy is IPolicy, PolicyLedger {
     /// @dev The policy's functions that validation never runs, each in the
     /// fixed part that holds it, by DELEGATECALL on this storage, the caller
     /// still the caller: `setGuardian` and `pause` in `PolicyInstall`,
-    /// `x402Reclaim` in `PolicyRecords`, the views in `PolicyViews`. The
+    /// `x402Reclaim` and `venueReclaim` in `PolicyRecords`, the views in `PolicyViews`. The
     /// table is code: no storage names a part, no one can change it, and only
     /// the three immutables are ever called. A selector not in it reverts, as
     /// before the division, and so does a call with value. No entry point of
@@ -494,7 +516,7 @@ contract AgentPolicy is IPolicy, PolicyLedger {
         bytes4 s = msg.sig;
         address part = VIEWS;
         if (s == PolicyInstall.setGuardian.selector || s == PolicyInstall.pause.selector) part = INSTALL;
-        else if (s == PolicyRecords.x402Reclaim.selector) part = RECORDS;
+        else if (s == PolicyRecords.x402Reclaim.selector || s == PolicyRecords.venueReclaim.selector) part = RECORDS;
         else if (!_isView(s)) revert();
         assembly ("memory-safe") {
             let p := mload(0x40)
@@ -508,9 +530,9 @@ contract AgentPolicy is IPolicy, PolicyLedger {
 
     /// @dev Whether a selector is one of the views `PolicyViews` holds.
     /// @param s The selector.
-    /// @return yes True for the twenty-two views.
+    /// @return yes True for the twenty-three views.
     function _isView(bytes4 s) internal pure returns (bool yes) {
-        bytes4[22] memory views = [
+        bytes4[23] memory views = [
             PolicyViews.usedIds.selector,
             PolicyViews.configs.selector,
             PolicyViews.period.selector,
@@ -529,12 +551,13 @@ contract AgentPolicy is IPolicy, PolicyLedger {
             PolicyViews.tokenLimit.selector,
             PolicyViews.payeeAllowed.selector,
             PolicyViews.x402Pending.selector,
+            PolicyViews.venuePaid.selector,
             PolicyViews.guardian.selector,
             PolicyViews.nativeFace.selector,
             PolicyViews.paused.selector,
             PolicyViews.pauseFlags.selector
         ];
-        for (uint256 i; i < 22; i++) {
+        for (uint256 i; i < 23; i++) {
             if (views[i] == s) return true;
         }
     }

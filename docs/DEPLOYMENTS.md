@@ -242,6 +242,10 @@ with the next redeploy):
   same operation's approval (#674). The instances refuse such a call: the
   answer is an amount over every cap to them. Only `JobEscrowDecoder` gives
   it, which is deployed nowhere yet.
+- `AgentPolicy` and its three parts have `venueReclaim`, which asks a venue for
+  a refund and returns its charge to the budget, and the view `venuePaid`
+  (#674). An instance refuses a mandate that lists `venueReclaim`
+  (`ForbiddenTarget`).
 
 **The instances lacked nothing the source had at this record** [V
 `scripts/source-record.sh e43ff74dccabb8be9e9c46a72bed673f30c915d6` on 2026-12-24, on the master this

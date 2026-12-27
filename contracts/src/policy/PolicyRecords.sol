@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.38;
 
-import {Config, NativeFacePin, Pending, TokenLimit, TokenWindow, VenuePin} from "./PolicyStorage.sol";
+import {Config, NativeFacePin, Paid, Pending, TokenLimit, TokenWindow, VenuePin} from "./PolicyStorage.sol";
 import {PolicyLedger} from "./PolicyLedger.sol";
 import {PolicyRules, TRANSFER_WITH_AUTHORIZATION} from "./PolicyRules.sol";
 import {IVenueDecoder} from "../venues/IVenueDecoder.sol";
+import {IVenueRefund} from "../venues/IVenueRefund.sol";
 import {VenueCalls} from "../venues/VenueCalls.sol";
 
 /// The one view of an EIP-3009 token (USDC) the policy reads: whether an
@@ -18,20 +19,29 @@ interface IERC3009State {
     function authorizationState(address authorizer, bytes32 nonce) external view returns (bool);
 }
 
+/// What the policy reads of a token whose refund it measures.
+interface IERC20Balance {
+    /// @dev Gets an account's balance.
+    /// @param account The account.
+    /// @return The balance, in the token's smallest units.
+    function balanceOf(address account) external view returns (uint256);
+}
+
 /// @title PolicyRecords - x402 authorizations and a venue's orders, as fixed code of AgentPolicy
 /// @notice The registration of what the account will vouch for (issue #251,
 /// the third step of the division): an x402 authorization (`registerX402`)
 /// and a venue's order or call (`registerOrder`), each judged like a
 /// transfer of its token and charged to the token's cap per operation,
-/// budget and total; and the reclaim of an authorization that expired
-/// unused (`x402Reclaim`). `AgentPolicy`'s validation runs the two
+/// budget and total; the reclaim of an authorization that expired unused
+/// (`x402Reclaim`); and that of a payment its venue gives back
+/// (`venueReclaim`). `AgentPolicy`'s validation runs the two
 /// registrations by DELEGATECALL, on the policy's storage and transient
 /// storage with the account as the caller, for a leg that calls the
 /// policy's `x402Authorize` or `orderRegister`; its fallback runs
-/// `x402Reclaim` the same way, in the execution phase. Validation reaches
+/// the two reclaims the same way, in the execution phase. Validation reaches
 /// nothing else here: the registrations touch only the account's slots,
 /// read no clock and call code by STATICCALL alone (ERC-7562). Called on
-/// this contract directly, any of the three writes this contract's own
+/// this contract directly, any of the four writes this contract's own
 /// storage, which no policy reads.
 contract PolicyRecords is PolicyLedger {
     /// @dev The version of this contract's code (semantic versioning), raised with
@@ -71,7 +81,30 @@ contract PolicyRecords is PolicyLedger {
     /// @dev As `AgentPolicy.X402Settled`: the token reports the
     /// authorization's nonce used, or cancelled; the charge stays.
     error X402Settled();
+    /// @dev As `AgentPolicy.VenueUnavailable`: the decoder is none of the
+    /// mandate's venues, its code is not the code the owner pinned, it is
+    /// paused, or another refund of the account's is being measured.
+    error VenueUnavailable();
+    /// @dev As `AgentPolicy.NothingPaid`: nothing charged for this under the
+    /// permission's current installation is left to come back.
+    error NothingPaid();
+    /// @dev As `AgentPolicy.NothingCameBack`: the account's balance did not
+    /// grow in the venue's refund call.
+    error NothingCameBack();
 
+    /// @dev As `AgentPolicy.VenueReclaimed`: a venue gave a payment back.
+    /// Emitted at the policy's address.
+    /// @param account The account.
+    /// @param id The permission id it was paid under.
+    /// @param decoder The venue's decoder.
+    /// @param name What the payment was recorded under: for a call, its hash.
+    /// @param token The token.
+    /// @param value What of the charge returned: to the token's total, where
+    /// it has one, all of it; to its budget the part charged in the period
+    /// the budget still counts (`_giveBack`).
+    event VenueReclaimed(
+        address indexed account, bytes32 indexed id, address indexed decoder, bytes32 name, address token, uint256 value
+    );
     /// @dev As `AgentPolicy.X402Reclaimed`: the account reclaimed an
     /// authorization that expired unused. Emitted at the policy's address.
     /// @param account The account.
@@ -178,6 +211,10 @@ contract PolicyRecords is PolicyLedger {
         // No `validTo`: the decoder judged a call the account makes now, in
         // the leg after this one, not an order a venue fills later
         bool call = j.validTo == 0;
+        // The call's hash, bound to the decoder's own venue: a decoder speaks
+        // for that contract only. Install took the venue from the same pinned
+        // code and refused the account and the policy there
+        if (call) j.digest = VenueCalls.bound(IVenueDecoder(decoder).venue(), j.digest);
         // A call that names no amount and takes what the account just approved
         // (#674). The mark is the decoder's own; the amount could be a word of
         // the agent's, and without the mark is judged as one
@@ -198,9 +235,7 @@ contract PolicyRecords is PolicyLedger {
             // no call: an allowance the operation did not give is counted by
             // nobody. One approval admits one call
             if (asApproved) {
-                uint256 approval = _approved(j.token, IVenueDecoder(decoder).spender());
-                if (_tload(approval) == 0) return false;
-                _tstore(approval, 0);
+                if (!_paidByApproval(m, j, IVenueDecoder(decoder).spender())) return false;
                 j.notBefore = 0; // the mark is no time
             }
         } else {
@@ -224,11 +259,9 @@ contract PolicyRecords is PolicyLedger {
         // The operation is valid from the latest "not before", a call's as an order's
         if (j.notBefore > _perOperation(NOT_BEFORE)) _setPerOperation(NOT_BEFORE, j.notBefore);
         if (call) {
-            // The call's hash, bound to the decoder's own venue: a decoder speaks
-            // for that contract only. Install took the venue from the same pinned
-            // code and refused the account and the policy there. Kept for the leg
-            // after this one and for this operation only, and vouched for to nobody
-            _tstore(_thisOperation(EXPECTED_CALL), uint256(VenueCalls.bound(IVenueDecoder(decoder).venue(), j.digest)));
+            // Kept for the leg after this one and for this operation only, and
+            // vouched for to nobody
+            _tstore(_thisOperation(EXPECTED_CALL), uint256(j.digest));
             return true;
         }
         // And, for an order, up to the earliest `validTo`
@@ -281,44 +314,140 @@ contract PolicyRecords is PolicyLedger {
         if (IERC3009State(token).authorizationState(msg.sender, nonce)) revert X402Settled();
         // Record it, then give the charge back and delete the registration
         emit X402Reclaimed(msg.sender, id, digest, p.value);
-        _refund(c, m, digest, token, t, p.value);
+        _refund(c, m, digest, token, p.value);
     }
 
-    /// @dev Gives a registered charge back to the token's budget, if the
-    /// budget still counts the period it was charged in. A charge of an
-    /// earlier period is gone with that period. Without periods both markers
-    /// are 0, so the charge always returns. To the token's total, where it
-    /// has one, the charge always returns: the total spans the periods, and
-    /// the registration charged it under the same installation (#470).
-    ///
-    /// A registration in the mandate's native face charged the native
-    /// budget and its total as well, scaled to native units (`AgentPolicy`'s
-    /// `_faceMoved`), and gets both back by the same two rules: the native
-    /// count only while it is in the period the registration was charged in,
-    /// the native total always. Otherwise an agent that registered and
-    /// reclaimed, paying nothing, would use the native budget up. The
-    /// registration's period is the operation's `PERIOD_NOW`, which is what
-    /// `Config.periodSeen` holds of the native count's period, so the two
-    /// compare as they are; both are 0 without periods. The gas of the
-    /// registering operation was spent and does not return.
-    ///
-    /// Deletes the registration either way, so it is given back once.
+    /// @notice Ask a venue for a refund of what the agent paid there, and
+    /// return to the budget what the account received. Only the account can,
+    /// for its own records.
+    /// @dev Run by `AgentPolicy`'s fallback by DELEGATECALL, in the execution
+    /// phase, as `x402Reclaim` is. The policy makes the venue's refund call
+    /// itself, between two readings of the account's balance, so nothing of
+    /// the agent's comes in between, and what returns is what the balance
+    /// grew by, at most what is recorded as paid. Neither the venue's word nor
+    /// its code is relied on: every unit that returns to the budget is one the
+    /// account received in this call. What the venue pays back in any other
+    /// transaction is measured by nobody, and its charge stays.
+    /// The policy calls as itself, and holds no token and no right anywhere.
+    /// @param id The permission id it was paid under.
+    /// @param decoder The venue's decoder, which must be an `IVenueRefund`.
+    /// @param order What was registered to pay it, as registered.
+    function venueReclaim(bytes32 id, address decoder, bytes calldata order) external {
+        Config storage c = _store().configs[id][msg.sender];
+        bytes32 m = PolicyRules.mandate(id, c.epoch);
+        // A venue of the current installation, its code still as pinned, not
+        // paused. And one refund at a time: of two, one inside the other's
+        // call, both would count the inner one's tokens
+        bytes32 code = PolicyRules.venue(msg.sender, m, decoder).codeHash;
+        if (
+            code == bytes32(0) || decoder.codehash != code
+                || _store().modulePaused[keccak256(abi.encode(m, decoder))][msg.sender] != 0
+                || _perOperation(RECLAIMING) != 0
+        ) revert VenueUnavailable();
+        // The refund's call, and the record of what was paid
+        (address token, bytes32 name, bytes memory call) = IVenueRefund(decoder).refund(order);
+        address venue = IVenueDecoder(decoder).venue();
+        Paid storage p = PolicyRules.paid(msg.sender, m, VenueCalls.bound(venue, name), token);
+        uint256 sum = p.sum;
+        if (sum == 0) revert NothingPaid();
+        // What the account received, at most what is recorded
+        uint256 value = _received(token, venue, call);
+        if (value == 0) revert NothingCameBack();
+        if (value > sum) value = sum;
+        emit VenueReclaimed(msg.sender, id, decoder, name, token, value);
+        // Of it the last period's part first. The rest stays recorded
+        uint256 part = value < p.part ? value : p.part;
+        (p.sum, p.part) = (uint128(sum - value), uint128(p.part - part));
+        _giveBack(c, m, token, p.chargedIn, part, value);
+    }
+
+    /// @dev Makes a venue's refund call, and measures what the account
+    /// received in it. Reverts as the venue does.
+    /// @param token The token.
+    /// @param venue The venue.
+    /// @param call The call's calldata.
+    /// @return What the account's balance grew by; 0 if it did not grow.
+    function _received(address token, address venue, bytes memory call) internal returns (uint256) {
+        _setPerOperation(RECLAIMING, 1);
+        uint256 before = IERC20Balance(token).balanceOf(msg.sender);
+        (bool ok, bytes memory answer) = venue.call(call);
+        if (!ok) {
+            assembly ("memory-safe") {
+                revert(add(answer, 0x20), mload(answer))
+            }
+        }
+        uint256 held = IERC20Balance(token).balanceOf(msg.sender);
+        _setPerOperation(RECLAIMING, 0);
+        return held > before ? held - before : 0;
+    }
+
+    /// @dev Takes the operation's approval for a call that pays from it, and
+    /// adds its charge to the record of what was paid at the venue
+    /// (`venueReclaim`).
+    /// @param m The mandate key.
+    /// @param j The decoder's answer, its `digest` bound to the venue.
+    /// @param spender Who takes the token at the venue.
+    /// @return True if there was an approval; false also if the sum does not fit.
+    function _paidByApproval(bytes32 m, Judged memory j, address spender) internal returns (bool) {
+        uint256 approval = _approved(j.token, spender);
+        uint256 amount = _tload(approval);
+        if (amount == 0) return false;
+        _tstore(approval, 0);
+        Paid storage p = PolicyRules.paid(msg.sender, m, j.digest, j.token);
+        uint256 sum = p.sum + amount;
+        if (sum > type(uint128).max) return false;
+        // The part is the last period's alone: an earlier one's returns to no budget
+        uint256 now_ = _perOperation(PERIOD_NOW);
+        uint256 part = p.chargedIn == now_ ? p.part + amount : amount;
+        (p.sum, p.part, p.chargedIn) = (uint128(sum), uint128(part), uint48(now_));
+        return true;
+    }
+
+    /// @dev Gives a registered charge back to the token's budget and total
+    /// (`_giveBack`), and deletes the registration, so it is given back once.
     /// @param c The permission's `Config`.
     /// @param m The mandate key.
     /// @param digest The registration's digest.
     /// @param token The token it was charged to.
-    /// @param t The token's `TokenLimit`.
     /// @param value The amount it charged.
-    function _refund(Config storage c, bytes32 m, bytes32 digest, address token, TokenLimit storage t, uint128 value)
+    function _refund(Config storage c, bytes32 m, bytes32 digest, address token, uint128 value) internal {
+        bytes32 key = keccak256(abi.encode(m, digest));
+        _giveBack(c, m, token, _store().chargedIn[key][msg.sender], value, value);
+        delete _store().chargedIn[key][msg.sender];
+        delete _store().x402[key][msg.sender];
+    }
+
+    /// @dev Gives a charge back to the token's budget, if the budget still
+    /// counts the period it was charged in. A charge of an earlier period is
+    /// gone with that period. Without periods both markers are 0, so the
+    /// charge always returns. To the token's total, where it has one, the
+    /// charge always returns: the total spans the periods, and the charge was
+    /// made under the same installation (#470).
+    ///
+    /// A charge in the mandate's native face charged the native budget and
+    /// its total as well, scaled to native units (`AgentPolicy`'s
+    /// `_faceMoved`), and gets both back by the same two rules: the native
+    /// count only while it is in the period of the charge, the native total
+    /// always. Otherwise an agent that registered and reclaimed, paying
+    /// nothing, would use the native budget up. The charge's period is the
+    /// operation's `PERIOD_NOW`, which is what `Config.periodSeen` holds of
+    /// the native count's period, so the two compare as they are; both are 0
+    /// without periods. The gas of the operation that charged it was spent
+    /// and does not return.
+    /// @param c The permission's `Config`.
+    /// @param m The mandate key.
+    /// @param token The token it was charged to.
+    /// @param chargedIn The period `part` was charged in.
+    /// @param part What was charged in that period, of `value`.
+    /// @param value The charge that returns.
+    function _giveBack(Config storage c, bytes32 m, address token, uint256 chargedIn, uint256 part, uint256 value)
         internal
     {
-        bytes32 key = keccak256(abi.encode(m, digest));
         TokenWindow storage w = PolicyRules.window(msg.sender, m, token);
         (uint256 marker, uint256 most) = (w.seen, w.total);
-        uint256 chargedIn = _store().chargedIn[key][msg.sender];
         // Charged in the period the token's count is in: that count includes it
         if (chargedIn == marker) {
-            t.spent -= value;
+            PolicyRules.token(msg.sender, m, token).spent -= uint128(part);
         }
         // A total that holds less than the charge gives back what it holds:
         // never below zero and never a revert, so that no reclaim that would
@@ -333,19 +462,18 @@ contract PolicyRecords is PolicyLedger {
         if (c.nativeFace) {
             NativeFacePin memory face = _store().nativeFaces[m][msg.sender];
             if (face.token == token) {
-                uint256 native = uint256(value) * 10 ** face.shift;
                 if (chargedIn == c.periodSeen) {
+                    uint256 native = part * 10 ** face.shift;
                     uint256 held = c.spent;
                     c.spent = held > native ? uint128(held - native) : 0;
                 }
                 if (c.hasTotal) {
+                    uint256 native = value * 10 ** face.shift;
                     uint256 held = c.totalSpent;
                     c.totalSpent = held > native ? uint128(held - native) : 0;
                 }
             }
         }
-        delete _store().chargedIn[key][msg.sender];
-        delete _store().x402[key][msg.sender];
     }
 
     /// @dev Asks a venue's decoder about `order`, by `STATICCALL` with a gas

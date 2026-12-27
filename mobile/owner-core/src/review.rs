@@ -191,6 +191,8 @@ const SELECTOR_MULTI_SEND: [u8; 4] = [0x8d, 0x80, 0xff, 0x0a];
 /// `pause(address,bytes32,address,bool)` (#251, decision 2).
 const SELECTOR_SET_GUARDIAN: [u8; 4] = [0xd3, 0x67, 0x4b, 0x18];
 const SELECTOR_PAUSE: [u8; 4] = [0x55, 0xd1, 0xf0, 0x5f];
+/// `venueReclaim(bytes32,address,bytes)` of `AgentPolicy`: a venue's refund, asked for and measured by the policy (#674).
+const SELECTOR_VENUE_RECLAIM: [u8; 4] = [0x92, 0x78, 0xfc, 0xc9];
 
 /// A gas token that is not ether: the symbol of the native balance (18
 /// decimals: value sent and gas are counted in it), and the ERC-20 that
@@ -1612,13 +1614,15 @@ pub fn mandate_terms(init: &[u8], place: &MandatePlace, name: &dyn Fn(Address) -
     }
     // What the agent must never reach: the account (it could grant itself access or act as
     // root), its EntryPoint (the account's deposit), and the policy beyond its own entries:
-    // the two of x402, and `orderRegister` on a policy that holds venues.
+    // the two of x402, and `orderRegister` and `venueReclaim` on a policy that holds venues.
+    // One that holds venues and is from before `venueReclaim` refuses the install itself.
     let mut x402 = vec![
         alloy_primitives::keccak256("x402Authorize(address,address,address,uint256,uint256,uint256,bytes32)"),
         alloy_primitives::keccak256("x402Reclaim(bytes32,address,address,uint256,uint256,uint256,bytes32)"),
     ];
     if place.trading_enforced {
         x402.push(alloy_primitives::keccak256("orderRegister(address,bytes,bytes)"));
+        x402.push(alloy_primitives::keccak256("venueReclaim(bytes32,address,bytes)"));
     }
     for (t, sel) in targets.iter().zip(&selectors) {
         if *t == place.account || *t == place.entry_point {
@@ -2179,7 +2183,9 @@ fn permission_rows(b: &mut Builder<'_>, s: usize, vdata: &[u8], acct: &EnrolledA
             let capped: Vec<(Address, U256)> = tokens.iter().map(|t| (t.0, t.2)).collect();
             let per_op: Vec<(Address, U256)> = tokens.iter().map(|t| (t.0, t.1)).collect();
             let listed: Vec<Address> = payees.iter().map(|p| p.0).collect();
-            venue_rows(b, s, venues, &targets, &capped, &per_op, &listed)?;
+            // whether the agent may ask a venue for a refund through the policy, which then gives the charge back
+            let refunds = targets.iter().zip(&selectors).any(|(t, sel)| *t == module && sel.0 == SELECTOR_VENUE_RECLAIM);
+            venue_rows(b, s, (venues, refunds), &targets, &capped, &per_op, &listed)?;
         }
     }
     if signer.len() < 22 {
@@ -3498,7 +3504,7 @@ fn job_rows(
     s: usize,
     venue: &Venue,
     decoder: &Address,
-    (paid_in, terms): (Address, &JobTerms),
+    (paid_in, terms, refunds): (Address, &JobTerms, bool),
     capped: &[(Address, U256)],
     listed: &[Address],
 ) -> Result<(), String> {
@@ -3520,7 +3526,12 @@ fn job_rows(
     }
     b.row(s, "What is asked", "the agent writes what a job asks for, and nothing here reads it: a provider above can be paid for a job that asks for nothing");
     b.row(s, "A job ends", format!("at most {} after it is opened; the money of a job nobody judged comes back after its end, when anyone asks the escrow for it", span_text(u64::from(terms.max_life))));
-    b.row(s, "A job is charged", format!("its price in {}, when the agent pays it into the escrow; the charge is not given back, also when the money comes back, it returns when budgets renew", b.name(paid_in)));
+    let back = if refunds {
+        "when a job nobody judged has ended and the agent asks for its money, what comes back can be spent again; any other charge is not given back, it returns when budgets renew"
+    } else {
+        "the charge is not given back, also when the money comes back, it returns when budgets renew"
+    };
+    b.row(s, "A job is charged", format!("its price in {}, when the agent pays it into the escrow; {back}", b.name(paid_in)));
     b.row(s, "Earlier jobs", "a job opened before, by you or under another mandate, can be paid under this one until it ends, whoever it names");
     b.row(s, "Your allowance", format!("none is needed: leave none to {}, the agent approves each job's price itself", b.name(venue.spender)));
     b.bold(
@@ -3540,7 +3551,7 @@ fn job_rows(
 fn venue_rows(
     b: &mut Builder<'_>,
     s: usize,
-    venues: &[(Address, B256, B256)],
+    (venues, refunds): (&[(Address, B256, B256)], bool),
     targets: &[Address],
     capped: &[(Address, U256)],
     per_op: &[(Address, U256)],
@@ -3600,7 +3611,7 @@ fn venue_rows(
             // work paid for, in rows of its own
             VenueKind::JobEscrow { paid_in } => {
                 let terms = job_terms(config).map_err(refused)?;
-                job_rows(b, s, &venue, decoder, (paid_in, &terms), capped, listed)?;
+                job_rows(b, s, &venue, decoder, (paid_in, &terms, refunds), capped, listed)?;
                 continue;
             }
         };
@@ -4005,6 +4016,8 @@ fn selector_name(sel: [u8; 4]) -> String {
         // the policy's two calls for x402: a payment registered, an unused one given back
         [0x49, 0x93, 0xd6, 0x16] => Some("x402Authorize"),
         [0xf3, 0xea, 0x18, 0x3e] => Some("x402Reclaim"),
+        // and one for a venue: what it gives back returns to the budget
+        SELECTOR_VENUE_RECLAIM => Some("venueReclaim"),
         [0, 0, 0, 0] => Some("plain value transfer"),
         _ => None,
     };
@@ -5427,6 +5440,7 @@ mod tests {
             "x402Reclaim (0xf3ea183e)"
         );
         assert_eq!(selector_name(sel("orderRegister(address,bytes,bytes)")), "orderRegister (0x27ddae76)");
+        assert_eq!(selector_name(sel("venueReclaim(bytes32,address,bytes)")), "venueReclaim (0x9278fcc9)");
     }
 
     /// A chain whose gas token is not ether (Arc testnet: USDC). Every
@@ -6610,20 +6624,22 @@ mod tests {
             let refused = read(m).expect_err(what);
             assert!(refused.contains(why), "{what}: {refused}");
         }
-        // of the policy's three entries, the two x402 ones are open to any mandate (`orderRegister` below)
+        // of the policy's four entries, the two x402 ones are open to any mandate (the venues' two below)
         for name in ["x402Authorize(address,address,address,uint256,uint256,uint256,bytes32)", "x402Reclaim(bytes32,address,address,uint256,uint256,uint256,bytes32)"] {
             let mut m = good();
             m.0.push(POLICY);
             m.1.push(x402(name));
             assert!(read(m).is_ok(), "{name}");
         }
-        // `orderRegister` is an entry of a policy that holds venues, and of no other
-        let mut m = good();
-        m.0.push(POLICY);
-        m.1.push(x402("orderRegister(address,bytes,bytes)"));
-        assert!(read(m.clone()).unwrap_err().contains("outside its x402 and order entries"));
+        // `orderRegister` and `venueReclaim` are entries of a policy that holds venues, and of no other
         let trading = MandatePlace { trading_enforced: true, ..place };
-        assert!(mandate_terms(&m.abi_encode_params(), &trading, &|a| a.to_string()).is_ok());
+        for name in ["orderRegister(address,bytes,bytes)", "venueReclaim(bytes32,address,bytes)"] {
+            let mut m = good();
+            m.0.push(POLICY);
+            m.1.push(x402(name));
+            assert!(read(m.clone()).unwrap_err().contains("outside its x402 and order entries"), "{name}");
+            assert!(mandate_terms(&m.abi_encode_params(), &trading, &|a| a.to_string()).is_ok(), "{name}");
+        }
         // the largest values the policy holds are read
         let mut m = good();
         (m.2, m.3, m.4) = (U256::from(u128::MAX), U256::from(u128::MAX), U256::from((1u64 << 48) - 1));
