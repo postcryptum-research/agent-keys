@@ -180,7 +180,9 @@ Sepolia since 2026-11-20): a list, and the token may go to the listed
 addresses only, or `"none"`, and the agent names no recipient of it at all.
 A new mandate cannot leave the recipient to the agent (`"anyone"`, refused
 since #514); a new x402 seller is the owner's to add, with `permission
-rotate --add-payee`, which the agent's refusal names. What a list does not
+rotate --add-payee`, which the agent's refusal names, as does `x402
+quote`, which asks a price without paying; several sellers are added in
+one rotation. What a list does not
 bind (allowances that already exist, and other allowed contracts that hold
 an allowance from the account) is in
 [`AGENT_CONFIG.md`](AGENT_CONFIG.md#who-a-token-may-be-paid-to).
@@ -290,6 +292,40 @@ So the key cannot leave the chip, and whatever the chip signs can do no more
 than the mandate allows. What that leaves an attacker who holds the machine
 is the next question.
 
+### Can the agent raise its own limits?
+
+No. The limits are the mandate, which the `AgentPolicy` contract keeps on
+chain, and a change to it is an operation signed with the owner key
+(`permission rotate`, `permission add`). The config on the agent's machine is
+a description of the mandate: editing it changes what the CLI expects and
+not what the chain allows. Where the agent meets a limit, the refusal can
+name the owner's step, such as `permission rotate --add-payee` for a new
+x402 seller, and the agent cannot take that step itself.
+
+Two rules of the contract hold this, whatever software runs on the agent's
+machine:
+
+- **A mandate that would allow it cannot be installed.** The policy refuses,
+  as a target of the agent's calls, the account itself, its EntryPoint, the
+  policy beyond its entries for payments and orders, every validator the
+  account has installed (the owner key's among them), and any module's
+  install and uninstall functions
+  `[V test_policy_install_refusesSelfTargets,
+  test_policy_install_refusesTheAccountsValidatorsAndModuleHooks]`.
+- **A call outside the mandate is refused when the account checks the
+  operation.** A test sends such calls from the agent's place, with the
+  agent's key: 28 to the agent's own account (among them to replace its
+  code, grant access and install a module that may act for it), five to the
+  validator that holds the owner key and six to the policy. Each is refused,
+  and the account's root, code and mandate read the same after them
+  `[V the_mandate_holds_the_vectors_from_the_agents_seat]`
+  ([`FUZZING.md`](FUZZING.md#the-agents-seat-lists-of-calls-through-the-whole-stack)).
+
+All of it stands on the owner key being out of the agent's reach: whoever has
+both keys is the owner. Keep it on another device, such as a phone or a
+YubiKey ([Do I need a Ledger, YubiKey or
+Trezor?](#do-i-need-a-ledger-yubikey-or-trezor)).
+
 ### My agent's computer was hacked. What can the attacker actually do?
 
 Assume malware can do whatever the agent's user can do — that is the
@@ -336,7 +372,11 @@ had already signed: none of them can settle any more.
 Yes: whoever probes the agent can read what it may do. The limits are on
 chain because a check inside the signer runs on the machine an attacker
 reaches, and the account's check does not; the same openness lets anyone
-check what an agent may do. The cost is kept down by keeping the mandate no
+check what an agent may do: `permission read` reads a mandate from the chain
+by the account's address, or by the agent's id in an ERC-8004 identity
+registry, with no config
+([`AGENT_CONFIG.md`](AGENT_CONFIG.md#reading-a-mandate-without-the-file)).
+The cost is kept down by keeping the mandate no
 wider than what the agent does: `permission review` shows what the agent
 never used under it and writes a narrower config, installed in place with
 what was spent kept. How to choose the window, the budget and the payee
@@ -852,6 +892,14 @@ first registered on-chain against the mandate's token budget, then signed
 ([`ERC1271.md`](ERC1271.md#x402--registered-authorizations-implemented-since-agentpolicy-v6),
 `agent-signer x402 fetch`). One registration costs one operation's gas, so
 x402 suits payments well above a cent.
+
+It pays x402's `exact` scheme, a stated price for one request. An option in
+another scheme is passed over before anything is registered or signed:
+`upto` (metered use, up to a maximum), `batch-settlement` (a prepaid channel
+for many small payments) and `auth-capture` (an amount held in escrow)
+`[V x402.rs: only_the_exact_scheme_is_payable]`. How the first two could be
+held by a mandate is a design under review, with nothing built
+([#673](https://github.com/postcryptum-research/agent-keys/issues/673)).
 
 ### What does an operation cost, and how long does it take?
 

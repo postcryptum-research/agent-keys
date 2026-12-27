@@ -8,18 +8,21 @@ mod keyfile;
 mod attestation;
 mod der;
 mod gateway;
+mod identity;
 mod mcp;
 mod phone;
+mod read;
 mod recovery;
 mod possession;
 mod order;
 mod review;
 mod offer_receipt;
+mod payments;
 mod x402;
 
 use std::path::{Path, PathBuf};
 
-use alloy::primitives::{Address, Bytes, U256};
+use alloy::primitives::{Address, Bytes, B256, U256};
 use alloy::sol_types::SolCall;
 use anyhow::{bail, Context, Result};
 use clap::{Args, Parser, Subcommand, ValueEnum};
@@ -185,6 +188,13 @@ enum Cmd {
     Gateway {
         #[command(subcommand)]
         cmd: GatewayCmd,
+    },
+    /// The account in an ERC-8004 identity registry (Trustless Agents, a
+    /// draft): registered as its own agent's wallet, with a registration
+    /// file that names the mandate.
+    Identity {
+        #[command(subcommand)]
+        cmd: IdentityCmd,
     },
     /// Read the chain for what needs the owner: a recovery that was started,
     /// a key that is not the expected one, a mandate that has ended, is
@@ -359,6 +369,33 @@ enum OrderCmd {
         #[arg(long)]
         order: Bytes,
     },
+    /// The `appData` of a CoW Swap venue's orders (#670): builds the document
+    /// for an application's code and, where given, a partner fee, in the one
+    /// form CoW's own library writes, and prints it with its hash, the two
+    /// values the config's venue takes (`appData`, `appDataDocument`). With
+    /// --register it hands the document to an order book and reads it back.
+    /// It reads no config and no chain, and signs nothing.
+    AppData {
+        /// The application's code: the name CoW's order book files the
+        /// orders under.
+        #[arg(long)]
+        app_code: String,
+        /// A partner fee, in basis points of each order's volume (1 to
+        /// 9999; 50 is 0.5%). With --partner-fee-recipient.
+        #[arg(long)]
+        partner_fee_bps: Option<u64>,
+        /// The address the partner fee is paid to.
+        #[arg(long)]
+        partner_fee_recipient: Option<Address>,
+        /// Hand the document to the CoW order book at this address and read
+        /// it back, for instance https://api.cow.fi/sepolia. The document is
+        /// public from then on.
+        #[arg(long, value_name = "ORDER_BOOK_URL")]
+        register: Option<String>,
+        /// Seconds each request to the order book may take.
+        #[arg(long, default_value_t = 30, value_parser = clap::value_parser!(u64).range(1..))]
+        timeout: u64,
+    },
 }
 
 /// Circle's Gateway API, and the timeout of each request to it.
@@ -370,6 +407,170 @@ struct GatewayApi {
     /// Seconds each request to it may take.
     #[arg(long, default_value_t = 60, value_parser = clap::value_parser!(u64).range(1..))]
     timeout: u64,
+}
+
+#[derive(Subcommand)]
+enum IdentityCmd {
+    /// The owner's step: the account registers itself in the identity
+    /// registry, as a root operation signed by the owner's key. The registry
+    /// gives the agent's token to its caller and sets the caller as the
+    /// agent's wallet, so both are the account from the first transaction.
+    /// Prints the agent's id and what the registry holds for it.
+    Register {
+        #[command(flatten)]
+        agent: AgentArgs,
+        /// The identity registry. Without it, the one this build knows on
+        /// the chain (the test networks of this repository's deployments).
+        #[arg(long)]
+        registry: Option<Address>,
+        /// The agent's URI, where its registration file is. Without it the
+        /// agent is registered with none, and `identity uri` sets it once
+        /// the file names the agent's id.
+        #[arg(long)]
+        uri: Option<String>,
+        /// Let the paymaster pay the gas.
+        #[arg(long)]
+        sponsored: bool,
+        /// Print the account and the calldata instead of sending them.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// The owner's step: set the URI of the account's agent, as a root
+    /// operation signed by the owner's key.
+    Uri {
+        #[command(flatten)]
+        agent: AgentArgs,
+        /// The identity registry, as for `identity register`.
+        #[arg(long)]
+        registry: Option<Address>,
+        /// The agent's id in the registry.
+        #[arg(long)]
+        agent_id: u64,
+        /// The URI: where the registration file is served (https, ipfs).
+        #[arg(long)]
+        uri: Option<String>,
+        /// The registration file itself, set as a `data:` URI: the registry
+        /// then holds the file, at the cost of its bytes in storage.
+        #[arg(long)]
+        file: Option<PathBuf>,
+        /// Let the paymaster pay the gas.
+        #[arg(long)]
+        sponsored: bool,
+        /// Print the account and the calldata instead of sending them.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Write the agent's registration file (ERC-8004): the standard's fields,
+    /// whether the mandate lets the agent pay by x402, and under `services`
+    /// the entry `agent-keys-mandate` with the chain, the account, the
+    /// permission's id and the policy, which `permission read` takes
+    /// (read-only).
+    File {
+        #[command(flatten)]
+        agent: AgentArgs,
+        /// The identity registry the agent is registered in: with
+        /// `--agent-id`, the file's `registrations` entry.
+        #[arg(long)]
+        registry: Option<Address>,
+        /// The agent's id in that registry.
+        #[arg(long)]
+        agent_id: Option<u64>,
+        /// The agent's name.
+        #[arg(long)]
+        name: String,
+        /// What the agent does, in a sentence or a few.
+        #[arg(long)]
+        description: String,
+        /// The URL of the agent's image.
+        #[arg(long)]
+        image: Option<String>,
+        /// A service of the agent as a JSON object with a `name` and an
+        /// `endpoint`, as the standard's `services` holds it, for example
+        /// '{"name":"MCP","endpoint":"https://example.com/mcp","version":"2025-06-18"}'.
+        /// May be given several times.
+        #[arg(long)]
+        service: Vec<String>,
+        /// Write the file here in place of printing it.
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// For an agent whose token another address holds: the owner's signature
+    /// that binds this account as the agent's wallet (`setAgentWallet`).
+    /// What is signed is shown first: the agent, this account, the token's
+    /// owner and the deadline. Prints the signature and the call the token's
+    /// owner sends. Needs an owner key this machine holds.
+    Wallet {
+        #[command(flatten)]
+        agent: AgentArgs,
+        /// The identity registry, as for `identity register`.
+        #[arg(long)]
+        registry: Option<Address>,
+        /// The agent's id in the registry.
+        #[arg(long)]
+        agent_id: u64,
+        /// The binding's last second, as a Unix time. The registry takes one
+        /// at most 300 seconds ahead; without it, 240 seconds after the
+        /// chain's time.
+        #[arg(long)]
+        deadline: Option<u64>,
+    },
+    /// Say of another agent what an x402 payment to it was worth, in
+    /// ERC-8004's reputation registry (`giveFeedback`): an operation of the
+    /// agent's key, which the mandate has to allow. The payment is one of
+    /// this account's that the token says is settled, to the address the
+    /// identity registry holds as that agent's wallet; the feedback file
+    /// names its transaction as the proof of payment, and the call carries
+    /// the file, or its URI, and the file's hash.
+    Feedback {
+        #[command(flatten)]
+        agent: AgentArgs,
+        /// The identity registry, as for `identity register`.
+        #[arg(long)]
+        registry: Option<Address>,
+        /// The reputation registry (default: the one this build knows beside
+        /// the identity registry of the config's chain).
+        #[arg(long)]
+        reputation: Option<Address>,
+        /// The id of the agent the feedback is about.
+        #[arg(long)]
+        agent_id: u64,
+        /// The nonce of the payment, as `x402 payments` lists it.
+        #[arg(long)]
+        payment: B256,
+        /// The value, a whole number that `--decimals` places the point in:
+        /// 87 for a rating of 87, 9977 with `--decimals 2` for 99.77.
+        #[arg(long, allow_negative_numbers = true)]
+        value: i128,
+        /// How many of the value's digits are after the point, 0 to 18.
+        #[arg(long, default_value_t = 0)]
+        decimals: u8,
+        /// What the value measures, as the standard's examples name it
+        /// (`starred`, `successRate`, `responseTime`).
+        #[arg(long, default_value = "")]
+        tag1: String,
+        #[arg(long, default_value = "")]
+        tag2: String,
+        /// The endpoint of the agent that was used.
+        #[arg(long, default_value = "")]
+        endpoint: String,
+        /// Look for the payment from this block (default: the last 50,000
+        /// blocks).
+        #[arg(long)]
+        from_block: Option<u64>,
+        /// Where the feedback file will be found: the call then carries this
+        /// URI and the file's hash, and `--out` writes the file to put
+        /// there. Without it the call carries the file itself.
+        #[arg(long, requires = "out")]
+        uri: Option<String>,
+        /// Write the feedback file here, byte for byte as it was hashed.
+        #[arg(long)]
+        out: Option<PathBuf>,
+        #[arg(long)]
+        sponsored: bool,
+        /// Print the file's hash and the operation's calldata; send nothing.
+        #[arg(long)]
+        dry_run: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -520,6 +721,38 @@ enum X402Cmd {
         #[arg(long)]
         record: Option<PathBuf>,
     },
+    /// Ask what a URL costs, without paying (#668): the first request only.
+    /// Prints each payment option the server lists and whether this mandate
+    /// could pay it: the token, the payee and the amount, or the reason it
+    /// could not, with the owner's command for a seller off the payee list.
+    /// Judged as `x402 fetch` judges before it registers anything; the
+    /// budget is not looked at. Nothing is registered, signed or paid.
+    Quote {
+        #[command(flatten)]
+        agent: AgentArgs,
+        url: String,
+        /// The request's method, as `x402 fetch` takes it.
+        #[arg(long)]
+        method: Option<String>,
+        /// The request's body, JSON, as `x402 fetch` takes it.
+        #[arg(long, conflicts_with = "data_file")]
+        data: Option<String>,
+        /// The body from a file, as --data.
+        #[arg(long)]
+        data_file: Option<PathBuf>,
+        /// Judge the options as `x402 fetch --max-amount` would: a dearer
+        /// one is not payable.
+        #[arg(long)]
+        max_amount: Option<String>,
+        /// Seconds the request may take, its body included.
+        #[arg(long, default_value_t = 120, value_parser = clap::value_parser!(u64).range(1..))]
+        timeout: u64,
+        /// One JSON object: the answer's status, each option as the server
+        /// listed it, whether it is payable and why not, and the option
+        /// `x402 fetch` would pay.
+        #[arg(long)]
+        json: bool,
+    },
     /// Return to the budget the authorizations that expired unused.
     Reclaim {
         #[command(flatten)]
@@ -530,6 +763,30 @@ enum X402Cmd {
         from_block: Option<u64>,
         #[arg(long)]
         sponsored: bool,
+    },
+    /// List the account's x402 registrations from the chain, each with what
+    /// became of it: settled, cancelled, reclaimed, booked, expired or not
+    /// booked. Reads the chain and sends nothing. The sums by token and
+    /// state and the blocks looked at come after the list.
+    Payments {
+        #[command(flatten)]
+        agent: AgentArgs,
+        /// Look for registrations from this block (default: the last 50,000
+        /// blocks).
+        #[arg(long)]
+        from_block: Option<u64>,
+        /// One JSON object: the payments, the sums, the blocks looked at.
+        #[arg(long, conflicts_with = "csv")]
+        json: bool,
+        /// Comma-separated values, a header and then a row for each
+        /// registration; the sums and the blocks looked at go to stderr.
+        #[arg(long)]
+        csv: bool,
+        /// Join each payment with its line of this file, written by
+        /// `x402 fetch --record`, by token and nonce: the URL asked, the
+        /// payment's id, who signed the receipt.
+        #[arg(long)]
+        record: Option<PathBuf>,
     },
 }
 
@@ -616,6 +873,58 @@ enum PermissionCmd {
         /// no more (#514), so a proposal from one needs this.
         #[arg(long, requires = "out")]
         close_payees: bool,
+    },
+    /// Read the mandate of any account's permission from the chain, with no
+    /// config and no key (read-only): the permission's last install, every
+    /// entry of it read back from the chain, and each module by address and
+    /// code hash, held to this build's deployments for the chain. For someone
+    /// on the other side of an agent, who has the account's address and
+    /// nothing else, or the agent's id in an ERC-8004 identity registry
+    /// (`--agent-id`). Exits with 2 where something is not established (code
+    /// this build does not record, an entry the chain does not confirm, a
+    /// venue's terms, which are on chain as a hash); 1 is an error, the chain
+    /// not read among them.
+    Read {
+        /// The account whose permission is read.
+        #[arg(long, required_unless_present = "agent_id", requires = "permission")]
+        account: Option<Address>,
+        /// The 4-byte hex permission id.
+        #[arg(long, required_unless_present = "agent_id", requires = "account")]
+        permission: Option<String>,
+        /// In place of the two: the id of an agent in an ERC-8004 identity
+        /// registry. The registry's wallet for the agent is the account,
+        /// and the agent's registration file names the permission. The file
+        /// is taken only where it names that wallet on this chain.
+        #[arg(long, conflicts_with_all = ["account", "permission"])]
+        agent_id: Option<u64>,
+        /// The identity registry (default: the one this build knows on the
+        /// chain).
+        // a requirement of an argument that conflicts with one present is waived, so the conflict is said here too
+        #[arg(long, requires = "agent_id", conflicts_with_all = ["account", "permission"])]
+        registry: Option<Address>,
+        /// The agent's registration file, fetched by the caller, where the
+        /// agent's URI does not carry it: this command fetches nothing.
+        #[arg(long, requires = "agent_id", conflicts_with_all = ["account", "permission"])]
+        registration: Option<PathBuf>,
+        /// The chain's RPC. Without it, `BASE_SEPOLIA_RPC_URL` or `RPC_URL`
+        /// of the environment or of `--env-file`: a URL that carries a key
+        /// is better kept there than on a command line.
+        #[arg(long)]
+        rpc: Option<String>,
+        /// Optional .env with BASE_SEPOLIA_RPC_URL or RPC_URL, and
+        /// RPC_TIMEOUT_SECS.
+        #[arg(long)]
+        env_file: Option<PathBuf>,
+        /// Look for the install in the policy's logs from this block on, as
+        /// `permission show --installed --from-block` does: for an RPC that
+        /// does not serve the chain's earlier state.
+        #[arg(long)]
+        from_block: Option<u64>,
+        /// Print JSON in place of the text: the mandate under `policy` in the
+        /// form of a config's `policy`, the modules with their code hashes,
+        /// and `notEstablished`.
+        #[arg(long)]
+        json: bool,
     },
     /// How much of each budget the current window has used (read-only): the
     /// native budget and each token's, with the share spent. For a script
@@ -724,10 +1033,19 @@ enum PermissionCmd {
         /// token's list and this address is rotated to, and written over the
         /// config once the rotation is included (not with `--dry-run`). The
         /// owner's step for an x402 seller the agent may not pay yet, which
-        /// `x402 fetch` and `pay_x402` name. Refused for a token the mandate
-        /// does not limit and for one paid to nobody (`"none"`).
+        /// `x402 fetch`, `x402 quote` and `pay_x402` name. Refused for a
+        /// token the mandate does not limit and for one paid to nobody
+        /// (`"none"`). Given several times, all are added in the one
+        /// rotation (#668).
         #[arg(long, num_args = 2, value_names = ["TOKEN", "ADDRESS"])]
-        add_payee: Option<Vec<Address>>,
+        add_payee: Vec<Address>,
+        /// Add the payees of a file in the one rotation (#668): a JSON list
+        /// of `{"token": "0x…", "payee": "0x…", "name": "…"}`. A name is
+        /// the file's word: it is printed beside the address and checked
+        /// against nothing. Each entry is refused as `--add-payee` refuses
+        /// one, and a token and address named twice is refused.
+        #[arg(long, value_name = "FILE")]
+        add_payees: Option<PathBuf>,
         /// Look for the old permission's install in the policy's logs from
         /// this block on, as `permission show --installed --from-block`
         /// does: the venues and the paymasters whose allowances are taken
@@ -1982,8 +2300,25 @@ fn main() -> Result<()> {
     }
 }
 
+/// `--max-amount` of `x402 fetch` and of `x402 quote`: an option that asks
+/// more is not paid, and is not quoted payable, with the same words.
+fn within_max(max: Option<U256>) -> impl Fn(Address, U256) -> Result<()> {
+    move |token, value| match max {
+        Some(max) if value > max => bail!("the server asks {value} base units of {token}, more than --max-amount {max}"),
+        _ => Ok(()),
+    }
+}
+
 async fn run() -> Result<()> {
-    match Cli::parse().cmd {
+    // A command line the parser refuses is an error, 1. The parser's own code for it is 2, which
+    // is what `health`, `permission read`, `permission show --check` and `permission spent
+    // --alert-at` say when their check was made and found something (#698). Help and the
+    // version are no error.
+    let cli = Cli::try_parse().unwrap_or_else(|refused| {
+        let _ = refused.print();
+        std::process::exit(if refused.use_stderr() { 1 } else { 0 })
+    });
+    match cli.cmd {
         Cmd::Vector { message, backend, parent, label, slot } => {
             let signer = open_backend(backend, parent, label, slot)?;
             let digest: [u8; 32] = Sha256::digest(message.as_bytes()).into();
@@ -2274,6 +2609,35 @@ async fn run() -> Result<()> {
                     std::process::exit(2);
                 }
             }
+            PermissionCmd::Read { account, permission, agent_id, registry, registration, rpc, env_file, from_block, json } => {
+                let env = match rpc {
+                    Some(url) => Env::of_rpc(url, env_file.as_deref())?,
+                    None => Env::chain_only(env_file.as_deref())?,
+                };
+                let found = match (agent_id, account, permission) {
+                    (Some(agent_id), _, _) => {
+                        let given = match &registration {
+                            Some(path) => Some((path.display().to_string(), std::fs::read(path).with_context(|| format!("reading {}", path.display()))?)),
+                            None => None,
+                        };
+                        let given = given.as_ref().map(|(place, bytes)| (place.as_str(), bytes.as_slice()));
+                        read::read_agent(&env.reader()?, registry, agent_id, given, from_block).await?
+                    }
+                    (None, Some(account), Some(permission)) => read::read(&env.reader()?, account, parse_permission_id(&permission)?, from_block).await?,
+                    _ => bail!("permission read takes --account with --permission, or --agent-id"),
+                };
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&found.json)?);
+                } else {
+                    print!("{}", found.text);
+                }
+                // for a script: 2 says the chain was read and something is not established, where
+                // an error, the chain not read among them, is 1
+                if !found.not_established.is_empty() {
+                    eprintln!("read:           {} thing(s) not established", found.not_established.len());
+                    std::process::exit(2);
+                }
+            }
             PermissionCmd::Review { agent, from_block, out, close_payees } => {
                 let s = session(&agent).await?;
                 print!("{}", s.review_text(from_block, &agent.agent, out.as_deref(), close_payees).await?);
@@ -2334,20 +2698,36 @@ async fn run() -> Result<()> {
                 let done = if lift { "pause lifted" } else { "paused" };
                 println!("{module} in {perm}: {done}: tx {} (block {}, {} gas)", inc.tx, inc.block, inc.gas_used);
             }
-            PermissionCmd::Rotate { agent, old_id, old_config, no_carry, add_payee, from_block, leave_unread_allowances, sponsored, dry_run } => {
+            PermissionCmd::Rotate { agent, old_id, old_config, no_carry, add_payee, add_payees, from_block, leave_unread_allowances, sponsored, dry_run } => {
                 let unread = chain::Unread { from_block, leave: leave_unread_allowances };
                 let old = old_config.as_deref().map(AgentConfig::load).transpose()?.map(|c| c.0);
-                // `--add-payee`: the widened config is what is rotated to, and written once that is on chain
-                let widened = match add_payee.as_deref() {
-                    Some([token, payee]) => {
-                        let text = std::fs::read(&agent.agent).with_context(|| format!("reading {}", agent.agent.display()))?;
-                        Some((agent::with_payee(&text, *token, *payee)?, *token, *payee))
+                // `--add-payee` and `--add-payees`: the widened config is what is rotated to, and written once that is on chain
+                let mut adding = add_payee
+                    .chunks(2)
+                    .map(|pair| match pair {
+                        [token, payee] => Ok(agent::NewPayee { token: *token, payee: *payee, name: None }),
+                        _ => bail!("--add-payee takes a token and an address"),
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                if let Some(file) = &add_payees {
+                    let text = std::fs::read(file).with_context(|| format!("reading {}", file.display()))?;
+                    adding.extend(agent::new_payees(&text).with_context(|| format!("--add-payees {}", file.display()))?);
+                }
+                let widened = if adding.is_empty() {
+                    None
+                } else {
+                    let text = std::fs::read(&agent.agent).with_context(|| format!("reading {}", agent.agent.display()))?;
+                    let pairs: Vec<(Address, Address)> = adding.iter().map(|e| (e.token, e.payee)).collect();
+                    let text = agent::with_payees(&text, &pairs)?;
+                    // what the rotation adds, before anything is signed; a name is the file's word, in quotes
+                    for e in &adding {
+                        let named = e.name.as_ref().map_or(String::new(), |name| format!(" (named {name:?} in the file: its word, not checked)"));
+                        eprintln!("adds:           payee {} -> {}{named}", e.token, e.payee);
                     }
-                    Some(_) => bail!("--add-payee takes a token and an address"),
-                    None => None,
+                    Some(text)
                 };
                 let s = match &widened {
-                    Some((text, ..)) => session_with(&agent, AgentConfig::parse(text)?).await?,
+                    Some(text) => session_with(&agent, AgentConfig::parse(text)?).await?,
                     None => session(&agent).await?,
                 };
                 // An unpinned config derives the account from its mandate, which
@@ -2366,14 +2746,14 @@ async fn run() -> Result<()> {
                     "rotated {old_id} -> {}: tx {} (block {}, {} gas)",
                     s.cfg.permission_id, inc.tx, inc.block, inc.gas_used
                 );
-                if let Some((text, token, payee)) = widened {
+                if let Some(text) = widened {
                     std::fs::write(&agent.agent, text).with_context(|| {
-                        format!(
-                            "the rotation is on chain, and writing {} failed: add {payee} to the payee list of {token} there by hand",
-                            agent.agent.display()
-                        )
+                        let added: Vec<String> = adding.iter().map(|e| format!("{} to the payee list of {}", e.payee, e.token)).collect();
+                        format!("the rotation is on chain, and writing {} failed: add {} there by hand", agent.agent.display(), added.join(", "))
                     })?;
-                    println!("config:         {} written: {payee} added to the payee list of {token}", agent.agent.display());
+                    for e in &adding {
+                        println!("config:         {} written: {} added to the payee list of {}", agent.agent.display(), e.payee, e.token);
+                    }
                 }
             }
         },
@@ -2413,10 +2793,6 @@ async fn run() -> Result<()> {
                 let request = x402::Request::new(&url, method.as_deref(), data)?;
                 let s = session(&agent).await?;
                 let max = max_amount.map(|m| m.parse::<U256>()).transpose().context("--max-amount")?;
-                let within = |token: Address, value: U256| match max {
-                    Some(max) if value > max => bail!("the server asks {value} base units of {token}, more than --max-amount {max}"),
-                    _ => Ok(()),
-                };
                 // the person names the URL here: any address, the whole body, and the first request
                 // follows redirects. The paid one follows none: the payment goes where the price was asked
                 let timeout = std::time::Duration::from_secs(timeout);
@@ -2424,7 +2800,7 @@ async fn run() -> Result<()> {
                     .timeout(timeout)
                     .build()
                     .context("building the HTTP client")?;
-                let paid = s.x402_fetch(&http, &gateway::client(timeout)?, None, &request, option, within, sponsored, record.as_deref()).await?;
+                let paid = s.x402_fetch(&http, &gateway::client(timeout)?, None, &request, option, within_max(max), sponsored, record.as_deref()).await?;
                 eprintln!("status:         {}", paid.status);
                 if let Some(a) = &paid.authorization {
                     eprintln!("authorization:  nonce {} (valid before {})", a.nonce, a.valid_before);
@@ -2466,6 +2842,26 @@ async fn run() -> Result<()> {
                     std::process::exit(1);
                 }
             }
+            X402Cmd::Quote { agent, url, method, data, data_file, max_amount, timeout, json } => {
+                let data = match data_file {
+                    Some(file) => Some(std::fs::read_to_string(&file).with_context(|| format!("--data-file {}", file.display()))?),
+                    None => data,
+                };
+                let request = x402::Request::new(&url, method.as_deref(), data)?;
+                let s = session(&agent).await?;
+                let max = max_amount.map(|m| m.parse::<U256>()).transpose().context("--max-amount")?;
+                // the client of `x402 fetch`'s first request: it follows redirects, so the quote is of the URL a payment would go to
+                let http = alloy::transports::http::reqwest::Client::builder()
+                    .timeout(std::time::Duration::from_secs(timeout))
+                    .build()
+                    .context("building the HTTP client")?;
+                let quote = s.x402_quote(&http, &request, within_max(max)).await?;
+                if json {
+                    println!("{}", quote.json());
+                } else {
+                    quote.lines().iter().for_each(|line| println!("{line}"));
+                }
+            }
             X402Cmd::Reclaim { agent, from_block, sponsored } => {
                 let s = session(&agent).await?;
                 let x402::Reclaim { done, kept, blocks: (from, to), chain_time } = s.x402_reclaim(from_block, sponsored).await?;
@@ -2488,6 +2884,22 @@ async fn run() -> Result<()> {
                     String::new()
                 };
                 println!("reclaimed {} expired authorization(s), looking at blocks {from} to {to}{older}", done.len());
+            }
+            X402Cmd::Payments { agent, from_block, json, csv, record } => {
+                let s = session(&agent).await?;
+                let found = s.x402_payments(from_block, record.as_deref()).await?;
+                // the sums first: one that does not fit is an error before anything is printed
+                let summary = found.summary(s.account, from_block.is_some())?;
+                if json {
+                    println!("{}", found.json(s.account, s.dep.chain_id)?);
+                } else if csv {
+                    // the rows alone on stdout, for the program that reads them
+                    print!("{}", found.csv());
+                    summary.iter().for_each(|line| eprintln!("{line}"));
+                } else {
+                    found.rows.iter().for_each(|p| println!("{}", p.line()));
+                    summary.iter().for_each(|line| println!("{line}"));
+                }
             }
         },
         Cmd::Order { cmd } => match cmd {
@@ -2524,6 +2936,94 @@ async fn run() -> Result<()> {
                 let s = session(&agent).await?;
                 let (digest, signature) = s.order_vouch(venue, order).await?;
                 println!("{}", serde_json::json!({"digest": digest.to_string(), "signature": signature.to_string()}));
+            }
+            OrderCmd::AppData { app_code, partner_fee_bps, partner_fee_recipient, register, timeout } => {
+                let fee = match (partner_fee_bps, partner_fee_recipient) {
+                    (Some(bps), Some(recipient)) => Some((bps, recipient)),
+                    (None, None) => None,
+                    _ => bail!("a partner fee is --partner-fee-bps and --partner-fee-recipient together: how much, and who receives it"),
+                };
+                let document = owner_core::app_data::build(&app_code, fee).map_err(|e| anyhow::anyhow!("{e}"))?;
+                let hash = owner_core::app_data::hash(&document);
+                let read = owner_core::app_data::read(&document).map_err(|e| anyhow::anyhow!("{e}"))?;
+                eprintln!("document:       {document}");
+                eprintln!("appData:        {hash} (Keccak-256 of the document's bytes, as CoW computes it)");
+                eprintln!("application:    {app_code}");
+                match read.partner_fees.first() {
+                    Some(fee) => eprintln!("partner fee:    {}", fee.text()),
+                    None => eprintln!("partner fee:    none"),
+                }
+                if fee.is_some_and(|(bps, _)| bps > 100) {
+                    eprintln!("                CoW's own widget takes a partner fee of at most 100 basis points, and its order book applies a cap of its own");
+                }
+                if let Some(order_book) = register {
+                    let http = gateway::client(std::time::Duration::from_secs(timeout))?;
+                    let stored = order::register_app_data(&http, &order_book, &document).await?;
+                    let how = if stored == order::Stored::New { "taken" } else { "already there" };
+                    eprintln!("registered:     {how} at {order_book}, and read back: the same bytes");
+                } else {
+                    eprintln!("not registered with any order book: with the document in the config, `order sell` prints it in the order");
+                }
+                eprintln!("in the config, both go into the CoW Swap venue; a mandate pins the hash, so an installed one is rotated to it");
+                println!("{}", serde_json::json!({"appData": hash.to_string(), "appDataDocument": document}));
+            }
+        },
+        Cmd::Identity { cmd } => match cmd {
+            IdentityCmd::Register { agent, registry, uri, sponsored, dry_run } => {
+                let s = session(&agent).await?;
+                print!("{}", identity::register(&s, registry, uri.as_deref(), dry_run, sponsored).await?);
+            }
+            IdentityCmd::Uri { agent, registry, agent_id, uri, file, sponsored, dry_run } => {
+                let uri = match (uri, file) {
+                    (Some(uri), None) => uri,
+                    (None, Some(path)) => identity::data_uri(&std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?)?,
+                    _ => bail!("give the URI (--uri) or the registration file that the URI is to carry (--file), one of the two"),
+                };
+                let s = session(&agent).await?;
+                print!("{}", identity::set_uri(&s, registry, agent_id, &uri, dry_run, sponsored).await?);
+            }
+            IdentityCmd::File { agent, registry, agent_id, name, description, image, service, out } => {
+                let s = session(&agent).await?;
+                let registration = match (agent_id, registry) {
+                    (Some(id), Some(registry)) => Some((id, registry)),
+                    (None, None) => None,
+                    _ => bail!("--agent-id and --registry go together: a registration is an agent's id in a registry"),
+                };
+                let file = identity::file(&s, &identity::FileArgs { name, description, image, services: service, registration })?;
+                let text = format!("{}\n", serde_json::to_string_pretty(&file)?);
+                match out {
+                    Some(path) => {
+                        std::fs::write(&path, &text).with_context(|| format!("writing {}", path.display()))?;
+                        println!("registration file of {} written to {} ({} bytes)", s.account, path.display(), text.len());
+                    }
+                    None => print!("{text}"),
+                }
+            }
+            IdentityCmd::Wallet { agent, registry, agent_id, deadline } => {
+                let s = session(&agent).await?;
+                identity::wallet(&s, registry, agent_id, deadline).await?;
+            }
+            IdentityCmd::Feedback {
+                agent,
+                registry,
+                reputation,
+                agent_id,
+                payment,
+                value,
+                decimals,
+                tag1,
+                tag2,
+                endpoint,
+                from_block,
+                uri,
+                out,
+                sponsored,
+                dry_run,
+            } => {
+                let s = session(&agent).await?;
+                let said = identity::Said { value, decimals, tag1, tag2, endpoint };
+                let args = identity::FeedbackArgs { registry, reputation, agent_id, said, payment, from_block, uri, out, dry_run, sponsored };
+                print!("{}", identity::feedback(&s, &args).await?);
             }
         },
         Cmd::Gateway { cmd } => match cmd {

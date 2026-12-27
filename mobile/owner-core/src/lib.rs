@@ -2,6 +2,7 @@
 //! same bytes and the same hashes (docs/MOBILE_OWNER_DESIGN.md §7).
 
 pub mod abi;
+pub mod app_data;
 pub mod enroll;
 pub mod facts;
 #[cfg(feature = "ffi")]

@@ -241,6 +241,31 @@ tx [`0x785332105fd8085d50e542ff9f677eba964399bbc0d71333ddd71fed03e669bb`](https:
   `0.1.0-pre.5`, the crate and the bundle, as its latest version since
   2026-12-25:
   [`docs/MCP_SERVER.md`](MCP_SERVER.md).
+- Since the release `v0.1.0-pre.5`, on `master` and in no published version
+  yet. No contract changed, so the instances above are the current ones.
+  Each is tested on a local chain; what was also run against a test network
+  is on its page.
+  - x402: a seller's payment identifier answered, its signed offer and
+    receipt checked and kept with the payment, the account's payments listed
+    from the chain (`x402 payments`), a price asked without paying
+    (`x402 quote`), several sellers added in one rotation
+    ([`docs/ERC1271.md`](ERC1271.md)).
+  - Five starter mandates, complete configs with the owner's values left
+    open ([`examples/mandates/`](../examples/mandates/README.md)).
+  - CoW Swap: the document behind an order's `appData` built, registered and
+    shown to the owner
+    ([`docs/TRADING_WALKTHROUGH.md`](TRADING_WALKTHROUGH.md#what-an-orders-appdata-commits-to)).
+  - A mandate read from the chain by anyone, with no config and no key
+    (`permission read`, [`docs/AGENT_CONFIG.md`](AGENT_CONFIG.md)), also by
+    an agent's id in an ERC-8004 registry. The commands that register the
+    account there with its mandate named, and that leave feedback on an
+    agent that was paid, have run on a local chain only
+    ([`docs/ERC8004.md`](ERC8004.md)).
+  - The mandate's accounting proved in a model in Lean 4 for a history of
+    any length, its histories replayed on the contract
+    ([`docs/ACCOUNTING_MODEL.md`](ACCOUNTING_MODEL.md)); and two lists of
+    calls sent from the agent's place through the whole stack
+    ([`docs/FUZZING.md`](FUZZING.md#the-agents-seat-lists-of-calls-through-the-whole-stack)).
 - Releases: `v0.1.0-pre.5` (2026-12-25, UTC) is the
   latest, a pre-release for test networks, tagged on the commit the fourth
   full internal audit covered with the fixes of its seventeen findings,

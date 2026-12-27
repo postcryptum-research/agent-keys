@@ -663,6 +663,24 @@ Its runs are in [`docs/REDEPLOY.md`](../../docs/REDEPLOY.md#moving-accounts-to-t
 nineteen operations signed on the phone on 2026-12-25 (UTC), on four test
 networks.
 
+### The document behind a CoW Swap venue's appData (version 0.4.27, core 0.4.3)
+
+The review shows what the orders of a CoW Swap venue commit to
+([#670](https://github.com/postcryptum-research/agent-keys/issues/670)). A
+venue's config pins `appData`, the hash of a document that CoW's order book
+acts on: a partner fee and who receives it, calls made around an order.
+Where the laptop sends that document beside the request, the phone hashes
+what it was sent, and for the document that hashes to the pinned value it
+shows the application, each partner fee with its recipient and each call
+around an order, the fees and the calls in bold and among the warnings. A
+document it does not read whole is shown as written, with the reason.
+Without the document the review says, in bold, that the document the hash
+stands for was not shown; the build before this one said that it does not
+know what the hash stands for. The build knows the modules of the build
+before it and nothing else changes.
+
+No run of this build is recorded here yet.
+
 ### A chain whose gas token is not ether (versions 0.4.5 to 0.4.7)
 
 The build knows Arc testnet (chain 5042002), where the gas token is USDC,

@@ -621,6 +621,35 @@ fn decoder_name(kind: VenueKind, venue: &str) -> String {
     }
 }
 
+/// The key under which this build's deployments file of `chain_id` records
+/// `address` (`agentPolicy`, `agentPolicyV17`, `kernel`, `kernelFactory`,
+/// …): what a reader with no file of its own holds an address to (#671).
+/// `None` for an address the file does not record, and for a chain the
+/// build has no file of. A key says where the address is recorded, not that
+/// it is current: `agentPolicy` is the current policy and `agentPolicyV17`
+/// an earlier one. On the local test chain of a development build, the
+/// current contracts of the file whose code the CLI's harness installs
+/// there, as `for_chain` has them.
+pub fn recorded_as(chain_id: u64, address: Address) -> Option<String> {
+    let (file, own_chain) = match chain_id {
+        84532 => (BASE_SEPOLIA, true),
+        11155111 => (SEPOLIA, true),
+        5042002 => (ARC_TESTNET, true),
+        97 => (BSC_TESTNET, true),
+        421614 => (ARBITRUM_SEPOLIA, true),
+        #[cfg(feature = "test-chains")]
+        31337 => (BASE_SEPOLIA, false),
+        _ => return None,
+    };
+    let map = serde_json::from_str::<BTreeMap<String, serde_json::Value>>(file).ok()?;
+    map.into_iter().find_map(|(key, value)| {
+        let recorded = value.as_str()?.parse::<Address>().ok()?;
+        // off its own chain a file's earlier versions and its paymaster are not there (`from_deployments`)
+        let there = own_chain || !(key == "whitelistPaymaster" || contract_name(&key).is_some_and(|(_, superseded)| superseded));
+        (recorded == address && there).then_some(key)
+    })
+}
+
 /// The chains this build has facts for.
 pub fn chains() -> Vec<u64> {
     let mut chains = vec![84532, 11155111, 5042002, 97, 421614];
