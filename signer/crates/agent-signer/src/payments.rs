@@ -115,6 +115,10 @@ pub(crate) struct Unannounced {
 /// The operations each transaction handed the EntryPoint, as far as asked.
 type Carried = HashMap<B256, Vec<IEntryPoint::PackedUserOperation>>;
 
+/// The registrations the operations of a bundle call for and no event has taken yet, by the bundle's
+/// transaction and its first operation of the account.
+type Unmatched = HashMap<(B256, Option<B256>), Vec<(Authorization, PermissionId)>>;
+
 /// What is said of a registration the policy announced where it booked it,
 /// and whose operation could not be told from the others of its bundle.
 const PERMISSION_UNKNOWN: &str = "the policy booked it, and the operations of its bundle do not say under which permission";
@@ -739,7 +743,7 @@ impl Session {
         // the permission whose operation carried each registration, from its transaction's receipt
         let mut receipts: HashMap<B256, TransactionReceipt> = HashMap::new();
         let mut carried = Carried::new();
-        let mut bundles: HashMap<(B256, Option<B256>), Vec<(Authorization, PermissionId)>> = HashMap::new();
+        let mut bundles = Unmatched::new();
         for reg in regs.iter_mut().filter(|reg| !reg.unannounced) {
             if let std::collections::hash_map::Entry::Vacant(slot) = receipts.entry(reg.tx) {
                 let receipt = self
