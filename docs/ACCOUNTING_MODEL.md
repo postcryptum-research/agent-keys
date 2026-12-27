@@ -395,7 +395,9 @@ and announced.
 
 `[V]` Run on 2026-12-26 (UTC), Foundry 1.10.0 on Linux x86-64, three copies
 at a time: the replay passes on the policy as it is and fails on each of
-the 24 copies, 25 of 25 as they must be, in 38 seconds.
+the 24 copies, 25 of 25 as they must be, in 38 seconds. Run again on
+2026-12-27, Foundry 1.8.5 on macOS arm64, with the breaks added since and
+`x402-not-announced`: 33 of 33, the replay and 32 breaks.
 
 **What it does not reach.** A history has one account and one id, the
 native asset and two tokens, one payee, and gas the account pays. It has
