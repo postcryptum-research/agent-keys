@@ -1,6 +1,7 @@
 {
   "name": "agent-keys-jinn-example",
   "private": true,
+  "packageManager": "npm@10.9.11",
   "description": "Jinn's Safe broadcaster port on a hardware-signed Kernel owner (agent-keys)",
   "license": "MIT",
   "scripts": {

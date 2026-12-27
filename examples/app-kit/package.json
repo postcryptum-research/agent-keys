@@ -1,6 +1,7 @@
 {
   "name": "agent-keys-app-kit-example",
   "private": true,
+  "packageManager": "npm@10.9.11",
   "type": "module",
   "description": "Circle's App Kit bridging USDC through a hardware-signed ERC-4337 agent account under the owner's mandate (agent-keys)",
   "license": "MIT",

@@ -31,6 +31,8 @@ updates:
 
   # The lock files alone here too: the examples hold viem to the version AgentKit
   # bundles, and a wider range is a change of the example, made by hand.
+  # Each of these names npm 10 as its `packageManager`: npm 11 leaves out
+  # entries without which the npm 10 of Node 22 refuses the lock file (#721).
   - package-ecosystem: npm
     directories:
       - /examples/agentkit
