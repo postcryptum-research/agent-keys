@@ -51,8 +51,8 @@ env:
   # (contracts/test/SafeFaithfulProof.t.sol, issue #663) run the Safe's own
   # code behind its proxy, a path several times the native face's, and
   # Kontrol has not been tried on them: Halmos alone holds them and their
-  # break, until a run by hand says what Kontrol takes (docs/FUZZING.md).
-  SAFE_HALMOS_ONLY_BREAKS: safe-tx-gas-not-held
+  # breaks, until a run by hand says what Kontrol takes (docs/FUZZING.md).
+  SAFE_HALMOS_ONLY_BREAKS: safe-tx-gas-not-held|safe-gas-price-not-held
   # contracts/test/NativeFaceLemmas.k has two modules. FACE-BUFFER is a
   # theorem KEVM lacks, and every proof of the native face is built with it.
   # FACE-OFFSETS adds an assumption about storage locations: only the proofs

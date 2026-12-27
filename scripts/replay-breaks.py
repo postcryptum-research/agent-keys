@@ -35,6 +35,7 @@ REPLAY = "AccountingReplayTest"
 OUTSIDE = {
     "safe-inner-value": "no call through a Safe",
     "safe-tx-gas-not-held": "no call through a Safe",
+    "safe-gas-price-not-held": "no call through a Safe",
     "multisend-legs-summed": "no MultiSend",
     "allowance-left-open": "no approval",
     "venue-call-value-counted": "no venue",

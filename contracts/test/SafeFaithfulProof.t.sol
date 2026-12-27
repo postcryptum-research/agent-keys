@@ -33,9 +33,13 @@ import {Vm} from "forge-std/Vm.sol";
 /// assertion and the Safe's nonce would all read as if it had been. So the
 /// judge (`SafeShapes`) holds the three gas words to 0, and with them at 0
 /// the Safe fails with its inner call, and Kernel's batch with the Safe. The
-/// `safeTxGas` word is symbolic in every proof here: whatever the agent puts
-/// there, either the operation is refused or the Safe's success is the inner
-/// call's.
+/// three words (`safeTxGas`, `baseGas`, `gasPrice`) are symbolic in every
+/// proof here: whatever the agent puts there, either the operation is
+/// refused or the Safe's success is the inner call's. Of the two words the
+/// Safe's line names, each has its break below; `baseGas` has none that a
+/// proof here could fail, since at a `gasPrice` of 0 the Safe never reads it
+/// (`handlePayment` runs only `if (gasPrice > 0)`), and `AgentPermission.t.sol`
+/// holds its refusal by a test.
 ///
 /// - `check_safe_faithful_value`: a Safe transaction sending a symbolic
 ///   value to the payee;
@@ -47,8 +51,10 @@ import {Vm} from "forge-std/Vm.sol";
 ///
 /// Each: refused, stop (the counts are `BudgetProof.t.sol`'s business).
 /// Accepted and executed (the account's batch succeeded): the payee holds
-/// exactly the count the policy booked, and the Safe's nonce moved once.
-/// Accepted and failed: nothing reached the payee, the nonce did not move,
+/// exactly the count the policy booked, the Safe lost exactly that count and
+/// no more (a `gasPrice` would pay a refund out of the Safe to a receiver the
+/// agent picks), and the Safe's nonce moved once. Accepted and failed:
+/// nothing reached the payee, nothing left the Safe, the nonce did not move,
 /// and the charge stays, which is the budget's safe side. Why the Safe
 /// failed is not stated: under a prover the gas is symbolic, and the Safe's
 /// own `require(gasleft() >= ...)` (GS010) can fail at any amount.
@@ -59,16 +65,15 @@ import {Vm} from "forge-std/Vm.sol";
 /// each of its statements says none does, and must fail.
 ///
 /// SCOPE. One Safe transaction per operation, one or two legs, the shapes
-/// fixed with symbolic amounts and one symbolic gas word; the real Safe and
+/// fixed with symbolic amounts and the three gas words symbolic; the real Safe and
 /// MultiSend at the revision `lib/safe-smart-account` pins, behind a proxy
 /// of its factory, the account its one owner. The signature is the
 /// pre-validated one the account gives (v = 1, r = the owner), which the
-/// Safe accepts from its owner as msg.sender. `baseGas`, `gasPrice`, the gas
-/// token and the refund receiver are 0 in every operation: a `gasPrice`
-/// other than 0 is the other word that lets a Safe swallow its inner call's
-/// failure, and it also pays a refund out of the Safe; the judge refuses it
-/// as it refuses `safeTxGas`, and `AgentPermission.t.sol` holds the refusal.
-/// Gas is not charged in these operations (their gas fields are 0), so that
+/// Safe accepts from its owner as msg.sender. The gas token and the refund
+/// receiver are 0 in every operation (with the refund receiver 0 a refund
+/// would go to `tx.origin`; the judge holds both words to an address's form,
+/// and with `gasPrice` at 0 neither is read). Gas is not charged in these
+/// operations (the operation's own gas fields are 0), so that
 /// the native count is the value alone. What the Safe holds is less than the
 /// cap per operation (`SAFE_FUNDS`, `SAFE_TOKENS`), so that an accepted
 /// transfer can fail at execution: the policy cannot read the Safe's balance
@@ -179,20 +184,24 @@ contract SafeFaithfulProof {
 
     // --- the proofs ---
 
-    /// A Safe transaction sending `value` to the payee, with any `safeTxGas`
-    /// word: executed, the payee received exactly the native count booked and
-    /// the Safe's nonce moved once; failed, nothing reached the payee, the
-    /// nonce did not move, and the charge stays.
-    function check_safe_faithful_value(uint256 value, uint256 safeTxGas) public {
-        PackedUserOperation memory op = _guardedSafe(PAYEE, value, "", 0, safeTxGas);
+    /// A Safe transaction sending `value` to the payee, with any three gas
+    /// words: executed, the payee received exactly the native count booked,
+    /// the Safe lost exactly that count and its nonce moved once; failed,
+    /// nothing reached the payee, nothing left the Safe, the nonce did not
+    /// move, and the charge stays.
+    function check_safe_faithful_value(uint256 value, uint256 safeTxGas, uint256 baseGas, uint256 gasPrice) public {
+        PackedUserOperation memory op = _guardedSafe(PAYEE, value, "", 0, safeTxGas, baseGas, gasPrice);
         if (_validate(op) == 1) return;
         uint256 before = PAYEE.balance;
+        uint256 held = address(safe).balance;
         (bool ok,) = address(acct).call(op.callData);
         if (ok) {
             assert(PAYEE.balance - before == _nativeSpent());
+            assert(held - address(safe).balance == _nativeSpent());
             assert(safe.nonce() == 1);
         } else {
             assert(PAYEE.balance == before);
+            assert(address(safe).balance == held);
             assert(safe.nonce() == 0);
             assert(_nativeSpent() == value);
         }
@@ -201,37 +210,47 @@ contract SafeFaithfulProof {
     /// A Safe transaction calling the token's `transfer` of `amount` to the
     /// payee, the inner call judged as the account's own would be: the same
     /// three outcomes, for the token's count.
-    function check_safe_faithful_token(uint256 amount, uint256 safeTxGas) public {
+    function check_safe_faithful_token(uint256 amount, uint256 safeTxGas, uint256 baseGas, uint256 gasPrice) public {
         PackedUserOperation memory op =
-            _guardedSafe(token, 0, abi.encodeWithSelector(TRANSFER, PAYEE, amount), 0, safeTxGas);
+            _guardedSafe(token, 0, abi.encodeWithSelector(TRANSFER, PAYEE, amount), 0, safeTxGas, baseGas, gasPrice);
         if (_validate(op) == 1) return;
+        uint256 held = address(safe).balance;
         (bool ok,) = address(acct).call(op.callData);
         if (ok) {
             assert(Ledger(token).balanceOf(PAYEE) == _tokenSpent());
+            assert(SAFE_TOKENS - Ledger(token).balanceOf(address(safe)) == _tokenSpent());
             assert(safe.nonce() == 1);
         } else {
             assert(Ledger(token).balanceOf(PAYEE) == 0);
+            assert(Ledger(token).balanceOf(address(safe)) == SAFE_TOKENS);
             assert(safe.nonce() == 0);
             assert(_tokenSpent() == amount);
         }
+        // native value is not in this transaction: none left the Safe either way
+        assert(address(safe).balance == held);
     }
 
     /// A Safe delegatecalling MultiSend with two legs of `v1` and `v2` to the
     /// payee: executed, the payee received exactly their booked sum; failed
     /// (MultiSend reverts all its legs with the one that fails), nothing
     /// reached the payee and the sum stays booked.
-    function check_safe_faithful_multiSend(uint256 v1, uint256 v2, uint256 safeTxGas) public {
+    function check_safe_faithful_multiSend(uint256 v1, uint256 v2, uint256 safeTxGas, uint256 baseGas, uint256 gasPrice)
+        public
+    {
         bytes memory txs = abi.encodePacked(uint8(0), PAYEE, v1, uint256(0), uint8(0), PAYEE, v2, uint256(0));
         PackedUserOperation memory op =
-            _guardedSafe(multiSend, 0, abi.encodeWithSelector(MULTI_SEND, txs), 1, safeTxGas);
+            _guardedSafe(multiSend, 0, abi.encodeWithSelector(MULTI_SEND, txs), 1, safeTxGas, baseGas, gasPrice);
         if (_validate(op) == 1) return;
         uint256 before = PAYEE.balance;
+        uint256 held = address(safe).balance;
         (bool ok,) = address(acct).call(op.callData);
         if (ok) {
             assert(PAYEE.balance - before == _nativeSpent());
+            assert(held - address(safe).balance == _nativeSpent());
             assert(safe.nonce() == 1);
         } else {
             assert(PAYEE.balance == before);
+            assert(address(safe).balance == held);
             assert(safe.nonce() == 0);
             // accepted, so the policy's sum did not wrap: nothing wraps here
             assert(_nativeSpent() == v1 + v2);
@@ -242,14 +261,18 @@ contract SafeFaithfulProof {
 
     /// The account's nonce-guarded Safe transaction, as the policy admits
     /// one: a batch of the nonce assertion and `execTransaction`, the latter
-    /// with the pre-validated signature (v = 1, r = the owner), `baseGas`
-    /// and `gasPrice` 0, no gas token and no refund receiver, and the
-    /// `safeTxGas` word given. Gas fields 0: the native count is value alone.
-    function _guardedSafe(address to, uint256 value, bytes memory inner, uint256 operation, uint256 safeTxGas)
-        internal
-        view
-        returns (PackedUserOperation memory op)
-    {
+    /// with the pre-validated signature (v = 1, r = the owner), the three gas
+    /// words given, no gas token and no refund receiver. The operation's own
+    /// gas fields are 0: the native count is value alone.
+    function _guardedSafe(
+        address to,
+        uint256 value,
+        bytes memory inner,
+        uint256 operation,
+        uint256 safeTxGas,
+        uint256 baseGas,
+        uint256 gasPrice
+    ) internal view returns (PackedUserOperation memory op) {
         Execution[] memory legs = new Execution[](2);
         legs[0] = Execution(
             address(nonceAssert), 0, abi.encodeWithSelector(SafeNonceAssert.check.selector, address(safe), uint256(0))
@@ -259,17 +282,7 @@ contract SafeFaithfulProof {
             address(safe),
             0,
             abi.encodeWithSelector(
-                SAFE_EXEC,
-                to,
-                value,
-                inner,
-                operation,
-                safeTxGas,
-                uint256(0),
-                uint256(0),
-                address(0),
-                address(0),
-                signature
+                SAFE_EXEC, to, value, inner, operation, safeTxGas, baseGas, gasPrice, address(0), address(0), signature
             )
         );
         // CALLTYPE_BATCH (0x01) in the mode's first byte, default exec type
