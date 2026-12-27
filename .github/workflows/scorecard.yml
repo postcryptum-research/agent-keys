@@ -2,9 +2,15 @@ name: scorecard
 # The OpenSSF Scorecard (https://scorecard.dev) of this repository: how it is
 # kept, check by check, from 0 to 10. Once a week and by hand, on master; on a
 # pull request that changes this file it runs on the files alone, without the
-# checks that read the repository's settings. The table is in the run's
-# summary. Nothing is sent to scorecard.dev: `publish_results` is off, and the
-# job holds no permission to sign a result for it.
+# checks that read the repository's settings, and publishes nothing. The table
+# is in the run's summary, and master's result is published at
+# https://scorecard.dev/viewer/?uri=github.com/postcryptum-research/agent-keys,
+# which the README's badge reads. A published result is signed as this
+# workflow's and stays in a public log.
+#
+# scorecard.dev takes a result only from a job made of a few known actions, with
+# no `run` step, and from a workflow without `env` or `defaults` of its own: so
+# the table is a job by itself.
 on:
   workflow_dispatch:
   schedule:
@@ -20,6 +26,9 @@ concurrency:
 jobs:
   scorecard:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # signs the published result
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,7 +37,23 @@ jobs:
         with:
           results_file: scorecard.json
           results_format: json
-          publish_results: false
+          publish_results: true
+          fail_on_publish_error: true # a result that is refused is a red run
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: scorecard
+          path: scorecard.json
+          if-no-files-found: error
+  table:
+    needs: scorecard
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: scorecard
       - name: The table
         run: |
           jq -r '"**Score: \(.score) of 10**\n\n| Check | Score | Why |\n|---|---|---|",
