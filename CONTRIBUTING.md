@@ -72,9 +72,10 @@ made a mistake or decided something: that is "the review", "the owner" and the i
   commit of `master` it was built on.
 - The secret scan runs on every push and pull request. Run it before pushing:
   `gitleaks git . --redact --log-opts="--all" --exit-code 1`.
-- A maintainer reviews it. What changes rights on a real chain (installing or revoking a mandate, changing a
-  root key, moving funds) is done by the account's owner with the owner key, never by a pull request or a
-  script.
+- A maintainer reviews it. `master` takes a pull request with one approval and the `contracts` and `rust`
+  checks passed, whoever wrote it, and no direct push.
+- What changes rights on a real chain (installing or revoking a mandate, changing a root key, moving funds) is
+  done by the account's owner with the owner key, never by a pull request or a script.
 - Contributions are accepted under the licence of the directory they change: Apache-2.0 in `signer/` and
   `mobile/`, MIT elsewhere ([`README.md`](README.md#license)).
 
