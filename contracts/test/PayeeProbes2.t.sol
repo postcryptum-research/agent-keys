@@ -325,21 +325,39 @@ contract PayeeProbes2 is PayeeProbes {
         return reads[reads.length - 1];
     }
 
-    /// Validation holds the rule on its own: an entry written straight into
-    /// the mandate's storage, as an earlier version of the policy could have
-    /// left it, is refused for a token with a limit.
+    /// Validation holds the rule on its own: an entry for a function it does
+    /// not meter, written straight into the mandate's storage without what
+    /// install says of its target (`Allowed.unlimited`), is refused, on a
+    /// token with a limit and on any other contract.
     function test_probe2_validationRefusesAnUnmeteredEntryPlantedInStorage() public {
         bytes32 id = bytes32(PermissionId.unwrap(AGENT_ID));
         vm.store(address(policy), _allowedSlot(id, address(token), MockToken.mint.selector), bytes32(uint256(1)));
         assertTrue(policy.isAllowed(acct, id, address(token), MockToken.mint.selector), "not planted where the policy reads");
         _expectRefused(_agentOp(address(token), 0, abi.encodeCall(MockToken.mint, (STRANGER, 1_000_000 ether))));
         assertEq(token.balanceOf(STRANGER), 0);
-        // planted the same way for a contract without a limit, an entry is an ordinary call and runs
         vm.store(address(policy), _allowedSlot(id, address(counter), Counter.reset.selector), bytes32(uint256(1)));
+        assertTrue(policy.isAllowed(acct, id, address(counter), Counter.reset.selector), "not planted where the policy reads");
+        _expectRefused(_agentOp(address(counter), 0, abi.encodeWithSelector(Counter.reset.selector)));
+        // as install writes it for a contract without a limit, the entry is an ordinary call and runs
+        vm.store(address(policy), _allowedSlot(id, address(counter), Counter.reset.selector), PLAIN_ENTRY);
         _send(_agentOp(address(counter), 0, abi.encodeWithSelector(Counter.increment.selector)));
         assertEq(counter.count(), 1);
         _send(_agentOp(address(counter), 0, abi.encodeWithSelector(Counter.reset.selector)));
         assertEq(counter.count(), 0);
+    }
+
+    /// And the other way about: `transfer` planted for a token without a
+    /// limit is refused, whatever the amount. Install refuses such an entry:
+    /// a metered function has a limit to be held to, or it is not allowed.
+    function test_probe2_validationRefusesAMeteredEntryWithoutALimitPlantedInStorage() public {
+        bytes32 id = bytes32(PermissionId.unwrap(AGENT_ID));
+        MockToken other = new MockToken();
+        other.mint(acct, 1 ether);
+        vm.store(address(policy), _allowedSlot(id, address(other), MockToken.transfer.selector), PLAIN_ENTRY);
+        assertTrue(policy.isAllowed(acct, id, address(other), MockToken.transfer.selector), "not planted where the policy reads");
+        _expectRefused(_agentOp(address(other), 0, abi.encodeCall(MockToken.transfer, (STRANGER, 1 ether))));
+        _expectRefused(_agentOp(address(other), 0, abi.encodeCall(MockToken.transfer, (STRANGER, 0))));
+        assertEq(other.balanceOf(acct), 1 ether);
     }
 
     address internal constant PERMIT2_ADDR = 0x000000000022D473030F116dDEE9F6B43aC78BA3;
@@ -394,7 +412,7 @@ contract PayeeProbes2 is PayeeProbes {
         bytes memory call_ =
             abi.encodeWithSelector(PERMIT2_APPROVE, address(token), STRANGER, type(uint160).max, type(uint48).max);
         bytes32 id = bytes32(PermissionId.unwrap(AGENT_ID));
-        vm.store(address(policy), _allowedSlot(id, PERMIT2_ADDR, PERMIT2_APPROVE), bytes32(uint256(1)));
+        vm.store(address(policy), _allowedSlot(id, PERMIT2_ADDR, PERMIT2_APPROVE), PLAIN_ENTRY);
         assertTrue(policy.isAllowed(acct, id, PERMIT2_ADDR, PERMIT2_APPROVE), "not planted where the policy reads");
         _expectRefused(_agentOp(PERMIT2_ADDR, 0, call_));
         Execution[] memory calls = new Execution[](2);
@@ -404,7 +422,7 @@ contract PayeeProbes2 is PayeeProbes {
 
         Safe safe = _withSafe();
         bytes32 safeId = bytes32(PermissionId.unwrap(SAFE_ID));
-        vm.store(address(policy), _allowedSlot(safeId, PERMIT2_ADDR, PERMIT2_APPROVE), bytes32(uint256(1)));
+        vm.store(address(policy), _allowedSlot(safeId, PERMIT2_ADDR, PERMIT2_APPROVE), PLAIN_ENTRY);
         assertTrue(policy.isAllowed(acct, safeId, PERMIT2_ADDR, PERMIT2_APPROVE), "not planted for the Safe's mandate");
         _expectRefused(_agentViaSafe(safe, _safeExec(safe, PERMIT2_ADDR, 0, call_, Enum.Operation.Call, 0)));
         _expectRefused(
@@ -413,7 +431,7 @@ contract PayeeProbes2 is PayeeProbes {
         assertEq(counter.count(), 0);
 
         address neighbour = address(uint160(PERMIT2_ADDR) ^ 1);
-        vm.store(address(policy), _allowedSlot(id, neighbour, PERMIT2_APPROVE), bytes32(uint256(1)));
+        vm.store(address(policy), _allowedSlot(id, neighbour, PERMIT2_APPROVE), PLAIN_ENTRY);
         _send(_agentOp(neighbour, 0, call_));
     }
 
@@ -427,7 +445,7 @@ contract PayeeProbes2 is PayeeProbes {
         bytes4 onInstall = bytes4(keccak256("onInstall(bytes)"));
         bytes memory call_ = abi.encodeWithSelector(onInstall, abi.encode(bytes32(0), bytes32(0)));
         bytes32 id = bytes32(PermissionId.unwrap(AGENT_ID));
-        vm.store(address(policy), _allowedSlot(id, address(forbidden), onInstall), bytes32(uint256(1)));
+        vm.store(address(policy), _allowedSlot(id, address(forbidden), onInstall), PLAIN_ENTRY);
         assertTrue(policy.isAllowed(acct, id, address(forbidden), onInstall), "not planted where the policy reads");
         _expectRefused(_agentOp(address(forbidden), 0, call_));
         Execution[] memory calls = new Execution[](2);
@@ -438,7 +456,7 @@ contract PayeeProbes2 is PayeeProbes {
 
         // the same slot under an ordinary function is read as allowed
         bytes4 any = bytes4(0x12345678);
-        vm.store(address(policy), _allowedSlot(id, address(forbidden), any), bytes32(uint256(1)));
+        vm.store(address(policy), _allowedSlot(id, address(forbidden), any), PLAIN_ENTRY);
         assertTrue(policy.isAllowed(acct, id, address(forbidden), any));
     }
 }

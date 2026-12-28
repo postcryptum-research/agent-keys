@@ -82,7 +82,7 @@ BREAKS = [
      "c.spent = before.spent < c.budget ? before.spent : c.budget;", "c.spent = 0;", "policy/PolicyInstall.sol"),
     # a total over the mandate's life beside its budget per period (#470)
     ("token-total-passed", "BudgetProof.check_total_token_twoPeriods", "_tokenSpent",
-     "if (all > most) return type(uint256).max;", "if (all > most + 1) return type(uint256).max;",
+     "if (all > w.total) return type(uint256).max;", "if (all > uint256(w.total) + 1) return type(uint256).max;",
      "policy/PolicyLedger.sol"),
     ("token-total-booked-short", "BudgetProof.check_total_token_twoPeriods", "_tokenSpent",
      "w.totalSpent = uint128(all);", "w.totalSpent = uint128(all - amount / 2);", "policy/PolicyLedger.sol"),
@@ -114,7 +114,7 @@ BREAKS = [
     ("earlier-period-admitted", "BudgetProof.check_period_native_noEarlierDay", "_enterPeriod",
      "if (seen < c.periodSeen) return (false, 0, 0);", "if (false) return (false, 0, 0);"),
     ("token-period-not-marked", "BudgetProof.check_period_token_sameDay", "_tokenSpent",
-     "w.seen = uint48(seen);", "", "policy/PolicyLedger.sol"),
+     "t.seen = uint48(seen);", "", "policy/PolicyLedger.sol"),
     ("token-count-not-turned", "BudgetProof.check_period_token_nextDay", "_tokenSpent",
      "t.spent = 0;", "", "policy/PolicyLedger.sol"),
     # an x402 authorization in the native token's ERC-20 face: what its

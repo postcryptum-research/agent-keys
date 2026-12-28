@@ -11,7 +11,8 @@ import {
     PaymasterPin,
     PolicyStorage,
     TokenLimit,
-    TokenWindow,
+    TokenState,
+    TotalState,
     VenuePin
 } from "./PolicyStorage.sol";
 import {PolicyRules} from "./PolicyRules.sol";
@@ -143,7 +144,8 @@ contract PolicyViews {
     {
         if (epoch >= PolicyStorage.store().configs[id][account].epoch) revert NotEnded();
         bytes32 m = PolicyRules.mandate(id, epoch);
-        return (PolicyRules.token(account, m, token).spent, PolicyRules.window(account, m, token).seen);
+        TokenState storage t = PolicyRules.token(account, m, token);
+        return (t.spent, t.seen);
     }
 
     /// @notice The native total of an ended installation of a permission and
@@ -179,7 +181,7 @@ contract PolicyViews {
         returns (uint128, uint128 totalSpent)
     {
         if (epoch >= PolicyStorage.store().configs[id][account].epoch) revert NotEnded();
-        TokenWindow storage w = PolicyRules.window(account, PolicyRules.mandate(id, epoch), token);
+        TotalState storage w = PolicyRules.total(account, PolicyRules.mandate(id, epoch), token);
         return (w.total, w.totalSpent);
     }
 
@@ -204,7 +206,7 @@ contract PolicyViews {
     /// @return total The total; 0 for none.
     /// @return totalSpent What has been charged to it.
     function tokenTotal(address account, bytes32 id, address token) public view returns (uint128, uint128 totalSpent) {
-        TokenWindow storage w = PolicyRules.window(
+        TotalState storage w = PolicyRules.total(
             account, PolicyRules.mandate(id, PolicyStorage.store().configs[id][account].epoch), token
         );
         return (w.total, w.totalSpent);
@@ -259,7 +261,7 @@ contract PolicyViews {
     /// @return True if the entry is on the allow-list.
     function isAllowed(address account, bytes32 id, address target, bytes4 selector) external view returns (bool) {
         bytes32 m = PolicyRules.mandate(id, PolicyStorage.store().configs[id][account].epoch);
-        return PolicyStorage.store().allowed[PolicyRules.allowedKey(m, target, selector)][account] != 0;
+        return PolicyStorage.store().allowed[PolicyRules.allowedKey(m, target, selector)][account].kind != 0;
     }
 
     /// @notice The permission's current limit for `token`, and what it has spent.
@@ -268,8 +270,9 @@ contract PolicyViews {
     /// @param token The token.
     /// @return The `TokenLimit`; `set` is false if the token has no limit.
     function tokenLimit(address account, bytes32 id, address token) external view returns (TokenLimit memory) {
-        return
+        TokenState storage t =
             PolicyRules.token(account, PolicyRules.mandate(id, PolicyStorage.store().configs[id][account].epoch), token);
+        return TokenLimit(t.maxPerOp, t.budget, t.spent, t.set, t.payeesOnly, t.domainSeparator);
     }
 
     /// @notice Whether the mandate lets `token` reach `payee`: true for any

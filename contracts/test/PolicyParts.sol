@@ -87,6 +87,11 @@ function _fromVector(string memory name, bytes memory args) returns (address mad
     require(made.code.length != 0, "a vector did not deploy");
 }
 
+/// @dev An allow-list entry as install writes it for a plain call to a target
+/// the mandate limits nothing on: kind 1, `unlimited`. What a test writes
+/// into the policy's storage to have only the rule it asks about refuse.
+bytes32 constant PLAIN_ENTRY = bytes32(uint256(0x0101));
+
 /// @dev The four counters the proofs read (`BudgetProof.t.sol`,
 /// `VenueCallProof.t.sol`), read from the policy's storage by their slots,
 /// as `PolicyViews` reads them, without a call. Through the policy a read is
@@ -95,13 +100,13 @@ function _fromVector(string memory name, bytes memory args) returns (address mad
 /// that has to find a counterexample did not finish in an hour that way.
 /// `PolicyFuzzTotals` holds each reader equal to its view after every
 /// operation. The layout is `PolicyStorage.Layout` at slot 0: `configs` its
-/// first mapping, `tokens` its fourth and `tokenPeriod` its seventh, each
+/// first mapping, `tokens` its fourth and `tokenTotals` its seventh, each
 /// keyed `[key][account]`.
 library PolicySlots {
     Vm private constant VM = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
     uint256 private constant CONFIGS = 0;
     uint256 private constant TOKENS = 3;
-    uint256 private constant TOKEN_PERIOD = 6;
+    uint256 private constant TOKEN_TOTALS = 6;
 
     /// The first slot of `layout[key][account]`, the mapping at `place`.
     function _at(bytes32 key, address account, uint256 place) private pure returns (uint256) {
@@ -134,19 +139,19 @@ library PolicySlots {
         return uint128(_load(policy, c, 3) >> 128);
     }
 
-    /// `tokenLimit(account, id, token).spent`: `TokenLimit`'s second slot, its low 128 bits.
+    /// `tokenLimit(account, id, token).spent`: `TokenState`'s second slot, its low 128 bits.
     function tokenSpent(address policy, address account, bytes32 id, address token) internal view returns (uint128) {
         bytes32 key = keccak256(abi.encode(_mandate(policy, account, id), token));
         return uint128(_load(policy, _at(key, account, TOKENS), 1));
     }
 
-    /// `tokenTotal(account, id, token)`'s `totalSpent`: `TokenWindow`'s second slot, its low 128 bits.
+    /// `tokenTotal(account, id, token)`'s `totalSpent`: `TotalState`'s one slot, its high 128 bits.
     function tokenTotalSpent(address policy, address account, bytes32 id, address token)
         internal
         view
         returns (uint128)
     {
         bytes32 key = keccak256(abi.encode(_mandate(policy, account, id), token));
-        return uint128(_load(policy, _at(key, account, TOKEN_PERIOD), 1));
+        return uint128(_load(policy, _at(key, account, TOKEN_TOTALS), 0) >> 128);
     }
 }

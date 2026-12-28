@@ -4,7 +4,7 @@ pragma solidity ^0.8.38;
 import {Test} from "forge-std/Test.sol";
 
 import {AgentPolicy} from "../src/AgentPolicy.sol";
-import {deployPolicy} from "./PolicyParts.sol";
+import {PLAIN_ENTRY, deployPolicy} from "./PolicyParts.sol";
 import {IAgentPolicy} from "../src/policy/IAgentPolicy.sol";
 import {PayeesFor} from "./PayeesFor.sol";
 import {SafeNonceAssert} from "../src/SafeNonceAssert.sol";
@@ -753,14 +753,15 @@ contract TotalsTest is Test {
         assertEq(_tokenSpent(first, NEW), 0);
     }
 
-    /// The `totalSpent` of a token's `TokenWindow`: the second slot of the
-    /// value at `tokenPeriod[keccak(mandate, token)][account]`, the seventh
+    /// The `totalSpent` of a token's `TotalState`: the high half of the one
+    /// slot at `tokenTotals[keccak(mandate, token)][account]`, the seventh
     /// mapping of the layout at slot 0 (`PolicyStorage`).
     function _setTokenTotalSpent(IAgentPolicy p, bytes32 id, uint128 value) internal {
         (, uint32 epoch,,,,) = p.configs(address(account), id);
         bytes32 key = keccak256(abi.encode(keccak256(abi.encode(id, epoch)), TOKEN));
         bytes32 slot = keccak256(abi.encode(address(account), keccak256(abi.encode(key, uint256(6)))));
-        vm.store(address(p), bytes32(uint256(slot) + 1), bytes32(uint256(value)));
+        uint256 total = uint128(uint256(vm.load(address(p), slot)));
+        vm.store(address(p), slot, bytes32(uint256(value) << 128 | total));
         (, uint128 read) = p.tokenTotal(address(account), id, TOKEN);
         assertEq(read, value, "not the slot of the total's count");
     }
@@ -1225,7 +1226,7 @@ contract TotalsTest is Test {
 
     /// Every slot of the policy a validation under totals reads or writes is
     /// `keccak256(account ‖ x) + n`; the widest value, `Config`, now takes
-    /// four slots, `TokenWindow` two.
+    /// four slots, `TokenState` three.
     function test_validationUnderTotalsTouchesOnlyTheAccountsSlots() public {
         _install(first, NEW, _as21(_mandate(first)));
         Execution[] memory legs = new Execution[](4);
@@ -1254,6 +1255,79 @@ contract TotalsTest is Test {
         assertEq(_nativeTotalSpent(first, NEW), 0.1 ether);
         assertEq(_tokenTotalSpent(first, NEW), 2e6);
         assertEq(_idTotalSpent(first, NEW), 1);
+    }
+
+    // --- what a charge reads ---
+
+    /// The first slot of `layout[keccak256(mandate, what)][account]`, the
+    /// mapping at `place` of `PolicyStorage.Layout`.
+    function _slotOf(bytes memory what, uint256 place) internal view returns (uint256) {
+        (, uint32 epoch,,,,) = first.configs(address(account), NEW);
+        bytes32 key = keccak256(abi.encodePacked(keccak256(abi.encode(NEW, epoch)), what));
+        return uint256(keccak256(abi.encode(address(account), keccak256(abi.encode(key, place)))));
+    }
+
+    /// Install says of each entry whether the mandate limits anything on its
+    /// target: nothing on the counter and on the policy itself, so `unlimited`;
+    /// not so for the token with a limit and the contract with id limits.
+    function test_anEntryIsUnlimitedOnlyWhereTheMandateLimitsNothing() public {
+        Mandate memory m = _mandate(first);
+        _install(first, NEW, _as21(m));
+        for (uint256 i; i < m.targets.length; i++) {
+            bool limited = m.targets[i] == TOKEN || m.targets[i] == IDS;
+            assertEq(
+                vm.load(address(first), bytes32(_slotOf(abi.encode(m.targets[i], m.selectors[i]), 2))),
+                limited ? bytes32(uint256(1)) : PLAIN_ENTRY,
+                "an entry's kind and `unlimited`"
+            );
+        }
+    }
+
+    /// Whether validating `op` read the policy's slot.
+    function _reads(PackedUserOperation memory op, uint256 slot) internal returns (bool) {
+        uint256 state = vm.snapshotState();
+        vm.record();
+        assertTrue(_accepts(first, NEW, op));
+        (bytes32[] memory reads,) = vm.accesses(address(first));
+        vm.revertToState(state);
+        for (uint256 i; i < reads.length; i++) {
+            if (uint256(reads[i]) == slot) return true;
+        }
+        return false;
+    }
+
+    /// A call to a target without a limit asks for none, and a token's total
+    /// is read only where it has one: a slot read for nothing costs every
+    /// operation 2,100 gas.
+    function test_aChargeReadsNoSlotItDoesNotNeed() public {
+        PackedUserOperation memory plain = _single(W, COUNTER, 0.1 ether, "");
+        PackedUserOperation memory transfer = _single(W, TOKEN, 0, abi.encodeWithSelector(ERC20_TRANSFER, PAYEE, 1e6));
+        Mandate memory m = _mandate(first);
+        _install(first, NEW, _as21(m));
+        assertTrue(_reads(plain, _slotOf(abi.encode(COUNTER, bytes4(0)), 2)), "the entry");
+        assertFalse(_reads(plain, _slotOf(abi.encode(COUNTER), 3) + 1), "the counter's limit");
+        assertFalse(_reads(plain, _slotOf(abi.encode(COUNTER), 7)), "the counter's ids");
+        assertTrue(_reads(transfer, _slotOf(abi.encode(TOKEN), 3) + 1), "the token's limit");
+        assertFalse(_reads(transfer, _slotOf(abi.encode(TOKEN), 7)), "the token's ids");
+        assertTrue(_reads(transfer, _slotOf(abi.encode(TOKEN), 6)), "the token's total");
+        account.uninstall(first, NEW);
+        m.tokenTotals = new AgentPolicy.TokenTotal[](0);
+        _install(first, NEW, _as21(m));
+        assertFalse(_reads(transfer, _slotOf(abi.encode(TOKEN), 6)), "a total the token does not have");
+    }
+
+    /// `tokenLimit()` answers its six words, the separator last, whatever the
+    /// storage keeps beside them: here the period's marker and a total.
+    function test_tokenLimitAnswersItsSixWords() public {
+        _install(first, NEW, _as21(_mandate(first)));
+        assertTrue(_accepts(first, NEW, _single(W, TOKEN, 0, abi.encodeWithSelector(ERC20_TRANSFER, PAYEE, 1e6))));
+        (bool ok, bytes memory answer) =
+            address(first).staticcall(abi.encodeCall(IAgentPolicy.tokenLimit, (address(account), NEW, TOKEN)));
+        assertTrue(ok);
+        assertEq(
+            answer,
+            abi.encode(uint256(TOKEN_CAP), uint256(TOKEN_BUDGET), uint256(1e6), uint256(1), uint256(1), DOMAIN)
+        );
     }
 
     function _isTheAccounts(bytes32 slot) internal returns (bool) {

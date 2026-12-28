@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.38;
 
-import {Config, NativeFacePin, Paid, Pending, TokenLimit, TokenWindow, VenuePin} from "./PolicyStorage.sol";
+import {Config, NativeFacePin, Paid, Pending, TokenState, TotalState, VenuePin} from "./PolicyStorage.sol";
 import {PolicyLedger} from "./PolicyLedger.sol";
 import {PolicyRules, TRANSFER_WITH_AUTHORIZATION} from "./PolicyRules.sol";
 import {IVenueDecoder} from "../venues/IVenueDecoder.sol";
@@ -164,7 +164,7 @@ contract PolicyRecords is PolicyLedger {
         ) = abi.decode(d[4:], (address, address, address, uint256, uint256, uint256, bytes32));
         if (from != msg.sender) return false; // the account checkUserOpPolicy runs for
         // A token with a limit and an EIP-712 domain
-        TokenLimit storage t = PolicyRules.token(msg.sender, m, token);
+        TokenState storage t = PolicyRules.token(msg.sender, m, token);
         if (!t.set || t.domainSeparator == bytes32(0)) return false;
         // Something to pay (a zero value marks no registration), and an end that fits `Pending`
         if (value == 0 || validBefore > type(uint48).max) return false;
@@ -228,7 +228,7 @@ contract PolicyRecords is PolicyLedger {
             // list, as for a charge above zero: at a contract where an amount of
             // zero means "all the caller holds", the charge would be nothing (#282)
             if (j.token != address(0)) {
-                TokenLimit storage named = PolicyRules.token(msg.sender, m, j.token);
+                TokenState storage named = PolicyRules.token(msg.sender, m, j.token);
                 if (!named.set || named.payeesOnly) return false;
             }
             // The approval was charged when it was judged. Without one there is
@@ -242,7 +242,7 @@ contract PolicyRecords is PolicyLedger {
             // Under a period, the order ends with the period it is charged in; a call is over at once
             if (!_endsWithThePeriod(uint256(j.validTo) + 1)) return false; // fillable up to and at `validTo`
             // A token with a limit, and without a payee list
-            TokenLimit storage t = PolicyRules.token(msg.sender, m, j.token);
+            TokenState storage t = PolicyRules.token(msg.sender, m, j.token);
             if (!t.set || t.payeesOnly) return false;
             // The cap per operation, over all of the operation's calls
             if (_movedThisOperation(j.token, j.mostSold) > t.maxPerOp) return false;
@@ -301,7 +301,7 @@ contract PolicyRecords is PolicyLedger {
         // The permission's current installation, and the token's limit under it
         Config storage c = _store().configs[id][msg.sender];
         bytes32 m = PolicyRules.mandate(id, c.epoch);
-        TokenLimit storage t = PolicyRules.token(msg.sender, m, token);
+        TokenState storage t = PolicyRules.token(msg.sender, m, token);
         // The digest of these terms, with the account as the payer
         bytes32 digest = _x402Digest(t.domainSeparator, msg.sender, to, value, validAfter, validBefore, nonce);
         Pending storage p = PolicyRules.pending(msg.sender, m, digest);
@@ -443,16 +443,14 @@ contract PolicyRecords is PolicyLedger {
     function _giveBack(Config storage c, bytes32 m, address token, uint256 chargedIn, uint256 part, uint256 value)
         internal
     {
-        TokenWindow storage w = PolicyRules.window(msg.sender, m, token);
-        (uint256 marker, uint256 most) = (w.seen, w.total);
+        TokenState storage t = PolicyRules.token(msg.sender, m, token);
         // Charged in the period the token's count is in: that count includes it
-        if (chargedIn == marker) {
-            PolicyRules.token(msg.sender, m, token).spent -= uint128(part);
-        }
+        if (chargedIn == t.seen) t.spent -= uint128(part);
         // A total that holds less than the charge gives back what it holds:
         // never below zero and never a revert, so that no reclaim that would
         // pass without a total fails with one
-        if (most != 0) {
+        if (t.hasTotal) {
+            TotalState storage w = PolicyRules.total(msg.sender, m, token);
             uint256 held = w.totalSpent;
             w.totalSpent = held > value ? uint128(held - value) : 0;
         }

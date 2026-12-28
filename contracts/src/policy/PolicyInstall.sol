@@ -12,8 +12,8 @@ import {
     PaymasterPin,
     PolicyStorage,
     ShapePin,
-    TokenLimit,
-    TokenWindow,
+    TokenState,
+    TotalState,
     VenuePin
 } from "./PolicyStorage.sol";
 import {IShapeJudge, SHAPE_BATCH, SHAPE_WALLET} from "../judges/IShapeJudge.sol";
@@ -263,15 +263,16 @@ contract PolicyInstall {
                 ) {
                     revert ForbiddenTarget(targets[i], selectors[i]);
                 }
-                PolicyStorage.store().allowed[PolicyRules.allowedKey(m, targets[i], selectors[i])][msg.sender] =
+                PolicyStorage.store().allowed[PolicyRules.allowedKey(m, targets[i], selectors[i])][msg.sender].kind =
                     _kindOf(m, selectors[i]);
             }
         }
         // One limit per token, none for the zero address; nothing spent yet
         for (uint256 i; i < tokens.length; i++) {
-            if (tokens[i].token == address(0) || PolicyRules.token(msg.sender, m, tokens[i].token).set) revert InvalidConfig();
-            PolicyStorage.store().tokens[keccak256(abi.encode(m, tokens[i].token))][msg.sender] =
-                TokenLimit(tokens[i].maxPerOp, tokens[i].budget, 0, true, false, tokens[i].domainSeparator);
+            TokenState storage t = PolicyRules.token(msg.sender, m, tokens[i].token);
+            if (tokens[i].token == address(0) || t.set) revert InvalidConfig();
+            (t.maxPerOp, t.budget, t.set) = (tokens[i].maxPerOp, tokens[i].budget, true);
+            t.domainSeparator = tokens[i].domainSeparator;
         }
         // The id limits of the eleven-word form, before the payee lists, which
         // may name an id by its `idAsset` (#514)
@@ -307,8 +308,13 @@ contract PolicyInstall {
         // metered functions. Any other entry on it is refused, `setOperator`
         // among them: an operator may move every id, which no limit bounds.
         for (uint256 i; i < targets.length; i++) {
-            if (PolicyRules.token(msg.sender, m, targets[i]).set != _isMetered(selectors[i])) revert InvalidConfig();
-            if (PolicyRules.hasIds(m, targets[i]) != PolicyRules.isIdMetered(selectors[i])) revert InvalidConfig();
+            bool limited = PolicyRules.token(msg.sender, m, targets[i]).set;
+            bool ids = PolicyRules.hasIds(m, targets[i]);
+            if (limited != _isMetered(selectors[i]) || ids != PolicyRules.isIdMetered(selectors[i])) revert InvalidConfig();
+            // Told to validation in the entry (`Allowed.unlimited`)
+            if (!limited && !ids) {
+                PolicyStorage.store().allowed[PolicyRules.allowedKey(m, targets[i], selectors[i])][msg.sender].unlimited = true;
+            }
             // An ERC-777 operator grant stands until `revokeOperator`, which
             // this policy does not pair with it: no mandate lists it
             if (selectors[i] == AUTHORIZE_OPERATOR) revert InvalidConfig();
@@ -450,7 +456,7 @@ contract PolicyInstall {
             uint256 maxPerOp = uint256(bytes32(cap[64:96]));
             uint256 budget = uint256(bytes32(cap[96:128]));
             if (token == 0 || token >> 160 != 0 || (maxPerOp | budget) >> 128 != 0) revert InvalidConfig();
-            TokenLimit storage t = PolicyRules.token(msg.sender, m, PolicyRules.idAsset(address(uint160(token)), uint256(bytes32(cap[32:64]))));
+            TokenState storage t = PolicyRules.token(msg.sender, m, PolicyRules.idAsset(address(uint160(token)), uint256(bytes32(cap[32:64]))));
             if (t.set || PolicyRules.token(msg.sender, m, address(uint160(token))).set) revert InvalidConfig();
             (t.maxPerOp, t.budget, t.set) = (uint128(maxPerOp), uint128(budget), true);
             PolicyStorage.store().idContracts[keccak256(abi.encode(m, address(uint160(token))))][msg.sender] = true;
@@ -518,7 +524,7 @@ contract PolicyInstall {
         }
         // Each list: a capped token without a list yet, then its payees, each once and none zero
         for (uint256 i; i < lists.length; i++) {
-            TokenLimit storage t = PolicyRules.token(msg.sender, m, lists[i].token);
+            TokenState storage t = PolicyRules.token(msg.sender, m, lists[i].token);
             address[] memory payees = lists[i].payees;
             if (!t.set || t.payeesOnly || payees.length == 0) revert InvalidConfig();
             t.payeesOnly = true;
@@ -714,9 +720,9 @@ contract PolicyInstall {
             _ask(before.policy, abi.encodeCall(IAgentPolicy.tokenSpentBefore, (msg.sender, before.id, before.epoch, token)), 64),
             (uint128, uint48)
         );
-        TokenLimit storage t = PolicyRules.token(msg.sender, m, token);
+        TokenState storage t = PolicyRules.token(msg.sender, m, token);
         t.spent = spent < t.budget ? spent : t.budget;
-        if (seen != 0) PolicyStorage.store().tokenPeriod[keccak256(abi.encode(m, token))][msg.sender].seen = seen;
+        t.seen = seen;
     }
 
     /// @dev The totals of the twenty-one-word form (#470): the most the
@@ -814,7 +820,7 @@ contract PolicyInstall {
                 || (token == address(0)) != (price == 0)
         ) revert InvalidConfig();
         if (token != address(0)) {
-            TokenLimit storage t = PolicyRules.token(msg.sender, m, token);
+            TokenState storage t = PolicyRules.token(msg.sender, m, token);
             // the bill is a payment to the paymaster: on the token's list where it has one
             if (
                 !t.set
@@ -836,10 +842,11 @@ contract PolicyInstall {
     /// @param total The total.
     /// @param before The predecessor; a zero `policy` for none.
     function _installTotal(bytes32 m, address token, uint128 total, Carried memory before) internal {
-        TokenLimit storage t = PolicyRules.token(msg.sender, m, token);
-        TokenWindow storage w = PolicyStorage.store().tokenPeriod[keccak256(abi.encode(m, token))][msg.sender];
+        TokenState storage t = PolicyRules.token(msg.sender, m, token);
         // a token or id with a limit, once, and a total of at least its budget
-        if (!t.set || w.total != 0 || total == 0 || total < t.budget) revert InvalidConfig();
+        if (!t.set || t.hasTotal || total == 0 || total < t.budget) revert InvalidConfig();
+        t.hasTotal = true;
+        TotalState storage w = PolicyRules.total(msg.sender, m, token);
         w.total = total;
         if (before.policy == address(0)) return;
         uint256 carried = _askTotal(

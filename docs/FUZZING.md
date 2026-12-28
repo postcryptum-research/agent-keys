@@ -1259,7 +1259,7 @@ the deployed escrow's code).
 |---|---|
 | `test_reclaim_whatTheAccountReceived`, `..._nothingCameBack`, `..._theVenueRefuses` | what the account's balance grew by returns, at most what is recorded: more, less, nothing, a balance that fell, tokens sent elsewhere; the venue's own revert passed on |
 | `..._whatWasNotPaid`, `..._ofTheVenueThatWasPaid`, `..._notUnderALaterInstallation` | a payment never made, of another token, at another venue, or of an earlier installation returns nothing |
-| `..._inParts`, `..._paidInTwoPeriods`, `..._inALaterPeriod`, `..._inTheNativeFace` | which of the four counts gets what: the last period's part first, a count only while it is in the period of the charge, the totals all of it |
+| `..._inParts`, `..._paidTwiceInOneOperation`, `..._paidInTwoPeriods`, `..._inALaterPeriod`, `..._inTheNativeFace` | which of the four counts gets what: the last period's part first, a count only while it is in the period of the charge, the totals all of it |
 | `..._onlyAVenueOfTheMandateAsPinned`, `..._thePartAlone` | a decoder the mandate does not name, one paused, one whose code changed, a caller that is not the account, and `PolicyRecords` called on its own address |
 | `..._oneAtATime`, `..._theCallCarriesNoRight` | a refund asked for inside another's call; what a stranger can have the policy call, at the policy itself and at a token |
 | `..._theRefundIsThePolicysOnlyCall`, and `test_parts_theViewsWriteNothingAndNeitherPartCanGo` with `testFuzz_parts_validationReachesTheRecordsOnly` in `contracts/test/PolicyParts.t.sol` | the policy calls the venue once, with no value, and asks the rest by `STATICCALL`; `PolicyRecords` has one `CALL` in its code, and no validation makes one |
@@ -1282,6 +1282,33 @@ the venue called twice, and the token's word asked for by a `CALL`;
 and the decoder's refund of any call and of any encoding. Two passed at first,
 both in the native face for a job paid in two periods; the test has that case
 since.
+
+## Contracts: what a charge reads
+
+Each storage slot read for the first time in a transaction costs 2,100 gas, so
+the policy keeps what one call needs together (`PolicyStorage.sol`: `Allowed`,
+`TokenState`, `TotalState`). What that rests on is tested in
+`contracts/test/Totals.t.sol` and `contracts/test/PayeeProbes2.t.sol`:
+
+| Test | What must hold |
+|---|---|
+| `test_anEntryIsUnlimitedOnlyWhereTheMandateLimitsNothing` | install marks an allow-list entry `unlimited` for a contract without a limit and for the policy itself, and not for a token with a limit or a contract with id limits |
+| `test_probe2_validationRefusesAnUnmeteredEntryPlantedInStorage`, `test_probe2_validationRefusesAMeteredEntryWithoutALimitPlantedInStorage` | validation on its own: an entry without the mark is refused for a function that is not metered, and a metered function is refused on a token without a limit, whatever the entry says |
+| `test_aChargeReadsNoSlotItDoesNotNeed` | a call to a contract without a limit reads no limit, and a token's total is read only where there is one |
+| `test_tokenLimitAnswersItsSixWords` | what `tokenLimit()` answers keeps its shape, whatever the storage keeps beside it |
+
+The tests that plant an entry in the policy's storage plant the one install
+writes for a contract without a limit (`PLAIN_ENTRY`), so that the rule each
+asks about is the only one that can refuse.
+
+**That it bites.** Each of 23 changes made alone in a copy fails at least one
+test: an entry marked `unlimited` where a limit stands, or never; install
+without either of its two checks of an entry against the limits; validation
+that does not ask for the mark, that takes a metered function without a limit,
+or an id without one; a token's period marker not kept, not carried or shown in
+`tokenLimit()`; a new period that does not start afresh; a total read where
+there is none, never held, passed by one, not marked or set twice; a refund
+that does not reach the total, or reaches another period's count.
 
 ## Contracts: recipes against the protocols' own code
 
