@@ -59,12 +59,28 @@ BY_THE_MODEL_ONLY = {
 }
 
 
-# A rule no proof states, so that scripts/kontrol-break.py has no break for it:
-# what is booked is announced (#702). The line taken out of the file, and the
-# replay held to the operations' events fails.
+# Rules no proof over the code states, so that scripts/kontrol-break.py has no
+# break for them: what is booked is announced (#702), and the payments into a
+# venue and its refunds (4.12 of the specification), whose theorems are the
+# model's. Each is a file of the policy, the text taken out and what is put in
+# its place ("" takes a line out), and the replay fails on the copy.
 NOT_PROVED = {
     "x402-not-announced": ("policy/PolicyRecords.sol",
-                           "        emit X402Authorized(msg.sender, token, to, value, validAfter, validBefore, nonce);\n"),
+                           "        emit X402Authorized(msg.sender, token, to, value, validAfter, validBefore, nonce);\n", ""),
+    "funding-of-nothing-accepted": ("policy/PolicyRecords.sol",
+                                    "        if (amount == 0) return false;\n", ""),
+    "refund-count-gets-the-whole": ("policy/PolicyRecords.sol",
+                                    "_giveBack(c, m, token, p.chargedIn, part, value);",
+                                    "_giveBack(c, m, token, p.chargedIn, value, value);"),
+    "refund-total-gets-the-part": ("policy/PolicyRecords.sol",
+                                   "w.totalSpent = held > value ? uint128(held - value) : 0;",
+                                   "w.totalSpent = held > part ? uint128(held - part) : 0;"),
+    "refund-counted-in-any-period": ("policy/PolicyRecords.sol",
+                                     "if (chargedIn == t.seen) t.spent -= uint128(part);",
+                                     "t.spent -= uint128(part);"),
+    "record-kept-over-installations": ("policy/PolicyRules.sol",
+                                       "keccak256(abi.encode(m, what, token_))",
+                                       "keccak256(abi.encode(what, token_))"),
 }
 
 
@@ -115,11 +131,11 @@ def main():
             at = Path(tmp, name)
             shutil.copytree(base, at, symlinks=True)
             if name in NOT_PROVED:
-                file, line = NOT_PROVED[name]
+                file, old, new = NOT_PROVED[name]
                 source = (at / "src" / file).read_text()
-                if source.count(line) != 1:
-                    return say(False, f"{name}: not applied", f"the line is in {file} {source.count(line)} times")
-                (at / "src" / file).write_text(source.replace(line, ""))
+                if source.count(old) != 1:
+                    return say(False, f"{name}: not applied", f"the text is in {file} {source.count(old)} times")
+                (at / "src" / file).write_text(source.replace(old, new))
             else:
                 applied = subprocess.run([sys.executable, str(BREAK), name, str(at / "src" / "AgentPolicy.sol")], capture_output=True, text=True)
                 if applied.returncode:

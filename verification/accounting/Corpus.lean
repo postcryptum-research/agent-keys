@@ -312,8 +312,10 @@ def byHand : List (String × List Step) :=
     ("a refund in a later period: that period's count paid none of it and gets none; the total gives the whole back",
       [ .install hourly, fund hourly t0 1 3 50, fund hourly (hourEnd + 5) 2 3 15, back 30 1 3, back 30 1 3 ]),
     ("one name paid in two periods: the part is the last period's; the count gets the part at most, the total the whole",
+      -- the first refund is more than the part (20) and less than the count (30): a count given the
+      -- whole would stand at 5 where 10 must, and still stand
       [ .install hourly, fund hourly t0 1 3 50, fund hourly (hourEnd + 5) 1 3 20, fund hourly (hourEnd + 6) 2 3 10,
-        back 50 1 3, back 50 1 3 ]),
+        back 25 1 3, back 50 1 3 ]),
     ("a refund of a name never paid, of a payment in another token, and of nothing",
       [ .install hourly, fund hourly t0 1 3 50, back 10 2 3, back 10 1 1, back 0 1 3, back 10 1 3 ]),
     ("a payment of nothing",

@@ -81,23 +81,23 @@ the payments into a venue and its refunds in the histories and the guard
 of D9 in the model: the build completes; 204 theorems, each on the three
 axioms or on none; 10 modules replayed; `nanoda_bin` "Checked 63590
 declarations with no typechecker errors"; the 82 histories as the model
-prints them; 40 of 40 mutations caught; 2 minutes 25 seconds in all, under
+prints them; 40 of 40 mutations caught; 2 minutes 32 seconds in all, under
 the same limit.
 
 ## 3. The model
 
 | File | Lines | What it holds |
 |---|---|---|
-| `Accounting/Model.lean` | 461 | the state, the inputs, the guards, the effects and the transition function `step`; everything a theorem speaks of is defined here |
+| `Accounting/Model.lean` | 463 | the state, the inputs, the guards, the effects and the transition function `step`; everything a theorem speaks of is defined here |
 | `Accounting/Accepted.lean` | 110 | the transitions again as a relation, `Accepted s a s'`, proven to agree with `step` (`step_eq_some`); P3 |
 | `Accounting/Bounds.lean` | 170 | P1 and P2 |
 | `Accounting/Funds.lean` | 485 | the records of what a venue was paid, under the payments of an operation: what the records of a token and a window sum to, that a payment keeps each record's form and its keys distinct; lemmas, no property of its own |
 | `Accounting/Records.lean` | 851 | what every open registration and every venue record is backed by; P4 and P6, and P9's exactness |
 | `Accounting/History.lean` | 892 | P5, P7 and P8, over whole histories, with the refunds of P9 beside the reclaims; a budget over a window and a turn |
-| `Accounting/Carry.lean` | 328 | a carry only refuses more (4.8): a simulation, `Dom`, between a plain install and a carry of the same mandate, and the sentence itself over any history |
+| `Accounting/Carry.lean` | 327 | a carry only refuses more (4.8): a simulation, `Dom`, between a plain install and a carry of the same mandate, and the sentence itself over any history |
 | `Accounting/Clock.lean` | 129 | no marker ahead of the clock (D3), along histories with the time of each step |
 | `Accounting/Widths.lean` | 272 | the widths, and subtraction (section 5) |
-| `Accounting/Witness.lean` | 251 | concrete histories, run by the kernel (section 6) |
+| `Accounting/Witness.lean` | 255 | concrete histories, run by the kernel (section 6) |
 | `Corpus.lean` | 559 | the histories of the replay, printed with the answer `step` gives after each step (section 7); a program, and no theorem rests on it |
 
 To review the model is to read `Model.lean` and the statements of the
@@ -359,14 +359,17 @@ built first and has to pass.
 | `return-of-nothing-accepted` | a venue-reclaim that brings nothing back is accepted | a witness | an example of `Witness.lean` |
 | `funding-of-nothing-accepted` | a payment of nothing into a venue is accepted and recorded (D9) | a witness | an example of `Witness.lean` |
 
-The last five fail no theorem. For the two of a reclaim that is a limit of
+The last six fail no theorem. For the two of a reclaim that is a limit of
 the model worth knowing: it holds the policy's counters and not the
 token's balances, so it cannot say that the refund of a payment that
 settled is a loss. The two of the last window bound nothing a theorem
 states: the marker's width follows without them (`mark_lt`). The one of a
 refund of nothing is a transition that would change no counter, which no
 theorem forbids; the contract refuses it (`NothingPaid`, `NothingCameBack`)
-so that a refund is never announced where nothing came back. All five
+so that a refund is never announced where nothing came back. The one of a
+payment of nothing would write a record of nothing, which no theorem
+forbids and `RetOk` refuses to pay from; the contract refuses the payment
+before it writes (D9, section 7). All six
 guards are held by a witness here, and on the contract by its tests and by
 the replay of section 7; the two of a reclaim also by a proof each
 (`check_reclaim_live`, `check_reclaim_settled`, section 8).
@@ -531,6 +534,11 @@ script on every pull request that touches the contracts
 | `native-total-not-refunded`, `face-total-refund-short` | the native total | yes |
 | `reclaimed-while-live`, `reclaimed-though-settled` | a reclaim the model refuses is accepted | yes |
 | `reclaimed-twice` | the number of records that stand | yes |
+| `funding-of-nothing-accepted` | an operation the model refuses is accepted | yes |
+| `refund-count-gets-the-whole` | a refund the model accepts is refused, where the count holds less than the whole; the count, where it holds more ("one name paid in two periods") | yes |
+| `refund-total-gets-the-part` | a token's total | yes |
+| `refund-counted-in-any-period` | a token's count | yes |
+| `record-kept-over-installations` | a venue record's sum | yes |
 
 The four of a carry pass the test's own rules because those hold a carry
 only to raising no count, and these breaks lower one: what a carried count
@@ -544,9 +552,17 @@ its registration named, every registration has its call, and no order is
 priced. A break added to that file is caught by the replay or named there,
 or the script fails.
 
-One more is the script's own, since no proof states its rule:
-`x402-not-announced` takes the policy's `X402Authorized` out of the
-registration (#702). The replay holds the events of every accepted
+Six more are the script's own, since no proof over the code states their
+rules. `x402-not-announced` takes the policy's `X402Authorized` out of the
+registration (#702). The five others break the payments into a venue and
+its refunds (4.12), whose theorems are the model's and not a prover's:
+`funding-of-nothing-accepted` lets an approval of nothing through (D9);
+`refund-count-gets-the-whole` gives the period's count the whole of a
+refund and not the part; `refund-total-gets-the-part` gives the total the
+part and not the whole; `refund-counted-in-any-period` lowers the count
+whatever period it is in; `record-kept-over-installations` keys the
+record without the mandate, so that a record outlives its installation.
+The replay holds the events of every accepted
 operation to its registrations, one each, in order and with their terms,
 and then to its payments into the venue, as the orders they register; a
 refund's event is one, with what returned.
@@ -561,7 +577,8 @@ the 24 copies, 25 of 25 as they must be, in 38 seconds. Run again on
 `x402-not-announced`: 33 of 33, the replay and 32 breaks. Run again on
 2026-12-28, Foundry 1.10.0 on Linux x86-64, one copy at a time under a
 memory limit of 6 GB, with the histories that pay into a venue and take
-its refunds: 34 of 34, the replay and 33 breaks, in 2 minutes 23 seconds.
+its refunds, and the five breaks of 4.12: 39 of 39, the replay and 38
+breaks, in 2 minutes 47 seconds.
 
 **What it does not reach.** A history has one account and one id, the
 native asset and three tokens, one payee, one venue with its decoder and
