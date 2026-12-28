@@ -1272,6 +1272,44 @@ are read by the ERC-7562 gate from the CLI's test
 ([below](#jobs-paid-through-an-escrow-job)). What an evaluator or a provider
 does with a job is theirs.
 
+## Contracts: payment channels
+
+`contracts/test/X402Channel.t.sol` holds `X402ChannelDecoder` on its own
+(`X402ChannelDecoderTest`), and with `VoucherValidator` under the policy, with a
+Kernel account and a mandate whose venue is a channels escrow
+(`X402ChannelTradingTest`). The escrow, its collector and the token there are
+stand-ins written from the verified source of those deployed.
+`X402ChannelDeployedTest` runs the same tests a second time on the escrow's and
+the collector's code from Base Sepolia, refused unless its hashes are
+`0xbaeca2aab3b55b232145a81b38b687084b986131651ea91da9e2c9f78e976145` and
+`0x0c2cfe8840e964588598801e8d109593fdc57e16d85f214653139c79186d1f3b`, and one more
+on the code of Kernel deployed there.
+
+| Test | What must hold |
+|---|---|
+| `test_channelDecoder_*` (13) | each rule of a deposit at its boundary, its one encoding, the two calls of a withdrawal, every other function refused, the hashes against the escrow's own, the longest list inside the gas bound, no opcode that validation may not run |
+| `test_channel_aVoucherIsHeldToTheCharge`, `..._theDepositsASignatureLists`, `..._theDepositsAreTheMandates`, `..._aVoucherRestsOnSixteenDepositsAtMost` | a voucher is good up to the deposits charged and one unit more is not; none counted twice, out of order, of another channel, unregistered or of another permission; seventeen are too many |
+| `test_channel_whatTheSignatureSays`, `..._noVoucherIsGoodOnEveryChain` | each field of the signature changed; a hash that is no voucher; another escrow; every shorter form; Kernel's form for every chain, with the key's own signature of it |
+| `test_channel_aRevokeStopsVouchersAndTheOwnerWithdraws`, `..._aPauseStopsVouchersAlreadyGiven`, `..._aVoucherLivesInTheMandatesWindow`, `..._anInvalidatedPermissionVouchesForNothing`, `..._aPermissionOfAnotherSignerOrPolicy`, `..._theDecodersCodeIsPinned` | what ends a voucher already given |
+| `test_channel_theAgentWithdraws`, `..._theSellerRefunds`, `..._theRecordOfADepositIsNotGivenBack`, `..._aDepositNeverBroughtIn`, `..._depositsOfTwoPeriods` | what comes back, and that no charge does before the period turns |
+| `test_vouchers_*` (3) | the module lets no operation through, the owner takes it out, and what its constructor refuses |
+
+```sh
+cd contracts
+forge test --evm-version osaka --match-path test/X402Channel.t.sol --match-test 'test_channel|test_vouchers'
+FORK_BASE_SEPOLIA_RPC_URL=<an RPC of Base Sepolia> \
+    forge test --evm-version osaka --match-contract X402ChannelDeployedTest --match-test 'test_channel|test_vouchers'
+```
+
+**What it does not cover.** The deployed code runs with the test's token: the
+deployment's own state and USDC's own code are not exercised there. No
+mandate has a channel on any network yet. That the scheme takes the word of such
+an account was tried on Base Sepolia on 2026-12-27, with a Kernel account signing
+by its owner's key and none of the contracts above: the channel was opened in
+`0xa0ec172bc07b5f56975a7872dbebbef9be39ce44c5f05c78a3bf2ed3e6e0a6f0`, the scheme's
+public facilitator found the voucher valid, and it claimed by it in
+`0x9ab2ab139e92ce34799c13e0d711830bbd7e0207bc9f19477442686813f3e88a` [V the chain].
+
 ## Contracts: a venue's refund
 
 `venueReclaim` (#674) makes a call at a contract the policy does not trust and
@@ -1682,6 +1720,45 @@ a price raised between the command's reading and the operation, which the
 contracts' tests hold; a real network, since the decoder is deployed on none;
 and a request read by a phone: the review runs as the core's tests run it, and
 no build knows a decoder of this kind yet.
+
+### Requests paid through a payment channel (`channel`)
+
+`requests_paid_through_a_payment_channel`, in the CLI's local-chain suite, runs
+`channel pay`, `channel show`, `channel withdraw` and `owner add-vouchers` against
+a server that keeps to the scheme's rules: it checks the payment as the scheme
+says, asks the account about each voucher, brings deposits in and claims on chain
+([`X402_CHANNELS.md`](X402_CHANNELS.md)). It holds:
+
+- **the owner's steps**: each term the decoder or the config refuses is refused
+  with its reason, and the validator of vouchers is installed once, for this
+  policy and this signer;
+- **the count**: requests paid by signatures charge the budget nothing; a charge
+  below the price, a lost answer, a server that names no count, and one that names
+  a false one, above what was signed or below what was claimed;
+- **the money**: the seller claims what the vouchers allow and no more; a deposit
+  that was never taken is sent again and charged once; what nobody claimed comes
+  back in two steps, by the agent or by the owner;
+- **the ends**: a revoked and a newly installed mandate, a second permission, the
+  validator taken off and put back, the state file lost or damaged, and a channel
+  paid into sixteen times;
+- **what the command refuses before anything is registered**: a seller, a token, a
+  network, a domain, a delay or a transfer method that is not the mandate's, a
+  price above the limit, a deposit below the server's least, above the balance or
+  above the cap.
+
+With `CHANNEL_CODE` naming a folder with the escrow's and the collector's code from
+Base Sepolia (the test's comment has the command that reads it), the same test runs
+on that code. CI runs the stand-ins.
+
+**The phone's review of the same venue.** `mobile/owner-core/tests/channels.rs`
+holds the rows, the refusals and the module's installation and removal, and
+`the_phone_reads_a_channels_config_as_the_decoder_does` (`anvil_cli`) puts 1,500
+configs from a seed to the phone's reader (`channel_terms`) and to the decoder's
+`checkConfig`, a third of them with one byte changed or added: 490 are taken by
+both, 962 by neither, none by the phone alone, and 48 by the decoder alone, since
+the phone reads the usual encoding only. Under each config both take, a deposit for
+every seller the phone shows is judged at the longest delay it shows, and one at a
+longer delay or for another seller is refused [V 2026-12-28].
 
 ### What the policy booked, it announces (#702)
 
