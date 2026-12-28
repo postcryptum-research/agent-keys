@@ -1192,13 +1192,13 @@ there.
 
 | Test | What must hold |
 |---|---|
-| `test_decoder_theCallsItAllows` | the three calls written out word by word from the escrow's ABI, and the answer to each: no charge of its own, a call and not an order, the hash of those bytes |
+| `test_decoder_theCallsItAllows` | the three calls written out word by word from the escrow's ABI, and the answer to each: a call and not an order, the hash of those bytes, and no charge, or for `fund` the two words that say it takes what was just approved |
 | `test_decoder_whoAJobMayName`, `..._neverZeroNorTheAccountWhateverTheListsSay`, `..._howFarAJobMayEnd` | each rule of `createJob` at its boundary; the account and the zero address refused where the owner's own list holds them |
 | `test_decoder_everyOtherFunctionIsRefused` | sixteen other functions, the client's `reject` and `setProvider` among them, and what is no call |
 | `test_decoder_onlyTheOneEncoding`, `test_decoder_everyByteChanged` | another offset, bytes after the end or in the padding, anything for a hook at `fund`; and every byte of an allowed `createJob` changed to every other value, one at a time: it passes only in the job's end or in the description (its text, or its length up to the whole word), and is judged as what it then says |
 | `test_decoder_noOpcodeValidationMayNotRun`, `test_job_theRegistrationTouchesNoStorageButTheAccounts` | ERC-7562: no clock, block or storage opcode in the decoder's code; judging touches no storage of the decoder, the escrow or the token |
 | `test_decoder_theLongestListsFitTheGasBound`, `..._aListPastTheBoundAllowsNothing`, `..._checkConfig`, `..._whatItIs` | 20,560 gas at the limits, of 150,000; a config past them allows nothing whether or not `checkConfig` was asked; each check of `checkConfig` and of the constructor |
-| `test_job_*` (18) | under the policy: a job opened, funded, done and paid; the three events the CLI reads of it; a rejection and an expiry return tokens and no budget; the provider raising and lowering the budget after the agent read it; the cap and the budget; an allowance left open, and one never given; an allowance the owner left, which is charged to nothing; a token with a payee list; another client's job, the owner's own, and one of an earlier mandate; everything the mandate refuses to open; `reject`, which the escrow would take and the decoder refuses; every other call at the escrow; the escrow as a target; a revoke |
+| `test_job_*` (21) | under the policy: a job opened, funded, done and paid; the three events the CLI reads of it; a rejection and an expiry return tokens and no budget; the provider raising and lowering the budget after the agent read it; the cap and the budget, each met exactly; an allowance left open; what a job is paid from (#674): the approval of the same operation and nothing else, not one the owner left, one to another spender, one taken back or given too late, an increase, or one of another operation in the bundle, and one approval for one job; a token with a payee list; another client's job, the owner's own, and one of an earlier mandate; everything the mandate refuses to open; `reject`, which the escrow would take and the decoder refuses; every other call at the escrow; the escrow as a target; a revoke |
 
 ```sh
 cd contracts
@@ -1207,9 +1207,9 @@ FORK_ARC_TESTNET_RPC_URL=<an RPC of Arc testnet> \
     forge test --evm-version osaka --match-contract JobEscrowDeployedTest --match-test test_job
 ```
 
-Run on 2026-12-27: the first command passes 12 tests of the decoder and 20
-under the policy, these 18 and two of the policy's own on a decoder's answers;
-the second passes the 18 on the deployed code. Without the variable the
+Run on 2026-12-27: the first command passes 12 tests of the decoder and 23
+under the policy, these 21 and two of the policy's own on a decoder's answers;
+the second passes the 21 on the deployed code. Without the variable the
 deployed ones are skipped, so CI runs the first command's.
 
 **That it bites.** 31 breaks, one at a time, on 2026-12-27, each a rule of the
@@ -1219,6 +1219,24 @@ the three calls, the token named at `fund`, every other function admitted and
 `reject` alone admitted, `claimRefund` refused, a call shorter than a selector,
 the hash with a value, an answer as an order, the lists' bound, zero on a list,
 and each check of `checkConfig` and of the constructor. Each fails a test.
+
+**A call paid from the operation's own approval (#674).** The policy's half is
+held here, by `test_asApproved_*` in `contracts/test/VenueCallPairing.t.sol`,
+where a decoder says whatever the test wants, and by
+`test_poolRules_theLargestAmountIsAnAmount`, where the agent writes the largest
+amount itself, and the largest time in a word the owner left free. 19 breaks on
+2026-12-27, one at a time [V]: a rules decoder that takes its time from the
+agent's word; the amount or the
+mark taken for the whole answer; an order let to give it; no approval asked
+for; an approval that pays twice; the venue taken for the spender; the token's
+limit and payee list not asked for; the mark kept as a time; a Safe's approval
+or an increase noted, an increase or a withdrawal that leaves the note; the
+note of any token, of any spender, or kept past its operation; a withdrawal not
+taken for one; `fund` priced at nothing, or answered without the mark.
+18 fail a test. The one that fails none is the note kept past its operation: an
+operation is refused unless it withdraws what it approved, and the withdrawal
+clears the note, so an accepted one ends with none. The key by operation is the
+second line there.
 
 **What it does not cover.** The deployed code runs behind a proxy of the test's
 own, with the test's token: the deployment's state, its admin and Arc's USDC are

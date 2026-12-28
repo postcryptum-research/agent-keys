@@ -242,8 +242,10 @@ tx [`0x785332105fd8085d50e542ff9f677eba964399bbc0d71333ddd71fed03e669bb`](https:
   2026-12-25:
   [`docs/MCP_SERVER.md`](MCP_SERVER.md).
 - Since the release `v0.1.0-pre.5`, on `master` and in no published version
-  yet. No contract above changed, so its instances are the current ones; one
-  contract is new and deployed nowhere yet, the job escrow's decoder.
+  yet. The policy's contracts have changed and wait for the next redeploy of the
+  test networks: what the instances above lack until then is listed in
+  [`docs/DEPLOYMENTS.md`](DEPLOYMENTS.md). One contract is new and deployed
+  nowhere yet, the job escrow's decoder.
   Each is tested on a local chain; what was also run against a test network
   is on its page.
   - x402: a seller's payment identifier answered, its signed offer and

@@ -8,6 +8,7 @@ import {AgentPolicy} from "../src/AgentPolicy.sol";
 import {JobEscrowDecoder, IJobEscrow} from "../src/venues/JobEscrowDecoder.sol";
 import {VenueCalls} from "../src/venues/VenueCalls.sol";
 import {ERC1967Proxy} from "openzeppelin-contracts/contracts/proxy/ERC1967/ERC1967Proxy.sol";
+import {IEntryPoint} from "kernel/src/interfaces/IEntryPoint.sol";
 import {PackedUserOperation} from "kernel/src/interfaces/PackedUserOperation.sol";
 import {Kernel} from "kernel/src/Kernel.sol";
 import {Execution} from "kernel/src/types/Structs.sol";
@@ -15,6 +16,7 @@ import {ExecMode, CallType, PermissionId} from "kernel/src/types/Types.sol";
 import {CALLTYPE_BATCH} from "kernel/src/types/Constants.sol";
 import {ExecLib} from "kernel/src/utils/ExecLib.sol";
 import {ValidatorLib} from "kernel/src/utils/ValidationTypeLib.sol";
+import {ValidationManager} from "kernel/src/core/ValidationManager.sol";
 
 /// Where a job stands at the escrow, in the order the deployed code numbers them.
 enum JobStatus {
@@ -233,8 +235,9 @@ contract JobEscrowDecoderTest is Test {
         assertEq(fund, abi.encodeCall(IJobEscrow.fund, (197, "")));
         (token, most, from, to, digest) = _judge(fund);
         assertEq(token, address(usd), "the token has to be one with a limit and no payee list");
-        assertEq(most, 0, "the allowance is what is charged");
-        assertEq(uint256(from) + to, 0);
+        assertEq(most, type(uint256).max, "takes what the operation approved before it");
+        assertEq(from, type(uint48).max, "the mark that this is the decoder's word");
+        assertEq(to, 0);
         assertEq(digest, VenueCalls.digest(0, fund));
 
         bytes memory refund = abi.encodePacked(hex"5b7baf64", abi.encode(uint256(197)));
@@ -833,29 +836,165 @@ contract JobEscrowTradingTest is TradingTest {
         assertEq(_usdSpent(), 0);
     }
 
-    /// Without an allowance there is nothing the escrow could take.
-    function test_job_aFundingWithoutAnAllowanceTakesNothing() public {
-        _withJobs();
-        uint256 jobId = _opened(100e6);
-        _sendInVain(jobId, _step(_fundCall(jobId), _fundCall(jobId)));
-        assertEq(_usdSpent(), 0);
-    }
+    // --- a job is paid from the operation's own approval (#674) ---
 
-    /// What the owner must not do, and why: a job funded from an allowance
-    /// the OWNER left standing is charged to nothing. The allowance is then
-    /// the only bound.
-    function test_job_aStandingAllowanceIsOutsideTheBudget() public {
+    /// An allowance the owner left funds no job: nothing would have charged
+    /// it. The agent's own approval takes that allowance's place.
+    function test_job_aStandingAllowanceFundsNothing() public {
         _withJobs();
         uint256 jobId = _opened(150e6);
         vm.prank(acct);
         usd.approve(address(escrow), 150e6);
-        _send(_batch(_step(_fundCall(jobId), _fundCall(jobId))));
+        _expectRefused(_batch(_step(_fundCall(jobId), _fundCall(jobId))));
+        assertEq(_usdSpent(), 0);
+        // less approved than the job costs: the escrow gets no further than that, and
+        // the reverted operation leaves the owner's allowance as it was
+        _send(_batch(_funding(jobId, 100e6)));
+        assertEq(uint8(escrow.getJob(jobId).status), uint8(JobStatus.Open));
+        assertEq(usd.allowance(acct, address(escrow)), 150e6);
+        assertEq(_usdSpent(), 100e6);
+        _send(_batch(_funding(jobId, 150e6)));
+        assertEq(usd.allowance(acct, address(escrow)), 0);
         assertEq(usd.balanceOf(address(escrow)), 150e6);
-        assertEq(_usdSpent(), 0, "no rule of the mandate counted it");
+        assertEq(_usdSpent(), 250e6, "what was paid was charged");
+    }
+
+    /// Four legs: `first`, the registration, `fund`, and the withdrawal.
+    function _fundingAfter(uint256 jobId, Execution memory first) internal view returns (Execution[] memory legs) {
+        legs = _funding(jobId, 100e6);
+        legs[0] = first;
+    }
+
+    /// Only the account's `approve` of this token to this escrow, in this
+    /// operation and before the registration, is what a job is paid from.
+    function test_job_whichApprovalPaysAJob() public {
+        _withJobs();
+        uint256 jobId = _opened(100e6);
+        // none at all
+        _expectRefused(_batch(_step(_fundCall(jobId), _fundCall(jobId))));
+        // an approval of nothing
+        _expectRefused(_batch(_fundingAfter(jobId, _approval(0))));
+        // to another spender, withdrawn there: the escrow has none
+        Execution[] memory legs = new Execution[](5);
+        legs[0] = Execution(address(usd), 0, abi.encodeCall(MockToken.approve, (stranger, 100e6)));
+        legs[1] = _register(_fundCall(jobId));
+        legs[2] = Execution(address(escrow), 0, _fundCall(jobId));
+        legs[3] = Execution(address(usd), 0, abi.encodeCall(MockToken.approve, (stranger, 0)));
+        legs[4] = _approval(0);
+        _expectRefused(_batch(legs));
+        // given and withdrawn before the registration
+        legs[0] = _approval(100e6);
+        legs[1] = _approval(0);
+        legs[2] = _register(_fundCall(jobId));
+        legs[3] = Execution(address(escrow), 0, _fundCall(jobId));
+        _expectRefused(_batch(legs));
+        // given after the call
+        legs = _funding(jobId, 100e6);
+        (legs[0], legs[1], legs[2]) = (legs[1], legs[2], legs[0]);
+        _expectRefused(_batch(legs));
+        assertEq(_usdSpent(), 0);
+        // the control
+        _send(_batch(_funding(jobId, 100e6)));
+        assertEq(uint8(escrow.getJob(jobId).status), uint8(JobStatus.Funded));
+        // an approval of the operation before pays nothing in the next
+        uint256 next = _opened(100e6);
+        _expectRefused(_batch(_step(_fundCall(next), _fundCall(next))));
+    }
+
+    /// `increaseAllowance` adds to what stood before, which validation may
+    /// not read: no job is paid from it, nor from an approval it was added to.
+    function test_job_anIncreasedAllowancePaysNoJob() public {
+        _withJobs();
+        uint256 jobId = _opened(100e6);
+        (address[] memory targets, bytes4[] memory selectors) = _jobTargets();
+        address[] memory more = new address[](4);
+        bytes4[] memory calls = new bytes4[](4);
+        for (uint256 i; i < 3; i++) (more[i], calls[i]) = (targets[i], selectors[i]);
+        (more[3], calls[3]) = (address(usd), bytes4(0x39509351));
+        _install(
+            LATER_ID,
+            _paramsFor(more, calls, DAY, _venues(address(jobs), address(jobs).codehash, keccak256(_jobConfig(provider))))
+        );
+        Execution memory increase =
+            Execution(address(usd), 0, abi.encodeWithSelector(bytes4(0x39509351), address(escrow), uint256(100e6)));
+        _expectRefused(_batchAs(LATER_ID, _fundingAfter(jobId, increase)));
+        Execution[] memory legs = new Execution[](5);
+        Execution[] memory whole = _funding(jobId, 60e6);
+        (legs[0], legs[1], legs[2], legs[3], legs[4]) = (whole[0], increase, whole[1], whole[2], whole[3]);
+        _expectRefused(_batchAs(LATER_ID, legs));
+        // by nothing, too: one rule for the function
+        legs[1].callData = abi.encodeWithSelector(bytes4(0x39509351), address(escrow), uint256(0));
+        _expectRefused(_batchAs(LATER_ID, legs));
+        // the control, under the same mandate
+        _send(_batchAs(LATER_ID, _funding(jobId, 100e6)));
+        assertEq(uint8(escrow.getJob(jobId).status), uint8(JobStatus.Funded));
+    }
+
+    /// One approval pays one job. Two jobs in an operation take two.
+    function test_job_oneApprovalPaysOneJob() public {
+        _withJobs();
+        uint256 first = _opened(40e6);
+        uint256 second = _opened(60e6);
+        Execution[] memory legs = new Execution[](6);
+        legs[0] = _approval(100e6);
+        legs[1] = _register(_fundCall(first));
+        legs[2] = Execution(address(escrow), 0, _fundCall(first));
+        legs[3] = _register(_fundCall(second));
+        legs[4] = Execution(address(escrow), 0, _fundCall(second));
+        legs[5] = _approval(0);
+        _expectRefused(_batch(legs));
+        assertEq(_usdSpent(), 0);
+
+        Execution[] memory both = new Execution[](7);
+        both[0] = _approval(40e6);
+        (both[1], both[2]) = (legs[1], legs[2]);
+        both[3] = _approval(60e6);
+        (both[4], both[5], both[6]) = (legs[3], legs[4], legs[5]);
+        _send(_batch(both));
+        assertEq(uint8(escrow.getJob(first).status), uint8(JobStatus.Funded));
+        assertEq(uint8(escrow.getJob(second).status), uint8(JobStatus.Funded));
+        assertEq(usd.balanceOf(address(escrow)), 100e6);
+        assertEq(_usdSpent(), 100e6);
+        assertEq(usd.allowance(acct, address(escrow)), 0);
+    }
+
+    /// Two operations in one bundle are validated in one transaction. An
+    /// approval of the one is no approval of the other.
+    function test_job_anotherOperationsApprovalPaysNothing() public {
+        _withJobs();
+        uint256 first = _opened(40e6);
+        uint256 second = _opened(40e6);
+        uint256 nonce = _permissionNonce(TRD_ID);
+        PackedUserOperation[] memory ops = new PackedUserOperation[](2);
+        ops[0] = _signedAt(nonce, _funding(first, 40e6));
+        ops[1] = _signedAt(nonce + 1, _step(_fundCall(second), _fundCall(second)));
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                IEntryPoint.FailedOpWithRevert.selector,
+                1, // the second of the two
+                "AA23 reverted",
+                abi.encodeWithSelector(ValidationManager.PolicyFailed.selector, uint256(0))
+            )
+        );
+        entryPoint.handleOps(ops, payable(makeAddr("bundler")));
+        // each with its own
+        ops[1] = _signedAt(nonce + 1, _funding(second, 40e6));
+        entryPoint.handleOps(ops, payable(makeAddr("bundler")));
+        assertEq(usd.balanceOf(address(escrow)), 80e6);
+        assertEq(_usdSpent(), 80e6);
+    }
+
+    /// The agent's batch with a nonce of its own.
+    function _signedAt(uint256 nonce, Execution[] memory legs) internal view returns (PackedUserOperation memory op) {
+        op = _batch(legs);
+        op.nonce = nonce;
+        op.signature = abi.encodePacked(
+            bytes1(0), bytes8(uint64(6)), bytes6(_today()), bytes1(0xff), _sign(AGENT, entryPoint.getUserOpHash(op))
+        );
     }
 
     /// A mandate that pays the token to a list funds no job with it: the
-    /// allowance could not be given, and the registration is refused by itself.
+    /// registration is refused, with the allowance given or without.
     function test_job_aTokenWithAPayeeListFundsNothing() public {
         _withJobs();
         uint256 jobId = _opened(100e6);
@@ -871,6 +1010,8 @@ contract JobEscrowTradingTest is TradingTest {
             abi.encode(targets, selectors, MAX_VALUE, BUDGET, tradingExpiry, caps, uint48(0), lists, DAY, venues)
         );
         _expectRefused(_batchAs(LATER_ID, _step(_fundCall(jobId), _fundCall(jobId))));
+        // the list names the escrow, so the allowance could be given: refused all the same
+        _expectRefused(_batchAs(LATER_ID, _funding(jobId, 100e6)));
         // the calls that name no token pass there
         bytes memory create = _createCall(provider, block.timestamp + 3 days);
         _send(_batchAs(LATER_ID, _step(create, create)));

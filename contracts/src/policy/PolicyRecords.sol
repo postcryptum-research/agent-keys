@@ -178,7 +178,11 @@ contract PolicyRecords is PolicyLedger {
         // No `validTo`: the decoder judged a call the account makes now, in
         // the leg after this one, not an order a venue fills later
         bool call = j.validTo == 0;
-        if (j.mostSold == 0) {
+        // A call that names no amount and takes what the account just approved
+        // (#674). The mark is the decoder's own; the amount could be a word of
+        // the agent's, and without the mark is judged as one
+        bool asApproved = call && j.mostSold == VenueCalls.AS_APPROVED && j.notBefore == VenueCalls.AS_APPROVED_MARK;
+        if (j.mostSold == 0 || asApproved) {
             // An order sells something. A call may take nothing through this
             // charge: what it takes through an allowance the agent gives in the
             // same operation is charged there
@@ -189,6 +193,15 @@ contract PolicyRecords is PolicyLedger {
             if (j.token != address(0)) {
                 TokenLimit storage named = PolicyRules.token(msg.sender, m, j.token);
                 if (!named.set || named.payeesOnly) return false;
+            }
+            // The approval was charged when it was judged. Without one there is
+            // no call: an allowance the operation did not give is counted by
+            // nobody. One approval admits one call
+            if (asApproved) {
+                uint256 approval = _approved(j.token, IVenueDecoder(decoder).spender());
+                if (_tload(approval) == 0) return false;
+                _tstore(approval, 0);
+                j.notBefore = 0; // the mark is no time
             }
         } else {
             // Under a period, the order ends with the period it is charged in; a call is over at once

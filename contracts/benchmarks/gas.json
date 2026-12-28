@@ -44,9 +44,9 @@
     "agentOpPerDayPolicyCold": 111731,
     "agentOpWithTotals": 96387,
     "agentOpWithTotalsPolicyCold": 114387,
-    "tokenTransferPerDay": 98732,
-    "tokenTransferPerDayPolicyCold": 120732,
-    "tokenTransferWithTotal": 99904,
-    "tokenTransferWithTotalPolicyCold": 125904
+    "tokenTransferPerDay": 98713,
+    "tokenTransferPerDayPolicyCold": 120713,
+    "tokenTransferWithTotal": 99885,
+    "tokenTransferWithTotalPolicyCold": 125885
   }
 }

@@ -2,9 +2,12 @@
 pragma solidity ^0.8.38;
 
 import {Vm} from "forge-std/Vm.sol";
+import {Safe} from "safe-smart-account/Safe.sol";
+import {Enum} from "safe-smart-account/common/Enum.sol";
 import {TradingTest} from "./Trading.t.sol";
-import {Counter, MockOperators} from "./AgentPermission.t.sol";
+import {Counter, MockOperators, MockToken} from "./AgentPermission.t.sol";
 import {AgentPolicy} from "../src/AgentPolicy.sol";
+import {SafeNonceAssert} from "../src/SafeNonceAssert.sol";
 import {CowSwapDecoder} from "../src/venues/CowSwapDecoder.sol";
 import {VenueCalls} from "../src/venues/VenueCalls.sol";
 import {Kernel} from "kernel/src/Kernel.sol";
@@ -455,5 +458,147 @@ contract VenueCallPairingTest is TradingTest {
         _expectRefused(_batch(_two(reg, Execution(address(counter), 0, abi.encodeCall(Counter.increment, ())))));
         assertFalse(_vouched(digest));
         assertEq(_usdSpent(), 0);
+    }
+
+    // --- a call that takes what the operation approved (#674) ---
+
+    uint48 internal constant MARK = type(uint48).max;
+
+    /// A mandate with the saying decoder as its venue and `approve` on the
+    /// limited token, for the account and for a Safe of it.
+    function _withApprovals() internal returns (Safe safe) {
+        safe = _withSafe();
+        _world();
+        (place, spenderPlace) = (new PayablePlace(), new PayablePlace());
+        through = saying = new SayingDecoder(address(place), address(spenderPlace));
+        address[] memory targets = new address[](5);
+        bytes4[] memory selectors = new bytes4[](5);
+        (targets[0], selectors[0]) = (address(policy), AgentPolicy.orderRegister.selector);
+        (targets[1], selectors[1]) = (address(counter), Counter.increment.selector);
+        (targets[2], selectors[2]) = (address(usd), MockToken.approve.selector);
+        (targets[3], selectors[3]) = (address(weth), MockToken.approve.selector);
+        (targets[4], selectors[4]) = (address(safe), Safe.execTransaction.selector);
+        AgentPolicy.TokenCap[] memory caps = new AgentPolicy.TokenCap[](2);
+        caps[0] = AgentPolicy.TokenCap(address(usd), USD_MAX, USD_BUDGET, bytes32(0));
+        caps[1] = AgentPolicy.TokenCap(address(weth), 1 ether, 1 ether, bytes32(0));
+        AgentPolicy.Venue[] memory v = new AgentPolicy.Venue[](1);
+        v[0] = _pin(saying);
+        AgentPolicy.ShapeJudge[] memory shapes = new AgentPolicy.ShapeJudge[](1);
+        shapes[0] = AgentPolicy.ShapeJudge(address(shapesJudge), address(shapesJudge).codehash);
+        _install(
+            TRD_ID,
+            abi.encode(
+                targets,
+                selectors,
+                MAX_VALUE,
+                BUDGET,
+                tradingExpiry,
+                caps,
+                uint48(0),
+                new AgentPolicy.TokenPayees[](0),
+                DAY,
+                v,
+                new AgentPolicy.IdCap[](0),
+                shapes
+            )
+        );
+    }
+
+    function _approve(address token, address to, uint256 amount) internal pure returns (Execution memory) {
+        return Execution(token, 0, abi.encodeCall(MockToken.approve, (to, amount)));
+    }
+
+    /// `first`, a poke registered with this answer, the poke, and `last`.
+    function _asApproved(Execution memory first, uint256 mostSold, uint48 notBefore, uint48 validTo, Execution memory last)
+        internal
+        view
+        returns (Execution[] memory legs)
+    {
+        legs = new Execution[](4);
+        legs[0] = first;
+        legs[1] = _regFrom(0, _poke(), address(usd), mostSold, notBefore, validTo, bytes32(0));
+        legs[2] = Execution(address(place), 0, _poke());
+        legs[3] = last;
+    }
+
+    /// The approval is the one charge, to the decoder's `spender()` and of
+    /// the token the decoder names.
+    function test_asApproved_theApprovalIsTheCharge() public {
+        _withApprovals();
+        (address usd_, address spender_) = (address(usd), address(spenderPlace));
+        uint256 most = VenueCalls.AS_APPROVED;
+        // the whole cap: a second charge would not fit
+        _send(_batch(_asApproved(_approve(usd_, spender_, USD_MAX), most, MARK, 0, _approve(usd_, spender_, 0))));
+        assertEq(place.count(), 1);
+        assertEq(_usdSpent(), USD_MAX);
+        // none, one to the venue that is not the spender, and one of another token
+        Execution memory plain = Execution(address(counter), 0, abi.encodeCall(Counter.increment, ()));
+        _expectRefused(_batch(_asApproved(plain, most, MARK, 0, plain)));
+        _expectRefused(
+            _batch(_asApproved(_approve(usd_, address(place), 1), most, MARK, 0, _approve(usd_, address(place), 0)))
+        );
+        address weth_ = address(weth);
+        _expectRefused(_batch(_asApproved(_approve(weth_, spender_, 1), most, MARK, 0, _approve(weth_, spender_, 0))));
+        assertEq(place.count(), 1);
+        assertEq(_usdSpent(), USD_MAX);
+    }
+
+    /// Both words together, and only of a call, are that answer. The amount
+    /// alone may be the agent's own (`CallRulesDecoder` passes one on).
+    function test_asApproved_onlyWithTheDecodersMark() public {
+        _withApprovals();
+        Execution memory given = _approve(address(usd), address(spenderPlace), 1);
+        Execution memory back = _approve(address(usd), address(spenderPlace), 0);
+        uint256 most = VenueCalls.AS_APPROVED;
+        // the amount without the mark, or with another time
+        _expectRefused(_batch(_asApproved(given, most, 0, 0, back)));
+        _expectRefused(_batch(_asApproved(given, most, uint48(block.timestamp), 0, back)));
+        _expectRefused(_batch(_asApproved(given, most, MARK - 1, 0, back)));
+        // the mark with an amount of its own, or with none: a time that never comes
+        _expectRefused(_batch(_asApproved(given, most - 1, MARK, 0, back)));
+        _expectRefused(_batch(_asApproved(given, 1, MARK, 0, back)));
+        _expectRefused(_batch(_asApproved(given, 0, MARK, 0, back)));
+        // an order
+        Execution[] memory legs = _asApproved(given, most, MARK, uint48(block.timestamp + 1 hours), back);
+        legs[2] = Execution(address(counter), 0, abi.encodeCall(Counter.increment, ()));
+        _expectRefused(_batch(legs));
+        assertEq(_usdSpent(), 0);
+        // the control
+        _send(_batch(_asApproved(given, most, MARK, 0, back)));
+        assertEq(place.count(), 1);
+    }
+
+    /// A Safe's allowance is the Safe's: the account's call is not paid from
+    /// it, and what the Safe withdraws is not the account's.
+    function test_asApproved_aSafesApprovalIsNotTheAccounts() public {
+        Safe safe = _withApprovals();
+        (address usd_, address spender_) = (address(usd), address(spenderPlace));
+        Execution[] memory own = _asApproved(
+            _approve(usd_, spender_, 1), VenueCalls.AS_APPROVED, MARK, 0, _approve(usd_, spender_, 0)
+        );
+        Execution[] memory legs = new Execution[](6);
+        (legs[0], legs[1]) = _bySafe(safe, 0, _approve(usd_, spender_, 1));
+        (legs[2], legs[3]) = (own[1], own[2]);
+        (legs[4], legs[5]) = _bySafe(safe, 1, _approve(usd_, spender_, 0));
+        _expectRefused(_batch(legs));
+        // the account's own approval, with the Safe's withdrawal after it
+        legs[0] = own[0];
+        (legs[1], legs[2]) = _bySafe(safe, 0, _approve(usd_, spender_, 0));
+        (legs[3], legs[4], legs[5]) = (own[1], own[2], own[3]);
+        _send(_batch(legs));
+        assertEq(place.count(), 1);
+        assertEq(_usdSpent(), 1);
+    }
+
+    /// The Safe's transaction that makes `call`, `ahead` nonces from now, and its guard.
+    function _bySafe(Safe safe, uint256 ahead, Execution memory call)
+        internal
+        view
+        returns (Execution memory guard, Execution memory exec)
+    {
+        guard = Execution(
+            address(nonceAssert), 0, abi.encodeCall(SafeNonceAssert.check, (address(safe), safe.nonce() + ahead))
+        );
+        exec = Execution(address(safe), 0, _safeExec(safe, call.target, 0, call.callData, Enum.Operation.Call, 0));
     }
 }

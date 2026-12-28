@@ -792,9 +792,9 @@ impl VenueEntry {
 
     /// The tokens the venue takes from the account, each once: what its
     /// pairs sell, or what its functions charge. The owner's allowance to
-    /// the venue's spender is of these. A job escrow has none here: a job
-    /// funded from an allowance the owner left would be charged to nothing,
-    /// so the agent gives that allowance itself, for one operation (#674).
+    /// the venue's spender is of these. A job escrow has none here: the
+    /// policy pays a job only from an approval of the same operation, which
+    /// the agent gives (#674).
     pub fn sold_tokens(&self) -> Vec<Address> {
         let mut tokens: Vec<Address> = self.pairs.iter().map(|p| p.sell_token).collect();
         // a Gateway venue takes a route's token by the agent's deposit into the wallet

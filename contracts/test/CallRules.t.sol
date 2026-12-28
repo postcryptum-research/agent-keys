@@ -404,8 +404,13 @@ contract CallRulesDecoderTest is Test {
         if (fix & 4 != 0) w3 = 0;
         bytes memory call = abi.encodeWithSelector(PoolRules.SUPPLY, w0, w1, w2, w3);
         bool expected = w0 == uint256(uint160(address(usd))) && w2 == uint256(uint160(ACCOUNT)) && w3 == 0;
-        try this.judge(_config(), call) returns (address token, uint256 amount, uint48, uint48, bytes32 digest) {
+        try this.judge(_config(), call) returns (
+            address token, uint256 amount, uint48 notBefore, uint48 validTo, bytes32 digest
+        ) {
             assertTrue(expected, "a call that breaks a rule passes");
+            // the amount may be the agent's word, the times never are (#674)
+            assertEq(notBefore, 0);
+            assertEq(validTo, 0);
             assertEq(token, address(usd));
             assertEq(amount, w1);
             assertEq(digest, keccak256(abi.encode(uint256(0), keccak256(call))));
@@ -650,6 +655,51 @@ contract CallRulesTradingTest is TradingTest {
         bytes memory limited = abi.encodeWithSelector(PoolRules.WITHDRAW, address(usd), uint256(0), acct);
         _send(_batch(_legsWith(config, address(pool), limited)));
         assertEq(_usdSpent(), 0);
+    }
+
+    /// The charged word is the agent's. The word a decoder answers for "what
+    /// was just approved" (`VenueCalls.AS_APPROVED`) is an amount when the
+    /// agent writes it: at a contract that needs no allowance to take, one
+    /// unit approved would otherwise pay for all the account holds (#674).
+    /// Nor does the other half of that answer, the largest time, come from a
+    /// word the owner left free.
+    function test_poolRules_theLargestAmountIsAnAmount() public {
+        _world();
+        pool = new PoolStandIn();
+        rules = new CallRulesDecoder(address(pool), address(pool));
+        (address[] memory targets, bytes4[] memory selectors) = _targets();
+        (targets[2], selectors[2]) = (address(usd), MockToken.approve.selector);
+        AgentPolicy.Venue[] memory v = new AgentPolicy.Venue[](1);
+        CallRulesDecoder.Function[] memory fs = new CallRulesDecoder.Function[](1);
+        fs[0] = PoolRules.supply(address(usd));
+        fs[0].words[3] = PoolRules.word(4, 0); // the referral: any word
+        bytes memory config = abi.encode(CallRulesDecoder.Config(fs));
+        v[0] = AgentPolicy.Venue(address(rules), address(rules).codehash, keccak256(config));
+        _install(TRD_ID, _paramsFor(targets, selectors, DAY, v));
+        Execution[] memory legs = new Execution[](4);
+        legs[0] = Execution(address(usd), 0, abi.encodeCall(MockToken.approve, (address(pool), 1)));
+        legs[3] = Execution(address(usd), 0, abi.encodeCall(MockToken.approve, (address(pool), 0)));
+        uint256[2] memory free = [uint256(0), type(uint48).max];
+        for (uint256 i; i < 2; i++) {
+            bytes memory all = abi.encodeWithSelector(PoolRules.SUPPLY, address(usd), type(uint256).max, acct, free[i]);
+            (legs[1], legs[2]) = _supplyUnder(config, all);
+            _expectRefused(_batch(legs));
+        }
+        // the control: the unit approved and supplied
+        (legs[1], legs[2]) = _supplyUnder(config, _supply(1, acct));
+        _send(_batch(legs));
+        assertEq(_usdSpent(), 2, "the approval, and the supply");
+    }
+
+    /// The registration of a call under `config`, and the call.
+    function _supplyUnder(bytes memory config, bytes memory call)
+        internal
+        view
+        returns (Execution memory registration, Execution memory made)
+    {
+        registration =
+            Execution(address(policy), 0, abi.encodeCall(AgentPolicy.orderRegister, (address(rules), config, call)));
+        made = Execution(address(pool), 0, call);
     }
 
     // --- the target rule by the venue path (#486, the third finding) ---

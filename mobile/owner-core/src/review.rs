@@ -698,13 +698,13 @@ fn open_with(
     // mandate charges for the gas (#561): of the token it bills, one budget
     // at most, and none of any other. A sponsor bills no token and gets none.
     //
-    // A job escrow is given none: a job is charged by the allowance the agent
-    // gives for it, and one paid from an allowance left there is charged to
-    // nothing.
+    // A job escrow is given none: the agent approves each job's price itself,
+    // and the policy funds no job from any other allowance (#674). One left
+    // there pays for nothing and is the escrow's to take.
     for (token, who, amount) in &b.approvals {
         let escrow = b.facts.venues.values().find(|v| matches!(v.kind, VenueKind::JobEscrow { .. }) && v.spender == *who);
         if let Some(v) = escrow.filter(|_| !amount.is_zero()) {
-            let what = format!("an allowance of {} to {}: while any of it is left, an agent could pay for jobs from it, and no budget would count them", b.name(*token), v.name);
+            let what = format!("an allowance of {} to {}: no job is paid from it, and whoever administers the escrow could take that much", b.name(*token), v.name);
             if b.job_escrows.contains(who) {
                 return Review::refused(c, b.sections, format!("this operation installs a mandate for jobs, and gives {what}; refused"));
             }
@@ -3522,7 +3522,7 @@ fn job_rows(
     b.row(s, "A job ends", format!("at most {} after it is opened; the money of a job nobody judged comes back after its end, when anyone asks the escrow for it", span_text(u64::from(terms.max_life))));
     b.row(s, "A job is charged", format!("its price in {}, when the agent pays it into the escrow; the charge is not given back, also when the money comes back, it returns when budgets renew", b.name(paid_in)));
     b.row(s, "Earlier jobs", "a job opened before, by you or under another mandate, can be paid under this one until it ends, whoever it names");
-    b.row(s, "Your allowance", format!("none is needed: leave none to {}, a job paid from it would count to no budget", b.name(venue.spender)));
+    b.row(s, "Your allowance", format!("none is needed: leave none to {}, the agent approves each job's price itself", b.name(venue.spender)));
     b.bold(
         s,
         "Money in escrow",

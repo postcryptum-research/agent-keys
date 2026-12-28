@@ -16436,7 +16436,7 @@ fn jobs_paid_through_an_escrow_under_a_mandate() {
     const HELD: u64 = 100_000_000;
     chain.send_from(FACILITATOR, Some(&usd), mintCall { to: acct, amount: U256::from(HELD) }.abi_encode());
 
-    // the owner's one operation leaves the escrow no allowance: it would be charged to nothing
+    // the owner's one operation leaves the escrow no allowance: no job is paid from one
     chain.ok(&["permission", "rotate", "--agent", &cfg, "--old-id", "0x74657331"]);
     assert!(allowance().is_zero());
     let shown = chain.ok(&["permission", "show", "--agent", &cfg, "--check"]);
