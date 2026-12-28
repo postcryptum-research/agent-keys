@@ -7557,6 +7557,20 @@ fn trading_orders_under_a_mandate() {
     chain.send_from(FACILITATOR, Some(&settlement), settle(&o));
     assert_eq!(balance(&usd, acct), U256::from(10_000_000_000u64 - 350_000_000));
 
+    // an order registered and then not vouched for (a node that says so) names what becomes of its
+    // charge: it stays, and no command brings it back (#748)
+    let denies = node_with(&chain, |request| {
+        let call = &request["params"][0];
+        let data = call["input"].as_str().or(call["data"].as_str()).unwrap_or_default();
+        (request["method"] == "eth_call" && data.starts_with("0x1626ba7e")).then(|| json!({"result": format!("0x{}", "ff".repeat(32))}))
+    });
+    let args = sell("10000000", "2500000000000000");
+    let out = chain.output_through(&denies, &args.iter().map(String::as_str).collect::<Vec<_>>());
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && said.contains("does not vouch for this order"), "{said}");
+    assert!(said.contains("an order's charge is not given back, it returns when the budget period turns") && !said.contains("reclaim"), "{said}");
+    assert!(chain.ok(&["permission", "show", "--agent", &cfg]).contains("(spent 210000000)"), "registered and charged");
+
     // An allowance does not outlive the mandate it came with. A config that no
     // longer holds the venue's terms cannot say which tokens were sold there.
     assert_eq!(allowance(), U256::from(100_000_000u64));

@@ -225,6 +225,10 @@ next release is prepared, from
   the feedback file's proof of payment; a fifth starter mandate,
   `examples/mandates/x402-sellers-feedback.json`, allows it. In
   `0.1.0-pre.5` there are no such commands.
+- `agent-signer`: `order sell`, where an order is registered and the account
+  then does not vouch for it, says that the charge returns when the budget
+  period turns (#748). In `0.1.0-pre.5` the message sends the reader to
+  `order reclaim`, a command that does not exist.
 
 ## 0.1.0-pre.5, 2026-12-25
 
