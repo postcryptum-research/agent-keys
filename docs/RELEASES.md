@@ -62,7 +62,9 @@ it saves.
 - **A tag goes through a pull request.** The one who prepares a release
   opens a pull request with its notes (`docs/releases/<tag>.md`: the tagged
   commit, the table of the parts' numbers, the deployments) and the
-  release's section of [`CHANGELOG.md`](../CHANGELOG.md), and the other
+  release's section of [`CHANGELOG.md`](../CHANGELOG.md), with the README's
+  Scorecard number brought up to date
+  ([`THIRD_PARTIES.md`](THIRD_PARTIES.md#to-refresh)), and the other
   account merges it. The merge is the agreement to the tag, and the tag is
   placed by CI, not by hand: the file's name is the tag, the notes say
   which commit it goes on, in the line ``**The tag** `<tag>` is on `<the commit, all 40

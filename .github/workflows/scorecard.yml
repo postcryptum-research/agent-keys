@@ -4,9 +4,12 @@ name: scorecard
 # pull request that changes this file it runs on the files alone, without the
 # checks that read the repository's settings, and publishes nothing. The table
 # is in the run's summary, and master's result is published at
-# https://scorecard.dev/viewer/?uri=github.com/postcryptum-research/agent-keys,
-# which the README's badge reads. A published result is signed as this
-# workflow's and stays in a public log.
+# https://scorecard.dev/viewer/?uri=github.com/postcryptum-research/agent-keys.
+# The README's badge is docs/img/openssf-scorecard.svg, the score as a fixed
+# number, brought up to date with a release (docs/THIRD_PARTIES.md): a badge
+# fetched from a badge service as the page loads does not render on GitHub
+# reliably, whose image proxy gives up on it. A published result is signed as
+# this workflow's and stays in a public log.
 #
 # scorecard.dev takes a result only from a job made of a few known actions, with
 # no `run` step, and from a workflow without `env` or `defaults` of its own: so

@@ -283,4 +283,19 @@ yanked from crates.io (`ecdsa` 0.17.0, `serde` 1.0.229, `pin-project-lite`
 - How the repository itself is kept: the OpenSSF Scorecard, once a week in CI
   (`scorecard.yml`). The table is in the run's summary, and
   [scorecard.dev](https://scorecard.dev/viewer/?uri=github.com/postcryptum-research/agent-keys)
-  shows the latest one.
+  shows the latest one. The README's badge is `docs/img/openssf-scorecard.svg`,
+  the score as a fixed number: shields.io's badge of the score, saved once
+  (its output is public domain). The one who prepares a release brings it up
+  to date with one command, which takes the number and the colour from the
+  live badge:
+
+  ```sh
+  curl -o docs/img/openssf-scorecard.svg \
+    "https://img.shields.io/ossf-scorecard/github.com/postcryptum-research/agent-keys?label=openssf%20scorecard"
+  ```
+
+  A badge fetched from a badge service as the page loads does not render on
+  GitHub reliably: GitHub shows a README's images through its proxy, which
+  gives up on an upstream after about four seconds [V 2026-12-27: twelve of
+  twelve requests for the Scorecard badge through the proxy answered 504, as
+  did every shields.io badge the proxy had not cached].
