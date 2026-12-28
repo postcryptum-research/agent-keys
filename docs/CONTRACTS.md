@@ -2593,7 +2593,8 @@ the signature names. **No instance yet.** The owner installs it once an account
 
 **Why a validator.** Kernel v3.3 gives a permission's policies the hash alone in
 an ERC-1271 check, and refuses a signature that carries a policy's part [V
-`_checkSignaturePolicy` of the submodule's source]. A voucher's hash says nothing
+`_checkSignaturePolicy` of the submodule's source; reported as
+[zerodevapp/kernel#157](https://github.com/zerodevapp/kernel/issues/157)]. A voucher's hash says nothing
 without the channel and the amount behind it. A validator is handed the whole
 signature.
 
