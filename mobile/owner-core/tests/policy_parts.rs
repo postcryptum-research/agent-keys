@@ -17,7 +17,7 @@ const OLD_RECORDS: Address = address!("4500000000000000000000000000000000000045"
 #[test]
 fn the_policys_parts_are_named_and_never_a_module() {
     let file = format!(
-        r#"{{"chainId": 84532, "solc": "0.8.38", "evmVersion": "cancun", "agentPolicy": "{}", "policyInstall": "{}", "policyViews": "{}", "policyViewsV1": "{}", "policyRecords": "{}", "policyRecordsV1": "{}"}}"#,
+        r#"{{"chainId": 84532, "solc": "0.8.38", "evmVersion": "cancun", "viaIR": true, "agentPolicy": "{}", "policyInstall": "{}", "policyViews": "{}", "policyViewsV1": "{}", "policyRecords": "{}", "policyRecordsV1": "{}"}}"#,
         POLICY.to_checksum(None),
         INSTALL.to_checksum(None),
         VIEWS.to_checksum(None),

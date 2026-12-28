@@ -19,6 +19,7 @@ import {ValidatorLib} from "kernel/src/utils/ValidationTypeLib.sol";
 import {ExecLib} from "kernel/src/utils/ExecLib.sol";
 import {Safe} from "safe-smart-account/Safe.sol";
 import {Enum} from "safe-smart-account/common/Enum.sol";
+import {deployed} from "./Deployed.sol";
 
 interface IERC1271 {
     function isValidSignature(bytes32 hash, bytes calldata signature) external view returns (bytes4);
@@ -148,7 +149,7 @@ contract TradingTest is AgentPermissionTest {
         usd = new MockToken();
         weth = new MockToken();
         settlement = new Settlement();
-        decoder = new CowSwapDecoder(address(settlement));
+        decoder = CowSwapDecoder(deployed("CowSwapDecoder", abi.encode(address(settlement))));
         usd.mint(acct, 10_000e6);
         weth.mint(address(settlement), 100 ether);
     }
@@ -176,7 +177,7 @@ contract TradingTest is AgentPermissionTest {
     /// two.
     function _decoderWithSpender(address spender_) internal returns (CowSwapDecoder d) {
         vm.mockCall(address(settlement), abi.encodeCall(Settlement.vaultRelayer, ()), abi.encode(spender_));
-        d = new CowSwapDecoder(address(settlement));
+        d = CowSwapDecoder(deployed("CowSwapDecoder", abi.encode(address(settlement))));
         vm.clearMockedCalls();
         assertEq(d.spender(), spender_);
         assertEq(d.venue(), address(settlement));
@@ -601,7 +602,7 @@ contract TradingTest is AgentPermissionTest {
         );
 
         // a decoder that is not the mandate's
-        CowSwapDecoder another = new CowSwapDecoder(address(settlement));
+        CowSwapDecoder another = CowSwapDecoder(deployed("CowSwapDecoder", abi.encode(address(settlement))));
         _expectRefused(
             _tradeOp(
                 _today(),
@@ -652,7 +653,7 @@ contract TradingTest is AgentPermissionTest {
         CowSwapDecoder.Order memory o = _order(150e6, _soon());
         bytes memory honest = address(decoder).code;
         // the same decoder built for another settlement: other immutables, other code
-        CowSwapDecoder other = new CowSwapDecoder(address(new Settlement()));
+        CowSwapDecoder other = CowSwapDecoder(deployed("CowSwapDecoder", abi.encode(address(new Settlement()))));
         assertTrue(address(other).codehash != address(decoder).codehash);
         vm.etch(address(decoder), address(other).code);
         _expectRefused(_tradeOp(_today(), address(policy), 0, _registerCall(o)));

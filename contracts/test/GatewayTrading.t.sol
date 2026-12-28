@@ -13,6 +13,7 @@ import {ExecMode, CallType} from "kernel/src/types/Types.sol";
 import {CALLTYPE_BATCH} from "kernel/src/types/Constants.sol";
 import {ExecLib} from "kernel/src/utils/ExecLib.sol";
 import {ValidatorLib} from "kernel/src/utils/ValidationTypeLib.sol";
+import {deployed} from "./Deployed.sol";
 
 /// Transfers at Circle's Gateway under a mandate: the agent registers a burn
 /// intent, the policy asks `GatewayIntentDecoder`, charges the intent's value
@@ -44,7 +45,7 @@ contract GatewayTradingTest is TradingTest {
         _world();
         wallet = new GatewayWalletStandIn(HERE, SEPARATOR);
         wallet.support(address(usd));
-        gateway = new GatewayIntentDecoder(address(wallet));
+        gateway = GatewayIntentDecoder(deployed("GatewayIntentDecoder", abi.encode(address(wallet))));
     }
 
     /// A mandate with the Gateway venue, and the owner's allowance to the wallet: one budget.

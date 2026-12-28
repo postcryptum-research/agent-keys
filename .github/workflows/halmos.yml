@@ -11,6 +11,7 @@ on:
       - contracts/**
       - scripts/halmos.py
       - scripts/halmos-requirements.txt
+      - scripts/deployed-code.py
       - scripts/kontrol-break.py
       - .github/actions/foundry/**
       - .github/workflows/halmos.yml

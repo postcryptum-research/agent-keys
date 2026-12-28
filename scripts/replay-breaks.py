@@ -72,7 +72,7 @@ def project(at):
     shutil.copytree(CONTRACTS / "src", at / "src")
     shutil.copy(CONTRACTS / "foundry.toml", at)
     (at / "lib").symlink_to(CONTRACTS / "lib")
-    for name in ["AccountingReplay.t.sol", "PolicyParts.sol"]:
+    for name in ["AccountingReplay.t.sol", "PolicyParts.sol", "Deployed.sol"]:
         shutil.copy(CONTRACTS / "test" / name, at / "test")
     shutil.copy(CONTRACTS / "test" / "vectors" / "accounting-histories.txt", at / "test" / "vectors")
     return at

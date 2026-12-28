@@ -20,6 +20,11 @@ jobs:
       - name: forge test
         working-directory: contracts
         run: forge test --evm-version osaka
+      # The contracts are compiled through solc's IR and the tests without it, so
+      # `new` in a test is not the code that is deployed: every test takes that
+      # code from the build, and the deploy scripts carry the same.
+      - name: the tests run the code that is deployed
+        run: scripts/deployed-code.py --check
       # The CLI's local-chain tests (the review-to-install differential among
       # them) run this project's contracts from fixtures of bytecode. A
       # contract changed without them would leave those tests on the earlier

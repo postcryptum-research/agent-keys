@@ -1031,7 +1031,7 @@ mod tests {
     /// modules, read by `withdrawn_marks` (#316); and the least delay the
     /// recovery validator with a delay holds, a number of seconds (#588).
     const NOT_FACTS: &[&str] = &[
-        "chainId", "paymasterOwner", "kernel", "kernelFactory", "kernelFactoryStaker", "kernelFactoryStakerV1", "solc", "evmVersion", "withdrawn",
+        "chainId", "paymasterOwner", "kernel", "kernelFactory", "kernelFactoryStaker", "kernelFactoryStakerV1", "solc", "evmVersion", "viaIR", "withdrawn",
         "timelockedP256RecoveryValidatorMinDelay",
     ];
 

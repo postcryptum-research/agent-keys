@@ -110,7 +110,13 @@ def artifact(name, out=OUT):
     path = out / f"{name}.json"
     if not path.is_file():
         sys.exit(f"{path.relative_to(ROOT)} is missing: the build did not produce it")
-    return json.loads(path.read_text())
+    found = json.loads(path.read_text())
+    settings = found["metadata"]["settings"]
+    # A build of test files alone leaves a contract's code of the tests' mode under this name, and
+    # a later build keeps it (contracts/foundry.toml has two modes; the chain gets the IR's).
+    if out == OUT and next(iter(settings["compilationTarget"])).startswith("src/") and settings.get("viaIR") is not True:
+        sys.exit(f"{path.relative_to(ROOT)} is not the code that is deployed: run `forge clean` in contracts/ and this again")
+    return found
 
 
 def runtime(key, contracts, values=None):
@@ -121,9 +127,8 @@ def runtime(key, contracts, values=None):
     if refs and values is None:
         sys.exit(f"{key} has an immutable and this script does not know its value")
     if values is not None:
-        # each immutable by its name: the build's syntax tree names the ids
-        # that `immutableReferences` is keyed by
-        names = immutable_names(RUNTIME[key])
+        # each immutable by its name: `immutableReferences` is keyed by ids
+        names = immutable_names(RUNTIME[key], refs)
         if sorted(names.get(ref_id, "?") for ref_id in refs) != sorted(values):
             sys.exit(f"{key}: immutables {sorted(values)} expected, the build has {sorted(names.get(r, r) for r in refs)}")
         for ref_id, places in refs.items():
@@ -137,14 +142,19 @@ def runtime(key, contracts, values=None):
     return "0x" + code
 
 
-def immutable_names(name):
-    """The names of a contract's immutables, by the ids its code refers to them by."""
+def immutable_names(name, refs):
+    """The names of a contract's immutables, by the ids its code refers to them by.
+
+    The ids are the compiler run's own, and the syntax tree beside the code may be of another
+    run (contracts/foundry.toml has two modes). Each run numbers a file's declarations in their
+    order, so the order says which id is which.
+    """
     found = {}
 
     def walk(node):
         if isinstance(node, dict):
             if node.get("nodeType") == "VariableDeclaration" and node.get("mutability") == "immutable":
-                found[str(node["id"])] = node["name"]
+                found[node["id"]] = node["name"]
             for value in node.values():
                 walk(value)
         elif isinstance(node, list):
@@ -155,7 +165,9 @@ def immutable_names(name):
     if tree is None:
         sys.exit(f"{name}: the artifact has no syntax tree; foundry.toml sets `ast = true`, rebuild with --force")
     walk(tree)
-    return found
+    if len(found) != len(refs):
+        return {}
+    return dict(zip(sorted(refs, key=int), (found[i] for i in sorted(found))))
 
 
 def main():

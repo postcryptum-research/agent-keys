@@ -5653,7 +5653,8 @@ mod forbidden_target_tests {
             "agentPolicyV9": "0x100000000000000000000000000000000000000c",
             "kernelFactoryStaker": "0x100000000000000000000000000000000000000d",
             "kernelFactoryStakerV1": "0x100000000000000000000000000000000000000e",
-            "solc": "0.8.38"
+            "solc": "0.8.38",
+            "viaIR": true
         }))
         .unwrap()
     }

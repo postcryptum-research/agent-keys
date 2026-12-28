@@ -5,7 +5,6 @@ import {Test} from "forge-std/Test.sol";
 import {TradingTest} from "./Trading.t.sol";
 import {MockToken, Counter} from "./AgentPermission.t.sol";
 import {AgentPolicy} from "../src/AgentPolicy.sol";
-import {CowSwapDecoder} from "../src/venues/CowSwapDecoder.sol";
 import {SwapRouter02Decoder, ISwapRouter02} from "../src/venues/SwapRouter02Decoder.sol";
 import {VenuePairs} from "../src/venues/VenuePairs.sol";
 import {Kernel} from "kernel/src/Kernel.sol";
@@ -14,6 +13,7 @@ import {Execution} from "kernel/src/types/Structs.sol";
 import {ExecMode, CallType, PermissionId} from "kernel/src/types/Types.sol";
 import {CALLTYPE_BATCH} from "kernel/src/types/Constants.sol";
 import {ExecLib} from "kernel/src/utils/ExecLib.sol";
+import {deployed} from "./Deployed.sol";
 
 /// What these tests need of a token that is not a mock.
 interface IERC20ForSwaps {
@@ -72,7 +72,7 @@ contract SwapRouter02DecoderTest is Test {
         usd = new MockToken();
         weth = new MockToken();
         router = new SwapRouterStandIn();
-        decoder = new SwapRouter02Decoder(address(router));
+        decoder = SwapRouter02Decoder(deployed("SwapRouter02Decoder", abi.encode(address(router))));
     }
 
     /// One pair: dollars for wrapped ether, at no less than 0.25 ether per 1,000 dollars.
@@ -307,7 +307,7 @@ contract SwapRouter02DecoderTest is Test {
 
     /// Deployed through a call of its own, so that the revert is the constructor's.
     function build(address at) external returns (SwapRouter02Decoder) {
-        return new SwapRouter02Decoder(at);
+        return SwapRouter02Decoder(deployed("SwapRouter02Decoder", abi.encode(at)));
     }
 
     function test_decoder_theRouterHasCode() public {
@@ -341,7 +341,7 @@ contract SwapRouter02TradingTest is TradingTest {
         _world();
         router = new SwapRouterStandIn();
         weth.mint(address(router), 100 ether);
-        swaps = new SwapRouter02Decoder(address(router));
+        swaps = SwapRouter02Decoder(deployed("SwapRouter02Decoder", abi.encode(address(router))));
         AgentPolicy.Venue[] memory v = new AgentPolicy.Venue[](2);
         v[0] = AgentPolicy.Venue(address(decoder), address(decoder).codehash, keccak256(_cowConfig()));
         v[1] = AgentPolicy.Venue(address(swaps), address(swaps).codehash, keccak256(_swapConfig()));
@@ -556,7 +556,7 @@ contract SwapRouter02TradingTest is TradingTest {
     function test_swap_theRouterIsNotATarget() public {
         _world();
         router = new SwapRouterStandIn();
-        swaps = new SwapRouter02Decoder(address(router));
+        swaps = SwapRouter02Decoder(deployed("SwapRouter02Decoder", abi.encode(address(router))));
         AgentPolicy.Venue[] memory v = new AgentPolicy.Venue[](1);
         v[0] = AgentPolicy.Venue(address(swaps), address(swaps).codehash, keccak256(_swapConfig()));
         (address[] memory targets, bytes4[] memory selectors) = _targets();
@@ -569,7 +569,7 @@ contract SwapRouter02TradingTest is TradingTest {
     /// The decoder's code is pinned: other code at its address judges nothing.
     function test_swap_theDecodersCodeIsPinned() public {
         _withSwaps();
-        vm.etch(address(swaps), address(new SwapRouter02Decoder(address(usd))).code);
+        vm.etch(address(swaps), deployed("SwapRouter02Decoder", abi.encode(address(usd))).code);
         _expectRefused(_batch(_legs(_swap(100e6))));
     }
 }
@@ -623,7 +623,7 @@ contract SwapRouter02ForkTest is TradingTest {
         quote = paid;
         assertGt(quote, 0, "the pool pays nothing");
         // the mandate: a cap on wrapped ether, and the router as a venue
-        swaps = new SwapRouter02Decoder(ROUTER);
+        swaps = SwapRouter02Decoder(deployed("SwapRouter02Decoder", abi.encode(ROUTER)));
         assertTrue(swaps.checkConfig(_swapConfig()));
         AgentPolicy.TokenCap[] memory caps = new AgentPolicy.TokenCap[](1);
         caps[0] = AgentPolicy.TokenCap(address(WETH), WETH_MAX, WETH_BUDGET, bytes32(0));

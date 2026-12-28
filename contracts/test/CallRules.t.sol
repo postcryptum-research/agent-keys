@@ -13,6 +13,7 @@ import {Execution} from "kernel/src/types/Structs.sol";
 import {ExecMode, CallType} from "kernel/src/types/Types.sol";
 import {CALLTYPE_BATCH} from "kernel/src/types/Constants.sol";
 import {ExecLib} from "kernel/src/utils/ExecLib.sol";
+import {deployed} from "./Deployed.sol";
 
 /// What these tests need of a token that is not a mock.
 interface IERC20ForRules {
@@ -94,7 +95,7 @@ contract CallRulesDecoderTest is Test {
     function setUp() public {
         usd = new MockToken();
         pool = new PoolStandIn();
-        decoder = new CallRulesDecoder(address(pool), address(pool));
+        decoder = CallRulesDecoder(deployed("CallRulesDecoder", abi.encode(address(pool), address(pool))));
     }
 
     /// Four functions: the supply and the withdrawal, a bounded setter, and one without arguments.
@@ -344,7 +345,7 @@ contract CallRulesDecoderTest is Test {
 
     /// Deployed through a call of its own, so that the revert is the constructor's.
     function build(address venue, address spender) external returns (CallRulesDecoder) {
-        return new CallRulesDecoder(venue, spender);
+        return CallRulesDecoder(deployed("CallRulesDecoder", abi.encode(venue, spender)));
     }
 
     function test_rules_theVenueAndTheSpenderHaveCode() public {
@@ -431,7 +432,7 @@ contract CallRulesTradingTest is TradingTest {
     function _withRules() internal {
         _world();
         pool = new PoolStandIn();
-        rules = new CallRulesDecoder(address(pool), address(pool));
+        rules = CallRulesDecoder(deployed("CallRulesDecoder", abi.encode(address(pool), address(pool))));
         AgentPolicy.Venue[] memory v = new AgentPolicy.Venue[](2);
         v[0] = AgentPolicy.Venue(address(decoder), address(decoder).codehash, keccak256(_cowConfig()));
         v[1] = AgentPolicy.Venue(address(rules), address(rules).codehash, keccak256(_rulesConfig()));
@@ -560,7 +561,7 @@ contract CallRulesTradingTest is TradingTest {
     function test_poolRules_thePoolIsNotATarget() public {
         _world();
         pool = new PoolStandIn();
-        rules = new CallRulesDecoder(address(pool), address(pool));
+        rules = CallRulesDecoder(deployed("CallRulesDecoder", abi.encode(address(pool), address(pool))));
         AgentPolicy.Venue[] memory v = new AgentPolicy.Venue[](1);
         v[0] = AgentPolicy.Venue(address(rules), address(rules).codehash, keccak256(_rulesConfig()));
         (address[] memory targets, bytes4[] memory selectors) = _targets();
@@ -595,7 +596,8 @@ contract CallRulesTradingTest is TradingTest {
     /// deposit's `withdrawTo` would be a decoder's call, past the native budget.
     function test_poolRules_theEntryPointIsNeverAVenue() public {
         _world();
-        CallRulesDecoder atEntryPoint = new CallRulesDecoder(address(entryPoint), address(entryPoint));
+        CallRulesDecoder atEntryPoint =
+            CallRulesDecoder(deployed("CallRulesDecoder", abi.encode(address(entryPoint), address(entryPoint))));
         CallRulesDecoder.Function[] memory fs = new CallRulesDecoder.Function[](1);
         fs[0] = _any(bytes4(keccak256("withdrawTo(address,uint256)")), 2);
         AgentPolicy.Venue[] memory v = new AgentPolicy.Venue[](1);
@@ -611,7 +613,7 @@ contract CallRulesTradingTest is TradingTest {
     function test_poolRules_neverAnAllowanceOrAnOperatorGrant() public {
         _world();
         pool = new PoolStandIn();
-        rules = new CallRulesDecoder(address(pool), address(pool));
+        rules = CallRulesDecoder(deployed("CallRulesDecoder", abi.encode(address(pool), address(pool))));
         // approve, increaseAllowance, setApprovalForAll, setOperator, ERC-6909 approve, ERC-777
         // authorizeOperator; and a plain call
         bytes4[6] memory grants = [bytes4(0x095ea7b3), 0x39509351, 0xa22cb465, 0x558a7297, 0x426a8493, 0x959b8c3f];
@@ -637,7 +639,7 @@ contract CallRulesTradingTest is TradingTest {
     function test_poolRules_aZeroChargeNamesALimitedTokenOnly() public {
         _world();
         pool = new PoolStandIn();
-        rules = new CallRulesDecoder(address(pool), address(pool));
+        rules = CallRulesDecoder(deployed("CallRulesDecoder", abi.encode(address(pool), address(pool))));
         CallRulesDecoder.Function[] memory fs = new CallRulesDecoder.Function[](2);
         // supply charged in a token the mandate does not limit
         fs[0] = PoolRules.supply(address(weth));
@@ -666,7 +668,7 @@ contract CallRulesTradingTest is TradingTest {
     function test_poolRules_theLargestAmountIsAnAmount() public {
         _world();
         pool = new PoolStandIn();
-        rules = new CallRulesDecoder(address(pool), address(pool));
+        rules = CallRulesDecoder(deployed("CallRulesDecoder", abi.encode(address(pool), address(pool))));
         (address[] memory targets, bytes4[] memory selectors) = _targets();
         (targets[2], selectors[2]) = (address(usd), MockToken.approve.selector);
         AgentPolicy.Venue[] memory v = new AgentPolicy.Venue[](1);
@@ -714,15 +716,18 @@ contract CallRulesTradingTest is TradingTest {
         fs[0] = _any(PoolStandIn.claim.selector, 0);
         bytes memory config = abi.encode(CallRulesDecoder.Config(fs));
         pool = new PoolStandIn();
-        CallRulesDecoder atRoot = new CallRulesDecoder(address(rootValidator), address(pool));
+        CallRulesDecoder atRoot =
+            CallRulesDecoder(deployed("CallRulesDecoder", abi.encode(address(rootValidator), address(pool))));
         AgentPolicy.Venue[] memory v = new AgentPolicy.Venue[](1);
         v[0] = AgentPolicy.Venue(address(atRoot), address(atRoot).codehash, keccak256(config));
         _refusedInstall(_params(DAY, v));
-        CallRulesDecoder spendsAtRoot = new CallRulesDecoder(address(pool), address(rootValidator));
+        CallRulesDecoder spendsAtRoot =
+            CallRulesDecoder(deployed("CallRulesDecoder", abi.encode(address(pool), address(rootValidator))));
         v[0] = AgentPolicy.Venue(address(spendsAtRoot), address(spendsAtRoot).codehash, keccak256(config));
         _refusedInstall(_params(DAY, v));
-        P256Validator stranger = new P256Validator();
-        CallRulesDecoder atStranger = new CallRulesDecoder(address(stranger), address(pool));
+        P256Validator stranger = P256Validator(deployed("P256Validator"));
+        CallRulesDecoder atStranger =
+            CallRulesDecoder(deployed("CallRulesDecoder", abi.encode(address(stranger), address(pool))));
         v[0] = AgentPolicy.Venue(address(atStranger), address(atStranger).codehash, keccak256(config));
         _install(TRD_ID, _params(DAY, v));
     }
@@ -733,7 +738,7 @@ contract CallRulesTradingTest is TradingTest {
     function test_poolRules_neverAModulesInstallHook() public {
         _world();
         pool = new PoolStandIn();
-        rules = new CallRulesDecoder(address(pool), address(pool));
+        rules = CallRulesDecoder(deployed("CallRulesDecoder", abi.encode(address(pool), address(pool))));
         bytes4[2] memory hooks = [bytes4(keccak256("onInstall(bytes)")), bytes4(keccak256("onUninstall(bytes)"))];
         CallRulesDecoder.Function[] memory fs = new CallRulesDecoder.Function[](3);
         // `hook(bytes)` with empty bytes: the offset word and the length word
@@ -810,7 +815,7 @@ contract PoolForkTest is TradingTest {
         uint256[15] memory words = abi.decode(data, (uint256[15]));
         aUsdc = IERC20ForRules(address(uint160(words[8])));
         // the mandate: a cap on the test dollar, and the pool as a venue of two functions
-        rules = new CallRulesDecoder(POOL, POOL);
+        rules = CallRulesDecoder(deployed("CallRulesDecoder", abi.encode(POOL, POOL)));
         assertTrue(rules.checkConfig(_rulesConfig()));
         AgentPolicy.TokenCap[] memory caps = new AgentPolicy.TokenCap[](1);
         caps[0] = AgentPolicy.TokenCap(address(USDC), USDC_MAX, USDC_BUDGET, bytes32(0));

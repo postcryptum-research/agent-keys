@@ -12,6 +12,7 @@ import {ExecMode, PermissionId, ValidationId, CallType} from "kernel/src/types/T
 import {CALLTYPE_BATCH} from "kernel/src/types/Constants.sol";
 import {ValidatorLib} from "kernel/src/utils/ValidationTypeLib.sol";
 import {ExecLib} from "kernel/src/utils/ExecLib.sol";
+import {deployed} from "./Deployed.sol";
 
 /// What the recipes need of a token.
 interface ITokenForRecipes {
@@ -262,7 +263,7 @@ abstract contract RulesRecipe is TradingTest {
         uint128 budget
     ) internal {
         (venue_, capped) = (venue, token);
-        rules = new CallRulesDecoder(venue, venue);
+        rules = CallRulesDecoder(deployed("CallRulesDecoder", abi.encode(venue, venue)));
         config_ = abi.encode(CallRulesDecoder.Config(functions));
         assertTrue(rules.checkConfig(config_), "the decoder's own check of the rules");
         AgentPolicy.TokenCap[] memory caps = new AgentPolicy.TokenCap[](1);

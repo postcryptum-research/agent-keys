@@ -27,7 +27,11 @@ contract DeployCallRules is Deploy {
     /// @param venue The contract the decoder's calls are made at.
     /// @param spender The contract the account approves there.
     /// @return decoder The decoder's address.
-    function rules(string calldata name, address venue, address spender) external returns (address decoder) {
+    function rules(string calldata name, address venue, address spender)
+        external
+        ofTheDeployedCode
+        returns (address decoder)
+    {
         require(venue.code.length > 0 && spender.code.length > 0, "no code at the venue or at the spender");
         require(isRulesKey(string.concat("callRules", name)), "a name for the deployments key");
         vm.startBroadcast();

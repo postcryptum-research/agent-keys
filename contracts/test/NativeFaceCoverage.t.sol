@@ -7,7 +7,6 @@ import {AgentPolicy} from "../src/AgentPolicy.sol";
 import {deployPolicy} from "./PolicyParts.sol";
 import {IAgentPolicy} from "../src/policy/IAgentPolicy.sol";
 import {PayeesFor} from "./PayeesFor.sol";
-import {SafeShapes} from "../src/judges/SafeShapes.sol";
 import {SafeNonceAssert} from "../src/SafeNonceAssert.sol";
 import {FuzzAccount} from "./PolicyFuzz.t.sol";
 
@@ -21,6 +20,7 @@ import {ExecLib} from "kernel/src/utils/ExecLib.sol";
 import {Safe} from "safe-smart-account/Safe.sol";
 import {Enum} from "safe-smart-account/common/Enum.sol";
 import {MultiSendCallOnly} from "safe-smart-account/libraries/MultiSendCallOnly.sol";
+import {deployed} from "./Deployed.sol";
 
 /// The face token as validation and `x402Reclaim` see it: a token of six
 /// decimals, as Arc's USDC, that says whether an authorization's nonce is
@@ -64,7 +64,7 @@ contract NativeFaceCoverageTest is Test {
     SixDecimalFace internal face;
 
     function setUp() public {
-        nonceAssert = new SafeNonceAssert();
+        nonceAssert = SafeNonceAssert(deployed("SafeNonceAssert"));
         policy = deployPolicy(address(nonceAssert));
         account = new FuzzAccount();
         face = new SixDecimalFace();
@@ -106,7 +106,7 @@ contract NativeFaceCoverageTest is Test {
         (f.maxValuePerOp, f.budget, f.validUntil) = (MAX_VALUE, BUDGET, UNTIL);
         f.tokens = new AgentPolicy.TokenCap[](1);
         f.tokens[0] = AgentPolicy.TokenCap(address(face), FACE_MAX, FACE_BUDGET, FACE_DOMAIN);
-        address judge = address(new SafeShapes());
+        address judge = deployed("SafeShapes");
         f.shapes = new AgentPolicy.ShapeJudge[](1);
         f.shapes[0] = AgentPolicy.ShapeJudge(judge, judge.codehash);
         f.face = AgentPolicy.NativeFace(address(face), decimals);

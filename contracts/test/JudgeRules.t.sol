@@ -21,6 +21,7 @@ import {ExecLib} from "kernel/src/utils/ExecLib.sol";
 import {Safe} from "safe-smart-account/Safe.sol";
 import {Enum} from "safe-smart-account/common/Enum.sol";
 import {MultiSendCallOnly} from "safe-smart-account/libraries/MultiSendCallOnly.sol";
+import {deployed} from "./Deployed.sol";
 
 // `batch(bytes)`: a batcher's selector other than `multiSend`, packed as
 // `multiSend` packs its legs.
@@ -31,7 +32,7 @@ bytes4 constant OTHER_BATCH = bytes4(keccak256("batch(bytes)"));
 /// `delegateLegs`, it reads `multiSend` instead and marks every leg a
 /// DELEGATECALL: an answer `SafeShapes` never gives.
 contract OddJudge is IShapeJudge {
-    SafeShapes internal immutable honest = new SafeShapes();
+    SafeShapes internal immutable honest = SafeShapes(deployed("SafeShapes"));
     bool internal immutable delegateLegs;
 
     constructor(bool delegateLegs_) {
@@ -60,7 +61,7 @@ contract OddJudge is IShapeJudge {
 /// The account of `PolicyFuzz` (it installs and validates, and reverts on a
 /// refusal as Kernel does) that also answers as a shape judge, honestly.
 contract JudgingAccount is FuzzAccount, IShapeJudge {
-    SafeShapes internal immutable honest = new SafeShapes();
+    SafeShapes internal immutable honest = SafeShapes(deployed("SafeShapes"));
 
     function shapes() external view returns (bytes4[] memory, uint8[] memory) {
         return honest.shapes();
@@ -91,7 +92,7 @@ contract JudgeRulesTest is Test {
     JudgingAccount internal account;
 
     function setUp() public {
-        nonceAssert = new SafeNonceAssert();
+        nonceAssert = SafeNonceAssert(deployed("SafeNonceAssert"));
         policy = deployPolicy(address(nonceAssert));
         account = new JudgingAccount();
     }
@@ -210,7 +211,7 @@ contract JudgeRulesTest is Test {
     function test_judgeRule_aBatchLegADelegatecallIsRefused() public {
         bytes32 honestId = bytes32(bytes4(0x686f6e31)); // "hon1"
         bytes32 oddId = bytes32(bytes4(0x6f646432)); // "odd2"
-        _install(honestId, MULTISEND, MultiSendCallOnly.multiSend.selector, address(new SafeShapes()));
+        _install(honestId, MULTISEND, MultiSendCallOnly.multiSend.selector, deployed("SafeShapes"));
         _install(oddId, MULTISEND, MultiSendCallOnly.multiSend.selector, address(new OddJudge(true)));
         bytes memory callData = _guarded(
             SAFE,
@@ -262,7 +263,7 @@ contract JudgeRulesTest is Test {
         bytes32 id = bytes32(bytes4(0x6f646434)); // "odd4"
         vm.expectRevert(AgentPolicy.InvalidConfig.selector);
         account.install(policy, _mandate(id, targets, selectors, judge));
-        account.install(policy, _mandate(id, targets, selectors, address(new SafeShapes())));
+        account.install(policy, _mandate(id, targets, selectors, deployed("SafeShapes")));
         assertTrue(policy.isAllowed(address(account), id, SAFE, Safe.execTransaction.selector));
     }
 }

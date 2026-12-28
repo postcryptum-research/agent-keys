@@ -4,6 +4,7 @@ pragma solidity ^0.8.38;
 import {Test} from "forge-std/Test.sol";
 import {OneInchLimitOrderDecoder} from "../src/venues/OneInchLimitOrderDecoder.sol";
 import {VenuePairs} from "../src/venues/VenuePairs.sol";
+import {deployed} from "./Deployed.sol";
 
 interface ITokenForRouter {
     function transferFrom(address from, address to, uint256 amount) external returns (bool);
@@ -215,7 +216,7 @@ contract OneInchLimitOrderDecoderTest is Test {
         vm.chainId(1);
         deployCodeTo("OneInchLimitOrderDecoder.t.sol:RouterStandIn", ROUTER);
         router = RouterStandIn(ROUTER);
-        decoder = new OneInchLimitOrderDecoder(ROUTER);
+        decoder = OneInchLimitOrderDecoder(deployed("OneInchLimitOrderDecoder", abi.encode(ROUTER)));
         // `checkConfig` asks for code at a token's address
         vm.etch(USDC, hex"00");
         vm.etch(USDT, hex"00");
@@ -275,7 +276,7 @@ contract OneInchLimitOrderDecoderTest is Test {
     /// A deployment as a call of its own: an expected revert of a direct
     /// `new` would end the test where it stands, and what follows would not run.
     function build(address router_) external returns (OneInchLimitOrderDecoder) {
-        return new OneInchLimitOrderDecoder(router_);
+        return OneInchLimitOrderDecoder(deployed("OneInchLimitOrderDecoder", abi.encode(router_)));
     }
 
     /// A router with another domain, or one that hashes an order otherwise,
@@ -644,7 +645,8 @@ contract OneInchLimitOrderDecoderTest is Test {
         c.maxLife = type(uint32).max;
         for (uint256 i; i < chains.length; i++) {
             vm.chainId(chains[i]);
-            OneInchLimitOrderDecoder d = new OneInchLimitOrderDecoder(ROUTER);
+            OneInchLimitOrderDecoder d =
+                OneInchLimitOrderDecoder(deployed("OneInchLimitOrderDecoder", abi.encode(ROUTER)));
             (,,,, bytes32 digest) = d.judge(address(uint160(o.maker)), abi.encode(c), abi.encode(o));
             assertEq(digest, given[i], "the decoder's digest");
             assertEq(router.hashOrder(o), given[i], "the stand-in's hash");

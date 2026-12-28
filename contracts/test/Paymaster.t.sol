@@ -16,6 +16,7 @@ import {ExecMode} from "kernel/src/types/Types.sol";
 import {ValidatorLib} from "kernel/src/utils/ValidationTypeLib.sol";
 import {ExecLib} from "kernel/src/utils/ExecLib.sol";
 import {EntryPointLib} from "kernel/test/base/erc4337Util.sol";
+import {deployed} from "./Deployed.sol";
 
 contract Counter {
     uint256 public count;
@@ -42,10 +43,12 @@ contract PaymasterTest is Test {
         entryPoint = IEntryPoint(EntryPointLib.deploy());
         Kernel impl = new Kernel(entryPoint);
         KernelFactory factory = new KernelFactory(address(impl));
-        P256Validator validator = new P256Validator();
+        P256Validator validator = P256Validator(deployed("P256Validator"));
         counter = new Counter();
 
-        paymaster = new WhitelistPaymaster(IAAEntryPoint(address(entryPoint)), address(this));
+        paymaster = WhitelistPaymaster(
+            deployed("WhitelistPaymaster", abi.encode(IAAEntryPoint(address(entryPoint)), address(this)))
+        );
         paymaster.deposit{value: 1 ether}();
 
         (uint256 x, uint256 y) = vm.publicKeyP256(PRIV);

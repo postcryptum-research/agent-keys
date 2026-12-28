@@ -25,6 +25,7 @@ import {
 import {ValidatorLib} from "kernel/src/utils/ValidationTypeLib.sol";
 import {ExecLib} from "kernel/src/utils/ExecLib.sol";
 import {EntryPointLib} from "kernel/test/base/erc4337Util.sol";
+import {creationOf, deployed} from "./Deployed.sol";
 
 contract Counter {
     uint256 public count;
@@ -77,9 +78,9 @@ contract TimelockedRecoveryTest is Test {
         vm.warp(1_800_000_000);
         entryPoint = IEntryPoint(EntryPointLib.deploy());
         factory = new KernelFactory(address(new Kernel(entryPoint)));
-        rootValidator = new P256Validator();
+        rootValidator = P256Validator(deployed("P256Validator"));
         // an instance for rehearsals, as the test networks have: delays from ten minutes
-        recovery = new TimelockedP256RecoveryValidator(true);
+        recovery = TimelockedP256RecoveryValidator(deployed("TimelockedP256RecoveryValidator", abi.encode(true)));
         ownerVId = ValidatorLib.validatorToIdentifier(IValidator(address(rootValidator)));
         recoveryVId = ValidatorLib.validatorToIdentifier(recovery);
         counter = new Counter();
@@ -343,7 +344,7 @@ contract TimelockedRecoveryTest is Test {
     /// selectors; the validator stops the rest.
     function test_onlyTheTakeoverItself() public {
         vm.warp(_start());
-        P256RecoveryValidator another = new P256RecoveryValidator();
+        P256RecoveryValidator another = P256RecoveryValidator(deployed("P256RecoveryValidator"));
         ValidationId anotherId = ValidatorLib.validatorToIdentifier(another);
         bytes[6] memory calls = [
             _changeRoot(ownerVId),
@@ -420,7 +421,8 @@ contract TimelockedRecoveryTest is Test {
         recovery.start(acct, signature);
         vm.chainId(here);
 
-        TimelockedP256RecoveryValidator elsewhere = new TimelockedP256RecoveryValidator(true);
+        TimelockedP256RecoveryValidator elsewhere =
+            TimelockedP256RecoveryValidator(deployed("TimelockedP256RecoveryValidator", abi.encode(true)));
         vm.prank(acct);
         elsewhere.onInstall(_data(RECOVERY, DELAY));
         vm.expectRevert(TimelockedP256RecoveryValidator.InvalidStart.selector);
@@ -572,7 +574,8 @@ contract TimelockedRecoveryTest is Test {
     /// instance was deployed for rehearsals; no install goes under it; and an argument of zero, or
     /// none, gives no instance with the short one.
     function test_theLeastDelayIsFixedAtDeployment() public {
-        TimelockedP256RecoveryValidator held = new TimelockedP256RecoveryValidator(false);
+        TimelockedP256RecoveryValidator held =
+            TimelockedP256RecoveryValidator(deployed("TimelockedP256RecoveryValidator", abi.encode(false)));
         assertEq(held.MIN_DELAY(), 1 days);
         assertEq(recovery.MIN_DELAY(), 10 minutes);
         assertEq(held.MAX_DELAY(), recovery.MAX_DELAY());
@@ -594,7 +597,7 @@ contract TimelockedRecoveryTest is Test {
         vm.stopPrank();
 
         // the argument as raw words: zero is the day, one the ten minutes, and nothing else deploys
-        bytes memory code = type(TimelockedP256RecoveryValidator).creationCode;
+        bytes memory code = creationOf("TimelockedP256RecoveryValidator");
         assertEq(
             TimelockedP256RecoveryValidator(_create(bytes.concat(code, abi.encode(uint256(0))))).MIN_DELAY(), 1 days
         );

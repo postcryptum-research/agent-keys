@@ -8,7 +8,6 @@ import {PolicySlots, deployPolicy, deployPolicyBeforeRecords, swapped} from "./P
 import {IAgentPolicy} from "../src/policy/IAgentPolicy.sol";
 import {ShapedMandate} from "./ShapedMandate.sol";
 import {Pending, TokenLimit} from "../src/policy/PolicyStorage.sol";
-import {SafeShapes} from "../src/judges/SafeShapes.sol";
 import {SafeNonceAssert} from "../src/SafeNonceAssert.sol";
 
 import {Kernel} from "kernel/src/Kernel.sol";
@@ -16,6 +15,7 @@ import {PackedUserOperation} from "kernel/src/interfaces/PackedUserOperation.sol
 import {Execution} from "kernel/src/types/Structs.sol";
 import {ExecMode} from "kernel/src/types/Types.sol";
 import {ExecLib} from "kernel/src/utils/ExecLib.sol";
+import {deployed} from "./Deployed.sol";
 
 /// Stands where the Kernel account stands for the policy: it is the caller
 /// of `onInstall` and `checkUserOpPolicy`, it names its EntryPoint, and, as
@@ -178,7 +178,7 @@ abstract contract PolicyFuzzBase is Test {
         lists[1].payees = new address[](2);
         (lists[1].payees[0], lists[1].payees[1]) = (P1, P3);
         bytes memory params = abi.encode(targets, selectors, MAX_VALUE, BUDGET, uint48(2_000_000_000), caps, uint48(0), lists);
-        return abi.encodePacked(ID, shaped ? ShapedMandate.shaped(params, address(new SafeShapes())) : params);
+        return abi.encodePacked(ID, shaped ? ShapedMandate.shaped(params, deployed("SafeShapes")) : params);
     }
 
     // --- operations from the seed ---
@@ -1227,7 +1227,7 @@ contract PolicyFuzzTotals is PolicyFuzzBase {
         m.period = DAY;
         m.budget = NATIVE_BUDGET;
         (m.tokens[0].budget, m.tokens[1].budget) = (A_PER_DAY, B_PER_DAY);
-        address judge = address(new SafeShapes());
+        address judge = deployed("SafeShapes");
         m.shapes = new AgentPolicy.ShapeJudge[](1);
         m.shapes[0] = AgentPolicy.ShapeJudge(judge, judge.codehash);
         m.nativeTotal = NATIVE_TOTAL;

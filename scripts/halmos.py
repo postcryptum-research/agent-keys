@@ -25,6 +25,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 CONTRACTS = ROOT / "contracts"
 BREAK = ROOT / "scripts" / "kontrol-break.py"
+DEPLOYED = ROOT / "scripts" / "deployed-code.py"
 PROOFS = ["BudgetProof", "VenueCallProof", "PayeeProof", "NativeFaceProof", "SafeFaithfulProof"]
 WITNESSES = ["PayeeWitness", "NativeFaceWitness", "SafeFaithfulWitness"]
 PASSED, COUNTEREXAMPLE = 0, 1  # halmos: Exitcode
@@ -41,8 +42,16 @@ def project(at):
     shutil.copytree(CONTRACTS / "src", at / "src")
     shutil.copy(CONTRACTS / "foundry.toml", at)
     (at / "lib").symlink_to(CONTRACTS / "lib")
-    for name in [f"{c}.t.sol" for c in [*PROOFS, *WITNESSES]] + ["ShapedMandate.sol", "PolicyParts.sol"]:
+    for name in [f"{c}.t.sol" for c in [*PROOFS, *WITNESSES]] + ["ShapedMandate.sol", "PolicyParts.sol", "Deployed.sol"]:
         shutil.copy(CONTRACTS / "test" / name, at / "test")
+    return at
+
+
+def deployed_code(at):
+    """The proofs are of the bytecode that is deployed: a harness makes the policy from it, a break in it included."""
+    done = subprocess.run([sys.executable, str(DEPLOYED), str(at)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    if done.returncode:
+        sys.exit(done.stdout)
     return at
 
 
@@ -84,11 +93,11 @@ def main():
 
     with tempfile.TemporaryDirectory() as tmp:
         def prove(contract):
-            results, output = run(project(Path(tmp, contract)), contract, loop)
+            results, output = run(deployed_code(project(Path(tmp, contract))), contract, loop)
             return judge(f"{contract}: {len(checks(contract))} proofs pass", results, checks(contract), passed, output)
 
         def witness(contract):
-            results, output = run(project(Path(tmp, contract)), contract, loop, "check_witness_")
+            results, output = run(deployed_code(project(Path(tmp, contract))), contract, loop, "check_witness_")
             return judge(f"{contract}: what its proofs are about is reached", results, checks(contract), refuted, output)
 
         def bite(name):
@@ -98,7 +107,7 @@ def main():
                 print(f"FAIL {name}: not applied: {applied.stderr}", flush=True)
                 return False
             contract, proof = applied.stdout.strip().split(".")
-            results, output = run(at, contract, loop, f"{proof}\\(")
+            results, output = run(deployed_code(at), contract, loop, f"{proof}\\(")
             return judge(f"{name} broken: {proof} fails", results, {proof}, refuted, output)
 
         with ThreadPoolExecutor(int(os.environ.get("JOBS", "4"))) as pool:

@@ -8,8 +8,6 @@ import {P256Signer} from "../src/P256Signer.sol";
 import {AgentPolicy} from "../src/AgentPolicy.sol";
 import {deployPolicy} from "./PolicyParts.sol";
 import {IAgentPolicy} from "../src/policy/IAgentPolicy.sol";
-import {SafeShapes} from "../src/judges/SafeShapes.sol";
-import {SafeNonceAssert} from "../src/SafeNonceAssert.sol";
 import {WhitelistPaymaster} from "../src/WhitelistPaymaster.sol";
 import {Logger} from "../src/demo/Logger.sol";
 import {MockToken} from "./AgentPermission.t.sol";
@@ -28,6 +26,7 @@ import {
 import {ValidatorLib} from "kernel/src/utils/ValidationTypeLib.sol";
 import {ExecLib} from "kernel/src/utils/ExecLib.sol";
 import {EntryPointLib} from "kernel/test/base/erc4337Util.sol";
+import {deployed} from "./Deployed.sol";
 
 /// Reproduces the reference paper's measurement — one logging event, payload
 /// sizes from 10 bytes to 100 kB, local execution gas — for its three
@@ -79,11 +78,13 @@ contract GasBenchmarkTest is Test {
         k1Signer = vm.addr(K1_PRIV);
         (uint256 x, uint256 y) = vm.publicKeyP256(R1_PRIV);
         (r1X, r1Y) = (bytes32(x), bytes32(y));
-        logger = new Logger(eoa, k1Signer, r1X, r1Y);
+        logger = Logger(deployed("Logger", abi.encode(eoa, k1Signer, r1X, r1Y)));
 
         // --- the agent account, as in production ---
         entryPoint = IEntryPoint(EntryPointLib.deploy());
-        paymaster = new WhitelistPaymaster(IAAEntryPoint(address(entryPoint)), address(this));
+        paymaster = WhitelistPaymaster(
+            deployed("WhitelistPaymaster", abi.encode(IAAEntryPoint(address(entryPoint)), address(this)))
+        );
         paymaster.deposit{value: 10 ether}();
         acct = _deployAgentAccount();
         paymaster.setSponsored(acct, 1 ether, 0.1 ether);
@@ -99,7 +100,7 @@ contract GasBenchmarkTest is Test {
     function _deployAgentAccount() internal returns (address) {
         Kernel impl = new Kernel(entryPoint);
         KernelFactory factory = new KernelFactory(address(impl));
-        P256Validator rootValidator = new P256Validator();
+        P256Validator rootValidator = P256Validator(deployed("P256Validator"));
         (uint256 ox, uint256 oy) = vm.publicKeyP256(OWNER);
         bytes memory initData = abi.encodeWithSelector(
             Kernel.initialize.selector,
@@ -116,7 +117,7 @@ contract GasBenchmarkTest is Test {
     /// kind, with the permission given.
     function _deployAccount(bytes memory permissionData, bytes32 salt) internal returns (address) {
         KernelFactory factory = new KernelFactory(address(new Kernel(entryPoint)));
-        P256Validator rootValidator = new P256Validator();
+        P256Validator rootValidator = P256Validator(deployed("P256Validator"));
         (uint256 ox, uint256 oy) = vm.publicKeyP256(OWNER);
         bytes memory initData = abi.encodeWithSelector(
             Kernel.initialize.selector,
@@ -172,7 +173,7 @@ contract GasBenchmarkTest is Test {
     /// `Logger.log` and the token's `transfer` under a budget per day: with
     /// no total, or with a native total and a token total.
     function _dayPermissionData(bool withTotals) internal returns (bytes memory) {
-        P256Signer signer = new P256Signer();
+        P256Signer signer = P256Signer(deployed("P256Signer"));
         (uint256 ax, uint256 ay) = vm.publicKeyP256(AGENT);
         Totaled memory m;
         m.targets = new address[](2);
@@ -200,8 +201,8 @@ contract GasBenchmarkTest is Test {
 
     /// The agent's mandate: `Logger.log` only, no value.
     function _permissionData() internal returns (bytes memory) {
-        P256Signer signer = new P256Signer();
-        IAgentPolicy policy = deployPolicy(address(new SafeNonceAssert()));
+        P256Signer signer = P256Signer(deployed("P256Signer"));
+        IAgentPolicy policy = deployPolicy(deployed("SafeNonceAssert"));
         (uint256 ax, uint256 ay) = vm.publicKeyP256(AGENT);
         Totaled memory m;
         m.targets = new address[](1);
@@ -362,7 +363,7 @@ contract GasBenchmarkTest is Test {
     /// and with the policy's storage cold.
     function _totals() internal returns (string memory json) {
         token = new MockToken();
-        dayPolicy = deployPolicy(address(new SafeNonceAssert()));
+        dayPolicy = deployPolicy(deployed("SafeNonceAssert"));
         acctPerDay = _deployAccount(_dayPermissionData(false), bytes32(uint256(1)));
         acctWithTotals = _deployAccount(_dayPermissionData(true), bytes32(uint256(2)));
         token.mint(acctPerDay, 1000e6);

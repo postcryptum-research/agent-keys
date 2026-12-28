@@ -9,8 +9,8 @@ import {PolicyRecords} from "../src/policy/PolicyRecords.sol";
 import {PolicyViews} from "../src/policy/PolicyViews.sol";
 import {deployPolicy} from "./PolicyParts.sol";
 import {FuzzAccount, PolicyFuzzBase, SettledNonces} from "./PolicyFuzz.t.sol";
-import {SafeNonceAssert} from "../src/SafeNonceAssert.sol";
 import {PackedUserOperation} from "kernel/src/interfaces/PackedUserOperation.sol";
+import {deployed} from "./Deployed.sol";
 
 /// Asks a contract by STATICCALL, as another contract's view would.
 contract StaticReader {
@@ -513,52 +513,60 @@ contract PolicyPartsTest is PolicyFuzzBase {
     /// code, another hash, no code, or a delegation designator (EIP-7702)
     /// where the part should be is refused; the right three are taken.
     function test_parts_aPartWithOtherCodeIsRefused() public {
-        address nonceAssert = address(new SafeNonceAssert());
+        address nonceAssert = deployed("SafeNonceAssert");
         bytes32 installCode = install.codehash;
         bytes32 viewsCode = views.codehash;
         bytes32 recordsCode = records.codehash;
         // the parts swapped
         vm.expectRevert(abi.encodeWithSelector(AgentPolicy.WrongPart.selector, views));
-        new AgentPolicy(nonceAssert, views, installCode, install, viewsCode, records, recordsCode);
+        deployed("AgentPolicy", abi.encode(nonceAssert, views, installCode, install, viewsCode, records, recordsCode));
         vm.expectRevert(abi.encodeWithSelector(AgentPolicy.WrongPart.selector, records));
-        new AgentPolicy(nonceAssert, install, installCode, records, viewsCode, views, recordsCode);
+        deployed("AgentPolicy", abi.encode(nonceAssert, install, installCode, records, viewsCode, views, recordsCode));
         // the right code, another hash pinned
         vm.expectRevert(abi.encodeWithSelector(AgentPolicy.WrongPart.selector, install));
-        new AgentPolicy(nonceAssert, install, viewsCode, views, viewsCode, records, recordsCode);
+        deployed("AgentPolicy", abi.encode(nonceAssert, install, viewsCode, views, viewsCode, records, recordsCode));
         vm.expectRevert(abi.encodeWithSelector(AgentPolicy.WrongPart.selector, views));
-        new AgentPolicy(nonceAssert, install, installCode, views, installCode, records, recordsCode);
+        deployed("AgentPolicy", abi.encode(nonceAssert, install, installCode, views, installCode, records, recordsCode));
         vm.expectRevert(abi.encodeWithSelector(AgentPolicy.WrongPart.selector, records));
-        new AgentPolicy(nonceAssert, install, installCode, views, viewsCode, records, viewsCode);
+        deployed("AgentPolicy", abi.encode(nonceAssert, install, installCode, views, viewsCode, records, viewsCode));
         // an address without code, whatever hash: an empty account's, or none
         address empty = makeAddr("no code");
         vm.expectRevert(abi.encodeWithSelector(AgentPolicy.WrongPart.selector, empty));
-        new AgentPolicy(nonceAssert, empty, bytes32(0), views, viewsCode, records, recordsCode);
+        deployed("AgentPolicy", abi.encode(nonceAssert, empty, bytes32(0), views, viewsCode, records, recordsCode));
         vm.expectRevert(abi.encodeWithSelector(AgentPolicy.WrongPart.selector, empty));
-        new AgentPolicy(nonceAssert, install, installCode, empty, empty.codehash, records, recordsCode);
+        deployed(
+            "AgentPolicy", abi.encode(nonceAssert, install, installCode, empty, empty.codehash, records, recordsCode)
+        );
         vm.expectRevert(abi.encodeWithSelector(AgentPolicy.WrongPart.selector, empty));
-        new AgentPolicy(nonceAssert, install, installCode, views, viewsCode, empty, bytes32(0));
+        deployed("AgentPolicy", abi.encode(nonceAssert, install, installCode, views, viewsCode, empty, bytes32(0)));
         vm.expectRevert(abi.encodeWithSelector(AgentPolicy.WrongPart.selector, empty));
-        new AgentPolicy(nonceAssert, install, installCode, views, viewsCode, empty, empty.codehash);
+        deployed("AgentPolicy", abi.encode(nonceAssert, install, installCode, views, viewsCode, empty, empty.codehash));
         // a delegation designator pointing at the right code
         address delegated = makeAddr("delegated");
         vm.etch(delegated, abi.encodePacked(hex"ef0100", install));
         vm.expectRevert(abi.encodeWithSelector(AgentPolicy.WrongPart.selector, delegated));
-        new AgentPolicy(nonceAssert, delegated, installCode, views, viewsCode, records, recordsCode);
+        deployed("AgentPolicy", abi.encode(nonceAssert, delegated, installCode, views, viewsCode, records, recordsCode));
         vm.etch(delegated, abi.encodePacked(hex"ef0100", records));
         vm.expectRevert(abi.encodeWithSelector(AgentPolicy.WrongPart.selector, delegated));
-        new AgentPolicy(nonceAssert, install, installCode, views, viewsCode, delegated, recordsCode);
+        deployed("AgentPolicy", abi.encode(nonceAssert, install, installCode, views, viewsCode, delegated, recordsCode));
         // records code of another build: the right interface, other code
         address otherRecords = makeAddr("other records");
         vm.etch(otherRecords, abi.encodePacked(records.code, hex"00"));
         vm.expectRevert(abi.encodeWithSelector(AgentPolicy.WrongPart.selector, otherRecords));
-        new AgentPolicy(nonceAssert, install, installCode, views, viewsCode, otherRecords, recordsCode);
+        deployed(
+            "AgentPolicy", abi.encode(nonceAssert, install, installCode, views, viewsCode, otherRecords, recordsCode)
+        );
         // the SafeNonceAssert's address holds no code: a call to it would succeed and check nothing (#717)
         vm.expectRevert(abi.encodeWithSelector(AgentPolicy.WrongPart.selector, empty));
-        new AgentPolicy(empty, install, installCode, views, viewsCode, records, recordsCode);
+        deployed("AgentPolicy", abi.encode(empty, install, installCode, views, viewsCode, records, recordsCode));
         vm.expectRevert(abi.encodeWithSelector(AgentPolicy.WrongPart.selector, address(0)));
-        new AgentPolicy(address(0), install, installCode, views, viewsCode, records, recordsCode);
+        deployed("AgentPolicy", abi.encode(address(0), install, installCode, views, viewsCode, records, recordsCode));
         // the right three
-        AgentPolicy taken = new AgentPolicy(nonceAssert, install, installCode, views, viewsCode, records, recordsCode);
+        AgentPolicy taken = AgentPolicy(
+            deployed(
+                "AgentPolicy", abi.encode(nonceAssert, install, installCode, views, viewsCode, records, recordsCode)
+            )
+        );
         assertEq(taken.INSTALL(), install);
         assertEq(taken.VIEWS(), views);
         assertEq(taken.RECORDS(), records);
@@ -582,10 +590,9 @@ contract PolicyPartsTest is PolicyFuzzBase {
         assertEq(policy.usedIds(address(this)), 0);
         // a second policy on the same parts
         IAgentPolicy second = IAgentPolicy(
-            address(
-                new AgentPolicy(
-                    NONCE_ASSERT, install, install.codehash, views, views.codehash, records, records.codehash
-                )
+            deployed(
+                "AgentPolicy",
+                abi.encode(NONCE_ASSERT, install, install.codehash, views, views.codehash, records, records.codehash)
             )
         );
         account.install(second, abi.encodePacked(other, _paramsOf(_installData(second, true))));

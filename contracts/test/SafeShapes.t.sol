@@ -5,6 +5,7 @@ import {Test} from "forge-std/Test.sol";
 import {SafeShapes} from "../src/judges/SafeShapes.sol";
 import {SafeShapesSliced} from "./SafeShapesSliced.sol";
 import {IShapeJudge} from "../src/judges/IShapeJudge.sol";
+import {deployed} from "./Deployed.sol";
 
 /// The ABI of the two calls the judge reads, for encoding them as a wallet does.
 interface ISafeExec {
@@ -35,7 +36,7 @@ contract SafeShapesTest is Test {
     SafeShapesSliced internal sliced;
 
     function setUp() public {
-        shapes = new SafeShapes();
+        shapes = SafeShapes(deployed("SafeShapes"));
         sliced = new SafeShapesSliced();
     }
 

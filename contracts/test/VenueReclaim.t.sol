@@ -9,7 +9,6 @@ import {deployPolicy} from "./PolicyParts.sol";
 import {IAgentPolicy} from "../src/policy/IAgentPolicy.sol";
 import {PolicyRecords} from "../src/policy/PolicyRecords.sol";
 import {Paid} from "../src/policy/PolicyStorage.sol";
-import {SafeNonceAssert} from "../src/SafeNonceAssert.sol";
 import {VenueCalls} from "../src/venues/VenueCalls.sol";
 import {IVenueRefund} from "../src/venues/IVenueRefund.sol";
 import {FuzzAccount} from "./PolicyFuzz.t.sol";
@@ -20,6 +19,7 @@ import {PackedUserOperation} from "kernel/src/interfaces/PackedUserOperation.sol
 import {Execution} from "kernel/src/types/Structs.sol";
 import {ExecMode} from "kernel/src/types/Types.sol";
 import {ExecLib} from "kernel/src/utils/ExecLib.sol";
+import {deployed} from "./Deployed.sol";
 
 /// An account that calls whatever it is told to: in execution, the agent's
 /// batch or anything a venue leads it to.
@@ -145,7 +145,7 @@ contract VenueReclaimTest is Test {
     RefundSaying internal decoder;
 
     function setUp() public {
-        policy = deployPolicy(address(new SafeNonceAssert()));
+        policy = deployPolicy(deployed("SafeNonceAssert"));
         account = new CallingAccount();
         (usd, eur) = (new MockToken(), new MockToken());
         venue = new Payback();

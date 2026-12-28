@@ -9,6 +9,7 @@ import {CowSwapDecoder} from "../src/venues/CowSwapDecoder.sol";
 import {OneInchLimitOrderDecoder} from "../src/venues/OneInchLimitOrderDecoder.sol";
 import {VenuePairs} from "../src/venues/VenuePairs.sol";
 import {PermissionId} from "kernel/src/types/Types.sol";
+import {deployed} from "./Deployed.sol";
 
 /// The router's functions these tests call, as the router has them.
 interface IOneInchRouterForTests {
@@ -71,7 +72,7 @@ contract OneInchTradingTest is TradingTest {
     function _both() internal {
         _world();
         router = IOneInchRouterForTests(_router());
-        oneInch = new OneInchLimitOrderDecoder(address(router));
+        oneInch = OneInchLimitOrderDecoder(deployed("OneInchLimitOrderDecoder", abi.encode(address(router))));
         _install(TRD_ID, _params(DAY, _twoVenues()));
         // the owner's allowance to the router, one budget of the token (the install gave CoW's)
         vm.prank(acct);
@@ -325,7 +326,8 @@ contract OneInchTradingTest is TradingTest {
             )
         );
         // a decoder that is not the mandate's
-        OneInchLimitOrderDecoder another = new OneInchLimitOrderDecoder(address(router));
+        OneInchLimitOrderDecoder another =
+            OneInchLimitOrderDecoder(deployed("OneInchLimitOrderDecoder", abi.encode(address(router))));
         _expectRefused(
             _tradeOp(
                 _today(),
@@ -424,7 +426,7 @@ contract OneInchTradingTest is TradingTest {
     function test_oneInch_theRouterIsNotATarget() public {
         _world();
         router = IOneInchRouterForTests(_router());
-        oneInch = new OneInchLimitOrderDecoder(address(router));
+        oneInch = OneInchLimitOrderDecoder(deployed("OneInchLimitOrderDecoder", abi.encode(address(router))));
         assertEq(oneInch.venue(), address(router));
         assertEq(oneInch.spender(), address(router));
         (address[] memory targets, bytes4[] memory selectors) = _targets();

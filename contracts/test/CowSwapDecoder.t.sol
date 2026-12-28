@@ -3,6 +3,7 @@ pragma solidity ^0.8.38;
 
 import {Test} from "forge-std/Test.sol";
 import {CowSwapDecoder} from "../src/venues/CowSwapDecoder.sol";
+import {deployed} from "./Deployed.sol";
 
 /// The settlement as far as the decoder asks it: the three views.
 contract SettlementStandIn {
@@ -46,7 +47,7 @@ contract CowSwapDecoderTest is Test {
         );
         deployCodeTo("CowSwapDecoder.t.sol:SettlementStandIn", abi.encode(separator), SETTLEMENT);
         settlement = SettlementStandIn(SETTLEMENT);
-        decoder = new CowSwapDecoder(SETTLEMENT);
+        decoder = CowSwapDecoder(deployed("CowSwapDecoder", abi.encode(SETTLEMENT)));
     }
 
     function _config() internal pure returns (CowSwapDecoder.Config memory c) {

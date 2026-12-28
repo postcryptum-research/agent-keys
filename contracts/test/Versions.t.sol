@@ -2,7 +2,6 @@
 pragma solidity ^0.8.38;
 
 import {Test} from "forge-std/Test.sol";
-import {AgentPolicy} from "../src/AgentPolicy.sol";
 import {deployPolicy} from "./PolicyParts.sol";
 import {SafeShapes} from "../src/judges/SafeShapes.sol";
 import {PolicyInstall} from "../src/policy/PolicyInstall.sol";
@@ -26,6 +25,7 @@ import {DemoCounter} from "../src/demo/DemoCounter.sol";
 import {Logger} from "../src/demo/Logger.sol";
 import {IEntryPoint as IAAEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
 import {EntryPointLib} from "kernel/test/base/erc4337Util.sol";
+import {deployed} from "./Deployed.sol";
 
 /// @dev Stands in for CoW's settlement: the decoder reads these two in its constructor.
 contract SettlementForVersion {
@@ -43,34 +43,71 @@ contract VersionsTest is Test {
 
     function test_everyDeployableContractCarriesItsVersion() public {
         // Contracts without constructor arguments
-        assertEq(new P256Validator().VERSION(), FIRST, "P256Validator");
-        assertEq(new P256RecoveryValidator().VERSION(), FIRST, "P256RecoveryValidator");
-        assertEq(new P256Signer().VERSION(), FIRST, "P256Signer");
-        assertEq(new SafeNonceAssert().VERSION(), FIRST, "SafeNonceAssert");
-        assertEq(new DemoCounter().VERSION(), FIRST, "DemoCounter");
-        assertEq(new Logger(address(this), address(this), bytes32(0), bytes32(0)).VERSION(), FIRST, "Logger");
+        assertEq(P256Validator(deployed("P256Validator")).VERSION(), FIRST, "P256Validator");
+        assertEq(P256RecoveryValidator(deployed("P256RecoveryValidator")).VERSION(), FIRST, "P256RecoveryValidator");
+        assertEq(P256Signer(deployed("P256Signer")).VERSION(), FIRST, "P256Signer");
+        assertEq(SafeNonceAssert(deployed("SafeNonceAssert")).VERSION(), FIRST, "SafeNonceAssert");
+        assertEq(DemoCounter(payable(deployed("DemoCounter"))).VERSION(), FIRST, "DemoCounter");
+        assertEq(
+            Logger(deployed("Logger", abi.encode(address(this), address(this), bytes32(0), bytes32(0)))).VERSION(),
+            FIRST,
+            "Logger"
+        );
         // Contracts with constructor arguments, given stand-ins
         // the least delay an instance is deployed with is no part of its version
-        assertEq(new TimelockedP256RecoveryValidator(false).VERSION(), FIRST, "TimelockedP256RecoveryValidator");
-        assertEq(new TimelockedP256RecoveryValidator(true).VERSION(), FIRST, "TimelockedP256RecoveryValidator");
-        assertEq(deployPolicy(address(new SafeNonceAssert())).VERSION(), FIRST, "AgentPolicy");
-        assertEq(new SafeShapes().VERSION(), FIRST, "SafeShapes");
-        assertEq(new PolicyInstall().VERSION(), FIRST, "PolicyInstall");
-        assertEq(new CowSwapDecoder(address(new SettlementForVersion())).VERSION(), FIRST, "CowSwapDecoder");
         assertEq(
-            new OneInchLimitOrderDecoder(address(new RouterStandIn())).VERSION(), FIRST, "OneInchLimitOrderDecoder"
+            TimelockedP256RecoveryValidator(deployed("TimelockedP256RecoveryValidator", abi.encode(false))).VERSION(),
+            FIRST,
+            "TimelockedP256RecoveryValidator"
+        );
+        assertEq(
+            TimelockedP256RecoveryValidator(deployed("TimelockedP256RecoveryValidator", abi.encode(true))).VERSION(),
+            FIRST,
+            "TimelockedP256RecoveryValidator"
+        );
+        assertEq(deployPolicy(deployed("SafeNonceAssert")).VERSION(), FIRST, "AgentPolicy");
+        assertEq(SafeShapes(deployed("SafeShapes")).VERSION(), FIRST, "SafeShapes");
+        assertEq(PolicyInstall(deployed("PolicyInstall")).VERSION(), FIRST, "PolicyInstall");
+        assertEq(
+            CowSwapDecoder(deployed("CowSwapDecoder", abi.encode(address(new SettlementForVersion())))).VERSION(),
+            FIRST,
+            "CowSwapDecoder"
+        );
+        assertEq(
+            OneInchLimitOrderDecoder(deployed("OneInchLimitOrderDecoder", abi.encode(address(new RouterStandIn()))))
+                .VERSION(),
+            FIRST,
+            "OneInchLimitOrderDecoder"
         );
         // any contract stands in for the swap router: the decoder asks only for code there
-        assertEq(new SwapRouter02Decoder(address(new RouterStandIn())).VERSION(), FIRST, "SwapRouter02Decoder");
+        assertEq(
+            SwapRouter02Decoder(deployed("SwapRouter02Decoder", abi.encode(address(new RouterStandIn())))).VERSION(),
+            FIRST,
+            "SwapRouter02Decoder"
+        );
         // any contract stands in for the venue and its spender: the decoder asks only for code there
         address standIn = address(new RouterStandIn());
-        assertEq(new CallRulesDecoder(standIn, standIn).VERSION(), FIRST, "CallRulesDecoder");
+        assertEq(
+            CallRulesDecoder(deployed("CallRulesDecoder", abi.encode(standIn, standIn))).VERSION(),
+            FIRST,
+            "CallRulesDecoder"
+        );
         // a Seaport that hashes an order as the decoder does, through Seaport itself (the key of zero)
         address seaport = address(new SeaportStandIn(bytes32(uint256(1)), new ConduitStandIn()));
-        assertEq(new SeaportBidDecoder(seaport, bytes32(0)).VERSION(), FIRST, "SeaportBidDecoder");
+        assertEq(
+            SeaportBidDecoder(deployed("SeaportBidDecoder", abi.encode(seaport, bytes32(0)))).VERSION(),
+            FIRST,
+            "SeaportBidDecoder"
+        );
         address escrow = address(new JobEscrowStandIn(new MockToken()));
-        assertEq(new JobEscrowDecoder(escrow).VERSION(), FIRST, "JobEscrowDecoder");
+        assertEq(
+            JobEscrowDecoder(deployed("JobEscrowDecoder", abi.encode(escrow))).VERSION(), FIRST, "JobEscrowDecoder"
+        );
         IAAEntryPoint entryPoint = IAAEntryPoint(EntryPointLib.deploy());
-        assertEq(new WhitelistPaymaster(entryPoint, address(this)).VERSION(), FIRST, "WhitelistPaymaster");
+        assertEq(
+            WhitelistPaymaster(deployed("WhitelistPaymaster", abi.encode(entryPoint, address(this)))).VERSION(),
+            FIRST,
+            "WhitelistPaymaster"
+        );
     }
 }

@@ -4,6 +4,7 @@ pragma solidity ^0.8.38;
 import {Test} from "forge-std/Test.sol";
 import {GatewayIntentDecoder} from "../src/venues/GatewayIntentDecoder.sol";
 import {VenueCalls} from "../src/venues/VenueCalls.sol";
+import {deployed} from "./Deployed.sol";
 
 interface IGatewayVouches {
     function isValidSignature(bytes32 hash, bytes calldata signature) external view returns (bytes4);
@@ -204,7 +205,7 @@ contract GatewayIntentDecoderTest is Test {
         wallet = GatewayWalletStandIn(WALLET);
         wallet.support(ARC_USDC);
         wallet.support(ARC_EURC);
-        decoder = new GatewayIntentDecoder(WALLET);
+        decoder = GatewayIntentDecoder(deployed("GatewayIntentDecoder", abi.encode(WALLET)));
     }
 
     function _w(address a) internal pure returns (bytes32) {
@@ -264,8 +265,9 @@ contract GatewayIntentDecoderTest is Test {
     /// The domain is the wallet's, read when the decoder is built: one built
     /// for Base Sepolia's wallet (domain 6) refuses an intent from Arc's.
     function test_constructor_theDomainIsTheWallets() public {
-        GatewayIntentDecoder there =
-            new GatewayIntentDecoder(address(new GatewayWalletStandIn(BASE_SEPOLIA, SEPARATOR)));
+        GatewayIntentDecoder there = GatewayIntentDecoder(
+            deployed("GatewayIntentDecoder", abi.encode(address(new GatewayWalletStandIn(BASE_SEPOLIA, SEPARATOR))))
+        );
         assertEq(there.domain(), BASE_SEPOLIA);
         GatewayIntentDecoder.Intent memory i = _intent();
         i.sourceContract = _w(there.venue());
@@ -279,7 +281,7 @@ contract GatewayIntentDecoderTest is Test {
     /// revert is the constructor's and the test goes on after it: forge
     /// (1.8.5) ends a test at a reverting `new` that `expectRevert` names.
     function build(address wallet_) external returns (address) {
-        return address(new GatewayIntentDecoder(wallet_));
+        return deployed("GatewayIntentDecoder", abi.encode(wallet_));
     }
 
     function test_constructor_refusesNoCodeAndAnotherSigningDomain() public {
@@ -888,7 +890,7 @@ contract GatewayOnArcTest is Test {
         }
         vm.createSelectFork(rpc);
         assertEq(block.chainid, 5042002, "not Arc testnet");
-        GatewayIntentDecoder decoder = new GatewayIntentDecoder(WALLET);
+        GatewayIntentDecoder decoder = GatewayIntentDecoder(deployed("GatewayIntentDecoder", abi.encode(WALLET)));
         assertEq(decoder.domain(), 26);
 
         GatewayIntentDecoder.Intent memory i = GatewayVector.intent();

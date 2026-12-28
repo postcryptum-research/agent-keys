@@ -481,10 +481,10 @@ canonical encodings only [V source].
     ([`DEPLOYMENTS.md`](DEPLOYMENTS.md)).
   - Gas: a mandate without totals reads and writes nothing more. With them,
     the native total takes one more slot and a token's total another
-    (`contracts/benchmarks/gas.json`, `totals`: an agent operation 94,751
-    gas without totals and 95,407 with them, 106,751 and 109,407 with the
-    policy's storage cold; a token transfer 97,965 and 99,682, and 115,965
-    and 121,682).
+    (`contracts/benchmarks/gas.json`, `totals`: an agent operation 91,405
+    gas without totals and 91,913 with them, 103,405 and 105,913 with the
+    policy's storage cold; a token transfer 94,642 and 96,093, and 112,642
+    and 118,093).
 - **Carrying the counts over** (#287). Without it a rotation, to a new
   policy or to the same one, gives the agent a full budget again within the
   period, since a new installation counts from zero; an owner who rotates

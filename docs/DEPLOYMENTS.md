@@ -432,6 +432,13 @@ missing from this page.
   `cbor_metadata = false`, so comments and paths do not move an address. Each
   file records the compiler settings its current instances were built with:
   `solc` 0.8.38 and `evmVersion` cancun [V `contracts/foundry.toml`].
+- **Through the IR from the next redeploy on.** The source is now compiled
+  through solc's IR (`via_ir`), which gives every contract other code and
+  another address; the script then records `viaIR` in the file. The current
+  instances are from the direct pipeline, and so is a file without that key.
+  An instance is checked at the commit it was built from, whose
+  `foundry.toml` holds the settings (below). Kernel's `FactoryStaker` stays in
+  the direct pipeline, so that the instances of it keep their address.
 - **One version in every source file.** Every Solidity file of this
   repository says `pragma solidity ^0.8.38;`, and every build is made with
   the pinned compiler, 0.8.38. The pragma is what a source admits: with

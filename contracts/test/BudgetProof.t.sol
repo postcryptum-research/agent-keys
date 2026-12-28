@@ -5,7 +5,6 @@ import {AgentPolicy} from "../src/AgentPolicy.sol";
 import {PolicySlots, deployPolicy} from "./PolicyParts.sol";
 import {IAgentPolicy} from "../src/policy/IAgentPolicy.sol";
 import {ShapedMandate} from "./ShapedMandate.sol";
-import {SafeShapes} from "../src/judges/SafeShapes.sol";
 import {Kernel} from "kernel/src/Kernel.sol";
 import {PackedUserOperation} from "kernel/src/interfaces/PackedUserOperation.sol";
 import {ExecLib} from "kernel/src/utils/ExecLib.sol";
@@ -13,6 +12,7 @@ import {ExecMode} from "kernel/src/types/Types.sol";
 import {Execution} from "kernel/src/types/Structs.sol";
 import {SafeNonceAssert} from "../src/SafeNonceAssert.sol";
 import {Vm} from "forge-std/Vm.sol";
+import {deployed} from "./Deployed.sol";
 
 /// Symbolic proofs of the budget invariant and of value-faithfulness,
 /// proven with Kontrol (KEVM, https://github.com/runtimeverification/kontrol).
@@ -255,7 +255,7 @@ contract BudgetProof {
         AgentPolicy.TokenPayees[] memory payees = new AgentPolicy.TokenPayees[](1);
         payees[0] = AgentPolicy.TokenPayees(token, listed);
         mandate = abi.encode(targets, selectors, MAX_VALUE, BUDGET, UNTIL, tokens, uint48(0), payees);
-        judge = address(new SafeShapes());
+        judge = deployed("SafeShapes");
         acct.install(policy, abi.encodePacked(ID, ShapedMandate.shaped(mandate, judge)));
     }
 

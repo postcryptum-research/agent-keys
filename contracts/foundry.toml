@@ -5,6 +5,20 @@ libs = ["lib"]
 test = "test"
 optimizer = true
 optimizer_runs = 200
+# The contracts and the scripts that deploy them are compiled through solc's
+# IR: smaller code and cheaper calls than the direct pipeline gives. The tests
+# stay in the direct one, since several do not compile through the IR (stack
+# too deep). A test so has this project's contracts from `test/Deployed.sol`,
+# which takes the code the first line builds, and never by `new`;
+# `scripts/deployed-code.py --check` holds that.
+via_ir = true
+additional_compiler_profiles = [{ name = "tests", via_ir = false }]
+compilation_restrictions = [
+    { paths = "test/**", via_ir = false },
+    # This project's own staker (docs/DEPLOYMENTS.md) was deployed from the direct
+    # pipeline's code, and its address comes from that code.
+    { paths = "lib/kernel/src/factory/FactoryStaker.sol", via_ir = false },
+]
 solc = "0.8.38"
 # Pinned so bytecode and CREATE2 addresses are reproducible across machines and
 # chains (with bytecode_hash = none the address depends on source + solc). >= 0.8.34

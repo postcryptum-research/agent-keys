@@ -5,6 +5,32 @@ neither. The tests hold what someone thought of; the audit is a careful
 read; fuzzing tries a great many inputs nobody wrote down and checks them
 against a rule that must hold for all of them.
 
+## Contracts: the code the tests run
+
+`contracts/foundry.toml` compiles the contracts through solc's IR and the
+tests through the direct pipeline, which is the only one that takes them
+("stack too deep" in the other). A contract that a test makes with `new X()`
+is compiled with the test, so it would be code that no chain has. Every test
+therefore makes the project's contracts with `deployed("X", arguments)` of
+`contracts/test/Deployed.sol`, which takes the creation code of the build
+that is deployed. The fuzzing, the tests against real protocols, the gas
+measurements and the replay of the accounting model all run that code.
+
+Halmos and Kontrol read one build of one mode. For them
+`scripts/deployed-code.py <copy>` builds the contracts of a copy, a broken
+rule in it included, and writes their code into the copy's `Deployed.sol`, so
+that a proof is of the deployed bytecode as well
+(`.github/workflows/halmos.yml`, `kontrol.yml`).
+
+```sh
+scripts/deployed-code.py --check
+```
+
+fails when a test makes one of the project's contracts another way, when the
+build's code of a contract is not the IR's, or when a deploy script carries
+other code than that build. CI runs it on every pull request. A `new
+P256Validator()` put back into a test fails it [V 2026-12-27].
+
 ## Contracts: `AgentPolicy`
 
 `contracts/test/PolicyFuzz.t.sol`. The policy is driven at its own
@@ -3114,6 +3140,8 @@ What breaking them one at a time found: with the budgets set at first (a token c
 | `venue-call-registration-alone`: the check where validation ends removed | `check_venueCall_aRegistrationAlone` |
 
 The third proof rests on the prover treating the hash as free of collisions. `contracts/test/VenueCallProofSamples.t.sol` runs the four statements on sample values under `forge test`, and holds that the cases they are about are accepted at all.
+
+**The lemma the four are built with.** `contracts/test/VenueCallLemmas.k`, a theorem with no assumption in it: the difference of two words is zero exactly when the words are equal. solc's IR, which the contracts are compiled through, tests two words for equality by subtracting them, and the policy tests the hash of the call made against the registered one that way. Kontrol's rule that hashes of different data differ (`keccak-inj` in its `keccak.md` `[V: the file in the workflow's image]`) is stated for an equality of hashes and does not see one in a difference. Without the lemma `check_venueCall_onlyThatCall` fails at one node, on a path where the hashes of two different calls are equal `[V 2026-12-28, the failing node in the log of [the job](https://github.com/postcryptum-research/agent-keys/actions/runs/52167636901/job/161315019382)]`. The proof then fails whether the rule is in place or removed, so its break shows nothing. With the lemma, in the workflow's image with 4 processors and 12 GB, the proof passes in 3 min 10 s, and with `venue-call-is-the-registered-one` it fails at a node whose path asks only that the two values differ `[V 2026-12-28]`. The workflow builds the proofs and the breaks of this harness with the lemma, and Halmos needs none.
 
 **The run of 2026-11-26**, on a workstation of 24 cores with the pinned image, on the policy of #228: the four proofs pass, none vacuous, in 13 min 2 s with the build and four workers; each of the four breaks makes its proof fail with a failing node. CI's `kontrol` workflow now builds both harnesses, proves all fifteen statements and runs all fourteen breaks.
 

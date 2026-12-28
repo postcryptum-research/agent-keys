@@ -15,11 +15,13 @@ pub fn check(path: &str, chain_id: u64) {
     let v: serde_json::Value = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{path}: {e}"));
     let map = v.as_object().unwrap_or_else(|| panic!("{path}: not an object"));
     assert_eq!(map.get("chainId").and_then(|c| c.as_u64()), Some(chain_id), "{path}: chainId");
-    // every other key names a contract; these two record the compiler settings (issue #123)
+    // every other key names a contract; these record the compiler settings (issue #123)
     let settings = ["solc", "evmVersion"];
     for key in settings {
         assert!(map.get(key).map_or(true, |v| v.is_string()), "{path}: {key} is not a string");
     }
+    let via_ir = "viaIR";
+    assert!(map.get(via_ir).is_none_or(|v| v.is_boolean()), "{path}: {via_ir} is neither true nor false");
     // and one is a number of seconds: the least delay the recovery validator with a delay holds,
     // ten minutes or one day (#588)
     let least_delay = "timelockedP256RecoveryValidatorMinDelay";
@@ -30,7 +32,7 @@ pub fn check(path: &str, chain_id: u64) {
         hex.to_ascii_lowercase()
     };
     let mut recorded = Vec::new();
-    for (key, value) in map.iter().filter(|(k, _)| !["chainId", "withdrawn", least_delay].contains(&k.as_str()) && !settings.contains(&k.as_str())) {
+    for (key, value) in map.iter().filter(|(k, _)| !["chainId", "withdrawn", least_delay, via_ir].contains(&k.as_str()) && !settings.contains(&k.as_str())) {
         recorded.push(address(key, value.as_str().unwrap_or_else(|| panic!("{path}: {key} is not a string"))));
     }
     // The marks of withdrawn modules (#316), by the rules of `withdrawn_marks` in src/facts.rs,

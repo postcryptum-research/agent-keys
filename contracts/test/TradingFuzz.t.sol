@@ -11,8 +11,8 @@ import {AgentPolicy} from "../src/AgentPolicy.sol";
 import {deployPolicy, deployPolicyBeforeRecords, swapped} from "./PolicyParts.sol";
 import {IAgentPolicy} from "../src/policy/IAgentPolicy.sol";
 import {TokenLimit} from "../src/policy/PolicyStorage.sol";
-import {SafeShapes} from "../src/judges/SafeShapes.sol";
 import {CowSwapDecoder} from "../src/venues/CowSwapDecoder.sol";
+import {deployed} from "./Deployed.sol";
 
 /// The account, as far as the policy is concerned, and the EntryPoint's
 /// part of the judgment: the policy may not read the clock, so it answers
@@ -171,7 +171,7 @@ contract TradingFuzzModel is Test {
         vm.warp(START);
         policy = deployPolicy(NONCE_ASSERT);
         settlement = new FuzzSettlement();
-        decoder = new CowSwapDecoder(address(settlement));
+        decoder = CowSwapDecoder(deployed("CowSwapDecoder", abi.encode(address(settlement))));
         account = new TradeAccount();
 
         CowSwapDecoder.Pair[] memory pairs = new CowSwapDecoder.Pair[](1);

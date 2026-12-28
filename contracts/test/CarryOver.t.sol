@@ -15,6 +15,7 @@ import {Kernel} from "kernel/src/Kernel.sol";
 import {PackedUserOperation} from "kernel/src/interfaces/PackedUserOperation.sol";
 import {ExecMode} from "kernel/src/types/Types.sol";
 import {ExecLib} from "kernel/src/utils/ExecLib.sol";
+import {deployed} from "./Deployed.sol";
 
 /// A predecessor that answers whatever the test sets. A predecessor the
 /// owner pinned by code hash can only answer numbers, and no number may
@@ -109,7 +110,7 @@ contract CarryOverTest is Test {
     FuzzAccount internal account;
 
     function setUp() public {
-        SafeNonceAssert nonceAssert = new SafeNonceAssert();
+        SafeNonceAssert nonceAssert = SafeNonceAssert(deployed("SafeNonceAssert"));
         first = deployPolicy(address(nonceAssert));
         second = deployPolicy(address(nonceAssert));
         account = new FuzzAccount();
