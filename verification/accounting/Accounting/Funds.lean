@@ -262,7 +262,7 @@ theorem fundsFit_of_ok {c : Config} {m : Nat} : ∀ {fs : List Funding} {l : Lis
     FundsOk c m l fs → (∀ q ∈ l, q.2.token = q.1.2) → FundsFit m l fs
   | [], _, _, _ => trivial
   | f :: t, l, hok, ht => by
-    obtain ⟨-, hfit, hrest⟩ := hok
+    obtain ⟨-, -, hfit, hrest⟩ := hok
     refine ⟨fun r hr => ⟨ht (f.key, r) (lookup_mem' hr), ?_⟩, fun hn => ?_,
       fundsFit_of_ok hrest (tokens_fundRec ht)⟩
     · unfold FundFits at hfit; simp only [hr] at hfit; exact hfit

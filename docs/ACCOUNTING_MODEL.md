@@ -52,7 +52,7 @@ archive and holds it to the SHA-256 the release gives.
 | 4 | `leanchecker` replays each compiled module through the kernel | a compiled file that holds what the kernel did not accept |
 | 5 | `leanexport` writes the model's declarations with all of Lean's own that they rest on, and `nanoda_bin` checks them: a type checker written apart from Lean's kernel, in another language, which the release ships | a proof that only Lean's own kernel accepts; an axiom beyond the three is not admitted, so a proof that used one does not check |
 | 6 | `lake exe corpus` is compared with `contracts/test/vectors/accounting-histories.txt` (section 7) | histories on the contract's side that are not the model's own, or carry answers the model no longer gives |
-| 7 | `mutations.py`: each of 39 rules of the model broken alone (section 6) | a proof that passes whatever the rule says |
+| 7 | `mutations.py`: each of 40 rules of the model broken alone (section 6) | a proof that passes whatever the rule says |
 
 `[V]` Run on 2026-12-26 (UTC) on a Linux x86-64 machine with Lean 4.37.1
 (commit `6be762c4573d467cf3159beda61a8e74cc269a36`): the build completes; 103
@@ -76,6 +76,14 @@ replayed; `nanoda_bin` "Checked 63590 declarations with no typechecker
 errors"; the 68 histories unchanged; 39 of 39 mutations caught; 2 minutes 27 seconds in
 all, under a memory limit of 6 GB.
 
+`[V]` Run again on 2026-12-28 (UTC), on the same machine and release, with
+the payments into a venue and its refunds in the histories and the guard
+of D9 in the model: the build completes; 204 theorems, each on the three
+axioms or on none; 10 modules replayed; `nanoda_bin` "Checked 63590
+declarations with no typechecker errors"; the 82 histories as the model
+prints them; 40 of 40 mutations caught; 2 minutes 25 seconds in all, under
+the same limit.
+
 ## 3. The model
 
 | File | Lines | What it holds |
@@ -90,7 +98,7 @@ all, under a memory limit of 6 GB.
 | `Accounting/Clock.lean` | 129 | no marker ahead of the clock (D3), along histories with the time of each step |
 | `Accounting/Widths.lean` | 272 | the widths, and subtraction (section 5) |
 | `Accounting/Witness.lean` | 251 | concrete histories, run by the kernel (section 6) |
-| `Corpus.lean` | 464 | the histories of the replay, printed with the answer `step` gives after each step (section 7); a program, and no theorem rests on it |
+| `Corpus.lean` | 559 | the histories of the replay, printed with the answer `step` gives after each step (section 7); a program, and no theorem rests on it |
 
 To review the model is to read `Model.lean` and the statements of the
 theorems of section 4. A proof need not be read: the checks of section 2
@@ -117,7 +125,7 @@ the function.
 | 4.8, carry | `CarryOk` (with D5 and D8); `applyCarry`; the predecessor's answer is an input, the state `p`, and may be any state |
 | 4.9, rotation | `uninstall`, then `install` or `carry` |
 | 4.10, revoke | `uninstall` |
-| 4.12, the record | `FundsOk` in `ChargeOk`: the payments of an operation checked one after the other, each against the records the ones before it leave, so that two under one key add up as the contract books them; `fundRecs` writes `paid[p]` with the charge |
+| 4.12, the record | `FundsOk` in `ChargeOk`: the payments of an operation, each of something (D9), checked one after the other, each against the records the ones before it leave, so that two under one key add up as the contract books them; `fundRecs` writes `paid[p]` with the charge |
 | 4.12, venue-reclaim | `RetOk`: a mandate stands and `min(x, sum) > 0` (`NothingPaid`, `NothingCameBack`); `applyRet`; the growth `x` of the account's balance is an input; the venue's own guards (named, pinned, not paused, one refund at a time) are outside the accounting |
 
 Four things come from outside and are inputs of an action, so that no
@@ -278,8 +286,9 @@ and the total the whole; a refund after the period turned moves the totals
 alone; a second token under the same call has a record of its own; two
 payments under one key in one operation add up in one record; a refund
 under an unknown key, one that brings nothing back, one of a record that
-holds nothing, a payment in a token without a limit and a refund after a
-rotation are refused. Two rotations the clock's theorem (D3, section 4)
+holds nothing, a payment in a token without a limit, a payment of nothing
+(D9) and a refund after a rotation are refused. Two rotations the clock's
+theorem (D3, section 4)
 has to admit are run as well: a history that begins with a carry, whose
 time is then the first of the history, and a carry to another period,
 which takes no marker of the predecessor's; both are accepted, and both
@@ -297,6 +306,7 @@ and on the contract by a test:
 | a period of one second installs and refuses every operation | `everySecond` | `Totals.t.sol`, `test_aWindowOfOneSecondIsRefused` |
 | a payment recorded at a charge, its refund in the period, one past the record, one after a turn, a second payment, a second token, and two payments under one key in one operation | `funded`, `returned`, `overReturned`, `fundedAgain`, `returnedLater`, `turnedThenReturned`, `twoTokens`, `fundedTwice` | `VenueReclaim.t.sol`, `test_reclaim_whatTheAccountReceived`, `test_reclaim_inParts`, `test_reclaim_inALaterPeriod`, `test_reclaim_paidInTwoPeriods`, `test_reclaim_thePartAlone`, `test_reclaim_inTheNativeFace`, `test_reclaim_paidTwiceInOneOperation` |
 | a refund refused: of nothing, of a record that holds nothing, under a later installation | the refusals after `twoTokens` | `VenueReclaim.t.sol`, `test_reclaim_nothingCameBack`, `test_reclaim_whatWasNotPaid`, `test_reclaim_notUnderALaterInstallation` |
+| a payment of nothing refused (D9) | the refusal after `twoTokens` with `funds := [⟨job, usdc, 0⟩]` | `AccountingReplay.t.sol`, the history "a payment of nothing" (section 7) |
 | the clock's hypothesis (D3): a history that begins with a carry, and a carry to another period, each accepted and `Timed` | `rotatedFirst`, `rotatedToDays`, with `rotatedFirst_timed` and `rotatedToDays_timed` | `CarryOver.t.sol`, `test_carriesTheCountsOnTheSamePolicyAndId`, `test_anotherPeriodStartsAfresh` |
 | a window whose last second is not before the last of 48-bit time refuses every operation, and a carry refuses its marker | `toTheEnd` | `AccountingReplay.t.sol`, the history "the end of 48-bit time" (section 7); `CarryOver.t.sol`, `test_refusesAWindowNoOperationCanReach` |
 
@@ -347,6 +357,7 @@ built first and has to pass.
 | `last-window-accepted` | an operation is accepted in the window that 48-bit time cuts short | a witness | an example of `Witness.lean` |
 | `carried-last-window-accepted` | a carry takes the marker of that window | a witness | an example of `Witness.lean` |
 | `return-of-nothing-accepted` | a venue-reclaim that brings nothing back is accepted | a witness | an example of `Witness.lean` |
+| `funding-of-nothing-accepted` | a payment of nothing into a venue is accepted and recorded (D9) | a witness | an example of `Witness.lean` |
 
 The last five fail no theorem. For the two of a reclaim that is a limit of
 the model worth knowing: it holds the policy's counters and not the
@@ -372,24 +383,37 @@ a theorem about the contract by it.
 
 **The histories.** `lake exe corpus` prints
 `contracts/test/vectors/accounting-histories.txt`, and check 6 of section 2
-holds that file to what the model prints now. It has 68 histories and 1,642
-steps, of which the model accepts 1,021 and refuses 621: 1,035 operations
-(640 accepted), 375 reclaims (191), 124 installs (86), 45 carries (42) and
-63 uninstalls.
+holds that file to what the model prints now. It has 82 histories and 1,721
+steps, of which the model accepts 1,029 and refuses 692: 972 operations
+(577 accepted), 363 reclaims (158), 121 refunds by the venue (77), 144
+installs (98), 51 carries (50) and 70 uninstalls (69). 354 of the
+operations pay into the venue, 474 payments in all, 275 of them in
+operations that are accepted.
 
-- 28 are written by hand, one for each case with a name: a reclaim in the
+- 42 are written by hand, one for each case with a name: a reclaim in the
   period of its registration and in a later one, a nonce used or cancelled
   at the token, each budget, cap and total at its last unit and one past
   it, a registration out of form, rotations that keep the period, change it
   or drop the face, a carried count cut to a smaller budget, a face of no
   decimals and one of eighteen, the mandate's first and last second (D4), a
   period of one second, the end of 48-bit time (D8), fifteen configurations
-  outside their ranges, and every limit at the last value its width holds.
+  outside their ranges, and every limit at the last value its width holds;
+  and, of the payments into a venue and its refunds (4.12), a refund in the
+  period and in a later one, in parts and of more than is left, two
+  payments under one name in one operation, one name paid in two periods,
+  a refund of a name never paid, in another token and of nothing, a payment
+  of nothing (D9), a payment at the face, payments without totals, the
+  venue token's cap, budget and total each to its last unit and one past
+  it, a rotation that carries the counts and loses the record, a payment in
+  a token the mandate does not limit, and a record's sum at the last value
+  its width holds.
 - 40 come from a generator with a fixed seed, 36 steps each, over the same
   mandates. About three steps in ten are drawn without regard to the
   limits: any amount, any window, a reclaim of any authorization at any
-  time. The others stay within what a budget has left, so that a history
-  keeps being accepted and reaches the states that come late.
+  time, a refund of any record or of a name never paid, of the sum and one
+  past it, the part and one past it, one unit or nothing. The others stay
+  within what a budget has left, so that a history keeps being accepted and
+  reaches the states that come late.
 
 A line is a step, its numbers in decimal, and the `E` line after it is the
 model's answer:
@@ -399,9 +423,10 @@ model's answer:
 | `T` | the history's name. A history starts on an id that was never installed |
 | `I`, `K` | an install, and an install that carries from the id's own ended installation: `validAfter`, `validUntil`, the period, the native cap, budget and total, the face's asset and decimals (`0 0` for none), the number of limits, and for each its asset, cap, budget, total and whether it takes x402 |
 | `U` | an uninstall |
-| `C` | an operation: its time, the window it names, its native value, the gas the account pays for, the number of metered amounts and each as asset and amount, the number of registrations and each as digest, asset, value and `validBefore` |
+| `C` | an operation: its time, the window it names, its native value, the gas the account pays for, the number of metered amounts and each as asset and amount, the number of registrations and each as digest, asset, value and `validBefore`, and the number of payments into the venue and each as name, asset and amount |
 | `R` | a reclaim: its time, the token's word on the nonce (0 not used, 1 used, 2 cancelled), and the authorization as digest, asset, value and `validBefore` |
-| `E` | accepted (1) or refused (0), installed or not, the epoch, the native count, marker and total, the count, marker and total of asset 1 and of asset 2, the number of open records and their digests |
+| `V` | a venue's refund: what the account's balance grows by in the venue's refund call, and the record as name and asset |
+| `E` | accepted (1) or refused (0), installed or not, the epoch, the native count, marker and total, the count, marker and total of assets 1, 2 and 3, the number of open records and their digests, and the number of venue records and each as name, asset, sum, part and the period of its last payment |
 
 **The test.** `contracts/test/AccountingReplay.t.sol` builds the policy from
 the sources as they are and makes each step through an account that stands
@@ -409,17 +434,25 @@ where Kernel and the EntryPoint stand. An install is the twenty-two-word
 form with every number in a full word, so that a value past its width
 reaches the policy's own decoder. An operation is the account's batch: the
 value to an allowed target, each metered amount as a `transfer` to the
-listed payee, each registration as `x402Authorize`, six bytes of signature
-that name the window, and its gas at 1 wei. The account reverts where the
+listed payee, each registration as `x402Authorize`, each payment into the venue as the four
+legs a job's payment takes (#674): the approval to the venue's spender,
+`orderRegister` with an order that names the token and the name, the call
+at the venue that takes the approval, and the approval withdrawn; then six
+bytes of signature that name the window, and its gas at 1 wei. The venue's
+token is the third asset, and the mandate names the venue under a period
+only, as install requires. The account reverts where the
 policy answers 1, and where the block's time is outside the window the
 policy returns, read as EntryPoint v0.7 reads it. A reclaim is
-`x402Reclaim`, after a stand-in for the token was told the nonce's word.
-After every step the test holds two things:
+`x402Reclaim`, after a stand-in for the token was told the nonce's word. A
+venue's refund is `venueReclaim`, after a stand-in for the venue was told
+what to pay the account; the decoder is a stand-in too, whose every order
+is a call that takes the approval. After every step the test holds two
+things:
 
 - **The model's answer.** Accepted or refused, and every field of the `E`
   line against the contract's views: `configs`, `period`, `total`,
-  `tokenLimit`, `tokenTotal`, `x402Pending`, and after an uninstall the
-  views a successor reads. A token's marker has no view while its
+  `tokenLimit`, `tokenTotal`, `x402Pending`, `venuePaid`, and after an
+  uninstall the views a successor reads. A token's marker has no view while its
   installation stands; it is read from its storage slot, and held to
   `tokenSpentBefore` once the installation has ended.
 - **Rules the test states itself, without the model.** No count is past
@@ -427,15 +460,28 @@ After every step the test holds two things:
   that is read. An accepted operation is within its caps and books exactly
   what it moved, each count from its own window's. A reclaim is accepted
   only of a record that stands, at or after its end, with its nonce not
-  used, and gives back exactly what its registration charged. A plain
-  install starts from zero, and a carry raises no count.
+  used, and gives back exactly what its registration charged. A payment
+  into the venue is in a token with a limit and without x402, is of
+  something, and leaves its record with the sum, the part and the period
+  the history itself counts. A venue's refund is accepted only of a record
+  with something in it and of something; it returns at most what the
+  record holds, gives the token's count the part at most and only while the
+  count is in the record's period, gives the totals the whole as far as
+  each holds, the native side alike at the face, and moves no x402 record
+  and no other token. The events of an accepted operation are its
+  registrations and then its payments, as the orders they register; a
+  refund's is one, with what returned. A plain install starts from zero,
+  and a carry raises no count.
 
 `[V]` Run on 2026-12-26 (UTC), with Foundry 1.8.5 on macOS and with Foundry
 1.10.0 on Linux x86-64, on the policy's sources of
 `82956b218998a998c7445ec28d75f673c88ee951`: all 1,642 steps agree, in about
-a second.
+a second. Run again on 2026-12-28 (UTC), Foundry 1.10.0 on Linux x86-64,
+on the policy's sources of `d3ba9692454c0402749bfb7087b5e5f84c2af650`, with
+the payments into a venue and its refunds in the histories: all 1,721 steps
+agree, in about a second.
 
-**What it found.** One difference, at the end of 48-bit time. Under a
+**What it found.** Two differences. One at the end of 48-bit time. Under a
 period the contract refuses a window whose last second is not before
 `2^48 - 1` (`AgentPolicy._enterPeriod`), so that the marker and the next
 window's first second fit 48 bits. A mandate valid to that last second
@@ -447,6 +493,22 @@ as it is. The specification has the correction D8
 `[V ACCOUNTING_SPEC.md, 10.2]`, the model has the guard in `WindowOk` and
 its counterpart for a carried marker in `CarryOk`, and the history is in
 the corpus.
+
+The other in the payments into a venue (4.12). The contract takes a call
+that pays from the operation's approval only where that approval is of
+something: an approval of 0 leaves nothing to take, and the call, and the
+operation with it, is refused (`PolicyRecords._paidByApproval`). The
+specification wrote the record for `x` of the token with no bound on `x`,
+and the model written from it accepted a payment of nothing and wrote a
+record of nothing. The history "a payment of nothing" failed at its second
+step, where the contract refused and the model answered accepted `[V]`
+(2026-12-28, as above). The contract stays as it is. The specification has
+the correction D9 `[V ACCOUNTING_SPEC.md, 10.2]`, the model has `0 <
+amount` in `FundsOk`, and the history is in the corpus. No theorem rests on
+that guard: a record of nothing is one `RetOk` refuses to pay from. An
+example of `Witness.lean` refuses the payment, the mutation
+`funding-of-nothing-accepted` breaks the guard against it, and the replay
+holds it on the contract.
 
 **Each rule broken.** `scripts/replay-breaks.py` breaks one rule of the
 ledger at a time in a copy of the policy, with the replacements of
@@ -474,14 +536,20 @@ The four of a carry pass the test's own rules because those hold a carry
 only to raising no count, and these breaks lower one: what a carried count
 has to be is the model's to say. Nine breaks of `scripts/kontrol-break.py`
 are outside the corpus and are named in the script with the reason: the
-two of a Safe's transaction, the one of an allowance, the four of a venue's
-call and the two of a payee list. A break added to that file is caught by
-the replay or named there, or the script fails.
+two of a Safe's transaction, the two of a payee list, and the one of an
+allowance and the four of a venue's call, which the histories' payments
+into the venue do not reach: every approval is the venue's and is withdrawn
+in its operation, every call at the venue carries no value and is the one
+its registration named, every registration has its call, and no order is
+priced. A break added to that file is caught by the replay or named there,
+or the script fails.
 
 One more is the script's own, since no proof states its rule:
 `x402-not-announced` takes the policy's `X402Authorized` out of the
 registration (#702). The replay holds the events of every accepted
-operation to its registrations, one each, in order and with their terms.
+operation to its registrations, one each, in order and with their terms,
+and then to its payments into the venue, as the orders they register; a
+refund's event is one, with what returned.
 It runs the validation and no execution, so what it finds after an
 operation is what stands of one whose execution reverts: booked, charged
 and announced.
@@ -490,13 +558,23 @@ and announced.
 at a time: the replay passes on the policy as it is and fails on each of
 the 24 copies, 25 of 25 as they must be, in 38 seconds. Run again on
 2026-12-27, Foundry 1.8.5 on macOS arm64, with the breaks added since and
-`x402-not-announced`: 33 of 33, the replay and 32 breaks.
+`x402-not-announced`: 33 of 33, the replay and 32 breaks. Run again on
+2026-12-28, Foundry 1.10.0 on Linux x86-64, one copy at a time under a
+memory limit of 6 GB, with the histories that pay into a venue and take
+its refunds: 34 of 34, the replay and 33 breaks, in 2 minutes 23 seconds.
 
 **What it does not reach.** A history has one account and one id, the
-native asset and two tokens, one payee, and gas the account pays. It has
-no venue, no order and no venue's refund (4.12 of the specification), no Safe, no approval, no limit of an id, no
-paymaster and no pause: everything the flag `allowed` stands for is outside
-the model and so outside the replay. A carry names the id's own ended
+native asset and three tokens, one payee, one venue with its decoder and
+its spender, and gas the account pays. It has no order a venue fills later
+and no priced call, no Safe, no approval but the venue's, no limit of an
+id, no paymaster and no pause: everything the flag `allowed` stands for is
+outside the model and so outside the replay. The payee rule (#514) is one
+of those: the histories pay into the venue in the third token alone, which
+they never transfer, and transfer the first two, which they never pay into
+the venue; a payment in a token with a payee list, which the contract
+refuses and the model does not know, is in no history, nor is a payment
+into the venue under a mandate without a period, where install refuses the
+venue itself. A carry names the id's own ended
 installation on the same policy, so no history carries from another id,
 another policy, or a predecessor that answers what this policy never
 stores; those are `CarryOver.t.sol`'s. Each mandate names a token once: the

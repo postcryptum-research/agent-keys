@@ -31,17 +31,19 @@ CONTRACTS = ROOT / "contracts"
 BREAK = ROOT / "scripts" / "kontrol-break.py"
 REPLAY = "AccountingReplayTest"
 # The breaks of rules that no history reaches: the corpus moves value, tokens
-# and x402 authorizations through the account's own batch, to one listed payee.
+# and x402 authorizations through the account's own batch, to one listed payee,
+# and pays into one venue from an approval it withdraws, by the call its
+# registration names.
 OUTSIDE = {
     "safe-inner-value": "no call through a Safe",
     "safe-tx-gas-not-held": "no call through a Safe",
     "safe-gas-price-not-held": "no call through a Safe",
     "multisend-legs-summed": "no MultiSend",
-    "allowance-left-open": "no approval",
-    "venue-call-value-counted": "no venue",
-    "venue-call-price-capped": "no venue",
-    "venue-call-is-the-registered-one": "no venue",
-    "venue-call-registration-alone": "no venue",
+    "allowance-left-open": "every approval is the venue's, and is withdrawn in its operation",
+    "venue-call-value-counted": "the venue's call carries no value",
+    "venue-call-price-capped": "no priced order: the venue's call takes the approval, which is charged as the approval",
+    "venue-call-is-the-registered-one": "every call at the venue is the one its registration named",
+    "venue-call-registration-alone": "every registration at the venue is followed by its call",
     "payee-list-ignored": "every transfer goes to the listed payee",
     "payee-high-bits-ignored": "every transfer goes to the listed payee",
     "pre-verification-gas-not-counted": "the gas an operation pays for is its call gas limit alone, at 1 wei",

@@ -1279,7 +1279,10 @@ raises what an agent may still spend, so it is tested against a venue and a
 decoder that say whatever the test wants (`contracts/test/VenueReclaim.t.sol`),
 and against the job escrow with a Kernel account (`test_job_*Refund*` and
 `test_job_paidAtTheSecondAttempt` in `contracts/test/JobEscrow.t.sol`, also on
-the deployed escrow's code).
+the deployed escrow's code). The histories of the accounting model pay into a
+venue and take its refunds as well, and are replayed on the policy against the
+model's answers (`contracts/test/AccountingReplay.t.sol`;
+[`ACCOUNTING_MODEL.md`](ACCOUNTING_MODEL.md), section 7).
 
 | Test | What must hold |
 |---|---|
@@ -1697,9 +1700,11 @@ policy charges, and nowhere else. What holds it:
   `test_order_whatIsNotBookedIsNotAnnounced`,
   `test_call_announcedWhereItIsBooked`).
 - **The replay of the accounting model's histories**: the events of every
-  accepted operation are its registrations, one each, in order
-  ([`ACCOUNTING_MODEL.md`](ACCOUNTING_MODEL.md), section 7). An order is not
-  in those histories: the tests above hold it.
+  accepted operation are its registrations, one each, in order, then its
+  payments into the venue, as the orders they register; a venue's refund
+  has its one event, with what returned
+  ([`ACCOUNTING_MODEL.md`](ACCOUNTING_MODEL.md), section 7). An order a
+  venue fills later is not in those histories: the tests above hold it.
 - **The CLI's local-chain suite**, for `x402 payments` and `x402 reclaim`:
   the list and the failed operation, each under today's policy and under the
   code of the one before it
