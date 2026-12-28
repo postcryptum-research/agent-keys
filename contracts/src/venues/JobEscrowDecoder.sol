@@ -74,8 +74,10 @@ interface IJobEscrow {
 /// expires. The evaluator's word pays the provider: the owner lists whom to
 /// trust with it. A job's description is the agent's own text, so a listed
 /// provider can be paid for nothing much, as a listed payee can. A revoke does
-/// not reach what is already in escrow. The escrow is a proxy, and its admin can change its code:
-/// what is in escrow then is at stake, and the budget has counted it.
+/// not reach what is already in escrow. The escrow is a proxy, and its admin can change its
+/// code, and with it the token it pays in: `token` is what the escrow answered when this decoder
+/// was made, and a new code need not keep it. What is in escrow then is at stake, and the budget
+/// has counted it.
 contract JobEscrowDecoder is IVenueDecoder, IVenueRefund {
     /// Semantic version of this contract (house rule 9).
     string public constant VERSION = "0.1.0";

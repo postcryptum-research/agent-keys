@@ -19,6 +19,29 @@ changes the behaviour of the tagged release; the rest is gathered when the
 next release is prepared, from
 `git log --merges --first-parent v0.1.0-pre.5..master`.
 
+### Security
+
+Fixes of the three findings of the ninth audit (#747; its record,
+`audits/audit9/README.md`, follows the auditing side's re-read of them):
+no Critical, no High, no Medium, 2 Low and 1 nit in the report, and none
+of them in what the contracts, the tool or the phone decide.
+
+- `scripts/deployed-code.py`, the check that the tests run the code that is
+  deployed, read `new X(` with one space only, and `type(X).creationCode`
+  in a deploy script with no space at all: a test or a script written with
+  other whitespace between the tokens passed it unread. It reads any
+  whitespace between them now, and `scripts/deployed-code-test.py` holds
+  its forms in CI (AK9-01, Low).
+- `owner app`: the bold rows of a job escrow's venue, "May hire" and "Judges
+  the work", said that jobs can pay the provider and that a job is paid on
+  the evaluator's word; the chain holds the two lists when a job is opened,
+  not when it is funded, which the plain row "Earlier jobs" said and the
+  bold ones did not. The bold rows say "a job the agent opens under this
+  mandate" now (AK9-02, Low).
+- `contracts`: the comment of `JobEscrowDecoder` on what its rules do not
+  hold names the token among what a new code of the escrow may change; no
+  code changed (AK9-03, nit).
+
 ### Changed
 
 - `agent-signer`: a command line the CLI does not take (a mistyped flag, a

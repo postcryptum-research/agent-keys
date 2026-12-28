@@ -3519,10 +3519,10 @@ fn job_rows(
     b.row(s, "Jobs at", format!("{} (decoder {} verified in this build)", venue.name, decoder.to_checksum(None)));
     let most = b.token_amount(paid_in, *budget);
     for provider in &terms.providers {
-        b.bold(s, "May hire", format!("{}: jobs can pay it up to the whole budget, {most}", b.name(*provider)));
+        b.bold(s, "May hire", format!("{}: a job the agent opens under this mandate can name it, and pay it up to the whole budget, {most}", b.name(*provider)));
     }
     for evaluator in &terms.evaluators {
-        b.bold(s, "Judges the work", format!("{}: on its word a job is paid, or the money comes back", b.name(*evaluator)));
+        b.bold(s, "Judges the work", format!("{}: a job opened under this mandate is paid on its word, or the money comes back", b.name(*evaluator)));
     }
     b.row(s, "What is asked", "the agent writes what a job asks for, and nothing here reads it: a provider above can be paid for a job that asks for nothing");
     b.row(s, "A job ends", format!("at most {} after it is opened; the money of a job nobody judged comes back after its end, when anyone asks the escrow for it", span_text(u64::from(terms.max_life))));
