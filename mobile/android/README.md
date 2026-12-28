@@ -23,6 +23,12 @@ export JAVA_HOME=$(/usr/libexec/java_home -v 21)                   # JDK 17 or 2
 cd mobile/android
 ./build-core.sh          # owner-core for arm64 + its Kotlin bindings (cargo-ndk, the NDK; CARGO="cargo +1.94" if needed)
                          # OWNER_CORE_FEATURES=ffi,test-chains for a development phone that signs on the local anvil
+d=$(mktemp -d) && touch "$d/settings.gradle" && gradle -p "$d" wrapper && cp "$d/gradle/wrapper/gradle-wrapper.jar" gradle/wrapper/
+                         # once, with any installed Gradle: a first wrapper jar, built outside the project; the repository
+                         # carries no executable (issue #739)
+./gradlew wrapper        # the pinned 8.14.6 then writes its own jar over it
+echo "ad16bca46cb71bb5887c546860d93992aeee35c1fdaf4a242b0a612375d937e0  gradle/wrapper/gradle-wrapper.jar" | shasum -a 256 -c
+                         # the checksum Gradle publishes for 8.14.6 (services.gradle.org/distributions/gradle-8.14.6-wrapper.jar.sha256)
 ./gradlew assembleDebug
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb shell am start -n dev.tpmsign.owner.spike/.MainActivity
