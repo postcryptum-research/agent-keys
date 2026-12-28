@@ -1,0 +1,8 @@
+# Read by osv-scanner, and so by the OpenSSF Scorecard's Vulnerabilities check
+# (#737), for package-lock.json in this directory. Each entry is an advisory
+# that stays in the lock file, with the reason. Review the entry when
+# the tool's version moves.
+
+[[IgnoredVulns]]
+id = "GHSA-mrhx-c7xc-m3w5"
+reason = "zod 3: memory exhaustion on arrays without a length limit. The tool validates one file with it, this repository's own manifest. Fixed in zod 4 only, which the tool does not accept (^3). Reviewed 2026-12-28."
