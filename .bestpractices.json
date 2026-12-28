@@ -137,6 +137,8 @@
   "dynamic_analysis_enable_assertions_justification": "cargo-fuzz builds with debug assertions and overflow checks.",
   "dynamic_analysis_fixed_status": "Met",
   "dynamic_analysis_fixed_justification": "Nothing that fuzzing found is open: https://github.com/postcryptum-research/agent-keys/blob/master/docs/FUZZING.md",
+  "osps_ac_01_01_status": "Met",
+  "osps_ac_01_01_justification": "The organization requires two-factor authentication of every member, and GitHub requires it of everyone who contributes code; both maintainers have it. Changing the repository's settings or protected branches is open to the two administrators only: https://github.com/postcryptum-research/agent-keys/blob/master/CONTRIBUTING.md#who-maintains-this",
   "osps_ac_02_01_status": "Met",
   "osps_ac_02_01_justification": "GitHub adds a collaborator only by hand, with a role chosen there, and the organization's default for its members is read. How the maintainers do it: https://github.com/postcryptum-research/agent-keys/blob/master/CONTRIBUTING.md#who-maintains-this",
   "osps_ac_03_01_status": "Met",

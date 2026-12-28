@@ -549,7 +549,7 @@ impl Session {
 
         // 3. ask the account the way the venue will
         if let Some(magic) = self.refused_by_account(digest, &signature).await? {
-            bail!("the account does not vouch for this order (isValidSignature = {magic}), although it is registered (tx {}) and charged to the budget: it comes back with `order reclaim` after its end ({valid_to})", inc.tx);
+            bail!("the account does not vouch for this order (isValidSignature = {magic}), although it is registered (tx {}) and charged to the budget: an order's charge is not given back, it returns when the budget period turns", inc.tx);
         }
         Ok(Placed { order, app_data_document: v.document()?.map(str::to_string), digest, signature, tx: inc.tx, account: self.account })
     }
