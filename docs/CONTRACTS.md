@@ -47,7 +47,7 @@ but the decoders that read a chain's venues
 | `CallRulesDecoder` | calls at one contract, each argument word held to a rule | the policy; the owner's tools | one per contract it speaks for: `0x14b82e2cBF35926B6221d008e5A89DB1BD5D4887` for Aave V3's pool, `0xC5135aC6A911B692173F2626dD57ff1D80d16F62` for CCTP's messenger, `0x98E846cf22F0Cbe3485C633e44f0A04d67CC1438` for USYC's Teller (Arc testnet) |
 | `SeaportBidDecoder` | a bid for one NFT at Seaport 1.6 under that interface | the policy; the owner's tools | `0x713165a6157a4B2952A775A9D1C9948D9a703128` |
 | `GatewayIntentDecoder` | a transfer at Circle's Gateway (a burn intent), and a deposit into its wallet, under that interface | the policy; the owner's tools | `0x2404898Ca32b6c05EB3F0f33cA6a034F69661099` (Sepolia, Base Sepolia, Arc testnet and Arbitrum Sepolia) |
-| `JobEscrowDecoder` | a job paid through an ERC-8183 escrow, as calls the account makes as its client | the policy; the owner's tools | none: deployed nowhere yet |
+| `JobEscrowDecoder` | a job paid through an ERC-8183 escrow, as calls the account makes as its client | the policy; the owner's tools | none of record; a trial on Arc testnet: `0x63C043e2C40E708a92277c080E86Bdd327fa5596` |
 | `DemoCounter` | a demo target | anyone; the agent in demos | `0x29da894F3E456CAC92b3EC76710524E74411E99f` |
 
 The addresses are the file's current entries [V `contracts/deployments/84532.json`].
@@ -2364,8 +2364,10 @@ through a job escrow of [ERC-8183](https://eips.ethereum.org/EIPS/eip-8183)
 (a draft standard) [V source]. A client opens a job for a provider and names an
 evaluator; the client's money waits in the escrow; the evaluator's word
 releases it to the provider or sends it back. The account is the client, and
-the decoder judges the calls it makes as one. **Deployed nowhere yet**, and for
-test networks only. The CLI's `job` commands make these calls
+the decoder judges the calls it makes as one. **No instance of record yet**, and
+for test networks only; three jobs were run through it on Arc testnet on
+2026-12-28, with a policy of the trial's own
+([`DEPLOYMENTS.md`](DEPLOYMENTS.md#a-trial-of-the-source-after-v010-pre5-2026-12-28)). The CLI's `job` commands make these calls
 ([`JOB_ESCROW.md`](JOB_ESCROW.md)), and the phone's review reads the mandate
 that allows them.
 `script/Deploy.s.sol` deploys it on Arc testnet, for the escrow

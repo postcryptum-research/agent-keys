@@ -241,7 +241,9 @@ with the next redeploy):
 - `AgentPolicy` and `PolicyRecords` pay a call that names no amount from the
   same operation's approval (#674). The instances refuse such a call: the
   answer is an amount over every cap to them. Only `JobEscrowDecoder` gives
-  it, which is deployed nowhere yet.
+  it, which no instance of record includes; it was tried on Arc testnet with a
+  policy of its own
+  ([below](#a-trial-of-the-source-after-v010-pre5-2026-12-28)).
 - `AgentPolicy` and its three parts have `venueReclaim`, which asks a venue for
   a refund and returns its charge to the budget, and the view `venuePaid`
   (#674). An instance refuses a mandate that lists `venueReclaim`
@@ -1227,6 +1229,70 @@ read that day: verified, with each contract's name). For the policy of
 those of 2026-12-17, of 2026-12-18, of 2026-12-22 and of 2026-12-24 none was
 submitted with the broadcast [V each script's log]; whether the explorer
 shows one was not checked for any of them.
+
+### A trial of the source after `v0.1.0-pre.5`, 2026-12-28
+
+The source as it stood after the changes to the contracts since that release
+(#702, #717, #674, fewer storage reads, the compiler's newer mode), deployed
+beside the instances above to be tried on a network before it is audited.
+**These are not instances of record:** `contracts/deployments/5042002.json`
+does not name them, no account but the trial's own uses them, and the next
+redeploy replaces them. Built from `1bbeadf143ba06240fc92db7a8fd2f30ec7c1423`.
+
+| Contract | Address | Transaction |
+|---|---|---|
+| `P256Validator` | [`0xb273D9a23DaAa333E64db1ab19777E10bAC621D1`](https://explorer.testnet.arc.io/address/0xb273D9a23DaAa333E64db1ab19777E10bAC621D1) | [`0x03a9b0d817b676671fc920024556a6c4e99a0ace26b4c12eef486f3caffbcfdb`](https://explorer.testnet.arc.io/tx/0x03a9b0d817b676671fc920024556a6c4e99a0ace26b4c12eef486f3caffbcfdb) |
+| `P256RecoveryValidator` | [`0x0fe27896f355Ff1116e0D4861C6fB94746AA14C4`](https://explorer.testnet.arc.io/address/0x0fe27896f355Ff1116e0D4861C6fB94746AA14C4) | [`0x5d6cab49c9ffd128a2c635e3630306792778a36a39d763679a7d59d5381f60a9`](https://explorer.testnet.arc.io/tx/0x5d6cab49c9ffd128a2c635e3630306792778a36a39d763679a7d59d5381f60a9) |
+| `TimelockedP256RecoveryValidator` | [`0x197D696d5f8001ECFFA033B6c90f5Df5398290Be`](https://explorer.testnet.arc.io/address/0x197D696d5f8001ECFFA033B6c90f5Df5398290Be) | [`0x953c7a697b55e95d3ca5dc6f69c56849a1e538de50a594eabc432057421503f8`](https://explorer.testnet.arc.io/tx/0x953c7a697b55e95d3ca5dc6f69c56849a1e538de50a594eabc432057421503f8) |
+| `P256Signer` | [`0xDe183670683619450b54123e5E922a8A59750493`](https://explorer.testnet.arc.io/address/0xDe183670683619450b54123e5E922a8A59750493) | [`0x4cc351e190846758a26265d52577a6a73162c931de01e40ad01ec31d251c869e`](https://explorer.testnet.arc.io/tx/0x4cc351e190846758a26265d52577a6a73162c931de01e40ad01ec31d251c869e) |
+| `SafeNonceAssert` | [`0x1Ae2E92D00Ec0520dBbF9f6e20bc18C9B9CefCD0`](https://explorer.testnet.arc.io/address/0x1Ae2E92D00Ec0520dBbF9f6e20bc18C9B9CefCD0) | [`0xb7350e693ca0f24ee49b138776a06b13cea96fc3883a833d3aa03ccd26036b50`](https://explorer.testnet.arc.io/tx/0xb7350e693ca0f24ee49b138776a06b13cea96fc3883a833d3aa03ccd26036b50) |
+| `SafeShapes` | [`0xCAa4Cfcf96fF2069d4A158C5df625963854dBD14`](https://explorer.testnet.arc.io/address/0xCAa4Cfcf96fF2069d4A158C5df625963854dBD14) | [`0xf148f4b924db231a1a0b72636ab2a84cbc5fabd3670224673bc5fd220f14da80`](https://explorer.testnet.arc.io/tx/0xf148f4b924db231a1a0b72636ab2a84cbc5fabd3670224673bc5fd220f14da80) |
+| `PolicyInstall` | [`0x505E7d9Cd593995F97830be300E71F719d5397EB`](https://explorer.testnet.arc.io/address/0x505E7d9Cd593995F97830be300E71F719d5397EB) | [`0xa14dad4e93b43a1b0b6d6c45bf472463f1e3be89ba13441668fb53c97d0956ba`](https://explorer.testnet.arc.io/tx/0xa14dad4e93b43a1b0b6d6c45bf472463f1e3be89ba13441668fb53c97d0956ba) |
+| `PolicyViews` | [`0xc68dDe069E874E59d4d05a3FB107F1e593d67c7b`](https://explorer.testnet.arc.io/address/0xc68dDe069E874E59d4d05a3FB107F1e593d67c7b) | [`0x4164c0879624963413116f1bdf0c52899768f83ff6454d96964a9f7b03d066ab`](https://explorer.testnet.arc.io/tx/0x4164c0879624963413116f1bdf0c52899768f83ff6454d96964a9f7b03d066ab) |
+| `PolicyRecords` | [`0xC9DBE8adb0B4b99Fe466e8cBeF34cAf31Ac1812F`](https://explorer.testnet.arc.io/address/0xC9DBE8adb0B4b99Fe466e8cBeF34cAf31Ac1812F) | [`0xbcf5d872c1802806ff50e9fe83a17583e64f365c28010622cff9e0e48c5678d6`](https://explorer.testnet.arc.io/tx/0xbcf5d872c1802806ff50e9fe83a17583e64f365c28010622cff9e0e48c5678d6) |
+| `AgentPolicy` | [`0x21DD7663E60edbf40d8EE6C7c0f77F821F8174f3`](https://explorer.testnet.arc.io/address/0x21DD7663E60edbf40d8EE6C7c0f77F821F8174f3) | [`0xfb2181b0d9c34cc6a0b9b3dcb3efa93f8b05ce451eb17acdc9b12a6ecfea9e57`](https://explorer.testnet.arc.io/tx/0xfb2181b0d9c34cc6a0b9b3dcb3efa93f8b05ce451eb17acdc9b12a6ecfea9e57) |
+| `DemoCounter` | [`0x8BD66c1d311Dd290565D20f4e99d7CFD6B7E70F3`](https://explorer.testnet.arc.io/address/0x8BD66c1d311Dd290565D20f4e99d7CFD6B7E70F3) | [`0x63136041c6cb14b9c5bc1aa0ada4607d947beb9f1579b9989d92d7b9a46af762`](https://explorer.testnet.arc.io/tx/0x63136041c6cb14b9c5bc1aa0ada4607d947beb9f1579b9989d92d7b9a46af762) |
+| `WhitelistPaymaster` | [`0x38Ee9954eF664b6B5CEA0106bba6392E0551410a`](https://explorer.testnet.arc.io/address/0x38Ee9954eF664b6B5CEA0106bba6392E0551410a) | [`0x5f9dfa84b4dda1b238f4ddd562d72cfb2e044847e08d5a446684d99e286011c1`](https://explorer.testnet.arc.io/tx/0x5f9dfa84b4dda1b238f4ddd562d72cfb2e044847e08d5a446684d99e286011c1) |
+| `GatewayIntentDecoder` | [`0x3a125c17660468F6f9F6F5757865dF26899bCdf9`](https://explorer.testnet.arc.io/address/0x3a125c17660468F6f9F6F5757865dF26899bCdf9) | [`0x7a4d7c77cf1e927d77158f50ad8f4db05e2d45ff25071edaaa2952054cf2ba72`](https://explorer.testnet.arc.io/tx/0x7a4d7c77cf1e927d77158f50ad8f4db05e2d45ff25071edaaa2952054cf2ba72) |
+| `JobEscrowDecoder` | [`0x63C043e2C40E708a92277c080E86Bdd327fa5596`](https://explorer.testnet.arc.io/address/0x63C043e2C40E708a92277c080E86Bdd327fa5596) | [`0xd3df10d89637e8602e5145c374c82cb6dbf915225cadb6d645a74f49e9cb8d03`](https://explorer.testnet.arc.io/tx/0xd3df10d89637e8602e5145c374c82cb6dbf915225cadb6d645a74f49e9cb8d03) |
+
+[V, 2026-12-28, through a second node] Each contract's code equals the build's
+outside its immutables, the policy names the three parts and the assert of
+this table, and every transaction of this section succeeded.
+
+**What was run.** One account,
+[`0x552AA5fEf53c1AbC9b0bCe0a09464A91295Ff7E5`](https://explorer.testnet.arc.io/address/0x552AA5fEf53c1AbC9b0bCe0a09464A91295Ff7E5),
+made for the trial with software keys, and two mandates: one for x402, given
+with the account's first operation, and one for jobs, added by the owner's key.
+The jobs' mandate allowed 0.15 USDC a job and 0.30 USDC a period, at the
+ERC-8183 escrow `0x0747EEf0706327138c69792bF28Cd525089e4583`, for one provider
+and one evaluator.
+
+| Step | Transaction | What the chain said |
+|---|---|---|
+| the account's first operation, a call to the demo counter | [`0xd3fe14e37f3597fdffa102b2f716f4d3ef1f6d883c1d3c042d94e33e313d7ae5`](https://explorer.testnet.arc.io/tx/0xd3fe14e37f3597fdffa102b2f716f4d3ef1f6d883c1d3c042d94e33e313d7ae5) | the account exists, with the x402 mandate |
+| the jobs' mandate added | [`0xba907969a7d0b551052d80c9d00cd804a66ff116afed77b825555e71c5cc095a`](https://explorer.testnet.arc.io/tx/0xba907969a7d0b551052d80c9d00cd804a66ff116afed77b825555e71c5cc095a) | `permission show --check` finds the config on the chain |
+| job 197296 opened, 600 seconds long | [`0x3144159e51a32703eb7f3fc4edcf1612af9b6f429818b0eb07be7a90cbe78fdc`](https://explorer.testnet.arc.io/tx/0x3144159e51a32703eb7f3fc4edcf1612af9b6f429818b0eb07be7a90cbe78fdc) | |
+| job 197296 paid | [`0xc15d4edc613a82065a88d51f7e4030c6d80a3a9721a77063c0380020613bae06`](https://explorer.testnet.arc.io/tx/0xc15d4edc613a82065a88d51f7e4030c6d80a3a9721a77063c0380020613bae06) | 0.15 USDC charged |
+| job 197297 opened | [`0x4fcf79da9966ecabf95969e839e05349ffd003da9d0ca1e4882e1db9f4210e08`](https://explorer.testnet.arc.io/tx/0x4fcf79da9966ecabf95969e839e05349ffd003da9d0ca1e4882e1db9f4210e08) | |
+| job 197297 paid | [`0x6d7672ea11d4f32650905c27ffd59a30cd0bc433be4ad54343457e5a9c119e9f`](https://explorer.testnet.arc.io/tx/0x6d7672ea11d4f32650905c27ffd59a30cd0bc433be4ad54343457e5a9c119e9f) | 0.15 USDC charged: the period's budget is used up |
+| job 197297 handed in by the provider | [`0x8fb8dbc3e5adc76e437a846ac75badd6d41402e7b55e7ea006611340008c5b53`](https://explorer.testnet.arc.io/tx/0x8fb8dbc3e5adc76e437a846ac75badd6d41402e7b55e7ea006611340008c5b53) | |
+| job 197297 accepted by the evaluator | [`0xc70e6a2a77c041b95885ec217d8b9549c00164ec1ea44e2f69b7fa83f625445b`](https://explorer.testnet.arc.io/tx/0xc70e6a2a77c041b95885ec217d8b9549c00164ec1ea44e2f69b7fa83f625445b) | the escrow pays the provider |
+| an x402 payment of 0.01 USDC registered | [`0xe9aace22d6b9ff18b7a1661dda23755d92e42a1aa10c6737562baf77e7ea2195`](https://explorer.testnet.arc.io/tx/0xe9aace22d6b9ff18b7a1661dda23755d92e42a1aa10c6737562baf77e7ea2195) | |
+| the seller settles it | [`0x1e9e0b4a2eb184629f39e66f9439cc3c2b101b7a1fbc22efa6014c0f820ae4c0`](https://explorer.testnet.arc.io/tx/0x1e9e0b4a2eb184629f39e66f9439cc3c2b101b7a1fbc22efa6014c0f820ae4c0) | `x402 payments` lists it as settled |
+| job 197296, unanswered, taken back after its end (`job refund`) | [`0xa906fde4a144f4daf104ddf6d7059ad2e62a8911d10018ba7cb5415a7d4ef8b9`](https://explorer.testnet.arc.io/tx/0xa906fde4a144f4daf104ddf6d7059ad2e62a8911d10018ba7cb5415a7d4ef8b9) | 0.15 USDC returned, and 0.15 USDC given back to the budget |
+| job 197298 opened | [`0x4d8ba3138aceabe4b3ea4629cb6f9b1e7039cc4f3912ffd7a3aeb6553b4dca8a`](https://explorer.testnet.arc.io/tx/0x4d8ba3138aceabe4b3ea4629cb6f9b1e7039cc4f3912ffd7a3aeb6553b4dca8a) | |
+| job 197298 paid from the budget that came back | [`0xe3d58ac0f4c23d0ee4dd4b5317b1b849dd4c0acd850325fd7016003a74a83bdb`](https://explorer.testnet.arc.io/tx/0xe3d58ac0f4c23d0ee4dd4b5317b1b849dd4c0acd850325fd7016003a74a83bdb) | 0.15 USDC charged |
+| job 197298 handed in | [`0x17227c8209c5b803db6d8139371b2d32ba015913c200939880d24ffb0ba7aca9`](https://explorer.testnet.arc.io/tx/0x17227c8209c5b803db6d8139371b2d32ba015913c200939880d24ffb0ba7aca9) | |
+| job 197298 accepted | [`0x5cdc52cdb6fd3eda4d2b199c623fe06f2a7fe5eca7cf6f39623aebf46e539991`](https://explorer.testnet.arc.io/tx/0x5cdc52cdb6fd3eda4d2b199c623fe06f2a7fe5eca7cf6f39623aebf46e539991) | |
+
+The escrow answers for the three jobs what these steps say: 197296 expired,
+197297 and 197298 completed [V `getJob`, 2026-12-28]. Paying a job took about
+392,000 gas, opening one 381,000 to 401,000, and the refund 263,000.
+
+**What it did not try:** a hardware key, the phone, a paymaster, the Gateway
+decoder deployed with it, a rejected job, and a rotation from an instance of
+record to these. No source was submitted to the explorer.
 
 ### Earlier instances, still recorded
 
