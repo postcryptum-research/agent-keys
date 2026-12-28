@@ -246,10 +246,13 @@ yanked from crates.io (`ecdsa` 0.17.0, `serde` 1.0.229, `pin-project-lite`
      it imports (viem, zod, pino, prom-client, the OpenTelemetry API);
      the server, the job queue and the telemetry are not run [V];
    - the four `Cargo.lock` files hold the three advisories accepted in the
-     `.cargo/audit.toml` files and five "unmaintained" notices (`chrono`,
-     `derivative`, `paste`, `pin-utils`, `basic-toml`), each in the lock
-     file through an optional or target-specific dependency that nothing
-     we build compiles, or a build-time macro; `cargo audit` reports the
+     `.cargo/audit.toml` files and five "unmaintained" notices: `chrono`,
+     `derivative` and `pin-utils` are in the lock files through an optional
+     or target-specific dependency that nothing we build compiles, `paste`
+     is a build-time macro, and `basic-toml` comes with uniffi's bindings
+     generator (feature `cli`), which the phone builds run on the
+     developer's machine and which is not part of the phone library;
+     `cargo audit` reports the
      notices as warnings, the scanner counts them as advisories. Each is
      named with its reason in the `osv-scanner.toml` next to the lock file
      [V `osv-scanner` 2.8.1, 2026-12-28: "No issues found" on each of the

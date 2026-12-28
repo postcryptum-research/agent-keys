@@ -244,11 +244,13 @@ A trace of your own, with nothing spent:
 
 1. A local fork: `anvil --fork-url <Base Sepolia RPC> --hardfork osaka --port 8545`.
 2. The bundler in safe mode on it, with two of anvil's test keys:
-   `npx alto -e 0x0000000071727De22E5E9d8BAf0edAc6f37da032 -r http://127.0.0.1:8545 -x <key> -u <key> --safe-mode true --port 4337 --log-level info > alto.log`
+   `npx alto -e 0x0000000071727De22E5E9d8BAf0edAc6f37da032 -r http://127.0.0.1:8545 --v7-executor-private-keys <key> -u <key> --safe-mode true --port 4337 --log-level info > alto.log`
+   (the executor's keys are given per EntryPoint version in the build the
+   check pins; 0.0.21 took `-x <key>`).
 3. One operation through it: `agent-signer op send --bundler http://127.0.0.1:4337 …`
-   with an `.env` whose `RPC_URL` is the fork. Alto 0.0.21 answered with an
-   HTTP 500 (it could not decode `DelegateAndRevert`, `0x99410554`, after
-   tracing): the trace is in its log all the same.
+   with an `.env` whose `RPC_URL` is the fork. Alto answers with an HTTP 500
+   (it cannot decode `DelegateAndRevert`, `0x99410554`, after tracing),
+   0.0.21 and the pinned build alike: the trace is in its log all the same.
 4. The trace is the JSON after `tracerResult: ` in `alto.log`; save it to a
    file and give it to `check-traces.mjs`.
 
