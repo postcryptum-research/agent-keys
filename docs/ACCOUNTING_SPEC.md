@@ -272,7 +272,9 @@ of the agent's with that call on its allow-list or by the owner.
   registrations and orders are not carried, and what they charged is in the
   counts. A carried count that reaches its total installs a mandate that
   refuses every charge to it. Whatever `P` answers, the new installation
-  accepts nothing the same mandate installed plainly would refuse.
+  accepts nothing the same mandate installed plainly would refuse. In the
+  model: `carry_only_refuses_more` (`ACCOUNTING_MODEL.md`, section 4); on
+  the contract, `testFuzz_aCarryNeverAcceptsWhatAPlainInstallRefuses`.
 - *Refused when:* a guard fails: a revert, never a plain install instead;
   state unchanged.
 - *Source:* `[V CONTRACTS.md, "AgentPolicy", Functions: Carrying the counts
@@ -412,6 +414,16 @@ budget where the native token is an ERC-20 too"]`.
   `ret_leaves_other_windows` (`ACCOUNTING_MODEL.md`, section 4); the
   contract is held to these rules over histories by
   `testFuzz_reclaim_anyHistory`.
+- **No marker ahead of the clock** (D3). In every reachable state, under
+  times that do not run backwards and carries under the same period whose
+  predecessor kept this (under another period a carry takes no marker),
+  `seenN <= win(now) + 1` and `seen[a] <= win(now) + 1` for every asset
+  with a period, and every marker is 0 without one (D6). An operation
+  writes the window its time is in, a reclaim and a
+  venue-reclaim keep the markers, an install starts them from none, and a
+  carry takes the predecessor's; the policy cannot hold the predecessor to
+  a clock it may not read, so there the invariant rests on its word. In the
+  model: `no_marker_ahead_of_the_clock` (`ACCOUNTING_MODEL.md`, section 4).
 
 ## 6. A machine-readable summary
 

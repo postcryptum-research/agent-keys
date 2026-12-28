@@ -1,4 +1,5 @@
 import Accounting.Widths
+import Accounting.Clock
 
 /-!
 Witnesses: concrete histories that the machine runs, checked by evaluation in the kernel.
@@ -220,5 +221,31 @@ example : (step (run init funded) (.charge 7301
   decide
 example : (step (run init (funded ++ [.uninstall, .carry cfgTwo (run init (funded ++ [.uninstall]))])) (.ret 1 (job, usdc))).isSome = false := by
   decide
+
+
+/-! Two rotations the clock's theorem (D3, `Clock.lean`) has to hold under, from the review of
+#730: a history that begins with a carry, whose time is then the first of the history; and a
+carry to another period, which takes no marker of the predecessor's. Both are accepted, and
+both are `Timed` at their times. -/
+
+def cfgPlain : Config := { cfg with validUntil := 10 ^ 10, face := none, limits := [] }
+def day (p : Nat) : Config := { cfgPlain with period := p }
+def before (p : Nat) : State := { init with cfg := day p, native := ⟨5, 20001⟩ }
+def payAt (now w : Nat) : Action :=
+  .charge now { window := w, value := 1, gas := 0, legs := [], regs := [], funds := [], allowed := true }
+
+def rotatedFirst : List Action := [.carry (day 86400) (before 86400), payAt (20001 * 86400 + 5) 20001]
+example : allAccepted init rotatedFirst = true := by decide
+theorem rotatedFirst_timed : Timed 0 [(20001 * 86400 + 5, .carry (day 86400) (before 86400)),
+    (20001 * 86400 + 5, payAt (20001 * 86400 + 5) 20001)] :=
+  ⟨Nat.zero_le _, trivial, fun _ => ⟨by decide, fun _ => Nat.zero_le _⟩, Nat.le_refl _, rfl, trivial, trivial⟩
+
+def usedBefore : List Action := [.install (day 3600), payAt (480000 * 3600 + 5) 480000, .uninstall]
+def rotatedToDays : List Action := usedBefore ++ [.carry (day 86400) (run init usedBefore)]
+example : allAccepted init rotatedToDays = true := by decide
+theorem rotatedToDays_timed : Timed 0 [(0, .install (day 3600)), (480000 * 3600 + 5, payAt (480000 * 3600 + 5) 480000),
+    (480000 * 3600 + 5, .uninstall), (480000 * 3600 + 5, .carry (day 86400) (run init usedBefore))] :=
+  ⟨Nat.le_refl _, trivial, trivial, Nat.zero_le _, rfl, trivial, Nat.le_refl _, trivial, trivial,
+    Nat.le_refl _, trivial, fun h => absurd h (by decide), trivial⟩
 
 end Accounting.Witness

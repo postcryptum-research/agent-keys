@@ -134,6 +134,18 @@ MUTATIONS = [
      "def Funding.key (f : Funding) : Key := (f.name, f.token)",
      "def Funding.key (f : Funding) : Key := (f.name, 0)",
      "Accounting/Funds.lean", "tokens_fundRecs"),
+    ("install-not-from-zero", "4.8",
+     "installed := true, epoch := s.epoch, cfg := c, native := ⟨0, 0⟩, totalSpentN := 0,",
+     "installed := true, epoch := s.epoch, cfg := c, native := ⟨0, 1⟩, totalSpentN := 0,",
+     ("Accounting/Carry.lean", "Accounting/Clock.lean", "Accounting/Widths.lean"), "dom_fresh_carry"),
+    ("window-after-the-clock", "D3",
+     "(now / c.period = w ∧",
+     "(now / c.period ≤ w ∧",
+     ("Accounting/Clock.lean", "Accounting/Widths.lean"), "mark_of_window"),
+    ("marker-without-a-period", "D3, with D6",
+     "def Config.mark (c : Config) (w : Nat) : Nat := if c.period = 0 then 0 else w + 1",
+     "def Config.mark (c : Config) (w : Nat) : Nat := w + 1",
+     ("Accounting/Clock.lean", "Accounting/Widths.lean"), "mark_of_window"),
     ("face-charged-without-scale", "P8",
      "| some f => op.metered f.token * f.scale",
      "| some f => op.metered f.token",
@@ -209,12 +221,13 @@ def run(mutation, scratch):
         return "the build passes with the rule broken"
     errors = [(f, int(n)) for f, n in ERROR.findall(out)]
     files = sorted({f for f, _ in errors})
-    if files != [file]:
-        return f"the build fails in {files or 'no file it names'}, not in {file}"
+    named = sorted(set(file if isinstance(file, tuple) else (file,)))
+    if files != named:
+        return f"the build fails in {files or 'no file it names'}, not in {', '.join(named)}"
     hit = sorted({declaration(root, f, n) for f, n in errors})
     if decl not in hit:
         return f"the build fails in {', '.join(hit)}, not in {decl}"
-    print(f"  {name} ({prop}): fails in {file}: {', '.join(hit)}", flush=True)
+    print(f"  {name} ({prop}): fails in {', '.join(named)}: {', '.join(hit)}", flush=True)
     return None
 
 
