@@ -128,6 +128,8 @@ contract X402ChannelDecoder is IVenueDecoder, IVenueChannel {
 
     /// The most receivers a config may hold: the decoder reads them inside a gas bound.
     uint256 public constant MAX_LISTED = 16;
+    /// The most deposits a voucher may rest on: the seller pays for reading each when it claims.
+    uint256 public constant MAX_DEPOSITS = 16;
     /// The escrow's own bounds on a channel's `withdrawDelay`.
     uint256 public constant SHORTEST_DELAY = 15 minutes;
     uint256 public constant LONGEST_DELAY = 30 days;
@@ -242,7 +244,7 @@ contract X402ChannelDecoder is IVenueDecoder, IVenueChannel {
 
     /// @inheritdoc IVenueChannel
     /// @dev `deposits` is each one's amount (16 bytes), `validBefore` (6) and
-    /// salt (32), one after another. The channel's terms are not asked for: the
+    /// salt (32), one after another, at most `MAX_DEPOSITS`. The channel's terms are not asked for: the
     /// digest of a deposit holds the channel's name, and `judge` read the terms
     /// behind it when the deposit was registered.
     function voucher(address account, bytes32 channel, uint256 amount, bytes calldata deposits)
@@ -251,7 +253,8 @@ contract X402ChannelDecoder is IVenueDecoder, IVenueChannel {
         override
         returns (address, bytes32 digest, bytes32[] memory paid)
     {
-        if (amount > type(uint128).max || deposits.length % ENTRY_LENGTH != 0) revert NotAnOrder();
+        if (deposits.length > MAX_DEPOSITS * ENTRY_LENGTH || deposits.length % ENTRY_LENGTH != 0) revert NotAnOrder();
+        if (amount > type(uint128).max) revert NotAnOrder();
         paid = new bytes32[](deposits.length / ENTRY_LENGTH);
         for (uint256 i; i < paid.length; i++) {
             bytes calldata entry = deposits[i * ENTRY_LENGTH:(i + 1) * ENTRY_LENGTH];

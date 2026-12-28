@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.38;
 
-import {Test} from "forge-std/Test.sol";
+import {Test, Vm} from "forge-std/Test.sol";
 import {TradingTest} from "./Trading.t.sol";
 import {MockToken, Counter} from "./AgentPermission.t.sol";
 import {AgentPolicy} from "../src/AgentPolicy.sol";
+import {PolicyRecords} from "../src/policy/PolicyRecords.sol";
 import {X402ChannelDecoder, IERC3009Token, IX402BatchSettlement} from "../src/venues/X402ChannelDecoder.sol";
 import {VenueCalls} from "../src/venues/VenueCalls.sol";
 import {VoucherValidator} from "../src/VoucherValidator.sol";
@@ -21,6 +22,7 @@ import {
 } from "kernel/src/types/Types.sol";
 import {
     CALLTYPE_BATCH,
+    KERNEL_WRAPPER_TYPE_HASH,
     VALIDATION_MANAGER_STORAGE_SLOT,
     MAGIC_VALUE_SIG_REPLAYABLE,
     VALIDATION_MODE_DEFAULT,
@@ -78,6 +80,8 @@ contract ReceivingToken is MockToken {
     );
     mapping(address => mapping(bytes32 => bool)) public authorizationState;
 
+    event Transfer(address indexed from, address indexed to, uint256 value);
+
     function digestOf(address from, address to, uint256 value, uint256 validAfter, uint256 validBefore, bytes32 nonce)
         public
         view
@@ -104,6 +108,7 @@ contract ReceivingToken is MockToken {
         authorizationState[from][nonce] = true;
         balanceOf[from] -= value;
         balanceOf[to] += value;
+        emit Transfer(from, to, value);
     }
 }
 
@@ -126,11 +131,19 @@ contract CollectorStandIn is ICollects {
     }
 }
 
+/// What the escrow says of a channel: the CLI finds a channel's terms and a
+/// withdrawal's times by these.
+interface IChannelEvents {
+    event ChannelCreated(bytes32 indexed channelId, IX402BatchSettlement.ChannelConfig config);
+    event WithdrawInitiated(bytes32 indexed channelId, uint128 amount, uint40 finalizeAfter);
+    event WithdrawFinalized(bytes32 indexed channelId, address indexed sender, uint128 amount);
+}
+
 /// The escrow with the rules of the deployed one that a payer and a seller
 /// meet, without its signed claims and refunds. `X402ChannelDeployedTest` runs
 /// the same tests on the deployed code: a rule this has and that has not, or
 /// the other way round, fails there.
-contract ChannelEscrowStandIn {
+contract ChannelEscrowStandIn is IChannelEvents {
     struct State {
         uint128 balance;
         uint128 totalClaimed;
@@ -148,7 +161,7 @@ contract ChannelEscrowStandIn {
 
     bytes32 internal immutable DOMAIN;
     mapping(bytes32 => State) public channels;
-    mapping(bytes32 => Withdrawal) internal withdrawals;
+    mapping(bytes32 => Withdrawal) public pendingWithdrawals;
     mapping(address => mapping(address => uint128)) internal unsettled;
 
     constructor(string memory name) {
@@ -185,6 +198,7 @@ contract ChannelEscrowStandIn {
         uint256 before = MockToken(c.token).balanceOf(address(this));
         ICollects(collector).collect(c.payer, c.token, amount, id, data);
         require(MockToken(c.token).balanceOf(address(this)) == before + amount, "DepositCollectionFailed");
+        if (channels[id].balance == amount && channels[id].totalClaimed == 0) emit ChannelCreated(id, c);
     }
 
     function claim(IChannels.VoucherClaim[] calldata claims) external {
@@ -215,22 +229,24 @@ contract ChannelEscrowStandIn {
         require(msg.sender == c.payer, "InvalidChannel");
         require(amount != 0, "NothingToWithdraw");
         bytes32 id = getChannelId(c);
-        require(withdrawals[id].initiatedAt == 0, "WithdrawalAlreadyPending");
+        require(pendingWithdrawals[id].initiatedAt == 0, "WithdrawalAlreadyPending");
         require(amount <= channels[id].balance - channels[id].totalClaimed, "WithdrawAmountExceedsAvailable");
-        withdrawals[id] = Withdrawal(amount, uint40(block.timestamp));
+        pendingWithdrawals[id] = Withdrawal(amount, uint40(block.timestamp));
+        emit WithdrawInitiated(id, amount, uint40(block.timestamp) + c.withdrawDelay);
     }
 
     function finalizeWithdraw(IX402BatchSettlement.ChannelConfig calldata c) external {
         require(msg.sender == c.payer, "NotAuthorizedToFinalizeWithdraw");
         bytes32 id = getChannelId(c);
-        Withdrawal memory w = withdrawals[id];
+        Withdrawal memory w = pendingWithdrawals[id];
         require(w.initiatedAt != 0, "WithdrawalNotPending");
         require(block.timestamp >= uint256(w.initiatedAt) + c.withdrawDelay, "WithdrawDelayNotElapsed");
-        delete withdrawals[id];
+        delete pendingWithdrawals[id];
         uint128 available = channels[id].balance - channels[id].totalClaimed;
         uint128 amount = w.amount > available ? available : w.amount;
         channels[id].balance -= amount;
         MockToken(c.token).transfer(c.payer, amount);
+        emit WithdrawFinalized(id, msg.sender, amount);
     }
 
     function refund(IX402BatchSettlement.ChannelConfig calldata c, uint128 amount) external {
@@ -980,6 +996,49 @@ contract X402ChannelTradingTest is TradingTest {
         assertFalse(_lists(id, 1e6, bytes.concat(one, hex"00")), "a byte more");
     }
 
+    /// Sixteen deposits and no more, so that a seller knows the most a claim can cost it.
+    function test_channel_aVoucherRestsOnSixteenDepositsAtMost() public {
+        _withChannels();
+        IX402BatchSettlement.ChannelConfig memory c = _channel(1);
+        bytes32 id = escrow.getChannelId(c);
+        for (uint256 i; i < 16; i++) {
+            _registerUnder(TRD_ID, _deposit(c, 1e6));
+        }
+        assertTrue(_lists(id, 16e6, _entries(TRD_ID, id)));
+        _registerUnder(TRD_ID, _deposit(c, 1e6));
+        assertFalse(_lists(id, 17e6, _entries(TRD_ID, id)));
+        assertFalse(_lists(id, 1e6, _entries(TRD_ID, id)));
+    }
+
+    /// The charge a voucher rests on is the mandate's for as long as the
+    /// installation lasts: the end of the deposit's own time does not take it
+    /// away, and there is no way to ask for it back, brought in or not.
+    function test_channel_theRecordOfADepositIsNotGivenBack() public {
+        _withChannels();
+        IX402BatchSettlement.ChannelConfig memory c = _channel(1);
+        X402ChannelDecoder.Deposit memory never = _deposit(c, 40e6);
+        _registerUnder(TRD_ID, never);
+        X402ChannelDecoder.Deposit memory d = _deposit(c, 60e6);
+        _registerUnder(TRD_ID, d);
+        _bring(TRD_ID, d);
+        vm.warp(d.validBefore + 1);
+        bytes32 perm = bytes32(PermissionId.unwrap(TRD_ID));
+        for (uint256 i; i < 2; i++) {
+            X402ChannelDecoder.Deposit memory one = i == 0 ? never : d;
+            bytes32 nonce = keccak256(abi.encode(escrow.getChannelId(c), one.salt));
+            vm.startPrank(acct);
+            vm.expectRevert(PolicyRecords.X402NotRegistered.selector);
+            PolicyRecords(address(policy)).x402Reclaim(perm, address(usd), collector, one.amount, 0, one.validBefore, nonce);
+            vm.expectRevert();
+            PolicyRecords(address(policy)).venueReclaim(perm, address(channels), abi.encode(one));
+            vm.stopPrank();
+        }
+        assertEq(_usdSpent(), 100e6);
+        assertTrue(_good(c, 100e6));
+        _claimsInVain(_row(c, 100e6, 61e6, _voucher(c, 100e6)));
+        _claim(_row(c, 100e6, 60e6, _voucher(c, 100e6)));
+    }
+
     function _lists(bytes32 channel, uint128 amount, bytes memory paid) internal view returns (bool) {
         bytes32 digest = escrow.getVoucherDigest(channel, amount);
         return _asks(digest, _signature(TRD_ID, address(channels), channel, amount, digest, paid));
@@ -1021,10 +1080,42 @@ contract X402ChannelTradingTest is TradingTest {
             }
             assertFalse(_asks(digest, cut));
         }
-        // Kernel's mark for a signature good on every chain
-        bytes memory data = _signature(TRD_ID, d, id, 10e6, digest, paid);
-        bytes memory everywhere = bytes.concat(_head(data), MAGIC_VALUE_SIG_REPLAYABLE, _tail(data));
-        assertFalse(_asks(digest, everywhere));
+    }
+
+    /// Kernel's form of a signature good on every chain: the decoder's hash is
+    /// this chain's alone, so no voucher is one, not even with the key's own
+    /// signature of that form.
+    function test_channel_noVoucherIsGoodOnEveryChain() public {
+        _withChannels();
+        _paidIn(_channel(1), 60e6);
+        bytes32 id = escrow.getChannelId(_channel(1));
+        bytes32 digest = escrow.getVoucherDigest(id, 10e6);
+        bytes memory data = _signature(TRD_ID, address(channels), id, 10e6, digest, _entries(TRD_ID, id));
+        assertTrue(_asks(digest, data));
+        assertFalse(_asks(digest, bytes.concat(_head(data), MAGIC_VALUE_SIG_REPLAYABLE, _tail(data))));
+        bytes32 agnostic = _onEveryChain(digest);
+        assertTrue(_asks(digest, bytes.concat(hex"00", MAGIC_VALUE_SIG_REPLAYABLE, _sign(OWNER, agnostic))), "the control");
+        // r and s stand after the mark, the validator and what the voucher names
+        bytes memory rs = _sign(AGENT, agnostic);
+        for (uint256 i; i < 64; i++) {
+            data[1 + 20 + 72 + i] = rs[i];
+        }
+        assertFalse(_asks(digest, bytes.concat(_head(data), MAGIC_VALUE_SIG_REPLAYABLE, _tail(data))));
+    }
+
+    /// A hash as Kernel wraps it for a signature good on every chain: the account's domain with a chain id of 0.
+    function _onEveryChain(bytes32 digest) internal view returns (bytes32) {
+        (, string memory name, string memory version,,,,) = Kernel(payable(acct)).eip712Domain();
+        bytes32 domain = keccak256(
+            abi.encode(
+                keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)"),
+                keccak256(bytes(name)),
+                keccak256(bytes(version)),
+                0,
+                acct
+            )
+        );
+        return keccak256(abi.encodePacked(hex"1901", domain, keccak256(abi.encode(KERNEL_WRAPPER_TYPE_HASH, digest))));
     }
 
     function _head(bytes memory data) internal view returns (bytes memory) {
@@ -1404,6 +1495,43 @@ contract X402ChannelTradingTest is TradingTest {
         _claimsInVain(_row(c, 90e6, 90e6, given));
     }
 
+    /// What the CLI reads of the escrow: a channel's terms where it was opened,
+    /// once, and a withdrawal's amount and time, in the events and in the state.
+    function test_channel_whatTheEscrowSays() public {
+        _withChannels();
+        IX402BatchSettlement.ChannelConfig memory c = _channel(1);
+        bytes32 id = escrow.getChannelId(c);
+        vm.recordLogs();
+        _paidIn(c, 60e6);
+        _said(abi.encode(c), IChannelEvents.ChannelCreated.selector, id, 1);
+        _paidIn(c, 40e6);
+        _said("", IChannelEvents.ChannelCreated.selector, id, 0);
+        _send(_step(abi.encodeCall(IX402BatchSettlement.initiateWithdraw, (c, 70e6))));
+        uint256 asked = block.timestamp;
+        _said(abi.encode(70e6, asked + DELAY), IChannelEvents.WithdrawInitiated.selector, id, 1);
+        (uint128 amount, uint40 at) = ChannelEscrowStandIn(address(escrow)).pendingWithdrawals(id);
+        assertEq(amount, 70e6);
+        assertEq(at, asked);
+        vm.warp(asked + DELAY);
+        _send(_step(abi.encodeCall(IX402BatchSettlement.finalizeWithdraw, (c))));
+        _said(abi.encode(70e6), IChannelEvents.WithdrawFinalized.selector, id, 1);
+        (amount, at) = ChannelEscrowStandIn(address(escrow)).pendingWithdrawals(id);
+        assertEq(uint256(amount) + at, 0);
+    }
+
+    /// The escrow's events of this kind since the last look: how many, and what each holds.
+    function _said(bytes memory data, bytes32 kind, bytes32 id, uint256 times) internal {
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        uint256 found;
+        for (uint256 i; i < logs.length; i++) {
+            if (logs[i].emitter != address(escrow) || logs[i].topics[0] != kind) continue;
+            assertEq(logs[i].topics[1], id);
+            assertEq(logs[i].data, data);
+            found++;
+        }
+        assertEq(found, times);
+    }
+
     /// Paid in again after a withdrawal: a voucher may name all that was ever
     /// charged, and the escrow's balance bounds what can be claimed.
     function test_channel_paidInAgainAfterAWithdrawal() public {
@@ -1484,10 +1612,10 @@ contract X402ChannelTradingTest is TradingTest {
     function test_measure_gas_aVoucher() public {
         _withChannels();
         IX402BatchSettlement.ChannelConfig memory c = _channel(1);
-        bytes32 digest = escrow.getVoucherDigest(escrow.getChannelId(c), 10e6);
-        for (uint256 n = 1; n <= 3; n++) {
-            _registerUnder(TRD_ID, _deposit(c, 10e6));
-            bytes memory signature = _voucher(c, 10e6);
+        bytes32 digest = escrow.getVoucherDigest(escrow.getChannelId(c), 1e6);
+        for (uint256 n = 1; n <= channels.MAX_DEPOSITS(); n++) {
+            _registerUnder(TRD_ID, _deposit(c, 1e6));
+            bytes memory signature = _voucher(c, 1e6);
             address[6] memory cold =
                 [address(policy), policyViews(), address(channels), address(vouchers), address(signer), acct];
             for (uint256 i; i < cold.length; i++) vm.cool(cold[i]);
