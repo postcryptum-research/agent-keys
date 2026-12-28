@@ -1,5 +1,7 @@
 # `cargo audit` for owner-core (run from this directory). Accepted advisories,
 # with the reasons; the same list as signer/.cargo/audit.toml where it overlaps.
+# The same entries, with the "unmaintained" notices beside them, are in
+# ../osv-scanner.toml for the OpenSSF Scorecard's check (#737); keep the two in step.
 [advisories]
 ignore = [
     # RUSTSEC-2026-0387: timing variability in `crypto-bigint` 0.5.5. Nothing

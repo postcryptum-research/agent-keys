@@ -194,7 +194,7 @@ yanked from crates.io (`ecdsa` 0.17.0, `serde` 1.0.229, `pin-project-lite`
 | `slh-dsa` (RustCrypto) | SLH-DSA signing in the hybrid experiment only (feature `hybrid-experimental`, in no release) | 0.2.0 | the same [V] | none: its README says it has never been independently audited [V] | none [V `cargo audit`, 2026-12-15] |
 | `windows`, `uniffi`, `tokio`, `reqwest`, `serialport`, `clap` | Windows CNG, the phone bindings, the runtime, HTTP, serial, the CLI | 0.62.2, 0.32.2, 1.54.1, 0.13.5, 4.10.1, 4.6.7 | current, except `clap` 4.6.10 [V] | not researched | none [V] |
 | Rust | the toolchain | 1.94.1 minimum, 1.95.0 for clippy in CI | 1.100.0 [V] | n/a | Cargo's CVE-2026-5222 and CVE-2026-5223 matter only with third-party registries; we use crates.io and one git dependency [V/I] |
-| `@pimlico/alto` (npm) | the bundler of the ERC-7562 check | 0.0.21 | the same [V] | not researched | none on the package itself (GHSA-c9v7-pgv6-hrcc is fixed in it); under it, see point 7 below [V] |
+| `@pimlico/alto` (npm) | the bundler of the ERC-7562 check | `0.0.0-main.20261209T191224`, a build of the bundler's main branch (its last release, 0.0.21, is of 2026-08-18) | 0.0.21 is the latest release; `main` builds are published to npm under the tag `main` [V] | not researched | none on the package itself (GHSA-c9v7-pgv6-hrcc is fixed in it); under it, four, each named with its reason in `scripts/erc7562/osv-scanner.toml`: see point 7 below [V] |
 | Node.js | CI | 22 | 26 is the active LTS; 22 is in maintenance until 2027-04-30 [V] | n/a | n/a |
 | Android: AGP, Kotlin, `appcompat`, `biometric`, ZXing core, `zxing-android-embedded`, JNA | the Android app | 8.13.2, 2.4.21, 1.7.1, 1.1.0, 3.5.4, 4.3.0, 5.17.0 | AGP 9.5.3, `appcompat` 1.8.0, JNA 5.19.1; the rest current [V] | n/a | none [V]. AGP and `appcompat` are held back on purpose (the build file says why); `zxing-android-embedded` has had no release since 2021 [V] |
 | iOS | the iPhone app | deployment target iOS 16.0; Apple's CryptoKit, Secure Enclave and LocalAuthentication only | iOS 27.2.1 [V] | n/a | iOS 16's last update was 16.7.16 on 2026-05-11, while 18, 26 and 27 were updated on 2026-11-09: treat iOS 16 as out of security support [V/I] |
@@ -232,11 +232,31 @@ yanked from crates.io (`ecdsa` 0.17.0, `serde` 1.0.229, `pin-project-lite`
    [V `osv-scanner` 2.7.0 over every lock file, 2026-12-27; it counts more
    than one advisory for a package]. None is left in `examples/jinn` and
    `examples/x402`. Left are:
-   - `examples/app-kit` 1, `examples/agentkit` 9, `packaging/mcpb` 1 and
-     `scripts/erc7562` 18: no release the packages above them accept has the
-     fix (`zod` 3, `elliptic`, `bigint-buffer`, `langsmith` 0.3, Fastify 4,
-     OpenTelemetry 1 and others). Of the bundler's package the ERC-7562
-     check loads the tracer and the rule checker, and starts no server;
+   - `examples/app-kit` 1, `examples/agentkit` 9 and `packaging/mcpb` 1: no
+     release the packages above them accept has the fix (`zod` 3,
+     `elliptic`, `bigint-buffer`, `langsmith` 0.3 and others);
+   - `scripts/erc7562` 4, down from 18 on 2026-12-28, when the bundler's
+     package moved from 0.0.21 to a build of its main branch (Fastify 5,
+     OpenTelemetry 2). The four left (`zod` 3, `cron-parser` 4 and `uuid` 8
+     under the job queue `bull`, `@opentelemetry/instrumentation-http`
+     0.220) have their fixes outside the ranges the bundler accepts, and
+     are named with the reason in `scripts/erc7562/osv-scanner.toml`, which
+     the OpenSSF Scorecard's check reads. Of the bundler's package the
+     ERC-7562 check loads one file, the tracer's result parser, and what
+     it imports (viem, zod, pino, prom-client, the OpenTelemetry API);
+     the server, the job queue and the telemetry are not run [V];
+   - the four `Cargo.lock` files hold the three advisories accepted in the
+     `.cargo/audit.toml` files and five "unmaintained" notices: `chrono`,
+     `derivative` and `pin-utils` are in the lock files through an optional
+     or target-specific dependency that nothing we build compiles, `paste`
+     is a build-time macro, and `basic-toml` comes with uniffi's bindings
+     generator (feature `cli`), which the phone builds run on the
+     developer's machine and which is not part of the phone library;
+     `cargo audit` reports the
+     notices as warnings, the scanner counts them as advisories. Each is
+     named with its reason in the `osv-scanner.toml` next to the lock file
+     [V `osv-scanner` 2.8.1, 2026-12-28: "No issues found" on each of the
+     four, every entry filtered with its reason];
    - `examples/elizaos` 28 and `examples/olas` 102: they come with the
      versions the two frameworks bring, among them `undici` 5 and `aiohttp`
      3.9.5, and were not gone through one by one.
@@ -273,8 +293,12 @@ yanked from crates.io (`ecdsa` 0.17.0, `serde` 1.0.229, `pin-project-lite`
   runs in CI on every pull request and once a week (`advisories.yml`). When it turns red there: read
   the advisory, move the pinned version (`cargo update -p <crate>`), or
   accept it in that directory's `.cargo/audit.toml` with the reason and the
-  date.
-- The examples' and tools' packages: `osv-scanner scan source -r .`.
+  date, and in its `osv-scanner.toml` the same, which the Scorecard's check
+  reads (#737); the two files say the same things.
+- The examples' and tools' packages: `osv-scanner scan source -r .`, which
+  reads the `osv-scanner.toml` next to each lock file and says what it
+  filtered and why. An advisory with no fix in the ranges a package accepts
+  goes in that file with the reason, and out of it when the fix arrives.
 - Audits: each project's own `audits/` folder or security page, as linked
   above.
 - The copies in the experiment:

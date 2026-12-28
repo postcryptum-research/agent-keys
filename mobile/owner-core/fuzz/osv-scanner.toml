@@ -1,0 +1,20 @@
+# Read by osv-scanner, and so by the OpenSSF Scorecard's Vulnerabilities check
+# (#737), for Cargo.lock in this directory: the fuzz harness, not part of the
+# phone library. The same entries as ../osv-scanner.toml where the lock files
+# overlap. Keep this file in step with .cargo/audit.toml.
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0387"
+reason = "Timing variability in crypto-bigint 0.5.5, in the lock file through alloy-primitives' optional k256, which the harness does not enable. See ../.cargo/audit.toml. Reviewed 2026-12-28."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0543"
+reason = "chrono is unmaintained: a notice, not a vulnerability. In the lock file through serde_with's optional chrono feature, which nothing the harness builds enables. Reviewed 2026-12-28."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2024-0388"
+reason = "derivative is unmaintained: a notice, not a vulnerability. In the lock file through ark-ff 0.3 and 0.4, optional under ruint and compiled by nothing the harness builds. Reviewed 2026-12-28."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2024-0436"
+reason = "paste is unmaintained: a notice, not a vulnerability. A procedural macro alloy-primitives and syn-solidity use at build time; the crate is complete and archived by its author. Reviewed 2026-12-28."
