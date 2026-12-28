@@ -29,7 +29,7 @@ def cfg : Config :=
 /-- An operation in the third hour: 5 wei of value, 7 wei of gas, a transfer of 100 units
 and a registration of 250 units that ends at second 9000. -/
 def pay : Op :=
-  { window := 2, value := 5, gas := 7, legs := [(usdc, 100)], regs := [⟨11, usdc, 250, 9000⟩], allowed := true }
+  { window := 2, value := 5, gas := 7, legs := [(usdc, 100)], regs := [⟨11, usdc, 250, 9000⟩], funds := [], allowed := true }
 
 def registered : List Action := [.install cfg, .charge 7300 pay]
 
@@ -61,7 +61,7 @@ example : (step (run init registered) (.reclaim 9000 true 11)).isSome = false :=
 /-! A reclaim in a later window: the counts of the new window stay, the totals fall. -/
 
 def later : List Action :=
-  registered ++ [.charge 11000 { window := 3, value := 0, gas := 0, legs := [(usdc, 10)], regs := [], allowed := true },
+  registered ++ [.charge 11000 { window := 3, value := 0, gas := 0, legs := [(usdc, 10)], regs := [], funds := [], allowed := true },
     .reclaim 11001 false 11]
 
 example : allAccepted init later = true := by decide
@@ -86,8 +86,8 @@ example : (step (run init rotated) (.reclaim 9000 false 11)).isSome = false := b
 /-! Limits at their edge: the cap of one operation exactly, and one unit over it; a
 second registration of a digest whose record is open. -/
 
-def atCap : Op := { window := 2, value := 0, gas := 0, legs := [(usdc, 1000000)], regs := [], allowed := true }
-def overCap : Op := { window := 2, value := 0, gas := 0, legs := [(usdc, 1000001)], regs := [], allowed := true }
+def atCap : Op := { window := 2, value := 0, gas := 0, legs := [(usdc, 1000000)], regs := [], funds := [], allowed := true }
+def overCap : Op := { window := 2, value := 0, gas := 0, legs := [(usdc, 1000001)], regs := [], funds := [], allowed := true }
 
 example : (step (run init [.install cfg]) (.charge 7300 atCap)).isSome = true := by decide
 example : (step (run init [.install cfg]) (.charge 7300 overCap)).isSome = false := by decide
@@ -99,7 +99,7 @@ def everySecond : Config := { cfg with period := 1 }
 
 example : everySecond.WF := by decide
 example : (step (run init [.install everySecond])
-    (.charge 7300 { window := 7300, value := 0, gas := 0, legs := [], regs := [], allowed := true })).isSome = false := by
+    (.charge 7300 { window := 7300, value := 0, gas := 0, legs := [], regs := [], funds := [], allowed := true })).isSome = false := by
   decide
 
 /-! The end of 48-bit time (D8): the last hour it holds whole takes an operation, the hour
@@ -108,7 +108,7 @@ it cuts short takes none, and a carry refuses the marker of that hour. -/
 def toTheEnd : Config := { cfg with validUntil := 2 ^ 48 - 1 }
 def lastHour : Nat := 2 ^ 48 / 3600 - 1
 def inHour (w : Nat) : Action :=
-  .charge (w * 3600) { window := w, value := 0, gas := 0, legs := [], regs := [], allowed := true }
+  .charge (w * 3600) { window := w, value := 0, gas := 0, legs := [], regs := [], funds := [], allowed := true }
 /-- An ended installation that answers the marker `seen`. -/
 def endedAt (seen : Nat) : State :=
   { run init [.install toTheEnd, .uninstall] with native := ⟨0, seen⟩ }
@@ -118,5 +118,107 @@ example : (step (run init [.install toTheEnd]) (inHour lastHour)).isSome = true 
 example : (step (run init [.install toTheEnd]) (inHour (lastHour + 1))).isSome = false := by decide
 example : (step (endedAt (lastHour + 1)) (.carry toTheEnd (endedAt (lastHour + 1)))).isSome = true := by decide
 example : (step (endedAt (lastHour + 2)) (.carry toTheEnd (endedAt (lastHour + 2)))).isSome = false := by decide
+
+/-! A venue record (#674 and #673, as proposed): a funding under a name is charged as a leg
+and recorded; a return gives back to the total in full and to the period's count by at most
+the part charged in that period, while the token's marker is still that period; a later
+period's return touches the totals alone; a second funding in a new period starts the part
+anew; a name keeps its token; an unknown name returns nothing; a rotation loses the record. -/
+
+def job : Nat := 77
+def other : Asset := 2
+def cfgTwo : Config := { cfg with limits := cfg.limits ++ [(other, ⟨1000000, 5000000, 20000000, false⟩)] }
+def fund (w amount : Nat) : Op :=
+  { window := w, value := 0, gas := 0, legs := [], regs := [], funds := [⟨job, usdc, amount⟩], allowed := true }
+def funded : List Action := [.install cfgTwo, .charge 7300 (fund 2 400)]
+
+example : cfgTwo.WF := by decide
+example : allAccepted init funded = true := by decide
+example : (run init funded).count usdc = ⟨400, 3⟩ := by decide
+example : (run init funded).totalSpent usdc = 400 := by decide
+example : (run init funded).native = ⟨400 * 10 ^ 12, 3⟩ := by decide
+example : (run init funded).totalSpentN = 400 * 10 ^ 12 := by decide
+example : (run init funded).recs = [((job, usdc), ⟨usdc, 400, 400, 3⟩)] := by decide
+
+/-! Two payments under one key in one operation add up in one record, as the contract books
+them: the second is checked against the record the first leaves. -/
+def fundTwice (w a b : Nat) : Op :=
+  { window := w, value := 0, gas := 0, legs := [], regs := [], funds := [⟨job, usdc, a⟩, ⟨job, usdc, b⟩], allowed := true }
+def fundedTwice : List Action := [.install cfgTwo, .charge 7300 (fundTwice 2 10 15)]
+
+example : allAccepted init fundedTwice = true := by decide
+example : (run init fundedTwice).count usdc = ⟨25, 3⟩ := by decide
+example : (run init fundedTwice).totalSpent usdc = 25 := by decide
+example : (run init fundedTwice).recs = [((job, usdc), ⟨usdc, 25, 25, 3⟩)] := by decide
+
+/-! A return in the period: every counter gives back, and the record keeps the rest. -/
+def returned : List Action := funded ++ [.ret 150 (job, usdc)]
+
+example : allAccepted init returned = true := by decide
+example : (run init returned).count usdc = ⟨250, 3⟩ := by decide
+example : (run init returned).totalSpent usdc = 250 := by decide
+example : (run init returned).native = ⟨250 * 10 ^ 12, 3⟩ := by decide
+example : (run init returned).totalSpentN = 250 * 10 ^ 12 := by decide
+example : (run init returned).recs = [((job, usdc), ⟨usdc, 250, 250, 3⟩)] := by decide
+
+/-! More comes back than the record holds: the record's sum is the most that returns. -/
+def overReturned : List Action := returned ++ [.ret 1000 (job, usdc)]
+
+example : allAccepted init overReturned = true := by decide
+example : (run init overReturned).count usdc = ⟨0, 3⟩ := by decide
+example : (run init overReturned).totalSpent usdc = 0 := by decide
+example : (run init overReturned).native = ⟨0, 3⟩ := by decide
+example : (run init overReturned).recs = [((job, usdc), ⟨usdc, 0, 0, 3⟩)] := by decide
+
+/-! A second funding in the next period adds to the sum and starts the part; a return then
+gives the count back at most the part, and the total the whole of what came back. -/
+def fundedAgain : List Action := funded ++ [.charge 11000 (fund 3 100)]
+
+example : allAccepted init fundedAgain = true := by decide
+example : (run init fundedAgain).count usdc = ⟨100, 4⟩ := by decide
+example : (run init fundedAgain).totalSpent usdc = 500 := by decide
+example : (run init fundedAgain).recs = [((job, usdc), ⟨usdc, 500, 100, 4⟩)] := by decide
+
+def returnedLater : List Action := fundedAgain ++ [.ret 300 (job, usdc)]
+
+example : allAccepted init returnedLater = true := by decide
+example : (run init returnedLater).count usdc = ⟨0, 4⟩ := by decide
+example : (run init returnedLater).totalSpent usdc = 200 := by decide
+example : (run init returnedLater).native = ⟨0, 4⟩ := by decide
+example : (run init returnedLater).totalSpentN = 200 * 10 ^ 12 := by decide
+example : (run init returnedLater).recs = [((job, usdc), ⟨usdc, 200, 0, 4⟩)] := by decide
+
+/-! A return after the period turned, with no new funding: the totals alone move. -/
+def turnedThenReturned : List Action :=
+  funded ++ [.charge 11000 { window := 3, value := 0, gas := 0, legs := [(usdc, 10)], regs := [], funds := [], allowed := true },
+    .ret 100 (job, usdc)]
+
+example : allAccepted init turnedThenReturned = true := by decide
+example : (run init turnedThenReturned).count usdc = ⟨10, 4⟩ := by decide
+example : (run init turnedThenReturned).totalSpent usdc = 310 := by decide
+example : (run init turnedThenReturned).native = ⟨10 * 10 ^ 12, 4⟩ := by decide
+example : (run init turnedThenReturned).totalSpentN = 310 * 10 ^ 12 := by decide
+example : (run init turnedThenReturned).recs = [((job, usdc), ⟨usdc, 300, 300, 3⟩)] := by decide
+
+/-! A second token under the same call has a record of its own: the token is part of the key. -/
+def twoTokens : List Action := funded ++ [.charge 7301
+  { window := 2, value := 0, gas := 0, legs := [], regs := [], funds := [⟨job, other, 5⟩], allowed := true }]
+
+example : allAccepted init twoTokens = true := by decide
+example : (run init twoTokens).recs = [((job, other), ⟨other, 5, 5, 3⟩), ((job, usdc), ⟨usdc, 400, 400, 3⟩)] := by
+  decide
+example : (run init twoTokens).count other = ⟨5, 3⟩ := by decide
+example : (run init twoTokens).count usdc = ⟨400, 3⟩ := by decide
+
+/-! Refused: a return under an unknown call; a return that brings nothing back; a return of a
+record that holds nothing; a funding of a token without a limit; a return after a rotation. -/
+example : (step (run init funded) (.ret 0 (job, usdc))).isSome = false := by decide
+example : (step (run init overReturned) (.ret 5 (job, usdc))).isSome = false := by decide
+example : (step (run init funded) (.ret 1 (99, usdc))).isSome = false := by decide
+example : (step (run init funded) (.charge 7301
+    { window := 2, value := 0, gas := 0, legs := [], regs := [], funds := [⟨78, 3, 5⟩], allowed := true })).isSome = false := by
+  decide
+example : (step (run init (funded ++ [.uninstall, .carry cfgTwo (run init (funded ++ [.uninstall]))])) (.ret 1 (job, usdc))).isSome = false := by
+  decide
 
 end Accounting.Witness

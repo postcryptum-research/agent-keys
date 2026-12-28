@@ -20,8 +20,8 @@ fi
 # Lean's subtraction stops at zero where the contract's reverts: each one in the model's
 # definitions is among those docs/ACCOUNTING_MODEL.md accounts for (section 5)
 subtractions=$(grep -v -E '^[[:space:]]*(--|/-)' Accounting/Model.lean | grep -c -E '[[:alnum:]_)] - [[:alnum:]_(]' || true)
-if [ "$subtractions" -ne 7 ]; then
-  echo "check: Model.lean subtracts in $subtractions lines, and section 5 of docs/ACCOUNTING_MODEL.md accounts for 7" >&2; exit 1
+if [ "$subtractions" -ne 13 ]; then
+  echo "check: Model.lean subtracts in $subtractions lines, and section 5 of docs/ACCOUNTING_MODEL.md accounts for 13" >&2; exit 1
 fi
 
 rm -rf .lake

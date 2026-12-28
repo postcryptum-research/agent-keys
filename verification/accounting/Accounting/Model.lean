@@ -16,6 +16,10 @@ namespace Accounting
 abbrev Asset := Nat
 /-- The EIP-712 digest of an x402 authorization. -/
 abbrev Digest := Nat
+/-- The key of a venue's record (#674, #673), the contract's `paid[p]`: the venue's call
+(the call's hash for a job, the channel for a channel, bound to the venue by the decoder)
+and the token paid. -/
+abbrev Key := Nat × Asset
 
 /-- The limits of one asset. `total = 0`: no total over the mandate's life. -/
 structure Limit where
@@ -48,7 +52,7 @@ structure Config where
   deriving DecidableEq, Repr
 
 /-- The first entry under a key. -/
-def lookup {β : Type} (k : Nat) : List (Nat × β) → Option β
+def lookup {α β : Type} [DecidableEq α] (k : α) : List (α × β) → Option β
   | [] => none
   | (j, v) :: t => if j = k then some v else lookup k t
 
@@ -81,6 +85,15 @@ structure Reg where
   chargedIn : Nat
   deriving DecidableEq, Repr
 
+/-- The record of what the mandate charged into a venue under one name (#674, #673): the
+sum of it, the part charged in the latest period, and that period's marker. -/
+structure Rec where
+  token : Asset
+  sum : Nat
+  part : Nat
+  period : Nat
+  deriving DecidableEq, Repr
+
 structure State where
   installed : Bool
   epoch : Nat
@@ -90,6 +103,7 @@ structure State where
   count : Asset → Count
   totalSpent : Asset → Nat
   regs : List (Digest × Reg)
+  recs : List (Key × Rec)
 
 /-- An x402 registration, a leg of an operation. -/
 structure Registration where
@@ -98,6 +112,17 @@ structure Registration where
   value : Nat
   validBefore : Nat
   deriving DecidableEq, Repr
+
+/-- A funding, a leg of an operation: a call the decoder judges as taking what the
+operation approved, which is charged as the approval and recorded under the name. -/
+structure Funding where
+  name : Nat
+  token : Asset
+  amount : Nat
+  deriving DecidableEq, Repr
+
+/-- The record a funding writes to: the call and the token. -/
+def Funding.key (f : Funding) : Key := (f.name, f.token)
 
 /-- An operation of the agent's, as the accounting sees it. -/
 structure Op where
@@ -110,6 +135,8 @@ structure Op where
   /-- metered amounts: transfers, approvals, orders, a paymaster's bill -/
   legs : List (Asset × Nat)
   regs : List Registration
+  /-- the approvals venues take as fundings, recorded under their names -/
+  funds : List Funding
   /-- every rule outside the accounting passes -/
   allowed : Bool
   deriving Repr
@@ -122,11 +149,16 @@ def regsOf (a : Asset) : List Registration → Nat
   | [] => 0
   | r :: t => (if r.token = a then r.value else 0) + regsOf a t
 
+def fundsOf (a : Asset) : List Funding → Nat
+  | [] => 0
+  | f :: t => (if f.token = a then f.amount else 0) + fundsOf a t
+
 /-- What the operation moves of `a`: `M[a]` of the specification. -/
-def Op.metered (op : Op) (a : Asset) : Nat := legsOf a op.legs + regsOf a op.regs
+def Op.metered (op : Op) (a : Asset) : Nat := legsOf a op.legs + regsOf a op.regs + fundsOf a op.funds
 
 /-- The assets the operation charges. -/
-def Op.touched (op : Op) : List Asset := op.legs.map (·.1) ++ op.regs.map (·.token)
+def Op.touched (op : Op) : List Asset :=
+  op.legs.map (·.1) ++ op.regs.map (·.token) ++ op.funds.map (·.token)
 
 /-- The marker of the window an operation names. -/
 def Config.mark (c : Config) (w : Nat) : Nat := if c.period = 0 then 0 else w + 1
@@ -209,6 +241,46 @@ def RegOk (s : State) (op : Op) (r : Registration) : Prop :=
 instance (s : State) (op : Op) (r : Registration) : Decidable (RegOk s op r) := by
   unfold RegOk; infer_instance
 
+def erase {α β : Type} [DecidableEq α] (k : α) : List (α × β) → List (α × β)
+  | [] => []
+  | (j, v) :: t => if j = k then t else (j, v) :: erase k t
+
+/-- The record after a funding of `f` in the window of marker `m`: a new charge adds to
+the sum, and to the part where the period is the same, else starts it. -/
+def fundRec (m : Nat) (recs : List (Key × Rec)) (f : Funding) : List (Key × Rec) :=
+  match lookup f.key recs with
+  | some r => (f.key, ⟨f.token, r.sum + f.amount, (if r.period = m then r.part + f.amount else f.amount), m⟩) :: erase f.key recs
+  | none => (f.key, ⟨f.token, f.amount, f.amount, m⟩) :: recs
+
+def fundRecs (m : Nat) (recs : List (Key × Rec)) : List Funding → List (Key × Rec)
+  | [] => recs
+  | f :: t => fundRecs m (fundRec m recs f) t
+
+/-- The guard of one funding beyond those of its charge: the record's sum, which the
+contract keeps in 128 bits, within them after it. -/
+def FundFits (recs : List (Key × Rec)) (f : Funding) : Prop :=
+  match lookup f.key recs with
+  | some r => r.sum + f.amount < 2 ^ 128
+  | none => f.amount < 2 ^ 128
+
+instance (recs : List (Key × Rec)) (f : Funding) : Decidable (FundFits recs f) := by
+  unfold FundFits; split <;> infer_instance
+
+/-- The guards of an operation's fundings: each a token with a limit (and, outside the
+model, without a payee list), and each within the width, checked one after the other
+against the records the ones before it leave, as the contract books them: two payments
+under one key in an operation add up in one record. -/
+def FundsOk (c : Config) (m : Nat) : List (Key × Rec) → List Funding → Prop
+  | _, [] => True
+  | recs, f :: t => (c.limit f.token).isSome = true ∧ FundFits recs f ∧ FundsOk c m (fundRec m recs f) t
+
+instance decFundsOk (c : Config) (m : Nat) :
+    (recs : List (Key × Rec)) → (fs : List Funding) → Decidable (FundsOk c m recs fs)
+  | _, [] => isTrue trivial
+  | recs, f :: t =>
+    have : ∀ l, Decidable (FundsOk c m l t) := fun l => decFundsOk c m l t
+    by show Decidable ((c.limit f.token).isSome = true ∧ FundFits recs f ∧ _); exact inferInstance
+
 /-- The guard of a charge (4.1, with D3, D4 and D8). -/
 def ChargeOk (s : State) (now : Nat) (op : Op) : Prop :=
   s.installed = true ∧ s.cfg.validAfter ≤ now ∧ now ≤ s.cfg.validUntil ∧
@@ -219,7 +291,8 @@ def ChargeOk (s : State) (now : Nat) (op : Op) : Prop :=
   (s.cfg.totalN = 0 ∨ s.totalSpentN + op.chargeN s.cfg ≤ s.cfg.totalN) ∧
   (∀ a ∈ op.touched, AssetOk s op a) ∧
   (∀ r ∈ op.regs, RegOk s op r) ∧
-  (op.regs.map (·.digest)).Nodup
+  (op.regs.map (·.digest)).Nodup ∧
+  FundsOk s.cfg (s.cfg.mark op.window) s.recs op.funds
 
 instance (s : State) (now : Nat) (op : Op) : Decidable (ChargeOk s now op) := by
   unfold ChargeOk; infer_instance
@@ -258,11 +331,8 @@ def applyCharge (s : State) (op : Op) : State :=
     totalSpentN := if s.cfg.totalN = 0 then s.totalSpentN else s.totalSpentN + op.chargeN s.cfg
     count := fun a => if a ∈ op.touched then ⟨(s.count a).cur m + op.metered a, m⟩ else s.count a
     totalSpent := fun a => if s.cfg.total a = 0 then s.totalSpent a else s.totalSpent a + op.metered a
-    regs := mkRegs m op.regs ++ s.regs }
-
-def erase {β : Type} (k : Nat) : List (Nat × β) → List (Nat × β)
-  | [] => []
-  | (j, v) :: t => if j = k then t else (j, v) :: erase k t
+    regs := mkRegs m op.regs ++ s.regs
+    recs := fundRecs m s.recs op.funds }
 
 def applyReclaim (s : State) (g : Digest) (r : Reg) : State :=
   let n := r.value * s.cfg.scaleOf r.token
@@ -280,9 +350,54 @@ def applyReclaim (s : State) (g : Digest) (r : Reg) : State :=
       if s.cfg.totalN ≠ 0 then s.totalSpentN - min n s.totalSpentN else s.totalSpentN
     regs := erase g s.regs }
 
+/-- What a return of `x`, the measured growth of the account's balance, gives back of the
+record: at most its sum. -/
+def Rec.back (r : Rec) (x : Nat) : Nat := min x r.sum
+
+/-- What of it the period's count gives back: at most the part charged in the period. -/
+def Rec.backPart (r : Rec) (x : Nat) : Nat := min (r.back x) r.part
+
+/-- The record after a return of `x`: it keeps what has not returned. A record whose sum
+reaches 0 stays, and returns nothing more; it keeps its token for the name. -/
+def Rec.after (r : Rec) (x : Nat) : Rec :=
+  { token := r.token
+    sum := r.sum - r.back x
+    part := r.part - r.backPart x
+    period := r.period }
+
+/-- The guard of a venue's refund (4.12): a mandate stands, and something comes back,
+`min x sum > 0`: a record of nothing and a balance that did not grow are refused
+(`NothingPaid`, `NothingCameBack`). -/
+def RetOk (s : State) (r : Rec) (x : Nat) : Prop := s.installed = true ∧ 0 < r.back x
+
+instance (s : State) (r : Rec) (x : Nat) : Decidable (RetOk s r x) := by unfold RetOk; infer_instance
+
+/-- A venue's refund under the key `k` of the record `r` (4.12; #674, step 4; #673,
+section 3): `x` is the measured growth of the account's balance of the token, an input as
+the token's word `used` is at a reclaim. What returns, `r.back x`, goes to the total in
+full and to the period's count by at most the part charged in it, `r.backPart x`, while
+the token's marker is still that period; the native side as at a reclaim, in wei, each
+clamped as `_refund` clamps. -/
+def applyRet (s : State) (k : Key) (r : Rec) (x : Nat) : State :=
+  let n := r.back x * s.cfg.scaleOf r.token
+  let nc := r.backPart x * s.cfg.scaleOf r.token
+  { s with
+    count := fun a =>
+      if a = r.token ∧ (s.count a).seen = r.period then ⟨(s.count a).spent - r.backPart x, (s.count a).seen⟩
+      else s.count a
+    totalSpent := fun a =>
+      if a = r.token ∧ s.cfg.total a ≠ 0 then s.totalSpent a - min (r.back x) (s.totalSpent a)
+      else s.totalSpent a
+    native :=
+      if s.native.seen = r.period then ⟨s.native.spent - min nc s.native.spent, s.native.seen⟩
+      else s.native
+    totalSpentN :=
+      if s.cfg.totalN ≠ 0 then s.totalSpentN - min n s.totalSpentN else s.totalSpentN
+    recs := (k, r.after x) :: erase k s.recs }
+
 def fresh (s : State) (c : Config) : State :=
   { installed := true, epoch := s.epoch, cfg := c, native := ⟨0, 0⟩, totalSpentN := 0,
-    count := fun _ => ⟨0, 0⟩, totalSpent := fun _ => 0, regs := [] }
+    count := fun _ => ⟨0, 0⟩, totalSpent := fun _ => 0, regs := [], recs := [] }
 
 def applyCarry (s : State) (c : Config) (p : State) : State :=
   { fresh s c with
@@ -304,6 +419,8 @@ inductive Action where
   | charge (now : Nat) (op : Op)
   /-- `x402Reclaim` of the digest at `now`; `used` is the token's word on the nonce -/
   | reclaim (now : Nat) (used : Bool) (g : Digest)
+  /-- the policy's return under the name `k`; `x` is what the account's balance grew by -/
+  | ret (x : Nat) (k : Key)
   | install (c : Config)
   /-- an install that names an ended installation, which answers `p` -/
   | carry (c : Config) (p : State)
@@ -316,6 +433,10 @@ def step (s : State) : Action → Option State
     match lookup g s.regs with
     | none => none
     | some r => if ReclaimOk s now used r then some (applyReclaim s g r) else none
+  | .ret x k =>
+    match lookup k s.recs with
+    | none => none
+    | some r => if RetOk s r x then some (applyRet s k r x) else none
   | .install c => if s.installed = false ∧ c.WF then some (fresh s c) else none
   | .carry c p => if s.installed = false ∧ c.WF ∧ CarryOk c p then some (applyCarry s c p) else none
   | .uninstall => if s.installed = true then some { s with installed := false, epoch := s.epoch + 1 } else none
@@ -333,7 +454,7 @@ def noConfig : Config :=
 /-- An id before its first install. -/
 def init : State :=
   { installed := false, epoch := 0, cfg := noConfig, native := ⟨0, 0⟩, totalSpentN := 0,
-    count := fun _ => ⟨0, 0⟩, totalSpent := fun _ => 0, regs := [] }
+    count := fun _ => ⟨0, 0⟩, totalSpent := fun _ => 0, regs := [], recs := [] }
 
 def Reachable (s : State) : Prop := ∃ h : List Action, s = run init h
 

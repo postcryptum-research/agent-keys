@@ -14,6 +14,8 @@ inductive Accepted (s : State) : Action → State → Prop where
   | reclaim {now : Nat} {used : Bool} {g : Digest} {r : Reg} :
       lookup g s.regs = some r → ReclaimOk s now used r →
       Accepted s (.reclaim now used g) (applyReclaim s g r)
+  | ret {x : Nat} {k : Key} {r : Rec} :
+      lookup k s.recs = some r → RetOk s r x → Accepted s (.ret x k) (applyRet s k r x)
   | install {c : Config} : s.installed = false → c.WF → Accepted s (.install c) (fresh s c)
   | carry {c : Config} {p : State} : s.installed = false → c.WF → CarryOk c p →
       Accepted s (.carry c p) (applyCarry s c p)
@@ -38,6 +40,14 @@ theorem step_eq_some {s : State} {a : Action} {s' : State} : step s a = some s' 
         split at h
         · next hc => cases h; exact .reclaim hr hc
         · cases h
+    | ret x k =>
+      simp only [step] at h
+      split at h
+      · cases h
+      · next r hr =>
+        split at h
+        · next hc => cases h; exact .ret hr hc
+        · cases h
     | install c =>
       simp only [step] at h
       split at h
@@ -57,6 +67,7 @@ theorem step_eq_some {s : State} {a : Action} {s' : State} : step s a = some s' 
     cases h with
     | charge hc => simp [step, hc]
     | reclaim hr hc => simp [step, hr, hc]
+    | ret hr hi => simp [step, hr, hi]
     | install h1 h2 => simp [step, h1, h2]
     | carry h1 h2 h3 => simp [step, h1, h2, h3]
     | uninstall h1 => simp [step, h1]

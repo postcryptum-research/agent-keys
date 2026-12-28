@@ -52,6 +52,8 @@ structure MarksFit (s : State) : Prop where
   native : s.native.seen < 2 ^ 48
   count : ∀ a, (s.count a).seen < 2 ^ 48
   regs : ∀ p ∈ s.regs, p.2.value < 2 ^ 128 ∧ p.2.validBefore < 2 ^ 48 ∧ p.2.chargedIn < 2 ^ 48
+  recs : ∀ q ∈ s.recs, q.2.sum < 2 ^ 128 ∧ q.2.period < 2 ^ 48
+  recTokens : ∀ q ∈ s.recs, q.2.token = q.1.2
 
 /-- A predecessor's answer at a carry is in form: its markers are 48-bit values. -/
 def Action.answersInForm : Action → Prop
@@ -68,6 +70,8 @@ theorem marksFit_init : MarksFit init where
   native := Nat.two_pow_pos 48
   count := fun _ => Nat.two_pow_pos 48
   regs := by intro p hp; cases hp
+  recs := by intro q hq; cases hq
+  recTokens := by intro q hq; cases hq
 
 theorem marksFit_step (s : State) (a : Action) (s' : State) (hf : MarksFit s) (ha : a.answersInForm)
     (h : Accepted s a s') : MarksFit s' := by
@@ -76,8 +80,8 @@ theorem marksFit_step (s : State) (a : Action) (s' : State) (hf : MarksFit s) (h
     rename_i now op
     have hwf := installed_wf hf hc.1
     have hm : s.cfg.mark op.window < 2 ^ 48 := mark_lt hwf.2.1 hc.2.2.1 hc.2.2.2.2.1
-    have hregs := hc.2.2.2.2.2.2.2.2.2.2.1
-    refine ⟨Or.inl hwf, hm, fun a => ?_, ?_⟩
+    obtain ⟨-, -, -, -, -, -, -, -, -, -, hregs, -, hfunds⟩ := hc
+    refine ⟨Or.inl hwf, hm, fun a => ?_, ?_, ?_, ?_⟩
     · rw [charge_count]
       split
       · exact hm
@@ -91,17 +95,46 @@ theorem marksFit_step (s : State) (a : Action) (s' : State) (hf : MarksFit s) (h
         have := hregs r hr
         exact ⟨this.2.2.1, this.2.2.2.2.1, hm⟩
       | inr hold => exact hf.regs p hold
+    · intro q hq
+      have e : (applyCharge s op).recs = fundRecs (s.cfg.mark op.window) s.recs op.funds := rfl
+      rw [e] at hq
+      have hfit : FundsFit (s.cfg.mark op.window) s.recs op.funds := fundsFit_of_ok hfunds hf.recTokens
+      refine ⟨sum_lt_fundRecs hfit (fun p hp => (hf.recs p hp).1) q hq, ?_⟩
+      rcases mem_fundRecs hq with hq | hq
+      · exact (hf.recs q hq).2
+      · rw [hq.1]; exact hm
+    · intro q hq
+      have e : (applyCharge s op).recs = fundRecs (s.cfg.mark op.window) s.recs op.funds := rfl
+      rw [e] at hq
+      exact tokens_fundRecs hf.recTokens q hq
   | reclaim hr hok =>
     rename_i now used g r
-    refine ⟨hf.cfg, ?_, fun a => ?_, fun p hp => hf.regs p (mem_of_mem_erase hp)⟩
+    refine ⟨hf.cfg, ?_, fun a => ?_, fun p hp => hf.regs p (mem_of_mem_erase hp), fun q hq => hf.recs q hq,
+      fun q hq => hf.recTokens q hq⟩
     · rw [reclaim_native_seen]; exact hf.native
     · rw [reclaim_seen]; exact hf.count a
+  | @ret y k r hr hi =>
+    refine ⟨hf.cfg, ?_, fun a => ?_, fun p hp => hf.regs p hp, fun q hq => ?_, fun q hq => ?_⟩
+    · rw [ret_native_seen]; exact hf.native
+    · rw [ret_seen]; exact hf.count a
+    · rw [ret_recs] at hq
+      rcases List.mem_cons.mp hq with hq | hq
+      · subst hq
+        have := hf.recs (k, r) (lookup_mem' hr)
+        exact ⟨Nat.lt_of_le_of_lt (Nat.sub_le _ _) this.1, this.2⟩
+      · exact hf.recs q (mem_of_mem_erase' hq)
+    · rw [ret_recs] at hq
+      rcases List.mem_cons.mp hq with hq | hq
+      · subst hq; exact hf.recTokens (k, r) (lookup_mem' hr)
+      · exact hf.recTokens q (mem_of_mem_erase' hq)
   | install _ hwf =>
-    exact ⟨Or.inl hwf, Nat.two_pow_pos 48, fun _ => Nat.two_pow_pos 48, by intro p hp; cases hp⟩
+    exact ⟨Or.inl hwf, Nat.two_pow_pos 48, fun _ => Nat.two_pow_pos 48, (by intro p hp; cases hp),
+      (by intro q hq; cases hq), (by intro q hq; cases hq)⟩
   | carry h1 hwf h3 =>
     rename_i c p
     have hp : p.native.seen < 2 ^ 48 ∧ ∀ a, (p.count a).seen < 2 ^ 48 := ha
-    refine ⟨Or.inl hwf, ?_, fun a => ?_, by intro q hq; cases hq⟩
+    refine ⟨Or.inl hwf, ?_, fun a => ?_, (by intro q hq; cases hq), (by intro q hq; cases hq),
+      (by intro q hq; cases hq)⟩
     · show (if c.period = p.cfg.period ∧ c.face = p.cfg.face then
           (⟨min p.native.spent c.budgetN, p.native.seen⟩ : Count) else ⟨0, 0⟩).seen < 2 ^ 48
       split
@@ -117,7 +150,7 @@ theorem marksFit_step (s : State) (a : Action) (s' : State) (hf : MarksFit s) (h
       · exact Nat.two_pow_pos 48
   | uninstall hi =>
     have hwf : s.cfg.WF := installed_wf hf hi
-    exact ⟨Or.inl hwf, hf.native, hf.count, hf.regs⟩
+    exact ⟨Or.inl hwf, hf.native, hf.count, hf.regs, hf.recs, hf.recTokens⟩
 
 theorem marksFit_run : ∀ (h : List Action) (s : State), MarksFit s → (∀ a ∈ h, a.answersInForm) →
     MarksFit (run s h)
@@ -130,15 +163,18 @@ theorem marksFit_run : ∀ (h : List Action) (s : State), MarksFit s → (∀ a 
 
 /-- **Widths.** After any history whose predecessors answer in form, every stored value
 is within the width the contract stores it in: counts and totals in 128 bits, markers in
-48, a record's value in 128 and its times in 48. -/
+48, a registration's value in 128 and its times in 48, a venue record's sum and part in
+128 and its period in 48. -/
 theorem stored_values_fit (h : List Action) (hok : ∀ a ∈ h, a.answersInForm) :
     let s := run init h
     (s.native.spent < 2 ^ 128 ∧ s.native.seen < 2 ^ 48 ∧ s.totalSpentN < 2 ^ 128) ∧
     (∀ a, (s.count a).spent < 2 ^ 128 ∧ (s.count a).seen < 2 ^ 48 ∧ s.totalSpent a < 2 ^ 128) ∧
-    ∀ p ∈ s.regs, p.2.value < 2 ^ 128 ∧ p.2.validBefore < 2 ^ 48 ∧ p.2.chargedIn < 2 ^ 48 := by
+    (∀ p ∈ s.regs, p.2.value < 2 ^ 128 ∧ p.2.validBefore < 2 ^ 48 ∧ p.2.chargedIn < 2 ^ 48) ∧
+    ∀ q ∈ s.recs, q.2.sum < 2 ^ 128 ∧ q.2.part < 2 ^ 128 ∧ q.2.period < 2 ^ 48 := by
   intro s
   have hm : MarksFit s := marksFit_run h init marksFit_init hok
   have hb : Bounded s := invariant_run bounded_step bounded_init h
+  have hbk : Backed s := invariant_run backed_step backed_init h
   have hl : s.cfg.budgetN < 2 ^ 128 ∧ s.cfg.totalN < 2 ^ 128 ∧
       ∀ a, s.cfg.budget a < 2 ^ 128 ∧ s.cfg.total a < 2 ^ 128 := by
     cases hm.cfg with
@@ -146,7 +182,8 @@ theorem stored_values_fit (h : List Action) (hok : ∀ a ∈ h, a.answersInForm)
     | inr hno =>
       rw [hno.1]
       exact ⟨Nat.two_pow_pos 128, Nat.two_pow_pos 128, fun _ => ⟨Nat.two_pow_pos 128, Nat.two_pow_pos 128⟩⟩
-  refine ⟨⟨Nat.lt_of_le_of_lt hb.1 hl.1, hm.native, Nat.lt_of_le_of_lt hb.2.1 hl.2.1⟩, fun a => ?_, hm.regs⟩
+  refine ⟨⟨Nat.lt_of_le_of_lt hb.1 hl.1, hm.native, Nat.lt_of_le_of_lt hb.2.1 hl.2.1⟩, fun a => ?_, hm.regs,
+    fun q hq => ⟨(hm.recs q hq).1, Nat.lt_of_le_of_lt (hbk.parts q hq) (hm.recs q hq).1, (hm.recs q hq).2⟩⟩
   exact ⟨Nat.lt_of_le_of_lt (hb.2.2 a).1 (hl.2.2 a).1, hm.count a, Nat.lt_of_le_of_lt (hb.2.2 a).2 (hl.2.2 a).2⟩
 
 /-- **Widths**, a charge: in an accepted operation of an installed mandate, the value, the
@@ -186,6 +223,22 @@ theorem refund_fits {s : State} (hf : MarksFit s) {g : Digest} {r : Reg}
   calc r.value * s.cfg.scaleOf r.token ≤ r.value * 10 ^ 18 := Nat.mul_le_mul_left _ hs
     _ < 2 ^ 128 * 10 ^ 18 := Nat.mul_lt_mul_of_pos_right hv (by decide)
     _ < 2 ^ 256 := by decide
+
+/-- **Widths**, a return: the products a return forms, what it gives back times the face's
+scale, are below 2^256. -/
+theorem ret_fits {s : State} (hf : MarksFit s) {k : Key} {r : Rec} (hr : lookup k s.recs = some r) (y : Nat) :
+    r.back y * s.cfg.scaleOf r.token < 2 ^ 256 ∧ r.backPart y * s.cfg.scaleOf r.token < 2 ^ 256 := by
+  have hv := (hf.recs (k, r) (lookup_mem' hr)).1
+  have hb : r.back y < 2 ^ 128 := Nat.lt_of_le_of_lt (back_le_sum r y) hv
+  have hbp : r.backPart y < 2 ^ 128 := Nat.lt_of_le_of_lt (backPart_le_back r y) hb
+  have hs := scaleOf_le s.cfg r.token
+  constructor
+  · calc r.back y * s.cfg.scaleOf r.token ≤ r.back y * 10 ^ 18 := Nat.mul_le_mul_left _ hs
+      _ < 2 ^ 128 * 10 ^ 18 := Nat.mul_lt_mul_of_pos_right hb (by decide)
+      _ < 2 ^ 256 := by decide
+  · calc r.backPart y * s.cfg.scaleOf r.token ≤ r.backPart y * 10 ^ 18 := Nat.mul_le_mul_left _ hs
+      _ < 2 ^ 128 * 10 ^ 18 := Nat.mul_lt_mul_of_pos_right hbp (by decide)
+      _ < 2 ^ 256 := by decide
 
 /-- **Widths**, the window: the product that places the window of an accepted operation,
 and bounds a registration's `validBefore`, is below 2^256. -/

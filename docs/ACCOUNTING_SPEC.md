@@ -14,9 +14,9 @@ properties of section 5 proven, is in
 histories on the contract. The rules are those the
 docs give for the policy deployed to the test networks on 2026-12-24 `[V
 CONTRACTS.md, "AgentPolicy", Instances]`, and one the source has since: a
-venue's refund (4.12, #674), which the model does not have yet. Sections 2
-to 9 but for 4.12 are that reading and were written without the code; section
-10 holds them against the contract and was written with it open.
+venue's refund (4.12, #674), which the model has as well. Sections 2 to 9
+but for 4.12 are that reading and were written without the code; section 10
+holds them against the contract and was written with it open.
 
 **Scope.** One installation of one permission of one account, and its
 successor at a rotation. Out of scope, named and not specified: the venue
@@ -408,8 +408,10 @@ budget where the native token is an ERC-20 too"]`.
   at most what the account received and at most what is recorded, and each
   period count by at most `q <= v`, only while it is in the period of that
   charge. So the refunds of one `p` never exceed its charges, and P1 and P2
-  stand. Not in the model yet; the contract is held to these rules over
-  histories by `testFuzz_reclaim_anyHistory`.
+  stand. In the model: `ret_exact`, `returns_le_fundings` and
+  `ret_leaves_other_windows` (`ACCOUNTING_MODEL.md`, section 4); the
+  contract is held to these rules over histories by
+  `testFuzz_reclaim_anyHistory`.
 
 ## 6. A machine-readable summary
 
