@@ -266,7 +266,8 @@ tx [`0x785332105fd8085d50e542ff9f677eba964399bbc0d71333ddd71fed03e669bb`](https:
     ([`docs/ERC8004.md`](ERC8004.md)).
   - Work paid through an escrow (ERC-8183, a draft standard): a venue
     decoder, the CLI's `job` commands, with which an agent opens and pays
-    for jobs with the providers and evaluators the owner lists, and the
+    for jobs with the providers and evaluators the owner lists, the refund of
+    a job nobody judged returned to the budget by the policy, and the
     phone's review of such a mandate. It is for test networks only
     ([`docs/JOB_ESCROW.md`](JOB_ESCROW.md)).
   - The mandate's accounting proved in a model in Lean 4 for a history of

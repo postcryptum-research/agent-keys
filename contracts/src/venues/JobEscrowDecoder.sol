@@ -2,6 +2,7 @@
 pragma solidity ^0.8.38;
 
 import {IVenueDecoder} from "./IVenueDecoder.sol";
+import {IVenueRefund} from "./IVenueRefund.sol";
 import {VenueCalls} from "./VenueCalls.sol";
 
 // What the decoder reads and judges of a job escrow (ERC-8183, a draft), as
@@ -75,7 +76,7 @@ interface IJobEscrow {
 /// provider can be paid for nothing much, as a listed payee can. A revoke does
 /// not reach what is already in escrow. The escrow is a proxy, and its admin can change its code:
 /// what is in escrow then is at stake, and the budget has counted it.
-contract JobEscrowDecoder is IVenueDecoder {
+contract JobEscrowDecoder is IVenueDecoder, IVenueRefund {
     /// Semantic version of this contract (house rule 9).
     string public constant VERSION = "0.1.0";
 
@@ -178,9 +179,26 @@ contract JobEscrowDecoder is IVenueDecoder {
 
     /// @inheritdoc IVenueDecoder
     /// @dev A call is made in the operation that registers it or not at all,
-    /// and `AgentPolicy` keeps no record of it to give back. Always false.
+    /// and the escrow's own records are not asked: what comes back is measured
+    /// (`refund`). Always false.
     function untouched(address, bytes calldata) external pure override returns (bool) {
         return false;
+    }
+
+    /// @inheritdoc IVenueRefund
+    /// @dev `order` is a `fund` as `judge` passes it. The escrow pays a job's
+    /// refund to its client whoever calls `claimRefund`.
+    function refund(bytes calldata order)
+        external
+        view
+        override
+        returns (address paidIn, bytes32 name, bytes memory call)
+    {
+        if (order.length < 4) revert NotACall();
+        if (bytes4(order[0:4]) != IJobEscrow.fund.selector) revert FunctionRefused(bytes4(order[0:4]));
+        uint256 jobId = abi.decode(order[4:], (uint256));
+        _exactly(order, abi.encodeCall(IJobEscrow.fund, (jobId, "")));
+        return (token, VenueCalls.digest(0, order), abi.encodeCall(IJobEscrow.claimRefund, (jobId)));
     }
 
     /// @notice Whether `config` is a configuration the owner's tools can be

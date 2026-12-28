@@ -121,10 +121,13 @@ BREAKS = [
     # registration charges, and what its reclaim gives back, when, and once (#568)
     ("face-charge-not-native", "NativeFaceProof.check_register_oneOp", "checkUserOpPolicy",
      "if (face) value += _faceMoved(m);", "if (false) value += _faceMoved(m);"),
-    ("face-refund-not-native", "NativeFaceProof.check_reclaim_exactlyOnce", "_refund",
+    ("face-refund-not-native", "NativeFaceProof.check_reclaim_exactlyOnce", "_giveBack",
      "if (face.token == token) {", "if (false) {", "policy/PolicyRecords.sol"),
-    ("face-refund-short", "NativeFaceProof.check_scale_noDecimals", "_refund",
-     "uint256 native = uint256(value) * 10 ** face.shift;", "uint256 native = uint256(value) * 10 ** face.shift / 2;",
+    ("face-refund-short", "NativeFaceProof.check_scale_noDecimals", "_giveBack",
+     "uint256 native = part * 10 ** face.shift;", "uint256 native = part * 10 ** face.shift / 2;",
+     "policy/PolicyRecords.sol"),
+    ("face-total-refund-short", "NativeFaceProof.check_scale_noDecimals", "_giveBack",
+     "uint256 native = value * 10 ** face.shift;", "uint256 native = value * 10 ** face.shift / 2;",
      "policy/PolicyRecords.sol"),
     ("reclaimed-twice", "NativeFaceProof.check_reclaim_exactlyOnce", "_refund",
      "delete _store().x402[key][msg.sender];", "", "policy/PolicyRecords.sol"),
@@ -134,9 +137,9 @@ BREAKS = [
     ("reclaimed-though-settled", "NativeFaceProof.check_reclaim_settled", "x402Reclaim",
      "if (IERC3009State(token).authorizationState(msg.sender, nonce)) revert X402Settled();", "if (false) revert X402Settled();",
      "policy/PolicyRecords.sol"),
-    ("earlier-period-refunded", "NativeFaceProof.check_reclaim_earlierPeriod", "_refund",
+    ("earlier-period-refunded", "NativeFaceProof.check_reclaim_earlierPeriod", "_giveBack",
      "if (chargedIn == c.periodSeen) {", "if (true) {", "policy/PolicyRecords.sol"),
-    ("native-total-not-refunded", "NativeFaceProof.check_reclaim_carriedTotals", "_refund",
+    ("native-total-not-refunded", "NativeFaceProof.check_reclaim_carriedTotals", "_giveBack",
      "if (c.hasTotal) {", "if (false) {", "policy/PolicyRecords.sol"),
 ]
 

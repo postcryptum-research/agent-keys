@@ -6,6 +6,7 @@ import {
     NativeFacePin,
     PAUSED_BY_GUARDIAN,
     PAUSED_BY_OWNER,
+    Paid,
     Pending,
     PaymasterPin,
     PolicyStorage,
@@ -14,6 +15,7 @@ import {
     VenuePin
 } from "./PolicyStorage.sol";
 import {PolicyRules} from "./PolicyRules.sol";
+import {VenueCalls} from "../venues/VenueCalls.sol";
 
 /// @title PolicyViews - the views of a mandate, as fixed code of AgentPolicy
 /// @notice What anyone may read of a mandate at the policy's address: its
@@ -294,6 +296,23 @@ contract PolicyViews {
             PolicyRules.pending(
                 account, PolicyRules.mandate(id, PolicyStorage.store().configs[id][account].epoch), digest
             );
+    }
+
+    /// @notice What the permission's current installation has charged for one
+    /// thing paid at a venue and not got back (`venueReclaim`, #674).
+    /// @param account The account.
+    /// @param id The permission id.
+    /// @param place The venue's own contract (`IVenueDecoder.venue`).
+    /// @param token The token it was paid in.
+    /// @param name What it was recorded under: the `digest` the decoder's `judge` answered.
+    /// @return The `Paid`; a zero `sum` if nothing is left to come back.
+    function venuePaid(address account, bytes32 id, address place, address token, bytes32 name)
+        external
+        view
+        returns (Paid memory)
+    {
+        bytes32 m = PolicyRules.mandate(id, PolicyStorage.store().configs[id][account].epoch);
+        return PolicyRules.paid(account, m, VenueCalls.bound(place, name), token);
     }
 
     /// @notice The guardian of the permission's current mandate; zero for none.

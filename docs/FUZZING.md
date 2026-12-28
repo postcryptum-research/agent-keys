@@ -1198,7 +1198,8 @@ there.
 | `test_decoder_onlyTheOneEncoding`, `test_decoder_everyByteChanged` | another offset, bytes after the end or in the padding, anything for a hook at `fund`; and every byte of an allowed `createJob` changed to every other value, one at a time: it passes only in the job's end or in the description (its text, or its length up to the whole word), and is judged as what it then says |
 | `test_decoder_noOpcodeValidationMayNotRun`, `test_job_theRegistrationTouchesNoStorageButTheAccounts` | ERC-7562: no clock, block or storage opcode in the decoder's code; judging touches no storage of the decoder, the escrow or the token |
 | `test_decoder_theLongestListsFitTheGasBound`, `..._aListPastTheBoundAllowsNothing`, `..._checkConfig`, `..._whatItIs` | 20,560 gas at the limits, of 150,000; a config past them allows nothing whether or not `checkConfig` was asked; each check of `checkConfig` and of the constructor |
-| `test_job_*` (21) | under the policy: a job opened, funded, done and paid; the three events the CLI reads of it; a rejection and an expiry return tokens and no budget; the provider raising and lowering the budget after the agent read it; the cap and the budget, each met exactly; an allowance left open; what a job is paid from (#674): the approval of the same operation and nothing else, not one the owner left, one to another spender, one taken back or given too late, an increase, or one of another operation in the bundle, and one approval for one job; a token with a payee list; another client's job, the owner's own, and one of an earlier mandate; everything the mandate refuses to open; `reject`, which the escrow would take and the decoder refuses; every other call at the escrow; the escrow as a target; a revoke |
+| `testFuzz_decoder_theRefundOfAJob` | what the decoder answers for a refund: the token, the hash `judge` gave that `fund`, and `claimRefund` of the same job; any other call, encoding or length refused |
+| `test_job_*` (28) | under the policy: a job opened, funded, done and paid; the three events the CLI reads of it; a rejection, and an expiry the policy did not ask for, return tokens and no budget; one it asked for returns both ([below](#contracts-a-venues-refund)); the provider raising and lowering the budget after the agent read it; the cap and the budget, each met exactly; an allowance left open; what a job is paid from (#674): the approval of the same operation and nothing else, not one the owner left, one to another spender, one taken back or given too late, an increase, or one of another operation in the bundle, and one approval for one job; a token with a payee list; another client's job, the owner's own, and one of an earlier mandate; everything the mandate refuses to open; `reject`, which the escrow would take and the decoder refuses; every other call at the escrow; the escrow as a target; a revoke |
 
 ```sh
 cd contracts
@@ -1207,9 +1208,9 @@ FORK_ARC_TESTNET_RPC_URL=<an RPC of Arc testnet> \
     forge test --evm-version osaka --match-contract JobEscrowDeployedTest --match-test test_job
 ```
 
-Run on 2026-12-27: the first command passes 12 tests of the decoder and 23
-under the policy, these 21 and two of the policy's own on a decoder's answers;
-the second passes the 21 on the deployed code. Without the variable the
+Run on 2026-12-27: the first command passes 13 tests of the decoder and 30
+under the policy, these 28 and two of the policy's own on a decoder's answers;
+the second passes the 28 on the deployed code. Without the variable the
 deployed ones are skipped, so CI runs the first command's.
 
 **That it bites.** 31 breaks, one at a time, on 2026-12-27, each a rule of the
@@ -1244,6 +1245,43 @@ not exercised, and nothing was sent to a chain. Whole operations of this venue
 are read by the ERC-7562 gate from the CLI's test
 ([below](#jobs-paid-through-an-escrow-job)). What an evaluator or a provider
 does with a job is theirs.
+
+## Contracts: a venue's refund
+
+`venueReclaim` (#674) makes a call at a contract the policy does not trust and
+raises what an agent may still spend, so it is tested against a venue and a
+decoder that say whatever the test wants (`contracts/test/VenueReclaim.t.sol`),
+and against the job escrow with a Kernel account (`test_job_*Refund*` and
+`test_job_paidAtTheSecondAttempt` in `contracts/test/JobEscrow.t.sol`, also on
+the deployed escrow's code).
+
+| Test | What must hold |
+|---|---|
+| `test_reclaim_whatTheAccountReceived`, `..._nothingCameBack`, `..._theVenueRefuses` | what the account's balance grew by returns, at most what is recorded: more, less, nothing, a balance that fell, tokens sent elsewhere; the venue's own revert passed on |
+| `..._whatWasNotPaid`, `..._ofTheVenueThatWasPaid`, `..._notUnderALaterInstallation` | a payment never made, of another token, at another venue, or of an earlier installation returns nothing |
+| `..._inParts`, `..._paidInTwoPeriods`, `..._inALaterPeriod`, `..._inTheNativeFace` | which of the four counts gets what: the last period's part first, a count only while it is in the period of the charge, the totals all of it |
+| `..._onlyAVenueOfTheMandateAsPinned`, `..._thePartAlone` | a decoder the mandate does not name, one paused, one whose code changed, a caller that is not the account, and `PolicyRecords` called on its own address |
+| `..._oneAtATime`, `..._theCallCarriesNoRight` | a refund asked for inside another's call; what a stranger can have the policy call, at the policy itself and at a token |
+| `..._theRefundIsThePolicysOnlyCall`, and `test_parts_theViewsWriteNothingAndNeitherPartCanGo` with `testFuzz_parts_validationReachesTheRecordsOnly` in `contracts/test/PolicyParts.t.sol` | the policy calls the venue once, with no value, and asks the rest by `STATICCALL`; `PolicyRecords` has one `CALL` in its code, and no validation makes one |
+| `..._aSumThatDoesNotFit` | a record at the top of its 128 bits |
+| `testFuzz_reclaim_anyHistory` | 24 steps of payments and refunds of two jobs over any periods, against the rules of [`ACCOUNTING_SPEC.md`](ACCOUNTING_SPEC.md) (4.12) written out in the test: the count, the total and both records after each step, and the total equal to what went out less what was measured coming back |
+| `test_job_aRefundAndAPaymentInOneBundle` | a refund's budget is not there for a payment judged in the same bundle, and is there for the next |
+
+**That it bites.** 34 breaks on 2026-12-27, one at a time, each fails a test
+[V]: the venue's pin, its code and its pause not asked; the lock not taken or
+not released; a payment without a record, and a refund of nothing, let through;
+more returned than recorded; the record not lowered, or its sum alone; the part
+above its bound, never returned, or all of the refund taken for the part; the
+total given the part; any period's count lowered, the token's and the native;
+the native count given the whole and the native total the part; a later charge
+that overwrites the record, a sum that is cut, a part never or always started
+anew, the period not kept; the venue's answer or the policy's own balance taken
+for the account's; the venue's revert swallowed; a record of any token, any
+installation or any venue; the entry on no allow-list, and one a judge may own;
+the venue called twice, and the token's word asked for by a `CALL`;
+and the decoder's refund of any call and of any encoding. Two passed at first,
+both in the native face for a job paid in two periods; the test has that case
+since.
 
 ## Contracts: recipes against the protocols' own code
 
@@ -1521,7 +1559,10 @@ repository ([`JOB_ESCROW.md`](JOB_ESCROW.md)). It holds:
 - **a job's life**: opened for the longest life allowed and charged nothing,
   paid exactly its price through an allowance that is gone after the
   operation, done, and its provider paid on the evaluator's word; a second one
-  that ends unanswered, whose price comes back while its charge stays;
+  that ends unanswered, whose price comes back through the policy to the
+  account and to the budget, and pays another job;
+- **a refund that returns the tokens alone**, and says why: under a mandate
+  without `venueReclaim`, and of a job the account paid without the mandate;
 - **what the commands refuse before anything is sent**: a party the mandate
   does not list, an evaluator that would judge its own job, a life outside the
   bounds, a price other than the agreed one in either direction, another
@@ -1551,12 +1592,22 @@ have, and the two lists as lists), and the two lists swapped in
 refundable before its end and `job` at a venue of another kind; the test holds
 both since.
 
-Its ten operations, the four openings, the three payments and the refund among
-them, pass the gate of `check-run.mjs` with the P-256 precompile allowed
+The refund's way through the policy came with nine more, on the same day, each
+caught [V]: the function or the contract of the mandate's entry not compared, a
+job the mandate did not pay asked for through the policy, the policy never
+asked, what it gave back not read, no reason printed for a charge that stays,
+the warning at the payment missing or given always, and the entry refused in a
+config. The second passed at first: the test had a mandate without the entry,
+and has one with the same function of another contract since.
+
+Its fourteen operations, the five openings, the four payments and the three
+refunds among them, pass the gate of `check-run.mjs` with the P-256 precompile allowed
 [V `--gate` on the test's traces, 2026-12-27].
 
 **The phone's review of the same venue.** `mobile/owner-core/tests/jobs.rs`
-holds the rows and the refusals, and
+holds the rows and the refusals, what the row on a job's charge says with
+`venueReclaim` in the mandate and without it among them (6 breaks of that and of
+where the entry is taken, on 2026-12-27, each caught), and
 `the_phone_reads_a_job_escrow_config_as_the_decoder_does` (`anvil_cli`) puts
 1,500 configs from a seed to the phone's reader (`job_terms`) and to the
 decoder's `checkConfig` on a local chain, a fifth of them with one byte
@@ -3077,7 +3128,8 @@ Why two proofs: with the guard on the high bits removed, `check_payee_listed` st
 |---|---|
 | `face-charge-not-native`: what the face moved not added to the native value | `check_register_oneOp` |
 | `face-refund-not-native`: the reclaim gives the native counts nothing back | `check_reclaim_exactlyOnce` |
-| `face-refund-short`: the native refund halved | `check_scale_noDecimals` |
+| `face-refund-short`: the native count's refund halved | `check_scale_noDecimals` |
+| `face-total-refund-short`: the native total's refund halved | `check_scale_noDecimals` |
 | `reclaimed-twice`: the registration not deleted at the reclaim | `check_reclaim_exactlyOnce` |
 | `reclaimed-while-live`: the authorization's end not checked | `check_reclaim_live` |
 | `reclaimed-though-settled`: the token not asked | `check_reclaim_settled` |

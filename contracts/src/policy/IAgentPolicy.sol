@@ -2,13 +2,13 @@
 pragma solidity ^0.8.38;
 
 import {IPolicy} from "kernel/src/interfaces/IERC7579Modules.sol";
-import {Pending, PaymasterPin, TokenLimit, VenuePin} from "./PolicyStorage.sol";
+import {Paid, Pending, PaymasterPin, TokenLimit, VenuePin} from "./PolicyStorage.sol";
 
 /// @title IAgentPolicy - everything a caller may ask of AgentPolicy at its address
 /// @notice The policy's whole external interface, at the one address Kernel
 /// knows: the functions `AgentPolicy` runs itself, and those its fallback
 /// runs in a fixed part by DELEGATECALL (`setGuardian` and `pause` in
-/// `PolicyInstall`, `x402Reclaim` in `PolicyRecords`, the views in
+/// `PolicyInstall`, `x402Reclaim` and `venueReclaim` in `PolicyRecords`, the views in
 /// `PolicyViews`). Bind to the policy through
 /// this interface: the `AgentPolicy` artifact holds the first kind only.
 /// The errors and events are the ones the policy and its parts raise and
@@ -33,6 +33,12 @@ interface IAgentPolicy is IPolicy {
     error X402StillLive();
     /// @dev `x402Reclaim`: the token reports the authorization's nonce used.
     error X402Settled();
+    /// @dev `venueReclaim`: no venue of the mandate, its code changed, it is paused, or a refund is being measured.
+    error VenueUnavailable();
+    /// @dev `venueReclaim`: nothing charged for this is left to come back.
+    error NothingPaid();
+    /// @dev `venueReclaim`: the account received nothing in the venue's refund call.
+    error NothingCameBack();
     /// @dev `pause`: the caller is neither the mandate's guardian nor the account.
     error NotTheGuardian();
     /// @dev `pause`: the address is none of the mandate's shape judges or venue decoders.
@@ -70,6 +76,16 @@ interface IAgentPolicy is IPolicy {
     /// @param digest The authorization's digest.
     /// @param value The amount the registration charged.
     event X402Reclaimed(address indexed account, bytes32 indexed id, bytes32 digest, uint256 value);
+    /// @dev A venue gave a payment back, and its charge returned.
+    /// @param account The account.
+    /// @param id The permission id.
+    /// @param decoder The venue's decoder.
+    /// @param name What the payment was recorded under.
+    /// @param token The token.
+    /// @param value What of the charge returned.
+    event VenueReclaimed(
+        address indexed account, bytes32 indexed id, address indexed decoder, bytes32 name, address token, uint256 value
+    );
     /// @dev An order, or a call a decoder judged, was registered and charged, in validation.
     /// @param account The account that sells.
     /// @param decoder The venue's decoder.
@@ -136,6 +152,8 @@ interface IAgentPolicy is IPolicy {
         uint256 validBefore,
         bytes32 nonce
     ) external;
+    /// @dev Asks a venue for a refund, and returns to the budget what the account received.
+    function venueReclaim(bytes32 id, address decoder, bytes calldata order) external;
 
     // --- PolicyInstall's, through the fallback ---
 
@@ -223,6 +241,11 @@ interface IAgentPolicy is IPolicy {
     function payeeAllowed(address account, bytes32 id, address token, address payee) external view returns (bool);
     /// @return A registration under the current installation, by its digest.
     function x402Pending(address account, bytes32 id, bytes32 digest) external view returns (Pending memory);
+    /// @return What the mandate paid at a venue under `name` and has not got back.
+    function venuePaid(address account, bytes32 id, address place, address token, bytes32 name)
+        external
+        view
+        returns (Paid memory);
     /// @return The guardian of the current mandate; zero for none.
     function guardian(address account, bytes32 id) external view returns (address);
     /// @return token The native token's ERC-20 face; zero for none.

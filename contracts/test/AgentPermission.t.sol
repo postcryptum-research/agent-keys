@@ -15,7 +15,7 @@ import {ShapedMandate} from "./ShapedMandate.sol";
 import {PayeesFor} from "./PayeesFor.sol";
 import {PolicyInstall} from "../src/policy/PolicyInstall.sol";
 import {PolicyRecords} from "../src/policy/PolicyRecords.sol";
-import {ORDER_REGISTER, X402_AUTHORIZE, X402_RECLAIM} from "../src/policy/PolicyRules.sol";
+import {ORDER_REGISTER, VENUE_RECLAIM, X402_AUTHORIZE, X402_RECLAIM} from "../src/policy/PolicyRules.sol";
 import {TokenLimit} from "../src/policy/PolicyStorage.sol";
 import {SafeShapes} from "../src/judges/SafeShapes.sol";
 import {SafeNonceAssert} from "../src/SafeNonceAssert.sol";
@@ -1152,12 +1152,13 @@ contract AgentPermissionTest is Test {
         vm.expectRevert(AgentPolicy.InvalidConfig.selector);
         this.installShapedFor(safe, new AgentPolicy.ShapeJudge[](0));
         // A judge that would take over a selector the policy owns: a token's
-        // transfer, no data, the policy's x402 entry. It reads the two the
+        // transfer, no data, the policy's own entry points. It reads the two the
         // mandate lists as well, so that this is the only fault
         bytes4[] memory three = new bytes4[](3);
         (three[0], three[1]) = (Safe.execTransaction.selector, MultiSendCallOnly.multiSend.selector);
-        bytes4[3] memory owned = [bytes4(0xa9059cbb), bytes4(0), bytes4(0x4993d616)];
-        for (uint256 i; i < 3; i++) {
+        bytes4[6] memory owned =
+            [bytes4(0xa9059cbb), bytes4(0), X402_AUTHORIZE, X402_RECLAIM, ORDER_REGISTER, VENUE_RECLAIM];
+        for (uint256 i; i < 6; i++) {
             three[2] = owned[i];
             address greedy = address(new ListJudge(three));
             vm.expectRevert(AgentPolicy.InvalidConfig.selector);
@@ -1675,6 +1676,8 @@ contract AgentPermissionTest is Test {
         assertEq(X402_AUTHORIZE, AgentPolicy.x402Authorize.selector);
         assertEq(X402_RECLAIM, IAgentPolicy.x402Reclaim.selector);
         assertEq(X402_RECLAIM, PolicyRecords.x402Reclaim.selector);
+        assertEq(VENUE_RECLAIM, IAgentPolicy.venueReclaim.selector);
+        assertEq(VENUE_RECLAIM, PolicyRecords.venueReclaim.selector);
         assertEq(ORDER_REGISTER, AgentPolicy.orderRegister.selector);
     }
 

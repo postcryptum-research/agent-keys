@@ -38,6 +38,7 @@ use crate::recovery::NO_RECOVERY_KEY;
 pub const PERMIT2: Address = alloy::primitives::address!("000000000022D473030F116dDEE9F6B43aC78BA3");
 
 pub fn forbidden_target(dep: &Deployments, account: Address, target: Address, selector: [u8; 4]) -> Option<String> {
+    use crate::abi::IAgentPolicyRefunds::venueReclaimCall;
     use crate::abi::IAgentPolicyTrading::orderRegisterCall;
     use crate::abi::IAgentPolicyX402::{x402AuthorizeCall, x402ReclaimCall};
     // a module's install hooks, on any target: a module keys what they do on
@@ -85,8 +86,9 @@ pub fn forbidden_target(dep: &Deployments, account: Address, target: Address, se
     if target == dep.agent_policy {
         let own = selector == x402AuthorizeCall::SELECTOR
             || selector == x402ReclaimCall::SELECTOR
-            || selector == orderRegisterCall::SELECTOR;
-        return (!own).then(|| "the policy itself, outside its x402 and order entry points".to_string());
+            || selector == orderRegisterCall::SELECTOR
+            || selector == venueReclaimCall::SELECTOR;
+        return (!own).then(|| "the policy itself, outside its x402, order and refund entry points".to_string());
     }
     modules.iter().find(|(a, _)| *a == Some(target)).map(|(_, why)| why.to_string())
 }
@@ -5706,6 +5708,8 @@ mod forbidden_target_tests {
 
     #[test]
     fn the_agent_never_targets_its_own_account_or_the_modules() {
+        use crate::abi::IAgentPolicyRefunds::venueReclaimCall;
+        use crate::abi::IAgentPolicyTrading::orderRegisterCall;
         use crate::abi::IAgentPolicyX402::{x402AuthorizeCall, x402ReclaimCall};
         let dep = deployments();
         let account: Address = "0x2000000000000000000000000000000000000001".parse().unwrap();
@@ -5730,10 +5734,11 @@ mod forbidden_target_tests {
         assert!(forbidden_target(&dep, account, dep.kernel, any).is_some());
         assert!(forbidden_target(&dep, account, dep.kernel_factory, any).is_some());
         assert!(forbidden_target(&dep, account, dep.kernel_factory_staker.unwrap(), any).unwrap().contains("staker"));
-        // the policy: only its x402 entry points
+        // the policy: only the four entry points an account calls
         assert!(forbidden_target(&dep, account, dep.agent_policy, any).is_some());
-        assert!(forbidden_target(&dep, account, dep.agent_policy, x402AuthorizeCall::SELECTOR).is_none());
-        assert!(forbidden_target(&dep, account, dep.agent_policy, x402ReclaimCall::SELECTOR).is_none());
+        for own in [x402AuthorizeCall::SELECTOR, x402ReclaimCall::SELECTOR, orderRegisterCall::SELECTOR, venueReclaimCall::SELECTOR] {
+            assert!(forbidden_target(&dep, account, dep.agent_policy, own).is_none(), "{own:02x?}");
+        }
         // an ordinary contract is fine, but not a module's install hooks on it
         assert!(forbidden_target(&dep, account, dep.demo_counter, any).is_none());
         assert!(forbidden_target(&dep, account, dep.demo_counter, MODULE_ON_INSTALL).unwrap().contains("install hook"));

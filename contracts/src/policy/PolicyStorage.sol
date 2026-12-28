@@ -150,6 +150,19 @@ struct Pending {
     address token;
 }
 
+/// What a mandate has charged for one thing paid at a venue that may give the
+/// money back (#674): a job in an escrow. Per (mandate, venue and name, token,
+/// account). Two slots.
+struct Paid {
+    // Charged and not returned. Same range as `TokenCap.budget`
+    uint128 sum;
+    // The part of `sum` charged in the period `chargedIn`; never above `sum`
+    uint128 part;
+    // The period of the last charge, as `PolicyLedger.PERIOD_NOW`: a mandate
+    // with venues has periods
+    uint48 chargedIn;
+}
+
 /// A paymaster a mandate names (#514), per (mandate, paymaster, account): one
 /// slot. An operation naming any other paymaster is refused.
 struct PaymasterPin {
@@ -266,6 +279,9 @@ library PolicyStorage {
     // Map of key => account => a paymaster the mandate names, and what it may
     // bill (#514). key: `keccak256(mandate, paymaster)`
     mapping(bytes32 key => mapping(address account => PaymasterPin)) paymasters;
+    // Map of key => account => what the mandate paid at a venue and may get
+    // back (#674). key: `PolicyRules.paid`
+    mapping(bytes32 key => mapping(address account => Paid)) paid;
     }
 
     /// @dev The layout, at its slot.

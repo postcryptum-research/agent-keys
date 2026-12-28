@@ -60,6 +60,8 @@ abstract contract PolicyLedger {
     /// What the account last approved of a token to a spender in this
     /// operation, until a call takes it (`VenueCalls.AS_APPROVED`).
     bytes32 internal constant APPROVED = keccak256("agent-keys.AgentPolicy.approved");
+    /// Set while a venue's refund is measured (`PolicyRecords.venueReclaim`).
+    bytes32 internal constant RECLAIMING = keccak256("agent-keys.AgentPolicy.reclaiming");
 
     /// @dev Reads one of the operation's notes.
     /// @param what The note's name (`PERIOD_NOW`, ...).

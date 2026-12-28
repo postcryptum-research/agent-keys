@@ -7319,6 +7319,7 @@ mod trading_abi {
 }
 
 const ORDER_REGISTER: &str = "0x27ddae76";
+const VENUE_RECLAIM: &str = "0x9278fcc9";
 
 /// `AgentPolicy`'s constructor arguments on the test chain: the
 /// SafeNonceAssert, then each of its three fixed parts with the code hash of
@@ -16309,6 +16310,8 @@ mod job_abi {
         function initialize(address paymentToken, address treasury, address admin) external;
         function createJob(address provider, address evaluator, uint256 expiredAt, string description, address hook) external returns (uint256 jobId);
         function setBudget(uint256 jobId, uint256 amount, bytes optParams) external;
+        function fund(uint256 jobId, bytes optParams) external;
+        function approve(address spender, uint256 value) external returns (bool);
         function submit(uint256 jobId, bytes32 deliverable, bytes optParams) external;
         function complete(uint256 jobId, bytes32 reason, bytes optParams) external;
         function getJob(uint256 jobId) external view returns (Job memory);
@@ -16320,10 +16323,12 @@ mod job_abi {
 /// installs a mandate that lists one provider and one evaluator, and leaves the
 /// escrow no allowance. The agent opens a job, pays the price the provider set
 /// once it is the one agreed, and the provider is paid on the evaluator's word;
-/// a second job ends without it, and its price comes back while its charge
-/// stays. What `job` refuses it refuses with nothing sent: another client's
-/// job, one with a party the mandate does not list or with a hook, a price
-/// that is not the agreed one, and a mandate that could not pay it.
+/// a second job ends without it, and its price comes back to the account and to
+/// the budget. Where the mandate does not let the agent ask through the policy,
+/// or did not pay the job, the tokens come back alone. What `job` refuses it
+/// refuses with nothing sent: another client's job, one with a party the
+/// mandate does not list or with a hook, a price that is not the agreed one,
+/// and a mandate that could not pay it.
 ///
 /// With `JOB_ESCROW_CODE` naming a file that holds the code of the escrow
 /// deployed on Arc testnet, the same test runs on that code:
@@ -16386,7 +16391,12 @@ fn jobs_paid_through_an_escrow_under_a_mandate() {
             name,
             &Cfg {
                 permission: "0x6a6f6273",
-                allow: vec![(counter.clone(), INCREMENT), (policy.clone(), ORDER_REGISTER), (usd.clone(), "0x095ea7b3")],
+                allow: vec![
+                    (counter.clone(), INCREMENT),
+                    (policy.clone(), ORDER_REGISTER),
+                    (usd.clone(), "0x095ea7b3"),
+                    (policy.clone(), VENUE_RECLAIM),
+                ],
                 account: Some(account.clone()),
                 tokens: json!([{"token": usd, "maxPerOp": "4000000", "budget": "10000000", "payees": "none"}]),
                 ..base_cfg(&owner, &agent, &counter, until)
@@ -16548,7 +16558,9 @@ fn jobs_paid_through_an_escrow_under_a_mandate() {
     assert!(spent(0) && balance(acct) == U256::from(HELD) && allowance().is_zero(), "nothing refused was sent");
 
     // funded: exactly the price, charged as the allowance it was taken from, and none is left
-    let funded = done(&["job", "fund", "1", "--amount", "3000000"]);
+    let (_, stdout, stderr) = run(&cfg, &["job", "fund", "1", "--amount", "3000000"]);
+    assert!(!stderr.contains("bring back the tokens and not the budget"), "{stderr}");
+    let funded: Value = serde_json::from_str(stdout.lines().find(|l| l.starts_with('{')).unwrap_or_else(|| panic!("{stderr}"))).unwrap();
     assert_eq!((funded["paid"].clone(), funded["charged"].clone()), (json!("3000000"), json!("3000000")));
     assert_eq!((balance(escrow_a), balance(acct)), (U256::from(3_000_000u64), U256::from(HELD - 3_000_000)));
     assert!(allowance().is_zero() && spent(3_000_000));
@@ -16571,7 +16583,7 @@ fn jobs_paid_through_an_escrow_under_a_mandate() {
     price(2, 4_000_001);
     refused(&["job", "fund", "2", "--amount", "4000001"], "the job was not funded");
     assert!(spent(3_000_000) && allowance().is_zero());
-    // the cap itself passes; the job ends unanswered, and its price comes back without its charge
+    // the cap itself passes; the job ends unanswered, and its price comes back with its charge
     price(2, 4_000_000);
     done(&["job", "fund", "2", "--amount", "4000000"]);
     assert!(spent(7_000_000));
@@ -16579,9 +16591,9 @@ fn jobs_paid_through_an_escrow_under_a_mandate() {
     let shown = done(&["job", "show", "2"]);
     assert_eq!((shown["state"].clone(), shown["ended"].clone(), shown["refundable"].clone()), (json!("funded"), json!(true), json!(true)));
     let back = done(&["job", "refund", "2"]);
-    assert_eq!(back["returned"], "4000000");
+    assert_eq!((back["returned"].clone(), back["uncharged"].clone(), back["why"].clone()), (json!("4000000"), json!("4000000"), Value::Null));
     assert_eq!((balance(acct), balance(escrow_a)), (U256::from(HELD - 3_000_000), U256::ZERO));
-    assert!(spent(7_000_000), "a refund returns no budget");
+    assert!(spent(3_000_000), "what came back is the budget's again");
     refused(&["job", "refund", "2"], "the job 2 is expired");
 
     // another client's job, for the same provider and evaluator: neither paid nor taken back
@@ -16592,8 +16604,43 @@ fn jobs_paid_through_an_escrow_under_a_mandate() {
     refused(&["job", "refund", "3"], "not of this account");
     assert_eq!(done(&["job", "show", "3"])["ofThisAccount"], json!(false));
 
+    // what came back pays another job. A mandate that does not let the agent ask through the
+    // policy: the escrow is asked by the account, and the tokens return alone
+    assert_eq!(opened("3600", "paid with what came back")["job"], "4");
+    price(4, 4_000_000);
+    // (the function's name on another contract is no entry of the policy's)
+    let no_reclaim = mandate("no-reclaim.json", &|v| {
+        let entries = v["policy"]["allow"].as_array_mut().unwrap();
+        entries.iter_mut().find(|a| a["selector"] == json!(VENUE_RECLAIM)).unwrap()["target"] = json!(counter);
+    });
+    let (ok, _, stderr) = run(&no_reclaim, &["job", "fund", "4", "--amount", "4000000"]);
+    assert!(ok && stderr.contains("so a refund of this job will bring back the tokens and not the budget"), "{stderr}");
+    assert!(spent(7_000_000));
+    chain.advance(3_601);
+    let alone = |config: &str, id: &str, amount: &str, said: &str| {
+        let (ok, stdout, stderr) = run(config, &["job", "refund", id]);
+        assert!(ok && stderr.contains("its charge:     stays") && stderr.contains(said), "{stderr}\n{stdout}");
+        let back: Value = serde_json::from_str(stdout.lines().find(|l| l.starts_with('{')).unwrap()).unwrap();
+        assert_eq!((back["returned"].clone(), back["uncharged"].clone()), (json!(amount), json!("0")));
+    };
+    alone(&no_reclaim, "4", "4000000", "`venueReclaim`, 0x9278fcc9, in `policy.allow`");
+    assert!(balance(acct) == U256::from(HELD - 3_000_000) && spent(7_000_000), "the tokens alone");
+
+    // a job the account paid without this mandate: nothing was charged, so nothing is given back
+    chain.rpc("anvil_impersonateAccount", json!([account]));
+    chain.rpc("anvil_setBalance", json!([account, "0xde0b6b3a7640000"]));
+    let ends = U256::from(chain.now() + 3_600);
+    chain.send_from(&account, Some(&escrow), createJobCall { provider: address(provider), evaluator: address(evaluator), expiredAt: ends, description: "the owner's".into(), hook: Address::ZERO }.abi_encode());
+    price(5, 2_000_000);
+    chain.send_from(&account, Some(&usd), approveCall { spender: escrow_a, value: U256::from(2_000_000) }.abi_encode());
+    chain.send_from(&account, Some(&escrow), fundCall { jobId: U256::from(5), optParams: Bytes::new() }.abi_encode());
+    chain.rpc("anvil_stopImpersonatingAccount", json!([account]));
+    chain.advance(3_601);
+    alone(&cfg, "5", "2000000", "this mandate paid nothing for the job");
+    assert!(balance(acct) == U256::from(HELD - 3_000_000) && spent(7_000_000));
+
     // the budget's last 3, then a price it does not cover
-    for (id, amount, passes) in [(4u64, 3_000_000u64, true), (5, 1, false)] {
+    for (id, amount, passes) in [(6u64, 3_000_000u64, true), (7, 1, false)] {
         assert_eq!(opened("3600", "one more")["job"], json!(id.to_string()));
         price(id, amount);
         let (id, amount) = (id.to_string(), amount.to_string());

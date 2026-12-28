@@ -34,10 +34,11 @@ but the decoders that read a chain's venues
 | `PolicyLedger` | the per-operation sums, notes and charges the policy's validation and `PolicyRecords` share (abstract contract, #251) | the policy and `PolicyRecords` | none: compiled into them |
 | `PolicyInstall` | the install of a mandate, as fixed code of the policy (#251) | the policy, by DELEGATECALL, in the owner's operation | `0x33Ea6608713c08197CD604008eFBF11f6399253E` |
 | `PolicyViews` | the views of a mandate, as fixed code of the policy (#251) | the policy's fallback, by DELEGATECALL, for anyone who reads the policy | `0xE0A2D6Dc64b9DEE5C4FE23e45Ff51ABd56c8c660` |
-| `PolicyRecords` | the registration of x402 authorizations and of a venue's orders, and the reclaim of an authorization, as fixed code of the policy (#251) | the policy, by DELEGATECALL: in validation, and through its fallback for the reclaim | `0x931204F9968676DcBd6F458eBb31b24CCb4bE1F4` |
+| `PolicyRecords` | the registration of x402 authorizations and of a venue's orders, the reclaim of an authorization and a venue's refund, as fixed code of the policy (#251) | the policy, by DELEGATECALL: in validation, and through its fallback for the two reclaims | `0x931204F9968676DcBd6F458eBb31b24CCb4bE1F4` |
 | `IAgentPolicy` | the whole interface at the policy's address: its own functions and those its fallback sends to its parts (interface) | the tests; `PolicyInstall`, asking a predecessor | none: an interface |
 | `WhitelistPaymaster` | a gas sponsor with a budget per account | the EntryPoint; its owner | `0x657792557C1D40f2Da031FD7aB277078D2c0a4cb` |
 | `IVenueDecoder` | what a trading venue is to the policy (interface) | the policy; the owner's tools | none: an interface |
+| `IVenueRefund` | what the decoder of a venue that can give a payment back adds to it (interface, #674) | the policy; the owner's tools | none: an interface |
 | `CowSwapDecoder` | CoW Protocol's orders under that interface | the policy; the owner's tools | `0x42F62bF7134F5eF6d46d4BC07d806E77D1Df641a` |
 | `VenuePairs` | the listed pairs and their lowest prices (library) | the 1inch and swap decoders | none: compiled into them |
 | `OneInchLimitOrderDecoder` | plain 1inch limit orders under that interface | the policy; the owner's tools | `0xAD754dA240f27dCe0cF79F6d323e56d5C29D08E6` |
@@ -332,14 +333,14 @@ source].
   (`_checkPermissionSignature`).
 - The account, in the execution phase: `x402Authorize` and `orderRegister`,
   which only leave a record once validation has registered the call, and
-  `x402Reclaim`, by the agent (with `(agentPolicy, x402Reclaim)` on its
-  allow-list) or the owner [V source; `docs/AGENT_CONFIG.md`]. The
-  registration itself, in validation, and the reclaim run in the fixed
-  `PolicyRecords` (below).
+  `x402Reclaim` and `venueReclaim`, by the agent (with `(agentPolicy,
+  x402Reclaim)` or `(agentPolicy, venueReclaim)` on its allow-list) or the
+  owner [V source; `docs/AGENT_CONFIG.md`]. The registration itself, in
+  validation, and the two reclaims run in the fixed `PolicyRecords` (below).
 - Anyone, for a view: the CLI and the phone's tools in `eth_call`, a
   successor's install asking what an ended installation spent (#287), any
   contract by STATICCALL. The views, `setGuardian` and `pause`, and
-  `x402Reclaim` are not in this contract's code: its fallback runs them in
+  `x402Reclaim` and `venueReclaim` are not in this contract's code: its fallback runs them in
   its fixed parts (below), at this address, with this ABI.
 
 **State per account.** [V source: `PolicyStorage.Layout`]
@@ -368,7 +369,12 @@ source].
   slots); the payee lists `payees[keccak256(m, token, payee)]`; the
   registered x402 authorizations and orders `x402[keccak256(m, digest)]`
   (`Pending`, two slots) and the window each was charged in,
-  `chargedIn[keccak256(m, digest)]`; the window each token's count is in,
+  `chargedIn[keccak256(m, digest)]`; what was paid at a venue from an
+  operation's own approval and has not come back,
+  `paid[keccak256(m, payment, token)]` (`Paid`, two slots: the sum, the part
+  of it charged in the period of the last charge, and that period plus one),
+  where `payment` is the judged call's hash bound to the venue (#674); the
+  window each token's count is in,
   `tokenPeriod[keccak256(m, token)]`; the venues
   `venues[keccak256(m, decoder)]` (`VenuePin`, two slots).
 - `venuePlaces[place][account]`: every venue's own contract, decoder and
@@ -443,9 +449,9 @@ canonical encodings only [V source].
     value and the gas the account pays, the native face's token, a token's
     transfers and allowances, x402 registrations, venue orders, calls a
     decoder prices and an id's charges. Past the total it is refused where
-    a charge past the budget is, with the same result. `x402Reclaim`
-    returns to the total what it returns to the budget, in any period,
-    and never below zero.
+    a charge past the budget is, with the same result. `x402Reclaim` and
+    `venueReclaim` return to the total all that came back, whatever period
+    it was charged in, and never below zero.
   - A token that is the native face and has a total of its own is bound
     twice, by its own total and by the native total, as its budgets bind
     it twice today: what moves it counts against both.
@@ -632,6 +638,11 @@ canonical encodings only [V source].
   `PolicyRecords`', run through the fallback.
 - `orderRegister(decoder, config, order)`: the same for an order, and for a
   call a decoder judged: validation books it and emits `OrderRegistered`.
+- `venueReclaim(id, decoder, order)`: asks a venue for a refund and gives
+  back the charge of what the account received (#674, "A venue's refund"
+  below). Reverts `VenueUnavailable`, `NothingPaid`, `NothingCameBack`, or as
+  the decoder or the venue does. Emits `VenueReclaimed`. Its code is
+  `PolicyRecords`', run through the fallback.
 - Views: `configs(account, id)` (the first six fields of `Config`),
   `period(account, id)`, `isAllowed(account, id, target, selector)`,
   `tokenLimit(account, id, token)`, `idAsset(token, tokenId)` (the key an
@@ -640,7 +651,9 @@ canonical encodings only [V source].
   payee)`, `x402Pending(account, id, digest)` (four words since #259:
   `value`, `validBefore`, `venueTag`, `token`; a reader of the first word
   only, as the CLI is, is unaffected), `venue(account, id,
-  decoder)`, `venuePlace(account, place)`, `usedIds(account)`,
+  decoder)`, `venuePaid(account, id, place, token, name)` (what the mandate
+  paid at the venue `place` under that name and has not got back, as `Paid`),
+  `venuePlace(account, place)`, `usedIds(account)`,
   `isModuleType(t)` (true only for `MODULE_TYPE_POLICY`) and
   `isInitialized(account)`; the constants `SAFE_EXEC_TRANSACTION`,
   `MULTI_SEND`, `NONCE_CHECK` and `TRANSFER_WITH_AUTHORIZATION_TYPEHASH`,
@@ -651,18 +664,18 @@ canonical encodings only [V source].
 division). `AgentPolicy` holds the code validation runs but the
 registrations; its other functions are in three fixed parts, each deployed
 on its own: `setGuardian` and `pause` in `PolicyInstall`, which also holds
-the install `onInstall` runs; the twenty-two views in `PolicyViews`
+the install `onInstall` runs; the twenty-three views in `PolicyViews`
 (`usedIds`, `configs`, `period`, `maxFeePerGas`, `paymaster`,
 `spentBefore`, `tokenSpentBefore`, `totalSpentBefore`,
 `tokenTotalSpentBefore`, `total`, `tokenTotal`, `idTotal`, `venuePlace`,
-`venue`, `isAllowed`, `tokenLimit`, `payeeAllowed`, `x402Pending`,
-`guardian`, `nativeFace`, `paused`, `pauseFlags`); and `x402Reclaim` in
-`PolicyRecords`, which also holds the two registrations validation runs
+`venue`, `venuePaid`, `isAllowed`, `tokenLimit`, `payeeAllowed`,
+`x402Pending`, `guardian`, `nativeFace`, `paused`, `pauseFlags`); and
+`x402Reclaim` and `venueReclaim` in `PolicyRecords`, which also holds the two registrations validation runs
 [V source].
 
 - *The table.* The fallback compares the call's selector with the parts'
   own selectors, written in its code: the two above go to `INSTALL`,
-  `x402Reclaim` to `RECORDS`, the twenty-two to `VIEWS`, by DELEGATECALL on
+  the two reclaims to `RECORDS`, the twenty-three to `VIEWS`, by DELEGATECALL on
   this contract's storage with the caller still the caller, and the part's
   answer or revert is the call's. Any other selector reverts with nothing,
   as a call this contract did not know did before the division; so do
@@ -702,8 +715,10 @@ the install `onInstall` runs; the twenty-two views in `PolicyViews`
   addresses. A part's code cannot change after: none has a SELFDESTRUCT, so
   a part's code hash stays as a bundler simulated it (ERC-7562, COD-010),
   `PolicyViews` has no instruction that writes, logs or calls, and
-  `PolicyRecords` calls code by STATICCALL alone
-  (`test_parts_theViewsWriteNothingAndNeitherPartCanGo`).
+  `PolicyRecords` calls code by STATICCALL but for one CALL, a venue's
+  refund, which no validation reaches
+  (`test_parts_theViewsWriteNothingAndNeitherPartCanGo`,
+  `test_reclaim_theRefundIsThePolicysOnlyCall`).
 - *One interface.* `IAgentPolicy` declares every function, event and error
   at the policy's address. The `AgentPolicy` artifact holds this
   contract's own functions only; a tool binding to the policy takes its
@@ -981,7 +996,7 @@ which refuses the operation all the same [I].
   order that can no longer be filled is not registered; its digest is
   then vouched for up to and at `validTo`. An order's charge is never
   given back, since whether a venue filled it cannot be read from the
-  venue for good (`test_order_decoderCodeIsPinned`,
+  venue for good; a payment made there as a call can come back, below (`test_order_decoderCodeIsPinned`,
   `test_order_decoderAnswersAreHeldToTheirForm`,
   `test_order_onlyALimitedTokenWithoutAPayeeList`,
   `test_order_notRegisteredEarlierThanItsLifetime`).
@@ -1023,6 +1038,7 @@ which refuses the operation all the same [I].
     Safe's transaction is the Safe's, and `increaseAllowance` adds to what
     validation may not read: neither pays for a call, and an increase takes
     the note of an earlier `approve` away
+    What it paid is recorded, for a refund (below)
     (`test_asApproved_theApprovalIsTheCharge`,
     `test_asApproved_onlyWithTheDecodersMark`,
     `test_asApproved_aSafesApprovalIsNotTheAccounts`,
@@ -1036,6 +1052,46 @@ which refuses the operation all the same [I].
   at second zero is taken for a call that no leg can be, and is refused
   (`test_call_anOrderEndingAtZeroIsNotACall`). The rule is held by
   `contracts/test/VenueCallPairing.t.sol`.
+- *A venue's refund* (#674). What an operation paid at a venue from its own
+  approval is recorded under the mandate, by the venue, the call and the
+  token: the sum, and the part of it charged in the last period. When the
+  venue gives it back, `venueReclaim(id, decoder, order)` returns the charge:
+  - the policy asks the decoder ([`IVenueRefund`](#ivenuerefund)) which call
+    returns the payment, makes that call at the venue itself, between two
+    readings of the account's balance, and takes what the balance grew by, at
+    most what is recorded. The venue's word is taken for nothing, so an
+    escrow whose rules are replaced can keep the tokens and cannot raise the
+    budget (`test_reclaim_whatTheAccountReceived`,
+    `test_reclaim_nothingCameBack`);
+  - of what came back, the last period's part goes first. It returns to the
+    token's count, and at the native face to the native count, only while that
+    count is still in the period of the charge. The totals get all of it
+    (`test_reclaim_paidInTwoPeriods`, `test_reclaim_inALaterPeriod`,
+    `test_reclaim_inTheNativeFace`);
+  - only of a venue of the current installation, with the code the owner
+    pinned and not paused; what an earlier installation paid returns to none
+    (`test_reclaim_onlyAVenueOfTheMandateAsPinned`,
+    `test_reclaim_notUnderALaterInstallation`);
+  - one at a time: a refund asked for inside another's call is refused, since
+    both would count the inner one's tokens (`test_reclaim_oneAtATime`);
+  - what came back in any other call was measured by nobody, and its charge
+    stays: a refund somebody else asked for first, or one the venue sent of
+    itself (`test_job_aRefundThePolicyDidNotAskForStaysCharged`);
+  - a budget given back is there for later operations. A payment of the same
+    bundle was already judged without it, since every validation of a bundle
+    runs before its executions (`test_job_aRefundAndAPaymentInOneBundle`);
+  - a payment whose operation was accepted and then failed in execution stays
+    charged and recorded. If the payment is made in a later operation, both
+    are recorded under the one name, and the refund is still at most what came
+    back (`test_job_paidAtTheSecondAttempt`).
+
+  The call is the policy's own, and whoever calls `venueReclaim` under a
+  mandate of theirs chooses the decoder that names it. So anyone can have the
+  policy call any function of any contract, with no value. It holds no
+  mandate, no allowance and no token, and no contract here gives its address
+  a right (`test_reclaim_theCallCarriesNoRight`). Two things follow for an
+  owner: a token sent to the policy by mistake is anyone's, and the policy
+  named as a mandate's guardian would let anyone pause that mandate.
 - *Budget per period.* With `period` set, every budget, native and per
   token, counts in windows of `period` seconds from the Unix epoch.
   Validation reads no clock, so the operation names its window in six
@@ -1072,7 +1128,8 @@ which refuses the operation all the same [I].
   account's keys), a module's `onInstall` and `onUninstall` on any target
   (a module keys them on the calling account: through them the account's
   own modules would take a new key or lose theirs), this
-  policy except `x402Authorize`, `x402Reclaim` and `orderRegister`,
+  policy except `x402Authorize`, `x402Reclaim`, `orderRegister` and
+  `venueReclaim`,
   Permit2 at `0x000000000022D473030F116dDEE9F6B43aC78BA3`, and the venue
   places. The hooks are refused on the venue path as well, where a
   decoder's call is judged by its selector, and a venue whose place or
@@ -1414,7 +1471,7 @@ section on `SafeShapes` and in
 
 ## PolicyViews
 
-`contracts/src/policy/PolicyViews.sol`. The twenty-two views of a mandate,
+`contracts/src/policy/PolicyViews.sol`. The twenty-three views of a mandate,
 moved out of `AgentPolicy` (#251, the second step of the division) with
 their signatures, answers and errors as they were: what anyone may read of
 a mandate at the policy's address, and what an ended installation spent,
@@ -1457,9 +1514,11 @@ of the division) with its code as it was: an x402 authorization
 (`registerX402`) and a venue's order or call (`registerOrder`), each judged
 like a transfer of its token, held to the token's cap per operation, its
 budget in the operation's period and its total, its payee list, and
-recorded for `checkSignaturePolicy`; and `x402Reclaim`, which gives back the
+recorded for `checkSignaturePolicy`; `x402Reclaim`, which gives back the
 charge of an authorization that expired unused (`AgentPolicy`, "x402" and
-"Orders through a venue's decoder", and [`ERC1271.md`](ERC1271.md)). It
+"Orders through a venue's decoder", and [`ERC1271.md`](ERC1271.md)); and,
+since #674, `venueReclaim`, which gives back the charge of what a venue
+returned (`AgentPolicy`, "A venue's refund"). It
 reads the mandate's keys through `PolicyRules` and keeps the operation's
 sums and notes through `PolicyLedger`, an abstract contract of internal
 functions that `AgentPolicy` inherits too: the cap per operation
@@ -1473,8 +1532,8 @@ storage and transient storage with the account as the caller:
 `registerX402` and `registerOrder` from `checkUserOpPolicy`, for a leg of
 the account's own that calls the policy's `x402Authorize` or
 `orderRegister` with no value (`_register`), in the ERC-4337 validation
-phase; `x402Reclaim` from the fallback, when the account calls it on the
-policy, in the execution phase. So a registration is charged against the
+phase; `x402Reclaim` and `venueReclaim` from the fallback, when the account
+calls them on the policy, in the execution phase. So a registration is charged against the
 same cap per operation, budget and total as the operation's transfers,
 ids and paymaster bill, in the period the operation names, and its notes
 cut the operation's window, as when the code was the policy's own
@@ -1486,9 +1545,10 @@ the account's slots of the policy and transient storage, reads no clock
 and calls a venue's decoder by STATICCALL alone (ERC-7562;
 `testFuzz_parts_validationReachesTheRecordsOnly`, traces 16 and 17 of
 [`scripts/erc7562`](../scripts/erc7562/README.md)); `x402Reclaim`, which
-reads the clock and asks the token, is reached in execution only. Called on
+reads the clock and asks the token, and `venueReclaim`, which calls the
+venue, are reached in execution only. Called on
 its own address, or run by any other contract's DELEGATECALL, any of the
-three reads and writes that contract's storage, which holds no mandate the
+four reads and writes that contract's storage, which holds no mandate the
 policy reads, and changes nothing of any account at the policy
 (`test_parts_theRecordsAloneChangeNothingOfAnAccount`,
 `test_parts_aReclaimRunsInTheRecordsThroughTheFallback`). Its two
@@ -1638,6 +1698,22 @@ VenueCalls.AS_APPROVED_MARK` (#674) [V
 `contracts/src/AgentPolicy.sol` `_judgeVenueCall`]. The
 interface's own text describes orders: the file is not changed, so that the
 source of the deployed `CowSwapDecoder` stays as it is.
+
+## IVenueRefund
+
+`contracts/src/venues/IVenueRefund.sol`. One function that the decoder of a
+venue adds to `IVenueDecoder` where the venue can give a payment back and
+anyone may ask it to (#674) [V source]:
+
+- `refund(order)` (outside validation): for the call `judge` was given,
+  the token it was paid in, the name it was recorded under (the `digest`
+  `judge` answered) and the calldata that asks the venue for the refund, with
+  no native value. Reverts for an order nothing can come back from.
+
+`AgentPolicy.venueReclaim` asks it, makes that call itself and measures what
+the account received ("A venue's refund" above). Only `JobEscrowDecoder`
+implements it. A venue whose payment comes back only when the payer itself
+asks cannot: the call is the policy's.
 
 ## CowSwapDecoder
 
@@ -2275,7 +2351,8 @@ gives a decoder [V `test_theJudgmentAtTheLimits_isInsideTheGasBound`].
 
 ## JobEscrowDecoder
 
-`contracts/src/venues/JobEscrowDecoder.sol`. `IVenueDecoder` for work paid
+`contracts/src/venues/JobEscrowDecoder.sol`. `IVenueDecoder` and
+`IVenueRefund` for work paid
 through a job escrow of [ERC-8183](https://eips.ethereum.org/EIPS/eip-8183)
 (a draft standard) [V source]. A client opens a job for a provider and names an
 evaluator; the client's money waits in the escrow; the evaluator's word
@@ -2310,7 +2387,7 @@ those bytes at the escrow as the next leg [V source; one test for each rule in
 | | no hook: a hook is code the mandate did not pin | `HookNamed` |
 | | the job ends at most `maxLife` after the operation: the answer's `notBefore` is `expiredAt` less `maxLife`, since validation may not read the clock | the EntryPoint, or `NeverEnds` for an end that is no time |
 | `fund(jobId, optParams)` | `optParams` is empty; the call names the escrow's token, which the mandate must limit and may not pay to a list; the operation approved some of it to the escrow before, for this call alone | `NotTheCall`; the policy |
-| `claimRefund(jobId)` | none: it can only return a budget to the job's client | |
+| `claimRefund(jobId)` | none: it can only return a budget to the job's client. Asked for this way, by the account itself, it returns the tokens alone | |
 | every other function | refused, `reject` and `setProvider` among them, which the escrow would take from a client | `FunctionRefused` |
 
 **What a job costs, and where it is charged.** The deployed `fund` names no
@@ -2370,15 +2447,26 @@ return the whole budget to the client.
   jobs of the wider ones to think of
   (`test_job_theOwnersOwnJobIsFundedWhoeverItNames`,
   `test_job_aJobOfAnEarlierMandateIsFundedUntilItEnds`).
-- **A refund returns the tokens and not the budget.** The charge is an
-  allowance's, and that is never given back
-  (`test_job_aRefundIsTokensAndNotBudget`).
+- **A refund returns to the budget only when the policy asks for it.** The
+  agent calls `venueReclaim` with the `fund` it paid by; the policy calls the
+  escrow's `claimRefund` and gives back the charge of what the account
+  received, never more than the mandate paid for that job
+  (`test_job_anExpiredJobsRefundReturnsToTheBudget`,
+  `test_job_aRefundOfLessThanWasApproved`). It can be spent again, on another
+  job too. A refund the account asked for itself, one somebody else asked for
+  first and one that came with an evaluator's rejection return the tokens, and
+  their charge stays until the period turns
+  (`test_job_aRefundIsTokensAndNotBudget`,
+  `test_job_aRefundThePolicyDidNotAskForStaysCharged`).
 - **The escrow can change.** It is an upgradeable proxy, and its admin can
   replace every rule above. What is in escrow at that moment is at stake, and
   the budget has counted it.
 
-**Other functions.** `untouched` is always false: a call is made in its
-operation or not at all. `checkConfig(config)` returns true or reverts: one to
+**Other functions.** `refund(order)` takes a `fund` as `judge` passes it, byte
+for byte, and answers with the token, the hash `judge` named that call by, and
+`claimRefund` of the same job; anything else reverts
+(`testFuzz_decoder_theRefundOfAJob`). `untouched` is always false: a call is
+made in its operation or not at all. `checkConfig(config)` returns true or reverts: one to
 sixteen addresses on each list, none zero and none twice in its list, a
 `maxLife` above the five minutes in which the escrow opens no job
 (`InvalidConfig`), and an escrow still paid in the decoder's token

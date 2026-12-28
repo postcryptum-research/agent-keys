@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.38;
 
-import {Pending, PolicyStorage, TokenLimit, TokenWindow, VenuePin} from "./PolicyStorage.sol";
+import {Paid, Pending, PolicyStorage, TokenLimit, TokenWindow, VenuePin} from "./PolicyStorage.sol";
 
 // What the policy's validation and its install both apply (issue #251):
 // selectors, Permit2's address, and the rules below, compiled into both.
@@ -34,10 +34,12 @@ bytes4 constant ERC20_INCREASE_ALLOWANCE = 0x39509351; // increaseAllowance(addr
 // policy is deployed to a chain it has not been on.
 address constant PERMIT2 = 0x000000000022D473030F116dDEE9F6B43aC78BA3;
 // `x402Authorize(address,address,address,uint256,uint256,uint256,bytes32)`
-// of `AgentPolicy`, one of its three entry points the account may call
+// of `AgentPolicy`, one of its four entry points the account may call
 bytes4 constant X402_AUTHORIZE = 0x4993d616;
 // `x402Reclaim(bytes32,address,address,uint256,uint256,uint256,bytes32)` of `AgentPolicy`
 bytes4 constant X402_RECLAIM = 0xf3ea183e;
+// `venueReclaim(bytes32,address,bytes)` of `AgentPolicy`
+bytes4 constant VENUE_RECLAIM = 0x9278fcc9;
 // `orderRegister(address,bytes,bytes)` of `AgentPolicy`
 bytes4 constant ORDER_REGISTER = 0x27ddae76;
 // EIP-3009 `TransferWithAuthorization(address from,address to,uint256 value,
@@ -120,6 +122,17 @@ library PolicyRules {
         return PolicyStorage.store().x402[keccak256(abi.encode(m, digest))][account];
     }
 
+    /// @dev What a mandate has charged for one thing paid at a venue.
+    /// @param account The account.
+    /// @param m The mandate key.
+    /// @param what The thing's name bound to the venue (`VenueCalls.bound`).
+    /// @param token_ The token it was paid in: part of the key, so that one
+    /// record never adds up two tokens.
+    /// @return The record.
+    function paid(address account, bytes32 m, bytes32 what, address token_) internal view returns (Paid storage) {
+        return PolicyStorage.store().paid[keccak256(abi.encode(m, what, token_))][account];
+    }
+
     /// @dev A venue decoder of a mandate as an order's record names it: the
     /// low 80 bits of its pause key with the lowest bit set, so never 0: 79
     /// bits of entropy (#251). Two tags that met would
@@ -176,8 +189,8 @@ library PolicyRules {
     /// @dev Targets no agent may ever have, whatever the allow-list says: the
     /// account itself (Kernel's own `grantAccess`, `installValidations`,
     /// `changeRootValidator`, `execute`: the mandate would widen or replace
-    /// itself) and this policy, except the three entry points the account
-    /// calls on purpose: `x402Authorize`, `x402Reclaim` and `orderRegister`.
+    /// itself) and this policy, except the four entry points the account calls
+    /// on purpose: `x402Authorize`, `x402Reclaim`, `orderRegister` and `venueReclaim`.
     /// `msg.sender` is the account in both callers.
     /// And Permit2: it holds one allowance per token and its own `approve`
     /// names who may pull it, a call this policy does not read, so through
@@ -195,7 +208,10 @@ library PolicyRules {
         // would take a new key or lose theirs, whichever module the target is
         if (selector == MODULE_ON_INSTALL || selector == MODULE_ON_UNINSTALL) return false;
         if (PolicyStorage.store().venuePlaces[target][msg.sender]) return false;
-        if (target == address(this)) return selector == X402_AUTHORIZE || selector == X402_RECLAIM || selector == ORDER_REGISTER;
+        if (target == address(this)) {
+            return selector == X402_AUTHORIZE || selector == X402_RECLAIM || selector == ORDER_REGISTER
+                || selector == VENUE_RECLAIM;
+        }
         return true;
     }
 }

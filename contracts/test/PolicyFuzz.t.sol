@@ -947,11 +947,11 @@ contract PolicyFuzzDifferential is PolicyFuzzBase {
 /// The differential above with every view compared (#251): the policy of
 /// the source and an earlier build of it get the same twelve-word mandate
 /// and the same operations; every test of the differential runs on the
-/// pair, and after each operation every view of the twenty-two, the carry
+/// pair, and after each operation every view both builds have, the carry
 /// views and their refusals among them, answers both alike, word for word,
 /// asked by STATICCALL. The earlier build is each subclass's.
 abstract contract PolicyFuzzEveryView is PolicyFuzzDifferential {
-    /// Every view of the twenty-two, as each policy is asked it: the same
+    /// Every view but `venuePaid`, which the earlier build has not (#674), as each policy is asked it: the same
     /// arguments but for the policy's own address where the mandate names it.
     function _asks(IAgentPolicy policy) internal view returns (bytes[] memory asks) {
         address a = address(account);

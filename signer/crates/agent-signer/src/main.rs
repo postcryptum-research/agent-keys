@@ -636,8 +636,10 @@ enum JobCmd {
         nonce: Option<String>,
     },
     /// Take back what this account paid in for a job that has ended without
-    /// its evaluator's word. The tokens return; the budget they were charged
-    /// to does not.
+    /// its evaluator's word. The policy asks the escrow and gives back the
+    /// charge of what came: to the token's total always, to its budget where
+    /// the job was paid in the current period. Without `venueReclaim` in the
+    /// mandate, or for a job it did not pay, the tokens return alone.
     Refund {
         #[command(flatten)]
         agent: AgentArgs,
@@ -3177,12 +3179,16 @@ async fn run() -> Result<()> {
                     let (job, amount) = (number(job)?, amount.parse::<U256>().context("--amount")?);
                     let done = session(&agent).await?.job_fund(venue, job, amount, sponsored, pinned(nonce)?).await?;
                     eprintln!("funded:         job {job}: {} in escrow until its evaluator decides or it ends", done["paid"].as_str().unwrap_or_default());
-                    eprintln!("charged to the token's budget: {amount}; a refund brings back the tokens, not the budget");
+                    eprintln!("charged to the token's budget: {amount}");
                     done
                 }
                 JobCmd::Refund { agent, venue, job, sponsored } => {
                     let done = session(&agent).await?.job_refund(venue, number(job)?, sponsored).await?;
-                    eprintln!("taken back:     {}; the budget it was charged to does not return", done["returned"].as_str().unwrap_or_default());
+                    eprintln!("taken back:     {}", done["returned"].as_str().unwrap_or_default());
+                    match done["why"].as_str() {
+                        None => eprintln!("its charge:     {} given back: to the token's total, and to its budget where the job was paid in this period", done["uncharged"].as_str().unwrap_or_default()),
+                        Some(why) => eprintln!("its charge:     stays: {why}"),
+                    }
                     done
                 }
                 JobCmd::Show { agent, venue, job } => session(&agent).await?.job_show(venue, number(job)?).await?,
