@@ -117,6 +117,7 @@ jobs:
           fetch-depth: 0
       - run: scripts/release-tag-test.sh
       - run: scripts/release-entry-test.sh
+      - run: scripts/deployed-code-test.py   # the forms of `new X(` and `type(X).creationCode` the guard reads
       - run: scripts/pinned-actions-test.sh   # and the workflows as they are: no action by a tag, in any of them
       - run: scripts/pointer-licence-test.sh  # and the pointer packages as they are: the license of the tool they name
       - run: scripts/release-tag.sh        # "tag=<tag> commit=<commit>" if merging this tree would place one

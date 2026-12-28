@@ -140,9 +140,9 @@ fn a_mandate_for_jobs_is_shown_with_everyone_it_pays_or_trusts() {
     let line = |l: String| assert!(t.lines().any(|x| x.trim() == l), "{l}\n{t}");
     line(format!("Jobs at: job escrow (decoder {} verified in this build)", DECODER.to_checksum(None)));
     for who in [WRITER, PAINTER] {
-        line(format!("! May hire: {}: jobs can pay it up to the whole budget, 50 USDC", who.to_checksum(None)));
+        line(format!("! May hire: {}: a job the agent opens under this mandate can name it, and pay it up to the whole budget, 50 USDC", who.to_checksum(None)));
     }
-    line(format!("! Judges the work: {}: on its word a job is paid, or the money comes back", JUDGE.to_checksum(None)));
+    line(format!("! Judges the work: {}: a job opened under this mandate is paid on its word, or the money comes back", JUDGE.to_checksum(None)));
     line("A job ends: at most 7 days after it is opened; the money of a job nobody judged comes back after its end, when anyone asks the escrow for it".into());
     line(format!(
         "A job is charged: its price in {} — USDC (verified in this build), when the agent pays it into the escrow; the charge is not given back, also when the money comes back, it returns when budgets renew",

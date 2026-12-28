@@ -79,8 +79,8 @@ shows it. For the mandate above, the rows of this venue are:
 
 | Row | What it says |
 |---|---|
-| **May hire** (bold, one for each provider) | the address, and that jobs can pay it up to the token's whole budget |
-| **Judges the work** (bold, one for each evaluator) | the address, and that on its word a job is paid or the money comes back |
+| **May hire** (bold, one for each provider) | the address; a job the agent opens under this mandate can name it, and pay it up to the token's whole budget |
+| **Judges the work** (bold, one for each evaluator) | the address; a job opened under this mandate is paid on its word, or the money comes back |
 | What is asked | the agent writes what a job asks for, and nothing reads it |
 | A job ends | at most 7 days after it is opened |
 | A job is charged | its price, when it is paid into the escrow; what comes back when the agent asks for it can be spent again, and any other charge returns when budgets renew. Without `venueReclaim` in the mandate: not given back, also when the money comes back |

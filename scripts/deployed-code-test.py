@@ -1,0 +1,65 @@
+#!/usr/bin/env python3
+"""The cases of deployed-code.py's two readings of a source: where a test makes one of our
+contracts other than through Deployed.sol, and which contracts a deploy script carries.
+
+    scripts/deployed-code-test.py
+"""
+import importlib.util
+import pathlib
+import re
+import sys
+
+HERE = pathlib.Path(__file__).resolve().parent
+spec = importlib.util.spec_from_file_location("deployed_code", HERE / "deployed-code.py")
+dc = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(dc)
+
+OURS = {"AgentPolicy", "PolicyInstall"}
+failed = []
+
+
+def case(name, want, source, file="Some.t.sol"):
+    texts = dc.made_otherwise(file, source, OURS)
+    got = sorted(c for c in OURS if any(c in t for t in texts))
+    if got == sorted(want):
+        print(f"  PASS {name}")
+    else:
+        failed.append(name)
+        print(f"  FAIL {name}: found {got}, wanted {sorted(want)}")
+
+
+# made otherwise: the forms a test could write
+case("new, one space", ["AgentPolicy"], "AgentPolicy p = new AgentPolicy(a, b);")
+case("new, two spaces", ["AgentPolicy"], "AgentPolicy p = new  AgentPolicy(a, b);")
+case("new, a tab", ["AgentPolicy"], "AgentPolicy p = new\tAgentPolicy(a, b);")
+case("new, wrapped onto the next line", ["AgentPolicy"], "AgentPolicy p = new\n            AgentPolicy(a, b);")
+case("new with a salt", ["PolicyInstall"], "x = new PolicyInstall{salt: s}();")
+case("new with a salt, spaced", ["PolicyInstall"], "x = new  PolicyInstall {salt: s} ();")
+case("type creationCode", ["AgentPolicy"], "bytes memory c = type(AgentPolicy).creationCode;")
+case("type runtimeCode, spaced", ["AgentPolicy"], "bytes memory c = type( AgentPolicy ) . runtimeCode;")
+case("type, wrapped", ["AgentPolicy"], "bytes memory c = type(\n    AgentPolicy\n).creationCode;")
+# what is allowed
+case("through Deployed.sol", [], 'AgentPolicy p = AgentPolicy(deployed("AgentPolicy", abi.encode(a)));')
+case("a stranger's contract", [], "Stranger s = new  Stranger();")
+case("in a comment", [], "// new  AgentPolicy(a, b) would be code no chain has\n/* type(AgentPolicy).creationCode */")
+case("a word that ends in new", [], "renew AgentPolicy(a);")
+case("the script's comparison test may take creationCode", [], "type(AgentPolicy).creationCode", file="DeployScript.t.sol")
+case("but not new", ["AgentPolicy"], "new AgentPolicy(a)", file="DeployScript.t.sol")
+
+# carried: which contracts a deploy script sends the code of
+for name, source, want in [
+    ("carried, plain", "bytes memory code = type(AgentPolicy).creationCode;", ["AgentPolicy"]),
+    ("carried, spaced", "bytes memory code = type( AgentPolicy ) . creationCode;", ["AgentPolicy"]),
+    ("carried, wrapped", "bytes memory code = type(\n    PolicyInstall\n).creationCode;", ["PolicyInstall"]),
+    ("runtimeCode is not a carry", "type(AgentPolicy).runtimeCode", []),
+]:
+    got = sorted(set(re.findall(dc.CARRIES, source)) & OURS)
+    if got == sorted(want):
+        print(f"  PASS {name}")
+    else:
+        failed.append(name)
+        print(f"  FAIL {name}: found {got}, wanted {sorted(want)}")
+
+if failed:
+    sys.exit(f"{len(failed)} failed: {', '.join(failed)}")
+print("deployed-code.py reads every form")
