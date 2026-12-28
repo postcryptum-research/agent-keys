@@ -1698,7 +1698,7 @@ contract X402ChannelDeployedTest is X402ChannelTradingTest {
     /// Both hold addresses as immutables: they run where they were deployed.
     function _place(string memory rpc, address where, bytes32 codeHash) internal {
         bytes memory code = vm.rpc(rpc, "eth_getCode", string.concat("[\"", vm.toString(where), "\",\"latest\"]"));
-        assertEq(keccak256(code), codeHash, "not the code read on 2026-12-28");
+        assertEq(keccak256(code), codeHash, "not the code docs/CONTRACTS.md names");
         vm.etch(where, code);
     }
 }

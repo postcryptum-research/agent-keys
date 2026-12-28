@@ -142,9 +142,10 @@ claimed can be withdrawn. The agent then opens a new channel.
 says so in its answer. That word is taken only within what this side can check:
 a charge of at most the price, a total that agrees with the agent's own. Where an
 answer was lost, the next request is refused with the server's count, and the
-tool pays once more from there if that count is no higher than a voucher it
-signed and no lower than what is claimed on chain. Otherwise it stops and says
-why.
+tool pays once more from there if that count is no higher than what it had signed
+before this request and no lower than what is claimed on chain. Otherwise it
+stops and says why. So one request never signs for more than its price above what
+the seller already had, whatever the seller says.
 
 **One channel a seller, and new ones when needed.** A voucher rests on at most
 sixteen deposits, so a channel paid into sixteen times is spent to its end and
@@ -218,7 +219,7 @@ Someone with the agent's key and other software meets the first column alone.
 | a voucher is covered by deposits charged under the mandate in force | when the voucher is asked about | asked of the chain before the voucher is sent |
 | a voucher rests on sixteen deposits at most, none twice | when the voucher is asked about | the same |
 | the price of one request | **no**: a voucher names a total and no price | `--max-amount` |
-| what the seller says it has charged | **no** | held to what was signed here and claimed on chain |
+| what the seller says it has charged | **no** | held to what was signed before this request and claimed on chain |
 
 **What an owner accepts.** A listed seller can claim everything vouchers allow,
 whatever it served, and a misled agent can sign for the whole deposit. The loss

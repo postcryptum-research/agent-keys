@@ -17153,8 +17153,9 @@ fn requests_paid_through_a_payment_channel() {
     set(&|t| t.silent = false);
     paid(&cfg, &[], &["the server has charged 540 so far", "640 through this channel so far"]);
 
-    // a count of the seller's that no voucher allowed, or below what it claimed, is not taken
-    for (count, why) in [(741u128, "no voucher above 740 was ever signed here"), (239, "less than the 240 claimed on chain")] {
+    // a count above what was signed before this request (the voucher it refuses is no request it
+    // served), or below what it claimed, is not taken: one request signs for one price
+    for (count, why) in [(641u128, "no voucher above 640 was signed here before this request"), (239, "less than the 240 claimed on chain")] {
         set(&|t| t.claims_count = Some(count));
         refused_pay(&cfg, &[], why);
         assert_eq!(last().ceiling, 740);
@@ -17186,7 +17187,7 @@ fn requests_paid_through_a_payment_channel() {
 
     // a deposit registered and not taken (the seller hung up before it): the next request sends the same one
     set(&|t| t.claims_count = Some(5_000));
-    refused_pay(&cfg, &["--deposit", "500"], "no voucher above 1140 was ever signed here");
+    refused_pay(&cfg, &["--deposit", "500"], "no voucher above 1040 was signed here before this request");
     set(&|t| t.claims_count = None);
     assert!(spent(1_540) && held(id) == (1_040, 1_040));
     paid(&cfg, &["--deposit", "500"], &["the deposit of 500 registered before was never taken: it is sent again", "1140 through this channel so far"]);

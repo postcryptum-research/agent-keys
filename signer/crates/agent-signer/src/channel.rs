@@ -347,8 +347,8 @@ fn channel_terms(offer: &Value, on: &Venue, chain_id: u64) -> Result<Terms, Stri
 
 /// What the server says it has charged through this channel, from a refusal
 /// for a count that differs. Its word is taken only within two bounds: no
-/// more than the highest voucher signed here, and no less than what is
-/// claimed on chain, below which no voucher is good.
+/// more than the highest voucher signed here before this request, and no less
+/// than what is claimed on chain, below which no voucher is good.
 fn servers_count(required: &Value, channel: B256, signed: u128, claimed: u128) -> Result<u128> {
     if required.get("error").and_then(Value::as_str) != Some(MISMATCH) {
         bail!("the refusal is not about the channel's count");
@@ -365,7 +365,7 @@ fn servers_count(required: &Value, channel: B256, signed: u128, claimed: u128) -
         bail!("the server's count ({}) is no whole number", said(state.get("chargedCumulativeAmount").unwrap_or(&Value::Null)));
     };
     if count > signed {
-        bail!("the server counts {count} as used, and no voucher above {signed} was ever signed here: its count is not taken");
+        bail!("the server counts {count} as used, and no voucher above {signed} was signed here before this request: its count is not taken");
     }
     if count < claimed {
         bail!("the server counts {count} as used, less than the {claimed} claimed on chain: no voucher from there is good");
@@ -537,13 +537,15 @@ impl Session {
         let policy = self.installed_policy().await?;
         let validator = self.vouchers_can_be_answered_for(policy).await?;
         let mut state = State::open(State::beside(&self.config_file))?;
-        // the server's own count is taken once: a second refusal is the answer
+        // the server's own count is taken once: a second refusal is the answer. It is held to what was
+        // signed before this request, so that one request never signs for more than one price above that
+        let before: Vec<(B256, u128)> = state.book.channels.iter().map(|c| (c.id, c.signed)).collect();
         let mut corrected = false;
         loop {
             let paid = Box::pin(self.channel_payment(paid_http, request, &answered, &required, &accepted, &terms, v, on, (policy, validator, token_domain), &mut state, a));
             let (id, status, text, refusal) = paid.await?;
             let Some(refusal) = refusal.filter(|_| !corrected) else { return Ok((status, text)) };
-            let signed = state.channel(id)?.signed;
+            let signed = before.iter().find(|(c, _)| *c == id).map_or(0, |(_, signed)| *signed);
             match servers_count(&refusal, id, signed, self.at_escrow(on.place, id).await?.claimed) {
                 Ok(count) => {
                     eprintln!("channel:        the server has charged {count} so far: paying again from there");
@@ -1077,7 +1079,7 @@ mod tests {
     }
 
     /// A server's count is taken from the one refusal that is about it, for
-    /// this channel, between what is claimed on chain and what was signed here.
+    /// this channel, between what is claimed on chain and what was signed before.
     #[test]
     fn a_servers_count_is_taken_within_two_bounds() {
         let id = B256::repeat_byte(7);
