@@ -1,0 +1,8 @@
+# Read by osv-scanner, and so by the OpenSSF Scorecard's Vulnerabilities check
+# (#737), for package-lock.json in this directory. Each entry is an advisory
+# that stays in the lock file, with the reason. Review the entry when
+# Circle's adapter moves.
+
+[[IgnoredVulns]]
+id = "GHSA-848j-6mx2-7j84"
+reason = "elliptic, through ethers 5 under Circle's adapter: a flaw in making ECDSA signatures. The example makes none in this process: agent-signer signs. No version of elliptic has a fix. Reviewed 2026-12-28."

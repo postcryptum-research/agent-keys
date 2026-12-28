@@ -232,9 +232,15 @@ yanked from crates.io (`ecdsa` 0.17.0, `serde` 1.0.229, `pin-project-lite`
    [V `osv-scanner` 2.7.0 over every lock file, 2026-12-27; it counts more
    than one advisory for a package]. None is left in `examples/jinn` and
    `examples/x402`. Left are:
-   - `examples/app-kit` 1, `examples/agentkit` 9 and `packaging/mcpb` 1: no
-     release the packages above them accept has the fix (`zod` 3,
-     `elliptic`, `bigint-buffer`, `langsmith` 0.3 and others);
+   - `examples/app-kit` 1, `examples/elizaos` 1, `examples/agentkit` 6 and
+     `packaging/mcpb` 1, down from 1, 29, 10 and 1 on 2026-12-28, when the
+     ElizaOS example moved off `undici` 5 and the AgentKit example off
+     `langsmith` 0.3 (the `overrides` in their `package.json`). What is left
+     (`elliptic`, `bigint-buffer`, `zod` 3, `decode-uri-component` 0.2) has
+     no fix, or one the packages above it do not accept. Each is named with
+     its reason in the `osv-scanner.toml` next to the lock file
+     [V `osv-scanner` 2.7.0, 2026-12-28: "No issues found" on each of the
+     four, every entry filtered with its reason];
    - `scripts/erc7562` 4, down from 18 on 2026-12-28, when the bundler's
      package moved from 0.0.21 to a build of its main branch (Fastify 5,
      OpenTelemetry 2). The four left (`zod` 3, `cron-parser` 4 and `uuid` 8
@@ -257,9 +263,8 @@ yanked from crates.io (`ecdsa` 0.17.0, `serde` 1.0.229, `pin-project-lite`
      named with its reason in the `osv-scanner.toml` next to the lock file
      [V `osv-scanner` 2.8.1, 2026-12-28: "No issues found" on each of the
      four, every entry filtered with its reason];
-   - `examples/elizaos` 28 and `examples/olas` 102: they come with the
-     versions the two frameworks bring, among them `undici` 5 and `aiohttp`
-     3.9.5, and were not gone through one by one.
+   - `examples/olas` 102: they come with the versions the framework brings,
+     among them `aiohttp` 3.9.5, and were not gone through one by one.
    Whoever builds on an example checks its packages against the day's
    database first.
 

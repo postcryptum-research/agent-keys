@@ -1,0 +1,25 @@
+# Read by osv-scanner, and so by the OpenSSF Scorecard's Vulnerabilities check
+# (#737), for package-lock.json in this directory. Each entry is an advisory
+# that stays in the lock file, with the reason. 'Not loaded' is what a
+# run of src/smoke.ts and of src/chatbot.ts showed. Review each entry when the
+# framework's version moves.
+
+[[IgnoredVulns]]
+id = "GHSA-mrhx-c7xc-m3w5"
+reason = "zod 3: memory exhaustion on arrays without a length limit. The example's own schemas hold no array, and what a tool is given comes from the agent's own model. Fixed in zod 4 only, which AgentKit does not accept (^3). Reviewed 2026-12-28."
+
+[[IgnoredVulns]]
+id = "GHSA-3gc7-fjrx-p6mg"
+reason = "bigint-buffer, through @solana/spl-token: a buffer overflow in reading Solana account data. The example has an EVM account only and reads none. No version has a fix. Reviewed 2026-12-28."
+
+[[IgnoredVulns]]
+id = "GHSA-848j-6mx2-7j84"
+reason = "elliptic, through the Coinbase SDK and Privy's: a flaw in making ECDSA signatures. Not loaded, and the example makes no signature in this process: its key is in the hardware, behind agent-signer. No version has a fix. Reviewed 2026-12-28."
+
+[[IgnoredVulns]]
+id = "GHSA-vcc3-ghjq-m6fr"
+reason = "decode-uri-component 0.2, through WalletConnect's query-string 7: denial of service. Not loaded. Fixed in 0.5.0, outside query-string's range (^0.2.2) and an ES module, which query-string 7 cannot require. Reviewed 2026-12-28."
+
+[[IgnoredVulns]]
+id = "GHSA-qr28-fpjm-wq7f"
+reason = "decode-uri-component 0.2, through WalletConnect's query-string 7: denial of service. Not loaded. Fixed in 0.5.1, outside query-string's range (^0.2.2) and an ES module, which query-string 7 cannot require. Reviewed 2026-12-28."

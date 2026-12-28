@@ -1,0 +1,8 @@
+# Read by osv-scanner, and so by the OpenSSF Scorecard's Vulnerabilities check
+# (#737), for bun.lock in this directory. Each entry is an advisory
+# that stays in the lock file, with the reason. Review the entry when
+# the framework's version moves.
+
+[[IgnoredVulns]]
+id = "GHSA-848j-6mx2-7j84"
+reason = "elliptic, through crypto-browserify in @elizaos/core: a flaw in making ECDSA signatures. The example makes none in this process: its key is in the hardware, behind agent-signer. No version of elliptic has a fix. Reviewed 2026-12-28."
