@@ -343,8 +343,9 @@ budget where the native token is an ERC-20 too"]`.
   paid[p]' = (sum + x, (part if k = w, else 0) + x, w)
   ```
 
-  It is written in validation with the charge, and refused where `sum + x`
-  does not fit 128 bits. A mandate with venues has `period > 0`.
+  It is written in validation with the charge, and refused where `x = 0`
+  (an approval of nothing admits no call, D9) or where `sum + x` does not
+  fit 128 bits. A mandate with venues has `period > 0`.
 - *Guard:* the venue is one of the current installation, its decoder's code
   as pinned and not paused; no other refund is being measured for the
   account; `paid[p] = (sum, part, k)` with `sum > 0`; and `r > 0`, where `r`
@@ -451,8 +452,8 @@ transitions:
     effect: "used[g]' = true; no counter and no record changes"
     refused: "the token refuses; state unchanged"
   - name: order
-    guard: "charge guard with mostSold in M[tok]; tok limited, no payee list; validTo <= (w + 1) * period - 1 for an order; not registered already"
-    effect: "charge effect; no refund, but for a call that takes what the operation approved, x of tok: paid[p]' = (sum + x, (part if k = w, else 0) + x, w)"
+    guard: "charge guard with mostSold in M[tok]; tok limited, no payee list; validTo <= (w + 1) * period - 1 for an order; not registered already; a call that takes the approval takes x > 0 of it"
+    effect: "charge effect; no refund, but for a call that takes what the operation approved, x > 0 of tok: paid[p]' = (sum + x, (part if k = w, else 0) + x, w)"
     refused: "as charge; state unchanged"
   - name: venue-reclaim
     guard: "the venue is of the current installation, its code as pinned, not paused; no other refund being measured; paid[p] = (sum, part, k), sum > 0; r > 0, the growth of the account's balance of tok in the refund call the policy makes"
@@ -626,6 +627,18 @@ corrections of 10.2.
   48-bit time" `[V ACCOUNTING_MODEL.md, 7]`. Correct the specification: add
   `(w + 1) * period < 2^48` to guard 2, and in 4.8 read "within 48 bits" as
   `s * period < 2^48` with `s` the marker.
+- **D9. A payment into a venue is of something** (4.12, the record). The
+  contract takes a call that pays from the operation's approval only where
+  that approval is of a positive amount: `_paidByApproval` answers false
+  for an approval of 0, and the call, and the operation with it, is refused
+  (`PolicyRecords.registerOrder`; sources of
+  `d3ba9692454c0402749bfb7087b5e5f84c2af650`, 2026-12-28). Section 4.12
+  wrote the record for `x` of `tok` with no bound on `x`, and the model
+  written from it accepted a payment of nothing and wrote a record of
+  nothing. The replay of the model's histories found it, in the history "a
+  payment of nothing" `[V ACCOUNTING_MODEL.md, 7]`. Correct the
+  specification: the record is written for `x > 0`, and an approval of 0 is
+  refused with its call.
 
 ### 10.3 Three questions, and what was decided
 

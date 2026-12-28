@@ -212,12 +212,16 @@ example : (run init twoTokens).count other = ⟨5, 3⟩ := by decide
 example : (run init twoTokens).count usdc = ⟨400, 3⟩ := by decide
 
 /-! Refused: a return under an unknown call; a return that brings nothing back; a return of a
-record that holds nothing; a funding of a token without a limit; a return after a rotation. -/
+record that holds nothing; a funding of a token without a limit; a funding of nothing (D9: an
+approval of 0 leaves the venue's call nothing to take); a return after a rotation. -/
 example : (step (run init funded) (.ret 0 (job, usdc))).isSome = false := by decide
 example : (step (run init overReturned) (.ret 5 (job, usdc))).isSome = false := by decide
 example : (step (run init funded) (.ret 1 (99, usdc))).isSome = false := by decide
 example : (step (run init funded) (.charge 7301
     { window := 2, value := 0, gas := 0, legs := [], regs := [], funds := [⟨78, 3, 5⟩], allowed := true })).isSome = false := by
+  decide
+example : (step (run init funded) (.charge 7301
+    { window := 2, value := 0, gas := 0, legs := [], regs := [], funds := [⟨job, usdc, 0⟩], allowed := true })).isSome = false := by
   decide
 example : (step (run init (funded ++ [.uninstall, .carry cfgTwo (run init (funded ++ [.uninstall]))])) (.ret 1 (job, usdc))).isSome = false := by
   decide

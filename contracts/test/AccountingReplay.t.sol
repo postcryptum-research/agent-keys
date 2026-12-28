@@ -5,7 +5,9 @@ import {Test, Vm} from "forge-std/Test.sol";
 
 import {AgentPolicy} from "../src/AgentPolicy.sol";
 import {IAgentPolicy} from "../src/policy/IAgentPolicy.sol";
-import {Pending} from "../src/policy/PolicyStorage.sol";
+import {Paid, Pending} from "../src/policy/PolicyStorage.sol";
+import {IVenueRefund} from "../src/venues/IVenueRefund.sol";
+import {VenueCalls} from "../src/venues/VenueCalls.sol";
 import {deployPolicy} from "./PolicyParts.sol";
 
 import {Kernel} from "kernel/src/Kernel.sol";
@@ -17,7 +19,7 @@ import {deployed} from "./Deployed.sol";
 
 /// Stands where the Kernel account and the EntryPoint stand for the policy.
 /// As Kernel, it is the caller of `onInstall`, `onUninstall`,
-/// `checkUserOpPolicy` and `x402Reclaim`, and it reverts when the policy
+/// `checkUserOpPolicy`, `x402Reclaim` and `venueReclaim`, and it reverts when the policy
 /// refuses, so that nothing a refused validation wrote on the way stays. As
 /// the EntryPoint, it holds an operation to the window the policy returns.
 contract ReplayAccount {
@@ -65,12 +67,25 @@ contract ReplayAccount {
     ) external {
         policy.x402Reclaim(id, token, to, value, 0, validBefore, nonce);
     }
+
+    /// The account asks the policy for a venue's refund (4.12 of the specification).
+    function venueReclaim(IAgentPolicy policy, bytes32 id, address decoder, bytes calldata order) external {
+        policy.venueReclaim(id, decoder, order);
+    }
 }
 
-/// What `x402Reclaim` asks of a token: its word on an authorization's nonce.
-/// EIP-3009 keeps one state for a nonce used and a nonce cancelled.
+/// What `x402Reclaim` asks of a token: its word on an authorization's nonce
+/// (EIP-3009 keeps one state for a nonce used and a nonce cancelled); and what
+/// `venueReclaim` asks: the account's balance, before and after the venue's
+/// refund call.
 contract ReplayToken {
     mapping(address => mapping(bytes32 => bool)) public authorizationState;
+    mapping(address => uint256) public balanceOf;
+
+    /// The venue's refund: `to` is paid `amount`. A stand-in's supply is nobody's.
+    function pay(address to, uint256 amount) external {
+        balanceOf[to] += amount;
+    }
 
     /// A facilitator presented the authorization.
     function settle(address authorizer, bytes32 nonce) external {
@@ -83,23 +98,81 @@ contract ReplayToken {
     }
 }
 
+/// The venue's decoder, standing where a job escrow's stands (#674): every
+/// order is a call the account makes now that takes what the operation
+/// approved, recorded under the name the order carries; the refund is a call
+/// of the venue. Its word is pinned by the mandate and is still nobody's
+/// promise: the policy counts what the account received, not what is said.
+contract ReplayDecoder is IVenueRefund {
+    address public immutable venue;
+    address public immutable spender;
+
+    constructor(address venue_, address spender_) {
+        (venue, spender) = (venue_, spender_);
+    }
+
+    /// `order` is the token and the name: the payment under that name, from the approval.
+    function judge(address, bytes calldata, bytes calldata order)
+        external
+        pure
+        returns (address, uint256, uint48, uint48, bytes32)
+    {
+        (address token, bytes32 name) = abi.decode(order, (address, bytes32));
+        return (token, VenueCalls.AS_APPROVED, VenueCalls.AS_APPROVED_MARK, 0, named(name));
+    }
+
+    function untouched(address, bytes calldata) external pure returns (bool) {
+        return true;
+    }
+
+    function refund(bytes calldata order) external pure returns (address, bytes32, bytes memory) {
+        (address token, bytes32 name) = abi.decode(order, (address, bytes32));
+        return (token, named(name), abi.encodePacked(name));
+    }
+
+    /// The hash of the call that pays under `name`: the call's calldata is the name alone.
+    function named(bytes32 name) public pure returns (bytes32) {
+        return VenueCalls.digest(0, abi.encodePacked(name));
+    }
+}
+
+/// The venue. Paid into by the account's approval, which the test never
+/// executes; on the refund's call it pays the account what the step says, in
+/// the token the step names, and nothing else.
+contract ReplayVenue {
+    ReplayToken internal token;
+    address internal to;
+    uint256 internal amount;
+
+    function pays(ReplayToken token_, address to_, uint256 amount_) external {
+        (token, to, amount) = (token_, to_, amount_);
+    }
+
+    fallback() external {
+        if (amount != 0) token.pay(to, amount);
+    }
+}
+
 /// The histories of the accounting model, replayed on the policy (#568).
 ///
 /// `test/vectors/accounting-histories.txt` is printed by the model in Lean
 /// (`verification/accounting`, `lake exe corpus`): histories of installs,
-/// carries, operations, reclaims and uninstalls, each step with what the
-/// model answers after it. Each step is made here on the policy as it is
+/// carries, operations, reclaims, a venue's refunds and uninstalls, each
+/// step with what the model answers after it. Each step is made here on the policy as it is
 /// built from the sources, through an account that stands where Kernel and
 /// the EntryPoint stand, and two things are held after it:
 ///
 /// - the model's answer against the contract: accepted or refused, every
-///   counter and marker, and which authorizations have a record;
+///   counter and marker, which authorizations have a record, and what each
+///   venue record holds;
 /// - rules stated here a second time, on the contract's state alone and
 ///   without the model's answer: no count past its budget, no total past
 ///   its limit, a refused step changes nothing, an accepted operation is
-///   within its caps and books exactly what it moved, a reclaim gives back
-///   exactly what its registration charged and only of a record that
-///   stands, an install starts from zero and a carry raises no count.
+///   within its caps and books exactly what it moved and paid, a reclaim
+///   gives back exactly what its registration charged and only of a record
+///   that stands, a venue's refund returns at most what the record holds and
+///   gives the period's count the part at most, an install starts from zero
+///   and a carry raises no count.
 ///
 /// This is differential testing: the histories that pass show agreement on
 /// those histories, and prove nothing of any other. What the model proves,
@@ -109,12 +182,20 @@ contract AccountingReplayTest is Test {
 
     address internal constant COUNTER = address(0xC0);
     address internal constant PAYEE = address(0x1001);
+    /// Who takes the venue token at the venue: the owner's approval goes to it.
+    address internal constant SPENDER = address(0x5BE7);
+    bytes internal constant CONFIG = "the owner's config for the venue";
     bytes4 internal constant ERC20_TRANSFER = 0xa9059cbb;
-    /// The assets a line of expectations names: 1 and 2. Asset 3 is one no mandate limits.
-    uint256 internal constant ASSETS = 2;
+    bytes4 internal constant ERC20_APPROVE = 0x095ea7b3;
+    /// The assets a line of expectations names: 1, 2 and 3. Asset 4 is one no mandate limits.
+    uint256 internal constant ASSETS = 3;
+    /// The venue's token: paid into the venue by approval, to no payee list (#514); never transferred.
+    uint256 internal constant VENUE_ASSET = 3;
 
     IAgentPolicy internal policy;
     ReplayAccount internal account;
+    ReplayDecoder internal decoder;
+    ReplayVenue internal venue;
     bytes32 internal typeHash;
 
     // --- the history being replayed ---
@@ -157,6 +238,24 @@ contract AccountingReplayTest is Test {
 
     mapping(uint256 history => mapping(uint256 digest => Authorization)) internal authorizations;
     uint256[] internal named;
+
+    /// A venue record the history named, by name and asset: what the test
+    /// itself counts as paid into the venue and not returned (4.12)
+    struct Payment {
+        bool named;
+        uint256 asset;
+        uint256 name;
+        uint256 sum;
+        uint256 part;
+        uint256 chargedIn;
+    }
+
+    mapping(uint256 history => mapping(bytes32 key => Payment)) internal payments;
+    bytes32[] internal paid;
+    /// What the last accepted refund returned, and the part of it, from the record's period
+    uint256 internal returned;
+    uint256 internal returnedPart;
+    uint256 internal returnedIn;
     /// Whether a reading takes every record of the history, or those a step can touch
     bool internal sweep;
     /// Which of the two the replay holds the contract to. Both, unless
@@ -178,6 +277,8 @@ contract AccountingReplayTest is Test {
         // how many of the history's authorizations have a record, and every record
         uint256 open;
         bytes32 records;
+        // every venue record the history named
+        bytes32 payments;
     }
 
     function setUp() public {
@@ -192,15 +293,17 @@ contract AccountingReplayTest is Test {
         for (uint256 a = 1; a <= ASSETS + 1; a++) {
             vm.etch(_token(a), code);
         }
+        venue = new ReplayVenue();
+        decoder = new ReplayDecoder(address(venue), SPENDER);
     }
 
     /// The histories written by hand, one for each case with a name.
     function test_replay_theHistoriesWrittenByHand() public {
         (uint256 histories, uint256 accepted, uint256 refused) = _replay(0);
         // the file is the one the model prints: a short or an empty one is no replay
-        assertGe(histories, 27, "histories");
-        assertGe(accepted, 100, "accepted steps");
-        assertGe(refused, 50, "refused steps");
+        assertGe(histories, 40, "histories");
+        assertGe(accepted, 150, "accepted steps");
+        assertGe(refused, 60, "refused steps");
     }
 
     /// The histories from the generator's seed: every second one, from the first.
@@ -263,6 +366,7 @@ contract AccountingReplayTest is Test {
         steps = 0;
         id = bytes32(history);
         delete named;
+        delete paid;
         delete mandate;
         for (uint256 a = 1; a <= ASSETS; a++) {
             limited[a] = false;
@@ -279,14 +383,15 @@ contract AccountingReplayTest is Test {
     /// the model's answer. True if the contract accepted it.
     function _step(bytes1 kind, string memory line, uint256[] memory expect) internal returns (bool ok) {
         uint256[] memory n = _numbers(line, "");
-        // an install, a carry and an uninstall touch every record; an operation and a reclaim their own
-        sweep = kind != "C" && kind != "R";
+        // an install, a carry and an uninstall touch every record; an operation, a reclaim and a refund their own
+        sweep = kind != "C" && kind != "R" && kind != "V";
         _nameThose(kind, n);
         Views memory before = _views();
-        if (kind == "C") vm.recordLogs();
+        if (kind == "C" || kind == "V") vm.recordLogs();
         ok = _do(kind, n, before.epoch);
         if (ok && kind == "C") _announced(n, vm.getRecordedLogs());
         if (ok) _note(kind, n);
+        if (ok && kind == "V") _announcedReturn(n, vm.getRecordedLogs());
         Views memory got = _views();
 
         if (holdRules) {
@@ -317,6 +422,8 @@ contract AccountingReplayTest is Test {
             } catch {}
         } else if (kind == "R") {
             ok = _reclaim(n);
+        } else if (kind == "V") {
+            ok = _return(n);
         } else {
             fail(_at("a line that is no step"));
         }
@@ -336,6 +443,32 @@ contract AccountingReplayTest is Test {
                 }
                 (z.stands, z.chargedIn) = (true, _mark(n[1]));
             }
+            // each payment into the venue adds to its record: to the part where the period is the record's, else anew
+            uint256 fundsAt = regsAt + 1 + 4 * n[regsAt];
+            for (uint256 i; i < n[fundsAt]; i++) {
+                uint256 base = fundsAt + 1 + 3 * i;
+                Payment storage y = payments[history][_key(n[base], n[base + 1])];
+                if (holdRules) {
+                    assertTrue(limited[y.asset] && !x402[y.asset], _at("a payment into the venue in a token without a limit, or one that takes x402"));
+                    assertTrue(n[base + 2] != 0, _at("a payment of nothing into the venue"));
+                }
+                y.part = (y.chargedIn == _mark(n[1]) ? y.part : 0) + n[base + 2];
+                y.sum += n[base + 2];
+                y.chargedIn = _mark(n[1]);
+            }
+            return;
+        }
+        if (kind == "V") {
+            // the refund: at most the record's sum, and of it the part first
+            Payment storage y = payments[history][_key(n[1], n[2])];
+            if (holdRules) {
+                assertTrue(y.sum != 0, _at("a refund of a record with nothing in it"));
+                assertTrue(n[0] != 0, _at("a refund of nothing"));
+            }
+            returned = n[0] < y.sum ? n[0] : y.sum;
+            returnedPart = returned < y.part ? returned : y.part;
+            returnedIn = y.chargedIn;
+            (y.sum, y.part) = (y.sum - returned, y.part - returnedPart);
             return;
         }
         if (kind == "R") {
@@ -347,6 +480,10 @@ contract AccountingReplayTest is Test {
         // an install, a carry, an uninstall: no record of the installation before stands
         for (uint256 i; i < named.length; i++) {
             authorizations[history][named[i]].stands = false;
+        }
+        for (uint256 i; i < paid.length; i++) {
+            Payment storage y = payments[history][paid[i]];
+            (y.sum, y.part, y.chargedIn) = (0, 0, 0);
         }
         if (kind == "U") return;
         mandate = Mandate(n[2], n[3], n[4], n[5], n[6], n[6] == 0 ? 0 : 10 ** (18 - n[7]));
@@ -370,8 +507,11 @@ contract AccountingReplayTest is Test {
                 _bookedToken(a, n, moved[a], before, got);
             }
             _recorded(n);
+            _paidInto(n);
         } else if (kind == "R") {
             _refunded(n, before, got);
+        } else if (kind == "V") {
+            _returned(n, before, got);
         } else if (kind == "U") {
             _ended(before, got);
         } else {
@@ -395,7 +535,9 @@ contract AccountingReplayTest is Test {
             assertEq(got.totalSpent[a], expect[8 + 3 * a], _at("a token's total"));
         }
         uint256 open = expect[6 + 3 * ASSETS];
-        assertEq(expect.length, 7 + 3 * ASSETS + open, _at("the line of expectations"));
+        uint256 recsAt = 7 + 3 * ASSETS + open;
+        uint256 recs = expect[recsAt];
+        assertEq(expect.length, recsAt + 1 + 5 * recs, _at("the line of expectations"));
         // the model keeps an ended installation's records, which nothing vouches for any more
         if (!got.installed) return;
         assertEq(got.open, open, _at("how many records stand"));
@@ -403,6 +545,15 @@ contract AccountingReplayTest is Test {
             uint256 d = expect[7 + 3 * ASSETS + i];
             assertTrue(authorizations[history][d].named, _at("the model names an authorization the history has not"));
             assertTrue(_pending(d).value != 0, _at("a record the model has and the contract has not"));
+        }
+        // each venue record as the model keeps it: name, asset, sum, part and the period of the last payment
+        for (uint256 i; i < recs; i++) {
+            uint256 base = recsAt + 1 + 5 * i;
+            assertTrue(payments[history][_key(expect[base], expect[base + 1])].named, _at("the model names a venue record the history has not"));
+            Paid memory p = _venuePaid(expect[base], expect[base + 1]);
+            assertEq(p.sum, expect[base + 2], _at("a venue record's sum"));
+            assertEq(p.part, expect[base + 3], _at("a venue record's part"));
+            assertEq(p.chargedIn, expect[base + 4], _at("a venue record's period"));
         }
     }
 
@@ -474,29 +625,42 @@ contract AccountingReplayTest is Test {
         if (n[6] != 0) (m.faceToken, m.faceDecimals) = (uint160(_token(n[6])), n[7]);
         // an operation offers 1 wei per gas
         m.maxFeePerGas = 1 gwei;
-        // value to the counter, x402 on the policy, and each limited token's `transfer`
-        m.targets = new address[](count + 2);
-        m.selectors = new bytes4[](count + 2);
+        // value to the counter, x402 and orders on the policy, each limited
+        // token's `transfer`, and the venue token's `approve`
+        m.targets = new address[](count + 3);
+        m.selectors = new bytes4[](count + 3);
         (m.targets[0], m.selectors[0]) = (COUNTER, bytes4(0));
         (m.targets[1], m.selectors[1]) = (address(policy), AgentPolicy.x402Authorize.selector);
+        (m.targets[2], m.selectors[2]) = (address(policy), AgentPolicy.orderRegister.selector);
         m.tokens = new WideCap[](count);
-        m.payees = new AgentPolicy.TokenPayees[](count);
         uint256 totals;
+        uint256 listed;
         for (uint256 i; i < count; i++) {
             if (n[12 + 5 * i] != 0) totals++;
+            if (n[9 + 5 * i] != VENUE_ASSET) listed++;
         }
         m.tokenTotals = new WideTotal[](totals);
-        totals = 0;
+        m.payees = new AgentPolicy.TokenPayees[](listed);
+        (totals, listed) = (0, 0);
         for (uint256 i; i < count; i++) {
             uint256 base = 9 + 5 * i;
             address token = _token(n[base]);
-            (m.targets[i + 2], m.selectors[i + 2]) = (token, ERC20_TRANSFER);
+            bool venues = n[base] == VENUE_ASSET;
+            (m.targets[i + 3], m.selectors[i + 3]) = (token, venues ? ERC20_APPROVE : ERC20_TRANSFER);
             m.tokens[i] = WideCap(token, n[base + 1], n[base + 2], n[base + 4] == 1 ? _domain(n[base]) : bytes32(0));
-            // a token the agent transfers or pays x402 in is paid to a list (#514)
-            m.payees[i].token = token;
-            m.payees[i].payees = new address[](1);
-            m.payees[i].payees[0] = PAYEE;
+            // a token the agent transfers or pays x402 in is paid to a list;
+            // one paid into a venue has none (#514)
+            if (!venues) {
+                m.payees[listed].token = token;
+                m.payees[listed].payees = new address[](1);
+                m.payees[listed++].payees[0] = PAYEE;
+            }
             if (n[base + 3] != 0) m.tokenTotals[totals++] = WideTotal(token, n[base + 3]);
+        }
+        // the venue, under a period: install refuses one without
+        if (m.period != 0) {
+            m.venues = new AgentPolicy.Venue[](1);
+            m.venues[0] = AgentPolicy.Venue(address(decoder), address(decoder).codehash, keccak256(CONFIG));
         }
         if (carry) {
             m.carryPolicy = uint160(address(policy));
@@ -547,15 +711,19 @@ contract AccountingReplayTest is Test {
     /// `C`: the time, the window named, the native value, the gas the
     /// account pays, the number of metered amounts and each as asset and
     /// amount, the number of registrations and each as digest, asset, value
-    /// and validBefore.
+    /// and validBefore, the number of payments into the venue and each as
+    /// name, asset and amount.
     ///
     /// The operation as the account's batch: the value to the counter, each
     /// metered amount as a `transfer` of its token to the payee, each
-    /// registration as `x402Authorize` on the policy.
+    /// registration as `x402Authorize` on the policy, each payment into the
+    /// venue as the four legs a job's payment takes (#674): the approval to
+    /// the venue's spender, the order's registration, the call at the venue
+    /// that takes the approval, and the approval withdrawn.
     function _operation(uint256[] memory n) internal view returns (PackedUserOperation memory op) {
         uint256 legs = n[4];
         uint256 regs = n[5 + 2 * legs];
-        Execution[] memory calls = new Execution[](1 + legs + regs);
+        Execution[] memory calls = new Execution[](1 + legs + regs + 4 * n[6 + 2 * legs + 4 * regs]);
         calls[0] = Execution(COUNTER, n[2], "");
         for (uint256 i; i < legs; i++) {
             calls[1 + i] =
@@ -572,6 +740,7 @@ contract AccountingReplayTest is Test {
                 )
             );
         }
+        _paymentsInto(calls, 1 + legs + regs, n, 6 + 2 * legs + 4 * regs);
         op.sender = address(account);
         op.callData = abi.encodeWithSelector(
             Kernel.execute.selector, ExecMode.wrap(bytes32(uint256(1) << 248)), ExecLib.encodeBatch(calls)
@@ -584,14 +753,35 @@ contract AccountingReplayTest is Test {
         op.gasFees = bytes32(uint256(1));
     }
 
-    /// What an operation moves of each asset, summed here.
+    /// The legs of the operation's payments into the venue, from `first` in
+    /// `calls`; `fundsAt` is where the line counts them.
+    function _paymentsInto(Execution[] memory calls, uint256 first, uint256[] memory n, uint256 fundsAt) internal view {
+        for (uint256 i; i < n[fundsAt]; i++) {
+            uint256 base = fundsAt + 1 + 3 * i;
+            address token = _token(n[base + 1]);
+            calls[first + 4 * i] = Execution(token, 0, abi.encodeWithSelector(ERC20_APPROVE, SPENDER, n[base + 2]));
+            calls[first + 4 * i + 1] = Execution(
+                address(policy), 0, abi.encodeCall(AgentPolicy.orderRegister, (address(decoder), CONFIG, _order(n[base], n[base + 1])))
+            );
+            calls[first + 4 * i + 2] = Execution(address(venue), 0, abi.encodePacked(bytes32(n[base])));
+            calls[first + 4 * i + 3] = Execution(token, 0, abi.encodeWithSelector(ERC20_APPROVE, SPENDER, uint256(0)));
+        }
+    }
+
+    /// What an operation moves of each asset, summed here: transferred,
+    /// registered and paid into the venue.
     function _moved(uint256[] memory n) internal pure returns (uint256[ASSETS + 2] memory moved) {
         uint256 legs = n[4];
         for (uint256 i; i < legs; i++) {
             moved[n[5 + 2 * i]] += n[6 + 2 * i];
         }
-        for (uint256 i; i < n[5 + 2 * legs]; i++) {
+        uint256 regs = n[5 + 2 * legs];
+        for (uint256 i; i < regs; i++) {
             moved[n[7 + 2 * legs + 4 * i]] += n[8 + 2 * legs + 4 * i];
+        }
+        uint256 fundsAt = 6 + 2 * legs + 4 * regs;
+        for (uint256 i; i < n[fundsAt]; i++) {
+            moved[n[fundsAt + 2 + 3 * i]] += n[fundsAt + 3 + 3 * i];
         }
     }
 
@@ -628,6 +818,10 @@ contract AccountingReplayTest is Test {
         for (uint256 i; i < n[5 + 2 * n[4]] && !touched; i++) {
             touched = n[7 + 2 * n[4] + 4 * i] == a;
         }
+        uint256 fundsAt = 6 + 2 * n[4] + 4 * n[5 + 2 * n[4]];
+        for (uint256 i; i < n[fundsAt] && !touched; i++) {
+            touched = n[fundsAt + 2 + 3 * i] == a;
+        }
         if (!touched) {
             assertEq(got.spent[a - 1], before.spent[a - 1], _at("an operation moved the count of a token it did not charge"));
             assertEq(got.seen[a - 1], before.seen[a - 1], _at("an operation moved the marker of a token it did not charge"));
@@ -656,14 +850,25 @@ contract AccountingReplayTest is Test {
     }
 
     /// The policy's events of an accepted operation: one for each
-    /// registration, in its order and with its terms, and nothing more (#702).
-    /// The replay runs the validation and no execution, so this is also what
-    /// stands of an operation whose execution reverts: booked, charged and
-    /// announced.
+    /// registration, in its order and with its terms, then one for each
+    /// payment into the venue, as the order it registers, and nothing more
+    /// (#702). The replay runs the validation and no execution, so this is
+    /// also what stands of an operation whose execution reverts: booked,
+    /// charged and announced.
     function _announced(uint256[] memory n, Vm.Log[] memory logs) internal view {
         uint256 regsAt = 5 + 2 * n[4];
-        assertEq(logs.length, n[regsAt], _at("the events of an operation"));
-        for (uint256 i; i < logs.length; i++) {
+        uint256 fundsAt = regsAt + 1 + 4 * n[regsAt];
+        assertEq(logs.length, n[regsAt] + n[fundsAt], _at("the events of an operation"));
+        for (uint256 i; i < n[fundsAt]; i++) {
+            Vm.Log memory log = logs[n[regsAt] + i];
+            uint256 base = fundsAt + 1 + 3 * i;
+            assertEq(log.emitter, address(policy), _at("an event's emitter"));
+            assertEq(log.topics[0], AgentPolicy.OrderRegistered.selector, _at("an event that is no payment's"));
+            assertEq(log.topics[1], bytes32(uint256(uint160(address(account)))), _at("an event's account"));
+            assertEq(log.topics[2], bytes32(uint256(uint160(address(decoder)))), _at("an event's decoder"));
+            assertEq(log.data, abi.encode(_order(n[base], n[base + 1])), _at("an event's order"));
+        }
+        for (uint256 i; i < n[regsAt]; i++) {
             uint256 base = regsAt + 1 + 4 * i;
             assertEq(logs[i].emitter, address(policy), _at("an event's emitter"));
             assertEq(logs[i].topics[0], AgentPolicy.X402Authorized.selector, _at("an event that is no registration's"));
@@ -712,6 +917,81 @@ contract AccountingReplayTest is Test {
         }
     }
 
+    // --- a venue's refund ---
+
+    /// The order the decoder reads: the token and the name.
+    function _order(uint256 name, uint256 asset) internal pure returns (bytes memory) {
+        return abi.encode(_token(asset), bytes32(name));
+    }
+
+    /// The venue record under `name` in `asset`, as the policy keeps it for the installation that stands.
+    function _venuePaid(uint256 name, uint256 asset) internal view returns (Paid memory) {
+        return policy.venuePaid(address(account), id, address(venue), _token(asset), decoder.named(bytes32(name)));
+    }
+
+    /// `V`: what the account's balance grows by in the venue's refund call,
+    /// and the record as name and asset. The venue is told to pay that much
+    /// to the account, and the account asks the policy for the refund.
+    function _return(uint256[] memory n) internal returns (bool ok) {
+        venue.pays(ReplayToken(_token(n[2])), address(account), n[0]);
+        try account.venueReclaim(policy, id, address(decoder), _order(n[1], n[2])) {
+            ok = true;
+        } catch {}
+    }
+
+    /// Each payment of an accepted operation is in its record: the sum, the
+    /// part and the period as the history itself counts them.
+    function _paidInto(uint256[] memory n) internal view {
+        uint256 fundsAt = 6 + 2 * n[4] + 4 * n[5 + 2 * n[4]];
+        for (uint256 i; i < n[fundsAt]; i++) {
+            uint256 base = fundsAt + 1 + 3 * i;
+            Payment storage y = payments[history][_key(n[base], n[base + 1])];
+            Paid memory p = _venuePaid(n[base], n[base + 1]);
+            assertEq(p.sum, y.sum, _at("a venue record's sum after a payment"));
+            assertEq(p.part, y.part, _at("a venue record's part after a payment"));
+            assertEq(p.chargedIn, y.chargedIn, _at("a venue record's period after a payment"));
+        }
+    }
+
+    /// Only of a record with something in it (`_note`), and at most that:
+    /// the record keeps the rest. To the token's count the part at most,
+    /// where the count is still in the record's period; to the totals the
+    /// whole, each as far as it holds; the native side alike at the face.
+    /// No x402 record and no other token moves.
+    function _returned(uint256[] memory n, Views memory before, Views memory got) internal view {
+        Payment storage y = payments[history][_key(n[1], n[2])];
+        Paid memory p = _venuePaid(n[1], n[2]);
+        assertEq(p.sum, y.sum, _at("a venue record's sum after a refund"));
+        assertEq(p.part, y.part, _at("a venue record's part after a refund"));
+        assertEq(p.chargedIn, y.chargedIn, _at("a venue record's period after a refund"));
+        assertEq(got.open, before.open, _at("a refund moved an x402 record"));
+        uint256 a = n[2];
+        uint256 scale = mandate.faceAsset == a ? mandate.faceScale : 0;
+        assertEq(got.nativeSeen, before.nativeSeen, _at("a refund moved the native marker"));
+        uint256 nativePart = before.nativeSeen == returnedIn ? returnedPart * scale : 0;
+        assertEq(got.nativeSpent, before.nativeSpent - (nativePart < before.nativeSpent ? nativePart : before.nativeSpent), _at("the native count after a refund"));
+        uint256 nativeWhole = mandate.totalN == 0 ? 0 : returned * scale;
+        assertEq(got.nativeTotalSpent, before.nativeTotalSpent - (nativeWhole < before.nativeTotalSpent ? nativeWhole : before.nativeTotalSpent), _at("the native total after a refund"));
+        for (uint256 b = 1; b <= ASSETS; b++) {
+            bool its = b == a;
+            assertEq(got.seen[b - 1], before.seen[b - 1], _at("a refund moved a token's marker"));
+            assertEq(got.spent[b - 1] + (its && before.seen[b - 1] == returnedIn ? returnedPart : 0), before.spent[b - 1], _at("a token's count after a refund"));
+            uint256 whole = its && total[b] != 0 ? returned : 0;
+            assertEq(got.totalSpent[b - 1], before.totalSpent[b - 1] - (whole < before.totalSpent[b - 1] ? whole : before.totalSpent[b - 1]), _at("a token's total after a refund"));
+        }
+    }
+
+    /// The policy's one event of an accepted refund: what returned, under the record's name.
+    function _announcedReturn(uint256[] memory n, Vm.Log[] memory logs) internal view {
+        assertEq(logs.length, 1, _at("the events of a refund"));
+        assertEq(logs[0].emitter, address(policy), _at("a refund's event's emitter"));
+        assertEq(logs[0].topics[0], AgentPolicy.VenueReclaimed.selector, _at("an event that is no refund's"));
+        assertEq(logs[0].topics[1], bytes32(uint256(uint160(address(account)))), _at("a refund's event's account"));
+        assertEq(logs[0].topics[2], id, _at("a refund's event's id"));
+        assertEq(logs[0].topics[3], bytes32(uint256(uint160(address(decoder)))), _at("a refund's event's decoder"));
+        assertEq(logs[0].data, abi.encode(decoder.named(bytes32(n[1])), _token(n[2]), returned), _at("a refund's event's terms"));
+    }
+
     // --- what is read of the contract ---
 
     function _views() internal view returns (Views memory v) {
@@ -751,6 +1031,14 @@ contract AccountingReplayTest is Test {
             // a record stands on the contract where the history's own count says it does
             if (holdRules) assertEq(p.value != 0, v.installed && z.stands, _at("a record, against the history's own count"));
         }
+        // the venue records: every one the history named, under the installation that stands
+        for (uint256 i; i < paid.length; i++) {
+            Payment storage y = payments[history][paid[i]];
+            Paid memory p = _venuePaid(y.name, y.asset);
+            v.payments = keccak256(abi.encode(v.payments, p.sum, p.part, p.chargedIn));
+            // what is paid and not returned on the contract is what the history's own count says
+            if (holdRules) assertEq(p.sum, v.installed ? y.sum : 0, _at("a venue record, against the history's own count"));
+        }
     }
 
     /// The marker of a token's count under the id's installation of `epoch`.
@@ -785,12 +1073,31 @@ contract AccountingReplayTest is Test {
     function _nameThose(bytes1 kind, uint256[] memory n) internal {
         if (kind == "R") {
             _name(n[2], n[3], n[4], n[5]);
+        } else if (kind == "V") {
+            _namePayment(n[1], n[2]);
         } else if (kind == "C") {
             uint256 regsAt = 5 + 2 * n[4];
             for (uint256 i; i < n[regsAt]; i++) {
                 _name(n[regsAt + 1 + 4 * i], n[regsAt + 2 + 4 * i], n[regsAt + 3 + 4 * i], n[regsAt + 4 + 4 * i]);
             }
+            uint256 fundsAt = regsAt + 1 + 4 * n[regsAt];
+            for (uint256 i; i < n[fundsAt]; i++) {
+                _namePayment(n[fundsAt + 1 + 3 * i], n[fundsAt + 2 + 3 * i]);
+            }
         }
+    }
+
+    /// A venue record the history names, by its name and asset.
+    function _namePayment(uint256 name, uint256 asset) internal {
+        bytes32 key = _key(name, asset);
+        Payment storage y = payments[history][key];
+        if (y.named) return;
+        (y.named, y.name, y.asset) = (true, name, asset);
+        paid.push(key);
+    }
+
+    function _key(uint256 name, uint256 asset) internal pure returns (bytes32) {
+        return keccak256(abi.encode(name, asset));
     }
 
     /// An authorization the history names: the same digest is the same terms.

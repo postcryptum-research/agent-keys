@@ -267,19 +267,21 @@ instance (recs : List (Key × Rec)) (f : Funding) : Decidable (FundFits recs f) 
   unfold FundFits; split <;> infer_instance
 
 /-- The guards of an operation's fundings: each a token with a limit (and, outside the
-model, without a payee list), and each within the width, checked one after the other
-against the records the ones before it leave, as the contract books them: two payments
-under one key in an operation add up in one record. -/
+model, without a payee list), each of something (D9: an approval of nothing admits no
+call), and each within the width, checked one after the other against the records the
+ones before it leave, as the contract books them: two payments under one key in an
+operation add up in one record. -/
 def FundsOk (c : Config) (m : Nat) : List (Key × Rec) → List Funding → Prop
   | _, [] => True
-  | recs, f :: t => (c.limit f.token).isSome = true ∧ FundFits recs f ∧ FundsOk c m (fundRec m recs f) t
+  | recs, f :: t =>
+    (c.limit f.token).isSome = true ∧ 0 < f.amount ∧ FundFits recs f ∧ FundsOk c m (fundRec m recs f) t
 
 instance decFundsOk (c : Config) (m : Nat) :
     (recs : List (Key × Rec)) → (fs : List Funding) → Decidable (FundsOk c m recs fs)
   | _, [] => isTrue trivial
   | recs, f :: t =>
     have : ∀ l, Decidable (FundsOk c m l t) := fun l => decFundsOk c m l t
-    by show Decidable ((c.limit f.token).isSome = true ∧ FundFits recs f ∧ _); exact inferInstance
+    by show Decidable ((c.limit f.token).isSome = true ∧ _ ∧ FundFits recs f ∧ _); exact inferInstance
 
 /-- The guard of a charge (4.1, with D3, D4 and D8). -/
 def ChargeOk (s : State) (now : Nat) (op : Op) : Prop :=

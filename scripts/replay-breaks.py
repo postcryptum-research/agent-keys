@@ -31,17 +31,19 @@ CONTRACTS = ROOT / "contracts"
 BREAK = ROOT / "scripts" / "kontrol-break.py"
 REPLAY = "AccountingReplayTest"
 # The breaks of rules that no history reaches: the corpus moves value, tokens
-# and x402 authorizations through the account's own batch, to one listed payee.
+# and x402 authorizations through the account's own batch, to one listed payee,
+# and pays into one venue from an approval it withdraws, by the call its
+# registration names.
 OUTSIDE = {
     "safe-inner-value": "no call through a Safe",
     "safe-tx-gas-not-held": "no call through a Safe",
     "safe-gas-price-not-held": "no call through a Safe",
     "multisend-legs-summed": "no MultiSend",
-    "allowance-left-open": "no approval",
-    "venue-call-value-counted": "no venue",
-    "venue-call-price-capped": "no venue",
-    "venue-call-is-the-registered-one": "no venue",
-    "venue-call-registration-alone": "no venue",
+    "allowance-left-open": "every approval is the venue's, and is withdrawn in its operation",
+    "venue-call-value-counted": "the venue's call carries no value",
+    "venue-call-price-capped": "no priced order: the venue's call takes the approval, which is charged as the approval",
+    "venue-call-is-the-registered-one": "every call at the venue is the one its registration named",
+    "venue-call-registration-alone": "every registration at the venue is followed by its call",
     "payee-list-ignored": "every transfer goes to the listed payee",
     "payee-high-bits-ignored": "every transfer goes to the listed payee",
     "pre-verification-gas-not-counted": "the gas an operation pays for is its call gas limit alone, at 1 wei",
@@ -57,12 +59,28 @@ BY_THE_MODEL_ONLY = {
 }
 
 
-# A rule no proof states, so that scripts/kontrol-break.py has no break for it:
-# what is booked is announced (#702). The line taken out of the file, and the
-# replay held to the operations' events fails.
+# Rules no proof over the code states, so that scripts/kontrol-break.py has no
+# break for them: what is booked is announced (#702), and the payments into a
+# venue and its refunds (4.12 of the specification), whose theorems are the
+# model's. Each is a file of the policy, the text taken out and what is put in
+# its place ("" takes a line out), and the replay fails on the copy.
 NOT_PROVED = {
     "x402-not-announced": ("policy/PolicyRecords.sol",
-                           "        emit X402Authorized(msg.sender, token, to, value, validAfter, validBefore, nonce);\n"),
+                           "        emit X402Authorized(msg.sender, token, to, value, validAfter, validBefore, nonce);\n", ""),
+    "funding-of-nothing-accepted": ("policy/PolicyRecords.sol",
+                                    "        if (amount == 0) return false;\n", ""),
+    "refund-count-gets-the-whole": ("policy/PolicyRecords.sol",
+                                    "_giveBack(c, m, token, p.chargedIn, part, value);",
+                                    "_giveBack(c, m, token, p.chargedIn, value, value);"),
+    "refund-total-gets-the-part": ("policy/PolicyRecords.sol",
+                                   "w.totalSpent = held > value ? uint128(held - value) : 0;",
+                                   "w.totalSpent = held > part ? uint128(held - part) : 0;"),
+    "refund-counted-in-any-period": ("policy/PolicyRecords.sol",
+                                     "if (chargedIn == t.seen) t.spent -= uint128(part);",
+                                     "t.spent -= uint128(part);"),
+    "record-kept-over-installations": ("policy/PolicyRules.sol",
+                                       "keccak256(abi.encode(m, what, token_))",
+                                       "keccak256(abi.encode(what, token_))"),
 }
 
 
@@ -113,11 +131,11 @@ def main():
             at = Path(tmp, name)
             shutil.copytree(base, at, symlinks=True)
             if name in NOT_PROVED:
-                file, line = NOT_PROVED[name]
+                file, old, new = NOT_PROVED[name]
                 source = (at / "src" / file).read_text()
-                if source.count(line) != 1:
-                    return say(False, f"{name}: not applied", f"the line is in {file} {source.count(line)} times")
-                (at / "src" / file).write_text(source.replace(line, ""))
+                if source.count(old) != 1:
+                    return say(False, f"{name}: not applied", f"the text is in {file} {source.count(old)} times")
+                (at / "src" / file).write_text(source.replace(old, new))
             else:
                 applied = subprocess.run([sys.executable, str(BREAK), name, str(at / "src" / "AgentPolicy.sol")], capture_output=True, text=True)
                 if applied.returncode:

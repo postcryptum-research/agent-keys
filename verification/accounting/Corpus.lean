@@ -26,6 +26,9 @@ inductive Step where
   /-- A reclaim names the authorization's fields, which give its digest, and the token's
   word on its nonce: 0 unused, 1 used, 2 cancelled. -/
   | reclaim (now : Nat) (word : Nat) (r : Registration)
+  /-- A venue's refund under the name `k` (4.12): `x` is what the account's balance grew by
+  in the venue's refund call, an input as the token's word is at a reclaim. -/
+  | ret (x : Nat) (k : Key)
 
 /-- The model's action of a step. A carry's predecessor answers truthfully: it is the
 state as it stands, the id's ended installation. -/
@@ -35,6 +38,7 @@ def Step.action (s : State) : Step → Action
   | .uninstall => .uninstall
   | .charge now op => .charge now op
   | .reclaim now word r => .reclaim now (word != 0) r.digest
+  | .ret x k => .ret x k
 
 /-- A carry is of an ended installation: the corpus has none before the id's first. -/
 def Step.inForm (s : State) : Step → Bool
@@ -60,16 +64,19 @@ def Step.line : Step → String
   | .uninstall => "U"
   | .charge now op =>
     "C " ++ nums ([now, op.window, op.value, op.gas, op.legs.length] ++ op.legs.flatMap (fun p => [p.1, p.2]) ++
-      [op.regs.length] ++ op.regs.flatMap (fun r => [r.digest, r.token, r.value, r.validBefore]))
+      [op.regs.length] ++ op.regs.flatMap (fun r => [r.digest, r.token, r.value, r.validBefore]) ++
+      [op.funds.length] ++ op.funds.flatMap (fun f => [f.name, f.token, f.amount]))
   | .reclaim now word r => "R " ++ nums [now, word, r.digest, r.token, r.value, r.validBefore]
+  | .ret x k => "V " ++ nums [x, k.1, k.2]
 
 /-- The assets a line of expectations names, in this order. -/
-def assets : List Asset := [1, 2]
+def assets : List Asset := [1, 2, 3]
 
 def expectLine (accepted : Bool) (s : State) : String :=
   "E " ++ nums ([bit accepted, bit s.installed, s.epoch, s.native.spent, s.native.seen, s.totalSpentN] ++
     assets.flatMap (fun a => [(s.count a).spent, (s.count a).seen, s.totalSpent a]) ++
-    [s.regs.length] ++ s.regs.map (·.1))
+    [s.regs.length] ++ s.regs.map (·.1) ++
+    [s.recs.length] ++ s.recs.flatMap (fun p => [p.1.1, p.1.2, p.2.sum, p.2.part, p.2.period]))
 
 def renderFrom (s : State) : List Step → List String
   | [] => []
@@ -94,8 +101,14 @@ def day : Nat := 86400
 /-- One unit of a token of six decimals, in wei. -/
 def u6 : Nat := 10 ^ 12
 
+/-- Assets 1 and 2 are transferred to a listed payee and take x402; asset 3 is the venue's
+token, paid into the venue from the operation's own approval (4.12), with no x402 and no
+transfer. On the contract a token the agent transfers has a payee list (#514) and a token
+paid into a venue has none, so one token is for one of the two; that rule is outside the
+model, and the histories keep to it. -/
 def limits (totals : Bool) : List (Asset × Limit) :=
-  [(1, ⟨100, 250, if totals then 600 else 0, true⟩), (2, ⟨50, 120, if totals then 300 else 0, true⟩)]
+  [(1, ⟨100, 250, if totals then 600 else 0, true⟩), (2, ⟨50, 120, if totals then 300 else 0, true⟩),
+   (3, ⟨80, 200, if totals then 500 else 0, false⟩)]
 
 /-- A mandate whose native limits are 150, 300 and 700 units of its face, so that the
 token's limits and the native ones bind at different amounts. -/
@@ -130,12 +143,15 @@ def lastHour : Nat := 2 ^ 48 / hour - 1
 def toTheEnd16 : Config := mandate (2 ^ 16) (some ⟨1, 6⟩) true (2 ^ 48 - 1)
 /-- The second token takes no x402 payment. -/
 def oneX402 : Config := { hourly with limits := [(1, ⟨100, 250, 600, true⟩), (2, ⟨50, 120, 300, false⟩)] }
+/-- The native face is the venue's token: a payment into the venue charges the native side. -/
+def venueFace : Config := { hourly with face := some ⟨3, 6⟩ }
 
 /-- Every limit at the last value its width holds. -/
 def widest : Config :=
   { validAfter := 0, validUntil := 2 ^ 48 - 1, period := 2 ^ 32 - 1,
     capN := 2 ^ 128 - 1, budgetN := 2 ^ 128 - 1, totalN := 2 ^ 128 - 1, face := some ⟨1, 18⟩,
-    limits := [(1, ⟨2 ^ 128 - 1, 2 ^ 128 - 1, 2 ^ 128 - 1, true⟩), (2, ⟨50, 120, 300, true⟩)] }
+    limits := [(1, ⟨2 ^ 128 - 1, 2 ^ 128 - 1, 2 ^ 128 - 1, true⟩), (2, ⟨50, 120, 300, true⟩),
+               (3, ⟨2 ^ 128 - 1, 2 ^ 128 - 1, 0, false⟩)] }
 
 /-- The mandates the generator installs. -/
 def mandates : List Config :=
@@ -157,16 +173,23 @@ def refusedConfigs : List Config :=
     { hourly with limits := [(1, ⟨100, 2 ^ 128, 0, true⟩), (2, ⟨50, 120, 300, true⟩)] },
     { hourly with limits := [(1, ⟨100, 250, 2 ^ 128, true⟩), (2, ⟨50, 120, 300, true⟩)] },
     { hourly with face := some ⟨1, 19⟩ },
-    { hourly with face := some ⟨3, 6⟩ } ]
+    { hourly with face := some ⟨4, 6⟩ } ]
 
 /-! ## Histories written by hand -/
 
 /-- An operation that names the window of its time. -/
-def op (c : Config) (now value gas : Nat) (legs : List (Asset × Nat)) (regs : List Registration) : Step :=
+def op (c : Config) (now value gas : Nat) (legs : List (Asset × Nat)) (regs : List Registration)
+    (funds : List Funding := []) : Step :=
   .charge now { window := if c.period = 0 then 0 else now / c.period, value := value, gas := gas,
-                legs := legs, regs := regs, funds := [], allowed := true }
+                legs := legs, regs := regs, funds := funds, allowed := true }
 
 def pay (c : Config) (now : Nat) (a : Asset) (n : Nat) : Step := op c now 0 0 [(a, n)] []
+
+/-- A payment of `n` of asset `a` into the venue under `name`, from the operation's own approval. -/
+def fund (c : Config) (now name : Nat) (a : Asset) (n : Nat) : Step := op c now 0 0 [] [] [⟨name, a, n⟩]
+
+/-- The venue's refund of `x` under `name`, in asset `a`. -/
+def back (x name : Nat) (a : Asset) : Step := .ret x (name, a)
 
 /-- An operation that names the window `w`, whatever its time. -/
 def opIn (w now value : Nat) : Step :=
@@ -278,7 +301,46 @@ def byHand : List (String × List Step) :=
       refusedConfigs.map .install ++ [.install hourly]),
     ("every limit at the last value its width holds",
       [ .install widest, op widest t0 (2 ^ 128 - 1) 0 [] [], op widest (t0 + 1) 0 1 [] [],
-        pay widest (t0 + 2) 1 1, .uninstall, .carry widest, op widest (t0 + 3) 0 1 [] [] ]) ]
+        pay widest (t0 + 2) 1 1, .uninstall, .carry widest, op widest (t0 + 3) 0 1 [] [] ]),
+    -- payments into the venue, and its refunds (4.12)
+    ("a payment into the venue and its refund in the period: every counter back, the record emptied, nothing more comes",
+      [ .install hourly, fund hourly t0 1 3 50, fund hourly (t0 + 1) 2 3 20, back 50 1 3, back 50 1 3 ]),
+    ("a refund in parts: the rest stays recorded; more than is left returns what is left",
+      [ .install hourly, fund hourly t0 1 3 50, back 15 1 3, back 15 1 3, back 30 1 3 ]),
+    ("two payments under one name in one operation are one record",
+      [ .install hourly, op hourly t0 0 0 [] [] [⟨1, 3, 10⟩, ⟨1, 3, 15⟩], back 100 1 3 ]),
+    ("a refund in a later period: that period's count paid none of it and gets none; the total gives the whole back",
+      [ .install hourly, fund hourly t0 1 3 50, fund hourly (hourEnd + 5) 2 3 15, back 30 1 3, back 30 1 3 ]),
+    ("one name paid in two periods: the part is the last period's; the count gets the part at most, the total the whole",
+      -- the first refund is more than the part (20) and less than the count (30): a count given the
+      -- whole would stand at 5 where 10 must, and still stand
+      [ .install hourly, fund hourly t0 1 3 50, fund hourly (hourEnd + 5) 1 3 20, fund hourly (hourEnd + 6) 2 3 10,
+        back 25 1 3, back 50 1 3 ]),
+    ("a refund of a name never paid, of a payment in another token, and of nothing",
+      [ .install hourly, fund hourly t0 1 3 50, back 10 2 3, back 10 1 1, back 0 1 3, back 10 1 3 ]),
+    ("a payment of nothing",
+      [ .install hourly, fund hourly t0 1 3 0, back 1 1 3 ]),
+    ("a payment at the face: the native side charged with it, and given back with it, each while in its window",
+      [ .install venueFace, fund venueFace t0 1 3 50, back 30 1 3, fund venueFace (hourEnd + 5) 2 3 10, back 20 1 3 ]),
+    ("payments and refunds without totals",
+      [ .install hourlyNoTotals, fund hourlyNoTotals t0 1 3 50, back 20 1 3, fund hourlyNoTotals (hourEnd + 5) 2 3 10,
+        back 30 1 3 ]),
+    ("the venue token's cap and one past it; its budget to its last unit and one past it",
+      [ .install hourly, fund hourly t0 1 3 80, fund hourly (t0 + 1) 1 3 81, fund hourly (t0 + 2) 2 3 80,
+        fund hourly (t0 + 3) 2 3 40, fund hourly (t0 + 4) 2 3 1 ]),
+    ("the venue token's total across periods to its last unit and one past it; a refund makes room again",
+      [ .install hourly, fund hourly t0 1 3 80, fund hourly (t0 + 1) 1 3 80, fund hourly (t0 + 2) 1 3 40,
+        fund hourly (hourEnd + 1) 1 3 80, fund hourly (hourEnd + 2) 1 3 80, fund hourly (hourEnd + 3) 1 3 40,
+        fund hourly (hourEnd + hour + 1) 2 3 80, fund hourly (hourEnd + hour + 2) 2 3 80,
+        fund hourly (hourEnd + hour + 3) 2 3 40, fund hourly (hourEnd + 2 * hour + 1) 2 3 1, back 1 1 3,
+        fund hourly (hourEnd + 2 * hour + 2) 2 3 1 ]),
+    ("a rotation carries the venue token's count and total and loses the record: what was paid returns to no successor",
+      [ .install hourly, fund hourly t0 1 3 50, .uninstall, back 10 1 3, .carry hourly, back 10 1 3,
+        fund hourly (t0 + 5) 1 3 10, back 100 1 3 ]),
+    ("a payment in a token the mandate does not limit",
+      [ .install hourly, fund hourly t0 1 4 5, .uninstall, .install oneX402, fund oneX402 t0 1 3 5 ]),
+    ("a venue record's sum at the last value its width holds, and one past it",
+      [ .install widest, fund widest t0 1 3 (2 ^ 128 - 1), fund widest (2 ^ 32) 1 3 1, fund widest (2 ^ 32 + 1) 2 3 1 ]) ]
 
 /-! ## Histories from a seed -/
 
@@ -329,7 +391,7 @@ def genCharge (wild : Bool) (s : State) (now : Nat) (table : Array Registration)
   let mut legs : List (Asset × Nat) := []
   let nLegs ← oneOf [0, 1, 1, 2]
   for _ in [0:nLegs] do
-    let a ← if wild then oneOf [1, 1, 2, 2, 3] else oneOf [1, 1, 2, 2, 2]
+    let a ← if wild then oneOf [1, 1, 2, 2, 4] else oneOf [1, 1, 2, 2, 2]
     let (cap, left) := room s a m
     let amount ←
       if wild then oneOf [0, cap / 2, cap - 1, cap, cap + 1, left, left + 1]
@@ -367,8 +429,22 @@ def genCharge (wild : Bool) (s : State) (now : Nat) (table : Array Registration)
       fresh := fresh + 1
       table := table.push r
       regs := r :: regs
+  -- payments into the venue, under a period only: the contract installs no venue without one
+  let mut funds : List Funding := []
+  if c.period != 0 then
+    let nFunds ← oneOf [0, 0, 0, 1, 1, 2]
+    for _ in [0:nFunds] do
+      let a ← if wild then oneOf [3, 3, 3, 4] else pure 3
+      let name ← oneOf [1, 1, 2, 3]
+      let (cap, left) := room s a m
+      let amount ←
+        if wild then oneOf [0, cap / 2, cap, cap + 1, left, left + 1]
+        else do
+          let x ← oneOf [1, 2, 5, 9, 14, cap / 4]
+          pure (max 1 (min x left))
+      funds := ⟨name, a, amount⟩ :: funds
   let op : Op := { window := window, value := value, gas := gas, legs := legs.reverse, regs := regs.reverse,
-                   funds := [], allowed := true }
+                   funds := funds.reverse, allowed := true }
   return (op, table, fresh)
 
 /-- A reclaim. A plain one is of a record that stands, at or after its end. A wild one is
@@ -397,6 +473,24 @@ def genReclaim (wild : Bool) (s : State) (now : Nat) (table : Array Registration
   | none =>
     let word := if roll < 6 then 1 else if roll < 10 then 2 else 0
     return (now', word, r, if word = 0 then used else (r.digest, word) :: used)
+
+/-- A venue's refund. A plain one is of a record with something in it, of its sum, its part
+or less; a wild one of any record, or of a name never paid, of the sum and one past it, the
+part and one past it, one unit or nothing. -/
+def genRet (wild : Bool) (s : State) : G (Nat × Key) := do
+  let stranger ← below 100
+  let pool := if wild then s.recs else s.recs.filter (fun p => p.2.sum > 0)
+  let i ← below pool.length
+  match pool[i]? with
+  | some (k, r) =>
+    if wild && stranger < 15 then
+      pure (5, (7, 3))
+    else
+      let x ←
+        if wild then oneOf [r.sum, r.sum + 1, r.part, r.part + 1, 1, 0, r.sum / 2]
+        else oneOf [r.sum, r.part, r.sum / 2, 1]
+      pure (x, k)
+  | none => pure (5, (7, 3))
 
 def history (n : Nat) : G (List Step) := do
   let mut s := init
@@ -430,6 +524,9 @@ def history (n : Nat) : G (List Step) := do
       now := now'
       used := used'
       st := .reclaim now word r
+    else if roll < 46 && (s.recs.length > 0 || wild) then
+      let (x, k) ← genRet wild s
+      st := .ret x k
     else
       let (o, table', fresh') ← genCharge wild s now table (used.map (·.1)) fresh
       table := table'
