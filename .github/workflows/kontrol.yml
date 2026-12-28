@@ -25,6 +25,7 @@ on:
       - contracts/test/PayeeWitness.t.sol
       - contracts/test/NativeFaceProof.t.sol
       - contracts/test/NativeFaceLemmas.k
+      - contracts/test/VenueCallLemmas.k
       - contracts/test/ShapedMandate.sol
       - contracts/test/PolicyParts.sol
       - contracts/test/Deployed.sol
@@ -90,6 +91,9 @@ jobs:
           mkdir -p "$dir/test"
           cp -R contracts/src contracts/lib contracts/foundry.toml "$dir/"
           cp contracts/test/BudgetProof.t.sol contracts/test/VenueCallProof.t.sol contracts/test/PayeeProof.t.sol contracts/test/ShapedMandate.sol contracts/test/PolicyParts.sol contracts/test/Deployed.sol "$dir/test/"
+          # a theorem KEVM lacks, for the venue call's proofs alone (docs/FUZZING.md)
+          cp contracts/test/VenueCallLemmas.k "$dir/"
+          printf "[build.default]\nrequire = 'VenueCallLemmas.k'\nmodule-import = 'VenueCallProof:WORD-DIFFERENCE'\n" > "$dir/kontrol.toml"
           # the bytecode that is deployed, which the image's own build would not make
           scripts/deployed-code.py "$dir"
           # the image runs as its own user, which must write out/ and kout/
@@ -308,7 +312,10 @@ jobs:
             echo "built with the module $module"
             printf "[build.default]\nrequire = 'NativeFaceLemmas.k'\nmodule-import = 'NativeFaceProof:%s'\n" "$module" > "$dir/kontrol.toml"
           else
+            # as the job `prove` builds them, the venue call's lemma included
             cp contracts/test/BudgetProof.t.sol contracts/test/VenueCallProof.t.sol contracts/test/PayeeProof.t.sol contracts/test/ShapedMandate.sol contracts/test/PolicyParts.sol contracts/test/Deployed.sol "$dir/test/"
+            cp contracts/test/VenueCallLemmas.k "$dir/"
+            printf "[build.default]\nrequire = 'VenueCallLemmas.k'\nmodule-import = 'VenueCallProof:WORD-DIFFERENCE'\n" > "$dir/kontrol.toml"
           fi
           git diff --no-index contracts/src "$dir/src" || true
           echo "proof=$proof" >> "$GITHUB_OUTPUT"

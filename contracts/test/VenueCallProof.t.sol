@@ -59,7 +59,8 @@ contract Answers {
 /// its value and its price are symbolic. That the hash binds the target and
 /// the calldata is held by the tests (`VenueCallPairing.t.sol`), not here:
 /// those are of fixed shapes, not amounts. The third proof rests on the
-/// prover's treatment of the hash as collision-free.
+/// prover's treatment of the hash as collision-free, and Kontrol needs the
+/// lemma of `VenueCallLemmas.k` to see it (`docs/FUZZING.md`).
 contract VenueCallProof {
     Vm internal constant vm = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
 
