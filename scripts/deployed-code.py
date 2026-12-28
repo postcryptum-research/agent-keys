@@ -29,6 +29,9 @@ CONTRACTS = ROOT / "contracts"
 # what the same compilation gives: `type(X).creationCode` on both sides. Which code the script
 # carries when it is run is the check's second half.
 COMPARES_THE_SCRIPT = {"DeployScript.t.sol"}
+# Where a deploy script takes a contract's code to send it. Any whitespace between the
+# tokens, as in made_otherwise: `forge fmt` writes none, but the check does not rest on that.
+CARRIES = r"type\(\s*(\w+)\s*\)\s*\.\s*creationCode"
 
 
 def code_only(source):
@@ -43,7 +46,7 @@ def ours():
 
 def made_otherwise(name, source, contracts):
     """Where a test file makes one of the contracts, or takes its code, other than through Deployed.sol."""
-    forms = r"\bnew (\w+)\s*(?:\{[^}]*\})?\("
+    forms = r"\bnew\s+(\w+)\s*(?:\{[^}]*\}\s*)?\("
     if name not in COMPARES_THE_SCRIPT:
         forms += r"|\btype\(\s*(\w+)\s*\)\s*\.\s*(?:creationCode|runtimeCode)"
     source = code_only(source)
@@ -74,7 +77,7 @@ def check():
     carried = set()
     for script in ("Deploy", "DeployCallRules"):
         code = built(CONTRACTS, script, f"{script}.s.sol")
-        for name in sorted(set(re.findall(r"type\((\w+)\)\.creationCode", (CONTRACTS / "script" / f"{script}.s.sol").read_text())) & contracts):
+        for name in sorted(set(re.findall(CARRIES, (CONTRACTS / "script" / f"{script}.s.sol").read_text())) & contracts):
             carried.add(name)
             if built(CONTRACTS, name) not in code:
                 wrong.append(f"contracts/script/{script}.s.sol carries other code for {name} than the build has")

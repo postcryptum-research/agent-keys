@@ -15,6 +15,7 @@ enforced on chain, so whoever steers it can go no further.
 [![secret scan](https://github.com/postcryptum-research/agent-keys/actions/workflows/gitleaks.yml/badge.svg)](https://github.com/postcryptum-research/agent-keys/actions/workflows/gitleaks.yml)
 [![OpenSSF Scorecard](docs/img/openssf-scorecard.svg)](https://scorecard.dev/viewer/?uri=github.com/postcryptum-research/agent-keys)
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18875/badge)](https://www.bestpractices.dev/projects/18875)
+[![OpenSSF Baseline](https://www.bestpractices.dev/projects/18875/baseline)](https://www.bestpractices.dev/projects/18875)
 [![crates.io](https://img.shields.io/crates/v/agent-signer)](https://crates.io/crates/agent-signer)
 ![status: testnet](https://img.shields.io/badge/status-testnet-orange)
 ![test networks: Base Sepolia, Sepolia, Arc, BNB testnet, Arbitrum Sepolia](https://img.shields.io/badge/test%20networks-Base%20Sepolia%20%C2%B7%20Sepolia%20%C2%B7%20Arc%20%C2%B7%20BNB%20testnet%20%C2%B7%20Arbitrum%20Sepolia-0052FF)

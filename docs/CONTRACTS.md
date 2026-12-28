@@ -2451,7 +2451,8 @@ return the whole budget to the client.
   through an allowance the owner leaves; this one needs none and should have
   none. No job is funded from it (`test_job_aStandingAllowanceFundsNothing`),
   and it would be the escrow's to take, whose administrator can replace its
-  code.
+  code, and with it the token it pays in: `token` is what the escrow answered
+  when the decoder was made, and a new code need not keep it.
 - **The evaluators are the ones who pay.** A provider is paid on the
   evaluator's word, whatever was delivered. The list of evaluators is the list
   of whom the owner trusts to judge.
