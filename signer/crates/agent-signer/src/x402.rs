@@ -57,7 +57,7 @@ const MAX_LIFETIME_SECS: u64 = 3600;
 /// The lifetime to sign for a server's `maxTimeoutSeconds`: the server's
 /// own, within a minute and an hour. The server's number is the most it
 /// waits, so a shorter authorization still pays.
-fn lifetime(max_timeout_secs: u64) -> u64 {
+pub(crate) fn lifetime(max_timeout_secs: u64) -> u64 {
     max_timeout_secs.clamp(MIN_LIFETIME_SECS, MAX_LIFETIME_SECS)
 }
 
@@ -106,7 +106,7 @@ impl Request {
     }
 
     /// The request to `url`: the one named, or, for the paid one, the one that asked the price.
-    fn send(&self, http: &reqwest::Client, url: &str) -> reqwest::RequestBuilder {
+    pub(crate) fn send(&self, http: &reqwest::Client, url: &str) -> reqwest::RequestBuilder {
         let asked = http.request(self.method.clone(), url);
         match &self.body {
             Some(body) => asked.header(reqwest::header::CONTENT_TYPE, "application/json").body(body.clone()),
@@ -116,14 +116,14 @@ impl Request {
 }
 
 /// What an option the account can pay asks: the token, the payee, the amount.
-struct Terms {
+pub(crate) struct Terms {
     token: Address,
     to: Address,
     value: U256,
 }
 
 /// What a server answered to the first request (`x402_ask`).
-enum Asked {
+pub(crate) enum Asked {
     /// No price asked: the answer itself, and whether an offer came beside it.
     Answer { status: u16, body: String, body_cut: bool, offered: bool },
     /// A `402`: the URL that answered, what it requires, each option of its
@@ -226,7 +226,7 @@ fn cheapest(judged: &[Result<Terms, String>]) -> Option<usize> {
 
 /// A `PAYMENT-RESPONSE` that reports a successful settlement: `success` the
 /// boolean `true`.
-fn reports_success(settlement: &Option<Value>) -> bool {
+pub(crate) fn reports_success(settlement: &Option<Value>) -> bool {
     matches!(settlement, Some(s) if s.get("success") == Some(&Value::Bool(true)))
 }
 
@@ -395,7 +395,7 @@ pub struct Reclaim {
     pub chain_time: u64,
 }
 
-fn now() -> u64 {
+pub(crate) fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
@@ -415,7 +415,7 @@ pub(crate) async fn body(mut resp: reqwest::Response, cap: Option<usize>) -> Res
     Ok((String::from_utf8_lossy(&kept).into_owned(), false))
 }
 
-fn header_json(resp: &reqwest::Response, name: &str) -> Result<Option<Value>> {
+pub(crate) fn header_json(resp: &reqwest::Response, name: &str) -> Result<Option<Value>> {
     let Some(h) = resp.headers().get(name) else { return Ok(None) };
     let raw = B64.decode(h.as_bytes()).with_context(|| format!("{name}: not base64"))?;
     Ok(Some(serde_json::from_slice(&raw).with_context(|| format!("{name}: not JSON"))?))
@@ -456,7 +456,10 @@ fn offer_terms(
     rotate: &str,
 ) -> Result<Terms, String> {
     if offer.get("scheme").and_then(Value::as_str) != Some("exact") {
-        return Err("not the `exact` scheme".into());
+        return Err(match offer.get("scheme").and_then(Value::as_str) {
+            Some("batch-settlement") => "not the `exact` scheme but a payment channel (`batch-settlement`), which `channel pay` pays".into(),
+            _ => "not the `exact` scheme".into(),
+        });
     }
     if offer.get("network").and_then(Value::as_str) != Some(network) {
         return Err(format!("not on {network}"));
@@ -511,7 +514,7 @@ fn offer_terms(
 /// escaped (a line break, an escape sequence, a change of writing direction).
 /// A reason an option is not payable is read by a person or a model, and a
 /// seller chooses the option's words.
-fn said(sent: &Value) -> String {
+pub(crate) fn said(sent: &Value) -> String {
     match sent {
         Value::String(text) => format!("{text:?}"),
         other => other.to_string().escape_debug().to_string(),
@@ -520,7 +523,7 @@ fn said(sent: &Value) -> String {
 
 /// The EIP-712 domain separator of `name`, `version`, `chain_id` and
 /// `verifying_contract`, as EIP-3009 tokens define it.
-fn eip712_domain(name: &str, version: &str, chain_id: u64, verifying_contract: Address) -> B256 {
+pub(crate) fn eip712_domain(name: &str, version: &str, chain_id: u64, verifying_contract: Address) -> B256 {
     use alloy::primitives::keccak256;
     let mut encoded = Vec::with_capacity(160);
     encoded.extend_from_slice(keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)").as_slice());
@@ -572,6 +575,19 @@ fn with_payment_id(extensions: &Value, id: &str) -> Option<Value> {
     Some(answered)
 }
 
+/// The `extensions` a payment carries, where the server announced any, and
+/// the payment's id where it asked for one.
+pub(crate) fn answered_extensions(required: &Value) -> (Option<Value>, Option<String>) {
+    let Some(extensions) = required.get("extensions").filter(|e| e.is_object()) else { return (None, None) };
+    let id = fresh_payment_id();
+    let Some(answered) = with_payment_id(extensions, &id) else { return (Some(extensions.clone()), None) };
+    if let Some(theirs) = extensions.pointer("/payment-identifier/info/id") {
+        eprintln!("x402:           the server's payment-identifier came with an id of its own ({theirs}): this payment carries the client's");
+    }
+    eprintln!("payment id:     {id}");
+    (Some(answered), Some(id))
+}
+
 impl Session {
     /// The AgentPolicy module this file's permission was installed with.
     pub async fn installed_policy(&self) -> Result<Address> {
@@ -591,7 +607,7 @@ impl Session {
     /// gives them, the caller's limits (`within`), and the end of the
     /// option's own signed offer. Nothing is registered or signed here, and
     /// no key is used.
-    async fn x402_ask(&self, http: &reqwest::Client, body_cap: Option<usize>, request: &Request, within: impl Fn(Address, U256) -> Result<()>) -> Result<Asked> {
+    pub(crate) async fn x402_ask(&self, http: &reqwest::Client, body_cap: Option<usize>, request: &Request, within: impl Fn(Address, U256) -> Result<()>) -> Result<Asked> {
         let asked = format!("{} {}", request.method, request.url);
         let first = request.send(http, &request.url).send().await.with_context(|| asked.clone())?;
         let answered = first.url().clone();
@@ -903,20 +919,9 @@ impl Session {
         });
         // what the server announced goes back as it came (x402 v2, section 5.1.2). One thing is
         // added, where the server asked for it: this payment's id in a `payment-identifier` (#667)
-        let mut payment_id = None;
-        if let Some(extensions) = required.get("extensions").filter(|e| e.is_object()) {
-            let id = fresh_payment_id();
-            payload["extensions"] = match with_payment_id(extensions, &id) {
-                Some(answered) => {
-                    if let Some(theirs) = extensions.pointer("/payment-identifier/info/id") {
-                        eprintln!("x402:           the server's payment-identifier came with an id of its own ({theirs}): this payment carries the client's");
-                    }
-                    eprintln!("payment id:     {id}");
-                    payment_id = Some(id);
-                    answered
-                }
-                None => extensions.clone(),
-            };
+        let (extensions, payment_id) = answered_extensions(required);
+        if let Some(extensions) = extensions {
+            payload["extensions"] = extensions;
         }
         let header = B64.encode(serde_json::to_vec(&payload)?);
         // registered and signed: a request that fails from here on (a timeout
@@ -1203,7 +1208,7 @@ pub(crate) fn rate_limited(e: &anyhow::Error) -> bool {
 /// second. Answers with the cut value and the period's seconds left. Refused
 /// when a minute or less is left, which is also the case where the period
 /// turned between the two reads of the chain's time (`next <= chain_now`).
-fn end_with_period(valid_before: u64, next: u64, chain_now: u64) -> Result<(u64, u64)> {
+pub(crate) fn end_with_period(valid_before: u64, next: u64, chain_now: u64) -> Result<(u64, u64)> {
     const LEAST_LIFE_SECS: u64 = 60;
     let left = next.saturating_sub(chain_now);
     if left <= LEAST_LIFE_SECS {
@@ -1267,7 +1272,8 @@ mod tests {
             offer_terms(&option, "eip155:84532", 84532, &domains, &[(token, vec![payee])], &[(token, 1_000_000)], "rotate")
         };
         assert!(judge(json!("exact")).is_ok());
-        for scheme in [json!("upto"), json!("batch-settlement"), json!("auth-capture"), json!("Exact"), json!("exact "), json!(""), json!(["exact"]), Value::Null] {
+        assert!(judge(json!("batch-settlement")).err().unwrap().starts_with("not the `exact` scheme but a payment channel"));
+        for scheme in [json!("upto"), json!("auth-capture"), json!("Exact"), json!("exact "), json!(""), json!(["exact"]), Value::Null] {
             assert_eq!(judge(scheme.clone()).err().as_deref(), Some("not the `exact` scheme"), "{scheme}");
         }
     }

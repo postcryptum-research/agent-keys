@@ -329,6 +329,7 @@ impl Session {
             VenueKind::Seaport => bail!("the venue {} takes bids at Seaport, which this CLI does not build: an agent builds the order with its own tooling and registers it under the mandate", v.decoder),
             VenueKind::Gateway => bail!("the venue {} takes transfers at Circle's Gateway: `gateway deposit`, `gateway transfer`", v.decoder),
             VenueKind::Jobs => bail!("the venue {} takes jobs at an escrow: `job open`, `job fund`, `job refund`", v.decoder),
+            VenueKind::Channels => bail!("the venue {} takes deposits into payment channels: `channel pay`, `channel withdraw`", v.decoder),
         }
         let config = v.config()?;
         self.check_sale(v, on, "swap", sell_token, buy_token, sell_amount, buy_amount).await?;
@@ -392,7 +393,7 @@ impl Session {
     pub async fn order_call(&self, decoder: Option<Address>, data: Bytes, allowances: &[String], sponsored: bool, pinned: Option<U256>) -> Result<Called> {
         let (v, on) = self.venue(decoder)?;
         if v.kind != VenueKind::Rules {
-            bail!("the venue {} is not a venue of rules: `order sell` places an order, `order swap` makes a swap, `job` opens and funds a job", v.decoder);
+            bail!("the venue {} is not a venue of rules: `order sell` places an order, `order swap` makes a swap, `job` opens and funds a job, `channel pay` pays requests through a channel", v.decoder);
         }
         let config = v.config()?;
         let d = crate::abi::IVenueDecoder::new(v.decoder, self.provider.clone());
@@ -458,6 +459,7 @@ impl Session {
             VenueKind::Seaport => bail!("the venue {} takes bids at Seaport, which this CLI does not build: an agent builds the order with its own tooling and registers it under the mandate", v.decoder),
             VenueKind::Gateway => bail!("the venue {} takes transfers at Circle's Gateway: `gateway deposit`, `gateway transfer`", v.decoder),
             VenueKind::Jobs => bail!("the venue {} takes jobs at an escrow: `job open`, `job fund`, `job refund`", v.decoder),
+            VenueKind::Channels => bail!("the venue {} takes deposits into payment channels: `channel pay`, `channel withdraw`", v.decoder),
             VenueKind::Cowswap | VenueKind::OneInch => {}
         }
         self.check_sale(v, on, "order", sell_token, buy_token, sell_amount, buy_amount).await?;
@@ -526,6 +528,7 @@ impl Session {
             VenueKind::Seaport => bail!("the venue {} takes bids at Seaport, which this CLI does not build: an agent builds the order with its own tooling and registers it under the mandate", v.decoder),
             VenueKind::Gateway => bail!("the venue {} takes transfers at Circle's Gateway: `gateway deposit`, `gateway transfer`", v.decoder),
             VenueKind::Jobs => bail!("the venue {} takes jobs at an escrow: `job open`, `job fund`, `job refund`", v.decoder),
+            VenueKind::Channels => bail!("the venue {} takes deposits into payment channels: `channel pay`, `channel withdraw`", v.decoder),
         };
         eprintln!("order:          sell {sell_amount} of {sell_token} for at least {buy_amount} of {buy_token}, until {valid_to}");
 

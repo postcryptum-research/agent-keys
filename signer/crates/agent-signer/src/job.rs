@@ -107,10 +107,10 @@ impl Session {
         Ok(job)
     }
 
-    /// The two legs of a step at the escrow: the call's registration with the
+    /// The two legs of a step at a venue's escrow: the call's registration with the
     /// policy and the call, which the policy admits only right after it. The
     /// decoder is asked first, so that a call it refuses costs nothing.
-    async fn job_legs(&self, v: &VenueEntry, on: &VenueOnChain, data: Bytes) -> Result<Vec<(Address, U256, Bytes)>> {
+    pub(crate) async fn venue_legs(&self, v: &VenueEntry, on: &VenueOnChain, data: Bytes) -> Result<Vec<(Address, U256, Bytes)>> {
         let config = v.config()?;
         IVenueDecoder::new(v.decoder, self.provider.clone())
             .judge(self.account, config.clone(), data.clone())
@@ -133,7 +133,7 @@ impl Session {
     }
 
     /// The first event of its kind that `place` emitted in an operation's transaction and that is `ours`.
-    async fn said_at<E: SolEvent>(&self, place: Address, inc: &Included, ours: impl Fn(&E) -> bool) -> Result<Option<E>> {
+    pub(crate) async fn said_at<E: SolEvent>(&self, place: Address, inc: &Included, ours: impl Fn(&E) -> bool) -> Result<Option<E>> {
         let receipt = self
             .provider
             .get_transaction_receipt(inc.tx)
@@ -178,7 +178,7 @@ impl Session {
             description: a.description,
             hook: Address::ZERO,
         };
-        let legs = self.job_legs(v, on, call.abi_encode().into()).await?;
+        let legs = self.venue_legs(v, on, call.abi_encode().into()).await?;
         let inc = self
             .send_batch(legs, false, a.sponsored, a.nonce)
             .await
@@ -272,7 +272,7 @@ impl Session {
         }
         let data = IJobEscrow::fundCall { jobId: id, optParams: Bytes::new() }.abi_encode().into();
         let (mut legs, closing) = allowance_legs(&[format!("{token}:{}:{amount}", on.spender)])?;
-        legs.extend(self.job_legs(v, on, data).await?);
+        legs.extend(self.venue_legs(v, on, data).await?);
         legs.extend(closing);
         let inc = self.send_batch(legs, false, sponsored, nonce).await.map_err(|e| {
             not_made(e, "the job was not funded. If nothing was sent (the calls were run first and one reverted, or the mandate refused), nothing was charged. If the operation was included and its execution reverted (the provider raised the price in between), the allowance was charged to the token's budget all the same, and returns when the budget period turns")
@@ -336,7 +336,7 @@ impl Session {
         let legs = if kept.is_none() {
             vec![(policy, U256::ZERO, IAgentPolicyRefunds::venueReclaimCall { id: permission, decoder: v.decoder, order }.abi_encode().into())]
         } else {
-            self.job_legs(v, on, asked.call).await?
+            self.venue_legs(v, on, asked.call).await?
         };
         let inc = self.send_batch(legs, false, sponsored, None).await.map_err(|e| not_made(e, "nothing was taken back, and no token was charged"))?;
         // no event where the job was funded with nothing

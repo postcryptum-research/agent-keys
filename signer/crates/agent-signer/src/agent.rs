@@ -48,6 +48,13 @@ pub struct Deployments {
     /// The chain's decoder of a client's calls at an ERC-8183 job escrow, where one is.
     #[serde(default)]
     pub job_escrow_decoder: Option<Address>,
+    /// The chain's decoder of deposits into x402's payment channels, where their escrow is (#673).
+    #[serde(default)]
+    pub x402_channel_decoder: Option<Address>,
+    /// The validator that answers for the agent's vouchers on such a channel:
+    /// the owner installs it once on an account that uses channels (#673).
+    #[serde(default)]
+    pub voucher_validator: Option<Address>,
     /// Present once `Deploy.s.sol` has deployed the paymaster for this chain.
     #[serde(default)]
     pub whitelist_paymaster: Option<Address>,
@@ -443,8 +450,8 @@ pub struct VenueEntry {
     /// that has not seen it. It must hash to `appData`.
     #[serde(default)]
     pub app_data_document: Option<String>,
-    /// The longest an order may live, seconds; at a job escrow, a job. A
-    /// venue of swaps or of rules has none: a call is made at once.
+    /// The longest an order may live, seconds; at a job escrow, a job; of a
+    /// channel's deposit, the time in which it may still be taken. A venue of swaps or of rules has none: a call is made at once.
     #[serde(default)]
     pub max_life: u32,
     /// The pairs the agent may trade, with their lowest prices. A venue of
@@ -470,6 +477,12 @@ pub struct VenueEntry {
     /// `jobs` only: who may decide that a job is done, which pays its provider.
     #[serde(default)]
     pub evaluators: Vec<Address>,
+    /// `channels` only: the sellers a channel may pay.
+    #[serde(default)]
+    pub receivers: Vec<Address>,
+    /// `channels` only: the longest a channel may hold a withdrawal back, seconds.
+    #[serde(default)]
+    pub max_withdraw_delay: u32,
 }
 
 /// A transfer at Circle's Gateway the agent may make: from this chain's
@@ -568,12 +581,16 @@ pub enum VenueKind {
     /// with the providers and the evaluators the owner listed
     /// (`JobEscrowDecoder`): calls, not orders.
     Jobs,
+    /// x402's payment channels (its `batch-settlement` scheme), each paying
+    /// one seller the owner listed (`X402ChannelDecoder`): deposits the
+    /// account vouches for, and the two calls of a withdrawal.
+    Channels,
 }
 
 impl VenueKind {
     /// Every kind, in one place: a walk over the deployments file's decoders
     /// takes each (`Deployments::venue_decoders`).
-    pub const ALL: [VenueKind; 7] = [
+    pub const ALL: [VenueKind; 8] = [
         VenueKind::Cowswap,
         VenueKind::OneInch,
         VenueKind::Uniswap,
@@ -581,6 +598,7 @@ impl VenueKind {
         VenueKind::Seaport,
         VenueKind::Gateway,
         VenueKind::Jobs,
+        VenueKind::Channels,
     ];
 
     /// The decoder the deployments file names for this kind of venue, if any.
@@ -592,6 +610,7 @@ impl VenueKind {
             VenueKind::Seaport => dep.seaport_bid_decoder,
             VenueKind::Gateway => dep.gateway_intent_decoder,
             VenueKind::Jobs => dep.job_escrow_decoder,
+            VenueKind::Channels => dep.x402_channel_decoder,
             // one decoder a recipe, under `callRules…` keys: none is the kind's own, and
             // `Deployments::venue_decoders` takes them all
             VenueKind::Rules => None,
@@ -609,6 +628,7 @@ impl VenueKind {
             VenueKind::Seaport => "seaportBidDecoder",
             VenueKind::Gateway => "gatewayIntentDecoder",
             VenueKind::Jobs => "jobEscrowDecoder",
+            VenueKind::Channels => "x402ChannelDecoder",
             // one decoder a recipe, under `callRules…` keys (`callRulesAaveV3Pool`, …): the
             // config names one by its `codeHash`, and no single key is the kind's
             VenueKind::Rules => "no key of its own: a decoder of rules is named by its `codeHash`, the file's under `callRules…`",
@@ -706,7 +726,17 @@ impl VenueEntry {
         if self.kind != VenueKind::Jobs && (!self.providers.is_empty() || !self.evaluators.is_empty()) {
             anyhow::bail!("the venue {} names `providers` or `evaluators`: only a venue of kind `jobs` has them", self.decoder);
         }
+        if self.kind != VenueKind::Channels && (!self.receivers.is_empty() || self.max_withdraw_delay != 0) {
+            anyhow::bail!("the venue {} names `receivers` or a `maxWithdrawDelay`: only a venue of kind `channels` has them", self.decoder);
+        }
         match (self.kind, self.app_data) {
+            (VenueKind::Channels, None) if self.max_life != 0 && self.max_withdraw_delay != 0 && self.pairs.is_empty() => {
+                Ok(owner_core::kernel::channel_config(self.max_life, self.max_withdraw_delay, &self.receivers))
+            }
+            (VenueKind::Channels, _) => anyhow::bail!(
+                "the channels venue {} names `pairs`, an `appData`, no `maxLife` or no `maxWithdrawDelay`: it has `receivers`, the time a deposit may be taken in (`maxLife`) and the longest a channel may hold a withdrawal back (`maxWithdrawDelay`), both in seconds",
+                self.decoder
+            ),
             (VenueKind::Jobs, None) if self.max_life != 0 && self.pairs.is_empty() => {
                 Ok(owner_core::kernel::job_escrow_config(self.max_life, &self.providers, &self.evaluators))
             }
@@ -953,7 +983,7 @@ pub struct AgentConfig {
 /// and its budget in whichever order they came, with no name beside either,
 /// and `deny_unknown_fields` sees no field in it (#682). A list field added to
 /// the config is added here, or every config that uses it is refused.
-const LISTS: [&str; 16] = [
+const LISTS: [&str; 17] = [
     "policy.allow",
     "policy.tokens",
     "policy.tokens[].payees",
@@ -966,6 +996,7 @@ const LISTS: [&str; 16] = [
     "policy.venues[].routes",
     "policy.venues[].providers",
     "policy.venues[].evaluators",
+    "policy.venues[].receivers",
     "policy.paymasters",
     "owner.tpm.pcrs",
     "agent.tpm.pcrs",
@@ -2781,6 +2812,7 @@ mod by_name_tests {
                     "routes": [{"sourceToken": a(2), "destinationDomain": 6, "destinationContract": a(8), "destinationToken": a(9), "recipient": "account", "maxFee": "1"}],
                     "providers": [a(13)],
                     "evaluators": [a(14)],
+                    "receivers": [a(15)],
                 }],
                 "nativeFace": {"token": a(10), "decimals": 18},
                 "paymasters": [{"paymaster": a(11)}],
