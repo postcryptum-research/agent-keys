@@ -41,9 +41,11 @@ The slot-0 counter of test policy 2 reads 6 on chain: one write per validated
 operation. So a public bundler including an operation says nothing about the
 rules.
 
-**2. The rule checker of a rule-enforcing bundler** (Pimlico's Alto 0.0.21,
-`TracerResultParserV07`, a port of the reference implementation), fed the
-traces in `traces/`:
+**2. The rule checker of a rule-enforcing bundler** (Pimlico's Alto,
+`TracerResultParserV07`, a port of the reference implementation; the
+verdicts below are of 0.0.21, and since 2026-12-28 the check runs on the
+build `0.0.0-main.20261209T191224` of Alto's main branch, which gives the
+same verdicts on every recorded trace, #737), fed the traces in `traces/`:
 
 | Trace | Verdict |
 |---|---|
@@ -244,8 +246,8 @@ A trace of your own, with nothing spent:
 2. The bundler in safe mode on it, with two of anvil's test keys:
    `npx alto -e 0x0000000071727De22E5E9d8BAf0edAc6f37da032 -r http://127.0.0.1:8545 -x <key> -u <key> --safe-mode true --port 4337 --log-level info > alto.log`
 3. One operation through it: `agent-signer op send --bundler http://127.0.0.1:4337 …`
-   with an `.env` whose `RPC_URL` is the fork. Alto 0.0.21 answers with an
-   HTTP 500 (it cannot decode `DelegateAndRevert`, `0x99410554`, after
+   with an `.env` whose `RPC_URL` is the fork. Alto 0.0.21 answered with an
+   HTTP 500 (it could not decode `DelegateAndRevert`, `0x99410554`, after
    tracing): the trace is in its log all the same.
 4. The trace is the JSON after `tracerResult: ` in `alto.log`; save it to a
    file and give it to `check-traces.mjs`.

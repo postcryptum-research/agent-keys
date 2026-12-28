@@ -1,0 +1,23 @@
+# Read by osv-scanner, and so by the OpenSSF Scorecard's Vulnerabilities check
+# (#737), for package-lock.json in this directory. Each entry is an advisory
+# that stays in the lock file, with the reason. Of the bundler's package the
+# check loads one file, the tracer's result parser, and what that file
+# imports (viem, zod, pino, prom-client, @opentelemetry/api): the server, the
+# job queue and the telemetry are not run. Review each entry when the
+# bundler's version moves.
+
+[[IgnoredVulns]]
+id = "GHSA-mrhx-c7xc-m3w5"
+reason = "zod 3: memory exhaustion on oversized collections. The parser's types are zod schemas and run on traces the check reads from its own files. Fixed in zod 4 only, which the bundler does not accept (^3). Reviewed 2026-12-28."
+
+[[IgnoredVulns]]
+id = "GHSA-r9w7-75q6-r884"
+reason = "cron-parser 4, through bull, the bundler's job queue, which the check never loads. Fixed in 5.10.1, outside bull's range (^4.9.0). Reviewed 2026-12-28."
+
+[[IgnoredVulns]]
+id = "GHSA-w5hq-g745-h8pq"
+reason = "uuid 8, through bull, the bundler's job queue, which the check never loads. Fixed in 11.1.1, outside bull's range (^8.3.0). Reviewed 2026-12-28."
+
+[[IgnoredVulns]]
+id = "GHSA-3v2p-hm54-8qcq"
+reason = "@opentelemetry/instrumentation-http 0.220: telemetry the check never loads. Fixed in 0.222.0, outside the bundler's range (^0.220.0). Reviewed 2026-12-28."

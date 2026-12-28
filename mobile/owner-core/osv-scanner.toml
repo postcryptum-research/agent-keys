@@ -1,0 +1,25 @@
+# Read by osv-scanner, and so by the OpenSSF Scorecard's Vulnerabilities check
+# (#737), for Cargo.lock in this directory. The first is the advisory accepted
+# in .cargo/audit.toml, with the reason given there; the other four are
+# "unmaintained" notices, which `cargo audit` reports as warnings and the
+# scanner counts as advisories. Keep this file in step with .cargo/audit.toml.
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0387"
+reason = "Timing variability in crypto-bigint 0.5.5. Nothing in owner-core compiles it: it is in the lock file as an optional dependency of alloy-primitives (its k256 feature, not enabled). See .cargo/audit.toml. Reviewed 2026-12-28."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0374"
+reason = "basic-toml is unmaintained: a notice, not a vulnerability. Through askama, uniffi's bindings generator (feature cli), which runs on the developer's machine and is not part of the phone library. Reviewed 2026-12-28."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0543"
+reason = "chrono is unmaintained: a notice, not a vulnerability. In the lock file through serde_with's optional chrono feature, which ark-serialize names and nothing we build enables (`cargo tree -i chrono --all-features --target all` prints nothing). Reviewed 2026-12-28."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2024-0388"
+reason = "derivative is unmaintained: a notice, not a vulnerability. In the lock file through ark-ff 0.3 and 0.4, optional under ruint and compiled by nothing we build (`cargo tree -i derivative --all-features --target all` prints nothing). Reviewed 2026-12-28."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2024-0436"
+reason = "paste is unmaintained: a notice, not a vulnerability. A procedural macro alloy-primitives and syn-solidity use at build time; the crate is complete and archived by its author. Reviewed 2026-12-28."

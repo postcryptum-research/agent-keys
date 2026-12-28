@@ -1,6 +1,8 @@
 # `cargo audit` reads this file. Accepted advisories, each with the reason;
 # review them whenever the dependency in question moves.
 
+# The same entries, with the "unmaintained" notices beside them, are in
+# ../osv-scanner.toml for the OpenSSF Scorecard's check (#737); keep the two in step.
 [advisories]
 ignore = [
     # RUSTSEC-2023-0071: Marvin timing side channel in `rsa`. It reaches the
