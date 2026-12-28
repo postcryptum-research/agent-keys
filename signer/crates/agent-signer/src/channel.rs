@@ -81,7 +81,6 @@ struct Channel {
     chain_id: u64,
     escrow: Address,
     account: Address,
-    permission_id: String,
     receiver: Address,
     receiver_authorizer: Address,
     token: Address,
@@ -585,7 +584,8 @@ impl Session {
         let mut open = None;
         for c in state.book.channels.iter().filter(|c| self.is_with(c, on.place, token, terms)) {
             let held = self.at_escrow(on.place, c.id).await?;
-            // paid in under an earlier installation: no voucher of this one covers what the seller counts there
+            // paid in under an earlier installation or another permission: no voucher of this one covers
+            // what the seller counts there
             let deposits = self.deposits_of(c, policy, token_domain, on.spender).await?;
             let Some(deposits) = deposits.filter(|_| held.asked_back.1 == 0) else { continue };
             let room = covered_by(&deposits, &held) >= c.charged.saturating_add(terms.amount);
@@ -725,12 +725,12 @@ impl Session {
         Ok((channel.id, status, text, refusal))
     }
 
-    /// Whether a channel of the state file is this mandate's with the seller, on the option's terms.
+    /// Whether a channel of the state file is the account's with the seller, on the option's terms.
+    /// Whose mandate its deposits are charged to is the policy's to say (`deposits_of`).
     fn is_with(&self, c: &Channel, escrow: Address, token: Address, terms: &Terms) -> bool {
         c.chain_id == self.dep.chain_id
             && c.escrow == escrow
             && c.account == self.account
-            && c.permission_id == self.cfg.permission_id
             && c.token == token
             && (c.receiver, c.receiver_authorizer, c.withdraw_delay) == (terms.receiver, terms.receiver_authorizer, terms.withdraw_delay)
             && terms.refund_authorizer.is_none_or(|key| c.salt.get(12..) == Some(key.as_slice()))
@@ -750,7 +750,6 @@ impl Session {
             chain_id: self.dep.chain_id,
             escrow,
             account: self.account,
-            permission_id: self.cfg.permission_id.clone(),
             receiver: terms.receiver,
             receiver_authorizer: terms.receiver_authorizer,
             token,
@@ -1143,7 +1142,6 @@ mod tests {
             chain_id: 84_532,
             escrow: KEY,
             account: KEY,
-            permission_id: "0x01020304".into(),
             receiver: SELLER,
             receiver_authorizer: KEY,
             token: TOKEN,

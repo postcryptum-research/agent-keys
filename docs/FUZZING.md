@@ -1301,6 +1301,10 @@ FORK_BASE_SEPOLIA_RPC_URL=<an RPC of Base Sepolia> \
     forge test --evm-version osaka --match-contract X402ChannelDeployedTest --match-test 'test_channel|test_vouchers'
 ```
 
+**That it bites.** 35 breaks of the two contracts, one at a time, on 2026-12-28:
+34 fail a test. The last was a condition another one already held, and was taken
+out of the source.
+
 **What it does not cover.** The deployed code runs with the test's token: the
 deployment's own state and USDC's own code are not exercised there. No
 mandate has a channel on any network yet. That the scheme takes the word of such
@@ -1749,6 +1753,12 @@ says, asks the account about each voucher, brings deposits in and claims on chai
 With `CHANNEL_CODE` naming a folder with the escrow's and the collector's code from
 Base Sepolia (the test's comment has the command that reads it), the same test runs
 on that code. CI runs the stand-ins.
+
+**That it bites.** 33 rules of `channel.rs` broken one at a time on 2026-12-28:
+each fails this test or a unit test beside the code. Three more that no test
+missed were found to repeat another rule and were taken out. The phone's review
+of the venue was broken in 17 places the same day, and each fails a test of
+`mobile/owner-core/tests/channels.rs`.
 
 **The phone's review of the same venue.** `mobile/owner-core/tests/channels.rs`
 holds the rows, the refusals and the module's installation and removal, and
