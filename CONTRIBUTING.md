@@ -65,7 +65,8 @@ key; a person's name beside a finding, a review, a mistake or a decision (credit
 with that person's consent); serial numbers, device names, local network addresses and home-directory paths;
 statements about what anyone owns or lacks. An account handle only to address a collaborator directly in a
 comment (a task handed over, a review asked for, thanks), never in code, docs or commits, and never to say who
-made a mistake or decided something: that is "the review", "the owner" and the issue's number.
+made a mistake or decided something: that is "the review", "the owner" and the issue's number. A maintainer's
+or a credited person's own handle, with their consent, is the exception ("Who maintains this").
 
 ## The pull request
 
@@ -80,9 +81,25 @@ made a mistake or decided something: that is "the review", "the owner" and the i
 - What changes rights on a real chain (installing or revoking a mandate, changing a root key, moving funds) is
   done by the account's owner with the owner key, never by a pull request or a script.
 - Contributions are accepted under the licence of the directory they change: Apache-2.0 in `signer/` and
-  `mobile/`, MIT elsewhere ([`README.md`](README.md#license)).
+  `mobile/`, MIT elsewhere ([`README.md`](README.md#license)). By opening a pull request you assert that you
+  have the right to contribute the change under that licence, as the Developer Certificate of Origin puts it;
+  no sign-off line is needed.
 
 Working with an AI coding agent: [`CLAUDE.md`](CLAUDE.md) gives it the same rules and commands.
+
+## Who maintains this
+
+Two maintainers, the two human accounts on the repository's
+[contributors page](https://github.com/postcryptum-research/agent-keys/graphs/contributors): `77ph`, and
+Alex Kuperman, PostCryptum Research. Each holds administrator rights on this repository and on the project's
+other public one, [agent-keys-skills](https://github.com/postcryptum-research/agent-keys-skills), the skills over
+the CLI. Dependabot, and the co-author entry the page shows from commit trailers of before 2026-11-24, hold no
+access.
+
+How the two work: one account writes a change, the other reviews it, and either merges and deploys
+([`CLAUDE.md`](CLAUDE.md), the house rules). What changes rights on a real chain is the account owner's step
+with the owner key, never a maintainer's. Both maintainers see a private vulnerability report
+([`SECURITY.md`](SECURITY.md)); a new collaborator is added by hand by one of them, with the other's knowledge.
 
 ## Where things are
 

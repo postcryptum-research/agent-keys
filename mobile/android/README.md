@@ -23,6 +23,8 @@ export JAVA_HOME=$(/usr/libexec/java_home -v 21)                   # JDK 17 or 2
 cd mobile/android
 ./build-core.sh          # owner-core for arm64 + its Kotlin bindings (cargo-ndk, the NDK; CARGO="cargo +1.94" if needed)
                          # OWNER_CORE_FEATURES=ffi,test-chains for a development phone that signs on the local anvil
+gradle wrapper --gradle-version 8.14.6   # once, with an installed Gradle: writes gradle/wrapper/gradle-wrapper.jar,
+                                         # the one executable the repository does not carry (issue #739)
 ./gradlew assembleDebug
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb shell am start -n dev.tpmsign.owner.spike/.MainActivity

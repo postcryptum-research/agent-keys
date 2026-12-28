@@ -18,6 +18,29 @@ Only the maintainers see the report. Please do not open a public issue for it.
 
 We aim to acknowledge a report within 5 business days.
 
+## Coordinated disclosure
+
+What a reporter can expect, in business days (UTC) from the report:
+
+- within 5, an acknowledgement;
+- within 10, a first assessment: whether the report is in scope and how
+  severe we judge it, with the reasons;
+- within 30 of confirming a vulnerability, a fix released for the signer,
+  the owner apps' core and the tooling. The contracts cannot be changed in
+  place: there, within the same 30 days, the owners of the affected accounts
+  are told, with the way to stop the exposure (pause or revoke the mandate,
+  move the account to an instance without the fault,
+  [`docs/REDEPLOY.md`](docs/REDEPLOY.md)); the redeploy of a fixed instance
+  is the target, and each account's move is signed by its owner, so its
+  date is theirs;
+- publication as a GitHub security advisory on this repository when the fix
+  is out, with credit to the reporter if they want it. A report we cannot
+  fix within 90 days is published then with what we know, unless the
+  reporter asks us to wait.
+
+The same applies on the test networks the project runs on today, where no
+real funds are at stake.
+
 ## Scope
 
 - The contracts in `contracts/`.

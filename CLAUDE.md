@@ -145,7 +145,9 @@ scripts/replay-breaks.py                          # the model's histories replay
   task, asking for a review or an answer, thanking. Never in code, docs or
   commit messages, and never to say in the third person who made a mistake,
   broke something or decided something: those stay "the review", "the
-  owner" and the issue's number.
+  owner" and the issue's number. A maintainer's or a credited person's own
+  handle, with their consent, is the exception (`CONTRIBUTING.md`, "Who
+  maintains this").
 - Anything from a private repository: its paths, issue numbers or wording.
 - Statements about anyone's devices or holdings: what someone owns, has at
   hand, ordered or lacks. The record of a test names the model and the
