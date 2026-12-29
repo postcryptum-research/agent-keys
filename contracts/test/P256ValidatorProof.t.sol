@@ -218,8 +218,11 @@ contract P256ValidatorProof is P256ProofBase {
         assert(_install(other, abi.encode(G2X, G2Y)));
         _assertKey(account, GX, GY);
         bytes memory sig = abi.encodePacked(r, s);
-        // a signature under the other account's key, whatever account the operation names
+        // a signature under the other account's key, whatever account the operation names;
+        // the other account by its own address: Kontrol takes `named` for neither (docs/FUZZING.md)
         _precompileAccepts(true, hash, r, s, G2X, G2Y);
+        assert(account.validate(validator, _op(address(other), sig), hash) == 1);
+        assert(account.ask(validator, address(other), hash, sig) == bytes4(0xffffffff));
         assert(account.validate(validator, _op(named, sig), hash) == 1);
         assert(account.ask(validator, named, hash, sig) == bytes4(0xffffffff));
         // the other account's removal leaves this one's key, and what it judges
