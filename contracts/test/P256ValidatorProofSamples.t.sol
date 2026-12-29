@@ -2,6 +2,8 @@
 pragma solidity ^0.8.38;
 
 import {P256ValidatorProof} from "./P256ValidatorProof.t.sol";
+import {P256ProofBase} from "./P256ProofBase.sol";
+import {P256MockedPrecompile} from "./P256MockedPrecompile.sol";
 
 /// The statements of `P256ValidatorProof` run on sample values by `forge test`,
 /// which does not prove them: the provers do (`.github/workflows/kontrol.yml`,
@@ -9,32 +11,23 @@ import {P256ValidatorProof} from "./P256ValidatorProof.t.sol";
 /// that each statement holds on values at and around the limits, and that the
 /// cases a statement is about are reached: a key is taken, and a signature
 /// accepted, by the validator's code that is deployed.
-contract P256ValidatorProofSamples is P256ValidatorProof {
+contract P256ValidatorProofSamples is P256ValidatorProof, P256MockedPrecompile {
     bytes32 internal constant HASH = keccak256("an operation");
     bytes32 internal constant R = bytes32(uint256(5));
 
-    /// Foundry does not let code be put at the address of a precompile it has, so its calls
-    /// are answered here: the longer match is the one that counts.
-    function _placePrecompile() internal override {}
-
-    function _answer(bytes memory question, bool yes) internal {
-        vm.mockCall(PRECOMPILE, question, yes ? abi.encode(uint256(1)) : bytes(""));
+    function _placePrecompile() internal override(P256ProofBase, P256MockedPrecompile) {
+        super._placePrecompile();
     }
 
-    function _precompileAccepts(bool yes, bytes32 hash, bytes32 r, bytes32 s, bytes32 x, bytes32 y) internal override {
-        vm.clearMockedCalls();
-        _answer("", false);
-        _answer(abi.encode(hash, r, s, x, y), yes);
+    function _precompileAccepts(bool yes, bytes32 hash, bytes32 r, bytes32 s, bytes32 x, bytes32 y)
+        internal
+        override(P256ProofBase, P256MockedPrecompile)
+    {
+        super._precompileAccepts(yes, hash, r, s, x, y);
     }
 
-    function _precompileAcceptsAnything() internal override {
-        vm.clearMockedCalls();
-        _answer("", true);
-    }
-
-    function _fresh(uint256 snapshot) internal returns (uint256) {
-        vm.revertToState(snapshot);
-        return vm.snapshotState();
+    function _precompileAcceptsAnything() internal override(P256ProofBase, P256MockedPrecompile) {
+        super._precompileAcceptsAnything();
     }
 
     function test_samples_key() public {

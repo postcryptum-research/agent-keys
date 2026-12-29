@@ -1,8 +1,9 @@
 // A name for the curve's equation, for the proofs of
-// contracts/test/P256ValidatorProof.t.sol under Kontrol (issue #663). The
-// Kontrol workflow builds that harness with the module below, and no policy
-// harness with this file. What was run with and without it is in
-// docs/FUZZING.md.
+// contracts/test/P256ValidatorProof.t.sol and P256SignerProof.t.sol under
+// Kontrol (issue #663). The Kontrol workflow builds those harnesses with the
+// module below, and no policy harness with this file. Two proofs of the signer
+// take FACE-OFFSETS of NativeFaceLemmas.k as well. What was run with and
+// without each is in docs/FUZZING.md.
 requires "foundry.md"
 
 // A definition, with no assumption in it.

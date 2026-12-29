@@ -9,8 +9,9 @@ contracts/test/VenueCallProof.t.sol proves of a call a venue's decoder
 judged (issue #225), and that contracts/test/NativeFaceProof.t.sol proves of
 an x402 authorization in the native token's ERC-20 face (issue #568), and
 that contracts/test/SafeFaithfulProof.t.sol proves of a Safe transaction's
-execution (issue #663), and every rule of P256Validator, which
-contracts/test/P256ValidatorProof.t.sol proves (the same issue), is broken here alone, and
+execution (issue #663), and every rule of P256Validator and of
+P256Signer, which contracts/test/P256ValidatorProof.t.sol and
+contracts/test/P256SignerProof.t.sol prove (the same issue), is broken here alone, and
 .github/workflows/kontrol.yml requires its proof to fail (issue #130, item
 3): a proof that still passed with its rule broken would prove nothing
 about that rule.
@@ -21,8 +22,8 @@ match exactly once in that function; anything else is an error, not a pass.
 A break of a fixed part or of the code the policy shares with one names its
 file, beside AgentPolicy.sol (`policy/PolicyInstall.sol`,
 `policy/PolicyLedger.sol`, `policy/PolicyRecords.sol`), and so does a break
-of a judge (`judges/SafeShapes.sol`) or of the validator (`P256Validator.sol`,
-`P256Point.sol`); the others are in AgentPolicy.sol.
+of a judge (`judges/SafeShapes.sol`) or of a P-256 module (`P256Validator.sol`,
+`P256Signer.sol`, `P256Point.sol`); the others are in AgentPolicy.sol.
 """
 import os
 import re
@@ -171,6 +172,33 @@ BREAKS = [
     ("p256-key-of-the-account-named", "P256ValidatorProof.check_isolation", "validateUserOp",
      "_verify(msg.sender, userOpHash, userOp.signature)", "_verify(userOp.sender, userOpHash, userOp.signature)",
      "P256Validator.sol"),
+    # the signer of an agent's permission (#663, item C)
+    ("signer-key-written-over", "P256SignerProof.check_install_once", "onInstall",
+     "if (publicKeys[id][msg.sender].x != 0) revert AlreadyInitialized(msg.sender);", "", "P256Signer.sol"),
+    ("signer-install-longer-data", "P256SignerProof.check_install_length", "onInstall",
+     "data.length != 96", "data.length < 96", "P256Signer.sol"),
+    ("signer-key-off-the-curve", "P256SignerProof.check_install", "onInstall",
+     "x == 0 || !P256Point.isOnCurve(x, y)", "x == 0", "P256Signer.sol"),
+    ("signer-key-with-x-zero", "P256SignerProof.check_install_knownPoints", "onInstall",
+     "x == 0 || !P256Point.isOnCurve(x, y)", "!P256Point.isOnCurve(x, y)", "P256Signer.sol"),
+    ("signer-not-counted", "P256SignerProof.check_twoPermissions", "onInstall",
+     "usedIds[msg.sender]++;", "usedIds[msg.sender] = 1;", "P256Signer.sol"),
+    ("signer-y-left-behind", "P256SignerProof.check_uninstall", "onUninstall",
+     "delete publicKeys[id][msg.sender];", "delete publicKeys[id][msg.sender].x;", "P256Signer.sol"),
+    ("signer-not-uncounted", "P256SignerProof.check_uninstall", "onUninstall",
+     "usedIds[msg.sender]--;", "", "P256Signer.sol"),
+    ("signer-removed-without-key", "P256SignerProof.check_uninstall_withoutKey", "onUninstall",
+     "if (publicKeys[id][msg.sender].x == 0) revert NotInitialized(msg.sender);", "", "P256Signer.sol"),
+    ("signer-longer-signature", "P256SignerProof.check_signature_length", "_verify",
+     "signature.length != 64", "signature.length < 64", "P256Signer.sol"),
+    ("signer-no-key-asked-about", "P256SignerProof.check_noKey", "_verify",
+     "if (key.x == 0) return false;", "", "P256Signer.sol"),
+    ("signer-high-s-accepted", "P256SignerProof.check_operation", "_verify",
+     "P256.verifySignature(", "P256.verifySignatureAllowMalleability(", "P256Signer.sol"),
+    ("signer-r-and-s-swapped", "P256SignerProof.check_erc1271", "_verify",
+     "(hash, r, s, key.x, key.y)", "(hash, s, r, key.x, key.y)", "P256Signer.sol"),
+    ("signer-key-of-the-account-named", "P256SignerProof.check_isolation", "checkUserOpSignature",
+     "_verify(id, msg.sender, userOpHash, userOp.signature)", "_verify(id, userOp.sender, userOpHash, userOp.signature)", "P256Signer.sol"),
 ]
 
 
