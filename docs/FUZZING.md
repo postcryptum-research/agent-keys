@@ -2456,13 +2456,13 @@ files hold its shape: one allow-list entry, one payee, a period of a week, a
 total. The run on a local chain, `a_starter_mandate_tops_up_one_address_within_its_allowance`,
 installs the file with its values filled in and sends through the CLI.
 
-Each break of the file fails that run:
+Each break of the file fails both:
 
 | Break | Caught by |
 |---|---|
-| a second address among the payees | local chain |
-| a day in place of the week | local chain |
-| `transferFrom` on the allow-list | local chain |
+| a second address among the payees | unit, local chain |
+| a day in place of the week | unit, local chain |
+| `transferFrom` on the allow-list | unit, local chain |
 
 ```sh
 cd signer
