@@ -255,7 +255,7 @@ tx [`0x785332105fd8085d50e542ff9f677eba964399bbc0d71333ddd71fed03e669bb`](https:
     from the chain (`x402 payments`), a price asked without paying
     (`x402 quote`), several sellers added in one rotation
     ([`docs/ERC1271.md`](ERC1271.md)).
-  - Five starter mandates, complete configs with the owner's values left
+  - Six starter mandates, complete configs with the owner's values left
     open ([`examples/mandates/`](../examples/mandates/README.md)).
   - CoW Swap: the document behind an order's `appData` built, registered and
     shown to the owner

@@ -2845,13 +2845,14 @@ mod starter_tests {
             "<VALID_UNTIL>" => json!(1_830_297_600u64),
             "<FUNCTION_SELECTOR>" => json!("0xd09de08a"),
             "<ACCOUNT>" | "<AGENT_POLICY>" | "<TOKEN>" | "<SELLER>" | "<PAYMASTER>" | "<SELL_TOKEN>" | "<BUY_TOKEN>" | "<COWSWAP_DECODER>" | "<CONTRACT>"
-            | "<REPUTATION_REGISTRY>" => {
+            | "<REPUTATION_REGISTRY>" | "<DEPOSIT_ADDRESS>" => {
                 json!(Address::from_word(alloy::primitives::keccak256(placeholder)).to_string())
             }
             "<GAS_BUDGET>" => sum(3_000_000_000_000_000),
             "<GAS_BUDGET_PER_WEEK>" => sum(2_000_000_000_000_000),
             "<GAS_BUDGET_PER_DAY>" => sum(1_000_000_000_000_000),
             "<CAP_PER_PAYMENT>" => sum(100_000),
+            "<CAP_PER_TRANSFER>" => sum(110_000),
             "<CAP_PER_PAYMENT_WITH_ITS_GAS>" => sum(150_000),
             "<BUDGET_PER_WEEK>" => sum(300_000),
             "<TOTAL>" => sum(500_000),
@@ -2902,7 +2903,7 @@ mod starter_tests {
     fn each_starter_config_loads_once_filled_and_is_the_mandate_its_page_says() {
         let all = starters();
         let names: Vec<&str> = all.iter().map(|(name, _)| name.as_str()).collect();
-        assert_eq!(names, ["calls-only.json", "sell-one-pair.json", "x402-sellers-feedback.json", "x402-sellers-gas-in-token.json", "x402-sellers.json"]);
+        assert_eq!(names, ["calls-only.json", "capped-allowance.json", "sell-one-pair.json", "x402-sellers-feedback.json", "x402-sellers-gas-in-token.json", "x402-sellers.json"]);
         let address = |placeholder: &str| value_for(placeholder).as_str().unwrap().parse::<Address>().unwrap();
         let sum = |placeholder: &str| value_for(placeholder).as_str().unwrap().to_string();
         for (name, starter) in &all {
@@ -2920,6 +2921,17 @@ mod starter_tests {
                     assert_eq!(allow, [(address("<CONTRACT>"), "0xd09de08a")]);
                     assert!(policy.tokens.is_empty() && policy.venues.is_empty() && policy.paymasters.is_empty());
                     assert_eq!((policy.budget.clone(), policy.period), (sum("<GAS_BUDGET>"), 0));
+                }
+                "capped-allowance.json" => {
+                    // `transfer` of the one token and nothing else, to the one address
+                    assert_eq!(allow, [(address("<TOKEN>"), "0xa9059cbb")]);
+                    assert_eq!((policy.budget.clone(), policy.period), (sum("<GAS_BUDGET_PER_WEEK>"), 604_800));
+                    let [token] = &policy.tokens[..] else { panic!("one token") };
+                    assert!(token.token == address("<TOKEN>") && !token.x402);
+                    assert_eq!((token.max_per_op.clone(), token.budget.clone(), token.total.clone()), (sum("<CAP_PER_TRANSFER>"), sum("<BUDGET_PER_WEEK>"), Some(sum("<TOTAL>"))));
+                    let Some(Payees::Only(payees)) = &token.payees else { panic!("a list of payees") };
+                    assert_eq!(payees, &[address("<DEPOSIT_ADDRESS>")]);
+                    assert!(policy.venues.is_empty() && policy.paymasters.is_empty());
                 }
                 "sell-one-pair.json" => {
                     assert_eq!(allow, [(address("<AGENT_POLICY>"), "0x27ddae76")]);

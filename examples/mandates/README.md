@@ -2,7 +2,7 @@
 
 [`docs/AGENT_CONFIG.md`](../../docs/AGENT_CONFIG.md) describes every field of
 an agent config, and a mandate for a common case still has to be put together
-from it. The five files here are those cases written out: each is a complete
+from it. The six files here are those cases written out: each is a complete
 agent config whose mandate does one thing, with every value that is yours to
 choose left as a placeholder between angle brackets. You copy one, write your
 values in, and the owner installs it.
@@ -22,10 +22,11 @@ Error: one place of the config still holds a placeholder for a value: policy.val
 | [`x402-sellers.json`](x402-sellers.json) | pay the listed x402 sellers in one token: so much a payment, so much a week, so much over the mandate's life, until its end | pay anyone else, transfer the token, send native value, call any other contract |
 | [`x402-sellers-gas-in-token.json`](x402-sellers-gas-in-token.json) | the same, with the gas of its operations billed in that token by one paymaster, so that the account needs no native coin | the same, and pay for gas in any other way: with the account's own coin, or through another paymaster |
 | [`x402-sellers-feedback.json`](x402-sellers-feedback.json) | the same as `x402-sellers.json`, and say in ERC-8004's reputation registry what a payment to a seller was worth | the same, and call any other function of that registry or of the identity registry |
+| [`capped-allowance.json`](capped-allowance.json) | send one token to one address, such as its own deposit address at an exchange: so much a transfer, so much a week, so much over the mandate's life, until its end | send it anywhere else, approve it for anyone, send native value, call any other contract |
 | [`sell-one-pair.json`](sell-one-pair.json) | place sell orders of one token for one other at CoW Swap, never under a lowest price: so much an order, so much a day | sell another pair or the other way round, use another venue, transfer either token, call any contract |
 | [`calls-only.json`](calls-only.json) | call the listed functions of one contract | send native value with a call, move a token, call anything else |
 
-In all five `maxValuePerOp` is `"0"`: no operation of the agent's sends the
+In all six `maxValuePerOp` is `"0"`: no operation of the agent's sends the
 account's native coin anywhere. The limits are held by the `AgentPolicy`
 contract on chain, not by the CLI, so they hold for an agent that is taken
 over as well ([`docs/HOW_IT_WORKS.md`](../../docs/HOW_IT_WORKS.md)). The CLI
@@ -67,12 +68,14 @@ key spec is an object and the end date a number.
 | `<ACCOUNT>` | all | the account's address |
 | `<VALID_UNTIL>` | all | the end of the mandate in Unix seconds, a number without quotes (`date -u -d 2027-03-01 +%s` on Linux) |
 | `<AGENT_POLICY>` | the three for x402, and the sale | the `agentPolicy` address of the deployments file: the agent registers payments and orders there |
-| `<TOKEN>` | the three for x402 | the token paid in, one with EIP-3009 authorizations as USDC has them |
+| `<TOKEN>` | the three for x402, `capped-allowance.json` | the token paid in, for x402 one with EIP-3009 authorizations as USDC has them; the token sent |
 | `<SELLER>` | the three for x402 | the address the seller is paid at; `agent-signer x402 quote --agent <file> <url>` shows what a URL asks and for whom. More sellers are more addresses in the list |
 | `<CAP_PER_PAYMENT>` | `x402-sellers.json`, `x402-sellers-feedback.json` | the most one payment may be, in the token's smallest units (USDC has six decimals: `"1000000"` is 1 USDC) |
+| `<DEPOSIT_ADDRESS>` | `capped-allowance.json` | the one address the token may go to. At an exchange: a deposit address that is yours alone, for this token on this chain ([`docs/CAPPED_ALLOWANCE.md`](../../docs/CAPPED_ALLOWANCE.md)) |
+| `<CAP_PER_TRANSFER>` | `capped-allowance.json` | the most one transfer may be, in the token's smallest units |
 | `<CAP_PER_PAYMENT_WITH_ITS_GAS>` | `x402-sellers-gas-in-token.json` | the most one operation may take of the token: a payment and the gas of registering it together |
-| `<BUDGET_PER_WEEK>` | the three for x402 | the most in one week, in the same units. The weeks are fixed, each from a Thursday 00:00 UTC |
-| `<TOTAL>` | the three for x402 | the most over the mandate's whole life, at least one week's budget |
+| `<BUDGET_PER_WEEK>` | the three for x402, `capped-allowance.json` | the most in one week, in the same units. The weeks are fixed, each from a Thursday 00:00 UTC |
+| `<TOTAL>` | the three for x402, `capped-allowance.json` | the most over the mandate's whole life, at least one week's budget |
 | `<GAS_BUDGET_PER_WEEK>`, `<GAS_BUDGET_PER_DAY>`, `<GAS_BUDGET>` | where the account pays its own gas | the native coin the agent's operations may use for gas, in wei: a week's, a day's, or for the mandate's whole life in `calls-only.json`. Each operation is charged the most its gas can cost, so this holds as many times that figure as the agent is to make operations ([what the native budget has to cover](../../docs/AGENT_CONFIG.md#the-gas-a-ceiling-on-its-price)) |
 | `<REPUTATION_REGISTRY>` | `x402-sellers-feedback.json` | ERC-8004's reputation registry on your chain: `0x8004B663056A597Dffe9eCcC1965A193B7388713` on the test networks of [`docs/ERC8004.md`](../../docs/ERC8004.md#the-registries) |
 | `<PAYMASTER>` | `x402-sellers-gas-in-token.json` | the paymaster that bills the token for gas, as Circle's bills USDC |
@@ -184,6 +187,26 @@ registry about an agent the account never paid is taken, as said above.
 Under `x402-sellers.json`, beside it on the same account, the same command
 is refused by the policy.
 
+### `capped-allowance.json`
+
+The agent sends the token with `agent-signer op send --agent <file> --target
+<token> --data <transfer calldata>`, to the one address listed. What it is
+for, and what it cannot hold once the money has arrived, is in
+[`docs/CAPPED_ALLOWANCE.md`](../../docs/CAPPED_ALLOWANCE.md).
+
+`[V anvil_cli: a_starter_mandate_tops_up_one_address_within_its_allowance]`
+A transfer of exactly the cap arrives. One a unit over it, one to another
+address and one to the account itself are refused by the policy, and so are
+the token's `approve` and `transferFrom`, a call to another contract and a
+transfer of native value to the listed address; a refusal charges nothing.
+The week's budget is spent to the unit and one unit more is refused, with
+the same amount come back to the account and three days later as well; the
+next week it is sent again. Once the total is reached a transfer of one
+unit is refused though the week's budget has room, and in the week after as
+well. A unit the total still had cannot be sent after the owner's revoke,
+nor a second after the end: the EntryPoint answers `AA22 expired or not
+due`.
+
 ### `sell-one-pair.json`
 
 The agent places an order with `agent-signer order sell --agent <file> --sell
@@ -236,9 +259,9 @@ expired or not due`.
 
 Each of these tests fills the file's placeholders and nothing else, so the
 mandate it installs on the local chain is the file's own: `calls-only.json`
-by `permission add`, the other four by `permission rotate`, and each read
-back with `permission show --check`. That each file
-loads once filled, and that the page names every placeholder of the files
+and `capped-allowance.json` by `permission add`, the other four by
+`permission rotate`, and each read back with `permission show --check`. That
+each file loads once filled, and that the page names every placeholder of the files
 and no other, is held by `agent.rs:
 each_starter_config_loads_once_filled_and_is_the_mandate_its_page_says` and
 `the_starter_page_names_every_placeholder_of_the_files_and_no_other`.

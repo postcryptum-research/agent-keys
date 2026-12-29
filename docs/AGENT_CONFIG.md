@@ -411,10 +411,10 @@ the CLI says so before anything is sent.
 
 A mandate for a common case does not have to be put together from the
 fields below. [`examples/mandates/`](../examples/mandates/README.md) holds
-five complete configs, one mandate each: pay listed x402 sellers, the same
+six complete configs, one mandate each: pay listed x402 sellers, the same
 with the gas billed in the token, the same with feedback about a seller in
-ERC-8004's reputation registry, sell one pair at CoW Swap, call listed
-functions. Each leaves the values that are the owner's choice as
+ERC-8004's reputation registry, send one token to one address, sell one pair
+at CoW Swap, call listed functions. Each leaves the values that are the owner's choice as
 placeholders between angle brackets, such as `"<VALID_UNTIL>"`. A string
 value of that form is an error when a config is read, in any field, and the
 error names each place where one is left, so a starter config cannot be
