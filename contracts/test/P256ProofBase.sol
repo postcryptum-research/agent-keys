@@ -30,7 +30,7 @@ contract Precompile {
 }
 
 /// What the proofs of the P-256 modules share (`P256ValidatorProof.t.sol`,
-/// `P256SignerProof.t.sol`): the stand-in for the precompile, which is the
+/// `P256SignerProof.t.sol`, `TimelockProof.t.sol`): the stand-in for the precompile, which is the
 /// chain's and trusted, and the curve's constants.
 abstract contract P256ProofBase {
     Vm internal constant vm = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
