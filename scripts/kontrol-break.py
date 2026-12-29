@@ -12,10 +12,11 @@ that contracts/test/SafeFaithfulProof.t.sol proves of a Safe transaction's
 execution (issue #663), and every rule of P256Validator, of P256Signer and
 of TimelockedP256RecoveryValidator, which
 contracts/test/P256ValidatorProof.t.sol, contracts/test/P256SignerProof.t.sol
-and contracts/test/TimelockProof.t.sol prove (the same issue), is broken here
-alone, and .github/workflows/kontrol.yml requires its proof to fail (issue
-#130, item 3): a proof that still passed with its rule broken would prove
-nothing about that rule.
+and contracts/test/TimelockProof.t.sol prove (the same issue), and the one
+rule P256RecoveryValidator adds (contracts/test/P256RecoveryProof.t.sol), is
+broken here alone, and .github/workflows/kontrol.yml requires its proof to
+fail (issue #130, item 3): a proof that still passed with its rule broken
+would prove nothing about that rule.
 
 A break is a text replacement inside one function, found by its signature,
 so that comments added around the code do not move it. The replacement must
@@ -24,7 +25,8 @@ A break of a fixed part or of the code the policy shares with one names its
 file, beside AgentPolicy.sol (`policy/PolicyInstall.sol`,
 `policy/PolicyLedger.sol`, `policy/PolicyRecords.sol`), and so does a break
 of a judge (`judges/SafeShapes.sol`) or of a P-256 module (`P256Validator.sol`,
-`P256Signer.sol`, `TimelockedP256RecoveryValidator.sol`, `P256Point.sol`); the
+`P256Signer.sol`, `TimelockedP256RecoveryValidator.sol`, `P256RecoveryValidator.sol`,
+`P256Point.sol`); the
 others are in AgentPolicy.sol.
 """
 import os
@@ -250,6 +252,9 @@ BREAKS = [
      "_verify(msg.sender, userOpHash, userOp.signature)", "_verify(userOp.sender, userOpHash, userOp.signature)", "TimelockedP256RecoveryValidator.sol"),
     ("timelock-answers-erc1271", "TimelockProof.check_erc1271", "isValidSignatureWithSender",
      "return ERC1271_INVALID;", "return 0x1626ba7e;", "TimelockedP256RecoveryValidator.sol"),
+    # the recovery key without a delay: P256Validator, but for this (#663, item C)
+    ("recovery-answers-erc1271", "P256RecoveryProof.check_erc1271", "isValidSignatureWithSender",
+     "return ERC1271_INVALID;", "return 0x1626ba7e;", "P256RecoveryValidator.sol"),
 ]
 
 
