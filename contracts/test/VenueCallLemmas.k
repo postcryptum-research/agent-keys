@@ -1,7 +1,8 @@
 // A lemma for the proofs of contracts/test/VenueCallProof.t.sol under Kontrol
-// (issue #225) and those of the P-256 modules (issue #663): the Kontrol
-// workflow builds these harnesses with the module below, and no other with
-// this file. What was run with and without it is in docs/FUZZING.md.
+// (issue #225) and those of the P-256 modules and the gas sponsor (issue
+// #663): the Kontrol workflow builds these harnesses with the module below,
+// and no other with this file. What was run with and without it is in
+// docs/FUZZING.md.
 requires "foundry.md"
 
 // A theorem, with no assumption in it.

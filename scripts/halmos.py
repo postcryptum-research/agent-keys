@@ -5,7 +5,8 @@
 
 The harnesses are those Kontrol proves in .github/workflows/kontrol.yml. Required here:
 - every `check_` function of BudgetProof, VenueCallProof, PayeeProof, NativeFaceProof, SafeFaithfulProof,
-  P256ValidatorProof, P256SignerProof, TimelockProof and P256RecoveryProof passes;
+  P256ValidatorProof, P256SignerProof, TimelockProof, P256RecoveryProof and
+  PaymasterProof passes;
 - each rule broken alone, in a copy of the contracts (scripts/kontrol-break.py), fails its proof with a counterexample;
 - both witnesses of PayeeWitness do too: transfers are accepted in the search, so check_payee_listed is about them;
 - both of NativeFaceWitness: a registration is accepted and a reclaim succeeds in the search (#568);
@@ -28,7 +29,8 @@ CONTRACTS = ROOT / "contracts"
 BREAK = ROOT / "scripts" / "kontrol-break.py"
 DEPLOYED = ROOT / "scripts" / "deployed-code.py"
 PROOFS = ["BudgetProof", "VenueCallProof", "PayeeProof", "NativeFaceProof", "SafeFaithfulProof",
-          "P256ValidatorProof", "P256SignerProof", "TimelockProof", "P256RecoveryProof"]
+          "P256ValidatorProof", "P256SignerProof", "TimelockProof", "P256RecoveryProof",
+          "PaymasterProof"]
 WITNESSES = ["PayeeWitness", "NativeFaceWitness", "SafeFaithfulWitness"]
 PASSED, COUNTEREXAMPLE = 0, 1  # halmos: Exitcode
 # where a counterexample is wanted, Halmos stops at the first it calls valid: the queries left may never be answered
