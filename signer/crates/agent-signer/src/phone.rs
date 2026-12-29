@@ -528,7 +528,7 @@ fn lan_session<T>(
                     continue;
                 };
                 if !eq_ct(req.url().as_bytes(), path.as_bytes()) {
-                    let _ = req.respond(tiny_http::Response::empty(404));
+                    respond_apart(req, tiny_http::Response::empty(404));
                     strike(&mut strikes)?;
                     continue;
                 }
@@ -536,7 +536,7 @@ fn lan_session<T>(
                     tiny_http::Method::Get => {
                         let r = tiny_http::Response::from_data(request.to_vec())
                             .with_header(tiny_http::Header::from_bytes("Content-Type", "application/json").expect("header"));
-                        let _ = req.respond(r);
+                        respond_apart(req, r);
                     }
                     tiny_http::Method::Post => {
                         // an answer still being read has not shown this session's secret: it is
@@ -552,7 +552,7 @@ fn lan_session<T>(
                         read_body(req, mac, read.clone());
                     }
                     _ => {
-                        let _ = req.respond(tiny_http::Response::empty(405));
+                        respond_apart(req, tiny_http::Response::empty(405));
                     }
                 }
                 continue;
@@ -561,7 +561,7 @@ fn lan_session<T>(
         let body = match body {
             Ok(b) => b,
             Err(why) => {
-                let _ = req.respond(tiny_http::Response::from_string(why).with_status_code(400));
+                respond_apart(req, tiny_http::Response::from_string(why).with_status_code(400));
                 strike(&mut strikes)?;
                 continue;
             }
@@ -637,6 +637,17 @@ fn read_body(mut req: tiny_http::Request, mac: Option<String>, done: std::sync::
                 }
             });
         let _ = done.send((req, mac, result));
+    });
+}
+
+/// Answers a request whose body was not read whole, on a thread of its own:
+/// when the request is dropped, the HTTP server reads what is left of the body
+/// it announced, so a client that sends none of it would hold the session's
+/// loop, and the phone with it, until it closed the connection. The thread
+/// ends when that client does, or the CLI.
+fn respond_apart<R: Read + Send + 'static>(req: tiny_http::Request, response: tiny_http::Response<R>) {
+    std::thread::spawn(move || {
+        let _ = req.respond(response);
     });
 }
 
