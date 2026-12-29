@@ -31,6 +31,10 @@ So for a function of some protocol the question is one:
   admits a call a decoder judged. The swap and the calls with a rule for
   each argument, below, are such decoders.
 
+An exchange that takes orders off the chain, with a key of its own, is not on
+this page: there the mandate can hold only what the agent sends to it
+([`CAPPED_ALLOWANCE.md`](CAPPED_ALLOWANCE.md)).
+
 ## How an agent uses a protocol that pulls tokens
 
 A lending pool or a staking contract takes tokens through an allowance. The

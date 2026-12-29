@@ -90,8 +90,8 @@ Error: eth_estimateUserOperationGas
 - **No agent key file.** The agent's key is generated inside a TPM 2.0, an Apple Secure Enclave or a TROPIC01. It
   cannot be read or copied: not by malware, not by you.
 - **Limits the chain enforces.** The owner sets a mandate: which contracts and functions, how much per action,
-  a budget (in all or per period), a time window, token limits. Anything else is refused on chain, whatever
-  the agent is told to do.
+  a budget for each period and a total over the mandate's whole life, a time window, token limits. Anything
+  else is refused on chain, whatever the agent is told to do.
 - **One step to stop it.** The owner revokes the agent, or replaces its key, in one transaction.
 - **The owner's key on a separate device.** A YubiKey today; phone apps exist as development builds. The
   agent's machine never holds it.
