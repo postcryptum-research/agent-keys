@@ -4,8 +4,8 @@
     scripts/halmos.py [--loop N]      # HALMOS names the program, `halmos` by default; JOBS how many run at once, 4 by default
 
 The harnesses are those Kontrol proves in .github/workflows/kontrol.yml. Required here:
-- every `check_` function of BudgetProof, VenueCallProof, PayeeProof, NativeFaceProof, SafeFaithfulProof and
-  P256ValidatorProof passes;
+- every `check_` function of BudgetProof, VenueCallProof, PayeeProof, NativeFaceProof, SafeFaithfulProof,
+  P256ValidatorProof and P256SignerProof passes;
 - each rule broken alone, in a copy of the contracts (scripts/kontrol-break.py), fails its proof with a counterexample;
 - both witnesses of PayeeWitness do too: transfers are accepted in the search, so check_payee_listed is about them;
 - both of NativeFaceWitness: a registration is accepted and a reclaim succeeds in the search (#568);
@@ -27,7 +27,7 @@ ROOT = Path(__file__).resolve().parent.parent
 CONTRACTS = ROOT / "contracts"
 BREAK = ROOT / "scripts" / "kontrol-break.py"
 DEPLOYED = ROOT / "scripts" / "deployed-code.py"
-PROOFS = ["BudgetProof", "VenueCallProof", "PayeeProof", "NativeFaceProof", "SafeFaithfulProof", "P256ValidatorProof"]
+PROOFS = ["BudgetProof", "VenueCallProof", "PayeeProof", "NativeFaceProof", "SafeFaithfulProof", "P256ValidatorProof", "P256SignerProof"]
 WITNESSES = ["PayeeWitness", "NativeFaceWitness", "SafeFaithfulWitness"]
 PASSED, COUNTEREXAMPLE = 0, 1  # halmos: Exitcode
 
@@ -43,7 +43,7 @@ def project(at):
     shutil.copytree(CONTRACTS / "src", at / "src")
     shutil.copy(CONTRACTS / "foundry.toml", at)
     (at / "lib").symlink_to(CONTRACTS / "lib")
-    for name in [f"{c}.t.sol" for c in [*PROOFS, *WITNESSES]] + ["ShapedMandate.sol", "PolicyParts.sol", "Deployed.sol"]:
+    for name in [f"{c}.t.sol" for c in [*PROOFS, *WITNESSES]] + ["ShapedMandate.sol", "PolicyParts.sol", "P256ProofBase.sol", "Deployed.sol"]:
         shutil.copy(CONTRACTS / "test" / name, at / "test")
     return at
 

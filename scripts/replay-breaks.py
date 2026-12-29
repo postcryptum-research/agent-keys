@@ -15,7 +15,7 @@ Required here:
 Each break's line also says whether the rules the test states itself, without
 the model, fail too; the breaks they miss are named in BY_THE_MODEL_ONLY.
 A break that the corpus does not reach is named in OUTSIDE with the reason, and
-one of another contract than the policy begins with NOT_THE_POLICY, so that a
+one of another contract than the policy begins with one of NOT_THE_POLICY, so that a
 break added to scripts/kontrol-break.py is either caught by the replay or named
 here. A copy that does not build is a failure, not a break caught.
 """
@@ -50,8 +50,8 @@ OUTSIDE = {
     "pre-verification-gas-not-counted": "the gas an operation pays for is its call gas limit alone, at 1 wei",
     "gas-not-priced": "every operation pays 1 wei per gas",
 }
-# The breaks of a contract that is not the policy: the validator (P256Validator.sol) books nothing.
-NOT_THE_POLICY = "p256-"
+# The breaks of contracts that are not the policy: a P-256 module (P256Validator.sol, P256Signer.sol) books nothing.
+NOT_THE_POLICY = ("p256-", "signer-")
 # The breaks that only the model's answers notice: the rules the test states
 # itself hold a carry to raising no count, and these lower one.
 BY_THE_MODEL_ONLY = {

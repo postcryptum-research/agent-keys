@@ -1,8 +1,10 @@
 // Lemmas for the proofs of contracts/test/NativeFaceProof.t.sol under Kontrol
 // (issue #568). The Kontrol workflow builds that harness with one of the two
 // modules below (.github/workflows/kontrol.yml says which proof gets which);
-// no other harness is built with this file. What each rule is for, and what
-// was run with and without it, is in docs/FUZZING.md.
+// FACE-OFFSETS serves two proofs of contracts/test/P256SignerProof.t.sol too
+// (issue #663), and no other harness is built with this file's rules. What
+// each rule is for, and what was run with and without it, is in
+// docs/FUZZING.md.
 requires "foundry.md"
 
 // A theorem, for every proof of the harness that Kontrol runs.

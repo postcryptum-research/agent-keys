@@ -3,12 +3,12 @@ name: kontrol
 # decoder's call of contracts/test/VenueCallProof.t.sol, the payee list's of
 # contracts/test/PayeeProof.t.sol, those of an x402 authorization in the
 # native token's face of contracts/test/NativeFaceProof.t.sol and those of the
-# validator of contracts/test/P256ValidatorProof.t.sol under Kontrol (KEVM),
-# issues #130, #225, #568 and #663, and each rule broken alone to see its
-# proof fail.
+# P-256 modules of contracts/test/P256ValidatorProof.t.sol and
+# contracts/test/P256SignerProof.t.sol under Kontrol (KEVM), issues #130,
+# #225, #568 and #663, and each rule broken alone to see its proof fail.
 # It takes hours (each job's limit is below), so it does not run on every
 # pull request: by hand, once a week (on master), and on a pull request that
-# changes the policy, the validator, a harness, the breaks, the compiler settings or this
+# changes the policy, a P-256 module, a harness, the breaks, the compiler settings or this
 # file.
 on:
   workflow_dispatch:
@@ -21,6 +21,7 @@ on:
       - contracts/src/judges/**
       - contracts/src/venues/VenueCalls.sol
       - contracts/src/P256Validator.sol
+      - contracts/src/P256Signer.sol
       - contracts/src/P256Point.sol
       - contracts/test/BudgetProof.t.sol
       - contracts/test/VenueCallProof.t.sol
@@ -30,6 +31,8 @@ on:
       - contracts/test/NativeFaceLemmas.k
       - contracts/test/P256ValidatorProof.t.sol
       - contracts/test/P256Lemmas.k
+      - contracts/test/P256SignerProof.t.sol
+      - contracts/test/P256ProofBase.sol
       - contracts/test/VenueCallLemmas.k
       - contracts/test/ShapedMandate.sol
       - contracts/test/PolicyParts.sol
@@ -71,6 +74,10 @@ env:
   # named here, which do not close without it, and their breaks are built
   # with it (docs/FUZZING.md).
   FACE_OFFSET_PROOFS: check_reclaim_exactlyOnce|check_reclaim_earlierPeriod
+  # The two proofs of the signer that hold two permissions side by side do
+  # not close without that assumption either, and they alone of the P-256
+  # modules' proofs, and their breaks, are built with it.
+  P256_OFFSET_PROOFS: P256SignerProof.check_twoPermissions|P256SignerProof.check_isolation
 jobs:
   prove:
     runs-on: ubuntu-latest
@@ -208,40 +215,59 @@ jobs:
           grep -q "PROOF PASSED" "$RUNNER_TEMP/prove.log" && ! grep -q "PROOF FAILED" "$RUNNER_TEMP/prove.log" \
             || { echo "$PROOF did not pass"; exit 1; }
 
-  # The proofs of the validator (contracts/test/P256ValidatorProof.t.sol,
-  # issue #663): a contract of its own, built alone, with a name for the
-  # curve's equation (contracts/test/P256Lemmas.k). Its breaks are among
-  # those below.
-  p256-validator:
+  # The proofs of the P-256 modules (contracts/test/P256ValidatorProof.t.sol
+  # and P256SignerProof.t.sol, issue #663): contracts of their own, built
+  # apart from the policy's harnesses, with a name for the curve's equation
+  # (contracts/test/P256Lemmas.k), and those of P256_OFFSET_PROOFS in a build
+  # of their own with the assumption. Their breaks are among those below.
+  p256-modules:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {harness: P256ValidatorProof, offsets: false}
+          - {harness: P256SignerProof, offsets: false}
+          - {harness: P256SignerProof, offsets: true}
+    env:
+      HARNESS: ${{ matrix.harness }}
+      OFFSETS: ${{ matrix.offsets }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: recursive
           persist-credentials: false
       - uses: ./.github/actions/foundry
-      - name: The contracts and the validator's harness alone
+      - name: The contracts and the harness alone
         run: |
           set -euo pipefail
           dir="$RUNNER_TEMP/proof"
           mkdir -p "$dir/test"
           cp -R contracts/src contracts/lib contracts/foundry.toml "$dir/"
-          cp contracts/test/P256ValidatorProof.t.sol contracts/test/Deployed.sol "$dir/test/"
-          cp contracts/test/P256Lemmas.k "$dir/"
-          printf "[build.default]\nrequire = 'P256Lemmas.k'\nmodule-import = 'P256ValidatorProof:CURVE-EQUATION'\n" > "$dir/kontrol.toml"
+          cp "contracts/test/$HARNESS.t.sol" contracts/test/P256ProofBase.sol contracts/test/Deployed.sol "$dir/test/"
+          cp contracts/test/P256Lemmas.k contracts/test/NativeFaceLemmas.k "$dir/"
+          modules="'$HARNESS:CURVE-EQUATION'"
+          [[ "$OFFSETS" == false ]] || modules+=", '$HARNESS:FACE-OFFSETS'"
+          printf "[build.default]\nrequire = ['P256Lemmas.k', 'NativeFaceLemmas.k']\nmodule-import = [%s]\n" "$modules" > "$dir/kontrol.toml"
           scripts/deployed-code.py "$dir"
           chmod -R a+rwX "$dir"
-      - name: Every proof of the validator must pass
+      - name: Every proof of the build must pass
         run: |
           set -euo pipefail
+          tests=()
+          for proof in $(grep -oE '^[[:space:]]*function check_[A-Za-z0-9_]+' "contracts/test/$HARNESS.t.sol" | awk '{print $2}'); do
+            offsets=false
+            [[ ! "$HARNESS.$proof" =~ ^($P256_OFFSET_PROOFS)$ ]] || offsets=true
+            [[ "$offsets" != "$OFFSETS" ]] || tests+=(--match-test "$HARNESS.$proof(")
+          done
+          n=$((${#tests[@]} / 2))
           docker run --rm \
             -e KPROFILE_TELEMETRY_DISABLED=true \
             -v "$RUNNER_TEMP/proof:/home/user/workspace" -w /home/user/workspace \
             "$KONTROL_IMAGE" \
-            bash -c 'kontrol version && time kontrol build && time kontrol prove --match-test "P256ValidatorProof.check_" --workers 3' \
+            bash -c 'kontrol version && time kontrol build && time kontrol prove "$@" --workers 3' _ "${tests[@]}" \
             2>&1 | tee "$RUNNER_TEMP/prove.log"
-          n="$(grep -cE '^[[:space:]]*function check_' contracts/test/P256ValidatorProof.t.sol)"
           grep -q "Finished $n/$n completed\. $n passed\. 0 failed\." "$RUNNER_TEMP/prove.log" \
             || { echo "not all $n proofs ran and passed"; exit 1; }
 
@@ -353,11 +379,13 @@ jobs:
             [[ "${proof#NativeFaceProof.}" =~ ^($FACE_OFFSET_PROOFS)$ ]] && module=FACE-OFFSETS
             echo "built with the module $module"
             printf "[build.default]\nrequire = 'NativeFaceLemmas.k'\nmodule-import = 'NativeFaceProof:%s'\n" "$module" > "$dir/kontrol.toml"
-          elif [[ "$proof" == P256ValidatorProof.* ]]; then
-            # as the job `p256-validator` builds it
-            cp contracts/test/P256ValidatorProof.t.sol contracts/test/Deployed.sol "$dir/test/"
-            cp contracts/test/P256Lemmas.k "$dir/"
-            printf "[build.default]\nrequire = 'P256Lemmas.k'\nmodule-import = 'P256ValidatorProof:CURVE-EQUATION'\n" > "$dir/kontrol.toml"
+          elif [[ "$proof" =~ ^(P256ValidatorProof|P256SignerProof)\. ]]; then
+            # its harness alone, as in the job `p256-modules`
+            cp "contracts/test/${proof%%.*}.t.sol" contracts/test/P256ProofBase.sol contracts/test/Deployed.sol "$dir/test/"
+            cp contracts/test/P256Lemmas.k contracts/test/NativeFaceLemmas.k "$dir/"
+            modules="'${proof%%.*}:CURVE-EQUATION'"
+            [[ ! "$proof" =~ ^($P256_OFFSET_PROOFS)$ ]] || modules+=", '${proof%%.*}:FACE-OFFSETS'"
+            printf "[build.default]\nrequire = ['P256Lemmas.k', 'NativeFaceLemmas.k']\nmodule-import = [%s]\n" "$modules" > "$dir/kontrol.toml"
           else
             # as the job `prove` builds them, the venue call's lemma included
             cp contracts/test/BudgetProof.t.sol contracts/test/VenueCallProof.t.sol contracts/test/PayeeProof.t.sol contracts/test/ShapedMandate.sol contracts/test/PolicyParts.sol contracts/test/Deployed.sol "$dir/test/"
