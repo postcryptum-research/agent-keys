@@ -44,14 +44,24 @@ def ours():
     return {name for file in (CONTRACTS / "src").rglob("*.sol") for name in re.findall(r"^contract (\w+)", file.read_text(), re.M)}
 
 
-def made_otherwise(name, source, contracts):
-    """Where a test file makes one of the contracts, or takes its code, other than through Deployed.sol."""
-    forms = r"\bnew\s+(\w+)\s*(?:\{[^}]*\}\s*)?\("
+def names_of(source, contracts):
+    """What the contracts are called in a source: their own names, and those its imports give them."""
+    imports = " ".join(re.findall(r"\bimport\s*\{([^}]*)\}", code_only(source)))
+    return {name: name for name in contracts} | {new: old for old, new in re.findall(r"(\w+)\s+as\s+(\w+)", imports) if old in contracts}
+
+
+def made_otherwise(name, source, names):
+    """Where a test file makes one of the contracts, or takes its code, other than through
+    Deployed.sol: the contract and the text, for each. A cheat code's argument is read where it is
+    a literal."""
+    called = r"(?:\w+\s*\.\s*)?(\w+)"  # `X`, or `M.X` where the whole file is imported as M
+    forms = rf"\bnew\s+{called}\s*[({{]"  # what follows the name is the arguments or the options
+    # "X.sol", "X.sol:X", "X.sol:X:profile", "X.sol:0.8.38", "out/X.sol/X.json" or "X"; the name after the colon counts
+    forms += r"""|\b(?:getCode|getDeployedCode|deployCode|deployCodeTo)\s*\(\s*["'](?:[^"':]*:([A-Za-z_]\w*)|(?:[^"':]*/)?(\w+)(?:\.sol|\.json)?["':])"""
     if name not in COMPARES_THE_SCRIPT:
-        forms += r"|\btype\(\s*(\w+)\s*\)\s*\.\s*(?:creationCode|runtimeCode)"
-    source = code_only(source)
-    found = ((next(filter(None, m.groups())), m.group(0)) for m in re.finditer(forms, source))
-    return [text for contract, text in found if contract in contracts]
+        forms += rf"|\btype\(\s*{called}\s*\)\s*\.\s*(?:creationCode|runtimeCode)"
+    found = ((next(filter(None, m.groups())), m.group(0)) for m in re.finditer(forms, code_only(source)))
+    return [(names[called], text) for called, text in found if called in names]
 
 
 def built(project, name, file=None):
@@ -71,8 +81,10 @@ def build(project, *paths):
 
 def check():
     contracts = ours()
-    wrong = [f"contracts/test/{file.name}: `{text}` is code no chain has: use test/Deployed.sol"
-             for file in sorted((CONTRACTS / "test").glob("*.sol")) for text in made_otherwise(file.name, file.read_text(), contracts)]
+    tests = {file.name: file.read_text() for file in sorted((CONTRACTS / "test").glob("*.sol"))}
+    names = names_of("\n".join(tests.values()), contracts)  # of all files: a name an import gives can be imported from there
+    wrong = [f"contracts/test/{file}: `{text}` takes {contract} otherwise than test/Deployed.sol, which gives the code that is deployed"
+             for file, source in tests.items() for contract, text in made_otherwise(file, source, names)]
     build(CONTRACTS, "src", "script")
     carried = set()
     for script in ("Deploy", "DeployCallRules"):
