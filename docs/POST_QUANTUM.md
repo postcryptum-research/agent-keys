@@ -92,7 +92,7 @@ This is a voluntary promise by the developers of this project. Nobody requires i
 ## What we do not know
 
 - Why the advisory lists the smaller curves, and what the disclosed discoveries are. The three documents do not say.
-- Whether what was found needs a quantum computer, and whether it concerns curves of 256 bits in particular. Nothing published proves either; two operators write that it does not need one, without naming a source (see [What others did](#what-others-did) and the revision of 2026-12-10).
+- Whether what was found needs a quantum computer, and whether it concerns curves of 256 bits in particular. Nothing published proves either; two operators write that it does not need one, without naming a source (see [What others did](#what-others-did) and the revision of 2026-12-10). On 28 December 2026, at the core developers' testing call, Ethereum's co-founder said that his team had made very significant progress since the public announcements, that regular elliptic curves are expected to be weakened significantly, and that pairing-friendly curves have extra structure that adds attack surface `[V]`; the record of the call at pq.ethereum.org adds that the team had not yet created a feasible attack on the curve Ethereum uses, which we give on the record's word `[I]`. It is the first word from a team working on the question that separates the two: no attack in hand, and an expectation of weakening.
 - What the recent work on lattice cryptography will come to mean for ML-DSA's parameters. Nothing published says they are at risk; the hash-based scheme rests on a hash function alone.
 - Which scheme Ethereum accounts will use, and when.
 - Which scheme the next generation of chips will accelerate.
@@ -133,6 +133,8 @@ This is a voluntary promise by the developers of this project. Nobody requires i
 
 - **2026-12-25.** The chips in numbers, and what a chip puts in its nonces. The paragraph on signing a hash-based scheme in a chip carries the count of a survey of thirteen institutional hardware security modules posted on Bitcoin's forum on 19 December 2026: SLH-DSA in six, the proposal's hash-based scheme in none, ECDSA on P-521 in eleven, Schnorr on P-521 in none. A new paragraph under "What we cannot do yet" says that every chip this project signs with makes its ECDSA nonce alone, which keeps the host's failures away from it and also leaves no way to see a chip that leaks through its nonces; the mandate and the rotation bound the agent's key, and the makers' word alone covers the owner's. The source of the second is a public set of notes on signing devices, read the same day.
 
+- **2026-12-29.** What a team working on the question says. The second point of "What we do not know" carries what Ethereum's co-founder said at the core developers' testing call of 28 December 2026: very significant progress since the public announcements, regular curves expected to be weakened significantly, pairing-friendly curves with more attack surface; and, on the word of the record at pq.ethereum.org, no feasible attack on Ethereum's curve yet. The call's notes and the record are in [Sources](#sources).
+
 ## Sources
 
 The three United States government documents of 2 December 2026 `[V]`:
@@ -163,6 +165,7 @@ Ethereum:
 - [The post of 4 December 2026](https://x.com/i/status/2128671226604495203) that names the hash-based scheme for accounts `[V]`.
 - [The design effort for that scheme](https://github.com/leanEthereum/sig.golf-dev), whose page says it holds no accepted scheme `[V]`.
 - [Post-quantum cryptography on Ethereum](https://ethereum.org/roadmap/security/quantum-resistance/) and [pq.ethereum.org](https://pq.ethereum.org) `[V]`.
+- [The notes of the core developers' testing call of 28 December 2026 (ACDT #109)](https://github.com/ethereum/forkcast/blob/93e22ad2329b2a515b6ea69cf311e055f18e8679/public/artifacts/acdt/2026-12-28_109/notes.json), section "PQAI Threat Assessment and CL Prioritization", the source of [the call's summary](https://forkcast.org/calls/acdt/109/); and [the record of the call at pq.ethereum.org](https://pq.ethereum.org/updates/#rec-103) `[V read 2026-12-29]`.
 
 Arc and Circle:
 
