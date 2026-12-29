@@ -1,6 +1,6 @@
 name: halmos
 # The proofs that .github/workflows/kontrol.yml runs under Kontrol in hours,
-# under Halmos in minutes, with each rule of the policy broken alone and the
+# under Halmos in minutes, with each rule broken alone and the
 # witnesses of the payee list and of the native face (scripts/halmos.py;
 # docs/FUZZING.md, "The same proofs under Halmos"). It runs on every pull
 # request that touches the contracts, beside Kontrol and not instead of it.

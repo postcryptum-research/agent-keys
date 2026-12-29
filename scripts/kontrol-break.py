@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Breaks one rule of AgentPolicy, in a copy, for the proof that must catch it.
+"""Breaks one rule of a contract, in a copy, for the proof that must catch it.
 
     scripts/kontrol-break.py <break> <path to AgentPolicy.sol>   # prints the proof, as Contract.name
     scripts/kontrol-break.py --list                               # the breaks, one per line
@@ -9,7 +9,8 @@ contracts/test/VenueCallProof.t.sol proves of a call a venue's decoder
 judged (issue #225), and that contracts/test/NativeFaceProof.t.sol proves of
 an x402 authorization in the native token's ERC-20 face (issue #568), and
 that contracts/test/SafeFaithfulProof.t.sol proves of a Safe transaction's
-execution (issue #663), is broken here alone, and
+execution (issue #663), and every rule of P256Validator, which
+contracts/test/P256ValidatorProof.t.sol proves (the same issue), is broken here alone, and
 .github/workflows/kontrol.yml requires its proof to fail (issue #130, item
 3): a proof that still passed with its rule broken would prove nothing
 about that rule.
@@ -20,7 +21,8 @@ match exactly once in that function; anything else is an error, not a pass.
 A break of a fixed part or of the code the policy shares with one names its
 file, beside AgentPolicy.sol (`policy/PolicyInstall.sol`,
 `policy/PolicyLedger.sol`, `policy/PolicyRecords.sol`), and so does a break
-of a judge (`judges/SafeShapes.sol`); the others are in AgentPolicy.sol.
+of a judge (`judges/SafeShapes.sol`) or of the validator (`P256Validator.sol`,
+`P256Point.sol`); the others are in AgentPolicy.sol.
 """
 import os
 import re
@@ -141,6 +143,34 @@ BREAKS = [
      "if (chargedIn == c.periodSeen) {", "if (true) {", "policy/PolicyRecords.sol"),
     ("native-total-not-refunded", "NativeFaceProof.check_reclaim_carriedTotals", "_giveBack",
      "if (c.hasTotal) {", "if (false) {", "policy/PolicyRecords.sol"),
+    # the validator of the owner's or the agent's key (#663, item C)
+    ("p256-key-written-over", "P256ValidatorProof.check_install_once", "onInstall",
+     "if (_isInitialized(msg.sender)) revert AlreadyInitialized(msg.sender);", "", "P256Validator.sol"),
+    ("p256-install-longer-data", "P256ValidatorProof.check_install_length", "onInstall",
+     "data.length != 64", "data.length < 64", "P256Validator.sol"),
+    ("p256-key-off-the-curve", "P256ValidatorProof.check_install", "onInstall",
+     "x == 0 || !P256Point.isOnCurve(x, y)", "x == 0", "P256Validator.sol"),
+    ("p256-key-with-x-zero", "P256ValidatorProof.check_install_knownPoints", "onInstall",
+     "x == 0 || !P256Point.isOnCurve(x, y)", "!P256Point.isOnCurve(x, y)", "P256Validator.sol"),
+    ("p256-x-past-the-prime", "P256ValidatorProof.check_install_knownPoints", "isOnCurve",
+     "x >= P || y >= P", "y >= P", "P256Point.sol"),
+    ("p256-y-past-the-prime", "P256ValidatorProof.check_install_knownPoints", "isOnCurve",
+     "x >= P || y >= P", "x >= P", "P256Point.sol"),
+    ("p256-y-left-behind", "P256ValidatorProof.check_uninstall", "onUninstall",
+     "delete publicKeys[msg.sender];", "delete publicKeys[msg.sender].x;", "P256Validator.sol"),
+    ("p256-removed-without-key", "P256ValidatorProof.check_uninstall_withoutKey", "onUninstall",
+     "if (!_isInitialized(msg.sender)) revert NotInitialized(msg.sender);", "", "P256Validator.sol"),
+    ("p256-longer-signature", "P256ValidatorProof.check_signature_length", "_verify",
+     "signature.length != 64", "signature.length < 64", "P256Validator.sol"),
+    ("p256-no-key-asked-about", "P256ValidatorProof.check_noKey", "_verify",
+     "if (key.x == 0) return false;", "", "P256Validator.sol"),
+    ("p256-high-s-accepted", "P256ValidatorProof.check_validate", "_verify",
+     "P256.verifySignature(", "P256.verifySignatureAllowMalleability(", "P256Validator.sol"),
+    ("p256-r-and-s-swapped", "P256ValidatorProof.check_erc1271", "_verify",
+     "(hash, r, s, key.x, key.y)", "(hash, s, r, key.x, key.y)", "P256Validator.sol"),
+    ("p256-key-of-the-account-named", "P256ValidatorProof.check_isolation", "validateUserOp",
+     "_verify(msg.sender, userOpHash, userOp.signature)", "_verify(userOp.sender, userOpHash, userOp.signature)",
+     "P256Validator.sol"),
 ]
 
 
