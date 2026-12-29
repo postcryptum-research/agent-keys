@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""The proofs of the policy under Halmos (docs/FUZZING.md, "The same proofs under Halmos"), in about a minute.
+"""The proofs of the contracts under Halmos (docs/FUZZING.md, "The same proofs under Halmos"), in about a minute.
 
     scripts/halmos.py [--loop N]      # HALMOS names the program, `halmos` by default; JOBS how many run at once, 4 by default
 
 The harnesses are those Kontrol proves in .github/workflows/kontrol.yml. Required here:
-- every `check_` function of BudgetProof, VenueCallProof, PayeeProof, NativeFaceProof and SafeFaithfulProof passes;
-- each rule broken alone, in a copy of the policy (scripts/kontrol-break.py), fails its proof with a counterexample;
+- every `check_` function of BudgetProof, VenueCallProof, PayeeProof, NativeFaceProof, SafeFaithfulProof and
+  P256ValidatorProof passes;
+- each rule broken alone, in a copy of the contracts (scripts/kontrol-break.py), fails its proof with a counterexample;
 - both witnesses of PayeeWitness do too: transfers are accepted in the search, so check_payee_listed is about them;
 - both of NativeFaceWitness: a registration is accepted and a reclaim succeeds in the search (#568);
 - and the three of SafeFaithfulWitness: a Safe transaction the policy accepted executes in the search (#663).
@@ -26,7 +27,7 @@ ROOT = Path(__file__).resolve().parent.parent
 CONTRACTS = ROOT / "contracts"
 BREAK = ROOT / "scripts" / "kontrol-break.py"
 DEPLOYED = ROOT / "scripts" / "deployed-code.py"
-PROOFS = ["BudgetProof", "VenueCallProof", "PayeeProof", "NativeFaceProof", "SafeFaithfulProof"]
+PROOFS = ["BudgetProof", "VenueCallProof", "PayeeProof", "NativeFaceProof", "SafeFaithfulProof", "P256ValidatorProof"]
 WITNESSES = ["PayeeWitness", "NativeFaceWitness", "SafeFaithfulWitness"]
 PASSED, COUNTEREXAMPLE = 0, 1  # halmos: Exitcode
 
@@ -37,7 +38,7 @@ def checks(contract):
 
 
 def project(at):
-    """The policy and the harnesses alone: with the whole suite the build takes far longer."""
+    """The contracts and the harnesses alone: with the whole suite the build takes far longer."""
     (at / "test").mkdir(parents=True)
     shutil.copytree(CONTRACTS / "src", at / "src")
     shutil.copy(CONTRACTS / "foundry.toml", at)
