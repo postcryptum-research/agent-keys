@@ -17,10 +17,10 @@ generated inside a chip — a TPM, an Apple Secure Enclave or a TROPIC01 —
 and never leaves it; the chip signs, the agent only asks. The agent acts
 through a smart account (ERC-4337), and every action is checked
 **on-chain** against a mandate its owner set: which contracts and
-functions it may call, how much per action, a budget (in all or per
-period), a time window, token limits. Anything outside the mandate is
-refused by the chain itself — whatever the agent, or whoever controls it,
-asks for.
+functions it may call, how much per action, a budget for each period and a
+total over the mandate's whole life, a time window, token limits. Anything
+outside the mandate is refused by the chain itself — whatever the agent, or
+whoever controls it, asks for.
 
 ## In technical terms
 

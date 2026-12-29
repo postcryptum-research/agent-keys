@@ -38,6 +38,9 @@ Ethereum, Base and four more networks, Compound, Morpho, Lido and other
 staking, vaults, Curve, Circle's bridge and Base's — which calls to allow,
 which need a rule for their arguments, and which never:
 [`docs/DAPPS.md`](DAPPS.md).
+An agent that trades at an exchange off the chain, with a capped allowance:
+one token, to one deposit address, so much a transfer, a week and in all:
+[`docs/CAPPED_ALLOWANCE.md`](CAPPED_ALLOWANCE.md).
 Circle's products under a mandate — USDC, EURC, CCTP, gas in USDC through
 Circle's paymaster, its x402 facilitator — what is in use, with its
 transactions, and what could be added:
