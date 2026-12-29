@@ -442,12 +442,20 @@ contract TimelockProof is P256ProofBase {
         bool started = _start(other, sig);
         assert(started == (uint256(s) <= HALF_N));
         _assertRecord(account, GX, GY, 1 days, 0, 0);
-        // an operation is judged by the record of the account that calls, whatever account it names
+        // an operation is judged by the record of the account that calls, whatever account it names;
+        // the other account by its own address: Kontrol takes `named` for neither (docs/FUZZING.md)
         _precompileAcceptsAnything();
+        _assertRefused(account, address(other), _takeover(), sig, hash);
         _assertRefused(account, named, _takeover(), sig, hash);
         _hold(account, GX, GY, 1 days, 1, 1);
         _precompileAccepts(true, hash, r, s, G2X, G2Y);
+        _assertRefused(account, address(other), _takeover(), sig, hash);
         _assertRefused(account, named, _takeover(), sig, hash);
+        _precompileAccepts(true, hash, r, s, GX, GY);
+        assert(
+            account.validate(live, _op(named, _takeover(), sig), hash)
+                == (uint256(s) <= HALF_N ? 1 << 208 | (1 + WINDOW) << 160 : 1)
+        );
         // and the other account's removal leaves this one's
         assert(_uninstall(other));
         _assertRecord(account, GX, GY, 1 days, 1, 1);
