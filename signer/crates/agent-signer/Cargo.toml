@@ -85,7 +85,7 @@ zeroize = "1"
 p256 = { version = "0.14", features = ["ecdsa", "getrandom"] }
 # The phone owner's LAN session (docs/MOBILE_OWNER_DESIGN.md §3): a one-shot
 # HTTP server and a QR in the terminal.
-tiny_http = "0.12"
+tiny_http = "0.12.2"
 # Drawn with text blocks: its `image`, `svg` and `pic` renderers are left out.
 qrcode = { version = "0.14", default-features = false }
 # Signature checks on the phone's key-attestation chain (src/attestation.rs):

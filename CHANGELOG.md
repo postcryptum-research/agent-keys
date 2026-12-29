@@ -42,6 +42,19 @@ of them in what the contracts, the tool or the phone decide.
   hold names the token among what a new code of the escrow may change; no
   code changed (AK9-03, nit).
 
+Beside the audit:
+
+- `agent-signer`: a request to the session with the owner's phone that
+  announces a body and does not send it no longer ends the command or holds
+  the session (#756, Low). In `0.1.0-pre.5` a host that reaches the
+  session's port on the local network could do both with one request,
+  without the code: a length nobody has the memory for aborted the CLI
+  (`tiny_http` 0.12.0, fixed in its 0.12.1), and a request to a wrong path,
+  or one that is no answer, held the session past its timeout. No key and
+  no signature was in reach. `tiny_http` is 0.12.2, which also closes
+  RUSTSEC-2026-0729; that one did not reach the session, whose answers
+  carry nothing of a request in their headers.
+
 ### Changed
 
 - `agent-signer`: a command line the CLI does not take (a mistyped flag, a
@@ -964,6 +977,15 @@ side before it merged.
   `agent-signer` gives the hint, and prints the same section before the
   QR, compared with the mandate as the transaction that installed it
   carried it; `permission show` gives the installation's number.
+
+### Known after the release
+
+- **2026-12-29: a Low in the session with the owner's phone, not fixed in
+  this tag (#756).** A host that reaches the session's port on the local
+  network can end the command, or hold the session, with one request that
+  announces a body and does not send it. No key and no signature is in
+  reach: run the command again, on a network of your own or over the
+  phone's cable ([`docs/PHONE_SESSION.md`](docs/PHONE_SESSION.md)).
 
 ### By pull request
 
