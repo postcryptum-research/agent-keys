@@ -257,6 +257,12 @@ pub fn job_escrow_config(max_life: u32, providers: &[Address], evaluators: &[Add
     (max_life, providers.to_vec(), evaluators.to_vec()).abi_encode().into()
 }
 
+/// A payment channels venue's config, as `X402ChannelDecoder` reads it:
+/// `abi.encode((uint32 maxLife, uint32 maxWithdrawDelay, address[] receivers))`.
+pub fn channel_config(max_life: u32, max_withdraw_delay: u32, receivers: &[Address]) -> Bytes {
+    (max_life, max_withdraw_delay, receivers.to_vec()).abi_encode().into()
+}
+
 /// A swap venue's config, as `SwapRouter02Decoder` reads it:
 /// `abi.encode(((address sellToken, address buyToken, uint256 minBuy,
 /// uint256 perSell)[] pairs))`: a struct of one list.

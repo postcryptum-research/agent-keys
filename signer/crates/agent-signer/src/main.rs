@@ -2,6 +2,7 @@ mod abi;
 mod agent;
 mod bundler;
 mod chain;
+mod channel;
 mod hybrid;
 use owner_core::kernel;
 mod keyfile;
@@ -195,6 +196,13 @@ enum Cmd {
     Job {
         #[command(subcommand)]
         cmd: JobCmd,
+    },
+    /// x402's payment channels (`batch-settlement`): an amount paid in once
+    /// for one of the owner's sellers, and a signature a request after that
+    /// (docs/X402_CHANNELS.md).
+    Channel {
+        #[command(subcommand)]
+        cmd: ChannelCmd,
     },
     /// The account in an ERC-8004 identity registry (Trustless Agents, a
     /// draft): registered as its own agent's wallet, with a registration
@@ -577,6 +585,84 @@ enum IdentityCmd {
         /// Print the file's hash and the operation's calldata; send nothing.
         #[arg(long)]
         dry_run: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum ChannelCmd {
+    /// Request a URL; where it asks a price it takes through a channel, pay
+    /// from the channel with that seller and send the request again. The
+    /// body goes to stdout. What was signed and charged is kept in
+    /// `<config>.channels.json` beside the config.
+    Pay {
+        #[command(flatten)]
+        agent: AgentArgs,
+        url: String,
+        /// The venue's decoder, when the config has several venues.
+        #[arg(long)]
+        venue: Option<Address>,
+        /// The request's method, as `x402 fetch` takes it.
+        #[arg(long)]
+        method: Option<String>,
+        /// The request's body, JSON, as `x402 fetch` takes it.
+        #[arg(long, conflicts_with = "data_file")]
+        data: Option<String>,
+        /// The body from a file, as --data.
+        #[arg(long)]
+        data_file: Option<PathBuf>,
+        /// Pay this option of the server's list (its `accepts`, counted from 0) or nothing.
+        #[arg(long)]
+        option: Option<usize>,
+        /// Pay no more than this many base units for the request.
+        #[arg(long)]
+        max_amount: Option<u128>,
+        /// What to pay in, in the token's base units, where the channel has no
+        /// room for the request or there is none yet. It is charged to the
+        /// token's budget whole and at once. Without it such a request is refused.
+        #[arg(long)]
+        deposit: Option<u128>,
+        /// Let the paymaster pay a deposit's gas.
+        #[arg(long)]
+        sponsored: bool,
+        /// Seconds each request may take, its body included.
+        #[arg(long, default_value_t = 120, value_parser = clap::value_parser!(u64).range(1..))]
+        timeout: u64,
+    },
+    /// Each channel of this account: what the escrow holds and what was
+    /// claimed, charged and signed (read-only).
+    Show {
+        #[command(flatten)]
+        agent: AgentArgs,
+        #[arg(long)]
+        venue: Option<Address>,
+        /// Look on the chain too, from this block: channels that are not in the state file.
+        #[arg(long)]
+        from_block: Option<u64>,
+    },
+    /// Take back what no seller claimed: once to ask for it, and again after
+    /// the channel's delay to bring it. The tokens return to the account, and
+    /// nothing returns to the budget. While it waits the seller serves
+    /// nothing more from the channel and may still claim what it holds vouchers for.
+    Withdraw {
+        #[command(flatten)]
+        agent: AgentArgs,
+        #[arg(long)]
+        venue: Option<Address>,
+        /// The channel, where there are several.
+        #[arg(long)]
+        channel: Option<B256>,
+        /// How much to ask back. Default: all but what vouchers already given may claim.
+        #[arg(long)]
+        amount: Option<u128>,
+        /// Look for the channel on the chain too, from this block.
+        #[arg(long)]
+        from_block: Option<u64>,
+        /// Signed by the owner key, for a channel whose mandate is gone.
+        #[arg(long)]
+        as_owner: bool,
+        /// Let the paymaster pay the gas.
+        #[arg(long)]
+        sponsored: bool,
     },
 }
 
@@ -1310,6 +1396,23 @@ enum OwnerCmd {
         /// (docs/REDEPLOY.md).
         #[arg(long)]
         earlier: Option<Address>,
+        #[arg(long)]
+        sponsored: bool,
+    },
+    /// Install the validator that answers for the agent's vouchers on x402's
+    /// payment channels (owner operation, once an account; docs/X402_CHANNELS.md).
+    /// It holds no key and lets no operation through.
+    AddVouchers {
+        #[command(flatten)]
+        agent: AgentArgs,
+        #[arg(long)]
+        sponsored: bool,
+    },
+    /// Take that validator off again (owner operation): no voucher given
+    /// before is good after it.
+    RemoveVouchers {
+        #[command(flatten)]
+        agent: AgentArgs,
         #[arg(long)]
         sponsored: bool,
     },
@@ -2543,6 +2646,14 @@ async fn run() -> Result<()> {
                 let inc = s.replace_recovery(&key, sponsored).await?;
                 println!("recovery key replaced: tx {} (block {}, {} gas)", inc.tx, inc.block, inc.gas_used);
             }
+            OwnerCmd::AddVouchers { agent, sponsored } => {
+                let inc = session(&agent).await?.add_vouchers(sponsored).await?;
+                println!("validator of vouchers installed: tx {} (block {}, {} gas)", inc.tx, inc.block, inc.gas_used);
+            }
+            OwnerCmd::RemoveVouchers { agent, sponsored } => {
+                let inc = session(&agent).await?.remove_vouchers(sponsored).await?;
+                println!("validator of vouchers removed: tx {} (block {}, {} gas)", inc.tx, inc.block, inc.gas_used);
+            }
             OwnerCmd::RemoveRecovery { agent, leave_no_recovery, earlier: Some(earlier), sponsored } => {
                 let s = session(&agent).await?;
                 let inc = s.remove_earlier_recovery(earlier, leave_no_recovery, sponsored).await?;
@@ -3163,6 +3274,31 @@ async fn run() -> Result<()> {
                 let s = session(&agent).await?;
                 let http = gateway::client(std::time::Duration::from_secs(circle.timeout))?;
                 println!("{}", s.gateway_status(&http, &circle.api, venue, &id).await?);
+            }
+        },
+        Cmd::Channel { cmd } => match cmd {
+            ChannelCmd::Pay { agent, url, venue, method, data, data_file, option, max_amount, deposit, sponsored, timeout } => {
+                let data = match data_file {
+                    Some(file) => Some(std::fs::read_to_string(&file).with_context(|| format!("--data-file {}", file.display()))?),
+                    None => data,
+                };
+                let request = x402::Request::new(&url, method.as_deref(), data)?;
+                let s = session(&agent).await?;
+                // as for `x402 fetch`: the paid request follows no redirect
+                let timeout = std::time::Duration::from_secs(timeout);
+                let http = alloy::transports::http::reqwest::Client::builder().timeout(timeout).build().context("building the HTTP client")?;
+                let asked = channel::Paying { venue, option, max_amount, deposit, sponsored };
+                let (status, body) = s.channel_pay(&http, &gateway::client(timeout)?, &request, &asked).await?;
+                eprintln!("status:         {status}");
+                println!("{body}");
+                if !(200..300).contains(&status) {
+                    bail!("the request was answered with {status}");
+                }
+            }
+            ChannelCmd::Show { agent, venue, from_block } => println!("{}", session(&agent).await?.channel_show(venue, from_block).await?),
+            ChannelCmd::Withdraw { agent, venue, channel, amount, from_block, as_owner, sponsored } => {
+                let asked = channel::Withdrawing { venue, channel, amount, from_block, as_owner, sponsored };
+                println!("{}", session(&agent).await?.channel_withdraw(&asked).await?);
             }
         },
         Cmd::Job { cmd } => {

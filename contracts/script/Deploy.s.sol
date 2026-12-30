@@ -20,6 +20,8 @@ import {SwapRouter02Decoder} from "../src/venues/SwapRouter02Decoder.sol";
 import {SeaportBidDecoder, ISeaport, IConduitController} from "../src/venues/SeaportBidDecoder.sol";
 import {GatewayIntentDecoder} from "../src/venues/GatewayIntentDecoder.sol";
 import {JobEscrowDecoder} from "../src/venues/JobEscrowDecoder.sol";
+import {X402ChannelDecoder} from "../src/venues/X402ChannelDecoder.sol";
+import {VoucherValidator} from "../src/VoucherValidator.sol";
 import {WhitelistPaymaster} from "../src/WhitelistPaymaster.sol";
 import {DemoCounter} from "../src/demo/DemoCounter.sol";
 import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
@@ -27,7 +29,7 @@ import {AfterItsBase} from "./AfterItsBase.sol";
 
 /// Deploys the modules, the demo target and, where a venue runs, its
 /// decoder (CoW Protocol, 1inch, Uniswap's SwapRouter02, Seaport, Circle's
-/// Gateway) deterministically through
+/// Gateway, a job escrow, x402's payment channels) deterministically through
 /// the canonical CREATE2 deployer (salt 0), so addresses match on every
 /// chain. Kernel v3.3 itself is ZeroDev's canonical deployment. Re-running
 /// is a no-op for anything already deployed.
@@ -142,6 +144,33 @@ contract Deploy is Script {
         return address(0);
     }
 
+    // x402's escrow of payment channels (`x402BatchSettlement`) and its
+    // collector of ERC-3009 deposits, the same addresses on the five test
+    // networks (code read on 2026-12-28). The decoder is deployed only where
+    // both have code, and its constructor reverts unless the escrow names a
+    // channel and hashes a voucher as the decoder does.
+    address internal constant X402_ESCROW = 0x4020074e9dF2ce1deE5A9C1b5c3f541D02a10003;
+    address internal constant X402_COLLECTOR = 0x4020806089470a89826cB9fB1f4059150b550004;
+
+    /// @dev Circle's USDC, which channels are paid in: a decoder is built for
+    /// one token, and it has to take an ERC-3009 authorization signed by a
+    /// contract (`receiveWithAuthorization` with the signature as bytes; asked
+    /// on each of the four, 2026-12-28). Circle has none on BNB Smart Chain testnet.
+    /// @return USDC on this chain, or zero where this script names none.
+    function channelToken() public view returns (address) {
+        if (block.chainid == 84532) return 0x036CbD53842c5426634e7929541eC2318f3dCF7e;
+        if (block.chainid == 11155111) return 0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238;
+        if (block.chainid == 421614) return 0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d;
+        if (block.chainid == 5042002) return 0x3600000000000000000000000000000000000000;
+        return address(0);
+    }
+
+    /// @dev Whether x402's payment channels can be paid into on this chain.
+    /// @return True where the escrow, its collector and the token have code.
+    function channelsAreHere() public view returns (bool) {
+        return X402_ESCROW.code.length > 0 && X402_COLLECTOR.code.length > 0 && channelToken().code.length > 0;
+    }
+
     /// @dev Whether nothing of value is on this chain: the test networks this
     /// project deploys to and the local one. There a recovery is rehearsed,
     /// and the validator with a delay is deployed taking a delay from ten
@@ -233,8 +262,8 @@ contract Deploy is Script {
         );
         // The decoder reads the settlement's domain separator and spender when
         // it is created, so on each chain it is that chain's venue and no other.
-        // The venues' decoders, CoW Swap's, 1inch's, the swap router's, Seaport's, Gateway's and the job escrow's: zero where the venue is not on this chain
-        address[6] memory decoders;
+        // The venues' decoders, CoW Swap's, 1inch's, the swap router's, Seaport's, Gateway's, the job escrow's and the payment channels': zero where the venue is not on this chain
+        address[7] memory decoders;
         if (COW_SETTLEMENT.code.length > 0) {
             decoders[0] = _reuseOrDeploy(
                 recorded,
@@ -295,6 +324,25 @@ contract Deploy is Script {
                 abi.encodePacked(type(JobEscrowDecoder).creationCode, abi.encode(jobEscrow()))
             );
         }
+        // x402's payment channels (#673): the decoder of a deposit, and the
+        // validator that vouches for the agent's vouchers, which holds this
+        // policy and this signer and so is another one after either changes.
+        if (channelsAreHere()) {
+            decoders[6] = _reuseOrDeploy(
+                recorded,
+                "x402ChannelDecoder",
+                "X402ChannelDecoder",
+                abi.encodePacked(
+                    type(X402ChannelDecoder).creationCode, abi.encode(X402_ESCROW, X402_COLLECTOR, channelToken())
+                )
+            );
+            voucherValidator = _reuseOrDeploy(
+                recorded,
+                "voucherValidator",
+                "VoucherValidator",
+                abi.encodePacked(type(VoucherValidator).creationCode, abi.encode(policy, signer))
+            );
+        }
         vm.stopBroadcast();
 
         string memory json = "deployment";
@@ -323,6 +371,10 @@ contract Deploy is Script {
         if (decoders[3] != address(0)) _supersede(json, recorded, "seaportBidDecoder", decoders[3]);
         if (decoders[4] != address(0)) _supersede(json, recorded, "gatewayIntentDecoder", decoders[4]);
         if (decoders[5] != address(0)) _supersede(json, recorded, "jobEscrowDecoder", decoders[5]);
+        if (decoders[6] != address(0)) {
+            _supersede(json, recorded, "x402ChannelDecoder", decoders[6]);
+            _supersede(json, recorded, "voucherValidator", voucherValidator);
+        }
         vm.serializeUint(json, "chainId", block.chainid);
         vm.serializeString(json, "solc", SOLC);
         vm.serializeString(json, "evmVersion", EVM_VERSION);
@@ -359,6 +411,10 @@ contract Deploy is Script {
         if (decoders[3] != address(0)) vm.serializeAddress(json, "seaportBidDecoder", decoders[3]);
         if (decoders[4] != address(0)) vm.serializeAddress(json, "gatewayIntentDecoder", decoders[4]);
         if (decoders[5] != address(0)) vm.serializeAddress(json, "jobEscrowDecoder", decoders[5]);
+        if (decoders[6] != address(0)) {
+            vm.serializeAddress(json, "x402ChannelDecoder", decoders[6]);
+            vm.serializeAddress(json, "voucherValidator", voucherValidator);
+        }
         string memory out = vm.serializeAddress(json, "demoCounter", counter);
         vm.writeJson(out, path);
         console.log("wrote", path);
@@ -374,6 +430,8 @@ contract Deploy is Script {
     address internal policyRecords;
     /// The recovery validator with a delay of this run, a field for the same reason
     address internal timelockedRecovery;
+    /// The voucher validator of this run (#673), a field for the same reason
+    address internal voucherValidator;
 
     /// @dev The policy and its fixed parts, deployed in the order the policy
     /// needs: `PolicyInstall`, then `PolicyViews`, then `PolicyRecords`, each

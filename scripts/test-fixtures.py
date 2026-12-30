@@ -89,6 +89,11 @@ CREATION = {
         "gatewayMinterStandInInitCode": "GatewayMinterStandIn.t.sol/GatewayMinterStandIn",
         "jobEscrowDecoderInitCode": "JobEscrowDecoder.sol/JobEscrowDecoder",
         "jobEscrowStandInInitCode": "JobEscrow.t.sol/JobEscrowStandIn",
+        "x402ChannelDecoderInitCode": "X402ChannelDecoder.sol/X402ChannelDecoder",
+        "voucherValidatorInitCode": "VoucherValidator.sol/VoucherValidator",
+        "channelEscrowStandInInitCode": "X402Channel.t.sol/ChannelEscrowStandIn",
+        "collectorStandInInitCode": "X402Channel.t.sol/CollectorStandIn",
+        "receivingTokenInitCode": "X402Channel.t.sol/ReceivingToken",
     },
 }
 
