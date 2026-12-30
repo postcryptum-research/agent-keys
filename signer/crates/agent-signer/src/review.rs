@@ -1046,10 +1046,11 @@ impl Session {
     /// ("Archive requests require a personal token"). Whatever the words, a
     /// block the node refuses counts as before `time`; a rate limit or a lost
     /// connection says nothing of the block and ends the search. Where the
-    /// search then ends at the first block the node serves and that block is
-    /// after `time`, the node does not reach back to `time`: that is refused
-    /// with the reason and the node's words, since what happened before that
-    /// block cannot be read from it.
+    /// block right before the answer was refused, the answer is only the first
+    /// block the node serves, and the refused one may lie at or after `time`
+    /// too, in the answer's own second where a chain has several blocks in one
+    /// (#793): that is refused with the reason and the node's words, since
+    /// what happened before that block cannot be read from it.
     async fn first_block_at(&self, time: u64, latest: u64) -> Result<u64> {
         // the inner error: the node answered, and does not serve the block
         let at = |n: u64| async move {
@@ -1084,20 +1085,13 @@ impl Session {
                 hi = mid;
             }
         }
-        // the block before the answer was refused, not read: the answer is only the first block the node serves
         match dropped {
-            Some((n, e)) if n.checked_add(1) == Some(lo) => {
-                let first = at(lo).await??;
-                if first > time {
-                    return Err(e.context(format!(
-                        "this node keeps its blocks from {lo} on ({} UTC), and the budget's window began at {} UTC: what the agent did \
-                         between the two cannot be read from it. Ask a node that keeps its history",
-                        utc(first),
-                        utc(time)
-                    )));
-                }
-                Ok(lo)
-            }
+            Some((n, e)) if n.checked_add(1) == Some(lo) => Err(e.context(format!(
+                "this node keeps its blocks from {lo} on ({} UTC), and the budget's window began at {} UTC: what the agent did in it \
+                 before that block cannot be read from it. Ask a node that keeps its history",
+                utc(at(lo).await??),
+                utc(time)
+            ))),
             _ => Ok(lo),
         }
     }
